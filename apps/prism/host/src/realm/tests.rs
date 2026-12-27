@@ -14,7 +14,7 @@ use crate::outside::{Clock as _, Millis};
 use crate::signin::{ATTEMPT_MS, Directory};
 use crate::system::GUARD_MS;
 use crate::testkit::{
-    CATALOG, CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeLockWatch, FakeLog, FakePresence,
+    CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeLockWatch, FakeLog, FakePresence,
     FakeTransport, confirm_signing, following, wait_for,
 };
 use crate::wire::Text;
@@ -37,7 +37,15 @@ fn homes_of(keys: Keys, sign_in: SignIn) -> Homes {
     let draw = Arc::new(FakeDraw::default());
     let release = Version::new(2, 1, 0);
     let room = assets::DESK_CACHE_BYTES;
-    Homes::new(CATALOG, release, draw, keys, sign_in, "Laptop", room)
+    Homes::new(
+        Catalog::GENERATED,
+        release,
+        draw,
+        keys,
+        sign_in,
+        "Laptop",
+        room,
+    )
 }
 
 /// A client enrolled at two homes, the network and windows it is on, and the

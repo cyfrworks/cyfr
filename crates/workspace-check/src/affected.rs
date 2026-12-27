@@ -41,12 +41,12 @@ const READ_BY: [(&str, &[&str]); 4] = [
 /// one too, and `lane::of_a_contract` says which are.
 const WIRES: [&str; 3] = ["crates/prima/", "tests/fixtures/", "wit/"];
 
-/// The suites that run a part of Prism, each carried part, the stand-in for
-/// the hosting daemon, what the release proofs stand on, a home's two programs
-/// as they are deployed, the slice through them all, and the proofs of the
-/// hosting daemon with real homes and of an update: whether it reads the
-/// wires, and its own files.
-const SUITES: [(&str, bool, &[&str]); 24] = [
+/// The suites that run a part of Prism, the native client's own workspace,
+/// each carried part, the stand-in for the hosting daemon, what the release
+/// proofs stand on, a home's two programs as they are deployed, the slice
+/// through them all, and the proofs of the hosting daemon with real homes and
+/// of an update: whether it reads the wires, and its own files.
+const SUITES: [(&str, bool, &[&str]); 25] = [
     ("prism-kernel", true, &["web/prism/kernel/"]),
     (
         "prism-rings",
@@ -60,6 +60,22 @@ const SUITES: [(&str, bool, &[&str]); 24] = [
     ),
     ("prism-app", false, &["web/prism/app/"]),
     ("prism-sdk", false, &["web/prism/sdk/"]),
+    // The native client, of a workspace apart. Its host is built of Prima and
+    // reads the vectors; the rest is what its own table is written from, and
+    // what its workspace is held to the home's in.
+    (
+        "prism-native",
+        true,
+        &[
+            "Cargo.toml",
+            "apps/prism/",
+            "clippy.toml",
+            "contracts/catalog/",
+            "deny.toml",
+            "mix.exs",
+            "rust-toolchain.toml",
+        ],
+    ),
     ("keeper", true, &["apps/locus/"]),
     ("runner", true, &["apps/locus/", "rust-toolchain.toml"]),
     ("codex", true, &["apps/codex/"]),
@@ -436,6 +452,8 @@ const ROSTER: &str = "crates/cyfrd/src/gen/";
 const ALLOWED: &str = "web/prism/kernel/src/gen/";
 
 const PRISM: &str = "web/prism/";
+/// The suites of Prism's parts there, which one job runs.
+const PRISM_PARTS: [&str; 4] = ["prism-kernel", "prism-rings", "prism-app", "prism-sdk"];
 
 #[derive(Debug, Default)]
 pub struct Affected {
@@ -528,7 +546,7 @@ fn suites(path: &str) -> impl Iterator<Item = &'static str> {
                 return false;
             }
             (cell && matches!(*name, "teller" | "shared-thread" | "chat" | "card"))
-                || (shared && name.starts_with("prism-"))
+                || (shared && PRISM_PARTS.contains(name))
                 || (*reads_wires && is_in(&WIRES))
                 || is_in(places)
         })
@@ -580,8 +598,8 @@ mod tests {
         [(); 3].map(|()| values.next().unwrap())
     }
 
-    const WIRED: &str = "codex harness keeper prism-kernel runner";
-    const WIRED_AND_STACK: &str = "codex harness keeper prism-kernel runner stack";
+    const WIRED: &str = "codex harness keeper prism-kernel prism-native runner";
+    const WIRED_AND_STACK: &str = "codex harness keeper prism-kernel prism-native runner stack";
     const ALL: &str = "aqua aqua-core contracts-gen cyfrd prima sanctum workspace-check";
 
     #[test]
@@ -667,7 +685,10 @@ mod tests {
             ("crates/sanctum/src/standings.rs", "card chat consent"),
             ("crates/sanctum/src/flow.rs", "consent shared-thread"),
             ("crates/aqua/src/cards.rs", "shared-thread"),
-            ("contracts/catalog/card.yaml", "card shared-thread"),
+            (
+                "contracts/catalog/card.yaml",
+                "card prism-native shared-thread",
+            ),
             (
                 "tests/release-boot/release.sh",
                 "card chat consent harness homes hosting shared-thread teller",
@@ -695,7 +716,7 @@ mod tests {
     fn a_suite_runs_for_its_own_part_and_for_what_it_reads() {
         for (path, suites) in [
             ("crates/aqua-core/src/turn.rs", ""),
-            ("contracts/catalog/thread.yaml", "card"),
+            ("contracts/catalog/thread.yaml", "card prism-native"),
             ("apps/codex/cmd/up.go", "codex compose link update"),
             (
                 "apps/codex/internal/ops/field.go",
@@ -852,7 +873,7 @@ mod tests {
             ),
             (
                 "crates/prima/src/teller.rs",
-                "codex harness keeper prism-kernel runner stack teller",
+                "codex harness keeper prism-kernel prism-native runner stack teller",
             ),
             (
                 "crates/cyfrd/src/listen.rs",
@@ -895,8 +916,17 @@ mod tests {
             ("FAIR_SOURCE.md", "hosting"),
             ("LICENSE", "hosting"),
             ("LICENSES/FSL-1.1-Apache-2.0.txt", "hosting"),
-            // The Tauri client is no part of what these proofs run.
-            ("apps/prism/host/src/realm.rs", ""),
+            // The native client is a part of no proof here, and has a suite.
+            ("apps/prism/host/src/realm.rs", "prism-native"),
+            ("apps/prism/host/src/gen/catalog.rs", "prism-native"),
+            ("apps/prism/shell/capabilities/main.json", "prism-native"),
+            ("apps/prism/Cargo.lock", "prism-native"),
+            ("apps/prisma/src/lib.rs", ""),
+            // What the client's workspace is held to the home's in.
+            ("Cargo.toml", "prism-native"),
+            ("Cargo.lock", ""),
+            ("deny.toml", "prism-native"),
+            ("rust-toolchain.toml", "prism-native runner"),
             ("deploy/v2/prepare.sh", "stack update"),
             ("deploy/v2/.env.example", "compose link stack update"),
             (
@@ -906,31 +936,31 @@ mod tests {
             ("deploy/v2/Caddyfile", "compose stack update"),
             (
                 "tests/fixtures/locus_pool.json",
-                "backends builder codex harness keeper locus prism-kernel runner",
+                "backends builder codex harness keeper locus prism-kernel prism-native runner",
             ),
             (
                 "tests/fixtures/locus_roles.json",
-                "backends builder codex compose harness keeper locus prism-kernel runner",
+                "backends builder codex compose harness keeper locus prism-kernel prism-native runner",
             ),
             (
                 "tests/fixtures/locus_backends.json",
-                "backends codex harness keeper prism-kernel runner",
+                "backends codex harness keeper prism-kernel prism-native runner",
             ),
             (
                 "tests/fixtures/locus_builds.json",
-                "builder codex harness keeper prism-kernel runner",
+                "builder codex harness keeper prism-kernel prism-native runner",
             ),
             (
                 "tests/fixtures/worker_auth.json",
-                "codex harness keeper locus prism-kernel runner",
+                "codex harness keeper locus prism-kernel prism-native runner",
             ),
             (
                 "tests/fixtures/access.json",
-                "codex compose harness keeper prism-kernel runner",
+                "codex compose harness keeper prism-kernel prism-native runner",
             ),
             (
                 "tests/fixtures/link.json",
-                "codex harness keeper link prism-kernel runner",
+                "codex harness keeper link prism-kernel prism-native runner",
             ),
             ("tests/proxy-hsts/run.sh", "stack"),
             ("tests/tailnet-real/run.sh", "stack"),
@@ -962,5 +992,39 @@ mod tests {
         assert_eq!(with(&["contracts/vectors/x.json"], true)[2], WIRED);
         let two = of(&["web/prism/sdk/x.ts", "web/prism/app/x.ts"]);
         assert_eq!(two[2], "prism-app prism-sdk");
+    }
+
+    /// Each suite of Prism's is of the native client or of one of the parts,
+    /// and the job that runs those is started by each of them by its whole
+    /// name: one that is added to `SUITES` alone is a suite no job runs.
+    /// main's run is of the native client whatever changed.
+    #[test]
+    fn a_job_runs_each_suite_of_prisms() {
+        let suites = SUITES.iter().map(|(name, ..)| *name);
+        let (native, parts): (Vec<&str>, Vec<&str>) = suites
+            .filter(|name| name.starts_with("prism"))
+            .partition(|name| *name == "prism-native");
+        assert_eq!(native, ["prism-native"]);
+        assert_eq!(parts, PRISM_PARTS);
+
+        let workflow: serde_yaml_ng::Value = serde_yaml_ng::from_str(include_str!(
+            "../../../.github/workflows/v2-fast-product.yml"
+        ))
+        .unwrap();
+        let written = |output: &str| {
+            let text = workflow["jobs"]["classify"]["outputs"][output].as_str();
+            let words: Vec<&str> = text.unwrap().split_whitespace().collect();
+            words.join(" ")
+        };
+        let is_one = |suite: &str| {
+            format!("contains(format(' {{0}} ', steps.change.outputs.suites), ' {suite} ')")
+        };
+        let any = PRISM_PARTS.map(is_one).join(" || ");
+        assert_eq!(written("run_prism"), format!("${{{{ {any} }}}}"));
+        let native = is_one("prism-native");
+        assert_eq!(
+            written("run_prism_native"),
+            format!("${{{{ github.event_name == 'push' || {native} }}}}")
+        );
     }
 }

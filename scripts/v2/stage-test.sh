@@ -47,8 +47,17 @@ begin 'a change of Aqua alone runs no Elixir, no carried check and nothing of Pr
 
 begin 'an edit of the catalog runs what its fragments are read by'
 thread=(contracts/catalog/thread.yaml contracts/generated/conformance/thread.json crates/aqua/src/gen/thread.rs
-  crates/cyfrd/src/gen/roster/thread.rs web/prism/app/src/gen/thread.ts web/prism/kernel/src/gen/allow/thread.ts)
-[ "$(planned "${thread[@]}")" = "format $every clippy tests prism" ] || fail "thread: $(cat "$S/out")"
+  crates/cyfrd/src/gen/roster/thread.rs web/prism/app/src/gen/thread.ts web/prism/kernel/src/gen/allow/thread.ts
+  apps/prism/host/src/gen/catalog.rs)
+native='native-format native-clippy native-tests'
+[ "$(planned "${thread[@]}")" = "format $every clippy tests prism $native" ] || fail "thread: $(cat "$S/out")"
+
+begin 'the native client is checked for what is its own and for what it reads, and Prism in a browser for neither'
+[ "$(planned apps/prism/host/src/realm.rs)" = "$every $native" ] || fail "its host: $(cat "$S/out")"
+[ "$(planned apps/prism/shell/capabilities/main.json)" = "$every $native" ] || fail "its shell: $(cat "$S/out")"
+# A family of Sanctum's is every reader's of the wires, the harness's among them.
+[ "$(planned contracts/catalog/vault.yaml)" = "format $every clippy tests prism $native harness" ] || fail "the catalog: $(cat "$S/out")"
+[ "$(planned web/prism/app/src/thread.ts)" = "$every prism" ] || fail "Prism in a browser: $(cat "$S/out")"
 
 begin 'a part of its own is tested by its own row, and what a merge or a home is run with by the scripts tests'
 [ "$(planned scripts/v2/measure/hosting/hostd/main.go)" = "$every vocabulary hostd scripts-test" ] || fail "hostd: $(cat "$S/out")"

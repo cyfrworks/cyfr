@@ -49,6 +49,9 @@ const FRAGMENTS: [&str; 5] = [
     "web/prism/kernel/src/gen/allow/message.ts",
 ];
 
+/// Where every family is written together, for the native client.
+const NATIVE: &str = "apps/prism/host/src/gen/catalog.rs";
+
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -184,6 +187,12 @@ fn an_aqua_family_in_all_five_outputs_is_fast() {
     repository.commit();
     assert_eq!(repository.lane(), before);
 
+    // A bound is of the wire, so the digest moved in each place that has it.
+    for path in [NATIVE, "crates/cyfrd/src/gen/catalog_digest.rs"] {
+        let line = format!("fast      {path}: generated, of every family\n");
+        assert!(before.1.contains(&line), "{}", before.1);
+    }
+
     // The roster and the kernel's allowlist hold names alone, which such an
     // edit leaves, so all five are named here.
     let generator = contracts_gen().to_str().unwrap();
@@ -201,7 +210,7 @@ fn an_aqua_family_in_all_five_outputs_is_fast() {
 
 #[test]
 fn a_fragment_edited_by_hand_has_no_lane() {
-    for path in FRAGMENTS {
+    for path in FRAGMENTS.into_iter().chain([NATIVE]) {
         let name = path.replace('/', "-");
         let repository = Repository::new(&name);
         let text = std::fs::read_to_string(repository.0.join(path)).unwrap();
@@ -244,6 +253,49 @@ fn a_changed_authority_field_is_the_fortress_lanes() {
         let line = format!("fortress  contracts: changed  operation message.send  {field}: ");
         assert!(why.contains(&line), "{why}");
     }
+}
+
+/// Aqua's own stream, whose lane says whether it waits for its reader: the
+/// native host's table has it, and it is no fast change for all that.
+#[test]
+fn a_streams_lane_is_the_fortress_lanes() {
+    let repository = Repository::new("stream-lane");
+    let catalog = "contracts/catalog/message.yaml";
+    let stream = r##"streams:
+  message.typing:
+    summary: What is being typed.
+    subject: { type: object, additionalProperties: false }
+    item: { $ref: "#/$defs/Typed" }
+    lane: interactive
+    kind: delta
+    replay_window: { items: 0 }
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+$defs:
+  Typed: { type: string, minLength: 1, maxLength: 60 }
+"##;
+    repository.write(catalog, &format!("{MESSAGE}{stream}"));
+    repository.generate();
+    repository.commit();
+    repository.git(&["branch", "-f", "main", "HEAD"]);
+
+    repository.edit(catalog, "lane: interactive", "lane: system");
+    repository.generate();
+    let (lane, why) = repository.lane();
+    assert_eq!(lane, "fortress\n", "{why}");
+    let line = "fortress  contracts: changed  stream message.typing  lane: interactive -> system\n";
+    assert!(why.contains(line), "{why}");
+    // The table that has it is not why.
+    let table = format!("fast      {NATIVE}: generated, of every family\n");
+    assert!(why.contains(&table), "{why}");
+
+    repository.edit(catalog, "lane: system", "lane: interactive");
+    repository.edit(catalog, "What is being typed.", "What is typed.");
+    repository.generate();
+    let (lane, why) = repository.lane();
+    assert_eq!(lane, "fast\n", "{why}");
 }
 
 #[test]
@@ -488,7 +540,7 @@ fn a_change_is_from_where_the_branch_left() {
 
 #[test]
 fn a_contract_of_the_fortress_lane_runs_every_reader_of_the_wires() {
-    const READERS: &str = "suites=codex harness keeper prism-kernel runner";
+    const READERS: &str = "suites=codex harness keeper prism-kernel prism-native runner";
     let generator = contracts_gen().to_str().unwrap();
     let suites = |repository: &Repository, more: &[&str]| {
         let mut args = vec!["affected", "--base", "main", "--contracts-gen", generator];
@@ -509,6 +561,12 @@ fn a_contract_of_the_fortress_lane_runs_every_reader_of_the_wires() {
         "contracts/catalog/unknown.yaml",
         "contracts/generated/conformance/vault.json",
         "contracts/vectors/rejection.json",
+        "contracts/vectors/catalog_digest.json",
+        "contracts/vectors/host_bridge.json",
+        "contracts/vectors/native_sign_in.json",
+        "contracts/vectors/oauth_return.json",
+        "contracts/vectors/sync_wire.json",
+        "contracts/vectors/system_port.json",
         "contracts/gen/src/main.rs",
         "contracts/admission.json",
     ] {
@@ -516,10 +574,10 @@ fn a_contract_of_the_fortress_lane_runs_every_reader_of_the_wires() {
         // and the teller proof also exercises vault operations directly.
         let expected = match path {
             "contracts/catalog/vault.yaml" => {
-                "suites=card codex harness keeper prism-kernel runner teller"
+                "suites=card codex harness keeper prism-kernel prism-native runner teller"
             }
             "contracts/catalog/unknown.yaml" => {
-                "suites=card codex harness keeper prism-kernel runner"
+                "suites=card codex harness keeper prism-kernel prism-native runner"
             }
             _ => READERS,
         };
@@ -531,12 +589,15 @@ fn a_contract_of_the_fortress_lane_runs_every_reader_of_the_wires() {
     let catalog = "contracts/catalog/message.yaml";
     repository.edit(catalog, "Say something.", "Say something else.");
     repository.generate();
-    assert_eq!(suites(&repository, &[]), "suites=card prism-app");
+    assert_eq!(
+        suites(&repository, &[]),
+        "suites=card prism-app prism-native"
+    );
     repository.edit(catalog, "replay: keyed", "replay: never");
     repository.generate();
     assert_eq!(
         suites(&repository, &[]),
-        "suites=card codex harness homes keeper prism-app prism-kernel runner update"
+        "suites=card codex harness homes keeper prism-app prism-kernel prism-native runner update"
     );
 }
 
@@ -563,6 +624,7 @@ fn files_can_be_named_and_nothing_is_no_change() {
     assert!(stderr(&from).contains("seed/aqua/a b.md: a fast path"));
     // Nothing says what the catalog was.
     assert_eq!(stdout(&lane(&["--files", catalog])), "fortress\n");
+    assert_eq!(stdout(&lane(&["--files", NATIVE])), "fortress\n");
     assert_eq!(stdout(&lane(&["--files", "seed/aqua/aqua.md"])), "fast\n");
     for args in [
         &["--base", "main"][..],

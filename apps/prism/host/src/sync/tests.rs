@@ -6,7 +6,7 @@ use prima::testkit::{integer, own_vectors, text};
 use serde_json::{Value as Json, json};
 
 use super::*;
-use crate::testkit::{CATALOG, CATALOG_DIGEST, FakeDraw};
+use crate::testkit::{CATALOG_DIGEST, FakeDraw};
 
 const ACT: &str = "act_01a09fee-045b-770b-b745-a62792bb8800";
 const OTHER_ACT: &str = "act_01a09fee-07cc-791f-a598-e7f90608c9e2";
@@ -15,7 +15,7 @@ const OTHER_SES: &str = "ses_01a09fee-07cc-791f-a598-e7f90608c9e3";
 
 fn sync() -> Sync {
     let release = Version::new(2, 1, 0);
-    Sync::new(CATALOG, release, Arc::new(FakeDraw::default()))
+    Sync::new(Catalog::GENERATED, release, Arc::new(FakeDraw::default()))
 }
 
 fn ready_as(activation: &str, session: &str) -> String {
@@ -256,38 +256,15 @@ fn nothing_goes_out_before_the_two_agree() {
 
 #[test]
 fn a_home_on_another_catalog_is_left() {
+    const ANOTHER: &str = "sha256:0000000000000000000000000000000000000000000000000000000000000001";
     let mut other: Json = serde_json::from_str(&ready()).unwrap();
     for (catalog, release, older) in [
-        (
-            json!(CATALOG_DIGEST.replace('1', "2")),
-            json!("2.0.9"),
-            Older::Home,
-        ),
-        (
-            json!(CATALOG_DIGEST.replace('1', "2")),
-            json!("2.1.0-rc.1"),
-            Older::Home,
-        ),
-        (
-            json!(CATALOG_DIGEST.replace('1', "2")),
-            json!("3.0.0"),
-            Older::Host,
-        ),
-        (
-            json!(CATALOG_DIGEST.replace('1', "2")),
-            json!("2.1.0+build"),
-            Older::Unknown,
-        ),
-        (
-            json!(CATALOG_DIGEST.replace('1', "2")),
-            json!("0.0.0"),
-            Older::Unknown,
-        ),
-        (
-            json!(CATALOG_DIGEST.replace('1', "2")),
-            json!("new"),
-            Older::Unknown,
-        ),
+        (json!(ANOTHER), json!("2.0.9"), Older::Home),
+        (json!(ANOTHER), json!("2.1.0-rc.1"), Older::Home),
+        (json!(ANOTHER), json!("3.0.0"), Older::Host),
+        (json!(ANOTHER), json!("2.1.0+build"), Older::Unknown),
+        (json!(ANOTHER), json!("0.0.0"), Older::Unknown),
+        (json!(ANOTHER), json!("new"), Older::Unknown),
         (
             json!(CATALOG_DIGEST.to_uppercase()),
             json!("2.1.0"),
@@ -375,12 +352,12 @@ fn a_reconnect_repeats_and_resumes() {
     sync.text(r#"{"t":"ev","id":1,"seq":3,"data":{}}"#, 1);
     sync.text(r#"{"t":"ev","id":2,"seq":7,"data":{}}"#, 1);
     sync.call(Owner::App(2), call("message.send"));
-    sync.call(Owner::App(3), call("run.start"));
+    sync.call(Owner::Host(3), call("vault.authorize"));
     let out = reopened(&mut sync, 100);
     // One that is made once is over, and is never made again.
     let [
         Out::Answer {
-            to: Owner::App(3),
+            to: Owner::Host(3),
             answer: Err(why),
         },
         Out::State(State::Lost),

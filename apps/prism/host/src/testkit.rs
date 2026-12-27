@@ -16,11 +16,10 @@ use prima::identity::grammar::{Address, Home};
 use prima::identity::sign_in::{Purpose, Request, fragment};
 use prima::identity::{Change, Entry, Identifier, Key, Signature as LogSignature, Signer};
 use prima::json::Value;
-use prima::op::{Lane, OpName, Replay};
+use prima::op::OpName;
 use prima::task::BoxFuture;
 use prima::{AthanorId, PersonId, Secret};
 
-use crate::catalog::{Catalog, Operation, Stream};
 use crate::keys::{
     Attended, CardFace, ConfirmRecord, Holder, HolderError, HolderKind, HolderState, Presence,
     PresenceError, PresenceKind, PublicKey, Signature, Unattended,
@@ -79,58 +78,8 @@ impl Draw for FakeDraw {
     }
 }
 
-/// A catalog as it is once the `canvas` family is in it: an operation the
-/// application may call, one that goes over HTTP, and the two streams that
-/// cover a thread. The rest of it is the generated one's kind of names.
-pub const CATALOG: Catalog = Catalog::of(CATALOG_DIGEST, OPERATIONS, STREAMS);
-
-/// The digest a home says that is on `CATALOG`.
-pub const CATALOG_DIGEST: &str =
-    "sha256:0000000000000000000000000000000000000000000000000000000000000001";
-
-const fn operation(name: &'static str, kernel_only: bool, http: bool, replay: Replay) -> Operation {
-    Operation {
-        name,
-        kernel_only,
-        http,
-        replay,
-    }
-}
-
-const OPERATIONS: &[Operation] = &[
-    operation("canvas.asset", false, true, Replay::Safe),
-    operation("canvas.read", false, false, Replay::Safe),
-    operation("message.send", false, false, Replay::Keyed),
-    operation("shared_thread.list", false, false, Replay::Safe),
-    operation("shared_thread.remove", false, false, Replay::Safe),
-    operation("run.start", false, false, Replay::Never),
-    operation("system.settle", true, false, Replay::Keyed),
-    operation("vault.intake", true, false, Replay::Safe),
-    operation("vault.put", true, false, Replay::Keyed),
-];
-
-const STREAMS: &[Stream] = &[
-    Stream {
-        name: "canvas.changes",
-        kernel_only: false,
-        lane: Lane::Interactive,
-    },
-    Stream {
-        name: "canvas.presence",
-        kernel_only: false,
-        lane: Lane::Bulk,
-    },
-    Stream {
-        name: "system.cards",
-        kernel_only: true,
-        lane: Lane::System,
-    },
-    Stream {
-        name: "thread.events",
-        kernel_only: false,
-        lane: Lane::Interactive,
-    },
-];
+/// The digest a home says that is on the host's own catalog.
+pub use crate::generated::catalog::CATALOG_DIGEST;
 
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
