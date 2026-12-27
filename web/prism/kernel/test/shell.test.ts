@@ -96,24 +96,49 @@ test("a session's kernel reads its cards and mounts the application the home nam
   kernel.end();
 });
 
+/** What a home of another catalog says first. */
+const another = { t: "ready", activation: "act_1", ...BUILT, catalog: `sha256:${"0".repeat(64)}`, session_id: SESSION, session_expires: 1790000000000, app: "app1" };
+
 test("a home of another catalog is opened anew once, and asked for nothing", async () => {
   const kernel = await document_();
-  const another = { t: "ready", activation: "act_1", ...BUILT, catalog: `sha256:${"0".repeat(64)}`, session_id: SESSION, session_expires: 1790000000000, app: "app1" };
   kernel.home.last.heard.open();
   kernel.home.say(another);
   assert.deepEqual([kernel.left, kernel.home.last.closed], [["/"], true]);
   assert.deepEqual([kernel.frames(), kernel.home.sent.map(({ t }) => t)], [[], ["hello"]]);
   kernel.end();
+});
 
-  // The same page again, in the same tab: opening it once more would change nothing. It says which of the two is the older, and names neither where it cannot.
+test("a page that opening anew did not change says which is the older of it and its home, and neither where that cannot be told", async () => {
+  const kernel = await document_();
+  kernel.home.last.heard.open();
+  kernel.home.say(another);
+  kernel.end();
   const [homes, pages, neither] = ["Your CYFR is older than this page. Update it.", "This page is older than your CYFR. Reload it.", "This page and your CYFR do not match. Reload it."];
-  for (const [release, said] of [["1.9.9", homes], ["2.0.0-alpha.12", homes], ["2.0.1", pages], ["2.0.1-alpha.1", pages], ["10.0.0", pages], ["2.10.0", pages], ["2.0.0", neither]] as const) {
+  const says = async (page: string, release: unknown, said: string | undefined) => {
+    (globalThis as { CYFR_RELEASE?: string }).CYFR_RELEASE = page;
+    // In the same tab, which was left for this page once already.
     const again = await document_({ store: kernel.store });
     again.home.last.heard.open();
     again.home.say({ ...another, release });
-    assert.deepEqual([again.left, again.home.last.closed], [[], true], release);
-    assert.equal(again.status.textContent, said, release);
+    assert.deepEqual([again.left, again.home.last.closed], [[], true]);
+    assert.equal(again.status.textContent, said, `${page} hears ${release}`);
     again.end();
+  };
+  try {
+    for (const before of ["1.9.9", "2.0.0-0", "2.0.0-alpha.12", "2.0.0-zz", "2.0.0-zzz", "2.0.0-zz.1"]) await says("2.0.0", before, homes);
+    for (const after of ["2.0.1", "2.0.1-zz", "2.10.0", "10.0.0"]) await says("2.0.0", after, pages);
+    // What a release is and how two order is the release's own rule, which has one list for all who hold it.
+    const { versions } = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/release_manifest.json", import.meta.url), "utf8")) as { versions: { ascending: string[]; refused: string[] } };
+    for (const [at, release] of versions.ascending.entries()) {
+      await says(release, release, neither);
+      const next = versions.ascending[at + 1];
+      if (next) await says(next, release, homes), await says(release, next, pages);
+    }
+    // One that names no release, or none that can be read, is not said to be the older, and neither is the page.
+    for (const unread of [undefined, null, 2, {}, "2.0.0-01", "02.0.0", ...versions.refused]) await says("2.0.0", unread, neither), await says("dev", unread, neither);
+    await says("dev", "2.0.0", neither);
+  } finally {
+    (globalThis as { CYFR_RELEASE?: string }).CYFR_RELEASE = BUILT.release;
   }
 });
 

@@ -52,11 +52,17 @@ export interface Browser {
 /** The path each door is posted to. */
 const DOORS = { sign_in: "/auth/sign-in", setup: "/auth/setup", invite: "/auth/invite" };
 const REFUSED = "This link was not accepted.";
-/** This page's own release, which the build gives it, and one as text that orders as versions do: before a release comes what leads up to it. */
+/** This page's own release, which the build gives it. */
 declare const CYFR_RELEASE: string;
-const ordered = (version: unknown) => (String(version).includes("-") ? String(version) : `${version}-zz`);
-/** Which is the older of this page and a home of another catalog, which has `release`, and what helps. */
-const older = (release: unknown) => ["Your CYFR is older than this page. Update it.", "This page and your CYFR do not match. Reload it.", "This page is older than your CYFR. Reload it."][Math.sign(ordered(release).localeCompare(ordered(CYFR_RELEASE), "en", { numeric: true })) + 1];
+const VERSION = /^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}(-(0|[1-9]\d*|\d*[a-z-][\da-z-]*)(\.(0|[1-9]\d*|\d*[a-z-][\da-z-]*))*)?$/i;
+/** `version` as text that orders as SemVer does: each number after its length, any word after every number, and a release after all that leads up to it. Nothing where it is no version. */
+const ordered = (version: string) => VERSION.test(version) && version.replace(/^[^-]+$/, "$&-~").replace("-", ".").split(".").map((part) => (/\D/.test(part) ? "\uffff" : String.fromCharCode(part.length)) + part).join("\0");
+/** Which is the older of this page and a home of another catalog, which has `release`, and what helps. Neither, where that cannot be told. */
+function older(release: unknown): string {
+  const [home, page] = [ordered(String(release)), ordered(CYFR_RELEASE)];
+  if (!home || !page || home === page) return "This page and your CYFR do not match. Reload it.";
+  return home < page ? "Your CYFR is older than this page. Update it." : "This page is older than your CYFR. Reload it.";
+}
 /** Whether `text` spells 32 bytes, as a device's ticket and an invitation's code do. */
 const isKey = (text: string) => text.length === 43 && fromBase64Url(text)?.length === 32;
 

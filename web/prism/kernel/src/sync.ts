@@ -9,7 +9,7 @@
 // gave. A socket that closes or falls silent is opened again, and what was
 // asked is asked again as it was, lane 0 first.
 
-import { utf8 } from "./bytes.ts";
+import { parsed, utf8 } from "./bytes.ts";
 import { CATALOG_DIGEST } from "./gen/catalog_digest.ts";
 import { count, isObject, place } from "./wire/port.ts";
 import { type Call, type Rejection, readRejection, uuidv7 } from "./wire/rejection.ts";
@@ -53,9 +53,9 @@ interface Asked {
 interface Stream {
   stream: string;
   args: unknown;
-  cursor?: Seq;
+  cursor: Seq | undefined;
   /** What the home may still send on lane 1 or 2. Lane 0 has none and needs none. */
-  credit?: number;
+  credit: number | undefined;
   on: Listener;
 }
 
@@ -182,9 +182,7 @@ export class Sync {
   sub(stream: string, args: unknown, on: Listener, credit?: number, cursor?: Seq): number | undefined {
     const id = this.#next++;
     if (!written({ t: "sub", id, stream, args, cursor: "18446744073709551615", credit: CREDIT })) return undefined;
-    const held: Stream = { stream, args, on };
-    if (credit !== undefined) held.credit = Math.min(credit, CREDIT);
-    if (cursor !== undefined) held.cursor = cursor;
+    const held: Stream = { stream, args, cursor, credit: credit === undefined ? undefined : Math.min(credit, CREDIT), on };
     this.#streams.set(id, held);
     if (this.#ready) this.#subscribe(id, held);
     return id;
@@ -271,16 +269,11 @@ export class Sync {
   }
 
   #subscribe(id: number, { stream, args, cursor, credit }: Stream): void {
-    this.#send({ t: "sub", id, stream, args, ...(cursor === undefined ? {} : { cursor }), ...(credit === undefined ? {} : { credit }) });
+    this.#send({ t: "sub", id, stream, args, cursor, credit });
   }
 
   #read(text: string): void {
-    let frame: unknown;
-    try {
-      frame = JSON.parse(text);
-    } catch {
-      return;
-    }
+    const frame = parsed(text);
     if (!isObject(frame)) return;
     const id = typeof frame.id === "number" ? frame.id : -1;
     switch (frame.t) {
@@ -332,9 +325,8 @@ export class Sync {
       }
       case "end": {
         const stream = this.#streams.get(id);
-        if (!stream) return;
         this.#streams.delete(id);
-        stream.on.end(typeof frame.reason === "string" ? frame.reason : "ended");
+        stream?.on.end(typeof frame.reason === "string" ? frame.reason : "ended");
         return;
       }
       case "ret": {
