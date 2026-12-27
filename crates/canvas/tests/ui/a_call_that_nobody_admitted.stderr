@@ -1,0 +1,31 @@
+error[E0308]: mismatched types
+  --> tests/ui/a_call_that_nobody_admitted.rs:11:26
+   |
+11 |     let _ = canvas.apply(batch).await;
+   |                    ----- ^^^^^ expected `Admitted<CanvasApply>`, found `CanvasApplyArgs`
+   |                    |
+   |                    arguments to this method are incorrect
+   |
+   = note: expected struct `sanctum::gate::Admitted<CanvasApply>`
+              found struct `CanvasApplyArgs`
+note: method defined here
+  --> src/gen/canvas.rs
+   |
+   |         fn apply(
+   |            ^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/a_call_that_nobody_admitted.rs:12:24
+   |
+12 |     let _ = canvas.act(act).await;
+   |                    --- ^^^ expected `Admitted<CanvasAct>`, found `CanvasActArgs`
+   |                    |
+   |                    arguments to this method are incorrect
+   |
+   = note: expected struct `sanctum::gate::Admitted<CanvasAct>`
+              found struct `CanvasActArgs`
+note: method defined here
+  --> src/gen/canvas.rs
+   |
+   |         fn act(
+   |            ^^^

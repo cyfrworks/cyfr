@@ -1,0 +1,285 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+//! What a canvas holds a copy of, and who may read a piece of it.
+
+use prima::ThreadRef;
+use sanctum::Caller;
+use serde_json::{Value as Json, json};
+
+use super::support::*;
+
+const PIECE: usize = 131_072;
+
+/// A file of `tests/fixtures/canvas_assets`.
+fn fixture(name: &str) -> Vec<u8> {
+    let folder = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/canvas_assets/"
+    );
+    std::fs::read(format!("{folder}{name}")).unwrap()
+}
+
+/// A picture that is `size` bytes long.
+fn long_png(size: usize) -> Vec<u8> {
+    let mut bytes = png(64, 64);
+    bytes.resize(size, 7);
+    bytes
+}
+
+fn bring(asset: &str, file: &str, seen: u64) -> Json {
+    json!({ "bring": { "asset": asset, "file": file, "seen": seen } })
+}
+
+fn image(node: &str, asset: &str) -> Json {
+    json!({ "add": { "node": node, "is": { "image": { "asset": asset, "says": "It" } } } })
+}
+
+/// Has `caller` bring `bytes` into `thread` as the image `node`, and answers
+/// its hash.
+async fn brings(
+    home: &Home,
+    caller: &Caller,
+    thread: ThreadRef,
+    node: &str,
+    bytes: Vec<u8>,
+) -> Json {
+    let path = format!("data/{node}.png");
+    let seen = home.writes(caller, &path, bytes).await;
+    home.draws(
+        caller,
+        thread,
+        json!([bring(node, &path, seen.0), image(node, node)]),
+    )
+    .await;
+    let read = home
+        .read(
+            caller,
+            json!({ "thread": thread, "of": { "nodes": [node] } }),
+        )
+        .await;
+    read.is("canvas")["assets"][0]["blob"].clone()
+}
+
+async fn piece(
+    home: &Home,
+    caller: &Caller,
+    thread: ThreadRef,
+    blob: &Json,
+    from: Option<u64>,
+) -> Came {
+    let mut args = json!({ "thread": thread, "blob": blob });
+    if let Some(from) = from {
+        args["from"] = json!(from);
+    }
+    home.asset(caller, args).await
+}
+
+#[tokio::test]
+async fn the_largest_asset_is_read_a_piece_at_a_time_and_is_what_was_brought() {
+    let home = Home::new().await;
+    let bytes = long_png(20_000_000);
+    let blob = brings(&home, &home.alice, home.shared, "p", bytes.clone()).await;
+    let (mut whole, mut from) = (Vec::new(), None);
+    loop {
+        let piece = piece(&home, &home.bob, home.shared, &blob, from)
+            .await
+            .is("piece");
+        assert_eq!(
+            (&piece["media"], &piece["size"]),
+            (&json!("png"), &json!(bytes.len()))
+        );
+        let text = piece["base64"].as_str().unwrap();
+        assert!(text.len() <= 174_764);
+        whole.extend(prima::b64::decode(text).unwrap());
+        from = piece.get("next").map(|it| it.as_u64().unwrap());
+        if from.is_none() {
+            break;
+        }
+    }
+    assert!(whole == bytes);
+    let past = bytes.len().next_multiple_of(PIECE);
+    for from in [1, PIECE - 1, bytes.len(), past] {
+        assert_eq!(
+            piece(&home, &home.bob, home.shared, &blob, Some(from as u64))
+                .await
+                .refused(),
+            "asset_piece_unknown"
+        );
+    }
+}
+
+/// A hash is a name and not a right.
+#[tokio::test]
+async fn a_blob_is_read_where_a_canvas_holds_it_and_by_who_sits_there() {
+    let home = Home::new().await;
+    let blob = brings(&home, &home.alice, home.pair, "p", png(8, 8)).await;
+    piece(&home, &home.bob, home.pair, &blob, None)
+        .await
+        .is("piece");
+    // Not by its hash in a thread that does not hold it, nor by a stranger.
+    assert_eq!(
+        piece(&home, &home.bob, home.shared, &blob, None)
+            .await
+            .refused(),
+        "not_found"
+    );
+    assert_eq!(
+        piece(&home, &home.alice, home.own, &blob, None)
+            .await
+            .refused(),
+        "not_found"
+    );
+    assert_eq!(
+        piece(&home, &home.carol, home.pair, &blob, None)
+            .await
+            .refused(),
+        "not_found"
+    );
+    let turn = home.turn(&home.alice, 1, home.own, Some(home.pair));
+    assert_eq!(
+        piece(&home, &turn, home.pair, &blob, None).await.refused(),
+        "not_offered_here"
+    );
+    home.unseats(home.pair, &home.bob).await;
+    assert_eq!(
+        piece(&home, &home.bob, home.pair, &blob, None)
+            .await
+            .refused(),
+        "not_found"
+    );
+    piece(&home, &home.alice, home.pair, &blob, None)
+        .await
+        .is("piece");
+}
+
+/// It is let go of once no node names it and no undo that is kept could
+/// bring it back.
+#[tokio::test]
+async fn an_asset_is_held_for_as_long_as_it_can_be_shown() {
+    let home = Home::new().await;
+    let blob = brings(&home, &home.alice, home.own, "p", png(8, 8)).await;
+    // Neither a change of the file nor its going is one of the canvas.
+    home.writes(&home.alice, "data/p.png", png(9, 9)).await;
+    home.draws(&home.alice, home.own, json!([{ "remove": "p" }]))
+        .await;
+    piece(&home, &home.alice, home.own, &blob, None)
+        .await
+        .is("piece");
+    home.draws(&home.alice, home.own, json!([{ "undo": 2 }]))
+        .await;
+    assert_eq!(
+        home.node(&home.alice, home.own, "p").await["is"]["image"]["asset"],
+        "p"
+    );
+    home.draws(
+        &home.alice,
+        home.own,
+        json!([{ "remove": "p" }, note("n", "x")]),
+    )
+    .await;
+    home.forgets(&home.alice, home.own).await;
+    home.draws(&home.alice, home.own, json!([text("n", "y")]))
+        .await;
+    assert_eq!(
+        piece(&home, &home.alice, home.own, &blob, None)
+            .await
+            .refused(),
+        "not_found"
+    );
+    // Its name is free again, for other bytes.
+    let other = brings(&home, &home.alice, home.own, "p", png(7, 7)).await;
+    assert_ne!(other, blob);
+}
+
+/// What a home finds in a file is what every client is told of it, and what
+/// `index.json` says beside the file.
+#[tokio::test]
+async fn a_model_is_told_by_its_facts_its_parts_and_its_movements() {
+    let home = Home::new().await;
+    let index: Json = serde_json::from_slice(&fixture("index.json")).unwrap();
+    let files = index["files"].as_array().unwrap();
+    for file in ["parts.glb", "moving.glb"] {
+        let expected = files.iter().find(|it| it["file"] == file).unwrap();
+        let name = expected["asset"]["asset"].as_str().unwrap();
+        let path = format!("data/{file}");
+        let seen = home.writes(&home.alice, &path, fixture(file)).await;
+        let (scene, model) = (
+            format!("{name}_yard"),
+            json!({ "model": { "asset": name } }),
+        );
+        let ops = json!([
+            { "add": { "node": scene, "is": { "scene": {} } } }, bring(name, &path, seen.0),
+            { "add": { "node": name, "at": { "inside": scene }, "is": model } },
+        ]);
+        home.draws(&home.alice, home.own, ops).await;
+        let of = json!({ "thread": home.own, "of": { "nodes": [name] } });
+        let read = home.read(&home.alice, of).await.is("canvas");
+        assert_eq!(read["assets"], json!([expected["asset"]]));
+        let parts = json!({ "thread": home.own, "of": { "parts": expected["asset"]["blob"] } });
+        let read = home.read(&home.alice, parts).await.is("parts");
+        let told = (&read["parts"], &read["plays"]);
+        assert_eq!(told, (&expected["parts"], &expected["plays"]));
+    }
+}
+
+#[tokio::test]
+async fn what_is_no_asset_and_what_changed_meanwhile_is_not_brought() {
+    let home = Home::new().await;
+    let seen = home
+        .writes(&home.alice, "data/x.glb", b"<html>".to_vec())
+        .await;
+    let ops =
+        |file: &str, seen: u64| batch(home.own, 0, json!([bring("x", file, seen), note("n", "x")]));
+    assert_eq!(
+        home.apply(&home.alice, ops("data/x.glb", seen.0))
+            .await
+            .refused(),
+        "asset_unknown"
+    );
+    assert_eq!(
+        home.apply(&home.alice, ops("data/x.glb", 9))
+            .await
+            .refused(),
+        "file_changed"
+    );
+    assert_eq!(
+        home.apply(&home.alice, ops("data/none.png", 1))
+            .await
+            .refused(),
+        "not_found"
+    );
+    // Another person's file is not there for her.
+    home.writes(&home.bob, "data/his.png", png(8, 8)).await;
+    assert_eq!(
+        home.apply(&home.alice, ops("data/his.png", 1))
+            .await
+            .refused(),
+        "not_found"
+    );
+    // It is written again between its copy and the commit.
+    let seen = home.writes(&home.alice, "data/p.png", png(8, 8)).await;
+    let anew = home.writes(&home.alice, "data/anew.png", png(9, 9)).await;
+    let own = home.athanor(&home.alice);
+    home.files
+        .is_written_anew(own, "data/p.png", "data/anew.png");
+    assert_eq!(anew, seen);
+    assert_eq!(
+        home.apply(&home.alice, ops("data/p.png", seen.0))
+            .await
+            .refused(),
+        "file_changed"
+    );
+    assert_eq!(home.revision(&home.alice, home.own).await, 0);
+    let large = vec![0; 20_000_001];
+    let over = home.writes(&home.alice, "data/large.png", large).await;
+    assert_eq!(
+        home.apply(&home.alice, ops("data/large.png", over.0))
+            .await
+            .refused(),
+        "asset_too_large"
+    );
+    home.apply(&home.alice, ops("data/p.png", seen.0))
+        .await
+        .is("applied");
+    assert_eq!(home.revision(&home.alice, home.own).await, 1);
+}

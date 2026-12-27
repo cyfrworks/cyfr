@@ -1,0 +1,457 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! `canvas.apply`: one batch. What needs no row is checked first, and every
+//! file it brings in is read, looked into and copied before anything is
+//! written. Then one transaction asks everything that counts again, and does
+//! it or says why not.
+
+use std::sync::Arc;
+
+use arca::{AthanorRead, BlobRef, Lane, Tx as _, WriteTx};
+use prima::canvas::NodeId;
+use prima::{AthanorId, CardId, Class, Reason, Refusal, Revision, ScopeId, ScopeSet, ThreadRef};
+use sanctum::cards::{Checked as Asking, Fact, Line, LineKind};
+use sanctum::{Admitted, Clearance, Execution, Repeat, Said, asking};
+
+use crate::commit::{ByHand, Drawn, Passage, commit_own, commit_shared};
+use crate::inspect::inspect;
+use crate::open::{Opened, look, open, own_of, reopen};
+use crate::ops::canvas::{Bring, Op};
+use crate::ops::{CanvasApply, CanvasApplyAnswer};
+use crate::rows::{self, Brought, load};
+use crate::scene::batch::{self, Done, Kept, Outcome, Writing};
+use crate::scene::check::{Checked, check};
+use crate::scene::doc::{Asset, By, Doc};
+use crate::scene::draft::News;
+use crate::scene::{disclose, refusals, sources};
+use crate::{Parts, answers};
+
+/// The most bytes one asset is.
+const MAX_ASSET: u64 = 20_000_000;
+/// How many of what is newer are told, and how many facts a card has.
+const TOLD: usize = 64;
+const FACTS: usize = 32;
+
+const TOO_LARGE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("asset_too_large"),
+    "One asset is at most 20 MB.",
+);
+const FILE_CHANGED: Refusal = Refusal::new(
+    Class::Stale,
+    Reason::new("file_changed"),
+    "A file this brings in was written again meanwhile. Look at it again.",
+);
+const INTERNAL: Refusal = Refusal::new(
+    Class::Internal,
+    Reason::new("canvas_unwritable"),
+    "Something went wrong.",
+);
+
+/// A file of the caller's own as it was found: what it is, and what whoever
+/// copies it draws on.
+struct Found {
+    bring: Bring,
+    blob: BlobRef,
+    drew_on: ScopeSet,
+}
+
+/// The same once it was looked into and copied.
+struct Copied {
+    asset: Asset,
+    path: String,
+    seen: Revision,
+    from: BlobRef,
+    /// What the file drew on, with whose it is.
+    drew_on: ScopeSet,
+    staged: Brought,
+}
+
+pub(crate) async fn apply(
+    parts: &Arc<Parts>,
+    call: Admitted<CanvasApply>,
+) -> Result<CanvasApplyAnswer, Refusal> {
+    let batch = check(call.args())?;
+    let call = Arc::new(call);
+    let copied = brings(parts, &call, &batch).await?;
+    let (parts, call) = (parts.clone(), call.clone());
+    let store = parts.store().clone();
+    store
+        .write(Lane::Normal, move |tx| {
+            draws(&parts, tx, &call, &batch, copied)
+        })
+        .await
+}
+
+/// A call that is made again under its key: what it was answered, for whoever
+/// a first call would be answered now.
+pub(crate) async fn repeat(
+    parts: &Arc<Parts>,
+    call: Repeat<CanvasApply>,
+) -> Result<CanvasApplyAnswer, Refusal> {
+    let (parts, store) = (parts.clone(), parts.store().clone());
+    let kept = store.read(move |tx| {
+        let thread = call.args().thread;
+        let own = reopen(&call, tx, &*parts.threads, thread)?;
+        answers::kept(&own, call.key(), thread)
+    });
+    kept.await?.ok_or(Repeat::<CanvasApply>::unanswerable())
+}
+
+/// Copies every file the batch brings in to where the thread's bytes are.
+async fn brings(
+    parts: &Arc<Parts>,
+    call: &Arc<Admitted<CanvasApply>>,
+    batch: &Checked,
+) -> Result<Vec<Copied>, Refusal> {
+    let wanted: Vec<Bring> = batch.brings().cloned().collect();
+    if wanted.is_empty() {
+        return Ok(Vec::new());
+    }
+    let thread = call.args().thread;
+    let (own, found) = {
+        let (parts, call) = (parts.clone(), call.clone());
+        let store = parts.store().clone();
+        let found = store.read(move |tx| {
+            // Whoever may not draw there reads nothing for it.
+            look(&call, tx, &*parts.threads, thread)?;
+            let grant = call.enter(tx)?;
+            let rows = tx.athanor(&grant);
+            let found = wanted.into_iter().map(|bring| {
+                let at = parts.files.at(&rows, &bring.file, Revision(bring.seen))?;
+                if at.size > MAX_ASSET {
+                    return Err(TOO_LARGE);
+                }
+                Ok(Found {
+                    bring,
+                    blob: at.blob,
+                    drew_on: at.drew_on,
+                })
+            });
+            let found: Result<Vec<_>, Refusal> = found.collect();
+            Ok::<_, Refusal>((own_of(tx, &grant)?, found?))
+        });
+        found.await?
+    };
+    let into = match thread {
+        ThreadRef::Own(_) => ScopeId::Athanor(own),
+        ThreadRef::Shared(shared) => ScopeId::Shared(shared),
+    };
+    let mut copied = Vec::new();
+    for file in found {
+        copied.push(copies(parts, own, into, file).await?);
+    }
+    Ok(copied)
+}
+
+/// Reads one file, looks into it and copies it, charged to whose it is.
+async fn copies(
+    parts: &Parts,
+    own: AthanorId,
+    into: ScopeId,
+    file: Found,
+) -> Result<Copied, Refusal> {
+    let Found {
+        bring,
+        blob,
+        mut drew_on,
+    } = file;
+    // One at a time holds a whole file, and takes what looking into it does.
+    let _held = parts.inspecting.acquire().await.map_err(|_| INTERNAL)?;
+    let bytes = parts.blobs.read(&blob).await?;
+    let read = inspect(&bytes)?;
+    let charge = parts.blobs.charge(own, blob.size).await?;
+    let staged = parts.blobs.stage(into, &charge, bytes).await?;
+    drew_on.insert(ScopeId::Athanor(own));
+    let (model, parts_of, plays) = read
+        .model
+        .map_or_else(Default::default, |it| (Some(it.facts), it.parts, it.plays));
+    let asset = Asset {
+        id: bring.asset.clone(),
+        blob: blob.digest,
+        media: read.media,
+        size: blob.size,
+        texture_bytes: read.texture_bytes,
+        edges: read.edges.map(|(w, h)| (w.into(), h.into())),
+        model,
+        parts: parts_of,
+        plays,
+        sources: ScopeSet::new(),
+    };
+    Ok(Copied {
+        asset,
+        path: bring.file,
+        seen: Revision(bring.seen),
+        from: blob,
+        drew_on,
+        staged: Brought {
+            asset: bring.asset,
+            staged,
+            charge,
+        },
+    })
+}
+
+/// Fails unless every file that was copied is still what its path has.
+fn are_still(parts: &Parts, rows: &AthanorRead<'_, '_>, copied: &[Copied]) -> Result<(), Refusal> {
+    for file in copied {
+        let at = parts.files.at(rows, &file.path, file.seen)?;
+        if at.blob.digest != file.from.digest {
+            return Err(FILE_CHANGED);
+        }
+    }
+    Ok(())
+}
+
+fn draws(
+    parts: &Parts,
+    tx: &WriteTx<'_>,
+    call: &Admitted<CanvasApply>,
+    batch: &Checked,
+    copied: Vec<Copied>,
+) -> Result<CanvasApplyAnswer, Refusal> {
+    let thread = call.args().thread;
+    let opened = open(call, tx, &*parts.threads, thread)?;
+    let grant = call.enter(tx)?;
+    are_still(parts, &tx.read_athanor(&grant), &copied)?;
+    let answer = match &opened {
+        Opened::Own(rows, ..) => {
+            let id = thread.to_string();
+            let held = (load(rows, &id, true)?, kept(rows, &id, batch)?);
+            drawn(parts, tx, call, batch, (&opened, held, copied))?
+        }
+        Opened::Shared(rows, ..) => {
+            let id = thread.to_string();
+            let held = (load(rows, &id, true)?, kept(rows, &id, batch)?);
+            drawn(parts, tx, call, batch, (&opened, held, copied))?
+        }
+    };
+    answers::keep(&tx.athanor(&grant), call.key(), thread, &answer)?;
+    Ok(answer)
+}
+
+/// What a batch that undoes is given to go by.
+fn kept(rows: &impl arca::ScopedRead, thread: &str, batch: &Checked) -> Result<Kept, Refusal> {
+    match batch.ops() {
+        [Op::Undo(undone)] => Ok(rows::kept(rows, thread, *undone)?),
+        _ => Ok(Kept::Unasked),
+    }
+}
+
+/// Does the batch to the canvas `opened` has, and writes it, or says what is
+/// newer, or asks.
+fn drawn<'x>(
+    parts: &Parts,
+    tx: &WriteTx<'x>,
+    call: &Admitted<CanvasApply>,
+    batch: &Checked,
+    (opened, (doc, kept), copied): (&Opened<'_, 'x>, (Doc, Kept), Vec<Copied>),
+) -> Result<CanvasApplyAnswer, Refusal> {
+    let person = call.person();
+    let is_turn = call.execution().is_some();
+    let by = if is_turn {
+        By::aqua(person)
+    } else {
+        By::hand(person)
+    };
+    // What a turn writes was written from all it had read. What a person
+    // chose to write was read for by nobody.
+    let read = call.read_scopes(tx)?;
+    let mut files = ScopeSet::new();
+    copied.iter().for_each(|file| files.absorb(&file.drew_on));
+    let shared = match opened {
+        Opened::Own(..) => None,
+        Opened::Shared(_, thread, _) => Some(ScopeId::Shared(*thread)),
+    };
+    // What is on a shared canvas was said there, or cleared for everyone
+    // there: it is of that thread and of nothing else from then on.
+    let writing = Writing {
+        by,
+        sources: shared.map_or_else(|| read.clone(), |it| ScopeSet::from_iter([it])),
+    };
+    let assets = copied.iter().map(|file| {
+        let mut sources = writing.sources.clone();
+        if shared.is_none() {
+            // A hand brings what the file drew on, and nothing of its own.
+            sources.absorb(&if is_turn {
+                file.drew_on.clone()
+            } else {
+                without(&file.drew_on, file.from.scope)
+            });
+        }
+        Asset {
+            sources,
+            ..file.asset.clone()
+        }
+    });
+    let assets: Vec<Asset> = assets.collect();
+    let outcome = batch::apply(doc, batch, writing, assets.clone(), kept)?;
+    let done = match outcome {
+        Outcome::Changed {
+            doc,
+            newer,
+            touched,
+        } => {
+            rows::sound(&doc)?;
+            let named = newer.iter().map(|it| it.node.clone());
+            draws_on(call, &doc, touched.into_iter().chain(named));
+            return Ok(CanvasApplyAnswer::Changed {
+                revision: doc.revision,
+                more: more(&newer),
+                newer: told(&newer),
+            });
+        }
+        Outcome::Done(done) => *done,
+    };
+    rows::sound(&done.doc)?;
+    let (replaced, revision) = (done.replaced.clone(), done.revision);
+    let from = drew_on(&done);
+    let shown = disclose::lines(batch, &done, &assets);
+    let brought = copied.into_iter().map(|it| it.staged).collect();
+    let drawn = Drawn::of(
+        &call.args().thread.to_string(),
+        batch,
+        done,
+        brought,
+        &shown,
+    );
+    match opened {
+        Opened::Own(rows, thread, _) => {
+            commit_own(rows, *thread, drawn)?;
+        }
+        Opened::Shared(rows, ..) => {
+            let passage = match ByHand::of(call) {
+                Some(hand) => Passage::Hand(hand),
+                None => {
+                    let mut read = read;
+                    read.absorb(&files);
+                    let said = said(tx, call, read, &drawn)?;
+                    match parts.sanctum.flow().clear(rows, &said)? {
+                        Clearance::Cleared(clear) => Passage::Cleared(clear),
+                        Clearance::Wider(widening) => {
+                            let facts = disclose::facts(&shown);
+                            let kind = LineKind::Aloud { widening };
+                            let card = asks(parts, tx, said, kind, facts)?;
+                            // They widen nothing the card did not show.
+                            from.iter()
+                                .chain(files.iter())
+                                .for_each(|it| call.drew_on(*it));
+                            return Ok(CanvasApplyAnswer::Asked { card });
+                        }
+                    }
+                }
+            };
+            commit_shared(rows, passage, drawn)?;
+        }
+    }
+    from.iter().for_each(|scope| call.drew_on(*scope));
+    Ok(CanvasApplyAnswer::Applied {
+        revision,
+        more: more(&replaced),
+        replaced: told(&replaced),
+    })
+}
+
+fn without(scopes: &ScopeSet, but: ScopeId) -> ScopeSet {
+    scopes.iter().copied().filter(|it| *it != but).collect()
+}
+
+/// What the answer of a batch that was done was worked out from: everything
+/// it touched, as it stood and as it stands.
+fn drew_on(done: &Done) -> ScopeSet {
+    let named = done.replaced.iter().map(|it| &it.node);
+    let mut from = sources::of(&done.doc, done.touched.iter().chain(named));
+    for was in done.doc.before().into_values().flatten() {
+        from.absorb(&was.sources);
+    }
+    from
+}
+
+/// Says that the answer of a turn draws on whatever is told of `told`.
+pub(crate) fn draws_on<O: prima::Operation>(
+    call: &Admitted<O>,
+    doc: &Doc,
+    told: impl IntoIterator<Item = NodeId>,
+) {
+    if call.execution().is_some() {
+        let told: Vec<NodeId> = told.into_iter().collect();
+        let from = sources::of(doc, &told);
+        from.iter().for_each(|scope| call.drew_on(*scope));
+    }
+}
+
+fn told(news: &[News]) -> Vec<crate::ops::canvas::Newer> {
+    news.iter().take(TOLD).map(News::wire).collect()
+}
+
+fn more(news: &[News]) -> u64 {
+    news.len().saturating_sub(TOLD) as u64
+}
+
+/// What the step that calls is about to put in front of others.
+fn said(
+    tx: &WriteTx<'_>,
+    call: &Admitted<CanvasApply>,
+    read_scopes: ScopeSet,
+    drawn: &Drawn,
+) -> Result<Said, Refusal> {
+    let Some(Execution::Run { attempt: fence, .. } | Execution::Turn { fence, .. }) =
+        call.execution()
+    else {
+        return Err(INTERNAL);
+    };
+    let own = own_of(tx, &call.enter(tx)?)?;
+    Ok(Said {
+        by: call.actor(),
+        fence,
+        manifest: asking::aqua(ScopeId::Athanor(own)),
+        read_scopes,
+        digest: drawn.digest().ok_or(INTERNAL)?,
+    })
+}
+
+/// Raises the one card the whole batch is asked about on, which shows all of
+/// it: one that cannot is not raised.
+fn asks(
+    parts: &Parts,
+    tx: &WriteTx<'_>,
+    said: Said,
+    kind: LineKind,
+    facts: Vec<Fact>,
+) -> Result<CardId, Refusal> {
+    let LineKind::Aloud { widening } = &kind else {
+        return Err(INTERNAL);
+    };
+    if facts.len() > FACTS {
+        return Err(refusals::DISCLOSURE_TOO_LONG);
+    }
+    // Another audience is another question.
+    let question = format!("{} {}", said.digest, widening.audience_rev.0);
+    let question = prima::digest::Digest::of(question.as_bytes());
+    let cards = parts.sanctum.cards();
+    let is_used_up = |number| cards.is_used_up(tx, said.by, said.fence, number);
+    let line = Line {
+        by: said.by,
+        fence: said.fence,
+        number: asking::number(question, is_used_up)?,
+        manifest: said.manifest,
+        entry: None,
+        digest: said.digest,
+        kind,
+        facts,
+    };
+    let why = match cards.check(tx, line) {
+        Ok(Asking::Asked(card)) => return Ok(card),
+        Ok(Asking::Refused(why)) | Err(why) => why,
+        // Whatever is allowed was cleared before.
+        Ok(Asking::Allowed(_)) => INTERNAL,
+    };
+    // Sanctum puts its own facts first, and what is left of the card did not
+    // hold the rest.
+    Err(if why.reason.as_str() == "line_not_shown" {
+        refusals::DISCLOSURE_TOO_LONG
+    } else {
+        why
+    })
+}

@@ -1,0 +1,31 @@
+error[E0308]: mismatched types
+  --> tests/ui/operations_as_they_came.rs:11:38
+   |
+11 |     let _ = commit_own(rows, thread, args.ops);
+   |             ----------               ^^^^^^^^ expected `Drawn`, found `Vec<Op>`
+   |             |
+   |             arguments to this function are incorrect
+   |
+   = note: expected struct `Drawn`
+              found struct `Vec<Op>`
+note: function defined here
+  --> src/commit.rs
+   |
+   | pub fn commit_own(
+   |        ^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/operations_as_they_came.rs:15:39
+   |
+15 |     let _ = commit_shared(rows, pass, args.ops);
+   |             -------------             ^^^^^^^^ expected `Drawn`, found `Vec<Op>`
+   |             |
+   |             arguments to this function are incorrect
+   |
+   = note: expected struct `Drawn`
+              found struct `Vec<Op>`
+note: function defined here
+  --> src/commit.rs
+   |
+   | pub fn commit_shared<'x>(
+   |        ^^^^^^^^^^^^^

@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What a person does with a control, and who hears of it.
+
+use arca::Lane;
+use prima::{Revision, ThreadRef};
+use sanctum::Caller;
+use serde_json::{Value as Json, json};
+
+use super::support::*;
+
+fn button(node: &str) -> Json {
+    json!({ "add": { "node": node, "is": { "button": { "label": "Ship it" } } } })
+}
+
+fn slider(node: &str, tells: bool) -> Json {
+    json!({ "add": { "node": node, "is": { "slider": { "label": "How far", "least": 0, "most": 10, "tells": tells } } } })
+}
+
+async fn act(home: &Home, caller: &Caller, thread: ThreadRef, node: &str, did: Json) -> Came {
+    let seen = home.node(caller, thread, node).await["face"].clone();
+    home.acts(
+        caller,
+        raw(&json!({ "thread": thread, "node": node, "seen": seen, "did": did })),
+    )
+    .await
+}
+
+/// What Alice's Aqua is owed of `revision`, taken as its wake does.
+async fn takes(home: &Home, revision: u64) -> Option<canvas::Told> {
+    let (canvas, own, athanor) = (
+        home.canvas.clone(),
+        own_id(home.own),
+        home.athanor(&home.alice),
+    );
+    let taken = home.sanctum.store().write(Lane::Normal, move |tx| {
+        let rows = tx.athanor(&arca::testkit::athanor(tx, athanor));
+        canvas.take_told(&rows, own, Revision(revision))
+    });
+    taken.await.unwrap()
+}
+
+#[tokio::test]
+async fn a_press_answers_what_was_on_the_screen() {
+    let home = Home::new().await;
+    home.draws(&home.alice, home.own, json!([button("b")]))
+        .await;
+    let seen = home.node(&home.alice, home.own, "b").await["face"].clone();
+    let press = |seen: &Json| {
+        raw(&json!({ "thread": home.own, "node": "b", "seen": seen, "did": { "pressed": {} } }))
+    };
+    let pressed = home.acts(&home.alice, press(&seen)).await.is("acted");
+    assert_eq!(pressed, json!({ "revision": 2, "told": true }));
+    // It says something else by now.
+    home.draws(
+        &home.alice,
+        home.own,
+        json!([{ "set": { "node": "b", "to": { "button": { "label": "Delete" } } } }]),
+    )
+    .await;
+    assert_eq!(
+        home.acts(&home.alice, press(&seen)).await.is("changed"),
+        json!({ "revision": 3 })
+    );
+    home.draws(
+        &home.alice,
+        home.own,
+        json!([{ "remove": "b" }, note("n", "x")]),
+    )
+    .await;
+    assert_eq!(
+        home.acts(&home.alice, press(&seen)).await.is("changed"),
+        json!({ "revision": 4 })
+    );
+    // Nothing of those was kept or told.
+    assert!(takes(&home, 2).await.is_some());
+    assert!(takes(&home, 3).await.is_none() && takes(&home, 4).await.is_none());
+}
+
+/// It says what the person read when they pressed it, whatever became of the
+/// control, and once.
+#[tokio::test]
+async fn what_is_told_is_what_was_read_and_is_told_once() {
+    let home = Home::new().await;
+    let turn = home.turn(&home.alice, 1, home.own, None);
+    home.apply(&turn, batch(home.own, 0, json!([button("b")])))
+        .await
+        .is("applied");
+    assert_eq!(
+        act(&home, &home.alice, home.own, "b", json!({ "pressed": {} }))
+            .await
+            .is("acted")["told"],
+        true
+    );
+    home.draws(&home.alice, home.own, json!([{ "remove": "b" }]))
+        .await;
+    for nth in 0..4 {
+        home.draws(
+            &home.alice,
+            home.own,
+            json!([note(&format!("n{nth}"), "x")]),
+        )
+        .await;
+    }
+    home.forgets(&home.alice, home.own).await;
+    let told = takes(&home, 2).await.unwrap();
+    assert_eq!(
+        (told.label.as_str(), told.kind.as_str(), &told.said),
+        ("Ship it", "button", &canvas::Said::Pressed)
+    );
+    // Its Aqua drew it, and what that had read is what is told.
+    assert_eq!(
+        (told.person, told.drawn_by, told.drawn_by_hand),
+        (person_of(&home.alice), person_of(&home.alice), false)
+    );
+    assert!(told.source_scopes.contains(&home.scope(&home.alice)));
+    assert!(takes(&home, 2).await.is_none());
+}
+
+#[tokio::test]
+async fn a_slider_writes_its_value_and_tells_where_it_says_so() {
+    let home = Home::new().await;
+    home.draws(
+        &home.alice,
+        home.own,
+        json!([slider("quiet", false), slider("loud", true)]),
+    )
+    .await;
+    let moved = act(&home, &home.alice, home.own, "quiet", json!({ "moved": 7 }))
+        .await
+        .is("acted");
+    assert_eq!(moved, json!({ "revision": 2, "told": false }));
+    let quiet = home.node(&home.alice, home.own, "quiet").await;
+    assert_eq!(
+        (&quiet["is"]["slider"]["value"], &quiet["acted"]),
+        (&json!(7), &json!({ "people": 1, "last": 2 }))
+    );
+    assert_eq!(
+        act(&home, &home.alice, home.own, "loud", json!({ "moved": 3 }))
+            .await
+            .is("acted")["told"],
+        true
+    );
+    assert!(takes(&home, 2).await.is_none() && takes(&home, 3).await.is_some());
+    // It is undone like any other write.
+    home.draws(&home.alice, home.own, json!([{ "undo": 2 }]))
+        .await;
+    assert_eq!(
+        home.node(&home.alice, home.own, "quiet").await["is"]["slider"].get("value"),
+        None
+    );
+    // One that is locked is moved by nobody.
+    home.draws(
+        &home.alice,
+        home.own,
+        json!([{ "set": { "node": "loud", "locked": true } }]),
+    )
+    .await;
+    act(&home, &home.alice, home.own, "loud", json!({ "moved": 4 }))
+        .await
+        .is("changed");
+    assert_eq!(
+        home.node(&home.alice, home.own, "loud").await["is"]["slider"]["value"],
+        3
+    );
+}
+
+/// A slider that moves a parameter is told in its unit and by its digits,
+/// and so from whatever those were written from.
+#[tokio::test]
+async fn what_a_slider_moves_is_told_from_what_that_was_written_from() {
+    let home = Home::new().await;
+    let turn = home.turn(&home.alice, 1, home.own, None);
+    let lent = home.scope(&home.bob);
+    home.drew_on(&turn, &[lent]);
+    let params = json!([{ "key": "gap", "value": 25, "decimals": 1, "unit": "mm" }]);
+    let model = json!({ "add": { "node": "m", "at": { "inside": "s" }, "is": { "model": {
+        "recipe": { "made_with": "g", "source": "" }, "params": params } } } });
+    let scene = json!({ "add": { "node": "s", "is": { "scene": {} } } });
+    let drawn = batch(home.own, 0, json!([scene, model]));
+    home.apply(&turn, drawn).await.is("applied");
+    let moves = json!({ "label": "Gap", "tells": true, "moves": { "node": "m", "param": "gap" } });
+    let slider = json!({ "add": { "node": "gap", "is": { "slider": moves } } });
+    home.draws(&home.alice, home.own, json!([slider])).await;
+    act(&home, &home.alice, home.own, "gap", json!({ "moved": 30 }))
+        .await
+        .is("acted");
+    let told = takes(&home, 3).await.unwrap();
+    let said = canvas::Said::Moved {
+        value: 30,
+        decimals: 1,
+        unit: "mm".to_owned(),
+    };
+    assert_eq!((&told.said, told.drawn_by_hand), (&said, true));
+    assert!(told.source_scopes.contains(&lent));
+}
+
+/// Nobody's Aqua is started by a press where others read: it stands on the
+/// node, attributed, and whoever is asked beside the thread reads it.
+#[tokio::test]
+async fn a_press_in_a_shared_thread_stands_and_wakes_nobody() {
+    let home = Home::new().await;
+    home.draws(
+        &home.alice,
+        home.shared,
+        json!([button("b"), slider("s", true)]),
+    )
+    .await;
+    // It rises with each record that somebody's Aqua is owed.
+    let owed = home.sanctum.store().signal(arca::Head::of(canvas::ACTED));
+    let before = *owed.borrow();
+    for caller in [&home.bob, &home.carol, &home.bob] {
+        let pressed = act(&home, caller, home.shared, "b", json!({ "pressed": {} })).await;
+        assert_eq!(pressed.is("acted")["told"], false);
+    }
+    assert_eq!(
+        act(&home, &home.bob, home.shared, "s", json!({ "moved": 1 }))
+            .await
+            .is("acted")["told"],
+        false
+    );
+    assert_eq!(*owed.borrow(), before);
+    home.draws(&home.alice, home.own, json!([button("b")]))
+        .await;
+    act(&home, &home.alice, home.own, "b", json!({ "pressed": {} }))
+        .await
+        .is("acted");
+    assert_ne!(*owed.borrow(), before);
+    let turn = home.turn(&home.alice, 1, home.own, Some(home.shared));
+    let acts = home
+        .read(
+            &turn,
+            json!({ "thread": home.shared, "of": { "acts": "b" } }),
+        )
+        .await
+        .is("acts");
+    let acts = acts["acts"].as_array().unwrap().clone();
+    let mut by: Vec<_> = acts
+        .iter()
+        .map(|it| (it["person"].clone(), it["revision"].clone()))
+        .collect();
+    by.sort_by_key(|it| it.1.as_u64());
+    assert_eq!(
+        by,
+        [
+            (json!(person_of(&home.carol)), json!(3)),
+            (json!(person_of(&home.bob)), json!(4))
+        ]
+    );
+    let b = home.node(&home.alice, home.shared, "b").await;
+    assert_eq!(b["acted"], json!({ "people": 2, "last": 4 }));
+    // Whoever pressed it did not draw it.
+    assert_eq!(b["by"]["person"], json!(person_of(&home.alice)));
+}
+
+#[tokio::test]
+async fn acts_go_with_their_control_and_come_back_with_it() {
+    let home = Home::new().await;
+    home.draws(&home.alice, home.own, json!([button("b")]))
+        .await;
+    act(&home, &home.alice, home.own, "b", json!({ "pressed": {} }))
+        .await
+        .is("acted");
+    let count = || async {
+        let acts = home
+            .read(
+                &home.alice,
+                json!({ "thread": home.own, "of": { "acts": "b" } }),
+            )
+            .await;
+        acts.is("acts")["acts"].as_array().unwrap().len()
+    };
+    assert_eq!(count().await, 1);
+    // A turn that read before does not remove what was used since.
+    let turn = home.turn(&home.alice, 1, home.own, None);
+    let removes = home
+        .apply(&turn, batch(home.own, 1, json!([{ "remove": "b" }])))
+        .await;
+    assert_eq!(removes.is("changed")["newer"][0]["what"], "acted");
+    home.draws(&home.alice, home.own, json!([{ "remove": "b" }]))
+        .await;
+    home.draws(&home.alice, home.own, json!([button("b")]))
+        .await;
+    // Another button of its name was used by nobody.
+    assert_eq!(
+        (
+            count().await,
+            home.node(&home.alice, home.own, "b").await.get("acted")
+        ),
+        (0, None)
+    );
+    home.draws(&home.alice, home.own, json!([{ "remove": "b" }]))
+        .await;
+    home.draws(&home.alice, home.own, json!([{ "undo": 3 }]))
+        .await;
+    assert_eq!(count().await, 1);
+}
+
+#[tokio::test]
+async fn an_act_is_kept_under_its_key_and_is_a_person_s_alone() {
+    let home = Home::new().await;
+    home.draws(&home.alice, home.own, json!([button("b")]))
+        .await;
+    let seen = home.node(&home.alice, home.own, "b").await["face"].clone();
+    let press = json!({ "thread": home.own, "node": "b", "seen": seen, "did": { "pressed": {} } });
+    let first = home.acts(&home.alice, keyed("k", &press)).await;
+    first.is("acted");
+    assert_eq!(home.acts(&home.alice, keyed("k", &press)).await, first);
+    assert_eq!(home.revision(&home.alice, home.own).await, 2);
+    let turn = home.turn(&home.alice, 1, home.own, None);
+    assert_eq!(
+        home.acts(&turn, raw(&press)).await.refused(),
+        "not_offered_here"
+    );
+    assert_eq!(
+        home.acts(&home.bob, raw(&press)).await.refused(),
+        "not_found"
+    );
+}
