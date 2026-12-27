@@ -85,6 +85,19 @@ test("a tincture asked for on a subject opens on it, and anew on another", async
   assert.deepEqual(opens().slice(3), [["close", "frm_2"], ["open", A, "tincture"]]);
 });
 
+test("what a desk has open on a subject is open on it again when the screen is a desk again", async () => {
+  const { kernel, made } = desk();
+  const subject = { kind: "file", id: "lisbon.png" } as const;
+  made.open(A, subject);
+  await settle();
+  for (const innerWidth of [400, 1200]) {
+    Object.assign(globalThis, { innerWidth });
+    made.resized();
+    await settle();
+  }
+  assert.deepEqual(kernel.frames.filter(([what]) => what !== "place"), [["open", A, "tincture", subject], ["close", "frm_1"], ["open", A, "tincture", subject]]);
+});
+
 test("a frame's verbs do what they say, each to its own frame", async () => {
   const { made, pane, wanted } = desk();
   made.open(A);

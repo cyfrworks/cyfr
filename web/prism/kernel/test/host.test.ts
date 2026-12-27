@@ -207,6 +207,15 @@ test("a file of a message's is saved as one of the person's own is: read of the 
   assert.deepEqual([name, bytes.type, [...new Uint8Array(await bytes.arrayBuffer())]], ["_plan.pdf", "application/octet-stream", [1, 2, 3, 4, 5]]);
 });
 
+test("a file of a message's that the home gives no name is no answer, and is not asked about", async () => {
+  for (const name of [undefined, 7, null]) {
+    const { bridge, told, answer, saved, bar } = bridged();
+    bridge.heard({ t: "host", id: 1, act: "download", arg: { kind: "attachment", thread: "thr_01a09fee-045b-770b-b745-a62792bb8798", message: "msg_1", index: 0 } });
+    await answer({ ok: { piece: { name, media_type: "x/y", size: 1, base64: "AQ==" } } });
+    assert.deepEqual([rets(told), saved, bar.hidden], [[[1, "unreadable_answer"]], [], true]);
+  }
+});
+
 test("a file is saved under a name that is letters alone, and one its person says no to is not read on", async (t) => {
   t.after(() => mock.restoreAll());
   for (const [path, name] of [["data/a b.txt", "a b.txt"], ["data/\u202egnp.exe", "_gnp.exe"], ["data/.bashrc", "_bashrc"], ["data/a\\b:c.", "a_b_c_"], ["data/x\n<b>", "x__b_"]] as const) {
@@ -257,7 +266,7 @@ test("what is no address of a page, no path and no text is refused before anyone
   const { bridge, told, sent, bar, copied } = bridged();
   const none: [string, unknown][] = [
     ...["javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "blob:https://a/b", "//a.example", "https://user:pass@a.example/", " https://a.example", "https://", "", 1, null, { url: "https://a.example" }].map((arg) => ["open_link", arg] as [string, unknown]),
-    ...["data/a", 1, { kind: "file", path: "" }, { kind: "file", path: "x".repeat(1025) }, { kind: "url", path: "https://a.example" }, { path: "data/a" }, { kind: "file", path: "data/a", name: "x.exe" }, { kind: "attachment", thread: "t", message: "m", index: 0 }, { kind: "attachment", thread: "thr_01a09fee-045b-770b-b745-a62792bb8798", message: "../m", index: 0 }, { kind: "attachment", thread: "thr_01a09fee-045b-770b-b745-a62792bb8798", message: "m", index: -1 }, { kind: "attachment", thread: "thr_01a09fee-045b-770b-b745-a62792bb8798", message: "m", index: 0, name: "x.exe" }].map((arg) => ["download", arg] as [string, unknown]),
+    ...["data/a", 1, { kind: "file", path: "" }, { kind: "file", path: "x".repeat(1025) }, { kind: "url", path: "https://a.example" }, { path: "data/a" }, { kind: "file", path: "data/a", name: "x.exe" }, { kind: "attachment", thread: "t", message: "m", index: 0 }, { kind: "attachment", thread: ["thr_01a09fee-045b-770b-b745-a62792bb8798"], message: "m", index: 0 }, { kind: "attachment", thread: "thr_01a09fee-045b-770b-b745-a62792bb8798", message: "../m", index: 0 }, { kind: "attachment", thread: "thr_01a09fee-045b-770b-b745-a62792bb8798", message: "m", index: -1 }, { kind: "attachment", thread: "thr_01a09fee-045b-770b-b745-a62792bb8798", message: "m", index: 0, name: "x.exe" }].map((arg) => ["download", arg] as [string, unknown]),
     ...["", 1, "x".repeat(64 * 1024 + 1), undefined].map((arg) => ["copy", arg] as [string, unknown]),
     ["paste", "x"],
   ];

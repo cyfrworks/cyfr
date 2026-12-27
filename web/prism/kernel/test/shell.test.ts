@@ -164,7 +164,16 @@ test("an open frame outlasts a reconnect of the same activation, and ends with a
   kernel.end();
 });
 
-const LIGHT = { mode: "light", accent: "rgb(31, 95, 209)", locale: "en-GB", time_zone: "Europe/Lisbon", safe_areas: { top: 0, right: 0, bottom: 0, left: 0 } } as const;
+const LIGHT = { mode: "light", accent: "#1f5fd1", locale: "en-GB", time_zone: "Europe/Lisbon", safe_areas: { top: 0, right: 0, bottom: 0, left: 0 } } as const;
+
+test("the accent a canvas is told is the one the kernel's own page is drawn in, spelled as the tincture wire takes one", () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+  const [, light, dark] = read("../src/kernel.css").match(/--accent: light-dark\((\S+), (\S+)\);/) ?? [];
+  assert.ok(light && dark);
+  for (const accent of [light, dark]) assert.match(accent, /^#[0-9a-f]{6}$/);
+  assert.ok(read("../src/main.ts").includes(`accent: dark.matches ? "${dark}" : "${light}"`));
+  assert.deepEqual([light, dark], [LIGHT.accent, "#8db3ff"]);
+});
 
 test("a canvas is told how this screen looks with its port and as it turns, which the home is never asked or told", async () => {
   const kernel = await document_();
@@ -192,7 +201,7 @@ test("a canvas is told how this screen looks with its port and as it turns, whic
   assert.deepEqual(shown, [{ ...canvas, appearance: LIGHT }, null]);
 
   // The screen turns dark: the canvas alone hears it, and keeps what else it was told.
-  const [dark, before] = [{ ...LIGHT, mode: "dark", accent: "rgb(141, 179, 255)" } as const, kernel.home.sent.length];
+  const [dark, before] = [{ ...LIGHT, mode: "dark", accent: "#8db3ff" } as const, kernel.home.sent.length];
   kernel.looks[0]?.(dark);
   await settle();
   const told = heard.map((said) => said.filter(({ on }) => on === "canvas"));

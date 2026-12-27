@@ -181,13 +181,14 @@ test("a tincture opens in a frame of the kernel's, at the page the home named", 
   bridge.heard({ t: "open_frame", id: 11, entry: "t:local.canvas", binding: { shared: "thr_01a09fee-045b-770b-b745-a62792bb8798" } });
   bridge.heard({ t: "open_frame", id: 12, entry: "t:local.canvas", binding: { thread: "thr_1" } });
   bridge.heard({ t: "open_frame", id: 8, entry: "t:local.canvas", binding: "thread" });
+  bridge.heard({ t: "open_frame", id: 13, entry: "t:local.canvas", binding: { thread: ["thr_01a09fee-045b-770b-b745-a62792bb8798"] } });
   assert.deepEqual(sent().slice(asked).map(({ op, args }) => [op, args]), [
     ["frame.open", { entry: "t:local.canvas", thread: "thr_01a09fee-045b-770b-b745-a62792bb8798" }],
     ["frame.open", { entry: "t:local.canvas", thread: "sth_01a09fee-045b-770b-b745-a62792bb8798" }],
   ]);
   for (const { id } of sent().slice(asked)) home.say({ t: "ret", id, refusal: { class: "unavailable", reason: "not_offered", message: "Not here yet.", stage: "handler" } });
   await settle();
-  assert.deepEqual(told.slice(2).map((message) => [(message as Json).id, (message as Json).refusal.reason]).sort(), [[10, "malformed"], [11, "malformed"], [12, "malformed"], [5, "not_offered"], [6, "malformed"], [7, "malformed"], [8, "malformed"], [9, "not_offered"]]);
+  assert.deepEqual(told.slice(2).map((message) => [(message as Json).id, (message as Json).refusal.reason]).sort(), [[10, "malformed"], [11, "malformed"], [12, "malformed"], [13, "malformed"], [5, "not_offered"], [6, "malformed"], [7, "malformed"], [8, "malformed"], [9, "not_offered"]]);
 
   bridge.heard({ t: "place_frame", frame_id: FRAME, rect: { x: 10, y: 20, width: 300, height: 200 }, visible: true });
   bridge.heard({ t: "close_frame", frame_id: FRAME });

@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { automation, plain, run } from "../src/automation.ts";
+import { words } from "../src/catalog.ts";
 import { threadView } from "../src/thread-view.ts";
 import type { View } from "../src/dom.ts";
 import { el } from "../src/dom.ts";
@@ -351,6 +352,30 @@ test("a file of a message's is shown once it is asked for, as a picture or as it
   await press(1, "Save");
   assert.deepEqual(kernel.hosted, [["download", `${SHARED} m1 1`]]);
   view.end?.();
+});
+
+test("a crew member's tools are sent only where they were changed, and one who is added is given none unless some are named", async () => {
+  const member = (tools: string[]) => ({ name: "Ada", brain: { program: { name: "claude" } }, retired: false, revision: 3, shipped: false, text: "Be brief.", tools });
+  const changes = async (tools: string[], values: Json) => {
+    const { ground: on, kernel } = await ground({ "crew.list": { crew: { members: [member(tools)] } }, "crew.set": { set: { member: member(tools) } } });
+    const made = await shown(settings(on, "aqua"));
+    made.button("Change").click();
+    await fill(made, "Change Ada", values);
+    return kernel.asked("crew.set");
+  };
+  const [Tools, Text] = [words("crew.set").labels.tools as string, words("crew.set").labels.text as string];
+  const as = { name: "Ada", seen: 3, text: "Be brief.", retired: false };
+  assert.deepEqual(await changes(["file.read", "card.list"], { [Text]: "Be kind." }), [{ ...as, text: "Be kind." }]);
+  assert.deepEqual(await changes(["file.read", "card.list"], { [Tools]: "" }), [{ ...as, tools: [] }]);
+  assert.deepEqual(await changes(["file.read"], { [Tools]: "file.read, note.add" }), [{ ...as, tools: ["file.read", "note.add"] }]);
+  assert.deepEqual(await changes([], { [Text]: "Be kind." }), [{ ...as, text: "Be kind." }]);
+
+  const { ground: on, kernel } = await ground({ "crew.set": { set: { member: member([]) } } });
+  const made = await shown(settings(on, "aqua"));
+  const named = { [words("crew.set").labels.name as string]: "Bo", [Text]: "Help." };
+  await fill(made, "Add one to your crew", { ...named, [Tools]: " " });
+  await fill(made, "Add one to your crew", { ...named, [Tools]: "file.read note.add" });
+  assert.deepEqual(kernel.asked("crew.set"), [{ name: "Bo", text: "Help." }, { name: "Bo", text: "Help.", tools: ["file.read", "note.add"] }]);
 });
 
 test("a chat is listed by the name of its app, whichever it is, and one of the person's own choosing by what they called it", async () => {

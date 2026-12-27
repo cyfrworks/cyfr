@@ -7,8 +7,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import type { Ground } from "../src/parts.ts";
+import { People } from "../src/people.ts";
+import { Threads } from "../src/threads.ts";
 import { workspace } from "../src/workspace.ts";
 import { reads } from "../../kernel/test/stub-roster.ts";
+import { FakeKernel, refusal } from "./home.ts";
 import { type Page, page, settle } from "./page.ts";
 
 type Json = Record<string, any>;
@@ -156,6 +160,40 @@ test("in a hand the list of threads lies over the page while it is wanted, and h
   assert.deepEqual([list.classList.contains("open"), placed()?.visible, placed()?.covered, placed()?.posture], [true, false, [{ x: 0, y: 0, width: 300, height: 700 }], "hand"]);
   listeners.get("keydown")?.({ key: "Escape" });
   assert.deepEqual([list.classList.contains("open"), placed()?.visible, placed()?.covered], [false, true, []]);
+});
+
+test("a screen that turns out to be a desk draws what a desk has open, and one of the same posture opens nothing anew", async () => {
+  // A frame has no width until it is laid out, and the layout may be there before.
+  const { body, says, reading, posted, turns, listeners } = await opened(0);
+  const placed = [{ tincture: "t:local.board", placement: "tile", side: "right", share: 4000, order: 0, minimised: false }];
+  says({ t: "ev", id: reading()[0]?.id, seq: "1", data: { revision: 1, document: { version: 4, daily: "t:local.canvas", workspace: "t:local.canvas", postures: { desk: { tinctures: placed } } } } });
+  await turns();
+  const opens = () => posted.filter(({ t }) => t === "open_frame").map(({ entry }) => entry);
+  assert.deepEqual([opens(), body.classed("app").length], [[], 0]);
+  const resize = async (innerWidth: number) => (Object.assign(globalThis, { innerWidth }), listeners.get("resize")?.({}), turns());
+  await resize(1280);
+  await resize(1000);
+  assert.deepEqual([opens(), body.classed("app").length], [["t:local.board"], 1]);
+  // In a hand, what only the desk has is on no screen.
+  await resize(400);
+  assert.deepEqual([body.classed("app").length, posted.filter(({ t }) => t === "close_frame").length], [0, 1]);
+});
+
+test("the shared threads of a list that was read again since say nothing over the later one, nor does its own refusal", async () => {
+  for (const late of ["shared_thread.list", "thread.list"]) {
+    const waits: ((refusal: Error) => void)[] = [];
+    page();
+    const kernel = new FakeKernel({ "thread.list": { threads: { threads: [] } }, "shared_thread.list": { threads: { threads: [], more: false } } });
+    const settled = kernel.answers[late];
+    kernel.answers[late] = () => new Promise((_, no) => void waits.push(no));
+    const threads = new Threads({ kernel: kernel.as, people: new People(kernel.as) } as unknown as Ground, () => {});
+    const first = threads.read();
+    kernel.answers[late] = settled;
+    await threads.read();
+    waits[0]?.(refusal("busy", "Busy."));
+    await first;
+    assert.equal((threads.element as unknown as Page).classed("trouble")[0]?.textContent, "", late);
+  }
 });
 
 test("a home that lists no threads leaves today's to be said in, and says what it could not read", async () => {

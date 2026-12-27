@@ -38,6 +38,8 @@ export class Desk {
   #canvas: { key: string; at: HTMLElement; changed(): void } | undefined;
   /** What of the application's lies over the stage. */
   #over: HTMLElement | undefined;
+  /** The posture the slots were last made for. */
+  #drawn: Posture | undefined;
   /** How a window stands while it is moved, before the home hears of it. */
   #moving: { tincture: string; to: Placement } | undefined;
 
@@ -124,13 +126,16 @@ export class Desk {
 
   /** Makes the slots what the layout says, and opens and closes what they show. */
   #draw(): void {
+    const turned = this.#drawn !== this.posture;
+    this.#drawn = this.posture;
     const placed = this.#placed();
     const named = new Set(placed.map(({ tincture }) => tincture));
     for (const key of [...this.#slots.keys()]) {
       if (named.has(key)) continue;
       this.#slots.get(key)?.element.remove();
       this.#slots.delete(key);
-      this.#subjects.delete(key);
+      // One that is only not of this posture opens on the same again in its own.
+      if (!turned) this.#subjects.delete(key);
       this.frames.close(key);
     }
     for (const { tincture, minimised } of placed) {
@@ -149,6 +154,12 @@ export class Desk {
     }
     this.#canvas?.changed();
     this.place();
+  }
+
+  /** The screen is of another size. A desk and a hand each have tinctures of their own: where one became the other, what is open is made anew. */
+  resized(): void {
+    if (this.posture === this.#drawn) this.place();
+    else this.#draw();
   }
 
   /** Says where everything goes, as the screen is now. */

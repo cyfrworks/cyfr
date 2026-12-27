@@ -16,8 +16,6 @@ import { type Outcome, type Seq, type Sync, refused, unreadable } from "./sync.t
 import { type Saved, type ToApp, type ToKernel, count, isObject, readToKernel } from "./wire/port.ts";
 import type { Rejection } from "./wire/rejection.ts";
 
-const kept = () => refused("forbidden", "kernel_only", "Only your CYFR's own screen may do that.");
-
 /** What a bridge stands between. */
 export interface Between {
   sync: Sync;
@@ -55,7 +53,8 @@ export class Bridge {
     }
     switch (message.t) {
       case "op":
-        return this.#answer(message.id, mayCall(message.op) ? this.#on.calls.call(message.op, { ...message.args }, message.idem) : { refusal: kept() });
+        if (!mayCall(message.op)) return this.#answer(message.id, { refusal: refused("forbidden", "kernel_only", "Only your CYFR's own screen may do that.") });
+        return this.#answer(message.id, this.#on.calls.call(message.op, { ...message.args }, message.idem));
       case "sub":
         return this.#sub(message);
       case "unsub": {
@@ -161,7 +160,7 @@ export class Bridge {
       const { content = piece, revision = kind === "file" ? undefined : 0, next, size } = piece;
       const { text, base64 } = isObject(content) ? content : {};
       const bytes = typeof base64 === "string" ? fromBase64(base64) : text;
-      if ((typeof bytes !== "string" && !(bytes instanceof Uint8Array)) || !count(size) || !count(revision) || !(next === undefined || (count(next) && next > Number(from) && next <= size))) return { refusal: unreadable() };
+      if ((kind === "attachment" && typeof piece.name !== "string") || (typeof bytes !== "string" && !(bytes instanceof Uint8Array)) || !count(size) || !count(revision) || !(next === undefined || (count(next) && next > Number(from) && next <= size))) return { refusal: unreadable() };
       // This page holds all of it until it is saved.
       if (size > 64_000_000) return { refusal: refused("invalid_argument", "too_large", "That file is over 64 MB, more than this page saves.") };
       // Its own name, with nothing in it that a screen or a disk reads as more than letters.
@@ -170,8 +169,7 @@ export class Bridge {
       const refusal = from === 0 ? this.#busy() : undefined;
       if (refusal) return { refusal };
       if (from === 0 && !(await this.#asks(["Save ", el("strong", {}, name), `, ${Math.ceil(size / 1000)} kB?`], "Save"))) return { ok: { cancelled: {} } };
-      first ??= revision;
-      if (revision !== first) return { refusal: refused("conflict", "file_changed", "That file changed while it was read. Try again.") };
+      if (revision !== (first ??= revision)) return { refusal: refused("conflict", "file_changed", "That file changed while it was read. Try again.") };
       pieces.push(bytes as string);
       from = next;
     }

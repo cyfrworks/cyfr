@@ -10,8 +10,6 @@
   --line: light-dark(#d9d7d0, #383b41);
   --accent: light-dark(#1f5fd1, #8db3ff);
   --on-accent: light-dark(#ffffff, #10131a);
-  /* What a canvas is told the accent is: this, as it is drawn now. */
-  accent-color: var(--accent);
   font: 15px/1.45 system-ui, sans-serif;
 }
 html, body { height: 100%; margin: 0; }

@@ -70,7 +70,10 @@ export class Threads {
     try {
       const own = this.#ground.kernel.call("thread.list", { ...(this.#archived ? { archived: true } : {}), ...(on && this.#next ? { before: this.#next } : {}) });
       // A person's own are shown whatever became of the rest.
-      const kept = (error: unknown) => ((this.#trouble.textContent = why(error, "The threads you share could not be read.")), this.#shared);
+      const kept = (error: unknown) => {
+        if (reading === this.#reading) this.#trouble.textContent = why(error, "The threads you share could not be read.");
+        return this.#shared;
+      };
       const [{ threads }, sits] = await Promise.all([own, on ? this.#shared : this.#sits(this.#archived).catch(kept)]);
       if (reading !== this.#reading) return;
       this.#shared = sits;
@@ -78,6 +81,7 @@ export class Threads {
       this.#own = on ? [...this.#own, ...threads.threads] : threads.threads;
       this.#next = threads.next;
     } catch (error) {
+      if (reading !== this.#reading) return;
       this.#trouble.textContent = why(error, "Your threads could not be read.");
     }
     this.#draw();

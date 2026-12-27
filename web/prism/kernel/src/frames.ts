@@ -119,8 +119,7 @@ export class Frames {
   place(frameId: string, rect: Rect, visible: boolean, posture?: "desk" | "hand", covered?: Rect[]): void {
     const open = this.#open.get(frameId);
     if (!open) return;
-    const x = Math.max(0, rect.x);
-    const y = Math.max(0, rect.y);
+    const [x, y] = [Math.max(0, rect.x), Math.max(0, rect.y)];
     const width = Math.max(0, Math.min(rect.x + rect.width, this.#stage.clientWidth) - x);
     const height = Math.max(0, Math.min(rect.y + rect.height, this.#stage.clientHeight) - y);
     open.frame.hidden = !visible || width === 0 || height === 0;

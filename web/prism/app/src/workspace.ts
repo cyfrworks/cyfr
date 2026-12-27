@@ -174,9 +174,9 @@ export function workspace(port: MessagePort): void {
 
   addEventListener("resize", () => {
     drawer(false);
-    desk.place();
+    desk.resized();
   });
-  new ResizeObserver(() => desk.place()).observe(main);
+  new ResizeObserver(() => desk.resized()).observe(main);
   addEventListener("scroll", () => desk.place(), { capture: true, passive: true });
   addEventListener("keydown", (event) => void (event.key === "Escape" && drawer(false)));
 

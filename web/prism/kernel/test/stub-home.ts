@@ -46,6 +46,8 @@ export interface StubHome {
   opened: Opened[];
   /** Every text frame a kernel sent over `/sync`, in order. */
   heard: string[];
+  /** What each frame that is opened from here on is told as a canvas, where it is one. */
+  set canvas(told: Json | undefined);
   /** Every request under `/probe/` that reached the home or the account's pages: its address, whether a session's cookie came with it, and the status it was answered. */
   probes: { url: string; cookie: boolean; status?: number }[];
   /** Has something happen in a thread, today's where none is named: said by whomever, a card placed, a turn. */
@@ -213,6 +215,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const day = Math.floor(Date.now() / 86_400_000);
   /** The shared threads begun here, as `shared_thread.list` has them. */
   const sharedThreads: Json[] = [];
+  let canvas: Json | undefined;
   /** What each message carries, by its id. */
   const attached = new Map<string, Json[]>();
   /** The person's own threads, today's first. */
@@ -455,7 +458,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         if (!ENTRY.startsWith(args.entry)) return { refusal: refusal("not_found", "no_such_entry", "There is no such tincture.", "handler") };
         const frame = id("frm");
         frames.add(frame);
-        return { ok: { opened: { frame, entry: ENTRY, path: `/_t/${frame}/index.html`, title: "Weather Lookup" } } };
+        return { ok: { opened: { frame, entry: ENTRY, path: `/_t/${frame}/index.html`, title: "Weather Lookup", ...(canvas ? { canvas } : {}) } } };
       }
       default: {
         const ok = reads(op, args);
@@ -703,6 +706,9 @@ document.getElementById("sign").onclick = () => {
     opened,
     heard,
     probes,
+    set canvas(told: Json | undefined) {
+      canvas = told;
+    },
     say: (data, of) => void say(data, of),
     raise: (card) => raise(card).verdict,
     ticket() {

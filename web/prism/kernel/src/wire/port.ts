@@ -82,14 +82,15 @@ const only = (held: Held, ...names: string[]) => Object.keys(held).every((name) 
 const frameId = new RegExp(`^frm_${uuidv7}$`);
 const reagent = /^r:[a-z0-9][a-z0-9._-]*:[0-9A-Za-z][0-9A-Za-z.+-]*$/;
 
-export const isFrameId = (value: unknown): value is string => typeof value === "string" && frameId.test(value);
+const isId = (kind: RegExp, value: unknown): value is string => typeof value === "string" && kind.test(value);
+export const isFrameId = (value: unknown): value is string => isId(frameId, value);
 
 const thread = new RegExp(`^thr_${uuidv7}$`);
 const shared = new RegExp(`^sth_${uuidv7}$`);
 /** A thread named as the other kind is neither: whose it is decides who may read what is drawn of it. */
 function isBinding(value: unknown): value is FrameBinding {
   if (value === "tincture") return true;
-  return isObject(value) && Object.keys(value).length === 1 && (thread.test(String(value.thread)) || shared.test(String(value.shared)));
+  return isObject(value) && Object.keys(value).length === 1 && (isId(thread, value.thread) || isId(shared, value.shared));
 }
 
 function isRect(value: unknown): value is Rect {
@@ -150,7 +151,7 @@ function isLink(value: unknown): boolean {
   return url !== null && url.username === "" && url.password === "";
 }
 
-const isSaved = (arg: Held) => arg.kind === "file" ? only(arg, "kind", "path") && text(arg.path, 1024) : arg.kind === "attachment" && only(arg, "kind", "thread", "message", "index") && (thread.test(String(arg.thread)) || shared.test(String(arg.thread))) && item(arg.message) && count(arg.index);
+const isSaved = (arg: Held) => arg.kind === "file" ? only(arg, "kind", "path") && text(arg.path, 1024) : arg.kind === "attachment" && only(arg, "kind", "thread", "message", "index") && (isId(thread, arg.thread) || isId(shared, arg.thread)) && item(arg.message) && count(arg.index);
 
 /** What a change of a card sets. A card's parameters are whatever its canvas keeps there. */
 const isEdit = (set: Held) => only(set, "title", "text", "params") && [set.title, set.text].every((words) => words === undefined || typeof words === "string");
