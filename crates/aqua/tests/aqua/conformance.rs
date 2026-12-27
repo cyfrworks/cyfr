@@ -11,11 +11,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use aqua::ops::{
-    CardAct, CrewList, CrewSet, MessageSend, NoteAdd, NoteList, NoteRemove, ThreadCreate,
-    ThreadEvents, ThreadList, ThreadStop, ThreadUpdate,
+    CardAct, CrewList, CrewSet, MessageAttachment, MessageSend, MessageSendArgs, NoteAdd, NoteList,
+    NoteRemove, ThreadCreate, ThreadEvents, ThreadList, ThreadStop, ThreadUpdate,
 };
 use arca::AthanorRead;
-use prima::op::{CallerClass, Effect, ScopeClass, TurnApproval};
+use prima::op::{Bounded, CallerClass, Effect, ScopeClass, TurnApproval};
 use prima::testkit::contracts_json;
 use prima::{
     Catalog, Class, GateRejection, Generation, Ingress, OpDecl, Operation, PersonId, Plane,
@@ -241,6 +241,7 @@ async fn every_example_of_the_five_families_is_met_as_it_says_by_every_caller() 
     homes.operation::<ThreadCreate>().await;
     homes.operation::<ThreadUpdate>().await;
     homes.operation::<ThreadStop>().await;
+    homes.operation::<MessageAttachment>().await;
     homes.operation::<MessageSend>().await;
     homes.operation::<CrewList>().await;
     homes.operation::<CrewSet>().await;
@@ -275,7 +276,7 @@ async fn every_example_of_the_five_families_is_met_as_it_says_by_every_caller() 
 fn the_five_families_keep_to_their_ceiling_and_to_what_a_turn_and_a_chat_may_call() {
     let catalog = aqua::ops::declare(Catalog::default());
     let operations: Vec<_> = catalog.operations().collect();
-    assert_eq!(operations.len(), 11);
+    assert_eq!(operations.len(), 12);
     let named = |picked: &dyn Fn(&OpDecl) -> bool| -> BTreeSet<String> {
         let picked = operations.iter().filter(|decl| picked(decl));
         picked.map(|decl| decl.name.to_string()).collect()
@@ -316,10 +317,31 @@ fn the_five_families_keep_to_their_ceiling_and_to_what_a_turn_and_a_chat_may_cal
     // What reaches a thread that may be shared goes by the caller's seat.
     assert_eq!(
         named(&|decl| decl.scope == ScopeClass::Thread),
-        these(&["card.act", "message.send"])
+        these(&["card.act", "message.attachment", "message.send"])
     );
     assert_eq!(
         named(&|decl| decl.effect == Effect::Destructive),
         these(&["note.remove"])
     );
+}
+
+/// What does not fit a frame of `/sync` goes whole in the body of one call,
+/// and that spans 1 MiB at most: a message with all that may be attached to
+/// it does, under the longest names and with the longest body.
+#[test]
+fn the_largest_message_that_may_be_sent_fits_the_body_of_one_call() {
+    const CALL_BYTES: usize = 1024 * 1024;
+    const FRAME_BYTES: usize = 256 * 1024;
+    let calls = examples("message.send", "operations")["calls"].as_array();
+    let mut calls = calls.unwrap().iter();
+    let most = calls.find(|call| call["why"] == "every argument at its most");
+    let most = raw(&most.unwrap()["args"]);
+    let args: MessageSendArgs = serde_json::from_str(most.get()).unwrap();
+    assert!(args.check().is_ok());
+    let files = args.attachments.unwrap();
+    let sizes = files.iter().map(|file| file.base64.len());
+    assert_eq!(sizes.collect::<Vec<_>>(), [458_752; 2]);
+    assert_eq!(args.body.len(), 32_768);
+    let bytes = most.get().len();
+    assert!(FRAME_BYTES < bytes && bytes <= CALL_BYTES, "{bytes}");
 }

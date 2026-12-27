@@ -6,23 +6,32 @@
 
 use aqua_core::{MESSAGE_POSTED, MessagePosted, NewMessage};
 use arca::{
-    AthanorTx, Charge, HolderId, OutboxRecord, RecordKind, ScopedRead, ScopedTx, StagedBlob, Value,
+    AthanorTx, BlobRef, Charge, HolderId, OutboxRecord, RecordKind, ScopedRead, ScopedTx,
+    StagedBlob, Value,
 };
 use prima::{
-    Actor, MessageId, PersonId, Refusal, Revision, ScopeSet, SharedThreadId, StandingId, ThreadRef,
-    TurnId,
+    Actor, Class, MessageId, PersonId, Reason, Refusal, Revision, ScopeSet, SharedThreadId,
+    StandingId, ThreadRef, TurnId,
 };
 use sanctum::{Admitted, CallKey};
 
 use crate::ops::MessageSend;
 use crate::tables::{
-    ADD_ATTACHMENT, ADD_MESSAGE, ATTACHMENTS, AttachmentRow, Author, EVENTS, LAST_MESSAGES,
-    MESSAGE, MessageRow, SENT, integer, json, maybe,
+    ADD_ATTACHMENT, ADD_MESSAGE, ATTACHMENT, ATTACHMENTS, AttachmentRow, Author, EVENTS,
+    LAST_MESSAGES, MESSAGE, MessageRow, SENT, integer, json, maybe,
 };
 use crate::threads::{self, NO_THREAD, Threads};
 
 /// A message was committed, in the scope the record is of.
 pub const POSTED: RecordKind = RecordKind::new(MESSAGE_POSTED);
+
+/// What whoever asks for an attached file is told of one that is not there,
+/// whichever of its thread, its message and its place is wrong.
+pub(crate) const NO_ATTACHMENT: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("attachment_not_found"),
+    "There is no such attached file.",
+);
 
 /// The newest `limit` messages of `thread`, the newest first.
 pub(crate) fn latest(
@@ -47,6 +56,29 @@ pub(crate) fn attached(
 ) -> Result<Vec<AttachmentRow>, Refusal> {
     let id = message.to_string();
     Ok(rows.many(ATTACHMENTS, [("message", Value::Text(&id))])?)
+}
+
+/// The file attached at `index` to `message`, which is in `thread` itself, and
+/// where its bytes are.
+pub(crate) fn attachment(
+    rows: &impl ScopedRead,
+    thread: ThreadRef,
+    message: MessageId,
+    index: u64,
+) -> Result<(AttachmentRow, BlobRef), Refusal> {
+    let (thread, message) = (thread.to_string(), message.to_string());
+    let of = [
+        ("thread", Value::Text(&thread)),
+        ("message", Value::Text(&message)),
+        ("place", integer(index)),
+    ];
+    let file: AttachmentRow = rows.one(ATTACHMENT, of)?.ok_or(NO_ATTACHMENT)?;
+    let blob = BlobRef {
+        scope: rows.scope(),
+        digest: file.digest,
+        size: file.size,
+    };
+    Ok((file, blob))
 }
 
 /// Something to attach, staged before the transaction that says it.

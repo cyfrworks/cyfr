@@ -155,12 +155,16 @@ CREATE TABLE aqua_crew (
     kind TEXT NOT NULL CHECK (kind IN ('soul', 'rules', 'member', 'file')),
     revision INTEGER NOT NULL,
     retired INTEGER NOT NULL CHECK (retired IN (0, 1)),
+    -- Whether a release that ships it no more retired it, and not its person.
+    -- One that ships it again brings it back.
+    dropped INTEGER NOT NULL DEFAULT 0 CHECK (dropped IN (0, 1)),
     -- The digest of what it shipped with, while a release brought it.
     shipped TEXT,
     -- The newer revision a release brought beside one its person changed.
     offered INTEGER,
     at INTEGER NOT NULL,
-    PRIMARY KEY (athanor_id, name)
+    PRIMARY KEY (athanor_id, name),
+    CHECK (dropped = 0 OR retired = 1)
 ) STRICT, WITHOUT ROWID;
 
 -- What each was at every revision. None is ever changed.

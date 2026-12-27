@@ -10,9 +10,10 @@ use std::sync::Arc;
 use aqua::consumers::AthanorSeeder;
 use aqua::ops::{
     CardAct, CardActAnswer, CardHandlers, CrewHandlers, CrewList, CrewListAnswer, CrewSet,
-    CrewSetAnswer, MessageSendAnswer, NoteAdd, NoteAddAnswer, NoteHandlers, NoteList,
-    NoteListAnswer, NoteRemove, NoteRemoveAnswer, ThreadCreate, ThreadCreateAnswer, ThreadHandlers,
-    ThreadList, ThreadListAnswer, ThreadUpdate, ThreadUpdateAnswer,
+    CrewSetAnswer, MessageAttachment, MessageAttachmentAnswer, MessageHandlers, MessageSendAnswer,
+    NoteAdd, NoteAddAnswer, NoteHandlers, NoteList, NoteListAnswer, NoteRemove, NoteRemoveAnswer,
+    ThreadCreate, ThreadCreateAnswer, ThreadHandlers, ThreadList, ThreadListAnswer, ThreadUpdate,
+    ThreadUpdateAnswer,
 };
 use aqua::ports::{Capture, Fences, Packs};
 use aqua::testkit::{delivers, recovers};
@@ -22,13 +23,14 @@ use opus::testkit::Scripted;
 use opus::{PackSource as _, RunState};
 use prima::task::BoxFuture;
 use prima::{
-    AthanorId, CardId, Class, Operation, PersonId, Refusal, Revision, ScopeId, ScopeSet,
-    StandingId, ThreadRef, TurnId,
+    AthanorId, CardId, Class, MessageId, Operation, PersonId, Refusal, Revision, ScopeId, ScopeSet,
+    SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId,
 };
-use sanctum::testing::{self, NoQuota, athanor_of, people, person};
-use sanctum::{Admitted, StandingChange, StandingChanged};
+use sanctum::testing::{self, NoQuota, alice, athanor_of, bob, people, person};
+use sanctum::{Admitted, Caller, RawCall, StandingChange, StandingChanged};
 use serde_json::{Value, json};
 
+use super::live::{live, signs_in};
 use super::turns::{Home, calls, ended, home, lines, me, raw, says, turn};
 
 /// The call `O` of `args` as `who`, under `key`, as the Gate lets it in.
@@ -519,6 +521,205 @@ async fn what_is_attached_is_kept_with_its_message_and_told_of() {
     let said = json!({ "body": "And this", "attachments": [bad] });
     let refused = home.send(&person(me()), "k2", said).await.unwrap_err();
     assert_eq!(refused.class(), Class::InvalidArgument);
+}
+
+/// As many bytes as one attached file has at most.
+const LARGEST: usize = 458_752 / 4 * 3;
+/// The most of them one answer has.
+const PIECE: usize = 32 * 1024;
+
+/// A file of `size` bytes that are no text, as it is attached.
+fn attached(name: &str, size: usize) -> (Vec<u8>, Value) {
+    let bytes: Vec<u8> = (0..size).map(|at| (at % 251) as u8 | 0x80).collect();
+    let base64 = prima::b64::encode(&bytes);
+    let file = json!({ "name": name, "media_type": "image/png", "base64": base64 });
+    (bytes, file)
+}
+
+/// `who` says something in `thread`, or in their Daily one, with `files`.
+async fn attaches(
+    home: &Home,
+    who: &Caller,
+    thread: Option<ThreadRef>,
+    files: &[&Value],
+) -> (ThreadRef, MessageId) {
+    let mut said = json!({ "body": "See this", "attachments": files });
+    if let Some(thread) = thread {
+        said["thread"] = json!(thread);
+    }
+    let key = format!("attaches-{}", files.len());
+    let MessageSendAnswer::Sent {
+        thread, message, ..
+    } = home.send(who, &key, said).await.unwrap();
+    (thread, message)
+}
+
+type Piece = (Vec<u8>, Option<u64>, (String, String, u64));
+
+/// The piece from `from` of the file at `index` of a message, as `who` is
+/// answered it: its bytes, where the next begins, and what the file is.
+async fn piece(
+    home: &Home,
+    who: &Caller,
+    (thread, message, index): (ThreadRef, MessageId, u64),
+    from: Option<u64>,
+) -> Result<Piece, Refusal> {
+    let mut args = json!({ "thread": thread, "message": message, "index": index });
+    if let Some(from) = from {
+        args["from"] = json!(from);
+    }
+    let call = RawCall::new(serde_json::value::to_raw_value(&args).unwrap().into());
+    let call = home.sanctum.gate().admit::<MessageAttachment>(who, call);
+    let call = call.await.map_err(|why| why.refusal().clone())?;
+    let MessageAttachmentAnswer::Piece {
+        base64,
+        media_type,
+        name,
+        next,
+        size,
+    } = home.aqua.attachment(call).await?;
+    let bytes = prima::b64::decode(&base64).unwrap();
+    Ok((bytes, next, (name, media_type, size)))
+}
+
+/// Every piece of it, one after the other.
+async fn pieces(home: &Home, who: &Caller, of: (ThreadRef, MessageId, u64)) -> Vec<Piece> {
+    let mut read: Vec<Piece> = Vec::new();
+    loop {
+        let from = read.last().map(|(_, next, _)| next.unwrap());
+        let next = piece(home, who, of, from).await.unwrap();
+        let goes_on = next.1.is_some();
+        read.push(next);
+        if !goes_on {
+            return read;
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_attached_file_is_read_a_piece_at_a_time_and_is_what_was_sent() {
+    let home = home(Scripted::default().then(Ok(RunState::Running)));
+    let me = person(me());
+    let (large, first) = attached("photo.png", LARGEST);
+    let (whole, second) = attached("dot.png", PIECE);
+    let (thread, message) = attaches(&home, &me, None, &[&first, &second]).await;
+
+    let read = pieces(&home, &me, (thread, message, 0)).await;
+    let sizes: Vec<_> = read.iter().map(|(bytes, ..)| bytes.len()).collect();
+    assert_eq!(sizes, [[PIECE; 10].as_slice(), &[PIECE / 2]].concat());
+    for (at, (_, next, about)) in (1..).zip(&read) {
+        assert_eq!(*next, (at < 11).then_some(at * PIECE as u64));
+        let (name, media_type, size) = about;
+        assert_eq!((&**name, &**media_type), ("photo.png", "image/png"));
+        assert_eq!(*size, LARGEST as u64);
+    }
+    let read: Vec<u8> = read.into_iter().flat_map(|(bytes, ..)| bytes).collect();
+    assert!(read == large);
+
+    // The other is one piece to its very end, and nothing comes after it.
+    let read = pieces(&home, &me, (thread, message, 1)).await;
+    assert_eq!(read.len(), 1);
+    assert!(read[0].0 == whole && read[0].2.0 == "dot.png");
+
+    // A piece begins at the first byte, at the last, and at none past it.
+    let from = async |from| piece(&home, &me, (thread, message, 0), Some(from)).await;
+    assert!(from(0).await.unwrap().0 == large[..PIECE]);
+    let last = LARGEST as u64 - 1;
+    let (bytes, next, _) = from(last).await.unwrap();
+    assert_eq!((bytes.as_slice(), next), (&large[LARGEST - 1..], None));
+    for past in [last + 1, last + 2, 9_007_199_254_740_991] {
+        let why = from(past).await.unwrap_err();
+        assert_eq!(why.class, Class::InvalidArgument, "{past}");
+        assert_eq!(why.reason.as_str(), "piece_invalid");
+    }
+}
+
+/// Whichever of the thread, the message and the place is wrong, nobody is
+/// told which.
+#[tokio::test]
+async fn a_file_is_found_by_its_own_thread_message_and_place_and_by_nothing_else() {
+    let home = home(Scripted::default().then(Ok(RunState::Running)));
+    let [me, other, _] = people().seated.map(person);
+    let shared = ThreadRef::Shared(people().thread);
+    let pair = ThreadRef::Shared(people().pair);
+    let (_, file) = attached("a.png", 5);
+    let (own, mine) = attaches(&home, &me, None, &[&file]).await;
+    let (_, ours) = attaches(&home, &me, Some(shared), &[&file, &file]).await;
+    let made = json!({ "title": "Taxes" });
+    let ThreadCreateAnswer::Created { thread } =
+        op!(&home, ThreadHandlers::create, ThreadCreate, "t1", made);
+    let taxes = ThreadRef::Own(thread);
+
+    // What is said in a shared thread is read by whoever sits there.
+    for who in [&me, &other] {
+        let read = piece(&home, who, (shared, ours, 1), None).await;
+        assert_eq!(read.unwrap().0.len(), 5);
+    }
+    assert!(piece(&home, &me, (own, mine, 0), None).await.is_ok());
+
+    let never = ThreadRef::Own(ThreadId::mint(9, [9; 10]));
+    let nobodys = MessageId::mint(9, [9; 10]);
+    let missing = [
+        ("a place with nothing at it", &me, (own, mine, 1)),
+        ("a message of another thread", &me, (taxes, mine, 0)),
+        ("a message of a shared one", &me, (own, ours, 0)),
+        (
+            "a message of one's own in a shared one",
+            &me,
+            (shared, mine, 0),
+        ),
+        ("a message of another shared one", &me, (pair, ours, 0)),
+        ("a message that never was", &me, (own, nobodys, 0)),
+        ("a thread that never was", &me, (never, mine, 0)),
+        ("somebody else's thread", &other, (own, mine, 0)),
+    ];
+    for (wrong, who, of) in missing {
+        // Nor is it said by where a piece would begin.
+        for from in [None, Some(1_000)] {
+            let why = piece(&home, who, of, from).await.unwrap_err();
+            assert_eq!(why.class, Class::NotFound, "{wrong}");
+            assert_eq!(why.reason.as_str(), "attachment_not_found", "{wrong}");
+        }
+    }
+    // A shared thread one does not sit in is there for them no more than one
+    // that never was.
+    let outside = person(people().administrator);
+    let elsewhere = ThreadRef::Shared(SharedThreadId::mint(9, [9; 10]));
+    let theirs = piece(&home, &outside, (shared, ours, 0), None).await;
+    let theirs = theirs.unwrap_err();
+    assert_eq!(theirs.class, Class::NotFound);
+    let nowhere = piece(&home, &outside, (elsewhere, ours, 0), None).await;
+    assert_eq!(nowhere.unwrap_err(), theirs);
+}
+
+/// Their seat is asked for by what reads the file, and not only as their
+/// call comes in.
+#[tokio::test]
+async fn whoever_left_a_shared_thread_reads_no_file_of_it() {
+    let (home, _teller) = live(Scripted::default());
+    let (ann, _) = signs_in(&home, &alice()).await;
+    testing::let_in(&home.sanctum, &bob()).await;
+    let (bob, _) = signs_in(&home, &bob()).await;
+    let thread = SharedThreadId::mint(1, testing::numbered(7));
+    let seated = [ann.person().unwrap(), bob.person().unwrap()];
+    testing::sits(&home.sanctum, thread, &seated).await;
+    let (_, file) = attached("a.png", 5);
+    let thread = ThreadRef::Shared(thread);
+    let of = attaches(&home, &ann, Some(thread), &[&file]).await;
+    let of = (of.0, of.1, 0);
+    assert!(piece(&home, &bob, of, None).await.is_ok());
+
+    let args = json!({ "thread": of.0, "message": of.1, "index": 0 });
+    let call = RawCall::new(serde_json::value::to_raw_value(&args).unwrap().into());
+    let gate = home.sanctum.gate();
+    let call = gate.admit::<MessageAttachment>(&bob, call).await.unwrap();
+    testing::unseated(&home.sanctum, bob.person().unwrap()).await;
+    let why = home.aqua.attachment(call).await.map(drop).unwrap_err();
+    assert_eq!(why.class, Class::NotFound);
+    let why = piece(&home, &bob, of, None).await.unwrap_err();
+    assert_eq!(why.class, Class::NotFound);
+    // Whoever still sits there reads on.
+    assert!(piece(&home, &ann, of, None).await.is_ok());
 }
 
 /// Writes a record of `kind` in `me`'s athanor, as its owner would.
