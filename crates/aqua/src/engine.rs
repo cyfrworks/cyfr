@@ -585,15 +585,14 @@ impl Engine {
             let telling = brain::telling(request, open.unheard);
             let own =
                 |results: &[brain::Came]| results.iter().all(|it| mind.made.contains(&it.call));
-            // Whether it has by now what this step posts, and with that all
-            // its turn began with.
+            // Whether it took what this step posts, and with that all its
+            // turn began with. One it takes later, or holds from before,
+            // may yet not be taken: that it heard it is written once it
+            // answers or calls for it.
             let mut has_it = false;
             let told = match &telling.next {
                 // It was told this before whoever told it was gone.
-                _ if began.as_ref().is_some_and(|it| has(&it.held)) => {
-                    has_it = true;
-                    Ok(Vec::new())
-                }
+                _ if began.as_ref().is_some_and(|it| has(&it.held)) => Ok(Vec::new()),
                 _ if began.as_ref().is_some_and(|it| has(&it.uncertain)) => {
                     return failed(brain::NOT_KNOWN_TOLD);
                 }
@@ -632,8 +631,9 @@ impl Engine {
                             None => Vec::new(),
                         },
                     };
-                    has_it = true;
-                    mind.brain.post(post).await.map(|posted| vec![posted])
+                    let posted = mind.brain.post(post).await;
+                    has_it = matches!(posted, Ok(BrainPosted::Taken));
+                    posted.map(|posted| vec![posted])
                 }
             };
             match told {
@@ -1011,8 +1011,8 @@ impl Mind {
 struct Thinking {
     seq: u64,
     hearing: Hearing,
-    /// Whether the program has what this step posted, and that is still to
-    /// be written down: it took the post, or says that it holds it.
+    /// Whether the program took what this step posted, and that is still to
+    /// be written down.
     has_it: bool,
     /// What it came to, until that has landed.
     came: Option<Vec<TurnEvent>>,

@@ -571,8 +571,15 @@ impl Turns<'_, '_, '_> {
         let mut turn = self.turn(of.turn)?;
         for event in &events {
             match event {
-                // A program that answered has answered what it was told.
-                TurnEvent::BrainDone(BrainEnd::Said(_)) => turn.posts.clear(),
+                // A brain that answers, or calls for something, has heard
+                // all its turn began with, however it was told it.
+                TurnEvent::BrainDone(end @ (BrainEnd::Said(_) | BrainEnd::Asked)) => {
+                    turn.heard = turn.heard.max(turn.asked);
+                    // And one that answered has answered what it was told.
+                    if matches!(end, BrainEnd::Said(_)) {
+                        turn.posts.clear();
+                    }
+                }
                 // Nobody knows whether it was told this, and that is said
                 // by now: the step that would have told it is done.
                 TurnEvent::BrainDone(BrainEnd::Failed(why)) if *why == brain::NOT_KNOWN_TOLD => {
@@ -870,10 +877,11 @@ impl Turns<'_, '_, '_> {
         self.save(&turn)
     }
 
-    /// Writes down that the program that thinks for `of`'s turn has what
-    /// the turn posted to it, and with it all the turn began with: it took
-    /// the post, or says that it holds it. A post it did not take told it
-    /// nothing.
+    /// Writes down that the program that thinks for `of`'s turn took what
+    /// the turn posted to it, and with it all the turn began with. A post
+    /// it did not take told it nothing, and one it is to take later, or
+    /// holds from before, may yet not be taken: of those it is written once
+    /// the program answers or calls for something (`land`).
     pub(crate) fn note_heard(&self, of: &Open) -> Result<(), Refusal> {
         let mut turn = self.turn(of.turn)?;
         turn.heard = turn.asked;

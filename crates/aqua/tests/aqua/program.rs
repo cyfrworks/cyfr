@@ -685,3 +685,75 @@ async fn a_session_begun_in_place_of_one_that_is_gone_is_told_all_that_was_said(
     assert_eq!(before.len(), 3, "{before:?}");
     assert_eq!(before[0], "Your person said:\nAda lives in Paris");
 }
+
+/// A driver whose program takes the first it is posted only once its turn
+/// is over. Given it then, it takes it, or it does not.
+fn takes_the_first_later(
+    takes: bool,
+) -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static {
+    let (first, given) = (Mutex::new(Value::Null), Mutex::new(0));
+    move |told| {
+        if told["t"] != "post" {
+            return None;
+        }
+        let mut first = first.lock().unwrap();
+        if first.is_null() {
+            *first = told["id"].clone();
+        }
+        if *first != told["id"] {
+            return None;
+        }
+        let mut given = given.lock().unwrap();
+        *given += 1;
+        match *given {
+            1 => Some(vec![
+                json!({ "t": "later", "id": told["id"] }),
+                json!({ "t": "idle", "answered": [], "stop": "end_turn" }),
+            ]),
+            _ if takes => None,
+            _ => {
+                let no = "Claude Code takes nothing just now.";
+                Some(vec![FakeBrain::refuses(&told["id"], "skipped", no)])
+            }
+        }
+    }
+}
+
+/// What a program is to take later, it has not taken: given it once its
+/// turn is over, it does not take it, and the turn fails. It heard none of
+/// it, and is told it with what its person asks next.
+#[tokio::test]
+async fn what_a_program_was_to_take_later_and_did_not_is_told_with_what_is_asked_next() {
+    let (home, program, _service) = thinking(takes_the_first_later(false)).await;
+    let thread = home.say("k1", "And tidy up").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Failed");
+    home.say("k2", "Go on").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Answered");
+    let posts = program.heard("post");
+    assert_eq!(posts.len(), 3);
+    assert_eq!(posts[0]["id"], posts[1]["id"]);
+    assert_eq!(texts(&posts[2]["content"]), ["Go on"]);
+    let before = ["Your person said:\nAnd tidy up"];
+    assert_eq!(texts(&posts[2]["context"]), before);
+}
+
+/// What a program took later and answered, it has heard: it is told none
+/// of it again.
+#[tokio::test]
+async fn what_a_program_took_later_and_answered_is_not_told_to_it_again() {
+    let (home, program, _service) = thinking(takes_the_first_later(true)).await;
+    let thread = home.say("k1", "And tidy up").await;
+    home.carry().await;
+    let read = home.read(me(), thread).await;
+    let said: Vec<_> = read.iter().map(|(_, said)| said.as_str()).collect();
+    assert_eq!(said[1..], ["aqua: And tidy up", "Answered"]);
+    home.say("k2", "Go on").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Answered");
+    let posts = program.heard("post");
+    assert_eq!(posts.len(), 3);
+    assert_eq!(texts(&posts[2]["content"]), ["Go on"]);
+    assert_eq!(texts(&posts[2]["context"]), Vec::<String>::new());
+}
