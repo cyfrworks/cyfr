@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# test_seams.py against releases of the test's own: one as it should be, and
+# one for each thing that no release has, planted. Nothing is built.
+#
+# Usage: python3 -I tests/release-boot/test_seams_test.py
+
+import importlib.util
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+SCRIPT = HERE / "test_seams.py"
+# What is loaded below is the tree's, which a test leaves as it is.
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("test_seams", SCRIPT)
+seams = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(seams)
+
+MANIFEST = """{"kernel": {"document": "index.html", "script": "_k/aa.js"}, "sdk": {"script": "_k/bb.js"},
+ "app": {"root": "_app/cc/", "files": ["index.html"]}}"""
+
+
+class Release(unittest.TestCase):
+    def setUp(self):
+        self.scratch = tempfile.TemporaryDirectory(prefix="cyfr-test-seams-test.")
+        self.addCleanup(self.scratch.cleanup)
+        self.rel = pathlib.Path(self.scratch.name) / "rel"
+        prism = self.rel / "share/cyfr/prism"
+        for name in ("index.html", "_k/aa.js", "_k/bb.js", "_app/cc/index.html"):
+            (prism / name).parent.mkdir(parents=True, exist_ok=True)
+            (prism / name).write_text("")
+        (prism / "manifest.json").write_text(MANIFEST)
+        shutil.copytree(seams.ROOT / "seed", self.rel / "share/cyfr/seed",
+                        ignore=shutil.ignore_patterns("node_modules", "target"))
+        (self.rel / "bin").mkdir()
+        for name, (crate, usage) in seams.PROGRAMS.items():
+            (self.rel / "bin" / name).write_bytes(b"\x7fELF\0_RNv" + crate + b"4main\0" + usage + b"\0")
+
+    def audit(self):
+        ran = subprocess.run([sys.executable, "-I", str(SCRIPT), str(self.rel)], capture_output=True, text=True)
+        return ran.returncode, ran.stdout, ran.stderr
+
+    def refused(self, *why):
+        code, out, err = self.audit()
+        self.assertEqual((code, out), (1, ""), err)
+        self.assertEqual(len(err.splitlines()), len(why), err)
+        for one in why:
+            self.assertIn(one, err)
+
+    def plant(self, program, data):
+        with open(self.rel / "bin" / program, "ab") as file:
+            file.write(data)
+
+    def test_a_release_that_has_only_what_it_should_passes(self):
+        self.assertEqual(self.audit(), (0, "CYFR_TEST_SEAMS=ok\n", ""))
+
+    def test_a_file_that_is_no_releases_is_named_wherever_it_is(self):
+        (self.rel / "bin/cyfr-fixture").write_text("")
+        (self.rel / "share/cyfr/prism/_app/cc/probe.js").write_text("")
+        self.refused("it has bin/cyfr-fixture", "it has share/cyfr/prism/_app/cc/probe.js")
+
+    def test_a_program_that_is_not_there_is_missed(self):
+        (self.rel / "bin/cyfr-teller").unlink()
+        self.refused("it has no bin/cyfr-teller")
+
+    def test_a_test_double_is_found_by_its_module_and_by_what_it_says(self):
+        self.plant("cyfrd", b"_RNvNtCs_7sanctum7testing7neighbour\0")
+        self.plant("cyfr-teller", b"_ZN4arca7testkit7by_hand17h0E\0")
+        self.refused("cyfrd has functions of a `testing` module", "cyfr-teller has functions of a `testkit` module")
+
+    def test_a_double_whose_symbols_are_gone_is_found_by_what_it_says(self):
+        # One of Sanctum's own doubles says it, and no other source does.
+        said = b"the person's rows are written"
+        self.assertIn(said, seams.doubles_words())
+        self.plant("cyfrd", said)
+        self.refused("cyfrd says what only a test double does")
+
+    def test_a_program_that_names_the_fixture_is_refused(self):
+        self.plant("cyfrd", b"cyfr-fixture: ")
+        self.refused("cyfrd names cyfr-fixture")
+
+    def test_a_program_with_no_symbols_is_not_taken_for_a_clean_one(self):
+        (self.rel / "bin/cyfrd").write_bytes(b"\x7fELF\0" + seams.PROGRAMS["cyfrd"][1])
+        self.refused("cyfrd has no symbols")
+
+
+if __name__ == "__main__":
+    unittest.main()

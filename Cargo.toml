@@ -2,7 +2,7 @@
 # Copyright 2026 CYFR Works Inc.
 
 # The Rust workspace: cyfrd, cyfr-teller and every crate they are built
-# from, and the two development tools no shipped crate depends on.
+# from, and the three development tools no shipped crate depends on.
 #
 # The carried Rust under apps/, seed/ and tests/ (the WASM runner, the seed
 # reagents and the test guests) keeps its own manifests and lockfiles, and
@@ -17,6 +17,7 @@ members = [
     "crates/arca",
     "crates/bridges/telegram",
     "crates/compendium",
+    "crates/cyfr-fixture",
     "crates/cyfrd",
     "crates/emissary",
     "crates/opus",
