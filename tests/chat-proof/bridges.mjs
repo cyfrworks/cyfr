@@ -10,17 +10,23 @@ import { opened } from "../../scripts/v2/slice-proof/websocket.mjs";
 import { json } from "../../scripts/v2/slice-proof/asked.mjs";
 import { confirmed, destination, home, token, until } from "../teller-proof/home.mjs";
 
+const POLL_MS = 250;
+
 function telegram({ hosts, key, record }) {
   const queue = [];
+  let next = 1000;
+  let polls = 0;
   hosts.set("api.telegram.org", async (req, res, body) => {
     assert.ok(req.url.startsWith("/bot" + key + "/"));
     const args = JSON.parse(body);
     const answer = (result) => json(res, { ok: true, result });
     switch (req.url.split("/").at(-1)) {
       case "getUpdates": {
-        const next = () => queue.filter((it) => it.update_id >= (args.offset ?? 0));
-        if (!next().length) await sleep(250);
-        return answer(next());
+        polls++;
+        // Telegram discards updates acknowledged by a higher offset.
+        while (queue.length && queue[0].update_id < (args.offset ?? 0)) queue.shift();
+        if (!queue.length) await sleep(POLL_MS);
+        return answer(queue);
       }
       case "answerCallbackQuery":
         return answer(true);
@@ -32,16 +38,26 @@ function telegram({ hosts, key, record }) {
       default: assert.fail("unexpected Telegram method");
     }
   });
-  return ({ id, user, group, text, press }) => {
+  return async ({ id, user, group, text, press, inactive }) => {
     const chat = { id: user, type: group ? "group" : "private" };
     const from = { id: user, is_bot: false };
     const event = press ? { callback_query: { id: String(id), from, message: { chat }, data: press } }
       : { message: { message_id: id, chat, from, text } };
-    queue.push({ update_id: 1000 + queue.length, ...event });
+    // Let any outstanding long poll finish, then offer the message for
+    // three poll intervals. It expires at the stand-in before resumption.
+    if (inactive) await sleep(2 * POLL_MS);
+    const before = polls;
+    const update = { update_id: next++, ...event };
+    queue.push(update);
+    if (inactive) {
+      await sleep(3 * POLL_MS);
+      assert.equal(polls, before, "Telegram kept polling");
+      assert.ok(queue.pop() === update);
+    }
   };
 }
 
-function slack({ hosts, outside, key, second, record }) {
+function slack({ hosts, outside, key, second, record, track }) {
   let connection;
   let sequence = 0;
   const heard = new Set();
@@ -59,6 +75,7 @@ function slack({ hosts, outside, key, second, record }) {
   });
   outside.on("upgrade", (req, stream, first) => {
     if (req.headers.host !== "wss.slack.com") return;
+    track(stream);
     assert.equal(req.url, "/link/?ticket=offline");
     const socket = opened(req, stream, first, {
       heard: ({ envelope_id }) => heard.add(envelope_id),
@@ -67,8 +84,9 @@ function slack({ hosts, outside, key, second, record }) {
     socket.say({ type: "hello" });
     connection = socket;
   });
-  return async ({ id, user, group, text, press }) => {
-    const socket = await until("Slack Socket Mode", () => connection);
+  return async ({ id, user, group, text, press, inactive }) => {
+    const socket = inactive ? connection : await until("Slack Socket Mode", () => connection);
+    if (!socket) return;
     const channel = (group ? "C" : "D") + user;
     const person = "U" + user;
     const envelope_id = String(++sequence);
@@ -82,11 +100,11 @@ function slack({ hosts, outside, key, second, record }) {
       payload = { channel_id: channel, user_id: person, trigger_id: String(id), command: text, text: "" };
     }
     socket.say({ type, payload, envelope_id });
-    await until("Slack acknowledgement", () => heard.has(envelope_id));
+    if (!inactive) await until("Slack acknowledgement", () => heard.has(envelope_id));
   };
 }
 
-function discord({ hosts, outside, key, record }) {
+function discord({ hosts, outside, key, record, track }) {
   let connection;
   let sequence = 0;
   hosts.set("discord.com", (req, res, body) => {
@@ -100,6 +118,7 @@ function discord({ hosts, outside, key, record }) {
   });
   outside.on("upgrade", (req, stream, first) => {
     if (!["gateway.discord.gg", "gateway-slice.discord.gg"].includes(req.headers.host)) return;
+    track(stream);
     const dispatch = (t, d) => socket.say({ op: 0, t, s: ++sequence, d });
     const socket = opened(req, stream, first, {
       heard({ op, d }) {
@@ -116,8 +135,9 @@ function discord({ hosts, outside, key, record }) {
     });
     socket.say({ op: 10, d: { heartbeat_interval: 45000 }, t: null, s: null });
   });
-  return async ({ id, user, group, text, press }) => {
-    const dispatch = await until("Discord Gateway", () => connection);
+  return async ({ id, user, group, text, press, inactive }) => {
+    const dispatch = inactive ? connection : await until("Discord Gateway", () => connection);
+    if (!dispatch) return;
     const where = { id: String(id), channel_id: String(user + 1000) };
     const person = { id: String(user) };
     if (press) dispatch("INTERACTION_CREATE", { ...where, type: 3, token: "ack", user: person, data: { custom_id: press } });
@@ -135,36 +155,49 @@ function whatsapp({ hosts, key, second, record }) {
     const id = record(text?.body ?? interactive.body.text, buttons.map(({ reply }) => [reply.title, reply.id]));
     json(res, { messages: [{ id: "wamid." + id }] });
   });
-  return async ({ channel, id, user, group, text, press }) => {
+  return async ({ channel, id, user, group, text, press, inactive }) => {
     const sent = press ? { type: "interactive", interactive: { type: "button_reply", button_reply: { id: press } } }
       : { type: "text", text: { body: text } };
     const message = { ...sent, id: "wamid." + id, from: "1202555" + user, ...(group && { group_id: "friends" }) };
     const value = { metadata: { phone_number_id: number }, messages: [message] };
     const body = JSON.stringify({ object: "whatsapp_business_account", entry: [{ changes: [{ field: "messages", value }] }] });
     const signature = createHmac("sha256", second).update(body).digest("hex");
-    const { status } = await home.send("POST", "/chat/whatsapp/" + channel, { origin: null, body,
+    const { status, body: answer } = await home.send("POST", "/chat/whatsapp/" + channel, { origin: null, body,
       headers: { "x-hub-signature-256": "sha256=" + signature, "content-type": "application/json" } });
-    assert.equal(status, 200);
+    assert.equal(status, inactive ? 401 : 200);
+    if (inactive) assert.equal(JSON.parse(answer).reason, "delivery_refused");
   };
 }
 
-const apps = { telegram, slack, discord, whatsapp };
-const api = { telegram: "api.telegram.org", slack: "slack.com", discord: "discord.com", whatsapp: "graph.facebook.com" };
+const apps = new Map([
+  ["telegram", [telegram, destination(["api.telegram.org"])]],
+  ["slack", [slack, destination(["slack.com"])]],
+  ["discord", [discord, destination(["discord.com", "*.discord.gg"], ["GET", "POST"])]],
+  ["whatsapp", [whatsapp, destination(["graph.facebook.com"])]],
+]);
 export const channels = async (who) => (await who.call("channel.list", {})).channels.channels;
 
 export async function pair(ctx, platform) {
   const { alice } = ctx;
   const key = token();
   const second = token();
-  const target = platform === "discord" ? destination([api.discord, "*.discord.gg"], ["GET", "POST"]) : destination([api[platform]]);
+  const [app, target] = apps.get(platform) ?? [];
+  if (typeof app !== "function") assert.fail("Unknown chat platform");
   const store = async (name, value, kind = "chat") =>
     (await alice.stores({ name: platform + " " + name, kind, fields: { value }, destination: target })).entry;
   const args = { platform, bot: await store("bot", key) };
   if (platform === "slack") args.opened_with = await store("opener", second);
   if (platform === "whatsapp") args.signed_with = await store("signature", second, "signing");
   const sent = [];
-  const record = (text, buttons) => sent.push({ text, buttons: Object.fromEntries(buttons) });
-  const deliver = apps[platform]({ ...ctx, key, second, record });
+  const record = (text, buttons) => sent.push({ text, buttons: new Map(buttons) });
+  const sockets = new Set();
+  let connections = 0;
+  const track = (stream) => {
+    connections++;
+    sockets.add(stream);
+    stream.once("close", () => sockets.delete(stream));
+  };
+  const deliver = app({ ...ctx, key, second, record, track });
   const { unpaired: { code, channel, verify_token } } = await confirmed(alice, "channel.pair", args);
   if (platform === "whatsapp") {
     const query = new URLSearchParams({ "hub.mode": "subscribe", "hub.challenge": "4821", "hub.verify_token": verify_token });
@@ -173,12 +206,21 @@ export async function pair(ctx, platform) {
     assert.equal(body.toString(), "4821");
   }
   let next = 0;
-  const send = async (text, { id = ++next, user = 4729, group = false, press } = {}) => {
-    await deliver({ channel, id, user, group, text, press });
+  const send = async (text, { id = ++next, user = 4729, group = false, press, inactive = false } = {}) => {
+    await deliver({ channel, id, user, group, text, press, inactive });
     return id;
   };
+  // Attempt delivery on any socket still connected at the transition.
+  // Losing it and reconnecting must not pass for staying disconnected.
+  const blocked = async (reason) => {
+    const before = connections;
+    await send("While " + reason + " on " + platform, { inactive: true });
+    await sleep(3 * POLL_MS);
+    assert.equal(sockets.size, 0, platform + " socket still open");
+    assert.equal(connections, before, platform + " reconnected");
+  };
   const reply = (from, matches) => until(platform + " reply " + matches, () => sent.slice(from).find(({ text }) => matches.test(text)));
-  const button = (from) => until(platform + " card", () => sent.slice(from).find(({ buttons }) => Object.keys(buttons).length));
+  const button = (from) => until(platform + " card", () => sent.slice(from).find(({ buttons }) => buttons.size));
   const status = async () => (await channels(alice)).find((it) => it.channel === channel);
   const update = (patch) => alice.call("channel.update", { channel, ...patch });
   assert.equal((await status()).reason, "unpaired");
@@ -196,5 +238,5 @@ export async function pair(ctx, platform) {
   await reply(at, /^This chat is not paired/);
   assert.deepEqual(await status(), paired);
   console.log("ok  one-use pairing", platform);
-  return { channel, sent, send, reply, button, update, status };
+  return { platform, channel, sent, send, blocked, reply, button, update, status };
 }

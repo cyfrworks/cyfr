@@ -5,7 +5,7 @@
 // the same TLS relay, and each registers only the hosts it expects.
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { createServer } from "node:https";
 import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -18,7 +18,11 @@ export const home = cell.home();
 home.within = 45000;
 export const login = (name) => home.signIn(cell.account(name));
 export const authority = JSON.parse(readFileSync("contracts/authority.json"));
-export const token = () => randomBytes(32).toString("base64url");
+export function token() {
+  const value = randomBytes(32).toString("base64url");
+  appendFileSync(work + "/redactions", value + "\n", { mode: 0o600 });
+  return value;
+}
 
 export async function until(what, look) {
   const end = Date.now() + 45000;
@@ -73,8 +77,14 @@ export async function proof(run) {
   });
   outside.on("request", async (request, response) => {
     const host = request.headers.host;
-    const handler = hosts.get(host);
-    assert.ok(handler, "Unexpected destination " + host);
+    let handler;
+    for (const [name, fn] of hosts) {
+      if (name === host) {
+        handler = fn;
+        break;
+      }
+    }
+    if (typeof handler !== "function") assert.fail("Unexpected destination " + host);
     const parts = [];
     for await (const part of request) parts.push(part);
     await handler(request, response, Buffer.concat(parts).toString());

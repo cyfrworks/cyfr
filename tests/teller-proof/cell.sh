@@ -14,8 +14,18 @@ EDGE="$V2_RUN-outside"
 SOCKET="$(mktemp -d /tmp/cyfr-world-XXXXXXXX)"
 
 cleanup() {
-  local status=$?
+  local status=$? log
   (server_stop) || status=1
+  if [ "$status" -ne 0 ]; then
+    if [ -s "$WORK/redactions" ]; then
+      mapfile -t -O "${#LOG_SECRETS[@]}" LOG_SECRETS <"$WORK/redactions"
+    fi
+    for log in boot.log locus.log; do
+      [ -s "$CELL/$log" ] || continue
+      echo "----- $log -----" >&2
+      tail -n 80 "$CELL/$log" | redact_log "$CELL" >&2 || echo "could not redact $log" >&2
+    done
+  fi
   docker rm -f "$EDGE" >/dev/null 2>&1 || true
   docker network rm "$EDGE" >/dev/null 2>&1 || true
   rm -rf "${SOCKET:?}" "${WORK:?}"
@@ -24,9 +34,15 @@ cleanup() {
 trap cleanup EXIT
 
 outside() {
-  local ip name
+  local ip name deadline subnet attempt
   local -a hosts=() names=()
-  docker network create --internal "$EDGE" >/dev/null
+  # Like the slice, take a private subnet of our own. Docker's default
+  # pools can be full when several stacks run on this machine.
+  for attempt in {1..10}; do
+    subnet="10.$((RANDOM % 256)).$((RANDOM % 256)).0/29"
+    docker network create --internal --subnet "$subnet" "$EDGE" >/dev/null && break
+    [ "$attempt" -lt 10 ] || fail "the outside relay has no network"
+  done
   docker run -d --name "$EDGE" --network "$EDGE" --read-only --cap-drop ALL \
     --user "$(id -u):$(id -g)" --security-opt no-new-privileges \
     --sysctl net.ipv4.ip_unprivileged_port_start=0 -v "$SOCKET:/outside:ro" node:22-slim \
@@ -35,7 +51,15 @@ outside() {
       client.on("error", () => peer.destroy()).on("close", () => peer.destroy());
       peer.on("error", () => client.destroy()).on("close", () => client.destroy());
       client.pipe(peer).pipe(client);
-    }).listen(443)' >/dev/null
+    }).listen(443, () => console.log("listening"))' >/dev/null
+  deadline=$((SECONDS + 30))
+  until docker logs "$EDGE" 2>&1 | grep -Fx listening >/dev/null; do
+    if [ "$SECONDS" -ge "$deadline" ] || [ "$(docker inspect -f '{{.State.Running}}' "$EDGE")" != true ]; then
+      docker logs "$EDGE" >&2 || true
+      fail "the outside relay did not start"
+    fi
+    sleep 0.1
+  done
   ip="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$EDGE")"
   [[ "$ip" =~ ^[0-9.]+$ ]] || fail "the outside has no address"
   for name in "$@"; do

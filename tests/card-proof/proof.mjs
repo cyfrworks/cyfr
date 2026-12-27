@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
 import { readLog } from "../browser/account.mjs";
 import { referenceOf } from "../browser/device.mjs";
 import { channels, pair } from "../chat-proof/bridges.mjs";
@@ -50,7 +51,7 @@ async function before(ctx) {
     assert.deepEqual([...card.verdicts].sort(), expected(name, "kernel"));
     const permitted = expected(name, "channel");
     const { buttons } = await bot.button(at);
-    assert.deepEqual(Object.keys(buttons).map((word) => word.toLowerCase().replaceAll(" ", "_")).sort(), permitted);
+    assert.deepEqual([...buttons.keys()].map((word) => word.toLowerCase().replaceAll(" ", "_")).sort(), permitted);
     await refused(settle(bob, card, permitted[0]), "not_found", "card_not_found");
     await refused(settle(alice, { ...card, revision: card.revision + 1 }, permitted[0]), "stale", "card_changed");
     for (const verdict of authority.verdicts) {
@@ -84,7 +85,7 @@ async function before(ctx) {
       await refused(settle(alice, card, "allow_always"), "forbidden", "asked_each_time");
       await settle(channel, card, "deny");
     } else {
-      await bot.send("", { press: buttons.Deny });
+      await bot.send("", { press: buttons.get("Deny") });
       await bot.reply(at, /^Denied\./);
     }
     assert.match(JSON.stringify((await run.output())[0].err), /line_denied/);
@@ -105,7 +106,7 @@ async function before(ctx) {
   assert.equal((await alice.call("system.card", { reference })).card.card, pending);
   await refused(bob.call("system.card", { reference }), "not_found");
   const buttons = await check("fresh_confirmation", fresh, at);
-  await bot.send("", { press: buttons.Cancel });
+  await bot.send("", { press: buttons.get("Cancel") });
   await bot.reply(at, /^Cancelled\./);
   await refused(alice.call("system.card", { reference }), "not_found");
   assert.equal((await channels(alice)).length, 2);
@@ -115,8 +116,10 @@ async function before(ctx) {
 async function restored({ alice, hosts, cards }) {
   const { head, cookie, created, paired } = JSON.parse(readFileSync(state));
   const calls = [];
-  hosts.set("api.telegram.org", (req, res) => {
-    calls.push(req.url.split("/").at(-1));
+  hosts.set("api.telegram.org", async (req, res) => {
+    const method = req.url.split("/").at(-1);
+    calls.push(method);
+    if (method === "getUpdates") await sleep(250);
     res.writeHead(200, { "content-type": "application/json" }).end('{"ok":true,"result":[]}');
   });
   assert.deepEqual(await accountHead(alice), head);

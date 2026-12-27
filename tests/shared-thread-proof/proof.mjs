@@ -15,10 +15,13 @@ function script(hosts, key) {
     const { input, tools } = JSON.parse(body);
     const text = input.findLast((it) => it.role === "user").content[0].text;
     seen.push(text);
-    if (!text.includes("Relay ") || input.at(-1).type === "function_call_output") return model(req, res, body);
-    const name = "say_aloud";
+    const place = text.includes("Place a note");
+    if ((!place && !text.includes("Relay ")) || input.at(-1).type === "function_call_output") return model(req, res, body);
+    const name = place ? "put_cards" : "say_aloud";
     assert.ok(tools.some((it) => it.name === name));
-    const args = JSON.stringify({ body: text.split("Relay ").at(-1) });
+    const args = JSON.stringify(place
+      ? { beside: true, cards: [{ card_kind: "note", title: "Citrus harvest", text: "Pick the lemons." }] }
+      : { body: text.split("Relay ").at(-1) });
     const item = { type: "function_call", name, arguments: args, id: "fc_" + seen.length, call_id: "call_" + seen.length, status: "completed" };
     res.writeHead(200, { "content-type": "text/event-stream" });
     function event(type, data) {
@@ -82,13 +85,13 @@ await proof(async ({ alice, sync, cards, hosts }) => {
       await refused(send(who, "other person's thread", { thread: own }), "not_found");
     }
 
-    const relay = async (body) => {
+    const aside = async (body) => {
       const from = cards.here;
-      const sent = await send(alice, "Relay " + body, { thread, aside: true });
+      const sent = await send(alice, body, { thread, aside: true });
       assert.equal(sent.thread, own);
       return (after = from) => cards.until((it) => it.line === "aloud" && it.state === "open" ? it : undefined, { from: after });
     };
-    const joining = await relay("Oranges");
+    const joining = await aside("Relay Oranges");
     const narrow = await joining();
     await seat(bob, "add", c);
     const before = cards.here;
@@ -100,7 +103,7 @@ await proof(async ({ alice, sync, cards, hosts }) => {
     assert.equal((await event(theirs, "Oranges")).author.aqua, a);
     console.log("ok  joining requires a fresh decision");
 
-    const leaving = await relay("Lemons");
+    const leaving = await aside("Relay Lemons");
     const approved = await leaving();
     await seat(bob, "remove", c);
     const at = cards.here;
@@ -108,7 +111,43 @@ await proof(async ({ alice, sync, cards, hosts }) => {
     await event(theirs, "Lemons");
     assert.ok(!cards.items.slice(at).some(({ data }) => data.line === "aloud" && data.state === "open"));
     await seat(bob, "add", c);
-    const pending = await (await relay("Withheld"))();
+
+    const placement = await (await aside("Place a note"))();
+    const notes = async () => (await bob.call("card.list", { thread })).cards.cards;
+    assert.deepEqual(await notes(), []);
+    await settle(alice, placement, "allow_once");
+    const placed = await theirs.until(({ card }) => card);
+    assert.equal(placed.author.aqua, a);
+    assert.equal(placed.title, "Citrus harvest");
+    const published = await notes();
+    assert.equal(published.length, 1);
+    const [note] = published;
+    assert.equal(note.card, placed.id);
+    assert.equal(note.card_kind, "note");
+    assert.equal(note.text, "Pick the lemons.");
+    console.log("ok  a shared note appears only after its own aloud decision");
+
+    // The tool report is a personal message derived from the shared thread.
+    // Look for its exact id in both views, alongside Alice's own words.
+    const report = await daily.until(({ message }) => message?.body.startsWith("say_aloud came to ") ? message : undefined);
+    assert.equal(report.author.aqua, a);
+    const recall = async () => (await alice.call("memory.recall", { about: "say_aloud " + sentinel, limit: 50 })).recalled.memories;
+    const derived = (it) => it.memory === report.id;
+    const checkMemory = async (seated) => {
+      for (const memories of [await list(alice, {}), await recall()]) {
+        assert.ok(memories.some((it) => it.text === sentinel && it.kind === "person"));
+        assert.equal(memories.some(derived), seated);
+        if (seated) {
+          const item = memories.find(derived);
+          assert.equal(item.kind, "aqua");
+          assert.equal(item.text, report.body);
+          assert.ok(item.thread == null);
+        }
+      }
+    };
+    const pending = await (await aside("Relay Withheld"))();
+    await until("personal memory of the aside", async () => (await recall()).some(derived));
+    await checkMemory(true);
     const start = daily.here;
     await seat(bob, "remove", a);
     await see(daily, "stopped", start);
@@ -119,11 +158,11 @@ await proof(async ({ alice, sync, cards, hosts }) => {
     await refused(alice.call("memory.list", { thread }), "not_found");
     assert.equal(await reads(alice, shared), false);
     assert.equal(await reads(bob, shared), true);
-    assert.ok(!(await list(alice, {})).some((it) => it.text === shared));
+    await checkMemory(false);
     assert.ok((await list(bob, { thread })).some((it) => it.text === shared));
     await send(cara, "Still here", { thread });
     await event(theirs, "Still here");
-    assert.deepEqual(theirs.items.map(({ data }) => data.message?.body), [shared, "Oranges", "Lemons", "Still here"]);
+    assert.deepEqual(theirs.items.map(({ data }) => data.message?.body ?? data.card.id), [shared, "Oranges", "Lemons", note.card, "Still here"]);
     assert.ok(!mine.items.some(({ data }) => data.message?.body === "Still here"));
     console.log("ok  private turns, approval narrowing, live seats, shared memory and revocation");
   } finally {
