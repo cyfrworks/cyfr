@@ -17,7 +17,8 @@ use crate::outside::Draw;
 /// The private-use scheme every package registers (RFC 8252 §7.1).
 pub const SCHEME: &str = "run.cyfr.app";
 
-/// The most characters an address a person is sent to has.
+/// The most characters an address has that a person types or the
+/// application asks to have opened.
 pub const MAX_ADDRESS_CHARS: usize = 2_048;
 
 /// The most characters a return link has.
@@ -43,11 +44,16 @@ impl std::fmt::Debug for Page {
 
 impl Page {
     pub fn parse(text: &str) -> Option<Self> {
+        Self::within(text, MAX_ADDRESS_CHARS)
+    }
+
+    /// The page `text` is, of at most `chars` characters.
+    pub(crate) fn within(text: &str, chars: usize) -> Option<Self> {
         let (scheme, rest) = text.split_once("://")?;
         // RFC 3986's characters. A browser reads a backslash as a slash,
         // and drops a tab or a line's end.
         let plain = |byte: u8| byte.is_ascii_graphic() && !b"\\\"<>^`{|}".contains(&byte);
-        if text.len() > MAX_ADDRESS_CHARS || !text.bytes().all(plain) {
+        if text.len() > chars || !text.bytes().all(plain) {
             return None;
         }
         let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
@@ -224,9 +230,9 @@ impl std::fmt::Debug for Return {
 
 impl Return {
     /// The return `link` is, or none: any other path, parameter, length or
-    /// spelling is no link of the app's.
+    /// spelling is no link of the app's, and none has a fragment.
     pub fn parse(link: &str) -> Option<Self> {
-        if link.len() > MAX_LINK_CHARS || !link.is_ascii() {
+        if link.len() > MAX_LINK_CHARS || !link.is_ascii() || link.contains('#') {
             return None;
         }
         let rest = link.strip_prefix(SCHEME)?.strip_prefix(":/")?;
@@ -401,6 +407,7 @@ mod tests {
             oauth.replace("4%2F0Ab", "a%0Ab"),
             oauth.replace("4%2F0Ab", &"a".repeat(MAX_CODE_CHARS + 1)),
             format!("{oauth}&scope=x"),
+            format!("{oauth}#x"),
             "run.cyfr.app:/thread?id=1".to_owned(),
             "https://cyfr.run/account/done".to_owned(),
         ]

@@ -8,7 +8,6 @@
 use prima::digest::Digest;
 use prima::json::{self, Value};
 use prima::{Activation, CardId, Class, GateRejection, SessionId};
-use semver::Version;
 use serde::Serialize;
 
 use crate::refusals::refused;
@@ -79,8 +78,8 @@ pub struct Ready {
     pub session: Option<Session>,
     /// The digest of the home's catalog, where it says one.
     pub catalog: Option<Digest>,
-    /// The home's version, where it says one that is.
-    pub release: Option<Version>,
+    /// The home's version as it says it, where it says one.
+    pub release: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,7 +180,7 @@ impl Ready {
             activation,
             session,
             catalog: said("catalog").and_then(|text| Digest::parse(text).ok()),
-            release: said("release").and_then(|text| Version::parse(text).ok()),
+            release: said("release").map(str::to_owned),
         })
     }
 }
@@ -272,8 +271,9 @@ mod tests {
                         .as_str()
                         .map(|id| (id.to_owned(), integer(&reads["session_expires"])));
                     assert_eq!(session, expected, "{why}");
-                    // These homes say neither, and no host goes on with one.
-                    assert_eq!((ready.catalog, ready.release), (None, None));
+                    let catalog = ready.catalog.map(|it| it.to_string());
+                    assert_eq!(catalog.as_deref(), reads["catalog"].as_str(), "{why}");
+                    assert_eq!(ready.release.as_deref(), reads["release"].as_str(), "{why}");
                 }
                 FromHome::Ev { id, seq, data } => {
                     assert_eq!((id, seq), (integer(&reads["id"]), integer(&reads["seq"])));
@@ -298,14 +298,19 @@ mod tests {
                 FromHome::Ping => assert_eq!(*reads, json("{}")),
             }
         }
+        // Two kinds are read as far as they go, for the connection to refuse:
+        // it leaves a home that names no catalog, and passes over one that
+        // names no release.
+        let (mut unnamed, mut unreleased) = (0, 0);
         for case in vectors.cases("home_refused") {
-            assert_eq!(
-                FromHome::read(text(&case["frame"])),
-                None,
-                "{}",
-                case["why"]
-            );
+            match FromHome::read(text(&case["frame"])) {
+                None => {}
+                Some(FromHome::Ready(ready)) if ready.catalog.is_none() => unnamed += 1,
+                Some(FromHome::Ready(ready)) if ready.release.is_none() => unreleased += 1,
+                Some(other) => panic!("{}: {other:?}", case["why"]),
+            }
         }
+        assert_eq!((unnamed, unreleased), (5, 2));
         for case in vectors.cases("rets_refused") {
             let Some(FromHome::Ret {
                 id,
@@ -334,7 +339,7 @@ mod tests {
             let Some(FromHome::Ready(ready)) = FromHome::read(&frame) else {
                 panic!("{frame}");
             };
-            (ready.catalog, ready.release.map(|it| it.to_string()))
+            (ready.catalog, ready.release)
         };
         assert_eq!(
             ready(&format!(r#","catalog":"{digest}","release":"2.0.1""#)),
@@ -343,7 +348,7 @@ mod tests {
         // One that is none is as one that is not said: no home agrees by it.
         assert_eq!(
             ready(r#","catalog":"sha256:","release":"two""#),
-            (None, None)
+            (None, Some("two".to_owned()))
         );
         assert_eq!(ready(r#","catalog":null,"release":2"#), (None, None));
     }

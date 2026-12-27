@@ -42,9 +42,9 @@ pub const MAX_BESIDE_BYTES: usize = 4 * 1024;
 /// The most bytes of what the person has not sent yet.
 pub const MAX_DRAFT_BYTES: usize = 64 * 1024;
 
-const MAX_COPY_CHARS: usize = 65_536;
-const MAX_PATH_CHARS: usize = 1_024;
-const MAX_ACCEPT: usize = 16;
+pub const MAX_COPY_CHARS: usize = 65_536;
+pub const MAX_PATH_CHARS: usize = 1_024;
+pub const MAX_ACCEPT: usize = 16;
 const MAX_ACCEPT_CHARS: usize = 255;
 const MAX_NAME_CHARS: usize = prima::op::MAX_NAME_BYTES;
 
@@ -52,6 +52,8 @@ const MAX_NAME_CHARS: usize = prima::op::MAX_NAME_BYTES;
 pub const MAX_PICKED: usize = 16;
 pub const MAX_PICKED_BYTES: usize = 20_000_000;
 pub const MAX_PICKED_TOGETHER: usize = 64_000_000;
+/// The most bytes of one file that is saved.
+pub const MAX_DOWNLOAD_BYTES: u64 = 64_000_000;
 
 /// The most calls and the most streams the application has open at once, as
 /// many as a socket holds, less the ones a host has of its own.

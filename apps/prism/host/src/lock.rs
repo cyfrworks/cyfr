@@ -180,7 +180,7 @@ impl Keys {
 mod tests {
     use super::*;
     use crate::keys::HolderState;
-    use crate::proof::Proof;
+    use crate::proof::ProofRequest;
     use crate::testkit::{FakeHolder, FakeLockWatch, following, signed_in};
     use prima::testkit::vectors;
 
@@ -188,13 +188,13 @@ mod tests {
         Home::parse("https://alice.example").unwrap()
     }
 
-    /// A connect proof the vectors have their first device asked for.
-    fn asked(holder: &FakeHolder) -> Proof {
+    /// The proof to connect the vectors have their first device asked for.
+    fn asked(holder: &FakeHolder) -> ProofRequest {
         let vectors = vectors("device_cert");
         let mut challenge = vectors.section("challenges")["connect"].clone();
         challenge["device_key"] = prima::b64::encode_url(&holder.key().0).into();
         let challenge = prima::json::read(challenge.to_string().as_bytes()).unwrap();
-        Proof::read(&challenge, &home(), &holder.key(), 0).unwrap()
+        ProofRequest::read(&challenge, &home(), &holder.key(), 0).unwrap()
     }
 
     fn keys(watch: &Arc<FakeLockWatch>) -> (Keys, Arc<FakeHolder>) {
