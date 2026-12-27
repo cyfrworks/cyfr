@@ -337,6 +337,40 @@ func TestAFieldTheStandInDoesNotEmulateFailsTheRead(t *testing.T) {
 	}
 }
 
+func TestServeProxiesToAUnixSocket(t *testing.T) {
+	rec := &recorder{}
+	sockDir := t.TempDir()
+	sockPath := filepath.Join(sockDir, "http.sock")
+	l, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: rec, ReadHeaderTimeout: 5 * time.Second}
+	go srv.Serve(l)
+	defer srv.Close()
+
+	port := freePort(t)
+	dir, serveFile := serving(t, true, "")
+	s, err := startServe(dir, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+
+	write(t, serveFile, config(port, "unix:"+sockPath))
+	watched(t, s, serveFile)
+	status, err := get(dir, port, "cyfr.proof.ts.net")
+	if err != nil || status != 200 {
+		t.Fatalf("under unix:%s, the node's name answers %d %v, want 200", sockPath, status, err)
+	}
+	if rec.host != "127.0.0.1:"+strconv.Itoa(port) {
+		t.Errorf("Host reached the Unix upstream as %q, want the client's Host", rec.host)
+	}
+	want(t, rec.headers, "X-Forwarded-Proto", "https")
+	want(t, rec.headers, "Tailscale-User-Login", "person@proof.example")
+	want(t, rec.headers, "Tailscale-User-Name", "Proof Person")
+}
+
 func TestEveryMutationIsNamed(t *testing.T) {
 	seen := map[string]bool{}
 	for _, m := range mutations {

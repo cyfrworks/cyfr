@@ -900,5 +900,142 @@ class PoolWire(unittest.TestCase):
         self.assertNotEqual(header.split("mac=")[1], other.split("mac=")[1])
 
 
+class V2Compose(unittest.TestCase):
+    """V2 stack selection and deploy/v2/docker-compose.yml materialization under RELEASE_BOOT_STACK=v2."""
+
+    def test_v2_release_and_compose_materialization(self):
+        with open(os.path.join(TESTS, "fixtures", "locus_roles.json"), encoding="utf-8") as handle:
+            table = json.load(handle)
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("RELEASE_BOOT_STACK", None)
+            os.environ.pop("CYFR_NET", None)
+            self.assertFalse(imagesuite.is_v2())
+            v1 = imagesuite.release_of(table["release"])
+            self.assertEqual(v1["host_api_port"], 4000)
+            self.assertTrue(imagesuite.compose_source().endswith(os.sep + "docker-compose.yml"))
+            self.assertNotIn("deploy", imagesuite.compose_source())
+        with mock.patch.dict(os.environ, {"RELEASE_BOOT_STACK": "v1"}, clear=False):
+            self.assertFalse(imagesuite.is_v2())
+        for bad in ("V2", "v3", "bogus"):
+            with mock.patch.dict(os.environ, {"RELEASE_BOOT_STACK": bad}, clear=False):
+                with self.assertRaises(SystemExit):
+                    imagesuite.is_v2()
+        with mock.patch.dict(os.environ, {"RELEASE_BOOT_STACK": "v2"}, clear=False):
+            os.environ.pop("CYFR_NET", None)
+            self.assertTrue(imagesuite.is_v2())
+            v2 = imagesuite.release_of(table["release"])
+            self.assertEqual(v2["endpoint_address"], "172.16.241.130")
+            self.assertEqual(v2["host_api_address"], "172.16.241.2")
+            self.assertEqual(v2["host_api_port"], 4300)
+            self.assertEqual(v2["subnet"], "172.16.241.0/25")
+            self.assertTrue(imagesuite.compose_source().endswith(os.path.join("deploy", "v2", "docker-compose.yml")))
+            scratch = tempfile.mkdtemp(prefix="imagesuite-test-v2-")
+            self.addCleanup(shutil.rmtree, scratch, True)
+            dest = imagesuite.materialize_v2_compose(scratch)
+            with open(dest, encoding="utf-8") as handle:
+                text = handle.read()
+            self.assertNotIn("name: cyfr-v2\n", text)
+            self.assertNotIn('    profiles: ["locus"]\n', text)
+            self.assertNotIn("../../apps/locus/keeper/seccomp/", text)
+            self.assertIn("seccomp=./container.seccomp.json", text)
+            self.assertIn("seccomp=./keeper.seccomp.json", text)
+        with mock.patch.dict(os.environ, {"RELEASE_BOOT_STACK": "v2", "CYFR_NET": "172.16.242"}, clear=False):
+            custom = imagesuite.release_of(table["release"])
+            self.assertEqual(custom["endpoint_address"], "172.16.242.130")
+            self.assertEqual(custom["host_api_address"], "172.16.242.2")
+            self.assertEqual(custom["host_api_port"], 4300)
+            self.assertEqual(custom["subnet"], "172.16.242.0/25")
+
+    def test_runtime_and_roles_overlays_clear_unused_guard_host_api(self):
+        with open(os.path.join(os.path.dirname(TESTS), "deploy", "v2", "docker-compose.yml"), encoding="utf-8") as handle:
+            shipped = handle.read()
+        self.assertIn("LOCUS_RUNTIME_HOST_API_URL=http://${CYFR_NET:-172.16.241}.2:4300", shipped)
+        self.assertIn("CYFR_GUARD_HOST_API=${CYFR_NET:-172.16.241}.2:4300", shipped)
+        for rel in (
+            os.path.join("locus-runtime-image", "compose.runtime.v2.yml"),
+            os.path.join("locus-backends-image", "compose.roles.v2.yml"),
+        ):
+            with open(os.path.join(TESTS, rel), encoding="utf-8") as handle:
+                text = handle.read()
+            self.assertIn("LOCUS_RUNTIME_HOST_API_URL=${LOCUS_RUNTIME_HOST_API_URL:?set LOCUS_RUNTIME_HOST_API_URL}", text)
+            self.assertIn("- CYFR_GUARD_HOST_API=", text)
+        with open(os.path.join(TESTS, "builder-image", "compose.builds.v2.yml"), encoding="utf-8") as handle:
+            builds_v2 = handle.read()
+        self.assertIn("CYFR_HOST_API_PORT=${CYFR_HOST_API_PORT:-4000}", builds_v2)
+        for rel, forbidden in (
+            (os.path.join("locus-runtime-image", "compose.runtime.yml"), "- CYFR_GUARD_HOST_API="),
+            (os.path.join("locus-backends-image", "compose.roles.yml"), "- CYFR_GUARD_HOST_API="),
+            (os.path.join("builder-image", "compose.builds.yml"), "- CYFR_HOST_API_PORT="),
+        ):
+            with open(os.path.join(TESTS, rel), encoding="utf-8") as handle:
+                self.assertNotIn(forbidden, handle.read())
+
+    def test_ci_teardown_log_dump_scrubs_registered_secrets(self):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+
+        canary = "canary-secret-value-for-redaction-test"
+        setup_token = "a1" * 32
+        cookie = "sess_cookie_secret_value_12345"
+
+        class LeakingStack(imagesuite.Stack):
+            def __init__(self, project):
+                super().__init__(project)
+                self.down_calls = 0
+
+            def compose(self, *args, check=True):
+                self.down_calls += 1
+                if self.down_calls == 1:
+                    return subprocess.CompletedProcess(
+                        list(args), 1,
+                        f"down stdout normal diagnostic\nleaked canary {canary}\n",
+                        f"down stderr normal detail\nSet-Cookie: __Host-cyfr_session={cookie}; Path=/\n"
+                        f"http://localhost:4000/setup#{setup_token}\n",
+                    )
+                return subprocess.CompletedProcess(list(args), 0, "", "")
+
+            def logs(self):
+                return (
+                    f"normal log line 1\n"
+                    f"leaked={canary}\n"
+                    f"link=http://localhost:4000/setup#{setup_token}\n"
+                    f"Cookie: cyfr_session={cookie}\n"
+                    f"normal log line 2"
+                )
+
+        stack = LeakingStack("redaction-probe")
+        stack.redact_in_logs(canary)
+        stack.redact_in_logs(setup_token)
+        stack.redact_in_logs(cookie)
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"CI": "true"}, clear=False), mock.patch.object(imagesuite, "DOWN_RETRY_S", 0):
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                stack.down()
+        out, err = stdout.getvalue(), stderr.getvalue()
+        for secret in (canary, setup_token, cookie):
+            self.assertNotIn(secret, out)
+            self.assertNotIn(secret, err)
+        self.assertIn("normal log line 1", out)
+        self.assertIn("normal log line 2", out)
+        self.assertIn("down stdout normal diagnostic", err)
+        self.assertIn("down stderr normal detail", err)
+        self.assertIn("<REDACTED>", out)
+        self.assertIn("<REDACTED>", err)
+
+        helper_diag = imagesuite.redact_diagnostics(
+            f"helper failed cleanly\nhttp://localhost:4000/setup#{setup_token}\n"
+            f"cyfr_session={cookie}\nvalue={canary}\n"
+            f'{{"cookie": "unregistered_json_cookie_999", "setup_token": "unregistered_setup_888", '
+            f'"token": "unregistered_tok_777", "status": "ok", "count": 42}}\n'
+            f"kept context line",
+            (canary, setup_token, cookie),
+        )
+        for item in (canary, setup_token, cookie, "unregistered_json_cookie_999", "unregistered_setup_888", "unregistered_tok_777"):
+            self.assertNotIn(item, helper_diag)
+        self.assertIn("helper failed cleanly", helper_diag)
+        self.assertIn('"status": "ok", "count": 42', helper_diag)
+        self.assertIn("kept context line", helper_diag)
+
+
 if __name__ == "__main__":
     unittest.main()

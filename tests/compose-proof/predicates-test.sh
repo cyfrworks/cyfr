@@ -461,5 +461,96 @@ else
   printf '%s\n' "$candidate" | sed 's/^/  /'
 fi
 
+# ---- V2 predicates -----------------------------------------------------------
+
+v2_tailnet_head='{"browser":"tailnet","host":"cyfr-1.proof.ts.net","port":4123,"public_url":"https://cyfr-1.proof.ts.net","node_id":"'"$node"'","profiles":["tailnet"]}'
+cat >"$scratch/v2-tailnet.env" <<ENV
+CYFR_BROWSER=tailnet
+CYFR_HOST=cyfr-1.proof.ts.net
+CYFR_PORT=4123
+CYFR_PUBLIC_URL=https://cyfr-1.proof.ts.net
+CYFR_TAILNET_NODE_ID=$node
+ENV
+v2_tailnet_desc='{"version":1,"listeners":{"proxy":{"bind":"172.16.241.130:4123","hosts":["localhost","127.0.0.1"]},"home":{"socket":"/run/cyfr-edge/http.sock","hosts":["cyfr-1.proof.ts.net"]}}}'
+v2_tailnet_run="cyfrd locus locus-guard tailscale teller"
+expect pass "v2 tailnet head holds across .env, home.json, services and tailnet state" \
+  head_holds_v2 "$v2_tailnet_head" "$scratch/v2-tailnet.env" "$v2_tailnet_desc" "$v2_tailnet_run" "$node" "cyfr-1.proof.ts.net."
+expect fail "v2 tailnet head rejects wrong home listener socket" \
+  head_holds_v2 "$v2_tailnet_head" "$scratch/v2-tailnet.env" "${v2_tailnet_desc/http.sock/other.sock}" "$v2_tailnet_run" "$node" "cyfr-1.proof.ts.net."
+expect fail "v2 tailnet head rejects missing teller service" \
+  head_holds_v2 "$v2_tailnet_head" "$scratch/v2-tailnet.env" "$v2_tailnet_desc" "cyfrd locus locus-guard tailscale" "$node" "cyfr-1.proof.ts.net."
+expect fail "v2 tailnet head rejects wrong port in home.json" \
+  head_holds_v2 "$v2_tailnet_head" "$scratch/v2-tailnet.env" "${v2_tailnet_desc/4123/4000}" "$v2_tailnet_run" "$node" "cyfr-1.proof.ts.net."
+expect fail "v2 tailnet head rejects unexpected tunnel listener" \
+  head_holds_v2 "$v2_tailnet_head" "$scratch/v2-tailnet.env" '{"version":1,"listeners":{"proxy":{"bind":"172.16.241.130:4123","hosts":["localhost","127.0.0.1"]},"home":{"socket":"/run/cyfr-edge/http.sock","hosts":["cyfr-1.proof.ts.net"]},"tunnel":{"socket":"/run/cyfr-link/endpoint.sock","hosts":["h-a.localhost"]}}}' "$v2_tailnet_run" "$node" "cyfr-1.proof.ts.net."
+
+v2_proxy_head='{"browser":"proxy","host":"proof-home.example","port":4123,"public_url":"https://proof-home.example","publish":"127.0.0.1:4124","profiles":[]}'
+cat >"$scratch/v2-proxy.env" <<ENV
+CYFR_BROWSER=proxy
+CYFR_HOST=proof-home.example
+CYFR_PORT=4123
+CYFR_PUBLIC_URL=https://proof-home.example
+CYFR_PROXY_PUBLISH=127.0.0.1:4124
+CYFR_TRUSTED_PROXY_HOPS=1
+ENV
+v2_proxy_desc='{"version":1,"listeners":{"proxy":{"bind":"172.16.241.130:4123","hosts":["localhost","127.0.0.1","proof-home.example"]}}}'
+expect pass "v2 proxy head holds with host on proxy listener and no home socket" \
+  head_holds_v2 "$v2_proxy_head" "$scratch/v2-proxy.env" "$v2_proxy_desc" "cyfrd locus locus-guard teller" ""
+expect fail "v2 proxy head rejects home listener present" \
+  head_holds_v2 "$v2_proxy_head" "$scratch/v2-proxy.env" '{"version":1,"listeners":{"proxy":{"bind":"172.16.241.130:4123","hosts":["localhost","127.0.0.1","proof-home.example"]},"home":{"socket":"/run/cyfr-edge/http.sock","hosts":["proof-home.example"]}}}' "cyfrd locus locus-guard teller" ""
+
+v2_serve='{"TCP":{"443":{"HTTPS":true}},"Web":{"cyfr.proof.ts.net:443":{"Handlers":{"/":{"Proxy":"unix:/run/cyfr-edge/http.sock"}}}}}'
+expect pass "v2 Serve config forwards to unix:/run/cyfr-edge/http.sock" serve_config_holds_v2 "$v2_serve" cyfr.proof.ts.net
+expect fail "v2 Serve config rejects a TCP proxy target" serve_config_holds_v2 "$serve" cyfr.proof.ts.net
+expect fail "v2 Serve config rejects wrong unix path" serve_config_holds_v2 "${v2_serve/http.sock/wrong.sock}" cyfr.proof.ts.net
+
+v2_none_ports='{"4123/tcp":[{"HostIp":"127.0.0.1","HostPort":"4123"}]}'
+v2_proxy_ports='{"4123/tcp":[{"HostIp":"127.0.0.1","HostPort":"4123"},{"HostIp":"127.0.0.1","HostPort":"4124"}]}'
+expect pass "v2 none publishes CYFR_PORT alone and proxy target refuses" v2_proxy_publication_holds none "" "$v2_none_ports" 4123 '{"refused":true}' 127.0.0.1:4124
+expect fail "v2 none rejects second binding on CYFR_PORT" v2_proxy_publication_holds none "" "$v2_proxy_ports" 4123 '{"refused":true}' 127.0.0.1:4124
+expect pass "v2 proxy publishes both loopback and proxy bindings and answers HTTP" v2_proxy_publication_holds proxy 127.0.0.1:4124 "$v2_proxy_ports" 4123 '{"status":200}' 127.0.0.1:4124
+expect fail "v2 proxy rejects missing proxy binding" v2_proxy_publication_holds proxy 127.0.0.1:4124 "$v2_none_ports" 4123 '{"status":200}' 127.0.0.1:4124
+expect fail "v2 proxy rejects 0.0.0.0 binding" v2_proxy_publication_holds proxy 127.0.0.1:4124 '{"4123/tcp":[{"HostIp":"127.0.0.1","HostPort":"4123"},{"HostIp":"0.0.0.0","HostPort":"4124"}]}' 4123 '{"status":200}' 127.0.0.1:4124
+
+v2_unauth="$(fetch_answer 401 '{"Content-Type":["application/json"]}' '{"class":"unauthenticated","reason":"no_session","message":"Sign in first.","stage":"who"}')"
+v2_ok_ath="$(fetch_answer 200 '{"Content-Type":["application/json"]}' '{"athanor":{"person":"usr_1","administrator":true,"athanor":"ath_abc","state":"live","bytes":0}}')"
+expect pass "v2 cookie holds: unsigned 401 unauthenticated, signed 200 with athanor" v2_cookie_holds "$v2_unauth" "$v2_ok_ath" ath_abc
+expect fail "v2 cookie rejects wrong athanor" v2_cookie_holds "$v2_unauth" "$v2_ok_ath" ath_other
+expect fail "v2 cookie rejects unsigned 200" v2_cookie_holds "$v2_ok_ath" "$v2_ok_ath" ath_abc
+expect pass "v2 anonymous refused holds for plain and forged 401 GateRejection" v2_anonymous_refused "$v2_unauth" "$v2_unauth"
+expect fail "v2 anonymous refused rejects 200 on forged" v2_anonymous_refused "$v2_unauth" "$v2_ok_ath"
+expect fail "v2 anonymous refused rejects non-unauthenticated class" v2_anonymous_refused "$v2_unauth" "$(fetch_answer 401 '{}' '{"class":"forbidden","reason":"x","message":"y","stage":"who"}')"
+
+v2_candidate_release() {
+  (
+    fail() { echo "$*" >&2; exit 1; }
+    export RELEASE_BOOT_STACK=v2
+    # shellcheck source=tests/lib/candidate-release.sh
+    . "$ROOT/tests/lib/candidate-release.sh"
+    local folder="$scratch/candidate-v2" tree versions old new cyfr locus caddy tailscale schema
+    rm -rf "$folder" && mkdir -p "$folder"
+    tree="$("$ROOT/scripts/v2/release/version.sh")"
+    versions="$(candidate_versions "$tree" predicatesv2)" || exit 1
+    read -r old new <<<"$versions"
+    cyfr="sha256:$(printf cyfrv2 | sha256sum | cut -c1-64)"
+    locus="sha256:$(printf locusv2 | sha256sum | cut -c1-64)"
+    schema="$(printf schemav2 | sha256sum | cut -c1-64)"
+    "$ROOT/scripts/v2/release/scaffold.sh" "$folder/cyfr-scaffold.tar.gz" "$new" "$cyfr" "$locus" >/dev/null || fail "the V2 scaffold did not build"
+    caddy="$(pinned_digest caddy "$ROOT/deploy/v2/docker-compose.yml")"
+    tailscale="$(pinned_digest tailscale/tailscale "$ROOT/deploy/v2/docker-compose.yml")"
+    release_manifest "$folder" "$new" "$cyfr" "$NO_ENTERPRISE_IMAGE" "$locus" "$caddy" "$tailscale" "$schema"
+    printf '%s\n%s\n' "$folder" "$new"
+  )
+}
+if candidate="$(v2_candidate_release 2>&1)"; then
+  { read -r candidate_folder; read -r candidate_version; } <<<"$candidate"
+  expect pass "the V2 candidate's manifest passes ci-release-graph.py --manifest" manifest_accepted "$candidate_folder" "$candidate_version"
+  expect fail "the V2 candidate's manifest without its enterprise image fails" manifest_accepted "$candidate_folder" "$candidate_version" cyfr_enterprise
+else
+  cases=$((cases + 1)) failures=$((failures + 1))
+  echo "FAIL: the V2 candidate release was not made"
+  printf '%s\n' "$candidate" | sed 's/^/  /'
+fi
+
 echo "$cases cases, $failures failed"
 [ "$failures" -eq 0 ]

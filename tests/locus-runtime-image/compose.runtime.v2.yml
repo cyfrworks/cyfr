@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# V2 additive overlay layered after compose.runtime.yml by
+# tests/locus-runtime-image/stack.py when RELEASE_BOOT_STACK=v2: points the
+# runtime role at the host-side test control plane and clears the shipped
+# island CYFR_GUARD_HOST_API rule (no cyfrd runs on the island here, and
+# parseHostAPI rejects off-island addresses).
+services:
+  locus:
+    environment:
+      - LOCUS_RUNTIME_HOST_API_URL=${LOCUS_RUNTIME_HOST_API_URL:?set LOCUS_RUNTIME_HOST_API_URL}
+  locus-guard:
+    environment:
+      - CYFR_GUARD_HOST_API=
