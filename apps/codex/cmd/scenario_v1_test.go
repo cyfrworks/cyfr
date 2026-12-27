@@ -275,9 +275,6 @@ func (s *updateScenario) buildsLocus() {}
 // cyfrServices are the services of the scenario's stack that run CYFR's image.
 var cyfrServices = []string{"cyfr"}
 
-// saysOpen has the docker of setup's work answer for the CYFR it started.
-func (p workProject) saysOpen() {}
-
 // homeState is what a test says of the home itself: nothing, since this CYFR's
 // log says it.
 type homeState struct{}

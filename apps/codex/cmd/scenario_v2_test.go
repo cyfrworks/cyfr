@@ -324,9 +324,3 @@ func (s *updateScenario) buildsLocus() {
 
 // cyfrServices are the services of the scenario's stack that run CYFR's image.
 var cyfrServices = []string{access.CyfrService, "teller"}
-
-// saysOpen has the docker of setup's work answer for the CYFR it started: it
-// is open.
-func (p workProject) saysOpen() {
-	p.answer("exec.out", `CYFR_ROSTER={"state":"open","slots":[]}`+"\n")
-}

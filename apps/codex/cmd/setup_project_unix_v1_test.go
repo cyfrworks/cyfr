@@ -76,3 +76,6 @@ func TestAFirstPersonWhereOnlySetupsWorkReachesDocker(t *testing.T) {
 		})
 	}
 }
+
+// saysOpen has the docker of setup's work answer for the CYFR it started.
+func (p workProject) saysOpen() {}
