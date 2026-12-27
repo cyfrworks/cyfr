@@ -301,7 +301,16 @@ function structure(said: unknown, binary: number): Gltf {
     const more = perhaps(material.extensions) ?? {};
     const [strength, ior, specular, clearcoat, sheen, transmission] = ["KHR_materials_emissive_strength", "KHR_materials_ior", "KHR_materials_specular", "KHR_materials_clearcoat", "KHR_materials_sheen", "KHR_materials_transmission"].map((name) => perhaps(more[name]) ?? {}) as [Held, Held, Held, Held, Held, Held];
     perhaps(more.KHR_materials_unlit);
-    perhaps(more.VRMC_materials_mtoon);
+    // A toon material is held to its own form where a file has one, whoever comes to draw by it.
+    const toon = perhaps(more.VRMC_materials_mtoon) ?? {};
+    for (const key of ["shadeColorFactor", "matcapFactor", "parametricRimColorFactor", "outlineColorFactor"]) figures(toon[key], 3, 0);
+    for (const key of ["shadingShiftFactor", "shadingToonyFactor"]) figure(toon[key], -1, 1);
+    for (const key of ["giEqualizationFactor", "rimLightingMixFactor", "outlineLightingMixFactor"]) figure(toon[key], 0, 1);
+    for (const key of ["parametricRimFresnelPowerFactor", "outlineWidthFactor"]) figure(toon[key], 0);
+    for (const key of ["parametricRimLiftFactor", "uvAnimationScrollXSpeedFactor", "uvAnimationScrollYSpeedFactor", "uvAnimationRotationSpeedFactor", "renderQueueOffsetNumber"]) figure(toon[key]);
+    among(toon.outlineWidthMode, ["none", "worldCoordinates", "screenCoordinates"]);
+    among(toon.transparentWithZWrite, [true, false]);
+    for (const key of ["shadeMultiplyTexture", "shadingShiftTexture", "matcapTexture", "rimMultiplyTexture", "outlineWidthMultiplyTexture", "uvAnimationMaskTexture"]) textured(toon[key], textures.length);
     figure(strength.emissiveStrength, 0);
     figure(ior.ior, 0);
     figure(specular.specularFactor, 0, 1);
@@ -327,6 +336,7 @@ function structure(said: unknown, binary: number): Gltf {
         const accessor = form ? formed(index, form.type, form.component, "what a mesh is made of") : (accessors[within(index, accessors.length, "data")] as Held);
         if (accessor.count !== points) unfit("One of its meshes says more of some points than of others.");
       }
+      if ((attributes.JOINTS_0 === undefined) !== (attributes.WEIGHTS_0 === undefined)) unfit("One of its meshes names its joints without their weights, or the weights without the joints.");
       if (primitive.indices !== undefined) formed(primitive.indices, ["SCALAR"], [5121, 5123, 5125], "the order of a mesh's points");
       maybe(primitive.material, materials.length, "a material");
       among(primitive.mode, [0, 1, 2, 3, 4, 5, 6]);
@@ -343,7 +353,8 @@ function structure(said: unknown, binary: number): Gltf {
   for (const node of nodes) {
     for (const child of list(node.children as unknown[])) within(child, nodes.length, "a part");
     const mesh = maybe(node.mesh, meshes.length, "a mesh");
-    maybe(node.skin, skins.length, "a skeleton");
+    // What hangs on a skeleton is a mesh, and says of every point which joints hold it and how much.
+    if (maybe(node.skin, skins.length, "a skeleton") !== undefined && (mesh === undefined || list((meshes[mesh] as Held).primitives as Held[]).some((primitive) => held(primitive.attributes).JOINTS_0 === undefined))) unfit("One of its parts hangs on a skeleton without saying by which joints.");
     figures(node.matrix, 16);
     figures(node.translation, 3);
     figures(node.rotation, 4, -1, 1);
@@ -359,6 +370,8 @@ function structure(said: unknown, binary: number): Gltf {
     if (skin.inverseBindMatrices !== undefined && count(formed(skin.inverseBindMatrices, ["MAT4"], [FLOAT], "a skeleton's rest").count) < joints.length) unfit("One of its skeletons has fewer rests than joints.");
   }
   for (const animation of animations) {
+    // A movement has courses, and things that follow them: one without either moves nothing, and is no movement.
+    if (!Array.isArray(animation.channels) || !Array.isArray(animation.samplers) || animation.channels.length === 0 || animation.samplers.length === 0) unfit("One of its movements moves nothing.");
     const samplers = list(animation.samplers as unknown[]).map(held);
     for (const sampler of samplers) {
       formed(sampler.input, ["SCALAR"], [FLOAT], "the times of a movement");
@@ -383,6 +396,12 @@ function structure(said: unknown, binary: number): Gltf {
   const bones = perhaps(perhaps(perhaps(more.VRMC_vrm)?.humanoid)?.humanBones) ?? {};
   for (const bone of Object.values(bones)) within(held(bone).node, nodes.length, "a part");
   for (const bone of list(perhaps(perhaps(more.VRM)?.humanoid)?.humanBones as unknown[])) within(held(bone).node, nodes.length, "a part");
+  const older = perhaps(perhaps(more.VRM)?.secondaryAnimation) ?? {};
+  for (const group of list(older.boneGroups as unknown[])) for (const bone of list(held(group).bones as unknown[])) within(bone, nodes.length, "a part");
+  for (const group of list(older.colliderGroups as unknown[])) {
+    within(held(group).node, nodes.length, "a part");
+    for (const collider of list(held(group).colliders as unknown[])) held(collider);
+  }
   const spring = perhaps(more.VRMC_springBone) ?? {};
   for (const collider of list(spring.colliders as unknown[])) within(held(collider).node, nodes.length, "a part");
   for (const one of list(spring.springs as unknown[])) for (const joint of list(held(one).joints as unknown[])) within(held(joint).node, nodes.length, "a part");
@@ -567,11 +586,13 @@ export function inspectGlb(bytes: Uint8Array, budget: PreflightBudget, block: Bl
     over(plus(...animations.flatMap(({ samplers }) => list(samplers).map(({ input }) => count(accessors[input]?.count ?? 0)))), MOST.keyframes, "keyframes");
     for (const skin of skins) over(list(skin.joints).length, budget.joints, "joints in one skeleton");
     for (const primitive of primitives) over(list(primitive.targets).length, budget.morph_targets, "shapes of one mesh");
+    // An avatar's springs are counted in whichever of its two forms a file writes them.
     const spring = isHeld(json.extensions?.VRMC_springBone) ? json.extensions.VRMC_springBone : {};
-    const springs = list(spring.springs as { joints?: unknown[] }[] | undefined);
+    const older = isHeld(json.extensions?.VRM) && isHeld(json.extensions.VRM.secondaryAnimation) ? json.extensions.VRM.secondaryAnimation : {};
+    const springs = [...list(spring.springs as { joints?: unknown[] }[] | undefined).map(({ joints }) => list(joints).length), ...list(older.boneGroups as { bones?: unknown[] }[] | undefined).map(({ bones }) => list(bones).length)];
     over(springs.length, MOST.springs, "springs");
-    over(plus(...springs.map(({ joints }) => list(joints).length)), MOST.spring_joints, "spring joints");
-    over(list(spring.colliders as unknown[] | undefined).length, MOST.colliders, "colliders");
+    over(plus(...springs), MOST.spring_joints, "spring joints");
+    over(plus(list(spring.colliders as unknown[] | undefined).length, ...list(older.colliderGroups as { colliders?: unknown[] }[] | undefined).map(({ colliders }) => list(colliders).length)), MOST.colliders, "colliders");
 
     for (const index of accessors.keys()) bounded(glb, index);
 

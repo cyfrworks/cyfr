@@ -94,7 +94,12 @@ test("the parts of a file are a tree, and its counts are the home's own", () => 
   assert.match(refusedBy(square((file) => (file.json.nodes = Array.from({ length: 4097 }, () => ({}))))), /4,097 parts, and 4,096 is the most/);
   assert.match(refusedBy(square((file) => (file.json.materials = Array.from({ length: 257 }, () => ({}))))), /257 materials/);
   assert.match(refusedBy(square((file) => (file.json.skins = [{ joints: Array.from({ length: 257 }, () => 0) }]))), /257 joints in one skeleton/);
-  assert.match(refusedBy(square((file) => (file.json.animations = Array.from({ length: 65 }, () => ({ channels: [], samplers: [] }))))), /65 movements/);
+  const moving = (count: number) => (file: GlbFile) => {
+    const course = { input: file.list(new Float32Array([0, 1]), "SCALAR"), output: file.list(new Float32Array(6), "VEC3") };
+    file.json.animations = Array.from({ length: count }, () => ({ channels: [{ sampler: 0, target: { node: 0, path: "translation" } }], samplers: [course] }));
+  };
+  assert.match(refusedBy(square(moving(65))), /65 movements/);
+  assert.deepEqual([refusedBy(square(moving(40))), /40 movements/.test(refusedBy(square(moving(40)), HAND))], ["", true]);
   assert.match(refusedBy(square((file) => (file.json.meshes[0].primitives[0].targets = Array.from({ length: 129 }, () => ({}))))), /129 shapes of one mesh/);
   assert.match(refusedBy(square((file) => (file.json.extensions = { VRMC_springBone: { springs: Array.from({ length: 257 }, () => ({})) } }))), /257 springs/);
   const endless = new GlbFile();
@@ -345,7 +350,25 @@ test("a description is held to the form glTF 2.0 gives it before anything is rea
     ["a joint that is no part", /a part it does not hold/, (file) => (file.json.skins = [{ joints: [0, 7] }])],
     ["a skeleton with no joints", /not put together/, (file) => (file.json.skins = [{ joints: [] }])],
     ["a skeleton with fewer rests than joints", /fewer rests than joints/, (file) => (file.json.skins = [{ joints: [0, 0], inverseBindMatrices: file.list(new Float32Array(16), "MAT4") }])],
-    ["a movement whose course the file lacks", /the course of a movement/, (file) => (file.json.animations = [{ channels: [{ sampler: 2, target: { node: 0, path: "translation" } }], samplers: [] }])],
+    ["a movement whose course the file lacks", /the course of a movement/, (file) => (file.json.animations = [{ channels: [{ sampler: 2, target: { node: 0, path: "translation" } }], samplers: [{ input: file.list(new Float32Array([0, 1]), "SCALAR"), output: file.list(new Float32Array(6), "VEC3") }] }])],
+    ["a movement with no courses", /moves nothing/, (file) => (file.json.animations = [{ channels: [{ sampler: 0, target: { node: 0, path: "translation" } }] }])],
+    ["a movement that nothing follows", /moves nothing/, (file) => (file.json.animations = [{ samplers: [{ input: file.list(new Float32Array([0, 1]), "SCALAR"), output: file.list(new Float32Array(6), "VEC3") }] }])],
+    ["a part on a skeleton that names no joints", /without saying by which joints/, (file) => {
+      file.json.skins = [{ joints: [0] }];
+      file.json.nodes[0].skin = 0;
+    }],
+    ["joints without their weights", /joints without their weights/, (file) => (file.json.meshes[0].primitives[0].attributes.JOINTS_0 = file.list(new Uint8Array(16), "VEC4"))],
+    ["weights without their joints", /joints without their weights/, (file) => (file.json.meshes[0].primitives[0].attributes.WEIGHTS_0 = file.list(new Float32Array(16), "VEC4"))],
+    ["a skeleton on a part that draws nothing", /without saying by which joints/, (file) => {
+      file.json.skins = [{ joints: [0] }];
+      file.json.nodes.push({ skin: 0 });
+    }],
+    ["a toon material's shade of two numbers", /not put together/, (file) => (file.json.materials = [{ extensions: { VRMC_materials_mtoon: { shadeColorFactor: [1, 1] } } }])],
+    ["a toon material's texture the file lacks", /a texture it does not hold/, (file) => (file.json.materials = [{ extensions: { VRMC_materials_mtoon: { shadeMultiplyTexture: { index: 4 } } } }])],
+    ["a toon material's outline of no kind there is", /not put together/, (file) => (file.json.materials = [{ extensions: { VRMC_materials_mtoon: { outlineWidthMode: "glow" } } }])],
+    ["an older avatar's spring on a part the file lacks", /a part it does not hold/, (file) => (file.json.extensions = { VRM: { secondaryAnimation: { boneGroups: [{ bones: [0, 9] }] } } })],
+    ["an older avatar with more springs than are drawn", /257 springs/, (file) => (file.json.extensions = { VRM: { secondaryAnimation: { boneGroups: Array.from({ length: 257 }, () => ({ bones: [0] })) } } })],
+    ["an older avatar with more colliders than are drawn", /257 colliders/, (file) => (file.json.extensions = { VRM: { secondaryAnimation: { colliderGroups: [{ node: 0, colliders: Array.from({ length: 257 }, () => ({})) }] } } })],
     ["a movement of a part the file lacks", /a part it does not hold/, (file) => (file.json.animations = [{ channels: [{ sampler: 0, target: { node: 5, path: "translation" } }], samplers: [{ input: file.list(new Float32Array([0, 1]), "SCALAR"), output: file.list(new Float32Array(6), "VEC3") }] }])],
     ["a movement of something that does not move", /no movement for/, (file) => (file.json.animations = [{ channels: [{ sampler: 0, target: { node: 0, path: "colour" } }], samplers: [{ input: file.list(new Float32Array([0, 1]), "SCALAR"), output: file.list(new Float32Array(6), "VEC3") }] }])],
     ["a movement with more times than places", /more times than places/, (file) => (file.json.animations = [{ channels: [{ sampler: 0, target: { node: 0, path: "translation" } }], samplers: [{ input: file.list(new Float32Array([0, 1, 2]), "SCALAR"), output: file.list(new Float32Array(6), "VEC3") }] }])],

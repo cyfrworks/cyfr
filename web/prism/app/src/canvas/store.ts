@@ -56,8 +56,8 @@ export interface Seen {
   face: Digest | undefined;
 }
 
-/** How an act ended. */
-export type Outcome = "acted" | "changed" | "refused";
+/** How an act ended. `over` is of an act whose reading ended before its answer came: nothing is made of it. */
+export type Outcome = "acted" | "changed" | "refused" | "over";
 
 const WHAT: Record<string, string> = {
   gone: "it was removed",
@@ -72,12 +72,22 @@ export const whyNot = (what: string): string => WHAT[what] ?? `its ${what.replac
 const why = (error: unknown, otherwise: string): string => (error instanceof Refused ? error.message : otherwise);
 const AWAY = "Your CYFR cannot be reached. Nothing was changed.";
 
-/** Whether a value is one its field takes: of its kind, of choices there are, and one alone where one is asked. */
+/** A day as a form writes one: a year, a month and a day there is. */
+const isDay = (words: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(words) && new Date(`${words}T00:00:00Z`).toISOString().startsWith(words);
+/** A figure as a form writes one: digits, with a point among them at most. */
+const isFigure = (words: string): boolean => /^-?\d+(?:[.,]\d+)?$/.test(words.trim());
+/**
+ * Whether a value is one its field takes as it is now: of its kind and in
+ * its form, of choices there are, and one alone where one is asked. What a
+ * field could not show is never one it takes.
+ */
 const fits = (field: FormField, value: Value): boolean => {
   if ("yes" in value) return field.is === "yes_or_no";
   if ("picked" in value) return (field.is === "many" || (field.is === "one" && value.picked.length <= 1)) && value.picked.every((picked) => field.choices?.some((choice) => choice.key === picked));
-  return field.is === "words" || field.is === "figure" || field.is === "date";
+  return field.is === "words" || (field.is === "figure" && isFigure(value.words)) || (field.is === "date" && isDay(value.words));
 };
+/** Whether a value is of the kind its field takes, whatever its form: what a person is still typing is. */
+const takes = (field: FormField, value: Value): boolean => ("words" in value ? field.is === "words" || field.is === "figure" || field.is === "date" : fits(field, value));
 const empty = (value: Value | undefined): boolean => value === undefined || ("words" in value && value.words === "") || ("picked" in value && value.picked.length === 0);
 const quiet = (): Told => ({ nodes: new Set(), moved: new Set(), remade: new Set(), all: false });
 
@@ -94,6 +104,8 @@ interface Folded {
   ops: Op[];
   /** The revision that was on the screen when the first of them was made. */
   base: Revision;
+  /** Whether each of them changes only the nodes it names. */
+  plain: boolean;
   /** Each node they change: which node of that name it was, and which holding showed the edit. */
   nodes: Map<NodeId, { made: Revision | undefined; nth: number }>;
 }
@@ -134,6 +146,11 @@ export class CanvasStore {
     this.#port = port;
     this.thread = thread;
     this.#noticed = noticed;
+  }
+
+  /** Which reading this is: what was begun under another number is of a reading that is over. */
+  get reading(): number {
+    return this.#reading;
   }
 
   /** Hears of every change from now on. Returns what ends the hearing. */
@@ -260,6 +277,8 @@ export class CanvasStore {
         if (answer.next === undefined) break;
         after = answer.next;
       }
+      // The reading may have ended while its last page was on its way back.
+      if (reading !== this.#reading) return;
       this.standing = "live";
       this.#forget();
       this.#say(quiet());
@@ -415,7 +434,8 @@ export class CanvasStore {
         this.#noticed({ node, says: `Your change was not kept: ${whyNot(made === undefined ? "gone" : "kind")}.` });
         continue;
       }
-      this.#next ??= { ops: [], base: this.revision, nodes: new Map() };
+      this.#next ??= { ops: [], base: this.revision, plain: true, nodes: new Map() };
+      if ("remove" in op || "undo" in op || "bring" in op) this.#next.plain = false;
       const earlier = "set" in op ? this.#next.ops.find((folded) => "set" in folded && folded.set.node === op.set.node) : undefined;
       if (earlier && "set" in earlier && "set" in op) Object.assign(earlier.set, op.set);
       else this.#next.ops.push(op);
@@ -456,9 +476,12 @@ export class CanvasStore {
           const held = this.#held.get(node);
           if (held?.nth === nth) held.until = answer.applied.revision;
         }
-        // What was done meanwhile was done over this edit: the home is not to take it for one that missed it.
+        // What waits was made over this edit. It goes out against this edit's revision only where that is the very
+        // next one after the revision both were made at, and this edit changed nothing but the nodes it names: then
+        // nothing happened between that this screen did not make. Otherwise something unseen may lie between, and
+        // what waits keeps the revision it was made at, for the home to say what was newer.
         const waits = this.#next as Folded | undefined;
-        if (waits && waits.base < answer.applied.revision) waits.base = answer.applied.revision;
+        if (waits && batch.plain && waits.base === batch.base && answer.applied.revision === batch.base + 1) waits.base = answer.applied.revision;
         this.#merge(this.revision, [], [], []);
       } else if ("changed" in answer) {
         withdraw();
@@ -516,11 +539,15 @@ export class CanvasStore {
     const reading = this.#reading;
     try {
       const answer = await this.#port.call("canvas.act", { thread: this.thread, node, seen: seen.face, did });
+      // An answer for a reading that is over says nothing of the one there is now.
+      if (reading !== this.#reading) return "over";
       if ("acted" in answer) return "acted";
-      if (reading === this.#reading && this.revision < answer.changed.revision) await this.#again(reading, [node]);
-      if (reading === this.#reading) this.#touched(node);
+      if (this.revision < answer.changed.revision) await this.#again(reading, [node]);
+      if (reading !== this.#reading) return "over";
+      this.#touched(node);
       return "changed";
     } catch (error) {
+      if (reading !== this.#reading) return "over";
       this.#noticed({ node, says: why(error, "That could not be said.") });
       return "refused";
     }
@@ -547,7 +574,8 @@ export class CanvasStore {
     draft.edits++;
     delete draft.trouble;
     if (earlier) draft.earlier = true;
-    if (!field || (value !== undefined && !fits(field, value))) {
+    // What is typed into the form as it stands is kept as it is typed. What was typed into an earlier one stays only where the form now takes it whole.
+    if (!field || (value !== undefined && !(earlier ? fits : takes)(field, value))) {
       if (!earlier) return;
       // The form has no such question any more, or asks it another way.
       if (value !== undefined && !empty(value)) draft.unsent.push({ label: draft.labels[key] ?? field?.label ?? key, value });
@@ -584,15 +612,22 @@ export class CanvasStore {
     }
     // Only what the form as it is now asks, in a way it takes, is sent.
     let unfit = false;
+    const misformed: string[] = [];
     for (const [key, value] of Object.entries(draft.values)) {
       const field = fields.find((one) => one.key === key);
-      if (field && fits(field, value)) continue;
+      if (field && (fits(field, value) || empty(value))) continue;
+      // What its person typed here, into this question, stays for them to mend. Anything else is no answer to it.
+      if (field && takes(field, value)) {
+        misformed.push(`${field.label} is not a ${field.is === "date" ? "day" : "figure"}`);
+        continue;
+      }
       draft.unsent.push({ label: draft.labels[key] ?? key, value });
       delete draft.values[key];
       draft.earlier = unfit = true;
     }
     const missing = fields.filter((field) => field.needed && empty(draft.values[field.key]));
     if (unfit) draft.trouble = "Some answers no longer fit this form. Read it over, then send.";
+    else if (misformed.length > 0) draft.trouble = `${misformed.join(", ")}.`;
     else if (missing.length > 0) draft.trouble = `Still needed: ${missing.map(({ label }) => label).join(", ")}.`;
     else delete draft.trouble;
     if (draft.trouble !== undefined) {

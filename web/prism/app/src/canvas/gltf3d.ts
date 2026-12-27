@@ -13,6 +13,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   ClampToEdgeWrapping,
+  CompressedTexture,
   Color,
   DoubleSide,
   FrontSide,
@@ -46,10 +47,20 @@ import {
   VectorKeyframeTrack,
 } from "three";
 
+import type { Drawable } from "./extensions.ts";
 import { ATTRIBUTES, type GltfMaterial, type GltfPrimitive, type GltfTextureInfo, type Inspected, type Picture, elements } from "./glb.ts";
 
 /** Makes a picture of a file ready to be put on a graphics card, at the size this screen holds it. Nothing where it cannot. */
-export type Decode = (picture: Picture) => Promise<TexImageSource | undefined>;
+export type Decode = (picture: Picture) => Promise<Drawable | undefined>;
+
+/** A texture of what was decoded or transcoded: blocks go to the graphics card as they are, a level at a time. */
+export function textureOf(source: Drawable): Texture {
+  if (!("levels" in source)) return new Texture(source as unknown as HTMLImageElement);
+  const made = new CompressedTexture(source.levels as never, source.width, source.height, source.format as never);
+  // Its smaller copies are the levels it came with: none is worked out.
+  made.generateMipmaps = false;
+  return made;
+}
 
 /**
  * A picture decoded by the engine, scaled as it is decoded where this screen
@@ -129,7 +140,7 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
     const source = sources[typeof basis === "number" ? basis : (texture.source ?? -1)];
     if (!source) return undefined;
     const sampler = json.samplers?.[texture.sampler ?? -1] ?? {};
-    const made = new Texture(source as unknown as HTMLImageElement);
+    const made = textureOf(source);
     made.flipY = false;
     made.wrapS = WRAP[sampler.wrapS ?? 10497] ?? RepeatWrapping;
     made.wrapT = WRAP[sampler.wrapT ?? 10497] ?? RepeatWrapping;

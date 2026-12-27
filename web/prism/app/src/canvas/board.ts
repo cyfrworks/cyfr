@@ -128,7 +128,9 @@ export function canvasView(options: CanvasOptions): CanvasView {
   /** Nodes whose drawing waits for an input method to finish. */
   const waiting = new Set<NodeId>();
   /** The picture of each image node: what was decoded of it, or why nothing was. */
-  const pictures = new Map<NodeId, { blob: string; bitmap?: ImageBitmap; why?: string }>();
+  const pictures = new Map<NodeId, { of: string; bitmap?: ImageBitmap; why?: string }>();
+  /** Which decoding of which file a picture is: a file decoded for a desk is not the one a hand holds. */
+  const decoding = (blob: string) => `${blob}@${options.posture()}`;
   /** What became of the last use of each control: which node of its name it was, and what is said of it. */
   const statuses = new Map<NodeId, { made: number; says: string }>();
   /** What the canvas as a whole holds past what one may: worked out once for each change. */
@@ -141,7 +143,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     host: body,
     palette,
     posture: options.posture,
-    picked: (_scene, node, pick) => choose(node, pick),
+    picked: (_scene, node, pick, revision) => choose(node, pick, undefined, false, revision),
     clock,
     ...(options.extensions ? { extensions: options.extensions } : {}),
     ...(options.load ? { load: options.load } : {}),
@@ -215,9 +217,9 @@ export function canvasView(options: CanvasOptions): CanvasView {
 
   // ── what is picked out ───────────────────────────────────────
 
-  function choose(node: NodeId, pick?: Pick, row?: string, add = false): void {
+  function choose(node: NodeId, pick?: Pick, row?: string, add = false, revision = store.revision): void {
     selected = [node, ...(add ? selected.filter((other) => other !== node) : [])].slice(0, POINTED);
-    picked = { revision: store.revision, ...(pick ? { pick } : {}), ...(row === undefined ? {} : { row }) };
+    picked = { revision, ...(pick ? { pick } : {}), ...(row === undefined ? {} : { row }) };
     chosen();
   }
 
@@ -309,15 +311,20 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const fits = preflightAsset(asset, budgetOf(options.posture()), 16);
     if ("refused" in fits) return fits.refused;
     const held = pictures.get(of.node);
-    return held?.blob === asset.blob ? held.why : undefined;
+    return held?.of === decoding(asset.blob) ? held.why : undefined;
   }
 
   /** Asks for the pictures of the image nodes that are near, once each: held to its own first bytes, and decoded at the size this screen holds it. */
   function picture(of: NodeView): void {
     const asset = store.asset(propsOf(of, "image")?.asset);
-    if (!asset || pictures.get(of.node)?.blob === asset.blob || refusal(of) !== undefined) return;
-    pictures.get(of.node)?.bitmap?.close();
-    const held: { blob: string; bitmap?: ImageBitmap; why?: string } = { blob: asset.blob };
+    const was = pictures.get(of.node);
+    if (asset && was?.of === decoding(asset.blob)) return;
+    // What was decoded of another file, or for another way of holding the screen, is let go of before anything stands in its place.
+    was?.bitmap?.close();
+    pictures.delete(of.node);
+    if (was?.bitmap) repaint();
+    if (!asset || refusal(of) !== undefined) return;
+    const held: { of: string; bitmap?: ImageBitmap; why?: string } = { of: decoding(asset.blob) };
     pictures.set(of.node, held);
     /** Nothing is drawn of it, and why is said in its place. */
     const refuse = (why: string) => {
@@ -343,14 +350,21 @@ export function canvasView(options: CanvasOptions): CanvasView {
     })();
   }
 
-  /** Puts a node at its rectangle. Inside a card, what of it reaches past the card is cut away: of what it says, never of the strip beside it. */
-  function place(made: Mounted, rect: Rect | undefined, flowing: boolean, card?: Rect): void {
+  /**
+   * Puts a node at its rectangle. `seen` is what the cards around it leave
+   * to be seen, in its container's space: what the node says is cut to
+   * that. Only that is ever cut: the strip beside a node has no part that
+   * clips it, however deep the node lies.
+   */
+  function place(made: Mounted, rect: Rect | undefined, flowing: boolean, seen?: Rect): void {
     const { style } = made.element;
     made.element.classList.toggle("cv-flowing", flowing);
     [style.left, style.top, style.width, style.height] = flowing || !rect ? ["", "", "", ""] : [`${rect.x}px`, `${rect.y}px`, `${rect.w}px`, `${rect.h}px`];
-    const cut = !flowing && rect && card ? [Math.max(0, -rect.y), Math.max(0, rect.x + rect.w - card.w), Math.max(0, rect.y + rect.h - card.h), Math.max(0, -rect.x)] : [];
-    const clip = cut.some((side) => side > 0) ? `inset(${cut.map((side) => `${side}px`).join(" ")})` : "";
-    for (const part of [made.body, made.inside]) part.style.clipPath = clip;
+    const within = (cut: number, most: number) => Math.min(most, Math.max(0, cut));
+    const cut = !flowing && rect && seen ? [within(seen.y - rect.y, rect.h), within(rect.x + rect.w - seen.x - seen.w, rect.w), within(rect.y + rect.h - seen.y - seen.h, rect.h), within(seen.x - rect.x, rect.w)] : [];
+    made.body.style.clipPath = cut.some((side) => side > 0) ? `inset(${cut.map((side) => `${side}px`).join(" ")})` : "";
+    // Of a node that is cut away whole, nothing is said beside it either.
+    made.element.classList.toggle("cv-cut", !!rect && cut.length > 0 && ((cut[0] as number) + (cut[2] as number) >= rect.h || (cut[1] as number) + (cut[3] as number) >= rect.w));
   }
 
   /** One node as elements: made anew where its view is another, and left alone under an input method. */
@@ -392,7 +406,15 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const wanted = new Set<NodeId>();
     const near = camera.seen(size, NEAR);
     viewports.postured();
-    const walk = (container: NodeId | undefined, into: HTMLElement, origin: Point, card?: Rect) => {
+    /** What is left to be seen inside a container, in its own space: a card shows no more than itself, and a group whatever the cards around it do. */
+    const inner = (card: boolean, rect: Rect, seen?: Rect): Rect | undefined => {
+      const moved = seen && { x: seen.x - rect.x, y: seen.y - rect.y, w: seen.w, h: seen.h };
+      if (!card) return moved;
+      if (!moved) return { x: 0, y: 0, w: rect.w, h: rect.h };
+      const [x, y] = [Math.max(0, moved.x), Math.max(0, moved.y)];
+      return { x, y, w: Math.max(0, Math.min(rect.w, moved.x + moved.w) - x), h: Math.max(0, Math.min(rect.h, moved.y + moved.h) - y) };
+    };
+    const walk = (container: NodeId | undefined, into: HTMLElement, origin: Point, seen?: Rect) => {
       const row: HTMLElement[] = [];
       for (const of of store.inside(container)) {
         if (of.hidden) continue;
@@ -410,10 +432,10 @@ export function canvasView(options: CanvasOptions): CanvasView {
           viewports.show(of.node, made.body);
           continue;
         }
-        place(made, of.rect, column, card);
+        place(made, of.rect, column, seen);
         row.push(made.element);
         if (kind === "scene") viewports.show(of.node, made.body);
-        else if (kind === "card" || kind === "group") walk(of.node, made.inside, rect ?? origin, kind === "card" ? of.rect : undefined);
+        else if (kind === "card" || kind === "group") walk(of.node, made.inside, rect ?? origin, of.rect && inner(kind === "card", of.rect, seen));
       }
       if (row.length !== into.children.length || row.some((one, nth) => into.children[nth] !== one)) into.replaceChildren(...row);
     };
@@ -529,7 +551,11 @@ export function canvasView(options: CanvasOptions): CanvasView {
   };
   /** A pointer on what a node itself says is that node's: typing, selecting and pressing work as anywhere. */
   const native = (target: EventTarget | null): boolean => {
-    for (let over = target as HTMLElement | null; over && over !== stage; over = over.parentElement) if (over.classList?.contains("cv-content") || over.tagName?.toLowerCase() === "button") return true;
+    for (let over = target as HTMLElement | null; over && over !== stage; over = over.parentElement) {
+      // A scene that has not the focus takes no gesture: what reaches the board from it is the board's, as on empty space.
+      if (over.classList?.contains("cv-content")) return !over.parentElement?.classList?.contains("cv-scene");
+      if (over.tagName?.toLowerCase() === "button") return true;
+    }
     return false;
   };
   const nodeOf = (target: EventTarget | null): NodeId | undefined => {
@@ -544,7 +570,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
   };
 
   stage.addEventListener("pointerdown", (event: PointerEvent) => {
-    if (native(event.target)) {
+    // A second finger joins the first wherever it comes down, on a node's own words too.
+    if (!gestures.active && native(event.target)) {
       const node = nodeOf(event.target);
       if (node !== undefined && !selected.includes(node) && !quiet(event.target)) choose(node, undefined, undefined, event.shiftKey);
       return;
@@ -565,6 +592,12 @@ export function canvasView(options: CanvasOptions): CanvasView {
 
   stage.addEventListener("pointermove", (event: PointerEvent) => {
     const where = at(event);
+    // Where a person is in a form is told to nobody: a pointer over one is nowhere on the board.
+    if (!gestures.active && quiet(event.target)) {
+      if (cursor === undefined) return;
+      cursor = undefined;
+      return tell();
+    }
     cursor = camera.toBoard(where, size);
     const motion = gestures.move(event.pointerId, where);
     if (!motion) return tell();
@@ -589,6 +622,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
 
   const up = (event: PointerEvent, cancelled: boolean) => {
     const ended = gestures.up(event.pointerId);
+    // A pointer let go of that the board never took is none of the board's.
+    if (ended === "none" && !gestures.active) return;
     if (ended === "drag" && dragging) {
       const ops: Op[] = [...dragging].map(([node, { rect }]) => ({ set: { node, rect } }));
       if (cancelled) for (const node of dragging.keys()) store.hold(node, undefined);

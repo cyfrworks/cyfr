@@ -131,7 +131,7 @@ const seenOf = (view: NodeView): Seen => ({ made: view.made, face: view.face });
 
 /** What a control says once it was used: it never looks dead. */
 function outcome(view: NodeView, drawing: Drawing, tells: boolean): (came: Outcome) => void {
-  return (came) => drawing.said(view.node, view.made, came === "acted" ? (drawing.shared ? "Noted here for everyone. Nobody’s Aqua was started." : tells ? "Told your Aqua." : "Kept.") : came === "changed" ? "This changed while you looked at it. Read it again, then press." : "");
+  return (came) => came === "over" || drawing.said(view.node, view.made, came === "acted" ? (drawing.shared ? "Noted here for everyone. Nobody’s Aqua was started." : tells ? "Told your Aqua." : "Kept.") : came === "changed" ? "This changed while you looked at it. Read it again, then press." : "");
 }
 
 function drawCard(card: Kinds["card"]): Child[] {

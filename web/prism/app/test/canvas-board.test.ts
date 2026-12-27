@@ -22,26 +22,38 @@ const at = (x: number, y: number, w: number, h: number) => ({ rect: { x, y, w, h
 /** What draws, as far as a test needs it: it keeps what it was asked. */
 class FakeStage implements Staging {
   readonly did: [string, ...unknown[]][] = [];
-  seen: Seen = { bookmarks: [], around: { target: { x: 0, y: 0, z: 0 }, distance: 3, azimuth: 0, polar: 1, field: 45 }, moves: false, labels: [] };
+  seen: Seen = { bookmarks: [], around: { target: { x: 0, y: 0, z: 0 }, distance: 3, azimuth: 0, polar: 1, field: 45 }, moves: false, labels: [], played: [] };
   resize(width: number, height: number, ratio: number): void {
     this.did.push(["resize", width, height, ratio]);
   }
   /** Whether the next model fails to be made. */
   fails = false;
+  /** What every model is drawn without. */
+  missing: string[] = [];
+  /** What the next press in a scene meets, when it comes. */
+  casts: Promise<unknown> | undefined;
+  /** Whether a scene fails to be put together. */
+  breaks = false;
+  /** Nodes whose avatar the host's own runtime plays. */
+  readonly avatars = new Set<string>();
+  /** What the next model waits for before it is made. */
+  waits: Promise<unknown> | undefined;
   /** Scenes in which something plays. */
   readonly plays = new Set<string>();
   async model(file: { geometry_bytes: number }): Promise<never> {
     this.did.push(["model"]);
+    await this.waits;
     if (this.fails) throw new Error("no room on the graphics card");
-    return { instance: () => ({}), missing: [], geometry_bytes: file.geometry_bytes, dispose: () => void this.did.push(["model let go"]) } as never;
+    return { instance: () => ({}), missing: this.missing, geometry_bytes: file.geometry_bytes, dispose: () => void this.did.push(["model let go"]) } as never;
   }
   async picture(read: { width: number; height: number; shrink: number }): Promise<{ dispose(): void }> {
     this.did.push(["picture", read.width, read.height, read.shrink]);
     return { dispose: () => void this.did.push(["picture let go"]) };
   }
-  set(scene: string, input: { nodes: readonly NodeView[]; skipped: ReadonlySet<string> }): Seen {
+  set(scene: string, input: { nodes: readonly NodeView[]; skipped: ReadonlySet<string>; avatar?: unknown }): Seen {
     this.did.push(["set", scene, input.nodes.map(({ node }) => node), [...input.skipped]]);
-    return { ...this.seen, moves: this.plays.has(scene) };
+    if (this.breaks) throw new Error("it cannot be put together");
+    return { ...this.seen, moves: this.plays.has(scene), played: input.avatar ? input.nodes.flatMap(({ node }) => (this.avatars.has(node) ? [node] : [])) : [] };
   }
   drop(scene: string): void {
     this.did.push(["drop", scene]);
@@ -50,8 +62,8 @@ class FakeStage implements Staging {
     this.did.push(["frame", shown.map(({ scene, rect }) => [scene, rect.w, rect.h])]);
     return new Map();
   }
-  cast(): undefined {
-    return undefined;
+  cast(): never {
+    return this.casts as never;
   }
   dispose(): void {
     this.did.push(["dispose"]);
@@ -80,7 +92,7 @@ interface Opened {
   node(id: string): Page;
 }
 
-async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "desk" | "hand"; answers?: Record<string, unknown>; assets?: Asset[]; files?: Record<string, ArrayBuffer>; bitmap?: CanvasOptions["bitmap"] } = {}): Promise<Opened> {
+async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "desk" | "hand"; answers?: Record<string, unknown>; assets?: Asset[]; files?: Record<string, ArrayBuffer>; bitmap?: CanvasOptions["bitmap"]; extensions?: CanvasOptions["extensions"]; loading?: Promise<unknown> } = {}): Promise<Opened> {
   page();
   // A canvas here takes every call a painter makes of it, and keeps which ones were copied onto.
   const copied: Page[] = [];
@@ -107,10 +119,15 @@ async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "de
     asks: { open() {}, copy() {} },
     posture: () => held.as,
     ...(more.bitmap ? { bitmap: more.bitmap } : {}),
+    ...(more.extensions ? { extensions: more.extensions } : {}),
     askAqua: (pointing) => void asked.push(pointing),
     pointed: (pointing) => void pointed.push(pointing),
     clock: time.as,
-    load: async () => (loads++, drawing),
+    load: async () => {
+      await more.loading;
+      loads++;
+      return drawing;
+    },
     nextFrame: (run) => void frames.push(run),
   });
   const root = made.element as unknown as Page;
@@ -541,7 +558,7 @@ test("what a card holds is cut where it reaches past the card, and the strip bes
   const { node } = await canvas(nodes);
   // A child near the card's top edge has its strip above it, outside the card's own box: nothing of the card clips it.
   const [top, low] = [node("top"), node("low")];
-  assert.deepEqual([(top.classed("cv-content")[0] as Page).style.clipPath, (top.classed("cv-strip")[0] as Page).style.clipPath, (node("plan").classed("cv-inside")[0] as Page).style.clipPath], ["", undefined, ""]);
+  assert.deepEqual([(top.classed("cv-content")[0] as Page).style.clipPath, (top.classed("cv-strip")[0] as Page).style.clipPath, (node("plan").classed("cv-inside")[0] as Page).style.clipPath], ["", undefined, undefined]);
   // One that reaches past the right and the bottom is cut there, by so much.
   assert.equal((low.classed("cv-content")[0] as Page).style.clipPath, "inset(0px 80px 50px 0px)");
 });
@@ -633,7 +650,7 @@ test("what was taken for a model that could not be made is given back", async ()
   opened.drawing.fails = true;
   opened.home.says("canvas.changes", batch(5, yard().map((node) => ({ ...node, changed: 5 })), [], [model()]));
   await settle(8);
-  assert.deepEqual([opened.made.viewports.ledger.total, words(opened.node("yard"), "cv-scene-note")], [0, ["Bracket is not drawn: Its file could not be read from your CYFR."]]);
+  assert.deepEqual([opened.made.viewports.ledger.total, words(opened.node("yard"), "cv-scene-note")], [0, ["Bracket is not drawn: It could not be made ready to draw."]]);
 });
 
 test("a ninth scene, and a file past the sixty-fourth, are placeholders that say so", async () => {
@@ -740,4 +757,266 @@ test("in a scene one finger turns, and two move nearer and across, keeping what 
   const up = panned(look, 0, 20, 200);
   const near = (value: number) => Math.round(value * 1e6) / 1e6 || 0;
   assert.deepEqual([[near(across.target.x), near(across.target.y), near(across.target.z)], [near(up.target.x), near(up.target.y), near(up.target.z)], across.distance], [[-5, 0, 0], [0, 2, 0], 10]);
+});
+
+const MiB = 1024 * 1024;
+/** A model file that holds pictures of these sizes. */
+const pictured = (...sizes: [number, number][]): ArrayBuffer => {
+  const file = new GlbFile();
+  file.mesh(SQUARE.positions, SQUARE.indices, { name: "plate" });
+  file.json.images = sizes.map(([width, height]) => ({ bufferView: file.bytes(png(width, height)), mimeType: "image/png" }));
+  return file.done().buffer as ArrayBuffer;
+};
+
+test("a scene is held to its sum again by what its files really take, before anything of it is made", async () => {
+  // Four models, each with a picture of 4096 by 1024 and one of 2048 by 2048. A hand halves the first and keeps the second.
+  const blobs = [1, 2, 3, 4].map((nth) => `sha256:${String(nth).repeat(64)}`);
+  const home = Math.ceil(((4096 * 1024 + 2048 * 2048) * 16) / 3);
+  const assets = blobs.map((blob, nth) => model({ asset: `m${nth}`, blob, texture_bytes: home }, { max_texture_edge: 4096 }));
+  const nodes = [view("yard", { scene: {} }, at(40, 40, 640, 400)), ...blobs.map((_, nth) => view(`n${nth}`, { model: { asset: `m${nth}` } }, { inside: "yard", name: `Model ${nth}` }))];
+  const { made, drawing, node, home: asked } = await canvas(nodes, { posture: "hand", assets, files: Object.fromEntries(blobs.map((blob) => [blob, pictured([4096, 1024], [2048, 2048])])) });
+  await settle(12);
+  // By their facts they might fit. By their own first bytes each takes 26.67 MiB here, and four of them 106.67.
+  assert.deepEqual([asked.asked("asset").length, drawing.count("model"), drawing.count("set"), made.viewports.ledger.total, words(node("yard"), "cv-scene-note")], [4, 0, 0, 0, ["This scene is not drawn: Its pictures take more memory than this screen gives one scene."]]);
+  // Three of them fit: 80 MiB of the 96.
+  const three = await canvas(nodes.slice(0, 4), { posture: "hand", assets, files: Object.fromEntries(blobs.map((blob) => [blob, pictured([4096, 1024], [2048, 2048])])) });
+  await settle(12);
+  const each = 108 + Math.ceil((2048 * 512 * 16) / 3) + Math.ceil((2048 * 2048 * 16) / 3);
+  assert.deepEqual([three.drawing.count("model"), three.made.viewports.ledger.total, three.made.viewports.ledger.total < 96 * MiB], [3, 3 * each, true]);
+});
+
+test("what was taken for a model that is still being made is given back when the scene is made anew without it", async () => {
+  const waits = later<unknown>();
+  const opened = await canvas([], { assets: [model()], files: { [BLOB]: plate() } });
+  opened.drawing.waits = waits.promise;
+  opened.home.says("canvas.changes", batch(5, yard().map((node) => ({ ...node, changed: 5 })), [], [model()]));
+  await settle(8);
+  const { ledger } = opened.made.viewports;
+  assert.deepEqual([opened.drawing.count("model"), ledger.total], [1, 108]);
+  // The model is removed while it is being made. The scene stays, with nothing in it.
+  opened.home.says("canvas.changes", batch(6, [], [{ node: "bracket", at: 6 }]));
+  await settle(8);
+  waits.resolve(undefined);
+  await settle(8);
+  assert.deepEqual([ledger.total, opened.drawing.count("model let go"), opened.drawing.did.findLast(([what]) => what === "set")], [0, 1, ["set", "yard", [], []]]);
+});
+
+test("a scene that comes before eight others makes the last of them one too many: it is let go of, and says so", async () => {
+  const scenes = Array.from({ length: 8 }, (_, nth) => view(`s${nth}`, { scene: {} }, { order: nth + 1, ...at(40 + nth * 100, 40, 90, 90) }));
+  const { home, drawing, node } = await canvas(scenes);
+  await settle(8);
+  assert.equal(drawing.count("set"), 8);
+  home.says("canvas.changes", batch(5, [view("first", { scene: {} }, { order: 0, changed: 5, ...at(40, 200, 90, 90) })]));
+  await settle(8);
+  /** The scenes that are made and not let go of since. */
+  const standing = new Set<string>();
+  for (const [what, scene] of drawing.did) if (what === "set") standing.add(scene as string);
+  else if (what === "drop") standing.delete(scene as string);
+  assert.deepEqual([[...standing].sort(), words(node("s7"), "cv-scene-note"), words(node("first"), "cv-scene-note")], [["first", "s0", "s1", "s2", "s3", "s4", "s5", "s6"], ["This scene is not drawn: This canvas has more than 8 scenes."], [""]]);
+});
+
+test("what is still being made when the context is lost, or when the canvas ends, is let go of as it arrives", async () => {
+  const waits = later<unknown>();
+  const opened = await canvas([], { assets: [model()], files: { [BLOB]: plate() } });
+  opened.home.says("canvas.changes", batch(5, yard().map((node) => ({ ...node, changed: 5 })), [], [model()]));
+  await settle(8);
+  // The scene is drawn. Then it is made anew, and the context is lost while its model is being made.
+  opened.drawing.waits = waits.promise;
+  opened.home.says("canvas.changes", batch(6, [view("other", { model: { asset: "other" } }, { inside: "yard", changed: 6 })], [], [model({ asset: "other", blob: `sha256:${"5".repeat(64)}` })]));
+  opened.home.files.set(`sha256:${"5".repeat(64)}`, { media: "glb", size: 1, bytes: plate() });
+  await settle(8);
+  const poster = opened.node("yard").classed("cv-poster")[0] as Page;
+  opened.made.viewports.contextLost();
+  const sets = opened.drawing.count("set");
+  waits.resolve(undefined);
+  await settle(8);
+  // Its last picture stays where it is, and nothing is drawn into the context that is gone.
+  assert.deepEqual([poster.hidden, opened.drawing.count("set"), opened.drawing.did.filter(([what]) => what === "model let go").length >= 1], [false, sets, true]);
+
+  // A stage that finishes loading after the canvas ended holds no context.
+  const loading = later<unknown>();
+  const late = await canvas(yard(), { assets: [model()], files: { [BLOB]: plate() }, loading: loading.promise });
+  await settle(8);
+  late.made.end?.();
+  loading.resolve(undefined);
+  await settle(8);
+  assert.deepEqual([late.drawing.count("dispose"), late.drawing.count("set")], [1, 0]);
+});
+
+test("a scene that cannot be put together is a labeled refusal, and holds nothing", async () => {
+  const opened = await canvas([], { assets: [model()], files: { [BLOB]: plate() } });
+  opened.drawing.breaks = true;
+  opened.home.says("canvas.changes", batch(5, yard().map((node) => ({ ...node, changed: 5 })), [], [model()]));
+  await settle(8);
+  assert.deepEqual([words(opened.node("yard"), "cv-scene-note"), opened.made.viewports.ledger.total, opened.drawing.count("model let go")], [["This scene is not drawn: it could not be put together."], 0, 1]);
+});
+
+test("what a scene draws without stays said for as long as it does, and an avatar is said to stand at rest only where nothing plays it", async () => {
+  const avatar = new GlbFile();
+  avatar.mesh(SQUARE.positions, SQUARE.indices, { name: "body" });
+  avatar.json.extensionsUsed = ["VRMC_vrm"];
+  const nodes = [view("yard", { scene: {} }, at(40, 40, 640, 400)), view("mika", { model: { asset: "bracket_r4" } }, { inside: "yard", name: "Mika" }), view("kiko", { model: { asset: "bracket_r4" } }, { inside: "yard", name: "Kiko" })];
+  const given: unknown[] = [];
+  const opened = await canvas([], { assets: [model({ media: "vrm" })], files: { [BLOB]: avatar.done().buffer as ArrayBuffer }, extensions: { avatar: (...with_) => (given.push(with_), undefined) } });
+  // The host's build plays Mika. Kiko it does not.
+  opened.drawing.avatars.add("mika");
+  opened.drawing.missing = ["A compressed texture of it is not drawn on this screen."];
+  opened.home.says("canvas.changes", batch(5, nodes.map((node) => ({ ...node, changed: 5 })), [], [model({ media: "vrm" })]));
+  await settle(8);
+  const says = () => words(opened.node("yard"), "cv-scene-note")[0] ?? "";
+  assert.match(says(), /Kiko stands at rest/);
+  assert.doesNotMatch(says(), /Mika stands at rest/);
+  assert.match(says(), /Mika: A compressed texture of it is not drawn on this screen\./);
+  // The node is renamed. Its model is kept, and so is what is said of it.
+  opened.home.says("canvas.changes", batch(6, [{ ...(nodes[2] as NodeView), name: "Kiko the second", changed: 6 }]));
+  await settle(8);
+  assert.deepEqual([opened.drawing.count("model"), /Kiko the second stands at rest/.test(says()), /Kiko the second: A compressed texture of it is not drawn/.test(says())], [1, true, true]);
+});
+
+test("what was decoded for a desk is let go of when the screen comes to be held in a hand, and decoded again at a hand's size", async () => {
+  const closed: string[] = [];
+  const sizes: ImageBitmapOptions[] = [];
+  const bitmap = async (_: unknown, sized: ImageBitmapOptions) => {
+    const nth = sizes.push(sized);
+    return { close: () => void closed.push(`bitmap ${nth}`) } as ImageBitmap;
+  };
+  const wide = { ...wood(1, Math.ceil((4096 * 2048 * 16) / 3)), width: 4096, height: 2048 };
+  const nodes = [photo, view("yard", { scene: {} }, at(40, 560, 300, 30)), box(1)];
+  const { made, held, drawing } = await canvas(nodes, { assets: [picture(4096, 2048), wide], files: { [BLOB]: png(4096, 2048).buffer as ArrayBuffer, [wide.blob]: png(4096, 2048).buffer as ArrayBuffer }, bitmap });
+  await settle(8);
+  const charge = (shrink: number) => Math.ceil(((4096 / shrink) * (2048 / shrink) * 16) / 3) + 12 * 96 + 64;
+  assert.deepEqual([sizes, drawing.did.filter(([what]) => what === "picture"), made.viewports.ledger.total], [[{}], [["picture", 4096, 2048, 1]], charge(1)]);
+  held.as = "hand";
+  made.resize();
+  await settle(8);
+  assert.deepEqual([sizes[1], closed, drawing.did.filter(([what]) => what === "picture" || what === "picture let go"), made.viewports.ledger.total], [{ resizeWidth: 2048, resizeHeight: 1024, resizeQuality: "high" }, ["bitmap 1"], [["picture", 4096, 2048, 1], ["picture let go"], ["picture", 4096, 2048, 2]], charge(2)]);
+});
+
+test("a picture whose node comes to name a file that is refused is let go of, and nothing of it stays behind the refusal", async () => {
+  const closed: number[] = [];
+  const bitmap = async () => ({ close: () => void closed.push(1) }) as ImageBitmap;
+  const { home, node } = await canvas([photo], { assets: [picture(640, 480)], files: { [BLOB]: png(640, 480).buffer as ArrayBuffer }, bitmap });
+  await settle(8);
+  assert.equal(closed.length, 0);
+  home.says("canvas.changes", batch(6, [{ ...photo, is: { image: { asset: "nowhere", says: "The yard in spring" } }, changed: 6 }]));
+  await settle(8);
+  assert.deepEqual([closed.length, words(node("pic"), "cv-placeholder")], [1, ["The yard in spring is not drawn: its picture is not on this canvas."]]);
+});
+
+test("an answer to a press in a scene is dropped once the node it met is another, the scene was made anew, or a newer press was made", async () => {
+  const hit = { node: "bracket", hit: { of: { asset: BLOB }, node_index: 0, world: { x: 1, y: 0, z: 0 }, point: { x: 1, y: 0, z: 0 }, normal: { x: 0, y: 1, z: 0 }, atRest: true } };
+  const { home, drawing, node, pointed } = await canvas([...yard(), view("memo", { note: { text: "n" } }, at(720, 40, 200, 200))], { assets: [model()], files: { [BLOB]: plate() } });
+  await settle(8);
+  const slot = node("yard").classed("cv-content")[0] as Page;
+  slot.rect = { x: 40, y: 40, width: 640, height: 400 };
+  const press = (met: Promise<unknown>) => {
+    drawing.casts = met;
+    for (const type of ["pointerdown", "pointerup"]) slot.dispatch(type, { pointerId: 1, pointerType: "mouse", clientX: 100, clientY: 100 });
+  };
+  // Something else on the canvas changes while the ray is cast: the pick stands, at the revision it was made at.
+  const first = later<unknown>();
+  press(first.promise);
+  home.says("canvas.changes", batch(6, [view("memo", { note: { text: "changed" } }, { changed: 6, ...at(720, 40, 200, 200) })]));
+  first.resolve(hit);
+  await settle(8);
+  assert.deepEqual(pointed.at(-1), { revision: 4, nodes: ["bracket"], pick: { asset: BLOB, node_index: 0, world: { x: 1_000_000, y: 0, z: 0 }, point: { x: 1_000_000, y: 0, z: 0 }, normal: { x: 0, y: 1_000_000, z: 0 } } });
+
+  // A newer press makes an older one's answer nobody's.
+  const [older, newer] = [later<unknown>(), later<unknown>()];
+  const picks = pointed.length;
+  press(older.promise);
+  press(newer.promise);
+  older.resolve({ ...hit, hit: { ...hit.hit, node_index: 7 } });
+  newer.resolve(undefined);
+  await settle(8);
+  assert.equal(pointed.length, picks);
+
+  // The model is removed and another is made under its name while the ray is cast.
+  const late = later<unknown>();
+  press(late.promise);
+  home.says("canvas.changes", batch(8, [view("bracket", { model: { asset: "bracket_r4" } }, { inside: "yard", name: "Bracket", made: 8, changed: 8 })], [{ node: "bracket", at: 7 }]));
+  await settle(8);
+  const after = pointed.length;
+  late.resolve(hit);
+  await settle(8);
+  assert.deepEqual([pointed.length, pointed.at(-1)?.revision === 8 && pointed.at(-1)?.pick !== undefined], [after, false]);
+});
+
+test("where a pointer is inside a form is told to nobody, from the moment it goes down to the moment it is let go", async () => {
+  const { home, stage, node, time } = await canvas([lunch("face-1")]);
+  home.says("canvas.presence", { you: "scr_me", here: [], left: [], done: true });
+  time.pass(200);
+  await settle();
+  const told = home.asked("canvas.tell").length;
+  const dish = node("lunch").tagged("input")[0] as Page;
+  for (const [type, x] of [["pointerdown", 60], ["pointermove", 64], ["pointermove", 90], ["pointerup", 90]] as const) {
+    stage.dispatch(type, { pointerId: 1, pointerType: "mouse", button: 0, clientX: x, clientY: 120, target: dish });
+    time.pass(200);
+    await settle();
+  }
+  assert.deepEqual([home.asked("canvas.tell").length, home.asked("canvas.tell").some(({ now }) => now.cursor)], [told, false]);
+  // Over the board itself it is told, and once it is back in the form, told to be nowhere.
+  pointer(stage, "pointermove", 700, 500);
+  time.pass(200);
+  await settle();
+  assert.deepEqual(home.asked("canvas.tell").at(-1)?.now.cursor, { board: { x: 700, y: 500 } });
+  stage.dispatch("pointermove", { pointerId: 1, pointerType: "mouse", clientX: 64, clientY: 120, target: dish });
+  time.pass(200);
+  await settle();
+  assert.equal(home.asked("canvas.tell").at(-1)?.now.cursor, undefined);
+});
+
+test("a finger on a scene that has not the focus moves the board, and a second finger joins the first wherever it comes down", async () => {
+  const { made, stage, node } = await canvas([...yard(), view("plan", { card: { title: "Plan", text: "Words of the card" } }, at(720, 40, 240, 200))], { assets: [model()], files: { [BLOB]: plate() } });
+  await settle(8);
+  const slot = node("yard").classed("cv-content")[0] as Page;
+  const finger = (type: string, id: number, x: number, y: number, target: Page) => stage.dispatch(type, { pointerId: id, pointerType: "touch", clientX: x, clientY: y, target });
+  finger("pointerdown", 1, 200, 200, slot);
+  finger("pointermove", 1, 260, 230, slot);
+  finger("pointerup", 1, 260, 230, slot);
+  // The board went with the finger, and nothing was picked out by it.
+  assert.deepEqual([made.camera.x, made.camera.y, made.pointing()], [440, 270, undefined]);
+
+  // One finger on empty board, and a second on the words of a card: the board is pinched.
+  const text = node("plan").classed("cv-content")[0] as Page;
+  finger("pointerdown", 1, 900, 500, stage);
+  finger("pointerdown", 2, 800, 100, text);
+  finger("pointermove", 2, 700, 100, text);
+  finger("pointerup", 2, 700, 100, text);
+  finger("pointerup", 1, 900, 500, stage);
+  assert.deepEqual([made.camera.zoom > 1, made.pointing()], [true, undefined]);
+});
+
+test("the strip beside a node is clipped by nothing, however deep the node lies, and only what a node says is cut to what its cards leave", async () => {
+  const nodes = [
+    view("outer", { card: { title: "Outer" } }, at(40, 40, 300, 200)),
+    view("inner", { card: { title: "Inner" } }, { inside: "outer", ...at(10, 150, 250, 200) }),
+    view("top", { button: { label: "Go" } }, { inside: "inner", face: "f", order: 1, ...at(16, 4, 160, 40) }),
+    view("half", { note: { text: "half" } }, { inside: "inner", order: 2, ...at(16, 30, 160, 40) }),
+    view("under", { button: { label: "Hidden" } }, { inside: "inner", face: "g", order: 3, ...at(16, 60, 160, 40) }),
+  ];
+  const { node } = await canvas(nodes);
+  const clip = (of: Page, part: string) => (of.classed(part)[0] as Page).style.clipPath;
+  // The inner card reaches 150 past the outer one's bottom: of what it says, that much is cut.
+  assert.equal(clip(node("inner"), "cv-content"), "inset(0px 0px 150px 0px)");
+  // A control at its top is whole, with its strip above it; no part between it and the board clips anything.
+  assert.deepEqual([clip(node("top"), "cv-content"), clip(node("top"), "cv-strip"), clip(node("inner"), "cv-inside"), clip(node("outer"), "cv-inside"), node("top").classList.contains("cv-cut")], ["", undefined, undefined, undefined, false]);
+  // One that lies half below what the outer card leaves is cut there, and one wholly below it is cut away with its strip.
+  assert.equal(clip(node("half"), "cv-content"), "inset(0px 0px 20px 0px)");
+  assert.deepEqual([clip(node("under"), "cv-content"), node("under").classList.contains("cv-cut")], ["inset(0px 0px 40px 0px)", true]);
+});
+
+test("what became of a sending in a reading that is over is said beside nothing", async () => {
+  const sent = later<unknown>();
+  const { home, node } = await canvas([lunch("face-1")], { answers: { "canvas.act": () => sent.promise } });
+  const dish = node("lunch").tagged("input")[0] as Page;
+  dish.value = "Soup";
+  dish.dispatch("input");
+  node("lunch").button("Order").click();
+  await settle();
+  home.says("canvas.changes", { reread: true });
+  await settle();
+  sent.resolve({ acted: { revision: 5, told: false } });
+  await settle();
+  assert.deepEqual([words(node("lunch"), "cv-status"), node("lunch").tagged("input")[0]?.value], [[""], ""]);
 });

@@ -9,10 +9,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Raycaster, type Skeleton, SkinnedMesh, Vector3 } from "three";
+import { CompressedTexture, Raycaster, type Skeleton, SkinnedMesh, Vector3 } from "three";
 
 import { inspectGlb } from "../src/canvas/glb.ts";
-import { buildModel } from "../src/canvas/gltf3d.ts";
+import { buildModel, textureOf } from "../src/canvas/gltf3d.ts";
 import { chosen, pickOf, pointing } from "../src/canvas/pick.ts";
 import { DESK } from "../src/canvas/preflight.ts";
 import { buildScene, castRay } from "../src/canvas/scene3d.ts";
@@ -188,4 +188,38 @@ test("a scene that is let go of lets go of each drawing's own skeleton", async (
   built.dispose();
   // Two nodes show the file, and each had a skeleton of its own.
   assert.deepEqual([letGo.length, new Set(letGo).size], [2, 2]);
+});
+
+test("a texture a transcoder made is put on the graphics card as the blocks it is, a level at a time, and a decoded picture as a picture", () => {
+  const blocks = textureOf({ format: 37_808, width: 8, height: 8, levels: [{ data: new Uint8Array(64), width: 8, height: 8 }, { data: new Uint8Array(16), width: 4, height: 4 }] });
+  assert.ok(blocks instanceof CompressedTexture);
+  assert.deepEqual([blocks.format, blocks.mipmaps?.length, blocks.image.width, blocks.generateMipmaps], [37_808, 2, 8, false]);
+  const plain = textureOf({ width: 4, height: 4 } as never);
+  assert.deepEqual([plain instanceof CompressedTexture, plain.isTexture], [false, true]);
+});
+
+test("an avatar is played by what a host's build gives for it, with the face and the gaze its node asks for, and is let go of with its scene", async () => {
+  const file = new GlbFile();
+  file.mesh(SQUARE.positions, SQUARE.indices, { name: "body" });
+  file.json.extensionsUsed = ["VRMC_vrm"];
+  const read = inspectGlb(file.done(), DESK, 16);
+  assert.ok("ok" in read);
+  const model = await buildModel(read.ok, async () => undefined);
+  const did: unknown[] = [];
+  const nodes = [within("mika", { model: { asset: "bracket_r4", face: "happy", watches_you: true } }), within("kiko", { model: { asset: "bracket_r4" } })];
+  const built = buildScene({
+    scene: SCENE,
+    nodes,
+    skipped: new Set(),
+    budget: DESK,
+    colour: () => "#888888",
+    model: () => ({ model, file: read.ok, blob: BLOB, tags: undefined }),
+    texture: () => undefined,
+    // It plays the one that asks for a face, and leaves the other as its file has it.
+    avatar: (of, instance, asked) => (asked.face === undefined ? undefined : { update: (seconds) => void did.push(["update", seconds]), dispose: () => void did.push(["let go", of === read.ok, instance.nodes.length, asked]) }),
+  });
+  assert.deepEqual([[...built.played], built.avatars.length], [["mika"], 1]);
+  built.avatars[0]?.update(0.5);
+  built.dispose();
+  assert.deepEqual(did, [["update", 0.5], ["let go", true, 1, { face: "happy", watches_you: true }]]);
 });

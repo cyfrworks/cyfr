@@ -91,6 +91,8 @@ export interface BuiltScene {
   mixers: AnimationMixer[];
   /** The avatars that play in it. */
   avatars: Avatar[];
+  /** The nodes whose avatar something plays. */
+  played: Set<NodeId>;
   bookmarks: Bookmark[];
   /** Measures and annotations: words that stand at a place. */
   labels: Label[];
@@ -152,12 +154,23 @@ function solidGeometry(form: Kinds["solid"]["form"], size: Vector3): BufferGeome
 
 /** Makes a scene of the document ready to draw. */
 export function buildScene(input: SceneInput): BuiltScene {
+  const made: { dispose(): void }[] = [];
+  try {
+    return assemble(input, made);
+  } catch (error) {
+    // What was made of a scene that could not be finished is let go of, every piece of it.
+    for (const one of made) one.dispose();
+    throw error;
+  }
+}
+
+function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
   const { nodes, skipped, colour } = input;
   const said = propsOf(input.scene, "scene") ?? {};
   const scene = new Scene();
-  const made: { dispose(): void }[] = [];
   const mixers: AnimationMixer[] = [];
   const avatars: Avatar[] = [];
+  const played = new Set<NodeId>();
   const bookmarks: Bookmark[] = [];
   const objects = new Map<NodeId, Object3D>([[input.scene.node, scene]]);
   const drawn = new Group();
@@ -278,6 +291,7 @@ export function buildScene(input: SceneInput): BuiltScene {
       }
       const avatar = input.avatar?.(ready.file, instance, { ...(model.face === undefined ? {} : { face: model.face }), ...(model.watches_you === undefined ? {} : { watches_you: model.watches_you }) });
       if (avatar) {
+        played.add(view.node);
         avatars.push(avatar);
         made.push(avatar);
       }
@@ -343,7 +357,7 @@ export function buildScene(input: SceneInput): BuiltScene {
     scene.add(new HemisphereLight(0xffffff, 0x666666, 1.2), sun);
   }
   scene.updateMatrixWorld(true);
-  return { scene, mixers, avatars, bookmarks, labels, around, sky: new Color(colour(said.sky, "ground")), dispose: () => made.forEach((one) => one.dispose()) };
+  return { scene, mixers, avatars, played, bookmarks, labels, around, sky: new Color(colour(said.sky, "ground")), dispose: () => made.forEach((one) => one.dispose()) };
 }
 
 /** What a ray met first in a scene: the node it belongs to, and the hit. Nothing where it met nothing of the document's. */

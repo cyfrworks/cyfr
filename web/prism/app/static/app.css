@@ -197,6 +197,7 @@ figure { margin: 8px 0 0; }
 .cv-strip > span + span::before { content: "· "; }
 .cv-strip button { padding: 0 8px; font-size: 1em; line-height: 18px; white-space: nowrap; }
 .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-strip:not(.cv-told) { opacity: 0; pointer-events: none; }
+.cv-cut > .cv-strip, .cv-cut > .cv-status { display: none; }
 .cv-ask { border-color: var(--accent); color: var(--accent); }
 .cv-poster { position: absolute; inset: 0; width: 100%; height: 100%; }
 .cv-words { position: absolute; inset: 0; pointer-events: none; }

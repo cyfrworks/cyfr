@@ -7,10 +7,10 @@
 // is looked at alone. It is loaded when the first scene comes into view, and
 // compiles no shader but its own.
 
-import { PerspectiveCamera, Raycaster, RepeatWrapping, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer } from "three";
+import { PerspectiveCamera, Raycaster, RepeatWrapping, SRGBColorSpace, Vector2, Vector3, WebGLRenderer } from "three";
 
-import type { Extensions } from "./extensions.ts";
-import { type Model, buildModel, decode } from "./gltf3d.ts";
+import type { Drawable, Extensions } from "./extensions.ts";
+import { type Model, buildModel, decode, textureOf } from "./gltf3d.ts";
 import type { Inspected, Picture } from "./glb.ts";
 import { type BuiltScene, type SceneInput, buildScene, castRay } from "./scene3d.ts";
 import type { NodeId, Point } from "./types.ts";
@@ -38,7 +38,7 @@ export class Stage {
   }
 
   /** A picture as something to put on the graphics card: decoded by the engine, or, of a KTX2 texture, by what a host's build gives for it. */
-  #decode(read: Picture): Promise<TexImageSource | undefined> {
+  #decode(read: Picture): Promise<Drawable | undefined> {
     return read.media === "ktx2" ? (this.#extensions.transcode?.(read) ?? Promise.resolve(undefined)) : decode(read);
   }
 
@@ -51,7 +51,7 @@ export class Stage {
   async picture(read: Picture): Promise<{ dispose(): void }> {
     const source = await this.#decode(read);
     if (!source) throw new Error("not decoded");
-    const made = new Texture(source as unknown as HTMLImageElement);
+    const made = textureOf(source);
     made.colorSpace = SRGBColorSpace;
     // What the engine decoded has its first row at the top, and a shape made here counts its rows from the bottom.
     made.flipY = false;
@@ -76,6 +76,7 @@ export class Stage {
       bookmarks: built.bookmarks.map(({ node, name, eye, looks_at, field }) => ({ node, name, look: lookFrom(eye, looks_at, field) })),
       around: { target: { x: built.around.center.x, y: built.around.center.y, z: built.around.center.z }, distance: built.around.radius * 2.6, azimuth: 0.6, polar: 1.1, field: 45 },
       moves: built.mixers.length > 0 || built.avatars.length > 0,
+      played: [...built.played],
       labels: built.labels.map(({ node, says }) => ({ node, says })),
     };
   }
