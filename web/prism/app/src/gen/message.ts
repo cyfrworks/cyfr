@@ -5,10 +5,18 @@
 
 /** Say something in a thread. In your own, your Aqua answers. */
 export interface MessageSendArgs {
+  aside?: boolean;
+  attachments?: Array<Attachment>;
   body: string;
   thread?: ThreadRef;
 }
 export type MessageSendAnswer = { sent: { message: MessageId; seq: number; thread: ThreadRef } };
+
+export interface Attachment {
+  base64: string;
+  media_type: string;
+  name: string;
+}
 
 export type MessageId = string;
 
@@ -26,6 +34,8 @@ export const operations = {
     "replay": "keyed",
     "words": {
       "labels": {
+        "aside": "To your Aqua alone",
+        "attachments": "Attached",
         "body": "Message",
         "thread": "Thread"
       },

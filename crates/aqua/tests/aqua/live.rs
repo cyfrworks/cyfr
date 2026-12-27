@@ -51,7 +51,7 @@ fn parts(teller: &FakeCustody) -> Parts {
 }
 
 /// A home that decides by its own rows, and its teller.
-fn live(runs: Scripted) -> (Home, FakeCustody) {
+pub(crate) fn live(runs: Scripted) -> (Home, FakeCustody) {
     let teller = FakeCustody::default();
     let home = home_of(runs, parts(&teller), |parts| LiveGate.sanctum(parts));
     (home, teller)
@@ -105,7 +105,7 @@ fn opened(folder: &Path, runs: Scripted) -> (Home, LeaseKeeper) {
     (home, kept.unwrap())
 }
 
-async fn signs_in(home: &Home, account: &Account) -> (Caller, SessionToken) {
+pub(crate) async fn signs_in(home: &Home, account: &Account) -> (Caller, SessionToken) {
     let session = sanctum::testing::signs_in(&home.sanctum, account, ORIGIN);
     let (people, token) = (home.sanctum.people(), session.await.unwrap().token);
     let caller = people.session(&token, ORIGIN, Ingress::Loopback).await;
@@ -194,7 +194,7 @@ async fn chat(home: &Home, teller: &FakeCustody, me: &Caller) -> (StandingId, Ca
     (channel, paired.unwrap().caller)
 }
 
-async fn say(home: &Home, caller: &Caller, body: &str) -> ThreadId {
+pub(crate) async fn say(home: &Home, caller: &Caller, body: &str) -> ThreadId {
     let key = body.replace(' ', "-");
     let sent = home.send(caller, &key, json!({ "body": body })).await;
     let MessageSendAnswer::Sent { thread, .. } = sent.unwrap();

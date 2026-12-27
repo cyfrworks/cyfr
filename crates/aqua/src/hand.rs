@@ -49,6 +49,11 @@ impl Hand {
         }
     }
 
+    /// Takes it, unless somebody does it already.
+    pub(crate) fn take_alone(&self, doing: Doing) -> Option<Held> {
+        self.take_unless(doing, doing)
+    }
+
     /// Takes it, unless `other` is being done. Two that each ask for the
     /// other are never both done.
     pub(crate) fn take_unless(&self, doing: Doing, other: Doing) -> Option<Held> {

@@ -1,0 +1,13 @@
+error: cannot construct `OpenStep` with struct literal syntax due to private fields
+  --> tests/ui/open_step_is_the_engines_to_make.rs:10:5
+   |
+10 |     aqua::OpenStep {
+   |     ^^^^^^^^^^^^^^
+11 |         turn,
+   |         ---- private field
+12 |         fence: Generation::FIRST,
+   |         ------------------------ private field
+13 |         seq: 1,
+   |         ------ private field
+   |
+   = note: ...and other private fields `person`, `member` and `read` that were not provided
