@@ -20,6 +20,7 @@ use crate::events::{self, SeatChanged};
 use crate::frames::{self, FRAMES};
 use crate::gate::{CallKey, NOWHERE};
 use crate::live::{Live, whose};
+use crate::ops::shared_thread::{Person, Sitting, SittingKind};
 use crate::reactions::Left;
 use crate::rows::{Kept, SeatRow, SharedThreadRow, ThreadKind, ThreadState};
 use crate::settings::Settings;
@@ -215,6 +216,22 @@ impl SharedThreads {
         Ok(sitting.into_iter().map(|(seated, _)| seated).collect())
     }
 
+    /// Someone who sits in a thread, by what those who sit there know them
+    /// by.
+    pub(crate) fn named<'x>(&self, tx: &impl Tx<'x>, person: PersonId) -> Result<Person, Refusal> {
+        self.core.judge.named(&self.core.rows(tx), person)
+    }
+
+    /// The thread of `seat`, and how its person sits there.
+    pub(crate) fn sitting<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        seat: &SeatCheck<'x>,
+    ) -> Result<Sitting, Refusal> {
+        let (rows, judge) = (self.core.rows(tx), &self.core.judge);
+        judge.how(&rows, seat.thread(), seat.person())
+    }
+
     /// `person`, as whom something they began in `thread` is ended once its
     /// time has come, whether or not they still sit there. None once the
     /// thread is being erased.
@@ -322,6 +339,17 @@ pub(crate) trait Seats: Send + Sync {
         rows: &Rows<'_, '_>,
         thread: SharedThreadId,
     ) -> Result<Vec<(Seated, StandingRev)>, Refusal>;
+
+    /// What whoever sits with `person` knows them by.
+    fn named(&self, rows: &Rows<'_, '_>, person: PersonId) -> Result<Person, Refusal>;
+
+    /// The thread, as `person`, who sits there, has it.
+    fn how(
+        &self,
+        rows: &Rows<'_, '_>,
+        thread: SharedThreadId,
+        person: PersonId,
+    ) -> Result<Sitting, Refusal>;
 
     fn make(
         &self,
@@ -545,6 +573,34 @@ impl Seats for Live {
             since: Revision(seat.since),
         };
         Ok(seats.map(|seat| (seated(seat), standing(&row))).collect())
+    }
+
+    fn named(&self, rows: &Rows<'_, '_>, person: PersonId) -> Result<Person, Refusal> {
+        let account = rows.person(person)?.ok_or(NOWHERE)?.account;
+        Ok(Person { account, person })
+    }
+
+    fn how(
+        &self,
+        rows: &Rows<'_, '_>,
+        thread: SharedThreadId,
+        person: PersonId,
+    ) -> Result<Sitting, Refusal> {
+        let row = open(rows, thread)?.ok_or(NOWHERE)?;
+        let seat = rows.seat(thread, person)?.ok_or(NOWHERE)?;
+        let other = |(one, two)| if one == person { two } else { one };
+        let with = row.pair_of.map(|two| self.named(rows, other(two)));
+        Ok(Sitting {
+            aqua_listens: seat.aqua_listens,
+            archived: seat.archived,
+            kind: match row.kind {
+                ThreadKind::Group => SittingKind::Group,
+                ThreadKind::Pair => SittingKind::Pair,
+            },
+            thread,
+            title: Some(row.title).filter(|title| !title.is_empty()),
+            with: with.transpose()?,
+        })
     }
 
     fn make(

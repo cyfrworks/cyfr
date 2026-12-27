@@ -9,14 +9,14 @@ use prima::task::BoxFuture;
 
 use crate::ops::{
     SharedThreadAdd, SharedThreadAddAnswer, SharedThreadCreate, SharedThreadCreateAnswer,
-    SharedThreadHandlers, SharedThreadPair, SharedThreadPairAnswer, SharedThreadPeople,
-    SharedThreadPeopleAnswer, SharedThreadRemove, SharedThreadRemoveAnswer, SharedThreadUpdate,
-    SharedThreadUpdateAnswer,
+    SharedThreadHandlers, SharedThreadList, SharedThreadListAnswer, SharedThreadPair,
+    SharedThreadPairAnswer, SharedThreadPeople, SharedThreadPeopleAnswer, SharedThreadRemove,
+    SharedThreadRemoveAnswer, SharedThreadUpdate, SharedThreadUpdateAnswer,
 };
 use crate::shared_threads::Manner;
 use crate::{Admitted, Repeat, Sanctum};
 
-/// How many people a page names.
+/// How many people, or threads, a page names.
 const PAGE: usize = 100;
 
 impl SharedThreadHandlers for Sanctum {
@@ -55,6 +55,28 @@ impl SharedThreadHandlers for Sanctum {
             let made = threads.made_under(tx, call.key())?;
             let thread = made.ok_or(Repeat::<SharedThreadCreate>::unanswerable())?;
             Ok(SharedThreadCreateAnswer::Created { thread })
+        }))
+    }
+
+    /// Each thread is one its caller has a live seat in, by the rows the
+    /// answer is read from.
+    fn list(
+        &self,
+        call: Admitted<SharedThreadList>,
+    ) -> BoxFuture<'_, Result<SharedThreadListAnswer, Refusal>> {
+        let threads = self.shared_threads();
+        Box::pin(self.core.store.read(move |tx| {
+            let mut seats = call.seats(tx)?;
+            if let Some(after) = &call.args().after {
+                seats.retain(|seat| seat.thread().to_string() > *after);
+            }
+            let more = seats.len() > PAGE;
+            let page = seats.iter().take(PAGE);
+            let page = page.map(|seat| threads.sitting(tx, seat));
+            Ok(SharedThreadListAnswer::Threads {
+                more,
+                threads: page.collect::<Result<_, _>>()?,
+            })
         }))
     }
 
@@ -97,8 +119,12 @@ impl SharedThreadHandlers for Sanctum {
                 people.retain(|person| *person > after);
             }
             let more = people.len() > PAGE;
-            people.truncate(PAGE);
-            Ok(SharedThreadPeopleAnswer::People { more, people })
+            let page = people.into_iter().take(PAGE);
+            let page = page.map(|person| threads.named(tx, person));
+            Ok(SharedThreadPeopleAnswer::People {
+                more,
+                people: page.collect::<Result<_, _>>()?,
+            })
         }))
     }
 

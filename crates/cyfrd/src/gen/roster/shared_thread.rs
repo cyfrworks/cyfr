@@ -41,6 +41,16 @@ pub(super) mod shared_thread {
                 },
             );
         table
+            .operation::<
+                ::sanctum::ops::SharedThreadList,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.list(call).await })
+                }
+            });
+        table
             .keyed::<
                 ::sanctum::ops::SharedThreadPair,
             >(
@@ -94,6 +104,7 @@ pub(super) mod shared_thread {
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
         held.operation::<::sanctum::ops::SharedThreadAdd>().await;
         held.operation::<::sanctum::ops::SharedThreadCreate>().await;
+        held.operation::<::sanctum::ops::SharedThreadList>().await;
         held.operation::<::sanctum::ops::SharedThreadPair>().await;
         held.operation::<::sanctum::ops::SharedThreadPeople>().await;
         held.operation::<::sanctum::ops::SharedThreadRemove>().await;

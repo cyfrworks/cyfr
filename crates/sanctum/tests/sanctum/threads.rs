@@ -10,8 +10,8 @@ use prima::{
     Class, PersonId, Reason, Refusal, Revision, ScopeId, ScopeSet, ShareId, SharedThreadId,
 };
 use sanctum::ops::{
-    SharedThreadCreate, SharedThreadHandlers, SharedThreadPair, SharedThreadPeople,
-    SharedThreadRemove, SharedThreadUpdate,
+    SharedThreadCreate, SharedThreadHandlers, SharedThreadList, SharedThreadPair,
+    SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate,
 };
 use sanctum::testing::{self, AllowGate, Parts, RefuseGate, Rights, people};
 use sanctum::{Admitted, Caller, Entered, RawCall, Sanctum, SharedThreads, Unseated, unrepeatable};
@@ -213,9 +213,27 @@ async fn each_operation_is_answered_by_a_tests_gate() {
         }};
     }
     let thread = people.thread;
-    let there = json!({ "people": { "people": [me, other, third], "more": false } });
+    let known = |person| json!({ "person": person, "account": format!("{person}.dir.test") });
+    let everyone = [me, other, third].map(known);
+    let there = json!({ "people": { "people": everyone, "more": false } });
     let asked = asks!(SharedThreadPeople, people, json!({ "thread": thread }));
     assert_eq!(asked, there);
+    let listed = asks!(SharedThreadList, list, json!({}));
+    let group = json!({
+        "thread": thread, "kind": "group", "title": "A shared thread",
+        "archived": false, "aqua_listens": true,
+    });
+    let pair = json!({
+        "thread": people.pair, "kind": "pair", "with": known(other),
+        "archived": false, "aqua_listens": true,
+    });
+    let mut both = [(thread, group), (people.pair, pair)];
+    both.sort_by_key(|(id, _)| *id);
+    let both = both.map(|(_, sitting)| sitting);
+    assert_eq!(
+        listed,
+        json!({ "threads": { "threads": both, "more": false } })
+    );
     let args = json!({ "thread": thread, "title": "Garden", "archived": true });
     let updated = asks!(SharedThreadUpdate, update, args);
     assert_eq!(updated, json!({ "updated": { "thread": thread } }));

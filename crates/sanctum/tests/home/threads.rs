@@ -9,7 +9,7 @@ use prima::op::{Lane as StreamLane, StreamDecl, StreamKind};
 use prima::{Revision, ScopeId, SharedThreadId, StreamName};
 use sanctum::ops::settings::Caps;
 use sanctum::ops::{
-    SharedThreadAdd, SharedThreadCreate, SharedThreadHandlers, SharedThreadPair,
+    SharedThreadAdd, SharedThreadCreate, SharedThreadHandlers, SharedThreadList, SharedThreadPair,
     SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate,
 };
 use sanctum::testing::{
@@ -126,6 +126,7 @@ impl Home {
         }
         match named {
             "add" => by!(SharedThreadAdd, add),
+            "list" => by!(SharedThreadList, list),
             "create" => by!(SharedThreadCreate, create, create_repeat),
             "pair" => by!(SharedThreadPair, pair, pair_repeat),
             "people" => by!(SharedThreadPeople, people),
@@ -322,6 +323,72 @@ async fn whoever_has_no_seat_is_told_what_they_are_of_a_thread_that_is_not_there
     assert_eq!(refusals(&home, &carol, group).await, nothing);
     assert_eq!(refusals(&home, &carol, closed).await, nothing);
     assert_eq!(home.kept(group).await.seats, seated(&[b]));
+}
+
+/// Whoever was seated by someone else finds the thread among theirs, as they
+/// sit in it, and finds no other.
+#[tokio::test]
+async fn a_person_is_told_of_every_open_thread_they_sit_in_and_of_no_other() {
+    let home = home();
+    let [(bob, b), (carol, c)] = two(&home).await;
+    let lists = async |caller: &Caller, after: Option<String>| {
+        let args = after.map_or_else(|| json!({}), |after| json!({ "after": after }));
+        let listed = answer(home.thread(caller, "list", raw(args)).await);
+        let more = listed["threads"]["more"].as_bool().unwrap();
+        (
+            listed["threads"]["threads"].as_array().unwrap().clone(),
+            more,
+        )
+    };
+    assert_eq!(lists(&carol, None).await, (vec![], false));
+
+    let account = sanctum::testing::account(&home.sanctum, b).await;
+    let group = home.makes(&bob, "Garden").await;
+    answer(home.adds(&bob, group, c).await);
+    let pair = home.pairs_up(&bob, c).await;
+    home.makes(&bob, "Bob's").await;
+    let closed = home.group(&bob, &[c]).await;
+    sanctum::testing::closes(&home.sanctum, closed).await;
+    let put_away = json!({ "thread": group, "archived": true, "aqua_listens": false });
+    answer(home.thread(&carol, "update", raw(put_away)).await);
+    let mut hers = [
+        json!({
+            "thread": group, "kind": "group", "title": "Garden",
+            "archived": true, "aqua_listens": false,
+        }),
+        // Two people's has no title, and is known by the other one.
+        json!({
+            "thread": pair, "kind": "pair", "with": { "person": b, "account": account },
+            "archived": false, "aqua_listens": true,
+        }),
+    ];
+    hers.sort_by_key(|it| it["thread"].as_str().unwrap().to_owned());
+    assert_eq!(lists(&carol, None).await, (hers.to_vec(), false));
+    // How she sits there is hers alone.
+    let bobs = lists(&bob, None).await.0;
+    let his = bobs.iter().find(|it| it["thread"] == json!(group)).unwrap();
+    assert_eq!(his["archived"], json!(false));
+    assert_eq!(bobs.len(), 3);
+
+    answer(home.removes(&bob, group, c).await);
+    let left: Vec<_> = lists(&carol, None).await.0;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0]["thread"], json!(pair));
+
+    // A page at a time, in one order, each once.
+    for number in 0..101 {
+        home.makes(&carol, &format!("Thread {number}")).await;
+    }
+    let (first, more) = lists(&carol, None).await;
+    assert_eq!((first.len(), more), (100, true));
+    let last = first[99]["thread"].as_str().unwrap().to_owned();
+    let (second, more) = lists(&carol, Some(last)).await;
+    assert_eq!((second.len(), more), (2, false));
+    let every = first.iter().chain(&second);
+    let every: Vec<_> = every.map(|it| it["thread"].as_str().unwrap()).collect();
+    assert!(every.is_sorted_by(|one, next| one < next));
+    // A place that is no thread's is a place all the same.
+    assert_eq!(lists(&carol, Some("~".to_owned())).await, (vec![], false));
 }
 
 /// Every seat of a person's at once is what asking for each would answer.
@@ -911,14 +978,19 @@ async fn everyone_who_sits_there_is_named_to_whoever_sits_there_a_page_at_a_time
         }
         home.thread(&me, "people", raw(args))
     };
-    let of =
-        |people: &[PersonId], more: bool| json!({ "people": { "people": people, "more": more } });
-    assert_eq!(answer(page(None).await), of(&everyone[..100], true));
+    let sanctum = &home.sanctum;
+    let mut known = Vec::new();
+    for person in &everyone {
+        let account = sanctum::testing::account(sanctum, *person).await;
+        known.push(json!({ "person": person, "account": account }));
+    }
+    let of = |people: &[Value], more: bool| json!({ "people": { "people": people, "more": more } });
+    assert_eq!(answer(page(None).await), of(&known[..100], true));
     let second = answer(page(Some(everyone[99])).await);
-    assert_eq!(second, of(&everyone[100..], false));
+    assert_eq!(second, of(&known[100..], false));
     assert_eq!(
         answer(page(Some(everyone[1])).await),
-        of(&everyone[2..], false)
+        of(&known[2..], false)
     );
     assert_eq!(answer(page(Some(everyone[101])).await), of(&[], false));
 }
