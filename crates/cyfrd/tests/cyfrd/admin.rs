@@ -358,6 +358,9 @@ fn a_home_of_this_release_or_an_earlier_one_is_checked_as_it_was_made() {
     let loose = format!("DROP TABLE compendium_sources; {loose}");
     let dangles = "INSERT INTO compendium_sources (athanor_id, entry, revision, files_digest, \
                    files_holder, files_bytes) VALUES ('ath', 'r:local.a', 1, 'sha256:00', 'one', 1)";
+    let renamed = format!(
+        "ALTER TABLE compendium_sources RENAME COLUMN files_digest TO FILES_DIGEST; {dangles}"
+    );
     for earlier in [false, true] {
         if earlier {
             by_hand(
@@ -376,6 +379,9 @@ fn a_home_of_this_release_or_an_earlier_one_is_checked_as_it_was_made() {
                 "compendium_sources",
             ),
             ("DROP INDEX blobs_payer", "blobs_payer"),
+            // SQLite finds the column in any case, and nobody else does.
+            ("ALTER TABLE blobs RENAME COLUMN digest TO DIGEST", "blobs"),
+            (&renamed, "compendium_sources"),
         ] {
             by_hand(breaks);
             let broken = asks("check", &description);

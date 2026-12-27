@@ -374,11 +374,21 @@ async fn a_file_that_is_not_as_its_migrations_make_it_is_not_whole() {
             let why = "note_items: body_blob is of a blob that nobody holds for it";
             assert_eq!(breaks(sql), why);
         }
-        // However the text is written by which a table is made.
-        let spelled = "drop table note_marks; create table \"note_marks\" (  -- As it was.\n \
-             scope_id TEXT not null, [seq] INTEGER NOT NULL, mark TEXT NOT NULL, \
-             PRIMARY KEY (scope_id, seq, mark), FOREIGN KEY (scope_id, seq) \
-             REFERENCES note_items (scope_id, seq) ON DELETE CASCADE) strict";
+        // Nor is a column in another case the one that is looked for, though it
+        // is to SQLite: what is kept by it would be passed over.
+        for sql in [
+            "ALTER TABLE blobs RENAME COLUMN digest TO DIGEST; DELETE FROM blobs",
+            "ALTER TABLE note_items RENAME COLUMN body_blob TO BODY_BLOB; DELETE FROM blobs",
+            &remade(cascades.replace("mark TEXT", "mark text") + " STRICT"),
+            &remade(cascades.replace("KEY (scope_id, seq) ", "KEY (SCOPE_ID, seq) ") + " STRICT"),
+        ] {
+            assert!(breaks(sql).ends_with(not_as), "{sql}");
+        }
+        // However the text is spaced and quoted by which a table is made.
+        let spelled = "DROP TABLE note_marks; CREATE TABLE \"note_marks\" (  -- As it was.\n \
+             scope_id TEXT  NOT NULL, [seq] INTEGER NOT NULL, mark TEXT NOT NULL, \
+             PRIMARY KEY (scope_id,seq,mark), FOREIGN KEY (scope_id, seq) \
+             REFERENCES note_items (scope_id, seq) ON DELETE CASCADE)STRICT";
         testkit::by_hand(folder, spelled);
         assert_eq!(checked(), None);
     }
