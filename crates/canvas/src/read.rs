@@ -35,6 +35,9 @@ const ASSETS: usize = 64;
 const ACTS: usize = 50;
 const PARTS: usize = 128;
 const PLAYS: usize = 64;
+/// What the place of a movement begins with, before how many came ahead of
+/// it. The place of a part is the place of its node, a number alone.
+const OF_PLAYS: &str = "plays.";
 
 const NO_SUCH_PLACE: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -289,30 +292,45 @@ fn parts(
     let digest = Digest::parse(blob).map_err(|_| crate::scene::refusals::DIGEST)?;
     let held: Vec<_> = doc.assets.values().filter(|it| it.blob == digest).collect();
     let asset = held.first().ok_or(NOT_FOUND)?;
-    let after = call.args().after.as_deref();
-    let after = after.map(|it| it.parse::<u64>().map_err(|_| NO_SUCH_PLACE));
-    let after = after.transpose()?;
+    // Every movement comes before any part.
+    let place = |it: &str| it.parse::<u64>().map_err(|_| NO_SUCH_PLACE);
+    let (plays, after) = match call.args().after.as_deref() {
+        None => (&asset.plays[..], None),
+        Some(it) => match it.strip_prefix(OF_PLAYS) {
+            None => (&[][..], Some(place(it)?)),
+            Some(it) => {
+                let told = usize::try_from(place(it)?).ok();
+                let left = told.and_then(|told| asset.plays.get(told..));
+                (left.unwrap_or_default(), None)
+            }
+        },
+    };
     if call.execution().is_some() {
         let from = held.iter().flat_map(|it| it.sources.iter());
         from.for_each(|scope| call.drew_on(*scope));
     }
-    // Its movements come first, as many as leave room for its parts. The
-    // asset's facts say how many there are.
-    let plays = asset.plays.iter().filter(|_| after.is_none());
     let mut bytes = AROUND;
     let mut told = Vec::new();
-    for name in plays.take(PLAYS) {
-        bytes += view::bytes(name) + 1;
-        if bytes > most / 2 {
+    for name in plays {
+        let long = view::bytes(name) + 1;
+        if told.len() == PLAYS || bytes + long > most {
             break;
         }
+        bytes += long;
         told.push(name.clone());
     }
-    let mut left = asset.parts.iter();
-    let mut left = left
-        .by_ref()
-        .filter(|it| after.is_none_or(|after| it.node_index > after))
-        .peekable();
+    if told.len() < plays.len() {
+        let ahead = asset.plays.len() - plays.len() + told.len();
+        return Ok(CanvasReadAnswer::Parts {
+            blob: blob.to_owned(),
+            next: Some(format!("{OF_PLAYS}{ahead}")),
+            parts: Vec::new(),
+            plays: told,
+        });
+    }
+    let left = asset.parts.iter();
+    let left = left.filter(|it| after.is_none_or(|after| it.node_index > after));
+    let mut left = left.peekable();
     let mut parts: Vec<crate::ops::canvas::Part> = Vec::new();
     while let Some(part) = left.peek() {
         let long = view::bytes(part) + 1;
@@ -323,10 +341,12 @@ fn parts(
         parts.push((*part).clone());
         left.next();
     }
-    let next = left.peek().and(parts.last());
+    // Where no part had room beside the movements, all of those were told.
+    let last = parts.last().map(|it| it.node_index.to_string());
+    let last = last.unwrap_or_else(|| format!("{OF_PLAYS}{}", asset.plays.len()));
     Ok(CanvasReadAnswer::Parts {
         blob: blob.to_owned(),
-        next: next.map(|it| it.node_index.to_string()),
+        next: left.peek().map(|_| last),
         parts,
         plays: told,
     })

@@ -229,6 +229,83 @@ async fn a_model_is_told_by_its_facts_its_parts_and_its_movements() {
     }
 }
 
+/// The model `glb` with a movement of each of these names, which all move as
+/// its first does.
+fn moving_as(glb: &[u8], names: &[String]) -> Vec<u8> {
+    let length = |at: usize| u32::from_le_bytes(glb[at..at + 4].try_into().unwrap()) as usize;
+    let end = 20 + length(12);
+    let mut described: Json = serde_json::from_slice(&glb[20..end]).unwrap();
+    let first = described["animations"][0].clone();
+    let moves = names.iter().map(|name| {
+        let mut moves = first.clone();
+        moves["name"] = json!(name);
+        moves
+    });
+    described["animations"] = moves.collect();
+    let mut described = described.to_string().into_bytes();
+    described.resize(described.len().next_multiple_of(4), b' ');
+    let whole = 20 + described.len() + glb.len() - end;
+    let size = |size: usize| (size as u32).to_le_bytes();
+    let head = [
+        &glb[..8],
+        &size(whole),
+        &size(described.len()),
+        &glb[16..20],
+    ];
+    [&head.concat(), &described[..], &glb[end..]].concat()
+}
+
+/// Every page of what the model `blob` is made of: how many there are, its
+/// movements and its parts.
+async fn made_of(home: &Home, caller: &Caller, blob: &Json, most: usize) -> (usize, Json, Json) {
+    let (mut pages, mut plays, mut parts) = (0, Vec::new(), Vec::new());
+    let mut args = json!({ "thread": home.own, "of": { "parts": blob } });
+    loop {
+        let page = home.read(caller, args.clone()).await;
+        let bytes = page.0.as_ref().unwrap().to_string().len();
+        assert!(bytes <= most, "{bytes}");
+        let page = page.is("parts");
+        pages += 1;
+        plays.extend(page["plays"].as_array().unwrap().iter().cloned());
+        parts.extend(page["parts"].as_array().unwrap().iter().cloned());
+        let Some(next) = page.get("next") else {
+            return (pages, json!(plays), json!(parts));
+        };
+        args["after"] = next.clone();
+    }
+}
+
+/// Whoever reads what a model is made of is told every movement it has, in
+/// whatever writing its names are, as well as every part.
+#[tokio::test]
+async fn no_movement_of_a_model_is_left_untold() {
+    let home = Home::new().await;
+    let turn = home.turn(&home.alice, 1, home.own, None);
+    // What fits an answer to a turn comes in one, and what does not in two.
+    for (nth, (letter, times, pages)) in [("動", 94, 1), ("𝒳", 125, 2)].into_iter().enumerate()
+    {
+        let names = (0..64).map(|nth| format!("{nth:02} {}", letter.repeat(times)));
+        let names: Vec<String> = names.collect();
+        let (asset, scene) = (format!("moves{nth}"), format!("yard{nth}"));
+        let path = format!("data/{asset}.glb");
+        let glb = moving_as(&fixture("moving.glb"), &names);
+        let seen = home.writes(&home.alice, &path, glb).await;
+        let model = json!({ "model": { "asset": asset } });
+        let ops = json!([
+            { "add": { "node": scene, "is": { "scene": {} } } }, bring(&asset, &path, seen.0),
+            { "add": { "node": asset, "at": { "inside": scene }, "is": model } },
+        ]);
+        home.draws(&home.alice, home.own, ops).await;
+        let of = json!({ "thread": home.own, "of": { "nodes": [asset] } });
+        let blob = home.read(&home.alice, of).await.is("canvas")["assets"][0]["blob"].clone();
+        let parts = json!([{ "node_index": 0, "part_name": "plate" }]);
+        let told = made_of(&home, &turn, &blob, 31 * 1024).await;
+        assert_eq!(told, (pages, json!(names), parts.clone()));
+        let told = made_of(&home, &home.alice, &blob, 240 * 1024).await;
+        assert_eq!(told, (1, json!(names), parts));
+    }
+}
+
 /// One file that a batch brings in twice is brought in once, and is there to
 /// be read and to be let go of as any is.
 #[tokio::test]

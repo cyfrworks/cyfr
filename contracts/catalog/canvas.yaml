@@ -97,7 +97,8 @@ operations:
             type: array
             maxItems: 128
             items: { $ref: "#/$defs/Part" }
-          # Its movements, on the first page.
+          # Its movements, all of them before any of its parts: a page that
+          # has no part may have a next.
           plays:
             type: array
             maxItems: 64
