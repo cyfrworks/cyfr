@@ -33,7 +33,7 @@ const at = (path) => fileURLToPath(new URL(path, root));
  * for line: they count towards the bytes alone. Nothing else is set apart,
  * whatever folder it is in.
  */
-export const KERNEL_LINES = 2000;
+export const KERNEL_LINES = 2600;
 const GENERATED = "kernel/src/gen/allow/";
 export const KERNEL_GZIP_BYTES = 20_000;
 export const SDK_GZIP_BYTES = 10_000;

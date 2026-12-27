@@ -19,6 +19,12 @@ export type Store = { getItem(key: string): string | null; setItem(key: string, 
 /** A call the kernel makes for itself. */
 export type Asked = { op: string; args: Record<string, unknown>; idem: string };
 
+/** A call that was made again once its card was signed, and what it was answered. */
+export type Ended = { asked: Asked; outcome: Outcome };
+
+/** What was heard of the cards while a call was on its way: those that were over by then, and whether some may have gone by unheard. */
+export type Heard = { over: Map<string, Card>; missed: boolean };
+
 /** Why this page was left for the account's pages. */
 export type Handoff = Door | { kind: "confirm"; card: string; revision: number; framed?: boolean };
 /** Which of the home's doors lets its person in, with what the link to it held. */
@@ -64,6 +70,14 @@ export class Confirmations {
   readonly #store: Store;
   readonly #leave: (url: string) => void;
   readonly #pages: string;
+  /** Who waits here to hear what became of a call its card was raised for, by the card, and whether that call is being made again. */
+  readonly #waits = new Map<string, { resolve(ended: Ended | undefined): void; making: boolean }>();
+  /** What each call on its way hears of the cards: one may be over before the call it was raised for is answered. */
+  readonly #hears = new Set<Heard>();
+  /** The cards that wait for an answer, as far as the stream has said. */
+  readonly #open = new Set<string>();
+  /** Whether the cards are heard of now. */
+  #hearing = false;
 
   /** `pages` is the address of the account's pages, and `leave` goes there. */
   constructor(sync: Sync, store: Store, pages: string, leave: (url: string) => void) {
@@ -77,6 +91,18 @@ export class Confirmations {
       this.#keep({ ...this.#waiting(), [outcome.refusal.card]: { op, args, idem } });
     }
     return outcome;
+  }
+
+  /** Makes a call as `call` does, and says what was heard of the cards until it was answered. */
+  async heeding(op: string, args: Record<string, unknown>): Promise<{ outcome: Outcome; heard: Heard }> {
+    const heard: Heard = { over: new Map(), missed: !this.#hearing };
+    this.#hears.add(heard);
+    try {
+      return { outcome: await this.call(op, args), heard };
+    } finally {
+      // A call whose card this tab has no room to keep is done too.
+      this.#hears.delete(heard);
+    }
   }
 
   /** Leaves for the account's pages with what they sign. */
@@ -100,12 +126,75 @@ export class Confirmations {
   /** The session is over: no call it held is made in another. */
   clear(): void {
     this.#store.removeItem(WAITING);
+    this.#open.clear();
+    for (const card of [...this.#waits.keys()]) this.#end(card, undefined);
+  }
+
+  /** The cards are heard of from here on. */
+  hearing(): void {
+    this.#hearing = true;
+  }
+
+  /** The cards are heard of no more, or not all of them: whoever waits on one is told that nothing came of it, unless its call is on its way. */
+  unheard(): void {
+    this.#hearing = false;
+    for (const heard of this.#hears) heard.missed = true;
+    this.#open.clear();
+    for (const [card, { making }] of [...this.#waits]) if (!making) this.#end(card, undefined);
   }
 
   /** The person said no to `card`: its call is never made. */
   forget(card: string): void {
     const { [card]: _, ...rest } = this.#waiting();
     this.#keep(rest);
+    this.#end(card, undefined);
+  }
+
+  /**
+   * Resolves once the call `card` was raised for is made again and
+   * answered, or to nothing once it will not be. `heard` is what was heard
+   * of the cards while that call was on its way: a card that is not known to
+   * wait, and may have gone by unheard, is not waited for. One that is only
+   * not here yet is.
+   */
+  ended(card: string, { over: ended, missed }: Heard): Promise<Ended | undefined> {
+    return new Promise((resolve) => {
+      this.#waits.set(card, { resolve, making: false });
+      const over = ended.get(card);
+      if (over) void this.heard(over);
+      else if (missed && !this.#open.has(card)) this.#end(card, undefined);
+    });
+  }
+
+  /**
+   * What became of a card, as the stream says it. One that is waited for
+   * here and was signed on another of its person's screens, as in the CYFR
+   * app, is this tab's to go on with: the call is this tab's alone.
+   */
+  async heard(item: Card): Promise<void> {
+    const { card, state, verdict } = item;
+    if (state === "open" || state === "left") return void this.#open.add(card);
+    this.#open.delete(card);
+    const wait = this.#waits.get(card);
+    if (!wait) {
+      for (const { over } of this.#hears) over.set(card, item);
+      return;
+    }
+    if (wait.making) return;
+    const asked = this.#asked(card);
+    if (state !== "settled" || verdict !== "sign" || !asked) return this.forget(card);
+    wait.making = true;
+    const outcome = await this.#sync.call(asked.op, asked.args, asked.idem, card, ONCE.has(asked.op));
+    // The session ended meanwhile, and what it kept with it: nobody waits, and nothing is written again.
+    if (this.#waits.get(card) !== wait) return;
+    this.#end(card, { asked, outcome });
+    this.forget(card);
+  }
+
+  #end(card: string, ended: Ended | undefined): void {
+    const wait = this.#waits.get(card);
+    this.#waits.delete(card);
+    wait?.resolve(ended);
   }
 
   /**
