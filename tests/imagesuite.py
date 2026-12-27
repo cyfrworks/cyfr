@@ -497,6 +497,19 @@ def no_kills(events):
     return events["oom"] == 0 and events["oom_kill"] == 0
 
 
+def scrub_secrets(text, secrets=()):
+    """Scrubs registered secret values and common setup-token/cookie patterns from diagnostic output."""
+    out = str(text)
+    out = re.sub(r"/setup#[0-9a-f]{64}", "/setup#<SECRET_REDACTED>", out)
+    out = re.sub(r"cyfr://\S+", "cyfr://<SECRET_REDACTED>", out)
+    out = re.sub(r"(?im)^([ \t]*(?:set-cookie|cookie)[ \t]*:).*$", r"\1 <SECRET_REDACTED>", out)
+    out = re.sub(r"((?:__Host-)?cyfr_session=)[^;\s\"'&,}]+", r"\1<SECRET_REDACTED>", out)
+    for secret in secrets:
+        if secret:
+            out = out.replace(secret, "<SECRET_REDACTED>")
+    return out
+
+
 class Stack:
     """A compose project of the suite's own: its name, its project directory and its teardown.
 
@@ -534,10 +547,7 @@ class Stack:
             self._redacted_secrets.append(secret)
 
     def _scrub(self, text):
-        out = str(text)
-        for secret in getattr(self, "_redacted_secrets", ()):
-            out = out.replace(secret, "<SECRET_REDACTED>")
-        return out
+        return scrub_secrets(text, getattr(self, "_redacted_secrets", ()))
 
     def before_remove_dir(self):
         """Optional subclass hook run after `docker compose down` succeeds and before removing `project_dir`."""
@@ -577,8 +587,9 @@ class Stack:
                 if self in _stacks:
                     _stacks.remove(self)
                 return
+            detail = self._scrub(f"{result.stdout}{result.stderr}")
             print(f"docker compose down of {self.project} exited {result.returncode} "
-                  f"(attempt {attempt} of {DOWN_ATTEMPTS})\n{result.stdout}{result.stderr}", file=sys.stderr, flush=True)
+                  f"(attempt {attempt} of {DOWN_ATTEMPTS})\n{detail}", file=sys.stderr, flush=True)
             if attempt < DOWN_ATTEMPTS:
                 time.sleep(DOWN_RETRY_S)
         message = (f"FAIL: docker compose down of {self.project} failed {DOWN_ATTEMPTS} times; "

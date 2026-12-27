@@ -965,23 +965,62 @@ class V2Compose(unittest.TestCase):
         from contextlib import redirect_stderr, redirect_stdout
 
         canary = "canary-secret-value-for-redaction-test"
+        setup_token = "a1" * 32
+        cookie = "sess_cookie_secret_value_12345"
 
         class LeakingStack(imagesuite.Stack):
+            def __init__(self, project):
+                super().__init__(project)
+                self.down_calls = 0
+
             def compose(self, *args, check=True):
+                self.down_calls += 1
+                if self.down_calls == 1:
+                    return subprocess.CompletedProcess(
+                        list(args), 1,
+                        f"down stdout normal diagnostic\nleaked canary {canary}\n",
+                        f"down stderr normal detail\nSet-Cookie: __Host-cyfr_session={cookie}; Path=/\n"
+                        f"http://localhost:4000/setup#{setup_token}\n",
+                    )
                 return subprocess.CompletedProcess(list(args), 0, "", "")
 
             def logs(self):
-                return f"line before\nleaked={canary}\nline after"
+                return (
+                    f"normal log line 1\n"
+                    f"leaked={canary}\n"
+                    f"link=http://localhost:4000/setup#{setup_token}\n"
+                    f"Cookie: cyfr_session={cookie}\n"
+                    f"normal log line 2"
+                )
 
         stack = LeakingStack("redaction-probe")
         stack.redact_in_logs(canary)
+        stack.redact_in_logs(setup_token)
+        stack.redact_in_logs(cookie)
         stdout, stderr = io.StringIO(), io.StringIO()
-        with mock.patch.dict(os.environ, {"CI": "true"}, clear=False):
+        with mock.patch.dict(os.environ, {"CI": "true"}, clear=False), mock.patch.object(imagesuite, "DOWN_RETRY_S", 0):
             with redirect_stdout(stdout), redirect_stderr(stderr):
                 stack.down()
-        self.assertNotIn(canary, stdout.getvalue())
-        self.assertNotIn(canary, stderr.getvalue())
-        self.assertIn("<SECRET_REDACTED>", stdout.getvalue())
+        out, err = stdout.getvalue(), stderr.getvalue()
+        for secret in (canary, setup_token, cookie):
+            self.assertNotIn(secret, out)
+            self.assertNotIn(secret, err)
+        self.assertIn("normal log line 1", out)
+        self.assertIn("normal log line 2", out)
+        self.assertIn("down stdout normal diagnostic", err)
+        self.assertIn("down stderr normal detail", err)
+        self.assertIn("<SECRET_REDACTED>", out)
+        self.assertIn("<SECRET_REDACTED>", err)
+
+        helper_diag = imagesuite.scrub_secrets(
+            f"helper failed cleanly\nhttp://localhost:4000/setup#{setup_token}\n"
+            f"cyfr_session={cookie}\nvalue={canary}\nkept context line",
+            (canary, setup_token, cookie),
+        )
+        for secret in (canary, setup_token, cookie):
+            self.assertNotIn(secret, helper_diag)
+        self.assertIn("helper failed cleanly", helper_diag)
+        self.assertIn("kept context line", helper_diag)
 
 
 if __name__ == "__main__":

@@ -91,6 +91,7 @@ const SUITES: [(&str, bool, &[&str]); 24] = [
             "crates/prima/src/teller.rs",
             "crates/teller/",
             "deploy/v2/",
+            "scripts/ci/retry.sh",
             "scripts/v2/stack-smoke.sh",
             // What the image is to hold, and what holds it to that.
             "seed/aqua-v2/",
@@ -340,6 +341,7 @@ const SUITES: [(&str, bool, &[&str]); 24] = [
             "tests/builder-image/",
             "tests/fixtures/keeper_protocol.json",
             "tests/fixtures/locus_builds.json",
+            "tests/fixtures/locus_pool.json",
             "tests/fixtures/locus_roles.json",
             "tests/fixtures/locus_settings.json",
             "tests/fixtures/residue-canary.go",
@@ -376,10 +378,14 @@ const SUITES: [(&str, bool, &[&str]); 24] = [
         &[
             "Dockerfile.cyfrd",
             "apps/codex/",
+            "apps/locus/keeper/seccomp/container.json",
+            "apps/locus/keeper/seccomp/keeper.json",
             "crates/cyfrd/",
             "crates/emissary/",
+            "deploy/v2/.env.example",
             "deploy/v2/docker-compose.yml",
             "scripts/ci/apparmor-profile.sh",
+            "scripts/ci/retry.sh",
             "tests/browser/device.mjs",
             "tests/fixtures/link.json",
             "tests/lib/accounts.mjs",
@@ -405,6 +411,8 @@ const SUITES: [(&str, bool, &[&str]); 24] = [
             "deploy/v2/Caddyfile",
             "deploy/v2/docker-compose.yml",
             "scripts/ci/apparmor-profile.sh",
+            "scripts/ci/containerd-image-store.sh",
+            "scripts/ci/retry.sh",
             "scripts/lib/run-names.sh",
             "scripts/v2/release/",
             "tests/compose-proof/",
@@ -868,14 +876,15 @@ mod tests {
             ),
             (".env.locus.example", "compose update"),
             ("scripts/image.sh", "update"),
-            ("scripts/ci/containerd-image-store.sh", "update"),
+            ("scripts/ci/containerd-image-store.sh", "compose update"),
+            ("scripts/ci/retry.sh", "compose link stack"),
             (
                 "apps/locus/keeper/seccomp/keeper.json",
-                "backends builder compose hosting keeper locus runner update",
+                "backends builder compose hosting keeper link locus runner update",
             ),
             (
                 "apps/locus/keeper/seccomp/container.json",
-                "backends builder compose hosting keeper locus runner update",
+                "backends builder compose hosting keeper link locus runner update",
             ),
             (
                 "apps/codex/internal/apparmor/name",
@@ -887,11 +896,16 @@ mod tests {
             // The Tauri client is no part of what these proofs run.
             ("apps/prism/host/src/realm.rs", ""),
             ("deploy/v2/prepare.sh", "stack update"),
+            ("deploy/v2/.env.example", "compose link stack update"),
             (
                 "deploy/v2/docker-compose.yml",
                 "backends builder compose link locus stack update",
             ),
             ("deploy/v2/Caddyfile", "compose stack update"),
+            (
+                "tests/fixtures/locus_pool.json",
+                "backends builder codex harness keeper locus prism-kernel runner",
+            ),
             (
                 "tests/fixtures/locus_roles.json",
                 "backends builder codex compose harness keeper locus prism-kernel runner",

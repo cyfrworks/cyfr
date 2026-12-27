@@ -250,21 +250,22 @@ cli_pid() {
 }
 
 # Redacts setup links, cyfr:// links, cookies, session tokens and QR blocks
-# before printing diagnostic logs or failure messages.
+# before printing diagnostic logs or failure messages. Uses `-c` so stdin
+# stays attached to the caller's pipe.
 redact_text() {
-  python3 -I - "${PERSON_COOKIE:-}" "${BROWSER_COOKIE:-}" "${SETUP_TOKEN:-}" <<'PY'
+  python3 -I -c '
 import re, sys
 text = sys.stdin.read()
 text = re.sub(r"/setup#[0-9a-f]{64}", "/setup#<redacted>", text)
 text = re.sub(r"cyfr://\S+", "cyfr://<redacted>", text)
 text = re.sub(r"(?im)^([ \t]*(?:set-cookie|cookie)[ \t]*:).*$", r"\1 <redacted>", text)
-text = re.sub(r"((?:__Host-)?cyfr_session=)[^;\s\"'&,}]+", r"\1<redacted>", text)
+text = re.sub(r"((?:__Host-)?cyfr_session=)[^;\s\"\x27&,}]+", r"\1<redacted>", text)
 for secret in sys.argv[1:]:
     if secret:
         text = text.replace(secret, "<redacted>")
 lines = [line for line in text.splitlines(True) if not any(ch in line for ch in "█▀▄")]
 sys.stdout.write("".join(lines))
-PY
+' "${PERSON_COOKIE:-}" "${BROWSER_COOKIE:-}" "${SETUP_TOKEN:-}"
 }
 
 redact_log() {
@@ -801,16 +802,22 @@ update_case() {
 
 pick_net() {
   python3 -I - <<'PY'
-import subprocess
+import ipaddress, subprocess
 ids = subprocess.check_output(["docker", "network", "ls", "-q"], text=True).split()
-used = ""
+used_nets = []
 if ids:
-    used = subprocess.check_output(
+    raw = subprocess.check_output(
         ["docker", "network", "inspect", *ids, "--format", "{{range .IPAM.Config}}{{.Subnet}} {{end}}"],
         text=True, stderr=subprocess.DEVNULL,
     )
+    for token in raw.split():
+        try:
+            used_nets.append(ipaddress.ip_network(token, strict=False))
+        except ValueError:
+            pass
 for octet in range(241, 255):
-    if f"172.16.{octet}." not in used:
+    cand = ipaddress.ip_network(f"172.16.{octet}.0/24")
+    if not any(net.version == 4 and net.overlaps(cand) for net in used_nets):
         print(f"172.16.{octet}")
         raise SystemExit(0)
 raise SystemExit("no free 172.16.241-254 subnet")

@@ -531,6 +531,11 @@ jobs:
       - name: Set up the Locus containers' AppArmor profile
         run: scripts/ci/apparmor-profile.sh
 
+      # Docker names a local image by its digest there alone. It restarts the
+      # daemon, so it comes before anything is built.
+      - name: Set Docker's image store
+        run: sudo scripts/ci/containerd-image-store.sh
+
       - name: Check Docker Engine 28 or later on cgroup v2
         run: |
           set -euo pipefail

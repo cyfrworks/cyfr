@@ -48,7 +48,11 @@ cleanup() {
   if [ "$code" -ne 0 ]; then
     echo "----- the last lines of the project's logs -----" >&2
     if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
-      compose logs --no-color --tail 60 cyfrd teller caddy tailscale >&2 2>/dev/null || true
+      if declare -F redact_text >/dev/null 2>&1; then
+        compose logs --no-color --tail 60 cyfrd teller caddy tailscale 2>/dev/null | redact_text >&2 || true
+      else
+        compose logs --no-color --tail 60 cyfrd teller caddy tailscale >&2 2>/dev/null || true
+      fi
     else
       compose logs --no-color --tail 60 cyfr caddy tailscale >&2 2>/dev/null || true
     fi

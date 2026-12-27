@@ -568,9 +568,9 @@ def pick_port(bind_addr):
         return sock.getsockname()[1]
 
 
-def redact_secret(value, secret):
+def redact_secret(value, *secrets):
     text = value if isinstance(value, str) else json.dumps(value, indent=2, default=str)
-    return text.replace(secret, "<CANARY_REDACTED>") if secret else text
+    return imagesuite.scrub_secrets(text, [s for s in secrets if s])
 
 
 def start_loopback_relay(target_host, target_port):
@@ -730,9 +730,10 @@ class CyfrdStack(Stack):
                 check=False),
             "cyfrd admin setup-link",
         ).strip()
-        expect("/setup#" in out, "cyfrd admin setup-link printed a setup link",
-               out.split("/setup#", 1)[0] + "/setup#<REDACTED>" if "/setup#" in out else out)
-        return out.split("/setup#", 1)[1].strip()
+        expect("/setup#" in out, "cyfrd admin setup-link printed a setup link", self._scrub(out))
+        token = out.split("/setup#", 1)[1].strip()
+        self.redact_in_logs(token)
+        return token
 
     def cyfrd_logs(self):
         return imagesuite.read_output(self.compose("logs", "--no-color", "cyfrd", check=False), "cyfrd's log")
@@ -815,13 +816,13 @@ class CyfrdStack(Stack):
         super().down()
 
 
-def run_v2_helper(payload, secret=None):
+def run_v2_helper(payload, secrets=()):
     done = subprocess.run(
         ["node", V2_HELPER],
         input=json.dumps(payload), text=True, capture_output=True, check=False, timeout=120,
     )
     expect(done.returncode == 0, f"V2 helper ({payload['action']}) succeeded",
-           redact_secret(done.stdout + done.stderr, secret))
+           redact_secret(done.stdout + done.stderr, *secrets))
     return json.loads(done.stdout)
 
 
@@ -848,11 +849,14 @@ def cyfrd_controller(image):
             "canary": canary,
             "command": PROBE,
             "literal": LITERAL,
-        }, secret=canary)
+        }, secrets=(canary, token))
+        cookie = setup.get("cookie", "")
+        stack.redact_in_logs(cookie)
+        all_secrets = (canary, token, cookie)
         expect(canary not in text_of(setup["echoed"]) and "[REDACTED]" in text_of(setup["echoed"]),
-               "the person sees the canary masked in toolserver.call echo_env", redact_secret(setup["echoed"], canary))
+               "the person sees the canary masked in toolserver.call echo_env", redact_secret(setup["echoed"], *all_secrets))
         expect(LITERAL in text_of(setup["literal"]),
-               "a literal environment variable passes through unmasked", redact_secret(setup["literal"], canary))
+               "a literal environment variable passes through unmasked", redact_secret(setup["literal"], *all_secrets))
         expect(all(name in setup["tools"] for name in ("echo_env", "fail", "run", "whoami")),
                "toolserver.list discovers the probe program's tools", setup["tools"])
 
@@ -869,14 +873,14 @@ def cyfrd_controller(image):
             "origin": origin,
             "at": stack.cyfrd_base,
             "accounts_file": accounts_file,
-            "cookie": setup["cookie"],
-        }, secret=canary)
+            "cookie": cookie,
+        }, secrets=all_secrets)
         expect("[REDACTED]" in text_of(calls["failed"]) and canary not in text_of(calls["failed"]),
-               "a tool's error through cyfrd carries the masked value and no canary", redact_secret(calls["failed"], canary))
+               "a tool's error through cyfrd carries the masked value and no canary", redact_secret(calls["failed"], *all_secrets))
         expect("[REDACTED]" in text_of(calls["ran"]) and canary not in text_of(calls["ran"]),
-               "a command's output through cyfrd carries the masked value and no canary", redact_secret(calls["ran"], canary))
-        expect(canary not in text_of(calls["who"]), "whoami carries no canary", redact_secret(calls["who"], canary))
-        expect(canary not in text_of(calls["programs"]), "program.list carries no canary", redact_secret(calls["programs"], canary))
+               "a command's output through cyfrd carries the masked value and no canary", redact_secret(calls["ran"], *all_secrets))
+        expect(canary not in text_of(calls["who"]), "whoami carries no canary", redact_secret(calls["who"], *all_secrets))
+        expect(canary not in text_of(calls["programs"]), "program.list carries no canary", redact_secret(calls["programs"], *all_secrets))
 
         time.sleep(1)
         db = stack.inspect_home_db([canary, "e2e-probe"])

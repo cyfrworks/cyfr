@@ -124,10 +124,26 @@ READY=/api/health/ready
 HOSTPORT="" PERSON="" TOKEN="" INSTALL=""
 DIR_PID="" DIR_PORT="" GATEWAY="" SETUP_TOKEN=""
 
+redact_text() {
+  python3 -I -c '
+import re, sys
+text = sys.stdin.read()
+text = re.sub(r"/setup#[0-9a-f]{64}", "/setup#<redacted>", text)
+text = re.sub(r"cyfr://\S+", "cyfr://<redacted>", text)
+text = re.sub(r"(?im)^([ \t]*(?:set-cookie|cookie)[ \t]*:).*$", r"\1 <redacted>", text)
+text = re.sub(r"((?:__Host-)?cyfr_session=)[^;\s\"\x27&,}]+", r"\1<redacted>", text)
+for secret in sys.argv[1:]:
+    if secret:
+        text = text.replace(secret, "<redacted>")
+lines = [line for line in text.splitlines(True) if not any(ch in line for ch in "█▀▄")]
+sys.stdout.write("".join(lines))
+' "${TOKEN:-}" "${SETUP_TOKEN:-}"
+}
+
 step() { echo; echo "==> $*"; }
 ok() { echo "ok: $*"; }
 fail() {
-  echo "::error::$*" >&2
+  echo "::error::$(printf '%s' "$*" | redact_text)" >&2
   exit 1
 }
 
@@ -149,7 +165,9 @@ cleanup_step() {
     fi
     [ "$attempt" = 3 ] || sleep 5
   done
-  echo "::error::link proof cleanup: $what failed three times, leaving the project $RUN on this host: ${err:0:600}" >&2
+  local shown="${err:0:600}"
+  [ "$STACK" != v2 ] || shown="$(printf '%s' "$shown" | redact_text)"
+  echo "::error::link proof cleanup: $what failed three times, leaving the project $RUN on this host: $shown" >&2
   return 1
 }
 
@@ -167,11 +185,12 @@ cleanup() {
   if [ "$code" -ne 0 ] && [ -f "$WORK/docker-compose.override.yml" ]; then
     echo "----- the last lines of the project's and the client's logs -----" >&2
     if [ "$STACK" = v2 ]; then
-      compose logs --no-color --tail 80 cyfrd teller link standin >&2 2>/dev/null
+      compose logs --no-color --tail 80 cyfrd teller link standin 2>/dev/null | redact_text >&2 || true
+      docker logs --tail 40 "$CLIENT" 2>/dev/null | redact_text >&2 || true
     else
       compose logs --no-color --tail 80 cyfr link standin >&2 2>/dev/null
+      docker logs --tail 40 "$CLIENT" >&2 2>/dev/null
     fi
-    docker logs --tail 40 "$CLIENT" >&2 2>/dev/null
   fi
   if [ -n "$DIR_PID" ]; then
     kill "$DIR_PID" 2>/dev/null || true
@@ -370,15 +389,22 @@ ok "built $CYFR and $WORK/bin/link-proof"
 step "the project's directory: the .env cyfr up's first run writes, the shipped file and the overlay, the link on"
 if [ "$STACK" = v2 ]; then
   PROOF_NET="$(python3 -I - <<'PY'
-import subprocess
-used = subprocess.check_output(
-    ["docker", "network", "inspect", *subprocess.check_output(["docker", "network", "ls", "-q"], text=True).split(),
-     "--format", "{{range .IPAM.Config}}{{.Subnet}} {{end}}"],
-    text=True, stderr=subprocess.DEVNULL,
-)
+import ipaddress, subprocess
+ids = subprocess.check_output(["docker", "network", "ls", "-q"], text=True).split()
+used_nets = []
+if ids:
+    raw = subprocess.check_output(
+        ["docker", "network", "inspect", *ids, "--format", "{{range .IPAM.Config}}{{.Subnet}} {{end}}"],
+        text=True, stderr=subprocess.DEVNULL,
+    )
+    for token in raw.split():
+        try:
+            used_nets.append(ipaddress.ip_network(token, strict=False))
+        except ValueError:
+            pass
 for octet in range(241, 255):
-    prefix = f"172.16.{octet}."
-    if prefix not in used:
+    cand = ipaddress.ip_network(f"172.16.{octet}.0/24")
+    if not any(net.version == 4 and net.overlaps(cand) for net in used_nets):
         print(f"172.16.{octet}")
         raise SystemExit(0)
 raise SystemExit("no free 172.16.241-254 subnet")
