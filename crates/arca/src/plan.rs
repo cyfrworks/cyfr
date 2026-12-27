@@ -293,15 +293,18 @@ fn plan(db: &Db, real: &Real, domain: &DomainSpec, statement: &Statement) -> Res
             index,
             words,
             from,
+            condition,
             limit,
         } => {
             let index = domain.search.iter().find(|it| it.name == index);
             let index = index.ok_or("it searches no index of its domain")?;
             let table = own(index.table)?;
+            let row = looks_in(table, from)?;
+            let reach = pieces(db, real, domain, (table, &row), &[], condition)?;
             made(
-                search(db, index, table, words, from, limit)?,
+                search(db, index, (table, &row), words, condition, limit)?,
                 Mode::Search(index),
-                Reach::of(table.scope),
+                reach,
             )
         }
         Shape::Insert { table, columns } => {
@@ -334,7 +337,7 @@ fn plan(db: &Db, real: &Real, domain: &DomainSpec, statement: &Statement) -> Res
                 return Err("it sets its owner's column".to_owned());
             }
             let values = set.iter().map(|(_, value)| *value).collect::<Vec<_>>();
-            let reach = pieces(db, real, domain, table, &values, condition)?;
+            let reach = pieces(db, real, domain, (table, table.name), &values, condition)?;
             let set = set
                 .iter()
                 .map(|(column, value)| format!("{} = ({value})", sql::name(column)));
@@ -348,7 +351,7 @@ fn plan(db: &Db, real: &Real, domain: &DomainSpec, statement: &Statement) -> Res
         }
         Shape::Delete { table, condition } => {
             let table = own(table)?;
-            let reach = pieces(db, real, domain, table, &[], condition)?;
+            let reach = pieces(db, real, domain, (table, table.name), &[], condition)?;
             let sql = format!(
                 "DELETE FROM main.{} WHERE {}",
                 sql::name(table.name),
@@ -373,14 +376,15 @@ fn held(table: &Table, condition: &str) -> String {
     }
 }
 
-/// Judges each piece a domain wrote of a change as what it is in it: a
-/// value computed from a row of the table, or a condition on one. Each is
-/// whole by itself, so none reaches past the parentheses Arca puts it in.
+/// Judges each piece a domain wrote of a change or a search as what it is in
+/// it: a value computed from a row of the table, which it calls `row`, or a
+/// condition on one. Each is whole by itself, so none reaches past the
+/// parentheses Arca puts it in.
 fn pieces(
     db: &Db,
     real: &Real,
     domain: &DomainSpec,
-    table: &Table,
+    (table, row): (&Table, &str),
     values: &[&str],
     condition: &str,
 ) -> Result<Reach, String> {
@@ -397,31 +401,37 @@ fn pieces(
     let text = format!(
         "SELECT {} FROM {rows} AS {} WHERE ({condition})",
         values.join(", "),
-        sql::name(table.name)
+        sql::name(row)
     );
     judge(db, domain, &Text::read(&text)?)?;
     Ok(reach)
 }
 
-/// The rows of one scope an index finds, best first. What orders them is
-/// computed from every tenant's rows, so it is not among the columns.
-fn search(
-    db: &Db,
-    index: &SearchIndex,
-    table: &Table,
-    words: &str,
-    from: &str,
-    limit: u32,
-) -> Result<String, String> {
-    let words = Text::read(words)?;
-    let words = words.param().ok_or("its words are not one parameter")?;
+/// What a search calls a row of `table`, by its `from`.
+fn looks_in(table: &Table, from: &str) -> Result<String, String> {
     let from = Text::read(from)?;
     let rows = from
         .table()
         .filter(|(rows, _)| rows.strip_prefix(OWN) == Some(table.name));
-    let (_, alias) = rows.ok_or_else(|| format!("it looks in other than {OWN}{}", table.name))?;
+    let (_, row) = rows.ok_or_else(|| format!("it looks in other than {OWN}{}", table.name))?;
+    Ok(row.to_owned())
+}
+
+/// The rows of one scope an index finds and `condition` holds of, best first.
+/// What orders them is computed from every tenant's rows, so it is not among
+/// the columns.
+fn search(
+    db: &Db,
+    index: &SearchIndex,
+    (table, row): (&Table, &str),
+    words: &str,
+    condition: &str,
+    limit: u32,
+) -> Result<String, String> {
+    let words = Text::read(words)?;
+    let words = words.param().ok_or("its words are not one parameter")?;
     let owner = owner(table.scope).ok_or("its table is no tenant's")?;
-    let row = sql::name(alias);
+    let row = sql::name(row);
     let columns = schema::columns(db, table.name).map_err(|why| why.to_string())?;
     let columns = columns
         .iter()
@@ -430,7 +440,7 @@ fn search(
     Ok(format!(
         "SELECT {} FROM main.{name} AS arca_found JOIN main.{} AS {row} \
          ON {row}.rowid = arca_found.rowid \
-         WHERE arca_found.{name} MATCH :{words} AND {row}.{} = {SCOPE}() \
+         WHERE arca_found.{name} MATCH :{words} AND {row}.{} = {SCOPE}() AND ({condition}) \
          ORDER BY arca_found.rank, arca_found.rowid LIMIT {limit}",
         columns.collect::<Vec<_>>().join(", "),
         sql::name(table.name),

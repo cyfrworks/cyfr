@@ -187,12 +187,14 @@ fn a_change_keeps_to_its_owners_rows_whatever_its_pieces_say() {
 
 #[test]
 fn a_search_looks_in_its_own_index_for_its_own_rows() {
-    let search = |index, words, from| Shape::Search {
+    let wherever = |index, words, from, condition| Shape::Search {
         index,
         words,
         from,
+        condition,
         limit: 5,
     };
+    let search = |index, words, from| wherever(index, words, from, "1");
     assert_eq!(
         refused(search("note_fts", ":words", "own_note_items n")),
         None
@@ -217,6 +219,23 @@ fn a_search_looks_in_its_own_index_for_its_own_rows() {
         (
             search("note_fts", ":words", "own_note_items n, note_items m"),
             "looks in other than",
+        ),
+    ]);
+    // What it asks of a row it found is of that row, and closes nothing.
+    let asks = |condition| wherever("note_fts", ":words", "own_note_items n", condition);
+    assert_eq!(refused(asks("n.seq > :after AND n.body <> ''")), None);
+    all_refused(&[
+        (asks("1) OR (1"), "closes nothing"),
+        (asks("1) --"), "closes nothing"),
+        (asks("m.seq = 1"), "no such column"),
+        (
+            asks("EXISTS (SELECT 1 FROM note_items)"),
+            "it names note_items",
+        ),
+        (asks("EXISTS (SELECT 1 FROM note_fts)"), "it names note_fts"),
+        (
+            asks("n.seq IN (SELECT t.seq FROM own_note_tags t)"),
+            "prohibited",
         ),
     ]);
 }
@@ -1231,6 +1250,13 @@ async fn a_search_finds_a_scopes_own_rows_as_they_are_now() {
         assert_eq!(found(&mine, "kite")?, [2, 1]);
         assert_eq!(found(&theirs, "kite")?, [3]);
         assert_eq!(found(&mine, "their"), Ok(vec![]));
+        // One that its condition does not hold of takes nobody's place.
+        let best = |but| -> Result<Vec<i64>, StoreError> {
+            let of = [("words", Value::Text("kite")), ("but", Value::Integer(but))];
+            let best: Vec<Num> = mine.many(FIND_BUT, of)?;
+            Ok(best.into_iter().map(|Num(seq)| seq).collect())
+        };
+        assert_eq!((best(0)?, best(2)?), (vec![2], vec![1]));
         let edit = [
             ("seq", Value::Integer(1)),
             ("body", Value::Text("a red fox")),
