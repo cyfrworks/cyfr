@@ -13,6 +13,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
+import type { Drawn } from "../app/src/gen/frame.ts";
 import { Kernel, Refused } from "../app/src/kernel.ts";
 import { type State, Thread } from "../app/src/thread.ts";
 import { Bar } from "../kernel/src/bar.ts";
@@ -25,7 +26,7 @@ import { Sync } from "../kernel/src/sync.ts";
 import { type FakeElement, FakeStore, type Json, fakeDocument, until } from "../kernel/test/fakes.ts";
 import { families } from "../kernel/test/gathered.ts";
 import { type StubHome, stubHome } from "../kernel/test/stub-home.ts";
-import { CyfrError, connect } from "../sdk/src/cyfr.ts";
+import { CyfrError, type Thread as Told, connect } from "../sdk/src/cyfr.ts";
 
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const SECRET = "sk-test-not-a-real-key-4729";
@@ -41,6 +42,9 @@ after(() => {
   for (const end of ends) end();
   return home.close();
 });
+
+// A canvas is told of every kind of thread the home answers it with, and of no other: the types hold the two lists to each other.
+const KINDS: Record<Told["kind"], Drawn["kind"]> & Record<Drawn["kind"], Told["kind"]> = { daily: "daily", workspace: "workspace", crew: "crew", shared: "shared" };
 
 /** A kernel document's parts over a real socket to the stub home, and an application on its port. */
 function rings(store = new FakeStore()) {

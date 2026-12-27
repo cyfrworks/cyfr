@@ -254,7 +254,7 @@ test("an application's call that waits for a card is kept, and made again with t
 
 test("a call the home answers once is sent once for an application too, whatever a list lets through", async () => {
   // No list forwards one: the catalog keeps each to the kernel. Were a list ever to, its answer is still asked for once.
-  gather([{ operations: ["invitation.create"], streams: [] }]);
+  gather([{ operations: ["invitation.create"], streams: [], requestable: [] }]);
   const { bridge, home, told, clock } = bridged();
   const calls = () => home.sockets.flatMap(({ sent }) => sent.filter(({ t }) => t === "call").map(({ op, idem }) => [op, idem]));
   bridge.heard({ t: "op", id: 1, op: "invitation.create", args: { label: "Sam" }, idem: "k1" });

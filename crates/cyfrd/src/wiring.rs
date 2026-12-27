@@ -8,6 +8,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use aqua::Aqua;
+use aqua::seed::Shipped as OfAqua;
 use aqua_memory::AquaMemory;
 use arca::{Store, StoreError, WallTime};
 use bridge_telegram::Telegram;
@@ -18,7 +19,7 @@ use opus::{EgressPolicy, LocusClient, LocusEndpoint, Opus};
 use prima::chat::ChatBridge;
 use prima::task::{Canceller, Exit, Tasks, Token};
 use prima::{Reason, Refusal};
-use sanctum::{Custody, Foundation, Ports, Sanctum};
+use sanctum::{Custody, Foundation, Ports, Sanctum, Unfollowed};
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep};
 
@@ -37,7 +38,8 @@ use crate::scope::{Policy, Scope, work};
 /// touched: a description that names what is not there opens nothing.
 pub(crate) struct Prepared {
     directory: PinnedDirectory,
-    shipped: Vec<Shipped>,
+    /// What the release ships, where one is given: entries, and of Aqua.
+    seed: Option<(Vec<Shipped>, OfAqua)>,
     locus: Option<LocusEndpoint>,
     egress: EgressPolicy,
     outward: Arc<Outward>,
@@ -63,7 +65,8 @@ impl Prepared {
         }
         listen::apart(d)?;
         let shell = d.prism.as_deref().map(ShellBundle::read).transpose();
-        let shipped = d.seed.as_deref().map(Shipped::all).transpose();
+        let ships = |at| Ok((Shipped::all(at)?, OfAqua::read(at)?));
+        let seed = d.seed.as_deref().map(ships).transpose();
         let telegram = d.telegram_api.as_deref().unwrap_or(bridge_telegram::API);
         let telegram =
             Telegram::new(telegram.to_owned()).map_err(|why| wrong("telegram_api", &why))?;
@@ -71,9 +74,7 @@ impl Prepared {
         let hosts = d.listeners.iter().map(|it| (it.ingress, it.hosts.clone()));
         Ok(Self {
             directory: PinnedDirectory::new(d.directory.clone(), &d.directory_roots)?,
-            shipped: shipped
-                .map_err(|why| wrong("seed", &why))?
-                .unwrap_or_default(),
+            seed: seed.map_err(|why: Refusal| wrong("seed", &why))?,
             bridges: vec![Box::new(telegram)],
             site: Site {
                 hosts: hosts.collect(),
@@ -167,8 +168,10 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
         tasks: tasks.clone(),
     }));
     let builds = Arc::new(BuildClient::new(locus.clone(), sanctum.store().home()));
-    let compendium = Compendium::new(sanctum.clone(), builds, quota.clone(), prepared.shipped);
-    let compendium = Arc::new(compendium);
+    let (shipped, of_aqua) = prepared.seed.unzip();
+    let shipped = shipped.unwrap_or_default();
+    let compendium = Compendium::new(sanctum.clone(), builds, quota.clone(), shipped);
+    let compendium = Arc::new(compendium.drawing(Arc::new(aqua::ports::Threads)));
     let packs = Arc::new(aqua::ports::Packs);
     let opus = Arc::new(Opus::new(
         sanctum.clone(),
@@ -179,12 +182,8 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
         prepared.outward,
         quota.clone(),
     ));
-    let aqua = Arc::new(Aqua::new(
-        sanctum.clone(),
-        compendium.clone(),
-        opus.clone(),
-        quota,
-    ));
+    let aqua = Aqua::new(sanctum.clone(), compendium.clone(), opus.clone(), quota);
+    let aqua = Arc::new(aqua.shipping(of_aqua));
     let capture = Arc::new(CaptureBridge);
     let aqua_memory = Arc::new(AquaMemory::new(sanctum.clone(), opus.clone(), capture));
     let roster = Roster::new(receiving, &sanctum, &compendium, &opus, &aqua, &aqua_memory);
@@ -268,6 +267,18 @@ impl Home {
         self.compendium.settle().await?;
         self.opus.settle().await?;
         self.aqua.settle().await
+    }
+
+    /// Has every athanor follow the release the home opens with. Nobody is let
+    /// in before it ends, and whoever had no room is told of by number alone.
+    pub(crate) async fn follow(&self) -> Result<(), Unfollowed> {
+        let owed = self.compendium.seed().owes().await?;
+        let entries = self.compendium.seed().brings(&owed).await?;
+        let aqua = self.aqua.brings(&owed).await?;
+        if entries + aqua > 0 {
+            eprintln!("cyfrd: this release had no room in {entries} athanors, its Aqua in {aqua}");
+        }
+        Ok(())
     }
 
     /// Starts what each part does by itself, in the same order.

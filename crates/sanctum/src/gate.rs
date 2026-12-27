@@ -1536,6 +1536,20 @@ impl<O: Operation> Admitted<O> {
         seated
     }
 
+    /// Everything the attempt or the step that calls has drawn on, as `tx`
+    /// has it, if the right still stands there: what the call writes was
+    /// written from these. A person who calls themselves chose what to
+    /// write, and nothing was read for them.
+    pub fn read_scopes<'x>(&self, tx: &impl Tx<'x>) -> Result<ScopeSet, Refusal> {
+        let grant = self.enter(tx)?;
+        let Some(execution) = self.admission.basis.execution else {
+            return Ok(ScopeSet::new());
+        };
+        let rows = tx.read_athanor(&grant);
+        let read = self.core.fences.read_scopes(&rows, execution)?;
+        read.ok_or(NOT_OPEN)
+    }
+
     /// Says that the answer draws on `scope` beside the rows the call
     /// reached: whoever is answered has read it too.
     pub fn drew_on(&self, scope: ScopeId) {

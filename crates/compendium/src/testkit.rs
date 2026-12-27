@@ -12,13 +12,13 @@ use arca::{AthanorRead, Lane};
 use prima::digest::Digest;
 use prima::entry::{EntryKind, compare_versions};
 use prima::task::BoxFuture;
-use prima::{AthanorId, EntryRef, Refusal};
+use prima::{AthanorId, EntryRef, Refusal, ThreadId};
 use sanctum::testing::NoQuota;
 use sanctum::{EntryFacts, FrameFacts, Sanctum};
 
 use crate::bundle::Files;
 use crate::manifest::{MANIFEST, Manifest};
-use crate::ports::frame_facts;
+use crate::ports::{OwnThreads, ThreadFacts, ThreadKind, frame_facts};
 use crate::rows::Held;
 use crate::seed::FETCHED;
 use crate::version::{Provenance, served};
@@ -182,6 +182,7 @@ impl Shelf {
             blobs,
             shipped: Vec::new(),
             names: Arc::new(crate::registry::SystemNames),
+            threads: std::sync::OnceLock::new(),
             building: std::sync::Mutex::default(),
             listed: Some(self),
         })
@@ -190,6 +191,31 @@ impl Shelf {
     /// What the Gate is told of these.
     pub fn facts(self) -> Facts {
         Facts(self)
+    }
+}
+
+/// Has everyone have whichever thread is asked for, but one.
+pub struct EveryThread {
+    /// The one nobody has.
+    pub but: Option<ThreadId>,
+    /// The one that is with somebody of their crew.
+    pub crews: Option<ThreadId>,
+}
+
+impl OwnThreads for EveryThread {
+    fn thread(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        thread: ThreadId,
+    ) -> Result<Option<ThreadFacts>, Refusal> {
+        Ok((self.but != Some(thread)).then(|| ThreadFacts {
+            kind: if self.crews == Some(thread) {
+                ThreadKind::Crew
+            } else {
+                ThreadKind::Workspace
+            },
+            title: "Move the blog".to_owned(),
+        }))
     }
 }
 
@@ -214,7 +240,11 @@ impl EntryFacts for Facts {
         _rows: &AthanorRead<'_, '_>,
         entry: &EntryRef,
     ) -> Result<Option<FrameFacts>, Refusal> {
-        Ok(self.0.held(entry).as_ref().and_then(frame_facts))
+        Ok(self
+            .0
+            .held(entry)
+            .as_ref()
+            .and_then(|held| frame_facts(&held.manifest)))
     }
 }
 
@@ -229,7 +259,7 @@ pub async fn fill(
     let of = compendium.clone();
     let filled = compendium.core.store().write(Lane::Normal, move |tx| {
         let grant = arca::testkit::athanor(tx, athanor);
-        of.seed().fill(&tx.athanor(&grant), filling)
+        of.seed().fill(tx, &grant, filling)
     });
     filled.await
 }

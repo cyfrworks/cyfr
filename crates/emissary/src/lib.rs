@@ -33,9 +33,11 @@ pub mod testkit;
 
 use std::collections::BTreeMap;
 use std::pin::pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
+use arca::WallTime;
 use compendium::Compendium;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -82,6 +84,8 @@ struct Home {
     /// The frames this opening knows to be shown, each with the session it
     /// was opened in: whom a frame's word to the ones beside it may reach.
     shown: Mutex<BTreeMap<FrameId, SessionId>>,
+    /// What the last tell of a frame's was told at.
+    told: AtomicU64,
     /// How much was asked, and how long it took.
     counts: telemetry::Counts,
 }
@@ -112,6 +116,13 @@ impl Home {
     fn shown(&self) -> MutexGuard<'_, BTreeMap<FrameId, SessionId>> {
         self.shown.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// The revision of one more tell at `now`: the time, in microseconds,
+    /// and more than any before it.
+    fn tells(&self, now: WallTime) -> u64 {
+        let next = |last: u64| last.saturating_add(1).max(now.0.saturating_mul(1_000));
+        next(self.told.update(Ordering::Relaxed, Ordering::Relaxed, next))
+    }
 }
 
 pub struct Emissary {
@@ -138,6 +149,7 @@ impl Emissary {
             open: watch::Sender::new(0),
             sockets: Mutex::default(),
             shown: Mutex::default(),
+            told: AtomicU64::new(0),
             counts: telemetry::Counts::default(),
         });
         let chat = Arc::new(chat::Gateway::new(home.clone(), bridges));

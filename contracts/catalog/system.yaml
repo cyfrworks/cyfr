@@ -43,6 +43,32 @@ operations:
     words:
       title: Answer
 
+  # What a person is handed to sign names its card by this reference, and
+  # never by the id, which alone would let its reader answer it. A card that
+  # was answered or has ended is not there any more.
+  system.card:
+    summary: A change of yours that waits for your signature.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: true
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args:
+      type: object
+      additionalProperties: false
+      required: [reference]
+      properties:
+        # The `id` of the record.
+        reference: { type: string, minLength: 47, maxLength: 47 }
+    answers:
+      card: { $ref: "#/$defs/Card" }
+    words:
+      title: Waits for your signature
+
   # What a person answered for good: each allows or denies one kind of
   # call, by one caller, without asking again.
   system.answers:

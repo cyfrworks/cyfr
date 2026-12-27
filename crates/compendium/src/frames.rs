@@ -13,8 +13,8 @@
 use std::sync::Arc;
 
 use arca::{
-    AthanorRead, AthanorTx, BlobRef, Charge, HolderId, Record, Row, ScopedRead, ScopedTx,
-    SharedRead, SharedTx, StagedBlob, StoreError, Tx, Value as Column, WriteTx,
+    AthanorRead, AthanorTx, BlobRef, Charge, HolderId, ReadTx, Record, Row, ScopedRead, ScopedTx,
+    SharedRead, SharedTx, StagedBlob, StoreError, Tx, Value as Column, WallTime, WriteTx,
 };
 use prima::digest::Digest;
 use prima::json::{self, Value, object};
@@ -33,8 +33,8 @@ use crate::rows::{CORRUPT, Columns, NOT_FOUND as NO_ENTRY, every_version, number
 use crate::state::{self, Met, REMEMBERED, StateKey};
 use crate::tables::{
     ADD_PAGE, ADD_STATE, CompendiumTables, DROP_PAGE, DROP_STATE, FIRST_SERVED, OPENED_NO_MORE,
-    PAGE, SERVED, SERVED_OF, SERVES, SERVES_NO_MORE, SET_STATE, STATE, STATE_AFTER, STATE_GONE,
-    STATE_KEPT,
+    OPENED_ON, PAGE, SERVED, SERVED_OF, SERVES, SERVES_NO_MORE, SET_STATE, STATE, STATE_AFTER,
+    STATE_GONE, STATE_KEPT,
 };
 use crate::tincture::rules::{FramePolicy, content_type};
 
@@ -96,20 +96,57 @@ pub(crate) fn serving<'x>(tx: &impl HomeRows<'x>, frame: FrameId) -> Result<Serv
         .ok_or(NOT_FOUND)
 }
 
+/// What `frame` was opened on, as whoever opened it said.
+pub(crate) fn opened_on<'x>(
+    tx: &impl HomeRows<'x>,
+    frame: FrameId,
+) -> Result<Option<String>, Refusal> {
+    let frame = frame.to_string();
+    let on = tx.opened_on([("frame_id", Column::Text(&frame))])?;
+    Ok(on.and_then(|it| it.0))
+}
+
+pub(crate) struct OpenedOn(Option<String>);
+
+impl Record for OpenedOn {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        row.maybe("subject").map(Self)
+    }
+}
+
 /// Either kind of transaction, as far as what frames are served goes.
 pub(crate) trait HomeRows<'x>: Tx<'x> {
     fn served(&self, at: [(&'static str, Column<'_>); 1]) -> Result<Option<Serving>, StoreError>;
+
+    fn opened_on(
+        &self,
+        at: [(&'static str, Column<'_>); 1],
+    ) -> Result<Option<OpenedOn>, StoreError>;
 }
 
 impl<'x> HomeRows<'x> for arca::ReadTx<'x> {
     fn served(&self, at: [(&'static str, Column<'_>); 1]) -> Result<Option<Serving>, StoreError> {
         self.home::<CompendiumTables>().one(SERVED, at)
     }
+
+    fn opened_on(
+        &self,
+        at: [(&'static str, Column<'_>); 1],
+    ) -> Result<Option<OpenedOn>, StoreError> {
+        self.home::<CompendiumTables>().one(OPENED_ON, at)
+    }
 }
 
 impl<'x> HomeRows<'x> for WriteTx<'x> {
     fn served(&self, at: [(&'static str, Column<'_>); 1]) -> Result<Option<Serving>, StoreError> {
         self.home::<CompendiumTables>().one(SERVED, at)
+    }
+
+    fn opened_on(
+        &self,
+        at: [(&'static str, Column<'_>); 1],
+    ) -> Result<Option<OpenedOn>, StoreError> {
+        self.home::<CompendiumTables>().one(OPENED_ON, at)
     }
 }
 
@@ -226,6 +263,8 @@ pub struct Kept {
     /// None for a key that was removed.
     pub value: Option<Value>,
     pub revision: Revision,
+    /// When it came to be so.
+    pub at: WallTime,
     /// What whoever reads it has read: the scope it is kept in and, among a
     /// person's own, all a run or a turn drew it from.
     pub sources: ScopeSet,
@@ -236,6 +275,7 @@ struct StateRow {
     value: Option<String>,
     revision: Revision,
     sources: ScopeSet,
+    at: WallTime,
 }
 
 impl Record for StateRow {
@@ -245,6 +285,7 @@ impl Record for StateRow {
             value: row.maybe("value")?,
             revision: Revision(row.count("revision")?),
             sources: serde_json::from_str(row.text("source_scopes")?).map_err(|_| CORRUPT)?,
+            at: WallTime(row.count("at")?),
         })
     }
 }
@@ -303,6 +344,7 @@ fn set(
         ("value", text_or_null(value)),
         ("revision", Column::Integer(number(revision.0)?)),
         ("source_scopes", Column::Text(&sources)),
+        ("at", Column::Integer(number(rows.now().0)?)),
     ];
     rows.run(if there { SET_STATE } else { ADD_STATE }, row)?;
     Ok(())
@@ -542,13 +584,19 @@ impl Frames {
         })
     }
 
-    /// Writes down what `frame`, opened in this transaction, is served, and
-    /// forgets a few frames that ended.
+    /// What a page of `frame` may ask, while the frame is served anything.
+    pub fn policy<'x>(&self, tx: &ReadTx<'x>, frame: FrameId) -> Result<FramePolicy, Refusal> {
+        FramePolicy::of(&serving(tx, frame)?.manifest).ok_or(NOT_FOUND)
+    }
+
+    /// Writes down what `frame`, opened in this transaction on `subject`, is
+    /// served, and forgets a few frames that ended.
     pub(crate) fn serves(
         core: &Core,
         tx: &WriteTx<'_>,
         frame: FrameId,
         serving: &Serving,
+        subject: Option<&str>,
     ) -> Result<(), Refusal> {
         let home = tx.home::<CompendiumTables>();
         let first: Vec<ServedFrame> = home.many(FIRST_SERVED, ())?;
@@ -571,6 +619,7 @@ impl Frames {
                 ("files_scope", Column::Text(&scope)),
                 ("files_digest", Column::Text(&digest)),
                 ("files_bytes", Column::Integer(number(files.size)?)),
+                ("subject", text_or_null(subject)),
             ],
         )?;
         Ok(())
@@ -632,6 +681,7 @@ impl Frames {
                 key: StateKey::parse(&row.key).map_err(|_| CORRUPT)?,
                 value,
                 revision: row.revision,
+                at: row.at,
                 sources,
             });
         }

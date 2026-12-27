@@ -165,11 +165,11 @@ fn the_catalog_signs_for_what_the_table_names_and_nothing_else() {
     assert_eq!(awaited, BTreeSet::new());
 }
 
-/// What the kernel alone sends or reads is declared so, wherever the
-/// tables say it: by its name, by its row, or by the verb that lets
-/// someone in.
+/// What the kernel alone sends or reads is declared so wherever the tables
+/// say it, by its name, by its row, or by the verb that lets someone in, and
+/// nowhere else.
 #[test]
-fn what_the_kernel_alone_sends_is_declared_so_in_the_catalog() {
+fn what_the_kernel_alone_sends_is_declared_so_in_the_catalog_and_nothing_else_is() {
     let (suite, tables) = (Suite::catalog(), tables());
     let kernels = &tables["kernel_only"];
     let named = words(&kernels["operations"]);
@@ -187,16 +187,18 @@ fn what_the_kernel_alone_sends_is_declared_so_in_the_catalog() {
             .iter()
             .any(|it| it["name"] == *op.name && it["kernel_only"] == true);
         let lets_in = families.contains(&family) && verbs.contains(&verb);
-        if named.contains(&op.name.as_str()) || by_row || lets_in {
-            assert!(op.kernel_only, "{}", op.name);
+        let is_kernels = named.contains(&op.name.as_str()) || by_row || lets_in;
+        assert_eq!(op.kernel_only, is_kernels, "{}", op.name);
+        if is_kernels {
             held.insert(op.name.clone());
         }
         // What a frame may ask its person for is nothing of the kernel's.
         assert!(!(op.requestable && op.kernel_only), "{}", op.name);
     }
     for (stream, _) in suite.streams() {
-        if words(&kernels["streams"]).contains(&stream.name.as_str()) {
-            assert!(stream.kernel_only, "{}", stream.name);
+        let reads_alone = words(&kernels["streams"]).contains(&stream.name.as_str());
+        assert_eq!(stream.kernel_only, reads_alone, "{}", stream.name);
+        if reads_alone {
             held.insert(stream.name.clone());
         }
     }

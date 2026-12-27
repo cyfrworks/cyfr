@@ -7,6 +7,7 @@
 use std::net::IpAddr;
 
 use arca::testkit::read_by_hand;
+use prima::confirm::Reference;
 use prima::teller::CredentialKind;
 use prima::{EntryId, Reason, ShareId, SharedThreadId};
 use sanctum::Client;
@@ -16,9 +17,10 @@ use sanctum::ops::{
     InvitationHandlers, InvitationRevoke, PairingHandlers, PairingReadmit, PairingRemove,
     PairingSettle, PairingWaiting, SessionEnd, SessionList, SessionLock, SessionUnlock,
     SettingsGet, SettingsHandlers, SettingsUpdate, ShareAudience, ShareCreate, ShareList,
-    ShareRevoke, SharedThreadAdd, SharedThreadCreate, SharedThreadHandlers, SharedThreadPair,
-    SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers, SystemBroaden,
-    SystemForget, SystemReenable, VaultAuthorize, VaultIntake, VaultList, VaultRevoke, VaultUpdate,
+    ShareRevoke, SharedThreadAdd, SharedThreadCreate, SharedThreadHandlers, SharedThreadList,
+    SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers,
+    SystemBroaden, SystemCard, SystemForget, SystemReenable, VaultAuthorize, VaultIntake,
+    VaultList, VaultRevoke, VaultUpdate,
 };
 
 use super::*;
@@ -271,12 +273,14 @@ async fn every_operation(
         ShareRevoke: json!({ "share": share }),
         SharedThreadAdd: json!({ "thread": thread, "person": person }),
         SharedThreadCreate: json!({ "title": "a" }),
+        SharedThreadList: json!({}),
         SharedThreadPair: json!({ "person": person }),
         SharedThreadPeople: json!({ "thread": thread }),
         SharedThreadRemove: json!({ "thread": thread, "person": person }),
         SharedThreadUpdate: json!({ "thread": thread }),
         SystemAnswers: json!({}),
         SystemBroaden: json!({ "answer": "a" }),
+        SystemCard: json!({ "reference": Reference::of("a").to_string() }),
         SystemForget: json!({ "answer": "a" }),
         SystemReenable: json!({ "item": standing }),
         SystemSettle: json!({ "card": card, "revision": 0, "verdict": "deny" }),

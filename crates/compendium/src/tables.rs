@@ -14,6 +14,8 @@ arca::domain! {
         compendium_entries: Athanor,
         compendium_versions: Athanor,
         compendium_activations: Athanor,
+        compendium_seeded: Athanor,
+        compendium_shipped: Home,
         compendium_sources: Athanor,
         compendium_builds: Athanor,
         compendium_orders: Home,
@@ -22,6 +24,7 @@ arca::domain! {
         compendium_frame_state: Either,
         compendium_pages: Shared,
         compendium_layouts: Athanor,
+        compendium_canvas_prefs: Athanor,
         compendium_opened: Either,
         compendium_served: Home,
         compendium_outbox_cursors: Home,
@@ -40,6 +43,8 @@ arca::statements! { CompendiumTables;
     // An entry's versions, by the one named or by the one that runs.
     VERSION = query "SELECT v.entry, v.version, v.manifest, v.artifact_digest, v.artifact_bytes,
             v.wit, v.functions, v.provenance
+        FROM own_compendium_versions v WHERE v.entry = :entry AND v.version = :version";
+    DIGESTS = query "SELECT v.manifest_digest, v.artifact_digest, v.wit_digest, v.provenance
         FROM own_compendium_versions v WHERE v.entry = :entry AND v.version = :version";
     ACTIVE_VERSION = query "SELECT v.entry, v.version, v.manifest, v.artifact_digest, v.artifact_bytes,
             v.wit, v.functions, v.provenance
@@ -63,7 +68,8 @@ arca::statements! { CompendiumTables;
     TOUCH_ENTRY = update compendium_entries set "revision = revision + 1" where "entry = :entry";
     DROP_ENTRY = delete compendium_entries where "entry = :entry";
     ADD_VERSION = insert compendium_versions (entry, version, manifest, manifest_digest,
-        artifact_digest, artifact_holder, artifact_bytes, wit, functions, provenance, stored_at);
+        artifact_digest, artifact_holder, artifact_bytes, wit, wit_digest, functions, provenance,
+        stored_at);
     DROP_VERSIONS = delete compendium_versions where "entry = :entry";
 
     ACTIVATION = query "SELECT a.version, a.follows, a.changes, a.revision
@@ -73,6 +79,12 @@ arca::statements! { CompendiumTables;
         set "version = :version, follows = :follows, changes = :changes, revision = :revision"
         where "entry = :entry";
     DROP_ACTIVATION = delete compendium_activations where "entry = :entry";
+
+    SEEDED = query "SELECT count(*) AS n FROM own_compendium_seeded s WHERE s.entry = :entry";
+    ADD_SEEDED = insert compendium_seeded (entry);
+    SHIPPED = query "SELECT s.manifest_digest, s.artifact_digest, s.wit_digest
+        FROM compendium_shipped s WHERE s.entry = :entry";
+    ADD_SHIPPED = insert compendium_shipped (entry, manifest_digest, artifact_digest, wit_digest);
 
     SOURCE = query "SELECT s.revision, s.files_digest, s.files_bytes, s.forked_from
         FROM own_compendium_sources s WHERE s.entry = :entry";
@@ -125,9 +137,9 @@ arca::statements! { CompendiumTables;
     ADD_DEFAULTS = insert compendium_registry_defaults (document, revision);
     DROP_DEFAULTS = delete compendium_registry_defaults where "revision < :revision";
 
-    STATE = query "SELECT s.key, s.value, s.revision, s.source_scopes
+    STATE = query "SELECT s.key, s.value, s.revision, s.source_scopes, s.at
         FROM own_compendium_frame_state s WHERE s.binding = :binding AND s.key = :key";
-    STATE_AFTER = query "SELECT s.key, s.value, s.revision, s.source_scopes
+    STATE_AFTER = query "SELECT s.key, s.value, s.revision, s.source_scopes, s.at
         FROM own_compendium_frame_state s
         WHERE s.binding = :binding AND s.key <> '' AND s.revision > :after ORDER BY s.revision";
     STATE_KEPT = query "SELECT count(s.value) AS keys, coalesce(sum(length(s.key) + length(CAST(s.value AS BLOB))), 0) AS bytes
@@ -135,9 +147,9 @@ arca::statements! { CompendiumTables;
         WHERE s.binding = :binding AND s.key <> '' AND s.key <> :key AND s.value IS NOT NULL";
     STATE_GONE = query "SELECT s.key, s.revision FROM own_compendium_frame_state s
         WHERE s.binding = :binding AND s.key <> '' AND s.value IS NULL ORDER BY s.revision DESC LIMIT 1 OFFSET :most";
-    ADD_STATE = insert compendium_frame_state (binding, key, value, revision, source_scopes);
+    ADD_STATE = insert compendium_frame_state (binding, key, value, revision, source_scopes, at);
     SET_STATE = update compendium_frame_state
-        set "value = :value, revision = :revision, source_scopes = :source_scopes"
+        set "value = :value, revision = :revision, source_scopes = :source_scopes, at = :at"
         where "binding = :binding AND key = :key";
     DROP_STATE = delete compendium_frame_state
         where "binding = :binding AND key <> '' AND value IS NULL AND revision <= :through";
@@ -153,11 +165,20 @@ arca::statements! { CompendiumTables;
     ADD_LAYOUT = insert compendium_layouts (document, revision);
     DROP_LAYOUT = delete compendium_layouts where "revision < :revision";
 
+    PREFS = query "SELECT p.document, p.revision FROM own_compendium_canvas_prefs p
+        WHERE p.entry = :entry";
+    ADD_PREFS = insert compendium_canvas_prefs (entry, document, revision);
+    SET_PREFS = update compendium_canvas_prefs set "document = :document, revision = :revision"
+        where "entry = :entry";
+    DROP_PREFS = delete compendium_canvas_prefs where "entry = :entry";
+
     OPENED = insert compendium_opened (call_key, frame_id);
     OPENED_BY = query "SELECT o.frame_id FROM own_compendium_opened o WHERE o.call_key = :call_key";
-    SERVES = insert compendium_served (frame_id, entry, manifest, files_scope, files_digest, files_bytes);
+    SERVES = insert compendium_served (frame_id, entry, manifest, files_scope, files_digest,
+        files_bytes, subject);
     SERVED = query "SELECT s.entry, s.manifest, s.files_scope, s.files_digest, s.files_bytes
         FROM compendium_served s WHERE s.frame_id = :frame_id";
+    OPENED_ON = query "SELECT s.subject FROM compendium_served s WHERE s.frame_id = :frame_id";
     FIRST_SERVED = query "SELECT s.frame_id FROM compendium_served s ORDER BY s.frame_id LIMIT 8";
     SERVES_NO_MORE = delete compendium_served where "frame_id = :frame_id";
     SERVES_NONE_OF = delete compendium_served where "files_scope = :files_scope";

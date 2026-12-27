@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use arca::Lane;
+use prima::confirm::Reference;
 use prima::task::BoxFuture;
 use prima::{AthanorId, Class, EntryId, Reason, Refusal, Seq, StandingId};
 use tokio::sync::watch;
@@ -15,11 +16,11 @@ use tokio::time::{Duration, timeout};
 use crate::deck::{self, Surface};
 use crate::ops::system::Card;
 use crate::ops::{
-    SystemAnswers, SystemAnswersAnswer, SystemBroaden, SystemBroadenAnswer, SystemCards,
-    SystemForget, SystemForgetAnswer, SystemHandlers, SystemReenable, SystemReenableAnswer,
-    SystemSettle, SystemSettleAnswer,
+    SystemAnswers, SystemAnswersAnswer, SystemBroaden, SystemBroadenAnswer, SystemCard,
+    SystemCardAnswer, SystemCards, SystemForget, SystemForgetAnswer, SystemHandlers,
+    SystemReenable, SystemReenableAnswer, SystemSettle, SystemSettleAnswer,
 };
-use crate::rows::{CardEvent, CardState, EntryState, StandingState};
+use crate::rows::{CardEvent, CardKind, CardState, EntryState, StandingState};
 use crate::source::Items;
 use crate::tables::{Rows, RowsMut};
 use crate::vault::VAULT;
@@ -343,6 +344,27 @@ impl SystemHandlers for Sanctum {
                 }
                 _ => Err(Repeat::<SystemReenable>::unanswerable()),
             }
+        }))
+    }
+
+    /// A confirmation of the caller's own that still waits. One that is
+    /// somebody else's, that was answered or has ended, and one that never
+    /// was are refused alike.
+    fn card(&self, call: Admitted<SystemCard>) -> BoxFuture<'_, Result<SystemCardAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.read(move |tx| {
+            let athanor = call.enter(tx)?.athanor();
+            let (rows, now) = (core.rows(tx), tx.now().0);
+            let named = Reference::parse(&call.args().reference);
+            let asked = rows.cards_waiting(athanor)?.into_iter().find(|row| {
+                row.kind == CardKind::Fresh
+                    && !deck::late(row, now)
+                    && Some(Reference::of(&row.id.to_string())) == named
+            });
+            let row = asked.ok_or(deck::NOT_FOUND)?;
+            let (change, surface) = (CardEvent::of(&row), Surface::of(&rows, None)?);
+            let card = deck::item(&core, &rows, now, &row, &change, surface)?;
+            Ok(SystemCardAnswer::Card(card))
         }))
     }
 

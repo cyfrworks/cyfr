@@ -40,6 +40,16 @@ pub(super) mod system {
             );
         table
             .operation::<
+                ::sanctum::ops::SystemCard,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.card(call).await })
+                }
+            });
+        table
+            .operation::<
                 ::sanctum::ops::SystemForget,
             >({
                 let owner = owner.clone();
@@ -101,6 +111,7 @@ pub(super) mod system {
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
         held.operation::<::sanctum::ops::SystemAnswers>().await;
         held.operation::<::sanctum::ops::SystemBroaden>().await;
+        held.operation::<::sanctum::ops::SystemCard>().await;
         held.operation::<::sanctum::ops::SystemForget>().await;
         held.operation::<::sanctum::ops::SystemReenable>().await;
         held.operation::<::sanctum::ops::SystemSettle>().await;

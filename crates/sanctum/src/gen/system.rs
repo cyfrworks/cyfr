@@ -133,6 +133,64 @@ pub mod system {
         }
     }
     impl ::prima::op::Keyed for SystemBroaden {}
+    /// A change of yours that waits for your signature.
+    pub struct SystemCard;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct SystemCardArgs {
+        pub reference: String,
+    }
+    ::prima::object_only!(SystemCardArgs);
+    impl ::std::fmt::Debug for SystemCardArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("SystemCardArgs")
+        }
+    }
+    impl ::prima::op::Bounded for SystemCardArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("reference", &self.reference, 47, 47)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum SystemCardAnswer {
+        #[serde(rename = "card")]
+        Card(Card),
+    }
+    ::prima::object_only!(SystemCardAnswer);
+    impl ::std::fmt::Debug for SystemCardAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("SystemCardAnswer")
+        }
+    }
+    impl ::prima::Operation for SystemCard {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("system.card");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "sanctum",
+            effect: ::prima::op::Effect::Read,
+            planes: &[::prima::Plane::External],
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: true,
+            requestable: false,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: false,
+            resource: None,
+            labels: &[],
+            title: "Waits for your signature",
+            sentence: None,
+        };
+        type Args = SystemCardArgs;
+        type Answer = SystemCardAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     /// Take back something you allowed or denied for good.
     pub struct SystemForget;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -704,6 +762,11 @@ pub mod system {
             &self,
             call: ::sanctum::Repeat<SystemBroaden>,
         ) -> ::prima::task::BoxFuture<'_, Result<SystemBroadenAnswer, ::prima::Refusal>>;
+        /// A change of yours that waits for your signature.
+        fn card(
+            &self,
+            call: ::sanctum::Admitted<SystemCard>,
+        ) -> ::prima::task::BoxFuture<'_, Result<SystemCardAnswer, ::prima::Refusal>>;
         /// Take back something you allowed or denied for good.
         fn forget(
             &self,
@@ -750,6 +813,7 @@ pub mod system {
         catalog
             .with::<SystemAnswers>()
             .with::<SystemBroaden>()
+            .with::<SystemCard>()
             .with::<SystemForget>()
             .with::<SystemReenable>()
             .with::<SystemSettle>()
@@ -758,8 +822,8 @@ pub mod system {
 }
 pub use system::{
     SystemAnswers, SystemAnswersAnswer, SystemAnswersArgs, SystemBroaden,
-    SystemBroadenAnswer, SystemBroadenArgs, SystemCards, SystemCardsSubject,
-    SystemForget, SystemForgetAnswer, SystemForgetArgs, SystemHandlers, SystemReenable,
-    SystemReenableAnswer, SystemReenableArgs, SystemSettle, SystemSettleAnswer,
-    SystemSettleArgs,
+    SystemBroadenAnswer, SystemBroadenArgs, SystemCard, SystemCardAnswer, SystemCardArgs,
+    SystemCards, SystemCardsSubject, SystemForget, SystemForgetAnswer, SystemForgetArgs,
+    SystemHandlers, SystemReenable, SystemReenableAnswer, SystemReenableArgs,
+    SystemSettle, SystemSettleAnswer, SystemSettleArgs,
 };

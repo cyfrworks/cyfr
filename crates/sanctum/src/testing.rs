@@ -80,7 +80,8 @@ pub(crate) use restore::a_card;
 pub use restore::{Filled, beneath, fill};
 pub use standings::{StandingFacts, standing, stores, suspend_all};
 pub use threads::{
-    KeptThread, by_device, cap, closed_pairs, erasing, frame_in, kept_threads, neighbour, unseated,
+    KeptThread, account, by_device, cap, closed_pairs, erasing, frame_in, kept_threads, neighbour,
+    unseated,
 };
 
 pub use cards::{
@@ -266,12 +267,13 @@ impl Taken {
     }
 }
 
-/// The attempts and the steps a test holds open, each its person's. Clones
-/// are the same ones, and none is open until a test says so.
+/// The attempts and the steps a test holds open, each its person's, with
+/// what each has read. Clones are the same ones, and none is open until a
+/// test says so.
 #[derive(Clone, Default)]
 pub struct Fences(Arc<Mutex<Open>>);
 
-type Open = BTreeMap<(ScopeId, Holder), Generation>;
+type Open = BTreeMap<(ScopeId, Holder), (Generation, ScopeSet)>;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Holder {
@@ -294,7 +296,17 @@ impl Fences {
     pub fn open(&self, person: PersonId, execution: Execution) {
         let (holder, fence) = Holder::of(execution);
         let scope = ScopeId::Athanor(athanor_of(person));
-        lock(&self.0).insert((scope, holder), fence);
+        let read = ScopeSet::from_iter([scope]);
+        lock(&self.0).insert((scope, holder), (fence, read));
+    }
+
+    /// The open `execution` of `person` has read `scopes` too.
+    pub fn reads(&self, person: PersonId, execution: Execution, scopes: &ScopeSet) {
+        let (holder, _) = Holder::of(execution);
+        let scope = ScopeId::Athanor(athanor_of(person));
+        if let Some((_, read)) = lock(&self.0).get_mut(&(scope, holder)) {
+            read.absorb(scopes);
+        }
     }
 
     /// The run or the turn of `execution` ends.
@@ -307,8 +319,17 @@ impl Fences {
 
 impl ExecutionFences for Fences {
     fn holds(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Result<bool, Refusal> {
+        Ok(self.read_scopes(rows, execution)?.is_some())
+    }
+
+    fn read_scopes(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<ScopeSet>, Refusal> {
         let (holder, fence) = Holder::of(execution);
-        Ok(lock(&self.0).get(&(rows.scope(), holder)) == Some(&fence))
+        let open = lock(&self.0).get(&(rows.scope(), holder)).cloned();
+        Ok(open.filter(|(at, _)| *at == fence).map(|(_, read)| read))
     }
 }
 

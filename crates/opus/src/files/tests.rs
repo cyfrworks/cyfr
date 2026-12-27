@@ -6,7 +6,8 @@
 
 use prima::digest::Digest;
 use prima::task::BoxFuture;
-use prima::{OfferId, Operation, ScopeSet, SharedThreadId};
+use prima::{CardId, OfferId, Operation, ScopeSet, SharedThreadId};
+use sanctum::ops::system::Verdict;
 use sanctum::testing::{athanor_of, by_device};
 use sanctum::{Admitted, Caller, Clearance, Outcome, RawCall, Said};
 
@@ -263,6 +264,60 @@ async fn whoever_writes_a_file_has_read_what_is_said_of_it() {
     let whole = writes("another", None, None).await;
     assert_eq!(whole, all(&[own]), "nothing is left of it");
     assert_eq!(writes("another", None, None).await, all(&[own]));
+}
+
+/// What a turn writes was written from all it had read by then, and whoever
+/// reads the file has read that too: a file is no way to have it said in a
+/// thread unasked.
+#[tokio::test]
+async fn a_file_a_turn_writes_drew_on_all_the_turn_had_read() {
+    let home = live_home().await;
+    let me = home.sender;
+    let own = ScopeId::Athanor(athanor_of(me));
+    let [studio, pair] = [7, 8].map(elsewhere);
+    let turn = home.turn(me);
+    let writes = async |who: &Caller, text: &str, behind: Option<u64>| {
+        let args = FileWriteArgs {
+            path: path("data/notes.txt"),
+            content: Content::Text(text.to_owned()),
+            seen: None,
+            behind,
+        };
+        let answered = home.answers::<FileWrite>(who, &args, handler!(write)).await;
+        let answered = answered.unwrap();
+        let answered: serde_json::Value = serde_json::from_str(answered.get()).unwrap();
+        let Some(card) = answered["asked"]["card"].as_str() else {
+            return assert!(answered["written"].is_object(), "{answered}");
+        };
+        home.says(CardId::parse(card).unwrap(), Verdict::AllowOnce)
+            .await
+            .unwrap();
+        let written = home.answers::<FileWrite>(who, &args, handler!(write)).await;
+        assert!(written.unwrap().get().contains("written"));
+    };
+    let read = async || {
+        let args = FileReadArgs {
+            path: path("data/notes.txt"),
+            from: None,
+        };
+        let me = by_device(me);
+        home.has_read::<FileRead>(&me, &args, handler!(read)).await
+    };
+
+    writes(&turn, "Of my own.", None).await;
+    assert_eq!(read().await, all(&[own]));
+    home.turn_reads(me, &all(&[studio]));
+    writes(&turn, " And of theirs.", Some(10)).await;
+    assert_eq!(read().await, all(&[own, studio]));
+    assert!(!home.says_in_the_thread(&turn, read().await).await);
+    // What stays of the file is of where it came from, whoever adds to it.
+    home.puts_from(me, "data/notes.txt", b"Pairs.", all(&[pair]))
+        .await;
+    writes(&turn, " More.", Some(6)).await;
+    assert_eq!(read().await, all(&[own, studio, pair]));
+    // A person writes what they chose to, and nothing is left of the rest.
+    writes(&by_device(me), "Mine.", None).await;
+    assert_eq!(read().await, all(&[own]));
 }
 
 /// An offer is its two people's, and whoever else sits in the thread is told

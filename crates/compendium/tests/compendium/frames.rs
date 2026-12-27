@@ -7,25 +7,39 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arca::Lane;
-use compendium::ops::frame::Kept;
+use compendium::ops::frame::{Kept, Subject, SubjectKind};
 use compendium::ops::{
-    FrameHandlers, FrameOpen, FrameOpenAnswer, FrameOpenArgs, FramePut, FramePutAnswer,
-    FramePutArgs, FrameState, FrameStateSubject, LayoutChanges, LayoutChangesSubject,
-    LayoutHandlers, LayoutPut, LayoutPutAnswer, LayoutPutArgs,
+    FrameHandlers, FrameOpen, FrameOpenAnswer, FrameOpenArgs, FramePrefs, FramePrefsAnswer,
+    FramePrefsArgs, FramePut, FramePutAnswer, FramePutArgs, FrameState, FrameStateSubject,
+    LayoutChanges, LayoutChangesSubject, LayoutHandlers, LayoutPut, LayoutPutAnswer, LayoutPutArgs,
 };
 use compendium::ports::{Facts, Fences};
-use compendium::testkit::{FakeBuilds, fill, seed_folder};
+use compendium::testkit::{EveryThread, FakeBuilds, fill, seed_folder};
 use compendium::{
     Compendium, Frames, PageSet, PageWriter, SetsPage, Shipped, StateKey, StateWrite, Writer,
 };
 use prima::json::{Document, Value};
 use prima::{Class, FrameId, Refusal, Revision, ScopeId, ScopeSet, ThreadId, ThreadRef};
+use sanctum::ops::{
+    SharedThreadCreate, SharedThreadCreateAnswer, SharedThreadCreateArgs, SharedThreadHandlers,
+    SharedThreadRemove, SharedThreadRemoveArgs,
+};
 use sanctum::testing::{Directory, LiveGate, NoQuota, Parts, alice, athanor_of, people, person};
 use sanctum::{Caller, Event, ExecutionFences, RawCall, RawSubject, Sanctum, Source};
 use serde::Serialize;
 
 use crate::seed::signs_in;
 use crate::support::{Home, done, entry, me};
+
+/// A thread nobody has.
+fn nobodys() -> ThreadId {
+    ThreadId::mint(1, [8; 10])
+}
+
+/// One that is with somebody of their crew.
+fn crews() -> ThreadId {
+    ThreadId::mint(1, [7; 10])
+}
 
 /// A home whose Gate decides by its own rows, and somebody signed in to it
 /// who holds the canvas and the weather.
@@ -50,13 +64,18 @@ impl Live {
             entries: Arc::new(Facts),
             fences,
             directory: Arc::new(Directory::holding(&[&alice()])),
-            catalog: compendium::ops::declare(sanctum::ops::declare(prima::Catalog::default())),
+            catalog: compendium::ops::declare(sanctum::ops::declare(prima::Catalog::default()))
+                .with::<SetPage>(),
             ..Parts::default()
         };
         let sanctum = Arc::new(LiveGate.sanctum(parts.with_domains(&[compendium::DOMAIN])));
         let (builds, quota) = (Arc::new(FakeBuilds::default()), Arc::new(NoQuota));
+        let threads = EveryThread {
+            but: Some(nobodys()),
+            crews: Some(crews()),
+        };
         let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
-        let compendium = Arc::new(compendium);
+        let compendium = Arc::new(compendium.drawing(Arc::new(threads)));
         let alice = signs_in(&sanctum, &alice()).await;
         let home = Self {
             sanctum,
@@ -94,19 +113,97 @@ impl Live {
         named: &str,
         thread: Option<ThreadRef>,
     ) -> Result<(FrameId, String), Refusal> {
+        let opened = self.opened(named, thread, None).await?;
+        let FrameOpenAnswer::Opened { frame, path, .. } = opened;
+        Ok((frame, path))
+    }
+
+    /// All that is answered to whoever opens `named` on `subject`.
+    async fn opened(
+        &self,
+        named: &str,
+        thread: Option<ThreadRef>,
+        subject: Option<Subject>,
+    ) -> Result<FrameOpenAnswer, Refusal> {
         let args = FrameOpenArgs {
             entry: entry(named),
+            subject,
             thread,
         };
-        let call = self
-            .sanctum
-            .gate()
-            .admit::<FrameOpen>(&self.alice, raw(&args))
-            .await;
+        let gate = self.sanctum.gate();
+        let call = gate.admit::<FrameOpen>(&self.alice, raw(&args)).await;
         let call = call.map_err(|why| why.refusal().clone())?;
-        let answer = FrameHandlers::open(&*self.compendium, call).await?;
-        let FrameOpenAnswer::Opened { frame, path, .. } = answer;
-        Ok((frame, path))
+        FrameHandlers::open(&*self.compendium, call).await
+    }
+
+    /// Keeps `document` as Alice's preferences for the canvas of `frame`.
+    async fn likes(
+        &self,
+        frame: FrameId,
+        document: &str,
+        at: u64,
+    ) -> Result<(bool, String, u64), Refusal> {
+        let args = FramePrefsArgs {
+            at,
+            document: Document::parse(document).unwrap(),
+            frame,
+        };
+        let gate = self.sanctum.gate();
+        let call = gate.admit::<FramePrefs>(&self.alice, raw(&args)).await;
+        let call = call.map_err(|why| why.refusal().clone())?;
+        let (is_kept, now) = match FrameHandlers::prefs(&*self.compendium, call).await? {
+            FramePrefsAnswer::Written(now) => (true, now),
+            FramePrefsAnswer::Changed(now) => (false, now),
+        };
+        Ok((
+            is_kept,
+            prima::json::write(now.document.value()),
+            now.revision,
+        ))
+    }
+
+    /// A shared thread Alice sits in alone, drawn by her canvas.
+    async fn studio(&self) -> prima::SharedThreadId {
+        let gate = self.sanctum.gate();
+        let title = SharedThreadCreateArgs {
+            title: "Studio".to_owned(),
+        };
+        let call = gate.admit::<SharedThreadCreate>(&self.alice, raw(&title));
+        let made = SharedThreadHandlers::create(&*self.sanctum, call.await.unwrap()).await;
+        let SharedThreadCreateAnswer::Created { thread } = made.unwrap();
+        thread
+    }
+
+    /// Gives `thread` Alice's canvas as its page.
+    async fn sets_page(&self, thread: prima::SharedThreadId) {
+        let athanor = self.athanor(&self.alice).await;
+        let copy = self.sanctum.store().read({
+            let compendium = self.compendium.clone();
+            move |tx| {
+                let grant = arca::testkit::athanor(tx, athanor);
+                let rows = tx.athanor(&grant);
+                compendium.frames().canvas(&rows, &entry("t:local.canvas"))
+            }
+        });
+        let frames = self.compendium.frames();
+        let page = frames.stage_page(copy.await.unwrap(), thread, athanor);
+        let page = page.await.unwrap();
+        let sets = SetPageArgs {
+            thread,
+            canvas: entry("t:local.canvas"),
+            at: 0,
+        };
+        let gate = self.sanctum.gate();
+        let call = gate
+            .admit::<SetPage>(&self.alice, raw(&sets))
+            .await
+            .unwrap();
+        let set = self.sanctum.store().write(Lane::Normal, move |tx| {
+            let seat = call.seat(tx, thread)?;
+            let by = PageWriter::Person(&call);
+            frames.copy_page(&tx.shared(&seat), by, page, Revision(0))
+        });
+        assert!(matches!(set.await, Ok(StateWrite::Written { .. })));
     }
 
     async fn put(
@@ -211,30 +308,6 @@ async fn an_open_page_is_served_its_versions_files_by_its_address_alone() {
         home.open("r:local.http", None).await.unwrap_err().class,
         Class::NotFound
     );
-}
-
-#[tokio::test]
-async fn a_call_made_again_is_answered_the_frame_it_opened() {
-    let home = Live::new().await;
-    let opens = async || {
-        let args = FrameOpenArgs {
-            entry: entry("t:local.canvas"),
-            thread: None,
-        };
-        let call = RawCall {
-            idem: Some("one".to_owned()),
-            ..raw(&args)
-        };
-        let (first, again) = (home.compendium.clone(), home.compendium.clone());
-        let answer = home.sanctum.gate().answer::<FrameOpen>(
-            &home.alice,
-            call,
-            |call| Box::pin(async move { FrameHandlers::open(&*first, call).await }),
-            |call| Box::pin(async move { FrameHandlers::open_repeat(&*again, call).await }),
-        );
-        answer.await.unwrap().get().to_owned()
-    };
-    assert_eq!(opens().await, opens().await);
 }
 
 #[tokio::test]
@@ -380,6 +453,194 @@ async fn a_page_of_a_tincture_that_was_removed_writes_nothing_more() {
     is_gone(0).await;
     let (again, _) = home.open("t:local.weather-lookup", None).await.unwrap();
     assert!(put(again, 0).await.unwrap() == written(1));
+}
+
+/// A shared thread is drawn by its own copy of a canvas: whoever sits there
+/// opens it by their seat, whatever they have in their own athanor.
+#[tokio::test]
+async fn a_shared_thread_is_drawn_by_the_page_it_has_of_its_own() {
+    let home = Live::new().await;
+    let me = home.alice.person().unwrap();
+    let gate = home.sanctum.gate();
+    let thread = home.studio().await;
+    let there = Some(ThreadRef::Shared(thread));
+    let is_nowhere = async || {
+        let refused = home.open("t:local.canvas", there).await.unwrap_err();
+        assert_eq!(refused.class, Class::NotFound);
+    };
+    is_nowhere().await;
+
+    home.sets_page(thread).await;
+
+    // It is the thread's by now, and removing what it was copied from takes
+    // nothing of it away.
+    let (own, _) = home.open("t:local.canvas", None).await.unwrap();
+    let (early, _) = home.open("t:local.canvas", there).await.unwrap();
+    home.removes("t:local.canvas").await;
+    assert!(home.open("t:local.canvas", None).await.is_err());
+    assert!(home.put(own, None, ("a", Some("1"), 0)).await.is_err());
+    let (late, _) = home.open("t:local.canvas", there).await.unwrap();
+    assert!(home.put(early, there, ("a", Some("1"), 0)).await.unwrap() == written(1));
+    assert!(home.put(late, there, ("a", Some("2"), 1)).await.unwrap() == written(2));
+    let file = home.compendium.frames().file(late, "index.html").await;
+    assert!(file.is_ok());
+    // It is that page of the thread and no other tincture there.
+    let other = home.open("t:local.weather-lookup", there).await;
+    assert_eq!(other.unwrap_err().class, Class::NotFound);
+
+    // Whoever sits there no more has nothing of it open.
+    let leaves = SharedThreadRemoveArgs { person: me, thread };
+    let call = gate.admit::<SharedThreadRemove>(&home.alice, raw(&leaves));
+    let left = SharedThreadHandlers::remove(&*home.sanctum, call.await.unwrap()).await;
+    assert!(left.is_ok());
+    let refused = home.put(late, there, ("a", Some("3"), 2)).await;
+    assert_eq!(refused.map(drop).unwrap_err().class, Class::NotFound);
+    is_nowhere().await;
+}
+
+/// What a page is told as it begins is what the home keeps of whom it is
+/// shown to and where, and never what its opener says but for the subject.
+#[tokio::test]
+async fn a_page_is_told_what_it_is_opened_on() {
+    let home = Live::new().await;
+    let told = async |named, thread, subject| {
+        let opened = home.opened(named, thread, subject).await.unwrap();
+        let FrameOpenAnswer::Opened {
+            canvas,
+            thread,
+            subject,
+            ..
+        } = opened;
+        serde_json::json!({ "canvas": canvas, "thread": thread, "subject": subject })
+    };
+    let nothing = serde_json::json!({ "canvas": null, "thread": null, "subject": null });
+    assert_eq!(told("t:local.weather-lookup", None, None).await, nothing);
+    let subject = Subject {
+        id: "trips/lisbon.png".to_owned(),
+        kind: SubjectKind::File,
+    };
+    let on = told("t:local.weather-lookup", None, Some(subject.clone())).await;
+    assert_eq!(
+        on["subject"],
+        serde_json::json!({ "kind": "file", "id": "trips/lisbon.png" })
+    );
+    for wrong in ["../etc", " a", "a b", "a\nb", "é"] {
+        let subject = Subject {
+            id: wrong.to_owned(),
+            ..subject.clone()
+        };
+        let refused = home.opened("t:local.weather-lookup", None, Some(subject));
+        let refused = refused.await.map(drop).unwrap_err();
+        assert_eq!(refused.reason.as_str(), "subject_malformed", "{wrong}");
+    }
+
+    let me = sanctum::testing::account(&home.sanctum, home.alice.person().unwrap()).await;
+    let prefs = serde_json::json!({ "document": { "widgets": {}, "canvas": {} }, "revision": 0 });
+    let own = ThreadId::mint(1, [1; 10]);
+    let canvas = serde_json::json!({ "person": { "name": me }, "prefs": prefs });
+    for (thread, kind) in [(own, "workspace"), (crews(), "crew")] {
+        assert_eq!(
+            told("t:local.canvas", Some(ThreadRef::Own(thread)), None).await,
+            serde_json::json!({
+                "canvas": canvas, "subject": null,
+                "thread": { "kind": kind, "id": thread, "title": "Move the blog" },
+            })
+        );
+    }
+    // One that is not theirs, or never was, is opened by nobody.
+    let refused = home.open("t:local.canvas", Some(ThreadRef::Own(nobodys())));
+    let refused = refused.await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "thread_not_found");
+
+    // A shared thread's page is told nothing of what its person likes.
+    let thread = home.studio().await;
+    home.sets_page(thread).await;
+    assert_eq!(
+        told("t:local.canvas", Some(ThreadRef::Shared(thread)), None).await,
+        serde_json::json!({
+            "canvas": { "person": { "name": me } }, "subject": null,
+            "thread": { "kind": "shared", "id": thread, "title": "Studio" },
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_call_that_opened_a_frame_is_answered_again_as_it_was() {
+    let home = Live::new().await;
+    let args = FrameOpenArgs {
+        entry: entry("t:local.canvas"),
+        subject: Some(Subject {
+            id: "run_1".to_owned(),
+            kind: SubjectKind::Run,
+        }),
+        thread: Some(ThreadRef::Own(ThreadId::mint(1, [1; 10]))),
+    };
+    let opens = async || {
+        let (first, again) = (home.compendium.clone(), home.compendium.clone());
+        let call = RawCall {
+            idem: Some("once".to_owned()),
+            ..raw(&args)
+        };
+        let answered = home.sanctum.gate().answer::<FrameOpen>(
+            &home.alice,
+            call,
+            move |call| Box::pin(async move { FrameHandlers::open(&*first, call).await }),
+            move |call| Box::pin(async move { again.open_repeat(call).await }),
+        );
+        answered.await.map(|answer| answer.get().to_owned())
+    };
+    let opened = opens().await.unwrap();
+    assert!(
+        opened.contains(r#""subject":{"id":"run_1","kind":"run"}"#),
+        "{opened}"
+    );
+    assert_eq!(opens().await.unwrap(), opened);
+    // Once it has ended there is nothing of it to answer.
+    home.removes("t:local.canvas").await;
+    assert_eq!(opens().await.unwrap_err().class(), Class::Uncertain);
+}
+
+#[tokio::test]
+async fn how_a_person_likes_a_canvas_is_one_document_for_every_frame_of_it() {
+    let home = Live::new().await;
+    let (frame, _) = home.open("t:local.canvas", None).await.unwrap();
+    let there = Some(ThreadRef::Own(ThreadId::mint(1, [1; 10])));
+    let (other, _) = home.open("t:local.canvas", there).await.unwrap();
+    let is = |is_kept: bool, document: &str, at: u64| Ok((is_kept, document.to_owned(), at));
+    let runs = r#"{"widgets":{"runs":{"on":false}}}"#;
+    let first = r#"{"canvas":{},"widgets":{"runs":{"on":false}}}"#;
+    assert_eq!(home.likes(frame, runs, 0).await, is(true, first, 1));
+    // The very change, asked again, is the one that was made.
+    assert_eq!(home.likes(frame, runs, 0).await, is(true, first, 1));
+    let more = r#"{"widgets":{"attention":{"on":true}}}"#;
+    assert_eq!(home.likes(other, more, 0).await, is(false, first, 1));
+    let both = r#"{"canvas":{},"widgets":{"attention":{"on":true},"runs":{"on":false}}}"#;
+    assert_eq!(home.likes(other, more, 1).await, is(true, both, 2));
+
+    let reason = |came: Result<_, Refusal>| came.unwrap_err().reason.as_str().to_owned();
+    let wild = home.likes(frame, r#"{"widgets":{"clock":{}}}"#, 2).await;
+    assert_eq!(reason(wild), "preferences_undeclared");
+    let (weather, _) = home.open("t:local.weather-lookup", None).await.unwrap();
+    assert_eq!(reason(home.likes(weather, runs, 0).await), "no_preferences");
+    let gone = FrameId::mint(1, [9; 10]);
+    assert_eq!(reason(home.likes(gone, runs, 0).await), "frame_not_found");
+    // A shared thread's page is others' too: it neither reads nor writes any.
+    let thread = home.studio().await;
+    home.sets_page(thread).await;
+    let shared = Some(ThreadRef::Shared(thread));
+    let (shared, _) = home.open("t:local.canvas", shared).await.unwrap();
+    assert_eq!(reason(home.likes(shared, runs, 2).await), "no_preferences");
+
+    // It goes with the canvas, whose name begins with none.
+    home.removes("t:local.canvas").await;
+    let canvas = Shipped::read(&seed_folder(), &entry("t:local.canvas:0.15.6"));
+    let athanor = home.athanor(&home.alice).await;
+    fill(&home.compendium, athanor, &[canvas.unwrap()])
+        .await
+        .unwrap();
+    let opened = home.opened("t:local.canvas", None, None).await.unwrap();
+    let FrameOpenAnswer::Opened { canvas, .. } = opened;
+    assert_eq!(canvas.unwrap().prefs.unwrap().revision, 0);
 }
 
 /// The call by which a person gives a shared thread a page, as whoever owns

@@ -310,7 +310,7 @@ pub fn tincture(name: &str, version: &str) -> Folder {
 }
 
 /// A seed folder with `files` in the local entry's folder `at`.
-fn holding(at: &str, files: &[(&str, &[u8])]) -> Folder {
+pub fn holding(at: &str, files: &[(&str, &[u8])]) -> Folder {
     static MADE: AtomicU64 = AtomicU64::new(0);
     let (process, made) = (std::process::id(), MADE.fetch_add(1, Ordering::Relaxed));
     let root = std::env::temp_dir().join(format!("cyfr-seed-{process}-{made}"));
@@ -569,7 +569,7 @@ async fn a_fill_whose_transaction_does_not_commit_leaves_no_entry() {
     let undone = home.sanctum.store().write(arca::Lane::Normal, move |tx| {
         let grant = arca::testkit::athanor(tx, athanor(14));
         let rows = tx.athanor(&grant);
-        compendium.seed().fill(&rows, filling)?;
+        compendium.seed().fill(tx, &grant, filling)?;
         // Within the transaction it is all there.
         assert!(compendium.entries().runnable(&rows, &entry(HTTP)).is_ok());
         let undone = prima::Reason::new("undone");
@@ -616,6 +616,7 @@ async fn an_athanor_is_filled_as_it_is_made_and_never_again() {
     // Whoever signed in opens a frame of the tincture, once they hold it.
     let opens = async || {
         let call = RawCall::of(&FrameOpenArgs {
+            subject: None,
             entry: entry("t:local.weather-lookup"),
             thread: None,
         });

@@ -24,7 +24,7 @@ use crate::cards::{Also, Arguments, preview, unshowable};
 use crate::deck::{
     self, CARD_SETTLED, CARDS, CardSettled, Drawn, NO_SESSION, SIGN_MS, Shown, ShownFact, Signing,
 };
-use crate::frames::{NO_FRAME, entered};
+use crate::frames::{FrameBinding, NO_FRAME, entered};
 use crate::gate::{
     ANSWERED, Caller, ENDED, Found, Gate, PersonCaller, RawCall, Session, malformed, misread,
 };
@@ -211,6 +211,10 @@ fn ask(
         .filter(|decl| decl.requestable && !decl.kernel_only);
     let decl = offered.ok_or(NOT_A_FRAMES)?;
 
+    // A shared thread's page is a canvas, which asks for nothing so.
+    if matches!(frame.binding, FrameBinding::Shared(_)) {
+        return Err(UNDECLARED);
+    }
     let release = core
         .entries
         .frame(&tx.read_athanor(place.grant()), &frame.entry)?;

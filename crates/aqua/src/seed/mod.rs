@@ -4,18 +4,20 @@
 //! What a release ships of Aqua, read from its seed folder: the soul, the
 //! rules and the files of its scrolls. `aqua.fill` gives them to each new
 //! athanor, and `Crew::seed` has an athanor that was given an earlier
-//! release's follow this one.
+//! release's follow this one. What an athanor has already is told by the
+//! digests, and is neither staged nor paid for again.
 
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
 
-use arca::Blobs;
+use arca::{AthanorTx, Blobs};
+use prima::digest::Digest;
 use prima::task::BoxFuture;
 use prima::{AthanorId, Class, Reason, Refusal, ScopeId};
 
 use crate::consumers::AthanorSeeder;
-use crate::crew::{SeedFile, Seeding};
+use crate::crew::{Crew, SeedFile, Seeding};
 
 /// The longest a member of the crew is told, as `crew.set` takes it: a
 /// person changes what was shipped by the same operation.
@@ -194,37 +196,63 @@ fn scrolls(folder: &Path) -> Result<BTreeMap<String, Vec<u8>>, Refusal> {
 pub struct Seeder {
     blobs: Blobs,
     shipped: Shipped,
+    /// Of each of its files, by its path.
+    digests: BTreeMap<String, Digest>,
 }
 
 impl Seeder {
     pub fn new(blobs: Blobs, shipped: Shipped) -> Self {
-        Self { blobs, shipped }
+        let files = shipped.files.iter();
+        let digests = files.map(|(path, bytes)| (path.clone(), Digest::of(bytes)));
+        Self {
+            blobs,
+            digests: digests.collect(),
+            shipped,
+        }
     }
 }
 
 impl AthanorSeeder for Seeder {
-    fn stage(&self, athanor: AthanorId) -> BoxFuture<'_, Result<Option<Seeding>, Refusal>> {
+    fn lacks(&self, rows: &AthanorTx<'_, '_>) -> Result<Option<Vec<String>>, Refusal> {
+        Crew::lacks(rows, &self.shipped.soul, &self.shipped.rules, &self.digests)
+    }
+
+    fn stage(
+        &self,
+        athanor: AthanorId,
+        lacks: Vec<String>,
+    ) -> BoxFuture<'_, Result<Seeding, Refusal>> {
         Box::pin(async move {
             let Shipped { soul, rules, files } = &self.shipped;
-            let bytes = files.values().map(|it| it.len() as u64).sum();
-            let mut charge = self.blobs.charge(athanor, bytes).await?;
-            let mut staged = Vec::with_capacity(files.len());
-            for (path, bytes) in files {
-                let part = charge.part(bytes.len() as u64)?;
-                let blob = self
-                    .blobs
-                    .stage(ScopeId::Athanor(athanor), &part, bytes.clone());
-                staged.push(SeedFile {
-                    path: path.clone(),
-                    staged: blob.await?,
-                    charge: part,
-                });
+            let named = |path: String| {
+                let bytes = files.get(&path).ok_or(UNREADABLE)?;
+                Ok::<_, Refusal>((path, bytes))
+            };
+            let lacks: Vec<_> = lacks.into_iter().map(named).collect::<Result<_, _>>()?;
+            let mut staged = Vec::with_capacity(lacks.len());
+            // Whoever is given no bytes needs no room, and is not asked for
+            // any.
+            if !lacks.is_empty() {
+                let bytes = lacks.iter().map(|(_, bytes)| bytes.len() as u64).sum();
+                let mut charge = self.blobs.charge(athanor, bytes).await?;
+                for (path, bytes) in lacks {
+                    let part = charge.part(bytes.len() as u64)?;
+                    let blob = self
+                        .blobs
+                        .stage(ScopeId::Athanor(athanor), &part, bytes.clone());
+                    staged.push(SeedFile {
+                        path,
+                        staged: blob.await?,
+                        charge: part,
+                    });
+                }
             }
-            Ok(Some(Seeding {
+            Ok(Seeding {
                 soul: soul.clone(),
                 rules: rules.clone(),
+                ships: self.digests.clone(),
                 files: staged,
-            }))
+            })
         })
     }
 }

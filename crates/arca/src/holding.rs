@@ -71,8 +71,9 @@ impl Engine {
     /// Charges `payer` for `bytes`, unless that is past `limit` with all they
     /// store and all they were charged for besides. What was staged for them
     /// and nobody has any more, and so nobody can publish, is not theirs to
-    /// pay for while it waits to be collected. It fails where the disk has no
-    /// room for all of them, with all it was promised for.
+    /// pay for while it waits to be collected. Where the disk has no room for
+    /// all of them above what is kept free, with all it was promised for, it
+    /// fails as it does once the disk is nearly full.
     pub(crate) fn charge(
         &self,
         payer: AthanorId,
@@ -99,7 +100,7 @@ impl Engine {
                     Ok(Some(charge))
                 }
                 Err(Unmet::Quota) => Ok(None),
-                Err(Unmet::Disk) => Err(StoreError::Unavailable),
+                Err(Unmet::Disk) => Err(StoreError::Depleted),
             }
         })
     }
@@ -469,7 +470,7 @@ mod tests {
         let first = charge(60).unwrap().unwrap();
         assert_eq!(held(), Some(60));
         // One that is refused holds nothing, for either reason.
-        assert_eq!(charge(41).err(), Some(StoreError::Unavailable));
+        assert_eq!(charge(41).err(), Some(StoreError::Depleted));
         assert!(engine.charge(payer, 1, Some(60)).unwrap().is_none());
         assert_eq!(held(), Some(60));
         let second = charge(40).unwrap();

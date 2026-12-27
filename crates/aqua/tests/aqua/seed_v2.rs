@@ -518,7 +518,8 @@ async fn it_is_read_whole_seeded_and_found_by_a_program_of_the_athanor() {
     let home = home(Scripted::default());
     let blobs = home.sanctum.store().blobs(Arc::new(NoQuota));
     let seeder = Seeder::new(blobs.clone(), shipped.clone());
-    let seeding = seeder.stage(athanor_of(me())).await.unwrap().unwrap();
+    let all = shipped.files().keys().cloned().collect();
+    let seeding = seeder.stage(athanor_of(me()), all).await.unwrap();
     let seeded = home.sanctum.store().write(Lane::Normal, move |tx| {
         let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me())));
         Crew::seed(&rows, seeding)?;

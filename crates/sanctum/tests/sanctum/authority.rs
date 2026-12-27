@@ -794,7 +794,7 @@ fn a_state_moves_only_as_its_machine_says() {
 /// is made here as well.
 #[test]
 fn every_operation_of_sanctums_declares_who_may_call_it() {
-    let roster: [(&str, &str); 46] = [
+    let roster: [(&str, &str); 48] = [
         (
             "athanor.erase",
             "person home destructive external fresh reduces",
@@ -856,6 +856,7 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
         ("share.revoke", "person athanor write external reduces"),
         ("shared_thread.add", "person shared write external"),
         ("shared_thread.create", "person athanor write external"),
+        ("shared_thread.list", "person athanor read external"),
         ("shared_thread.pair", "person athanor write external"),
         ("shared_thread.people", "person shared read external"),
         (
@@ -868,6 +869,7 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
             "system.broaden",
             "person athanor write external kernel fresh",
         ),
+        ("system.card", "person athanor read external kernel"),
         (
             "system.forget",
             "person athanor write external kernel reduces",

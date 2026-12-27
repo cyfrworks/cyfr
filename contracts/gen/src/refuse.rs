@@ -351,13 +351,17 @@ const NO_STANDINGS: &str =
 /// contracts.md §3.2, as the tables have them. Without its row a change
 /// would go through on a session alone, and under a row the tables do not
 /// sign it for its card would say what it is not.
-const OF_NAMED_OPERATIONS: [Held<Operation>; 5] = [
+const OF_NAMED_OPERATIONS: [Held<Operation>; 6] = [
     (NO_STANDINGS, |authority, op| {
         admits_standings(&op.caller) != authority.is_standings(&op.name)
     }),
     (
         "the kernel alone sends this: it needs kernel_only: true",
         |authority, op| authority.is_kernels(op) && !op.kernel_only,
+    ),
+    (
+        "kernel_only: true, and contracts/authority.json has others send this too",
+        |authority, op| op.kernel_only && !authority.is_kernels(op),
     ),
     (
         "this is signed for: fresh needs its row of the confirmation table",
@@ -376,13 +380,17 @@ const OF_NAMED_OPERATIONS: [Held<Operation>; 5] = [
     ),
 ];
 
-const OF_NAMED_STREAMS: [Held<Stream>; 3] = [
+const OF_NAMED_STREAMS: [Held<Stream>; 4] = [
     (NO_STANDINGS, |authority, stream| {
         admits_standings(&stream.caller) != authority.is_standings(&stream.name)
     }),
     (
         "the kernel alone reads this: it needs kernel_only: true",
         |authority, stream| authority.reads_alone(&stream.name) && !stream.kernel_only,
+    ),
+    (
+        "kernel_only: true, and contracts/authority.json has others read this too",
+        |authority, stream| stream.kernel_only && !authority.reads_alone(&stream.name),
     ),
     (
         "it is the home's own to administer: it needs scope: home",

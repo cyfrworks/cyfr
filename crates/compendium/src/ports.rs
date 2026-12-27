@@ -4,22 +4,49 @@
 //! What Compendium answers for the crates below it. Each holds nothing, and
 //! reads through the transaction it is given.
 
-use arca::AthanorRead;
+use arca::{AthanorRead, SharedTx};
 use prima::digest::Digest;
-use prima::{EntryRef, Refusal};
+use prima::{EntryRef, Refusal, ThreadId};
 use sanctum::{EntryFacts, Execution, ExecutionFences, FrameFacts};
 
-use crate::builds;
-use crate::rows::{self, Held};
+use crate::manifest::Manifest;
+use crate::rows;
 use crate::tincture::rules::FramePolicy;
+use crate::{builds, frames};
+
+/// What a canvas is told of the thread of its person's own that it draws.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadFacts {
+    pub kind: ThreadKind,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThreadKind {
+    Daily,
+    Workspace,
+    Crew,
+}
+
+/// The threads people have of their own, which are kept above this crate.
+/// Whoever answers holds nothing, and reads through the rows it is given.
+pub trait OwnThreads: Send + Sync {
+    /// The thread of the person `rows` are of, or none when they have no
+    /// such thread.
+    fn thread(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        thread: ThreadId,
+    ) -> Result<Option<ThreadFacts>, Refusal>;
+}
 
 /// What the Gate asks of an entry.
 pub struct Facts;
 
-/// What the Gate is told a frame of the version may ask for, or none for a
-/// reagent.
-pub(crate) fn frame_facts(held: &Held) -> Option<FrameFacts> {
-    let policy = FramePolicy::of(&held.manifest)?;
+/// What the Gate is told a frame of the version `manifest` is of may ask
+/// for, or none for a reagent.
+pub(crate) fn frame_facts(manifest: &Manifest) -> Option<FrameFacts> {
+    let policy = FramePolicy::of(manifest)?;
     Some(FrameFacts {
         manifest: policy.manifest(),
         invokes: policy.invokes().to_vec(),
@@ -42,7 +69,14 @@ impl EntryFacts for Facts {
         rows: &AthanorRead<'_, '_>,
         entry: &EntryRef,
     ) -> Result<Option<FrameFacts>, Refusal> {
-        Ok(rows::find(rows, entry)?.as_ref().and_then(frame_facts))
+        Ok(rows::find(rows, entry)?
+            .as_ref()
+            .and_then(|held| frame_facts(&held.manifest)))
+    }
+
+    fn page(&self, rows: &SharedTx<'_, '_>) -> Result<Option<FrameFacts>, Refusal> {
+        let page = frames::page(rows)?;
+        Ok(page.and_then(|(_, page)| frame_facts(&page.manifest)))
     }
 }
 

@@ -204,7 +204,7 @@ impl FramePolicy {
                 OWN_STREAMS.contains(&name) || canvas.is_some_and(|it| listed(&it.data, name))
             }
             Ask::Card(act) => canvas.is_some_and(|it| listed(&it.acts, act)),
-            Ask::Prefs => canvas.is_some_and(|it| it.prefs),
+            Ask::Prefs => canvas.is_some_and(|it| it.prefs.is_some()),
             Ask::Request { operation, shown } => shown && self.requests.contains(operation),
             Ask::Open(subject) => subject.is_none_or(|kind| SUBJECTS.contains(&kind)),
             Ask::Credential { shown } => shown,

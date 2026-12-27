@@ -246,14 +246,15 @@ async fn this_release_is_followed_by_what_was_left_and_offered_beside_what_was_c
 
     let shipped = Shipped::all(&seed_folder()).unwrap();
     // At every opening of the same release: the second changes nothing.
-    for _ in 0..2 {
+    for stored in [SHIPPED.len(), 0] {
         let filling = home.compendium.seed().stage(athanor, &shipped).await;
         let (filling, compendium) = (filling.unwrap(), home.compendium.clone());
+        let shipped = shipped.clone();
         let followed = home.sanctum.store().write(arca::Lane::Normal, move |tx| {
             let grant = arca::testkit::athanor(tx, athanor);
-            compendium.seed().follow(&tx.athanor(&grant), filling)
+            compendium.seed().follow(tx, &grant, &shipped, filling)
         });
-        assert_eq!(followed.await.unwrap().len(), SHIPPED.len());
+        assert_eq!(followed.await.unwrap().len(), stored);
         for (named, stands, beside) in [
             ("t:local.canvas", "0.15.6", None),
             ("r:local.http", "2.0.4", None),
@@ -314,7 +315,7 @@ async fn a_release_advances_what_nobody_changed_and_offers_the_rest() {
     let compendium = home.compendium.clone();
     let followed = home.sanctum.store().write(arca::Lane::Normal, move |tx| {
         let grant = arca::testkit::athanor(tx, athanor);
-        compendium.seed().follow(&tx.athanor(&grant), filling)
+        compendium.seed().follow(tx, &grant, &shipped, filling)
     });
     assert_eq!(followed.await.unwrap().len(), 4);
     let mut stands = Vec::new();

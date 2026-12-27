@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::task::{Context, Poll, Waker};
 
 use arca::testkit::{Clock, opening_in};
-use arca::{AthanorRead, Delivery, DomainSpec, Head, Lane, ScopedRead};
+use arca::{AthanorRead, Delivery, DomainSpec, Head, Lane, ScopedRead, SharedTx};
 use prima::chat::Platform;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::digest::Digest;
@@ -272,6 +272,10 @@ fn manifest() -> Digest {
     Digest::of(b"the tincture's manifest")
 }
 
+fn page_manifest() -> Digest {
+    Digest::of(b"the thread's own page's manifest")
+}
+
 impl EntryFacts for Tinctures {
     fn manifest(
         &self,
@@ -296,6 +300,16 @@ impl EntryFacts for Tinctures {
             requests: Vec::new(),
         };
         Ok((entry.to_string() == TINCTURE).then_some(facts))
+    }
+
+    /// The page every shared thread has is a version of its own, which no
+    /// athanor has.
+    fn page(&self, _rows: &SharedTx<'_, '_>) -> Result<Option<FrameFacts>, Refusal> {
+        Ok(Some(FrameFacts {
+            manifest: page_manifest(),
+            invokes: vec![EntryRef::parse(REAGENT).unwrap()],
+            requests: Vec::new(),
+        }))
     }
 }
 

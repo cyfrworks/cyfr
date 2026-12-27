@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
-import { mayCall, mayRead } from "../src/allow.ts";
+import { mayCall, mayRead, mayRequest } from "../src/allow.ts";
 import { ONCE } from "../src/confirm.ts";
 import { families, files } from "./gathered.ts";
 
@@ -45,6 +45,7 @@ test("a lower ring may name exactly what the catalog does not keep to the kernel
       "share.create",
       "system.answers",
       "system.broaden",
+      "system.card",
       "system.cards",
       "system.forget",
       "system.reenable",
@@ -54,7 +55,7 @@ test("a lower ring may name exactly what the catalog does not keep to the kernel
       "vault.put",
     ],
   );
-  assert.equal(names.length, 117);
+  assert.equal(names.length, 121);
   for (const { name, stream, kernelOnly } of names) {
     assert.equal(stream ? mayRead(name) : mayCall(name), !kernelOnly, name);
     // A stream is no operation, and an operation no stream.
@@ -81,6 +82,26 @@ test("every family's list is gathered, and nothing is forwarded before they are"
   for (const name of listed) assert.equal(fresh.mayCall(name) || fresh.mayRead(name), false, name);
   fresh.gather(families);
   assert.ok(listed.every((name) => fresh.mayCall(name) || fresh.mayRead(name)));
+});
+
+test("an app may ask for what the catalog marks requestable, and for nothing the kernel keeps to itself", async () => {
+  const marked = readdirSync(catalog).flatMap((file) => {
+    let name = "";
+    return readFileSync(new URL(file, catalog), "utf8").split("\n").flatMap((line) => {
+      name = /^ {2}([a-z_]+\.[a-z_]+):$/.exec(line)?.[1] ?? name;
+      return /^ {4}requestable: true$/.test(line) ? [name] : [];
+    });
+  });
+  assert.deepEqual(families.flatMap((family) => family.requestable).sort(), marked.sort());
+  for (const { name, stream, kernelOnly } of declared()) {
+    assert.equal(mayRequest(name), !stream && marked.includes(name), name);
+    if (kernelOnly) assert.equal(mayRequest(name), false, name);
+  }
+  // One that is marked is let through, and by that list alone.
+  const fresh: typeof import("../src/allow.ts") = await import(`${new URL("../src/allow.ts", import.meta.url).href}?requestable`);
+  fresh.gather([{ operations: ["note.read"], streams: ["note.changes"], requestable: ["note.write"] }]);
+  assert.deepEqual(["note.write", "note.read", "note.changes"].map(fresh.mayRequest), [true, false, false]);
+  assert.equal(fresh.mayCall("note.write"), false);
 });
 
 test("every operation the catalog says is never replayed is sent once by the kernel", () => {

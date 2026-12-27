@@ -8,6 +8,40 @@ owner: sanctum
 # someone of the home, or takes a seat away. Nobody closes it for the others.
 # What is said in one is its thread's (`thread.yaml`, `message.yaml`).
 operations:
+  # In the order of the threads' ids, those you have put away among them.
+  # `more` says whether another page follows.
+  shared_thread.list:
+    summary: The shared threads you sit in.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # The last thread of the page before. It is a place in this list and
+        # reaches no thread: nobody is looked for among those seated there.
+        after: { type: string, minLength: 1, maxLength: 64 }
+    answers:
+      threads:
+        type: object
+        additionalProperties: false
+        required: [threads, more]
+        properties:
+          threads:
+            type: array
+            maxItems: 100
+            items: { $ref: "#/$defs/Sitting" }
+          more: { type: boolean }
+    words:
+      title: Shared threads
+
   shared_thread.create:
     summary: Start a shared thread, with you in it.
     effect: write
@@ -97,7 +131,7 @@ operations:
           people:
             type: array
             maxItems: 100
-            items: { $ref: "#/$defs/PersonId" }
+            items: { $ref: "#/$defs/Person" }
           more: { type: boolean }
     words:
       title: People here
@@ -219,3 +253,25 @@ $defs:
     x-rust: prima::PersonId
     examples: [usr_01a09fee-045b-770b-b745-a62792bb8798]
   Title: { type: string, minLength: 1, maxLength: 120 }
+  Person:
+    type: object
+    additionalProperties: false
+    required: [person, account]
+    properties:
+      person: { $ref: "#/$defs/PersonId" }
+      # Their account at its directory, which is what they are known by.
+      account: { type: string, minLength: 1, maxLength: 255 }
+  # A thread the caller sits in, and how they do.
+  Sitting:
+    type: object
+    additionalProperties: false
+    required: [thread, kind, archived, aqua_listens]
+    properties:
+      thread: { $ref: "#/$defs/SharedThreadId" }
+      kind: { type: string, enum: [group, pair] }
+      # One of two people has none until either gives it one.
+      title: { $ref: "#/$defs/Title" }
+      # Of a pair: who the other one is.
+      with: { $ref: "#/$defs/Person" }
+      archived: { type: boolean }
+      aqua_listens: { type: boolean }

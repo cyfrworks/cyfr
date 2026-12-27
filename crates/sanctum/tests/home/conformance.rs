@@ -16,7 +16,7 @@
 //! tables or SECURITY.md say. It fails when it is run, and its reason says
 //! what the home does.
 
-use prima::confirm::Record;
+use prima::confirm::{Record, Reference};
 use prima::identity::sign_in::Purpose;
 use prima::op::{Lane as StreamLane, StreamDecl, StreamKind};
 use prima::teller::CredentialKind;
@@ -31,9 +31,9 @@ use sanctum::ops::{
     PairingReadmit, PairingRemove, PairingSettle, PairingWaiting, SessionEnd, SessionHandlers,
     SessionList, SessionLock, SessionUnlock, SettingsGet, SettingsHandlers, SettingsUpdate,
     ShareAudience, ShareCreate, ShareHandlers, ShareList, ShareRevoke, SharedThreadAdd,
-    SharedThreadCreate, SharedThreadHandlers, SharedThreadPair, SharedThreadPeople,
-    SharedThreadRemove, SharedThreadUpdate, SystemAnswers, SystemBroaden, SystemForget,
-    SystemReenable, VaultAuthorize, VaultList, VaultRevoke, VaultUpdate,
+    SharedThreadCreate, SharedThreadHandlers, SharedThreadList, SharedThreadPair,
+    SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers, SystemBroaden,
+    SystemCard, SystemForget, SystemReenable, VaultAuthorize, VaultList, VaultRevoke, VaultUpdate,
 };
 use sanctum::testing::{
     CODE, Decision, Made, card_state, decisions, known, last_decision, lodger, numbered, signed_in,
@@ -185,6 +185,9 @@ enum Framed {
     Open,
     /// It is a visit to someone else's, which runs nothing.
     Visit,
+    /// It is a shared thread's own page, which anyone who sits there may have
+    /// given it: it runs nothing as whoever opens it.
+    Page,
     Closed,
 }
 
@@ -260,7 +263,7 @@ fn expected(rules: &Rules, decl: &Declared, of: Of, reads: bool, who: &Who) -> C
             return Comes::Refused(Class::NotFound, "frame_not_found", Stage::May);
         }
         Some(Framed::Open) if decl.invokes => {}
-        Some(Framed::Open | Framed::Visit) => {
+        Some(Framed::Open | Framed::Visit | Framed::Page) => {
             return refused("may", "not_a_frames_to_ask", Stage::May);
         }
         None => {}
@@ -390,10 +393,12 @@ fn answered() -> Vec<Bound> {
         SharedThreadAdd: SharedThreadHandlers::add;
         SharedThreadCreate: SharedThreadHandlers::create / create_repeat;
         SharedThreadPair: SharedThreadHandlers::pair / pair_repeat;
+        SharedThreadList: SharedThreadHandlers::list;
         SharedThreadPeople: SharedThreadHandlers::people;
         SharedThreadRemove: SharedThreadHandlers::remove;
         SharedThreadUpdate: SharedThreadHandlers::update;
         SystemAnswers: SystemHandlers::answers;
+        SystemCard: SystemHandlers::card;
         SystemBroaden: SystemHandlers::broaden / broaden_repeat;
         SystemForget: SystemHandlers::forget;
         SystemReenable: SystemHandlers::reenable / reenable_repeat;
@@ -423,6 +428,9 @@ struct Things {
     share: ShareId,
     /// A line that waits.
     card: CardId,
+    /// A change that waits for its signature, where one was asked for
+    /// (`Home::readies`).
+    confirmation: CardId,
     /// A standing answer to an ask.
     answer: String,
     invitation: String,
@@ -458,8 +466,8 @@ fn args(name: &str, of: &Things) -> Value {
     match name {
         "athanor.erase" => json!({ "account": of.gone }),
         "athanor.get" | "channel.list" | "pairing.waiting" | "session.end" | "session.list"
-        | "session.unlock" | "settings.get" | "share.list" | "system.answers" | "vault.intake"
-        | "vault.list" => json!({}),
+        | "session.unlock" | "settings.get" | "share.list" | "shared_thread.list"
+        | "system.answers" | "vault.intake" | "vault.list" => json!({}),
         "channel.create" => json!({ "label": format!("Chat app {number}") }),
         "channel.pair" => json!({ "platform": "telegram", "bot": of.bot }),
         "channel.revoke" => json!({ "channel": of.channel }),
@@ -488,6 +496,9 @@ fn args(name: &str, of: &Things) -> Value {
             json!({ "thread": of.thread, "title": format!("Attic {number}") })
         }
         "system.broaden" | "system.forget" => json!({ "answer": of.answer }),
+        "system.card" => {
+            json!({ "reference": Reference::of(&of.confirmation.to_string()).to_string() })
+        }
         "system.reenable" => json!({ "item": of.suspended }),
         "system.settle" => json!({ "card": of.card, "revision": 0, "verdict": "deny" }),
         "vault.authorize" => {
@@ -810,6 +821,7 @@ impl Home {
             suspended,
             share,
             card,
+            confirmation: card,
             answer: given["answer"].as_str().unwrap().to_owned(),
             invitation: invited["invited"]["invitation"]
                 .as_str()
@@ -828,6 +840,12 @@ impl Home {
     /// Alice, is listed by her account's log and came here as any does.
     /// Nobody else signs here, so theirs is in the rows alone.
     async fn readies(&self, me: &Caller, caller: &Caller, name: &str, things: &mut Things) {
+        if name == "system.card" {
+            let lends = json!({ "subject": things.entry, "audience": { "everyone": {} } });
+            let waits = self.asks(caller, "share.create", raw(lends)).await;
+            things.confirmation = waits.unwrap_err().card().unwrap_or(things.card);
+            return;
+        }
         let Some((name, stands)) = device_for(name) else {
             return;
         };
@@ -896,7 +914,7 @@ impl Home {
             let (grant, frames) = (call.enter(tx)?, home.frames());
             let frame = NewFrame {
                 entry: EntryRef::parse(TINCTURE).unwrap(),
-                manifest: manifest(),
+                manifest: thread.map_or_else(manifest, |_| page_manifest()),
                 binding: thread.map_or(FrameBinding::Tincture, FrameBinding::Shared),
             };
             match (thread, share) {
@@ -1202,7 +1220,7 @@ async fn callers(home: &Home, thread: SharedThreadId) -> Vec<Who> {
     let by_all = home.lends(a, TINCTURE, json!({ "everyone": {} })).await;
     for (called, on, share, frame) in [
         ("a frame", None, None, Framed::Open),
-        ("a frame of the thread", Some(thread), None, Framed::Open),
+        ("a frame of the thread", Some(thread), None, Framed::Page),
         (
             "a visit shared with them",
             None,
@@ -2144,6 +2162,7 @@ async fn what_is_anothers_is_refused_as_what_is_not_there() {
         suspended: StandingId::mint(9, numbered(3)),
         share: ShareId::mint(9, numbered(1)),
         card: CardId::mint(9, numbered(1)),
+        confirmation: CardId::mint(9, numbered(2)),
         answer: format!("ans_{}", "0".repeat(44)),
         thread: SharedThreadId::mint(9, numbered(1)),
         devices: OF_A_DEVICE.map(nobodys).into(),
@@ -2246,6 +2265,7 @@ async fn what_is_anothers_is_refused_as_what_is_not_there() {
         "shared_thread.remove",
         "shared_thread.update",
         "system.broaden",
+        "system.card",
         "system.forget",
         "system.reenable",
         "system.settle",

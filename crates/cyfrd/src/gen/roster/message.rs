@@ -10,6 +10,16 @@ pub(super) mod message {
     pub(super) fn install(table: &mut Table, owners: &Owners) {
         let owner: Arc<dyn ::aqua::ops::MessageHandlers> = owners.aqua.clone();
         table
+            .operation::<
+                ::aqua::ops::MessageAttachment,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.attachment(call).await })
+                }
+            });
+        table
             .keyed::<
                 ::aqua::ops::MessageSend,
             >(
@@ -31,6 +41,7 @@ pub(super) mod message {
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
+        held.operation::<::aqua::ops::MessageAttachment>().await;
         held.operation::<::aqua::ops::MessageSend>().await;
     }
 }

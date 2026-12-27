@@ -31,6 +31,7 @@ mod manifest;
 #[path = "gen.rs"]
 pub mod ops;
 pub mod ports;
+mod prefs;
 mod purge;
 mod registry;
 mod rows;
@@ -46,12 +47,14 @@ mod version;
 mod watch;
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use arca::{BlobRef, Blobs, Charge, Quota, StagedBlob, Store};
 use prima::task::BoxFuture;
 use prima::{AthanorId, EntryRef, Refusal, RunId, ScopeId};
 use sanctum::Sanctum;
+
+use ports::OwnThreads;
 
 pub use activation::Follows;
 pub use asking::Acted;
@@ -70,6 +73,7 @@ pub use frames::{
 };
 pub use layout::Layout;
 pub use manifest::{Canvas, MANIFEST, MAX_MANIFEST_BYTES, Manifest, Need, Page, Storage, Window};
+pub use prefs::Schema;
 pub use registry::{Published, Pulled, Registries, Unpublished};
 pub use seed::{Filling, SHIPPED, Seed, Shipped};
 pub use sources::{SourceWritten, Sources};
@@ -96,9 +100,11 @@ pub(crate) struct Core {
     sanctum: Arc<Sanctum>,
     builds: Arc<dyn BuildRunner>,
     blobs: Blobs,
-    /// What every athanor is filled with as it is made.
+    /// What every athanor is filled with as it is made, and follows after.
     shipped: Vec<Shipped>,
     names: Arc<dyn registry::Names>,
+    /// Who keeps people's own threads.
+    threads: OnceLock<Arc<dyn OwnThreads>>,
     /// The builds this opening is at work on.
     building: Mutex<BTreeSet<RunId>>,
     /// The entries a test lists, in place of the athanor's own rows.
@@ -170,7 +176,8 @@ pub struct Compendium {
 }
 
 impl Compendium {
-    /// `shipped` is what every athanor made from here on is filled with.
+    /// `shipped` is what every athanor made from here on is filled with, and
+    /// what those there are follow.
     pub fn new(
         sanctum: Arc<Sanctum>,
         builds: Arc<dyn BuildRunner>,
@@ -184,6 +191,7 @@ impl Compendium {
             blobs,
             shipped,
             names: Arc::new(registry::SystemNames),
+            threads: OnceLock::new(),
             building: Mutex::default(),
             #[cfg(feature = "testkit")]
             listed: None,
@@ -194,6 +202,14 @@ impl Compendium {
         Self {
             core: Arc::new(core),
         }
+    }
+
+    /// The same, with `threads` saying which threads people have of their
+    /// own. Without it a frame is opened on none of them.
+    #[must_use]
+    pub fn drawing(self, threads: Arc<dyn OwnThreads>) -> Self {
+        self.core.threads.get_or_init(|| threads);
+        self
     }
 
     pub fn entries(&self) -> Entries {
@@ -229,9 +245,9 @@ impl Compendium {
         Box::pin(async { Ok(()) })
     }
 
-    /// Starts what Compendium does by itself: it fills each athanor as it is
-    /// made, deletes what an erased one left, and goes on with the builds the
-    /// last opening did not end.
+    /// Starts what Compendium does by itself: it gives each athanor what the
+    /// release ships, deletes what an erased one left, and goes on with the
+    /// builds the last opening did not end.
     pub fn start(&self) {
         seed::Fill::start(&self.core);
         self.core.sanctum.consumes(purge::Purge::new(&self.core));

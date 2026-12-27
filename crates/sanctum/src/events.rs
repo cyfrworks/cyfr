@@ -14,6 +14,11 @@ use serde::{Deserialize, Serialize};
 use crate::rows::Kept;
 use crate::tables::RowsMut;
 
+/// Owed to every live athanor at each opening of the home, in its own scope:
+/// whoever puts something of a release in every one of them brings this one
+/// what is new.
+pub const ATHANOR_FOLLOW: RecordKind = RecordKind::new("sanctum.athanor.follow");
+
 /// Owed when an archived athanor is to be erased, in its own scope. Every
 /// domain deletes what it keeps there, and Sanctum the athanor last.
 pub const ATHANOR_PURGING: RecordKind = RecordKind::new("sanctum.athanor.purging");

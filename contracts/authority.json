@@ -125,7 +125,7 @@
     ]}
   ],
   "kernel_only": {
-    "operations": ["channel.update", "pairing.settle", "session.end", "session.lock", "session.unlock", "system.answers", "system.forget", "system.settle", "vault.intake"],
+    "operations": ["channel.update", "pairing.settle", "session.end", "session.lock", "session.unlock", "system.answers", "system.card", "system.forget", "system.settle", "vault.intake"],
     "streams": ["system.cards"],
     "admitting": {"families": ["channel", "invitation", "pairing"], "verbs": ["create", "pair", "readmit"]}
   },

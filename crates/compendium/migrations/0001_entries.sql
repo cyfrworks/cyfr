@@ -28,6 +28,7 @@ CREATE TABLE compendium_versions (
     artifact_holder TEXT    NOT NULL,
     artifact_bytes  INTEGER NOT NULL,
     wit             TEXT,
+    wit_digest      TEXT,
     functions       TEXT,
     provenance      TEXT    NOT NULL,
     stored_at       INTEGER NOT NULL,
@@ -47,6 +48,27 @@ CREATE TABLE compendium_activations (
     PRIMARY KEY (athanor_id, entry),
     FOREIGN KEY (athanor_id, entry, version)
         REFERENCES compendium_versions (athanor_id, entry, version)
+) STRICT;
+
+-- Every entry a release ever gave the athanor. An entry that is removed goes
+-- with all its versions, and its row here stays: what its person removed is
+-- told by it from what they never had.
+CREATE TABLE compendium_seeded (
+    athanor_id TEXT NOT NULL,
+    entry      TEXT NOT NULL,
+    PRIMARY KEY (athanor_id, entry)
+) STRICT;
+
+-- What each version that any athanor was given of a release came to, by the
+-- reference that names it: a later release that ships other bytes under the
+-- same version is found by these before anyone's rows are looked at. What a
+-- reagent says of itself in its WIT is one of them. It does not say whose they
+-- are.
+CREATE TABLE compendium_shipped (
+    entry           TEXT NOT NULL PRIMARY KEY,
+    manifest_digest TEXT NOT NULL,
+    artifact_digest TEXT NOT NULL,
+    wit_digest      TEXT
 ) STRICT;
 
 -- A source tree its person edits. `forked_from` is the version it began as.
@@ -132,6 +154,7 @@ CREATE TABLE compendium_frame_state (
     value         TEXT,
     revision      INTEGER NOT NULL,
     source_scopes TEXT    NOT NULL,
+    at            INTEGER NOT NULL,
     PRIMARY KEY (scope_id, binding, key)
 ) STRICT;
 
@@ -157,6 +180,16 @@ CREATE TABLE compendium_layouts (
     PRIMARY KEY (athanor_id, revision)
 ) STRICT;
 
+-- What a canvas keeps for its person: one document for each canvas, whichever
+-- version of it is open, at the revision it stands at.
+CREATE TABLE compendium_canvas_prefs (
+    athanor_id TEXT    NOT NULL,
+    entry      TEXT    NOT NULL,
+    document   TEXT    NOT NULL,
+    revision   INTEGER NOT NULL,
+    PRIMARY KEY (athanor_id, entry)
+) STRICT;
+
 -- The frame a keyed call opened, for the same call made again. `call_key` is
 -- of the person who called and their own key.
 CREATE TABLE compendium_opened (
@@ -167,14 +200,17 @@ CREATE TABLE compendium_opened (
 ) STRICT;
 
 -- What each open frame is served: a frame's address is all that asks for its
--- files, and says nothing of whose athanor they are in.
+-- files, and says nothing of whose athanor they are in. `subject` is what it
+-- was opened on, as whoever opened it said: a kind and an id, which let it
+-- read nothing.
 CREATE TABLE compendium_served (
     frame_id     TEXT    NOT NULL PRIMARY KEY,
     entry        TEXT    NOT NULL,
     manifest     TEXT    NOT NULL,
     files_scope  TEXT    NOT NULL,
     files_digest TEXT    NOT NULL,
-    files_bytes  INTEGER NOT NULL
+    files_bytes  INTEGER NOT NULL,
+    subject      TEXT
 ) STRICT;
 
 -- Where Compendium's consumers of records stand, and what they gave up on.

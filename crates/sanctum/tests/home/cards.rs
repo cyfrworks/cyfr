@@ -4,14 +4,15 @@
 //! Every kind of card a home raises, and what becomes of each: what a
 //! guarded call is asked about, the answers that stand, and who has them.
 
+use prima::confirm::Reference;
 use prima::teller::CredentialKind;
 use sanctum::Reader;
 use sanctum::cards::{StorageAction, Withdrawal};
 use sanctum::ops::system::CardLine;
-use sanctum::ops::{SystemAnswers, SystemBroaden, SystemForget};
+use sanctum::ops::{SystemAnswers, SystemBroaden, SystemCard, SystemForget};
 use sanctum::testing::{
-    allows_once, answers_kept, chat_of, denies, disclosed, ends_at, enters_anew, gives_more, lets,
-    lets_in, makes, renews, revokes,
+    allows_once, answers_kept, by_device, chat_of, denies, disclosed, ends_at, enters_anew,
+    gives_more, lets, lets_in, makes, neighbour, renews, revokes,
 };
 
 use super::*;
@@ -1291,4 +1292,60 @@ async fn a_chat_denies_and_allows_nothing() {
     // What it may answer is told what became of the card.
     let args = json!({ "card": card, "revision": shown.revision, "verdict": "deny" });
     assert_eq!(why(home.settle(&chat, raw(args)).await).1, "card_settled");
+}
+
+/// What a device is handed to sign names its card by a reference: whoever
+/// the change is of reads the card by it for as long as it waits.
+#[tokio::test]
+async fn a_confirmation_is_read_by_the_reference_its_record_carries() {
+    let home = home();
+    let me = home.alice().await;
+    let bob = by_device(neighbour(&home.sanctum, 1).await);
+    let reads = async |caller: &Caller, reference: &str| {
+        let args = raw(json!({ "reference": reference }));
+        let first = home.sanctum.clone();
+        let read = move |call| -> BoxFuture<'static, _> {
+            Box::pin(async move { SystemHandlers::card(&*first, call).await })
+        };
+        let gate = home.sanctum.gate();
+        gate.answer::<SystemCard>(caller, args, read, sanctum::unrepeatable)
+            .await
+    };
+    let not_there = async |caller: &Caller, reference: &str| {
+        let refused = reads(caller, reference).await.unwrap_err();
+        let refused = refused.refusal().clone();
+        assert_eq!(refused.reason.as_str(), "card_not_found");
+        refused
+    };
+    let never = Reference::of("card_nobody_raised").to_string();
+    let nowhere = not_there(&me, &never).await;
+
+    let waits = async |name: &str| asked(home.put(&me, raw(a_key(name, "api_key", KEY, 1))).await);
+    let card = waits("First").await;
+    let named = Reference::of(&card.to_string()).to_string();
+    let shown = home.card(&me, card).await;
+    let read = answer(reads(&me, &named).await);
+    assert_eq!(read, json!({ "card": shown }));
+    assert!(shown.signing.is_some());
+    // Nobody else learns that it is there, and its own id is no name of it.
+    assert_eq!(not_there(&bob, &named).await, nowhere);
+    let hers = format!("{card}______");
+    assert_eq!(not_there(&me, &hers).await, nowhere);
+    // A line has a reference by which nothing is read.
+    let line = asked_card(home.checks(http(run(), person_of(&me), 1, "code")).await);
+    let line = Reference::of(&line.to_string()).to_string();
+    assert_eq!(not_there(&me, &line).await, nowhere);
+
+    // One that was signed, cancelled or left too long waits no more.
+    answer(home.signs(&me, &alice(), card).await);
+    assert_eq!(not_there(&me, &named).await, nowhere);
+    let card = waits("Second").await;
+    let named = Reference::of(&card.to_string()).to_string();
+    answer(home.says(&me, card, "cancel").await);
+    assert_eq!(not_there(&me, &named).await, nowhere);
+    let card = waits("Third").await;
+    let named = Reference::of(&card.to_string()).to_string();
+    answer(reads(&me, &named).await);
+    home.clock.advance_ms(10 * MINUTE_MS);
+    assert_eq!(not_there(&me, &named).await, nowhere);
 }

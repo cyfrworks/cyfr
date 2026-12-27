@@ -16,6 +16,12 @@ export interface SharedThreadCreateArgs {
 }
 export type SharedThreadCreateAnswer = { created: { thread: SharedThreadId } };
 
+/** The shared threads you sit in. */
+export interface SharedThreadListArgs {
+  after?: string;
+}
+export type SharedThreadListAnswer = { threads: { more: boolean; threads: Array<Sitting> } };
+
 /** Open the thread you and one other person have between you. */
 export interface SharedThreadPairArgs {
   person: PersonId;
@@ -27,7 +33,7 @@ export interface SharedThreadPeopleArgs {
   after?: PersonId;
   thread: SharedThreadId;
 }
-export type SharedThreadPeopleAnswer = { people: { more: boolean; people: Array<PersonId> } };
+export type SharedThreadPeopleAnswer = { people: { more: boolean; people: Array<Person> } };
 
 /** Take a seat away in a shared thread, or leave it. */
 export interface SharedThreadRemoveArgs {
@@ -45,15 +51,30 @@ export interface SharedThreadUpdateArgs {
 }
 export type SharedThreadUpdateAnswer = { updated: { thread: SharedThreadId } };
 
+export interface Person {
+  account: string;
+  person: PersonId;
+}
+
 export type PersonId = string;
 
 export type SharedThreadId = string;
+
+export interface Sitting {
+  aqua_listens: boolean;
+  archived: boolean;
+  kind: "group" | "pair";
+  thread: SharedThreadId;
+  title?: Title;
+  with?: Person;
+}
 
 export type Title = string;
 
 export interface Operations {
   "shared_thread.add": { args: SharedThreadAddArgs; answer: SharedThreadAddAnswer };
   "shared_thread.create": { args: SharedThreadCreateArgs; answer: SharedThreadCreateAnswer };
+  "shared_thread.list": { args: SharedThreadListArgs; answer: SharedThreadListAnswer };
   "shared_thread.pair": { args: SharedThreadPairArgs; answer: SharedThreadPairAnswer };
   "shared_thread.people": { args: SharedThreadPeopleArgs; answer: SharedThreadPeopleAnswer };
   "shared_thread.remove": { args: SharedThreadRemoveArgs; answer: SharedThreadRemoveAnswer };
@@ -82,6 +103,13 @@ export const operations = {
         "title": "Title"
       },
       "title": "New shared thread"
+    }
+  },
+  "shared_thread.list": {
+    "replay": "safe",
+    "words": {
+      "labels": {},
+      "title": "Shared threads"
     }
   },
   "shared_thread.pair": {

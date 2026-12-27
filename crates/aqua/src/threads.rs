@@ -81,12 +81,16 @@ pub struct ThreadChange<'a> {
 
 pub struct Threads;
 
+/// The thread `id` of the person `rows` are of.
+pub(crate) fn find(rows: &impl ScopedRead, id: ThreadId) -> Result<Option<ThreadRow>, Refusal> {
+    let id = id.to_string();
+    Ok(rows.one(THREAD, [("thread", Value::Text(&id))])?)
+}
+
 impl Threads {
     /// The thread `id` of this person's own, or that there is none.
     pub(crate) fn get(rows: &impl ScopedRead, id: ThreadId) -> Result<ThreadRow, Refusal> {
-        let id = id.to_string();
-        let found = rows.one(THREAD, [("thread", Value::Text(&id))])?;
-        found.ok_or(NO_THREAD)
+        find(rows, id)?.ok_or(NO_THREAD)
     }
 
     /// Today's Daily thread, made if this is the first that is said in it.

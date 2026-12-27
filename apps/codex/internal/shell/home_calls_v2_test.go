@@ -115,13 +115,10 @@ func TestCalls_AreTheCatalogs(t *testing.T) {
 		t.Error("pairing.settle answers no admitted")
 	}
 
-	// One card is read by the reference its record carries. Where the
-	// catalog declares that read, it is held to what the shell sends and
-	// reads.
-	if one, declared := system.Operations["system.card"]; declared {
-		if _, ok := one.Answers["card"]; !ok || !slices.Equal(one.Args.Required, []string{"reference"}) {
-			t.Errorf("system.card takes %v and answers %v", one.Args.Required, slices.Collect(maps.Keys(one.Answers)))
-		}
+	// One card is read by the reference its record carries.
+	one := system.Operations["system.card"]
+	if _, ok := one.Answers["card"]; !ok || !slices.Equal(one.Args.Required, []string{"reference"}) {
+		t.Errorf("system.card takes %v and answers %v", one.Args.Required, slices.Collect(maps.Keys(one.Answers)))
 	}
 	has("a card", system.Defs["Card"], "card", "revision", "kind", "state", "sentence", "verdicts", "signing", "app")
 	if kinds := system.Defs["Card"].Properties["kind"].Enum; !slices.Contains(kinds, "fresh_confirmation") {

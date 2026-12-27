@@ -231,11 +231,17 @@ fn a_changed_authority_field_is_the_fortress_lanes() {
     ] {
         let repository = Repository::new(name);
         repository.edit("contracts/catalog/message.yaml", from, to);
+        if name == "kernel-only" {
+            // The tables name whatever the kernel alone sends.
+            let named = r#"["channel.update", "message.send", "#;
+            repository.edit("contracts/authority.json", r#"["channel.update", "#, named);
+        }
         repository.generate();
         let (lane, why) = repository.lane();
         assert_eq!(lane, "fortress\n", "{why}");
         let field = from.split(':').next().unwrap();
-        let line = format!("contracts: changed  operation message.send  {field}: ");
+        // The field itself is why, and not that the tables were edited.
+        let line = format!("fortress  contracts: changed  operation message.send  {field}: ");
         assert!(why.contains(&line), "{why}");
     }
 }

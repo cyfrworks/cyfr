@@ -95,6 +95,16 @@ fn tincture(value: Option<&Value>) -> Option<&str> {
     (is_one && entry.to_string() == text).then_some(text)
 }
 
+/// Whether `value` is where something stands on a screen and how large it is
+/// there.
+pub(crate) fn is_geometry(value: &Value) -> bool {
+    let sides = [("x", 0), ("y", 0), ("w", 1), ("h", 1)];
+    members(value, &sides.map(|(side, _)| side), &[]).is_some_and(|held| {
+        let mut sides = sides.into_iter();
+        sides.all(|(side, least)| whole(held.get(side), least, WHOLE).is_some())
+    })
+}
+
 fn document_of(document: &Value) -> Option<Value> {
     let needed = ["version", "daily", "workspace", "postures"];
     let held = members(document, &needed, &["playground"])?;
@@ -153,10 +163,7 @@ fn placed(value: &Value, also: &[&str]) -> Option<u64> {
     held.get("minimised")?.as_bool()?;
     match placement {
         "window" => {
-            let geometry = members(held.get("geometry")?, &["x", "y", "w", "h"], &[])?;
-            for (side, least) in [("x", 0), ("y", 0), ("w", 1), ("h", 1)] {
-                whole(geometry.get(side), least, WHOLE)?;
-            }
+            is_geometry(held.get("geometry")?).then_some(())?;
         }
         "tile" => {
             let side = held.get("side")?.as_text()?;

@@ -12,7 +12,7 @@ use std::time::Duration;
 use arca::{DomainSpec, FileStanding, LeaseKeeper, OpenError, SecurityCap, Store};
 use prima::teller::Opening;
 use prima::{Class, Generation, HomeId, Refusal};
-use sanctum::{Custody, Floor, Foundation, RestoreError};
+use sanctum::{Custody, Floor, Foundation, RestoreError, Unfollowed};
 use tokio::time::{Instant, sleep, timeout_at};
 
 use crate::description::Description;
@@ -247,10 +247,12 @@ pub(crate) async fn home(
         base.restore(id).await?;
     }
     let home = wiring::home(base, custody, prepared, &root);
-    home.settle().await.map_err(|why| {
-        Stop::Faulted(format!(
-            "what the last opening left cannot be settled: {why}"
-        ))
+    let settled = home.settle().await;
+    let left = |why| format!("what the last opening left cannot be settled: {why}");
+    settled.map_err(|why| Stop::Faulted(left(why)))?;
+    home.follow().await.map_err(|why| match why {
+        Unfollowed::Changed(_) => Stop::Refused(why.to_string()),
+        _ => Stop::Faulted(why.to_string()),
     })?;
     home.start();
     // The last there is: nothing outside reaches the home before all of it is
