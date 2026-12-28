@@ -15,6 +15,7 @@ import { type Drawable, type Model, buildModel, decode, textureOf } from "./gltf
 import { type Inspected, type Picture, isSrgb } from "./glb.ts";
 import type { BlockBytes } from "./ktx2.ts";
 import { type BuiltScene, type SceneInput, buildScene, castRay } from "./scene3d.ts";
+import { Laid } from "./laid3d.ts";
 import { Transcoder } from "./transcoder.ts";
 import type { NodeId, Point } from "./types.ts";
 import type { Look, Met, Region, Seen } from "./viewport3d.ts";
@@ -57,19 +58,14 @@ export class Stage {
     return buildModel(file, (read) => this.#decode(read, signal));
   }
 
-  /** A picture asset as what a material's textures are made of, at the size this screen holds it, with its first row where a model file has it. */
-  async picture(read: Picture, signal: AbortSignal): Promise<{ dispose(): void }> {
+  /** A picture asset for the materials of one scene, at the size this screen holds it. */
+  async picture(read: Picture, signal: AbortSignal): Promise<Laid> {
     const source = await this.#decode(read, signal);
     const made = textureOf(source);
     if (isSrgb(read)) made.colorSpace = SRGBColorSpace;
     made.flipY = false;
     made.wrapT = RepeatWrapping;
-    const dispose = made.dispose.bind(made);
-    made.dispose = () => {
-      dispose();
-      (source as Partial<ImageBitmap>).close?.();
-    };
-    return made;
+    return new Laid(made, () => (source as Partial<ImageBitmap>).close?.());
   }
 
   /** Makes a scene anew from the document, and answers what of it is said beside the drawing. */

@@ -50,14 +50,18 @@ const shows = (node, places) => {
   const poster = document.querySelector(`[data-node="${node}"] canvas.cv-poster`);
   if (!poster?.width || !poster.height) return undefined;
   const context = poster.getContext("2d");
+  // A canvas has a size before anything is drawn on it: its sky is what says that something was.
+  if (context.getImageData(4, 4, 1, 1).data[3] !== 255) return undefined;
   return places.map(([x, y]) => [...context.getImageData(Math.round(poster.width * x), Math.round(poster.height * y), 1, 1).data.subarray(0, 3)]);
 };
-/** Loses the context of what draws 3D and has it back. From then on it keeps what is put on the graphics card in blocks, and says it samples none of `without`: what draws is begun anew, with its transcoder. */
+/** Loses the context of what draws 3D and has it back. From then on it keeps what is put on the graphics card in blocks, counts the textures that are made there, and says it samples none of `without`: what draws is begun anew, with its transcoder. */
 const again = async (without) => {
   const context = document.querySelector("canvas.cv-gl").getContext("webgl2");
   const loses = context.getExtension("WEBGL_lose_context");
-  const { getExtension, compressedTexSubImage2D } = WebGL2RenderingContext.prototype;
+  const { getExtension, compressedTexSubImage2D, texStorage2D } = WebGL2RenderingContext.prototype;
   globalThis.blocks = [];
+  globalThis.stored = 0;
+  context.texStorage2D = (...args) => (stored++, texStorage2D.apply(context, args));
   context.getExtension = (name) => (without.includes(name) ? null : getExtension.call(context, name));
   context.compressedTexSubImage2D = (...args) => (blocks.push(args[6]), compressedTexSubImage2D.apply(context, args));
   for (const poster of document.querySelectorAll("canvas.cv-poster")) poster.width = 0;
@@ -68,6 +72,23 @@ const again = async (without) => {
   await back;
   // A context lost this often is drawn into again only when its person asks.
   document.querySelector(".cv-resume:not([hidden])")?.click();
+};
+/** From now on every worker is kept, with how many textures it answered, and the first answer of the first is lost on its way, as an engine has it that cannot read a message. */
+const losing = () => {
+  globalThis.workers = [];
+  const Real = (globalThis.RealWorker = Worker);
+  globalThis.Worker = class extends Real {
+    answered = 0;
+    constructor(source) {
+      super(source);
+      const first = workers.push(this) === 1;
+      this.addEventListener("message", (event) => {
+        if (++this.answered > 1 || !first) return;
+        event.stopImmediatePropagation();
+        this.dispatchEvent(new MessageEvent("messageerror"));
+      });
+    }
+  };
 };
 const SECTIONS = ["Credentials", "Shares", "Chats", "Devices", "Your Aqua", "Tool servers", "Registries", "Usage", "People", "This CYFR"];
 
@@ -86,6 +107,9 @@ await proof(async (keep) => {
   };
   const press = async (label, selector = "button") => assert.equal(await page.call(APP, click, selector, label), true, label);
   const barred = (text) => page.waitFor(KERNEL, `the bar asking "${text}"`, (text) => !document.querySelector("header aside").hidden && document.querySelector("header aside p").textContent.startsWith(text), text);
+
+  // The kernel's sockets are kept, for what a home says over one that the stub does not.
+  await page.devtools("Page.addScriptToEvaluateOnNewDocument", { source: "globalThis.sockets = []; globalThis.WebSocket = class extends WebSocket { constructor(...given) { super(...given); sockets.push(this); } };" });
 
   await enter();
   await page.waitFor(APP, "today's thread", isHeading, "Today");
@@ -207,29 +231,26 @@ await proof(async (keep) => {
   const node = (node, is, placement) => ({
     node, is, order: 0, made: 1, changed: 1, by: { person: ME, through: "aqua" }, ...placement,
   });
-  home.canvas = {
-    revision: 1,
-    nodes: [
-      node("note", { markdown: { text: "**Canvas from the home**" } }, { rect: { x: 24, y: 24, w: 280, h: 100 } }),
-      node("photo", { image: { asset: "orange", says: "Orange sample" } }, { rect: { x: 24, y: 132, w: 120, h: 80 } }),
-      node("scene", { scene: { sky: "#203045" } }, { rect: { x: 24, y: 230, w: 290, h: 200 } }),
-      node("model", { model: { asset: "textured" } }, { inside: "scene", name: "GlTF plate" }),
-      node("textures", { scene: { sky: "#203045", opens_at: "textures_view" } }, { rect: { x: 24, y: 450, w: 290, h: 200 } }),
-      looks("textures"),
-      ...["uastc", "uastc_zstd", "basis"].map((texture, nth) => box("textures", `${texture}_box`, (nth - 1) * 1_500_000, { texture })),
-      node("upright", { scene: { sky: "#000000", opens_at: "upright_view" } }, { rect: { x: 330, y: 230, w: 290, h: 200 } }),
-      looks("upright"),
-      lit("upright"),
-      box("upright", "upright_box", -1_500_000, { texture: "flag" }),
-      node("upright_file", { model: { asset: "flagged" } }, { inside: "upright" }),
-      node("upright_part", { model: { asset: "flagged", pose: { at: { x: 1_500_000, y: 0, z: 0 } }, parts: [{ node_index: 0, material: { texture: "flag" } }] } }, { inside: "upright" }),
-      node("colours", { scene: { sky: "#000000", opens_at: "colours_view" } }, { rect: { x: 330, y: 450, w: 290, h: 200 } }),
-      looks("colours"),
-      lit("colours"),
-      ...[{ texture: "srgb" }, { texture: "linear" }, { texture: "white" }, { texture: "half" }, { texture: "white", opacity: 500 }, { texture: "half", opacity: 500 }].map((material, nth) => box("colours", `colour_${nth}`, (nth - 2.5) * 800_000, material, 500_000)),
-    ],
-    assets,
-  };
+  const nodes = [
+    node("note", { markdown: { text: "**Canvas from the home**" } }, { rect: { x: 24, y: 24, w: 280, h: 100 } }),
+    node("photo", { image: { asset: "orange", says: "Orange sample" } }, { rect: { x: 24, y: 132, w: 120, h: 80 } }),
+    node("scene", { scene: { sky: "#203045" } }, { rect: { x: 24, y: 230, w: 290, h: 200 } }),
+    node("model", { model: { asset: "textured" } }, { inside: "scene", name: "GlTF plate" }),
+    node("textures", { scene: { sky: "#203045", opens_at: "textures_view" } }, { rect: { x: 24, y: 450, w: 290, h: 200 } }),
+    looks("textures"),
+    ...["uastc", "uastc_zstd", "basis"].map((texture, nth) => box("textures", `${texture}_box`, (nth - 1) * 1_500_000, { texture })),
+    node("upright", { scene: { sky: "#000000", opens_at: "upright_view" } }, { rect: { x: 330, y: 230, w: 290, h: 200 } }),
+    looks("upright"),
+    lit("upright"),
+    box("upright", "upright_box", -1_500_000, { texture: "flag" }),
+    node("upright_file", { model: { asset: "flagged" } }, { inside: "upright" }),
+    node("upright_part", { model: { asset: "flagged", pose: { at: { x: 1_500_000, y: 0, z: 0 } }, parts: [{ node_index: 0, material: { texture: "flag" } }] } }, { inside: "upright" }),
+    node("colours", { scene: { sky: "#000000", opens_at: "colours_view" } }, { rect: { x: 330, y: 450, w: 290, h: 200 } }),
+    looks("colours"),
+    lit("colours"),
+    ...[{ texture: "srgb" }, { texture: "linear" }, { texture: "white" }, { texture: "half" }, { texture: "white", opacity: 500 }, { texture: "half", opacity: 500 }].map((material, nth) => box("colours", `colour_${nth}`, (nth - 2.5) * 800_000, material, 500_000)),
+  ];
+  home.canvas = { revision: 1, nodes, assets };
   await page.goto(`${home.origin}/`);
   await page.waitFor(APP, "the thread's history", () => document.querySelectorAll(".said > li").length === 5);
   await page.waitFor(APP, "the declarative canvas node", () => document.querySelector(".cv-markdown strong")?.textContent === "Canvas from the home");
@@ -281,6 +302,30 @@ await proof(async (keep) => {
     drawn.push(how);
   }
   step(`KTX2 textures of each encoding are drawn, a model's and a material's, by a device that samples: ${drawn.join("; ")}`);
+
+  // An answer of the worker's that is lost costs its one texture: what waits is made by another worker, and all of it is once it is asked for again.
+  await page.call(APP, losing);
+  await page.call(APP, again, []);
+  const lost = await until("one texture lost, and the others drawn", async () => {
+    const { workers, notes } = await page.call(APP, () => ({ workers: globalThis.workers.map(({ answered }) => answered), notes: [...document.querySelectorAll(".cv-scene-note")].map((made) => made.textContent).filter(Boolean) }));
+    return workers[1] === 9 && notes.length === 1 && { workers, notes };
+  });
+  assert.deepEqual(lost.workers, [1, 9]);
+  assert.match(lost.notes[0], /could not be read/);
+  await page.call(APP, () => void (globalThis.Worker = RealWorker));
+  await page.call(APP, again, []);
+  await textured("drawn after an answer was lost");
+  step("an answer of the transcoder's worker that is lost costs its one texture, and a worker is started for the rest");
+
+  // The home tells of a red box more in each scene that has pictures of its materials, and each is made anew by the textures it had.
+  await page.call(APP, () => void (globalThis.stored = 0));
+  const more = ["textures", "upright", "colours"].map((scene) => ({ ...node(`${scene}_more`, { solid: { form: "cuboid", size: { x: 500_000, y: 500_000, z: 500_000 }, pose: { at: { x: 0, y: 1_600_000, z: 0 } }, material: { color: "#ff0000", glow: "#ff0000" } } }, { inside: scene }), made: 2, changed: 2 }));
+  const { id } = JSON.parse(home.heard.findLast((text) => text.includes('"canvas.changes"')));
+  await page.call(KERNEL, (text) => void sockets.at(-1).dispatchEvent(new MessageEvent("message", { data: text })), JSON.stringify({ t: "ev", id, seq: 2, data: { batch: { revision: 2, by: { person: ME, through: "aqua" }, at: Date.now(), nodes: more, gone: [], assets: [] } } }));
+  for (const { inside } of more) await until(`the red box in ${inside}`, async () => (await page.call(APP, shows, inside, [[0.5, 0.16]]))?.some(([r, g, b]) => r > 240 && g < 120 && b < 120));
+  assert.ok((await page.call(APP, shows, "textures", [[0.2, 0.5], [0.5, 0.5]])).every(orange));
+  assert.equal(await page.call(APP, () => stored), 0, "no texture is made on the graphics card again");
+  step("a scene that is changed is drawn anew with the textures that are on the graphics card already");
 
   const portReads = () => performance.getEntriesByType("resource").filter(({ name }) => new URL(name).pathname === "/api/v2/call/canvas.asset").length;
   assert.ok((await page.call(KERNEL, portReads)) >= assets.length, "the kernel broker fetched the picture and model");

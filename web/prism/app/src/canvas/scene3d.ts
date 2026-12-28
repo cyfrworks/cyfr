@@ -28,7 +28,6 @@ import {
   Matrix4,
   Mesh,
   MeshStandardMaterial,
-  NearestFilter,
   type Object3D,
   PlaneGeometry,
   PointLight,
@@ -45,7 +44,8 @@ import {
 
 import type { Avatar, Extensions } from "./extensions.ts";
 import type { Inspected } from "./glb.ts";
-import { type Instance, type Model, type PartData, another } from "./gltf3d.ts";
+import type { Instance, Model, PartData } from "./gltf3d.ts";
+import type { Laid } from "./laid3d.ts";
 import { type Hit, METRE } from "./pick.ts";
 import { blockMaterial, copiesOf, voxelGrid } from "./preflight.ts";
 import { type Tags, surfaceAt } from "./sculta.ts";
@@ -66,8 +66,8 @@ export interface SceneInput {
   model(view: NodeView): { model: Model; file: Inspected; blob: Blob; tags: Tags | undefined } | undefined;
   /** Plays an avatar, where a host's build gives what does. */
   avatar?: Extensions["avatar"];
-  /** A picture asset as what textures are made of, where it is ready. It is shared, and changed by nothing here. */
-  texture(asset: AssetId): Texture | undefined;
+  /** The picture assets that are ready, for the materials that name them. What an earlier making of the scene was drawn with and this one is not is let go of. */
+  pictures: ReadonlyMap<AssetId, Laid>;
 }
 
 /** A place a person can look from. */
@@ -173,16 +173,16 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
   const mixers: AnimationMixer[] = [];
   const avatars: Avatar[] = [];
   const played = new Set<NodeId>();
+  /** The textures its materials are drawn with. */
+  const worn = new Set<Texture>();
   const bookmarks: Bookmark[] = [];
   const objects = new Map<NodeId, Object3D>([[input.scene.node, scene]]);
   const drawn = new Group();
   scene.add(drawn);
 
   /**
-   * A material of the document's. A shape made here counts a picture's rows
-   * from the bottom, where the picture has its first at the top: it is laid
-   * the other way up. A part of a model has its file's own places, which
-   * count from the top.
+   * A material of the document's, for a shape made here or for a part of a
+   * model.
    *
    * What is seen through is `opacity` alone. A solid of full opacity covers
    * what is behind it whatever its picture's alpha says, and writes its
@@ -191,16 +191,8 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
    */
   function material(of: Material | undefined, on: "shape" | "part" = "shape"): MeshStandardMaterial {
     const tint = new Color(colour(of?.color, "gray"));
-    const shown = of?.texture === undefined ? undefined : input.texture(of.texture);
-    const map =
-      shown &&
-      another(shown, (made) => {
-        if (of?.blocky) made.magFilter = made.minFilter = NearestFilter;
-        if (on === "part") return;
-        made.repeat.y = -1;
-        made.offset.y = 1;
-      });
-    if (map) made.push(map);
+    const map = of?.texture === undefined ? undefined : input.pictures.get(of.texture)?.as(of.blocky === true, on);
+    if (map) worn.add(map);
     const opacity = (of?.opacity ?? 1000) / 1000;
     // What glows gives off its own colour, whatever lights it. What does not gives off none.
     const glow = of?.glow === undefined ? new Color(0x000000) : new Color(colour(of.glow, "raised"));
@@ -384,6 +376,7 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
     scene.add(new HemisphereLight(0xffffff, 0x666666, 1.2), sun);
   }
   scene.updateMatrixWorld(true);
+  for (const laid of input.pictures.values()) laid.keep(worn);
   return { scene, mixers, avatars, played, bookmarks, labels, around, sky: new Color(colour(said.sky, "ground")), dispose: () => made.forEach((one) => one.dispose()) };
 }
 

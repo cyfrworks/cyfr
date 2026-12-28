@@ -116,8 +116,9 @@ export class Transcoder {
     const worker = (this.#worker = new Worker(this.#source));
     // One that was stopped may have answered already: what it says is of nothing that is waited for.
     const answered = (answer: Answer) => worker === this.#worker && this.#answered(answer);
-    worker.onmessage = ({ data }: MessageEvent<Answer>) => void answered(data);
-    worker.onerror = worker.onmessageerror = () => void answered({});
+    // They are listened for: not every engine has a property for each, and one that is set where there is none hears nothing.
+    worker.addEventListener("message", ({ data }: MessageEvent<Answer>) => void answered(data));
+    for (const fails of ["error", "messageerror"]) worker.addEventListener(fails, () => void answered({}));
     worker.postMessage({ basis: this.#basis } satisfies Begin);
     return worker;
   }

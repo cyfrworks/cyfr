@@ -32,19 +32,22 @@ const [ORANGE, GREY] = [[0xd9, 0x77, 0x57, 255], [124, 124, 124, 255]];
  * not be there.
  */
 function realm(posted: (answer: Answer) => void) {
-  const self: Realm = { postMessage: (answer, { transfer }) => posted(structuredClone(answer, { transfer })), reportError: (why) => assert.fail(String(why)) };
-  return running(self);
+  return running({ postMessage: (answer, { transfer }) => posted(structuredClone(answer, { transfer })), reportError: (why) => assert.fail(String(why)) }).tell;
 }
 interface Realm {
-  onmessage?: (event: { data: Begin | Ask }) => Promise<void>;
-  onmessageerror?: () => void;
   postMessage(answer: Answer, with_: { transfer: ArrayBuffer[] }): void;
   reportError(why: unknown): void;
 }
-function running(self: Realm) {
+/** It hears only what it listens for: a property that is set on it is nothing to the engine, as `onmessageerror` is in Chrome. */
+function running(realm: Realm) {
+  const self = Object.assign(new EventTarget(), realm);
   const within = createContext({ self, TextDecoder }, { codeGeneration: { strings: false, wasm: true } });
   runInContext(`(${work})()`, within);
-  return (data: Begin | Ask) => void self.onmessage?.({ data: structuredClone(data) });
+  return {
+    tell: (data: Begin | Ask) => void self.dispatchEvent(new MessageEvent("message", { data: structuredClone(data) })),
+    /** Something that was sent to it does not arrive. */
+    loses: () => void self.dispatchEvent(new MessageEvent("messageerror")),
+  };
 }
 
 /** Has one worker transcode each of `asks` in turn. */
@@ -155,39 +158,41 @@ test("a texture whose levels are not what it says they are is refused, and answe
 test("a worker that is sent what does not arrive says so, and so does one whose levels cannot be sent; one that can say nothing fails aloud", async () => {
   const [said, aloud]: [Answer[], unknown[]] = [[], []];
   let refuses = (_: Answer) => false;
-  const self: Realm = {
+  const { tell, loses } = running({
     postMessage: (answer) => {
       if (refuses(answer)) throw new Error("not sent");
       said.push(structuredClone(answer));
     },
     reportError: (why) => void aloud.push(why),
+  });
+  const says = async (ask: Ask) => {
+    const before = said.length + aloud.length;
+    tell(ask);
+    while (said.length + aloud.length === before) await settle(1);
   };
-  const tell = running(self);
-  self.onmessageerror?.();
+  loses();
   assert.deepEqual([said, aloud.length], [[{}], 0]);
   tell({ basis: BASIS });
   const asked = { file: file("basis.ktx2"), format: PLAIN, from: 0 };
   refuses = (answer) => answer.levels !== undefined;
-  await self.onmessage?.({ data: asked });
+  await says(asked);
   assert.deepEqual([said, aloud.length], [[{}, {}], 0]);
   refuses = () => true;
-  await self.onmessage?.({ data: asked });
-  await self.onmessage?.({ data: { ...asked, file: new Uint8Array(8) } });
+  await says(asked);
+  await says({ ...asked, file: new Uint8Array(8) });
   assert.deepEqual([said.length, aloud.map(String)], [2, ["Error: not sent", "Error: not sent"]]);
 });
 
 /** Workers as a page starts them, each kept, and each run by a realm of its own unless a test answers for it. */
 function workers(t: TestContext, runs = true, refuses: (data: Begin | Ask) => boolean = () => false) {
   const made: FakeWorker[] = [];
-  class FakeWorker {
-    onmessage: ((event: { data: Answer }) => void) | undefined;
-    onerror: (() => void) | undefined;
-    onmessageerror: (() => void) | undefined;
+  class FakeWorker extends EventTarget {
     ended = false;
     readonly asked: Ask[] = [];
     readonly begun: Begin[] = [];
-    readonly #tell = realm((data) => this.onmessage?.({ data }));
+    readonly #tell = realm((data) => this.says(data));
     constructor() {
+      super();
       made.push(this);
     }
     postMessage(data: Begin | Ask): void {
@@ -199,12 +204,21 @@ function workers(t: TestContext, runs = true, refuses: (data: Begin | Ask) => bo
     terminate(): void {
       this.ended = true;
     }
+    /** What its starter hears of it, by listening alone. */
+    says(data: Answer): void {
+      this.dispatchEvent(new MessageEvent("message", { data }));
+    }
+    fails(how: "error" | "messageerror"): void {
+      this.dispatchEvent(new Event(how));
+    }
   }
   const was = globalThis.Worker;
   globalThis.Worker = FakeWorker as never;
   t.after(() => void (globalThis.Worker = was));
   return made;
 }
+/** A texture that is never answered is what these look for: it is not waited for without end. */
+const SETTLES = { timeout: 5000 };
 /** A context that samples what `names` names. */
 const samples = (...names: string[]) => ({ getExtension: (name: string) => (names.includes(name) ? {} : null) }) as Pick<WebGL2RenderingContext, "getExtension">;
 const goes = () => new AbortController().signal;
@@ -258,7 +272,7 @@ test("a texture inside a model is found in its file and transcoded from it, and 
   transcoder.dispose();
 });
 
-test("one worker is started for the first texture and takes them in turn; a texture that fails ends it, and the next begins with a new one", async (t) => {
+test("one worker is started for the first texture and takes them in turn; a texture that fails ends it, and the next begins with a new one", SETTLES, async (t) => {
   const made = workers(t, false);
   const transcoder = new Transcoder(samples(), BASIS);
   assert.equal(made.length, 0);
@@ -266,23 +280,23 @@ test("one worker is started for the first texture and takes them in turn; a text
   const [first, second, third, fourth] = [1, 2, 3, 4].map(() => transcoder.transcode(read, goes()));
   const level = { data: new Uint8Array(64), width: 4, height: 4 };
   assert.deepEqual([made.length, made[0]?.begun.length, made[0]?.asked.length], [1, 1, 1]);
-  made[0]?.onmessage?.({ data: { levels: [level] } });
+  made[0]?.says({ levels: [level] });
   assert.deepEqual(await first, { format: RGBAFormat, width: 4, height: 4, levels: [level] });
   assert.deepEqual([made.length, made[0]?.asked.length], [1, 2]);
-  made[0]?.onmessage?.({ data: {} });
+  made[0]?.says({});
   await assert.rejects(second as Promise<unknown>);
   assert.deepEqual([made.length, made[0]?.ended, made[1]?.begun.length, made[1]?.asked.length], [2, true, 1, 1]);
   // So does a worker that ends by itself.
-  made[1]?.onerror?.();
+  made[1]?.fails("error");
   await assert.rejects(third as Promise<unknown>);
-  made[2]?.onmessage?.({ data: { levels: [level] } });
+  made[2]?.says({ levels: [level] });
   assert.equal((await fourth)?.levels.length, 1);
   assert.deepEqual(made.map(({ ended }) => ended), [true, true, false]);
   transcoder.dispose();
   assert.deepEqual(made.map(({ ended }) => ended), [true, true, true]);
 });
 
-test("what is called off is let go of at once: a texture that waits is never asked for, and one that is worked on ends its worker, whose late answer is nobody's", async (t) => {
+test("what is called off is let go of at once: a texture that waits is never asked for, and one that is worked on ends its worker, whose late answer is nobody's", SETTLES, async (t) => {
   const made = workers(t, false);
   const transcoder = new Transcoder(samples(), BASIS);
   const read = picture(file("basis.ktx2"), DESK, 64);
@@ -301,10 +315,10 @@ test("what is called off is let go of at once: a texture that waits is never ask
   let done = false;
   void asked[2]?.then(() => (done = true));
   const level = { data: new Uint8Array(64), width: 4, height: 4 };
-  made[0]?.onmessage?.({ data: { levels: [level] } });
+  made[0]?.says({ levels: [level] });
   await settle();
   assert.equal(done, false);
-  made[1]?.onmessage?.({ data: { levels: [level] } });
+  made[1]?.says({ levels: [level] });
   await settle();
   assert.equal(done, true);
   // One that was made is not called off any more.
@@ -318,23 +332,23 @@ test("what is called off is let go of at once: a texture that waits is never ask
   assert.deepEqual([made.length, made[1]?.ended], [2, true]);
 });
 
-test("an answer that does not arrive is one that failed: its texture is answered, and what waits begins with a new worker", async (t) => {
+test("an answer that does not arrive is one that failed: its texture is answered, and what waits begins with a new worker", SETTLES, async (t) => {
   const made = workers(t, false);
   const transcoder = new Transcoder(samples(), BASIS);
   const read = picture(file("basis.ktx2"), DESK, 64);
   const [first, second] = [transcoder.transcode(read, goes()), transcoder.transcode(read, goes())];
-  made[0]?.onmessageerror?.();
+  made[0]?.fails("messageerror");
   await assert.rejects(first);
   assert.deepEqual([made.length, made[0]?.ended, made[1]?.asked.length], [2, true, 1]);
   // The one that ended is nobody's any more, whatever it still says.
-  made[0]?.onmessageerror?.();
-  made[0]?.onerror?.();
-  made[1]?.onmessage?.({ data: { levels: [{ data: new Uint8Array(64), width: 4, height: 4 }] } });
+  made[0]?.fails("messageerror");
+  made[0]?.fails("error");
+  made[1]?.says({ levels: [{ data: new Uint8Array(64), width: 4, height: 4 }] });
   assert.equal((await second).levels.length, 1);
   transcoder.dispose();
 });
 
-test("one signal that calls off several textures starts no worker for any of them, and what is left begins with one", async (t) => {
+test("one signal that calls off several textures starts no worker for any of them, and what is left begins with one", SETTLES, async (t) => {
   const made = workers(t, false);
   const transcoder = new Transcoder(samples(), BASIS);
   const read = picture(file("basis.ktx2"), DESK, 64);
@@ -344,12 +358,12 @@ test("one signal that calls off several textures starts no worker for any of the
   several.abort();
   for (const one of off) await assert.rejects(one);
   assert.deepEqual(made.map(({ ended, asked }) => [ended, asked.length]), [[true, 1], [false, 1]]);
-  made[1]?.onmessage?.({ data: { levels: [{ data: new Uint8Array(64), width: 4, height: 4 }] } });
+  made[1]?.says({ levels: [{ data: new Uint8Array(64), width: 4, height: 4 }] });
   assert.equal((await stays).levels.length, 1);
   transcoder.dispose();
 });
 
-test("a worker that cannot be sent its module, or a texture, is ended", async (t) => {
+test("a worker that cannot be sent its module, or a texture, is ended", SETTLES, async (t) => {
   for (const refuses of [(data: Begin | Ask) => "basis" in data, (data: Begin | Ask) => "file" in data]) {
     const made = workers(t, false, refuses);
     const transcoder = new Transcoder(samples(), BASIS);

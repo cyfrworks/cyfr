@@ -3,6 +3,6 @@
     { "path": "node_modules/three/examples/jsm/libs/basis/basis_transcoder.wasm", "sha256": "6cf17dc889352c42e9acf8897107978d127005fe3386c36a0e3845e27967630a", "by": ["app/src/canvas/basis.worker.ts"] }
   ],
   "workers": [
-    { "path": "app/src/canvas/basis.worker.ts", "sha256": "404fd8862fa9fc1f73c77a15e927caae2a0ca50be8e26ec7f54da098259bd2cb", "by": ["app/src/canvas/transcoder.ts"] }
+    { "path": "app/src/canvas/basis.worker.ts", "sha256": "b315b40d05b313d7872068a98d6bfbfbe103188db8a9039865010940312c781a", "by": ["app/src/canvas/transcoder.ts"] }
   ]
 }

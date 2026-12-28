@@ -8,7 +8,7 @@
 // card, across every scene.
 
 import { type Checked, checked, plus, times, unfit } from "./checked.ts";
-import type { BlockBytes } from "./ktx2.ts";
+import { type BlockBytes, blockFrom, blocksOf, ktx2Bytes } from "./ktx2.ts";
 import type { Asset, AssetId, Blob, Kinds, Material, NodeId, NodeView, PreflightBudget } from "./types.ts";
 import { kindOf, propsOf } from "./types.ts";
 
@@ -83,6 +83,23 @@ export interface Fitted {
 }
 
 /**
+ * The least an asset's pictures can take here, from what its home counts of
+ * them: nothing that would fit is refused for it, and its file says the rest.
+ */
+function leastOf(asset: Asset, shrink: number, block: BlockBytes): number {
+  const counted = plus(asset.texture_bytes);
+  if (asset.media === "ktx2") {
+    // The home counts 16 bytes for each block of every level. Its size and that say which levels it has, and so what is drawn of them.
+    const [width, height] = [asset.width ?? 0, asset.height ?? 0];
+    const level = Math.log2(shrink);
+    return ktx2Bytes({ width, height, blocks: blocksOf(width, height, counted / 16) }, blockFrom({ width, height }, level, block), level);
+  }
+  if (!asset.model) return Math.ceil(counted / (shrink * shrink));
+  // What is inside a model is not known before its file is. The least is that all of it is compressed and holds no level past the one that is drawn: of those down to it, that is 3 in 4s² - 1 where its edges are divided by s.
+  return Math.ceil((counted * (block === 8 ? 0.5 : 1) * 3) / (4 * shrink * shrink - 1));
+}
+
+/**
  * Whether an asset fits this screen, from its facts alone: nothing is asked
  * of the home for one that does not.
  */
@@ -94,10 +111,7 @@ export function preflightAsset(asset: Asset, budget: PreflightBudget, block: Blo
     if (edge > EDGE) unfit(`A picture of it is ${many(edge)} pixels an edge, and ${many(EDGE)} is the most.`);
     let shrink = 1;
     while (edge / shrink > budget.texture_edge) shrink *= 2;
-    // The home counts a compressed block at 16 bytes, and this device's own format may take half or four times that.
-    // Of a model only the least is known before its file is: every picture inside compressed, and scaled.
-    const scale = asset.media === "ktx2" ? block / 16 : model && block === 8 ? 0.5 : 1;
-    const texture_bytes = Math.ceil((plus(asset.texture_bytes) * scale) / (shrink * shrink));
+    const texture_bytes = leastOf(asset, shrink, block);
     if (texture_bytes > budget.asset_texture_bytes) unfit(`Its pictures take more memory than this screen gives one ${model ? "model" : "picture"}.`);
     if (!model) return { shrink, texture_bytes, geometry_bytes: 0, triangles: 0 };
     const over = (is: number, most: number, what: string) => is > most && unfit(`It has ${many(is)} ${what}, and this screen draws ${many(most)}.`);

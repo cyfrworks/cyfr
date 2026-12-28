@@ -13,6 +13,7 @@ import { LinearFilter, LinearMipmapLinearFilter, LinearMipmapNearestFilter, Mesh
 
 import { inspectGlb, picture } from "../src/canvas/glb.ts";
 import { type Model, buildModel, textureOf } from "../src/canvas/gltf3d.ts";
+import { Laid } from "../src/canvas/laid3d.ts";
 import { DESK } from "../src/canvas/preflight.ts";
 import { buildScene } from "../src/canvas/scene3d.ts";
 import type { NodeView } from "../src/canvas/types.ts";
@@ -128,10 +129,9 @@ const within = (node: string, is: NodeView["is"]) => view(node, is, { inside: "y
 const solid = (node: string, material: object) => within(node, { solid: { form: "cuboid", size: { x: 1, y: 1, z: 1 }, material: { texture: "flag", ...material } } });
 
 /** A scene of `nodes` drawn with one picture, and the material each node's first mesh has. */
-async function scene(nodes: NodeView[]) {
+async function scene(nodes: NodeView[], flag = textureOf({ ...plain }), laid = new Laid(flag)) {
   const { file, model } = await made(square([png(8, 8)], { textures: [{ source: 0 }] }, [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }]));
-  const flag = textureOf({ ...plain });
-  const built = buildScene({ scene: view("yard", { scene: {} }), nodes, skipped: new Set(), budget: DESK, colour: () => "#888888", model: () => ({ model, file, blob: BLOB, tags: undefined }), texture: () => flag });
+  const built = buildScene({ scene: view("yard", { scene: {} }), nodes, skipped: new Set(), budget: DESK, colour: () => "#888888", model: () => ({ model, file, blob: BLOB, tags: undefined }), pictures: new Map([["flag", laid]]) });
   const of = (node: string): MeshStandardMaterial => {
     let found: MeshStandardMaterial | undefined;
     built.scene.traverse((object) => {
@@ -139,7 +139,7 @@ async function scene(nodes: NodeView[]) {
     });
     return found ?? assert.fail(`${node} is not drawn`);
   };
-  return { built, flag, of };
+  return { built, flag, laid, of };
 }
 /** Which row of the picture a place shows, from the top at 0 to the bottom at 1. */
 const row = (material: MeshStandardMaterial, v: number) => {
@@ -158,19 +158,37 @@ test("a picture stands upright on a shape, whose places count from the bottom, a
 test("each material reads a shared picture its own way: one that is blocky leaves the others smooth, and the picture as it was", async () => {
   const nodes = [solid("blocky", { blocky: true }), solid("smooth", {}), within("part", { model: { asset: "plate", parts: [{ node_index: 0, material: { texture: "flag" } }] } })];
   for (const order of [nodes, [...nodes].reverse()]) {
-    const { built, flag, of } = await scene(order);
+    const { built, flag, laid, of } = await scene(order);
     assert.deepEqual(["blocky", "smooth", "part"].map((node) => [of(node).map?.magFilter, of(node).map?.minFilter]), [[NearestFilter, NearestFilter], [flag.magFilter, flag.minFilter], [flag.magFilter, flag.minFilter]]);
     assert.notEqual(flag.magFilter, NearestFilter);
     assert.deepEqual([flag.repeat.y, flag.offset.y], [1, 0]);
     // They are one picture, and the graphics card holds it twice: once for each way it is read.
     const maps = ["blocky", "smooth", "part"].map((node) => of(node).map as Texture);
     assert.deepEqual([new Set(maps.map(({ source }) => source)).size, held(maps)], [1, 2]);
-    // They end with their scene, and the picture does not.
+    // They end with the picture, and not with one making of the scene.
     const ended: Texture[] = [];
-    for (const one of [...maps, flag]) one.addEventListener("dispose", () => void ended.push(one));
+    for (const one of maps) one.addEventListener("dispose", () => void ended.push(one));
     built.dispose();
+    assert.equal(ended.length, 0);
+    laid.dispose();
     assert.deepEqual(new Set(ended), new Set(maps));
   }
+});
+
+test("a scene that is made anew is drawn with the textures it had: none is put on the graphics card again, and a way of reading one that is no more is let go of", async () => {
+  const [first, ended]: [Awaited<ReturnType<typeof scene>>, string[]] = [await scene([solid("one", {}), solid("two", { blocky: true })]), []];
+  const { flag, laid } = first;
+  const maps = ["one", "two"].map((node) => first.of(node).map as Texture);
+  const was = maps.map(({ version, source }) => [version, source.version]);
+  for (const [nth, map] of maps.entries()) map.addEventListener("dispose", () => void ended.push(["smooth", "blocky"][nth] as string));
+  // The last drawing goes before the new one is made, as the stage has it.
+  first.built.dispose();
+  const second = await scene([solid("one", { rough: 100 }), solid("two", { blocky: true }), solid("three", {})], flag, laid);
+  assert.deepEqual(["one", "two", "three"].map((node) => maps.indexOf(second.of(node).map as Texture)), [0, 1, 0]);
+  assert.deepEqual([maps.map(({ version, source }) => [version, source.version]), ended], [was, []]);
+  second.built.dispose();
+  const third = await scene([solid("one", {})], flag, laid);
+  assert.deepEqual([third.of("one").map, ended], [maps[0], ["blocky"]]);
 });
 
 test("a solid is seen through by its opacity alone: one of full opacity covers whatever its picture's alpha says, and one of less is blended", async () => {

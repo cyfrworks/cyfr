@@ -184,7 +184,7 @@ export function work(): void {
     }
   };
   let begun: ReturnType<typeof begin>;
-  self.onmessage = async ({ data }: MessageEvent<Begin | Ask>) => {
+  self.addEventListener("message", async ({ data }: MessageEvent<Begin | Ask>) => {
     if ("basis" in data) {
       begun = begin(data.basis as Uint8Array<ArrayBuffer>);
       return;
@@ -196,7 +196,7 @@ export function work(): void {
       // It could not be read, and the answer says so.
     }
     says(answer);
-  };
+  });
   // Something that was sent here did not arrive: what waits for it is told.
-  self.onmessageerror = () => says({});
+  self.addEventListener("messageerror", () => says({}));
 }

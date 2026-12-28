@@ -30,6 +30,20 @@ export interface Ktx2 {
   blocks: number[];
 }
 
+/** How many blocks a level of a texture this size has. */
+const blocksAt = (width: number, height: number, level: number): number => times(Math.ceil(Math.max(1, width >> level) / 4), Math.ceil(Math.max(1, height >> level) / 4));
+
+/** The blocks of each level of a texture this size that has `counted` of them in all: how many levels it has follows from that. */
+export function blocksOf(width: number, height: number, counted: number): number[] {
+  const blocks: number[] = [];
+  for (let [level, left] = [0, counted]; level < KTX2_LEVELS && left >= blocksAt(width, height, level); level++) {
+    const count = blocksAt(width, height, level);
+    blocks.push(count);
+    left -= count;
+  }
+  return blocks;
+}
+
 export const isKtx2 = (bytes: Uint8Array): boolean => bytes.length >= IDENTIFIER.length && IDENTIFIER.every((byte, at) => bytes[at] === byte);
 
 /** Reads a KTX2 header. Throws `Unfit` where it is not a texture this renderer draws. */
@@ -72,7 +86,7 @@ export function readKtx2(bytes: Uint8Array, edge: number): Ktx2 {
     const at = HEADER_BYTES + level * LEVEL_BYTES;
     const [offset, length, unpacked] = [u64(at), u64(at + 8), u64(at + 16)];
     within(offset, length);
-    const count = times(Math.ceil(Math.max(1, width >> level) / 4), Math.ceil(Math.max(1, height >> level) / 4));
+    const count = blocksAt(width, height, level);
     // What BasisLZ unpacks to comes from the dimensions alone, as KTX2 requires of it.
     if (encoding === "etc1s" ? unpacked !== 0 : unpacked !== times(count, 16)) unfit("Its texture's levels are not the size its dimensions give.");
     if (encoding === "uastc" && length !== unpacked) unfit("Its texture's levels are not the size its dimensions give.");
@@ -101,7 +115,7 @@ function held(data: Uint8Array, view: DataView, from: number): void {
 export type BlockBytes = 8 | 16 | 64;
 
 /** What a texture takes once it is on a graphics card, from `level` down: its blocks, or, as plain pixels, four bytes for each it has. */
-export function ktx2Bytes({ width, height, blocks }: Ktx2, block: BlockBytes, level = 0): number {
+export function ktx2Bytes({ width, height, blocks }: Pick<Ktx2, "width" | "height" | "blocks">, block: BlockBytes, level = 0): number {
   if (block !== 64) return times(plus(...blocks.slice(level)), block);
   return times(plus(...blocks.map((_, at) => (at < level ? 0 : times(Math.max(1, width >> at), Math.max(1, height >> at))))), 4);
 }
@@ -112,4 +126,4 @@ export function ktx2Bytes({ width, height, blocks }: Ktx2, block: BlockBytes, le
  * at a picture whose edges are multiples of four, which a smaller level's
  * need not be: such a one is drawn as plain pixels.
  */
-export const blockFrom = ({ width, height }: Ktx2, level: number, block: BlockBytes): BlockBytes => ((width >> level) % 4 === 0 && (height >> level) % 4 === 0 ? block : 64);
+export const blockFrom = ({ width, height }: Pick<Ktx2, "width" | "height">, level: number, block: BlockBytes): BlockBytes => ((width >> level) % 4 === 0 && (height >> level) % 4 === 0 ? block : 64);
