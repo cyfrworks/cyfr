@@ -8,7 +8,9 @@ package access
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -215,6 +217,19 @@ func TestWhatTheHomeAndItsNeighboursHoldAlike(t *testing.T) {
 	}
 }
 
+// notThere is what this system says of name, by which nothing is there: its own
+// words, without the path. Windows has others for a file that is missing than
+// for the folder it would be in.
+func notThere(t *testing.T, name string) string {
+	t.Helper()
+	_, err := os.ReadFile(filepath.Join(t.TempDir(), filepath.FromSlash(name)))
+	at := (*fs.PathError)(nil)
+	if !errors.As(err, &at) || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("reading what is not there answered %v", err)
+	}
+	return at.Err.Error()
+}
+
 // What cannot be told to a home is refused before anything is written or
 // started, by the setting that says it.
 func TestSettingsNoHomeIsDescribedBy(t *testing.T) {
@@ -234,12 +249,12 @@ func TestSettingsNoHomeIsDescribedBy(t *testing.T) {
 		"a link and no secret":           {map[string]string{"CYFR_LINK": "on", "CYFR_LINK_SECRET": ""}, ".env sets no CYFR_LINK_SECRET"},
 		"a link's secret in capitals":    {map[string]string{"CYFR_LINK": "on", "CYFR_LINK_SECRET": strings.ToUpper(testSecret)}, "CYFR_LINK_SECRET in .env is not 64 lowercase hexadecimal digits"},
 		"a range of private hosts":       {map[string]string{privateVar: "10.0.0.0/8"}, "lists a range of addresses"},
-		"authorities that are not there": {map[string]string{RootsVar: "nowhere.pem"}, "nowhere.pem: no such file"},
+		"authorities that are not there": {map[string]string{RootsVar: "nowhere.pem"}, "nowhere.pem: " + notThere(t, "nowhere.pem") + ")"},
 		"a domain's port that is none":   {map[string]string{HTTPSPortVar: "a-key-on-the-wrong-line"}, "CYFR_HTTPS_PORT in .env is no port"},
 		"an address half in brackets":    {map[string]string{HTTPPortVar: "[::1:8080"}, "CYFR_HTTP_PORT in .env is no port"},
 		"an address closed alone":        {map[string]string{HTTPPortVar: "127.0.0.1]:80"}, "CYFR_HTTP_PORT in .env is no port"},
 		"an address in two brackets":     {map[string]string{HTTPSPortVar: "[[::1]]:8443"}, "CYFR_HTTPS_PORT in .env is no port"},
-		"authorities by no path":         {map[string]string{RootsVar: "./a-key-on/the-wrong-line="}, "CYFR_CERTIFICATE_ROOTS names a file that does not read (no such file or directory)"},
+		"authorities by no path":         {map[string]string{RootsVar: "./a-key-on/the-wrong-line="}, "CYFR_CERTIFICATE_ROOTS names a file that does not read (" + notThere(t, "no-folder/of-this-name") + ")"},
 		"two proxies":                    {proxy(map[string]string{"CYFR_TRUSTED_PROXY_HOPS": "2"}), "CYFR believes the one proxy that calls it"},
 		"proxies by their addresses":     {proxy(map[string]string{"CYFR_TRUSTED_PROXY_HOPS": "", "CYFR_TRUSTED_PROXY_CIDRS": "10.0.0.0/8"}), "CYFR believes the one proxy that calls it"},
 	} {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -27,9 +28,10 @@ const redactMin = 4
 // redactor is the engine's last pass over what leaves it: every error,
 // receipt, status and log line, and every receipt and journal it writes,
 // has each occurrence of each value .env assigns to a name that is not a
-// head key, nor a path or port of plainSettings, replaced by <redacted>: the value as written, quotes and all,
-// as compose reads it, and each line of either, whatever is
-// redactMin characters or longer. A value is read leniently: a line
+// head key, nor a path or port of plainSettings, replaced by <redacted>: the
+// value as written, quotes and all, as compose reads it, each line of either,
+// and each of these as a path of another system has it (redactable), whatever
+// is redactMin characters or longer. A value is read leniently: a line
 // compose cannot read still gives its right-hand side and its words. The
 // head keys' values are not secrets, and the engine names them in every
 // sentence by design; nor are the names the configuration itself
@@ -166,8 +168,9 @@ func redactorFor(data []byte, names []string) *redactor {
 		if v, ok := st.evaluated(d); ok {
 			add(to, v)
 			if plainSettings[st.key] != nil {
-				// A path or a port is read without the space around it.
-				add(to, strings.TrimSpace(v))
+				// A path or a port is read without the space around it, and a
+				// path is said as it lies in CYFR's folder.
+				add(to, strings.TrimSpace(v), withinFolder(strings.TrimSpace(v)))
 			}
 		}
 	}
@@ -182,15 +185,36 @@ func redactorFor(data []byte, names []string) *redactor {
 // redactable are the texts a value is redacted as: the value exactly as
 // it reads, spaces and all, and each line of a multi-line one, each
 // redactMin characters or longer and not white space alone, which holds
-// nothing to keep secret.
+// nothing to keep secret. One with a separator of paths in it is so with
+// either kind too: a path .env writes with / is said with \ on Windows. Which
+// system this is does not matter to it.
 func redactable(v string) []string {
 	var out []string
 	for _, piece := range append([]string{v}, strings.Split(v, "\n")...) {
-		if runes(piece) >= redactMin && strings.TrimSpace(piece) != "" {
-			out = append(out, piece)
+		if runes(piece) < redactMin || strings.TrimSpace(piece) == "" {
+			continue
+		}
+		out = append(out, piece)
+		for _, other := range []string{slashed(piece), strings.ReplaceAll(piece, "/", `\`)} {
+			if other != piece {
+				out = append(out, other)
+			}
 		}
 	}
 	return out
+}
+
+// slashed is v with / for each separator of paths, whichever system's.
+func slashed(v string) string { return strings.ReplaceAll(v, `\`, "/") }
+
+// withinFolder is the path v as the end of the one it is joined to: its
+// shortest form, without what leads out of the folder it is joined to.
+func withinFolder(v string) string {
+	short := path.Clean(slashed(v))
+	for strings.HasPrefix(short, "../") {
+		short = short[len("../"):]
+	}
+	return short
 }
 
 // evaluated is the value compose gives the statement's name in d when d

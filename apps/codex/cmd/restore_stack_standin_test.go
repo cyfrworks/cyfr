@@ -23,6 +23,19 @@ import (
 	"github.com/cyfr/codex/internal/access"
 )
 
+// containerPrograms are, for a script that runs in a container and here in the
+// host's own shell, the programs that differ: whose a file is made is the
+// container's root's to say, and mv -T, by which nothing is moved into a folder
+// or through a link at the name, is GNU's, which macOS's mv does not have.
+const containerPrograms = `chown() { :; }
+mv() {
+  if command mv --version >/dev/null 2>&1; then command mv "$@"; return; fi
+  if [ "$#" != 4 ] || [ "$1 $2" != "-f -T" ]; then return 64; fi
+  if [ -L "$4" ]; then rm -f "$4"; elif [ -d "$4" ]; then return 1; fi
+  command mv -f "$3" "$4"
+}
+`
+
 // standInStackWrite answers a write through the stack as its container
 // would, through the scenario's binds, each written only where it is
 // mounted writable: xargs -0 -r rm -rf -- on the list on stdin, rm -f --
@@ -153,14 +166,14 @@ func standInStackWrite(ctx context.Context, c access.Call, v containerView, prog
 		}
 	case program == "sh" && len(args) == 5 && args[0] == "-c":
 		// The script runs for real on the host's file for the container's it
-		// names; whose it is made is the container's root's to say.
+		// names, by containerPrograms.
 		if _, stat := os.Stat(filepath.Join(d, "link-write.exit")); stat == nil {
 			err = errors.New("the scenario's failure")
 		} else if err = spend(); err == nil {
 			var h string
 			if h, err = v.host(args[3]); err == nil {
 				var said []byte
-				if said, err = exec.CommandContext(ctx, "sh", "-c", "chown() { :; }\n"+args[1], args[2], h, args[4]).CombinedOutput(); err != nil {
+				if said, err = exec.CommandContext(ctx, "sh", "-c", containerPrograms+args[1], args[2], h, args[4]).CombinedOutput(); err != nil {
 					err = fmt.Errorf("%w: %s", err, said)
 				}
 			}
