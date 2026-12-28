@@ -27,6 +27,7 @@
   --ink-on-accent: light-dark(#ffffff, #19221c);
   --action-bg: light-dark(#202922, #f4f6ed);
   --action-hover: light-dark(#101712, #ffffff);
+  --action-hover-ink: light-dark(#ffffff, #19221c);
   --action-ink: light-dark(#ffffff, #19221c);
   --font-sans: Nunito, ui-rounded, system-ui, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
@@ -255,7 +256,7 @@ button.primary, button.send, .form.primary > summary {
 }
 button:is(.primary, .send):hover:enabled, .form.primary > summary:hover {
   background: var(--action-hover);
-  color: var(--action-ink);
+  color: var(--action-hover-ink);
 }
 button:is(.primary, .send):disabled { background: var(--surface-inset); color: var(--ink-secondary); }
 button.sure { border-color: var(--status-bad); color: var(--status-bad); }
