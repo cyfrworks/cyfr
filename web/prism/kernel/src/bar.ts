@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 // The kernel's bar: one question at a time, asked where no frame draws.
-// What a lower ring may only do by its person's click is done by a click
+// What the application may only do by its person's click is done by a click
 // here, and here alone.
 
 import type { Guard } from "./cards.ts";
@@ -26,22 +26,22 @@ export class Bar {
   /**
    * Asks `question`, which `act` says yes to, unless something else is
    * asked: that is a no. `done` hears the answer within the click that gave
-   * it. Returns what takes the question back, with no answer.
+   * it. Returns what takes the question back as a cancellation.
    */
   ask(question: (Node | string)[], act: HTMLElement, done: (yes: boolean) => void): () => void {
     if (this.asks || this.#busy()) return done(false), () => {};
     let over = false;
-    const end = (yes?: boolean) => {
+    const end = (yes: boolean) => {
       if (over) return;
       over = true;
       this.element.hidden = true;
-      if (yes !== undefined) done(yes);
+      done(yes);
     };
     this.#guard.arm();
     act.addEventListener("click", (event) => (this.#guard.holds ? event.preventDefault() : end(true)));
     this.element.replaceChildren(el("p", {}, ...question), button("Cancel", () => end(false)), act);
     this.element.hidden = false;
-    return () => end();
+    return () => end(false);
   }
 
   /** Asks whether to open `url` in a tab of its own, naming the host it goes to. */

@@ -62,9 +62,9 @@ async function shown(answers: Record<string, Json> = {}, may = () => true) {
     }
     return asked.map(({ op, args }) => [op, args]);
   };
+  // The page can be inspected after its reads finish, before its answer on dismissal.
   const showing = showOwn(calls, forms, may);
   await answer();
-  await showing;
   const rows = () => page.all.filter((made) => made.getAttribute("class") === "row");
   /** Lets the guard of the page run out. */
   const pass = () => {
@@ -79,11 +79,11 @@ async function shown(answers: Record<string, Json> = {}, may = () => true) {
     return answer();
   };
   const button = (label: string) => page.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
-  return { home, forms, page, pass, rows, press, button, answer, status: () => page.all.find((made) => made.getAttribute("role") === "status")?.textContent };
+  return { home, forms, page, pass, rows, press, button, answer, showing, status: () => page.all.find((made) => made.getAttribute("role") === "status")?.textContent };
 }
 
 test("the page says who acts for its person and how each stands, every page of it, with what may be done about each", async () => {
-  const { page, rows } = await shown();
+  const { page, rows, button, showing } = await shown();
   assert.equal(page.open, true);
   assert.deepEqual(
     rows().map((row) => [row.querySelectorAll("p")[0]?.textContent, row.querySelectorAll("button").map((made) => made.textContent)]),
@@ -97,6 +97,8 @@ test("the page says who acts for its person and how each stands, every page of i
       ["Matrix a chat", ["Use again"]],
     ],
   );
+  button("Close").click();
+  assert.deepEqual(await showing, { state: "closed" });
 });
 
 test("each thing is done by the one operation it says, on that thing", async () => {
@@ -139,7 +141,9 @@ test("what could not be read is said, and is not shown as nothing", async () => 
 });
 
 test("the page is not shown over what came while it was read", async () => {
-  assert.equal((await shown({}, () => false)).page.open, false);
+  const { page, showing } = await shown({}, () => false);
+  assert.equal(page.open, false);
+  assert.deepEqual(await showing, { state: "closed" });
 });
 
 test("a press that was on its way before the page was there, or as a card over it went, gives nobody anything", async () => {

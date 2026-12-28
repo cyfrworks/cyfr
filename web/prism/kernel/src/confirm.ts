@@ -10,9 +10,9 @@
 
 import { parsed } from "./bytes.ts";
 import type { Card } from "./cards.ts";
-import { type Outcome, type Sync, refused, sendable } from "./sync.ts";
+import { type Outcome, type Sync, sendable } from "./sync.ts";
 import { KEY, OPERATION, isObject } from "./wire/port.ts";
-import { isCardId } from "./wire/rejection.ts";
+import { isCardId, refused } from "./wire/rejection.ts";
 
 /** The tab's own storage. */
 export type Store = { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
@@ -20,14 +20,11 @@ export type Store = { getItem(key: string): string | null; setItem(key: string, 
 /** A call the kernel makes for itself. */
 export type Asked = { op: string; args: Record<string, unknown>; idem: string };
 
-/** A call that was made again once its card was signed, and what it was answered. */
-export type Ended = { asked: Asked; outcome: Outcome };
-
 /** What was heard of the cards while a call was on its way: those that were over by then, and whether some may have gone by unheard. */
-export type Heard = { over: Map<string, Card>; missed: boolean };
+type Heard = { over: Map<string, Card>; missed: boolean };
 
 /** Why this page was left for the account's pages. */
-export type Handoff = Door | { kind: "confirm"; card: string; revision: number; framed?: boolean };
+export type Handoff = Door | { kind: "confirm"; card: string; revision: number };
 /** Which of the home's doors lets its person in, with what the link to it held. */
 export type Door = { kind: "sign_in" } | { kind: "setup"; token: string } | { kind: "invite"; code: string };
 
@@ -64,7 +61,7 @@ export class Confirmations {
   readonly #leave: (url: string) => void;
   readonly #pages: string;
   /** Who waits here to hear what became of a call its card was raised for, by the card, and whether that call is being made again. */
-  readonly #waits = new Map<string, { resolve(ended: Ended | undefined): void; making: boolean }>();
+  readonly #waits = new Map<string, { resolve(outcome: Outcome | undefined): void; making: boolean }>();
   /** What each call on its way hears of the cards: one may be over before the call it was raised for is answered. */
   readonly #hears = new Set<Heard>();
   /** The cards that wait for an answer, as far as the stream has said. */
@@ -78,9 +75,9 @@ export class Confirmations {
   }
 
   /** Makes a call. One answered with a card is kept until the card is settled. */
-  async call(op: string, args: Record<string, unknown>, idem: string = crypto.randomUUID()): Promise<Outcome> {
-    const outcome = await this.#sync.call(op, args, idem, undefined, ONCE.has(op));
-    if ("refusal" in outcome && outcome.refusal.class === "confirmation_required") {
+  async call(op: string, args: Record<string, unknown>, idem: string = crypto.randomUUID(), realm?: AbortSignal): Promise<Outcome> {
+    const outcome = await this.#sync.call(op, args, idem, undefined, ONCE.has(op), !realm);
+    if (!realm?.aborted && "refusal" in outcome && outcome.refusal.class === "confirmation_required") {
       try {
         this.#keep({ ...this.#waiting(), [outcome.refusal.card]: { op, args, idem } });
       } catch {
@@ -104,13 +101,31 @@ export class Confirmations {
     return all;
   }
 
-  /** Makes a call as `call` does, and says what was heard of the cards until it was answered. */
-  async heeding(op: string, args: Record<string, unknown>): Promise<{ outcome: Outcome; heard: Heard }> {
+  /**
+   * Makes a call as `call` does, and holds one that is answered with a card
+   * until that card is over. Signed on another of its person's screens, as
+   * in the CYFR app, the call is made again and its answer is this one's.
+   * Of a card that comes to nothing, or that nothing is heard of, the
+   * answer is the home's first: that it has to be signed for.
+   */
+  async held(op: string, args: Record<string, unknown>, idem: string, realm: AbortSignal): Promise<Outcome> {
     const heard: Heard = { over: new Map(), missed: !this.#hearing };
     this.#hears.add(heard);
-    const outcome = await this.call(op, args);
+    const outcome = await this.call(op, args, idem, realm);
     this.#hears.delete(heard);
-    return { outcome, heard };
+    if (!("refusal" in outcome) || outcome.refusal.class !== "confirmation_required") return outcome;
+    const { card } = outcome.refusal;
+    const forget = () => this.forget(card);
+    if (realm.aborted) {
+      forget();
+      return outcome;
+    }
+    realm.addEventListener("abort", forget, { once: true });
+    try {
+      return (await this.#ended(card, heard)) ?? outcome;
+    } finally {
+      realm.removeEventListener("abort", forget);
+    }
   }
 
   /** Leaves for the account's pages with what they sign. */
@@ -165,7 +180,7 @@ export class Confirmations {
    * wait, and may have gone by unheard, is not waited for. One that is only
    * not here yet is.
    */
-  ended(card: string, { over: ended, missed }: Heard): Promise<Ended | undefined> {
+  #ended(card: string, { over: ended, missed }: Heard): Promise<Outcome | undefined> {
     return new Promise((resolve) => {
       this.#waits.set(card, { resolve, making: false });
       const over = ended.get(card);
@@ -195,29 +210,28 @@ export class Confirmations {
     const outcome = await this.#sync.call(asked.op, asked.args, asked.idem, card, ONCE.has(asked.op));
     // The session ended meanwhile, and what it kept with it: nobody waits, and nothing is written again.
     if (this.#waits.get(card) !== wait) return;
-    this.#end(card, { asked, outcome });
+    this.#end(card, outcome);
     this.forget(card);
   }
 
-  #end(card: string, ended: Ended | undefined): void {
+  #end(card: string, outcome: Outcome | undefined): void {
     const wait = this.#waits.get(card);
     this.#waits.delete(card);
-    wait?.resolve(ended);
+    wait?.resolve(outcome);
   }
 
   /**
    * Settles the card the account's pages signed, and makes its call again.
    * A signature is used up by settling, so a card whose call this tab does
    * not hold is not settled here: it stays open for the tab that does.
-   * A card an app's request raised (`framed`) has no call here: the home
-   * holds it, and makes it once the card is settled. Resolves to the call
-   * and what it was answered, or to the settlement's answer alone.
+   * Resolves to the call and what it was answered, or to why the card was
+   * not settled.
    */
-  async signed(card: string, revision: number, signed: string, framed = false): Promise<{ asked?: Asked; outcome: Outcome }> {
+  async signed(card: string, revision: number, signed: string): Promise<{ asked?: Asked; outcome: Outcome }> {
     const asked = this.#asked(card);
-    if (!isCardId(card) || (!asked && !framed)) return { outcome: { refusal: elsewhere() } };
+    if (!asked) return { outcome: { refusal: elsewhere() } };
     const settled = await this.#sync.call("system.settle", { card, revision, verdict: "sign", signed }, crypto.randomUUID());
-    if ("refusal" in settled || !asked) return { outcome: settled };
+    if ("refusal" in settled) return { outcome: settled };
     const outcome = await this.#sync.call(asked.op, asked.args, asked.idem, card, ONCE.has(asked.op));
     this.forget(card);
     return { asked, outcome };

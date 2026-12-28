@@ -2,37 +2,78 @@
 // Copyright 2026 CYFR Works Inc.
 
 import { Bridge } from "../src/app.ts";
+import { Assets } from "../src/assets.ts";
 import { Bar } from "../src/bar.ts";
 import { Guard } from "../src/cards.ts";
 import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
-import { Frames } from "../src/frames.ts";
-import type { ToApp } from "../src/wire/port.ts";
+import type { Posted } from "../src/sync.ts";
+import type { FromHost, ToApp } from "../src/wire/port.ts";
 import { type FakeDocument, type FakeElement, FakeStore, type Json, fakeDocument, settle, wired } from "./fakes.ts";
 import "./gathered.ts";
 
-/** The application's bridge over a fake home, with everything the application was told. */
-export function bridged() {
+/** A door for a call that answers each piece it is asked for as a test says. */
+export class Door {
+  /** Every piece that was asked for and not answered yet, in the order asked. */
+  asked: { args: Json; signal: AbortSignal; answers(ok: boolean, answer: unknown): void }[] = [];
+  /** How many were ever asked for. */
+  count = 0;
+  readonly post = (body: string, signal: AbortSignal) =>
+    new Promise<Posted | undefined>((resolve) => {
+      this.count++;
+      const piece = { args: JSON.parse(body), signal, answers: (ok: boolean, answer: unknown) => (this.asked.splice(this.asked.indexOf(piece), 1), resolve({ ok, json: async () => answer })) };
+      this.asked.push(piece);
+      // As a browser gives up a request that is called off.
+      signal.addEventListener("abort", () => (this.asked = this.asked.filter((held) => held !== piece), resolve(undefined)));
+    });
+}
+
+/** The application's bridge over a fake home in its first session, with everything the application was told. */
+export function bridged({ agreed = true } = {}) {
   const document: FakeDocument = fakeDocument();
   const { sync, home, clock } = wired();
   sync.start();
   home.greet();
+  /** What the application was told under an epoch, and what it was told of its host. */
   const told: ToApp[] = [];
-  const stage = document.createElement("main");
-  Object.assign(stage, { clientWidth: 1000, clientHeight: 700 });
+  const said: FromHost[] = [];
+  /** The bytes that were handed over, by the message they went with. */
+  const handed: ArrayBuffer[][] = [];
+  const drafts: string[] = [];
   const store = new FakeStore();
   const guard = new Guard(() => performance.now());
   const card = { waits: false };
   const confirmations = new Confirmations(sync, store, "https://accounts.example", () => {});
   const forms = new Forms(confirmations, () => card.waits, guard);
-  const frames = new Frames(stage as unknown as HTMLElement, { send: (frameId, msg) => sync.frame(frameId, msg), tell: (message) => void told.push(message), credential: async () => false }, new Bar(guard, () => card.waits || forms.dialog.open));
+  const bar = new Bar(guard, () => card.waits || forms.dialog.open);
+  const door = new Door();
+  const assets = new Assets(door.post, clock, 1_000_000);
   const copied: string[] = [];
   const saved: [name: string, bytes: Blob][] = [];
   const host = { refuses: false, copy: async (text: string) => (host.refuses ? Promise.reject(new Error("NotAllowedError")) : void copied.push(text)), save: (name: string, bytes: Blob) => void saved.push([name, bytes]) };
-  const bridge = new Bridge({ sync, calls: confirmations, frames, forms, host, tell: (message) => void told.push(message) });
+  const bridge = new Bridge({
+    sync,
+    calls: confirmations,
+    forms,
+    bar,
+    assets,
+    host,
+    tell(message, bytes = []) {
+      said.push(message);
+      handed.push(bytes);
+      if ("epoch" in message) told.push(message.msg);
+    },
+    draft: (draft) => void drafts.push(draft),
+  });
+  if (agreed) {
+    bridge.raise(1);
+    bridge.enable();
+    assets.connected(true);
+  }
+  /** Says one message of the application's, in the epoch there is. */
+  const says = (msg: unknown, epoch = 1) => bridge.heard({ epoch, msg });
   const sent = () => home.sent.slice(1);
   /** Answers the last thing that was asked of the home. */
   const answer = async (outcome: Json) => (home.say({ t: "ret", id: home.sent.at(-1)?.id, ...outcome }), await settle());
-  const bar = frames.bar.element as unknown as FakeElement;
-  return { bridge, frames, home, told, sent, stage, forms, card, confirmations, store, clock, guard, copied, saved, host, answer, bar };
+  return { bridge, says, assets, door, sync, home, told, said, handed, drafts, sent, document, forms, card, confirmations, store, clock, guard, copied, saved, host, answer, bar: bar.element as unknown as FakeElement };
 }
