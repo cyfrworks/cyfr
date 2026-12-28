@@ -23,9 +23,10 @@ use sanctum::{ATHANOR_FOLLOW, ATHANOR_MADE, Bringing, Entered, Followed, Followi
 use crate::activation::Active;
 use crate::bundle::Files;
 use crate::component::{MAX_REAGENT_BYTES, WIT_BOUNDS};
-use crate::entries::Entries;
+use crate::entries::{Entries, fits};
 use crate::manifest::{MANIFEST, MAX_MANIFEST_BYTES, Manifest};
 use crate::rows::{self, Activated, Digests};
+use crate::scroll::SCROLL_BOUNDS;
 use crate::sources;
 use crate::tables::{CompendiumTables, SHIPPED as SHIPPED_AS};
 use crate::version::{
@@ -75,7 +76,7 @@ impl Shipped {
         self.0.manifest.digest
     }
 
-    /// Of a reagent's component, or of a tincture's files as one.
+    /// Of a reagent's component, or of any other's files as one.
     pub fn artifact(&self) -> Digest {
         self.0.digest
     }
@@ -107,6 +108,11 @@ impl Shipped {
             EntryKind::Tincture => {
                 below(&folder, TINCTURE_BOUNDS, &is_page_file, &mut files)?;
                 Content::Tincture(files)
+            }
+            EntryKind::Scroll => {
+                let is_its_own = |path: &str| path != MANIFEST;
+                below(&folder, SCROLL_BOUNDS, &is_its_own, &mut files)?;
+                Content::Scroll(files)
             }
         };
         Ok(Self(Arc::new(Version::of(manifest, content)?)))
@@ -314,7 +320,7 @@ impl Seed {
             }
             match met {
                 Met::New => runs(&rows, one)?,
-                Met::Another | Met::Held => drop(Entries::follow(&rows, &one.0.manifest)?),
+                Met::Another | Met::Held => drop(Entries::follow(&rows, &one.0)?),
                 Met::Theirs => {}
             }
         }
@@ -372,8 +378,12 @@ fn gives(
     Ok(VersionId::of(&version.manifest.entry))
 }
 
-/// Has `one` run where nothing of its entry did.
+/// Has `one` run where nothing of its entry did. A scroll their others leave
+/// no room for is held, and its person decides.
 fn runs(rows: &AthanorTx<'_, '_>, one: &Shipped) -> Result<(), Refusal> {
+    if !fits(rows, &one.0.manifest, one.0.scroll.as_deref())? {
+        return Ok(());
+    }
     let next = Activated {
         active: Active::shipped(one.entry().version().unwrap_or_default()),
         changes: None,

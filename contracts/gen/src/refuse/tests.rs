@@ -1151,6 +1151,28 @@ fn what_is_signed_for_names_its_row() {
     assert_eq!(authority().signed().count(), signed.len());
 }
 
+const EACH_TIME_OF_SOME: &str = "it is asked each time of a kind of entry, and may be allowed for \
+    good of the others: it needs turn_approval: scoped";
+
+/// What the tables have asked about each time of a scroll is one that a turn's
+/// person is asked about at all, and may allow for good of anything else.
+#[test]
+fn what_is_asked_each_time_of_a_scroll_is_asked_of_every_entry() {
+    let activates = |approval: &str| {
+        let mut changes = on_turns(approval);
+        if approval != "none" {
+            changes.push(asked());
+        }
+        let refused = named("entry", "compendium", "entry.activate", changes);
+        let said = said_of(&refused, "entry.activate").into_iter();
+        said.map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(activates("scoped"), [] as [&str; 0]);
+    for approval in ["none", "once_only"] {
+        assert_eq!(activates(approval), [EACH_TIME_OF_SOME], "{approval}");
+    }
+}
+
 /// A row on an operation the tables sign for under none is refused: its card
 /// would say what the change is not.
 #[test]
@@ -1315,6 +1337,11 @@ fn tables_that_contradict_themselves_are_refused() {
         |tables| tables["callers"][0]["trusted"] = json!(true),
         |tables| tables["ceilings"][0]["operations"] = json!("any"),
         |tables| tables["lines"][0]["once_only"] = json!("always"),
+        |tables| tables["lines"][0]["once_only"] = json!("turn_approval"),
+        |tables| {
+            let of = json!([{ "operation": "entry.activate", "kind": "x" }]);
+            tables["lines"][0]["once_only"] = json!({ "declared": "turn_approval", "entries": of });
+        },
         |tables| {
             let line = tables["lines"][0].as_object_mut().unwrap();
             assert!(line.remove("once_only").is_some());
@@ -1587,6 +1614,7 @@ fn every_rule_has_a_violation_planted() {
             "this is signed for: fresh needs its row of the confirmation table",
             "fresh names a row, and contracts/authority.json signs this for under none",
             "it is the home's own to administer: it needs scope: home",
+            EACH_TIME_OF_SOME,
         ]
     );
     assert_eq!(

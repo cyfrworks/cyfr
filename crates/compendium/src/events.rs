@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 /// Owed when another version of an entry becomes the one that runs. What was
 /// answered under another manifest is not an answer to this one.
 pub const ENTRY_ACTIVATED: RecordKind = RecordKind::new("compendium.entry.activated");
+/// Owed when no version of an entry runs any more, and all are kept.
+pub const ENTRY_DEACTIVATED: RecordKind = RecordKind::new("compendium.entry.deactivated");
 /// Owed when an entry is removed with every version of it.
 pub const ENTRY_REMOVED: RecordKind = RecordKind::new("compendium.entry.removed");
 /// Owed when a build order has ended, however it did.
@@ -29,6 +31,14 @@ pub struct EntryActivated {
     /// The manifest of the version that ran until now. None for an entry's
     /// first, and for one whose version is no longer stored.
     pub replaced: Option<Digest>,
+}
+
+/// What an `ENTRY_DEACTIVATED` record says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntryDeactivated {
+    pub entry: EntryRef,
+    /// Of the version that ran until now.
+    pub manifest: Digest,
 }
 
 /// What an `ENTRY_REMOVED` record says.

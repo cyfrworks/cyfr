@@ -1,5 +1,5 @@
 {
-  "comment": "How an entry is named, and which of two versions of one is the later. crates/prima owns both rules, EntryRef::parse and compare_versions, and its tests hold them to every case of `cases` and `version_ordering`. contracts/gen reads `cases` too, for whether a text in the catalog is a reference. A reference is kind:namespace.name[:version]: the kind is one letter, r for a reagent or t for a tincture, and its only spelling; a long form, a kindless reference and s: (reserved for scrolls) are refused. A valid case names its kind, namespace, name and version (null when the reference names none); an invalid case says why.",
+  "comment": "How an entry is named, and which of two versions of one is the later. crates/prima owns both rules, EntryRef::parse and compare_versions, and its tests hold them to every case of `cases` and `version_ordering`. contracts/gen reads `cases` too, for whether a text in the catalog is a reference. A reference is kind:namespace.name[:version]: the kind is one letter, r for a reagent, t for a tincture or s for a scroll, and its only spelling; a long form and a kindless reference are refused. A valid case names its kind, namespace, name and version (null when the reference names none); an invalid case says why.",
   "cases": [
     {
       "ref": "r:local.hello:1.0.0",
@@ -68,6 +68,31 @@
       "why-note": "a tincture may share a reagent's name: the kind is part of the key"
     },
     {
+      "ref": "s:local.hello:1.0.0",
+      "valid": true,
+      "kind": "s",
+      "namespace": "local",
+      "name": "hello",
+      "version": "1.0.0"
+    },
+    {
+      "ref": "s:alice.weather",
+      "valid": true,
+      "kind": "s",
+      "namespace": "alice",
+      "name": "weather",
+      "version": null,
+      "why-note": "no version names every version of a scroll as of any entry"
+    },
+    {
+      "ref": "s:api.stripe.com.playbook:0.1.0-rc.1",
+      "valid": true,
+      "kind": "s",
+      "namespace": "api.stripe.com",
+      "name": "playbook",
+      "version": "0.1.0-rc.1"
+    },
+    {
       "ref": "reagent:local.hello:1.0.0",
       "valid": false,
       "why": "the kind is one letter: no long form"
@@ -93,9 +118,14 @@
       "why": "f: is no kind"
     },
     {
-      "ref": "s:local.hello:1.0.0",
+      "ref": "scroll:local.hello:1.0.0",
       "valid": false,
-      "why": "s: is reserved for scrolls and refused until scrolls are entries"
+      "why": "the kind is one letter: no long form"
+    },
+    {
+      "ref": "S:local.hello:1.0.0",
+      "valid": false,
+      "why": "the kind letter is lower-case"
     },
     {
       "ref": "R:local.hello:1.0.0",

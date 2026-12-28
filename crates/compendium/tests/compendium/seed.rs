@@ -238,6 +238,15 @@ pub fn tincture(name: &str, version: &str) -> Folder {
     holding(&format!("t/{name}/{version}"), &files)
 }
 
+/// The same, holding one scroll of `files`.
+pub fn scroll(name: &str, version: &str, files: &[(&str, &[u8])]) -> Folder {
+    let manifest =
+        format!(r#"{{"name":"{name}","publisher":"local","version":"{version}","scroll":{{}}}}"#);
+    let manifest = ("cyfr-manifest.json", manifest.as_bytes());
+    let files = [&[manifest][..], files].concat();
+    holding(&format!("s/{name}/{version}"), &files)
+}
+
 /// A seed folder with `files` in the local entry's folder `at`.
 pub fn holding(at: &str, files: &[(&str, &[u8])]) -> Folder {
     static MADE: AtomicU64 = AtomicU64::new(0);

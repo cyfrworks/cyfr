@@ -279,7 +279,9 @@ fn asked_on(catalog: &Catalog, line: &str) -> authority::Card {
     let what = line.split(':').nth(1).unwrap_or_default();
     let decl = OpName::parse(what).and_then(|name| catalog.operation(&name));
     let approval = decl.and_then(|decl| decl.turn_approval);
-    let card = line_of(line).and_then(|it| authority::tables().card_of(it, what, approval));
+    let entry = entry_of(line).and_then(|it| EntryRef::parse(it).ok());
+    let kind = entry.map(|it| it.kind);
+    let card = line_of(line).and_then(|it| authority::tables().card_of(it, what, approval, kind));
     card.unwrap_or(authority::Card::LineSecret)
 }
 
@@ -1520,14 +1522,19 @@ fn entry_of(line: &str) -> Option<&str> {
 
 /// Drops the standing answers about `entry`, which is removed, withdraws the
 /// cards that wait about it, and ends what was allowed once of it and is not
-/// used yet.
+/// used yet. With `doing`, those alone that are about that operation, of an
+/// entry that stays.
 pub(crate) fn forgets(
     rows: &RowsMut<'_, '_>,
     athanor: AthanorId,
     entry: &EntryRef,
+    doing: Option<&OpName>,
 ) -> Result<(), Refusal> {
     let entry = entry.unversioned().to_string();
-    let is_of_it = |line: &str| entry_of(line) == Some(entry.as_str());
+    let is_of_it = |line: &str| {
+        let does = |name: &OpName| line.split(':').nth(1) == Some(name.as_str());
+        entry_of(line) == Some(entry.as_str()) && doing.is_none_or(does)
+    };
     for answer in rows.answers_to_operations(athanor)? {
         if is_of_it(&answer.line) {
             rows.drop_answer(&answer)?;

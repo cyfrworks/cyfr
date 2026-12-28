@@ -8,14 +8,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use arca::testkit::{Clock, MARK, clock, opening_in, read_by_hand, seated};
+use arca::testkit::{Clock, MARK, by_hand, clock, opening_in, read_by_hand, seated};
 use arca::{
     BlobColumn, Domain, DomainSpec, HolderId, Lane, LeaseKeeper, Migration, Quota, ScopedTx,
     SearchIndex, Statements, Table, TableScope, Value,
 };
 use compendium::ops::{
-    EntryActivate, EntryActivateArgs, EntryFork, EntryForkArgs, EntryHandlers, EntryRemove,
-    EntryRemoveArgs,
+    EntryActivate, EntryActivateArgs, EntryDeactivate, EntryDeactivateArgs, EntryFork,
+    EntryForkArgs, EntryHandlers, EntryRemove, EntryRemoveArgs,
 };
 use compendium::ports::{Facts, Fences};
 use compendium::testkit::FakeBuilds;
@@ -30,7 +30,7 @@ use sanctum::testing::{
 use sanctum::{Admitted, Caller, Followed, Foundation, Sanctum, Unfollowed};
 use serde::Serialize;
 
-use crate::seed::{holding, release, signs_in, tincture};
+use crate::seed::{holding, release, scroll, signs_in, tincture};
 use crate::support::{done, entry};
 
 /// What each person may store, and who asked what that is.
@@ -216,6 +216,23 @@ impl Open {
         done(activated.unwrap());
     }
 
+    async fn switches_off(&self, by: &Caller, named: &str) {
+        let entry = entry(named);
+        let call = self.admit::<EntryDeactivate>(by, EntryDeactivateArgs { entry });
+        let off = self.compendium.entries().deactivate(call.await).await;
+        done(off.unwrap());
+    }
+
+    /// The scrolls `athanor` uses, each at its version.
+    async fn scrolls(&self, athanor: AthanorId) -> Vec<String> {
+        let read = self.sanctum.store().read(move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor);
+            compendium::ports::Scrolls.active(tx, &grant)
+        });
+        let found = read.await.unwrap().into_iter();
+        found.map(|it| it.entry.to_string()).collect()
+    }
+
     /// The version of `named` that `athanor` runs, where its bytes are there
     /// to be run.
     async fn runs(&self, athanor: AthanorId, named: &str) -> Option<String> {
@@ -239,6 +256,7 @@ fn ships_as(of: &str, named: &str) -> Shipped {
     let root = match named.kind {
         EntryKind::Reagent => release(of, name, version, ""),
         EntryKind::Tincture => tincture(name, version),
+        EntryKind::Scroll => scroll(name, version, &[("SKILL.md", version.as_bytes())]),
     };
     Shipped::read(&root, &named).unwrap()
 }
@@ -384,6 +402,49 @@ async fn a_version_its_person_chose_or_forked_runs_on_and_the_next_is_held_for_t
     open.closes().await;
 }
 
+/// It stays off at the next opening and at one that ships a newer version,
+/// which is held for them, until they choose one themselves.
+#[tokio::test]
+async fn an_entry_its_person_switched_off_is_not_switched_on_by_a_release() {
+    let all = |version: &str| {
+        let named = ["r:local.off", "s:local.off", "r:local.left", "s:local.left"];
+        let named = named.map(|it| format!("{it}:{version}"));
+        ships(&named.each_ref().map(String::as_str))
+    };
+    let place = Place::made(&all("1.0.0")).await;
+    let (open, alice) = place.followed(&all("1.0.0")).await;
+    let hers = open.athanor(&alice).await;
+    let both = ["s:local.left:1.0.0", "s:local.off:1.0.0"];
+    assert_eq!(open.scrolls(hers).await, both);
+    open.switches_off(&alice, "r:local.off").await;
+    open.switches_off(&alice, "s:local.off").await;
+    assert_eq!(open.runs(hers, "r:local.off").await, None);
+    open.closes().await;
+
+    for later in ["1.0.0", "1.1.0", "1.1.0", "2.0.0"] {
+        let (open, _) = place.followed(&all(later)).await;
+        assert_eq!(open.runs(hers, "r:local.off").await, None, "{later}");
+        assert_eq!(open.scrolls(hers).await, [format!("s:local.left:{later}")]);
+        assert_eq!(open.runs(hers, "r:local.left").await, version(later));
+        // Every version is there for them to choose.
+        let held = open.runs(hers, &format!("r:local.off:{later}")).await;
+        assert_eq!(held, version(later));
+        let first = open.runs(hers, "r:local.off:1.0.0").await;
+        assert_eq!(first, version("1.0.0"));
+        open.closes().await;
+    }
+    let (open, alice) = place.followed(&all("2.0.0")).await;
+    open.activates(&alice, "r:local.off:1.1.0").await;
+    open.activates(&alice, "s:local.off:1.1.0").await;
+    assert_eq!(open.runs(hers, "r:local.off").await, version("1.1.0"));
+    open.closes().await;
+    let (open, _) = place.followed(&all("3.0.0")).await;
+    assert_eq!(open.runs(hers, "r:local.off").await, version("1.1.0"));
+    let used = ["s:local.left:3.0.0", "s:local.off:1.1.0"];
+    assert_eq!(open.scrolls(hers).await, used);
+    open.closes().await;
+}
+
 #[tokio::test]
 async fn an_opening_that_ships_nothing_new_writes_a_record_and_nothing_else() {
     let shipped = ships(&["r:local.a:1.0.0", "r:local.b:1.0.0", "t:local.c:1.0.0"]);
@@ -484,7 +545,7 @@ async fn an_athanor_whose_versions_do_not_tell_what_it_lacks_is_given_up_on_for_
     let sql = format!(
         "UPDATE compendium_versions SET manifest_digest = '{other}' WHERE athanor_id = '{hers}'"
     );
-    arca::testkit::by_hand(&place.0, &sql);
+    by_hand(&place.0, &sql);
 
     let next = ships(&["r:local.a:1.0.0", "r:local.b:1.0.0"]);
     let open = place.opens(&next);
@@ -584,7 +645,7 @@ async fn an_athanor_that_was_passed_over_or_put_back_catches_up_at_the_next_open
     assert_eq!(open.runs(hers, "r:local.a").await, version("1.0.0"));
     open.closes().await;
     let admits = "UPDATE sanctum_people SET state = 'admitted'";
-    arca::testkit::by_hand(&place.0, admits);
+    by_hand(&place.0, admits);
     let (open, _) = place.followed(&next).await;
     assert_eq!(open.runs(hers, "r:local.a").await, version("1.1.0"));
     open.closes().await;
@@ -748,17 +809,24 @@ const fn table(name: &'static str, scope: TableScope) -> Table {
     Table { name, scope }
 }
 
-/// Compendium's domain as the first migration leaves a home.
-fn first() -> DomainSpec {
+/// Compendium's domain as the first migration leaves a home, with `more`
+/// statements beside those of what is there no longer.
+fn first(more: &[arca::Statement]) -> DomainSpec {
     let now = compendium::DOMAIN;
     DomainSpec {
         migrations: First::MIGRATIONS,
         tables: [now.tables, First::TABLES].concat().leak(),
         blobs: [now.blobs, First::BLOBS].concat().leak(),
-        statements: [now.statements, First::ALL].concat().leak(),
+        statements: [more, First::ALL].concat().leak(),
         ..now
     }
 }
+
+/// The columns that a later migration adds to the tables of the first.
+const LATER: [(&str, &str); 2] = [
+    ("compendium_versions", "scroll_files"),
+    ("compendium_entries", "changes"),
+];
 
 /// A home where only the first migration ran keeps a shared thread's page,
 /// with its files, and how somebody's screen is arranged. It opens with their
@@ -777,14 +845,24 @@ async fn a_home_of_the_first_migration_opens_with_its_entries_and_none_of_its_pa
         tables.sum::<u64>()
     };
     let shipped = ships(&["r:local.a:1.0.0", "t:local.c:1.0.0"]);
-    let open = place.opens_with(first(), &shipped);
+    // Its rows are written by the statements there are now, for which it has
+    // the later columns until it is closed.
+    let now = compendium::DOMAIN.statements;
+    place.opens_with(first(&[]), &[]).closes().await;
+    for (table, column) in LATER {
+        by_hand(
+            &place.0,
+            &format!("ALTER TABLE {table} ADD COLUMN {column} TEXT"),
+        );
+    }
+    let open = place.opens_with(first(now), &shipped);
     let alice = open.alice().await;
     assert_eq!(open.follows().await.map(waiting), Ok((0, 0)));
     let hers = open.athanor(&alice).await;
     open.closes().await;
     let entries = place.written();
 
-    let open = place.opens_with(first(), &shipped);
+    let open = place.opens_with(first(now), &shipped);
     let (thread, blobs) = (
         people().thread,
         open.sanctum.store().blobs(Arc::new(NoQuota)),
@@ -821,6 +899,12 @@ async fn a_home_of_the_first_migration_opens_with_its_entries_and_none_of_its_pa
     assert_eq!(blobs.read(&files).await.unwrap(), b"files");
     open.closes().await;
     assert_eq!(there(), 7);
+    for (table, column) in LATER {
+        by_hand(
+            &place.0,
+            &format!("ALTER TABLE {table} DROP COLUMN {column}"),
+        );
+    }
 
     let (open, _) = place.followed(&shipped).await;
     assert_eq!(open.runs(hers, "r:local.a").await, version("1.0.0"));

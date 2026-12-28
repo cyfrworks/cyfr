@@ -346,7 +346,7 @@ const NO_STANDINGS: &str =
 /// contracts.md §3.2, as the tables have them. Without its row a change
 /// would go through on a session alone, and under a row the tables do not
 /// sign it for its card would say what it is not.
-const OF_NAMED_OPERATIONS: [Held<Operation>; 6] = [
+const OF_NAMED_OPERATIONS: [Held<Operation>; 7] = [
     (NO_STANDINGS, |authority, op| {
         admits_standings(&op.caller) != authority.is_standings(&op.name)
     }),
@@ -372,6 +372,14 @@ const OF_NAMED_OPERATIONS: [Held<Operation>; 6] = [
     (
         "it is the home's own to administer: it needs scope: home",
         |authority, op| authority.administers(&op.name) && op.scope != "home",
+    ),
+    (
+        "it is asked each time of a kind of entry, and may be allowed for good of the others: \
+         it needs turn_approval: scoped",
+        |authority, op| {
+            authority.is_each_time_of_some(&op.name)
+                && op.turn_approval.as_deref() != Some("scoped")
+        },
     ),
 ];
 

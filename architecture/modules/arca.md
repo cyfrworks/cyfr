@@ -336,6 +336,7 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 | `sanctum.seat.changed` | A seat in a shared thread is granted or removed | `aqua.seat` ends that person's turns in the thread · `opus.offer` closes open file offers between people who no longer share a thread |
 | `sanctum.card.settled` | A card is settled, expires, or is withdrawn | `opus.card` resumes or ends the waiting attempt · `aqua.card` resumes the waiting turn, or starts one for a left card |
 | `compendium.entry.activated` | Another entry version becomes active | `sanctum.entry` withdraws open cards and drops standing answers issued under another digest |
+| `compendium.entry.deactivated` | An entry is switched off and keeps its versions | `sanctum.entry` performs the same cleanup for the digest that was active · `opus.entry` suspends schedules, webhooks, and feeds running it |
 | `compendium.entry.removed` | An entry is removed from an athanor | `sanctum.entry` performs the same cleanup for every digest of that entry · `opus.entry` suspends schedules, webhooks, and feeds running it |
 | `compendium.build.ended` | A build order terminates | `aqua.work` delivers the outcome to the waiting turn |
 | `opus.run.ended` | A run settles | `sanctum.run` withdraws its open cards and drops unreferenced envelope revisions · `opus.feed` keeps what a feed's run returned · `aqua.work` delivers the outcome to the waiting turn · `aqua.memory` captures it · `aqua.memory.publish` publishes it |

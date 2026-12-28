@@ -35,15 +35,20 @@ arca::domain! {
 arca::statements! { CompendiumTables;
     // An entry's versions, by the one named or by the one that runs.
     VERSION = query "SELECT v.entry, v.version, v.manifest, v.artifact_digest, v.artifact_bytes,
-            v.wit, v.functions, v.provenance
+            v.wit, v.functions, v.scroll_files, v.provenance
         FROM own_compendium_versions v WHERE v.entry = :entry AND v.version = :version";
     DIGESTS = query "SELECT v.manifest_digest, v.artifact_digest, v.wit_digest, v.provenance
         FROM own_compendium_versions v WHERE v.entry = :entry AND v.version = :version";
     ACTIVE_VERSION = query "SELECT v.entry, v.version, v.manifest, v.artifact_digest, v.artifact_bytes,
-            v.wit, v.functions, v.provenance
+            v.wit, v.functions, v.scroll_files, v.provenance
         FROM own_compendium_activations a JOIN own_compendium_versions v
             ON v.entry = a.entry AND v.version = a.version
         WHERE a.entry = :entry";
+    // Of the scrolls alone, whose references all begin so.
+    ACTIVE_SCROLLS = query "SELECT v.entry, v.version, v.artifact_digest, v.artifact_bytes, v.scroll_files
+        FROM own_compendium_activations a JOIN own_compendium_versions v
+            ON v.entry = a.entry AND v.version = a.version
+        WHERE a.entry >= 's:' AND a.entry < 's;' ORDER BY a.entry";
     VERSIONS = query "SELECT v.version, v.manifest_digest, v.provenance, v.stored_at
         FROM own_compendium_versions v WHERE v.entry = :entry ORDER BY v.version";
     // One of its versions says what an entry is: the one that runs, or the
@@ -61,8 +66,8 @@ arca::statements! { CompendiumTables;
     TOUCH_ENTRY = update compendium_entries set "revision = revision + 1" where "entry = :entry";
     DROP_ENTRY = delete compendium_entries where "entry = :entry";
     ADD_VERSION = insert compendium_versions (entry, version, manifest, manifest_digest,
-        artifact_digest, artifact_holder, artifact_bytes, wit, wit_digest, functions, provenance,
-        stored_at);
+        artifact_digest, artifact_holder, artifact_bytes, wit, wit_digest, functions, scroll_files,
+        provenance, stored_at);
     DROP_VERSIONS = delete compendium_versions where "entry = :entry";
 
     ACTIVATION = query "SELECT a.version, a.follows, a.changes, a.revision
@@ -70,6 +75,10 @@ arca::statements! { CompendiumTables;
     ADD_ACTIVATION = insert compendium_activations (entry, version, follows, changes, revision);
     SET_ACTIVATION = update compendium_activations
         set "version = :version, follows = :follows, changes = :changes, revision = :revision"
+        where "entry = :entry";
+    // What its person changed of its defaults, of an entry that runs none.
+    SET_ASIDE = query "SELECT e.changes FROM own_compendium_entries e WHERE e.entry = :entry";
+    SETS_ASIDE = update compendium_entries set "changes = :changes, revision = revision + 1"
         where "entry = :entry";
     DROP_ACTIVATION = delete compendium_activations where "entry = :entry";
 

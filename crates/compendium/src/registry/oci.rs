@@ -16,6 +16,7 @@ const ARTIFACT: &str = "application/vnd.cyfr.entry.v1";
 const CONFIG: &str = "application/vnd.cyfr.manifest.v1+json";
 const REAGENT: &str = "application/vnd.cyfr.reagent.v1+wasm";
 const TINCTURE: &str = "application/vnd.cyfr.tincture.v1.tar+gzip";
+const SCROLL: &str = "application/vnd.cyfr.scroll.v1.tar+gzip";
 const FUNCTIONS: &str = "application/vnd.cyfr.functions.v1+json";
 const WIT: &str = "application/vnd.cyfr.wit.v1.tar+gzip";
 const README: &str = "application/vnd.cyfr.readme.v1+markdown";
@@ -75,8 +76,17 @@ impl Part {
     }
 }
 
+/// The media type of what an entry of `kind` is.
+const fn content_of(kind: EntryKind) -> &'static str {
+    match kind {
+        EntryKind::Reagent => REAGENT,
+        EntryKind::Tincture => TINCTURE,
+        EntryKind::Scroll => SCROLL,
+    }
+}
+
 /// The parts of an entry's image. A reagent has its functions and its WIT,
-/// and a tincture neither.
+/// and nothing else has either.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Image {
     pub(super) config: Part,
@@ -114,7 +124,7 @@ impl Image {
             let of = kinds.iter().filter(|(kind, _)| named.contains(kind));
             of.copied().collect()
         };
-        let content = match parts(&[REAGENT, TINCTURE])[..] {
+        let content = match parts(&[REAGENT, TINCTURE, SCROLL])[..] {
             [] => return Err("no_content_layer"),
             [content] => content,
             _ => return Err("two_content_layers"),
@@ -127,20 +137,16 @@ impl Image {
             (REAGENT, Some((_, functions)), Some((_, wit))) => Some((*functions, *wit)),
             (REAGENT, ..) => return Err("reagent_layer_missing"),
             (_, None, None) => None,
+            (SCROLL, ..) => return Err("scroll_with_reagent_layer"),
             _ => return Err("tincture_with_reagent_layer"),
         };
         if parts(&[README]).len() > 1 || parts(&[SOURCE]).len() > 1 {
             return Err("two_optional_layers");
         }
-        let its_kind = if reagent.is_some() {
-            EntryKind::Reagent
-        } else {
-            EntryKind::Tincture
-        };
-        if its_kind != kind {
+        if content.0 != content_of(kind) {
             return Err("kind_not_the_paths");
         }
-        let known = [REAGENT, TINCTURE, FUNCTIONS, WIT, README, SOURCE];
+        let known = [REAGENT, TINCTURE, SCROLL, FUNCTIONS, WIT, README, SOURCE];
         if !whole || kinds.iter().any(|(kind, _)| !known.contains(kind)) {
             return Err(MALFORMED);
         }
@@ -155,14 +161,9 @@ impl Image {
     /// parts are the same bytes, so what is signed before it is pushed is
     /// what is pushed.
     pub(super) fn write(&self, entry: &EntryRef, description: &str) -> Result<Vec<u8>, Refusal> {
-        let mut layers = Vec::new();
-        match self.reagent {
-            Some((functions, wit)) => layers.extend([
-                self.content.descriptor(REAGENT),
-                functions.descriptor(FUNCTIONS),
-                wit.descriptor(WIT),
-            ]),
-            None => layers.push(self.content.descriptor(TINCTURE)),
+        let mut layers = vec![self.content.descriptor(content_of(entry.kind))];
+        if let Some((functions, wit)) = self.reagent {
+            layers.extend([functions.descriptor(FUNCTIONS), wit.descriptor(WIT)]);
         }
         let version = entry.version().unwrap_or_default();
         let named = |name: &str| format!("org.opencontainers.image.{name}");
@@ -251,6 +252,7 @@ mod tests {
             (&wire["config_media_type"], CONFIG),
             (&content["r"], REAGENT),
             (&content["t"], TINCTURE),
+            (&content["s"], SCROLL),
             (&wire["functions_media_type"], FUNCTIONS),
             (&wire["wit_media_type"], WIT),
             (&wire["readme_media_type"], README),
@@ -263,6 +265,7 @@ mod tests {
             match path.split('/').nth(1) {
                 Some("r") => EntryKind::Reagent,
                 Some("t") => EntryKind::Tincture,
+                Some("s") => EntryKind::Scroll,
                 _ => panic!("{path}"),
             }
         };
@@ -285,6 +288,7 @@ mod tests {
                 case["why"]
             );
         }
+        assert_eq!(content.as_object().unwrap().len(), 3);
         for case in wire["repositories"]["valid"].as_array().unwrap() {
             let part = |name: &str| case[name].as_str().unwrap();
             let named = format!("{}:{}.{}", part("kind"), part("namespace"), part("name"));
@@ -307,6 +311,27 @@ mod tests {
         assert_eq!(Image::read(EntryKind::Reagent, &written), Ok(image.clone()));
         assert_eq!(image.write(&entry, "Weather").unwrap(), written);
         assert_eq!(Image::read(EntryKind::Tincture, &written), Err(INVALID));
+        // One of files alone is of the kind it is written for, and no other.
+        for (named, kind, other) in [
+            (
+                "t:alice.weather:1.0.0",
+                EntryKind::Tincture,
+                EntryKind::Scroll,
+            ),
+            (
+                "s:alice.weather:1.0.0",
+                EntryKind::Scroll,
+                EntryKind::Tincture,
+            ),
+        ] {
+            let files = Image {
+                reagent: None,
+                ..image
+            };
+            let written = files.write(&EntryRef::parse(named).unwrap(), "").unwrap();
+            assert_eq!(Image::read(kind, &written), Ok(files));
+            assert_eq!(Image::read(other, &written), Err(INVALID));
+        }
 
         let of = Part::to(&written);
         let signed = signature(Part::to(b"bundle"), of).unwrap();

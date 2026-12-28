@@ -20,6 +20,8 @@ const AT: &str = "https://registry.example";
 pub(super) struct Fetch;
 /// Removes one: it is asked each time.
 pub(super) struct Discard;
+/// Has a version of one used, by the name the tables know that by.
+pub(super) struct Activate;
 /// Looks at one, which nobody is asked about.
 pub(super) struct Look;
 
@@ -64,6 +66,7 @@ macro_rules! of_turns {
 of_turns! {
     Fetch = "test.fetch", External, Scoped, "Get this";
     Discard = "test.discard", Destructive, OnceOnly, "Remove this";
+    Activate = "entry.activate", Write, Scoped, "Use this version";
     Look = "test.look", Read, None, "Look";
 }
 
@@ -402,6 +405,95 @@ async fn what_is_asked_each_time_is_never_allowed_for_good() {
     assert!(home.abouts(&me).await.is_empty());
 }
 
+/// The one operation that may be allowed for good of a reagent and never of a
+/// scroll, whoever asks for it and however they name it. An answer that would
+/// let a scroll on is no answer, and is gone.
+#[tokio::test]
+async fn a_scroll_is_let_on_by_no_answer_for_good() {
+    let home = home();
+    let me = home.alice().await;
+    let person = person_of(&me);
+    let aqua = home.step_of(person, 1);
+    let chat = testing::chat_of(&home.sanctum, person).await;
+    testing::allows_once(&home.sanctum, chat, true).await;
+    let chat = testing::channel(chat, person);
+    let activates = async |what: About| home.done_by::<Activate>(&aqua, what).await;
+
+    // Of any other entry it is a line as any.
+    let card = activates(about("r:local.pack", "1.0.0")).await.card();
+    answer(home.says(&me, card, "allow_always").await);
+    let next = activates(about("r:local.pack", "2.0.0")).await;
+    assert_eq!(next, Came::Done);
+
+    let card = activates(about("s:local.pack", "1.0.0")).await.card();
+    let shown = home.card(&me, card).await;
+    assert_eq!(shown.verdicts, [Verdict::Deny, Verdict::AllowOnce]);
+    let refused = home.says(&me, card, "allow_always").await;
+    let each_time = at(Class::Forbidden, "asked_each_time", Stage::Handler);
+    assert_eq!(why(refused), each_time);
+    assert_eq!(home.card(&chat, card).await.verdicts, [Verdict::Deny]);
+    answer(home.says(&me, card, "allow_once").await);
+    // A yes to one version lets no other on, and is used once.
+    activates(about("s:local.pack", "2.0.0")).await.card();
+    assert_eq!(activates(about("s:local.pack", "1.0.0")).await, Came::Done);
+    activates(about("s:local.pack", "1.0.0")).await.card();
+
+    // One that stands all the same, for this very scroll.
+    let card = home.done_by::<Fetch>(&aqua, about("s:local.pack", "1"));
+    answer(home.says(&me, card.await.card(), "allow_always").await);
+    testing::stood(
+        &home.sanctum,
+        person,
+        "operation:test.fetch:",
+        "operation:entry.activate:",
+    )
+    .await;
+    assert_eq!(home.abouts(&me).await.len(), 2);
+    activates(about("s:local.pack", "3.0.0")).await.card();
+    assert_eq!(home.abouts(&me).await, ["Use this version: r:local.pack"]);
+
+    // Where nobody says which entry it is of, it may be a scroll.
+    let unsaid = About {
+        what: Doing::Operation {
+            on: "a pack".to_owned(),
+            entry: None,
+            registry: None,
+        },
+        ..about("r:local.pack", "1.0.0")
+    };
+    let card = activates(unsaid).await.card();
+    let shown = home.card(&me, card).await;
+    assert_eq!(shown.verdicts, [Verdict::Deny, Verdict::AllowOnce]);
+}
+
+/// What was allowed of one operation on an entry that stays is taken back, and
+/// nothing else that was allowed of it is.
+#[tokio::test]
+async fn what_is_forgotten_of_one_operation_is_of_that_alone() {
+    let home = home();
+    let me = home.alice().await;
+    let aqua = home.step_of(person_of(&me), 1);
+    let pack = || about("r:local.pack", "1.0.0");
+    let card = home.done_by::<Activate>(&aqua, pack()).await.card();
+    answer(home.says(&me, card, "allow_always").await);
+    let card = home.done_by::<Fetch>(&aqua, pack()).await.card();
+    answer(home.says(&me, card, "allow_always").await);
+    let other = home.done_by::<Activate>(&aqua, about("r:local.other", "1"));
+    let other = other.await.card();
+    let (sanctum, own) = (home.sanctum.clone(), home.athanor_of(person_of(&me)).await);
+    let forgets = home.sanctum.store().write(Lane::Normal, move |tx| {
+        let owner = arca::testkit::athanor(tx, own);
+        let entry = EntryRef::parse("r:local.pack").unwrap();
+        let doing = Some(&Activate::NAME);
+        sanctum.cards().forgets(tx, &owner, &entry, doing)
+    });
+    forgets.await.unwrap();
+    assert_eq!(home.abouts(&me).await, ["Get this: r:local.pack"]);
+    home.done_by::<Activate>(&aqua, pack()).await.card();
+    let state = testing::card_state(&home.sanctum, other).await;
+    assert_eq!(state, "open");
+}
+
 /// An entry that is removed takes with it what was allowed for good of it, of
 /// whatever has it run, and the cards that wait about it: by its name whole,
 /// and of nobody else's.
@@ -450,7 +542,7 @@ async fn an_entry_that_is_removed_takes_what_was_allowed_of_it_with_it() {
     let forgets = home.sanctum.store().write(Lane::Normal, move |tx| {
         let owner = arca::testkit::athanor(tx, own);
         let entry = EntryRef::parse("r:local.http:2.0.4").unwrap();
-        sanctum.cards().forgets(tx, &owner, &entry)
+        sanctum.cards().forgets(tx, &owner, &entry, None)
     });
     forgets.await.unwrap();
     assert_eq!(home.abouts(&me).await, ["Get this: r:local.http-two"]);

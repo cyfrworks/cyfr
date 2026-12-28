@@ -970,6 +970,58 @@ async fn whatever_starts_an_entry_is_paused_as_that_is_removed() {
     assert!(home.runs().await.is_empty());
 }
 
+/// What starts an entry that was switched off is paused as what starts one
+/// that was removed is, and is given back by its person alone.
+#[tokio::test]
+async fn whatever_starts_an_entry_is_paused_as_that_is_switched_off() {
+    let home = Home::open().await;
+    let (fetching, _) = home.sets(fetches(every_minute())).await.unwrap();
+    let mut at_one = fetches(every_minute());
+    at_one["starts"]["reagent"]["entry"] = json!("r:local.http:2.0.4");
+    let (at_one, _) = home.sets(at_one).await.unwrap();
+    let feed = home.feeds(counts("many", 5)).await.unwrap();
+    home.webhook().await;
+    let note = json!({ "title": "Say it", "when": every_minute(), "starts": noting() });
+    let (noting, _) = home.sets(note).await.unwrap();
+    let entries = home.opus.compendium.entries();
+    let switches_off = async || {
+        let args = json!({ "entry": HTTP });
+        let call = home.admits::<compendium::ops::EntryDeactivate>(args);
+        let off = entries.deactivate(call.await).await.unwrap();
+        assert!(matches!(off, compendium::Acted::Done(_)));
+    };
+    let activates = async || {
+        let args = json!({ "entry": "r:local.http:2.0.4" });
+        let call = home.admits::<compendium::ops::EntryActivate>(args);
+        let on = entries.activate(call.await).await.unwrap();
+        assert!(matches!(on, compendium::Acted::Done(_)));
+    };
+    let hears = || home.delivers(crate::entry::Removals(home.opus.clone()));
+
+    // One that is used again before anybody heard starts what it did.
+    switches_off().await;
+    activates().await;
+    assert_eq!(hears().await, 1);
+    assert!(home.next(fetching).await.is_some());
+    assert!(home.is_reached().await);
+
+    switches_off().await;
+    assert_eq!(hears().await, 1);
+    for paused in [fetching, at_one, feed] {
+        assert_eq!(home.next(paused).await, None);
+    }
+    assert!(!home.is_reached().await);
+    assert!(home.next(noting).await.is_some());
+    home.clock.advance_ms(MINUTE);
+    let due = home.due().await;
+    assert!(due.iter().all(|waits| waits.standing == noting));
+    // Used again, it starts nothing by itself.
+    activates().await;
+    assert_eq!(hears().await, 0);
+    assert_eq!(home.next(fetching).await, None);
+    assert!(home.runs().await.is_empty());
+}
+
 /// Everything of `who`'s waits, as while their account cannot be read.
 fn paused(folder: &Folder, who: PersonId, waits: bool) {
     let waits = if waits { 2 } else { 0 };

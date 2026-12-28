@@ -13,13 +13,15 @@ use arca::{
 };
 use compendium::ops::source::Content;
 use compendium::ops::{
-    EntryActivate, EntryActivateAnswer, EntryActivateArgs, EntryHandlers, SourceHandlers,
-    SourceWrite, SourceWriteAnswer, SourceWriteArgs,
+    EntryActivate, EntryActivateAnswer, EntryActivateArgs, EntryDeactivate, EntryDeactivateAnswer,
+    EntryDeactivateArgs, EntryHandlers, SourceHandlers, SourceWrite, SourceWriteAnswer,
+    SourceWriteArgs,
 };
-use compendium::ports::{Facts, Fences};
+use compendium::ports::{Facts, Fences, Scrolls};
 use compendium::testkit::{FakeBuilds, fill, seed_folder};
 use compendium::{
-    Acted, BUILD_ENDED, BuildRunner, Compendium, ENTRY_ACTIVATED, ENTRY_REMOVED, Shipped,
+    Acted, ActiveScroll, BUILD_ENDED, BuildRunner, Compendium, ENTRY_ACTIVATED, ENTRY_DEACTIVATED,
+    ENTRY_REMOVED, Shipped,
 };
 use prima::{AthanorId, EntryRef, Operation, PersonId, Refusal};
 use sanctum::testing::{
@@ -160,6 +162,30 @@ impl Home {
         }
     }
 
+    /// Its person switches `named` off.
+    pub async fn deactivate(&self, named: &str) -> Result<(), Refusal> {
+        let args = EntryDeactivateArgs {
+            entry: entry(named),
+        };
+        let call = self.admit::<EntryDeactivate>(args).await;
+        match EntryHandlers::deactivate(&*self.compendium, call).await? {
+            EntryDeactivateAnswer::Deactivated { entry } => {
+                assert_eq!(entry.to_string(), named);
+                Ok(())
+            }
+            EntryDeactivateAnswer::Asked { card } => panic!("{card} is asked"),
+        }
+    }
+
+    /// The scrolls `me` uses, as whoever hands them to a program is told.
+    pub async fn scrolls(&self) -> Vec<ActiveScroll> {
+        let read = self.sanctum.store().read(|tx| {
+            let grant = arca::testkit::athanor(tx, athanor_of(me()));
+            Scrolls.active(tx, &grant)
+        });
+        read.await.unwrap()
+    }
+
     /// Writes text files of a source, the first at the revision `at`, and
     /// answers what the last came to.
     pub async fn write(
@@ -252,7 +278,12 @@ pub const HEARD: DomainSpec = DomainSpec::of::<Heard>().consuming(&[Hears::SPEC]
 
 struct Hears(Mutex<Vec<(String, serde_json::Value)>>);
 
-const KINDS: [RecordKind; 3] = [ENTRY_ACTIVATED, ENTRY_REMOVED, BUILD_ENDED];
+const KINDS: [RecordKind; 4] = [
+    ENTRY_ACTIVATED,
+    ENTRY_DEACTIVATED,
+    ENTRY_REMOVED,
+    BUILD_ENDED,
+];
 
 impl Consumer for Hears {
     type Domain = Heard;

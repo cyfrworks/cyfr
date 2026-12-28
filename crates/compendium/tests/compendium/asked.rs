@@ -14,9 +14,9 @@ use arca::AthanorRead;
 use arca::testkit::Clock;
 use compendium::Shipped;
 use compendium::ops::{
-    BuildCompile, BuildHandlers, EntryActivate, EntryFork, EntryHandlers, EntryInspect,
-    EntryPublish, EntryPull, EntryRemove, RegistryHandlers, RegistrySet, SourceHandlers,
-    SourceWrite,
+    BuildCompile, BuildHandlers, EntryActivate, EntryDeactivate, EntryFork, EntryHandlers,
+    EntryInspect, EntryPublish, EntryPull, EntryRemove, RegistryHandlers, RegistrySet,
+    SourceHandlers, SourceWrite,
 };
 use compendium::testkit::FakeBuilds;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
@@ -59,7 +59,7 @@ fn another() -> EntryId {
 }
 
 /// Every entry a test touches.
-const ENTRIES: [&str; 12] = [
+const ENTRIES: [&str; 14] = [
     "r:local.kept",
     "r:local.other",
     "r:local.made",
@@ -72,6 +72,8 @@ const ENTRIES: [&str; 12] = [
     "t:local.page",
     "t:local.mine",
     "t:local.yours",
+    "s:local.kept",
+    "s:local.pack",
 ];
 
 fn manifest(name: &str, version: &str) -> String {
@@ -248,6 +250,7 @@ impl Turned {
                 gate.answer::<BuildCompile>(who, raw, does, repeats).await
             }
             "entry.activate" => answer!(EntryActivate, EntryHandlers::activate),
+            "entry.deactivate" => answer!(EntryDeactivate, EntryHandlers::deactivate),
             "entry.fork" => answer!(EntryFork, EntryHandlers::fork),
             "entry.inspect" => answer!(EntryInspect, EntryHandlers::inspect),
             "entry.publish" => answer!(EntryPublish, EntryHandlers::publish),
@@ -473,6 +476,14 @@ fn at_home() -> Vec<Done> {
             next: Vec::new(),
             version: json!({ "entry": "r:local.kept:1.2.0" }),
             other: json!({ "entry": "r:local.other:1.1.0" }),
+        },
+        Done {
+            named: "entry.deactivate",
+            call: json!({ "entry": "r:local.kept" }),
+            undone: vec![("entry.activate", json!({ "entry": "r:local.kept:1.0.0" }))],
+            next: vec![("entry.activate", json!({ "entry": "r:local.kept:1.1.0" }))],
+            version: json!({ "entry": "r:local.kept" }),
+            other: json!({ "entry": "r:local.other" }),
         },
         Done {
             named: "entry.fork",
@@ -716,6 +727,226 @@ async fn what_is_removed_or_made_public_is_asked_about_each_time() {
     }
 }
 
+impl Turned {
+    /// A release ships the scroll `s:local.{name}` at `version`, which has
+    /// `files`. The first of its versions is in use.
+    async fn ships_scroll(&self, name: &str, version: &str, files: &[(&str, &[u8])]) {
+        let root = crate::seed::scroll(name, version, files);
+        let named = entry(&format!("s:local.{name}:{version}"));
+        let shipped = Shipped::read(&root, &named).unwrap();
+        let filled = self.home.fill(athanor_of(me()), &[shipped]).await;
+        assert_eq!(filled, Ok(1));
+    }
+}
+
+fn activates(named: &str) -> Value {
+    json!({ "entry": named })
+}
+
+/// Nobody allows for good that a scroll is used, though they may of any other
+/// entry: what one version of it would run says nothing of the next. A yes is
+/// to one version, by the very bytes of it, and to one use.
+#[tokio::test]
+async fn each_version_of_a_scroll_is_asked_about_for_itself() {
+    const ASKS: &str = "entry.activate";
+    let home = Turned::new().await;
+    for version in ["1.0.0", "1.1.0", "1.2.0"] {
+        let skill = [("SKILL.md", version.as_bytes())];
+        home.ships_scroll("kept", version, &skill).await;
+    }
+    // What is allowed for good of a reagent of the same name is of that alone.
+    let of_reagent = home.asked(ASKS, &activates("r:local.kept:1.1.0")).await;
+    home.says(of_reagent, "allow_always").await.unwrap();
+    home.goes(ASKS, &activates("r:local.kept:1.1.0")).await;
+    // And so it is of whatever else is done to the scroll.
+    let writes =
+        json!({ "entry": "s:local.kept", "at": 0, "path": "a", "content": { "text": "a" } });
+    let of_source = home.asked("source.write", &writes).await;
+    home.says(of_source, "allow_always").await.unwrap();
+    let kept = answers_kept(&home.home.sanctum, me()).await;
+    assert_eq!(kept, 2);
+
+    let next = activates("s:local.kept:1.1.0");
+    let card = home.asked(ASKS, &next).await;
+    let refused = home.says(card, "allow_always").await.unwrap_err();
+    assert_eq!(refused, "asked_each_time");
+    assert_eq!(home.state(card).await, "open");
+    assert_eq!(answers_kept(&home.home.sanctum, me()).await, kept);
+
+    // A yes to this version is none to the one after it.
+    home.says(card, "allow_once").await.unwrap();
+    let later = activates("s:local.kept:1.2.0");
+    let of_later = home.asked(ASKS, &later).await;
+    assert_ne!(of_later, card);
+    home.goes(ASKS, &next).await;
+    assert_eq!(home.state(card).await, "spent");
+    // Now that it was used, nothing of it is left for any version.
+    let of_later = home.asked(ASKS, &later).await;
+    home.says(of_later, "deny").await.unwrap();
+    assert_eq!(home.refused(ASKS, &later).await, "line_denied");
+    home.does(ASKS, activates("s:local.kept:1.0.0")).await;
+    let again = home.asked(ASKS, &next).await;
+    assert_ne!(again, card);
+    assert_eq!(answers_kept(&home.home.sanctum, me()).await, kept);
+
+    // Nor for other bytes of the same version, once the scroll was removed and
+    // is there again.
+    home.says(again, "allow_once").await.unwrap();
+    home.does("entry.remove", json!({ "entry": "s:local.kept" }))
+        .await;
+    home.ships_scroll("kept", "1.0.0", &[("SKILL.md", b"1.0.0")])
+        .await;
+    let other: [(&str, &[u8]); 2] = [("SKILL.md", b"1.1.0"), ("hooks/hooks.json", b"{}")];
+    home.ships_scroll("kept", "1.1.0", &other).await;
+    let anew = home.asked(ASKS, &next).await;
+    assert!(![card, again].contains(&anew));
+}
+
+/// Whoever is asked whether a scroll may be used sees what of it a program
+/// would run, by its path, and that there is none where there is none.
+#[tokio::test]
+async fn a_card_shows_what_of_a_scroll_would_run() {
+    let skill: (&str, &[u8]) = ("skills/a/SKILL.md", b"---\nname: a\n---\nRead b.");
+    let runs: [(&str, &[u8]); 7] = [
+        (
+            ".claude-plugin/plugin.json",
+            br#"{"name":"a","hooks":{},"mcpServers":{}}"#,
+        ),
+        (".mcp.json", b"{}"),
+        ("hooks/hooks.json", b"{}"),
+        ("hooks/pre.sh", b"#!/bin/sh\n"),
+        skill,
+        ("skills/a/go.py", b"print()"),
+        ("skills/a/broken.json", b"{"),
+    ];
+    let bytes: usize = runs.iter().map(|(_, bytes)| bytes.len()).sum();
+    let all = format!("7, {bytes} bytes in all");
+    let one = format!("1, {} bytes in all", skill.1.len());
+    let cases = [
+        (
+            &runs[..],
+            vec![
+                ("Files", all.as_str()),
+                ("Hooks", "3"),
+                (
+                    "Hooks?",
+                    ".claude-plugin/plugin.json, hooks/hooks.json, hooks/pre.sh",
+                ),
+                ("MCP servers", "2"),
+                ("MCP servers?", ".claude-plugin/plugin.json, .mcp.json"),
+                ("Scripts", "2"),
+                ("Scripts?", "hooks/pre.sh, skills/a/go.py"),
+                ("Settings CYFR cannot read", "1"),
+                ("Settings CYFR cannot read?", "skills/a/broken.json"),
+            ],
+        ),
+        (
+            &[skill][..],
+            vec![
+                ("Files", one.as_str()),
+                ("Hooks", "None"),
+                ("MCP servers", "None"),
+                ("Scripts", "None"),
+            ],
+        ),
+    ];
+    for (files, expected) in cases {
+        let home = Turned::new().await;
+        home.ships_scroll("pack", "1.0.0", &[("SKILL.md", b"")])
+            .await;
+        home.ships_scroll("pack", "1.1.0", files).await;
+        let named = entry("s:local.pack:1.1.0");
+        let root = crate::seed::scroll("pack", "1.1.0", files);
+        let digest = Shipped::read(&root, &named).unwrap().artifact().to_string();
+        let call = activates("s:local.pack:1.1.0");
+        let card = home.asked("entry.activate", &call).await;
+        let (title, _, facts) = home.shown(card).await;
+        assert_eq!(title, "Use this version");
+        let facts: Vec<_> = facts
+            .iter()
+            .skip(1)
+            .map(|(label, value)| (label.as_str(), value.as_str()))
+            .collect();
+        let of_any = vec![
+            ("Entry?", "s:local.pack"),
+            ("Version?", "1.1.0"),
+            ("Runs now?", "1.0.0"),
+            ("Digest", digest.as_str()),
+        ];
+        assert_eq!(facts, [of_any, expected].concat());
+        let may = home.first_card().await.verdicts;
+        assert!(!may.contains(&system::Verdict::AllowAlways), "{may:?}");
+    }
+}
+
+/// A pack that has as many of each as it can, at paths as long as they may be,
+/// is asked about all the same, and what is not shown is counted.
+#[tokio::test]
+async fn a_scroll_with_more_that_runs_than_a_card_shows_is_asked_about() {
+    let long = |folder: &str, at: usize, ends: &str| {
+        format!("{folder}/{at:03}{}{ends}", "\u{202e}".repeat(70))
+    };
+    let mut paths = vec!["SKILL.md".to_owned()];
+    for at in 0..200 {
+        paths.push(long("hooks", at, ".sh"));
+        paths.push(long("mcpservers", at, "/mcp.json"));
+        paths.push(long("unread", at, ".yaml"));
+    }
+    let files: Vec<(&str, &[u8])> = paths.iter().map(|it| (&**it, &b"? a"[..])).collect();
+    let home = Turned::new().await;
+    home.ships_scroll("pack", "1.0.0", &[("SKILL.md", b"")])
+        .await;
+    home.ships_scroll("pack", "1.1.0", &files).await;
+    let call = activates("s:local.pack:1.1.0");
+    let card = home.asked("entry.activate", &call).await;
+    let (_, _, facts) = home.shown(card).await;
+    let of = |label: &str| {
+        let named = facts.iter().filter(|(it, _)| it == label);
+        named.map(|(_, value)| value.as_str()).collect::<Vec<_>>()
+    };
+    for label in ["Hooks", "MCP servers", "Scripts"] {
+        assert_eq!(of(label), ["200"], "{label}");
+        assert!(!of(&format!("{label}?")).is_empty(), "{label}");
+    }
+    assert_eq!(of("Not shown").len(), 4);
+}
+
+/// What was allowed for good that would have an entry run again is over once
+/// its person switched it off, and so is a yes nobody used. The rest of what
+/// was allowed of it stands.
+#[tokio::test]
+async fn nothing_that_was_allowed_before_switches_an_entry_on_again() {
+    let off = json!({ "entry": "r:local.kept" });
+    let next = activates("r:local.kept:1.1.0");
+    for verdict in ["allow_always", "allow_once"] {
+        let home = Turned::new().await;
+        let writes = |at: u64| json!({ "entry": "r:local.kept", "at": at, "path": "a", "content": { "text": "a" } });
+        let of_source = home.asked("source.write", &writes(0)).await;
+        home.says(of_source, "allow_always").await.unwrap();
+        let of_other = home
+            .asked("entry.activate", &activates("r:local.other:1.1.0"))
+            .await;
+        home.says(of_other, "allow_always").await.unwrap();
+        let card = home.asked("entry.activate", &next).await;
+        home.says(card, verdict).await.unwrap();
+        let waits = home.asked("entry.deactivate", &off).await;
+
+        home.does("entry.deactivate", off.clone()).await;
+        assert_eq!(home.holds("r:local.kept").await.0, None);
+        assert_ne!(home.asked("entry.activate", &next).await, card, "{verdict}");
+        assert_eq!(home.holds("r:local.kept").await.0, None);
+        // Nor is it once the entry stands just as it did when they said so.
+        home.does("entry.activate", activates("r:local.kept:1.0.0"))
+            .await;
+        assert_ne!(home.asked("entry.activate", &next).await, card, "{verdict}");
+        // What waits to be answered of anything else done to it waits still.
+        home.says(waits, "deny").await.unwrap();
+        home.goes("source.write", &writes(0)).await;
+        home.goes("entry.activate", &activates("r:local.other:1.1.0"))
+            .await;
+    }
+}
+
 /// A yes is to exactly what they were asked about.
 #[tokio::test]
 async fn what_is_asked_of_one_thing_allows_no_other_done_to_the_same_entry() {
@@ -891,7 +1122,7 @@ async fn every_operation_that_asks_a_turns_person_asks_them() {
     let cards = asked.len();
     asked.sort_unstable();
     asked.dedup();
-    assert_eq!((cards, asked.len()), (7, 7), "each on a card of its own");
+    assert_eq!((cards, asked.len()), (8, 8), "each on a card of its own");
 }
 
 #[tokio::test]
@@ -954,6 +1185,16 @@ async fn nobody_is_asked_about_what_cannot_be_done_or_changes_nothing() {
             "entry.activate",
             json!({ "entry": "r:local.kept:1.1.0", "changes": { "weeks": 1 } }),
             "default_unknown",
+        ),
+        (
+            "entry.deactivate",
+            json!({ "entry": "r:local.gone" }),
+            "entry_not_found",
+        ),
+        (
+            "entry.deactivate",
+            json!({ "entry": "r:local.kept:1.0.0" }),
+            "version_not_wanted",
         ),
         (
             "entry.remove",
@@ -1039,6 +1280,12 @@ async fn nobody_is_asked_about_what_cannot_be_done_or_changes_nothing() {
             json!({ "entry": "r:local.kept:1.0.0" }),
             json!({ "activated": { "entry": "r:local.kept:1.0.0", "revision": 2 } }),
         ),
+        // It runs none of these.
+        (
+            "entry.deactivate",
+            json!({ "entry": "r:alice.sky" }),
+            json!({ "deactivated": { "entry": "r:alice.sky" } }),
+        ),
         (
             "entry.fork",
             forks,
@@ -1095,6 +1342,16 @@ async fn a_card_shows_what_would_be_done() {
                 ("Runs now?", "1.0.0"),
                 ("Changed defaults?", r#"{"days":5}"#),
                 (whole, "Use this version: r:local.kept"),
+            ],
+        ),
+        (
+            "entry.deactivate",
+            json!({ "entry": "r:local.kept" }),
+            "Switch this off",
+            vec![
+                ("Entry?", "r:local.kept"),
+                ("Runs now?", "1.0.0"),
+                (whole, "Switch this off: r:local.kept"),
             ],
         ),
         (

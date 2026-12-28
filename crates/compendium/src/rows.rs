@@ -12,12 +12,15 @@ use prima::digest::Digest;
 use prima::{Class, EntryRef, Reason, Refusal, Revision};
 
 use crate::activation::{Active, Follows};
-use crate::events::{ENTRY_ACTIVATED, ENTRY_PUBLISHED, EntryActivated, owe};
+use crate::events::{
+    ENTRY_ACTIVATED, ENTRY_DEACTIVATED, ENTRY_PUBLISHED, EntryActivated, EntryDeactivated, owe,
+};
 use crate::manifest::Manifest;
+use crate::scroll::{self, ScrollFile};
 use crate::tables::{
     ACTIVATION, ACTIVE_VERSION, ADD_ACTIVATION, ADD_ENTRY, ADD_SEEDED, ADD_SHIPPED, ADD_VERSION,
-    CompendiumTables, DIGESTS, ENTRIES, ENTRY, SEEDED, SET_ACTIVATION, SHIPPED, TOUCH_ENTRY,
-    VERSION, VERSIONS,
+    CompendiumTables, DIGESTS, DROP_ACTIVATION, ENTRIES, ENTRY, SEEDED, SET_ACTIVATION, SET_ASIDE,
+    SETS_ASIDE, SHIPPED, TOUCH_ENTRY, VERSION, VERSIONS,
 };
 use crate::version::{Origin, Provenance, Version, wit_text};
 
@@ -90,6 +93,7 @@ pub(crate) struct Held {
     pub(crate) bytes: u64,
     pub(crate) wit: Option<String>,
     pub(crate) functions: Option<String>,
+    pub(crate) scroll: Option<Vec<ScrollFile>>,
     pub(crate) provenance: Provenance,
 }
 
@@ -131,6 +135,10 @@ impl Record for Held {
             bytes: row.count("artifact_bytes")?,
             wit: row.maybe("wit")?,
             functions: row.maybe("functions")?,
+            scroll: match row.maybe("scroll_files")? {
+                Some(files) => Some(scroll::read(&files)?),
+                None => None,
+            },
             provenance: provenance(row)?,
         })
     }
@@ -381,6 +389,7 @@ pub(crate) fn store(
         version.digest.to_string(),
     );
     let wit_digest = version.wit_digest.map(|it| it.to_string());
+    let scroll = version.scroll.as_deref().map(scroll::text).transpose()?;
     rows.run(
         ADD_VERSION,
         [
@@ -397,6 +406,7 @@ pub(crate) fn store(
             ("wit", text_or_null(wit.as_deref())),
             ("wit_digest", text_or_null(wit_digest.as_deref())),
             ("functions", text_or_null(functions.as_deref())),
+            ("scroll_files", text_or_null(scroll.as_deref())),
             ("provenance", Value::Text(&from)),
             ("stored_at", Value::Integer(number(rows.now().0)?)),
         ],
@@ -438,6 +448,51 @@ pub(crate) fn activated(
 ) -> Result<Option<Activated>, Refusal> {
     let name = entry.unversioned().to_string();
     Ok(rows.one(ACTIVATION, [("entry", Value::Text(&name))])?)
+}
+
+struct Changes(Option<String>);
+
+impl Record for Changes {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        row.maybe("changes").map(Self)
+    }
+}
+
+/// What its person changed of the defaults of `entry`, which runs as
+/// `active` says: kept since it was switched off, where it runs none.
+pub(crate) fn changes(
+    rows: &impl ScopedRead,
+    entry: &EntryRef,
+    active: Option<&Activated>,
+) -> Result<Option<String>, Refusal> {
+    if let Some(active) = active {
+        return Ok(active.changes.clone());
+    }
+    let name = entry.unversioned().to_string();
+    let aside: Option<Changes> = rows.one(SET_ASIDE, [("entry", Value::Text(&name))])?;
+    Ok(aside.and_then(|it| it.0))
+}
+
+/// Has no version of `entry` run any more, which ran as `before` says until
+/// now. What its person changed of its defaults is kept for the next.
+pub(crate) fn deactivate(
+    rows: &impl ScopedTx,
+    entry: &EntryRef,
+    before: &Activated,
+) -> Result<(), Refusal> {
+    let name = entry.unversioned().to_string();
+    let at = ("entry", Value::Text(&name));
+    let mut versions = versions(rows, entry)?.into_iter();
+    let ran = versions.find(|it| it.version == before.active.version);
+    let deactivated = EntryDeactivated {
+        entry: entry.unversioned(),
+        manifest: ran.ok_or(CORRUPT)?.manifest,
+    };
+    let changes = ("changes", text_or_null(before.changes.as_deref()));
+    rows.run(SETS_ASIDE, [at, changes])?;
+    rows.run(DROP_ACTIVATION, [at])?;
+    let revision = before.active.revision;
+    owe(rows, ENTRY_DEACTIVATED, &name, revision, &deactivated)
 }
 
 /// Has `version`, which `rows` hold, run as `next` says, in place of

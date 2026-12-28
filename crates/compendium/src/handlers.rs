@@ -18,11 +18,12 @@ use crate::builds::{self, BuildState, BuildView, Builds};
 use crate::entries;
 use crate::ops::{
     BuildCompile, BuildCompileAnswer, BuildHandlers, BuildToolchains, BuildToolchainsAnswer,
-    BuildValidate, BuildValidateAnswer, EntryActivate, EntryActivateAnswer, EntryFork,
-    EntryForkAnswer, EntryHandlers, EntryInspect, EntryInspectAnswer, EntryPublish,
-    EntryPublishAnswer, EntryPull, EntryPullAnswer, EntryRemove, EntryRemoveAnswer, EntrySearch,
-    EntrySearchAnswer, RegistryDefaults, RegistryDefaultsAnswer, RegistryHandlers, RegistrySet,
-    RegistrySetAnswer, SourceHandlers, SourceWrite, SourceWriteAnswer, build, entry,
+    BuildValidate, BuildValidateAnswer, EntryActivate, EntryActivateAnswer, EntryDeactivate,
+    EntryDeactivateAnswer, EntryFork, EntryForkAnswer, EntryHandlers, EntryInspect,
+    EntryInspectAnswer, EntryPublish, EntryPublishAnswer, EntryPull, EntryPullAnswer, EntryRemove,
+    EntryRemoveAnswer, EntrySearch, EntrySearchAnswer, RegistryDefaults, RegistryDefaultsAnswer,
+    RegistryHandlers, RegistrySet, RegistrySetAnswer, SourceHandlers, SourceWrite,
+    SourceWriteAnswer, build, entry,
 };
 use crate::registry::Published;
 use crate::rows::{self, CORRUPT, NOT_FOUND};
@@ -169,8 +170,8 @@ fn described(
     let answer = EntryInspectAnswer::Entry {
         active: active.map(|it| it.version.clone()),
         build: builds::last(rows, &name)?.map(|row| row.view.into()),
-        changes: match activated.as_ref().and_then(|it| it.changes.as_deref()) {
-            Some(changes) => Some(document(changes)?),
+        changes: match rows::changes(rows, &name, activated.as_ref())? {
+            Some(changes) => Some(document(&changes)?),
             None => None,
         },
         follows: active.map(|it| it.follows.into()),
@@ -293,6 +294,7 @@ impl EntryHandlers for Compendium {
             let kind = args.kind.as_ref().map(|kind| match kind {
                 entry::Kind::Reagent => EntryKind::Reagent,
                 entry::Kind::Tincture => EntryKind::Tincture,
+                entry::Kind::Scroll => EntryKind::Scroll,
             });
             let found = entries::search(&rows, args.text.as_deref(), kind, args.after.as_ref());
             let (found, more) = found?;
@@ -372,6 +374,18 @@ impl EntryHandlers for Compendium {
                     revision: activated.revision.0,
                 },
                 Acted::Asked(card) => EntryActivateAnswer::Asked { card },
+            })
+        })
+    }
+
+    fn deactivate(
+        &self,
+        call: Admitted<EntryDeactivate>,
+    ) -> BoxFuture<'_, Result<EntryDeactivateAnswer, Refusal>> {
+        Box::pin(async move {
+            Ok(match self.entries().deactivate(call).await? {
+                Acted::Done(entry) => EntryDeactivateAnswer::Deactivated { entry },
+                Acted::Asked(card) => EntryDeactivateAnswer::Asked { card },
             })
         })
     }
