@@ -227,15 +227,21 @@ held.ask = (message) => new Promise((resolve) => {
   held.port.addEventListener("message", hears);
   held.say({ ...message, id });
 });
-const waits = setInterval(async () => {
-  if (held.epoch === undefined || navigator.userActivation.isActive) return;
-  clearInterval(waits);
-  const legacy = document.execCommand("copy");
-  const clipboard = typeof navigator.clipboard?.writeText === "function"
-    ? await navigator.clipboard.writeText("test").then(() => "wrote", (why) => why.name)
-    : "unavailable";
-  held.clipboard = { legacy, clipboard };
-}, 20);
+held.clipboard = new Promise((resolve, reject) => {
+  const waits = setInterval(async () => {
+    if (held.epoch === undefined || navigator.userActivation?.isActive) return;
+    clearInterval(waits);
+    try {
+      const legacy = document.execCommand("copy");
+      const clipboard = typeof navigator.clipboard?.writeText === "function"
+        ? await navigator.clipboard.writeText("test").then(() => "wrote", (why) => why.name)
+        : "unavailable";
+      resolve({ legacy, clipboard });
+    } catch (why) {
+      reject(why);
+    }
+  }, 20);
+});
 held.reach = (name) => globalThis[name];
 `;
 
@@ -247,15 +253,15 @@ held.reach = (name) => globalThis[name];
  */
 async function hostile() {
   await enter();
-  await page.waitFor(APP, "the package with the port in its hands", () => globalThis.hostile?.epoch !== undefined);
   const sent = () => home.heard.map((text) => JSON.parse(text));
+  await until("the application following its thread", () => sent().some(({ t, stream }) => t === "sub" && stream === "thread.events"));
+  await page.waitFor(APP, "the package with the port in its hands", () => globalThis.hostile?.epoch !== undefined);
   // The control: what the session may do, it may do. This is the stated limit of what a hostile package is held to.
   const may = await page.call(APP, () => hostile.ask({ t: "op", op: "thread.list", args: {}, idem: "h0" }));
   assert.ok(may.ok?.threads);
   step("the control: a hostile package that took the port is answered what the session may read");
 
-  // A write without a gesture is refused where the engine exposes the API.
-  await page.waitFor(APP, "the clipboard check outside a gesture", () => hostile.clipboard !== undefined);
+  // Await once in the page so repeated Playwright evaluations cannot keep activation alive.
   const { legacy, clipboard } = await page.call(APP, () => hostile.clipboard);
   assert.equal(legacy, false);
   assert.ok(clipboard === "NotAllowedError" || clipboard === "unavailable", `clipboard write answered ${clipboard}`);
