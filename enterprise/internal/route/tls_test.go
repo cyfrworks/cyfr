@@ -237,7 +237,7 @@ func ends(t *testing.T, certificates Certificates, answer func(net.Conn, *bufio.
 		}
 	}()
 	log = new(syncBuffer)
-	server := NewServer(home, slog.New(slog.NewJSONHandler(log, nil)), certificates)
+	server := NewServer(home, slog.New(slog.NewJSONHandler(log, nil)), certificates, new(Seen))
 	outside, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

@@ -6,7 +6,8 @@
 //
 //	cyfr-hostd serve --directory URL [...]   serves the homes: serve --help
 //	cyfr-hostd home ...                      has something done with one
-//	cyfr-hostd node ...                      or with all of them: --help
+//	cyfr-hostd node ...                      or with all of them: help
+//	cyfr-hostd version                       says which cyfr-hostd it is
 //
 // It serves its homes' names by one of two modes. Behind a proxy it listens
 // over plain HTTP, at an address of this machine alone, for the operator's
@@ -37,10 +38,42 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"runtime"
+	"runtime/debug"
+	"slices"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
 )
+
+// version is the release this cyfr-hostd is of, as whoever builds it for one
+// says (-ldflags "-X main.version=..."), and empty where it is of none.
+var version string
+
+// which is what `cyfr-hostd version` prints: the release, the commit where
+// the build knows it, and what it was built by and for.
+func which() string {
+	release, built := version, runtime.Version()+", "+runtime.GOOS+"/"+runtime.GOARCH
+	if release == "" {
+		release = "of no release"
+	}
+	if info, read := debug.ReadBuildInfo(); read {
+		for _, one := range info.Settings {
+			if one.Key == "vcs.revision" {
+				built = "commit " + one.Value + ", " + built
+			}
+		}
+	}
+	return "cyfr-hostd " + release + " (" + built + ")"
+}
+
+// atTerminal is whether somebody types what the file reads.
+func atTerminal(file *os.File) bool {
+	_, err := unix.IoctlGetTermios(int(file.Fd()), unix.TCGETS)
+	return err == nil
+}
 
 func main() {
 	// What Go's libraries write by themselves may have in it what a request
@@ -54,19 +87,35 @@ func main() {
 func run(args []string, oneUser bool) int {
 	told, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	if len(args) > 0 && args[0] == "serve" {
+	switch {
+	case len(args) > 0 && args[0] == "serve":
 		return serves(told, args[1:], oneUser)
-	}
-	command, root, err := operator.Read(args)
-	if errors.Is(err, flag.ErrHelp) {
-		fmt.Print(operator.Usage)
+	case slices.Equal(args, []string{"help", "serve"}):
+		return serves(told, []string{"--help"}, oneUser)
+	case len(args) > 0 && (args[0] == "version" || args[0] == "--version"):
+		if len(args) > 1 {
+			fmt.Fprint(os.Stderr, operator.Misuse(errors.New("`version` is followed by nothing")).Err)
+			return operator.Misused
+		}
+		fmt.Println(which())
 		return operator.Done
 	}
+	command, root, err := operator.Read(args)
+	if help := operator.Help(""); errors.As(err, &help) {
+		fmt.Print(help)
+		return operator.Done
+	}
+	if err == nil {
+		err = command.Confirmed(atTerminal(os.Stdin), os.Stdin, os.Stderr)
+	}
 	var answer operator.Answer
-	if err != nil {
-		answer = operator.Misuse(err)
-	} else {
+	switch {
+	case err == nil:
 		answer = commands(told, root, command, oneUser)
+	case errors.Is(err, operator.ErrNotMeant):
+		answer = operator.Refusal(err)
+	default:
+		answer = operator.Misuse(err)
 	}
 	fmt.Print(answer.Out)
 	fmt.Fprint(os.Stderr, answer.Err)
@@ -76,6 +125,7 @@ func run(args []string, oneUser bool) int {
 func serves(told context.Context, args []string, oneUser bool) int {
 	o, err := read(args, os.Stderr)
 	if errors.Is(err, flag.ErrHelp) {
+		fmt.Print(explains())
 		return operator.Done
 	}
 	if err != nil {

@@ -204,7 +204,7 @@ func StartIn(t testing.TB, in string, count int, change func(*homes.Config, *hom
 		t.Fatal(err)
 	}
 	n.Address = listener.Addr().String()
-	n.server = route.NewServer(n.Node, log, nil)
+	n.server = route.NewServer(n.Node, log, nil, new(route.Seen))
 	go func() { _ = n.server.Serve(listener) }()
 	t.Cleanup(n.Halt)
 	return n

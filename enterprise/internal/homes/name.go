@@ -13,10 +13,20 @@ import (
 	"strings"
 )
 
-var label = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+var (
+	label = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	// number is a label that a browser reads as a number, and a name that ends
+	// with one as an address.
+	number = regexp.MustCompile(`^([0-9]+|0x[0-9a-f]*)$`)
+	isID   = regexp.MustCompile(`^[a-z2-7]{16}$`)
+)
 
-// IsName is whether a home may have the hostname, which is written as a
-// browser says it: in lower case, with no port and no dot at its end.
+// IsID is whether the text is written as a home's id is: 16 characters, each
+// a letter in lower case or a digit from 2 to 7.
+func IsID(text string) bool { return isID.MatchString(text) }
+
+// IsName is whether the text is written as a hostname is, as a browser says
+// it: in lower case, with no port and no dot at its end.
 func IsName(host string) bool {
 	if len(host) > 253 {
 		return false
@@ -27,6 +37,29 @@ func IsName(host string) bool {
 		}
 	}
 	return true
+}
+
+// NewName fails unless a new home may have the hostname, and says which rule
+// it breaks. It is one that others reach the machine by and a certificate is
+// made for: written as a name, of two parts or more, which is no address of
+// a machine and neither localhost nor under it.
+func NewName(host string) error {
+	last := host[strings.LastIndex(host, ".")+1:]
+	switch {
+	case host == "":
+		return errors.New("a home's name is not empty")
+	case host != strings.ToLower(host):
+		return fmt.Errorf("a home's name is in lower case, and %q is not", host)
+	case !IsName(host):
+		return fmt.Errorf("a home's name is of letters, digits and hyphens between its dots, 63 of them at the most and 253 in all, and %q is not", host)
+	case number.MatchString(last):
+		return fmt.Errorf("a home's name is no IP address, nor ends with a number as one does, and %q does", host)
+	case host == "localhost" || last == "localhost":
+		return fmt.Errorf("a home's name is neither localhost nor under it, which is this machine to itself alone, and %q is", host)
+	case !strings.Contains(host, "."):
+		return fmt.Errorf("a home's name has a dot in it, as home.example has, and %q has none", host)
+	}
+	return nil
 }
 
 // newID draws the id of a new home: 16 characters of lower-case base32.

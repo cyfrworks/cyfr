@@ -55,12 +55,22 @@ type hosting struct {
 	loci  *locus.Loci
 	ends  sync.Once
 	ended error
+	// awake is how many homes had a process as the node was first told to
+	// stop, whoever told it.
+	stops sync.Once
+	awake int
+	// directory is whether the account directory answers, and seen what came
+	// for no home: both are of a node that serves, and nil of a command's.
+	directory *directory
+	seen      *route.Seen
+	// told is the account directory that every home is told of.
+	told string
 }
 
 // opens is the homes under the root, once nothing is left running of them.
 // alone is an operator's command, and not a node that serves.
 func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *hosting, err error) {
-	h := new(hosting)
+	h := &hosting{told: o.host.Directory}
 	if h.rows, err = store.New(databaseOf(o.root)); err != nil {
 		return nil, err
 	}
@@ -153,6 +163,18 @@ func (h *hosting) Remove(ctx context.Context, id string) error {
 	return h.made.Forget()
 }
 
+// Status is what the node says of itself: whether it serves, its homes by
+// the state each is in, and, of one that serves, whether the account
+// directory answers it and how much came for no home.
+func (h *hosting) Status() operator.Status {
+	is := operator.Status{Serving: h.Serves(), Directory: operator.Directory{URL: h.told}}
+	is.States, is.Reported = h.States()
+	if h.directory != nil {
+		is.Directory, is.Unknown = h.directory.said(), h.seen.Unknown.Load()
+	}
+	return is
+}
+
 // settleWithin is how long the homes' Loci have to end once every home has:
 // as long as one of them may take, and a while.
 const settleWithin = time.Minute
@@ -160,6 +182,10 @@ const settleWithin = time.Minute
 // Stop stops the node, and ends every home's Locus once the homes have. One
 // that is there still is an error each time: the next node finds it.
 func (h *hosting) Stop(ctx context.Context) error {
+	h.stops.Do(func() {
+		in, _ := h.States()
+		h.awake = in[store.Waking] + in[store.Open] + in[store.Draining]
+	})
 	err := h.Node.Stop(ctx)
 	h.ends.Do(func() {
 		within, done := context.WithTimeout(ctx, settleWithin)
@@ -205,13 +231,15 @@ func serve(told context.Context, o options, says *slog.Logger, listening func(ne
 	defer commands.Close()
 	told, stop := context.WithCancel(told)
 	defer stop()
+	h.directory, h.seen = newDirectory(o.host.Directory, says), new(route.Seen)
 	service := &operator.Service{Node: h, Database: databaseOf(o.root), Log: says, Stopped: stop}
 	listener, err := net.Listen("tcp", o.listen)
 	if err != nil {
 		return errors.Join(err, h.Stop(context.Background()))
 	}
 	go service.Serve(commands)
-	server := route.NewServer(h, says, certificates)
+	go h.directory.watch(told)
+	server := route.NewServer(h, says, certificates, h.seen)
 	served := make(chan error, 1)
 	go func() { served <- route.Serve(server, listener) }()
 	listening(listener.Addr())
@@ -229,6 +257,10 @@ func serve(told context.Context, o options, says *slog.Logger, listening func(ne
 	defer done()
 	if server.Shutdown(within) != nil {
 		_ = server.Close()
+	}
+	if err == nil {
+		// How many requests came for no home, and never for which names.
+		says.Info("stopped", "homes_closed", h.awake, "unknown_host_requests", h.seen.Unknown.Load())
 	}
 	return err
 }
@@ -278,7 +310,12 @@ func alone(ctx context.Context, root string, c operator.Command, oneUser bool) (
 	if err != nil {
 		return operator.Answer{}, err
 	}
-	answer := operator.Run(ctx, h, databaseOf(root), c)
+	answer, of := operator.Run(ctx, h, databaseOf(root), c)
+	// What is done to a home while no cyfr-hostd serves is written down where
+	// its operator has it: as that one writes it, and beside the answer.
+	if c.Changes() {
+		operator.Record(slog.New(slog.NewJSONHandler(os.Stderr, nil)), c, of, answer.Exit)
+	}
 	// What was done is, and is answered, whatever else goes wrong: a link is
 	// made once. That a Locus of a home's is there still is what is wrong of
 	// ending the node, and of nothing else that is asked for.

@@ -272,11 +272,21 @@ func types(t *testing.T, root string, args ...string) (out, said string, exit in
 	return stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()
 }
 
-// does is types, of a command that is done.
+// beside is what a command says beside what it prints, where it is done: the
+// line that writes it down, where no cyfr-hostd serves that would, and what
+// it tells its operator of what cannot be undone.
+var beside = []string{`"msg":"command"`, "cyfr-hostd: a barred home leaves by", "cyfr-hostd: whoever opens this link administers"}
+
+// does is types, of a command that is done, and that says nothing else.
 func does(t *testing.T, root string, args ...string) string {
 	t.Helper()
 	out, said, exit := types(t, root, args...)
-	if exit != operator.Done || said != "" {
+	for line := range strings.Lines(said) {
+		if !slices.ContainsFunc(beside, func(known string) bool { return strings.Contains(line, known) }) {
+			t.Errorf("%q said %s", args, line)
+		}
+	}
+	if exit != operator.Done {
 		t.Errorf("%q ended with %d: %s", args, exit, said)
 	}
 	return out
@@ -369,8 +379,12 @@ func TestAnOperatorManagesHomesThatAreServed(t *testing.T) {
 	if list := does(t, root, "home", "list"); !strings.Contains(list, id+"  home.example  open") {
 		t.Errorf("it lists\n%s", list)
 	}
-	if _, said, exit := types(t, root, "home", "remove", id); exit != operator.NotDone || !strings.Contains(said, "not closed") {
-		t.Errorf("one that is open is removed with %d: %s", exit, said)
+	// Nobody deletes it who does not say that it is meant.
+	if out, said, exit := types(t, root, "home", "remove", id); exit != operator.Misused || !strings.Contains(said, "--yes") || out != "" {
+		t.Errorf("it is removed with %d, %q: %s", exit, out, said)
+	}
+	if is, status := d.ask("home.example"); status != http.StatusOK || is.Home != id {
+		t.Errorf("it answered %d, %+v", status, is)
 	}
 	if _, said, exit := types(t, root, "home", "create", "--address", "https://home.example"); exit != operator.NotDone || !strings.Contains(said, "another home has") {
 		t.Errorf("another at its name is made with %d: %s", exit, said)
@@ -388,8 +402,15 @@ func TestAnOperatorManagesHomesThatAreServed(t *testing.T) {
 	if err := json.Unmarshal([]byte(does(t, root, "home", "list", "--json")), &listed); err != nil || len(listed) != 2 || !listed[1].Reported || listed[0].Reported {
 		t.Errorf("it lists %+v, %v", listed, err)
 	}
-	does(t, root, "home", "close", id)
-	does(t, root, "home", "remove", id)
+	if out := does(t, root, "home", "close", id); out != "closed "+id+" home.example\n" {
+		t.Errorf("it printed %q", out)
+	}
+	// One that is open is closed for it, and what was removed is said.
+	open, _ := d.ask("home.example")
+	if out := does(t, root, "home", "remove", id, "--yes"); out != "removed "+id+" home.example\n" {
+		t.Errorf("it printed %q", out)
+	}
+	gone(t, open.PID)
 	if _, status := d.ask("home.example"); status != http.StatusMisdirectedRequest {
 		t.Errorf("one that is removed answers %d", status)
 	}
@@ -445,7 +466,7 @@ func TestAnOperatorManagesHomesThatNobodyServes(t *testing.T) {
 			t.Errorf("it is of %+v", one)
 		}
 	}
-	does(t, root, "home", "remove", other)
+	does(t, root, "home", "remove", other, "--yes")
 	if list := does(t, root, "home", "list"); strings.Contains(list, "other.example") || !strings.Contains(list, "home.example") {
 		t.Errorf("it lists\n%s", list)
 	}
@@ -626,7 +647,7 @@ func TestWhatAHomeHadOfALocusIsKnownAfterARestore(t *testing.T) {
 	parts()
 	d = must(t, root, with[:2]...)
 	creates(t, root, "never.example")
-	does(t, root, "home", "remove", id)
+	does(t, root, "home", "remove", id, "--yes")
 	if networks, volumes := engine.Kept(); networks != 0 || volumes != 0 {
 		t.Errorf("there are %d networks and %d volumes", networks, volumes)
 	}
@@ -645,14 +666,14 @@ func TestALeaseThatMayStandOutlivesTheDaemon(t *testing.T) {
 	if _, status := d.ask("home.example"); status != http.StatusServiceUnavailable {
 		t.Errorf("it answered %d", status)
 	}
-	refuses(t, root, "lease", "home", "remove", id)
+	refuses(t, root, "lease", "home", "remove", id, "--yes")
 	d.ends(d.terminate)
-	refuses(t, root, "lease", "home", "remove", id)
+	refuses(t, root, "lease", "home", "remove", id, "--yes")
 	d = must(t, root)
-	refuses(t, root, "lease", "home", "remove", id)
+	refuses(t, root, "lease", "home", "remove", id, "--yes")
 	plant(t, row, "end rolled_back")
 	refuses(t, root, "78", "home", "open", id)
-	refuses(t, root, "lease", "home", "remove", id)
+	refuses(t, root, "lease", "home", "remove", id, "--yes")
 	d.ends(d.terminate)
 }
 
@@ -960,7 +981,7 @@ func TestEachHomeHasALocusWhereTheNodeHasAnImage(t *testing.T) {
 	refuses(t, root, "Locus", "node", "parts")
 	refuses(t, root, "were not ended", "node", "stop")
 	engine.Fail("GET /containers/json", 0)
-	does(t, root, "home", "remove", id)
+	does(t, root, "home", "remove", id, "--yes")
 	if networks, volumes := engine.Kept(); networks != 0 || volumes != 0 || len(engine.Containers()) != 0 {
 		t.Errorf("there are %d networks and %d volumes, and %v", networks, volumes, engine.Containers())
 	}
@@ -998,7 +1019,7 @@ func TestWhatAHomeHasOfALocusIsFoundHoweverTheNodeIsStarted(t *testing.T) {
 		}
 	}
 	for _, id := range []string{never, before, id} {
-		does(t, root, "home", "remove", id)
+		does(t, root, "home", "remove", id, "--yes")
 	}
 	if networks, volumes := engine.Kept(); networks != 0 || volumes != 0 {
 		t.Errorf("there are %d networks and %d volumes", networks, volumes)
@@ -1158,12 +1179,12 @@ func TestAHomesCertificateGoesWithIt(t *testing.T) {
 		id, _ := creates(t, root, host)
 		ids, gones = append(ids, id), append(gones, keep(host))
 	}
-	does(t, root, "home", "remove", ids[0])
+	does(t, root, "home", "remove", ids[0], "--yes")
 	if !gones[0]() || gones[1]() {
 		t.Error("it was served, and its certificate is not gone alone")
 	}
 	d.ends(d.terminate)
-	does(t, root, "home", "remove", ids[1])
+	does(t, root, "home", "remove", ids[1], "--yes")
 	if !gones[1]() {
 		t.Error("it was not served, and its certificate is there still")
 	}
@@ -1171,7 +1192,7 @@ func TestAHomesCertificateGoesWithIt(t *testing.T) {
 	d = must(t, root)
 	third, _ := creates(t, root, "third.example")
 	left := keep("third.example")
-	does(t, root, "home", "remove", third)
+	does(t, root, "home", "remove", third, "--yes")
 	if !left() {
 		t.Error("it was served behind a proxy, and its certificate is there still")
 	}

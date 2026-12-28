@@ -1,5 +1,5 @@
 {
-  "comment": "SPDX-License-Identifier: FSL-1.1-Apache-2.0. Copyright 2026 CYFR Works Inc. What an operator types after `cyfr-hostd`, and what comes of it: every command, its flags, what it prints and how it ends. A home's id, its link and the folders are the fixture's own. CYFR_PIN=1 go test ./internal/operator/ writes it anew.",
+  "comment": "SPDX-License-Identifier: FSL-1.1-Apache-2.0. Copyright 2026 CYFR Works Inc. What an operator types after `cyfr-hostd` where no terminal asks anything, and what comes of it: every command, its flags, what it prints and how it ends. A home's id, its link and the folders are the fixture's own. CYFR_PIN=1 go test ./internal/operator/ writes it anew.",
   "cases": [
     {
       "why": "a new home, and the link that sets it up",
@@ -23,7 +23,7 @@
       ],
       "exit": 1,
       "stdout": "",
-      "stderr": "cyfr-hostd: taken.example: another home has its name\n"
+      "stderr": "cyfr-hostd: taken.example: another home has this name\n"
     },
     {
       "why": "a home that is made and has no link yet",
@@ -38,7 +38,7 @@
       "stderr": "cyfr-hostd: the home is made, and no link that sets it up: its files are damaged; and it cannot be opened: ask for one by `cyfr-hostd home setup-link qrstuvwxyz234567`\n"
     },
     {
-      "why": "a new link",
+      "why": "a new link, and who it is for",
       "args": [
         "home",
         "setup-link",
@@ -46,7 +46,18 @@
       ],
       "exit": 0,
       "stdout": "CYFR_SETUP_LINK=https://home.example/setup#secret\n",
-      "stderr": ""
+      "stderr": "cyfr-hostd: whoever opens this link administers the home abcdefghijklmnop (home.example): give it to them alone. The link before it is void\n"
+    },
+    {
+      "why": "the same, of a home by its hostname",
+      "args": [
+        "home",
+        "setup-link",
+        "home.example"
+      ],
+      "exit": 0,
+      "stdout": "CYFR_SETUP_LINK=https://home.example/setup#secret\n",
+      "stderr": "cyfr-hostd: whoever opens this link administers the home abcdefghijklmnop (home.example): give it to them alone. The link before it is void\n"
     },
     {
       "why": "a link the home does not make",
@@ -67,7 +78,18 @@
         "abcdefghijklmnop"
       ],
       "exit": 0,
-      "stdout": "",
+      "stdout": "opened abcdefghijklmnop home.example\n",
+      "stderr": ""
+    },
+    {
+      "why": "by its hostname",
+      "args": [
+        "home",
+        "open",
+        "home.example"
+      ],
+      "exit": 0,
+      "stdout": "opened abcdefghijklmnop home.example\n",
       "stderr": ""
     },
     {
@@ -82,6 +104,28 @@
       "stderr": "cyfr-hostd: its files are damaged; and it cannot be opened\n"
     },
     {
+      "why": "an id no home has",
+      "args": [
+        "home",
+        "open",
+        "aaaaaaaaaaaaaaaa"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "cyfr-hostd: no home has this id\n"
+    },
+    {
+      "why": "a hostname no home has",
+      "args": [
+        "home",
+        "open",
+        "nobody.example"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "cyfr-hostd: no home has this name\n"
+    },
+    {
       "why": "a home is closed",
       "args": [
         "home",
@@ -89,7 +133,20 @@
         "abcdefghijklmnop"
       ],
       "exit": 0,
-      "stdout": "",
+      "stdout": "closed abcdefghijklmnop home.example\n",
+      "stderr": ""
+    },
+    {
+      "why": "by its hostname, the option first",
+      "args": [
+        "home",
+        "close",
+        "--root",
+        "/srv/cyfr",
+        "home.example"
+      ],
+      "exit": 0,
+      "stdout": "closed abcdefghijklmnop home.example\n",
       "stderr": ""
     },
     {
@@ -104,22 +161,47 @@
       "stderr": "cyfr-hostd: its files are damaged; and it cannot be opened\n"
     },
     {
-      "why": "a home is removed",
+      "why": "a home is removed, by a program that says it is meant",
+      "args": [
+        "home",
+        "remove",
+        "abcdefghijklmnop",
+        "--yes"
+      ],
+      "exit": 0,
+      "stdout": "removed abcdefghijklmnop home.example\n",
+      "stderr": ""
+    },
+    {
+      "why": "by its hostname",
+      "args": [
+        "home",
+        "remove",
+        "--yes",
+        "home.example"
+      ],
+      "exit": 0,
+      "stdout": "removed abcdefghijklmnop home.example\n",
+      "stderr": ""
+    },
+    {
+      "why": "one that is not, where nobody says it is meant and no terminal asks",
       "args": [
         "home",
         "remove",
         "abcdefghijklmnop"
       ],
-      "exit": 0,
+      "exit": 64,
       "stdout": "",
-      "stderr": ""
+      "stderr": "cyfr-hostd: `home remove` deletes the home and all it has: --yes says that it is meant, where no terminal asks\nusage: cyfr-hostd home remove HOME [--yes] [--root FOLDER]\n"
     },
     {
       "why": "one that cannot be",
       "args": [
         "home",
         "remove",
-        "qrstuvwxyz234567"
+        "qrstuvwxyz234567",
+        "--yes"
       ],
       "exit": 1,
       "stdout": "",
@@ -147,30 +229,63 @@
       "stderr": ""
     },
     {
+      "why": "how the node stands",
+      "args": [
+        "node",
+        "status"
+      ],
+      "exit": 0,
+      "stdout": "CYFR-HOSTD             serving\nHOMES                  2: 1 closed, 1 open (1 reported)\nDIRECTORY              https://accounts.example answers, since 2027-01-01T00:00:00Z\nUNKNOWN-HOST REQUESTS  7\n",
+      "stderr": ""
+    },
+    {
+      "why": "the same, for a program",
+      "args": [
+        "node",
+        "status",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"serving\": true,\n  \"homes\": {\n    \"barred\": 0,\n    \"closed\": 1,\n    \"draining\": 0,\n    \"moving\": 0,\n    \"open\": 1,\n    \"removed\": 0,\n    \"waking\": 0\n  },\n  \"reported\": 1,\n  \"directory\": {\n    \"url\": \"https://accounts.example\",\n    \"answers\": true,\n    \"since\": 1798761600000\n  },\n  \"unknown_host_requests\": 7\n}\n",
+      "stderr": ""
+    },
+    {
       "why": "the node ends",
       "args": [
         "node",
         "stop"
       ],
       "exit": 0,
-      "stdout": "",
+      "stdout": "stopped: every home is closed, and the cyfr-hostd that served them ends\n",
       "stderr": ""
     },
     {
-      "why": "every home is held",
+      "why": "every home is held, and what that comes to",
       "args": [
         "node",
         "bar"
       ],
       "exit": 0,
       "stdout": "",
-      "stderr": ""
+      "stderr": "cyfr-hostd: a barred home leaves by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again\n"
+    },
+    {
+      "why": "one is, by its hostname",
+      "args": [
+        "node",
+        "bar",
+        "home.example"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": "cyfr-hostd: a barred home leaves by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again\n"
     },
     {
       "why": "one is, and another is not",
       "args": [
         "node",
         "bar",
+        "abcdefghijklmnop",
         "qrstuvwxyz234567"
       ],
       "exit": 1,
@@ -178,11 +293,34 @@
       "stderr": "cyfr-hostd: its files are damaged; and it cannot be opened\n"
     },
     {
+      "why": "one that no home is",
+      "args": [
+        "node",
+        "bar",
+        "abcdefghijklmnop",
+        "nobody.example"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "cyfr-hostd: nobody.example: no home has this name\n"
+    },
+    {
       "why": "the restore of one is declared",
       "args": [
         "node",
         "unbar",
         "abcdefghijklmnop"
+      ],
+      "exit": 0,
+      "stdout": "CYFR_RESTORE_ID=abcdefghijklmnop:rst_one\nCYFR_RESTORE_DECLARED=1\n",
+      "stderr": ""
+    },
+    {
+      "why": "of one by its hostname",
+      "args": [
+        "node",
+        "unbar",
+        "home.example"
       ],
       "exit": 0,
       "stdout": "CYFR_RESTORE_ID=abcdefghijklmnop:rst_one\nCYFR_RESTORE_DECLARED=1\n",
@@ -217,7 +355,7 @@
         "parts"
       ],
       "exit": 0,
-      "stdout": "HOME              PART      PATH\n-                 database  /var/lib/cyfr-hostd/hostd.db\nabcdefghijklmnop  home      /srv/homes/one/home\nabcdefghijklmnop  teller    /srv/homes/one/teller\nabcdefghijklmnop  programs  /srv/volumes/one\nqrstuvwxyz234567  home      /srv/homes/two/home\nqrstuvwxyz234567  teller    /srv/homes/two/teller\n",
+      "stdout": "HOME              HOST             PART      PATH\n-                 -                database  /var/lib/cyfr-hostd/hostd.db\nabcdefghijklmnop  home.example     home      /srv/homes/one/home\nabcdefghijklmnop  home.example     teller    /srv/homes/one/teller\nabcdefghijklmnop  home.example     programs  /srv/volumes/one\nqrstuvwxyz234567  refuses.example  home      /srv/homes/two/home\nqrstuvwxyz234567  refuses.example  teller    /srv/homes/two/teller\n",
       "stderr": ""
     },
     {
@@ -237,15 +375,319 @@
         "--help"
       ],
       "exit": 0,
-      "stdout": "usage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link ID                   print a new link that sets the home up; the last one is void\n  home open ID                         open the home, whatever closed it\n  home close ID                        close the home until it is asked for or due\n  home remove ID                       delete a closed home and all it has\n  home list [--json]                   print every home, its state, its size and when it is due\n\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [ID ...]                    hold every home, or these, for a restore\n  node unbar [ID ...]                  declare the restore of every home that is held, or of these\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve ...                            serve the homes: see cyfr-hostd serve --help\n",
+      "stdout": "usage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link HOME                 print a new link that sets the home up; whoever opens it administers the home\n  home open HOME                       open the home, whatever closed it, unless it is barred\n  home close HOME                      close the home until it is asked for or due\n  home remove HOME [--yes]             delete the home and all it has\n  home list [--json]                   print every home, its state, its size and when it wakes next\n\n  node status [--json]                 print whether a cyfr-hostd serves, the homes by state and whether the account directory answers\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [HOME ...]                  hold every home, or these, for a restore\n  node unbar [HOME ...]                declare the restore of every home that is held, or of these: it signs everybody out\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve --directory URL [...]          serve the homes: `cyfr-hostd serve --help` says how\n  version                              print which cyfr-hostd this is\n  help [COMMAND]                       print this, or what one command does\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n`cyfr-hostd COMMAND --help` says more of one command.\n",
       "stderr": ""
+    },
+    {
+      "why": "the same, by its word",
+      "args": [
+        "help"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link HOME                 print a new link that sets the home up; whoever opens it administers the home\n  home open HOME                       open the home, whatever closed it, unless it is barred\n  home close HOME                      close the home until it is asked for or due\n  home remove HOME [--yes]             delete the home and all it has\n  home list [--json]                   print every home, its state, its size and when it wakes next\n\n  node status [--json]                 print whether a cyfr-hostd serves, the homes by state and whether the account directory answers\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [HOME ...]                  hold every home, or these, for a restore\n  node unbar [HOME ...]                declare the restore of every home that is held, or of these: it signs everybody out\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve --directory URL [...]          serve the homes: `cyfr-hostd serve --help` says how\n  version                              print which cyfr-hostd this is\n  help [COMMAND]                       print this, or what one command does\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n`cyfr-hostd COMMAND --help` says more of one command.\n",
+      "stderr": ""
+    },
+    {
+      "why": "what follows `home`",
+      "args": [
+        "home",
+        "--help"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd home <create|setup-link|open|close|remove|list> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link HOME                 print a new link that sets the home up; whoever opens it administers the home\n  home open HOME                       open the home, whatever closed it, unless it is barred\n  home close HOME                      close the home until it is asked for or due\n  home remove HOME [--yes]             delete the home and all it has\n  home list [--json]                   print every home, its state, its size and when it wakes next\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n`cyfr-hostd home COMMAND --help` says more of one command.\n",
+      "stderr": ""
+    },
+    {
+      "why": "the same, by its word",
+      "args": [
+        "help",
+        "home"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd home <create|setup-link|open|close|remove|list> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link HOME                 print a new link that sets the home up; whoever opens it administers the home\n  home open HOME                       open the home, whatever closed it, unless it is barred\n  home close HOME                      close the home until it is asked for or due\n  home remove HOME [--yes]             delete the home and all it has\n  home list [--json]                   print every home, its state, its size and when it wakes next\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n`cyfr-hostd home COMMAND --help` says more of one command.\n",
+      "stderr": ""
+    },
+    {
+      "why": "what follows `node`",
+      "args": [
+        "help",
+        "node"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd node <status|stop|bar|unbar|parts> [--root FOLDER]\n\n  node status [--json]                 print whether a cyfr-hostd serves, the homes by state and whether the account directory answers\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [HOME ...]                  hold every home, or these, for a restore\n  node unbar [HOME ...]                declare the restore of every home that is held, or of these: it signs everybody out\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n`cyfr-hostd node COMMAND --help` says more of one command.\n",
+      "stderr": ""
+    },
+    {
+      "why": "what `home create` does",
+      "args": [
+        "home",
+        "create",
+        "--help"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd home create --address https://NAME [--root FOLDER]\n\nMakes a new home at the name, closed, and prints its id (CYFR_HOME_ID=) and\na link that sets it up (CYFR_SETUP_LINK=). Whoever opens the link first is the\nhome's first person and administers it: give it to them alone.\n\nNAME is the hostname the home is reached at, in lower case, with no port and\nno path after it. It has a dot in it, is no IP address, and is neither\nlocalhost nor under it. No two homes have one name.\n\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "the same, by its word",
+      "args": [
+        "help",
+        "home",
+        "create"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd home create --address https://NAME [--root FOLDER]\n\nMakes a new home at the name, closed, and prints its id (CYFR_HOME_ID=) and\na link that sets it up (CYFR_SETUP_LINK=). Whoever opens the link first is the\nhome's first person and administers it: give it to them alone.\n\nNAME is the hostname the home is reached at, in lower case, with no port and\nno path after it. It has a dot in it, is no IP address, and is neither\nlocalhost nor under it. No two homes have one name.\n\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "what `home setup-link` does",
+      "args": [
+        "home",
+        "setup-link",
+        "--help"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd home setup-link HOME [--root FOLDER]\n\nPrints a new link that sets the home up (CYFR_SETUP_LINK=). With it the\nlink before is void. Whoever opens the link administers the home, also where\nthe home has people already: it is printed once and kept nowhere, so give it\nto them alone.\n\nThe home is closed while the link is made, and opens again as it is asked\nfor. A home whose restore was declared opens once before its link is made,\nwhich takes a cyfr-hostd that serves the homes: start it first. A barred home\nhas no link: `node unbar` ends that.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "the same, by its word",
+      "args": [
+        "help",
+        "home",
+        "setup-link"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd home setup-link HOME [--root FOLDER]\n\nPrints a new link that sets the home up (CYFR_SETUP_LINK=). With it the\nlink before is void. Whoever opens the link administers the home, also where\nthe home has people already: it is printed once and kept nowhere, so give it\nto them alone.\n\nThe home is closed while the link is made, and opens again as it is asked\nfor. A home whose restore was declared opens once before its link is made,\nwhich takes a cyfr-hostd that serves the homes: start it first. A barred home\nhas no link: `node unbar` ends that.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "what `home open` does",
+      "args": [
+        "home",
+        "open",
+        "--help"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd home open HOME [--root FOLDER]\n\nOpens the home and answers once it is open, whatever it ended with before.\nA home that is reported, which stays shut after a fault until its operator\nhas seen to it, is released by this. Where the home does not open, why is\nsaid. It takes a cyfr-hostd that serves the homes.\n\nA barred home is not opened: `node unbar` ends that.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "the same, by its word",
+      "args": [
+        "help",
+        "home",
+        "open"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd home open HOME [--root FOLDER]\n\nOpens the home and answers once it is open, whatever it ended with before.\nA home that is reported, which stays shut after a fault until its operator\nhas seen to it, is released by this. Where the home does not open, why is\nsaid. It takes a cyfr-hostd that serves the homes.\n\nA barred home is not opened: `node unbar` ends that.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "what `home close` does",
+      "args": [
+        "home",
+        "close",
+        "--help"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd home close HOME [--root FOLDER]\n\nDrains the home and answers once no process of it is left. The next request\nfor its name opens it again, and so does work of its own that is due: `home list`\nshows when.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "the same, by its word",
+      "args": [
+        "help",
+        "home",
+        "close"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd home close HOME [--root FOLDER]\n\nDrains the home and answers once no process of it is left. The next request\nfor its name opens it again, and so does work of its own that is due: `home list`\nshows when.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "what `home remove` does",
+      "args": [
+        "home",
+        "remove",
+        "--help"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd home remove HOME [--yes] [--root FOLDER]\n\nDeletes the home with all it has: its folders, what its programs kept, its\nusers and its certificate. Nothing but a snapshot brings it back. A home that\nis open is closed for it first.\n\nAt a terminal it asks for the home's hostname before anything is deleted.\n--yes is that answer where a program asks, and without either nothing is\nremoved. It prints the id and the hostname of the home it removed.\n\nA barred home is not removed: `node unbar` ends that.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "the same, by its word",
+      "args": [
+        "help",
+        "home",
+        "remove"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd home remove HOME [--yes] [--root FOLDER]\n\nDeletes the home with all it has: its folders, what its programs kept, its\nusers and its certificate. Nothing but a snapshot brings it back. A home that\nis open is closed for it first.\n\nAt a terminal it asks for the home's hostname before anything is deleted.\n--yes is that answer where a program asks, and without either nothing is\nremoved. It prints the id and the hostname of the home it removed.\n\nA barred home is not removed: `node unbar` ends that.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "what `home list` does",
+      "args": [
+        "home",
+        "list",
+        "--help"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd home list [--json] [--root FOLDER]\n\nPrints every home by its hostname: its id, its state, what its folders hold\non the disk, and when it wakes next.\n\nSTATE is closed, waking, open, draining, barred (held for a restore), moving,\nor removed (not all of it is gone yet: `home remove` takes the rest away).\n\"reported\" beside it is a home that ended in a way its operator has to see\nto: it stays shut for everybody until `home open` releases it.\n\nNEXT WAKE is when the home opens by itself for work of its own that is due\nthen, as a schedule is, and \"-\" where nothing is due.\n\n--json prints the same for a program: id, host, state, reported, disk_bytes,\nand next_wake in Unix milliseconds or null.\n\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "the same, by its word",
+      "args": [
+        "help",
+        "home",
+        "list"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd home list [--json] [--root FOLDER]\n\nPrints every home by its hostname: its id, its state, what its folders hold\non the disk, and when it wakes next.\n\nSTATE is closed, waking, open, draining, barred (held for a restore), moving,\nor removed (not all of it is gone yet: `home remove` takes the rest away).\n\"reported\" beside it is a home that ended in a way its operator has to see\nto: it stays shut for everybody until `home open` releases it.\n\nNEXT WAKE is when the home opens by itself for work of its own that is due\nthen, as a schedule is, and \"-\" where nothing is due.\n\n--json prints the same for a program: id, host, state, reported, disk_bytes,\nand next_wake in Unix milliseconds or null.\n\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "what `node status` does",
+      "args": [
+        "node",
+        "status",
+        "--help"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd node status [--json] [--root FOLDER]\n\nPrints whether a cyfr-hostd serves the homes or none does, how many homes\nare in each state, whether the account directory answers, and how many\nrequests came for a hostname that no home has.\n\nThe account directory is asked by cyfr-hostd itself as it starts and every\nminute after, with nothing of any home. While it does not answer, nobody\nsigns in to a home or sets one up. A node that serves nobody does not ask.\n\nThe requests for an unknown hostname are counted since cyfr-hostd began to\nserve, and which names they asked for is kept nowhere. A count that grows\nfast is a proxy or a name that leads here by mistake.\n\n--json prints the same for a program.\n\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "the same, by its word",
+      "args": [
+        "help",
+        "node",
+        "status"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd node status [--json] [--root FOLDER]\n\nPrints whether a cyfr-hostd serves the homes or none does, how many homes\nare in each state, whether the account directory answers, and how many\nrequests came for a hostname that no home has.\n\nThe account directory is asked by cyfr-hostd itself as it starts and every\nminute after, with nothing of any home. While it does not answer, nobody\nsigns in to a home or sets one up. A node that serves nobody does not ask.\n\nThe requests for an unknown hostname are counted since cyfr-hostd began to\nserve, and which names they asked for is kept nowhere. A count that grows\nfast is a proxy or a name that leads here by mistake.\n\n--json prints the same for a program.\n\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "what `node stop` does",
+      "args": [
+        "node",
+        "stop",
+        "--help"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd node stop [--root FOLDER]\n\nCloses every home, ends the cyfr-hostd that serves them and answers once it\nis gone. Where none serves it says so, and changes nothing.\n\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "the same, by its word",
+      "args": [
+        "help",
+        "node",
+        "stop"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd node stop [--root FOLDER]\n\nCloses every home, ends the cyfr-hostd that serves them and answers once it\nis gone. Where none serves it says so, and changes nothing.\n\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "what `node bar` does",
+      "args": [
+        "node",
+        "bar",
+        "--help"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd node bar [HOME ...] [--root FOLDER]\n\nCloses every home, or the ones named, and holds each for a restore of its\nfiles from a snapshot. Nobody opens a barred home, it has no setup link, and\nit is not removed.\n\nThe only way out is `node unbar`, which declares a restore. That signs\nevery person of the home out, and suspends their credentials, paired chats,\nschedules, webhooks and feeds until each person turns them on again. Bar a\nhome only to restore it.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "the same, by its word",
+      "args": [
+        "help",
+        "node",
+        "bar"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd node bar [HOME ...] [--root FOLDER]\n\nCloses every home, or the ones named, and holds each for a restore of its\nfiles from a snapshot. Nobody opens a barred home, it has no setup link, and\nit is not removed.\n\nThe only way out is `node unbar`, which declares a restore. That signs\nevery person of the home out, and suspends their credentials, paired chats,\nschedules, webhooks and feeds until each person turns them on again. Bar a\nhome only to restore it.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "what `node unbar` does",
+      "args": [
+        "node",
+        "unbar",
+        "--help"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd node unbar [HOME ...] [--root FOLDER]\n\nDeclares that each barred home, or each one named, was restored, and lets\nit be opened again. It prints the restore's id for each\n(CYFR_RESTORE_ID=home:restore), and last how many were declared\n(CYFR_RESTORE_DECLARED=). Where there are homes and none is barred, it fails.\n\nA declared restore is run as the home opens next. It signs every person out,\nends their devices, shares, invitations and setup links, and suspends every\ncredential, paired chat, schedule, webhook and feed until its person turns\nit on again. That is so whether or not the home's files were changed while it\nwas barred, which cyfr-hostd cannot know.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "the same, by its word",
+      "args": [
+        "help",
+        "node",
+        "unbar"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd node unbar [HOME ...] [--root FOLDER]\n\nDeclares that each barred home, or each one named, was restored, and lets\nit be opened again. It prints the restore's id for each\n(CYFR_RESTORE_ID=home:restore), and last how many were declared\n(CYFR_RESTORE_DECLARED=). Where there are homes and none is barred, it fails.\n\nA declared restore is run as the home opens next. It signs every person out,\nends their devices, shares, invitations and setup links, and suspends every\ncredential, paired chat, schedule, webhook and feed until its person turns\nit on again. That is so whether or not the home's files were changed while it\nwas barred, which cyfr-hostd cannot know.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "what `node parts` does",
+      "args": [
+        "node",
+        "parts",
+        "--help"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd node parts [--json] [--root FOLDER]\n\nPrints the paths a snapshot of the node is made of: hostd.db and, for each\nhome, its folder, its teller's, and what its programs kept. It answers only\nwhile no cyfr-hostd serves the homes and none of it can change: `node stop`\nfirst.\n\n--json prints the same for a program.\n\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "the same, by its word",
+      "args": [
+        "help",
+        "node",
+        "parts"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd node parts [--json] [--root FOLDER]\n\nPrints the paths a snapshot of the node is made of: hostd.db and, for each\nhome, its folder, its teller's, and what its programs kept. It answers only\nwhile no cyfr-hostd serves the homes and none of it can change: `node stop`\nfirst.\n\n--json prints the same for a program.\n\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "help, after what the command is of",
+      "args": [
+        "home",
+        "remove",
+        "abcdefghijklmnop",
+        "--help"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd home remove HOME [--yes] [--root FOLDER]\n\nDeletes the home with all it has: its folders, what its programs kept, its\nusers and its certificate. Nothing but a snapshot brings it back. A home that\nis open is closed for it first.\n\nAt a terminal it asks for the home's hostname before anything is deleted.\n--yes is that answer where a program asks, and without either nothing is\nremoved. It prints the id and the hostname of the home it removed.\n\nA barred home is not removed: `node unbar` ends that.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "help of a command there is not",
+      "args": [
+        "help",
+        "home",
+        "rename"
+      ],
+      "exit": 64,
+      "stdout": "",
+      "stderr": "cyfr-hostd: there is no command \"home rename\"\n`cyfr-hostd help` lists the commands\n"
     },
     {
       "why": "nothing",
       "args": [],
       "exit": 64,
       "stdout": "",
-      "stderr": "cyfr-hostd: a command has two words\nusage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link ID                   print a new link that sets the home up; the last one is void\n  home open ID                         open the home, whatever closed it\n  home close ID                        close the home until it is asked for or due\n  home remove ID                       delete a closed home and all it has\n  home list [--json]                   print every home, its state, its size and when it is due\n\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [ID ...]                    hold every home, or these, for a restore\n  node unbar [ID ...]                  declare the restore of every home that is held, or of these\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve ...                            serve the homes: see cyfr-hostd serve --help\n"
+      "stderr": "cyfr-hostd: nothing is asked for\n`cyfr-hostd help` lists the commands\n"
     },
     {
       "why": "one word",
@@ -254,7 +696,17 @@
       ],
       "exit": 64,
       "stdout": "",
-      "stderr": "cyfr-hostd: a command has two words\nusage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link ID                   print a new link that sets the home up; the last one is void\n  home open ID                         open the home, whatever closed it\n  home close ID                        close the home until it is asked for or due\n  home remove ID                       delete a closed home and all it has\n  home list [--json]                   print every home, its state, its size and when it is due\n\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [ID ...]                    hold every home, or these, for a restore\n  node unbar [ID ...]                  declare the restore of every home that is held, or of these\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve ...                            serve the homes: see cyfr-hostd serve --help\n"
+      "stderr": "cyfr-hostd: `home` is followed by one of create, setup-link, open, close, remove, list\n`cyfr-hostd help` lists the commands\n"
+    },
+    {
+      "why": "a word that begins no command",
+      "args": [
+        "homes",
+        "list"
+      ],
+      "exit": 64,
+      "stdout": "",
+      "stderr": "cyfr-hostd: there is no command \"homes\"\n`cyfr-hostd help` lists the commands\n"
     },
     {
       "why": "a command there is not",
@@ -265,7 +717,7 @@
       ],
       "exit": 64,
       "stdout": "",
-      "stderr": "cyfr-hostd: there is no command \"home rename\"\nusage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link ID                   print a new link that sets the home up; the last one is void\n  home open ID                         open the home, whatever closed it\n  home close ID                        close the home until it is asked for or due\n  home remove ID                       delete a closed home and all it has\n  home list [--json]                   print every home, its state, its size and when it is due\n\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [ID ...]                    hold every home, or these, for a restore\n  node unbar [ID ...]                  declare the restore of every home that is held, or of these\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve ...                            serve the homes: see cyfr-hostd serve --help\n"
+      "stderr": "cyfr-hostd: there is no command \"home rename\": `home` is followed by one of create, setup-link, open, close, remove, list\n`cyfr-hostd help` lists the commands\n"
     },
     {
       "why": "no address",
@@ -275,7 +727,7 @@
       ],
       "exit": 64,
       "stdout": "",
-      "stderr": "cyfr-hostd: --address is https:// and a name in lower case, and not \"\"\nusage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link ID                   print a new link that sets the home up; the last one is void\n  home open ID                         open the home, whatever closed it\n  home close ID                        close the home until it is asked for or due\n  home remove ID                       delete a closed home and all it has\n  home list [--json]                   print every home, its state, its size and when it is due\n\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [ID ...]                    hold every home, or these, for a restore\n  node unbar [ID ...]                  declare the restore of every home that is held, or of these\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve ...                            serve the homes: see cyfr-hostd serve --help\n"
+      "stderr": "cyfr-hostd: --address is needed: https:// and the home's name, as https://home.example is\nusage: cyfr-hostd home create --address https://NAME [--root FOLDER]\n"
     },
     {
       "why": "an address in the clear",
@@ -287,7 +739,7 @@
       ],
       "exit": 64,
       "stdout": "",
-      "stderr": "cyfr-hostd: --address is https:// and a name in lower case, and not \"http://home.example\"\nusage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link ID                   print a new link that sets the home up; the last one is void\n  home open ID                         open the home, whatever closed it\n  home close ID                        close the home until it is asked for or due\n  home remove ID                       delete a closed home and all it has\n  home list [--json]                   print every home, its state, its size and when it is due\n\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [ID ...]                    hold every home, or these, for a restore\n  node unbar [ID ...]                  declare the restore of every home that is held, or of these\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve ...                            serve the homes: see cyfr-hostd serve --help\n"
+      "stderr": "cyfr-hostd: --address begins with https://, and \"http://home.example\" does not\nusage: cyfr-hostd home create --address https://NAME [--root FOLDER]\n"
     },
     {
       "why": "an address with a port",
@@ -299,7 +751,7 @@
       ],
       "exit": 64,
       "stdout": "",
-      "stderr": "cyfr-hostd: --address is https:// and a name in lower case, and not \"https://home.example:8443\"\nusage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link ID                   print a new link that sets the home up; the last one is void\n  home open ID                         open the home, whatever closed it\n  home close ID                        close the home until it is asked for or due\n  home remove ID                       delete a closed home and all it has\n  home list [--json]                   print every home, its state, its size and when it is due\n\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [ID ...]                    hold every home, or these, for a restore\n  node unbar [ID ...]                  declare the restore of every home that is held, or of these\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve ...                            serve the homes: see cyfr-hostd serve --help\n"
+      "stderr": "cyfr-hostd: --address is a name with no port, and no IP address, and \"https://home.example:8443\" is not\nusage: cyfr-hostd home create --address https://NAME [--root FOLDER]\n"
     },
     {
       "why": "an address with a path",
@@ -311,7 +763,19 @@
       ],
       "exit": 64,
       "stdout": "",
-      "stderr": "cyfr-hostd: --address is https:// and a name in lower case, and not \"https://home.example/\"\nusage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link ID                   print a new link that sets the home up; the last one is void\n  home open ID                         open the home, whatever closed it\n  home close ID                        close the home until it is asked for or due\n  home remove ID                       delete a closed home and all it has\n  home list [--json]                   print every home, its state, its size and when it is due\n\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [ID ...]                    hold every home, or these, for a restore\n  node unbar [ID ...]                  declare the restore of every home that is held, or of these\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve ...                            serve the homes: see cyfr-hostd serve --help\n"
+      "stderr": "cyfr-hostd: --address ends with the home's name, and \"https://home.example/\" has a path after it\nusage: cyfr-hostd home create --address https://NAME [--root FOLDER]\n"
+    },
+    {
+      "why": "an address with a user",
+      "args": [
+        "home",
+        "create",
+        "--address",
+        "https://root@home.example"
+      ],
+      "exit": 64,
+      "stdout": "",
+      "stderr": "cyfr-hostd: --address names no user, and \"https://root@home.example\" does\nusage: cyfr-hostd home create --address https://NAME [--root FOLDER]\n"
     },
     {
       "why": "a name in capitals",
@@ -323,20 +787,115 @@
       ],
       "exit": 64,
       "stdout": "",
-      "stderr": "cyfr-hostd: --address is https:// and a name in lower case, and not \"https://Home.example\"\nusage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link ID                   print a new link that sets the home up; the last one is void\n  home open ID                         open the home, whatever closed it\n  home close ID                        close the home until it is asked for or due\n  home remove ID                       delete a closed home and all it has\n  home list [--json]                   print every home, its state, its size and when it is due\n\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [ID ...]                    hold every home, or these, for a restore\n  node unbar [ID ...]                  declare the restore of every home that is held, or of these\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve ...                            serve the homes: see cyfr-hostd serve --help\n"
+      "stderr": "cyfr-hostd: --address: a home's name is in lower case, and \"Home.example\" is not\nusage: cyfr-hostd home create --address https://NAME [--root FOLDER]\n"
     },
     {
-      "why": "no id",
+      "why": "an IP address",
+      "args": [
+        "home",
+        "create",
+        "--address",
+        "https://127.0.0.1"
+      ],
+      "exit": 64,
+      "stdout": "",
+      "stderr": "cyfr-hostd: --address: a home's name is no IP address, nor ends with a number as one does, and \"127.0.0.1\" does\nusage: cyfr-hostd home create --address https://NAME [--root FOLDER]\n"
+    },
+    {
+      "why": "one of IPv6",
+      "args": [
+        "home",
+        "create",
+        "--address",
+        "https://[::1]"
+      ],
+      "exit": 64,
+      "stdout": "",
+      "stderr": "cyfr-hostd: --address is a name with no port, and no IP address, and \"https://[::1]\" is not\nusage: cyfr-hostd home create --address https://NAME [--root FOLDER]\n"
+    },
+    {
+      "why": "a name that a browser reads as an address",
+      "args": [
+        "home",
+        "create",
+        "--address",
+        "https://home.1"
+      ],
+      "exit": 64,
+      "stdout": "",
+      "stderr": "cyfr-hostd: --address: a home's name is no IP address, nor ends with a number as one does, and \"home.1\" does\nusage: cyfr-hostd home create --address https://NAME [--root FOLDER]\n"
+    },
+    {
+      "why": "this machine to itself",
+      "args": [
+        "home",
+        "create",
+        "--address",
+        "https://localhost"
+      ],
+      "exit": 64,
+      "stdout": "",
+      "stderr": "cyfr-hostd: --address: a home's name is neither localhost nor under it, which is this machine to itself alone, and \"localhost\" is\nusage: cyfr-hostd home create --address https://NAME [--root FOLDER]\n"
+    },
+    {
+      "why": "a name under it",
+      "args": [
+        "home",
+        "create",
+        "--address",
+        "https://home.localhost"
+      ],
+      "exit": 64,
+      "stdout": "",
+      "stderr": "cyfr-hostd: --address: a home's name is neither localhost nor under it, which is this machine to itself alone, and \"home.localhost\" is\nusage: cyfr-hostd home create --address https://NAME [--root FOLDER]\n"
+    },
+    {
+      "why": "one word",
+      "args": [
+        "home",
+        "create",
+        "--address",
+        "https://home"
+      ],
+      "exit": 64,
+      "stdout": "",
+      "stderr": "cyfr-hostd: --address: a home's name has a dot in it, as home.example has, and \"home\" has none\nusage: cyfr-hostd home create --address https://NAME [--root FOLDER]\n"
+    },
+    {
+      "why": "what is no name",
+      "args": [
+        "home",
+        "create",
+        "--address",
+        "https://home_one.example"
+      ],
+      "exit": 64,
+      "stdout": "",
+      "stderr": "cyfr-hostd: --address: a home's name is of letters, digits and hyphens between its dots, 63 of them at the most and 253 in all, and \"home_one.example\" is not\nusage: cyfr-hostd home create --address https://NAME [--root FOLDER]\n"
+    },
+    {
+      "why": "an address with no value",
+      "args": [
+        "home",
+        "create",
+        "--address"
+      ],
+      "exit": 64,
+      "stdout": "",
+      "stderr": "cyfr-hostd: --address is followed by its value\nusage: cyfr-hostd home create --address https://NAME [--root FOLDER]\n"
+    },
+    {
+      "why": "no home",
       "args": [
         "home",
         "open"
       ],
       "exit": 64,
       "stdout": "",
-      "stderr": "cyfr-hostd: `home open` is of one home, by its id\nusage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link ID                   print a new link that sets the home up; the last one is void\n  home open ID                         open the home, whatever closed it\n  home close ID                        close the home until it is asked for or due\n  home remove ID                       delete a closed home and all it has\n  home list [--json]                   print every home, its state, its size and when it is due\n\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [ID ...]                    hold every home, or these, for a restore\n  node unbar [ID ...]                  declare the restore of every home that is held, or of these\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve ...                            serve the homes: see cyfr-hostd serve --help\n"
+      "stderr": "cyfr-hostd: `home open` is of one home, by its id or its hostname\nusage: cyfr-hostd home open HOME [--root FOLDER]\n"
     },
     {
-      "why": "two ids",
+      "why": "two homes",
       "args": [
         "home",
         "open",
@@ -345,21 +904,21 @@
       ],
       "exit": 64,
       "stdout": "",
-      "stderr": "cyfr-hostd: `home open` is of one home, by its id\nusage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link ID                   print a new link that sets the home up; the last one is void\n  home open ID                         open the home, whatever closed it\n  home close ID                        close the home until it is asked for or due\n  home remove ID                       delete a closed home and all it has\n  home list [--json]                   print every home, its state, its size and when it is due\n\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [ID ...]                    hold every home, or these, for a restore\n  node unbar [ID ...]                  declare the restore of every home that is held, or of these\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve ...                            serve the homes: see cyfr-hostd serve --help\n"
+      "stderr": "cyfr-hostd: `home open` is of one home, by its id or its hostname\nusage: cyfr-hostd home open HOME [--root FOLDER]\n"
     },
     {
-      "why": "what is no id",
+      "why": "what is neither an id nor a hostname",
       "args": [
         "home",
         "open",
-        "home.example"
+        "Home.Example"
       ],
       "exit": 64,
       "stdout": "",
-      "stderr": "cyfr-hostd: \"home.example\" is no home's id\nusage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link ID                   print a new link that sets the home up; the last one is void\n  home open ID                         open the home, whatever closed it\n  home close ID                        close the home until it is asked for or due\n  home remove ID                       delete a closed home and all it has\n  home list [--json]                   print every home, its state, its size and when it is due\n\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [ID ...]                    hold every home, or these, for a restore\n  node unbar [ID ...]                  declare the restore of every home that is held, or of these\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve ...                            serve the homes: see cyfr-hostd serve --help\n"
+      "stderr": "cyfr-hostd: \"Home.Example\" is neither a home's id, which is 16 letters and digits as abcdefghijklmnop is, nor a hostname, as home.example is\nusage: cyfr-hostd home open HOME [--root FOLDER]\n"
     },
     {
-      "why": "an id for a command that takes none",
+      "why": "a home for a command that takes none",
       "args": [
         "home",
         "list",
@@ -367,7 +926,7 @@
       ],
       "exit": 64,
       "stdout": "",
-      "stderr": "cyfr-hostd: `home list` is of no home\nusage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link ID                   print a new link that sets the home up; the last one is void\n  home open ID                         open the home, whatever closed it\n  home close ID                        close the home until it is asked for or due\n  home remove ID                       delete a closed home and all it has\n  home list [--json]                   print every home, its state, its size and when it is due\n\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [ID ...]                    hold every home, or these, for a restore\n  node unbar [ID ...]                  declare the restore of every home that is held, or of these\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve ...                            serve the homes: see cyfr-hostd serve --help\n"
+      "stderr": "cyfr-hostd: `home list` is of no home\nusage: cyfr-hostd home list [--json] [--root FOLDER]\n"
     },
     {
       "why": "an answer for a program, of a command that has none",
@@ -378,7 +937,7 @@
       ],
       "exit": 64,
       "stdout": "",
-      "stderr": "cyfr-hostd: flag provided but not defined: -json\nusage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link ID                   print a new link that sets the home up; the last one is void\n  home open ID                         open the home, whatever closed it\n  home close ID                        close the home until it is asked for or due\n  home remove ID                       delete a closed home and all it has\n  home list [--json]                   print every home, its state, its size and when it is due\n\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [ID ...]                    hold every home, or these, for a restore\n  node unbar [ID ...]                  declare the restore of every home that is held, or of these\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve ...                            serve the homes: see cyfr-hostd serve --help\n"
+      "stderr": "cyfr-hostd: there is no option --json here\nusage: cyfr-hostd node stop [--root FOLDER]\n"
     },
     {
       "why": "a flag it does not have",
@@ -389,7 +948,19 @@
       ],
       "exit": 64,
       "stdout": "",
-      "stderr": "cyfr-hostd: flag provided but not defined: -all\nusage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link ID                   print a new link that sets the home up; the last one is void\n  home open ID                         open the home, whatever closed it\n  home close ID                        close the home until it is asked for or due\n  home remove ID                       delete a closed home and all it has\n  home list [--json]                   print every home, its state, its size and when it is due\n\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [ID ...]                    hold every home, or these, for a restore\n  node unbar [ID ...]                  declare the restore of every home that is held, or of these\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve ...                            serve the homes: see cyfr-hostd serve --help\n"
+      "stderr": "cyfr-hostd: there is no option --all here\nusage: cyfr-hostd home list [--json] [--root FOLDER]\n"
+    },
+    {
+      "why": "a word that it is meant, of a command that asks for none",
+      "args": [
+        "home",
+        "close",
+        "abcdefghijklmnop",
+        "--yes"
+      ],
+      "exit": 64,
+      "stdout": "",
+      "stderr": "cyfr-hostd: there is no option --yes here\nusage: cyfr-hostd home close HOME [--root FOLDER]\n"
     },
     {
       "why": "a root from here",
@@ -401,7 +972,7 @@
       ],
       "exit": 64,
       "stdout": "",
-      "stderr": "cyfr-hostd: --root is a path from the root\nusage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link ID                   print a new link that sets the home up; the last one is void\n  home open ID                         open the home, whatever closed it\n  home close ID                        close the home until it is asked for or due\n  home remove ID                       delete a closed home and all it has\n  home list [--json]                   print every home, its state, its size and when it is due\n\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [ID ...]                    hold every home, or these, for a restore\n  node unbar [ID ...]                  declare the restore of every home that is held, or of these\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve ...                            serve the homes: see cyfr-hostd serve --help\n"
+      "stderr": "cyfr-hostd: --root is a path from the root\nusage: cyfr-hostd home list [--json] [--root FOLDER]\n"
     }
   ]
 }

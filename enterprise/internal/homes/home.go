@@ -70,6 +70,9 @@ type Home struct {
 	failures  int
 	notBefore time.Time
 	reported  bool
+	// declared is a home whose restore is declared, and that has not opened
+	// since: what is made in it before that, the restore takes away.
+	declared bool
 	// why is how it ended last, where that was not well, and leased how long
 	// its lease may stand that it did not give back then.
 	why    error
@@ -151,8 +154,10 @@ func (h *Home) enter(ctx context.Context) (Visit, error) {
 			case <-ctx.Done():
 				return Visit{}, ctx.Err()
 			}
-		case state == store.Barred || state == store.Moving:
-			refused = &Refused{"the home is not to be opened now", later}
+		case state == store.Barred:
+			refused = &Refused{errBarred.Error(), later}
+		case state == store.Moving:
+			refused = &Refused{"the home is moving to another node, and is not opened here", later}
 		case now != nil && now.gone:
 			refused = errUnwritten
 		case state == store.Open:
@@ -271,6 +276,10 @@ func (h *Home) leave(now *life) {
 // errUnwritten is of a home that has ended where hostd.db still has it as it
 // was. It is not opened before the two are one again.
 var errUnwritten = &Refused{"the end of the home is yet to be written down", soon}
+
+// errBarred is of a home that is held for a restore, whatever is asked of it
+// that a home which is closed would do.
+var errBarred = errors.New("the home is barred: `cyfr-hostd node unbar` ends that")
 
 // shut is why no request opens the home, which is closed. It is called with
 // mu.
@@ -907,7 +916,7 @@ func (h *Home) opens(now *life, process Process, activation string) (bool, error
 	if err != nil {
 		return false, err
 	}
-	now.process, now.since = process, time.Now()
+	now.process, now.since, h.declared = process, time.Now(), false
 	close(now.opened)
 	return true, nil
 }
