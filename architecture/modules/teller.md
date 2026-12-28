@@ -119,6 +119,8 @@ All persistent state lives in the `teller/` directory, mode `0700`, owned by Tel
 | `keyring.json` | `{primary, keys: {label: 32 random bytes}, intake: {kid, since, private key, previous}}`, mode `0400` |
 | `floor` | Highest generation served, written via temporary file, `fsync`, and atomic rename |
 | `policy.json` | Operator's private host allowlist and added certificate roots (read-only to Teller) |
+| `import.json` | Only while the directory waits for a home's files (§4.8): the home, the transfer, and the private half of the import key, mode `0400`. No Teller serves from a directory that holds it |
+| `control.sock` | Only while a Teller serves (§4.8): the socket this program is asked for the three files above on, mode `0600`. Never part of a snapshot |
 
 Teller owns no database tables and emits no outbox events. It logs one structured line per job containing kind, entry ID, host, outcome, sizes, and duration—never a header, URL path, or secret value.
 
@@ -153,6 +155,8 @@ Teller persists a monotonic generation floor so a rolled-back database cannot re
 - For self-hosted homes, `teller/` also acts as the rollback witness *(Not built yet)* ([Arca](arca.md) §4.8–§4.9): `floor` stores the home's `authority_rev` beside the generation, updated via `hello` after every commit that reduces authority. Self-hosted deployments have no off-host store to detect both folders being restored simultaneously.
 
 ### 4.3 Intake
+
+Everything Teller opens or seals with a key pair goes through one HPKE helper (`hybrid.rs`), and every caller names what it is for: a closed list of labels, none of which begins another, that starts HPKE's `info`. A message sealed for one use never opens for another, even under the same key.
 
 A secret a person types is encrypted directly to Teller using HPKE, by the trusted host whose system surface took it, so neither `cyfrd` nor Prism's application ever handles the plaintext ([Prism](prism.md) §4.7).
 
@@ -246,22 +250,64 @@ Discord requires sending its bot token inside an initial WebSocket *identify* me
 
 Slack's Socket Mode does not require `socket`: its token rides in an ordinary `send` request that returns a single-use URL `cyfrd` connects to directly.
 
-### 4.8 Moving a home *(Not built yet)*
+### 4.8 Moving a home
 
-Migrating a hosted home to another machine transfers its `teller/` directory without letting either machine's `cyfr-hostd` read key material ([Enterprise](enterprise.md) §4.8):
+A hosted home that moves to another machine takes its `teller/` directory with it, and neither machine's `cyfr-hostd` reads key material ([Enterprise](enterprise.md) §4.8). `cyfr-teller` itself does the work, in five subcommands that the machine's operator runs under Teller's own UID. None is a socket job: `cyfrd` cannot ask for any of them. `cyfr-hostd` runs none of them yet *(Not built yet)*.
 
-- **`import-key`:** Asked of a target Teller whose directory is empty; generates a key pair there and returns the public half.
-- **`export`:** Seals the source keyring, floor, and policy to that public key. It changes nothing on the source machine—cluster ownership is decided solely by the storage claim ([Arca](arca.md) §4.10), so an abandoned migration continues safely where it was.
-- **`import`:** Opens the bundle, writes the keys, floor, and policy into the empty target directory, and enforces the transferred floor from the very first job. A Teller that already has a keyring refuses `import`, and a bundle targeting another key or modified in transit fails to open.
+| Command | Run where | Reads and prints |
+|---|---|---|
+| `import-key` | The new directory | Prints `CYFR_IMPORT_KEY={kid, public_key}` |
+| `export` | The home's directory | Reads that key on standard input; prints `CYFR_CUSTODY={generation, revision}`, then `CYFR_BUNDLE={…}` |
+| `import` | The new directory | Reads the bundle on standard input; prints `CYFR_IMPORTED={generation}` |
+| `custody` | The home's directory | Prints `CYFR_CUSTODY={generation, revision}` |
+| `follow` | The home's directory | Prints that line, and again each time it changes, until the serving Teller ends |
 
-These are CLI subcommands of `cyfr-teller`, run by the machine operator under Teller's UID—never socket jobs. `cyfrd` cannot invoke them.
+Each takes `--dir`, `--home-uid`, and `--home`, and the first three also take `--transfer`, a name of up to 64 letters, digits, `-`, or `_`.
+
+**One process reads the files, and it is the one that holds the directory.** The floor and the keyring are changed by the process that holds the directory's lock and by no other, so a read of all three is of one moment whenever the reader is that process:
+
+| Directory | Who reads it for `export`, `custody`, and `follow` |
+|---|---|
+| No Teller serves from it | The command itself, which takes the same exclusive lock `serve` takes and holds it while it reads. A Teller started in that moment exits `1` and is started again |
+| A Teller serves from it | That Teller, asked over `control.sock`. It reads the three files under the mutex every change of the floor and the keyring is made under, so no read falls between two writes. The command opens none of them |
+| A Teller comes or goes meanwhile | The command tries both again for up to 5 s, then exits `1`. It prints nothing of an answer that was cut off |
+
+- **Confinement:** `control.sock` is mode `0600` inside a `0700` directory that only Teller's UID enters, and Teller answers a peer only if the kernel says it has that same UID. The home's UID cannot reach the path.
+- **A Teller stays as it was:** asking a cold Teller leaves it cold, no one who asks counts as a job or keeps Teller from its idle exit, and four are answered at once.
+- **Policy:** `policy.json` belongs to the operator, who replaces it whole (a rename). An export holds the file as it is on disk, which a Teller that is already running takes up only when it next starts. A policy that does not parse is refused, never moved.
+
+**The change signal.** `revision` is a 128-bit digest over the three files. It changes whenever any of them does and is the same for as long as none does, across restarts and whichever process computes it. It reveals nothing about them: a master key's random bytes are among its input. `follow` prints a changed floor or keyring at once and a changed policy within a second, so whoever keeps a sealed copy current learns exactly when to export again.
+
+**The bundle.** `export` seals the exact text of `floor`, `keyring.json`, and `policy.json` (if there is one), up to 2 MiB together, to the import key:
+
+| Part | Value |
+|---|---|
+| Suite | The suite of §4.3 |
+| `info` | `cyfr-teller/v1/transfer` followed by the `kid` |
+| Associated data | The canonical JSON of `{v, home, transfer, kid, generation}`, which the bundle also carries in the clear |
+| Plaintext | JSON with one member for each file, by its name, holding its text unchanged |
+
+`export` seals only files a Teller would start on, for the home it was asked about, and changes nothing. The storage claim alone decides which machine owns a home ([Arca](arca.md) §4.10), so an abandoned move goes on where it was.
+
+**Base mode does not say who sealed.** Anyone who knows an import key can seal a bundle that opens under it. Whoever carries keys and bundles between machines vouches for where each came from.
+
+**The new directory.**
+
+- `import-key` needs a directory that holds nothing. It writes `import.json` whole or not at all, prints the same key when it is run again for the same transfer, and refuses another transfer while one is pending.
+- `import` opens the bundle and checks all three files before it writes any. It then writes `floor`, `policy.json`, and `keyring.json` in that order, each atomically, and deletes `import.json` last.
+- While `import.json` exists, `serve` refuses to start. A Teller that started there would mint new keys for a home that already has some, or serve before the keyring arrived.
+- An `import` cut off at any point is run again with the same bundle, or a later one of the same transfer, and completes. A bundle older than the floor already written is refused.
+- Once it completes, the first Teller to start enforces the moved floor from its first job.
+
+**Refusals** exit `78`, change nothing, and begin with their name: `keyring_exists`, `no_import_key` (none is pending for this transfer), `other_home`, `bundle_unopened` (another key, transfer, or version, anything altered, or contents that are oversized or malformed), `bundle_older`, `other_transfer`, `folder_not_empty`, `import_pending`, `never_served`, `custody_unreadable`, `custody_too_large`, and `recipient_refused`. A bundle that does not open never says which of its reasons it was.
 
 ### 4.9 Lifecycle
 
 Teller transitions from cold socket bind to warm execution and automatic idle exit:
 
 ```
- start → limits (core 1, not dumpable, no new privileges) → bind the socket (0660, the home's group) → Cold
+ start → limits (core 1, not dumpable, no new privileges) → lock the directory; import.json there → exit 78
+   → bind control.sock (0600) → bind the socket (0660, the home's group) → Cold
  Cold ── first job ──► Warm(keys read) ── 60 s idle, no open session ──► exit 0
  any ── SIGTERM ──► refuse new jobs, finish or cut open ones at 5 s ──► exit 0
  any ── panic ──► abort. The client sees a closed socket and answers `unavailable` or `uncertain`
@@ -274,7 +320,7 @@ Every change to Teller must preserve seven security invariants:
 1. Every plaintext is wrapped in `Secret<Vec<u8>>` from the moment it is opened and zeroed on drop. Copies made inside `rustls` and `hyper` are erased by process exit, which is why the idle timeout is short.
 2. No error, log line, or response holds a secret value, a header the caller supplied, or a decrypted length.
 3. The process runs with zero capabilities, `no_new_privs`, a read-only root filesystem, swap disabled for its cgroup, and a `64 MiB` memory limit.
-4. Teller opens files only in its own `teller/` directory, at startup and when persisting the floor.
+4. Teller opens files only in its own `teller/` directory: at startup, when it persists the floor or a new intake key, and when its operator asks for what it keeps (§4.8).
 5. Every allocation sized from wire input is capped before the declared size is trusted.
 6. Every comparison of a tag, signature, or secret runs in constant time.
 7. A job kind returning plaintext credentials does not exist and is never added; `disclose` always names a recipient key.
@@ -296,7 +342,7 @@ Every change to `crates/teller` or `prima::teller` runs in the **kernel fortress
 |---|---|---|
 | `cargo test -p teller --lib`: binding, envelope, placement, narrowing, mask | < 1 s | Pure unit tests |
 | `cargo test -p teller` | < 10 s | Real Unix socket and local TLS server with a test root (UID separation is tested by real-stack proofs, not unit tests) |
-| Vectors | Within crate budget | `teller_wire.json`, `teller_intake.json` (RFC 9180 vectors for the suite; one message of every kind a host seals, with its binding and document; and the messages a seal refuses), `worker_auth.json`, `host_api.json`, `locus_backends.json` |
+| Vectors | Within crate budget | `teller_wire.json`, `teller_intake.json` (RFC 9180 vectors for the suite; one message of every kind a host seals, with its binding and document; and the messages a seal refuses), `teller_transfer.json` (a home's files as a bundle, sealed and opened to the same bytes; every bundle an import refuses; a typed secret and a bundle that do not open as each other; and what each command prints), `worker_auth.json`, `host_api.json`, `locus_backends.json` |
 | Compile-fail | Within crate budget | Rejects printing, cloning, or serializing a `Secret`, or constructing a response from one |
 | Property | Within crate budget | For any chunk split of any output, masked text holds no encoded form of the secret; `rewrap` never widens a binding; no input panics the frame reader |
 | Canary | Subsystem, < 60 s | Sends a random secret through every job, then searches all logs, answers, errors, and `cyfrd`'s memory image for every encoded form of it |
@@ -310,5 +356,5 @@ Because Teller depends only on Prima, it builds independently with nothing to wa
 - **For Sanctum, Opus, and Emissary:** `sanctum::testing::FakeCustody` speaks the same types in process, recording attachment requests and answering from a script.
 - **For both trusted hosts:** `teller_intake.json` holds an intake key and, for every kind a person can enter, its binding, its document, and the exact HPKE message for a fixed ephemeral key. The kernel document and `prism-host` each seal against it without a server, and are held to the same bytes.
 - **For a provider grant:** the return is pinned by `oauth_return.json` for both hosts, Emissary, and Sanctum ([Prism](prism.md) §4.8). Teller's part is `exchange` in `teller_wire.json`, the same for a `browser` and a `native` grant.
-- **For `cyfr-hostd` and Compose:** The command line is `cyfr-teller --dir <folder> --socket <path> --home-uid <uid>`. Exit codes are `0` for clean idle exit and `78` for a refused configuration.
+- **For `cyfr-hostd` and Compose:** The command line is `cyfr-teller --dir <folder> --socket <path> --home-uid <uid>`. Exit codes are `0` for clean idle exit and `78` for a refused configuration. The subcommands that move a home (§4.8) print the `CYFR_*=` lines and exit with the codes that `teller_transfer.json` pins.
 - **Image self-check:** `cyfr-teller --self-test` seals, rewraps, and opens with a throwaway key and exits cleanly for container image checks.

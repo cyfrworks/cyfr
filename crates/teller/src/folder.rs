@@ -6,10 +6,10 @@
 //! Every file is reached from the folder's own descriptor, so what was
 //! checked when it was opened is what is read and written after.
 
-use std::fs::File;
+use std::fs::{DirEntry, File};
 use std::io::{self, Read as _, Write as _};
-use std::os::fd::OwnedFd;
-use std::path::Path;
+use std::os::fd::{AsRawFd as _, OwnedFd};
+use std::path::{Path, PathBuf};
 
 use rustix::fs::{AtFlags, FlockOperation, Mode, OFlags};
 use rustix::io::Errno;
@@ -33,6 +33,15 @@ impl Folder {
     /// The folder at `path`, which must be the user `own`'s, whole, and
     /// nobody else's to read: 0700 and no other mode.
     pub(crate) fn open(path: &Path, own: u32) -> Result<Self, Stop> {
+        match Self::reach(path, own)? {
+            (folder, true) => Ok(folder),
+            (_, false) => Err(Stop::Failed("another teller holds --dir".to_owned())),
+        }
+    }
+
+    /// `open`, and whether this process holds it. Where it does not, another
+    /// teller does, and nothing in it is this one's to read or to change.
+    pub(crate) fn reach(path: &Path, own: u32) -> Result<(Self, bool), Stop> {
         let folder = rustix::fs::open(path, READ | OFlags::DIRECTORY, Mode::empty())
             .map_err(|why| Refused::Folder(format!("cannot be opened: {why}")))?;
         let stat = rustix::fs::fstat(&folder).map_err(Stop::failed("reading --dir"))?;
@@ -43,9 +52,33 @@ impl Folder {
         if mode != MODE {
             return Err(Refused::Folder(format!("is {mode:04o}: it must be 0700")).into());
         }
-        rustix::fs::flock(&folder, FlockOperation::NonBlockingLockExclusive)
-            .map_err(Stop::failed("another teller holds --dir"))?;
-        Ok(Self(folder))
+        match rustix::fs::flock(&folder, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok((Self(folder), true)),
+            Err(Errno::WOULDBLOCK) => Ok((Self(folder), false)),
+            Err(why) => Err(Stop::failed("holding --dir")(why)),
+        }
+    }
+
+    /// Where `name` is, for what takes a path: by the folder's own descriptor,
+    /// and so short enough for a socket's wherever the folder is.
+    pub(crate) fn at(&self, name: &str) -> PathBuf {
+        format!("/proc/self/fd/{}/{name}", self.0.as_raw_fd()).into()
+    }
+
+    /// The name of everything in it.
+    pub(crate) fn names(&self) -> Result<Vec<String>, Stop> {
+        let name = |it: io::Result<DirEntry>| Ok(it?.file_name().to_string_lossy().into_owned());
+        let all = std::fs::read_dir(self.at("")).and_then(|all| all.map(name).collect());
+        all.map_err(Stop::failed("listing --dir"))
+    }
+
+    /// Takes `name` away, if it is there, for good once this answers.
+    pub(crate) fn remove(&self, name: &str) -> io::Result<()> {
+        match rustix::fs::unlinkat(&self.0, name, AtFlags::empty()) {
+            Ok(()) => Ok(rustix::fs::fsync(&self.0)?),
+            Err(Errno::NOENT) => Ok(()),
+            Err(why) => Err(why.into()),
+        }
     }
 
     /// What `name` holds, or none when there is no such file.
@@ -70,10 +103,7 @@ impl Folder {
     /// and answers once they would survive a power cut.
     pub(crate) fn replace(&self, name: &str, bytes: &[u8], mode: u32) -> io::Result<()> {
         let new = format!("{name}.new");
-        match rustix::fs::unlinkat(&self.0, &new, AtFlags::empty()) {
-            Ok(()) | Err(Errno::NOENT) => {}
-            Err(why) => return Err(why.into()),
-        }
+        self.remove(&new)?;
         let flags =
             OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let file = rustix::fs::openat(&self.0, &new, flags, Mode::from_raw_mode(mode))?;

@@ -22,7 +22,7 @@ use zeroize::Zeroizing;
 
 use crate::folder::Folder;
 
-const FILE: &str = "keyring.json";
+pub(crate) const FILE: &str = "keyring.json";
 
 /// The label a new home's master key has.
 const FIRST_LABEL: &str = "k1";
@@ -52,7 +52,8 @@ pub(crate) struct Keyring {
     previous: Option<Intake>,
 }
 
-/// The key pair new secrets are sealed to.
+/// A key pair others seal to: new secrets, or a teller's files on their way
+/// here.
 pub(crate) struct Intake {
     pub(crate) kid: String,
     pub(crate) private: IntakePrivate,
@@ -104,13 +105,13 @@ fn key(text: &str) -> Option<mac::Key> {
 }
 
 impl Intake {
-    fn drawn() -> Self {
+    pub(crate) fn drawn() -> Self {
         let (private, _) = DhP256HkdfSha256::derive_keypair(random::<32>().as_slice());
         Self::new(private)
     }
 
     /// The one pair `stored` has, if it is under its own name.
-    fn read(stored: &BTreeMap<&str, &str>) -> Option<Self> {
+    pub(crate) fn read(stored: &BTreeMap<&str, &str>) -> Option<Self> {
         let mut pairs = stored.iter();
         let (Some((kid, private)), None) = (pairs.next(), pairs.next()) else {
             return None;
@@ -120,18 +121,22 @@ impl Intake {
         (intake.kid == *kid).then_some(intake)
     }
 
-    fn write(&self) -> Zeroizing<String> {
+    pub(crate) fn write(&self) -> Zeroizing<String> {
         let mut private = Zeroizing::new([0; 32]);
         self.private.write_exact(private.as_mut_slice());
         Zeroizing::new(b64::encode_url(private.as_slice()))
     }
 
     fn new(private: IntakePrivate) -> Self {
-        let digest = Sha256::digest(Self::point(&private));
         Self {
-            kid: b64::encode_url(&digest[..KID_BYTES]),
+            kid: Self::name(&Self::point(&private)),
             private,
         }
+    }
+
+    /// What the key with this public half is called.
+    pub(crate) fn name(point: &[u8]) -> String {
+        b64::encode_url(&Sha256::digest(point)[..KID_BYTES])
     }
 
     /// The public half: the uncompressed point.
@@ -176,7 +181,8 @@ impl Keyring {
         }
     }
 
-    fn read(text: &[u8]) -> Option<Self> {
+    /// The keyring a file's `text` holds.
+    pub(crate) fn read(text: &[u8]) -> Option<Self> {
         let stored: Stored<'_> = serde_json::from_slice(text).ok()?;
         let mut keys = BTreeMap::new();
         for (label, text) in stored.keys {
