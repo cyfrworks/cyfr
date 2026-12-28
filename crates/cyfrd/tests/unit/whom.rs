@@ -198,6 +198,10 @@ async fn what_is_asked_on_a_page_reaches_no_chat_and_what_is_asked_in_one_does()
     chat.pairs(&world, &alice).await;
     let thread = alice.shares_a_thread_with(&bob).await;
 
+    // From its first message on, the chat follows the thread it is in.
+    world.does_and_says([], "It is noon");
+    chat.writes("What time is it?");
+    assert_eq!(chat.is_shown().await.body, "It is noon");
     let answer = format!("The result of {PRIVATE} is in");
     world.does_and_says([], &answer);
     let asked = json!({ "body": format!("What of {PRIVATE}?") });
@@ -207,9 +211,9 @@ async fn what_is_asked_on_a_page_reaches_no_chat_and_what_is_asked_in_one_does()
     let aside = json!({ "thread": thread, "aside": true, "body": format!("And {PRIVATE}?") });
     alice.asks(aside, &answer).await;
     // Both would have been shown before this is.
-    world.does_and_says([], "It is noon");
-    chat.writes("What time is it?");
-    assert_eq!(chat.is_shown().await.body, "It is noon");
+    world.does_and_says([], "It is one");
+    chat.writes("And now?");
+    assert_eq!(chat.is_shown().await.body, "It is one");
 
     // What the turn of a page asks leave for, with what it would do it to.
     for path in ["diary.md", "list.md"] {
