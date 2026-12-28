@@ -6,8 +6,19 @@ package builds
 import (
 	"bytes"
 	"errors"
+	"go/ast"
+	"go/constant"
+	"go/format"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
+
+	"github.com/cyfr/locus/keeper/internal/builds/sourcesgen"
 )
 
 // builds-sources lists the files a build whose sources carry none is given,
@@ -58,4 +69,93 @@ func TestBuildsSourcesExitsNonzeroWhenItsWriteFails(t *testing.T) {
 			t.Errorf("builds-sources %q with a failing output exited %d, saying %q", args, code, errs.String())
 		}
 	}
+}
+
+// sources_gen.go is the render of the repository's wit/ as it is on disk and
+// of the Cargo.toml template: a WIT file edited, added or taken away, or
+// another template, fails here until `go generate` has written it again.
+func TestTheSourcesAreTheRenderOfWitAndTheTemplate(t *testing.T) {
+	want, err := sourcesgen.Render(os.DirFS(sourcesgen.Wit))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile("sources_gen.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Error("sources_gen.go is not the render of wit/ and sourcesgen/Cargo.toml.template: run `go generate` in apps/locus/keeper/internal/builds")
+	}
+	if Template != sourcesgen.Template {
+		t.Errorf("a build is given the Cargo.toml\n%s\nand not the template\n%s", Template, sourcesgen.Template)
+	}
+	disk, err := os.ReadDir(sourcesgen.Wit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(disk) != len(wit) {
+		t.Fatalf("a build is given %d WIT files, and wit/ holds %d", len(wit), len(disk))
+	}
+	for i, file := range disk {
+		text, err := os.ReadFile(filepath.Join(sourcesgen.Wit, file.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wit[i].Path != "wit/deps/cyfr-host/"+file.Name() || wit[i].Text != string(text) {
+			t.Errorf("%s is not wit/%s", wit[i].Path, file.Name())
+		}
+	}
+}
+
+// Each file of wit/ is in the render, in byte order and with its bytes as Go
+// reads them back, and one that no build would be given is refused, by name.
+func TestTheRenderHoldsEveryFileOfWit(t *testing.T) {
+	odd := "a \"quote\", a \\, a\ttab,\r\x01\x7f and ünïcode ✓\n\nwith no end"
+	text, err := sourcesgen.Render(fstest.MapFS{"b.wit": {Data: []byte("b\n")}, "a.wit": {Data: []byte(odd)}, "empty.wit": {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := parser.ParseFile(token.NewFileSet(), "sources_gen.go", text, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if formatted, err := format.Source([]byte(text)); err != nil || string(formatted) != text {
+		t.Errorf("the render is not as gofmt leaves it (%v)", err)
+	}
+	var said []string
+	ast.Inspect(file, func(n ast.Node) bool {
+		if pair, ok := n.(*ast.KeyValueExpr); ok {
+			said = append(said, constant.StringVal(valueOf(t, pair.Value)))
+			return false
+		}
+		return true
+	})
+	want := []string{"wit/deps/cyfr-host/a.wit", odd, "wit/deps/cyfr-host/b.wit", "b\n", "wit/deps/cyfr-host/empty.wit", ""}
+	if !slices.Equal(said, want) {
+		t.Errorf("the render says %q, want %q", said, want)
+	}
+	for name, files := range map[string]fstest.MapFS{
+		"deps":      {"a.wit": {}, "deps/b.wit": {}},
+		"README.md": {"a.wit": {}, "README.md": {}},
+	} {
+		if _, err := sourcesgen.Render(files); err == nil || !strings.Contains(err.Error(), "wit/"+name+" ") {
+			t.Errorf("wit/%s answered %v", name, err)
+		}
+	}
+	if _, err := sourcesgen.Render(fstest.MapFS{}); err == nil {
+		t.Error("a wit/ that holds nothing was rendered")
+	}
+}
+
+// valueOf is the constant a render's expression comes to.
+func valueOf(t *testing.T, e ast.Expr) constant.Value {
+	t.Helper()
+	switch e := e.(type) {
+	case *ast.BasicLit:
+		return constant.MakeFromLiteral(e.Value, e.Kind, 0)
+	case *ast.BinaryExpr:
+		return constant.BinaryOp(valueOf(t, e.X), e.Op, valueOf(t, e.Y))
+	}
+	t.Fatalf("the render holds a %T", e)
+	return nil
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//go:build unix && !cyfr_v2
+//go:build unix
 
 package access
 
@@ -14,15 +14,11 @@ import (
 	"maps"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/cyfr/codex/internal/link"
-	"github.com/cyfr/codex/internal/release"
 )
 
 // realProject writes files into a new project directory dir, which may
@@ -60,8 +56,8 @@ func TestRealComposeDiagnosticNamesNoFileAnEnvValueNames(t *testing.T) {
 	requireCompose(t)
 	const secret = "review-secret-as-env-filename"
 	e := realProject(t, t.TempDir(), map[string]string{
-		".env":        "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n" + linkLine + "CYFR_SECRET_KEY_BASE=" + secret + "\n",
-		"compose.yml": "services:\n  cyfr:\n    image: busybox:latest\n    env_file:\n      - .env\n      - ${CYFR_SECRET_KEY_BASE}\n",
+		".env":        standInEnv + "LOCUS_RUNTIME_KEY=" + secret + "\n",
+		"compose.yml": standIn("    env_file:\n      - .env\n      - ${LOCUS_RUNTIME_KEY}\n"),
 		secret:        "BROKEN! sentinel =value\n",
 	})
 	err := e.CheckStack(bg)
@@ -88,8 +84,8 @@ func TestRealComposeDiagnosticReadsNoTextInsideAQuotedValue(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := realProject(t, filepath.Join(t.TempDir(), "home with spaces"), map[string]string{
-				".env":        "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n" + linkLine + c.env,
-				"compose.yml": "services:\n  cyfr:\n    image: busybox:latest\n    env_file:\n      - .env\n      - extra.env\n",
+				".env":        standInEnv + c.env,
+				"compose.yml": standIn("    env_file:\n      - .env\n      - extra.env\n"),
 				"extra.env":   c.extra,
 			})
 			err := e.CheckStack(bg)
@@ -109,14 +105,14 @@ func TestRealComposeConversionDiagnosticCarriesNoEnvValue(t *testing.T) {
 	requireCompose(t)
 	const secret = "review-secret-that-must-stay-private"
 	e := realProject(t, t.TempDir(), map[string]string{
-		".env":        "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n" + linkLine + "CYFR_SECRET_KEY_BASE=" + secret + "\n",
-		"compose.yml": "services:\n  cyfr:\n    image: busybox:latest\n    env_file: .env\n    deploy:\n      resources:\n        limits:\n          cpus: ${CYFR_SECRET_KEY_BASE}\n",
+		".env":        standInEnv + "LOCUS_RUNTIME_KEY=" + secret + "\n",
+		"compose.yml": standIn(givenEnv + "    deploy:\n      resources:\n        limits:\n          cpus: ${LOCUS_RUNTIME_KEY}\n"),
 	})
 	err := e.CheckStack(bg)
 	if err == nil {
 		t.Fatal("invalid cpus unexpectedly passed")
 	}
-	if text := said(err); strings.Contains(text, secret) || !strings.Contains(text, "it refused the value of services[cyfr].deploy.resources.limits.cpus") {
+	if text := said(err); strings.Contains(text, secret) || !strings.Contains(text, "it refused the value of services["+cyfrService+"].deploy.resources.limits.cpus") {
 		t.Fatalf("Docker diagnostic disclosed .env secret: %v", text)
 	}
 }
@@ -267,27 +263,25 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 	}
 	// Every setting the boot reads is left out of the plants: the head's
 	// keys are said by design, and an invalid other one is refused before
-	// anything runs; "a setting of the boot's own" below plants one. So is
-	// the machine's kind, which the engine reads before the head.
+	// anything runs; "a setting of the boot's own" below plants one. So are
+	// those that hold no secret by design (unplanted).
 	head := map[string]bool{}
-	for _, k := range readKeys {
+	for _, k := range slices.Concat(readKeys, unplanted) {
 		head[k] = true
 	}
-	head[link.PublicVar] = true
-	head[release.EnterpriseVar] = true
 	secrets := map[string]string{}
 	var tokens []string
 	plant := func(key, value, tok string) {
 		secrets[key] = value
 		tokens = append(tokens, tok)
 	}
-	for _, m := range regexp.MustCompile(`(?m)^#?\s*([A-Z][A-Z0-9_]*)=`).FindAllStringSubmatch(string(repoFile(t, ".env.example")), -1) {
+	for _, m := range regexp.MustCompile(`(?m)^#?\s*([A-Z][A-Z0-9_]*)=`).FindAllStringSubmatch(string(shippedEnv(t)), -1) {
 		if !head[m[1]] {
 			tok := token()
 			plant(m[1], "sec-"+tok, tok)
 		}
 	}
-	if len(secrets) < 20 {
+	if len(secrets) < leastPlanted {
 		t.Fatalf(".env.example names only %v", secrets)
 	}
 	fileTok, imageTok, cpuTok, quotedTok, firstTok, secondTok, dbTok := token(), token(), token(), token(), token(), token(), token()
@@ -300,36 +294,24 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 	plant("DATABASE_URL", "postgres://alice:"+dbTok+"@db/cyfr", dbTok)
 	insideTok := token()
 	tokens = append(tokens, insideTok)
-	env, err := EditEnv([]byte("CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n"+linkLine), secrets, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	held, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer held.Close()
 	port := held.Addr().(*net.TCPAddr).Port
-	compose := fmt.Sprintf(`services:
-  cyfr:
-    image: busybox:latest
-    init: true
-    command: ["sleep", "600"]
-    env_file:
-      - .env
-    healthcheck:
-      test: ["CMD", "true"]
-      interval: 1s
-      start_period: 1s
-  proxy:
+	env, err := EditEnv([]byte(standInAt(t, freePort(t))), secrets, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compose := standIn(givenEnv+standInReady, fmt.Sprintf(`  proxy:
     image: busybox:latest
     init: true
     command: ["sleep", "600"]
     profiles: ["domain"]
     ports:
       - "127.0.0.1:%d:80"
-`, port)
+`, port))
 
 	home := func(t *testing.T, extra map[string]string) (*Engine, *leakCheck) {
 		t.Helper()
@@ -340,13 +322,7 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 		files := map[string]string{".env": string(env), "compose.yml": compose}
 		maps.Copy(files, extra)
 		e := realProject(t, dir, files)
-		t.Cleanup(func() {
-			out, _ := exec.Command("docker", "ps", "-aq", "--filter", "label=com.docker.compose.project="+e.project).Output()
-			if ids := strings.Fields(string(out)); len(ids) > 0 {
-				exec.Command("docker", append([]string{"rm", "-f"}, ids...)...).Run()
-			}
-			exec.Command("docker", "network", "rm", e.project+"_default").Run()
-		})
+		removeAfter(t, dir, e.project)
 		sys := e.docker.(*systemDocker)
 		sys.watchdog, sys.environ = []string{exeOrSkip(t), "-access.watchdog"}, func() []string { return childEnv() }
 		unlock, err := e.Lock("test")
@@ -412,7 +388,7 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 	})
 	t.Run("an env file a value names", func(t *testing.T) {
 		e, l := home(t, map[string]string{
-			"compose.override.yml": "services:\n  cyfr:\n    env_file:\n      - ${SECRET_ENV_FILE}\n",
+			"compose.override.yml": "services:\n  " + cyfrService + ":\n    env_file:\n      - ${SECRET_ENV_FILE}\n",
 			"envfile-" + fileTok:   "DATABASE_URL=\"postgres://alice:no such service: " + insideTok + "@db/cyfr\n",
 		})
 		reads(e, l)
@@ -423,9 +399,9 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 		settle(e, l)
 	})
 	t.Run("a value compose refuses at services[..]", func(t *testing.T) {
-		e, l := home(t, map[string]string{"compose.override.yml": "services:\n  cyfr:\n    deploy:\n      resources:\n        limits:\n          cpus: ${SECRET_CPU}\n"})
+		e, l := home(t, map[string]string{"compose.override.yml": "services:\n  " + cyfrService + ":\n    deploy:\n      resources:\n        limits:\n          cpus: ${SECRET_CPU}\n"})
 		reads(e, l)
-		if err := e.CheckStack(bg); err == nil || !strings.Contains(err.Error(), "it refused the value of services[cyfr].deploy.resources.limits.cpus") {
+		if err := e.CheckStack(bg); err == nil || !strings.Contains(err.Error(), "it refused the value of services["+cyfrService+"].deploy.resources.limits.cpus") {
 			t.Errorf("CheckStack answered %v", err)
 		}
 		operate(e, l, "Start", func() (Receipt, error) { return e.doStart(bg, "up", HealthDeadline) })
@@ -450,7 +426,7 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 		settle(e, l)
 	})
 	t.Run("an image compose cannot find", func(t *testing.T) {
-		e, l := home(t, map[string]string{"compose.override.yml": "services:\n  cyfr:\n    image: ${SECRET_IMAGE}\n    pull_policy: never\n"})
+		e, l := home(t, map[string]string{"compose.override.yml": "services:\n  " + cyfrService + ":\n    image: ${SECRET_IMAGE}\n    pull_policy: never\n"})
 		reads(e, l)
 		rc := operate(e, l, "Start", func() (Receipt, error) { return e.doStart(bg, "up", HealthDeadline) })
 		if rc.Outcome != "failed" {
@@ -521,7 +497,7 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 	})
 	t.Run("a setting of the boot's own", func(t *testing.T) {
 		tok := token()
-		e, l := home(t, map[string]string{".env": string(env) + "CYFR_PROXY_BIND_ADDRESS=sec-" + tok + "\n"})
+		e, l := home(t, map[string]string{".env": string(env) + "CYFR_TRUSTED_PROXY_HOPS=sec-" + tok + "\n"})
 		// Before the last pass the boot refusal holds the value, as the
 		// cross-language contract has it; past the boundary it is
 		// redacted (leakCheck.boot).
@@ -534,4 +510,18 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 		operate(e, l, "Start", func() (Receipt, error) { return e.doStart(bg, "up", HealthDeadline) })
 		settle(e, l)
 	})
+	for name, line := range refusedSettings("sec-" + insideTok) {
+		t.Run(name, func(t *testing.T) {
+			e, l := home(t, map[string]string{".env": string(env) + line})
+			reads(e, l)
+			if err := e.CheckStack(bg); err == nil {
+				t.Error("CheckStack took it")
+			}
+			rc := operate(e, l, "Start", func() (Receipt, error) { return e.doStart(bg, "up", HealthDeadline) })
+			if rc.Outcome == "ok" {
+				t.Errorf("Start answered %+v", rc)
+			}
+			settle(e, l)
+		})
+	}
 }

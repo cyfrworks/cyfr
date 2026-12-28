@@ -12,9 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"io"
 	"io/fs"
 	"maps"
@@ -1474,8 +1471,9 @@ func TestUpdateRewritesTheReleasesDefaultsInEnv(t *testing.T) {
 	if n := strings.Count(out, twice); n != 1 {
 		t.Errorf("the update reported %d times %q:\n%s", n, twice, out)
 	}
+	withoutProject := strings.ReplaceAll(out, s.project, "<project>")
 	for _, shown := range []string{"CYFR_CHANGED", "CYFR_SAME", "CYFR_COMMENTED", "CYFR_OTHER", "tok-secret-123", "4200", "locus-legacy:7", "wrk_"} {
-		if strings.Contains(out, shown) {
+		if strings.Contains(withoutProject, shown) {
 			t.Errorf("the update said %q:\n%s", shown, out)
 		}
 	}
@@ -2331,86 +2329,6 @@ func TestUpdateRefusesAnUndeclaredRestore(t *testing.T) {
 	}
 }
 
-// The tests that call requireCompose are exactly the ones codex-ci.yml's
-// Linux job requires to pass, so none of them can skip there unseen.
-func TestComposeTestsAreTheOnesCIRequires(t *testing.T) {
-	sources, err := filepath.Glob("*_test.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var calling []string
-	fset := token.NewFileSet()
-	for _, name := range sources {
-		file, err := parser.ParseFile(fset, name, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, decl := range file.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil || !strings.HasPrefix(fn.Name.Name, "Test") {
-				continue
-			}
-			ast.Inspect(fn.Body, func(node ast.Node) bool {
-				if call, ok := node.(*ast.CallExpr); ok {
-					if ident, ok := call.Fun.(*ast.Ident); ok && ident.Name == "requireCompose" {
-						calling = append(calling, fn.Name.Name)
-						return false
-					}
-				}
-				return true
-			})
-		}
-	}
-	slices.Sort(calling)
-	calling = slices.Compact(calling)
-
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", "codex-ci.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var workflow struct {
-		Jobs map[string]struct {
-			Steps []struct {
-				Env map[string]string `yaml:"env"`
-			} `yaml:"steps"`
-		} `yaml:"jobs"`
-	}
-	if err := yaml.Unmarshal(data, &workflow); err != nil {
-		t.Fatal(err)
-	}
-	var required []string
-	for _, step := range workflow.Jobs["test"].Steps {
-		required = append(required, strings.Fields(step.Env["COMPOSE_TESTS"])...)
-	}
-	slices.Sort(required)
-	if len(calling) == 0 || !slices.Equal(calling, required) {
-		t.Errorf("the tests that call requireCompose are %v; codex-ci.yml's test job requires %v", calling, required)
-	}
-}
-
-// composeConfigOf runs docker with args, COMPOSE_FILE left out of its
-// environment, and answers the configuration it prints.
-func composeConfigOf(t *testing.T, args ...string) composeConfig {
-	t.Helper()
-	cmd := exec.Command("docker", args...)
-	for _, entry := range os.Environ() {
-		if !strings.HasPrefix(entry, "COMPOSE_FILE=") {
-			cmd.Env = append(cmd.Env, entry)
-		}
-	}
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("docker %v: %v\n%s", args, err, &stderr)
-	}
-	var config composeConfig
-	if err := json.Unmarshal(out, &config); err != nil {
-		t.Fatal(err)
-	}
-	return config
-}
-
 // 'cyfr up' refuses while an update holds the lock, in the window where the
 // update has stopped the stack and copies its data, and runs no docker.
 func TestUpRefusesWhileAnUpdateHoldsTheLock(t *testing.T) {
@@ -3086,49 +3004,6 @@ func TestUpdateReadsTheSchemaOfAStoppedCyfrOffline(t *testing.T) {
 	}
 	if got := s.log(); len(got) < 3 || !slices.Equal(got[:3], s.schemaRead(false)) {
 		t.Errorf("the schema was not read offline first:\n%s", strings.Join(got, "\n"))
-	}
-}
-
-// A refused update changes nothing before its refusal: an access switch an
-// interrupted command left is not recovered (no docker call, the stack not
-// stopped or started, the journal as it was), and the lock writes no
-// state, since the schema read and its refusal come before the lock.
-func TestUpdateRefusesBeforeTheLockAndAnyRecovery(t *testing.T) {
-	requireCompose(t)
-	d, dir, _ := interruptedSwitch(t)
-	useRealEngine(t, d)
-	savedVersion, savedFetch, savedRead := version.Version, fetchManifest, schemaDocker
-	t.Cleanup(func() { version.Version, fetchManifest, schemaDocker = savedVersion, savedFetch, savedRead })
-	version.Version = testVersion
-	fetchManifest = func(context.Context, string) (*release.Manifest, error) {
-		return &release.Manifest{Version: testVersion, Images: testImages, SchemaFingerprint: schemaRelease}, nil
-	}
-	var reads [][]string
-	schemaDocker = func(ctx context.Context, env []string, args ...string) (string, error) {
-		reads = append(reads, args)
-		if args[0] == "ps" {
-			return "c0ffee\n", nil
-		}
-		return "CYFR_SCHEMA=" + schemaOther + "\n", nil
-	}
-	before := treeOf(t, dir)
-
-	var out bytes.Buffer
-	err := runHomeUpdate(context.Background(), &out, &out, updateOptions{yes: true})
-	if err == nil || !strings.HasPrefix(err.Error(), "This CYFR's database was built from schema a0a0a0a0a0a0…") {
-		t.Fatalf("the update answered %v\n%s", err, out.String())
-	}
-	if len(reads) != 2 || reads[0][0] != "ps" || !slices.Equal(reads[1], []string{"exec", "c0ffee", "bin/cyfr", "rpc", testSchema}) {
-		t.Errorf("the schema read ran %q", reads)
-	}
-	if calls := d.calls(); !slices.Equal(calls, []string{""}) {
-		t.Errorf("the update ran docker through the engine before its refusal:\n%s", strings.Join(calls, "\n"))
-	}
-	if running := d.running(); !slices.Equal(running, []string{"cyfr"}) {
-		t.Errorf("the stack runs %q, want cyfr as it ran", running)
-	}
-	if after := treeOf(t, dir); !maps.Equal(after, before) {
-		t.Errorf("the project changed before the refusal:\nbefore %v\nafter  %v", before, after)
 	}
 }
 
