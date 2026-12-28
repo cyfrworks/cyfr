@@ -317,6 +317,11 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 				return nil, err
 			}
 		}
+		if u.scaffold != nil {
+			if err := u.planEnv(u.leaving); err != nil {
+				return nil, err
+			}
+		}
 		opened.SetUpdateRetirements(u.retired)
 		return opened.Resume(ctx)
 	}, "update", out)
@@ -654,6 +659,7 @@ func (u *updater) run() error {
 	if err := u.planEnv(u.oldRelease); err != nil {
 		return u.restartOld(err)
 	}
+	u.engine.SetUpdateRetirements(u.retired)
 	if err := u.takeSnapshot(u.oldRelease, u.scaffold.Managed()); err != nil {
 		where := "no snapshot directory was made"
 		if u.snapshot != "" {
@@ -777,7 +783,11 @@ func (u *updater) change() (text, edits, none string, err error) {
 	if edits, err = u.composeEdits(); err != nil {
 		return "", "", "", err
 	}
-	if unknown != nil {
+	hasExample := false
+	if u.left != nil {
+		_, hasExample = u.left.File(".env.example")
+	}
+	if unknown != nil || hasExample {
 		if err := u.fetchScaffold(); err != nil {
 			return "", "", "", err
 		}
@@ -2041,9 +2051,13 @@ func (u *updater) planEnv(from string) error {
 	if err := access.CheckUpdateEnv(text, u.retired); err != nil {
 		return engineFailure(err)
 	}
-	if len(u.retired) > 0 {
-		if _, err := access.EditEnv(text, u.defaults, u.retired); err != nil {
+	if len(u.retired) > 0 || len(u.defaults) > 0 {
+		edited, err := access.EditEnv(text, u.defaults, u.retired)
+		if err != nil {
 			return fmt.Errorf("cyfr update could not plan .env's edit (%w)", engineFailure(err))
+		}
+		if err := access.CheckUpdateEnv(edited, nil); err != nil {
+			return fmt.Errorf(".env would be invalid after the update (%w)", engineFailure(err))
 		}
 	}
 	return nil
@@ -3242,11 +3256,10 @@ func restoreCommand(snapshot string) string {
 }
 
 func (u *updater) restoreInstructions() string {
-	command := restoreCommand(u.snapshot)
 	if u.snapshotNeedsOldCyfr {
-		return fmt.Sprintf("Use release %s of cyfr to read the settings in the snapshot's .env.\n  %s", u.oldRelease, command)
+		return restoreWithRelease(u.snapshot, u.oldRelease)
 	}
-	return command
+	return restoreCommand(u.snapshot)
 }
 
 // report prints the update's outcome: how to go back and what that costs, what

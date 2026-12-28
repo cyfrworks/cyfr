@@ -420,7 +420,8 @@ var exampleAssignment = regexp.MustCompile(`^[ \t]*#[ \t]*((?:export[ \t]+)?[A-Z
 // EnvExample reads the defaults and optional assignments a scaffold declares.
 // Lines within a multiline value cannot declare an optional setting.
 func EnvExample(text []byte) (defaults, optional map[string]string, err error) {
-	d, err := readDotenv(text, composeEnv)
+	empty := func(string) (string, bool) { return "", false }
+	d, err := readDotenv(text, empty)
 	if err != nil {
 		return nil, nil, redactorFor(text, nil).err(err)
 	}
@@ -437,8 +438,10 @@ func EnvExample(text []byte) (defaults, optional map[string]string, err error) {
 				continue
 			}
 			key := statements[0].key
-			values, _ := EnvValues([]byte(m[1]))
-			optional[key] = values[key]
+			optional[key] = ""
+			if d, err := readDotenv([]byte(m[1]), empty); err == nil {
+				optional[key] = d.env[key]
+			}
 		}
 	}
 	next := 0

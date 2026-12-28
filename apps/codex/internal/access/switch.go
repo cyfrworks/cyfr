@@ -95,6 +95,10 @@ func headOf(values map[string]string, retired ...string) (Head, error) {
 	if err := checkSettings(values, retired); err != nil {
 		return Head{}, err
 	}
+	return bootEnvHead(values)
+}
+
+func bootEnvHead(values map[string]string) (Head, error) {
 	b, err := ResolveBoot(BootInput{File: values, Process: values, Release: true})
 	if err != nil {
 		return Head{}, err

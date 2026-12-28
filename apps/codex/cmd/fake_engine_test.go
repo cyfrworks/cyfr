@@ -206,7 +206,8 @@ type fakeEngine struct {
 	project string
 	// locked is whether this engine holds the lock, which ComposeArgs
 	// needs.
-	locked bool
+	locked            bool
+	updateRetirements []string
 }
 
 func (e *fakeEngine) Lock(holder string) (func(), error) {
@@ -365,12 +366,35 @@ func (e *fakeEngine) Head() (access.Head, error) {
 	if e.s.headErr != nil {
 		return access.Head{}, e.s.headErr
 	}
-	env := envAssignments(filepath.Join(e.dir, ".env"))
+	path := filepath.Join(e.dir, ".env")
+	if e.s.held() == "update" {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return access.Head{}, err
+		}
+		if err := access.CheckUpdateEnv(data, e.updateRetirements); err != nil {
+			return access.Head{}, err
+		}
+	}
+	env := envAssignments(path)
 	b, err := access.ResolveBoot(access.BootInput{File: env, Process: env, Release: true})
 	return b.Head, err
 }
 
-func (e *fakeEngine) SetUpdateRetirements([]string) {}
+func (e *fakeEngine) HeadForRestore() (access.Head, error) {
+	if e.s.headErr != nil {
+		return access.Head{}, e.s.headErr
+	}
+	eReal, err := access.Open(e.dir, nil)
+	if err != nil {
+		return access.Head{}, err
+	}
+	return eReal.HeadForRestore()
+}
+
+func (e *fakeEngine) SetUpdateRetirements(names []string) {
+	e.updateRetirements = slices.Clone(names)
+}
 
 // Words are .env's head's words on the address on this computer, refused as
 // the engine's Words are.
@@ -679,7 +703,11 @@ func (e *fakeEngine) StartWithin(ctx context.Context, cause string, health time.
 		return access.Receipt{}, s.startErr
 	}
 	rc := s.startReceipt
-	if h, err := e.Head(); err == nil && os.Getenv("FAKE_DOCKER_DIR") != "" {
+	if os.Getenv("FAKE_DOCKER_DIR") != "" {
+		h, err := e.Head()
+		if err != nil {
+			return access.Receipt{}, err
+		}
 		res, err := fakeRunner{}.Run(context.WithoutCancel(ctx), access.Call{Args: append(composePrefixArgs(e.name(), h), "up", "-d"), Stdout: io.Discard, Stderr: io.Discard})
 		if err := callFailure(e.Redactor(), res, err); err != nil {
 			return access.Receipt{Op: "start", State: "completed", Outcome: "failed", FinalHead: &h}, fmt.Errorf("cyfr did not become healthy (docker compose up: %v)", err)

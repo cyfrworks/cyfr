@@ -216,6 +216,20 @@ func TestCheckEnvFile(t *testing.T) {
 	}
 }
 
+func TestEnvExampleUsesOnlyScaffoldDefaults(t *testing.T) {
+	t.Setenv("SCAFFOLD_HOST", "from-shell")
+	t.Setenv("SCAFFOLD_OPTIONAL_HOST", "from-shell")
+	example := "SCAFFOLD_HOST=from-scaffold\nACTIVE=$SCAFFOLD_HOST\n# OPTIONAL=${SCAFFOLD_OPTIONAL_HOST:-from-example}\nSCAFFOLD_OPTIONAL_HOST\n"
+	defaults, optional, err := EnvExample([]byte(example))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(defaults, map[string]string{"SCAFFOLD_HOST": "from-scaffold", "ACTIVE": "from-scaffold"}) ||
+		!maps.Equal(optional, map[string]string{"OPTIONAL": "from-example", "SCAFFOLD_OPTIONAL_HOST": ""}) {
+		t.Fatalf("example read as defaults %v and optional %v", defaults, optional)
+	}
+}
+
 func TestUpdateRetirementsApplyOnlyToNamedSettings(t *testing.T) {
 	base := string(shippedEnv(t))
 	for _, c := range []struct {
@@ -262,7 +276,7 @@ func TestNormalStartAndAccessRefuseUnknownSettings(t *testing.T) {
 	_, change := h.e.Switch(bg, SwitchRequest{ID: id(1), Target: domainTarget})
 	_, join := h.e.Join(bg, JoinRequest{ID: id(2)})
 	for action, err := range map[string]error{"up": start, "access preview": preview, "access switch": change, "access join": join} {
-		if err == nil || !strings.Contains(err.Error(), "nothing of CYFR reads") || !strings.Contains(err.Error(), "CYFR_FOO") {
+		if err == nil || !strings.Contains(err.Error(), "nothing of CYFR reads") || !strings.Contains(err.Error(), "CYFR_FOO") || !strings.Contains(err.Error(), "run 'cyfr update'") {
 			t.Errorf("%s did not refuse the typo: %v", action, err)
 		}
 	}

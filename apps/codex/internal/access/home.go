@@ -148,8 +148,11 @@ func unknownSettings(values map[string]string, retired []string) error {
 // checks the two releases' scaffolds before accepting a retirement.
 type UnknownSettingsError struct{ names []string }
 
+// Names lists the settings this release does not read.
+func (e *UnknownSettingsError) Names() []string { return slices.Clone(e.names) }
+
 func (e *UnknownSettingsError) Error() string {
-	return fmt.Sprintf("nothing of CYFR reads %s, which .env sets. Nothing started. Take the line out, or correct the name (.env.example has every one)", strings.Join(e.names, ", "))
+	return fmt.Sprintf("nothing of CYFR reads %s, which .env sets. Nothing started. If this home is on an older release than this cyfr, run 'cyfr update' before removing any settings. For a misspelled or unused setting, correct the name or take the line out", strings.Join(e.names, ", "))
 }
 
 // privateAddress is the address the server has on this computer, at port. The

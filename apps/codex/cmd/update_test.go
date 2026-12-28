@@ -1245,12 +1245,93 @@ func TestUpdateRemovesRetiredCYFRSettings(t *testing.T) {
 	if kept := read(t, filepath.Join(s.snapshotDir(), ".env")); kept != scenarioEnv+extra {
 		t.Error("the snapshot did not keep the original .env")
 	}
-	if !strings.Contains(out, "Use release 0.8.0 of cyfr to read the settings in the snapshot's .env.") {
-		t.Errorf("the update did not say which CLI restores the snapshot:\n%s", out)
+	instructions := restoreWithRelease(s.snapshotDir(), "0.8.0")
+	if !strings.Contains(out, instructions) || !strings.Contains(instructions, putBack("0.8.0")) ||
+		!strings.Contains(instructions, restoreCommand(s.snapshotDir())) {
+		t.Errorf("the update did not say how to restore the old snapshot:\n%s", out)
 	}
-	if _, err := readSnapshot(s.snapshotDir()); err == nil || !strings.Contains(err.Error(), "nothing of CYFR reads") {
-		t.Fatalf("the new CLI did not refuse the old snapshot's .env: %v", err)
+	if _, err := readSnapshot(s.snapshotDir()); err == nil || !strings.Contains(err.Error(), instructions) ||
+		!strings.Contains(err.Error(), "CYFR_LOCUS_OPTIONAL, CYFR_LOCUS_RETIRED") {
+		t.Fatalf("the new CLI did not explain how to restore the old snapshot: %v", err)
 	}
+
+	failed := newUpdateScenario(t, shippedCompose(t), nil)
+	failed.examples = s.examples
+	failed.edit(".env", scenarioEnv+extra)
+	failed.answer("stop-cyfrd.edit", "# edited while the update ran\n")
+	out, err = failed.run(t.Context())
+	if err == nil || !strings.Contains(out, "Removed from .env the settings") {
+		t.Fatalf("the switch did not fail after editing .env: %v\n%s", err, out)
+	}
+	if got := read(t, filepath.Join(failed.project, ".env")); got != scenarioEnv+extra {
+		t.Fatal("rollback did not put back the retired settings")
+	}
+}
+
+func TestUpdateRefusesAnInvalidPlannedEnvBeforeTheOffer(t *testing.T) {
+	for _, c := range []struct {
+		name, old, next, env string
+	}{
+		{"an unknown retired name", "CYFR_OLD_HOST=\n", "CYFR_HOST=\n", "CYFR_OLD_HOST=cyfr.example.com\nCYFR_HOST=$CYFR_OLD_HOST\n"},
+		{"a recognized retired name", "OLD_HOST=\n", "CYFR_HOST=\n", "OLD_HOST=cyfr.example.com\nCYFR_HOST=$OLD_HOST\n"},
+		{"a changed default", "CYFR_PORT=4000\n", "CYFR_PORT=invalid\n", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.examples = map[string]string{"0.8.0": c.old, testVersion: c.next}
+			s.edit(".env", scenarioEnv+c.env)
+			var offered bytes.Buffer
+			err := runHomeUpdate(t.Context(), &offered, &offered, updateOptions{offer: true})
+			if err == nil || !strings.Contains(err.Error(), ".env would be invalid after the update") {
+				t.Fatalf("offer answered %v\n%s", err, offered.String())
+			}
+			if _, err := s.run(t.Context()); err == nil || !strings.Contains(err.Error(), ".env would be invalid after the update") {
+				t.Fatalf("update answered %v", err)
+			}
+			s.nothingStopped()
+			s.noBackups()
+			if s.hasCall("ENGINE lock") || read(t, filepath.Join(s.project, ".env")) != scenarioEnv+c.env {
+				t.Fatal("the refusal touched the running project")
+			}
+		})
+	}
+}
+
+func TestUpdateRestartsTheOldReleaseWithItsRetiredSettings(t *testing.T) {
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.examples = map[string]string{"0.8.0": "CYFR_OLD=\nCYFR_OLD_OTHER=\n", testVersion: "CYFR_HOST=\n"}
+	before := scenarioEnv + "CYFR_OLD=old-release-setting\n"
+	s.edit(".env", before)
+	s.scaffoldFail = "wit/cyfr/added.wit"
+	// An edit made while the stack is stopped changes the plan used for
+	// the switch and any restart under the old release.
+	saved := openEngine
+	t.Cleanup(func() { openEngine = saved })
+	openEngine = func(dir string) (stackEngine, error) {
+		e, err := saved(dir)
+		if err != nil {
+			return nil, err
+		}
+		return observedEngine{stackEngine: e, docker: observedDocker(func(ctx context.Context, call access.Call) (access.Result, error) {
+			if slices.Contains(call.Args, liveSlotsExpr) {
+				before += "CYFR_OLD_OTHER=second-old-release-setting\n"
+				s.edit(".env", before)
+			}
+			return e.Docker().Run(ctx, call)
+		})}, nil
+	}
+	out, err := s.run(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "The old stack was started again") ||
+		!s.hasCall(profiles+"up -d") {
+		t.Fatalf("the old stack did not start again: %v\n%s\n%v", err, out, s.log())
+	}
+	if !strings.Contains(before, "CYFR_OLD_OTHER=") {
+		t.Fatal("the environment did not change during the offline read")
+	}
+	if got := read(t, filepath.Join(s.project, ".env")); got != before {
+		t.Fatal("the failed switch changed the old release's settings")
+	}
+	s.composeUnchanged()
 }
 
 func TestUpdateRefusesCYFRSettingsWithoutARetirement(t *testing.T) {
