@@ -370,6 +370,8 @@ func (e *fakeEngine) Head() (access.Head, error) {
 	return b.Head, err
 }
 
+func (e *fakeEngine) SetUpdateRetirements([]string) {}
+
 // Words are .env's head's words on the address on this computer, refused as
 // the engine's Words are.
 func (e *fakeEngine) Words() (access.Words, error) {

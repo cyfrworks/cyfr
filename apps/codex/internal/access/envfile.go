@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -413,6 +414,47 @@ func EnvValues(text []byte) (map[string]string, error) {
 	return d.values(), nil
 }
 
+// exampleAssignment is an optional setting documented as a commented assignment.
+var exampleAssignment = regexp.MustCompile(`^[ \t]*#[ \t]*((?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*=.*)$`)
+
+// EnvExample reads the defaults and optional assignments a scaffold declares.
+// Lines within a multiline value cannot declare an optional setting.
+func EnvExample(text []byte) (defaults, optional map[string]string, err error) {
+	d, err := readDotenv(text, composeEnv)
+	if err != nil {
+		return nil, nil, redactorFor(text, nil).err(err)
+	}
+	optional = map[string]string{}
+	readComments := func(lines []string) {
+		for _, line := range lines {
+			m := exampleAssignment.FindStringSubmatch(line)
+			if m == nil {
+				continue
+			}
+			statements, err := scanDotenv(m[1], false, nil)
+			if err != nil || len(statements) != 1 {
+				continue
+			}
+			key := statements[0].key
+			values, _ := EnvValues([]byte(m[1]))
+			optional[key] = values[key]
+		}
+	}
+	next := 0
+	for _, st := range d.statements {
+		if st.inherit {
+			optional[st.key] = ""
+		}
+		first, last := d.span(st)
+		if first >= next {
+			readComments(d.lines[next:first])
+		}
+		next = max(next, last+1)
+	}
+	readComments(d.lines[next:])
+	return d.values(), optional, nil
+}
+
 // CheckEnvFile answers the refusal the engine makes of the .env file at
 // path before anything starts, nil for a coherent home's: a file compose
 // cannot read (compose_env_refused naming the line), a COMPOSE_* setting
@@ -423,10 +465,16 @@ func CheckEnvFile(path string) error {
 	if err != nil {
 		return redactorFor(nil, nil).err(err)
 	}
-	return redactorFor(data, nil).err(checkEnv(data))
+	return CheckUpdateEnv(data, nil)
 }
 
-func checkEnv(data []byte) error {
+// CheckUpdateEnv validates .env before switching releases. The caller supplies
+// only names the verified scaffolds show are retired and the switch removes.
+func CheckUpdateEnv(data []byte, retired []string) error {
+	return redactorFor(data, nil).err(checkEnv(data, retired))
+}
+
+func checkEnv(data []byte, retired []string) error {
 	d, err := readDotenv(data, composeEnv)
 	if err != nil {
 		return err
@@ -434,8 +482,27 @@ func checkEnv(data []byte) error {
 	if ref := d.refusal(); ref != nil {
 		return ref
 	}
-	_, err = headOf(d.values())
+	_, err = headOf(d.values(), d.singleAssignments(retired)...)
 	return err
+}
+
+// singleAssignments limits retirement to names the update can edit. It
+// leaves duplicate assignments to the person who wrote them.
+func (d *dotenv) singleAssignments(names []string) []string {
+	if d == nil || len(names) == 0 {
+		return nil
+	}
+	counts := map[string]int{}
+	for _, st := range d.statements {
+		counts[st.key]++
+	}
+	var single []string
+	for _, name := range names {
+		if counts[name] == 1 {
+			single = append(single, name)
+		}
+	}
+	return single
 }
 
 // ReadProjectAlone is one reading of dir's .env from that file alone: its

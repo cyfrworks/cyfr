@@ -299,11 +299,27 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 	}
 
 	// The lock an up, a restore and an access change hold too, taken before
-	// any docker call and held to the update's end, so no start runs while
-	// the stack is stopped for its snapshot. A change an interrupted
+	// recovery and held to the update's end, so no start runs while the
+	// stack is stopped for its snapshot. A change an interrupted
 	// command left is finished first; one recovery could not finish leaves
 	// the stack in no known state, and the update does nothing.
-	e, unlock, receipts, err := openLocked(ctx, "update", out)
+	opened, err := openEngine(".")
+	if err != nil {
+		return engineFailure(err)
+	}
+	e, unlock, receipts, err := recovered(ctx, opened, func(ctx context.Context) ([]access.Receipt, error) {
+		if fileExists(".env") {
+			data, err := os.ReadFile(".env")
+			if err != nil {
+				return nil, err
+			}
+			if err := access.CheckUpdateEnv(data, u.retired); err != nil {
+				return nil, err
+			}
+		}
+		opened.SetUpdateRetirements(u.retired)
+		return opened.Resume(ctx)
+	}, "update", out)
 	if err != nil {
 		return err
 	}
@@ -512,6 +528,9 @@ type updater struct {
 	// file changes, which the release's file does not mount (composeEdits).
 	unmounted []string
 	snapshot  string
+	// snapshotNeedsOldCyfr is whether only the old release's CLI reads the
+	// snapshot's .env because it holds settings this release refuses.
+	snapshotNeedsOldCyfr bool
 	// toolLog is the file a failed run through the stack writes its
 	// programs' own lines to (keepToolLines): beside the snapshot once
 	// there is one, beside the snapshot a restore puts back, else under
@@ -632,7 +651,7 @@ func (u *updater) run() error {
 	if u.signalled() {
 		return u.restartOld(errors.New("cyfr update was interrupted during the offline roster read"))
 	}
-	if err := u.planEnv(); err != nil {
+	if err := u.planEnv(u.oldRelease); err != nil {
 		return u.restartOld(err)
 	}
 	if err := u.takeSnapshot(u.oldRelease, u.scaffold.Managed()); err != nil {
@@ -685,6 +704,7 @@ func (u *updater) run() error {
 	// From the switch every compose call is the new release's, under the
 	// head alone: the old stack's own profiles leave with it.
 	u.own, u.beside = nil, nil
+	u.engine.SetUpdateRetirements(nil)
 	if err := u.up(); err != nil {
 		return u.stopAfterSwitch(err)
 	}
@@ -719,12 +739,20 @@ func (u *updater) fetchManifest() error {
 // is the sentence for a home whose compose file names this release's
 // digests on every managed line already; a home on a newer release than
 // this cyfr is refused, since the update would start older code over a
-// database the newer release migrated, and so are an .env every start
-// refuses and a database another schema built. edits is what is said of
+// database the newer release migrated. An .env with no valid retirement
+// and a database another schema built also refuse the change. edits is what is said of
 // a compose file the person changed (composeEdits), apart from text,
 // since the update asks of it apart.
 func (u *updater) change() (text, edits, none string, err error) {
 	plan := u.compose
+	var unknown *access.UnknownSettingsError
+	if fileExists(".env") {
+		// A name this release does not know may be retired. The schema
+		// read identifies the old release without using .env for Docker.
+		if err := access.CheckEnvFile(".env"); err != nil && (plan.onRelease() || !errors.As(err, &unknown)) {
+			return "", "", "", engineFailure(err)
+		}
+	}
 	on, off := u.devicesTurn()
 	if plan.onRelease() {
 		// The devices this update would first give are the one change to
@@ -740,13 +768,6 @@ func (u *updater) change() (text, edits, none string, err error) {
 	if err := u.refuseNewer(from, "is on"); err != nil {
 		return "", "", "", fmt.Errorf("%w. %s", err, upperFirst(u.unchanged(nothingWasChanged)))
 	}
-	// .env is refused as every start refuses it before its first docker
-	// call, the schema read's included.
-	if fileExists(".env") {
-		if err := access.CheckEnvFile(".env"); err != nil {
-			return "", "", "", engineFailure(err)
-		}
-	}
 	if err := u.readSchema(u.compose.serviceImage(access.CyfrService)); err != nil {
 		return "", "", "", err
 	}
@@ -755,6 +776,14 @@ func (u *updater) change() (text, edits, none string, err error) {
 	}
 	if edits, err = u.composeEdits(); err != nil {
 		return "", "", "", err
+	}
+	if unknown != nil {
+		if err := u.fetchScaffold(); err != nil {
+			return "", "", "", err
+		}
+		if err := u.planEnv(u.leaving); err != nil {
+			return "", "", "", err
+		}
 	}
 
 	var b strings.Builder
@@ -1865,9 +1894,13 @@ func (u *updater) pull() error {
 // release's docker-compose.yml, whose images the pull fetches and which
 // the switch writes (pinRelease).
 func (u *updater) fetchScaffold() error {
-	r, err := fetchScaffold(u.version)
-	if err != nil {
-		return fmt.Errorf("Failed to fetch the scaffold files (%v); the running stack was not touched, and %s", err, u.composeAsRead())
+	r := u.scaffold
+	if r == nil {
+		var err error
+		r, err = fetchScaffold(u.version)
+		if err != nil {
+			return fmt.Errorf("Failed to fetch the scaffold files (%v); the running stack was not touched, and %s", err, u.composeAsRead())
+		}
 	}
 	if err := r.Check(); err != nil {
 		return fmt.Errorf("%v; %s", err, u.unchanged(nothingWasChanged))
@@ -1992,40 +2025,31 @@ func (u *updater) writeScaffold() error {
 	return nil
 }
 
-// envName is a setting's name as a .env.example declares it, set or
-// commented out: a person may set a commented one.
-var envName = regexp.MustCompile(`(?m)^[ \t]*#?[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=`)
-
-// commentedExample is a .env.example's commented assignment, the
-// assignment itself after the comment's mark.
-var commentedExample = regexp.MustCompile(`(?m)^[ \t]*#[ \t]*((?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*=.*)$`)
-
-// commentedValues answers the values a .env.example's commented
-// assignments would set, each read as the line alone would be once
-// uncommented; a line that does not read so is prose and gives none.
-func commentedValues(example []byte) map[string]string {
-	values := map[string]string{}
-	for _, m := range commentedExample.FindAllSubmatch(example, -1) {
-		line, err := access.EnvValues([]byte(string(m[1]) + "\n"))
-		if err != nil {
-			continue
-		}
-		for name, value := range line {
-			values[name] = value
+// planEnv checks .env and plans its change at the switch. It only accepts
+// unknown settings the plan removes.
+func (u *updater) planEnv(from string) error {
+	text, err := os.ReadFile(".env")
+	if err != nil {
+		return fmt.Errorf("cyfr update could not read .env (%v)", err)
+	}
+	u.retired, u.defaults, u.stale, u.twice = nil, nil, nil, nil
+	if release.IsVersion(from) && from != u.version {
+		if err := u.planEnvEdits(from, text); err != nil {
+			return err
 		}
 	}
-	return values
-}
-
-func envNames(example []byte) map[string]bool {
-	names := map[string]bool{}
-	for _, m := range envName.FindAllSubmatch(example, -1) {
-		names[string(m[1])] = true
+	if err := access.CheckUpdateEnv(text, u.retired); err != nil {
+		return engineFailure(err)
 	}
-	return names
+	if len(u.retired) > 0 {
+		if _, err := access.EditEnv(text, u.defaults, u.retired); err != nil {
+			return fmt.Errorf("cyfr update could not plan .env's edit (%w)", engineFailure(err))
+		}
+	}
+	return nil
 }
 
-// planEnv plans .env's change at the switch from the .env.example the
+// planEnvEdits plans .env's change at the switch from the .env.example the
 // release this CYFR runs shipped and the new release's, both read from the
 // releases' scaffolds, which their signed checksums verify. The install's
 // own .env.example is no witness: the first run (`cyfr up`) laid it down and no update
@@ -2047,15 +2071,12 @@ func envNames(example []byte) map[string]bool {
 //     new .env.example's value for it, set or commented.
 //   - A name assigned more than once is the person's: none of its lines
 //     changes, and one the rules above would change is reported.
-func (u *updater) planEnv() error {
-	if !release.IsVersion(u.oldRelease) || u.oldRelease == u.version {
-		return nil
-	}
+func (u *updater) planEnvEdits(from string, text []byte) error {
 	shipped := u.left
-	if u.oldRelease != u.leaving || shipped == nil {
+	if from != u.leaving || shipped == nil {
 		var err error
-		if shipped, err = fetchScaffold(u.oldRelease); err != nil {
-			return fmt.Errorf("cyfr update could not fetch the scaffold files of release %s, which name the settings it shipped in .env.example (%v)", u.oldRelease, err)
+		if shipped, err = fetchScaffold(from); err != nil {
+			return fmt.Errorf("cyfr update could not fetch the scaffold files of release %s, which name the settings it shipped in .env.example (%v)", from, err)
 		}
 	}
 	oldCompose, _ := shipped.File("docker-compose.yml")
@@ -2065,10 +2086,6 @@ func (u *updater) planEnv() error {
 	if !oldOK || !nowOK {
 		return nil
 	}
-	text, err := os.ReadFile(".env")
-	if err != nil {
-		return fmt.Errorf("cyfr update could not read .env (%v)", err)
-	}
 	held, err := access.EnvValues(text)
 	if err != nil {
 		return fmt.Errorf("cyfr update could not read .env (%v)", err)
@@ -2077,23 +2094,22 @@ func (u *updater) planEnv() error {
 	if err != nil {
 		return fmt.Errorf("cyfr update could not read .env (%v)", err)
 	}
-	oldValues, err := access.EnvValues(old)
+	oldValues, oldOptional, err := access.EnvExample(old)
 	if err != nil {
-		return fmt.Errorf("release %s's .env.example did not read (%v)", u.oldRelease, err)
+		return fmt.Errorf("release %s's .env.example did not read (%v)", from, err)
 	}
-	newValues, err := access.EnvValues(now)
+	newValues, newOptional, err := access.EnvExample(now)
 	if err != nil {
 		return fmt.Errorf("release %s's .env.example did not read (%v)", u.version, err)
 	}
-	declared := envNames(now)
-	commented := commentedValues(now)
 	gone := retiredNames(oldCompose, newCompose, "services")
-	shippedOld := envNames(old)
 	for _, name := range slices.Sorted(maps.Keys(held)) {
 		value, at := held[name], lines[name]
-		retired := shippedOld[name] && !declared[name]
 		next, ships := newValues[name]
 		shippedValue, shippedOK := oldValues[name]
+		_, oldOption := oldOptional[name]
+		_, newOption := newOptional[name]
+		retired := (shippedOK || oldOption) && !ships && !newOption
 		defaulted := shippedOK && value == shippedValue && ships && next != value
 		if len(at) > 1 {
 			// A name assigned more than once is the person's: the edit
@@ -2120,7 +2136,7 @@ func (u *updater) planEnv() error {
 			if gone[host] {
 				write, ships := newValues[name]
 				if !ships {
-					write = commented[name]
+					write = newOptional[name]
 				}
 				line := staleLine{name: name, host: host}
 				if hosts := hostsIn(write); len(hosts) > 0 {
@@ -2383,11 +2399,11 @@ func (u *updater) revertScaffold(reason error) error {
 			err = writeFileAtomic(".env", data, 0600)
 		}
 		if err != nil {
-			return fmt.Errorf("%v.\n.env could not be put back from the snapshot (%v), so the stack is left stopped; restore the snapshot with:\n  %s", u.redactor().Text(reason.Error()), err, restoreCommand(u.snapshot))
+			return fmt.Errorf("%v.\n.env could not be put back from the snapshot (%v), so the stack is left stopped; restore the snapshot with:\n  %s", u.redactor().Text(reason.Error()), err, u.restoreInstructions())
 		}
 	}
 	if err := putScaffoldBack(u.snapshot, u.scaffold.Managed()); err != nil {
-		return fmt.Errorf("%v.\nThe scaffold files could not be put back from the snapshot (%v), so the stack is left stopped; restore the snapshot with:\n  %s", u.redactor().Text(reason.Error()), err, restoreCommand(u.snapshot))
+		return fmt.Errorf("%v.\nThe scaffold files could not be put back from the snapshot (%v), so the stack is left stopped; restore the snapshot with:\n  %s", u.redactor().Text(reason.Error()), err, u.restoreInstructions())
 	}
 	return u.restartOld(fmt.Errorf("%v; the scaffold files were put back from the snapshot %s", reason, u.snapshot))
 }
@@ -3179,7 +3195,7 @@ func (u *updater) stopAfterSwitch(reason error) error {
 		// A stop keeps the container, so its log is still there to read.
 		message += "\n" + fatal
 	}
-	return fmt.Errorf("%s\nThe snapshot of release %s is %s; restore it with:\n  %s", message, u.oldRelease, u.snapshot, restoreCommand(u.snapshot))
+	return fmt.Errorf("%s\nThe snapshot of release %s is %s; restore it with:\n  %s", message, u.oldRelease, u.snapshot, u.restoreInstructions())
 }
 
 // stopFailedStart stops every service of the stack after a start that
@@ -3225,12 +3241,20 @@ func restoreCommand(snapshot string) string {
 	return command
 }
 
+func (u *updater) restoreInstructions() string {
+	command := restoreCommand(u.snapshot)
+	if u.snapshotNeedsOldCyfr {
+		return fmt.Sprintf("Use release %s of cyfr to read the settings in the snapshot's .env.\n  %s", u.oldRelease, command)
+	}
+	return command
+}
+
 // report prints the update's outcome: how to go back and what that costs, what
 // backups/ holds, what this computer's update leaves to do on others, and
 // that CYFR runs.
 func (u *updater) report() {
 	fmt.Fprintf(u.out, "\nUpdated to release %s.\n", u.version)
-	fmt.Fprintf(u.out, "To go back to release %s, restore the copy this update took. That undoes everything done since, and everyone signs in and enters their Vault's credentials again:\n  %s\n", u.oldRelease, restoreCommand(u.snapshot))
+	fmt.Fprintf(u.out, "To go back to release %s, restore the copy this update took. That undoes everything done since, and everyone signs in and enters their Vault's credentials again:\n  %s\n", u.oldRelease, u.restoreInstructions())
 	if held := copiesHeld(filepath.Dir(u.snapshot)); held != "" {
 		fmt.Fprintln(u.out, held)
 	}

@@ -91,8 +91,7 @@ type Engine struct {
 	lock   *os.File
 
 	project string
-	// mu guards lock, holder and files, which a docker call reads while
-	// another goroutine of the same command may run one.
+	// mu guards lock, holder, files and updateRetirements.
 	mu     sync.Mutex
 	holder holderRecord
 	// watchdogs are the running docker children's watchdogs and their
@@ -102,6 +101,9 @@ type Engine struct {
 	// has not removed, relative to the project directory, each with what
 	// it was made from.
 	files map[string]materialized
+	// updateRetirements are names the update removes at the switch, still
+	// allowed in .env while the engine operates the old release.
+	updateRetirements []string
 
 	// Test seams: the clock, a write's failure at one of its steps, and a
 	// named point of an operation.
@@ -212,6 +214,15 @@ func (e *Engine) DeclaredProfiles(ctx context.Context) ([]string, error) {
 func (e *Engine) Head() (Head, error) {
 	h, err := e.envHead()
 	return h, e.redactor().err(err)
+}
+
+// SetUpdateRetirements permits only the old release's verified retired
+// settings during an update. The updater clears it before starting the new
+// release. Every other command opens an engine with no retirements.
+func (e *Engine) SetUpdateRetirements(names []string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.updateRetirements = slices.Clone(names)
 }
 
 // Words are how .env's head reads on this server, its private address

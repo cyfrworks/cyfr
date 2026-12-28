@@ -139,7 +139,7 @@ type badEnv struct{ error }
 
 // checkSnapshot is readSnapshot of the parts in dir as the record m names
 // them, whether or not it is written there yet.
-func checkSnapshot(dir string, m snapshotManifest) (*snapshotFiles, error) {
+func checkSnapshot(dir string, m snapshotManifest, retired ...string) (*snapshotFiles, error) {
 	s := &snapshotFiles{dir: dir, manifest: m, parts: map[string]bool{}}
 	switch {
 	case !m.Complete:
@@ -167,7 +167,11 @@ func checkSnapshot(dir string, m snapshotManifest) (*snapshotFiles, error) {
 	}
 	// Which parts it is to hold is its .env's to say, which is refused here
 	// as below where it does not read.
-	values, err := access.ReadEnvValues(s.path(".env"))
+	env, err := os.ReadFile(s.path(".env"))
+	if err != nil {
+		return nil, badEnv{err}
+	}
+	values, err := access.EnvValues(env)
 	if err != nil {
 		return nil, badEnv{err}
 	}
@@ -219,9 +223,9 @@ func checkSnapshot(dir string, m snapshotManifest) (*snapshotFiles, error) {
 	}
 	// The snapshot's .env becomes the project's, so it is refused before
 	// anything stops as the engine refuses a home's .env before anything
-	// starts: a COMPOSE_* setting in any form, then a head that does not
-	// boot.
-	if err := access.CheckEnvFile(s.path(".env")); err != nil {
+	// starts. While taking an update's snapshot, verified retirements are
+	// still valid for the old release's CLI.
+	if err := access.CheckUpdateEnv(env, retired); err != nil {
 		return nil, badEnv{err}
 	}
 	return s, nil

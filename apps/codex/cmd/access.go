@@ -42,6 +42,7 @@ type stackEngine interface {
 	ComposeArgs(ctx context.Context, h access.Head, args ...string) ([]string, error)
 	DeclaredProfiles(ctx context.Context) ([]string, error)
 	Head() (access.Head, error)
+	SetUpdateRetirements([]string)
 	Words() (access.Words, error)
 	CheckStack(ctx context.Context) error
 	Status(ctx context.Context) (access.Status, error)

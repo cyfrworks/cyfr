@@ -1203,6 +1203,115 @@ func TestUpdateRemovesTheSettingsTheReleaseRetired(t *testing.T) {
 	}
 }
 
+func TestUpdateRemovesRetiredCYFRSettings(t *testing.T) {
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.examples = map[string]string{
+		"0.8.0": "CYFR_LOCUS_RETIRED=\n# CYFR_LOCUS_OPTIONAL=\nCYFR_PORT=4000\n",
+		"0.9.0": "CYFR_PORT=4000\n",
+	}
+	extra := "CYFR_LOCUS_RETIRED=private-setting-value\nexport CYFR_LOCUS_OPTIONAL: another-private-value\n"
+	s.edit(".env", scenarioEnv+extra)
+	out, err := s.run(t.Context())
+	if err != nil {
+		t.Fatalf("update: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Removed from .env the settings release 0.8.0 shipped and release 0.9.0 no longer reads: CYFR_LOCUS_OPTIONAL, CYFR_LOCUS_RETIRED.") ||
+		strings.Contains(out, "private-setting-value") || strings.Contains(out, "another-private-value") {
+		t.Errorf("the report names the wrong settings or exposes their values:\n%s", out)
+	}
+	path := filepath.Join(s.project, ".env")
+	if err := access.CheckEnvFile(path); err != nil {
+		t.Fatalf("the new release refuses .env: %v", err)
+	}
+	got, err := access.ReadEnvValues(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := access.EnvValues([]byte(scenarioEnv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range before {
+		if name != appArmorEnv && got[name] != value {
+			t.Errorf("the live setting %s changed", name)
+		}
+	}
+	if _, ok := got["CYFR_LOCUS_RETIRED"]; ok {
+		t.Error("the retired setting remains in .env")
+	}
+	if _, ok := got["CYFR_LOCUS_OPTIONAL"]; ok {
+		t.Error("the retired optional setting remains in .env")
+	}
+	if kept := read(t, filepath.Join(s.snapshotDir(), ".env")); kept != scenarioEnv+extra {
+		t.Error("the snapshot did not keep the original .env")
+	}
+	if !strings.Contains(out, "Use release 0.8.0 of cyfr to read the settings in the snapshot's .env.") {
+		t.Errorf("the update did not say which CLI restores the snapshot:\n%s", out)
+	}
+	if _, err := readSnapshot(s.snapshotDir()); err == nil || !strings.Contains(err.Error(), "nothing of CYFR reads") {
+		t.Fatalf("the new CLI did not refuse the old snapshot's .env: %v", err)
+	}
+}
+
+func TestUpdateRefusesCYFRSettingsWithoutARetirement(t *testing.T) {
+	const assignment = "CYFR_FOO=private-setting-value\n"
+	const declared = "CYFR_FOO=\n"
+	const other = "OTHER=\n"
+	for _, c := range []struct {
+		name, old, next, env string
+	}{
+		{"local example only", other, other, assignment},
+		{"new example only", other, declared, assignment},
+		{"still declared", declared, "# " + declared, assignment},
+		{"declared with a required value", declared, "# CYFR_FOO=${CYFR_TEST_NEVER_SET:?required}\n", assignment},
+		{"still declared as inherited", declared, "CYFR_FOO\n", assignment},
+		{"missing new example", declared, "", assignment},
+		{"inside a multiline value", "OTHER='\n" + declared + "# " + declared + "'\n", other, assignment},
+		{"retired but assigned twice", declared, other, assignment + "export CYFR_FOO=another-value\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.examples = map[string]string{"0.8.0": c.old}
+			if c.next != "" {
+				s.examples["0.9.0"] = c.next
+			}
+			s.edit(".env.example", declared)
+			s.edit(".env", scenarioEnv+c.env)
+			out, err := s.run(t.Context())
+			var unknown *access.UnknownSettingsError
+			if !errors.As(err, &unknown) || !strings.Contains(err.Error(), "nothing of CYFR reads CYFR_FOO") ||
+				strings.Contains(err.Error()+out, "private-setting-value") {
+				t.Fatalf("update answered %v\n%s", err, out)
+			}
+			if s.hasCall("ENGINE lock") {
+				t.Error("the update took the lock before refusing .env")
+			}
+			s.nothingStopped()
+			s.noBackups()
+			s.composeUnchanged()
+			if got := read(t, filepath.Join(s.project, ".env")); got != scenarioEnv+c.env {
+				t.Error("the refused update edited .env")
+			}
+		})
+	}
+}
+
+func TestUpdateRefusesAnUnknownSettingAddedAfterTheOffer(t *testing.T) {
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	askWith(t, true, readerFunc(func(p []byte) (int, error) {
+		s.edit(".env", scenarioEnv+"CYFR_FOO=bar\n")
+		return copy(p, "yes\n"), io.EOF
+	}))
+	var out bytes.Buffer
+	err := runHomeUpdate(t.Context(), &out, &out, updateOptions{})
+	var unknown *access.UnknownSettingsError
+	if !errors.As(err, &unknown) || s.hasCall("ENGINE resume") {
+		t.Fatalf("the update answered %v and ran %v", err, s.log())
+	}
+	s.nothingStopped()
+	s.noBackups()
+}
+
 // A restore that has not been declared refuses the update before anything
 // is pulled or stopped.
 func TestUpdateRefusesAnUndeclaredRestore(t *testing.T) {
