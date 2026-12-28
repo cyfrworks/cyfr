@@ -4,16 +4,19 @@
 //! What each route answers over HTTP, under which headers, and to a request
 //! from where.
 
+use std::sync::Arc;
 use std::time::Duration;
 
-use prima::Ingress;
+use emissary::testkit::prism;
+use emissary::{Emissary, ShellBundle};
 use prima::testkit::contracts_json;
+use prima::{AcceptedIngress, Ingress, Peer};
 use serde::Deserialize;
 use serde_json::json;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, duplex};
 use tokio::time::timeout;
 
-use crate::support::{ACCOUNTS, Ask, House, ORIGIN, Reply, THREAD};
+use crate::support::{ACCOUNTS, Ask, BUILT, House, ORIGIN, Reply, Spawned, THREAD, unreached};
 
 const APP: &str = "/_app/a1b2c3d4e5f60718";
 const KERNEL_JS: &str = "/_k/0123456789abcdef.js";
@@ -100,6 +103,65 @@ async fn the_application_is_served_below_its_hash_in_a_sandbox() {
         let gone = house.asks(Ingress::Loopback, Ask::get(&path)).await;
         assert_eq!(gone.status, 404, "{path}");
     }
+}
+
+#[tokio::test]
+async fn the_application_font_is_served_at_its_hash_for_the_sandbox() {
+    let folder = prism();
+    let manifest = folder.path().join("manifest.json");
+    let mut app: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    app["app"]["files"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("nunito.woff2"));
+    std::fs::write(manifest, app.to_string()).unwrap();
+    let path = format!("{APP}/nunito.woff2");
+    let bytes = b"wOF2 fixture";
+    std::fs::write(folder.path().join(&path[1..]), bytes).unwrap();
+
+    let house = House::new();
+    let mut site = unreached();
+    site.hosts = vec![(Ingress::Loopback, vec!["localhost".to_owned()])];
+    site.shell = Some(ShellBundle::read(folder.path()).unwrap());
+    let emissary = Emissary::new(
+        house.sanctum,
+        house.opus,
+        Vec::new(),
+        Arc::new(Spawned::default()),
+        site,
+        BUILT,
+    );
+    let (mut client, server) = duplex(64 * 1024);
+    let accepted = AcceptedIngress::seal(Ingress::Loopback, Peer::Process { uid: 0 }, server);
+    let ask = Ask::get(&path)
+        .header("sec-fetch-dest", "font")
+        .header("origin", "null");
+    let requested = async {
+        let request = format!("{}connection: close\r\n\r\n", ask.head());
+        client.write_all(request.as_bytes()).await.unwrap();
+        let mut answer = Vec::new();
+        client.read_to_end(&mut answer).await.unwrap();
+        Reply::read(&answer)
+    };
+    let (_, font) = timeout(Duration::from_secs(5), async {
+        tokio::join!(emissary.serve(accepted), requested)
+    })
+    .await
+    .unwrap();
+    assert_eq!((font.status, font.body.as_slice()), (200, bytes.as_slice()));
+    plain(&font);
+    assert_eq!(font.header("content-type"), Some("font/woff2"));
+    assert_eq!(font.header("access-control-allow-origin"), Some("*"));
+    let policy = policies();
+    let expected = policy
+        .application_frame
+        .content_security_policy
+        .replace(&policy.at.origin, ORIGIN);
+    assert_eq!(
+        font.header("content-security-policy"),
+        Some(expected.as_str())
+    );
 }
 
 /// `contracts/vectors/frame_policy.json`, each member of it read.

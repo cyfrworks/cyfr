@@ -16,6 +16,7 @@ export class Page {
   parentElement: Page | undefined;
   value = "";
   disabled = false;
+  inert = false;
   checked = false;
   files: File[] = [];
   src = "";
@@ -42,6 +43,9 @@ export class Page {
   removeAttribute(name: string): void {
     this.attributes.delete(name);
   }
+  hasAttribute(name: string): boolean {
+    return this.attributes.has(name);
+  }
   getAttribute(name: string): string | null {
     return this.attributes.get(name) ?? null;
   }
@@ -62,6 +66,13 @@ export class Page {
     contains: (name: string) => (this.getAttribute("class") ?? "").split(" ").includes(name),
   };
 
+  get open(): boolean {
+    return this.attributes.has("open");
+  }
+  set open(on: boolean) {
+    this.toggleAttribute("open", on);
+  }
+
   get hidden(): boolean {
     return this.attributes.has("hidden");
   }
@@ -77,6 +88,10 @@ export class Page {
       }
       this.children.push(child);
     }
+  }
+  prepend(...children: (Page | string)[]): void {
+    const after = this.children.filter((child) => !children.includes(child));
+    this.replaceChildren(...children, ...after);
   }
   appendChild(child: Page): Page {
     this.append(child);
@@ -113,6 +128,17 @@ export class Page {
   tagged(...tags: string[]): Page[] {
     return this.all.filter(({ tagName }) => tags.includes(tagName));
   }
+  /** The first under this one that `selector` names: tags and classes, each within the one before. */
+  querySelector(selector: string): Page | null {
+    let found: Page[] = [this];
+    for (const one of selector.split(" ")) found = found.flatMap((within) => (one.startsWith(".") ? within.classed(one.slice(1)) : within.tagged(one)));
+    return found[0] ?? null;
+  }
+  /** Whether this one, or one it is in, has any of the classes in `selector`. */
+  closest(selector: string): Page | null {
+    const names = selector.split(",").map((one) => one.trim().slice(1));
+    return names.some((name) => this.classList.contains(name)) ? this : (this.parentElement?.closest(selector) ?? null);
+  }
   classed(name: string): Page[] {
     return this.all.filter((element) => element.classList.contains(name));
   }
@@ -132,7 +158,9 @@ export class Page {
   click(): void {
     if (!this.disabled) this.dispatch("click");
   }
-  focus(): void {}
+  focus(): void {
+    Object.assign(document, { activeElement: this });
+  }
   scrollIntoView(): void {}
   setPointerCapture(): void {}
   getBoundingClientRect(): object {
@@ -143,7 +171,7 @@ export class Page {
 /** Makes `document` one of these, and resolves to its body. */
 export function page(): Page {
   const body = new Page("body");
-  Object.assign(globalThis, { document: { body, createElement: (tag: string) => new Page(tag) } });
+  Object.assign(globalThis, { document: { body, activeElement: body, createElement: (tag: string) => new Page(tag), createElementNS: (_ns: string, tag: string) => new Page(tag) } });
   return body;
 }
 

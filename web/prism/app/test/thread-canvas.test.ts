@@ -61,16 +61,93 @@ test("a shared thread draws its canvas beside what is said, and asking one's own
   assert.equal(board.classed("cv-content").some((content) => /Drawn by|Seen by/.test(content.textContent)), false);
 
   const aside = made.tagged("input").find((input) => input.getAttribute("type") === "checkbox" && input.parentElement?.classList.contains("aside")) as Page;
+  const placeholder = () => made.tagged("textarea")[0]?.getAttribute("placeholder");
+  assert.equal(placeholder(), "Say something to everyone here");
+  assert.match(aside.parentElement?.textContent ?? "", /Ask my Aqua alone/);
+  aside.checked = true;
+  aside.dispatch("change");
+  assert.equal(placeholder(), "Ask your Aqua privately");
+  aside.checked = false;
+  aside.dispatch("change");
+  assert.equal(placeholder(), "Say something to everyone here");
   const points = made.classed("pointing")[0] as Page;
+  const panes = made.classed("panes")[0] as Page;
   assert.deepEqual([aside.checked, points.hidden], [false, true]);
+  const toggle = made.button("Hide messages");
+  toggle.click();
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(panes.hasAttribute("data-canvas-wide"), true);
+  assert.equal(made.button("Show messages"), toggle);
   board.button("Ask my Aqua").click();
+  assert.equal(toggle.getAttribute("aria-expanded"), "true");
+  assert.equal(panes.hasAttribute("data-canvas-wide"), false);
+  assert.equal(document.activeElement, made.tagged("textarea")[0]);
   // Nothing is sent by it: the words are the person's to write.
   assert.deepEqual([aside.checked, points.hidden, kernel.asked("message.send"), kernel.asked("canvas.act")], [true, false, [], []]);
-  assert.match(points.textContent, /^Goes with what you picked out on the canvas: 1 thing\./);
+  assert.match(points.textContent, /^Pointing · 1 Canvas item/);
+  assert.equal(placeholder(), "Ask your Aqua privately");
   await says(made, "Should I approve this?");
   assert.deepEqual(kernel.asked("message.send"), [{ body: "Should I approve this?", thread: SHARED, aside: true, pointing: { revision: 3, nodes: ["approve"] } }]);
   // What is said next is said to everyone again.
   assert.equal(aside.checked, false);
+  assert.equal(placeholder(), "Say something to everyone here");
+});
+
+test("the canvas has the whole of the room while its messages are hidden, and the way back to them stands in its bar and tells what they say", async () => {
+  const { ground: on, kernel } = await ground([approve]);
+  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const panes = made.classed("panes")[0] as Page;
+  const bar = made.classed("cv-bar")[0] as Page;
+  const toggle = made.button("Hide messages");
+  const news = () => [toggle.getAttribute("data-news"), toggle.getAttribute("aria-description")];
+  const tells = (data: Json, seq: number) => kernel.says(THREAD, data, seq);
+  tells({ message: { id: "m1", at: 1, author: { aqua: OTHER_PERSON }, body: "Read while in sight." } }, 1);
+  assert.equal(toggle.parentElement, made.classed("pane-tools")[0]);
+  assert.deepEqual(news(), [null, null]);
+  toggle.click();
+  assert.deepEqual([bar.children[0], document.activeElement, panes.hasAttribute("data-canvas-wide")], [toggle, toggle, true]);
+  assert.deepEqual(news(), [null, null], "what was read before is no news");
+  tells({ turn: { id: "turn_1", state: "working" } }, 2);
+  assert.deepEqual(news(), ["working", "Your Aqua is working"]);
+  tells({ turn: { id: "turn_1", state: "waiting" } }, 3);
+  assert.deepEqual(news(), ["waiting", "Your Aqua is waiting for an answer"]);
+  tells({ message: { id: "m2", at: 2, author: { aqua: OTHER_PERSON }, body: "Said out of sight." } }, 4);
+  tells({ turn: { id: "turn_1", state: "answered" } }, 5);
+  assert.deepEqual(news(), ["new", "New messages"]);
+  toggle.click();
+  assert.deepEqual([toggle.parentElement, document.activeElement, news()], [made.classed("pane-tools")[0], toggle, [null, null]]);
+});
+
+test("the panel is laid over the canvas or beside it as its person last chose, and the next thread that opens stands the same", async () => {
+  const { ground: on } = await ground([approve]);
+  const open = () => shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const stands = (made: Page) => [(made.classed("panes")[0] as Page).hasAttribute("data-pinned"), made.button("Keep beside the canvas").getAttribute("aria-pressed")];
+  const first = await open();
+  assert.deepEqual(stands(first), [true, "true"]);
+  first.button("Keep beside the canvas").click();
+  assert.deepEqual(stands(first), [false, "false"]);
+  const second = await open();
+  assert.deepEqual(stands(second), [false, "false"]);
+  second.button("Keep beside the canvas").click();
+  assert.deepEqual(stands(second), [true, "true"]);
+});
+
+test("the outline is out of the way until it is asked for, takes the keyboard as it opens, and gives it back by Escape", async () => {
+  const { ground: on } = await ground([approve]);
+  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const board = made.classed("board")[0] as Page;
+  const toggle = board.button("Outline");
+  const list = board.querySelector(".cv-outline ul");
+  const stands = () => [board.hasAttribute("data-outlined"), toggle.getAttribute("aria-expanded"), document.activeElement];
+  assert.equal(toggle.parentElement, board.classed("cv-bar")[0]);
+  assert.deepEqual(stands().slice(0, 2), [false, "false"]);
+  toggle.click();
+  assert.deepEqual(stands(), [true, "true", list]);
+  // The board's own Escape lets go of what is picked, and leaves the outline.
+  board.dispatch("keydown", { key: "Escape", target: board.classed("cv-stage")[0] });
+  assert.deepEqual(stands(), [true, "true", list]);
+  board.dispatch("keydown", { key: "Escape", target: list });
+  assert.deepEqual(stands(), [false, "false", toggle]);
 });
 
 test("in a person's own thread nothing offers to ask an Aqua, and what is picked out goes with the next words unless its person leaves it out", async () => {
@@ -213,14 +290,14 @@ test("what leaves the canvas takes away from what goes with the next words, and 
     const pick = (node: string, shiftKey: boolean) => (board.classed("cv-stage")[0] as Page).dispatch("pointerdown", { target: board.all.find((one) => one.getAttribute("data-node") === node)?.classed("cv-content")[0], shiftKey, pointerId: 1, pointerType: "mouse", button: 0, clientX: 0, clientY: 0 });
     pick("a", false);
     pick("b", true);
-    assert.match(points.textContent, /2 things/);
+    assert.match(points.textContent, /2 Canvas items/);
     if (how === "left out") points.button("Leave it out").click();
     if (how === "sent") await says(made, "About these two.");
     kernel.calls.length = 0;
     // One of the two is removed by somebody else.
     kernel.tells("canvas.changes", gone("a", 4));
     await settle();
-    if (how === "kept") assert.match(points.textContent, /1 thing\./);
+    if (how === "kept") assert.match(points.textContent, /1 Canvas item/);
     else assert.equal(points.hidden, true);
     await says(made, "And then.");
     assert.deepEqual(kernel.asked("message.send"), [how === "kept" ? { body: "And then.", thread: THREAD, pointing: { revision: 3, nodes: ["b"] } } : { body: "And then.", thread: THREAD }], how);
@@ -243,11 +320,26 @@ test("what the home takes out of what was picked while words are on their way is
   // Before the words are answered, one of the two is removed by somebody else: what goes with words is the other alone.
   kernel.tells("canvas.changes", { batch: { revision: 4, by: approve.by, at: 1, nodes: [], gone: [{ node: "a", at: 4 }], assets: [] } });
   await settle();
-  assert.match(points.textContent, /1 thing\./);
+  assert.match(points.textContent, /1 Canvas item/);
   // The answer comes: what was sent with those words goes with no later ones.
   waits[0]?.();
   for (let turn = 0; turn < 6; turn++) await settle();
   assert.equal(points.hidden, true);
   await says(made, "And then.");
   assert.deepEqual(kernel.asked("message.send")[1], { body: "And then.", thread: THREAD });
+});
+
+test("opening a shared thread out of reach does not ask for seats until it reconnects", async () => {
+  const { ground: on, kernel } = await ground([]);
+  const view = threadView(on, { title: "Plans", known() {}, changed() {} }, SHARED, false);
+  const made = await shown(view);
+  assert.deepEqual(kernel.asked("shared_thread.people"), []);
+  assert.deepEqual(made.classed("trouble").map((alert) => alert.textContent).filter(Boolean), []);
+  view.reach(true, false);
+  await shown(view);
+  assert.deepEqual(kernel.asked("shared_thread.people"), [{ thread: SHARED }]);
+  view.reach(false, false);
+  view.reach(true, false);
+  await shown(view);
+  assert.equal(kernel.asked("shared_thread.people").length, 2);
 });

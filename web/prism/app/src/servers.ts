@@ -6,7 +6,7 @@
 
 import { button, el } from "./dom.ts";
 import type { At } from "./gen/toolserver.ts";
-import { type Ground, Missing, Page, facts, part, row, several } from "./parts.ts";
+import { type Ground, Missing, Page, facts, part, pill, row, several } from "./parts.ts";
 
 const FIELDS = [
   { name: "url", label: "Its address", optional: true, like: "https://mcp.example/mcp" },
@@ -28,14 +28,14 @@ const toolsOf = ({ tools }: Record<string, any>) => (tools ? { tools: several(to
 
 export function servers(ground: Ground, page: Page): void {
   const { kernel } = ground;
-  const shown = el("div", {});
+  const shown = el("div", { class: "setting-detail" });
   const list = page.list(
     async () => {
       const answer = await kernel.call("toolserver.list", {});
       return { items: "servers" in answer ? answer.servers.servers : [] };
     },
     ({ server, reached, state, reason, tools, revision }, again) => {
-      const reachedAt = "url" in reached ? reached.url : `the program ${reached.program}`;
+      const reachedAt = "url" in reached ? reached.url : `Program: ${reached.program}`;
       const change = () => {
         // Which credential it takes is not said back: a server changed here is told anew.
         const [url, program, ...rest] = FIELDS as [(typeof FIELDS)[number], (typeof FIELDS)[number]];
@@ -43,9 +43,17 @@ export function servers(ground: Ground, page: Page): void {
         form.setAttribute("open", "");
         shown.replaceChildren(form);
       };
-      return row(server, [reachedAt, state, reason, `${tools} tools`].filter(Boolean).join(" · "), button("Its tools", () => shown.replaceChildren(offered(server))), button("Change", change), page.act("toolserver.delete", { server }, again));
+      const status = state === "connected" ? pill("Connected", "good") : state === "failing" ? pill("Failing", "bad") : pill("Unasked");
+      const count = `${tools.toLocaleString()} ${tools === 1 ? "tool" : "tools"}`;
+      return row(
+        server,
+        el("span", { class: "setting-meta" }, status, [reachedAt, count, reason].filter(Boolean).join(" · ")),
+        button("Its tools", () => shown.replaceChildren(offered(server))),
+        button("Change", change),
+        page.act("toolserver.delete", { server }, again),
+      );
     },
-    "You connected none.",
+    "No tool servers are connected.",
   );
   const offered = (server: string) =>
     part(
@@ -56,7 +64,7 @@ export function servers(ground: Ground, page: Page): void {
           return "tools" in answer ? { items: answer.tools.tools, next: answer.tools.next } : { items: [] };
         },
         ({ tool, description }) => row(tool, description, button("Try it", () => tried(server, tool))),
-        "It offers nothing.",
+        "This server offers no tools.",
       ).element,
     );
   async function tried(server: string, tool: string): Promise<void> {
@@ -68,10 +76,16 @@ export function servers(ground: Ground, page: Page): void {
       if (!("returned" in called)) return;
       const { content, cut, failed } = called.returned;
       returned.hidden = false;
-      returned.textContent = `${failed ? "It failed:\n" : ""}${content}${cut ? "\n…" : ""}`;
+      returned.textContent = `${failed ? "Tool call failed:\n" : ""}${content}${cut ? "\n…" : ""}`;
     });
     form.setAttribute("open", "");
     shown.replaceChildren(part(tool, description !== undefined && el("p", {}, description), facts({ takes: input_schema }), form, returned, button("All its tools", () => shown.replaceChildren(offered(server)))));
   }
-  page.add(list.element, shown, page.form("toolserver.create", [{ name: "server", like: "search" }, ...FIELDS], (filled) => ({ server: filled.server, at: atOf(filled), ...toolsOf(filled) }), () => list.again()));
+  const connect = page.form(
+    "toolserver.create",
+    [{ name: "server", like: "search" }, ...FIELDS],
+    (filled) => ({ server: filled.server, at: atOf(filled), ...toolsOf(filled) }),
+    () => list.again(),
+  );
+  page.add(part("Your servers", list.element, connect), shown);
 }
