@@ -59,7 +59,8 @@ const linkOwner = "10003:10001"
 
 // placeDatabase reads, before anything stops, that the home and its teller
 // have the files without which a snapshot of them would hold data nobody can
-// read, or none, and refuses ones that have not. What is in them is read once
+// read, or none, and refuses ones that have not, or whose certificates no
+// restore would put back (rootsReady). What is in them is read once
 // they are copied (checkTaken).
 func (u *updater) placeDatabase() error {
 	folders, err := u.listThroughStack(u.ctx, placeRoot, true)
@@ -85,7 +86,7 @@ func (u *updater) placeDatabase() error {
 			}
 		}
 	}
-	return nil
+	return u.rootsReady()
 }
 
 // unplaced is the refusal of a home whose folders did not read.
@@ -158,6 +159,8 @@ func checkParts(s *snapshotFiles, values map[string]string) error {
 	switch {
 	case s.roots != "" && !s.parts[rootsPart]:
 		return fmt.Errorf("its .env names a file of certificates (%s=%s), and snapshot.json does not list the part %s that holds it", access.RootsVar, values[access.RootsVar], rootsPart)
+	case s.roots != "" && s.rootsHere() != "" && ownPlace(s.rootsHere()):
+		return fmt.Errorf("its .env names a file of certificates (%s=%s) that is a place of CYFR's own in its folder", access.RootsVar, values[access.RootsVar])
 	case s.roots == "" && s.parts[rootsPart]:
 		return fmt.Errorf("snapshot.json lists the part %s, and its .env names no file of certificates (%s)", rootsPart, access.RootsVar)
 	}
@@ -168,6 +171,15 @@ func checkParts(s *snapshotFiles, values map[string]string) error {
 // is no SQLite file, a description of another home than .env's, or a teller's
 // folder that no teller of that home reads (checkTeller).
 func checkContents(s *snapshotFiles) error {
+	if s.parts[rootsPart] {
+		data, err := os.ReadFile(s.path(rootsPart))
+		if err == nil {
+			err = usableRoots(data)
+		}
+		if err != nil {
+			return fmt.Errorf("its %s is no file of certificates: %v", rootsPart, err)
+		}
+	}
 	home := s.path(homePart)
 	head := make([]byte, len(sqliteMagic))
 	f, err := os.Open(filepath.Join(home, "home.db"))

@@ -76,6 +76,7 @@ func TestAWordThatIsNoCommandNamesTheOneMeant(t *testing.T) {
 		{access, "domain", ". Did you mean `cyfr access browser domain`?\nRun 'cyfr access --help' for usage."},
 		{access, "on", ". Did you mean `cyfr access link on` or `cyfr access screen on`?\nRun 'cyfr access --help' for usage."},
 		{access, "brwser", ". Did you mean `cyfr access browser`?\nRun 'cyfr access --help' for usage."},
+		{access, "", "\nRun 'cyfr access --help' for usage."},
 		{access, "banana", "\nRun 'cyfr access --help' for usage."},
 		{rootCmd, "bakup", ". Did you mean `cyfr backup`?\nRun 'cyfr --help' for usage."},
 		{up, "banana", "\nRun 'cyfr up --help' for usage."},

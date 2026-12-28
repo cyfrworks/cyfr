@@ -1086,7 +1086,8 @@ func startsWith(svc *yaml.Node, profiles []string) bool {
 }
 
 // ask prompts on out (askedAt) and reads a line from r: def answers an empty line,
-// and the end of the input with nothing on its line is no answer, "";
+// and a line that Enter does not end, cut off by the end of the input or a
+// failed read, is no answer, "";
 // ctx's error once ctx ends before a line arrives. Main's handler catches
 // Ctrl-C, so a read of the terminal never ends on it, nor can it be
 // cancelled: the read runs in a goroutine of its own, which the process's
@@ -1139,13 +1140,10 @@ func askQuestion(out io.Writer, question, def string) {
 // readAnswer reads ask's answer from r.
 func readAnswer(r *bufio.Reader, def string) string {
 	line, err := r.ReadString('\n')
-	switch line = strings.TrimSpace(line); {
-	case line == "" && err != nil:
+	if err != nil {
 		return ""
-	case line == "":
-		return def
 	}
-	return line
+	return cmp.Or(strings.TrimSpace(line), def)
 }
 
 var upCmd = &cobra.Command{

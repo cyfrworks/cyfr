@@ -71,8 +71,8 @@ func commandsMeant(c *cobra.Command, word string) []string {
 		}
 		names = append(names, sub.Name())
 		// A command's words are in its use: browser <none|tailnet|domain|proxy>.
-		_, words, _ := strings.Cut(sub.Use, "<")
-		if slices.Contains(strings.Split(strings.TrimSuffix(words, ">"), "|"), word) {
+		_, words, takesOne := strings.Cut(sub.Use, "<")
+		if takesOne && slices.Contains(strings.Split(strings.TrimSuffix(words, ">"), "|"), word) {
 			takes = append(takes, sub.CommandPath()+" "+word)
 		}
 	}

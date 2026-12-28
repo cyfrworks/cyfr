@@ -9,9 +9,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -25,7 +27,7 @@ const redactMin = 4
 // redactor is the engine's last pass over what leaves it: every error,
 // receipt, status and log line, and every receipt and journal it writes,
 // has each occurrence of each value .env assigns to a name that is not a
-// head key, nor one of plainSettings, replaced by <redacted>: the value as written, quotes and all,
+// head key, nor a path or port of plainSettings, replaced by <redacted>: the value as written, quotes and all,
 // as compose reads it, and each line of either, whatever is
 // redactMin characters or longer. A value is read leniently: a line
 // compose cannot read still gives its right-hand side and its words. The
@@ -79,9 +81,32 @@ func publishedNames(dir string) []string {
 var engineWords = slices.Concat([]string{cyfrService, serveService, BrowserNone, BrowserTailnet, BrowserDomain, BrowserProxy, "localhost", redactedText}, readKeys)
 
 // plainSettings are the settings of .env beside the head's that say where a
-// file is or which port is opened, and keep nothing secret: a sentence about
-// a file that is not there, or a port that is taken, names it.
-var plainSettings = []string{"CYFR_CERTIFICATE_ROOTS", "CYFR_RESTORE_INCOMPLETE", HTTPPortVar, HTTPSPortVar, "CYFR_LOCUS_KVM", "CYFR_LOCUS_TUN"}
+// file is or which port is opened, each with whether a value is one: such a
+// value keeps nothing secret, and a sentence about a file that is not there, or
+// a port that is taken, names it. Any other value there is anyone's guess, a key
+// on the wrong line among them, and is redacted as every setting's is.
+var plainSettings = map[string]func(value string) bool{
+	"CYFR_CERTIFICATE_ROOTS":  func(v string) bool { return plainPath(v) && (filepath.IsAbs(v) || certificatesName.MatchString(v)) },
+	"CYFR_RESTORE_INCOMPLETE": func(v string) bool { return plainPath(v) && filepath.IsAbs(v) },
+	HTTPPortVar:               func(v string) bool { return portOf(v) != "" },
+	HTTPSPortVar:              func(v string) bool { return portOf(v) != "" },
+	KVMSetting:                func(v string) bool { return v == "/dev/kvm" },
+	TunSetting:                func(v string) bool { return v == "/dev/net/tun" },
+}
+
+// certificatesName is the end of a file of certificates' name.
+var certificatesName = regexp.MustCompile(`(?i)\.(pem|crt|cer|cert)$`)
+
+// plainPath is whether v is a path a person would write, the way to a file from
+// the root of the disk or from CYFR's folder: names of letters, digits, spaces
+// and a few signs, with none that a key's text or an address with a password
+// has beside them.
+func plainPath(v string) bool {
+	rest := v[len(filepath.VolumeName(v)):]
+	return rest != "" && !strings.ContainsFunc(rest, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune(" ._-~,()/"+string(filepath.Separator), r)
+	})
+}
 
 // redactorFor is the redactor of the .env text data, keeping names.
 func redactorFor(data []byte, names []string) *redactor {
@@ -118,8 +143,10 @@ func redactorFor(data []byte, names []string) *redactor {
 	})
 	d, _ := parseDotenv(data, composeEnv)
 	for _, st := range stmts {
-		if slices.Contains(plainSettings, st.key) {
-			continue
+		if plain := plainSettings[st.key]; plain != nil {
+			if v, ok := st.evaluated(d); ok && (strings.TrimSpace(v) == "" || plain(strings.TrimSpace(v))) {
+				continue
+			}
 		}
 		to := &r.secrets
 		if head[st.key] {

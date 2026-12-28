@@ -344,6 +344,37 @@ func removeProjectFile(name string) error {
 	return nil
 }
 
+// readProjectFile is the project's file name, a plain file, and its
+// permissions, read through an os.Root of the project, so no link leads
+// elsewhere.
+func readProjectFile(name string) ([]byte, os.FileMode, error) {
+	root, err := os.OpenRoot(".")
+	if err != nil {
+		return nil, 0, err
+	}
+	defer root.Close()
+	info, err := root.Lstat(name)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, 0, fmt.Errorf("%s is not a file", name)
+	}
+	data, err := root.ReadFile(name)
+	return data, info.Mode().Perm(), err
+}
+
+// refuseOtherBar refuses the restore of snap while .env bars CYFR for another's
+// that was cut short: only that snapshot puts back whole what it left half
+// written, whoever holds the database.
+func refuseOtherBar(snap *snapshotFiles) error {
+	barredBy, barred := restoreBarred(".env")
+	if !barred || sameFolder(barredBy, snap.dir) {
+		return nil
+	}
+	return fmt.Errorf("A cyfr restore of %s was cut short (%s is set in .env), and may have left CYFR half written, so no other snapshot is put back over it. Nothing was changed. Run 'cyfr restore %s' again, which puts every part of that snapshot back", barredBy, restoreBarrier, barredBy)
+}
+
 // runRestore is `cyfr restore <snapshot>` in the working directory. ctx is
 // cancelled by SIGINT, SIGTERM or SIGHUP (Main): before the stop the
 // cancellation ends the restore with nothing changed; from the stop until
@@ -372,7 +403,13 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 	if err := refuseUnwritableProject(snap); err != nil {
 		return err
 	}
-	if err := refuseMissingRoots(snap); err != nil {
+	refused := func() error {
+		if err := refuseOtherBar(snap); err != nil {
+			return err
+		}
+		return refuseMissingRoots(snap)
+	}
+	if err := refused(); err != nil {
 		return err
 	}
 	if _, err := exec.LookPath("docker"); err != nil {
@@ -381,15 +418,20 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 	if err := confirmRestore(ctx, snap, errOut); err != nil {
 		return err
 	}
-	if err := putMissingRoots(snap, out); err != nil {
-		return err
-	}
 	// The lock an up, an update and an access change hold too, held from
 	// before the first docker call to the restore's end; a change recovery
 	// could not finish leaves the stack in no known state, and the restore
 	// does nothing. A start that an interrupted command owes is not made: the
-	// restore stops the stack, and releases it (releaseHold).
-	e, unlock, receipts, err := openLockedOwing(ctx, "restore", out)
+	// restore stops the stack, and releases it (releaseHold). What was refused
+	// before the question is asked again first, since the folder may have
+	// changed until the lock was held, and certificates that are gone are put
+	// back, without which nothing of the stack is asked.
+	e, unlock, receipts, err := openLockedOwing(ctx, "restore", out, func() error {
+		if err := refused(); err != nil {
+			return err
+		}
+		return putMissingRoots(snap, out)
+	})
 	if err != nil {
 		return err
 	}
@@ -403,14 +445,21 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 	}
 	r := &restorer{updater: updater{ctx: ctx, command: "restore", out: out, errOut: errOut, engine: e, head: head}, snap: snap, start: start, force: restoreForce}
 	// Beside the snapshot, not in it: a restore run again reads the
-	// snapshot's folder, which holds only its parts. Its name does not
-	// hold the snapshot's path, which .env's bar names and the redactor
-	// so blanks.
+	// snapshot's folder, which holds only its parts.
 	if abs, err := filepath.Abs(snap.dir); err == nil {
 		r.toolLog = filepath.Join(filepath.Dir(abs), "restore-"+filepath.Base(abs)+".log")
 	}
 	return r.run()
 }
+
+// reading is whether CYFR's database is known to read, before anything stops.
+type reading int
+
+const (
+	readsUnsaid reading = iota
+	readsWell
+	readsNot
+)
 
 // confirmRestore asks a person at a terminal (personAtTerminal, the rule of
 // every call that destroys) for the name of CYFR's folder before snap
@@ -468,11 +517,14 @@ func confirmRestore(ctx context.Context, snap *snapshotFiles, out io.Writer) err
 	fmt.Fprintf(out, "It replaces everything %s: %s.\n", holder, gone)
 	// cyfr backup refuses while any restore is undeclared, and copies no
 	// database that does not read.
-	switch unread := databaseUnread(ctx, e); {
-	case unread:
+	switch reads := databaseReads(ctx, e); {
+	case reads == readsNot:
 		fmt.Fprintln(out, "Its database is damaged, so cyfr backup cannot copy it. The restore keeps the damaged files in data/, beside what it puts back.")
-	case !barred:
+	case barred:
+	case reads == readsWell:
 		fmt.Fprintln(out, "To keep what it holds now, stop here and run cyfr backup first.")
+	default:
+		fmt.Fprintln(out, "To keep what it holds now, stop here and run cyfr backup first. It takes a snapshot only where the database reads, which cannot be told from here.")
 	}
 	typed, err := ask(ctx, bufio.NewReader(askInput), out, "  Type "+name+", the name of CYFR's folder, to go on", "")
 	if err != nil {
@@ -715,21 +767,35 @@ func (r *restorer) holdConfigFiles() error {
 	r.barredBy, _ = restoreBarred(".env")
 	r.held, r.heldMode = map[string][]byte{}, map[string]os.FileMode{}
 	for _, f := range r.replaces() {
-		data, err := os.ReadFile(f)
-		var info os.FileInfo
-		if err == nil {
-			info, err = os.Stat(f)
-		}
+		data, mode, err := r.heldFile(f)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			r.held[f] = nil
 		case err != nil:
 			return fmt.Errorf("%s does not read (%v)", f, err)
 		default:
-			r.held[f], r.heldMode[f] = data, info.Mode().Perm()
+			r.held[f], r.heldMode[f] = data, mode
 		}
 	}
 	return nil
+}
+
+// heldFile is the project's file f and its permissions: the one of
+// certificates as readProjectFile reads it, and one of restoreFiles through a
+// link the person made of it.
+func (r *restorer) heldFile(f string) ([]byte, os.FileMode, error) {
+	if f == r.snap.rootsHere() {
+		return readProjectFile(f)
+	}
+	data, err := os.ReadFile(f)
+	if err != nil {
+		return nil, 0, err
+	}
+	info, err := os.Stat(f)
+	if err != nil {
+		return nil, 0, err
+	}
+	return data, info.Mode().Perm(), nil
 }
 
 // freeNetworks removes this project's containers of services the
@@ -989,13 +1055,24 @@ func (r *restorer) stagedComposeArgs(args ...string) ([]string, error) {
 }
 
 // putBackHeld writes the held configuration files back, each with the
-// permissions it had.
+// permissions it had, and the one of certificates as it was put there, through
+// an os.Root of the project.
 func (r *restorer) putBackHeld() error {
 	var errs []error
 	for _, f := range r.replaces() {
 		data, held := r.held[f]
 		switch {
 		case !held:
+		case f == r.snap.rootsHere():
+			put := func() error { return putProjectFile(f, data, r.heldMode[f]) }
+			if data == nil {
+				put = func() error { return removeProjectFile(f) }
+			}
+			if err := put(); err != nil {
+				errs = append(errs, err)
+			} else if fileExists(filepath.Dir(f)) {
+				errs = append(errs, access.SyncDir(filepath.Dir(f)))
+			}
 		case data == nil:
 			if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				errs = append(errs, err)
@@ -1100,9 +1177,8 @@ func firstUnwritable(dirs []string) error {
 // secrets do not read refusing as the release says. A read that does not
 // answer when this restore found its own bar up, this snapshot's, is one
 // the same restore cut short may have left half written, which the bar
-// has kept every server off, and is put back. Under another snapshot's bar
-// it refuses: a restore of that snapshot was cut short, and only it puts
-// back what it left.
+// has kept every server off, and is put back; another's bar is refused
+// before anything stops (refuseOtherBar).
 func (r *restorer) refuseLiveMembers() error {
 	c := r.config
 	if !c.enterprise && !r.sqliteLive {
@@ -1116,9 +1192,6 @@ func (r *restorer) refuseLiveMembers() error {
 	}
 	_, live, err := r.waitLiveSlots()
 	if err != nil && r.barredBy != "" {
-		if !sameFolder(r.barredBy, r.snap.dir) {
-			return fmt.Errorf("%s not answer for %s live slots (%v), and the bar in .env is that of a restore of %s cut short, which may have left %s half written; run 'cyfr restore %s' again first, which puts every part of that snapshot back", what, its, err, r.barredBy, it, r.barredBy)
-		}
 		// This restore cut short may have left the file it wrote in place
 		// half written, and its bar has kept every server off it since.
 		fmt.Fprintf(r.out, "%s not answer for %s live slots (%v), and the bar this restore left in .env when it was cut short has kept every server off %s since; %s put back whole.\n", what, its, err, it, back)

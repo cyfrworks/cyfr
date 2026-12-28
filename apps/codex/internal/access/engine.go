@@ -331,12 +331,18 @@ func (e *Engine) Status(ctx context.Context) (Status, error) {
 	return r.status(s), r.err(err)
 }
 
-// Runs is whether a container of the project runs, the cheapest look the
-// engine has: one docker ps of the project, without the lock. A Docker
-// that does not answer is its error.
-func (e *Engine) Runs(ctx context.Context) (bool, error) {
+// Containers are the project's containers, the cheapest look the engine has:
+// one docker ps of the project, without the lock. A Docker that does not
+// answer is its error.
+func (e *Engine) Containers(ctx context.Context) ([]Container, error) {
 	cs, err := e.observe(ctx)
-	return slices.ContainsFunc(cs, Container.Running), e.redactor().err(err)
+	return cs, e.redactor().err(err)
+}
+
+// Runs is whether one of the project's containers (Containers) runs.
+func (e *Engine) Runs(ctx context.Context) (bool, error) {
+	cs, err := e.Containers(ctx)
+	return slices.ContainsFunc(cs, Container.Running), err
 }
 
 // StartImage is an image a start of a head runs; Buildable where a

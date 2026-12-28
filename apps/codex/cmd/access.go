@@ -46,6 +46,7 @@ type stackEngine interface {
 	CheckStack(ctx context.Context) error
 	Status(ctx context.Context) (access.Status, error)
 	Runs(ctx context.Context) (bool, error)
+	Containers(ctx context.Context) ([]access.Container, error)
 	StartImages(ctx context.Context, h access.Head) ([]access.StartImage, error)
 	Preview(ctx context.Context, t access.Target, joinID string) (access.Preview, error)
 	Switch(ctx context.Context, r access.SwitchRequest) (access.Receipt, error)
@@ -172,13 +173,20 @@ func openLocked(ctx context.Context, command string, out io.Writer) (stackEngine
 
 // openLockedOwing is openLocked for a command that stops the stack itself,
 // whose recovery starts nothing an interrupted command owes a start
-// (access.Engine.ResumeOwing).
-func openLockedOwing(ctx context.Context, command string, out io.Writer) (stackEngine, func(), []access.Receipt, error) {
+// (access.Engine.ResumeOwing). first runs once the lock is held and before the
+// recovery, and its error ends the command there.
+func openLockedOwing(ctx context.Context, command string, out io.Writer, first func() error) (stackEngine, func(), []access.Receipt, error) {
 	e, err := openEngine(".")
 	if err != nil {
 		return nil, nil, nil, engineFailure(err)
 	}
-	return recovered(ctx, e, e.ResumeOwing, command, out)
+	resume := func(ctx context.Context) ([]access.Receipt, error) {
+		if err := first(); err != nil {
+			return nil, err
+		}
+		return e.ResumeOwing(ctx)
+	}
+	return recovered(ctx, e, resume, command, out)
 }
 
 // lockedEngine takes e's lock for command and runs recovery, printing each

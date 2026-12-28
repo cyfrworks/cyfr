@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/cyfr/codex/internal/access"
 )
@@ -116,6 +117,7 @@ func TestARestoreOverADamagedDatabaseWaitsForAWord(t *testing.T) {
 		"declined":        {true, func(folder string) string { return folder + "\nno\n" }, "the restore was not to go on without that"},
 		"nothing said":    {true, func(folder string) string { return folder + "\n\n" }, "the restore was not to go on without that"},
 		"the input ended": {true, func(folder string) string { return folder + "\n" }, "the restore was not to go on without that"},
+		"a yes cut off":   {true, func(folder string) string { return folder + "\nyes" }, "the restore was not to go on without that"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRestoreScenario(t, shippedCompose(t), nil, nil)
@@ -140,8 +142,9 @@ func TestARestoreOverADamagedDatabaseWaitsForAWord(t *testing.T) {
 
 // Nothing but a database that does not read gives way to --force: a home that
 // another process has, one another server has, one whose reading fails for any
-// other reason, and one that another snapshot's restore was cut short in are
-// refused as ever, with nothing put back.
+// other reason are refused as ever, though nobody is said to hold it, with
+// nothing put back. Another snapshot's bar is refused before
+// (TestAnotherSnapshotsBarRefusesTheRestore).
 func TestForceGivesWayToNothingElse(t *testing.T) {
 	const live = `CYFR_LIVE_SLOTS={"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@other-host","owner":"o2","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}` + "\n"
 	for name, c := range map[string]struct {
@@ -160,21 +163,20 @@ func TestForceGivesWayToNothingElse(t *testing.T) {
 			r.answer("eval.out", live)
 		}, "cyfr@other-host"},
 		"its folder does not read": {func(r *restoreScenario) {
-			for _, key := range []string{"check", "eval"} {
-				r.answer(key+".out", "")
-				r.answer(key+".err", "cyfrd: /srv/cyfr/home/home.db: disk I/O error\n")
-				r.answer(key+".exit", "70")
-			}
-		}, "disk I/O error"},
+			r.answer("check.err", "cyfrd: open failed: disk I/O error\n")
+			r.answer("check.exit", "70")
+		}, "could not be checked (cyfrd ended with status 70: open failed: disk I/O error), and nothing is put back over it unchecked"},
+		"cyfrd refuses it for a reason of its own": {func(r *restoreScenario) {
+			r.answer("check.err", "cyfrd: the description: folder is another user's, or is not shut to every other\n")
+			r.answer("check.exit", "78")
+		}, "cyfrd ended with status 78: the description: folder is another user's"},
+		"cyfrd ends as nothing here knows": {func(r *restoreScenario) { r.answer("check.exit", "137") },
+			"cyfrd ended with status 137: it said nothing"},
 		"its holders do not read, and it does": {func(r *restoreScenario) {
 			r.damage()
 			r.answer("check.exit", "0")
 			r.answer("check.err", "")
 		}, unreadSaid},
-		"another snapshot's restore was cut short in it": {func(r *restoreScenario) {
-			r.damage()
-			r.edit(".env", string(r.live)+restoreBarrier+"=/elsewhere/backups/20260101T000000Z\n")
-		}, "the bar in .env is that of a restore of /elsewhere/backups/20260101T000000Z cut short"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRestoreScenario(t, shippedCompose(t), nil, nil)
@@ -210,31 +212,96 @@ func TestARestoreCutShortGoesOnOverADamagedDatabase(t *testing.T) {
 	}
 }
 
+// The home a restore of another schema's database replaces is one as any other:
+// a release that failed after it had changed it is restored over with no word.
+func TestARestoreOverAnotherSchemasDatabase(t *testing.T) {
+	for _, said := range []string{"this release does not know sanctum's migration 0042_more", "the home had another sanctum migration 0041_same than this release has"} {
+		r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+		r.edit(databaseAt, migratedDatabase)
+		r.answer("check.err", "cyfrd: "+said+"\n")
+		r.answer("check.exit", "78")
+		askWith(t, false, strings.NewReader(""))
+		out, err := r.restore(true)
+		if err != nil || len(r.asides()) != 0 || read(t, databaseAt) != sqliteBytes {
+			t.Errorf("%q: cyfr restore answered %v, and set aside %v\n%s", said, err, r.asides(), out)
+		}
+	}
+}
+
+// A home that this very restore left half written, cut short, may be refused for
+// what is missing of it. It is put back whole, and what was there is kept.
+func TestARestoreCutShortGoesOnOverAHalfWrittenHome(t *testing.T) {
+	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+	r.edit("data/home/blobs/ab/x", "half")
+	r.edit(".env", string(r.live)+restoreBarrier+"="+r.dir+"\n")
+	r.answer("check.err", "cyfrd: the description: folder is another user's, or is not shut to every other\n")
+	r.answer("check.exit", "78")
+	askWith(t, false, strings.NewReader(""))
+	out, err := r.restore(true)
+	if err != nil {
+		t.Fatalf("cyfr restore answered %v\n%s", err, out)
+	}
+	if got := folderOf(t, filepath.Join(r.project, "data", "home")); !maps.Equal(got, homeFiles) {
+		t.Errorf("the home holds %q, want %q", got, homeFiles)
+	}
+	if asides := r.asides(); len(asides) != 1 || read(t, filepath.Join(asides[0], "blobs/ab/x")) != "half" {
+		t.Errorf("what was there is not kept: %v", asides)
+	}
+}
+
+// What a damaged database is said to be is said where the question is asked, so
+// that whoever sends the rest of the output elsewhere reads both.
+func TestADamagedDatabaseIsSaidWhereItIsAskedAbout(t *testing.T) {
+	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+	r.damage()
+	askWith(t, true, iotest.OneByteReader(strings.NewReader(r.folderName()+"\nno\n")))
+	var out, errOut bytes.Buffer
+	if err := runRestore(t.Context(), r.dir, true, &out, &errOut); err == nil {
+		t.Fatal("the declined restore went on")
+	}
+	for _, said := range []string{"is damaged (cyfrd: " + unreadSaid + ")", "The damaged files are not deleted", "Go on, though"} {
+		if !strings.Contains(errOut.String(), said) || strings.Contains(out.String(), said) {
+			t.Errorf("%q is not said where the question is alone:\n%s\n---\n%s", said, out.String(), errOut.String())
+		}
+	}
+}
+
 // What a restore says before it asks for the folder's name fits the home: one
 // whose database does not read cannot be backed up first, and is not advised to
-// be.
-func TestARestoreAdvisesNoBackupOfADamagedDatabase(t *testing.T) {
-	const first, keeps = "run cyfr backup first", "Its database is damaged, so cyfr backup cannot copy it."
-	for name, c := range map[string]struct {
-		state, log string
-		damaged    bool
-	}{
-		"started over and over": {"restarting", "cyfrd: " + unreadSaid + "\n", true},
-		"stopped":               {"exited", "cyfrd: " + unreadSaid + "\n", true},
-		"running":               {"running", "cyfrd: " + unreadSaid + "\n", false},
-		"stopped otherwise":     {"exited", "cyfrd: the home is held by another\n", false},
+// be; one that runs can; and of any other the backup is advised with what it
+// takes, since whether it reads is not known.
+func TestARestoreAdvisesABackupAsTheDatabaseReads(t *testing.T) {
+	const (
+		first  = "To keep what it holds now, stop here and run cyfr backup first.\n"
+		unsure = "To keep what it holds now, stop here and run cyfr backup first. It takes a snapshot only where the database reads, which cannot be told from here.\n"
+		keeps  = "Its database is damaged, so cyfr backup cannot copy it."
+	)
+	for name, c := range map[string]struct{ state, log, exit, says string }{
+		"started over and over":          {"restarting", "cyfrd: " + unreadSaid + "\n", "0", keeps},
+		"stopped":                        {"exited", "cyfrd: " + unreadSaid + "\n", "0", keeps},
+		"running":                        {"running", "", "0", first},
+		"running, or started once more":  {"running", "cyfrd: " + unreadSaid + "\n", "0", unsure},
+		"stopped otherwise":              {"exited", "cyfrd: the home is held by another\n", "0", unsure},
+		"stopped, and its log is silent": {"exited", "", "0", unsure},
+		"its log does not read":          {"running", "", "1", unsure},
+		"no container":                   {"", "", "0", unsure},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRestoreScenario(t, shippedCompose(t), nil, nil)
-			r.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfrd-1", State: c.state}}}
+			if c.state != "" {
+				r.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfrd-1", State: c.state}}}
+			}
 			r.answer("container-logs.err", c.log)
+			r.answer("container-logs.exit", c.exit)
 			askWith(t, true, strings.NewReader("no\n"))
 			out, err := r.restore(true)
 			if err == nil {
 				t.Fatalf("the declined restore went on:\n%s", out)
 			}
-			if strings.Contains(out, first) == c.damaged || strings.Contains(out, keeps) != c.damaged {
-				t.Errorf("the restore says\n%s", out)
+			for _, said := range []string{first, unsure, keeps} {
+				if strings.Contains(out, said) != (said == c.says) {
+					t.Errorf("the restore says\n%s\nwant %q of them alone", out, c.says)
+				}
 			}
 			r.nothingStopped()
 		})
@@ -272,6 +339,22 @@ func TestABackupWhoseStartDoesNotEndWell(t *testing.T) {
 		const want = "Interrupted. The snapshot is whole. The stack was started again, and cyfr waits no more for it to open. What runs now: cyfrd (restarting), teller (running). `cyfr access status` shows it again, and `cyfr up` waits for it."
 		if err == nil || err.Error() != want || ExitStatus(err) != exitInterrupted {
 			t.Fatalf("cyfr backup answered %v (exit %d), want %q\n%s", err, ExitStatus(err), want, out)
+		}
+	})
+	t.Run("interrupted, and Docker says nothing", func(t *testing.T) {
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.edit(databaseAt, sqliteBytes)
+		s.engine.startErr, s.engine.stalls = access.ErrWaitStopped, true
+		if leftWithin > 5*time.Second {
+			t.Errorf("the look at what runs may take %s", leftWithin)
+		}
+		saved := leftWithin
+		t.Cleanup(func() { leftWithin = saved })
+		leftWithin = 10 * time.Millisecond
+		_, err := s.backup()
+		const want = "Interrupted. The snapshot is whole. The stack was started again, and cyfr waits no more for it to open. `cyfr access status` shows what runs, and `cyfr up` waits for it."
+		if err == nil || err.Error() != want || ExitStatus(err) != exitInterrupted {
+			t.Errorf("cyfr backup answered %v (exit %d), want %q", err, ExitStatus(err), want)
 		}
 	})
 	t.Run("the wait is the command's", func(t *testing.T) {

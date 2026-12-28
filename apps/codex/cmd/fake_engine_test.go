@@ -55,6 +55,8 @@ type fakeStack struct {
 	holdErr, releaseErr  error
 	startReceipt         access.Receipt
 	startErr             error
+	// stalls is a Docker that lists no container until it is waited for no more.
+	stalls bool
 	// startCtx is the context the last start was given.
 	startCtx    context.Context
 	stopReceipt access.Receipt
@@ -415,6 +417,17 @@ func (e *fakeEngine) Status(ctx context.Context) (access.Status, error) {
 		st.HeadErr = err
 	}
 	return st, nil
+}
+
+// Containers answers the test's status's containers; a Docker the status says
+// did not answer is its error, and one that stalls (stalls) answers with the end
+// of the look.
+func (e *fakeEngine) Containers(ctx context.Context) ([]access.Container, error) {
+	if e.s.stalls {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return e.s.status.Containers, e.s.status.Unobserved
 }
 
 // Runs answers whether the test's status lists a container running; a

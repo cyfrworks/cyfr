@@ -733,30 +733,6 @@ func TestAWriteThatTakesItsInputIsNotStalled(t *testing.T) {
 	}
 }
 
-// A database that does not answer for its live slots under the bar of
-// another snapshot's restore refuses: that restore was cut short, and
-// only it puts back what it left.
-func TestADatabaseThatDoesNotAnswerRefusesUnderAnotherSnapshotsBar(t *testing.T) {
-	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
-	other := filepath.Join(filepath.Dir(r.dir), "another-snapshot")
-	env, err := withBarrier(r.live, other)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.edit(".env", string(env))
-	r.edit("data/cyfr.db", "not a database")
-	before := read(t, filepath.Join(r.project, "docker-compose.yml"))
-	out, err := r.restore(true)
-	if err == nil || !strings.Contains(err.Error(), "and the bar in .env is that of a restore of ") || !strings.Contains(err.Error(), "' again first, which puts every part of that snapshot back") || !strings.Contains(err.Error(), "nothing of the snapshot was put back") {
-		t.Fatalf("restore answered %v\n%s", err, out)
-	}
-	r.stoppedUndeclared()
-	r.configAsBefore(before, string(env))
-	if got := read(t, filepath.Join(r.project, "data", "cyfr.db")); got != "not a database" {
-		t.Errorf("the database was written: %q", got)
-	}
-}
-
 // The names the database's write stages its files at are the database's
 // files wherever they are named: the backup's read leaves them out, a
 // snapshot whose storage holds one is refused, and the clear removes one

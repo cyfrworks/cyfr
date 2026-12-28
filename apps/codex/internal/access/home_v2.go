@@ -139,6 +139,11 @@ func checkSettings(values map[string]string) error {
 			unknown = append(unknown, name)
 		}
 	}
+	for _, name := range []string{HTTPPortVar, HTTPSPortVar} {
+		if value := strings.TrimSpace(values[name]); value != "" && portOf(value) == "" {
+			return fmt.Errorf("%s in .env is no port: it is a number from 1 to 65535, with an address of this machine and a colon before it where a domain is served on that address alone. Nothing started", name)
+		}
+	}
 	if len(unknown) == 0 {
 		return nil
 	}
@@ -676,10 +681,11 @@ func SaysUnread(said string) bool {
 	return strings.HasSuffix(strings.TrimRight(said, " \r\n"), UnreadWords)
 }
 
-// lastFault is what the container name of cyfrd ended with last, as its log
-// has it, without the program's name; "" where the log says nothing.
-func (e *Engine) lastFault(ctx context.Context, name string) string {
-	res, err := e.docker.Run(ctx, Call{Args: []string{"logs", "--tail", "20", name}, Deadline: probeDeadline})
+// lastFault is what the container name of cyfrd ended with in its run since
+// began, as its log has it, without the program's name; "" where the log says
+// nothing of that run.
+func (e *Engine) lastFault(ctx context.Context, name, began string) string {
+	res, err := e.docker.Run(ctx, Call{Args: []string{"logs", "--since", began, "--tail", "20", name}, Deadline: probeDeadline})
 	if err != nil {
 		return ""
 	}
@@ -697,8 +703,8 @@ func (e *Engine) lastFault(ctx context.Context, name string) string {
 // again by Docker, and may open the next time; one that refuses its home
 // (exitRefused) never does, so it is stopped and the wait ends. So does the
 // wait for one that ends with the same fault each time it is started
-// (sameEnds): it is stopped where its database does not read, and left to
-// Docker otherwise.
+// (sameEnds), and with nothing else between: it is stopped where its database
+// does not read, and left to Docker otherwise.
 func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
 	end := e.now().Add(limit)
 	last := "it was not found"
@@ -706,8 +712,15 @@ func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
 		at, said string
 		times    int
 	}
-	stop := func(name string) {
-		_, _ = e.docker.Run(ctx, Call{Args: []string{"stop", name}, Deadline: StopDeadline})
+	// stopped stops name and is how the reason goes on: with was, or with why it
+	// was not. An end of ctx, which ends the wait alone, does not leave it half
+	// done.
+	stopped := func(name, was string) string {
+		res, err := e.docker.Run(context.WithoutCancel(ctx), Call{Args: []string{"stop", name}, Deadline: StopDeadline})
+		if err != nil {
+			return ", and could not be stopped (" + e.callFailed("docker stop", err, res.Stderr) + "): `cyfr down` stops it"
+		}
+		return was
 	}
 	for {
 		cs, err := e.observe(ctx)
@@ -718,6 +731,7 @@ func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
 			var st struct {
 				Status     string
 				ExitCode   int
+				StartedAt  string
 				FinishedAt string
 			}
 			switch {
@@ -726,16 +740,18 @@ func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
 			case json.Unmarshal(res.Stdout, &st) != nil:
 				last = "docker inspect answered what is not its JSON"
 			case st.Status != "running" && st.ExitCode == exitRefused:
-				stop(name)
-				return cyfrService + " refused to open this CYFR, and was stopped"
+				return cyfrService + " refused to open this CYFR" + stopped(name, ", and was stopped")
 			case st.Status == "exited" || st.Status == "dead":
 				return fmt.Sprintf("%s exited with status %d before it was open", cyfrService, st.ExitCode)
 			case st.Status != "running":
 				last = fmt.Sprintf("it ended with status %d and is started again", st.ExitCode)
-				if st.ExitCode != exitFaulted || st.FinishedAt == fault.at {
+				if st.FinishedAt == fault.at {
 					break
 				}
-				said := e.lastFault(ctx, name)
+				said := ""
+				if st.ExitCode == exitFaulted {
+					said = e.lastFault(ctx, name, st.StartedAt)
+				}
 				if said == "" || said != fault.said {
 					fault.times = 0
 				}
@@ -744,8 +760,7 @@ func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
 					break
 				}
 				if SaysUnread(said) {
-					stop(name)
-					return fmt.Sprintf("%s (%s: %s), so it was stopped", DatabaseUnread, cyfrService, said)
+					return fmt.Sprintf("%s (%s: %s)%s", DatabaseUnread, cyfrService, said, stopped(name, ", so it was stopped"))
 				}
 				return fmt.Sprintf("%s ends each time it is started with the same words, %q, and Docker goes on starting it", cyfrService, said)
 			default:

@@ -6,14 +6,19 @@
 package cmd
 
 import (
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/scaffold"
 )
 
 // rootsPart is the snapshot's copy of the file of certificates .env names
@@ -40,8 +45,9 @@ func (s *snapshotFiles) rootsOutside() string {
 	return s.roots
 }
 
-// folderPath is the path name in the working directory that name is, "" for one
-// that is not in it.
+// folderPath is the path in the working directory of the file name, "" for one
+// that is not in it. A name from the root of the disk is in it by the folder's
+// own path too, where a link leads there.
 func folderPath(name string) string {
 	if name == "" {
 		return ""
@@ -56,10 +62,120 @@ func folderPath(name string) string {
 	if err != nil {
 		return ""
 	}
-	if rel, err := filepath.Rel(folder, name); err == nil && filepath.IsLocal(rel) {
-		return rel
+	for _, at := range []string{folder, resolvedOr(folder)} {
+		if rel, err := filepath.Rel(at, name); err == nil && filepath.IsLocal(rel) {
+			return rel
+		}
 	}
 	return ""
+}
+
+// ownPlaces are the folders of CYFR's folder that hold what CYFR itself keeps,
+// and ownFiles the files in it that cyfr writes: no file of certificates is
+// one of them (ownPlace).
+var (
+	ownPlaces = []string{".cyfr", "data", snapshotsFolder}
+	ownFiles  = slices.Concat(restoreFiles, access.ComposeMainFiles, access.ComposeOverrideFiles, []string{stagedCompose, "Caddyfile", ".env.example", ".gitignore", nginxSiteFile})
+)
+
+// ownPlace is whether here, a path in CYFR's folder, is the folder itself or a
+// place of CYFR's own in it, which a restore of certificates would write over.
+// Names are held alike whatever their case, as a disk may hold them.
+func ownPlace(here string) bool {
+	name := strings.ToLower(filepath.ToSlash(here))
+	first, _, _ := strings.Cut(name, "/")
+	return name == "." || slices.Contains(ownPlaces, first) || slices.ContainsFunc(ownFiles, func(own string) bool { return strings.EqualFold(own, name) }) || scaffold.IsManaged(name) || scaffold.HoldsManaged(name)
+}
+
+// plainPlace is why here, a path in CYFR's folder, is no place of a file of
+// certificates: it is CYFR's own (ownPlace), or a link lies on the way to it or
+// at it, which could lead anywhere, or it is no file. A place where nothing is
+// yet is one.
+func plainPlace(here string) error {
+	if ownPlace(here) {
+		return fmt.Errorf("%s is a place of CYFR's own in its folder", here)
+	}
+	root, err := os.OpenRoot(".")
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	parts := strings.Split(here, string(filepath.Separator))
+	for i := range parts {
+		at := filepath.Join(parts[:i+1]...)
+		info, err := root.Lstat(at)
+		switch last := i == len(parts)-1; {
+		case errors.Is(err, fs.ErrNotExist):
+			return nil
+		case err != nil:
+			return err
+		case info.Mode()&fs.ModeSymlink != 0:
+			return fmt.Errorf("%s is a link, which is not followed there: put the file itself in its place, or have %s name the file it leads to by its whole path", at, access.RootsVar)
+		case last && !info.Mode().IsRegular():
+			return fmt.Errorf("%s is not a file", at)
+		case !last && !info.IsDir():
+			return fmt.Errorf("%s is not a folder", at)
+		}
+	}
+	return nil
+}
+
+// usableRoots is why data is no file of certificates: it holds none, or one
+// that does not read.
+func usableRoots(data []byte) error {
+	read := 0
+	for rest := data; ; {
+		var block *pem.Block
+		if block, rest = pem.Decode(rest); block == nil {
+			break
+		}
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		if _, err := x509.ParseCertificate(block.Bytes); err != nil {
+			return fmt.Errorf("a certificate in it does not read (%v)", err)
+		}
+		read++
+	}
+	switch begun := strings.Count(string(data), "-----BEGIN CERTIFICATE-----"); {
+	case begun == 0:
+		return errors.New("it holds no certificate (PEM)")
+	case begun != read:
+		return errors.New("a certificate in it is not whole")
+	}
+	return nil
+}
+
+// theRoots are the certificates in the file name, as the .env of the CYFR in the
+// working directory names it: in CYFR's folder a file itself (plainPlace), read
+// through an os.Root of it.
+func theRoots(name string) ([]byte, error) {
+	var data []byte
+	var err error
+	if here := folderPath(name); here == "" {
+		data, err = os.ReadFile(name)
+	} else if err = plainPlace(here); err == nil {
+		data, _, err = readProjectFile(here)
+	}
+	if err == nil {
+		err = usableRoots(data)
+	}
+	return data, err
+}
+
+// rootsReady refuses, before anything stops, a snapshot of a CYFR whose file of
+// certificates no restore would put back, or that does not read.
+func (u *updater) rootsReady() error {
+	values, err := access.ReadEnvValues(".env")
+	if err != nil {
+		return err
+	}
+	if name := rootsFile(values); name != "" {
+		if _, err := theRoots(name); err != nil {
+			return fmt.Errorf("The certificates %s names in .env cannot be a part of a snapshot (%v), so cyfr %s cannot take one; %s", access.RootsVar, err, u.command, u.unchanged(nothingWasChanged))
+		}
+	}
+	return nil
 }
 
 // readRoots copies the file of certificates into the new snapshot directory
@@ -73,7 +189,11 @@ func readRoots(dir string) (bool, error) {
 	if name == "" {
 		return false, nil
 	}
-	if err := copyFile(name, filepath.Join(dir, rootsPart)); err != nil {
+	data, err := theRoots(name)
+	if err == nil {
+		err = writeNewFile(filepath.Join(dir, rootsPart), data)
+	}
+	if err != nil {
 		return false, fmt.Errorf("the certificates %s names could not be copied (%w)", access.RootsVar, err)
 	}
 	return true, nil
@@ -81,33 +201,40 @@ func readRoots(dir string) (bool, error) {
 
 // refuseMissingRoots refuses, before anything stops, a snapshot whose file of
 // certificates could not be where its .env names it: one outside of CYFR's
-// folder that is not there, since a restore writes nothing outside, or one in
-// it that this account may not write.
+// folder that is not there, or is none, since a restore writes nothing outside,
+// or one in it that is no plain file there (plainPlace), or that this account
+// may not write.
 func refuseMissingRoots(snap *snapshotFiles) error {
 	if outside := snap.rootsOutside(); outside != "" {
-		if _, err := os.Stat(outside); err != nil {
+		if _, err := theRoots(outside); err != nil {
 			return fmt.Errorf("%s cannot be restored yet: its .env names the certificates in %s (%s), outside CYFR's folder, and they do not read there (%v). Nothing was changed. Put the snapshot's copy there first:\n  %s", snap.dir, outside, access.RootsVar, err, shellQuote([]string{"cp", snap.path(rootsPart), outside}))
 		}
 		return nil
 	}
-	if here := snap.rootsHere(); here != "" {
-		if err := firstUnwritable([]string{filepath.Dir(here)}); err != nil {
-			return fmt.Errorf("cyfr restore cannot put the certificates back: this account may not write %s; nothing was changed", filepath.Dir(here))
-		}
+	here := snap.rootsHere()
+	if here == "" {
+		return nil
+	}
+	if err := plainPlace(here); err != nil {
+		return fmt.Errorf("%s cannot be restored yet: its certificates cannot go to %s, where its .env names them (%s): %v. Nothing was changed", snap.dir, here, access.RootsVar, err)
+	}
+	if err := firstUnwritable([]string{filepath.Dir(here)}); err != nil {
+		return fmt.Errorf("cyfr restore cannot put the certificates back: this account may not write %s; nothing was changed", filepath.Dir(here))
 	}
 	return nil
 }
 
 // putMissingRoots puts the snapshot's file of certificates in its place where
 // CYFR's own .env names the very file and it is gone: nothing of the stack is
-// asked, so not even stopped, while .env names a file that is not there.
+// asked, so not even stopped, while .env names a file that is not there. The
+// caller holds the stack's lock.
 func putMissingRoots(snap *snapshotFiles, out io.Writer) error {
 	here := snap.rootsHere()
 	values, err := access.ReadEnvValues(".env")
 	if here == "" || err != nil || folderPath(rootsFile(values)) != here {
 		return nil
 	}
-	if _, err := os.Lstat(here); !errors.Is(err, fs.ErrNotExist) {
+	if _, _, err := readProjectFile(here); !errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err := putRoots(snap); err != nil {
@@ -118,17 +245,23 @@ func putMissingRoots(snap *snapshotFiles, out io.Writer) error {
 }
 
 // putRoots puts the snapshot's file of certificates where its .env names it in
-// CYFR's folder.
+// CYFR's folder, this account's alone.
 func putRoots(snap *snapshotFiles) error {
 	here := snap.rootsHere()
 	if here == "" {
 		return nil
 	}
 	data, err := os.ReadFile(snap.path(rootsPart))
-	if err != nil {
-		return err
+	if err == nil {
+		err = plainPlace(here)
 	}
-	if err := putProjectFile(here, data, 0o644); err != nil {
+	if err == nil {
+		err = putProjectFile(here, data, 0o600)
+	}
+	if err == nil {
+		err = access.SyncDir(filepath.Dir(here))
+	}
+	if err != nil {
 		return fmt.Errorf("put %s in place: %w", here, err)
 	}
 	return nil

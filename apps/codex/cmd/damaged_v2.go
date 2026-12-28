@@ -7,10 +7,13 @@ package cmd
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,6 +28,7 @@ func init() {
 const (
 	exitFaulted = 70
 	exitHeld    = 75
+	exitRefused = 78
 )
 
 // checkExpr has cyfrd find a home whole, with nobody serving it: it takes the
@@ -64,11 +68,18 @@ func (u *updater) askHome(ctx context.Context, what string) (status int, said st
 	return res.ExitCode, raisedMessage(res.Stderr, res.Stdout), nil
 }
 
+// otherSchema is how cyfrd refuses a database that a release of another schema
+// had last, which it says once it has found the home nobody's else: one that a
+// restore after an update that failed replaces.
+var otherSchema = regexp.MustCompile(`^this release does not know .+'s migration |^the home had another .+ migration .+ than this release has$`)
+
 // checkHome has the home that the restore replaces checked, with the stack
-// stopped, and answers what of its database does not read, "" where it is whole
-// or cyfrd says something else of it: who has it open is asked after
-// (refuseLiveMembers). A home that another process has is refused, whatever
-// else is so.
+// stopped, and answers what is wrong with it where it may be replaced all the
+// same, "" for one that is whole or of another schema: its database does not
+// read, or, under this restore's own bar, it is refused as one this restore cut
+// short may have left it. Who has it open is asked after (refuseLiveMembers).
+// A home that another process has is refused, and so is any other answer: what
+// is not known of the home that is there is no reason to replace it.
 func (r *restorer) checkHome() (damage string, err error) {
 	fmt.Fprintln(r.out, "Checking the database that is there...")
 	ctx, cancel := context.WithTimeout(r.ctx, homeCheckTimeout)
@@ -79,11 +90,13 @@ func (r *restorer) checkHome() (damage string, err error) {
 		case err != nil && r.ctx.Err() != nil:
 			return "", errors.New("cyfr restore was interrupted")
 		case err != nil:
+			return "", fmt.Errorf("The database that is there could not be checked (%v), and nothing is put back over it unchecked", err)
+		case status == 0, status == exitRefused && otherSchema.MatchString(said):
 			return "", nil
-		case status == exitFaulted && access.SaysUnread(said):
+		case status == exitFaulted && access.SaysUnread(said), status == exitRefused && r.barredBy != "":
 			return said, nil
 		case status != exitHeld:
-			return "", nil
+			return "", fmt.Errorf("The database that is there could not be checked (cyfrd ended with status %d: %s), and nothing is put back over it unchecked", status, cmp.Or(said, "it said nothing"))
 		case !time.Now().Add(liveSlotsPoll).Before(deadline):
 			return "", fmt.Errorf("Another process still has CYFR's database %s after the stop (cyfrd: %s), and nothing is put back under it. Stop it where it runs, then run 'cyfr restore %s' again", liveSlotsWindow, said, r.snap.dir)
 		}
@@ -94,7 +107,7 @@ func (r *restorer) checkHome() (damage string, err error) {
 // One that is damaged is set aside and not written over (writeOwned). Where it
 // does not even say who has it open, the restore goes on only for whoever takes
 // that on themselves (acceptUnread), but for one that this same restore cut
-// short may have left so, or another's, which refuseLiveMembers answers.
+// short may have left so, whose bar has kept every server off it.
 func (r *restorer) refuseLiveHome() error {
 	if !r.sqliteLive {
 		return r.refuseLiveMembers()
@@ -122,12 +135,12 @@ func (r *restorer) refuseLiveHome() error {
 // acceptUnread has a person at a terminal, or --force, take it on themselves
 // that no other server has the home whose database is damaged as damage says.
 func (r *restorer) acceptUnread(damage string) error {
-	fmt.Fprintf(r.out, `CYFR's database, %s, is damaged (cyfrd: %s).
+	fmt.Fprintf(r.errOut, `CYFR's database, %s, is damaged (cyfrd: %s).
 It says who has it open, and that cannot be read from it now. CYFR is stopped, and no other process on this machine has it. A server on another machine that shares this folder would not be seen, and would write over what is put back.
 The damaged files are not deleted: they are moved to %s.
 `, databaseFile, damage, r.asideSaid())
 	if r.force {
-		fmt.Fprintln(r.out, "Going on, as --force says.")
+		fmt.Fprintln(r.errOut, "Going on, as --force says.")
 		return nil
 	}
 	if !personAtTerminal() {
@@ -166,20 +179,26 @@ func (r *restorer) startsAgain() string {
 	return "Start the stack again with 'cyfr up'"
 }
 
-// databaseUnread is whether the CYFR in the working directory is stopped, or is
-// started over and over, on a database that does not read, as its container's
-// log has it. Nothing is asked of one that runs, or that has no container.
-func databaseUnread(ctx context.Context, e stackEngine) bool {
-	st, err := e.Status(ctx)
-	if err != nil {
-		return false
+// databaseReads is whether the database of the CYFR in the working directory
+// reads, as its container's log has it: not where CYFR is stopped, or is started
+// over and over, on one that does not; well where it runs and has said no such
+// thing; and unsaid with no container, and where the log does not read.
+func databaseReads(ctx context.Context, e stackEngine) reading {
+	cs, err := e.Containers(ctx)
+	i := slices.IndexFunc(cs, func(c access.Container) bool { return c.Service == access.CyfrService })
+	if err != nil || i < 0 {
+		return readsUnsaid
 	}
-	for _, c := range st.Containers {
-		if c.Service != access.CyfrService || c.State == "running" {
-			continue
-		}
-		res, err := e.Docker().Run(ctx, access.Call{Args: []string{"logs", "--tail", "20", c.Name}, Deadline: composeRunTimeout})
-		return err == nil && access.SaysUnread(raisedMessage(res.Stderr, res.Stdout))
+	res, err := e.Docker().Run(ctx, access.Call{Args: []string{"logs", "--tail", "20", cs[i].Name}, Deadline: composeRunTimeout})
+	if err != nil || res.ExitCode != 0 {
+		return readsUnsaid
 	}
-	return false
+	runs, unread := cs[i].State == "running", access.SaysUnread(raisedMessage(res.Stderr, res.Stdout))
+	switch {
+	case unread && !runs:
+		return readsNot
+	case runs && !unread:
+		return readsWell
+	}
+	return readsUnsaid
 }

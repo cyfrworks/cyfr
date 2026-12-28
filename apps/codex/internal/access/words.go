@@ -5,6 +5,8 @@ package access
 
 import (
 	"cmp"
+	"net/netip"
+	"strconv"
 	"strings"
 )
 
@@ -30,13 +32,33 @@ const (
 	HTTPSPortVar = "CYFR_HTTPS_PORT"
 )
 
+// portOf is the port that value, a setting of one, names, alone or after an
+// address of this machine; "" where it names none.
+func portOf(value string) string {
+	port := value
+	if i := strings.LastIndex(value, ":"); i >= 0 {
+		if _, err := netip.ParseAddr(strings.Trim(value[:i], "[]")); err != nil {
+			return ""
+		}
+		port = value[i+1:]
+	}
+	if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 || strconv.FormatUint(n, 10) != port {
+		return ""
+	}
+	return port
+}
+
 // DomainPorts are the ports of this machine that Caddy serves a domain on, as
-// .env's values name them: 80 and 443 where they name none. One that names an
-// address too is its port.
+// .env's values name them: 80 and 443 where they name none. One that is no port
+// is said by its setting's name alone, and starts nothing (checkSettings). .env
+// alone names them (environFiltered).
 func DomainPorts(values map[string]string) (http, https string) {
 	port := func(name, usual string) string {
 		value := strings.TrimSpace(values[name])
-		return cmp.Or(value[strings.LastIndex(value, ":")+1:], usual)
+		if value == "" {
+			return usual
+		}
+		return cmp.Or(portOf(value), "("+name+" is no port)")
 	}
 	return port(HTTPPortVar, "80"), port(HTTPSPortVar, "443")
 }

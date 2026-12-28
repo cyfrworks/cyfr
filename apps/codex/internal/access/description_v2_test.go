@@ -235,6 +235,7 @@ func TestSettingsNoHomeIsDescribedBy(t *testing.T) {
 		"a link's secret in capitals":    {map[string]string{"CYFR_LINK": "on", "CYFR_LINK_SECRET": strings.ToUpper(testSecret)}, "CYFR_LINK_SECRET in .env is not 64 lowercase hexadecimal digits"},
 		"a range of private hosts":       {map[string]string{privateVar: "10.0.0.0/8"}, "lists a range of addresses"},
 		"authorities that are not there": {map[string]string{RootsVar: "nowhere.pem"}, "nowhere.pem: no such file"},
+		"a domain's port that is none":   {map[string]string{HTTPSPortVar: "a-key-on-the-wrong-line"}, "CYFR_HTTPS_PORT in .env is no port"},
 		"two proxies":                    {proxy(map[string]string{"CYFR_TRUSTED_PROXY_HOPS": "2"}), "CYFR believes the one proxy that calls it"},
 		"proxies by their addresses":     {proxy(map[string]string{"CYFR_TRUSTED_PROXY_HOPS": "", "CYFR_TRUSTED_PROXY_CIDRS": "10.0.0.0/8"}), "CYFR believes the one proxy that calls it"},
 	} {
@@ -245,7 +246,7 @@ func TestSettingsNoHomeIsDescribedBy(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), c.says) {
 				t.Fatalf("the start answered %v, want %q", err, c.says)
 			}
-			for _, secret := range []string{testSecret, testRoot, testBuilds} {
+			for _, secret := range []string{testSecret, testRoot, testBuilds, "a-key-on-the-wrong-line"} {
 				if strings.Contains(strings.ToLower(err.Error()), secret) {
 					t.Errorf("it says a key: %v", err)
 				}
@@ -474,19 +475,29 @@ func TestAHomeThatEndsAlikeEachTimeIsNotWaitedFor(t *testing.T) {
 		{"looked at five times each", func(int) string { return unread }, 5, DatabaseUnread, true},
 		{"another fault", func(int) string { return "the disk is full" }, 1, `cyfrd ends each time it is started with the same words, "the disk is full", and Docker goes on starting it`, false},
 		{"a fault that is another each time", func(start int) string { return fmt.Sprintf("fault %d", start) }, 1, "within 3m0s (it ended with status 70 and is started again)", false},
+		{"a fault once more after another end", nil, 1, "within 3m0s (it ended with status", false},
 		{"a fault that says nothing", func(int) string { return "" }, 1, "within 3m0s (it ended with status 70 and is started again)", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHome(t)
 			looks, stopped := 0, false
+			status, said := 70, c.said
 			h.fake.hook = func(_ context.Context, call *fakeCall) *fakeAnswer {
-				start := looks / c.looks
 				switch call.Args[0] {
 				case "inspect":
 					looks++
-					return &fakeAnswer{Stdout: fmt.Sprintf(`{"Status":"restarting","ExitCode":70,"FinishedAt":"2026-12-28T00:00:%02dZ"}`, looks/c.looks)}
+					if c.said == nil {
+						// Every other start ends as one whose teller is silent.
+						status, said = 70+5*(looks%2), func(int) string { return unread }
+					}
+					return &fakeAnswer{Stdout: fmt.Sprintf(`{"Status":"restarting","ExitCode":%d,"StartedAt":"run-%d","FinishedAt":"end-%d"}`, status, (looks-1)/c.looks, (looks-1)/c.looks)}
 				case "logs":
-					said := c.said(start)
+					// Each run is read by its own beginning.
+					start := (looks - 1) / c.looks
+					if want := []string{"logs", "--since", fmt.Sprintf("run-%d", start), "--tail", "20", cyfrName}; !slices.Equal(call.Args, want) {
+						t.Errorf("the log is read by %q, want %q", call.Args, want)
+					}
+					said := said(start)
 					if said == "" {
 						return &fakeAnswer{Stderr: "a line of no program's\n"}
 					}
@@ -506,6 +517,38 @@ func TestAHomeThatEndsAlikeEachTimeIsNotWaitedFor(t *testing.T) {
 			}
 			if waited := h.clock.Now().Sub(before); strings.Contains(c.says, "within") != (waited >= HealthDeadline) {
 				t.Errorf("it waited %s", waited)
+			}
+		})
+	}
+}
+
+// A home that could not be stopped is not said to be: what stops it is.
+func TestAStopThatFailsIsSaid(t *testing.T) {
+	for name, c := range map[string]struct {
+		exit int
+		says string
+	}{
+		"a damaged database": {70, DatabaseUnread + " (cyfrd: " + UnreadWords + "), and could not be stopped (docker stop failed"},
+		"a home refused":     {78, "cyfrd refused to open this CYFR, and could not be stopped (docker stop failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHome(t)
+			looks := 0
+			h.fake.hook = func(_ context.Context, call *fakeCall) *fakeAnswer {
+				switch call.Args[0] {
+				case "inspect":
+					looks++
+					return &fakeAnswer{Stdout: fmt.Sprintf(`{"Status":"restarting","ExitCode":%d,"FinishedAt":"end-%d"}`, c.exit, looks)}
+				case "logs":
+					return &fakeAnswer{Stderr: "cyfrd: " + UnreadWords + "\n"}
+				case "stop":
+					return &fakeAnswer{Stderr: "permission denied\n", Code: 1}
+				}
+				return nil
+			}
+			_, err := h.e.Start(bg, "up")
+			if err == nil || !strings.Contains(err.Error(), c.says) || !strings.HasSuffix(err.Error(), "`cyfr down` stops it") {
+				t.Fatalf("the start answered %v, want %q", err, c.says)
 			}
 		})
 	}

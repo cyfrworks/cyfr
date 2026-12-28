@@ -197,16 +197,21 @@ func startsOnceMended(err error) string {
 	return "; 'cyfr up' starts it."
 }
 
+// leftWithin bounds the look at what runs after an interrupt. A variable so a
+// test waits less.
+var leftWithin = 5 * time.Second
+
 // backupLeft is a backup whose wait for the stack it started again was
 // interrupted: what came of the backup, that the start goes on without cyfr,
-// and what runs by now.
+// and what runs by now, where Docker says it at once: the lock is held until
+// it has.
 func (u *updater) backupLeft(came string) error {
-	ctx, cancel := u.detached(composeRunTimeout)
+	ctx, cancel := u.detached(leftWithin)
 	defer cancel()
 	said := "`cyfr access status` shows what runs"
-	if st, err := u.engine.Status(ctx); err == nil && st.Unobserved == nil {
+	if cs, err := u.engine.Containers(ctx); err == nil {
 		var runs []string
-		for _, c := range st.Containers {
+		for _, c := range cs {
 			if c.Running() {
 				runs = append(runs, c.Service+" ("+c.State+")")
 			}

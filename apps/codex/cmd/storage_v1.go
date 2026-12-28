@@ -727,7 +727,7 @@ func putMissingRoots(*snapshotFiles, io.Writer) error { return nil }
 
 func putRoots(*snapshotFiles) error { return nil }
 
-func databaseUnread(context.Context, stackEngine) bool { return false }
+func databaseReads(context.Context, stackEngine) reading { return readsWell }
 
 func unreadIn(error) bool { return false }
 

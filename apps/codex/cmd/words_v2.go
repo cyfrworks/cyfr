@@ -27,7 +27,7 @@ Exit status 3: CYFR started, but on this machine only, because the tailnet machi
 
 	backupLong = `Take a snapshot of CYFR into backups/<UTC timestamp>/ in CYFR's folder, ~/cyfr or the absolute path CYFR_FOLDER names. 'cyfr restore' puts one back, and cyfr update takes one before it changes anything.
 
-The snapshot holds everything of CYFR: data/home (the database, the files and the description), data/teller (the keyring, its floor and its policy), the folders programs keep with their sign-ins, the relay region the link runs on, the files the release manages, the file of certificates CYFR_CERTIFICATE_ROOTS names, .env and docker-compose.yml, then snapshot.json, written last. Whoever has it has CYFR, its keys among it: keep it as you keep the data, and a copy of it off this machine too. It stays until you remove it.
+The snapshot holds everything of CYFR: data/home (the database, the files and the description), data/teller (the keyring, its floor and its policy), the folders programs keep with their sign-ins, the relay region the link runs on, the files the release manages, the file of certificates CYFR_CERTIFICATE_ROOTS names (one in CYFR's folder is a file itself, not a link), .env and docker-compose.yml, then snapshot.json, written last. Whoever has it has CYFR, its keys among it: keep it as you keep the data, and a copy of it off this machine too. It stays until you remove it.
 
 A running CYFR is stopped for the snapshot and started again afterwards, also when the snapshot fails; a stopped one stays stopped. It is refused before anything stops where the disk that holds backups/ has not the room for it. An interrupt while CYFR starts again ends the wait and says what still runs. A backup that is killed leaves the start to the next cyfr command, which says so.`
 
@@ -35,11 +35,11 @@ A running CYFR is stopped for the snapshot and started again afterwards, also wh
 
 The snapshot is read and checked first: that it is whole, that its database is one, that its keys are beside it and that its .env names the same CYFR. At a terminal it then asks for the name of CYFR's folder. It stops CYFR, and bars it from starting (CYFR_RESTORE_INCOMPLETE in .env) before the first part lands. It puts back the release's files, the file of certificates its .env names in CYFR's folder, data/home, data/teller, the folders programs keep and the link's relay region, each whole, through the snapshot's own images, which it pulls where they are missing. Then the restore is declared to CYFR (cyfrd admin restore-declare), the bar is taken away, and CYFR starts (--no-start leaves it stopped).
 
-A DAMAGED DATABASE is restored over too. It cannot say whether another server has it open, so the restore asks whether to go on without that, or takes --force for the answer; one that another process on this machine has is refused all the same. The damaged files are moved to data/home.damaged-<UTC timestamp>, and never deleted.
+A DAMAGED DATABASE is restored over too. It cannot say whether another server has it open, so the restore asks whether to go on without that, or takes --force for the answer; one that another process on this machine has is refused all the same. The damaged files are moved to data/home.damaged-<UTC timestamp>, and never deleted. A database that cannot be checked for any other reason is left as it is, and the restore is refused.
 
 A declared restore keeps the snapshot's people and what is theirs, and signs everyone out: every session, device, share, standing approval and paired chat it held is taken away. Someone removed since the snapshot was taken is admitted again until an administrator removes them anew, since nothing outside the snapshot says so.
 
-A failure leaves CYFR stopped and says what to do. One cut short between the bar and the declaration stays barred, and 'cyfr restore <snapshot>' run again puts every part back from the start.
+A failure leaves CYFR stopped and says what to do. One cut short between the bar and the declaration stays barred, and 'cyfr restore <snapshot>' run again puts every part back from the start; until it has, no other snapshot is put back.
 
 Exit status 3: the restore is declared and CYFR started, but on this machine only, because the tailnet machine is not ready to serve it; the message says what to do.`
 
