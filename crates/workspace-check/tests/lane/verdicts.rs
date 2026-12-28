@@ -94,6 +94,7 @@ fn the_fast_product_verdict_requires_every_selected_job() {
                 "RUN_PRISM_NATIVE",
                 "PRISM_NATIVE",
             ),
+            ("account", "run_account", "RUN_ACCOUNT", "ACCOUNT"),
         ],
     );
 }
@@ -103,8 +104,100 @@ fn the_kernel_fortress_verdict_requires_every_selected_job() {
     verdict(
         include_str!("../../../../.github/workflows/v2-kernel-fortress.yml"),
         &[("classify", "CLASSIFY")],
-        &[("suites", "run_suites", "RUN_SUITES", "SUITES")],
+        &[
+            ("suites", "run_suites", "RUN_SUITES", "SUITES"),
+            ("codex", "run_codex", "RUN_CODEX", "CODEX"),
+            ("keeper", "run_keeper", "RUN_KEEPER", "KEEPER"),
+        ],
     );
+}
+
+/// The command line and the keeper have workflows of their own, which a change
+/// of either has to pass: the fortress calls each for that suite, and says that
+/// its verdict waits. Nothing of the keeper's is left out then, and of the
+/// command line's V2's build of it is tested on each system it ships for.
+#[test]
+fn a_carried_programs_own_workflow_is_what_its_change_has_to_pass() {
+    let fortress: Value = serde_yaml_ng::from_str(include_str!(
+        "../../../../.github/workflows/v2-kernel-fortress.yml"
+    ))
+    .unwrap();
+    for suite in ["codex", "keeper"] {
+        let selected = &fortress["jobs"]["classify"]["outputs"][format!("run_{suite}")];
+        let word = format!("contains(format(' {{0}} ', steps.change.outputs.suites), ' {suite} ')");
+        assert_eq!(*selected, format!("${{{{ {word} }}}}"));
+        let job = &fortress["jobs"][suite];
+        assert_eq!(job["uses"], format!("./.github/workflows/{suite}-ci.yml"));
+        assert_eq!(job["with"]["required"], true);
+    }
+
+    let keeper: Value =
+        serde_yaml_ng::from_str(include_str!("../../../../.github/workflows/keeper-ci.yml"))
+            .unwrap();
+    for (name, job) in keeper["jobs"].as_mapping().unwrap() {
+        let runs = "${{ github.event_name != 'pull_request' || inputs.required }}";
+        assert_eq!(job["if"], runs, "{name:?}");
+    }
+
+    let codex: Value =
+        serde_yaml_ng::from_str(include_str!("../../../../.github/workflows/codex-ci.yml"))
+            .unwrap();
+    let v2 = &codex["jobs"]["v2"];
+    let runs = "${{ inputs.required || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}";
+    assert_eq!(v2["if"], runs);
+    let systems = v2["strategy"]["matrix"]["include"].as_sequence().unwrap();
+    let systems: Vec<&str> = systems
+        .iter()
+        .map(|it| it["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(systems, ["Linux", "Windows", "macOS"]);
+    for step in v2["steps"].as_sequence().unwrap() {
+        let said = step["run"].as_str().unwrap_or("");
+        for line in said
+            .lines()
+            .filter(|line| line.trim_start().starts_with("go "))
+        {
+            assert!(line.contains(" -tags cyfr_v2 "), "{line}");
+        }
+    }
+}
+
+/// A file `gofmt` cannot read it lists nowhere and says so by how it ends, and
+/// a build that leaves the file out never reads it: the step fails for either.
+#[cfg(unix)]
+#[test]
+fn a_file_gofmt_cannot_read_fails_as_one_it_would_change() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repository = super::Repository::new("gofmt");
+    let folder = &repository.0;
+    let stub = folder.join("gofmt");
+    std::fs::write(&stub, "#!/bin/sh\nprintf '%s' \"$LISTS\"\nexit \"$ENDS\"\n").unwrap();
+    std::fs::set_permissions(&stub, PermissionsExt::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", folder.display(), std::env::var("PATH").unwrap());
+    for (workflow, job) in [
+        (
+            include_str!("../../../../.github/workflows/codex-ci.yml"),
+            "v2",
+        ),
+        (
+            include_str!("../../../../.github/workflows/keeper-ci.yml"),
+            "keeper",
+        ),
+    ] {
+        let workflow: Value = serde_yaml_ng::from_str(workflow).unwrap();
+        let steps = workflow["jobs"][job]["steps"].as_sequence().unwrap();
+        let step = steps.iter().find(|step| step["name"] == "gofmt").unwrap();
+        for (lists, ends, passes) in [("", "0", true), ("main.go\n", "0", false), ("", "2", false)]
+        {
+            let ran = Command::new("bash")
+                .args(["-c", step["run"].as_str().unwrap()])
+                .envs([("PATH", path.as_str()), ("LISTS", lists), ("ENDS", ends)])
+                .output()
+                .unwrap();
+            assert_eq!(ran.status.success(), passes, "{job}: {lists:?}, {ends}");
+        }
+    }
 }
 
 #[test]

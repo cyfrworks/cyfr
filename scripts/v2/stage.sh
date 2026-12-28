@@ -2,13 +2,21 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Runs V2's checks for a change:
+# Runs V2's checks for a change, or the host's own of a night:
 #   scripts/v2/stage.sh [-l LOGDIR] [-n] save|handoff [-- PATHS]
+#   scripts/v2/stage.sh [-l LOGDIR] [-n] nightly
 #
-# save is for after an edit, handoff for before a change is reported ready.
-# What each runs is scripts/v2/stages.tsv, whose header says how a row is
-# read. Nothing here is of V1's stage (scripts/stage.sh), and no row runs
-# Elixir.
+# save is for after an edit, handoff for before a change is reported ready, and
+# nightly is the janitor and the proofs only this host can run, of the checkout
+# as it is. What each runs is scripts/v2/stages.tsv, whose header says how a
+# row is read. Nothing here is of V1's stage (scripts/stage.sh), and no row
+# runs Elixir.
+#
+# A night asks of no change: it runs every row it has, one after another and
+# each on a ticket of its own. It has no base and builds nothing before its rows,
+# so it needs no Cargo itself. A systemd unit's PATH has no folder of Cargo's,
+# and a row may build with it: rustup's own, where it is there, is put at the end
+# of PATH for them, before nothing that is there.
 #
 # The change is what differs between the working tree and a base, the files
 # Git does not track yet among it: HEAD for save, and for handoff the commit
@@ -36,7 +44,8 @@
 # Exits 0 when every row that ran passed, 1 when one did not or the programs
 # did not build, 64 on usage or inside a heavy-check, 65 for a table that
 # cannot be read, 69 without a base, and 130, 143 and 129 on INT, TERM and
-# HUP once every row has stopped. A change of nothing is 1. It needs Bash 5.1 or later.
+# HUP once every row has stopped. A save or a handoff of nothing is 1. It
+# needs Bash 5.1 or later.
 set -uo pipefail
 
 finished=false
@@ -61,7 +70,7 @@ trap 'on_signal 130' INT
 trap 'on_signal 143' TERM
 trap 'on_signal 129' HUP
 
-usage="usage: $0 [-l LOGDIR] [-n] save|handoff [-- PATHS]"
+usage="usage: $0 [-l LOGDIR] [-n] save|handoff [-- PATHS] | $0 [-l LOGDIR] [-n] nightly"
 refuse() { echo "$2" >&2; exit "$1"; }
 
 stage='' logdir='' dry=false paths=()
@@ -70,20 +79,23 @@ while [ "$#" -gt 0 ]; do
     -l) [ "$#" -ge 2 ] || refuse 64 "$usage"; logdir=$2; shift 2 ;;
     -n) dry=true; shift ;;
     --) shift; [ "$#" -gt 0 ] || refuse 64 "$usage"; paths=("$@"); break ;;
-    save | handoff) [ -z "$stage" ] || refuse 64 "$usage"; stage=$1; shift ;;
+    save | handoff | nightly) [ -z "$stage" ] || refuse 64 "$usage"; stage=$1; shift ;;
     *) refuse 64 "$usage" ;;
   esac
 done
 [ -n "$stage" ] || refuse 64 "$usage"
+[ "$stage" != nightly ] || [ "${#paths[@]}" = 0 ] || refuse 64 "$usage"
 [ -z "${HEAVY_CHECK_HELD:-}" ] || refuse 64 'the stage queues its own tickets: run this outside scripts/heavy-check.sh'
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 cd "$root" || exit 1
 
-base=${STAGE_BASE:-}
-if [ -z "$base" ]; then
-  if [ "$stage" = save ]; then base=HEAD; else base=$(git merge-base HEAD origin/main 2>/dev/null); fi
+if [ "$stage" != nightly ]; then
+  base=${STAGE_BASE:-}
+  if [ -z "$base" ]; then
+    if [ "$stage" = save ]; then base=HEAD; else base=$(git merge-base HEAD origin/main 2>/dev/null); fi
+  fi
+  base=$(git rev-parse --verify --quiet --end-of-options "$base^{commit}") || refuse 69 "$stage has no base: STAGE_BASE names one"
 fi
-base=$(git rev-parse --verify --quiet --end-of-options "$base^{commit}") || refuse 69 "$stage has no base: STAGE_BASE names one"
 
 if [ -n "$logdir" ]; then
   mkdir -p "$logdir" && logdir=$(cd "$logdir" && pwd -P) || refuse 64 "$logdir cannot hold the logs"
@@ -102,8 +114,9 @@ checks=() tickets=() holds=() whens=() commands=()
 while IFS= read -r line; do
   case $line in '' | '#'*) continue ;; esac
   IFS=$'\t' read -r of check ticket hold when command <<<"$line"
-  [[ $of =~ ^(save|handoff)$ && $check =~ ^[a-z0-9-]+$ && $ticket =~ ^(-|[a-z]+)$ && $hold =~ ^[1-9][0-9]*$ && -n $when && -n $command ]] ||
+  [[ $of =~ ^(save|handoff|nightly)$ && $check =~ ^[a-z0-9-]+$ && $ticket =~ ^(-|[a-z]+)$ && $hold =~ ^[1-9][0-9]*$ && -n $when && -n $command ]] ||
     refuse 65 "$table: not a row: $line"
+  [ "$of" != nightly ] || [ "$when" = always ] || refuse 65 "$table: a night's row runs always: $line"
   [ "$of" = "$stage" ] || continue
   [[ " ${checks[*]-} " != *" $check "* ]] || refuse 65 "$table: $stage has two rows named $check"
   checks+=("$check") tickets+=("$ticket") holds+=("$hold") whens+=("$when") commands+=("$command")
@@ -112,38 +125,49 @@ done <"$table" || refuse 65 "$table cannot be read"
 
 # --- what the change needs -------------------------------------------------
 
-tools=${CARGO_TARGET_DIR:-$root/target}/debug
-built=$tools/.stage-tools
-sources=(contracts/gen contracts/authority.json crates/workspace-check Cargo.toml Cargo.lock rust-toolchain.toml)
-if [ ! -x "$tools/contracts-gen" ] || [ ! -x "$tools/workspace-check" ] || [ ! -e "$built" ] ||
-  [ -n "$(find "${sources[@]}" -newer "$built" -print -quit)" ]; then
-  # Marked with when the build began, so an edit made meanwhile is newer.
-  touch "$logdir/began"
-  began=$EPOCHREALTIME
-  scripts/heavy-check.sh -- cargo build --quiet --locked -p contracts-gen -p workspace-check >"$logdir/tools.log" 2>&1 &
-  children=("$!")
-  wait "$!" || { cat "$logdir/tools.log" >&2; refuse 1 'contracts-gen and workspace-check do not build'; }
-  children=()
-  touch -r "$logdir/began" "$built"
-  printf 'tools\t%s\t%s\n' "$began" "$EPOCHREALTIME" >>"$logdir/times.tsv"
-fi
-
-# The one change set: what selects the rows is what the lane is of.
-if [ "${#paths[@]}" = 0 ]; then
-  mapfile -d '' -t paths < <(
-    git diff --name-only --no-renames -z "$base" --
-    git ls-files --others --exclude-standard -z
-  )
-fi
-[ "${#paths[@]}" -gt 0 ] || refuse 1 "nothing differs from $base"
-printf '%s\0' "${paths[@]}" >"$logdir/paths"
-affected=$("$tools/workspace-check" affected --contracts-gen "$tools/contracts-gen" --base "$base" --files-from "$logdir/paths") || exit 1
+# reads_change: what the change is and affects, in `paths` and `of`, by the two
+# programs, built where a source of theirs is newer.
 declare -A of=()
-while IFS='=' read -r name value; do of[$name]=$value; done <<<"$affected"
+reads_change() {
+  local tools built sources began affected name value
+  tools=${CARGO_TARGET_DIR:-$root/target}/debug
+  built=$tools/.stage-tools
+  sources=(contracts/gen contracts/authority.json crates/workspace-check Cargo.toml Cargo.lock rust-toolchain.toml)
+  if [ ! -x "$tools/contracts-gen" ] || [ ! -x "$tools/workspace-check" ] || [ ! -e "$built" ] ||
+    [ -n "$(find "${sources[@]}" -newer "$built" -print -quit)" ]; then
+    # Marked with when the build began, so an edit made meanwhile is newer.
+    touch "$logdir/began"
+    began=$EPOCHREALTIME
+    scripts/heavy-check.sh -- cargo build --quiet --locked -p contracts-gen -p workspace-check >"$logdir/tools.log" 2>&1 &
+    children=("$!")
+    wait "$!" || { cat "$logdir/tools.log" >&2; refuse 1 'contracts-gen and workspace-check do not build'; }
+    children=()
+    touch -r "$logdir/began" "$built"
+    printf 'tools\t%s\t%s\n' "$began" "$EPOCHREALTIME" >>"$logdir/times.tsv"
+  fi
+
+  # The one change set: what selects the rows is what the lane is of.
+  if [ "${#paths[@]}" = 0 ]; then
+    mapfile -d '' -t paths < <(
+      git diff --name-only --no-renames -z "$base" --
+      git ls-files --others --exclude-standard -z
+    )
+  fi
+  [ "${#paths[@]}" -gt 0 ] || refuse 1 "nothing differs from $base"
+  printf '%s\0' "${paths[@]}" >"$logdir/paths"
+  affected=$("$tools/workspace-check" affected --contracts-gen "$tools/contracts-gen" --base "$base" --files-from "$logdir/paths") || exit 1
+  while IFS='=' read -r name value; do of[$name]=$value; done <<<"$affected"
+  export STAGE_BASE=$base STAGE_TOOLS=$tools
+  STAGE_CHANGED=$(as_options "${of[changed]}") STAGE_PACKAGES=$(as_options "${of[packages]}")
+  export STAGE_CHANGED STAGE_PACKAGES
+}
 as_options() { local name; for name in $1; do printf -- '-p %s ' "$name"; done; }
-export STAGE_BASE=$base STAGE_LOGDIR=$logdir STAGE_TOOLS=$tools
-STAGE_CHANGED=$(as_options "${of[changed]}") STAGE_PACKAGES=$(as_options "${of[packages]}")
-export STAGE_CHANGED STAGE_PACKAGES
+export STAGE_LOGDIR=$logdir
+if [ "$stage" != nightly ]; then
+  reads_change
+elif [ -d "${CARGO_HOME:-$HOME/.cargo}/bin" ]; then
+  export PATH="$PATH:${CARGO_HOME:-$HOME/.cargo}/bin"
+fi
 
 # selected WHEN: whether the change selects a row.
 selected() {
@@ -192,14 +216,16 @@ tree() {
     GIT_INDEX_FILE=$index git add --all && GIT_INDEX_FILE=$index git write-tree
   rm -f "$index"
 }
-before=$(tree 2>/dev/null)
+[ "$stage" != handoff ] || before=$(tree 2>/dev/null)
 
+failed=0
 declare -A groups=()
 order=()
 for i in "${runs[@]}"; do
-  # A row on no quarter is a group of its own.
+  # A row on no quarter is a group of its own, and so is each of a night's.
   group=${tickets[i]}
   [ "$group" != - ] || group=-${checks[i]}
+  [ "$stage" != nightly ] || group+=.${checks[i]}
   [ -n "${groups[$group]+set}" ] || order+=("$group")
   groups[$group]+="$i "
 done
@@ -219,9 +245,12 @@ for group in "${order[@]}"; do
     *) scripts/heavy-check.sh -t "$total" -- "${chain[@]}" >"$logdir/$group.queue.log" 2>&1 & ;;
   esac
   children+=("$!")
+  if [ "$stage" = nightly ]; then
+    wait "$!" || failed=1
+    children=()
+  fi
 done
 
-failed=0
 for pid in "${children[@]}"; do wait "$pid" || failed=1; done
 children=()
 

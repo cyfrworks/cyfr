@@ -5,7 +5,8 @@
 # What the update proof's V2 side reads (tests/update-proof/lib-v2.sh), on
 # stand-ins: for each reading, what a broken update shows it, which it must
 # answer red, beside what a sound one shows, which it must pass. What it reads
-# by lib.sh is held by lib-test.sh.
+# by lib.sh is held by lib-test.sh. And where each side's tree has what a
+# release of it is made by (tree_layout, tests/lib/candidate-release.sh).
 #
 # Usage: bash tests/update-proof/lib-v2-test.sh
 # Exits 0 when every case held, 1 otherwise.
@@ -189,6 +190,26 @@ broken "one whose database is none is red" "does not read" writes home/home.db '
 takes
 red "one without the person is red" "has the person 0 times" whole usr_2
 red "one of another release is red" "of release 1.0.0, not of 2.0.0" snapshot_whole "$S/snap" 2.0.0 "$keys" "$S/env" "$S/compose" "$S/roots" usr_1 "$S/copy"
+
+# Where a tree has what a release of it is made by.
+# shellcheck source=tests/lib/candidate-release.sh
+. "$HERE/../lib/candidate-release.sh"
+fail() { echo "$*" >&2; exit 1; }
+layout() (tree_layout "$1" && echo "$TREE_DOCKERFILE|$TREE_RELEASE|$TREE_CLI_TAGS")
+made_by() (
+  tree_layout "$1"
+  for its in "$TREE_DOCKERFILE" "$TREE_RELEASE"/{version,schema,scaffold,manifest}.sh; do
+    [ -f "$1/$its" ] || fail "there is no $its"
+  done
+)
+mkdir -p "$S/older" "$S/newer/tests/update-proof" "$S/partial/tests/update-proof"
+printf '%s\n' TREE_DOCKERFILE=Dockerfile TREE_RELEASE=scripts/release TREE_CLI_TAGS= >"$S/newer/tests/update-proof/tree-layout.sh"
+printf '%s\n' TREE_DOCKERFILE=Dockerfile TREE_CLI_TAGS= >"$S/partial/tests/update-proof/tree-layout.sh"
+passes "this tree has every file its layout names" made_by "$HERE/../.."
+passes "a tree's own layout is what it is made by" is "$(layout "$S/newer")" 'Dockerfile|scripts/release|'
+passes "a tree with no layout has the one before there was any" is "$(layout "$S/older")" 'Dockerfile.cyfrd|scripts/v2/release|cyfr_v2'
+red "a layout that leaves a place out is red, and is not another tree's" "does not say where all of it is" layout "$S/partial"
+red "a layout that names what is not there is red" "there is no Dockerfile" made_by "$S/newer"
 
 [ "$failures" = 0 ] || { echo "$failures case(s) failed"; exit 1; }
 echo "every case held"

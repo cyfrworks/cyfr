@@ -4,8 +4,8 @@
 name: V2 fast product
 
 # What every pull request has to pass, in under five minutes: the generated
-# files, the workspace's structure, and the crates, the parts of Prism and the
-# native client it touches. v2-kernel-fortress.yml adds to it for a change
+# files, the workspace's structure, and the crates, the parts of Prism, the
+# native client and the account pages it touches. v2-kernel-fortress.yml adds to it for a change
 # that could mint authority.
 #
 # No path is filtered here. `workspace-check lane` reads the change first and
@@ -52,6 +52,7 @@ jobs:
       run_prism_native: >-
         ${{ github.event_name == 'push'
         || contains(format(' {0} ', steps.change.outputs.suites), ' prism-native ') }}
+      run_account: ${{ contains(format(' {0} ', steps.change.outputs.suites), ' account ') }}
     env: &linker
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/v2/measure/linker.sh
       CYFR_LINK_LOG: ${{ github.workspace }}/target/links.log
@@ -129,7 +130,7 @@ jobs:
     name: The changed crates
     needs: classify
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     env: *linker
     steps:
       - *checkout
@@ -177,7 +178,7 @@ jobs:
       - name: Compile what the stage chooses its rows by
         run: cargo build --locked -p contracts-gen -p workspace-check
 
-      - name: Test the stage, the measurements and what follows a merge
+      - name: Test the stage, the measurements and the release's parts
         run: scripts/v2/scripts-test.sh
 
       - *links
@@ -212,6 +213,24 @@ jobs:
 
       - name: Test Prism
         run: scripts/v2/prism.sh
+
+  account:
+    name: The account pages
+    needs: classify
+    if: needs.classify.outputs.run_account == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Test the account pages
+        run: scripts/v2/account.sh
 
   dependency-policy:
     name: Workspace dependency policy
@@ -277,7 +296,7 @@ jobs:
 
   verdict:
     name: Fast product verdict
-    needs: [classify, crates, prism, prism-native, dependency-policy]
+    needs: [classify, crates, prism, prism-native, account, dependency-policy]
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -291,11 +310,13 @@ jobs:
           PRISM: ${{ needs.prism.result }}
           RUN_PRISM_NATIVE: ${{ needs.classify.outputs.run_prism_native }}
           PRISM_NATIVE: ${{ needs.prism-native.result }}
+          RUN_ACCOUNT: ${{ needs.classify.outputs.run_account }}
+          ACCOUNT: ${{ needs.account.result }}
         run: |
-          printf 'classify=%s crates=%s dependency-policy=%s run-prism=%s prism=%s run-prism-native=%s prism-native=%s\n' \
-            "$CLASSIFY" "$CRATES" "$DEPENDENCY_POLICY" "$RUN_PRISM" "$PRISM" "$RUN_PRISM_NATIVE" "$PRISM_NATIVE"
+          printf 'classify=%s crates=%s dependency-policy=%s run-prism=%s prism=%s run-prism-native=%s prism-native=%s run-account=%s account=%s\n' \
+            "$CLASSIFY" "$CRATES" "$DEPENDENCY_POLICY" "$RUN_PRISM" "$PRISM" "$RUN_PRISM_NATIVE" "$PRISM_NATIVE" "$RUN_ACCOUNT" "$ACCOUNT"
           [ "$CLASSIFY:$CRATES:$DEPENDENCY_POLICY" = success:success:success ] || exit 1
-          for job in "$RUN_PRISM:$PRISM" "$RUN_PRISM_NATIVE:$PRISM_NATIVE"; do
+          for job in "$RUN_PRISM:$PRISM" "$RUN_PRISM_NATIVE:$PRISM_NATIVE" "$RUN_ACCOUNT:$ACCOUNT"; do
             case "$job" in
               true:success|false:skipped) ;;
               *) exit 1 ;;

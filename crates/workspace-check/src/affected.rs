@@ -44,9 +44,10 @@ const WIRES: [&str; 3] = ["crates/prima/", "tests/fixtures/", "wit/"];
 /// The suites that run a part of Prism, the native client's own workspace,
 /// each carried part, the stand-in for the hosting daemon, what the release
 /// proofs stand on, a home's two programs as they are deployed, the slice
-/// through them all, and the proofs of the hosting daemon with real homes and
-/// of an update: whether it reads the wires, and its own files.
-const SUITES: [(&str, bool, &[&str]); 24] = [
+/// through them all, the proofs of the hosting daemon with real homes and of
+/// an update, the account pages, what is shipped as seed, and what CI and the
+/// host are run with: whether it reads the wires, and its own files.
+const SUITES: [(&str, bool, &[&str]); 27] = [
     ("prism-kernel", true, &["web/prism/kernel/"]),
     (
         "prism-rings",
@@ -76,20 +77,158 @@ const SUITES: [(&str, bool, &[&str]); 24] = [
             "rust-toolchain.toml",
         ],
     ),
-    ("keeper", true, &["apps/locus/"]),
-    ("runner", true, &["apps/locus/", "rust-toolchain.toml"]),
-    ("codex", true, &["apps/codex/"]),
+    (
+        "keeper",
+        true,
+        &[
+            ".github/workflows/keeper-ci.yml",
+            // The profile its tests run under on a real kernel, and what loads it.
+            "apps/codex/internal/apparmor/",
+            "apps/locus/",
+            "scripts/ci/apparmor-profile.sh",
+        ],
+    ),
+    // The runner, the runtime role on it and the builds role with real
+    // toolchains, and the programs they are tested with, each of which is what
+    // its source builds to.
+    (
+        "runner",
+        true,
+        &[
+            ".github/actions/locus-bins/",
+            "apps/cyfr/test/support/test_wasm/",
+            "apps/locus/",
+            "rust-toolchain.toml",
+            "scripts/check-test-wasm.sh",
+            "scripts/locus-bins.sh",
+            "scripts/runner.sh",
+            "scripts/wac.sh",
+            "scripts/wasm-tools.sh",
+            // The reagents that ship, which it runs.
+            "seed/entries/local/r/",
+            "tests/runner-pair-test.sh",
+            "tests/wac-test.sh",
+            "tests/wasm-tools-test.sh",
+            "tests/wasm/",
+        ],
+    ),
+    (
+        "codex",
+        true,
+        &[
+            ".github/workflows/codex-ci.yml",
+            "apps/codex/",
+            // The command that loads Locus's profile, which both name, and the
+            // guard's own beside it.
+            "apps/locus/keeper/internal/stage/confinement_linux.go",
+            "apps/locus/keeper/seccomp/container.json",
+            // The steps at which a database may be found unread, each of which
+            // it tells a person of.
+            "crates/arca/src/",
+            // What it lays down and updates, and what packs it.
+            ".env.example",
+            "deploy/v2/.env.example",
+            "deploy/v2/docker-compose.yml",
+            "docker-compose.yml",
+            "scripts/v2/release/scaffold.sh",
+            // The site it writes for a person's own proxy, and its logo.
+            "README.md",
+            "apps/cyfr/priv/static/images/logo.png",
+            // The document it finds a home's account service in.
+            "web/prism/kernel/static/index.html",
+        ],
+    ),
+    // The account pages: their source, both of its builds, the vectors their
+    // tests read, and what they say of a device and of a home.
+    (
+        "account",
+        true,
+        &[
+            "apps/codex/internal/shell/pages.go",
+            "apps/cyfr/assets/account/",
+            "apps/cyfr/assets/js/local_time.js",
+            "apps/cyfr/assets/test/account/",
+            "apps/cyfr/assets/test/time/local_time.test.mjs",
+            "apps/cyfr/lib/cyfr/platform/settings/roster.ex",
+            "apps/cyfr/priv/static/account/",
+            "apps/sanctum/priv/passkey_makers.json",
+            "scripts/v2/account.sh",
+            "web/account/",
+        ],
+    ),
+    // What is shipped as seed, and what its reagents and its built tinctures
+    // are tested and built with.
+    (
+        "seed",
+        false,
+        &[
+            "Dockerfile.locus",
+            "apps/locus/keeper/internal/builds/",
+            "rust-toolchain.toml",
+            "scripts/build-seed-guest.sh",
+            "scripts/check-seed-canvas.sh",
+            "scripts/lib/contain.sh",
+            "scripts/test-reagents.sh",
+            "scripts/v2/seed.sh",
+            "seed/",
+            "tests/fixtures/model_chat.json",
+        ],
+    ),
+    // What CI and the host are run with: each workflow and script, their
+    // tests, and what those read.
+    (
+        "tooling",
+        false,
+        &[
+            ".github/",
+            "Dockerfile",
+            "apps/codex/.goreleaser.yml",
+            "docker-compose.yml",
+            "mix.exs",
+            "scripts/",
+            "tests/apt-key-",
+            "tests/browser/harness.sh",
+            "tests/ci-guards-test.sh",
+            "tests/ci-publish-test.sh",
+            "tests/ci-release-graph.py",
+            "tests/compose-proof/run.sh",
+            "tests/compose-proof/tailscale-standin/proof.sh",
+            "tests/contain-test.sh",
+            "tests/containerd-image-store-test.sh",
+            "tests/fixtures/release_manifest.json",
+            "tests/heavy-check-test.sh",
+            "tests/identity-proof/front.sh",
+            "tests/image-stub.sh",
+            "tests/image-test.sh",
+            "tests/imagesuite.py",
+            "tests/install-screen-proof/base-image.sh",
+            "tests/install-screen-proof/lib.sh",
+            "tests/install-screen-proof/prepare.sh",
+            "tests/janitor-test.sh",
+            "tests/locus-backends-image/vm.py",
+            "tests/proxy-hsts/run.sh",
+            "tests/release-boot/boot.sh",
+            "tests/run-names-test.sh",
+            "tests/setup-proof/app.sh",
+            "tests/test-partitioned-test.sh",
+            "tests/update-proof/run.sh",
+        ],
+    ),
     ("hostd", false, &["scripts/v2/measure/hosting/"]),
     (
         "harness",
         true,
         &[
             "tests/browser/",
+            // How the proof of a server's install reads what `cyfr` prints.
+            "tests/install-screen-proof/printed-v2",
             "tests/lib/",
             "tests/registry-stand-in/",
             "tests/release-boot/",
             "scripts/lib/run-names.sh",
             "scripts/v2/harness.sh",
+            // The pages the stand-in of the account service serves.
+            "web/account/dist/",
             // What tests/lib/home.mjs seals by.
             "web/prism/kernel/src/bytes.ts",
             "web/prism/kernel/src/hpke.ts",
@@ -99,7 +238,15 @@ const SUITES: [(&str, bool, &[&str]); 24] = [
         "stack",
         false,
         &[
+            // What the scan of an image passes over, and what it takes for a
+            // secret; and with the image's own file, what it is built from.
+            ".trivyignore.yaml",
+            "trivy-secret.yaml",
+            "Cargo.lock",
             "Dockerfile.cyfrd",
+            "apps/codex/go.mod",
+            "apps/codex/go.sum",
+            "web/prism/package-lock.json",
             "contracts/vectors/transport_security.json",
             "crates/cyfrd/",
             // The teller's wire, and what it masks by.
@@ -236,7 +383,15 @@ const SUITES: [(&str, bool, &[&str]); 24] = [
         "hosting",
         false,
         &[
+            ".trivyignore.yaml",
+            "trivy-secret.yaml",
+            "Cargo.lock",
             "Dockerfile.cyfrd",
+            "apps/codex/go.mod",
+            "apps/codex/go.sum",
+            "seed/aqua-v2/",
+            "seed/entries/",
+            "web/prism/package-lock.json",
             "FAIR_SOURCE.md",
             "LICENSE",
             "LICENSES/",
@@ -327,7 +482,11 @@ const SUITES: [(&str, bool, &[&str]); 24] = [
         "locus",
         false,
         &[
+            ".trivyignore.yaml",
+            "trivy-secret.yaml",
             "Dockerfile.locus",
+            "rust-toolchain.toml",
+            "apps/codex/internal/apparmor/",
             "apps/locus/",
             "deploy/v2/docker-compose.yml",
             "scripts/ci/apparmor-profile.sh",
@@ -351,9 +510,12 @@ const SUITES: [(&str, bool, &[&str]); 24] = [
         false,
         &[
             "Dockerfile.locus",
+            "apps/codex/internal/apparmor/",
             "apps/locus/",
             "deploy/v2/docker-compose.yml",
+            "scripts/builder-smoke.py",
             "scripts/ci/apparmor-profile.sh",
+            "scripts/ci/image-boots.sh",
             "tests/builder-image/",
             "tests/fixtures/keeper_protocol.json",
             "tests/fixtures/locus_builds.json",
@@ -371,6 +533,7 @@ const SUITES: [(&str, bool, &[&str]); 24] = [
         &[
             "Dockerfile.cyfrd",
             "Dockerfile.locus",
+            "apps/codex/internal/apparmor/",
             "apps/locus/",
             "crates/cyfrd/",
             "deploy/v2/docker-compose.yml",
@@ -442,6 +605,28 @@ const SUITES: [(&str, bool, &[&str]); 24] = [
         ],
     ),
 ];
+
+/// What starts the one release cell and its outside world for the proofs of
+/// `CELL_PROOFS`.
+const CELL: [&str; 16] = [
+    "tests/teller-proof/cell.sh",
+    "tests/teller-proof/home.mjs",
+    "tests/lib/home.mjs",
+    "tests/lib/accounts.mjs",
+    "tests/release-boot/fixture.mjs",
+    "tests/release-boot/release.sh",
+    "tests/release-boot/release-v2.sh",
+    "tests/registry-stand-in/standin.py",
+    "crates/cyfr-fixture/",
+    "crates/cyfrd/",
+    "crates/emissary/src/sync.rs",
+    "crates/sanctum/src/gate.rs",
+    "crates/sanctum/src/authority.rs",
+    "crates/sanctum/src/live.rs",
+    "crates/sanctum/src/custody.rs",
+    "scripts/locus-bins.sh",
+];
+const CELL_PROOFS: [&str; 4] = ["teller", "shared-thread", "chat", "card"];
 
 /// What the generator writes for each family into `cyfrd`: another entry of
 /// a table, which its own tests hold, and no other program.
@@ -516,35 +701,19 @@ pub fn by(workspace: &Workspace, paths: &[String], contract: bool) -> Affected {
 
 fn suites(path: &str) -> impl Iterator<Item = &'static str> {
     let is_in = move |places: &[&str]| places.iter().any(|place| path.starts_with(place));
-    // These four proofs start the same release cell and its outside world.
-    let cell = is_in(&[
-        "tests/teller-proof/cell.sh",
-        "tests/teller-proof/home.mjs",
-        "tests/lib/home.mjs",
-        "tests/lib/accounts.mjs",
-        "tests/release-boot/fixture.mjs",
-        "tests/release-boot/release.sh",
-        "tests/release-boot/release-v2.sh",
-        "tests/registry-stand-in/standin.py",
-        "crates/cyfr-fixture/",
-        "crates/cyfrd/",
-        "crates/emissary/src/sync.rs",
-        "crates/sanctum/src/gate.rs",
-        "crates/sanctum/src/authority.rs",
-        "crates/sanctum/src/live.rs",
-        "crates/sanctum/src/custody.rs",
-        "scripts/locus-bins.sh",
-    ]);
-    // What is of no one part of Prism is of them all: its build, its types
-    // and the tests of the three together.
-    let shared = path.starts_with(PRISM) && !SUITES.iter().any(|(.., places)| is_in(places));
+    let cell = is_in(&CELL);
+    // What is of no one part of Prism is of them all, whoever else reads it:
+    // its build, its types and the tests of the three together.
+    let of_a_part =
+        |(name, _, places): &(&str, bool, &[&str])| PRISM_PARTS.contains(name) && is_in(places);
+    let shared = path.starts_with(PRISM) && !SUITES.iter().any(of_a_part);
     SUITES
         .into_iter()
         .filter(move |(name, reads_wires, places)| {
             if path.starts_with(ROSTER) || path.starts_with(ALLOWED) && *name == "prism-rings" {
                 return false;
             }
-            (cell && matches!(*name, "teller" | "shared-thread" | "chat" | "card"))
+            (cell && CELL_PROOFS.contains(name))
                 || (shared && PRISM_PARTS.contains(name))
                 || (*reads_wires && is_in(&WIRES))
                 || is_in(places)
@@ -597,8 +766,9 @@ mod tests {
         [(); 3].map(|()| values.next().unwrap())
     }
 
-    const WIRED: &str = "codex harness keeper prism-kernel prism-native runner";
-    const WIRED_AND_STACK: &str = "codex harness keeper prism-kernel prism-native runner stack";
+    const WIRED: &str = "account codex harness keeper prism-kernel prism-native runner";
+    const WIRED_AND_STACK: &str =
+        "account codex harness keeper prism-kernel prism-native runner stack";
     const ALL: &str = "aqua aqua-core contracts-gen cyfrd prima sanctum workspace-check";
 
     #[test]
@@ -699,7 +869,7 @@ mod tests {
             ("crates/bridges/slack/src/lib.rs", "chat"),
             (
                 "scripts/v2/slice-proof/model.mjs",
-                "chat shared-thread slice",
+                "chat shared-thread slice tooling",
             ),
             ("tests/card-proof-extra/run.sh", ""),
             ("tests/chat-proof.sh", ""),
@@ -720,7 +890,10 @@ mod tests {
                 "apps/codex/internal/ops/field.go",
                 "codex compose link update",
             ),
-            ("apps/codex/go.mod", "codex compose link update"),
+            (
+                "apps/codex/go.mod",
+                "codex compose hosting link stack update",
+            ),
             (
                 "apps/locus/keeper/main.go",
                 "backends builder compose keeper locus runner update",
@@ -733,10 +906,13 @@ mod tests {
                 "apps/locus/health.sh",
                 "backends builder compose keeper locus runner update",
             ),
-            ("Dockerfile.locus", "backends builder compose locus update"),
+            (
+                "Dockerfile.locus",
+                "backends builder compose locus seed tooling update",
+            ),
             (
                 "scripts/ci/apparmor-profile.sh",
-                "backends builder compose link locus update",
+                "backends builder compose keeper link locus tooling update",
             ),
             ("wit/host.wit", WIRED_AND_STACK),
             ("tests/fixtures/x.json", WIRED),
@@ -765,11 +941,11 @@ mod tests {
                 "web/prism/kernel/src/hpke.ts",
                 "harness homes prism-kernel prism-rings update",
             ),
-            ("scripts/v2/rings.sh", "prism-rings"),
-            ("scripts/v2/measure/hosting/hostd/main.go", "hostd"),
-            ("scripts/v2/measure/measure.py", ""),
-            ("scripts/v2/slice-proof/proof.mjs", "slice"),
-            ("scripts/v2/harness.sh", "harness"),
+            ("scripts/v2/rings.sh", "prism-rings tooling"),
+            ("scripts/v2/measure/hosting/hostd/main.go", "hostd tooling"),
+            ("scripts/v2/measure/measure.py", "tooling"),
+            ("scripts/v2/slice-proof/proof.mjs", "slice tooling"),
+            ("scripts/v2/harness.sh", "harness tooling"),
             ("tests/browser/harness-v2.sh", "consent harness homes"),
             (
                 "tests/browser/device.mjs",
@@ -785,7 +961,7 @@ mod tests {
             ),
             (
                 "scripts/lib/run-names.sh",
-                "compose harness homes hosting update",
+                "compose harness homes hosting tooling update",
             ),
             (
                 "tests/lib/candidate-release.sh",
@@ -819,15 +995,28 @@ mod tests {
             ("enterprise/internal/route/route.go", "homes hosting"),
             (
                 "scripts/v2/release/enterprise.Dockerfile",
-                "compose hosting update",
+                "compose hosting tooling update",
             ),
-            ("scripts/v2/release/scaffold.sh", "compose update"),
+            (
+                "scripts/v2/release/scaffold.sh",
+                "codex compose tooling update",
+            ),
+            (
+                "web/prism/kernel/static/index.html",
+                "codex homes prism-kernel prism-rings update",
+            ),
+            (
+                "web/prism/package-lock.json",
+                "hosting prism-app prism-kernel prism-rings stack",
+            ),
             ("crates/emissary/src/site.rs", "homes link"),
             (
                 "crates/emissary/migrations/0001_bridge_cursors.sql",
                 "homes link update",
             ),
-            ("crates/arca/src/schema/0003_outbox_age.sql", "update"),
+            ("crates/arca/src/schema/0003_outbox_age.sql", "codex update"),
+            ("crates/arca/src/open.rs", "codex"),
+            ("crates/arca/tests/open.rs", ""),
             ("crates/canvas/migrations/0001_canvas.sql", "update"),
             (
                 "crates/sanctum/migrations/0002_setup_and_link.sql",
@@ -843,15 +1032,15 @@ mod tests {
             ("tests/approval-proof/proof-v2.mjs", "consent"),
             ("tests/handle-proof/run-v2.sh", ""),
             ("tests/canvas-proof/proof.mjs", ""),
-            ("web/account/dist/new.html", "consent"),
-            ("seed/aqua-v2/aqua.md", "stack"),
+            ("web/account/dist/new.html", "account consent harness"),
+            ("seed/aqua-v2/aqua.md", "hosting seed stack"),
             (
                 "seed/entries/local/t/canvas/0.15.6/index.html",
-                "consent stack",
+                "consent hosting seed stack",
             ),
             (
                 "seed/entries/local/r/openai/2.0.3/reagent.wasm",
-                "consent stack",
+                "consent hosting runner seed stack",
             ),
             ("crates/sanctum/src/people.rs", "consent"),
             ("crates/sanctum/src/shares.rs", "consent"),
@@ -861,9 +1050,9 @@ mod tests {
             ),
             (
                 "scripts/locus-bins.sh",
-                "card chat consent shared-thread teller",
+                "card chat consent runner shared-thread teller tooling",
             ),
-            ("seed/aqua/aqua.md", ""),
+            ("seed/aqua/aqua.md", "seed"),
             ("tests/release-boot-test.sh", ""),
             (
                 "crates/teller/src/process.rs",
@@ -871,7 +1060,7 @@ mod tests {
             ),
             (
                 "crates/prima/src/teller.rs",
-                "codex harness keeper prism-kernel prism-native runner stack teller",
+                "account codex harness keeper prism-kernel prism-native runner stack teller",
             ),
             (
                 "crates/cyfrd/src/listen.rs",
@@ -889,28 +1078,57 @@ mod tests {
             ("crates/emissary/src/http.rs", "homes link"),
             (
                 "Dockerfile.cyfrd",
-                "backends compose hosting link stack update",
+                "backends compose hosting link stack tooling update",
             ),
             (
                 "Dockerfile.cyfrd.dockerignore",
-                "backends compose hosting link stack update",
+                "backends compose hosting link stack tooling update",
             ),
             (".env.locus.example", "compose update"),
-            ("scripts/image.sh", "update"),
-            ("scripts/ci/containerd-image-store.sh", "compose update"),
-            ("scripts/ci/retry.sh", "compose link stack"),
+            ("scripts/image.sh", "tooling update"),
+            (
+                "scripts/ci/containerd-image-store.sh",
+                "compose tooling update",
+            ),
+            ("scripts/ci/retry.sh", "compose link stack tooling"),
             (
                 "apps/locus/keeper/seccomp/keeper.json",
                 "backends builder compose hosting keeper link locus runner update",
             ),
             (
                 "apps/locus/keeper/seccomp/container.json",
-                "backends builder compose hosting keeper link locus runner update",
+                "backends builder codex compose hosting keeper link locus runner update",
             ),
             (
                 "apps/codex/internal/apparmor/name",
-                "codex compose hosting link update",
+                "backends builder codex compose hosting keeper link locus update",
             ),
+            // Each holds the other to what it names: the command that loads the
+            // profile, and the profile's own name and rules.
+            (
+                "apps/locus/keeper/internal/stage/confinement_linux.go",
+                "backends builder codex compose keeper locus runner update",
+            ),
+            (
+                "apps/locus/keeper/internal/stage/space_linux.go",
+                "backends builder compose keeper locus runner update",
+            ),
+            (
+                "apps/codex/internal/apparmor/cyfr-locus",
+                "backends builder codex compose keeper link locus update",
+            ),
+            (
+                "seed/entries/local/t/canvas/0.15.6/package-lock.json",
+                "consent hosting seed stack",
+            ),
+            (
+                "seed/entries/local/r/http/2.0.4/src/Cargo.lock",
+                "consent hosting runner seed stack",
+            ),
+            (".env.example", "codex"),
+            ("README.md", "codex"),
+            ("apps/cyfr/priv/static/images/logo.png", "codex"),
+            ("docker-compose.yml", "codex tooling"),
             ("FAIR_SOURCE.md", "hosting"),
             ("LICENSE", "hosting"),
             ("LICENSES/FSL-1.1-Apache-2.0.txt", "hosting"),
@@ -922,45 +1140,84 @@ mod tests {
             ("apps/prisma/src/lib.rs", ""),
             // What the client's workspace is held to the home's in.
             ("Cargo.toml", "prism-native"),
-            ("Cargo.lock", ""),
+            ("Cargo.lock", "hosting stack"),
             ("deny.toml", "prism-native"),
-            ("rust-toolchain.toml", "prism-native runner"),
+            ("rust-toolchain.toml", "locus prism-native runner seed"),
             ("deploy/v2/prepare.sh", "stack update"),
-            ("deploy/v2/.env.example", "compose link stack update"),
+            ("deploy/v2/.env.example", "codex compose link stack update"),
             (
                 "deploy/v2/docker-compose.yml",
-                "backends builder compose link locus stack update",
+                "backends builder codex compose link locus stack update",
             ),
             ("deploy/v2/Caddyfile", "compose stack update"),
             (
                 "tests/fixtures/locus_pool.json",
-                "backends builder codex harness keeper locus prism-kernel prism-native runner",
+                "account backends builder codex harness keeper locus prism-kernel prism-native runner",
             ),
             (
                 "tests/fixtures/locus_roles.json",
-                "backends builder codex compose harness keeper locus prism-kernel prism-native runner",
+                "account backends builder codex compose harness keeper locus prism-kernel prism-native runner",
             ),
             (
                 "tests/fixtures/locus_backends.json",
-                "backends codex harness keeper prism-kernel prism-native runner",
+                "account backends codex harness keeper prism-kernel prism-native runner",
             ),
             (
                 "tests/fixtures/locus_builds.json",
-                "builder codex harness keeper prism-kernel prism-native runner",
+                "account builder codex harness keeper prism-kernel prism-native runner",
             ),
             (
                 "tests/fixtures/worker_auth.json",
-                "codex harness keeper locus prism-kernel prism-native runner",
+                "account codex harness keeper locus prism-kernel prism-native runner",
             ),
             (
                 "tests/fixtures/access.json",
-                "codex compose harness keeper prism-kernel prism-native runner",
+                "account codex compose harness keeper prism-kernel prism-native runner",
             ),
             (
                 "tests/fixtures/link.json",
-                "codex harness keeper link prism-kernel prism-native runner",
+                "account codex harness keeper link prism-kernel prism-native runner",
             ),
-            ("tests/proxy-hsts/run.sh", "stack"),
+            ("tests/proxy-hsts/run.sh", "stack tooling"),
+            // A scan of an image reads both.
+            (".trivyignore.yaml", "hosting locus stack"),
+            ("trivy-secret.yaml", "hosting locus stack"),
+            // A program's own workflow is run by its suite, and each is CI's.
+            (".github/workflows/codex-ci.yml", "codex tooling"),
+            (".github/workflows/keeper-ci.yml", "keeper tooling"),
+            (".github/workflows/v2-suites.yml", "tooling"),
+            (".github/dependabot.yml", "tooling"),
+            (".github/actions/locus-bins/action.yml", "runner tooling"),
+            ("scripts/janitor.sh", "tooling"),
+            ("scripts/runner.sh", "runner tooling"),
+            ("scripts/wac.sh", "runner tooling"),
+            ("scripts/test-reagents.sh", "seed tooling"),
+            ("scripts/lib/contain.sh", "seed tooling"),
+            ("scripts/builder-smoke.py", "builder tooling"),
+            ("scripts/ci/image-boots.sh", "builder tooling"),
+            ("tests/janitor-test.sh", "tooling"),
+            ("tests/apt-key-release/InRelease", "tooling"),
+            ("tests/wac-test.sh", "runner"),
+            ("tests/wasm/probe/src/lib.rs", "card runner teller"),
+            (
+                "apps/locus/keeper/internal/builds/builder.go",
+                "backends builder compose keeper locus runner seed update",
+            ),
+            ("tests/install-screen-proof/printed-v2.sh", "harness"),
+            // The account pages, of whichever tree they are read from.
+            ("apps/cyfr/assets/account/pages/new.js", "account"),
+            ("apps/cyfr/assets/test/account/pages.test.mjs", "account"),
+            ("apps/cyfr/assets/js/local_time.js", "account"),
+            ("apps/cyfr/assets/js/app.js", ""),
+            ("apps/sanctum/priv/passkey_makers.json", "account"),
+            ("apps/cyfr/priv/static/account/account.js", "account"),
+            ("apps/cyfr/priv/static/app.js", ""),
+            ("apps/cyfr/lib/cyfr/platform/settings/roster.ex", "account"),
+            (
+                "apps/codex/internal/shell/pages.go",
+                "account codex compose link update",
+            ),
+            ("web/account/build.mjs", "account consent"),
             ("tests/tailnet-real/run.sh", "stack"),
             ("tests/link-proof/run.sh", "link"),
             (
@@ -968,7 +1225,7 @@ mod tests {
                 "codex compose link update",
             ),
             ("tests/compose-proof/v2.sh", "compose"),
-            ("tests/imagesuite.py", "backends builder locus"),
+            ("tests/imagesuite.py", "backends builder locus tooling"),
             ("tests/imagesuite_test.py", "backends builder locus"),
             ("tests/builder-image/stack.py", "builder"),
             ("tests/locus-backends-image/e2e.py", "backends"),
@@ -992,6 +1249,212 @@ mod tests {
         assert_eq!(two[2], "homes prism-app prism-kernel prism-rings update");
     }
 
+    /// The tracked files `specs` match, by git, whose patterns they are.
+    fn tracked(specs: &[&str]) -> Vec<String> {
+        let listed = std::process::Command::new("git")
+            .args(["-C", concat!(env!("CARGO_MANIFEST_DIR"), "/../..")])
+            .args(["ls-files", "-z", "--"])
+            .args(specs)
+            .output()
+            .unwrap();
+        assert!(listed.status.success() && !listed.stdout.is_empty());
+        let listed = String::from_utf8(listed.stdout).unwrap();
+        listed.split_terminator('\0').map(str::to_owned).collect()
+    }
+
+    /// The files a Dockerfile copies out of the checkout, and itself.
+    fn copied(name: &str, dockerfile: &str) -> Vec<String> {
+        let mut files = vec![name.to_owned()];
+        for line in dockerfile.lines() {
+            let Some(copy) = line.strip_prefix("COPY ") else {
+                continue;
+            };
+            let (flags, mut paths): (Vec<&str>, Vec<&str>) = copy
+                .split_whitespace()
+                .partition(|word| word.starts_with("--"));
+            paths.pop().unwrap();
+            let from = flags.iter().find_map(|flag| flag.strip_prefix("--from="));
+            let context = match from {
+                None => "",
+                // The build context that is the hosting daemon's module.
+                Some("hosting") => "enterprise/",
+                Some(_) => continue,
+            };
+            files.extend(paths.iter().map(|path| format!("{context}{path}")));
+        }
+        files
+    }
+
+    /// The suites that scan an image `path` goes into.
+    fn scanned_with(path: &str) -> Vec<&'static str> {
+        let home = copied(
+            "Dockerfile.cyfrd",
+            include_str!("../../../Dockerfile.cyfrd"),
+        );
+        let locus = copied(
+            "Dockerfile.locus",
+            include_str!("../../../Dockerfile.locus"),
+        );
+        let daemon = "scripts/v2/release/enterprise.Dockerfile";
+        let daemon = copied(
+            daemon,
+            include_str!("../../../scripts/v2/release/enterprise.Dockerfile"),
+        );
+        let is_in = |files: &[String]| {
+            files.iter().any(|file| {
+                path == file || path.starts_with(&format!("{}/", file.trim_end_matches('/')))
+            })
+        };
+        // The hosting machine's image is the home's, and what hosting adds.
+        [
+            ("hosting", is_in(&home) || is_in(&daemon)),
+            ("locus", is_in(&locus)),
+            ("stack", is_in(&home)),
+        ]
+        .into_iter()
+        .filter_map(|(suite, is_in)| is_in.then_some(suite))
+        .collect()
+    }
+
+    /// Whether the scan of an image blocks a change is by the files of
+    /// scripts/ci/world-checks.sh, and whether it runs is by the suites here.
+    /// Each file that makes it block starts the scan of every image it goes
+    /// into, and each that says which release of what an image is built of makes
+    /// it block: by the Dockerfiles, so that no list is kept of either.
+    #[test]
+    fn what_makes_a_scan_block_and_what_starts_it_are_the_same() {
+        for (path, images) in [
+            ("Cargo.lock", &["hosting", "stack"][..]),
+            ("apps/codex/go.mod", &["hosting", "stack"]),
+            ("web/prism/package-lock.json", &["hosting", "stack"]),
+            (
+                "seed/entries/local/t/x/1.0.0/package-lock.json",
+                &["hosting", "stack"],
+            ),
+            ("enterprise/go.mod", &["hosting"]),
+            ("scripts/v2/release/enterprise.Dockerfile", &["hosting"]),
+            ("apps/locus/runner/Cargo.lock", &["locus"]),
+            ("rust-toolchain.toml", &["locus"]),
+            // The native client is in none.
+            ("apps/prism/Cargo.lock", &[]),
+            ("Cargo.lock.bak", &[]),
+        ] {
+            assert_eq!(scanned_with(path), images, "{path}");
+        }
+
+        let script = include_str!("../../../scripts/ci/world-checks.sh");
+        let (_, specs) = script
+            .split_once("git diff --quiet HEAD^1 HEAD -- ")
+            .unwrap();
+        let (specs, _) = specs.split_once("; then").unwrap();
+        let specs: Vec<&str> = specs
+            .split_whitespace()
+            .filter(|word| *word != "\\")
+            .map(|word| word.trim_matches('\''))
+            .collect();
+        let blocks = tracked(&specs);
+        for path in &blocks {
+            let suites = &of(&[path])[2];
+            for image in scanned_with(path) {
+                assert!(
+                    suites.split(' ').any(|suite| suite == image),
+                    "{path} makes a scan block and does not start {image}, but: {suites}"
+                );
+            }
+        }
+
+        // A go.sum chooses nothing: go.mod names the release of each module.
+        let pins = tracked(&[
+            ":(glob)**/Cargo.lock",
+            ":(glob)**/go.mod",
+            ":(glob)**/package-lock.json",
+            ":(glob)**/rust-toolchain.toml",
+        ]);
+        for path in pins {
+            // A crate's fuzzing has a lockfile of its own beside it, which no
+            // program of an image is built by.
+            let fuzzing = path.starts_with("crates/") && path.ends_with("/fuzz/Cargo.lock");
+            if !fuzzing && !scanned_with(&path).is_empty() {
+                assert!(blocks.contains(&path), "{path} makes no scan block");
+            }
+        }
+    }
+
+    const FAST: &str = include_str!("../../../.github/workflows/v2-fast-product.yml");
+
+    /// What an output of the fast lane's `classify` is, on one line.
+    fn written(output: &str) -> String {
+        let workflow: serde_yaml_ng::Value = serde_yaml_ng::from_str(FAST).unwrap();
+        let text = workflow["jobs"]["classify"]["outputs"][output].as_str();
+        let words: Vec<&str> = text.unwrap().split_whitespace().collect();
+        words.join(" ")
+    }
+
+    fn is_one(suite: &str) -> String {
+        format!("contains(format(' {{0}} ', steps.change.outputs.suites), ' {suite} ')")
+    }
+
+    /// The account pages have a job of the fast lane, and each suite that is
+    /// neither theirs nor Prism's has one of v2-suites.yml, by its whole name.
+    #[test]
+    fn each_other_suite_has_a_job() {
+        let account = format!("${{{{ {} }}}}", is_one("account"));
+        assert_eq!(written("run_account"), account);
+        let suites = include_str!("../../../.github/workflows/v2-suites.yml");
+        let suites: serde_yaml_ng::Value = serde_yaml_ng::from_str(suites).unwrap();
+        let jobs = suites["jobs"].as_mapping().unwrap();
+        for (name, ..) in SUITES {
+            if name == "account" || name.starts_with("prism-") && name != "prism-rings" {
+                continue;
+            }
+            let word = format!("contains(format(' {{0}} ', inputs.suites), ' {name} ')");
+            assert!(
+                jobs.values().any(|job| job["if"] == word.as_str()),
+                "{name}"
+            );
+        }
+    }
+
+    /// A place that is not there selects nothing and says nothing of it. Each
+    /// is in this tree: a folder where it ends as one, and else a file, or what
+    /// the names of some begin with.
+    #[test]
+    fn every_place_is_in_this_tree() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let is_there = |place: &str| {
+            if place.ends_with('/') {
+                return root.join(place).is_dir();
+            }
+            let (folder, name) = place.rsplit_once('/').unwrap_or((".", place));
+            std::fs::read_dir(root.join(folder)).is_ok_and(|entries| {
+                entries
+                    .flatten()
+                    .any(|entry| entry.file_name().to_string_lossy().starts_with(name))
+            })
+        };
+        for gone in [
+            "crates/gone/",
+            "Cargo.toml/",
+            "tests/gone.sh",
+            "gone/lib.rs",
+        ] {
+            assert!(!is_there(gone), "{gone}");
+        }
+        let places = OF_EVERY_CRATE
+            .into_iter()
+            .chain(READ_BY.map(|(place, _)| place))
+            .chain(WIRES)
+            .chain(
+                SUITES
+                    .into_iter()
+                    .flat_map(|(.., places)| places.iter().copied()),
+            )
+            .chain(CELL)
+            .chain([ROSTER, ALLOWED, PRISM]);
+        let gone: Vec<&str> = places.filter(|place| !is_there(place)).collect();
+        assert_eq!(gone, [""; 0], "they are not in this tree");
+    }
+
     /// Each suite of Prism's is of the native client or of one of the parts,
     /// and the job that runs those is started by each of them by its whole
     /// name: one that is added to `SUITES` alone is a suite no job runs.
@@ -1005,18 +1468,6 @@ mod tests {
         assert_eq!(native, ["prism-native"]);
         assert_eq!(parts, PRISM_PARTS);
 
-        let workflow: serde_yaml_ng::Value = serde_yaml_ng::from_str(include_str!(
-            "../../../.github/workflows/v2-fast-product.yml"
-        ))
-        .unwrap();
-        let written = |output: &str| {
-            let text = workflow["jobs"]["classify"]["outputs"][output].as_str();
-            let words: Vec<&str> = text.unwrap().split_whitespace().collect();
-            words.join(" ")
-        };
-        let is_one = |suite: &str| {
-            format!("contains(format(' {{0}} ', steps.change.outputs.suites), ' {suite} ')")
-        };
         let any = PRISM_PARTS.map(is_one).join(" || ");
         assert_eq!(written("run_prism"), format!("${{{{ {any} }}}}"));
         let native = is_one("prism-native");
