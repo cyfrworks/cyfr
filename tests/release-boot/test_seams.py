@@ -12,8 +12,9 @@
 # time, so what is read is the release itself.
 #
 #   - It is made of the files it is known to be made of, and no others: two
-#     programs, Prism as its manifest lists it, the seed byte for byte as the
-#     tree has it and, in an image, what Dockerfile.cyfrd writes of users and
+#     programs, Prism as its manifest lists it with the licence of the font it
+#     bundles (OFL.txt), that licence and the seed byte for byte as the tree
+#     has them and, in an image, what Dockerfile.cyfrd writes of users and
 #     licences, and the link service with those it trusts for its relays. So
 #     cyfr-fixture is in none, under any name.
 #   - Neither program has a function of a `testkit` or `testing` module of any
@@ -106,18 +107,25 @@ def seed():
     return files
 
 
+# What Prism has beside what its manifest lists, which is what it serves, and
+# the tree's file that each is: the licence of the font it bundles.
+PRISM_COMPANIONS = {"prism/OFL.txt": ROOT / "web/prism/app/static/OFL.txt"}
+
+
 def shipped(prefix, manifest):
-    """The files of a release under `prefix`: those Prism's manifest lists, and
-    the seed."""
+    """The files of a release under `prefix`: those Prism's manifest lists, the
+    licence of the font it bundles, and the seed."""
     said = json.loads(manifest)
     app = said["app"]
     prism = ["manifest.json", said["kernel"]["document"], said["kernel"]["script"]]
     prism += [app["root"] + name for name in app["files"]]
-    return {f"{prefix}/prism/{name}" for name in prism} | {f"{prefix}/{name}" for name in seed()}
+    return {f"{prefix}/prism/{name}" for name in prism} | {f"{prefix}/{name}" for name in PRISM_COMPANIONS | seed()}
 
 
-def of_the_seed(files, read, prefix):
-    return [f"its {name} is not the tree's {path.relative_to(ROOT)}" for name, path in sorted(seed().items())
+def of_the_tree(files, read, prefix):
+    """What of the seed and beside Prism's manifest is there, and is not byte
+    for byte the tree's."""
+    return [f"its {name} is not the tree's {path.relative_to(ROOT)}" for name, path in sorted((PRISM_COMPANIONS | seed()).items())
             if f"{prefix}/{name}" in files and read(f"{prefix}/{name}") != path.read_bytes()]
 
 
@@ -161,7 +169,7 @@ def main(argv):
         manifest = f"{prefix}/prism/manifest.json"
         if manifest not in files:
             sys.exit(f"test_seams: the release has no {manifest}")
-        found = of_the_files(files, shipped(prefix, read(manifest)) | also) + of_the_seed(files, read, prefix)
+        found = of_the_files(files, shipped(prefix, read(manifest)) | also) + of_the_tree(files, read, prefix)
         words = doubles_words()
         for name in PROGRAMS:
             if f"{programs}/{name}" in files:
