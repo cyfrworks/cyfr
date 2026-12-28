@@ -286,8 +286,9 @@ func TestInstallationLinksNoProbe(t *testing.T) {
 	}
 }
 
-// relayedAt is the vector link's server with its relay at 127.0.0.1:port.
-func relayedAt(t *testing.T, port int) Link {
+// relayedAt is the vector link's server with its relay at 127.0.0.1:port
+// under the given name.
+func relayedAt(t *testing.T, name string, port int) Link {
 	t.Helper()
 	l, err := ParseLink(readVectors(t).Links[0].Text)
 	if err != nil {
@@ -298,10 +299,28 @@ func relayedAt(t *testing.T, port int) Link {
 		t.Fatal(err)
 	}
 	for _, n := range ci.Region[0].Nodes {
-		n.IPv4, n.IPv6, n.DERPPort = "127.0.0.1", "", port
+		n.HostName, n.IPv4, n.IPv6, n.DERPPort = name, "127.0.0.1", "", port
 	}
 	l.Tailcat = ci.Addr()
 	return l
+}
+
+// refusingRelayPort is held by the client side of a loopback connection.
+// Its port stays allocated throughout the test without accepting dials.
+func refusingRelayPort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(t.Context(), "tcp4", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return conn.LocalAddr().(*net.TCPAddr).Port
 }
 
 // The relay a tunnel asks after an unanswered ask is the one its link's
@@ -319,8 +338,9 @@ func TestTheRelayIsAskedWhereTheLinkNamesIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer ln.Close()
 	port := ln.Addr().(*net.TCPAddr).Port
-	tun, err := OpenTunnel(relayedAt(t, port), NewInstallKey())
+	tun, err := OpenTunnel(relayedAt(t, "localhost", port), NewInstallKey())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,8 +348,12 @@ func TestTheRelayIsAskedWhereTheLinkNamesIt(t *testing.T) {
 	if err := tun.relayAnswers(context.Background()); err != nil {
 		t.Fatalf("a relay that listens did not answer: %v", err)
 	}
-	ln.Close()
-	if err := tun.relayAnswers(context.Background()); err == nil {
+	refusing, err := OpenTunnel(relayedAt(t, "localhost", refusingRelayPort(t)), NewInstallKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer refusing.Close()
+	if err := refusing.relayAnswers(context.Background()); err == nil {
 		t.Fatal("a relay that refuses answered")
 	}
 }
@@ -338,13 +362,7 @@ func TestTheRelayIsAskedWhereTheLinkNamesIt(t *testing.T) {
 // not that the server has not let this installation in.
 func TestAnAskWhoseRelayRefusesSaysSo(t *testing.T) {
 	t.Parallel()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
-	tun, err := OpenTunnel(relayedAt(t, port), NewInstallKey())
+	tun, err := OpenTunnel(relayedAt(t, "localhost", refusingRelayPort(t)), NewInstallKey())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +381,7 @@ func TestACloseEndsAnAskInFlight(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	tun, err := OpenTunnel(relayedAt(t, ln.Addr().(*net.TCPAddr).Port), NewInstallKey())
+	tun, err := OpenTunnel(relayedAt(t, "localhost", ln.Addr().(*net.TCPAddr).Port), NewInstallKey())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +425,7 @@ func TestTheRelayIsNotAskedBehindAProxy(t *testing.T) {
 			accepted <- struct{}{}
 		}
 	}()
-	tun, err := OpenTunnel(relayedAt(t, ln.Addr().(*net.TCPAddr).Port), NewInstallKey())
+	tun, err := OpenTunnel(relayedAt(t, "relay.example", ln.Addr().(*net.TCPAddr).Port), NewInstallKey())
 	if err != nil {
 		t.Fatal(err)
 	}
