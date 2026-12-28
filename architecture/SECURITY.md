@@ -1,0 +1,520 @@
+# CYFR Security
+
+This document defines CYFR's trust model, authority rules, witness types, credential lifecycle, network and browser boundaries, and threat proofs in the present tense of its target state. A *(Not built yet)* note marks hardening capabilities not yet built.
+
+Every security statement here specifies three things: **the rule**, **what enforces it**, and **what it does not cover**. A rule without explicit limits is incomplete.
+
+> **Related:** [ARCHITECTURE.md](ARCHITECTURE.md) (system shape and ownership) · [VERIFICATION.md](VERIFICATION.md) (proofs and test layers) · [README.md](README.md) (overview and glossary)
+
+## 1. Trust
+
+### 1.1 Trusted
+
+- The home's own control-plane binaries (`cyfrd`, `cyfr-teller`).
+- Prism's two trusted hosts, each trusting its home alone: the signed native host program (`apps/prism/`) with the application bundle and system document it embeds, and the kernel document a home serves to a browser (`web/prism/kernel/`).
+- The host machine's operator and the local `cyfr` CLI.
+- Home administrators—strictly for home settings, membership, and door policy, never for reading personal athanors or unseated shared threads.
+- The home's data directory (SQLite database, blobs, and Teller keyring).
+- Each user's passkey and device key, and the device that holds them: its operating system, its WebView engine's process sandbox, its key store, and its own browser, where the account pages run.
+- The account directory (for ordering public-key logs and reporting closed accounts—an unsigned HTTP `410` with JSON `{"error":"gone"}` from the configured directory can end access, never grant it) and its served account pages.
+
+### 1.2 Not trusted
+
+- AI models and all model output; reagents, programs, external tool servers, and web pages visited by the browser.
+- Everything a thread carries: its canvas document, its assets, and whatever a model, a reagent, or another member put there. It reaches every part of CYFR as data, and nothing in it runs.
+- Prism's application (`web/prism/app/`), on either host: it renders product UI and the canvas and holds no authority and no credential.
+- A return link the operating system delivers to a native client (`run.cyfr.app:`): any program may imitate or intercept it, so it is transport and never evidence.
+- Another user's session, another home's claims, or any chat platform's claims about user identity.
+- Any payload returned by Locus.
+- `cyfr-hostd` and `cyfr-link` for anything beyond network connection origin.
+
+### 1.3 Stated limits
+
+These limits are real and must be communicated honestly to users—never papered over:
+
+1. **Compromised operator or administrator.** An attacker who can replace the home's binaries bypasses fresh confirmation; fresh confirmation defends against stolen sessions, not host compromise.
+2. **Compromised home during secret entry.** If `cyfrd` is already compromised when a user types a secret, it can serve a browser a modified kernel document that steals it. Client-side sealing protects already-stored secrets, secrets traversing proxies/`cyfr-hostd`, and secrets passing through a healthy `cyfrd`'s memory, logs, and crash dumps—not against a compromised home.
+3. **Credential spend under `cyfrd` compromise.** A compromised `cyfrd` can instruct Teller to attach a stored credential to its sealed destination, but cannot read attach-only plaintext or redirect it elsewhere; until sealed disclosure to Locus lands *(Not built yet)*, a compromised `cyfrd` can read an explicitly disclosable secret when Teller dispenses it (§5).
+4. **Disclosed secrets in runs.** By design, a secret explicitly disclosed to a run is plaintext inside that run. Teller seals disclosed values to a recipient key `cyfrd` cannot derive *(Not built yet)*.
+5. **Program sign-ins.** Credentials stored inside a program's kept folder are readable by that program and anything else the user runs alongside it; provider keys attached via Teller *(Not built yet)* keep those keys out of the sandbox.
+6. **Bearer artifacts.** Home snapshots, recovery codes, and live sessions grant authority to whoever holds them.
+7. **Compromised unlocked device.** A native client's device key is one Ed25519 key, and signing is software: the host opens the seed into its own memory for a signature, and on Linux keeps it open from unlock until the next lock. How the seed is kept at rest depends on the platform:
+   - **iOS, macOS:** encrypted to a non-exportable Secure Enclave key (`chip`).
+   - **Android 12 (API 31) or later:** encrypted under a non-exportable Keystore key that the system reports as StrongBox or a trusted execution environment (`chip`). A device whose key is software-level is not enrolled.
+   - **Windows:** encrypted to a non-exportable TPM 2.0 key (`chip`); without a TPM, under the user's own data-protection key (DPAPI), reported as `software`.
+   - **Linux:** sealed in the TPM under a six-digit PIN the chip checks and rate-limits (`chip`); without a TPM, under a generated six-word passphrase stretched with Argon2id, reported as `software`. Nothing hardware protects that one: its strength is the passphrase's.
+
+   `holder_kind` is what the device reports of itself. **The lock is the host's, not the key store's.** No platform's key store is trusted to refuse while the screen is locked: a Windows data-protection key opens for its user whether the session is locked or not. The host watches the device's lock and suspend state itself, unseals and signs only while that state is unlocked, counts an unknown state as locked, and overwrites any open seed on lock or suspend. What sealing itself protects is therefore a copied disk and a device that is off, to the strength of the hardware or the passphrase holding the seed; on a running, locked device the protection is the host's own refusal, and a software-protected seed on Windows is as safe as the user's sign-in. Malware running as the person on an unlocked device, or a compromised native host process, can use the key or copy it and use the copy elsewhere, and holds the home's session meanwhile. The user-presence check before a fresh confirmation is the host's own, so it does not bind such malware. Removing the key at the account erases no copy. It makes the key and every copy useless at a home once that home reads the removal from the directory, at its next poll (§14); until then a copy still signs there.
+8. **Directory outages and closures.** When a home cannot reach the account directory, it relies on cached keys across its 5-minute default poll cycle until the 24-hour default freshness window expires (both configurable shorten-only in `home.json`, never longer than defaults, with `freshness >= 3 × poll`), then pauses externally reached standings (and all non-reducing work when any public session or device exists) until the directory is read again. When the configured directory answers HTTP `410` with JSON `{"error":"gone"}`, the home atomically ends all sessions, devices, and active work for that account and refuses cached-key fallback everywhere (including on localhost); access resumes only if the directory later serves a valid signed log for that account.
+9. **Inside a program's sandbox.** The Gate governs CYFR operations; actions a coding program performs with its own internal tools inside its sandbox are bounded by the sandbox, not the Gate.
+10. **Namespace sandbox vs. VM.** On hosts without KVM, the namespace sandbox cannot defend against Linux kernel exploits; the setup page warns the user explicitly.
+11. **Hostile package in Prism's application.** A compromised npm package in the application bundle, on either host, reads what the session may read in the home its realm serves and calls any operation that is not `kernel_only`, unprompted, including sending messages as the user and starting turns; runs and turns keep their read-scope card. It cannot read a secret, the session, a certificate, or the device key, open a socket, reach the system surface, settle a card, or sign. A package that shipped in the bundle runs in every home's realm in turn, and can send out what it reads where an engine leaves peer connections open (item 13).
+12. **Membership after restore.** A restored home trusts its snapshot's membership list. Anyone removed after the snapshot was taken can sign in again until an administrator removes them again. Restore does revoke all sessions, keys, devices, shares, and channels and displays the active member list to administrators—nothing outside the snapshot records post-snapshot removals.
+13. **Engine egress from the application.** The application's content policy leaves it no network path, yet Firefox and the WebKit engines (`WKWebView`, WebKitGTK) do not hold peer-connection packets to that policy, and what Chromium, WebView2, and Android WebView do is recorded per engine. Where an engine leaves them open, a compromised application package can send out what its session reads. The build refuses a bundle that names a network API, and the native host removes the peer-connection constructors at document start; both are defense in depth, not a boundary. A malicious canvas payload gains nothing here, because it never executes (§9).
+14. **Rollback witness bounds.** Teller's generation floor rejects databases older than the previous opening. The external rollback witness *(Not built yet)* covers every acknowledged opening and authority reduction, leaving only unacknowledged revocations right before a crash—and self-hosted homes have no off-host witness to detect database and `teller/` being rolled back together ([arca.md](modules/arca.md) §4.8–§4.9).
+15. **One home's realm, and what it does not contain.** One application realm serves one home. Showing another home destroys it—WebView, data store, and web content process—before the next exists. On Android the process itself ends, and what its one persistent WebView profile held on disk is deleted at the next start, before anything loads, not at once. A hostile home, such as a hub whose operator skips its own inspector and serves a crafted asset that takes over the engine's renderer, therefore takes over the realm of that home alone: it holds no other home's session, bytes, draft, or storage, cannot post there as the person, and cannot start a turn there. Three things remain outside this containment: a compromised shipped bundle, which runs in every home's realm in turn (item 11); peer-connection egress where an engine leaves it open (item 13); and an exploit that escapes the engine's sandbox into the native host process, which is item 7's case.
+16. **Canvas presence is unrecorded.** `canvas.tell` shows the other people seated in a thread where someone is looking, and no decision record says that it did. It is the one operation that shows anything to others unrecorded: a `read` in the catalog because it changes no state. It is allowed because it is a person's own live act, among people seated with them, of positions alone, and gone when their screen is. It stays off the `turn` and `run` planes, and closing the canvas is the way out of it ([canvas.md](modules/canvas.md) §5.1).
+17. **What a canvas can show.** A board or a scene can picture an approval card pixel for pixel; no rule on content prevents that, it authorizes nothing, and real cards appear only on the system surface. An `aloud` card shows every word, number, and coordinate of a batch but names a brought picture or model by path, hash, size, and the names inside it: what its pixels or shape say, the person sees by opening their own file first. A form can ask for a password in plain words; no field masks it, and every answer is attributed and visible to all who can read the thread. A person who loses their seat gets no further piece or change, but what their device already holds stays theirs. The home's inspector proves an asset's structure and size, not that an engine's picture or texture decoder is free of flaws ([canvas.md](modules/canvas.md) §5.2).
+18. **Copies a host does not own.** The native host overwrites the seed, the session, a PIN, and a secret's plaintext when done, and locks their pages in memory where the system allows. It cannot promise the same for a secret's characters inside the system WebView and the keyboard that typed them, the WebView's own message buffers, the platform key store's working memory, or swap on a system that refuses page locking.
+
+## 2. Authority
+
+### 2.1 Who acts
+
+Every actor inside CYFR authenticates through a specific mechanism and resolves to a single person:
+
+| Actor | Authenticated by | Acts as |
+|---|---|---|
+| Person in Prism's browser host | Session cookie minted via signed sign-in | Themselves |
+| Person in Prism's native host | Device certificate plus per-connection proof on the device channel, and the session it unlocks there, kept in host memory | Themselves |
+| Schedule, webhook, or feed | Persisted standing row | Owning person, within the standing's ceiling |
+| Paired or external chat channel | Platform signature plus pairing row, or external channel token (`channel.create`) | Owning person, strictly within the Aqua-only channel ceiling (§10) |
+| Reagent run | Attempt keys and attempt fence | Owning person, within manifest and approvals |
+| Aqua turn | Turn fence | Owning person, limited to tools offered by the soul and declarative `turn_approval` (`none \| scoped \| once_only`) |
+
+**Every actor resolves to one person.** There are no group principals, shared assistants, or service accounts ([ARCHITECTURE.md](ARCHITECTURE.md) §5.9).
+
+Effective rights are always the **intersection** of the person's home standing, any channel ceiling, the manifest, user approvals, and (for shared threads) a live seat. Nothing widens another bound.
+
+A paired or external channel's ceiling is §10 (Aqua-only: messaging, stopping turns, and card settlement within channel limits). Schedules, webhooks, and feeds call no operation by name. No standing reaches `scope: home`, whoever its person is.
+
+### 2.2 What each may do
+
+Homes have only two membership tiers—members and administrators—and zero role hierarchies inside athanors or shared threads:
+
+| Role and context | Allowed | Forbidden |
+|---|---|---|
+| Person in their own athanor | Full control | Transferring ownership or letting another person act as them |
+| Anyone else toward that athanor | Using explicitly shared items | Discovering whether any unshared item exists |
+| Seated member in a shared thread | Read, write, add/remove members, rename, draw on the canvas (all seats equal) | Closing the thread for remaining members |
+| Anyone unseated (including administrators) | Nothing—receives `not_found`, identical to a missing thread | Reading, writing, or listing membership |
+| Home administrator | Door policy, invitations, caps, home settings, denying members, viewing content-free usage totals (by person, kind, and day) | Opening any athanor, reading unseated shared threads, settling another user's cards |
+
+An administrator may archive a denied person's athanor, view its byte size, and erase it unread. No operation exposes athanor contents to administrators, and none may be added without amending this section.
+
+### 2.3 When a person leaves
+
+Removing or denying a person commits one atomic transaction that ends all of their sessions, device admissions, shared-thread seats, open cards, and shares, and suspends all of their standings. Any two-person pair thread they belonged to closes, as does any group thread left empty. Their athanor is archived and remains sealed. Messages, artifacts, and whatever they drew on a shared canvas stay in those threads; any shared credentials or schedules others depended on stop immediately, and another member must set up replacements.
+
+## 3. Witness types
+
+Core authority and isolation invariants are encoded as unforgeable Rust witness types so violations fail compilation:
+
+| Witness | Constructed exclusively by | Proves | Does not prove |
+|---|---|---|---|
+| `Admitted<Op>` | `sanctum::Gate` | Operation call passed Gate admission, under a recorded decision unless the catalog marks the operation an unrecorded read | That standing still holds at commit (`enter` re-checks inside the transaction), or that a turn was asked to act in the thread it names (`place`, read under its live fence in the transaction) |
+| `Repeat<Op>` | `sanctum::Gate` | A keyed call is being made again under its key; it only reads | That the caller may still have the kept answer (`place` and `read` re-check the fence, the turn's place, and the live seat in the snapshot that reads it) |
+| `WriteTx<'lease>` | Arca's writer thread | Home lease was valid when the transaction started | That external side effects were fenced |
+| `AthanorGrant<'x>` | `sanctum`, inside transaction `'x` | Valid strictly within transaction `'x` (never usable in a sibling transaction) | That Sanctum picked the right athanor |
+| `SeatCheck<'x>` | `sanctum`, inside transaction or snapshot `'x` | Same single-transaction `'x` binding for a live thread seat | That Sanctum actually queried the seat row (verified by Sanctum's own tests) |
+| `PurgeCap<'x>` | `sanctum::Reactions::purge`, inside transaction `'x` | Scope is being erased and remaining rows may be deleted | Read or write access of any other kind |
+| `AthanorTx`, `SharedTx` (and read twins) | Transaction given `AthanorGrant` or `SeatCheck` | Every statement accesses rows of exactly one owner | That the chosen owner matches business intent |
+| `SecurityCap` | `Store::open` (once per open) | Holder may access security tables and mint grants/seat checks | Caller authorization |
+| `Allowed` | `sanctum::cards` | Guarded call received approval for this specific entry, target, or address, or is a person's own session/device call attaching their own registry credential (never a run or turn) | Approval for any second call |
+| `Cleared<'x>` | `sanctum::Flow`, inside transaction `'x` | All currently seated thread members can read all sources of this write, or the acting person approved it for this exact seat set | Clearance for any subsequent write |
+| `Confirmed` | `sanctum::cards` | Account key signed this stored confirmation record and consumed it here | That the user read the preview carefully |
+| `Secret<T>` | Public constructor | Bytes cannot print, serialize, clone, or outlive drop | That code calling `expose_secret` did not copy them |
+
+Universal rules for witness types:
+
+- Private fields; no `Clone`, `Default`, `Serialize`, or `Deserialize`. Only `Secret<T>` has a public constructor.
+- Each witness has `trybuild` compile-fail tests in its owning crate ([VERIFICATION.md](VERIFICATION.md) §4.2).
+- Test-only constructors live behind a `testkit` Cargo feature rejected in release builds.
+- `#![forbid(unsafe_code)]` is required on `prima`, `arca`, `sanctum`, `compendium`, `opus`, `canvas`, `aqua-core`, `aqua`, `aqua-memory`, `emissary`, `cyfrd`, and `teller`—otherwise witness types would degrade to conventions. The native client's host crate, `prism-host`, forbids it too; `prism-platform` confines `unsafe` to the operating system's key-store and view bindings.
+
+```rust
+// The pattern every handler follows. In a person's own athanor:
+async fn share(&self, call: Admitted<ShareCreate>) -> Result<Shared, Refusal> {
+    self.store.write(Lane::Normal, move |tx| {
+        let athanor = tx.athanor(&call.enter(tx)?);     // standing read again, here
+        call.consume_confirmation(tx)?;                 // the signature is spent in this commit
+        athanor.run(&ADD_SHARE, params! { id: …, subject: call.args().subject, … })?;
+        Ok(Shared { … })
+    }).await
+}
+
+// In a shared thread:
+        let seat = call.seat(tx, thread)?;              // the seat, read in this transaction
+        tx.shared(&seat).run(&ADD_MESSAGE, params! { … })?;
+```
+
+## 4. The gate
+
+Every operation passes through one entry point, `Gate::admit`, in strict order; the first failure aborts immediately:
+
+1. **Known.** Operation exists in the catalog and is enabled on the caller's plane.
+2. **Shaped.** Arguments match the operation schema; unknown fields are rejected, and omitted optional fields never widen scope.
+3. **Who.** Caller matches the operation's allowed actor class (anonymous, person, standing, run, or turn).
+4. **Whose.** Caller resolves to one active member whose athanor is live.
+5. **Where.** Target scope is accessible to the caller (their athanor, the home for administrators, or a shared thread they sit in); otherwise return `not_found`, identical to a missing resource.
+6. **May.** Key/channel ceiling and execution plane permit the operation's effect.
+7. **Room.** Storage reserve and rate limits allow the operation.
+8. **Fresh.** If the operation requires fresh confirmation and no signed confirmation card is attached, raise a `FreshConfirmation` card and return `confirmation_required`.
+9. **Once.** Replayed idempotency keys return the original result; reusing a key with different arguments returns `conflict`.
+10. **Recorded.** Persist a decision audit row (unless the catalog marks a pure read unrecorded; `canvas.tell` is the one such read that shows other people anything, §1.3 item 16).
+
+Every authenticated refusal is recorded in SQLite, of an unrecorded read too (30-day fixed retention; anonymous refusals are counted in memory with zero database writes to prevent unauthenticated disk exhaustion). An unrecorded read leaves no row only when it is admitted. `canvas.tell` is one: its admission is unrecorded, and the `canvas.presence` items that carry what it told to other screens are ephemeral stream delivery, never decisions. Decision records store actor, operation, scope, outcome, sizes, digests, and `read_scopes`—never argument text, messages, file bytes, or secrets.
+
+**Re-verification at commit.** Admission and execution happen at distinct times. `Admitted::enter` re-reads the caller's standing revision inside the write transaction and fails if it changed. For external effects (outbound HTTP, starting a run), the module commits an intent row under the same check before executing the side effect.
+
+**A turn's place.** A live seat says that a person may be in a thread. It does not say that this turn was asked to act there. `sanctum::ExecutionFences::place` answers a turn's own thread and the one shared thread it was asked beside, from the row that holds its live fence, and a handler reads it inside its transaction through `Admitted::place`, or `Repeat::place` for a keyed call made again. A turn that names any other thread is answered `not_found`, whatever seats its person has.
+
+**One key, one answer.** A key and the answer an owner keeps under it last 30 days by one Sanctum constant. The Gate writes that a call ended after the handler's commit; a call whose process ended between the two is answered `uncertain` when repeated, never answered by guess.
+
+## 5. Credentials
+
+### 5.1 The life of a stored credential
+
+Stored secrets are HPKE-sealed by Prism's trusted host directly to Teller's intake key, persisted by `cyfrd` as opaque envelopes, and opened solely inside `cyfr-teller`. Both hosts seal—WebCrypto in the browser kernel, `prism-host` natively—and build the same message byte for byte, held to it by `teller_intake.json`:
+
+```text
+ trusted host                        cyfrd                                  cyfr-teller
+      │◄─── vault.intake: intake key ─────┤◄──────────── public intake key ────────┤
+      │                                   │                                        │
+      │ the person fills in the host's page: name, where it may go,                │
+      │ whether code may ever see it, and the secret                               │
+      │ seal the secret to the intake key, with that binding as associated data    │
+      ├── vault.put(…, sealed) ──────────►│ raises a confirmation card             │
+      │ the person signs it               │                                        │
+      ├── vault.put(…, sealed, card) ────►│  seal(sealed, binding from the call) ─►│ opens it only if
+      │                                   │                                        │ both bindings agree
+      │                                   │◄────────────── envelope ───────────────┤
+      │                                   │ stores bytes it cannot open            │
+      │                                   │                                        │
+      │              a run's request with this connection, its line answered        │
+      │                                   ├── send(envelope, request, address) ───►│ checks destination,
+      │                                   │                                        │ address and generation,
+      │                                   │◄── response, credential masked ────────┤ attaches, sends
+```
+
+Every envelope cryptographically binds its **binding** as associated data: home, athanor, entry, revision, kind, allowed destination, and disclosability flag, and for an `oauth_client` also its client ID and token endpoint. The host asks `vault.intake` for the key before every seal and seals the kind's own document: `{value}` for `api_key`, `chat`, `signing`, and `registry`; one member for each field of a `bundle`; `{client_secret}` for an `oauth_client`. An `oauth` entry, an account its person signed in to, is never sealed by a host: Teller seals what it redeemed. Teller opens a message sealed to its current intake key, or to the one before it for a day after a rotation; a `vault.put` refused because Teller holds its key no more is sealed again under a fresh `vault.intake`, once, as another call with a new idempotency key ([prism.md](modules/prism.md) §4.7, [teller.md](modules/teller.md)). Because the binding is locked at intake where the user typed the secret:
+
+- **Narrowing** (fewer hosts, methods, or paths; turning off disclosability) is performed via an in-place Teller rewrap.
+- **Widening** requires re-entering the secret or re-authorizing OAuth. Teller rejects any wider rewrap, and no operation requests one.
+
+### 5.2 What each compromise yields
+
+| Compromised component | Stored credentials | Secrets disclosed to active runs | Decisions |
+|---|---|---|---|
+| Reagent or program | Can spend only approved connections at their sealed destinations | Only values explicitly disclosed to it | None |
+| Canvas document or asset | None | None | None: it is data, and pressing anything on it makes only a `canvas.act` |
+| Prism's application (either host) | None | None | Non-card session actions in the home its realm serves (reading, posting, starting turns); cannot settle cards or sign confirmations |
+| Prism's native host process | Cannot read stored plaintext; reads a secret typed while it is compromised | Only what its person's session can read | Its person's whole authority while the device is unlocked, fresh confirmations included (§1.3 item 7) |
+| `cyfr-hostd`, reverse proxy, or tunnel | None | None | Can replay live sessions in transit; cannot forge confirmations |
+| `cyfrd` | **Cannot read plaintext of non-disclosable credentials or OAuth refresh tokens.** Can spend at sealed destinations while valid | **Stated limit:** `disclosable: true` secrets are readable by a compromised `cyfrd` (both via `Job::Mask` on disclosable credentials and via the attempt seal keys it can derive, until Teller seals disclosed values to a recipient key `cyfrd` cannot derive *(Not built yet)*); non-disclosable secrets remain sealed inside Teller | Full control over this home's decisions |
+| `cyfr-teller` | All credentials of this home | All | None |
+| Copied home directory | All (keyring is inside) | Not stored | Restored authority is suspended on declared restore |
+
+### 5.3 Rules
+
+1. `cyfrd` contains no envelope-decryption code and holds no decryption key.
+2. Teller verifies TLS certificates against the destination's hostname even when dialing an IP pinned by `cyfrd`; a mismatched IP fails the TLS handshake.
+3. Plain `http` is refused unless the envelope's binding explicitly permits `http`.
+4. Teller never follows HTTP redirects automatically. Each hop requires a new ticket, and credentials re-attach only if the new destination matches the binding.
+5. Teller masks credentials from response headers and bodies before returning them to `cyfrd` across raw, standard/URL-safe base64 (padded and unpadded), lower/upper hex, JSON-escaped, and percent-encoded forms. Secrets shorter than 4 characters are masked in raw form only.
+6. Secret disclosure commits its audit row **before** Teller seals the value for the run. Once disclosed, the run cannot invoke other reagents or tools, and all run outputs pass through Teller masking before storage or display.
+7. Shared credentials are strictly attach-only; no manifest or approval ever discloses another person's secret to code.
+8. OAuth token exchange and refresh execute inside Teller; `cyfrd` receives only the opaque envelope, expiry timestamp, and granted scopes. Teller makes the PKCE verifier of every provider grant and never releases it, so a code brought by anyone else, for any other request, fails the exchange; the provider's redirect is always the home's own `/auth/oauth/callback`, for a browser and a native client alike. An `oauth_client` registered for the home may pair with a member's `oauth` account in another athanor of the same home: Teller enforces the client's destination covering the token endpoint and sends refresh tokens only to the account's own bound endpoint over TLS, while Sanctum enforces who may use the home's OAuth client.
+9. Response masking is a safety net against accidental leaks, not a defense against malicious exfiltration—the real boundary is the run's manifest and approved egress.
+
+## 6. Cards
+
+Every authoritative user prompt is a **system card** owned exclusively by `sanctum::cards` ([sanctum.md](modules/sanctum.md) §4.10). There are four card kinds: `Line`, `Ask`, `FreshConfirmation`, and `RestoreChecklist`. A surface shows a card of no other kind.
+
+1. **Surfaces render and relay; Sanctum decides.** Prism's two hosts, chat bridges, and the `cyfr` CLI all read the same row and call `system.settle`. Any surface submitting an unauthorized verdict is rejected.
+2. **Server-authored display.** Card text comes directly from the persisted server record; untrusted fields are explicitly labeled, control-character-stripped, and rendered inert.
+3. **Single settler.** Only the user owning the run, turn, or change can settle its card.
+4. **Single-use exact execution.** The first settlement wins, and the approved action executes once, byte for byte.
+5. **Closed surface-verdict matrix.** `contracts/authority.json` enumerates every legal `(card, surface, verdict)` triple ([sanctum.md](modules/sanctum.md) §4.10). Anything unlisted is refused, and the conformance suite exercises the entire matrix.
+6. **Only the system surface shows a card.** A trusted host presents every card in a container the application cannot draw in, script, or send input to, under the host's own line naming the home, its origin, and the account. The application learns that its host is asking and never what. Nothing drawn on a canvas is a card: pressing anything there makes a `canvas.act`, and `system.settle` takes a system card's ID, which no node holds.
+7. **A verdict is a fresh, guarded act.** A presentation is armed 400 ms after it is shown, by the host's clock. A verdict counts only as a press and release on one control while armed, echoing the presentation's one-use token; a focus change, a move, a resize, or being covered restarts the guard. `system.settle` and every other `kernel_only` operation are called only by a host's own code, from a generated list ([prism.md](modules/prism.md) §4.6–§4.7).
+8. **Input forms are not cards.** Entering a secret or selecting share recipients uses a host's own page on the system surface, submitted as standard operations through the Gate.
+
+### 6.1 Lines
+
+Guarded calls not covered by a standing approval raise one of seven line types:
+
+| Line | Triggered by | Scope of a standing approval |
+|---|---|---|
+| `http` | Unattached outbound HTTP request | Host, caller, and manifest digest |
+| `credential` | Request attaching a vault connection | Entry or share, destination, and caller |
+| `storage` | Filesystem/storage path access | Path prefix, action, and caller |
+| `secret` | Disclosing a disclosable vault field | Entry, field, and caller |
+| `ask` | Reagent invoking `ask` on an `Ask` card (returns `allowed`, `denied`, or `none` per `wit/host.wit`) | Action plus specific caller or any caller |
+| `tool` | Aqua turn or reagent run invoking an external tool-server tool | Tool, declaration digest, and caller |
+| `aloud` | Writing into a shared thread whose members could not read all `read_scopes` | Source, shared thread, caller, and exact member set (a new member triggers a fresh prompt) |
+
+Standing approval rules:
+
+- Re-checked on every use; revoking or narrowing an entry—or reconnecting OAuth via `vault.authorize`—invalidates prior approvals (routine OAuth token refreshes preserve them).
+- Bound to exact caller identity; changing a manifest digest creates a distinct caller.
+- Operations marked `turn_approval: once_only` (destructive file/entry/trigger deletes and `entry.publish`) raise a `Line` that carries the `once_only` restriction. It is a `Line`, not a card kind of its own: it accepts only `allow_once` or `deny`, never `allow_always`, only Prism's system surface may allow it, and a chat channel may only `deny` it, whatever that channel has enabled ([sanctum.md](modules/sanctum.md) §4.10).
+- Removing an entry atomically invalidates every matching standing answer and every unspent `allow_once` approval, regardless of clock/deadline.
+- Standing denials reject matching calls silently without re-prompting. Dismissing a card leaves it undecided.
+
+### 6.2 Fresh confirmation
+
+A fresh confirmation is an account-key signature over the digest of the stored card record (home, operation, resource, preview, nonce, and expiry), produced by a passkey on the account pages or by the device key in Prism's native host, and consumed atomically inside the committing transaction. The native host signs only for a card the person chose *sign* on, after its own user-presence check for exactly that card: a biometric, the device's passcode, or on Linux the key's PIN or passphrase. A browser session alone signs nothing: there the account pages sign, and only the tab that made the call settles its card ([prism.md](modules/prism.md) §4.9). Record shapes and digests are pinned by `confirmation.json`, `confirmation_pending.json`, and `confirm_words.json`.
+
+| Operation always requiring fresh confirmation | Risk mitigated |
+|---|---|
+| Entering, replacing, or OAuth-authorizing a credential | Controls where secrets may travel |
+| Creating a share or widening a share's audience | Grants others access to personal resources |
+| Creating a webhook, pairing a chat channel, or creating an external channel token | Enables autonomous action without user presence |
+| Adding or modifying a program or external tool server | Runs new code alongside user sign-ins |
+| Granting a standing approval covering **any** caller | Broadest standing delegation possible |
+| Readmitting or removing a device | Alters which keys can sign confirmations |
+| Promoting a user to home administrator | Grants home-wide administrative authority |
+| Re-enabling any authority suspended by a declared restore | Prevents untrusted restored state from reactivating silently |
+| Erasing an archived athanor or its disk storage | Irreversible data destruction |
+
+This table is immutable across all homes—no setting disables any row. Each catalog operation declares its row via the `fresh` field; modifying `fresh` requires amending this table.
+
+## 7. What a turn has read, and who may hear it
+
+Information-flow tracking prevents accidental leakage from private scopes into shared threads:
+
+- Every run and turn maintains `read_scopes`: the scope it started in and every scope it has read since. Read transactions append the accessed scope **before** releasing bytes.
+- Persisted artifacts (notes, messages, thread cards, Memory items) retain their `source_scopes`; once a shared-thread write (`SayAloud`, shared `PlaceCard`, or a turn's `canvas.apply` on a shared canvas) is cleared for the thread's live audience by `sanctum::Flow`, it records `{Shared(thread)}` as its `source_scopes`. Loading any artifact merges both its owning scope and its `source_scopes` into the active turn's `read_scopes`.
+- A run, and a turn in a person's own thread, start with that person's athanor in `read_scopes`. A turn started in the context of a shared thread starts with that thread alone—its person's athanor is not among its scopes until it reads there—allowing free replies in the thread until it reads an outside scope.
+- Writing into a shared thread succeeds immediately only if every currently seated member could read all scopes in `read_scopes`. Otherwise, an `aloud` line displays the exact proposed text and source names to the acting user.
+- **Enforced at commit time.** `sanctum::Flow` evaluates current seat membership inside the committing transaction and mints a `Cleared` witness. Approval covers the exact seat set at approval time; any newly joined member triggers a fresh prompt ([sanctum.md](modules/sanctum.md) §4.11).
+- **A turn's canvas batch asks once, and shows all of it.** The transaction that commits a turn's `canvas.apply` into a shared thread calls `sanctum::Flow::clear` with the turn's `read_scopes`, the scopes of every file the batch brings, and the batch's digest. When the audience is wider, nothing is written and one `aloud` line is raised for the whole batch, whose card writes out everything the batch would put in front of others. A batch whose disclosure does not fit the card's 32 facts of 512 characters raises no card and is refused as `disclosure_too_long`: nothing is counted in place of being shown. A yes answers one digest, caller, set of sources, and audience, and any of them changing asks again ([canvas.md](modules/canvas.md) §4.6).
+- **Canvas sources only accumulate.** A node's `source_scopes` are the union of every write it ever took. Every answer Canvas gives a turn, `asked` included, carries the sources it was worked out from into the turn's `read_scopes`. A refusal carries none, so a Canvas refusal is fixed words that say nothing of what is on the canvas.
+- Writing to the user's own athanor, sending human-typed messages, and drawing on a canvas by a person's own hand are always unrestricted.
+- Nothing writes directly into another user's athanor; cross-user file transfers require an accepted file offer.
+- Memory recall queries only the user's athanor and currently seated shared threads, carrying each item's `source_scopes` into the turn.
+
+**Not covered:** Manual copy-paste by the user, exfiltration through an external HTTP endpoint the user already allowed (governed by `http` lines), or canvas presence, which is a person's own live act and is not tracked (§1.3 item 16). Paraphrasing by a model *is* covered because checks inspect `read_scopes`, not output wording.
+
+## 8. Network
+
+### 8.1 Ingress
+
+A request's ingress class is determined exclusively by the listening socket that accepted it—never by HTTP headers.
+
+| Listener | Accepted traffic | Notes |
+|---|---|---|
+| Loopback | Local machine | Local CLI, local browser, and a native client on the same machine |
+| Proxy | Fixed-address edge reverse proxy | Sole non-hosting listener whose forwarded headers are trusted |
+| Tunnel socket | `cyfr-link` only | Unix socket shared with one container; tunneled peers still authenticate |
+| Home socket | `cyfr-hostd` only | Hosting mode; peer OS user ID verified; forwarded client IP used solely for rate limiting |
+| Admin socket | `cyfrd admin` as the home's OS user | Unix socket, mode `0600`, peer user ID checked; three fixed queries (`roster`, `dump`, `link-text`), no arguments, no Gate, no HTTP |
+
+Ingress rules:
+
+- **Strict `Host` allowlist.** Each listener accepts only hostnames declared in the home's description file, blocking DNS rebinding before routing.
+- **Hardened session cookies.** Cookies use `HttpOnly`, `SameSite=Strict`, `Path=/`, no `Domain`, plus `__Host-` and `Secure` on all HTTPS addresses. Cookies are honored only at the origin where they were issued, and only their hash is stored in SQLite.
+
+**`Origin` enforcement.** Requirements depend on how the request authenticates: browsers attach cookies ambiently (requiring strict `Origin` checks), whereas keys and signatures are explicitly attached by the caller.
+
+| Request category | `Origin` policy |
+|---|---|
+| **Browser:** authenticated by a session (`/sync`, `/api/v2/call`, `POST /auth/oauth/callback`)—a browser's cookie, or the session a native host holds in memory—or host endpoints exchanging one-use codes for sessions (`/auth/sign-in`, `/auth/setup`, `/auth/invite`, `POST /auth/device/complete`) | Required; must match this home's exact origin (missing `Origin` refused). A native host presents the home's exact `Origin` itself |
+| **Machine:** authenticated by external channel token (`/api/v2/call`, `/sync`), device certificate/hello, link secret, or webhook/chat signature (`/hooks/…`, `/chat/…`) | Optional (bridges, webhooks, and devices omit it); if present on `/api/v2/call`, `/sync`, or the device channel, it must match this home's origin |
+| **Navigation:** browser top-level `GET` (`/auth/oauth/callback`, shell pages) | Absent; static read-only kernel document (no cookie read) |
+
+- **One credential per request.** Requests bearing a bearer channel token ignore any attached session cookie so machine and browser authority never blend. Signature-verified routes and the static client routes (`/_k/`, `/_app/`) never read cookies at all.
+- **No cross-origin CORS.** No route emits CORS headers allowing foreign origins to read responses, except `/_app/`, which allows uncredentialed cross-origin reads for the application frame's module loads and carries zero authority.
+- **No framed session route.** A request that browser fetch metadata marks as a frame navigation to any route but the application's own is refused `403` before a session is read.
+
+The canonical route and admission table lives in [ARCHITECTURE.md](ARCHITECTURE.md) §5.3.
+
+### 8.2 Egress
+
+| Caller | Permitted destinations | Enforced by |
+|---|---|---|
+| Reagent run (no connection) | Hosts allowed by manifest and user approval | Opus decides and pins IP; Locus dials |
+| Reagent run (with connection) | Same, intersected with credential's sealed binding | Opus decides and pins IP; Teller re-checks and dials |
+| Program session or build | Allowed hosts resolved at startup (with TLS SNI splicing *(Not built yet)*) | `locus-guard` |
+| `cyfrd` itself | Account directory, OCI registries, S3 | Fixed inventory in home description via pinned transport |
+| `cyfr-teller` | Ticket target, verified against envelope binding | Teller itself |
+
+Egress rules:
+
+- Cloud metadata, link-local, loopback, and home-internal networks are denied before allow rules by Prima's unified address policy (`locus-guard` enforces its own rules for programs and builds).
+- Private network addresses are reachable only if explicitly allowlisted by the host operator; Teller loads that list from its own configuration file.
+- Hostnames resolve once and connect via the pinned IP while preserving the original hostname for TLS SNI/verification and `Host` headers.
+- URL userinfo and guest-supplied framing, routing, or method-override headers are rejected.
+
+## 9. Browser and client host
+
+Prism is one application and canvas renderer run by one of two trusted hosts. Client isolation has two layers, and the full specification is [prism.md](modules/prism.md) §5:
+
+| Layer | What it is | Holds | Bounded by |
+|---|---|---|---|
+| **Trusted host** | The native Rust host (`apps/prism/`), or the browser's kernel document (`web/prism/kernel/`) | The credential, the `/sync` socket, the system surface, secret intake, and natively the device key | It trusts its home alone, parses no canvas document, decodes no asset, and links no application dependency |
+| **Constrained application** | `web/prism/app/`, in a sandboxed frame (browser) or the `main` WebView (native) | One `HostBridge` port, for one home | No credential, no network path, no storage, no command that settles, seals, signs, or names a path; `kernel_only` and `door: http` names are refused by its host from generated lists |
+
+**Content policies.** Emissary serves the two browser policies verbatim, pinned by `contracts/vectors/frame_policy.json`; the native program carries the other two.
+
+| Document | Origin | Policy summary |
+|---|---|---|
+| Kernel document (browser) | Home origin | `default-src 'none'`; own scripts, styles, and connections; `frame-src 'self'`; `frame-ancestors 'none'`; no form action or base override; Trusted Types enforced |
+| Application (browser frame) | Opaque | `<iframe sandbox="allow-scripts">` with an empty `allow`; scripts from its own `/_app/<hash>/` path and `'wasm-unsafe-eval'`; `img-src blob: data:`; `worker-src blob:`; `connect-src 'none'`; no child frames, forms, or base override |
+| Application (native `main` WebView) | The app's embedded origin | The same, with `connect-src` naming Tauri's IPC endpoint alone |
+| System document (native) | The app's embedded origin | `default-src 'none'`; own scripts and styles; `connect-src` its IPC endpoint alone; Trusted Types enforced |
+
+Kernel scripts load under `script-src 'self'` from content-addressed paths (`/_k/<hash>.js`) so nothing else can be served there and the header requires no inline script hashes.
+
+**What the policy enforces, and what it does not.** `'wasm-unsafe-eval'` lets the application compile WebAssembly and `worker-src blob:` lets it start workers from blobs; neither says which module or which source, and a worker started from a blob inherits the same policy. Neither opens a network path or reaches a host command, so a compromised package gains from them only computation it could already do in script. Which WebAssembly and which workers ship is a property of the build: `app/inventory.json` pins the Basis transcoder (which also unpacks Zstandard) and each worker source by SHA-256 (§12).
+
+**Native command boundary.** The packaged program declares seven application commands through its manifest, each deny-by-default behind its own permission, and holds exactly two capability files, each local, naming no remote origin, and attached to one WebView:
+
+| WebView | Effective application commands | Everything else |
+|---|---|---|
+| `main` (application) | `bridge_post`, `bridge_listen` | Denied: every other application command, every `core:` permission, every plugin command |
+| `system` (desktop system document) | `system_listen`, `system_verdict`, `system_submit`, `system_answer`, `system_closed` | Denied likewise |
+
+- **The channel transport is pinned apart.** `bridge_listen` and `system_listen` each hand the host a Tauri `ipc::Channel`, whose large payloads the WebView fetches through one internal transport command that Tauri dispatches outside the permission tables. It is held to exactly the transport command of the Tauri version in `Cargo.lock`, returns only a payload the host queued for that WebView's channel, once, and an upgrade that adds, renames, or widens it fails the packaged proof.
+- **Rust checks the sender itself.** Every command refuses unless its caller is the WebView the host created under that label, at the current generation, showing the embedded document. `bridge_post` names no home: the host routes it to the one home of the caller's generation.
+- **On a handheld** the system document's WebView is not Tauri's: platform code creates it with one script message handler and no Tauri IPC.
+- **Proved on the package.** `tests/prism-app-proof` reads the resolved permissions of the built, signed program and calls every registered, `core:`, and plugin command from each WebView.
+
+**Per-engine egress of the application** (recorded by `tests/trusted-path-proof`; [prism.md](modules/prism.md) §5.4):
+
+| Channel | Chromium, WebView2, Android WebView | Firefox | WebKit, `WKWebView`, WebKitGTK |
+|---|---|---|---|
+| `fetch`, XHR, WebSocket, foreign script, image, frame, form | Blocked | Blocked | Blocked |
+| Popup, top navigation, cookies, storage | Blocked | Blocked | Blocked |
+| Peer connection packets | Recorded per engine | **Not blocked by policy** | **Not blocked by policy**; the native host leaves WebKitGTK's WebRTC setting off |
+
+Where an engine exempts peer connections from policy, a compromised application package can send out what its session reads (§1.3 item 13). A canvas payload cannot, because it never executes.
+
+**The system surface:**
+
+- It is a different top layer, window, or view from the application's: the browser's `<dialog>` opened with `showModal()` over an `inert` application frame, a second window modal to a disabled main window on a desktop, and a full-screen host view on a handheld. The application holds no command that moves, resizes, raises, hides, or closes it.
+- Every presentation shows the home's name, origin, and account from the host's own record. Card copy is the stored record, written as text; the system document composes no prose and accepts no HTML.
+- A verdict needs a fresh activation after the guard (§6 rule 7). Android hides non-system overlay windows over the surface and drops obscured touches.
+- **Residual risk:** The application or a canvas can still *draw* a fake dialog visually resembling CYFR. CYFR never prompts inside the application's surface, and fake dialogs authorize nothing.
+
+**One realm, one home.** A browser page serves its origin. A native `main` WebView is created for one home and destroyed, with its data store and web content process, before another is shown; on Android the process restarts. The application is built to keep nothing between launches or generations, and each host is held to that in its own way. The browser frame has an opaque origin with no cookies and no storage. macOS, iOS, Windows, and Linux give each generation a non-persistent store that is destroyed with it. **Android has no non-persistent mode:** one process has one persistent WebView profile, shared by every WebView in it. There the host turns off DOM storage, the database API, cookies, the HTTP cache, and service workers; deletes the WebView data directory at every start, before any WebView exists; and at a switch of home, sign-out, an account change, or the removal of the home that is shown, clears what the live profile lets it clear, records that a wipe is owed, and ends the process. That is cleanup before reuse, not immediate erasure: after a process dies, whatever the profile held stays on disk in the app's private storage until the next start removes it, and a compromised package can write through the engine's indexed storage, which no setting turns off (§1.3 item 15; [prism.md](modules/prism.md) §4.15).
+
+**Cookies buy the application nothing on any engine:**
+
+- `/_app/` responds identically with or without cookies and neither reads nor sets one.
+- Every session-reading route forbids framing, and a frame navigation to one is refused before a session is read (§8.1).
+
+**One catalog or nothing.** Every `ready` carries the home's catalog digest and its release. On every connect and reconnect a host checks the digest before it replays, resumes, or sends anything, and a home whose digest differs is held in state `mismatch` with its bridge shut.
+
+**Return links.** A native client is brought back from the system browser by a link of the private-use scheme `run.cyfr.app`, on two paths alone. The host parses it in Rust, never hands it to the application, and treats it as untrusted input: sign-in completes only on the account's verified log and the person's confirmation, and a provider grant only under the session that asked, with Teller's verifier.
+
+**Recorded lists.** Each of these is closed, and widening one is a decision recorded here first (§16):
+
+| List | Holds |
+|---|---|
+| Capability files | Two: `main` with `bridge_post` and `bridge_listen`; `system` with the five `system_*` commands. Neither includes `core:default` |
+| Declared application commands | The seven above, and the one pinned channel transport |
+| Tauri plugins | `updater`, `deep-link`, `single-instance`, `opener`, `dialog`: called from Rust, granted to no WebView |
+| `kernel_only` and `door: http` | Generated from the catalog into both hosts; `canvas.asset` is the one `door: http` operation |
+| glTF extensions | The fourteen of [canvas.md](modules/canvas.md) §4.11, each with a loader in the bundle; no quantized or compressed geometry |
+| Build inventory | One WebAssembly module (Basis transcoder, with Zstandard unpacking built in) and up to two worker sources (the transcoder's and the picking hierarchy's) |
+| Application npm list | Its pinned runtime dependencies (`three` 0.188.0 and `@tauri-apps/api` 2.13.0, the latter imported only inside `web/prism/app/src/host/tauri.ts`), changed only by review |
+
+## 10. Chat channels
+
+A paired chat channel provides one user with private access to their own Aqua—never a shared group assistant and never a backdoor for non-members.
+
+| Capability | Paired / external chat channel | Prism trusted host (native or browser) |
+|---|---|---|
+| Message personal Aqua, attach files, stop a turn | Yes | Yes |
+| Deny or cancel any card (including `secret` and `once_only` lines) | Yes | Yes |
+| `allow_once` on an eligible non-secret, non-`once_only` `Line` | Only if explicitly enabled by the user for this channel | Yes |
+| Approve a `once_only` `Line` (deletes, `entry.publish`) | No (deny only; sends link) | Yes (`allow_once` only; never `allow_always`) |
+| Approve a reagent `Ask` (once or standing) | No (sends link) | Yes |
+| Approve a `secret` line or grant standing approval | No (sends link) | Yes |
+| Enter or view a secret | No | Yes (sealed) |
+| Fresh confirmation | No (sends link) | Yes (the account pages' passkey from a browser; the device key natively) |
+
+Chat security rules:
+
+1. **Pairing.** The user generates a one-use code (10-minute TTL) inside CYFR under fresh confirmation and sends it from their chat account, binding `(platform, bot, external_user)` to one CYFR user.
+2. **Signature verification.** Every inbound message is verified over raw bytes using the platform's cryptographic signature before parsing. Invalid or replayed payloads are dropped and counted.
+3. **Unpaired senders.** Unpaired senders receive one fixed reply; their text is never parsed further or passed to a model.
+4. **Shared-thread actions.** Actions triggered via chat targeting a shared thread run under the user's live seat and trigger `aloud` lines identically to Prism.
+5. **Platform visibility.** External chat platforms see message contents; the pairing confirmation states this explicitly by platform name.
+6. **Bot tokens.** Platform bot tokens live in the vault and are attached by Teller like any other secret.
+7. **Instant suspension.** A declared restore, member denial, or manual toggle in settings suspends the channel immediately.
+
+## 11. Untrusted execution
+
+All untrusted execution runs inside Locus, completely isolated from `cyfrd` and `cyfr-teller`:
+
+- Every `cyfr-runner`, build, and program session runs in isolated user, network, IPC, PID, mount, and cgroup namespaces with zero Linux capabilities and a seccomp filter blocking namespace and mount syscalls.
+- `cyfr-runner` has no network routes and no DNS resolver; its only I/O channels are inherited file descriptors.
+- Builds and program sessions receive one guarded egress route created by `locus-guard` before exec (with TLS SNI hostname enforcement without terminating TLS *(Not built yet)*); spaces cannot reach each other and have zero IPv6 egress.
+- One user's programs share a dedicated UID and (where KVM is available) a dedicated Firecracker VM, isolated from all other users.
+- The Locus keeper makes zero authorization decisions and executes only workloads authenticated by a home's per-home Locus credential *(Not built yet)*.
+- `cyfrd` inspects build outputs strictly as inert data and never instantiates WASM components.
+
+## 12. Supply chain
+
+- **Locked Rust builds.** Single `Cargo.lock`, exact versions, `--locked` builds, and `cargo-deny` blocking advisories, unapproved licenses, non-crates.io sources, and unexplained duplicate major versions (matching `cyfr-runner`'s `deny.toml`).
+- **Restricted Teller dependency list.** `teller` enforces its own minimal `deny.toml`; adding any crate requires an explicit decision.
+- **No hidden build-time behavior.** Zero link-time registration tricks, zero network access in `build.rs`, and zero environment-reading proc macros.
+- **Zero-dependency kernel.** `web/prism/kernel/` has no runtime dependency. It is built purely via type-check and concatenation, embedded in `cyfrd` (covered by the `cyfr` image digest), and published as its own digest line in signed `checksums.txt` for independent verification.
+- **Pinned application bundle.** `package-lock.json` is committed and builds run `npm ci`. The application's runtime dependency list and its build inventory change only by review. `app/inventory.json` lists, each by SHA-256, the Basis transcoder WebAssembly module (which includes Zstandard unpacking) and each worker source; the build fails on a module or worker source outside it, on a listed digest that changed without it, and on a bundle that names a network or storage API. The browser host's application files are content-hashed and embedded in `cyfrd`.
+- **Native client.** `apps/prism/` is a Cargo workspace of its own: `Cargo.lock` committed, every build `--locked`, and a `deny.toml` that admits crates.io alone, no git source, the home workspace's license list, and no open advisory. Its shell links Tauri and five first-party plugins at exact versions (`updater`, `deep-link`, `single-instance`, `opener`, `dialog`), none granted to a WebView. Gradle runs with dependency verification and a lockfile, and the Swift targets use no third-party package. The application bundle and the system document are embedded in the signed binary: a home never supplies code to a native client. Packages are a notarized Developer ID `.dmg`, an Authenticode-signed `.msi`, `.deb` and `.rpm` from CYFR's signed repository, and the stores' builds; the host's own updater verifies the release signature against a key in the binary, and every desktop artifact's digest is a line of the release's signed `checksums.txt`.
+- **Strict try-out vs. release separation.** `cyfr` installs and updates only images signed by `release.yml` for a release tag. Post-merge try-out images carry commit tags and deploy exclusively to CYFR's internal try-out home ([VERIFICATION.md](VERIFICATION.md) §6.4).
+- **Signed release manifests.** Container images are digest-pinned and verified before execution. `release.json` keeps the four fields (`version`, `images`, `scaffold`, `schema_fingerprint`) and five images expected by the release verifier.
+- **Checked-in generated code.** All generated fragments are committed and verified against `contracts/` in CI.
+
+## 13. Memory, logs, and dumps
+
+- All keys, tokens, cookies, and confirmation nonces wrap in `Secret<T>`. Calling `expose_secret` is restricted by `workspace-check` (`crates/workspace-check/src/uses.rs`) to explicitly named files.
+- `cyfrd` and `cyfr-teller` set `RLIMIT_CORE = 1` (not `0`, since Linux still pipes cores to a `core_pattern` handler at `0`) and disable `PR_SET_DUMPABLE` before loading any key material.
+- `cyfr-teller` runs in a swap-disabled cgroup and exits when idle—the only reliable way to scrub memory touched by linked TLS/HTTP libraries.
+- Structured logs record only IDs, byte sizes, and error classes—never argument values, headers, message text, or in-athanor paths. Log types omit `Display` implementations for requests.
+- Panic hooks log only source location and error class.
+
+## 14. How fast a right ends
+
+| Revoked right | New work rejected | Existing work terminated |
+|---|---|---|
+| Session or device | At commit | On cancellation signal and session expiry *(5 s periodic revocation sweep not built yet)* |
+| Shared-thread seat | At commit (checked on every access) | Streams as above. A canvas presence screen ends with its stream, and a client's right to hand out that thread's asset bytes ends with the last stream covering it; a connection silent for 10 s is not live |
+| Home member | At commit | Streams as above; runs at next host call; turns at next step |
+| Vault entry, share, or standing approval | At commit | In-flight HTTP request finishes; next request re-prompts |
+| Account key revoked in directory | Next directory log poll (within freshness window) | Same |
+| Lost home lease | At lease belief margin, before any successor acquires it | `cyfrd` exits immediately; stale opening stream closes *(Not built yet)* and stale runs are rejected on next host call |
+
+Revocation operations report success only after their SQLite transaction commits.
+
+## 15. Threats and their proofs
+
+| Threat | Defense | Verified by |
+|---|---|---|
+| Prompt injection forces Aqua action | Turn inherits user's rights; guarded calls raise approval lines | Turn-plane conformance; line tests |
+| Reagent exfiltrates data | Manifest allowlist, user approval, pinned IP | Runner boundary tests; egress vectors |
+| Reagent steals credential | Attach-only enforcement, response masking, single-holder disclosure rule | Teller contract tests; canary in every output path |
+| Stolen session makes persistent change | Fresh confirmation signed by account/device key | `approval-proof`, `identity-proof` |
+| Canvas or application draws a fake approval | Drawing carries no authority and a press is a `canvas.act`; real cards show only on the system surface, which the application cannot position, cover, or script | Canvas rule tests; `trusted-path-proof` |
+| Clickjacking or tap-jacking a card | Application inert while the surface is open; guard and fresh activation; Android overlay hiding; `frame-ancestors 'none'` | `trusted-path-proof` |
+| Compromised npm package in Prism's application | The application holds no session and cannot settle, seal, or sign; `kernel_only` is enforced by its host (card-free actions and peer-connection egress remain per §1.3 items 11 and 13) | `trusted-path-proof` on every engine; `prism-app-proof` |
+| Hostile home takes over the renderer with a crafted asset | One realm serves one home and is destroyed before another is shown (§1.3 item 15) | `prism-app-proof` with two homes |
+| Crafted model or picture exhausts a device or the home | The home's inspector bounds every count and sum before commit; the host verifies each asset against its hash; the renderer preflights before decoding; `cyfrd` holds no decoder | Canvas inspector property tests; `engine-proof` |
+| A turn acts in another thread its person sits in | The turn's place, read under its fence in the transaction, for a first call and a repeat alike | Canvas destination cases |
+| Hostile or intercepted return link | It carries nothing usable without the host's own attempt or session; completion is the account's verified log and the person's confirmation, or the home under the asking session with Teller's verifier | `prism-host` tests against `native_sign_in.json` and `oauth_return.json`; `prism-app-proof` |
+| Client and home on different catalogs | Nothing is sent before the digests agree | `catalog_digest.json`; host rule tests |
+| Tampered client update or bundle | The host's updater verifies the release signature; the bundle is embedded in the signed binary, or content-hashed in `cyfrd` | `prism-app-proof`; release verification |
+| Split-brain second writer on same home | Lease generation checked on every `WriteTx` | Arca crash and property suites |
+| Stale run from previous opening calls back | Per-opening Locus stream closes on exit *(Not built yet)*; CYFR verifies member and attempt generation inside every effect transaction | Opus host-call tests |
+| Cross-athanor read | `AthanorTx`, no athanor parameter on operations, SQLite authorizer | `testkit::check`; authority-plane matrix |
+| Removed member accesses shared thread | Same-transaction `SeatCheck` on every read, write, act, presence message, and asset piece; a kept asset is handed out only under a live stream or a fresh admission | Sanctum and Canvas seat race tests; authority-plane matrix |
+| Aqua leaks private context into shared thread | `read_scopes` tracking plus commit-time `aloud` line; a canvas batch shown whole on its card or refused; no turn path to presence | Aqua rule tests; Canvas compile-fail and disclosure tests; `shared-thread-proof`, `canvas-proof` |
+| Surface submits disallowed card verdict | Single settlement matrix enforced at `system.settle` | Exhaustive `cards × verdicts × surfaces` conformance matrix |
+| Restored backup revives old sessions/keys/shares/channels | Single atomic restore transaction revokes/suspends all or blocks boot | Sanctum restore suite; `compose-proof` restore case |
+| Restored backup re-admits subsequently removed user | **Not prevented** (§1.3 item 12); administrators receive explicit member checklist | Restore checklist tests |
+| Undeclared database rollback | Teller generation floor (older than last opening); external rollback witness for acknowledged commits *(Not built yet)* | Arca rollback tests; rollback-witness proof *(Not built yet)* |
+| Cross-site request forgery against home | Exact `Origin` whenever cookies apply, `SameSite=Strict`, no CORS | Emissary route tests |
+| SSRF to internal or metadata address | Prima address policy enforced by Opus and re-checked by Teller | Prima rule tests; `host_api.json` pinning cases |
+| Compromised external chat account | Channel ceiling; zero standing approvals or secret access | Authority-plane channel tests; `chat-proof` |
+| Curious hosting operator inspects home data | Host-to-Teller sealing; zero keys or content reads in `cyfr-hostd` | `cyfr-hostd` content-free check ([enterprise.md](modules/enterprise.md)) |
+
+## 16. Changing security
+
+1. Any change to a security rule must update this document in the same pull request and state whether any limit in §1.3 moved.
+2. Allowlists, boundaries, and exception lists may be widened only as an explicit documented decision—never to make a failing check pass.
+3. Changes touching identity, tenancy, authority, credentials, or isolation require two review rounds, including one independent review conducted without seeing the author's rationale.
+4. Every security fix ships with a regression test at the lowest layer capable of failing without the fix.
+5. Widening a native capability file, the declared command list, the `kernel_only` or `door: http` lists, the glTF extension list, the application's build inventory, or its npm list is a stated decision recorded in §9 first.

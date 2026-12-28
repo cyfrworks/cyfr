@@ -1,0 +1,314 @@
+# Teller: secret custody
+
+> **Path:** `crates/teller` · **Layer:** Standalone binary (`cyfr-teller`, separate process and user ID) · **Language:** Rust · **CI lane:** Kernel fortress (two review rounds)
+>
+> **Related:** [README](../README.md) · [Architecture](../ARCHITECTURE.md) · [Security](../SECURITY.md) §5 · [Verification](../VERIFICATION.md) · [Sanctum](sanctum.md) §4.9 · [Prism](prism.md) §4.7–§4.8 · [Prima](prima.md) · [cyfr-host](cyfr-host.md)
+
+## 1. Purpose and non-goals
+
+Teller is the only place in a home where a stored credential ever exists in plaintext outside a run it was explicitly disclosed to. It holds the home's keyring in a small, isolated, short-lived process—decrypting an envelope for a single job, completing that job, and clearing memory on fast exit—so the larger decision process handling untrusted input never touches key material and the custody code stays small enough to audit in full.
+
+**Owns**
+
+- The home keyring: master keys wrapping every envelope and the intake key pair that Prism's two trusted hosts seal secrets to.
+- Opening, sealing, and rewrapping envelopes.
+- Sending outbound HTTP requests with credentials attached and masking credentials from responses.
+- Fetching and refreshing OAuth tokens, and the PKCE verifier of every grant from the moment it is made until its code is redeemed.
+- Sealing disclosed credential values to the run or program session authorized to read them.
+- Streaming output masking for any run or session that received a disclosed value.
+- Verifying shared-secret signatures for webhooks and chat platform pushes.
+- The generation floor: the highest home generation Teller has served.
+
+**Never owns**
+
+- Decisions about a person, an athanor, a line, or a run. Teller enforces only what an envelope's cryptographic binding declares.
+- The database. Teller reads and writes no SQLite rows; envelopes are passed in and returned over its socket.
+- DNS resolution. Teller has no resolver; it connects strictly to the pinned IP address in the job request and verifies the hostname by TLS.
+- A network listener, HTTP redirect follower, cookie jar, retry policy, or general-purpose relay.
+- Anything a home can perform without a secret.
+
+## 2. Layer, language, binary, and dependency rules
+
+Teller compiles as a small, statically linked Rust binary with a dedicated dependency allowlist and no `unsafe` code.
+
+| Property | Value |
+|---|---|
+| Path | `crates/teller`: a library (`custody`, `wire`, `mask`, `http`) and `main.rs` |
+| Binary | `cyfr-teller`, static |
+| Size | About 5,000 lines of first-party code, excluding tests; exceeding 6,000 lines requires a stated decision |
+| May depend on | `prima`; `tokio` (current-thread), `hyper` (client, HTTP/1.1 and HTTP/2), `rustls` (AWS-LC provider, `tokio-rustls`, `webpki-roots` built-in roots plus operator-added roots), `hpke`, `aes-gcm`, `hkdf`, `hmac`, `sha2`, `subtle`, `getrandom`, `zeroize`, `rustix`, `serde`, `serde_json` (dev-only: `rcgen`) |
+| Must not depend on | Any other workspace crate, any database library, DNS resolver, logging exporter, or compression crate |
+| Unsafe | `#![forbid(unsafe_code)]` |
+| Dependency list | Its own `deny.toml`; adding a crate requires a stated decision |
+
+The wire types live in `prima::teller`, so the client in `sanctum::custody` and the server here compile against one definition without depending on each other.
+
+### 2.1 Where it runs
+
+Across self-hosted, hosted, and local development setups, Teller always runs under its own OS user ID:
+
+| Installation | Startup | Isolation boundary |
+|---|---|---|
+| Self-hosted (Compose) | A `teller` service from the same image with `restart: always` | Separate container and user ID; `data/teller` mounts only into Teller, `data/home` mounts only into `cyfr`, and both share only `data/run` for the Unix socket |
+| Hosted | `cyfr-hostd` starts it when waking the home, and restarts it cold whenever it exits `0` while the home remains open ([Enterprise](enterprise.md) §3.4) | Separate user ID and cgroup per home |
+| Development tree | Dev stack using the same Compose services | Same separation: separate container and user ID |
+
+- **Separate user is mandatory everywhere:** At startup, Teller refuses to serve and exits `78` if its own UID equals `--home-uid` or if its directory is readable by any other user. Any proof or developer machine exercising custody therefore exercises the real OS boundary. Unit tests that do not want a second user use `sanctum::testing::FakeCustody`, which holds no keys and proves nothing about custody isolation.
+- **Sibling directories:** `home/` and `teller/` are sibling directories ([cyfr-host](cyfr-host.md) §4.1) because a directory nested inside the home's private folder would be unreachable by another user. Nothing re-owns these directories after creation.
+- **No mutual spawning:** Neither `cyfrd` nor Teller can start the other because neither holds privileges to switch UIDs. This is deliberate: a process able to spawn Teller as another user could impersonate that user.
+- **Cold idle exit:** A freshly started Teller is *cold*—it binds its socket without reading the keyring. The first job loads the keyring. After `60 s` with no active job and no open mask session, Teller exits `0` so memory touched by TLS and HTTP libraries is erased by process exit, and its supervisor (Compose or `cyfr-hostd`) immediately restarts it cold.
+- **Client retry window:** A client that finds the socket absent or closed before a job is read retries for up to `5 s`, then returns `unavailable`.
+
+## 3. Public contracts and owned state
+
+### 3.1 The wire: `cyfr-teller/v1`
+
+Teller serves `cyfr-teller/v1` over a Unix stream socket, carrying one job per connection (pinned by `contracts/vectors/teller_wire.json`):
+
+- **Frame format:** A 4-byte big-endian length, 1-byte kind, and payload. Control frames are canonical JSON up to 64 KiB; data frames are raw bytes up to 64 KiB. Any invalid frame immediately closes the connection.
+- **Peer authentication:** Kernel peer credentials must match the home's UID (`--home-uid`). Group permissions on the socket allow the home to reach the path, while the kernel UID check enforces authentication. No other authentication layer or entry point exists.
+- **Generation check:** The first frame is always the job request carrying `generation`. Teller refuses any job below its persisted floor with `stale_generation`.
+- **Flow-control credit:** Either side pauses sending at **32 KiB** of unacknowledged data in flight (per-side backpressure with no shared cross-session buffer pool; a stalled session holds up only itself). `send` declares its exact request body length up front in `limits.request_bytes`, and response heads fit up to a 64 KiB control frame.
+- **Concurrency & memory caps:** Teller admits up to **512** concurrent socket connections and **256** concurrent `mask`/`socket` sessions (raising its soft `RLIMIT_NOFILE` accordingly), running under a **128 MiB** no-swap container limit in Compose (`256 MiB` cgroup on hosted nodes).
+
+The wire protocol defines nine job kinds:
+
+| Job | Inputs | Answers |
+|---|---|---|
+| `hello` | `home`, `activation`, `generation`, or `probe` | `floor` before this call, current intake key (`kid`, public key), and wire version; raises the floor unless `probe` is set |
+| `seal` | `binding`, a trusted host's HPKE message (`kid`, `enc`, `ciphertext`) | Envelope sealed under the current master key |
+| `rewrap` | Envelope, current `binding`, narrower or equal `binding` | New envelope under the updated binding |
+| `send` | Envelope and `binding`, request head, pinned IP address, placement, optional `field` (for a `bundle`), limits; then body as data frames | Masked response head, masked response body as data frames, then `end` |
+| `exchange` | Grant step (`begin`, `code`, or `refresh`), client and account envelopes with bindings, pinned IP address | New envelopes, expiry, and granted scopes—never a plaintext token |
+| `disclose` | List of envelopes, `binding`s, and field names (`1` for a `runner`, list for a `session`), plus recipient | Values sealed together for the recipient |
+| `mask` | Envelopes disclosed to one attempt or session | Bidirectional stream: raw data in, masked data out |
+| `verify` | Envelope, MAC scheme, signed bytes, presented signature | `valid` or `invalid` |
+| `socket` | Same as `send` for an upgrade; then raw bytes and one message template | Relayed upgraded connection ([§4.7](#47-socket)) |
+
+**Independent validation by Teller.** Teller never takes the home's word for binding or policy rules. On every non-probe job, it first verifies that `generation` is not below the floor and `binding.home` matches this home, then enforces the job-specific refusals below:
+
+| Job | Refused when |
+|---|---|
+| `seal` | Message names a `kid` that is not an intake key Teller holds; message fails to open under this binding (`binding_mismatch`); or it opens to what is not the kind's own document (`kind_refused`, §4.3) |
+| `rewrap` | New binding widens any field—a host, method, path, or turning `disclosable` on (`binding_widened`)—lowers `revision` (raising `revision` is allowed), or changes `home`, `athanor`, `entry`, or `kind` |
+| `send` | Kind is `oauth_client` or `signing` (neither attaches to HTTP requests); placement is `path` and kind is not `chat`; `field` is missing on a `bundle` or set on another kind (`field_absent`); or any rule in §4.4 fails |
+| `exchange` | Kind is not `oauth` paired with an `oauth_client`, the client's destination does not cover the token endpoint, or the endpoint or client ID does not match the binding (`client` and `account` may belong to two athanors of the same home; Sanctum enforces client access) |
+| `disclose` | **`disclosable` is false**; kind is `oauth_client`, `registry`, `chat`, or `signing` (never disclosed); the field is a refresh token (never disclosed regardless of `disclosable`); or the requested field is absent from the envelope |
+| `mask` | Any named envelope is not disclosable (undisclosed secrets never need masking, so naming one indicates a bug or attack), or 256 `mask`/`socket` sessions are already open (`busy`) |
+| `verify` | Kind is not `signing` (a webhook's or chat platform's shared secret) |
+| `socket` | Kind is not `chat`; any rule in §4.4 fails; the template does not contain `{}` exactly once inside a JSON string value; or 256 `mask`/`socket` sessions are already open (`busy`) |
+
+Every refusal names only the violated rule and the entry ID—never what the envelope contains. All envelope jobs authenticate against the shared `Binding` structure from `prima::teller`:
+
+```rust
+pub struct Binding {              // prima::teller; canonical JSON of it is the associated data
+    pub home: HomeId, pub athanor: AthanorId, pub entry: EntryId, pub revision: u64,
+    pub kind: CredentialKind,     // api_key | bundle | oauth | oauth_client | registry | chat | signing
+    pub destination: Destination, // hosts, scheme, port, methods, paths
+    pub disclosable: bool,
+    pub oauth: Option<OauthBinding>,   // client id, token endpoint. Of the kinds a host seals, an `oauth_client` alone has it
+}
+```
+
+### 3.2 State on disk
+
+All persistent state lives in the `teller/` directory, mode `0700`, owned by Teller's UID:
+
+| File | Holds |
+|---|---|
+| `keyring.json` | `{primary, keys: {label: 32 random bytes}, intake: {kid, since, private key, previous}}`, mode `0400` |
+| `floor` | Highest generation served, written via temporary file, `fsync`, and atomic rename |
+| `policy.json` | Operator's private host allowlist and added certificate roots (read-only to Teller) |
+
+Teller owns no database tables and emits no outbox events. It logs one structured line per job containing kind, entry ID, host, outcome, sizes, and duration—never a header, URL path, or secret value.
+
+## 4. Core mechanics and invariants
+
+### 4.1 Envelopes
+
+Every stored secret uses envelope format version `0x05`, authenticated against its full binding:
+
+```
+ version 0x05 │ label length │ label │ wrapped data key (12 + 32 + 16) │ nonce (12) │ ciphertext │ tag (16)
+```
+
+- Each envelope uses a fresh random 256-bit data key with AES-256-GCM throughout.
+- The wrapping key is `HKDF-SHA256(master, salt = home id, info = "cyfr/v2/vault/" + kind)`.
+- Payload associated data is the version byte plus the canonical JSON of `Binding`; key-wrap associated data appends the master key label. An envelope moved to another athanor, entry, revision, or destination fails both decryption layers.
+- Rotating the master key rewraps only the data key under the new label while leaving the payload ciphertext unchanged. Narrowing a binding re-encrypts the payload under a fresh data key.
+- Envelopes with any other version byte are rejected.
+
+### 4.2 The floor
+
+Teller persists a monotonic generation floor so a rolled-back database cannot reuse keys from an older opening:
+
+```
+ cyfrd takes the lease at generation g ──► hello(g) ──► g < floor?  stale_generation
+                                                        else floor := g, answer the old floor
+```
+
+- The floor persists across Teller restarts, so a restarted process continues refusing older home generations.
+- Before acquiring the lease, `cyfrd` calls `hello` with `probe`, which reads the floor without raising it. If the database row is below that floor and no restore is declared, the file rolled back in time and startup aborts before writing anything ([cyfr-host](cyfr-host.md) §4.2). Otherwise `cyfrd` acquires the lease at `max(row, floor) + 1`.
+- If Teller fails to answer `hello` within `10 s`, home startup is refused.
+- For self-hosted homes, `teller/` also acts as the rollback witness *(Not built yet)* ([Arca](arca.md) §4.8–§4.9): `floor` stores the home's `authority_rev` beside the generation, updated via `hello` after every commit that reduces authority. Self-hosted deployments have no off-host store to detect both folders being restored simultaneously.
+
+### 4.3 Intake
+
+A secret a person types is encrypted directly to Teller using HPKE, by the trusted host whose system surface took it, so neither `cyfrd` nor Prism's application ever handles the plaintext ([Prism](prism.md) §4.7).
+
+**Both trusted hosts seal, to the same bytes.** The browser host's kernel document seals with WebCrypto, which every supported browser offers for this suite on a home's secure origin. The native host seals in `prism-host`. For every kind a person can enter, both build the same message, byte for byte, and `teller_intake.json` holds both to it.
+
+| Part | Value |
+|---|---|
+| Key | Asked with `vault.intake` for every seal, never kept from an earlier one: `{home, athanor, kid, public_key}` |
+| Suite | HPKE base mode, fixed and never negotiated: `DHKEM(P-256, HKDF-SHA256)`, `HKDF-SHA256`, `AES-256-GCM` |
+| `info` | `cyfr-teller/v1/intake` followed by the `kid` |
+| Associated data | The canonical JSON of the `Binding` as the sealing host built it: `{home, athanor, entry, revision, kind, destination, disclosable}`, and `oauth` for an `oauth_client` alone |
+| Plaintext | The canonical JSON of the kind's own document, below |
+| Sent to the home | `vault.put {entry, revision, name, kind, provider?, client?, destination, disclosable, sealed: {kid, enc, ciphertext}}` |
+
+| `kind` | Document that is sealed | `oauth` in the binding |
+|---|---|---|
+| `api_key`, `chat`, `signing`, `registry` | `{"value": <secret>}` | Absent |
+| `bundle` | One member for each field of the host's page, by its `key`, each a string | Absent |
+| `oauth_client` | `{"client_secret": <secret>}` | `{client_id, token_endpoint}`: the page's `client.id` and `client.exchange_url` |
+
+An `oauth` entry, an account its person signed in to, is never sealed by a host: Teller seals what it redeemed (§4.5).
+
+- **The binding is not the arguments.** `home` and `athanor` come from `vault.intake` and are in the binding alone. `name`, `provider`, and `client` are arguments alone. `entry`, `revision`, `kind`, `destination`, and `disclosable` are both, and the host writes each once and uses that one value in both places. `destination` is in `prima::dest`'s one form.
+- **The home builds the same binding.** `seal` opens the message under the binding the home reconstructed from the call's own arguments ([Sanctum](sanctum.md) §4.9). Any difference returns `binding_mismatch`, and nothing is stored: a message sealed for anything else does not open.
+- **What a document may hold.** A document has its kind's members and no other. For `api_key` and `chat` it is `{"value":"…"}` of `1..=8192` bytes with no extra fields or whitespace: `api_key` allows visible ASCII excluding `"` and `\`, and `chat` restricts characters to RFC 3986 path-segment characters (`A–Z`, `a–z`, `0–9`, `-._~!$&'()*+,=:@`) so tokens embed safely in URL path templates. Teller validates member names and bounds against the credential kind (`kind_refused`) and never returns a value.
+- **Rotation.** The intake key rotates every 30 days. Teller keeps the previous private key for 1 day and opens a message sealed to it during that day, so a page that was open across a rotation still succeeds. After that day a message naming the superseded `kid` is not opened: `seal` refuses it, and the home refuses its `vault.put`. Before it answers, the home takes Teller's current intake key again (`hello` with `probe`) in place of the one it cached from an earlier `hello`, so the host's fresh `vault.intake` answers the key Teller accepts ([Sanctum](sanctum.md) §4.9). The host then seals the same plaintext again under that key, once, while its page is still open. The resealed message is another call: it carries a new idempotency key, never the first one's, and any card the first raised is cancelled. After the page closes the plaintext is gone and the person types it again.
+
+### 4.4 Send
+
+`send` validates every request in strict order; the first failure terminates the job before any network traffic is sent:
+
+1. `generation` is not below the persisted floor.
+2. The envelope opens cleanly under the supplied binding.
+3. Credential kind and placement (`header`, `query`, or `path`) are permitted together (`path` is permitted only for kind `chat`), `field` matches the kind, and the template holds `{}` once—verified before any secret text is substituted or compared.
+4. The request's scheme, host, port, method, and path match `binding.destination` under Prima's destination grammar.
+5. The scheme is `https`, unless the binding itself allows `http`.
+6. The pinned IP address passes Prima's address policy: metadata, link-local, loopback, multicast, and unspecified addresses are always refused; private addresses are permitted only when `policy.json` lists the host.
+7. Caller-supplied headers carry no credential, framing, routing, or override header.
+8. TLS connects to the pinned IP address using the URL's host as the verification name.
+
+Once connected, request and response bodies stream both ways within the job's limits. Redirects are returned as ordinary responses rather than followed, and a `101` response ends `send`.
+
+**Edge cases**
+
+| Case | Behavior |
+|---|---|
+| Upstream echoes the credential | Masked in response headers and body; any header whose *name* contains the credential is dropped |
+| Credential splits across two chunks | The streaming masker holds back the longest tail that could begin a match and releases it at EOF |
+| Compressed upstream response | Teller sends `accept-encoding: identity`; a response encoded anyway fails with `unmaskable` and closes |
+| `cyfrd` disconnects mid-request | The job ends and the upstream connection closes; the home marks the call `uncertain` |
+| Upstream never ends | The job's deadline and byte limit terminate it |
+
+### 4.5 Exchange
+
+OAuth authorization and refresh run inside Teller so client secrets, PKCE verifiers, and refresh tokens never enter `cyfrd` or a client:
+
+```
+ begin   → makes a PKCE verifier, seals it as an `oauth_client` attempt envelope, answers the challenge
+ code    → posts code + verifier + client secret to the binding's token endpoint, answers new envelopes
+ refresh → posts the refresh token, answers a new envelope at revision + 1
+```
+
+- **Teller makes the verifier and never releases it.** It leaves Teller only sealed, in the attempt envelope Sanctum keeps with the pending grant, and nothing but Teller opens that. The provider URL that `vault.authorize` answers carries only the challenge.
+- **One grant shape for both hosts.** A grant is asked with `returns: browser` or `returns: native`, and the provider's registered redirect is always the home's own `https://<home>/auth/oauth/callback` ([Prism](prism.md) §4.8). `returns` decides only how `state` and `code` travel back to the home: the kernel document posts them under its session cookie, or hands them to the native host through its return link for the host to post. `begin` and `code` are the same jobs for both, and Teller is told nothing of which it was.
+- **The code is redeemed only after Sanctum's check.** Sanctum asks for `code` once the posting session is the session that asked, the grant is pending and unexpired, and its `state` is unused ([Sanctum](sanctum.md) §4.9). The authorization code passes through `cyfrd` on the way and is unusable there, as it is to anyone who intercepts a return, without the sealed verifier and the client's secret.
+- **Teller seals what it redeemed.** The account's tokens come back as an `oauth` envelope. No host seals that kind, and no token is ever answered in plaintext.
+- Refresh is single-flight per entry inside Teller. `cyfrd` commits the new envelope before using the new access token, so a crash loses at most one refresh. If a provider rotates refresh tokens and rejects a lost one, the entry transitions to `needs authorization`.
+- The token endpoint and client ID are locked inside the binding when the entry is authorized.
+
+### 4.6 Disclose and mask
+
+When a run or program session requires direct access to a disclosable credential, Teller seals it for that recipient and masks outbound streams:
+
+- `disclose` seals for one recipient type:
+  - `runner`: seals the answer to a `secret_get` or `oauth_token` host call for the run's attempt under a recipient key `cyfrd` cannot derive (`worker_auth.json`, `host_api.json`) *(Not built yet)*.
+  - `session`: seals a program environment for the `sync` flow under the backends service's **seal key** (derived from the service key over `/seal`), using the owner version's fields and the service's boot ID as associated data per `locus_backends.json`. The owner key only signs session messages; it seals nothing and is never given to Teller.
+- **Recipient-only sealing:** `disclose` seals disclosed values under a recipient key that `cyfrd` cannot derive *(Not built yet)*.
+- **Stateless mask recovery:** `mask` rebuilds its match set from envelopes at session start—covering only fields that `disclose` may answer (for `oauth`, the access token alone, never the refresh token)—so a restarted Teller masks identically to the previous process. `cyfrd` names the envelopes from its disclosure rows.
+- **Masked forms:** Raw bytes; standard and URL-safe base64 (padded and unpadded); hex in both cases; JSON string content; and form and percent encoding—matched longest first. Secrets shorter than four bytes are masked raw only. These rules are pinned by the masking sections of `locus_backends.json`.
+
+### 4.7 Socket
+
+Discord requires sending its bot token inside an initial WebSocket *identify* message rather than in HTTP upgrade headers. Because the home must not hold that token, Teller sends that single frame and relays the rest of the connection:
+
+- The HTTP upgrade passes all checks in §4.4 with no credential placement in headers, query, or path.
+- **One frame, once:** The caller supplies a JSON text template holding `{}` exactly once inside a string value before opening the connection. When `cyfrd` sends `inject`, Teller fills the template, writes it as a single masked text frame of at most 4 KiB, and zeroes the token. A second `inject`—or one arriving after `30 s`—terminates the connection.
+- **Greeting passthrough:** Because the platform speaks first, `cyfrd` reads the greeting from the relayed bytes and tells Teller when to inject; Teller parses none of the platform's protocol messages.
+- **Byte relay:** Everything else flows as raw bytes in both directions. Reconnecting requires a new `socket` job.
+- **Inbound leak guard:** Inbound bytes are scanned for all masked forms of the credential. Because rewriting WebSocket bytes would break framing, any match closes the connection immediately.
+- **Awake lifetime:** An open `socket` job keeps Teller awake past the idle timer; a home without such a channel never holds one open.
+
+Slack's Socket Mode does not require `socket`: its token rides in an ordinary `send` request that returns a single-use URL `cyfrd` connects to directly.
+
+### 4.8 Moving a home *(Not built yet)*
+
+Migrating a hosted home to another machine transfers its `teller/` directory without letting either machine's `cyfr-hostd` read key material ([Enterprise](enterprise.md) §4.8):
+
+- **`import-key`:** Asked of a target Teller whose directory is empty; generates a key pair there and returns the public half.
+- **`export`:** Seals the source keyring, floor, and policy to that public key. It changes nothing on the source machine—cluster ownership is decided solely by the storage claim ([Arca](arca.md) §4.10), so an abandoned migration continues safely where it was.
+- **`import`:** Opens the bundle, writes the keys, floor, and policy into the empty target directory, and enforces the transferred floor from the very first job. A Teller that already has a keyring refuses `import`, and a bundle targeting another key or modified in transit fails to open.
+
+These are CLI subcommands of `cyfr-teller`, run by the machine operator under Teller's UID—never socket jobs. `cyfrd` cannot invoke them.
+
+### 4.9 Lifecycle
+
+Teller transitions from cold socket bind to warm execution and automatic idle exit:
+
+```
+ start → limits (core 1, not dumpable, no new privileges) → bind the socket (0660, the home's group) → Cold
+ Cold ── first job ──► Warm(keys read) ── 60 s idle, no open session ──► exit 0
+ any ── SIGTERM ──► refuse new jobs, finish or cut open ones at 5 s ──► exit 0
+ any ── panic ──► abort. The client sees a closed socket and answers `unavailable` or `uncertain`
+```
+
+## 5. Security rules
+
+Every change to Teller must preserve seven security invariants:
+
+1. Every plaintext is wrapped in `Secret<Vec<u8>>` from the moment it is opened and zeroed on drop. Copies made inside `rustls` and `hyper` are erased by process exit, which is why the idle timeout is short.
+2. No error, log line, or response holds a secret value, a header the caller supplied, or a decrypted length.
+3. The process runs with zero capabilities, `no_new_privs`, a read-only root filesystem, swap disabled for its cgroup, and a `64 MiB` memory limit.
+4. Teller opens files only in its own `teller/` directory, at startup and when persisting the floor.
+5. Every allocation sized from wire input is capped before the declared size is trusted.
+6. Every comparison of a tag, signature, or secret runs in constant time.
+7. A job kind returning plaintext credentials does not exist and is never added; `disclose` always names a recipient key.
+
+These boundaries constrain what each compromise exposes:
+
+| Attacker | Can obtain | Cannot obtain |
+|---|---|---|
+| Compromised `cyfrd` | Requests sent to sealed destinations; explicitly disclosable secrets until sealed disclosure to recipient keys lands *(Not built yet)* | Any attach-only stored value; disclosed values once sealed to recipient keys *(Not built yet)*; a wider destination; service for an older generation |
+| Hostile upstream | The credential bound to that destination | Any other credential |
+| Someone with the database only | Ciphertext envelopes and metadata | Any plaintext value |
+| Someone with both the database and `teller/` | Everything (equivalent to a full home snapshot) | — |
+
+## 6. Testing and speed budget
+
+Every change to `crates/teller` or `prima::teller` runs in the **kernel fortress** CI lane with two mandatory review rounds:
+
+| Check | Budget | How |
+|---|---|---|
+| `cargo test -p teller --lib`: binding, envelope, placement, narrowing, mask | < 1 s | Pure unit tests |
+| `cargo test -p teller` | < 10 s | Real Unix socket and local TLS server with a test root (UID separation is tested by real-stack proofs, not unit tests) |
+| Vectors | Within crate budget | `teller_wire.json`, `teller_intake.json` (RFC 9180 vectors for the suite; one message of every kind a host seals, with its binding and document; and the messages a seal refuses), `worker_auth.json`, `host_api.json`, `locus_backends.json` |
+| Compile-fail | Within crate budget | Rejects printing, cloning, or serializing a `Secret`, or constructing a response from one |
+| Property | Within crate budget | For any chunk split of any output, masked text holds no encoded form of the secret; `rewrap` never widens a binding; no input panics the frame reader |
+| Canary | Subsystem, < 60 s | Sends a random secret through every job, then searches all logs, answers, errors, and `cyfrd`'s memory image for every encoded form of it |
+| Fuzz | Nightly | Frame reader and HTTP response path |
+
+## 7. Test doubles and integration contracts
+
+Because Teller depends only on Prima, it builds independently with nothing to wait for:
+
+- **Frozen first:** `prima::teller` (jobs, answers, `Binding`, `Placement`) and `teller_wire.json`.
+- **For Sanctum, Opus, and Emissary:** `sanctum::testing::FakeCustody` speaks the same types in process, recording attachment requests and answering from a script.
+- **For both trusted hosts:** `teller_intake.json` holds an intake key and, for every kind a person can enter, its binding, its document, and the exact HPKE message for a fixed ephemeral key. The kernel document and `prism-host` each seal against it without a server, and are held to the same bytes.
+- **For a provider grant:** the return is pinned by `oauth_return.json` for both hosts, Emissary, and Sanctum ([Prism](prism.md) §4.8). Teller's part is `exchange` in `teller_wire.json`, the same for a `browser` and a `native` grant.
+- **For `cyfr-hostd` and Compose:** The command line is `cyfr-teller --dir <folder> --socket <path> --home-uid <uid>`. Exit codes are `0` for clean idle exit and `78` for a refused configuration.
+- **Image self-check:** `cyfr-teller --self-test` seals, rewraps, and opens with a throwaway key and exits cleanly for container image checks.

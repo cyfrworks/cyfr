@@ -1,0 +1,543 @@
+# Arca: the persistence toolkit
+
+> **Path:** `crates/arca` · **Layer:** Layer 1 · **Language:** Rust (library in `cyfrd`) · **CI lane:** Kernel fortress
+>
+> **Related:** [README](../README.md) · [Architecture](../ARCHITECTURE.md) §6 · [Security](../SECURITY.md) §3 · [Verification](../VERIFICATION.md) · [Prima](prima.md) · [Sanctum](sanctum.md) · [Canvas](canvas.md)
+
+## 1. Purpose and non-goals
+
+Arca gives every domain crate everything required to store its data safely—scoped transactions, leases, outbox delivery, blobs, migrations, and storage reserves—while storing no product data of its own.
+
+**Owns**
+
+- The home's SQLite file: opening, its single writer thread, its read connection pool, and its pragmas.
+- The lease on that file, its monotonic generation, and its write fence.
+- The typed transaction handles (`WriteTx`, `AthanorTx`, `SharedTx`, `SecurityTx`, `ReadTx`, and `PurgeTx`) and the `SeatCheck`, `AthanorGrant`, and `PurgeCap` witnesses they require.
+- The durable outbox, the closed consumer registry, and in-memory head signals.
+- Content-addressed blobs: staging, publishing, reading whole or by piece, and collecting immutable bytes on local disk or S3.
+- The storage reserve monitor and depletion latch.
+- The migration runner and static/authorizer checks proving every domain touches only its own tables.
+
+**Never owns**
+
+- Product tables. Threads, runs, entries, sessions, and vault rows live in the domain that owns them; any pull request adding a product column to Arca is rejected.
+- Authorization decisions about people. Arca verifies that a grant or seat check was minted; Sanctum decides whether to mint it.
+- Plaintext credentials or keys capable of decrypting them.
+- An event bus, scheduler, or cache of domain data.
+- A second database engine. There is no Postgres adapter and no SQL dialect abstraction.
+
+## 2. Layer, language, binary, and dependency rules
+
+Arca encapsulates SQLite and object storage behind domain-safe types:
+
+| Property | Value |
+|---|---|
+| Path | `crates/arca` |
+| Layer | Layer 1 |
+| Language | Rust |
+| Linked into | `cyfrd` |
+| Allowed dependencies | `prima`, `rusqlite` (bundled SQLite with `hooks`, `backup`, and `blob` features), `rustix`, `sha2`, `object_store`, `tokio` (sync primitives only) |
+| Forbidden dependencies | Any other workspace crate, `serde_json` outside outbox payloads, any HTTP server |
+| Unsafe code | `#![forbid(unsafe_code)]` |
+| Exclusive dependencies | `rusqlite` and `object_store` may appear in no other crate's manifest (workspace check) |
+
+`rusqlite::Connection`, `Transaction`, and `Row` never appear in a public signature. Domains see only `Stmt`, `Params`, and `Record`.
+
+## 3. Public contracts and owned state
+
+### 3.1 Types
+
+Process-level store handle, opening result, and write lanes:
+
+```rust
+pub struct Opening {            // answered once per process by Store::open
+    pub store: Store,           // Clone; the handle every part is given
+    pub cap: SecurityCap,       // not Clone; bound to this opening's identity; cyfrd hands it to Sanctum alone
+    pub lease: LeaseKeeper,     // cyfrd runs its renewal on the reserved runtime
+    pub standing: FileStanding, // Fresh | Continued | RestoreDeclared(id)
+}
+pub enum OpenError { Held, RolledBack { row: Generation, floor: Generation }, UnknownMigration, /* … */ }
+
+impl Store {
+    pub async fn write<T, E, F>(&self, lane: Lane, f: F) -> Result<T, E>
+    where F: for<'x> FnOnce(&WriteTx<'x>) -> Result<T, E> + Send + 'static,
+          T: Send + 'static, E: From<StoreError> + Send + 'static;
+
+    pub async fn read<T, E, F>(&self, f: F) -> Result<T, E>
+    where F: for<'x> FnOnce(&ReadTx<'x>) -> Result<T, E> + Send + 'static, /* as above */;
+
+    pub fn blobs(&self, quota: Arc<dyn Quota>) -> Blobs;
+    pub fn signal(&self, head: Head) -> watch::Receiver<u64>;
+    pub fn generation(&self) -> Generation;
+    pub fn reserve(&self) -> ReserveState;      // Ok | Depleted, from memory
+}
+
+pub enum Lane { Control, Normal, Audit }
+
+impl Blobs {                    // outside any transaction; a `BlobRef` comes from a row its caller could open (§4.5)
+    pub async fn read(&self, blob: &BlobRef) -> Result<Vec<u8>, Refusal>;                // whole, held to its digest
+    pub async fn piece(&self, blob: &BlobRef, index: u32) -> Result<Vec<u8>, Refusal>;   // one 128 KiB piece, held to its own hash
+}
+```
+
+**Branded transaction lifetimes.** Every transaction receives a fresh invariant lifetime brand (`for<'x>`), and every witness minted inside it carries that brand, so no two transactions can ever share a witness—even when their lifetimes overlap:
+
+```rust
+pub struct WriteTx<'x> { /* private: only the writer thread builds one, after checking the lease */ }
+pub struct ReadTx<'x>  { /* private: one snapshot */ }
+pub trait Tx<'x>       { /* sealed: WriteTx and ReadTx; exposes read_athanor(&AthanorGrant<'x>) */ }
+
+/// "In this transaction, this athanor may be entered." Carries the standing the transaction read.
+pub struct AthanorGrant<'x> { athanor: AthanorId, access: Access, standing: StandingRev, /* brand 'x */ }
+/// "In this transaction, this person sits in this open shared thread."
+pub struct SeatCheck<'x>    { thread: SharedThreadId, person: PersonId, standing: StandingRev, /* brand 'x */ }
+
+/// "In this transaction, what is left of this one scope may be deleted." It opens nothing.
+pub struct PurgeCap<'x>     { scope: ScopeId, /* brand 'x */ }
+
+impl<'x> AthanorGrant<'x> { pub fn mint(_: &SecurityCap, tx: &impl Tx<'x>, /* … */) -> Self; }
+impl<'x> SeatCheck<'x>    { pub fn mint(_: &SecurityCap, tx: &impl Tx<'x>, /* … */) -> Self; }
+impl<'x> PurgeCap<'x>     { pub fn mint(_: &SecurityCap, tx: &WriteTx<'x>, scope: ScopeId) -> Self; }
+
+impl<'x> WriteTx<'x> {
+    pub fn athanor(&self, grant: &AthanorGrant<'x>) -> AthanorTx<'_, 'x>;
+    pub fn shared(&self, seat: &SeatCheck<'x>) -> SharedTx<'_, 'x>;
+    pub fn home<D: Domain>(&self) -> HomeTx<'_, 'x, D>;              // domain-owned `Home` tables (cursors, bridge offsets)
+    pub fn security(&self, cap: &SecurityCap) -> SecurityTx<'_, 'x>;
+    pub fn purge(&self, cap: &PurgeCap<'x>) -> PurgeTx<'_, 'x>;      // §4.4: deletes, and nothing else
+    pub fn now(&self) -> WallTime;               // read once per transaction
+    pub fn after_commit(&self, f: impl FnOnce() + Send + 'static);   // writer-thread post-commit hook (discarded on rollback/timeout/panic)
+}
+impl<'x> ReadTx<'x> {                            // the same doors, for reading
+    pub fn athanor(&self, grant: &AthanorGrant<'x>) -> AthanorRead<'_, 'x>;
+    pub fn shared(&self, seat: &SeatCheck<'x>) -> SharedRead<'_, 'x>;
+    pub fn home<D: Domain>(&self) -> HomeRead<'_, 'x, D>;
+    pub fn security(&self, cap: &SecurityCap) -> SecurityRead<'_, 'x>;
+    pub fn now(&self) -> WallTime;               // read once per transaction
+}
+// Outbox `Delivered<'x>` records are Arca-issued (private constructor, not Clone) and share the consumer transaction's invariant lifetime `'x` (`Consumer::react<'x>(&WriteTx<'x>, &Delivered<'x>)`) so consumer reactions cannot be spoofed or cached past commit. `ConsumerSpec { name, subscribes, cursors, parked }` freezes each domain's consumer metadata.
+
+/// Sealed: `AthanorTx`, `SharedTx` and their reading twins. Code that serves a person's own
+/// thread and a shared one alike takes `&impl ScopedRead` or `&impl ScopedTx`.
+pub trait ScopedRead {
+    fn scope(&self) -> ScopeId;
+    fn now(&self) -> WallTime;
+    fn one<D: Domain, R: Record>(&self, q: &'static Query<D>, p: impl Params) -> Result<Option<R>, StoreError>;
+    fn many<D: Domain, R: Record>(&self, q: &'static Query<D>, p: impl Params) -> Result<Vec<R>, StoreError>;
+}
+pub trait ScopedTx: ScopedRead {
+    fn run<D: Domain>(&self, c: &'static Change<D>, p: impl Params) -> Result<Changed, StoreError>;
+    fn emit(&self, event: OutboxRecord) -> Result<Seq, StoreError>;
+    fn publish_blob(&self, staged: StagedBlob, held_by: HolderId, charge: Charge) -> Result<BlobRef, StoreError>;
+    fn release_blob(&self, held_by: HolderId) -> Result<(), StoreError>;
+}
+
+/// Not a `ScopedRead` and not a `ScopedTx`. No statement of a domain's runs through it.
+impl PurgeTx<'_, '_> {
+    /// Deletes up to `limit` rows of this scope from every tenant table `D` declared, and their blob rows.
+    pub fn rows<D: Domain>(&self, limit: u32) -> Result<Purged, StoreError>;     // More | Done
+}
+```
+
+The lifetime brand and private constructors catch witness misuse before code compiles:
+
+| Misuse | Caught by |
+|---|---|
+| Using a `SeatCheck` or `AthanorGrant` from one open transaction inside a concurrent transaction | Compile error |
+| Returning a `SeatCheck` or `AthanorGrant` from its closure or caching it for a later transaction | Compile error |
+| Constructing either witness without `SecurityCap` | Compile error |
+| Reading or executing normal writes through a `PurgeCap` | Compile error (`PurgeTx` exposes only `rows`) |
+| Minting a witness without reading seat or standing state first | Sanctum's own tests: Sanctum owns both minting paths, and each reads before minting ([sanctum.md](sanctum.md) §4.2) |
+
+Elsewhere in these documents, `AthanorTx`, `SeatCheck`, and `PurgeCap` are written without their lifetime parameters.
+
+**Two tenancy scopes, one key rule.** Every tenant row belongs either to a person's athanor or to a shared thread—never both—and its primary key starts with its owner column: `athanor_id` in an `Athanor` table, `shared_thread_id` in a `Shared` table, and `scope_id` in an `Either` table holding both prefixes (`ath_…` or `sth_…`). An `Either` table lets rows such as messages and cards share a single schema and query across personal and shared threads.
+
+### 3.2 What a domain provides
+
+Each domain crate declares its tables, embedded migrations, blob-holding columns, full-text indexes, and static SQL statements under a crate-private marker type:
+
+```rust
+// In crates/aqua. The marker is crate-private, so no other crate can name an Aqua statement.
+pub(crate) enum AquaTables {}
+
+arca::domain! {
+    AquaTables, prefix = "aqua_", after = ["sanctum_", "compendium_", "opus_"];
+    migrations = "migrations/";                 // embedded, ordered, checksummed
+    tables {
+        aqua_messages: Either,                  // rows of an athanor or of a shared thread
+        aqua_notes: Athanor, /* … */            // rows of an athanor alone
+        aqua_outbox_cursors: Home,
+    }
+    blobs { aqua_messages.body_blob }           // columns that keep a blob alive
+}
+
+arca::statements! { AquaTables;
+    // A query names a tenant table only as `own_<table>`: that table's rows of this scope, and no others.
+    MESSAGES_PAGE = query "SELECT m.seq, m.author, m.body FROM own_aqua_messages m
+                           WHERE m.thread_id = :thread AND m.seq > :after ORDER BY m.seq LIMIT :limit";
+    // A change has one of three shapes. Arca writes the owner's part.
+    ADD_MESSAGE   = insert aqua_messages (thread_id, seq, author, body);
+    EDIT_NOTE     = update aqua_notes set "body = :body, revision = revision + 1"
+                                      where "note_id = :note AND revision = :seen";
+    DROP_NOTE     = delete aqua_notes where "note_id = :note";
+}
+
+// In crates/aqua-memory. Its own crate-private marker keeps Memory's tables and FTS index isolated from crates/aqua.
+pub(crate) enum AquaMemoryTables {}
+
+arca::domain! {
+    AquaMemoryTables, prefix = "aqua_memory_", after = ["sanctum_", "opus_"];
+    migrations = "migrations/";
+    tables {
+        aqua_memory_items: Either,
+        aqua_memory_sources: Either,
+        aqua_memory_forgotten: Either,
+        aqua_memory_vectors: Either,
+        aqua_memory_outbox_cursors: Home,
+        aqua_memory_parked: Home,
+    }
+    search { aqua_memory_fts = fts5 over aqua_memory_items (text) }   // §4.3
+}
+
+arca::statements! { AquaMemoryTables;
+    // A search goes through a full-text index. Arca writes the join, so only own rows come back.
+    RECALL = search aqua_memory_fts for ":words" in "own_aqua_memory_items i" limit 50;
+}
+```
+
+Valid table scopes are `Athanor`, `Shared`, `Either`, `Home`, and `Security`; enforcement details follow in §4.3.
+
+**`Shared` tables and `:seat` binding.** `Shared` holds rows that exist specifically between participants—such as Opus's `opus_file_offers` keyed by `(shared_thread_id, offer)`, reached by either party through their own seat. Because not every row in a shared thread is visible to every participant, `SharedTx` and `SharedRead` automatically bind `:seat` to the `PersonId` from their `SeatCheck`. A query such as `:seat IN (sender, recipient)` restricts access to the active caller, and no caller can rebind `:seat`.
+
+### 3.3 Tables
+
+Arca owns six `STRICT` SQLite tables, none of which are readable by domain statements:
+
+| Table | Contents |
+|---|---|
+| `leases` | Single row (`id = 1`): `activation`, `generation`, `fence`, `boot_id`, `expires_boot_ms`, `expires_wall_ms`, `release` |
+| `outbox` | `seq` (monotonic, never reused), `scope_id` (or `NULL` for home scope), `kind`, `source_id`, `source_revision`, `payload` (JSON), `at`; unique on `(kind, source_id, source_revision)` |
+| `blobs` | One row per **holder** of stored bytes: `(scope_id, digest, held_by)` primary key, `charged_to` (an athanor), `size`, `pieces` (the SHA-256 of each 128 KiB piece, in order), `state` (`staged`, `live`, `dropping`), `staged_by` (activation), `at`; underlying bytes are one object per `(scope_id, digest)` |
+| `storage_reserve` | One row per filesystem root written by the home: `root`, `mark_bytes`, `reserve_bytes`, `held_bytes` (bytes promised to staged blobs) |
+| `server_meta` | Home-level metadata: `home_id`, `created_at`, `authority_rev`, `restore_marker`, `last_restore_id`, `last_close` |
+| `migrations` | `(domain, number)` primary key, `digest`, `release`, `at` |
+
+Home-owned blobs use the nil scope. Blobs are never shared across scopes even when their digests match: cross-scope deduplication would reveal whether another tenant holds identical bytes. Placing a file, picture, or model in a shared thread copies its bytes into that thread's scope.
+
+### 3.4 Events
+
+Arca emits no domain events of its own; it stores and delivers outbox records emitted by every domain crate.
+
+## 4. Core mechanics and invariants
+
+### 4.1 The lease
+
+Single-writer ownership of the home's SQLite file is enforced by a time-bounded lease and monotonic generation counter:
+
+| Parameter | Value |
+|---|---|
+| Lease length | 15 s |
+| Renewal interval | Every 5 s, on the reserved runtime, in the `Control` lane |
+| Belief margin | 1 s: the holder stops trusting its local lease belief 1 s before the row's expiry |
+| Clock for belief | `CLOCK_BOOTTIME`, read **before** issuing the write; advances across host suspend, unlike `Instant` |
+
+Lease acquisition, renewal, clean release, and terminal loss follow a one-way failure transition:
+
+```
+           take: expired, or holder proven dead
+  (none) ───────────────────────────────────────►  Held(generation g)
+                                                     │  renew every 5 s: fence += 1
+        ◄── release: clean close, row freed ─────────┤
+                                                     │  renewal finds another activation,
+                                                     ▼  or the deadline has passed
+                                                   Lost ──► the process exits. It never renews again
+```
+
+- **Monotonic generation on every opening.** Every opening—including a clean restart—advances `generation` to `max(row.generation, floor) + 1`, where `floor` is the highest generation recorded outside the database: Teller's floor ([teller.md](teller.md) §4.2) and the external rollback witness's floor *(Not built yet)* (§4.9).
+- **Fast dead-holder takeover.** A holder is proven dead when the claimant acquires the OS lock on `<home>/lock` and the lease row's `boot_id` matches the current kernel boot. In that case, takeover proceeds immediately without waiting for expiry. On another host, or without the OS lock, only expiry authorizes takeover.
+- **In-transaction lease verification.** `WriteTx` begins `IMMEDIATE`, reads the lease row, verifies its activation and generation match, and checks that the lease has not reached the 1-second belief margin before expiry (`SECURITY.md` §14). Reads (`ReadTx`) and renewals stop at the same belief margin, anchored to the persisted lease expiry. Any mismatch or margin crossing rolls back and returns `NotOwner`. Because verification lives inside the transaction boundary, unverified writes cannot exist.
+- **Belief is an optimization, never the guarantee.** Checking in-memory lease standing lets the Gate reject requests early, but only the SQLite transaction decides whether a write commits.
+- **Outward generation stamping.** `generation` is stamped onto worker assignments and Teller jobs. Teller directly refuses stale generations; per-opening Locus streams close stale openings *(Not built yet)*, and CYFR verifies `generation` and `activation` inside every transaction performing a host call's effect ([opus.md](opus.md) §4.2). `fence` is never stamped externally; it exists solely to prevent two concurrent writers of the lease row from interleaving.
+
+### 4.2 The writer
+
+One dedicated OS thread owns the sole SQLite write connection and executes closures queued by callers:
+
+1. **Strict lane priority.** Queues drain strictly in order: `Control`, then `Normal`, then `Audit`. `Audit` has a bounded queue; when full, the audited operation is refused rather than dropping its audit record.
+2. **Synchronous closures.** Every write closure is `FnOnce` and synchronous. Because it cannot `.await`, it cannot be canceled mid-transaction, hold a lock across an async point, or perform network I/O.
+3. **Bounded deadlines.** Each closure runs with a deadline (250 ms by default, or an explicit higher budget declared per call). SQLite's progress handler interrupts overrun queries, and the writer also checks total elapsed time covering the closure's own Rust execution before committing—rolling back, suppressing post-commit signals, and returning `Timeout` regardless of whether the closure returned `Ok` or `Err`. Lease renewals therefore wait at most one closure deadline, safely inside the 5 s renewal period.
+4. **Drop-safe callers.** Awaiting a write only awaits its result; dropping the caller's future never cancels the queued closure.
+5. **Post-commit signals and hooks.** In-memory signals and lightweight `WriteTx::after_commit` hooks (such as Sanctum's session and right-revocation token cancellations) fire on the writer thread strictly after SQLite commits, before the next write and before answering the caller—even if the caller's future was dropped—and are discarded on refusal, rollback, timeout, panic, or commit failure. Closures never publish signals or cancellations directly.
+
+**Pragmas and checkpointing.** Arca sets and verifies six pragmas on open: `journal_mode=WAL`, `synchronous=FULL`, `foreign_keys=ON`, `trusted_schema=OFF`, `secure_delete=ON`, and `temp_store=MEMORY`, and disables SQLite's automatic checkpointing (`wal_autocheckpoint=0`). Arca queues explicit WAL checkpoints in the `Normal` lane (behind `Control` renewals) through a single hook point (`Engine::fold`), providing the hook for WAL replication *(Not built yet)*.
+
+**Readers.** A small pool of read-only connections serves `ReadTx` snapshots. Any read observing a lost lease returns `NotOwner`: a home that no longer owns its database file refuses to serve from it.
+
+### 4.3 Statement ownership and scope
+
+Three mechanisms guarantee at compile time and startup—rather than through manual review—that every domain touches only its own tables within one tenant scope:
+
+**Crate-private statement ownership.** `Query<D>` and `Change<D>` carry the domain's crate-private marker type `D`, so no crate can execute another domain's statements.
+
+**Scoped read views and authorizer.** For each tenant table, Arca creates a temporary view `own_<table>` on every connection containing only rows belonging to the active transaction's scope. Every query prepares under SQLite's authorizer, which identifies the exact view accessed and enforces four rules:
+
+- Tenant tables may be read **only through `own_<table>`**.
+- Lower-layer domain tables may be read only via their declared *exported key* columns, through their views.
+- `Home` tables are readable only by their owning domain; `Security` tables are accessible only through `SecurityTx` / `SecurityRead`.
+- `ATTACH`, `PRAGMA`, DDL statements, and unregistered SQL functions are unconditionally denied.
+
+This covers joins, subqueries, `UNION`s, `WITH` clauses, and bare `count(*)` uniformly: any query naming the underlying table directly fails to prepare. Because SQLite's authorizer does not report columns matched by `USING` or `NATURAL` joins and a CTE (`WITH own_<table> AS (...)`) can shadow a scoped view name, Arca additionally enforces a statement-name rule rejecting `NATURAL`/`USING` joins against tenant tables and forbidding CTE names that collide with `own_<table>` views (each defense tested independently). Because the view is a simple equality predicate, SQLite folds it into the query plan and uses the owner-prefixed primary key.
+
+**Composed write statements.** Domains never write raw `INSERT`, `UPDATE`, or `DELETE` SQL; they supply table, columns, and conditions, and Arca generates the full statement:
+
+| Shape | Clause added by Arca |
+|---|---|
+| `insert` | Prepends the owner column and bound scope value; listing the owner column manually is refused |
+| `update` | Wraps the predicate as `owner = scope AND (…)` and forbids updating the owner column |
+| `delete` | Wraps the predicate as `owner = scope AND (…)` |
+
+Because predicates and value expressions can contain subqueries, Arca prepares each fragment independently as a read query over `own_<table>` under the authorizer rules before composing the final statement.
+
+**Scoped full-text search.** Indexes declared with `search { … }` (§3.2) are maintained atomically by Arca in the same transaction as table writes, ensuring row purges also purge index entries. Index tables and FTS5 shadow tables are private to Arca and blocked from direct queries because FTS5 spans all tenants and ranks globally. A `search` statement specifies the index, search terms, and a query over `own_<table>`; Arca joins them so only rows belonging to the active scope return, and the global ranking score is used solely for ordering—never returned to callers.
+
+**Startup and test verification.** Every statement prepares both when the home opens and in sub-second domain unit tests via `arca::testkit::check::<D>()`. Any violation blocks opening and names the offending statement. The same check rejects:
+
+- Any tenant table whose primary key does not start with its owner column, or whose foreign key into another tenant table omits the owner column.
+- Any foreign key pointing upward across layers, or any `CASCADE` crossing domain boundaries.
+- Any table missing its domain prefix or `STRICT`.
+
+`testkit::check::<D>()` then executes every query against a seeded database containing two athanors and two shared threads with otherwise identical rows, failing if any query leaks a row across scopes. This catches bugs in Arca's view definitions as well as domain SQL.
+
+**What Arca does not prove.** Scope enforcement does not verify that the caller is authorized to enter a given athanor; Sanctum re-verifies authorization inside the same transaction ([sanctum.md](sanctum.md) §4.2).
+
+### 4.4 The outbox and the signals
+
+Cross-domain notifications use one of two mechanisms based on a single rule: **would system state break if the process crashed before the other component heard?**
+
+| Property | Outbox record | Signal |
+|---|---|---|
+| Purpose | A durable reaction that must happen | Notifying a reader to re-query |
+| Representation | Database row committed atomically with its cause | In-memory counter: this head advanced |
+| Crash behavior | Never lost | Always lost, safely: the reader queries current rows when it reconnects |
+| Consumer requirement | Named consumer with its own durable cursor | None |
+
+**Closed build-time registry.** A record kind with no registered consumer fails to build, and a consumer subscribing to an unemitted kind fails to build. `cyfrd` validates both sides from each domain's `ConsumerSpec`.
+
+**Durable outbox records.** The table below is the complete catalog of all 18 durable outbox record kinds. Each domain spec describes its internal handler; this table pins who must react:
+
+| Kind | Committed when | Consumers and required actions |
+|---|---|---|
+| `sanctum.athanor.made` | A person is admitted | `compendium.fill` stores and activates the seed entries · `aqua.fill` seeds the soul, rules, and scrolls · `opus.usage` writes down whose athanor it is, so its work is counted |
+| `sanctum.athanor.follow` | Startup detects a newer shipped release for an existing live athanor | `compendium.fill` advances release-following seed entries (exiting `78` if a shipped version's bytes/WIT mutated in place) · `aqua.fill` updates unmodified shipped soul/scrolls and retires dropped scrolls |
+| `sanctum.athanor.purging` | Erasure of an archived athanor begins | `compendium.purge`, `opus.purge`, `canvas.purge`, `aqua.purge`, and `aqua.memory.purge` each delete all of their rows in that scope using a `PurgeCap` · `sanctum.purge` waits until all five pass the record, then deletes its own rows and the athanor last |
+| `sanctum.shared_thread.purging` | Erasure of a shared thread with no remaining members begins | `opus.purge`, `canvas.purge`, `aqua.purge`, and `aqua.memory.purge` do the same for that shared thread, where Compendium keeps nothing · `sanctum.purge` waits until all four pass the record, then deletes its own rows and the thread last |
+| `sanctum.standing.changed` | A person's home standing or delegated standing is suspended, re-enabled, or revoked | `opus.standing` stops runs and sessions authorized by it · `opus.trigger` deletes the schedule, webhook, or feed of a standing revoked for good · `aqua.standing` stops affected turns |
+| `sanctum.seat.changed` | A seat in a shared thread is granted or removed | `aqua.seat` ends that person's turns in the thread · `opus.offer` closes open file offers between people who no longer share a thread |
+| `sanctum.card.settled` | A card is settled, expires, or is withdrawn | `opus.card` resumes or ends the waiting attempt · `aqua.card` resumes the waiting turn, or starts one for a left card |
+| `compendium.entry.activated` | Another entry version becomes active | `sanctum.entry` withdraws open cards and drops standing answers issued under another digest |
+| `compendium.entry.removed` | An entry is removed from an athanor | `sanctum.entry` performs the same cleanup for every digest of that entry · `opus.entry` suspends schedules, webhooks, and feeds running it |
+| `compendium.build.ended` | A build order terminates | `aqua.work` delivers the outcome to the waiting turn |
+| `opus.run.ended` | A run settles | `sanctum.run` withdraws its open cards and drops unreferenced envelope revisions · `opus.feed` keeps what a feed's run returned · `aqua.work` delivers the outcome to the waiting turn · `aqua.memory` captures it · `aqua.memory.publish` publishes it |
+| `opus.session.ended` | A program session ends | `sanctum.run` cleans up as above |
+| `opus.schedule.fired` | A schedule bound to a thread fires (a schedule bound to a reagent starts its run directly and emits nothing) | `aqua.wake` posts the note and starts the turn |
+| `opus.webhook.received` | A webhook bound to a thread receives a delivery | `aqua.wake` posts the note and starts the turn |
+| `canvas.acted` | On an own thread's canvas, a person presses a button, sends a form, or moves a slider or toggle that tells (an act on a shared canvas emits no record) | `aqua.wake` takes what was done, posts it as a home note, and starts the turn |
+| `aqua.message.posted` | A message commits | `aqua.memory` captures it · `aqua.memory.publish` publishes it |
+| `aqua.turn.ended` | A turn reaches a terminal state | `sanctum.run` withdraws its open cards · `aqua.memory` captures it · `aqua.memory.publish` publishes it |
+| `sanctum.authority.reduced` *(Not built yet)* | A commit removes or narrows authority | `sanctum.witness` records the reduction outside the database (§4.9) |
+
+**Build-time outbox completeness.** `cyfrd` enforces the complete closed outbox graph at build time against every domain's `ConsumerSpec`: every emitted record kind must have its registered consumers, and every consumer subscription must match an emitted kind. Any unconsumed record or unemitted subscription fails the build.
+
+**In-memory signals.** Streams, UI pages, and chat bridges watch 13 dedicated head counters—`sanctum.athanor.changed`, `sanctum.shared_thread.changed`, `sanctum.share.changed`, `sanctum.vault.changed`, `sanctum.card.raised`, `sanctum.notice`, `compendium.entry.published`, `opus.run.started`, `opus.run.events`, `opus.offer.changed`, `opus.schedule.changed`, `canvas.changed`, and `aqua.card.changed`—plus the head counter for every outbox record kind listed above.
+
+**Synchronous same-transaction effects.** Effects that must occur atomically with their cause execute directly in the same transaction via a call to the lower-layer owner rather than through the outbox or signals: removing an entry ends its shares, and ending a turn stops its runs.
+
+**Emissary offsets.** Emissary owns rows (chat-platform offsets keyed by a channel standing, holding no content) and consumes no outbox records; it deletes stale offset rows whenever it observes that their standing is gone.
+
+**Delivery and purge rules:**
+
+- **Atomic emission.** `emit` writes inside the caller's transaction so the record commits atomically with its cause. Outbox rows are immutable once written, and payloads carry IDs and revisions—never user content.
+- **Consumer-owned cursors.** Each consumer stores its cursor in its own table and commits both its reaction and cursor advance in one transaction, giving each consumer effectively-once database semantics even under retries. External side effects commit their intent with the cursor and execute afterward.
+- **Ordered retry and parking.** Consumers process records strictly in `seq` order and retry failures with backoff. After 10 consecutive failures, the consumer moves the record into its own `parked` table, advances its cursor, and raises a home notice so one poisoned record cannot silently stall the queue.
+- **Blind, seatless purges.** Because purges run after the last member has left, no caller seat exists and purge consumers must not inspect deleted data. Inside each purge transaction, Sanctum verifies the scope's state is `purging` and mints a `PurgeCap` ([sanctum.md](sanctum.md) §4.2). Through `PurgeTx::rows`, Arca deletes rows from every tenant table declared by the domain in foreign-key-safe order. The domain supplies no predicate, reads no data, and receives only `More` or `Done`. Purges run in bounded transaction batches and advance the cursor on the final batch; external artifacts (such as a user's disk in Locus) are deleted using the scope ID carried in the record.
+- **Purge barrier.** `sanctum.purge` treats a consumer as finished only when its cursor has passed the purge record and the record is not parked.
+- **Retention and pruning.** Arca prunes a record once every consumer for its kind has passed it and its age exceeds the 7-day retention window. Parked records are retained until resolved.
+- **Cursor-based catch-up.** Consumers starting, reconnecting, or lagging simply resume from their stored cursor without a separate replay protocol.
+
+### 4.5 Blobs
+
+**Stored bytes and holder claims are modeled separately.** Bytes live as one immutable object per `(scope, digest)`, while each `blobs` row represents one holder's claim (`held_by`: message, file, offer, canvas asset, or entry version) and billing account (`charged_to`):
+
+```
+ stage ──► staged ──publish (in the holder's transaction)──► live ──release──► dropping ──► row gone
+              └── the opening that staged it has ended ──────────────────────────┘
+                                             the object goes when its last row does
+```
+
+- **Atomic content-addressed writes.** Bytes are hashed while streaming to a temporary file, fsynced, and renamed to `blobs/<scope>/<digest>`. If the object already exists in that scope, the bytes are not rewritten, while the new holder still receives its own `blobs` row.
+- **Reading by piece.** `stage` hashes each piece of 131,072 bytes as it hashes the whole, and `blobs` keeps that list beside the digest. `Blobs::piece` reads one piece from disk, holds it to its own hash, and returns it; the last piece is what is left. Nothing else is read or hashed, so a 20 MB model read to the end is 153 pieces and 20 MB of reading. A piece whose bytes changed on disk is `Corrupt`, a blob nobody holds any more is `NotFound`, and an index past the last piece is `InvalidArgument`. Neither `piece` nor `read` decides anything about people: whoever opened the row that names the blob held the right to it.
+- **Independent billing per holder.** Two participants offering identical files in a shared thread create two holder rows—`(thread, digest, offer A)` charged to the first member and `(thread, digest, offer B)` charged to the second. Settling offer A releases only A's row and charge while leaving B's offer intact; the underlying object is deleted only when the final holder row is released.
+- **Transactional lifecycle.** `publish_blob` transitions a holder row to `live` inside the transaction storing the domain reference, and `release_blob` drops it inside the transaction removing that reference.
+- **Schema-driven garbage collection.** The collector deletes objects with no remaining `blobs` rows and rows whose declaring domain column no longer references them, deriving holder columns strictly from `domain!` declarations.
+- **Up-front space reservation.** `stage` reserves bytes in `storage_reserve.held_bytes` first so two concurrent large uploads cannot both pass space checks for space that fits only one.
+- **S3 storage *(Not built yet)*.** On S3, `stage` writes directly under the final object key while the SQLite `blobs` table remains the sole source of truth for liveness; unreferenced objects are swept after one day, and `piece` is one ranged request. Local disk staging is implemented today.
+- **Scope vs. payer.** The scope governs who can read the bytes; the payer (`charged_to`) is the owning athanor for personal scopes, or the contributing member's athanor for shared threads. An offered file snapshot lives in the shared thread's scope and charges the sender; the accepted copy lives in the recipient's athanor and charges the recipient.
+- **Quota accounting.** `Quota` (implemented by Sanctum) evaluates the payer's usage before the first byte is accepted by summing that payer's `blobs` rows. Callers that temporarily hold two copies reserve both upfront and receive a single `Charge` token so the second write cannot fail mid-operation. Absent quotas mean unlimited only where the limit type explicitly allows it; zero means no allowance.
+
+### 4.6 The storage reserve
+
+Arca maintains a preallocated reserve file on each filesystem root so authority reductions can still commit even when disk space is exhausted:
+
+| State | Entry condition | Gate admits |
+|---|---|---|
+| `Ok` | Every root has at least `mark_bytes` free and the reserve file is intact | All operations |
+| `Depleted` | Any root drops below `mark_bytes`, a statfs reading fails, or the reserve file is missing | Reads and operations that only reduce authority |
+
+- **Trip before release.** The depletion latch flips to `Depleted` before the reserve file is deleted so the reclaimed disk space is available strictly for revocation commits and their WAL growth.
+- **Hysteresis against flapping.** Returning to `Ok` requires `mark_bytes` **plus** the reserve size so reclaimed space never falsely looks like healthy headroom.
+- **In-memory latch.** The latch is computed at startup and refreshed every 5 s in memory. `storage_reserve` stores thresholds and staged byte promises, never the latch itself, because the exact moment the latch flips is when database writes may begin failing.
+- **Exempt operations.** Lease renewals, revocations, shutdown writes, and declared restore transitions (which only reduce authority) bypass the depletion latch.
+- **Card settlement rules.** `system.settle` is judged by verdict and card: *deny* and *cancel* are always admitted, *allow* and *approve* are rejected while depleted, and a confirmation signature is admitted only if the underlying operation itself has `reduces_authority: true`.
+- **No false revocations.** If a revocation still fails to commit despite the reserve, CYFR returns an error; it never reports a right as revoked unless the revocation committed durably.
+
+### 4.7 Migrations
+
+Schema evolution is strictly forward-only and verified by digest at every opening:
+
+- Each domain embeds ordered `migrations/NNNN_name.sql` files at build time. Arca applies pending migrations after acquiring the lease and before opening the Gate, domain by domain in layer order, committing each migration atomically with its `migrations` row.
+- Any recorded migration whose digest mismatches the current release refuses startup, as does any recorded migration number unknown to this release (preventing an older binary from opening a newer database).
+- Migrations never roll backward; recovering from a faulty release restores the pre-update snapshot taken by `cyfr update`.
+- Migrations contain SQL only. Any schema change requiring decryption, network calls, or runtime exceeding its declared budget indicates a flawed design.
+- Shipped migrations are immutable.
+
+### 4.8 Opening
+
+`Store::open` executes a fixed startup sequence so rollback detection runs before any write touches the database:
+
+```
+ open the file, take the OS lock → read the row → below the floor, no marker: refuse, nothing written
+   → take the lease, raise the generation (commit) → run migrations
+   → integrity check of Arca's own tables → derive the reserve latch → Opening
+```
+
+`Store::open` receives the external generation floor and returns `FileStanding` (`Fresh`, `Continued`, or `RestoreDeclared` when a restore marker is present). For `RestoreDeclared`, `cyfrd` executes Sanctum's restore transition before the Gate opens ([cyfr-host.md](cyfr-host.md) §4.2). A lease row below the floor with no restore marker returns `OpenError::RolledBack` **before writing anything**, because acquiring the lease would advance the generation past the floor and hide the rollback on the next attempt. Arca detects and reports rollback; it never alters anyone's rights itself.
+
+**Rollback detection coverage.** Teller's floor records opening generations, which change at startup. The external rollback witness *(Not built yet)* (§4.9) adds coverage for acknowledged authority reductions:
+
+| Restored state (without a declared restore) | Hosted | Self-hosted |
+|---|---|---|
+| Database alone, from before the last opening | Refused | Refused |
+| Database alone, from earlier in the same opening, before an **acknowledged** reduction | Refused | Refused |
+| Database alone, from earlier in the same opening, before an **unacknowledged** reduction | **Not seen**: the record of it rolls back too | **Not seen** |
+| Database and Teller's folder, from before the last opening | Refused: the witness records every opening's generation | **Not seen** |
+| Database and Teller's folder, from the same opening, before an acknowledged reduction | Refused | **Not seen** |
+| Anything, when no authority was reduced since and no new opening occurred | Not seen (and nothing is revived) | Not seen (and nothing is revived) |
+| Everything, including the witness | Not seen | Not seen |
+
+A *reduction* is any commit that takes authority away. Verification tests cover every row of this table—including the **Not seen** rows—so later changes never assume guarantees that do not exist.
+
+### 4.9 The witness *(Not built yet)*
+
+The rollback witness stores two monotonically non-decreasing numbers per home: the highest opening **generation** and the highest acknowledged **`authority_rev`** (a `server_meta` counter incremented inside every authority-reduction commit):
+
+- **Every opening.** Before acquiring the lease, the home reads both numbers from the witness and refuses startup without writing if the file trails either value. Otherwise it takes the lease at `max(own, floor, witness) + 1`, reports `(generation, authority_rev)`, and waits for acknowledgment **before the Gate opens**, ensuring the witness tracks every opening independently of reductions.
+- **Every reduction.** Each authority-reduction commit emits `sanctum.authority.reduced`. `sanctum.witness` (a standard outbox consumer) sends the pair to the witness, which durably stores the maximum of each value and acknowledges; the consumer advances its cursor only after receiving that acknowledgment.
+- **Acknowledgment boundary.** Between a reduction's local commit and the witness's acknowledgment (normally milliseconds), the reduction is active locally but not yet protected against rollback.
+- **Crash recovery of pending reductions.** If the home crashes before acknowledgment, the file's `authority_rev` exceeds the witness's stored value. This is not a rollback: the next opening reports the higher `authority_rev` and waits for acknowledgment before opening the Gate, leaving nothing pending when service resumes; `sanctum.witness` then skips already-covered records.
+- **Declared restores.** A declared restore advances both counters past all prior values: the lease takes `max(own, floor, witness) + 1` for `generation`, and the restore transaction sets `authority_rev` to `max(own, witness) + 1`. Startup reports both and waits for acknowledgment so the restored database is accepted going forward while any older snapshot is refused.
+- **User visibility and availability.** A revocation is *done* at local commit and *protected against rollback* upon witness acknowledgment. If the witness becomes unreachable while the home is running, CYFR raises a home notice without blocking revocations. If the witness is unreachable during startup, opening waits and then exits `75`.
+
+The witness implementation depends on how the home is deployed:
+
+| Installation | Witness backend |
+|---|---|
+| Hosted | `cyfr-hostd`, backed by its own database over `witness.sock` ([enterprise.md](enterprise.md) §4.8) |
+| Self-hosted | Teller's folder via `hello`, which already tracks every opening's generation; self-hosted deployments have no off-host store to detect both folders being restored simultaneously, and state that limit explicitly |
+
+### 4.10 The claim *(Not built yet)*
+
+**No replicated home opens without first claiming its generation in shared object storage.** Two copies of a SQLite file share no lease row, so the local lease alone cannot stop two nodes from opening the same home concurrently. The claim is a single record in shared object storage reachable by both nodes:
+
+```
+ { generation, owner, offered_to?, standby? }
+```
+
+**Conditional, node-restricted updates.** Every claim update is a single conditional write naming the observed `expected_predecessor_generation` and object version, succeeding only if the record has not changed. Moreover, **only the node currently named by the record (`eligible_owner_node`) may write a transition**: having storage access or knowing the current generation is never sufficient, and arbitrary generation jumps are disallowed:
+
+| Transition | Eligible node | Resulting write |
+|---|---|---|
+| **Open** | `owner` (while `offered_to` is unset) | `generation + 1` |
+| **Offer** the home to another node | `owner`, after draining and shipping its final WAL segment | `offered_to = target` (the previous owner can no longer open, and the transfer is irreversible) |
+| **Accept** | `offered_to` | `owner = target`, `generation + 1`, `offered_to` cleared |
+| **Take over** | `standby`, while `offered_to` is unset and the last acknowledged segment is older than the ship deadline plus margin | `owner = standby`, `generation + 1` |
+
+- **Fencing returning nodes.** A returning node discovers loss of ownership on read: because the claim no longer names it, no transition is permitted regardless of its local file's generation. It opens nothing and exits `76` ([cyfr-host.md](cyfr-host.md) §3.3).
+- **Claim before local writes.** The claim is acquired before the SQLite lease and before any local write. Unreachable object storage is never treated as a won claim; startup exits `75`.
+- **Stamped replication artifacts.** Every shipped WAL segment and blob carries the claim's `generation` and `owner`, so a partitioned former owner cannot inject data.
+- **Liveness bound.** Holding a claim does not permit indefinite unacknowledged serving: if shipped segments remain unacknowledged past the ship deadline, the active home terminates its opening before a standby may take over.
+
+Transfer payloads and the prerequisites a node must hold before accepting or taking over (database file, Teller's folder, and witness counters) are specified in [enterprise.md](enterprise.md) §4.8.
+
+### 4.11 Edge cases
+
+Arca specifies deterministic handling for clock shifts, crashes, disk exhaustion, and transaction faults:
+
+| Case | Behavior |
+|---|---|
+| Laptop suspended past lease expiry | `CLOCK_BOOTTIME` advances, local belief expires, the next write fails with `NotOwner`, and the process exits for restart |
+| Wall clock stepped backward | Same-boot comparisons rely on `CLOCK_BOOTTIME`; across reboots, wall expiry applies and the OS lock proves dead holders on the same host |
+| Crash between blob rename and `blobs` row commit | Leaves an unreferenced object that the collector sweeps |
+| Crash between commit and post-commit signal | Outbox consumers recover from their cursors; readers query current rows on reconnect |
+| Disk full during a normal write | Transaction rolls back, caller receives `Unavailable`, and the reserve latch trips on the next check |
+| Write closure panics | Writer catches the panic, rolls back, returns `Internal`, and increments a counter; a second panic in the same statement within one minute terminates the process |
+| Athanor erased while its user's messages and drawings stand in a shared thread | Everything placed in the shared thread remains; it belonged to the thread's scope from the moment it was placed |
+
+## 5. Security rules
+
+Arca enforces seven security invariants across its Rust API and filesystem layout:
+
+1. `WriteTx`, `AthanorTx`, `SharedTx`, `SecurityTx`, `AthanorGrant`, `SeatCheck`, and `SecurityCap` expose no public constructors and never implement `Clone`, `Default`, or `Deserialize`. Both `mint` functions require `&SecurityCap`.
+2. `SecurityCap` is constructed once per process and moved by `cyfrd` directly into Sanctum's constructor; a second instance cannot exist.
+3. No public API returns a raw SQLite connection, raw SQL statement, or raw table name.
+4. All SQL text is a compile-time constant; there is no API constructing a `Query` or `Change` from a runtime `String`.
+5. Errors include the static statement name and SQLite error code, never bound parameter values.
+6. The database file, blobs, and reserve file have mode `0600` inside directories of mode `0700` owned by the home's UID. Opening refuses any directory readable by another user.
+7. Ciphertext columns are opaque bytes to Arca; the crate holds no keys and has no decryption code paths.
+
+Key persistence threats and their structural mitigations:
+
+| Threat | Mitigation |
+|---|---|
+| A paused process wakes and overwrites its successor | Lease verified inside every `WriteTx` |
+| A domain bug reads another person's athanor in a join or subquery | Tenant tables are accessible only through scope-filtered `own_<table>` views |
+| A removed member continues reading or writing a shared thread | `SeatCheck` is lifetime-branded to the single transaction or read snapshot that minted it |
+| A domain queries security tables | SQLite authorizer blocks access, and `SecurityCap` is unreachable |
+| SQL injection | Compile-time constant SQL and bound parameters exclusively |
+| Rollback to an older database snapshot | Refused below the generation floor within the guarantees of §4.8 |
+
+## 6. Testing and speed budget
+
+Arca's verification suite spans sub-second pure unit tests through multi-process crash testing:
+
+| Check | Budget | Execution |
+|---|---|---|
+| Unit tests: lease, storage reserve, and collector rules | < 1 s | Pure functions over a fake clock; no files |
+| `cargo nextest run -p arca` | < 10 s | Isolated in-memory and temporary-file databases per test |
+| Compile-fail (`trybuild`) | Included in crate handoff | Constructing `WriteTx` externally; escaping `AthanorTx`, `SeatCheck`, or `AthanorGrant` from its closure; reusing either witness across concurrent transactions (including a read inside a write); executing an Aqua statement from Opus; opening `SecurityTx` without `SecurityCap` |
+| Property tests | Included in crate handoff | `proptest` over the pure lease model verifying that every interleaving of take, renew, release, suspend, and write permits at most one active writer |
+| Crash tests | Subsystem, < 60 s | Child process killed at every write point, reopened, and checked against every §4 invariant |
+| `testkit::check::<D>()` | < 1 s per domain | Prepares every statement under §4.3 rules, then runs every query across two athanors and two shared threads in each domain's own tests |
+| Arca scoping regression cases | < 1 s | Planted invalid statements that must fail preparation: bare tenant tables in joins, subqueries, `UNION`, `WITH`, `count(*)`, `UPDATE` predicates, `UPDATE` value expressions, and direct FTS5 index queries |
+| Blob piece tests | < 1 s | The pieces of a blob join to its whole; a byte changed on disk fails its own piece and no other; a released blob and an index past the end are refused; reading every piece reads each byte once |
+| Purge tests | < 1 s | Verifies `PurgeTx` deletes all rows of a target scope across all declared tables without touching other scopes, and that `check` catches undeclared tables |
+
+**CI lane:** kernel fortress. Arca is path-gated: any change here runs every domain's `testkit` check and the crash suite before merge.
+
+## 7. Test doubles and integration contracts
+
+Every domain crate compiles against Arca's stable public surface (§3.1–§3.2) and tests against `arca::testkit`:
+
+- **Stable API boundary.** The types of §3.1 and macros of §3.2 isolate domains from storage engine internals; signature changes to this boundary are workspace-wide contract changes.
+- **Built-in `arca::testkit`.** Provides an in-memory SQLite `Store` enforcing the same statement ownership and scope isolation as production: `testkit::store::<(AquaTables, …)>()` returns a migrated in-memory `Store` in under 5 ms; `testkit::athanor(tx)` and `testkit::seated(tx, thread, person)` mint test witnesses; `testkit::clock()` exposes a controllable test clock; and `testkit::check::<D>()` validates domain schemas and statements.
+- **Release guard.** `testkit` lives behind a Cargo feature that `cyfrd`'s release build refuses to enable.

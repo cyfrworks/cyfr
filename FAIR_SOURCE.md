@@ -15,14 +15,13 @@ differs from the license texts, the license texts control.
 
 | Where | License | What it holds |
 |-------|---------|---------------|
-| `apps/enterprise/**` | FSL-1.1-Apache-2.0 | The hosting application: the index of the CYFRs one machine serves, opening one on its first request or its next due time, closing it when idle, and the operator's functions for creating and removing a CYFR. |
 | `enterprise/**` | FSL-1.1-Apache-2.0 | The hosting daemon, `cyfr-hostd`: many CYFRs on one machine, each a process, users and folders of its own, woken by a request for its name and closed when it is quiet. |
-| CYFR's own code and documentation everywhere else | Apache-2.0 | The CYFR core and everything around it: `apps/prima`, `apps/arca`, `apps/sanctum` (authentication, tenancy, policy, the vault, audit and the gate), `apps/cyfr`, `apps/locus`, `apps/codex`, the web UIs, the seed entries, scripts and docs. |
+| CYFR's own code and documentation everywhere else | Apache-2.0 | The CYFR core and everything around it: `crates` (among them `crates/sanctum`: authentication, tenancy, policy, the vault, audit and the gate), `apps/locus`, `apps/codex`, `apps/prism`, `contracts`, `wit`, the web UIs in `web`, the seed entries, scripts and docs. |
 
 The rule is the directory: CYFR's own code and documentation under
-`apps/enterprise/` and under `enterprise/` is FSL-1.1-Apache-2.0, and
+`enterprise/` is FSL-1.1-Apache-2.0, and
 everywhere else it is Apache-2.0. Nothing under Apache-2.0 depends on
-either. The ordinary CYFR release (`cyfr`) and the public images are built
+it. The ordinary CYFR release (`cyfr`) and the public images are built
 from the core and carry none of the hosting application or the daemon; the
 `cyfr_enterprise` release carries the core and the hosting application, with
 both licences' notices. No release carries the daemon. The source files the

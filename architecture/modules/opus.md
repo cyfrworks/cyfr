@@ -1,0 +1,365 @@
+# Opus: runs, programs, and Locus
+
+> **Path:** `crates/opus` · **Layer:** L2 domain · **Language:** Rust · **CI lane:** `kernel-fortress.yml`
+>
+> **Related:** [README](../README.md) · [Architecture](../ARCHITECTURE.md) · [Security](../SECURITY.md) · [Verification](../VERIFICATION.md) · [Compendium](compendium.md) · [Sanctum](sanctum.md) · [Teller](teller.md) · [Arca](arca.md) · [Aqua](aqua.md) · [Canvas](canvas.md)
+
+## 1. Purpose and non-goals
+
+Opus owns execution: every reagent run, every program session, and every background trigger that starts work when no person is present.
+
+**Owns**
+
+- Run admission, attempts, outcomes, budgets, holds, and every decision required by a guest's host call.
+- Schedules, webhooks, feeds, and external tool servers through a single MCP client.
+- Programs, their sessions, and their kept folders.
+- Files: each person's file tree, a file as it stands at one revision, what a picture is before a turn sees it, and every file offer from snapshot to landed copy (§4.13).
+- `opus::locus`, the only code in `cyfrd` that speaks a Locus wire protocol, and the usage record.
+
+**Never owns**
+
+- **Authorization.** The Gate, seats, standings, and standing answers belong to [Sanctum](sanctum.md).
+- **System cards.** `sanctum::cards` alone raises, stores, formats, streams, and settles every system card. Opus requests a card, parks the attempt, and resumes when it settles.
+- **Credential material.** Only [Teller](teller.md) decrypts credentials; Opus issues orders through `sanctum::Custody`.
+- **Entries, turns, or isolation.** Entries belong to [Compendium](compendium.md), turns belong to [Aqua](aqua.md) (which Opus never calls), and runtime isolation belongs to Locus.
+- **Shared threads.** Nothing executes inside a shared thread; the only Opus state stored there is an open file offer.
+
+## 2. Layer, language, binary, and dependency rules
+
+Opus sits in the L2 domain layer, linked into `cyfrd` with no direct access to Aqua, Emissary, Teller, or any WASM engine:
+
+| Property | Value |
+|---|---|
+| Layer | L2 domain |
+| Language | Rust |
+| Path | `crates/opus` |
+| Binary | Linked into `cyfrd` |
+| CI lane | `kernel-fortress.yml` |
+| May depend on | `compendium`, `sanctum`, `arca`, `prima` |
+| Must not depend on | `aqua-core`, `aqua`, `aqua-memory`, `canvas`, `emissary`, `cyfrd`, `teller` (reached only through `sanctum::Custody`), any WASM engine |
+| Posture | `#![forbid(unsafe_code)]` |
+
+Module visibility enforces three internal rings:
+
+```
+opus::core     pure: state machines, budgets, schedule times. No I/O, no clock
+opus::locus    the wires: worker, host API, builds, backends, brain, browser framing. No table
+opus::{runs, host, builds, schedules, webhooks, feeds, toolservers, programs, files, usage}   drivers: commit, then act
+```
+
+`opus::locus` is `pub(crate)`. Inside it, every call routes through a single trait, `LocusRouter`, which resolves the endpoint and per-home credential for `(athanor, workload_kind)`—supporting a node-shared Locus *(Not built yet)*, a hoster's KVM cluster *(Not built yet)*, or a user-supplied endpoint over a pinned or Tailscale transport without modifying any other crate.
+
+## 3. Public contracts and owned state
+
+### 3.1 Facade
+
+Opus exposes facade structs for runs, webhooks, files, background triggers, programs, and usage:
+
+```rust
+pub struct Runs;
+impl Runs {
+    pub async fn start(&self, op: Admitted<RunStart>) -> Result<RunId, Refusal>;
+    pub async fn stop(&self, op: Admitted<RunStop>) -> Result<Stopped, Refusal>;
+    pub fn get(&self, tx: &AthanorTx, id: RunId) -> Result<Option<RunView>, Refusal>;   // includes committed outcome summary and read_scopes (used by aqua.memory on opus.run.ended)
+    pub fn events(&self, tx: &AthanorTx, id: RunId, after: Seq) -> Result<Vec<RunEvent>, Refusal>;
+}
+pub struct Webhooks;
+impl Webhooks {
+    pub async fn receive(&self, slug: &Slug, raw_body: Bytes, signature: Presented, delivery: DeliveryId)
+        -> Result<Received, Refusal>;          // Received::New | Received::Already
+}
+pub struct Files;      // the tree, and offers: offer, accept, decline, withdraw (§4.13)
+impl Files {
+    /// One file as it stands at `seen`, inside the caller's transaction. The grant is the authority: no `Admitted<FileRead>`.
+    pub fn at(&self, rows: &AthanorRead<'_, '_>, path: &str, seen: Revision) -> Result<FileAt, Refusal>;
+    /// What a picture is, for the turn that is about to be shown it. Never its bytes.
+    pub async fn look(&self, op: Admitted<FileLook>) -> Result<FileLookAnswer, Refusal>;
+}
+pub struct FileAt { pub blob: BlobRef, pub revision: Revision, pub size: u64, pub drew_on: ScopeSet }
+pub struct Schedules;  pub struct Feeds;  pub struct ToolServers;  pub struct Programs;  pub struct Usage;
+```
+
+Any driver that spawns a background task accepts `&dyn prima::task::Tasks`; nothing in Opus names `cyfrd`'s `Scope`.
+
+Opus owns eight operation families, one file each in `contracts/catalog/` ([contracts.md](contracts.md) §2): `run.yaml` (start, stop, get, list, events), `schedule.yaml`, `webhook.yaml`, `feed.yaml`, `program.yaml`, `toolserver.yaml`, `file.yaml` (list, read, look, write, move, delete, offer, offers, accept, decline, withdraw), and `usage.yaml`. All eight set `cli: true`, which gives the command line their operations on the `external` plane. `file.look` is on the `turn` plane alone, so no command offers it. The `build` family belongs to Compendium; Opus only executes its build orders (§4.12).
+
+### 3.2 Ports
+
+Opus integrates with Aqua, Compendium, Sanctum, and Arca through four ports:
+
+| Port | Direction | Purpose |
+|---|---|---|
+| `opus::PackSource` | Opus declares, Aqua implements | Returns the read-only packs a program session mounts, read through the transaction and `AthanorGrant` that Opus supplies; the adapter holds no store of its own |
+| `compendium::BuildRunner` | Opus implements | Executes a build order on Locus's builds role |
+| `sanctum::ToolProxy` | Opus implements | Resolves tools from an external tool server during admission |
+| `arca::ConsumerSpec` | Opus implements | Declares Opus's outbox consumers and their cursors |
+
+Each port is held as `Arc<dyn …>`, so async methods return boxed futures to stay object-safe. `PackSource` is synchronous so it executes directly inside Opus's read transaction:
+
+```rust
+pub trait PackSource: Send + Sync {
+    /// Synchronous, inside the read transaction Opus holds. `grant` is Arca's `AthanorGrant<'x>` for the
+    /// session's person, bound to that same transaction; a bare person id opens nothing.
+    fn packs<'x>(&self, tx: &arca::ReadTx<'x>, grant: &arca::AthanorGrant<'x>) -> Result<Vec<PackMount>, Refusal>;
+}
+```
+
+### 3.3 Tables
+
+Opus registers its tables with `arca::domain!` under the `opus_` prefix, with migrations in `crates/opus/migrations/`. Each table has exactly one Arca scope—`Athanor`, keyed by `athanor_id` first, unless marked otherwise:
+
+| Table | Holds |
+|---|---|
+| `opus_runs` | Entry version, manifest digest, function, origin, principal, `started_by`, parent, root, state (including any card it waits on), `read_scopes`, outcome |
+| `opus_attempts` | `(run, generation)`, member, state, credential-holder flag, uncertain posts |
+| `opus_run_events` | `(run, seq)`: the run's masked, bounded event stream |
+| `opus_holds` | Budget holds owned by an open attempt or session |
+| `opus_schedules`, `opus_fires` | A schedule and its `standing_id`; unbroken spans of fired `due_at` timestamps so no time fires twice across clock steps |
+| `opus_webhooks`, `opus_deliveries` | A webhook and its `standing_id`; one unique row per `(webhook, delivery id)`, serving as the sole record of a delivery |
+| `opus_feeds` | A feed binding (grammar pinned by `feed.json`) and its `standing_id` |
+| `opus_tool_servers` | An external tool server connection, its tool-list digest, and its state |
+| `opus_programs`, `opus_sessions` | Program definitions; sessions with their generation, way, and kept folder ID |
+| `opus_files` | `(athanor_id, path)` → blob, size, digest, revision, and the `read_scopes` of whatever wrote it: the person's file tree under `data/` |
+| `opus_file_offers` (`Shared`) | `(shared_thread_id, offer)`: sender, recipient, name, size, original digest, snapshot blob, state, expiry |
+| `opus_file_receipts` | In the recipient's athanor: custody blob, state, chosen and issued path, completer claim |
+| `opus_usage` (`Home`) | Memory usage aggregated by person, kind, program name, and day |
+| `opus_outbox_cursors`, `opus_parked` (`Home`) | Consumer cursors and parked records |
+
+### 3.4 Events
+
+The canonical event list lives in [arca.md](arca.md) §4.4: a record goes into the outbox only when a named consumer with a cursor must react, while a change that only wakes a reader raises Arca's in-memory signal. Opus emits four outbox records:
+
+| Outbox record Opus emits | Consumers |
+|---|---|
+| `opus.run.ended` | `sanctum.run` withdraws its open cards; `opus.feed` keeps what a feed's run returned; `aqua.work` delivers the outcome to the waiting turn; `aqua.memory` captures it and `aqua.memory.publish` publishes it |
+| `opus.session.ended` | `sanctum.run` withdraws its open cards. A turn whose brain it was learns of the end from the session itself, not from this record ([aqua.md](aqua.md) §3.5) |
+| `opus.schedule.fired` | `aqua.wake` for schedules bound to a thread. Schedules bound to a reagent start their run in the same transaction and emit no outbox record |
+| `opus.webhook.received` | `aqua.wake` for webhooks bound to a thread. Webhooks bound to a reagent start their run in the same transaction and emit no outbox record |
+
+Signal-only notifications (not persisted in the outbox): `opus.run.started`, `opus.run.events`, `opus.offer.changed`, and program status changes.
+
+Opus runs eight outbox consumers:
+
+| Opus's consumer | Of | Reaction, committed with its cursor |
+|---|---|---|
+| `opus.card` | `sanctum.card.settled` | Resumes or terminates the parked attempt |
+| `opus.standing` | `sanctum.standing.changed` | Stops runs and sessions backed by the revoked or suspended standing |
+| `opus.trigger` | `sanctum.standing.changed` | Deletes what is kept of a schedule, webhook, or feed whose standing was revoked for good, a bounded number of rows at a time |
+| `opus.feed` | `opus.run.ended` | Keeps the result of a feed's latest completed run, when it fits the shape the feed declares |
+| `opus.usage` | `sanctum.athanor.made` | Writes down the new athanor and its person, so its work is counted from then on (§4.14) |
+| `opus.offer` | `sanctum.seat.changed` | Ends open file offers between people who no longer sit in the same thread |
+| `opus.entry` | `compendium.entry.removed` | Suspends schedules, webhooks, and feeds that invoke the removed entry |
+| `opus.purge` | `sanctum.athanor.purging`, `sanctum.shared_thread.purging` | Deletes every row and blob reference of the purged athanor—or a shared thread's offers, snapshots, and charge references—under Arca's `PurgeCap<'x>` for that scope: a deletion-only capability bound to the consumer's transaction that reads no content, writes nothing else, and requires no `SeatCheck`, so a shared thread with no seated members is still purged cleanly |
+
+## 4. Core mechanics and invariants
+
+### 4.1 Admission
+
+`Runs::start` accepts `Admitted<RunStart>` and nothing weaker. A single write transaction re-verifies the standing, resolves `compendium::Entries::runnable`, acquires budget holds, and inserts the run and its first attempt. Dispatch occurs only after the transaction commits.
+
+- **Single-person principal.** A run's principal is always one person in their own athanor—using their standing, vault, shares, and standing answers. Its system cards go to that person regardless of what triggered the run.
+- **Initiator tracking.** `started_by` records who initiated the run: the principal, a standing belonging to them, or a share's audience. A shared reagent executes as its owner under the owner's answers.
+- **Origin is informational.** `origin` (`interactive`, `programmatic`, `schedule`, `webhook`) is recorded for auditability and grants no authority.
+- **Shared-thread questions.** A question asked beside a shared thread executes as a run in the asker's own athanor.
+
+### 4.2 Run and attempt
+
+Runs and their attempts follow explicit state machines:
+
+```
+run      admitted ─► running ⇄ parked(card) ─► ended(completed | failed | stopped | lapsed | uncertain)
+
+attempt  assigned ─► attached ─► open ─► closed(complete | fail | exited | lost)
+```
+
+- **Generation fencing.** A run has at most one open attempt. Each attempt has a durable **generation** included in every host call and verified inside the transaction performing the effect; calls from an older generation receive `ended`.
+- **Activation fencing.** Every host call also names its **member** (the issuing activation). On startup, a new activation closes the previous activation's open attempts as `lost` before opening its Gate.
+- **Uncertain outcomes.** Every host call carries a retry class (`host_api.json`: `idempotent`, `keyed`, `outcome`, or `never`). After a crash, a `never` call's effect is recorded as unknown and is never retried silently.
+- **Settling.** `core::close` terminates a run's descendants and releases all holds inside the same transaction that commits the terminal outcome.
+
+### 4.3 Budgets
+
+Five distinct budget concepts map to five separate Prima types with no implicit conversion between them:
+
+| Meaning | Set by |
+|---|---|
+| Resource limit (`max_memory_bytes`, `timeout`) | The manifest's `caps.limits` |
+| Platform ceiling: the maximum any manifest may request | The release |
+| Capacity ceiling: concurrent work allowed on this machine | The operator |
+| Depth cap: maximum nesting depth for `invoke` | The release |
+| Invocation budget: children, tool calls, emits, four fetches, eight redirects, and one sleep | The root run |
+
+Holds are accounted against the root run, so child runs spend from their root run's budget.
+
+### 4.4 Host calls
+
+Every import in `wit/host.wit` arrives as a host API call on an open attempt:
+
+| Import | Host API calls | Opus decides | Card when uncovered |
+|---|---|---|---|
+| `http.send` | `egress_pin`, `take_rate` | Manifest egress, rate limit, and private-address policy; resolves and pins address | `Line`: address |
+| `http.send` with `connection` | `attached_fetch` | Same as above, then `Custody::send` | `Line`: credential at its address |
+| `storage.*` | `storage` | Manifest paths and actions; bytes routed through Arca | `Line`: path and act |
+| `secrets.get`, `secrets.token` | `secret_get`, `oauth_token` | Need or provider is declared and disclosable | `Line`: secret, per call |
+| `events.emit` | `push_deltas`, `report_events` | Payload size, emit budget, masking, and sequence numbering | None |
+| `ask.ask` | `question_ask`, `question_wait` | Action is listed in the manifest's `asks` | `Ask`, always |
+| `invoke.run` | `admit_child`, `release_child` | Declared dependency, depth cap, and budget; spawns child as its own run | The child's own |
+| `invoke.tool` | `tool_call` | Tool declared; admitted on the `run` plane | The tool's own |
+| `clock.sleep` | none | Enforced by the runner itself, one active sleep at a time | None |
+| lifecycle | `attach`, `renew`, `fetch_artifact`, `complete`, `fail`, `runner_exited`, `record_denial` | Fence and generation | None |
+
+Any call outside the manifest's declarations is refused without prompting and recorded.
+
+**Cards belong to Sanctum.** When no standing answer covers a guarded call, Opus asks `sanctum::cards` to raise a `Line` card (or an `Ask` card for `ask.ask`) with the call facts (attempt, call, manifest digest, and requested action) and parks the attempt on the returned card ID. Sanctum formats the card, streams it on `system.cards`, and settles it via `system.settle` after verifying the answering surface. Opus resumes on `sanctum.card.settled` and re-reads the answer inside the transaction that performs the call. An unwatched run terminates as `lapsed` at an uncovered line, while its card remains open.
+
+### 4.5 Egress
+
+- Opus resolves a hostname only after policy permits it, and pins the resolved IP address. Every HTTP redirect triggers a fresh policy check and a fresh address pin.
+- Resolved addresses are judged by Prima's single pure function, `net::judge`, exactly as specified in [prima.md](prima.md) §4 and [SECURITY.md](../SECURITY.md). Unspecified, loopback, link-local, multicast, broadcast, documentation, cloud metadata, and the home's own control-plane ranges are **always refused** before any allow rule: neither a manifest nor a person's answer can admit them. Private or unique-local addresses pass only when listed in the operator's policy (`CYFR_PRIVATE_EGRESS_TARGETS`); user approvals never widen that list.
+
+### 4.6 Credentials and masking
+
+Opus never holds a `Secret<T>`.
+
+- **Attached request.** Opus calls `Custody::send` with the vault entry, pinned address, and request. Teller verifies the destination, attaches the credential, sends the request, and streams back the masked response.
+- **Disclosure.** Opus commits the attempt's credential-holder flag first, then calls `Custody::disclose`. Teller returns the secret sealed for that attempt, and Opus relays it unopened.
+- **Credential-holder restriction.** Once an attempt becomes a credential holder, it may invoke no further reagents or tools.
+- **Masking.** A credential holder's emitted events and final result pass through Teller's mask stream before storage.
+- **Recipient-only sealing.** Teller seals disclosed secrets under a recipient key `cyfrd` cannot derive *(Not built yet)*.
+
+### 4.7 Reading across scopes
+
+A scope is either an athanor or a shared thread. Each run tracks `read_scopes` and inserts a scope before bytes from it reach the guest: a storage read adds its athanor, and a tool response or child run result adds every scope it drew on.
+
+- Writing into a shared thread whose seated members cannot all read every scope in `read_scopes` requires explicit consent first via Sanctum's `Line` card naming both. Both the principal's own athanor and another shared thread with different members count as such scopes.
+- The check is re-evaluated at the point of effect: the write commits as the principal under a `SharedTx<'_, 'x>` with the `Cleared<'x>` produced by `sanctum::Flow::clear` in that exact transaction over the live seat set. A lost seat refuses the write. **Someone who joined since the prior answer widens the audience, requiring a fresh prompt; someone who left only narrows it, requiring none** ([sanctum.md](sanctum.md) §4.11).
+- The underlying rule is a single pure function, `prima::flow::wider`, which `Flow::clear` applies to runs and turns alike. Child runs inherit their parent's `read_scopes`.
+
+### 4.8 Schedules, webhooks, and feeds
+
+Each trigger stores its own `standing_id` owned by its person (and no permissions of its own); [Sanctum](sanctum.md) owns the standing row. Each acts inside its person's athanor and stops when that trigger's standing is suspended or revoked (including when its person leaves or is denied, or on declared restore; disconnecting an unrelated chat channel does not kill schedules the person created). Opus cannot read Sanctum's tables directly; instead, it claims a fire or delivery only inside a transaction where Sanctum—taking Opus's `&WriteTx`—confirms the standing is live via `sanctum::Standings::hold(&tx, standing_id) -> Result<StandingLive, Refusal>` ([ARCHITECTURE.md](../ARCHITECTURE.md) §4.4). Suspending a standing therefore requires no writes to Opus's tables.
+
+- **Schedules.** `core::next_fire` is pure. Fires are tracked as unbroken `due_at` spans so no time fires twice across clock steps; a reagent target starts a run directly, while a thread target emits `opus.schedule.fired`. Missed fires collapse to one; scheduled times fire even while an earlier run of the same schedule is still active. `cyfrd` reports the earliest `due_at` so a hosted home can be woken on time ([enterprise.md](enterprise.md)). Live triggers are capped at 128 per person across schedules, webhooks, and feeds.
+- **Webhooks.** Opus alone owns delivery deduplication and receipt. Emissary reads the request body within its size bound and calls `Webhooks::receive` without keeping any delivery table. Opus verifies the MAC over the raw bytes through `sanctum::Custody` before opening a transaction, then runs one transaction containing `Standings::hold`, the `opus_deliveries` insert, and either the run start or `opus.webhook.received`. A repeated delivery ID trips the unique constraint, returns `Already`, and performs no side effect. Only headers listed in `wit/host.wit` are forwarded.
+- **After a restore.** Every standing starts suspended, so nothing fires and Opus notifies no one. The `RestoreChecklist` card belongs to Sanctum and is presented only to its subject.
+- **Feeds.** A feed binds a reagent function's output to a declared stream, governed by `feed.json`.
+
+### 4.9 Outside tool servers
+
+A single MCP client serves every external tool server, whether connected over a URL or via a program speaking MCP. Tools are exposed only after `ToolProxy` resolves them at admission. Authentication tokens live in the vault and are attached by Teller.
+
+### 4.10 Programs
+
+A program is a user-defined command in an athanor that runs inside Locus using one of four communication ways:
+
+| Way | Wire | Driver |
+|---|---|---|
+| Terminal | Backends session stream | none |
+| MCP | Opus's MCP client | none |
+| Brain | Brain wire 17 (`brain_wire.json`) | `cyfr-claude-code`, `cyfr-codex`, `cyfr-acp` (Antigravity, OpenCode, Cursor) |
+| Browser | `browser_frames.json` | `cyfr-browser` |
+
+The driver table lives in `apps/locus/keeper/internal/drivers/drivers.json`.
+
+- **Sessions.** Each session belongs to one person on their disk and carries a durable generation; calls from an older generation are refused. Program sessions resume across hibernated VMs based on the keeper's attestation of the same disk and snapshot *(Not built yet)*.
+- **Kept folders.** A kept folder belongs to the person inside Locus and is accessed by the control plane only for snapshot and restore; a program's own sign-in state lives there.
+- **Provider keys.** Program provider keys attach via Teller's `send` through the program driver so keys never enter the program sandbox *(Not built yet)*.
+- **Pictures.** A `BrainPost` is a list of blocks. A picture its turn looked at (§4.13) goes as `BrainBlock::File { media_type, bytes }`, after the text that names it and held to the same 128 KiB; the brain wire writes it as its `image` block.
+- **Packs.** A brain session mounts its person's packs read-only through `PackSource`, invoked with the read transaction and the `AthanorGrant` of the session's person.
+- **Questions and tools.** A program's internal prompts stay inside its container and never become system cards; any CYFR tool it invokes returns through the Gate on the `turn` plane.
+
+### 4.11 Locus wires
+
+`opus::locus` is the sole Locus wire implementation, verified against shared vector files read by both ends. For the runtime role, `opus::locus` dials Locus over a single authenticated stream per home with per-home credentials *(Not built yet)*, eliminating any inbound Host API listener and letting a hosting node's homes share one Locus ([ARCHITECTURE.md](../ARCHITECTURE.md) §5.7):
+
+| Role | Connection | Vectors |
+|---|---|---|
+| Runtime | Outbound per-home authenticated stream *(Not built yet)* | `worker_api.json`, `worker_auth.json`, `wire_json.json`, `instance_wire.json`, `authority_wire.json`, `locus_pool.json`, `locus_roles.json`, `host_api.json`, `guest_error.json` |
+| Builds | Client | `locus_builds.json` |
+| Backends | Client | `locus_backends.json`, `program_logins.json` |
+
+A home running without Locus starts normally and refuses `run`, `build`, and `program` operations.
+
+### 4.12 Builds
+
+Opus implements `compendium::BuildRunner`: Compendium owns the `build` family and its tables, while Opus owns the wire protocol.
+
+`run(order)` transmits the build order per `locus_builds.json` and returns either the artifact with its digest or the builds role's refusal. Compendium performs post-build verification. Build execution is replay-safe.
+
+### 4.13 Files and file offers
+
+`opus_files` stores a person's file tree under `data/`. User `file` operations and reagent `storage` calls operate on the same rows, with optimistic revision checks on every write and Arca quota checks before storing bytes. Each file keeps what whoever wrote it had read, and reading, copying, or looking at it from a run or turn adds that and its athanor to the reader's `read_scopes`.
+
+**One file at one revision.** `Files::at` is for a caller that copies a file elsewhere, such as Canvas bringing in a model. It is synchronous and reads through the `AthanorRead` of the caller's own transaction, so that grant is its whole authority. It returns the blob, revision, size, and what the file drew on; the caller reads the bytes from Arca outside the transaction. A file at another revision is refused as `stale`, and one that is not there as `not_found`. It pins nothing: a caller asks again in the transaction that commits its copy.
+
+**Looking at a picture.** `file.look {path, seen?}` tells a turn what a picture is before its brain is shown it: `{revision, blob, media_type, size, width, height}`.
+
+- It is a `read` on the `turn` plane alone, with `turn_approval: none`.
+- It takes a PNG, JPEG, or WebP of at most 128 KiB and 2,048 pixels an edge, decided from the header; anything else is refused. `cyfrd` decodes no pixel.
+- With `seen`, a file at another revision is refused as `stale`.
+- It answers with no bytes. Aqua reads those as it asks its brain, at most one picture a request, as `prima::model::Block::Image` for a model reagent or `BrainBlock::File` for a program ([aqua.md](aqua.md) §4.11).
+
+**A file reaches another person only through an offer they explicitly accept.** An offer is not a system card; it is a user-visible fact displayed on the Files pages ([sanctum.md](sanctum.md) §4.10):
+
+```
+ offer ──► offered ──accept──► accepted      receipt: received ─► published ─► completed
+              ├──decline──► declined
+              ├──withdraw──► withdrawn
+              └──expiry · a lost seat · purge──► ended
+```
+
+- **Storage and visibility.** An offer names a single recipient and lives as a row in the shared thread both people sit in, written under the sender's `SharedTx` where Sanctum also verifies the recipient is seated. Each party accesses it through their own seat. Every statement constrains the caller to the offer's sender or recipient, so no other member can read it and outsiders have no access. Files posted in thread messages are Aqua attachments, not file offers.
+- **Immutable snapshot.** `offer` copies each file immediately into an immutable blob in the shared thread's scope, one row per file. Subsequent edits or deletions of the original file do not affect the offer.
+- **Content deduplication vs. quota charges.** The physical blob is keyed by `(scope_id, digest)` and stored once regardless of how many offers reference it. Each offer holds its own charge reference—`(scope_id, digest, offer_id, charged_to)`—managed by [Arca](arca.md). If two seated members offer identical bytes in the same thread, each is charged independently; when one offer ends, only that sender's charge is released, and the underlying blob is deleted only when the last reference is removed.
+- **Custody-first acceptance.** Acceptance moves custody to the recipient first so a departing sender cannot strand the transfer: (1) check the recipient's quota once for twice the file size and copy the snapshot to a custody blob in the recipient's athanor; (2) in one transaction, conditionally transition the offer `offered → accepted`, insert the `received` receipt in the recipient's athanor, and release the snapshot; (3) publish to `<folder>/<offer id>[-n]/<name>` in the recipient's file tree using conditional create so nothing is ever overwritten; (4) mark the receipt `completed` and release the custody blob.
+- **Single-owner publication.** A completer claims the receipt for a short lease and records the destination path before writing. A stale completer is rejected on its next row write and publishes nothing. A background receipts sweep finishes crashed publications from the recorded path exactly once.
+- **Terminal transitions.** Decline, withdrawal, expiry, a lost seat, and purge each release the offer's charge reference and return the sender's quota, updating the offer's rows in one fixed order.
+- **Quota accounting.** Sender: charged the file size at offer creation and credited back on any terminal state. Recipient: charged the file size once upon acceptance. Everyone else: zero charge. A quota refusal writes nothing and leaves the offer open.
+
+### 4.14 Usage
+
+The platform administrator reads aggregate usage by person, kind, program name, and day, never content; a person sees others' usage only as a single combined total.
+
+### 4.15 Generators
+
+A generator is a reagent that turns a script and its named parameters into files: a measured part, a prop, a character. It exports `generator#make`, whose form is in [canvas.md](canvas.md) §4.12. Opus runs it like any other reagent, under the same admission, budgets, and lines, and knows nothing of what its files are for.
+
+- **An offline generator is contained by its manifest, not by trust.** It declares no egress, credential, `ask`, or dependency, and storage under one folder of `data/`. `cyfr-runner` has no network, Opus refuses what the manifest does not declare (§4.4), and the run's limits bound its time and memory. One that calls a service is an ordinary reagent with ordinary `http` and `credential` lines.
+- **Its results are the person's files.** It writes a `.glb` or `.vrm`, a preview picture, and optional `.step` and `.stl` through `storage`, each charged and revisioned like any other write. The turn that started it looks at the preview with `file.look` and decides what becomes of the rest.
+- **Sculta is one of them, and never part of CYFR.** It is a headless solid modeler under GPL-3.0-or-later, carried inside an entry a person pulls. It runs on Locus alone, as an offline generator; no binary, image, or seed of CYFR's contains it.
+
+## 5. Security rules
+
+- **Effects require a witness.** Every state-changing function takes `Admitted<Op>` or an `AttemptFence` constructed exclusively by `host::verify`; `trybuild` tests enforce this.
+- **Stale owners do nothing:** no work dispatched, no credential accessed, no result written, and no file overwritten.
+- **One owner for every system card.** Opus maintains no card table, wording, or stream and settles no cards.
+- **Guest claims carry no identity.** Athanor, person, and run identity come exclusively from the sealed assignment.
+- **No plaintext secrets.** No type in Opus contains `Secret<T>`; stored events are masked before persistence.
+- **Bounds are types.** No operator capacity setting can relax a security bound.
+- **Nothing lands unaccepted.** No operation initiated by one person writes a file into another person's athanor; acceptance writes only into the accepting person's own tree.
+- **Mutual authentication.** Every worker request is signed and every host call is verified before its body is read.
+
+## 6. Testing and speed budget
+
+Opus separates pure state-machine verification, wire-vector checks, in-memory driver tests, crash-recovery tests, and full-stack container proofs:
+
+| Level | What | Budget | Command |
+|---|---|---|---|
+| Rules | `opus::core`: transitions, park and resume, `close`, budgets, `read_scopes`, egress rules, `next_fire`, retry classes, what a picture's header says, and offer/receipt machines (pure) | under 1 s | `cargo test -p opus --lib core` |
+| Wires | Every vector file in §4.11, verified byte-for-byte | under 5 s | `cargo test -p opus --lib locus` |
+| Crate | Drivers on `arca::testkit`, `compendium::testkit::Shelf`, `FakeLocus`, and `sanctum::testing` | under 10 s | `cargo test -p opus` |
+| Conformance | Catalog examples across every caller | under 60 s | `cargo test -p opus --test conformance` |
+| Crash | Kill between commit and effect at every step | fortress | [VERIFICATION.md](../VERIFICATION.md) |
+| Real stack | `tests/approval-proof`, `tests/file-offer-proof`, `tests/locus-runtime-image`, `tests/locus-backends-image`, and `tests/builder-image` with `tests/wasm` guests | CI | Fortress |
+
+CI lane: `kernel-fortress.yml`. Only the real-stack suites launch containers.
+
+## 7. Test doubles and integration contracts
+
+Published so downstream modules can build in parallel:
+
+- **Facade types** from §3.1, `Files::at` and `FileAt` among them, and `PackSource`, frozen.
+- **`opus::testkit::FakeLocus`.** An in-process Locus double replaying the vector files: accepts signed `start` calls, executes scripted guest host calls, closes with any outcome in `host_api.json`, and scripts program sessions and brain turns. Aqua and Emissary test against it without containers.
+- **`opus::testkit::Scripted`.** A scripted `Runs` double.
+- **`BuildRunner`**, verified against `FakeLocus`'s builds role; Compendium tests against its `FakeBuilds`, allowing either crate to land first.
+- **Custody, cards, standings, and seats** come directly from `sanctum::testing`; Opus writes no duplicate test doubles for them.

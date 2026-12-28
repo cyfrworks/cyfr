@@ -1,0 +1,931 @@
+# Prism: the one client
+
+> **Path:** `apps/prism/` (native host), `web/prism/` (`kernel/` browser host and system document, `app/` application and canvas renderer) · **Layer:** Client (trusted host; constrained application) · **Language:** Rust, TypeScript, thin Swift and Kotlin · **CI lane:** `kernel-fortress.yml` (`apps/prism/`, `web/prism/kernel/`), `fast-product.yml` (`web/prism/app/`)
+>
+> **Related:** [README](../README.md) · [Architecture](../ARCHITECTURE.md) · [Security](../SECURITY.md) · [Verification](../VERIFICATION.md) · [Contracts](contracts.md) · [Canvas](canvas.md) · [Emissary](emissary.md) · [Sanctum](sanctum.md) · [Teller](teller.md)
+
+## 1. Purpose and non-goals
+
+Prism is CYFR's client: one TypeScript application and canvas renderer, run by one of two trusted hosts. The native host is a Tauri 2 program for macOS, Windows, Linux, iOS, and Android. The browser host is a small document a home serves at its own origin, so a person joins a shared thread from a link with nothing installed. Both hosts run the same application bundle, the application serves one home at a time, and it reaches that home only through its host.
+
+| Layer | What it is | Holds | Trusts |
+|---|---|---|---|
+| **Trusted host** | The native Rust host, or the browser's kernel document | The credential, the `/sync` socket, the system surface, secret intake, the device key (native) | The home alone |
+| **Application** | `web/prism/app/`: threads, canvas renderer, settings | One port to its host | Nothing; asks its host |
+
+Everything a model, a reagent, or another person contributes to a thread reaches the application as data. Prism executes no page, script, or shader that a thread carries.
+
+**Owns**
+
+- **The native host (`apps/prism/`):** `/sync` and `system.cards` for every enrolled home, the switcher between them, the `cyfr-device/v1` channel, the device key and its user-presence check, secret sealing, asset reads, the system surface, packaging, and update.
+- **The browser host (`web/prism/kernel/`):** the session cookie's origin, `/sync`, the system surface as a top-layer dialog, secret sealing, asset reads, and the passkey redirect.
+- **The application (`web/prism/app/`):** every page a person works in, and the client-side renderer of a thread's canvas: 2D board, structured surfaces, and 3D viewport.
+- **The `HostBridge` seam** between them (§3.1).
+
+**Never owns**
+
+- **Server crates or the canvas contract.** [Emissary](emissary.md) serves `/sync`, the device channel, and the browser host's static files. The `canvas` family—document, operations, streams, asset inspection, `Pointing`, `Where`, layout, and bounds—is specified in [canvas.md](canvas.md); Prism draws it, casts the ray, and lays nothing out.
+- **Authorization decisions or card text.** The system surface shows Sanctum's cards verbatim and relays the person's verdict ([sanctum.md](sanctum.md) §4.10).
+- **Credentials the application can read.** No session, certificate, device key, or typed secret is ever present in the application's JavaScript realm.
+- **The account pages** (`web/account/`): registration, passkeys, device lists, and recovery.
+- **Server operations.** Starting, updating, backing up, and linking a home belong to the `cyfr` CLI (`apps/codex`).
+- **Tinctures and `FrameRequest`.** Prism loads no tincture, in a thread or alone, and opens no frame for one. The system surface renders four card kinds—`Line`, `Ask`, `FreshConfirmation`, and `RestoreChecklist`—and shows a card of no other kind.
+- **Delivery while closed.** Prism shows a card when it is running; reaching a person whose client is closed is a chat channel's job.
+
+## 2. Layer, language, binary, and dependency rules
+
+| Property | Value |
+|---|---|
+| Native binary | `prism` (shipped as the CYFR app), Tauri 2: desktop `.dmg`, `.msi`, `.deb`/`.rpm`; mobile `.ipa`, `.aab`/`.apk` |
+| Native source | `apps/prism/`, its own Cargo workspace and lockfile, outside the home's |
+| Web source | `web/prism/kernel/`, `web/prism/app/` |
+| Browser delivery | Static, content-hashed assets embedded in `cyfrd`: `/_k/<hash>.js` (kernel), `/_app/<hash>/*` (application), served immutable |
+| Native delivery | The same `app/` build and the kernel's system document, embedded in the signed binary. A home never supplies code to a native client. |
+| Rendering engines | WebKitGTK (Linux), `WKWebView` (macOS, iOS), WebView2 (Windows), Android System WebView on Android 12 (API 31) or later; Chromium, Firefox, and WebKit browsers for the browser host |
+| Enforced budgets | `kernel/` ≤ 2,600 handwritten lines and ≤ 20 kB gzip (browser entry, generated allowlist included); `app/` first load ≤ 300 kB gzip and its lazy 3D chunk ≤ 800 kB gzip (**Default**) |
+| Application framework | **Default:** Preact with signals; **override:** any framework, as nothing outside `app/` depends on it |
+
+```
+apps/prism/
+  host/        prism-host   Rust library. /sync, homes, device channel, sign-in, key holder and presence
+                            traits, intake sealing, presentation ledger, asset broker, bridge router.
+                            No Tauri type, no window.
+  shell/       prism        The Tauri 2 program: windows, capability files, commands, updater, sidecar.
+                            gen/apple, gen/android.
+  platform/    prism-platform   Key stores, user presence, and the handheld system surface:
+                            Rust with Swift (iOS, macOS) and Kotlin (Android).
+web/prism/
+  kernel/      Zero runtime dependencies. Two entries: browser.ts (the kernel document) and
+               system.ts (the system document a native host shows).
+  app/         The application. src/gen/ (generated client), src/canvas/ (renderer), test/.
+```
+
+| Package | May depend on | Never depends on |
+|---|---|---|
+| `prism-host` | `prima` (codecs and pure rules), its own generated files, the I/O and crypto crates on its reviewed list | Any other home crate; Tauri; any windowing or WebView crate |
+| `prism-platform` | `prism-host`'s traits; OS frameworks | `prima` directly; the application |
+| `prism` (shell) | `prism-host`, `prism-platform`, Tauri, and these first-party plugins at exact versions: `updater`, `deep-link`, `single-instance`, `opener`, `dialog` | Any other plugin; any plugin permission granted to a WebView (§5.2) |
+| `kernel/` | Its own files and `kernel/src/gen/` | Any npm package at runtime; `app/` |
+| `app/` | npm packages on its pinned list; `app/src/gen/` | `kernel/`; any Tauri API outside `src/host/tauri.ts`; any browser network or storage API |
+
+`prism-host` forbids `unsafe`; `prism-platform` confines it to the OS key-store and view bindings. The pure device codecs (`cyfr-device/v1`, certificates, proofs, unlock) live in `prima`, so Sanctum and the host read one implementation.
+
+**Workspace rules for `apps/prism/`.** The workspace stands apart because Tauri's dependency tree, mobile targets, and platform code have no place in `cyfrd`'s lockfile or layer check. It is held to its own contract:
+
+- **One edge into the home's workspace.** `prism-host` depends on `prima` by path and on nothing else there. The edge is an entry of the workspace check's roster ([ARCHITECTURE.md](../ARCHITECTURE.md) §2.2), and a change to `prima` runs this workspace's tests.
+- **Locked and reviewed.** `Cargo.lock` is committed and every build passes `--locked`. `deny.toml` admits crates.io alone, no git source, the home workspace's license list, and no open advisory. The lint table and `rust-version` equal the home workspace's; the workspace check compares them.
+- **Platform code.** Gradle runs with dependency verification and a lockfile. The Swift targets use no third-party package.
+- **The web side.** `package-lock.json` is committed and builds run `npm ci`. `app/`'s runtime dependency list and its build inventory (§5.3) change only by review.
+- **Generated files.** `contracts-gen` writes `apps/prism/host/src/gen/` (the `kernel_only` list, the `door: http` list, the catalog digest). The lane classifier sorts each fragment by its owning family ([VERIFICATION.md](../VERIFICATION.md) §6.1).
+
+Every shape that crosses a seam is generated from the catalog or pinned by a vector ([contracts.md](contracts.md)).
+
+## 3. Public contracts and owned state
+
+Prism owns no table in a home. On the device the native host keeps exactly three things: the device key record, the list of enrolled homes with their certificates and whether the account is signed in, and at most one pending sign-in attempt with its key. The session, every asset, and everything the application reads live in memory and end with the process. The application keeps nothing between launches on any host (§4.15).
+
+### 3.1 `HostBridge`: application ↔ host
+
+The application's only way out is the `Kernel` class (`web/prism/app/src/kernel.ts`), over whichever transport its host hands it. One application realm serves exactly one home, on every host: a browser page is its home's, and a native `main` WebView is created for one home and destroyed before another is shown (§4.12). The bridge therefore names no home in either direction. The browser host transfers one `MessagePort`; the native host offers one command and one channel (`src/host/tauri.ts`). The messages are identical on both and pinned by `contracts/vectors/host_bridge.json`.
+
+```ts
+// Every message names the epoch of this realm's one home, in both directions and on both hosts.
+type FromApp  = { epoch: number; msg: ToHost };
+type FromHost =
+  | { epoch: number; msg: ToApp }
+  | { t: "home"; home: Home; draft?: string }           // this realm's home, whenever anything of it changes; `draft` in the first alone
+  | { t: "sys_state"; open: boolean; waiting: number }; // that the host is asking, never what; `waiting` counts this home's cards
+
+type Home = {
+  origin: string;   // the home's exact origin
+  name: string;     // as the person named it on the host's page
+  epoch: number;    // counts this home's sessions on this host
+  activation: string; // the home's activation, as its last `ready` named it
+  state: "live" | "lost" | "locked" | "mismatch" | "signed_out";
+};
+
+type ToHost =
+  | { t: "op"; id: number; op: string; args: object; idem: string }
+  | { t: "sub"; id: number; stream: string; args: object; cursor?: string; credit: number }
+  | { t: "unsub"; id: number }
+  | { t: "credit"; id: number; n: number }
+  | { t: "asset"; id: number; thread: string; blob: string }
+  | { t: "cancel"; id: number }                          // an `asset` or `host` request still waiting
+  | { t: "draft"; draft: string }                        // what the person has not sent yet, for the host to hold (§4.12)
+  | { t: "host"; id: number; act: "secret_form" | "pair_form" | "share_form" | "security" | "homes" }
+  | { t: "host"; id: number; act: "open_link" | "copy"; arg: string }
+  | { t: "host"; id: number; act: "download"; arg: Saved }
+  | { t: "host"; id: number; act: "pick"; arg: { accept: string[]; many: boolean } };
+
+type Saved =
+  | { kind: "file"; path: string }                       // a path among the person's files in that home, as `file.read` takes one
+  | { kind: "attachment"; thread: string; message: string; index: number };
+
+type ToApp =
+  | { t: "ret"; id: number; ok: unknown }
+  | { t: "ret"; id: number; refusal: Refusal }
+  | { t: "ev"; id: number; seq: string; data: unknown }
+  | { t: "end"; id: number; reason: string };
+```
+
+**Home binding.**
+
+- **One realm, one home.** Everything a realm sends is for its own home and everything it receives is of that home. It is told nothing of any other: not that one exists, its name, its state, or its cards.
+- **A new request brings a new number.** `op`, `sub`, `asset`, and `host` each introduce an `id`, and those rise strictly within one epoch; one that does not is refused (`number_reused`). `unsub`, `credit`, and `cancel` name a number already introduced: `unsub` and `credit` an open `sub`, `cancel` a waiting `asset` or `host`. One that names anything else is dropped, and none of the three is answered.
+- **A new session** for a home raises its `epoch`. The host then ends every stream of the old epoch (`end`, `session`), answers its waiting requests `uncertain`, and delivers nothing more under it. A message naming an epoch that is over is refused.
+- **A new activation** under the same session means the home restarted (§4.4). The host ends every stream of that home (`end`, `activation_changed`) before it sends `home` with the new `activation`, and resumes none from a cursor. Whatever the application was reading, it reads again from the start; an answer that arrives for a reading begun under the earlier activation is dropped by its reader.
+- **`draft`** is opaque to the host, at most 64 KiB, and answered by nothing; the newest replaces the one before.
+- Switching away from a home, and removing it, ends its realm (§4.12).
+
+**Requests and their answers.**
+
+| `Kernel` member | Message | Host rule | `ok` |
+|---|---|---|---|
+| `call(op, args)` | `op` | Carried as a `/sync` `call`. Refused when the catalog marks the operation `kernel_only`, and refused for one that declares `door: http`, as `canvas.asset` does: only the broker reads it (§4.11). | The operation's answer |
+| `sub`, `follow` | `sub`, `unsub`, `credit` | Carried on the stream's declared lane against the application's credit. A `kernel_only` stream is ended `refused`. `follow` rereads after `gap`. | — |
+| `asset(thread, blob)` | `asset` | §4.11 | `{media: string; size: number; bytes: ArrayBuffer}` |
+| `form(act)` | `host` | Opens one of the host's own pages on the system surface | `{state: "done" \| "signing" \| "closed"}` and nothing typed |
+| `openLink(url)` | `host` | §4.10 | `{opened: {}}` or `{cancelled: {}}` |
+| `copy(text)` | `host` | §4.10 | `{copied: {}}` or `{cancelled: {}}` |
+| `download(saved)` | `host` | §4.10 | `{saved: {}}` or `{cancelled: {}}` |
+| `pick(accept, many)` | `host` | §4.10 | `{picked: {name: string; media: string; size: number; bytes: ArrayBuffer}[]}` or `{cancelled: {}}` |
+
+**Bytes travel inside the `ret` that answers their request**, so a payload is correlated by that `id` and nothing else. In a browser the buffers are the message's transferables. Natively the `ret` is one binary channel message: a four-byte big-endian length, the JSON envelope with each `bytes` member written as `{"$bytes": [offset, length]}`, then the bytes.
+
+| Limit | Value |
+|---|---|
+| One message as JSON; its depth | 256 KiB; 64 |
+| An `op` message, the one exception | Its `args` up to 1 MiB, and 4 KiB beside them. The host sends it over the HTTP door when its `/sync` frame would pass 256 KiB. |
+| `open_link` address; `copy` text; `Saved.path` | 2,048; 65,536; 1,024 characters |
+| `download` | 64 MB |
+| `pick` | 16 files, 20 MB each, 64 MB together; 16 `accept` entries |
+| `asset` | 20 MB ([canvas.md](canvas.md) §4.4) |
+
+**Refusals a host gives itself**, each with its `prima::Refusal` class in `host_bridge.json`: `kernel_only`, `use_asset`, `malformed`, `unsendable`, `number_reused`, `epoch_over`, `too_large`, `busy`, `card_open`, `form_open`, `question_open`, `not_granted`, `asset_corrupt`, `catalog_mismatch`, and `uncertain`. A `Saved.path` names nothing on the device: a native host never takes a path of its own file system from the application.
+
+No message carries HTML for a host to render, a credential, a card's content, or a device signature.
+
+### 3.2 The system port: native host ↔ system document
+
+The native host renders nothing itself. It shows the kernel's system document (`system.ts`) in a surface the application cannot reach (§4.5) and speaks to it over a private port, pinned by `contracts/vectors/system_port.json`:
+
+```ts
+type Showing  = { token: string; seq: number; home: HomeFace | null };  // token: 32 random bytes, base64url, one use
+type HomeFace = { name: string; origin: string; account: string };      // the host's own record of the home
+
+type ToSystem =
+  | { t: "card"; showing: Showing; card: Card }                          // a stored card record, unchanged
+  | { t: "page"; showing: Showing; page: Page }
+  | { t: "ask";  showing: Showing; ask: "open_link" | "download"; facts: Fact[] }
+  | { t: "arm";  token: string }                                         // the guard elapsed with nothing changed
+  | { t: "wait"; token: string }                                         // a sign was taken; presence is being asked
+  | { t: "say";  token: string; field?: string; refusal: Refusal }       // a submit was not taken, and why
+  | { t: "close"; token: string; why: Why };
+
+type Why = "answered" | "settled_elsewhere" | "withdrawn" | "expired" | "revoked" | "replaced";
+
+type FromSystem =
+  | { t: "verdict"; token: string; verdict: Verdict }
+  | { t: "submit";  token: string; submit: Submit }
+  | { t: "answer";  token: string; yes: boolean }
+  | { t: "closed";  token: string };
+```
+
+`Card`, `Fact`, and `Verdict` are the catalog's (`system.yaml`).
+
+**Registration is not a response.** The document's first act is `system_listen`, which hands the host its channel. It carries no token, because none exists yet: the host authenticates it by the document instance alone and takes it once (§5.2). Until then the host sends nothing, so no presentation and no token precede the channel. The four messages of `FromSystem` are responses, and each needs the live token of the presentation it answers (§4.6).
+
+**Pages.** `Page` and `Submit` are closed unions with one shape for each page. A page holds only what the host read with its own calls, and a submission is that page's own fields, never a free map:
+
+| `page` | `Page`, from the host | `Submit`, from the document |
+|---|---|---|
+| `secret` | `kinds: CredentialKind[]`, `providers: string[]` | `name`, `kind`, `hosts: string[]`, `paths: string[]`, `methods: string[]`, `disclosable: boolean`, `provider?`, `client?: {id, sign_in_url, exchange_url}`, `fields: {key: string; value: string}[]` |
+| `pair` | `platforms: string[]`, `credentials: {entry, name, platform}[]` | `platform`, `entry`, `opened_with?`, `signed_with?` |
+| `share` | `subject: {kind, ref, name}`, `people: {person, name}[]`, `threads: {thread, title}[]` | `audience`: `{person}`, `{thread}`, or `{everyone: {}}` |
+| `security` | `devices`, `answers`, `suspended`: each `{id, name, facts: Fact[]}[]`; `may_invite: boolean` | `act`: `{settle_device: {id, verdict}}`, `{readmit: {id}}`, `{forget: {id}}`, `{broaden: {id}}`, `{reenable: {id}}`, `{invite: {}}`, or `{sign_out: {}}` |
+| `homes` | `homes: {home, name, origin, state, waiting, shown}[]`: each home's connection state, how many of its cards wait, and which one the application shows | `act`: `{show: {home}}`, `{add: {address}}`, `{rename: {home, name}}`, or `{remove: {home}}` |
+| `unlock` | `with: "pin" \| "passphrase"` | `secret` |
+| `sign_in` | `step: "start" \| "waiting" \| "confirm_account" \| "failed"`, with `name` and `code` while waiting, `account` to confirm, `why` when failed | `act`: `{start: {}}`, `{cancel: {}}`, `{confirm: {}}`, or `{recover: {code}}` |
+
+| Bound | Value |
+|---|---|
+| A name; an address | 80; 2,048 characters |
+| `hosts`, `paths`, `methods` | 16 entries each, of at most 253, 2,048, and 8 characters |
+| `fields` | 16 entries; a `key` of at most 64 characters; a `value` of at most 16,384 |
+| A PIN; a passphrase | Exactly six digits; exactly six words |
+| Any list the host gives | 200 entries |
+
+A `submit` that is not its page's shape, names another page than the one presented, or passes a bound is not taken: nothing is called, the token stays live, and the host answers `say`, naming the field. A `submit` that is taken spends the token. The browser host needs no such port: its kernel document renders the same card and page modules in its own realm.
+
+### 3.3 Contracts with a home and the account service
+
+| Contract | Pinned by | Used by |
+|---|---|---|
+| `/sync` frames, lanes, credit, cursors, liveness, and `ready` with `catalog` and `release` | `sync_wire.json` ([emissary.md](emissary.md) §4.2) | Both hosts |
+| The catalog digest | `catalog_digest.json` (§4.4) | Both hosts, `cyfrd`, the generator |
+| The HTTP door, `POST /api/v2/call/<op>` | [emissary.md](emissary.md) §3.2 | Both hosts: asset pieces, and a call too large for one frame |
+| The `canvas` family and its shapes (`NodeView`, `Change`, `Present`, `Where`, `Pointing`, `Pick`) | `canvas_scene.json`, `canvas_ops.json`, `canvas_pointing.json`, `canvas_layout.json` ([canvas.md](canvas.md) §3.7, §7) | The application |
+| `system.cards`, `system.settle`, card records | `system_cards.json`, `contracts/authority.json` | Both hosts |
+| Secret intake | `teller_intake.json` ([teller.md](teller.md)) | Both hosts |
+| Fresh-confirmation records and digests | `confirmation.json` | Both hosts |
+| A home's account directory | `login_directory.json` (`data-account-directory` on `GET /login`) | Both hosts |
+| `cyfr-device/v1`, certificates, proofs | `device.json`, `device_cert.json` ([emissary.md](emissary.md) §4.9) | Native host |
+| `session.unlock`, `session.lock`, and the one-use ticket | `device_unlock.json` | Native host |
+| Native sign-in on the account pages | `native_sign_in.json` (§4.2) | Native host, `web/account/` |
+| The return of a provider grant | `oauth_return.json` (§4.8) | Both hosts, Emissary, Sanctum |
+| Browser sign-in | `sign_in.json`, `POST /auth/sign-in` | Browser host |
+
+## 4. Core mechanics and invariants
+
+### 4.1 Boot
+
+**Browser host.**
+
+1. `GET /` (or `/login`, `/setup`, `/invite`) returns the kernel document: static markup, one script, no user data.
+2. The kernel opens `/sync` and sends `hello`. With a session the home answers `ready`; without one it answers `revoke {reason: "no_session"}` and the kernel shows sign-in.
+3. Sign-in runs on the account pages. Only the kernel reads the return fragment and exchanges it for an `HttpOnly`, `SameSite=Strict`, host-only cookie.
+4. Once `ready` agrees (§4.4), the kernel subscribes to `system.cards`, loads `/_app/<app>/` into its sandboxed frame, and transfers the port. A later `ready` naming a new `app` hash reloads the frame once nothing is presented.
+
+**Native host.** One app holds one account, for every home it enrolls. Nothing below happens while the app is signed out (§4.2).
+
+1. **Account.** With no account, or signed out, the host shows sign-in on the system surface and runs §4.2. It goes on only once that ends signed in.
+2. **A home.** The host reads `data-account-directory` from the home's `GET /login` without running script and refuses a home whose directory is not the account's. It dials `/device/websocket`: a first `hello` brings the key, its `holder_kind`, and any setup token or invitation code, the device signs the home's sign-in request, and admission issues its certificate. Later connections present the certificate and a proof.
+3. **A session.** Over the device channel the host calls `session.unlock`, posts the one-use ticket to `POST /auth/device/complete` itself, and keeps the resulting session in process memory. It dials `/sync` under that session with the home's exact `Origin`. The session lasts while the channel is held and refreshed, and lapses within 60 s of the key becoming unavailable (§4.9).
+4. **The application.** Steps 2 and 3 run for every enrolled home, and each home's `/sync` and `system.cards` stay up whichever home is shown. The host creates the `main` WebView for one of them, the home last shown, loads the embedded bundle, sends `home`, and enables the bridge once that home's `ready` agrees (§4.12).
+
+### 4.2 Native account sign-in
+
+`cyfr-native-sign-in/v1`, pinned by `native_sign_in.json`, is the one protocol between the native host and the account pages. The account's passkey is used only in the operating system's own browser context, never in a WebView of the app.
+
+```text
+ host                                  account pages (system browser)             account log
+  │ draw attempt, make offered key           │                                         │
+  │ show device name and code                │                                         │
+  ├─ open /account/device#<request> ────────►│ show device name and code               │
+  │                                          │ person confirms they match, uses passkey│
+  │                                          ├─ add the offered key as a device ──────►│
+  │◄─ run.cyfr.app:/account/done?attempt ────┤                                         │
+  ├─ read and verify the log ─────────────────────────────────────────────────────────►│
+  │ adopt the key, or destroy it                                                        │
+```
+
+1. **Initiation.** The host draws `attempt`, 32 random bytes, and makes a fresh Ed25519 key in the holder as *pending* (§4.9). It keeps `{attempt, kid, expires_at, account?}` with the pending key, so a return after the process died is still matched. `account` is there from the start when the app already has an account, and is written when a `done` is accepted. One attempt is open at a time and lives 10 minutes.
+2. **The request** is the fragment of `<account origin>/account/device`, so no server receives it: `{v, attempt, key, kid, code, name, holder_kind, known}`. `kid` is the key's identifier as `identity.json` derives it from the public key. `code` is the key's short code: the first 16 lowercase hexadecimal digits of the `kid` after `sha256:` (carried as 16 plain hexadecimal digits in the request, and displayed in groups of four on screen). `name` is the device's display name, and `known` the `kid` of a key this device already holds and has just opened, or absent. The page derives `kid` from `key` and `code` from `kid` itself and refuses a request whose own differ. The request names no return address: the page returns only to the fixed link of step 5.
+3. **Explicit enrollment.** The page shows the device name and code and asks the person to confirm that the app shows the same, then asks for the passkey with user verification. The host's system surface shows the same name and code for as long as the attempt is open. The page does nothing without that confirmation, whatever opened it.
+4. **What the page writes.** If the account's log already lists `known` as a device of this account, the page adds nothing. Otherwise it appends the offered key as a device key, signed by the passkey's account key.
+5. **Return.** The page navigates to `run.cyfr.app:/account/done?attempt=…&account=…&kid=…`, or to `run.cyfr.app:/account/none?attempt=…` when no passkey was used, none was accepted, or the person went back.
+6. **The return is transport, not evidence** (§4.3). The host accepts a return only for the attempt that is open, compared in constant time, once, before `expires_at`. Its `kid` must be the offered key's or `known`, exactly. An app that already has an account refuses a `done` naming another. An accepted `done` writes its `account` into the pending record and prompts the read of step 7; it completes nothing by itself.
+7. **Key reconciliation.** An account's log is read by its account, never found from a `kid` (`directory_wire.json`). The host reads the log of the account it holds and verifies every entry itself (`identity.json`). A read settles which key this device holds, and nothing more:
+
+   | Outcome | When | What becomes of the keys |
+   |---|---|---|
+   | Listed | The verified log lists the offered key, compared by its public key, as a device of that account | The pending key is adopted as the device's key |
+   | Listed as `known` | The verified log lists `known` and not the offered key | The pending seed and its record are destroyed at once; the device keeps the key it had |
+   | Absent | The log verifies up to its current head and lists neither | The attempt ends and the pending key is destroyed |
+   | Not trusted | An entry fails verification, or the log forks from or is shorter than a head the host holds | Nothing is adopted, the attempt ends, the pending key is destroyed, and the host says the account's record could not be trusted |
+   | Unreachable | The directory does not answer | Nothing is decided. The pending key and its record are kept, and the read is tried again at the reconnect delay and at each start, for at most 24 hours past `expires_at`; then the key is destroyed |
+
+8. **Authorization to connect is a separate thing.** Holding a key that an account lists does not sign the app in. The app becomes signed in only when all three hold, in this order: the host accepted a `done` for the attempt that is open; the read that `done` prompted ended *listed* or *listed as `known`*; and the person then confirmed, on the system surface, the account's handle that the host shows them. The confirmation is asked after either successful outcome alike. Until it is given the host connects to no home, opens no device channel, and unlocks no session.
+9. **Cancellation, `none`, expiry, and restart leave the app signed out.** The person can cancel on the system surface at any time. On cancel, on `none`, at expiry, and at a start that finds a pending key, a host that holds an account for the attempt makes the read of step 7 once more, since a `done` may have been lost after the page had written. That read reconciles the key and stops there: it asks for no confirmation and signs nothing in. A device that was signed out stays signed out, however many of its keys the log lists, until a new attempt completes step 8.
+10. **A return that starts the app comes first.** At a start that finds a pending key, the host takes the link the process was started with before it decides anything about that key. A `done` or `none` matching the kept, unexpired attempt is a return like any other: steps 6 to 8 run on it. Only a start that brought no matching return goes on to step 9 or 11.
+11. **A lost first return.** A first enrollment whose `done` never arrived leaves the host with no account, and so with no log it can ask about its key. It does not guess one. On cancel, at expiry, and at a start that brought no matching return, the host destroys the key and its record, stays signed out, and sign-in begins a new enrollment session on the account pages with a new attempt and a new key. If the page had enrolled the lost key, it stays in that account's device list under its name and code, a device nobody holds, for its person to remove there.
+
+No pending key outlives its attempt except while its directory is unreachable, none is ever adopted without a verified listing, and no listing signs the app in without the person's confirmation.
+
+**Recovery.** A recovery code is typed on the host's own page and never reaches the account pages. The host derives the recovery key from it and appends the offered key to the log itself (`recovery_code.json`).
+
+### 4.3 Return links
+
+A return link brings the person back from the system browser. It is delivered by the operating system, which any other program may imitate or intercept, so it carries nothing that is usable without what the host already holds, and the host treats it as untrusted input.
+
+- **The scheme** is the reverse-domain private-use scheme `run.cyfr.app` (RFC 8252 §7.1), registered by each package. It is used for two paths alone: `/account/…` (§4.2) and `/oauth` (§4.8). Invitations and threads open through the app's claimed `https` links.
+- **Parsing.** The host parses a link in Rust, accepts only those two shapes with their exact parameter names and lengths, and never hands a link to the application.
+
+| Platform | Opened in | An existing process | A cold start | Cancellation |
+|---|---|---|---|---|
+| iOS, macOS | `ASWebAuthenticationSession` with the scheme as its callback | The session's completion handler, in process; the scheme is not consulted system-wide | No link survives: the session ends with the process. The next start runs the pending-key check (§4.2). | The session reports it |
+| Android | A Custom Tab | `onNewIntent` of the single-task activity | The launch intent, matched against the kept attempt | The activity resumes with no link; the host offers Cancel |
+| Windows, Linux | The default browser | The second process hands its argument to the first through `single-instance` and exits | The first process reads its own argument | No signal; the host offers Cancel, and the attempt expires |
+
+On Windows the `.msi` registers the scheme; on Linux the package's desktop entry does.
+
+### 4.4 The host's `/sync` and catalog agreement
+
+Both hosts implement one behavior: the native host in `prism-host`, the browser host in `kernel/src/sync.ts`.
+
+- **One socket per home**, multiplexed over the `system`, `interactive`, and `bulk` lanes. The host tracks credit per subscription on lanes 1 and 2 and resumes each stream from its cursor. Lane 0 (`system.cards`) takes no credit.
+- **Gaps and revocation.** `end {reason: "gap"}` is passed to the application, which rereads. On `revoke` the host ends the home's epoch, closes what the system surface shows of it, drops what it kept, and shows sign-in.
+- **Liveness** (**Default**, per [emissary.md](emissary.md)). The host reports the home `lost` at once when the socket closes or after 10 s without a frame. It redials after 250 ms, doubling to 8 s with jitter, and immediately when the operating system reports the network or the app returning.
+- **Calls answered once.** An operation the catalog marks `replay: never` is sent a single time; a lost answer is reported as uncertain and never resent.
+- **Bounded calls, and what that buys.** Lane 0 is first in, first out: a call's answer and a system card wait in one line, and a card has no priority in it. The home accepts 32 pending lane-0 frames for a socket and closes the socket on the enqueue of a 33rd ([emissary.md](emissary.md) §4.11). A host therefore has at most 8 calls of a home awaiting their answer on `/sync` (**Default**); the rest queue in order, the host's own first. An answer is at most one 256 KiB frame, so a card waits behind at most 8 answers and 2 MiB of them, and a host's own calls alone never fill the line. More than 24 cards pending beside them can still close the socket: the host reconnects and `system.cards` resumes from its cursor, so a card is delayed and never lost. `canvas.read` pages are read one at a time for a canvas.
+- **Large calls go by the HTTP door:** an `op` whose `/sync` frame would pass 256 KiB, with arguments up to 1 MiB, and every operation the catalog gives `door: http`.
+- **A new activation.** A `ready` naming another `activation` under the same session means the home restarted. Once it agrees, the host ends every stream of that home toward the application (`end`, `activation_changed`), sends `home` with the new `activation` when that home is the one shown, and resumes none of those streams from a cursor. Its own lane 0 is opened again from the start, and waiting calls are repeated with their `idem` as after any reconnect.
+
+**Catalog agreement.** A client and a home work together only on the same wire catalog.
+
+- **The digest.** `catalog_digest` is `sha256:` and 64 lowercase hexadecimal characters: SHA-256 over the canonical JSON (RFC 8785) of `{"v": 1, "families": {…}}`, where each family, by name, is the **projection** of its catalog file. `contracts-gen` computes it once and writes the same constant into `cyfrd`, both hosts, and the application.
+- **The projection** is the family's file as JSON, changed in two ways and no other:
+  1. **Defaults are written out.** Every member of an operation or a stream that `catalog.schema.json` gives a default—`reduces_authority`, `recorded`, and any other the schema names—is set to that default where the file leaves it out. Saying a default and leaving it out are then one catalog. A member the schema gives no default is never added.
+  2. **Documentation is removed at these positions, named by path:** `operations.<name>.summary`, `operations.<name>.words` (the operation's own title, sentence, and labels), `operations.<name>.cases`, `streams.<name>.summary`, `streams.<name>.cases`, and the `examples` keyword where it stands as a keyword of a schema.
+- **Everything else is the wire and stays.** A payload property that happens to be called `words`, `summary`, `examples`, or `cases` is a member of some `properties` and is kept with its schema. So is every type, bound, `required` list, and `$ref`; `x-rust`, `x-document`, and `x-sealed`; `kernel_only`, `fresh`, `replay`, `turn_approval`, and every other authority member; `door`; and each stream's lane, kind, and replay window.
+- **Pinned in pairs.** `catalog_digest.json` holds a base catalog, its projection, and its digest, with two sets of edits. Edits that keep the digest: an operation's `summary`, its `words`, its `cases`, a stream's `summary` and `cases`, a schema's `examples`, a default written out, and reordered members. Edits that change it: the type of a payload property named `words`, an `x-document` limit, `x-sealed`, `x-rust`, `door`, `kernel_only`, a `maxLength`, and a `required` entry.
+- **The wire.** Every `ready` carries `catalog`, that digest, and `release`, the home's version. Both are required.
+- **Before anything else.** On each `ready`, first connect and every reconnect alike, a host checks in this order: the frame is whole; `catalog` equals its own; `session_id` against the one it held. Only then does it reopen lane 0, repeat waiting calls with their `idem`, reopen the other streams from their cursors (or end them, when the activation is new), start HTTP reads, and enable the home's bridge. Nothing of an earlier connection is resent before the check has passed.
+- **Fail closed.** A `ready` without `catalog`, or with another digest, leaves the home in state `mismatch`: the host closes the socket, sends nothing, and holds its bridge shut. It says which side is older by comparing `release` with its own as versions, and names neither when they compare equal. A native host keeps its other homes working. A browser kernel reloads its own document once, since the home that answered serves the matching kernel, and shows the fault if the digests still differ.
+- **Session identity.** Nothing pending is replayed across a `ready` that names another `session_id`: the epoch ends first.
+
+### 4.5 The system surface
+
+The system surface is where CYFR itself asks the person something: every system card, every host page, and every host question. Its content is one implementation—the kernel's card and page modules—shown in a container the application cannot draw in, script, or send input to.
+
+| Host | Container | While it is open |
+|---|---|---|
+| Browser | A single `<dialog>` in the kernel document, opened with `showModal()`: the browser's top layer | The application frame is `inert`, which also removes it from the accessibility tree |
+| Desktop (macOS, Windows, Linux) | A second operating-system window with the WebView `system`, owned by and modal to the main window, loading the system document under its own capability | The main window is disabled: it takes no pointer, key, or accessibility focus |
+| iOS | A host view controller presented full screen over the app, non-dismissible, holding a separate `WKWebView` with the system document, with `accessibilityViewIsModal` | The main WebView's user interaction is off and its accessibility elements are hidden |
+| Android | A host full-screen dialog holding a separate `WebView` with the system document | The main WebView is not focusable and is hidden from accessibility with its descendants |
+
+**Rules common to every container:**
+
+- **Separate from the canvas by construction.** The canvas is drawn inside the application's WebView or frame. The system surface is a different window, view, or top layer, so no 2D or 3D content can paint over it, and the application holds no command that moves, resizes, raises, hides, or closes it. On a handheld it covers the whole screen, so no canvas pixel is visible beside a card.
+- **Which home is asking.** Every presentation shows the home's name, its origin, and the account, from the host's own record (`HomeFace`), above the card. Nothing a card or the application says changes that line. A browser host shows its own origin.
+- **Plain text only.** Card copy comes verbatim from the stored record and is written as text. The system document composes no prose, accepts no HTML, and runs under Trusted Types, so any HTML sink throws.
+- **No decision logic.** Cards show one at a time in stream order with only the verdicts their record offers this surface. The application learns `sys_state` and never a card's content.
+- **One thing at a time.** Nothing opens over what is presented. A host request from the application meanwhile is refused (`card_open`, `form_open`, or `question_open`).
+
+**Android** requires API 31. The surface's window hides non-system overlay windows (`setHideOverlayWindows`), so no other app draws over a card. Two backstops remain for anything the system still lets through: a touch delivered while the window is fully obscured is filtered, and one flagged as partially obscured is dropped by the host. A secret page adds `FLAG_SECURE`.
+
+The card kinds and who may settle each come from [sanctum.md](sanctum.md) §4.10. Sanctum enforces the surface ceiling whatever a client sends.
+
+### 4.6 Presentation lifecycle
+
+A **presentation** is one showing of one card, page, or question. The host owns its lifecycle on every platform; the system document only reports input.
+
+```text
+ queued ─► shown (guarded) ─► armed ─┬─ a verdict other than sign ─► settling ─► closed: answered
+              ▲    │             │   └─ sign ─► deciding (a pending decision) ─► settling ─► closed: answered
+              └────┴─ transition ┘                  │
+                                                    └─ presence cancelled or failed ─► shown again, as a new presentation
+ any state ─► closed: settled_elsewhere | withdrawn | expired | revoked | replaced
+```
+
+- **Token.** Each presentation has a fresh one-use token bound to its document instance, home, session, and subject: a card's ID and revision, a page, or a question. Every `verdict`, `submit`, and `answer` must echo it. A token dies when it is used and when its presentation is replaced, its surface is torn down, or its session changes. A message with a dead token is dropped.
+- **Guard.** A presentation is shown with focus on its safe choice and its approving controls dead. It is armed 400 ms later by the host's clock.
+- **Transitions disarm.** Gaining or losing window focus, a move, a resize, being covered or uncovered, and the app returning to the foreground each cancel input in progress and restart the guard of a presentation that is shown or armed.
+- **A fresh activation.** A verdict counts only when both its start and its end—press and release, or key down and key up—fall on the same control while armed, with no transition between. A key or button already held when the presentation armed counts for nothing until released. A repeating key never activates.
+- **One validation.** When a `verdict` arrives, the host checks, once and together: the token is live, the sender is the surface's own document (§5.2), the presentation is armed, and the verdict is one the record offers this surface. Passing spends the token in that same step. Nothing downstream checks the token, the guard, or the armed state again.
+- **A verdict other than *sign*** goes straight to settlement: `system.settle {card, revision, verdict}`.
+- ***Sign* becomes a pending decision.** The same step that spends the token creates one private, host-owned **pending decision** holding the card's ID, revision, and record digest, its home and epoch, and a deadline of 60 s. The document is told `wait` and its controls stay dead. The host asks for presence for exactly that decision (§4.9). A signature and its settlement, `system.settle {card, revision, verdict: "sign", signed}`, consume the pending decision exactly once; they require that it is still live and nothing else.
+- **A pending decision is cancelled**, and can never sign afterwards, when the home says the card is settled, expired, or withdrawn; on `revoke` and when the epoch ends; when the surface is torn down; when the device locks or suspends (§4.9); at its deadline; and when presence is cancelled or fails. After a cancelled or failed presence check the card is shown again as a new presentation, with a new token and its guard.
+- **The home's word ends a card.** A `system.cards` item saying the card is `settled`, `expired`, or `withdrawn` closes its presentation whatever the person was doing, and says why in one line: answered on another device, timed out, or no longer asked. A settlement answered `conflict` closes it the same way.
+- **The next card** is a new presentation: focus returns to its own safe choice, the guard starts over, and it is announced as a new dialog. Nothing replaces a presentation that is deciding or settling.
+- **Dismissal by the system.** A surface the operating system dismissed while its card still waits is presented again, guarded. A page or question so dismissed is `closed`.
+
+### 4.7 Host pages and secrets
+
+Host pages are not cards. Entering a secret, pairing a chat, choosing a share's audience, the Security page (devices, standing answers, suspended items, invitations, sign-out), unlocking the key, and the list of homes are pages of the system document. Submitting one makes an ordinary call through the Gate, which raises a `FreshConfirmation` when required.
+
+**`kernel_only` operations**—`system.settle`, `system.cards`, `vault.intake`, `vault.put`, `vault.authorize`, and every other the catalog marks—are called only by a host's own code, from a generated list embedded in each host.
+
+**A typed secret** is sealed before it leaves the host, by WebCrypto in the browser kernel and by `prism-host` natively. Both build the same message, byte for byte, for every kind a person can enter, and `teller_intake.json` holds both to it.
+
+| Part | Value |
+|---|---|
+| Key | Asked with `vault.intake` for every seal, never kept from an earlier one: `{home, athanor, kid, public_key}` |
+| Suite | HPKE base mode: DHKEM(P-256, HKDF-SHA256), HKDF-SHA256, AES-256-GCM |
+| `info` | `cyfr-teller/v1/intake` followed by the `kid` |
+| Associated data | The canonical JSON of the `Binding` (`prima::teller`): `{home, athanor, entry, revision, kind, destination, disclosable}`, and `oauth` for an `oauth_client` alone |
+| Plaintext | The canonical JSON of the kind's own document, below |
+| Sent | `vault.put {entry, revision, name, kind, provider?, client?, destination, disclosable, sealed: {kid, enc, ciphertext}}` |
+
+| `kind` | Document that is sealed | `oauth` in the binding |
+|---|---|---|
+| `api_key`, `chat`, `signing`, `registry` | `{"value": <secret>}` | Absent |
+| `bundle` | One member for each field of the page, by its `key`, each a string | Absent |
+| `oauth_client` | `{"client_secret": <secret>}` | `{client_id, token_endpoint}`: the page's `client.id` and `client.exchange_url` |
+
+An `oauth` entry, an account its person signed in to, is never sealed by a host: Teller seals what it redeemed (§4.8).
+
+- **The binding is not the arguments.** `home` and `athanor` come from `vault.intake` and are in the binding alone. `name`, `provider`, and `client` are arguments alone. `entry`, `revision`, `kind`, `destination`, and `disclosable` are both, and the host writes each once and uses that one value in both places. `destination` is in `prima::dest`'s one form. The home builds the same binding from the arguments it receives, so a message sealed for anything else does not open.
+- **Rotation.** A `vault.put` refused because its key is not the teller's intake key any more is sealed again under a fresh `vault.intake`, once, while the page is still open. The resealed message is another call: it carries a new idempotency key, never the first one's, and any card the first raised is cancelled. After the page closes the plaintext is gone and the person types it again.
+- **The field** disables autofill, prediction, and spell-check.
+- **Where plaintext exists.** Only in the system surface's field and, natively, in the one message that carries it to `prism-host`, which seals it and overwrites its own copy. Neither the application nor `cyfrd` ever holds it ([teller.md](teller.md)). §4.9 states what cannot be guaranteed erased.
+
+### 4.8 Connecting a provider account
+
+A provider grant (`vault.authorize`) keeps one shape on both hosts. The provider's registered redirect is always the home's own `https://<home>/auth/oauth/callback`: a native client adds no redirect at any provider.
+
+```text
+ host ─ vault.authorize {…, returns} ─► Sanctum ─ begin ─► Teller keeps the PKCE verifier
+   ◄── authorizing {entry, url, expires_at} ┘               Sanctum keeps the pending grant
+ host opens url in the system browser ─► provider ─► GET <home>/auth/oauth/callback?state&code
+                                                       └ kernel document, static, reads no cookie
+   browser host:  the kernel posts {state, code} under its own session cookie
+   native host:   the kernel offers "Return to the CYFR app" ─► run.cyfr.app:/oauth?state&code ─► host posts them
+ POST /auth/oauth/callback ─► Sanctum checks the grant ─► Teller redeems the code with the verifier
+```
+
+- **What Sanctum binds.** The pending grant holds its person, the `session_id` that asked, the entry, the provider client, `returns` (`browser` or `native`), and its expiry, 10 minutes. `state` is `n.` for a native grant or `b.` for a browser one, followed by 32 random bytes as 43 characters of unpadded base64url: 45 characters, none of which a URL escapes. The home stores its hash, and it is good once. The prefix tells the static callback page which way to return without its reading anything else.
+- **PKCE.** Teller makes the verifier and never releases it; the provider URL carries only the challenge. A code brought by anyone else, for any other request, fails the exchange.
+- **The callback page** clears its own address at once. For `b.` it posts `state` and `code` itself, under the session cookie. For `n.` it shows one button, because a browser opens a private-use link only after a press, and the link carries `state` and `code` and nothing else.
+- **The answer** is `authorizing {entry, url, expires_at}`: the entry being connected, the provider's page, and when the grant lapses.
+- **The native host takes `state` from `url`.** It parses the address, requires `https` and exactly one `state` query parameter, percent-decodes it, and requires the 45-character `n.` form. Anything else ends the attempt before a browser opens. It keeps `{home, epoch, entry, state, expires_at}` in memory. It accepts an `/oauth` link only when the link's `state` matches one of those in constant time, unexpired and unused, and posts `{state, code}` to that home's `POST /auth/oauth/callback` under its session and exact `Origin`.
+- **What the home checks.** The posting session is the session that asked, the grant is pending and unexpired, and the `state` is unused. Anything else is refused and the grant stays pending until it expires.
+- **Why interception gains nothing.** Another program that receives the link holds a `state` it cannot post, lacking the session, and a `code` it cannot redeem, lacking the verifier and the client's secret.
+- **Cold start.** A grant is bound to the session that asked, and a session ends with its process. A link that starts the app finds no pending grant: the host says the connection was not finished and offers to start again. The home's grant expires unredeemed.
+- **Cancellation.** Closing the browser tells nobody anything. The host's page offers Cancel, which forgets its pending entry; a later link for it is refused.
+
+The account pages take no part in a grant. Return delivery on each platform is §4.3's.
+
+### 4.9 The device key and fresh confirmations
+
+A native client holds one Ed25519 device key for its account, as `device.json` and the account log define it. **Hardware seals the seed at rest; signing is software.** The seed is opened into host memory for a signature, and no platform key store signs with it.
+
+| Platform | How the seed is kept at rest | `holder_kind` the home is told | Without the hardware |
+|---|---|---|---|
+| iOS, macOS | Encrypted to a non-exportable Secure Enclave key, this device only | `chip` | — |
+| Android | Encrypted under a non-exportable Keystore key. The host reads the key's reported security level. | `chip` for StrongBox or a trusted execution environment | A key the system reports as software-level is refused: the device is not enrolled |
+| Windows | Encrypted to a non-exportable TPM 2.0 key of the signed-in user | `chip` | Protected by the user's own data-protection key: `software` |
+| Linux | Sealed in the TPM under a six-digit PIN the chip checks and rate-limits | `chip` | Encrypted under a generated six-word passphrase stretched with Argon2id: `software`. Nothing hardware protects it; its strength is the passphrase's. |
+
+**The host owns the lock.** No platform's key store is trusted to refuse while the screen is locked: a Windows data-protection key, for one, opens for its user whether or not the session is locked. `prism-platform` therefore watches the device's state itself, and `prism-host` holds the key to it:
+
+| Platform | What the host watches |
+|---|---|
+| Windows | Session-change notifications for lock, unlock, and sign-out, and power broadcasts for suspend and resume |
+| macOS | The screen-lock and unlock notifications, sleep and wake, and the session resigning |
+| Linux | The login manager's lock, unlock, and prepare-for-sleep signals, and whether the session is the active one |
+| iOS | Protected data becoming unavailable and available |
+| Android | Screen off, user present, and the keyguard's own answer when asked |
+
+```rust
+pub trait LockWatch: Send + Sync {
+    fn state(&self) -> DeviceState;                                  // Unlocked | Locked | Suspended | Unknown
+    fn watch(&self, on: Box<dyn Fn(DeviceState) + Send + Sync>) -> Result<(), WatchError>;
+}
+```
+
+- **Fail closed.** The holder unseals and signs only while the state is `Unlocked`, read at the call. `Unknown` counts as locked, and a watch that cannot be registered leaves the holder locked with a direct error.
+- **On lock or suspend** the host overwrites any open seed, cancels every renewal and reconnect proof it had scheduled, and cancels every pending decision and presence prompt (§4.6). No signature is produced until the state is `Unlocked` again.
+- **Where the platform also refuses**—a Secure Enclave or Keystore key bound to the unlocked device—that is a second wall, not the rule.
+
+**How long the seed is open.**
+
+| Platform | Open for |
+|---|---|
+| iOS, macOS, Android, Windows | One signature: unsealed, used, overwritten. No prompt. |
+| Linux | From the PIN or passphrase, asked once on the system surface, until the next lock. The seed stays in locked, non-dumpable memory, because a PIN asked for every signature would end unattended reconnects. A lock, a suspend, a user switch, sign-out, and quit each overwrite it. |
+
+- **Locked.** While locked, no proof is signed: the device channel cannot renew, the session lapses within 60 s, and the home shows `locked`. Unlocking resumes §4.1 from step 3; on Linux it asks the PIN again. A cancelled PIN prompt leaves it locked.
+- **Signing out** of the account ends every session with `session.lock`, closes every channel, ends the application's realm, and hides every home. The host records that it is signed out. The sealed key stays, and the next sign-in offers it as `known`; its being listed in the account's log reconnects nothing, at a restart or ever, until a sign-in is completed and confirmed (§4.2).
+- **Removal.** A home that closes the channel as `revoked` has its certificate deleted. When the account's log lists the key no more, the host destroys the key record, drops every home, clears the application's storage (§4.15), and shows sign-in.
+
+**Two ways to sign, kept apart by type** (`prism-host`):
+
+```rust
+pub trait Holder: Send + Sync {
+    fn kind(&self) -> HolderKind;                                    // Chip | Software
+    fn state(&self) -> HolderState;                                  // Absent | Pending | Locked | Open
+    fn create_pending(&self, attempt: &Attempt) -> Result<PublicKey, HolderError>;
+    fn adopt(&self) -> Result<(), HolderError>;                      // a pending key the account's log lists
+    fn destroy_pending(&self) -> Result<(), HolderError>;            // pending key only; never touches an enrolled key
+    fn destroy_device(&self) -> Result<(), HolderError>;             // enrolled device key alone
+    fn unlock(&self, secret: Secret<String>) -> Result<(), HolderError>;
+    fn lock(&self);
+    fn sign_unattended(&self, what: Unattended<'_>) -> Result<Signature, HolderError>;
+    fn sign_confirmation(&self, attended: Attended, record: &ConfirmRecord) -> Result<Signature, HolderError>;
+}
+
+pub enum Unattended<'a> { Proof(&'a Proof), SignIn(&'a SignInRequest) }   // connect, renew, unlock, lock; a home's sign-in
+
+pub trait Presence: Send + Sync {
+    fn available(&self) -> PresenceKind;                             // Biometric | DeviceCredential | Pin | None
+    fn confirm<'a>(&'a self, face: &'a CardFace) -> BoxFuture<'a, Result<Attended, PresenceError>>;
+}                                                                    // Cancelled | Failed | LockedOut | Unavailable
+```
+
+- **Unattended signatures have a typed purpose.** `sign_unattended` takes a parsed proof or sign-in request and nothing else. It refuses anything that parses as a confirmation, so no reconnect path can sign one.
+- **Presence is bound to one pending decision.** `Presence::confirm` is called for a pending decision (§4.6), shows its card's title in the operating system's own prompt, and returns an `Attended` holding that card's ID, revision, and record digest. An `Attended` is not copyable, lasts 30 s, and is consumed by one `sign_confirmation`, which refuses a record whose digest is not the one it holds and refuses once its pending decision was cancelled.
+- **Presence is the host's check, not the key store's.** The same seed answers reconnect proofs unattended, so no key-store policy can demand a person for one signature and not another. Malware running as the person on an unlocked device is outside this boundary ([SECURITY.md](../SECURITY.md) §1.3).
+- **What stands in for presence.** Face ID or Touch ID, Android's class-3 biometric prompt, or Windows Hello; where none is enrolled, the device's own passcode or PIN; on Linux, the key's PIN or passphrase asked again. Where a device offers none of these, the card offers only *cancel* and a link to a surface that can sign.
+
+**Signing a `FreshConfirmation`.** The card arrives on lane 0 and is presented (§4.6). A validated *sign* becomes a pending decision; presence is asked for it; the host signs the stored record (`confirmation.json`) and settles with `system.settle {card, revision, verdict: "sign", signed}`. The host then repeats the waiting call with the same `idem`, naming the card. The waiting call is kept in host memory, bound to its home, epoch, and (for an application's call) WebView generation, and ends with any of them; if its card is cancelled or expires while the generation is still live, the application receives the home's `confirmation_required` refusal.
+
+**In a browser** the account pages sign, so the kernel's document is replaced on the way:
+
+- **What is kept.** Before leaving, the kernel writes `{op, args, idem, session_id, deadline}` under the card's ID in its own tab's session storage. `args` are exactly what was sent: for a secret, the sealed message. No plaintext, signature, or cookie is kept, and none of it is logged.
+- **On return** the kernel clears the fragment, then requires that this tab holds an entry for the card the signed fragment names, that `ready` names the same `session_id`, and that the card's deadline has not passed. It settles with `signed`, then repeats the call with its `idem` and the card.
+- **Ownership.** Only the tab that made the call signs and settles its card. Any other tab shows the card, says where it waits, and offers *cancel*.
+- **The entry ends** when the card is settled or cancelled, at its deadline, on `revoke`, and when the session changes.
+
+A browser session alone signs nothing.
+
+**What can and cannot be erased.** `prism-host` overwrites the seed, the session, a PIN, and a secret's plaintext when done, and locks their pages in memory where the system allows. It cannot promise the same for copies it does not own: a secret's characters inside the system WebView and the keyboard that typed them, the WebView's own message buffers, the platform key store's working memory, and swap on a system that refuses page locking.
+
+### 4.10 Host actions
+
+| Action | Browser host | Native host |
+|---|---|---|
+| `open_link` | Shows the hostname in the kernel bar; opens with `noopener` after a click there | Asks on the system surface naming the hostname; opens in the default browser |
+| `copy` | Writes plain text after a click in the kernel bar | Writes plain text to the clipboard |
+| `download` | Reads the file itself, asks by name and size, saves under the home's filename | The same, through the operating system's save panel or share sheet |
+| `pick` | Opens the browser file picker after a click in the kernel bar | Opens the operating system's picker |
+
+No host reads the clipboard for the application. A picked file's bytes go to the application; its path does not. An address that is not a plain `https` (or loopback `http`) page, or that carries credentials, is `malformed`.
+
+### 4.11 Assets
+
+Every picture, model, and texture a canvas shows is an asset of its thread, reached only as `(thread, blob)`, where `blob` is its content hash ([canvas.md](canvas.md) §4.11). The application asks its host by `asset(thread, blob)`.
+
+**Transport.**
+
+- **The HTTP door, on both hosts, always.** The host's broker reads pieces with `POST /api/v2/call/canvas.asset` under its session and the home's exact `Origin`. `canvas.asset` is not `kernel_only`, yet no host carries it over `/sync`: the catalog gives it `door: http`, the generator writes that into both hosts' routing, the bridge refuses it as an `op` (`use_asset`), and Emissary refuses it on `/sync`.
+- **Four pieces.** One host has at most four pieces outstanding with one home, over all its threads and assets together. Requests beyond that queue, oldest asset first, and a cancelled or revoked request leaves the queue at once. The home keeps its own line beside that; a piece it answers `rate_limited` is asked again after the host's reconnect delay (§4.4).
+- **Pieces**, exactly as [canvas.md](canvas.md) §4.11 freezes them. `blob` is `sha256:` and 64 lowercase hexadecimal digits. `from` is a multiple of 131,072 below the asset's size, and absent for the first piece. An answer is `piece {media, size, base64, next?}`: `media` is `glb`, `vrm`, `png`, `jpeg`, `webp`, or `ktx2`; `base64` is standard and padded, at most 174,764 characters, holding the 131,072 bytes from `from` or what is left; `next` is where the next piece begins and is absent on the last. A piece whose `media` or `size` differs from the first, whose length is not what its place requires, or whose `next` is not the next multiple fails the read.
+- **Whole or nothing.** The host checks the length against `size`, the whole against the hash it asked for, and the container signature against `media`, and only then hands over bytes. A refused piece or a failed check hands over nothing (`asset_corrupt`).
+- **Delivery.** §3.1.
+
+**Authorization is not the cache.**
+
+- **Bytes** are kept in memory by content hash alone (**Default:** 256 MiB on a desk, 64 MiB in a hand) and mean nothing without a grant. The cache is the realm's: it is emptied when the realm ends, so no byte read for one home is held when another is shown.
+- **A grant** is the host's record that the home admitted a `canvas.asset` piece for `(home, epoch, thread, blob)`. Bytes are handed to the application only against a live grant for the very tuple it asked with. Bytes cached for one thread are never handed out for another until that thread's own first piece has been admitted.
+- **A grant lives only under a stream.** It is live only while a `canvas.changes` or `canvas.presence` stream that the home admitted for that `(home, epoch, thread)` is open on this session's live connection; one admitted piece of a blob then stands for the rest of that stream. The home ends those streams with the right, so their end is the notice, and a connection that has brought nothing for 10 s is not live. No grant lives on a timer of the host's.
+- **A grant ends at once** when the last such stream ends for any reason, when the socket is lost, when the home is `mismatch`, on `revoke`, when the epoch ends, when the home refuses any call for that thread as forbidden or not found, when the thread leaves the person's thread list, and when the home is removed. Ending a grant cancels its reads in flight and drops their partial buffers.
+- **With no stream over the thread, every handing over is asked again.** The host reads one piece of the blob, any of them, and gives out what it kept only once that piece was admitted with the same `media` and `size`, for that one request.
+- **Eviction.** Bytes no grant names are evicted.
+- **Stated limit.** Bytes already handed to the application cannot be recalled.
+
+A host decodes nothing: every decoder runs in the application.
+
+### 4.12 The application
+
+The application implements the workspace on the generated client: the thread list of its one home (a person's own threads beside the shared threads they are seated in there), a thread with its transcript and canvas, entries, automation, files, and settings.
+
+- **Nothing is kept here.** A thread is read from its streams and a canvas from `canvas.read` and `canvas.changes` (§4.13); both are read again after a `gap`. Drafts are local and end with the page.
+- **No HTML from data.** `dom.ts` builds elements and text and refuses any attribute that could run or load something. Markdown is read into a tree and drawn from it: markup is text, an image is an asset, a link is a button that asks the host.
+- **Thread cards carry no authority.** Using a canvas control sends `canvas.act`: an attributed statement to the thread, never an operation of its own and never a settlement ([canvas.md](canvas.md) §4.8).
+- **Postures.** One layout for a desk and one for a hand, chosen by viewport and pointer, on every host.
+
+**One generation, one home.** A native client enrolls several homes and shows one. Each showing is a **generation** of the `main` WebView, and a generation serves the home it was created for and no other, as a browser page serves its origin.
+
+- **The host keeps every home live.** `prism-host` holds each enrolled home's device channel, session, `/sync`, and `system.cards` whichever home is shown. A card of any home is presented on the system surface when it arrives, under that home's own line (§4.5).
+- **The host owns the switcher.** It is the `homes` page of the system surface, also opened from the desktop app's own menu and by the application's `host {act: "homes"}`. It lists each home's name, origin, connection state, and waiting cards, and no application code draws or reads it. No third WebView exists for it.
+- **Switching destroys before it creates.** The host closes the bridge, ends the realm's streams and waiting requests, empties its byte cache and grants, and destroys the `main` WebView with its data store and its web content process. Only when those are gone does it raise the generation, create the next `main` WebView under the same label and capability, and open its bridge to the new home. Nothing of one generation—a handle, a buffer, a channel payload, storage, or a process—exists in the next.
+- **Android switches by restarting.** One process has one WebView profile and one renderer there, so a new WebView alone would not be a new realm. A switch takes the wipe-and-restart path of §4.15: the process ends and the next one starts on the chosen home. Every home's connection is made again, unattended, as at any start.
+- **A draft for each home.** What the person has typed and not sent would otherwise end with the realm. The application hands it to the host as `draft`; the host keeps the newest for that home, in memory alone, and gives it back in the first `home` message of that home's next generation and to no other. It is dropped when the home is removed, at sign-out, and when the process ends, an Android switch included.
+- **One renderer.** There is one WebGL2 context and one allocation ledger at a time, on every device.
+- **How long a switch takes** is measured on the reference devices and recorded with the release (§6.4); no figure is promised here.
+
+### 4.13 The canvas renderer
+
+The renderer draws one thread's canvas document ([canvas.md](canvas.md) §4.1–§4.2).
+
+**Reading and converging** ([canvas.md](canvas.md) §4.9).
+
+- **A reading.** The renderer reads the document in pages with `canvas.read` (no `of`, then `after` each page's `next`), and opens `canvas.changes` after the first page's `revision`. The pages and the stream together, until it starts over, are one reading.
+- **Items.** A stream item is a `Change`: `{batch}`, whose `Batch` holds `revision`, `by`, `at`, `nodes`, `gone`, and `assets`, or `{reread: true}` alone.
+- **One rule merges them.** For each node ID the reducer keeps the highest revision it was told anything at: the `changed` of a `NodeView`, or the revision a `gone` carries. It takes a view or a `gone` only at a higher revision than that, whichever way it came, page or item.
+- **A removal leaves its revision behind.** A page that was on its way when a node was removed therefore cannot bring it back. The reducer forgets those revisions once the reading's last page is in.
+- **A reused ID.** A node's `made` says which node an ID names. A view with a later `made` is a new node under the same rule, and nothing local—selection, draft, or pick—carries over to it.
+- **Attribution is the node's.** A node's own `changed` and `by` say who wrote it last. A batch's `by` says only who made that revision.
+- **Every page makes progress.** The home bounds each node together with the asset facts it names, so that any one node fits a page ([canvas.md](canvas.md) §3.7, §4.4). A page that brings no node and no end is a fault of the home: the renderer shows it and does not ask again in a loop.
+- **A reading starts over**, from the first page and with nothing kept, on `gap`, on `{reread: true}`, when a stream that ended is opened again without a cursor, and when the home's activation changed, which the host reports by ending the stream as `activation_changed` (§3.1). Each reading has its own number, and an answer an earlier reading asked for is dropped.
+
+**Writing.** A person's edits go through `canvas.apply` against the revision on the screen and show at once. One `canvas.apply` is in flight per canvas; what the hand does meanwhile folds into the next. `applied {revision, replaced, more}` confirms the edit and names what it wrote over. `changed {revision, newer, more}` means it was not done: `newer` holds up to 64 `Newer {node, what, revision, by}`, where `what` is a property, or `gone`, `there`, `place`, `kind`, or `locked`, and `more` counts the rest. The renderer withdraws its optimistic edit of every node named and reconciles to the home: from the stream, where the items up to `revision` bring those nodes; and by reading them again (`canvas.read` with `of: {nodes}`) when `more` is not zero or the stream has not reached `revision`. It says which edit was not kept and why, in the words of `what`. A hand's write is never answered `asked`: only a turn's is ([canvas.md](canvas.md) §4.6).
+
+**Controls and forms** ([canvas.md](canvas.md) §4.8).
+
+- **A form's fields stay on the device until it is sent.** Typing, choosing, and leaving a field write a local draft and nothing else: no `canvas.act`, no `canvas.apply`, no presence. Pressing the form's own send control makes one `canvas.act {thread, node, seen, did}` carrying every field at once.
+- **A slider, a toggle, and a button** act when the person lets go, with `{moved: integer}`, `{switched: boolean}`, or `{pressed: {}}`; a form sends `{sent: [Filled]}`. A slider being dragged is shown to others only as presence (`moves`).
+- **`seen` is the control's `face`.** The home computes a `face` digest for every control and gives it in `NodeView.face`. The renderer sends the `face` of the view it drew, computes none itself, and never sends a newer one than the person had in front of them.
+- **A control that changed.** When a control's `face` changes under a draft, the draft is kept, marked as written for an earlier form, and laid against the new fields; values for fields that are gone are listed as not sent. Sending then takes a fresh press. An act answered `changed` publishes nothing, redraws the control, and keeps the draft the same way.
+- **In a shared thread a press starts nobody's Aqua, and never looks dead.** The act stands on the node. The strip shows, from the node's `acted`, who pressed, moved, switched, or sent last and when, and the full list is one press away (`canvas.read` with `of: {acts}`).
+- **Ask my Aqua.** Beside a shared thread's control the renderer offers *Ask my Aqua*. It opens the composer on a message to the person's own Aqua, sent aside the thread, with that control as its `Pointing`. Nothing is sent until the person sends it, and their Aqua then works beside the thread under their own seat. No press, the person's own or anyone else's, starts a turn by itself. In a person's own thread a press tells their Aqua as [canvas.md](canvas.md) §4.8 says, and the offer is not shown.
+- **Who drew it and who will see it** are shown in a strip the renderer draws outside the node's own content: the author from the node's `by`, and the audience from the thread's membership—everyone seated in a shared thread, or the person and their Aqua in their own. Nothing a node says alters the strip.
+- **A composing input method** is never re-rendered under the caret.
+
+**Presence** ([canvas.md](canvas.md) §4.9).
+
+- **A screen is a subscription.** Opening `canvas.presence` makes this screen, and the stream's first `Present` names it in `you`.
+- **Who is there comes first, in as many items as it takes.** Every screen there as the stream opened is in exactly one `here`, each item is at most 65,536 bytes, and the last of them has `done: true` (`Present.done`), also when nobody is there. No item before it tells of a move or has a `left`; what changes meanwhile comes after. The renderer applies every item in stream order by one rule: each screen in `here` replaces what it held of that screen, and each in `left` is removed. Until `done` it treats the list as incomplete: it shows who it has and says of nobody that they are absent. Every `canvas.tell {thread, screen, now}` names that `screen`; the renderer tells nothing before it has one.
+- **What is told.** `now` is a whole `Where` each time, with exactly its members: `cursor`, `picked` (up to 32 node IDs), `drags` (up to 16 nodes held before they are let go), `moves` (a slider before it is let go), and `view`. `view` is sent only while the person lets others follow; otherwise camera and zoom never leave the device. Hover, drafts, and form values are never told.
+- **Pace.** One `canvas.tell` at a time, each at most 8 KiB, at most 20 a second, and none while the app is hidden.
+- **What is shown.** Other screens come from each `Present`'s `here` and go with its `left`; the person on a screen is the one the home names, never a member of `Where`. A reference to a node the document does not hold is ignored. Every other screen is cleared when the stream ends and at once when the home is `lost`.
+- **Reconnecting makes a new screen.** Nothing is resumed: the renderer forgets every other screen, opens the stream again, takes its new `you`, and tells its place once. A lost seat ends the stream and the screen with it.
+
+**Placement** ([canvas.md](canvas.md) §4.3). Each node is drawn at the `rect` the home resolved, which is the only one; the renderer computes no layout, so every screen shows the same board. Real text is measured only to draw it: content that outgrows its rectangle scrolls inside it, and no measurement is ever written back as a size. Lengths arrive as integers and are converted at the renderer's edge: one metre is 1,000,000 units in a scene.
+
+**Nothing vanishes.** Each node kind maps to one fixed component. A node or asset over a budget, and an asset the renderer refuses, are each drawn as a labeled placeholder saying why.
+
+**Layer 1 — the board (Canvas2D and SVG).** A pan-and-zoom plane over the board's whole range: grid, shapes, connectors, freehand ink, selection marquee, and minimap. Below a legible size a node is drawn as a level-of-detail proxy. The board redraws only what changed.
+
+**Layer 2 — semantic DOM.** The transcript and the structured catalog (cards, tables, forms, charts, sliders, inspectors, Markdown) are real elements placed over the board, so selection, copy and paste, input methods, and assistive technology work natively.
+
+- Only nodes near the viewport are mounted. A flat **outline** of every node (name and kind, virtualized) stays mounted, so keyboard and screen-reader users reach nodes that are culled or drawn only in Layer 1 or 3.
+- The catalog has no field for a secret and no control styled as a host surface.
+- In the hand posture a canvas opens as a single column of its nodes in outline order, with the board, at the home's rectangles, one tap away.
+- WCAG AA contrast, visible focus, full keyboard operation, and `prefers-reduced-motion` hold for every component.
+
+**Layer 3 — the 3D viewport (Three.js, loaded on first use).** WebGL2 is the baseline. WebGPU is used only on an engine whose row of §6.2 has passed with it.
+
+- **One context.** A single renderer and canvas serve every visible 3D card through scissored viewports, and the same context fills the canvas area in stage mode. Rendering is on demand: frames are drawn while something animates or is being manipulated.
+- **What it draws.** The scene kinds of the document—`solid`, `voxels` as instanced blocks, `light`, `camera`, `measure`, and materials—and each `model`'s `.glb` or `.vrm` asset (`@pixiv/three-vrm`), read through `asset()`. A `model` the document marks stale keeps its last result on the screen, marked, until the new one lands.
+- **Parsed from bytes.** Any `uri` on a buffer or picture is refused, `data:` included. Only shaders shipped in the bundle compile: no asset or node supplies GLSL or WGSL.
+
+**glTF extensions.** The renderer supports exactly the list the home's inspector admits ([canvas.md](canvas.md) §4.11), and each has a loader in the bundle:
+
+`KHR_materials_unlit`, `KHR_materials_emissive_strength`, `KHR_materials_ior`, `KHR_materials_specular`, `KHR_materials_clearcoat`, `KHR_materials_sheen`, `KHR_materials_transmission`, `KHR_texture_basisu`, `KHR_texture_transform`, `VRM`, `VRMC_vrm`, `VRMC_materials_mtoon`, `VRMC_springBone`, `VRMC_node_constraint`.
+
+- An entry of `extensionsRequired` outside the list refuses the asset.
+- An extension that is used but not required, and is outside the list, is ignored: no loader is registered for it, and the asset draws from core glTF as if the extension were absent.
+- Quantized and compressed geometry are on neither list, so the bundle carries no mesh decoder.
+
+**Preflight.** The home's inspector has passed every asset and every batch against [canvas.md](canvas.md) §4.4. The renderer checks the same bounds itself, with checked arithmetic, and draws a placeholder for whatever fails: first from the document and the asset's facts (`Asset` and `ModelFacts`, [canvas.md](canvas.md) §3.7), before any bytes are asked for, then from the file's own header, before anything is decoded or uploaded. The inspector's structural counts—accessors, meshes, primitives, materials, textures, skins, animation channels, keyframes, and a VRM's springs and colliders—are checked at the same figures as [canvas.md](canvas.md) §4.11 gives.
+
+| Checked | Desk: the home's bound | Hand |
+|---|---|---|
+| One asset's bytes; assets of a canvas; their bytes together | 20 MB; 64; 200 MB | The same |
+| Triangles per asset; per scene | 500,000; 1,500,000 | 200,000; 400,000 |
+| Vertices per asset | 1,000,000 | 400,000 |
+| glTF nodes; morph targets of a mesh | 4,096; 128 | The same |
+| Movements; joints per skin | 64; 256 | 32; 128 |
+| Scenes; nodes in one; lights in one | 8; 1,000; 8 | The same |
+| Copies by one `again`; by one scene | 10,000; 50,000 | 2,000; 10,000 |
+| `voxels`: fills; edge; blocks left standing | 300; 256; 262,144 | 300; 256; 65,536 |
+| Picture or texture edge | 4,096 px | 2,048 px, downscaled on decode |
+| Texture memory per asset; per scene | 192 MiB; 256 MiB | 64 MiB; 96 MiB |
+| Geometry memory per asset; per scene | 96 MiB; 256 MiB | 32 MiB; 96 MiB |
+| Device pixel ratio | `min(dpr, 2)` | `min(dpr, 2)`, lowered to 0.75× of that while frames exceed 24 ms |
+
+- **KTX2**, by the home's own rules ([canvas.md](canvas.md) §4.11): a 2D picture (`pixelDepth` 0, `layerCount` 0, `faceCount` 1) of 1 to 13 levels, no more than its longer edge can have, with both edges a multiple of 4 and within the edge budget; `vkFormat` undefined; `KTXorientation` `rd` or absent and `KTXswizzle` `rgba` or absent; every level inside the file. A level `l` is `max(1, w >> l)` by `max(1, h >> l)` and has `⌈w_l ÷ 4⌉ × ⌈h_l ÷ 4⌉` blocks. The two encodings are checked apart:
+
+  | Encoding | `supercompressionScheme` | Every level's `uncompressedByteLength` |
+  |---|---|---|
+  | ETC1S under BasisLZ | 1, with its global data inside the file | 0, as KTX2 requires. The size once decoded comes from the dimensions alone. |
+  | UASTC, plain | 0 | Its blocks × 16, and `byteLength` the same |
+  | UASTC under Zstandard | 2 | Its blocks × 16. The decoder stops at that size and refuses a stream that is longer or shorter. |
+
+  Any other encoding is refused.
+
+- **What a texture is charged.** The home's `texture_bytes` counts a KTX2 picture at 16 bytes a block, the most a block-compressed format takes. The ledger charges the format this device picked: 16 bytes a block for BC7, ASTC 4 × 4, and ETC2 with alpha; 8 for BC1, ETC1, and ETC2 without; and 64 where the device has only plain pixels. The charge is made from the header, with checked arithmetic, before transcoding starts. PNG, JPEG, and WebP are charged at 4 bytes a pixel and a third more.
+- **Embedded textures, before a byte.** `ModelFacts.max_texture_edge` is the longest edge of any picture inside a model, in pixels, or 0. A handheld decides from it, from `texture_bytes`, and from its own target format whether the model fits and what it would scale down, before it asks for the file.
+- **Counts before buffers.** Accessor counts, animation channels, and keyframes are read from the JSON chunk and summed against the budgets before any typed array is made.
+- **The allocation ledger.** The renderer keeps one running total of the geometry and texture bytes it has uploaded, across every mounted scene (**Default:** 512 MiB on a desk, 192 MiB in a hand). An upload that would pass the total first releases the scenes viewed longest ago to their posters; if it still does not fit, it is not made and its placeholder says so.
+
+**Textures.** KTX2 is transcoded to the device's compressed format (or plain RGBA pixels when no compressed format fits) by the Basis transcoder WebAssembly module in the build inventory (§5.3), which also unpacks Zstandard for UASTC+Zstd textures. PNG, JPEG, and WebP are decoded by the engine. Transcoding runs in a worker started from the bundle's own source.
+
+**Pointing.** What a person picks out is one `Pointing` ([canvas.md](canvas.md) §4.10), which the renderer fills and `message.send` carries with their words:
+
+| Member | The renderer writes |
+|---|---|
+| `revision` | The canvas revision on the screen when the pick was made |
+| `nodes` | Up to 32 selected node IDs, the one last picked first |
+| `spot`, `row` | A place on the board; a row of the first node when it is a table, by its key. The row's identity stays with the home. |
+| `pick.asset` | Of a `model`: the `blob` hash of the asset drawn at that moment |
+| `pick.geometry` | Of a `solid` or `voxels`: the `NodeView.geometry` that was on the screen |
+| `pick.node_index` | The picked part: the integer index of its node in that file's `nodes` |
+| `pick.part_name` | That node's name as the file gives it, when it has one of at most 128 characters. For reading only: it identifies nothing. |
+| `pick.surface` | `{index, form}`, when the asset tags its faces |
+| `pick.world` | Only for a ray hit: where the ray met the drawing, in the scene's space, in micrometres |
+| `pick.point`, `pick.normal` | Only for a ray hit on a part at rest: the same place, and which way the face looks, in the node's own space—the asset's root space, before `pose`—in micrometres and millionths |
+
+- **A part is a node index inside one immutable asset.** An index is unique within a file and an asset's bytes never change, so `pick.asset`, `pick.node_index`, and `revision` together name one part of one drawing. Names may repeat or be absent and take no part in identity.
+- **A shape has a name of its own.** `NodeView.geometry` is the home's digest of what a `solid` or `voxels` is made of. The renderer copies the one from the view it drew into `pick.geometry` and computes none; a model's pick uses `pick.asset` and has no `geometry`. The home compares it with the node as it is now, so no pick depends on undo history, and where evidence is missing the home gives the lesser answer.
+- **The ray.** A press in a viewport casts a ray against a bounding-volume hierarchy built off the main thread, on the geometry as drawn at that frame, movements included.
+- **A part that was not at rest.** On a part that is skinned, morphed, or moved by `plays` when it is hit, the pick carries `world` alone of the three: no point of the file corresponds to the place, so `point` and `normal` are left out.
+- **A face.** When the mesh carries `sculta_surfaces` and its primitive `sculta_tri_surfaces` ([canvas.md](canvas.md) §4.13), the hit triangle's run gives `surface.index`, its place in the list from 1, and the entry's `k` gives `form` (`cyl` is `cylinder`). The renderer reads the tags only when the asset's facts say they are whole (`ModelFacts.surfaces`) and its own check agrees: the runs add up to the primitive's triangles and every code names an entry of the list. Broken tags are ignored as a whole, and the pick marks no face.
+- **Without a pointer.** Each model's parts and tagged faces are listed in the outline. Choosing one there fills `asset`, `node_index`, `part_name`, and `surface`, and leaves `point`, `normal`, and `world` out: a keyboard selection never invents a place that was hit.
+- **The home resolves it.** The renderer sends what it drew and guesses nothing about what changed since: `canvas.read` with `of: {pointed}` answers `first` as `same`, `changed`, `remade`, or `gone`, and the renderer keeps of a pick only what `still` returns.
+
+### 4.14 Engines and handhelds
+
+The renderer holds on every engine in §2:
+
+- **Context loss.** On `webglcontextlost` the renderer prevents the default, stops its loop, and shows each viewport's last poster. On `webglcontextrestored` it rebuilds GPU state from the document and asks its host for the assets again. Three losses within a minute, or none restored within 5 s, leave posters with a control to resume.
+- **Background.** A hidden app stops rendering at once and, in a hand, releases GPU resources after 30 s.
+- **Keyboard and insets.** The composer follows `visualViewport`; layout honors `safe-area-inset-*`. In a browser the kernel sizes the application frame to the visual viewport, because a frame sees neither.
+- **Touch.** On the board, one finger on empty space pans and on a selected node drags; two fingers pinch and pan. A 3D viewport takes gestures only once focused by a tap: one finger orbits, two dolly and pan. Outside the board and a focused viewport, native scrolling is untouched.
+- **No pointer lock, no element fullscreen.** Orbiting uses pointer capture. The browser frame's sandbox grants neither, and the native main WebView has both off, so the application behaves the same on every host.
+- **Linux.** WebKitGTK must render on the GPU: a software rasterizer is reported as a fault, not used silently.
+- **Offline.** While a home is `lost` the application shows what it last drew of it, read-only. A canvas write made offline is refused locally; nothing is queued for later.
+
+### 4.15 Packaging, update, storage, and local homes
+
+| Platform | Package and signing | Update |
+|---|---|---|
+| macOS | Developer ID-signed, notarized `.dmg` | The host's updater, verifying the release signature against a key in the binary |
+| Windows | Authenticode-signed `.msi` | The host's updater, the same check |
+| Linux | `.deb` and `.rpm` from CYFR's signed repository | The system package manager |
+| iOS | App Store and TestFlight | The store |
+| Android | Play (`.aab`) and a signed `.apk` | The store, or the signed `.apk` |
+
+- **The updater is the host's.** The application can neither start an update nor name its source. Every desktop artifact's digest is a line of the release's signed `checksums.txt` ([SECURITY.md](../SECURITY.md) §12).
+- **Homes.** The list of homes is a host page, and the switcher (§4.12). Adding one takes an address or an invitation link; removing one ends its realm if it is shown and drops its certificate, its draft, and this device's admission there. Signing out of the account hides every home until the same account signs in again and confirms it.
+- **A home on this computer.** Desktop packages carry the `cyfr` CLI as a sidecar. Only the host runs it, with a fixed argument list, to start a local home and read the address and one-use setup link it prints; the device's first `hello` there brings the setup token. A handheld carries no sidecar.
+
+**The application's storage.** The application keeps nothing between launches or between generations, and each platform is held to that in its own way. On a desktop and on iOS the store below is made new for each generation and destroyed with it:
+
+| Host | How |
+|---|---|
+| Browser | The frame's origin is opaque: it has no cookies and no storage |
+| macOS, iOS | A non-persistent website data store |
+| Windows | An in-private WebView2 profile |
+| Linux | An ephemeral WebKitGTK session |
+| Android | Below: the system WebView has no non-persistent mode |
+
+On every host the build also refuses an application bundle that names a storage API.
+
+**Android.** One process has one WebView profile, shared by every WebView in it, and a profile that is in use cannot be deleted from under its WebViews. The host is held to what that allows:
+
+- **Turned off.** For the main WebView: DOM storage, the database API, cookies, and the HTTP cache. Service workers are refused through the service-worker controller. The platform's autofill is excluded for the main WebView and the system WebView with all their descendants (`IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS`), so it neither saves nor offers what is typed. No WebView setting is relied on for saved form data: Android has ignored that setting since API 26.
+- **The system WebView** lives in the same process and profile. It is served from an origin of its own, uses no storage API, and has the same features off, so the application and the system document share no stored state.
+- **Cleanup before reuse.** At every start the host deletes the WebView data directory before any WebView, cookie manager, or web storage object exists in the process. That is the only moment the whole profile can be removed.
+- **At a switch of home, sign-out, an account change, and the removal of the home that is shown**, the host destroys the main WebView, clears what the live profile lets it clear (web storage, cookies, cache), records that a wipe is owed, and ends the process. The app starts again in a fresh process, which makes the deletion above before anything loads, so neither stored data nor a compromised renderer passes from one home's realm to the next.
+- **Not immediate erasure.** When the process dies by itself, whatever the profile had on disk stays there, inside the app's private storage, until the next start removes it. An honest bundle writes nothing. A compromised package can write through the engine's indexed storage, which no setting turns off; that data lasts until the next start and is read by nothing after it.
+
+## 5. Security rules
+
+### 5.1 Threats and containment
+
+| Threat | Containment |
+|---|---|
+| **Malicious canvas payload** (model output, a hostile member's edit, a crafted asset) | It is data. No node kind runs code, loads an address, compiles a shader, or takes a secret; assets are verified by the host and parsed under preflight. It can draw a look-alike only inside the canvas region, where no press reaches a host command. **Stated limit:** a parser flaw in an engine or decoder is contained only by the next row. |
+| **Compromised npm package in the application** (either host) | Reads what the session may read and draws inside the application's surface. It cannot settle a card, read a secret, the session, a certificate, or the device key, open a socket, or reach the system surface. **Stated limits:** in the home its realm serves it can call any operation that is not `kernel_only`, unprompted; runs and turns keep their read-scope card. A package that shipped in the bundle runs in every home's realm in turn, and can send out what it reads where an engine leaves peer connections open (§5.4); both are limits of [SECURITY.md](../SECURITY.md) §1.3. |
+| **A hostile home** (a hub whose operator skips its own inspector and serves a crafted asset that takes over the engine's renderer) | It takes over the realm of that home alone. That realm holds two commands bound to its own home (§5.2), no other home's session, bytes, draft, or storage, and nothing that names another home. Showing another home destroys it, process included, before the next exists. It cannot reach another home's workspace, post there as the person, or start a turn there. |
+| **Compromised main WebView** (engine exploit, native) | Holds exactly the two bridge commands of §5.2, bound to the one home of its generation. Its effective permissions grant no file, shell, HTTP, clipboard-read, window, or updater access, and `kernel_only` is enforced in Rust. **Stated limit:** escaping the engine's sandbox is the next row. |
+| **Compromised native host process** | Out of containment: it holds the session and can open the device key while the device is unlocked ([SECURITY.md](../SECURITY.md) §1.3). The key's removal at the account ends it. |
+| **Spoofed system card** | A look-alike is confined to the application's surface and settles nothing. Real cards appear only in the system surface, which the application cannot position, cover, or script, under the host's own line saying which home asks. |
+| **Clickjacking and tap-jacking** | The application is inert while the surface is open, and a verdict needs a fresh activation after the guard (§4.6). Android hides overlays and drops obscured touches. The kernel document sends `frame-ancestors 'none'`. |
+| **Credential theft** | Browser: the cookie is `HttpOnly`, `SameSite=Strict`, host-only, and `/sync` verifies `Origin`. Native: the session is in host memory, the key seed is sealed at rest as §4.9 states for each platform, and the host itself refuses to open it while the device is locked. Neither is ever serialized toward a WebView. |
+| **Hostile or intercepted return link** | It carries nothing usable without the host's own attempt or session. Sign-in completes only on the account's verified log and the person's confirmation; a grant completes only under the session that asked, with Teller's verifier (§4.2, §4.8). |
+| **A device enrolled by trickery** | The account page enrolls a key only after the person confirms the device name and code and uses their passkey; the host connects nothing until the person confirms the account it found, and adopts no key without a verified listing in that account's log. |
+| **Client and home on different catalogs** | Nothing is sent before the digests agree (§4.4). |
+| **Tampered update or bundle** | The host's updater verifies the release signature; the application bundle is embedded in the signed binary, or content-hashed in `cyfrd`. |
+
+### 5.2 Native command boundary
+
+The main WebView reaches two application commands and the system WebView five. That is a property of the packaged program, established six ways.
+
+**1. Every application command is declared.** Tauri leaves a command registered with `invoke_handler` open to every WebView unless the application declares its commands. `shell/build.rs` therefore declares all seven through the application manifest, which makes each one deny-by-default behind its own permission. A command that is registered but not declared fails the build. The roster is closed: seven, and no other.
+
+**2. Each capability attaches to one WebView.** `shell/capabilities/` holds exactly two files. Each is local only, names no remote origin, lists its one label under `webviews`, and leaves `windows` empty, so a capability never spreads to every WebView of a window. The shell creates exactly one WebView in each window and sets `withGlobalTauri` off.
+
+| WebView | Effective application commands | Everything else |
+|---|---|---|
+| `main` (application) | `bridge_post`, `bridge_listen` | Denied: every other application command, every `core:` permission, every plugin command |
+| `system` (desktop system document) | `system_listen`, `system_verdict`, `system_submit`, `system_answer`, `system_closed` | Denied likewise |
+
+No capability includes `core:default`. The updater, opener, dialog, deep-link, and single-instance plugins are called from Rust and granted to no WebView.
+
+**3. The framework's channel transport is a second inventory, pinned apart.** `bridge_listen` and `system_listen` each hand the host a Tauri `ipc::Channel`. Tauri delivers a small channel message by running it into the WebView, and a large one—every asset—by having the WebView fetch it through an internal transport command of its own, which Tauri dispatches outside the permission tables. That command is not an application command and no capability grants it. It is held to this:
+
+- It is exactly the one transport command of the Tauri version in `Cargo.lock`. An upgrade that adds, renames, or widens it fails the packaged proof until this section is changed.
+- It returns only a payload the host queued for a channel, once, by a per-WebView sequential identifier issued by Tauri 2.13.1 for that payload. It takes no argument that names a command, a home, a file, or a token.
+- A payload queued for one WebView's channel is never fetched by the other. A WebView's queued payloads are discarded when its document is torn down.
+
+**4. Rust checks the sender itself.** The permission tables are not the only wall. Every application command takes its calling WebView and refuses unless its label is the command's own, it is the instance the host created (by a generation the host raises each time it creates one), and its document is the embedded one at the app's own origin. Beyond that:
+
+| Command | Also requires |
+|---|---|
+| `bridge_listen` | No channel is registered for this generation yet. What the host sends on it is of that generation's home alone. |
+| `bridge_post` | The caller's generation is the current one, the epoch is that generation's home's current epoch, and its bridge is enabled. The command takes a message and names no home: the host routes it to the generation's home and nowhere else. |
+| `system_listen` | No channel is registered for this instance yet. **No token**: this is the registration that makes tokens possible (§3.2). A second call, from this instance or any other, tears the surface down. |
+| `system_verdict`, `system_submit`, `system_answer`, `system_closed` | A token that is live for this document instance (§4.6) |
+
+`bridge_post` validates each message's shape and size, refuses `kernel_only` and `door: http` names from the generated lists, and has no variant that settles, seals, signs, or names a path.
+
+**5. A generation is one home's.** The `main` label and its capability file are static, and the WebView behind them is replaced whole for each home shown (§4.12). A call from an earlier generation cannot arrive, because that WebView is destroyed before the next is created, and is refused by its generation if it does.
+
+**6. The system document has one identity and one lifetime.** The host creates the system WebView when the first presentation is queued and destroys it when none remains. Its order of life is fixed: created, `system_listen` once, then presentations. Nothing but the embedded `system.html` loads there. Both WebViews refuse every navigation away from their embedded document and every new window, and the application's policy forbids frames, which matters because Tauri cannot tell a frame's call from its window's on Linux and Android.
+
+**On a handheld** the system WebView is not Tauri's. `prism-platform` creates it with one script message handler and no Tauri IPC, and the main WebView has no handler of that name. The handler's first message is the registration; every later one needs a token.
+
+**Proved on the package.** `tests/prism-app-proof` inspects both inventories in the built, signed program:
+
+- **Application commands.** It reads the resolved permissions and compares them with the table. It then calls, from each WebView, every registered command, every `core:` command, and every command of every linked plugin, and requires exactly the table's set to answer.
+- **Channel transport.** It delivers a 20 MB asset to the application and checks it arrives whole. It names the transport command the package contains and requires it to be the pinned one. From each WebView it tries to fetch a payload queued for the other, a payload already fetched, and a payload of a torn-down document, and requires each to fail.
+- **Bootstrap and teardown.** `system_listen` succeeds once without a token and never again; a response sent before any presentation, or after the surface is torn down, is dropped.
+
+### 5.3 Content policies
+
+| Document | Policy |
+|---|---|
+| Kernel document (browser) | `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'` |
+| Application (browser frame) | `<iframe sandbox="allow-scripts">`, empty `allow`. `sandbox allow-scripts; default-src 'none'`; `script-src` its own `/_app/<hash>/` and `'wasm-unsafe-eval'`; `style-src`, `font-src` its own path; `img-src blob: data:`; `worker-src blob:`; `connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'` |
+| Application (native main WebView) | Same directives without `sandbox allow-scripts` (Tauri rejects `Origin: null` from a sandboxed document): `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; img-src blob: data:; worker-src blob:; connect-src` naming Tauri's IPC endpoint alone; `frame-src 'none'; form-action 'none'; base-uri 'none'`. Navigation, popups, and downloads are refused by the shell (`on_navigation`, `on_new_window`, `on_download`), and `DOCUMENT_START` removes peer-connection constructors and freezes `alert`/`confirm`/`prompt` as no-ops so a compromised bundle cannot open engine dialogs outside the system surface. |
+| System document (native) | `default-src 'none'; script-src 'self'; style-src 'self'; connect-src` its IPC endpoint alone; `require-trusted-types-for 'script'` |
+
+**What the policy enforces, and what it does not.**
+
+- `'wasm-unsafe-eval'` lets the application compile WebAssembly. It does not say which module. `worker-src blob:` lets it start workers from blobs. It does not say which source. A worker started from a blob inherits this same policy.
+- Neither directive opens a network path or reaches a host command: `connect-src`, the sandbox, and §5.2 hold with or without them. A compromised package gains from them only computation it could already do in script.
+- The frame keeps its opaque origin: no cookies, no storage, no same-origin access to the home. Its sandbox grants `allow-scripts` and nothing else—no pointer lock, popups, top navigation, forms, or modals.
+
+**What the build pins.** Which WebAssembly and which workers ship is a property of the build, not of the browser. `app/inventory.json` lists the Basis transcoder WebAssembly module (including Zstandard unpacking) and each worker source, each by SHA-256. The build fails when the bundle contains a module or a worker source outside the inventory, or when a listed digest changes without the inventory changing.
+
+Emissary serves the two browser policies verbatim, pinned by `frame_policy.json` ([emissary.md](emissary.md) §4.5); the proofs of §6.2 read the policies the shipped image actually emits. `/_app/` allows uncredentialed cross-origin reads for module loads and neither reads nor sets a cookie. A request that browser fetch metadata marks as a frame navigation to any other route is refused `403` before a session is read.
+
+### 5.4 Engine egress
+
+The application has no legitimate network path. What each engine lets a compromised package attempt regardless is recorded by `tests/trusted-path-proof`:
+
+| Channel | Chromium, WebView2, Android WebView | Firefox | WebKit, `WKWebView`, WebKitGTK |
+|---|---|---|---|
+| `fetch`, XHR, WebSocket, foreign script, image, frame, form | Blocked | Blocked | Blocked |
+| Popup, top navigation, cookies, storage | Blocked | Blocked | Blocked |
+| Peer connection packets | Recorded per engine | Not blocked by policy | Not blocked by policy; the native host leaves WebKitGTK's WebRTC setting off |
+
+**Stated limit:** where an engine exempts peer connections from policy, a compromised application package can send out what its session reads. The build refuses a bundle that names a network API, and the native host removes the peer-connection constructors at document start in every frame; both are defense in depth, not a boundary. A malicious canvas payload gains nothing here, because it never executes.
+
+### 5.5 Rules
+
+1. A host never parses a canvas document or decodes an asset, and links no application dependency.
+2. The application never holds a credential and never calls a `kernel_only` name.
+3. The system document never renders anything but stored card records and the host's own pages.
+4. A return link is never evidence. Completion is decided by the account's log, or by the home under the asking session.
+5. Nothing is sent to a home whose catalog digest differs.
+6. One realm serves one home. Nothing of a realm outlasts it except the draft its host returns to that same home.
+7. A listed key signs nobody in. Connecting takes a completed attempt and the person's confirmation of the account.
+8. Widening a capability file, the declared command list, the `kernel_only` or `door: http` lists, the glTF extension list, the build inventory, or the application's npm list is a stated decision recorded in [SECURITY.md](../SECURITY.md) first.
+
+## 6. Testing and speed budget
+
+### 6.1 Levels
+
+| Level | Scope | Command | Budget |
+|---|---|---|---|
+| Host rules | Frame codec, lanes, credit, cursor resume; catalog agreement and its ordering; both generated lists; the presentation state machine with every transition of §4.6, a sign's pending decision consumed once and each way it is cancelled; tokens; grants with and without a covering stream; the lock watch failing closed; request numbers; link parsing; every `Page` and `Submit` with its bounds and refusals; per-kind sealing and a reseal's new key; HPKE against `teller_intake.json`; device proofs, `native_sign_in.json`, `oauth_return.json`, and both sets of pairs in `catalog_digest.json` | `cargo test -p prism-host --lib` | Under 1 s |
+| Host crate | Sign-in (done, `known`, none, cancel, expiry, each outcome of a log read, confirmation asked after both successful outcomes, a lost first return, a return that starts the app, a pending key at start, and a signed-out device with a listed key that stays signed out through each of them); homes (every home's cards arriving while another is shown, a switch that ends one realm before the next, a draft returned to its own home alone, a message under an earlier generation); unlock, lock and suspend, reconnect, mismatch, a new activation, revoke, epoch change, a grant's return (existing process, cold start, cancel, wrong session), and asset reads (HTTP only, four outstanding across threads, a wrong hash, a seat lost midway, a cached blob asked from another thread, a stream that ends under a grant) against an in-process stub home and `FakeHolder` | `cargo test -p prism-host` | Under 10 s |
+| Kernel rules | The same rules in the browser host, including that nothing is resent before agreement and that a redirect's pending call is recovered only under its session; card and page rendering for both entries (plain Node) | `npm test --prefix web/prism/kernel` | Under 1 s |
+| Bridge and port conformance | `host_bridge.json` and `system_port.json` replayed through both hosts, refusals included, compared | In the runs above | — |
+| Application | Stores; the scene reducer against `canvas_scene.json` and `canvas_ops.json` (late pages, a `gone` and its revision, a reused ID, a reading that starts over, `{reread: true}`); forms that stay local until sent, and `seen` as `face`; a `changed` with each `Newer.what`, reconciled from the stream and by reading again; a shared thread's press shown with who and when, and *Ask my Aqua* sending nothing by itself; presence under a new `you`, with a first picture in several items up to `done`; `pick.geometry`; KTX2 by encoding; `Pointing`, a part not at rest, and whole and broken Sculta tags against `canvas_pointing.json`; every rectangle of `canvas_layout.json` drawn as given; preflight and the ledger; culling, level of detail, gesture and context-loss state machines, components; all against a fake bridge and no GPU | `npm test --prefix web/prism/app` | Under 10 s |
+| Build | Bundle budgets, the inventory, the network and storage scans, a command registered but not declared | `npm run build --prefix web/prism`; `cargo build --locked` in `apps/prism` | In the lane |
+| Renderer goldens | Board and viewport images in headless Chromium | `npm run goldens --prefix web/prism` | Under 60 s |
+| Trusted path | §6.2 | `tests/trusted-path-proof/run.sh` | Under 60 s per engine |
+
+### 6.2 Trusted-path and engine proof matrix
+
+`tests/trusted-path-proof` plants a hostile application bundle and a hostile canvas payload against a stub home, with a positive control that the real surface settles. It asserts that:
+
+- no command settles, seals, or signs, and a dead or foreign token is dropped;
+- nothing draws over, scripts, or sends input to the system surface, and assistive focus cannot enter the application while it is open;
+- a press begun before arming, a held key, a repeating key, and a press spanning a transition each settle nothing;
+- a card settled elsewhere, withdrawn, or expired closes with its reason, and the next card starts guarded;
+- no window, navigation, pointer lock, or element fullscreen opens;
+- the emitted content policies equal §5.3, and each §5.4 row matches.
+
+`tests/engine-proof` drives the renderer: a 200,000-triangle `.glb` beside a 500-node board, forced context loss, keyboard and inset changes, and touch gestures.
+
+`tests/prism-app-proof` runs the packaged program: both inventories of §5.2, with a large binary delivery, the bootstrap, and teardown; on every platform, that locking or suspending the device stops every signature and renewal and lets the session lapse, with Windows driven through its session-change notifications; sign-in and a provider grant through the real account pages, each from an existing process, from a cold start, and cancelled; two homes, with their names on every presentation, where a hostile bundle shown one home can reach nothing of the other, and where after a switch the earlier generation's WebView, data store, and web content process are gone (on Android, the process itself); the time a switch takes, recorded; an update; and, for storage, that nothing the application wrote is readable after a restart, an account change, or the removal of a home, with what Android leaves on disk between a process death and the next start recorded.
+
+| Engine | Driver | Runs |
+|---|---|---|
+| WebKitGTK (X11 and Wayland) | `tauri-driver` over WebKitWebDriver | Every change to `apps/prism/` or `web/prism/` |
+| WebView2 | `tauri-driver` over Edge WebDriver | The same |
+| `WKWebView`, macOS | XCUITest | The same |
+| `WKWebView`, iOS simulator; Android emulator | XCUITest; UI Automator | After merge |
+| iOS and Android hardware (biometrics, key-store level, real context loss, memory pressure, process death) | By hand, recorded | Before a release |
+| Chromium, Firefox, WebKit browsers | Playwright | Every change to `web/prism/` |
+
+Full-stack proofs on the shipped images (`tests/browser/` harness): `tests/approval-proof`, `tests/markdown-proof`, `tests/canvas-proof`, and `tests/multi-home-smoke`.
+
+### 6.3 Acceptance
+
+| Criterion | Passes when |
+|---|---|
+| Keyboard and screen reader | Every page, card, and canvas node operates by keyboard; a system card is announced as a modal dialog labeled by its question; the outline reaches every node. |
+| Text | A 10,000-line transcript selects and copies natively; Chinese and Japanese composition loses and duplicates nothing in the composer or a canvas form. |
+| Handheld | At 360 px width nothing scrolls sideways; the composer stays above the keyboard. |
+| Frame time | On each engine's reference device, orbiting the 200,000-triangle scene holds a median of 50 frames per second with the 95th-percentile frame under 33 ms. |
+| Recovery | Reloading or returning from the background restores the same thread, canvas, and pending card; a lost context returns within 2 s without a reload. |
+| Offline | A dropped socket shows at once on close and within 10 s on a silent stall, and resumes without a reload. |
+
+### 6.4 Native platform gate
+
+A platform ships the native client only while all five rows hold for it. Each row is measured on the packaged, signed program, never a development build, and a simulator or emulator closes none of them.
+
+**Reference devices** (**Default**): two Linux machines in three configurations—one on integrated graphics (Intel N100 class, 8 GB, Mesa) under X11 and again under Wayland, and one on NVIDIA's proprietary driver under Wayland; macOS on an 8 GB Apple-silicon laptop; Windows on integrated graphics (Iris Xe class, 8 GB); an iPhone with 4 GB and Face ID; an Android 12 phone with 6 GB and a class-3 fingerprint sensor.
+
+**Evidence kept with the release for every row:** the package's digest, the device model, the operating system and engine versions, the renderer string the engine reports, the frame-time trace, the time a switch of home took, and a screen recording of each biometric and return-link step.
+
+| # | Row | Passes when |
+|---|---|---|
+| 1 | **Linux WebKitGTK, 200,000 triangles** | After 10 s of warm-up, a scripted 60 s orbit holds §6.3's frame-time row in all three Linux configurations, with a hardware renderer reported; first frame within 2 s of the bytes; a pick resolves within 50 ms. |
+| 2 | **Handheld context loss, memory, and presence** | On both phones: after 60 s in the background under memory pressure the viewport returns within 2 s with no black frame; after 20 forced losses the ledger and the JavaScript heap are within 10 % of their values after the first, and resident memory has grown by no more than 50 MB; a `FreshConfirmation` signs with Face ID on the iPhone and with a fingerprint on the Android phone; a cancelled prompt settles nothing on either; locking either phone stops its signatures; Android reports a hardware-backed key. |
+| 3 | **The pick-to-edit loop** | Aqua writes a parametric part; a reagent emits its `.glb`; a person presses a face; Aqua receives the part and surface and changes the parameter; a second seated member sees the new part within 1 s of its commit, measured over 20 runs; removing the first member's seat mid-run stops the write; a pick made before the part was made again resolves as `remade`, never keeping the face. |
+| 4 | **Input methods and accessibility** | §6.3's text and keyboard rows hold on all five native engines, and VoiceOver, TalkBack, NVDA, and Orca each complete row 3 without a pointer. |
+| 5 | **Trusted path and returns** | `tests/trusted-path-proof` and `tests/prism-app-proof` pass on macOS, Windows, Linux (X11 and Wayland), iOS, and Android, and the trusted-path proof on the three browsers. |
+
+## 7. Test doubles and integration contracts
+
+| Sibling | Builds against |
+|---|---|
+| Application and renderer | The generated client and a fake `Kernel` transport replaying recorded `ret`, `ev`, `end`, and asset answers; `canvas_scene.json`, `canvas_ops.json`, `canvas_pointing.json`, and `canvas_layout.json` ([canvas.md](canvas.md) §7) |
+| Browser host | `/sync` frame vectors, recorded `system.cards` payloads, and a stub home (`web/prism/kernel/test/stub-home.ts`) |
+| `prism-host` | The same vectors, an in-process stub home, `FakeHolder` (every `HolderState`, either `HolderKind`), and `FakePresence` (each `PresenceKind` and `PresenceError`), and a scripted `LockWatch` |
+| `prism` shell | `prism-host` with a scripted bridge; a fake system port replaying `system_port.json` |
+| `prism-platform` | `prism-host`'s `Holder` and `Presence` traits, proven per platform by §6.2 |
+| `web/account/` | `native_sign_in.json` |
+| Emissary, Sanctum, Teller | `sync_wire.json` with `catalog` and `release`, `catalog_digest.json`, `oauth_return.json`, the device vectors, card record types, and `system.settle` in `contracts/catalog` |
+
+**Frozen contracts:** the envelopes, `ToHost`, `ToApp`, `Home`, `Saved`, `draft`, the answers, limits, and refusals of §3.1 (`host_bridge.json`); the system port of §3.2 (`system_port.json`); the two capability files of §5.2; the `Holder`, `Presence`, and `LockWatch` traits of §4.9; the seven declared commands and the pinned channel transport; `cyfr-native-sign-in/v1`; the `/oauth` return; and the catalog digest with its place in `ready`.

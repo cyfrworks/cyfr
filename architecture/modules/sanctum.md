@@ -1,0 +1,569 @@
+# Sanctum: decisions and the gate
+
+> **Path:** `crates/sanctum` · **Layer:** Layer 1 (Rust library inside `cyfrd`) · **Language:** Rust · **CI lane:** Kernel fortress (two review rounds)
+>
+> **Related:** [README](../README.md) · [Architecture](../ARCHITECTURE.md) §5 · [Security](../SECURITY.md) (rules enforced here) · [Verification](../VERIFICATION.md) · [Arca](arca.md) · [Prima](prima.md) · [Teller](teller.md) · [Canvas](canvas.md) · [Prism](prism.md) · [Contracts](contracts.md)
+
+## 1. Purpose and non-goals
+
+Sanctum answers one authorization question for the entire home: **may this caller perform this action, here, now?** Every table, witness, and check it holds exists to answer that question.
+
+**Owns**
+
+- Identity as the home relies on it: sign-in, sessions, device admission, the door (allow/deny rules and invitations), and account key freshness.
+- Tenancy: each person's single athanor, plus the standings that act on their behalf when they are not present.
+- Shared threads as membership scopes: which threads exist, who holds a seat in each, and the `SeatCheck` witness proving membership.
+- Paired chat channels: pairing, account binding, and permission ceilings.
+- Vault metadata, sealed credential envelopes, and shares.
+- Every authority-bearing card—regardless of which component raised it or which surface displays it—and all standing answers.
+- The Gate, the compiled catalog table it evaluates, and the decision audit record.
+- `Custody`, the sole client of Teller.
+
+**Never owns**
+
+- Plaintext credentials or any key capable of decrypting them.
+- Thread contents. Messages and thread cards belong to Aqua, a thread's canvas belongs to Canvas, and files belong to Opus. Sanctum holds the seats, and those domains query Sanctum for membership.
+- Runs, catalog entries, or assistant turns.
+- Network listeners. Emissary terminates protocols and hands Sanctum caller proofs.
+- Card rendering. Sanctum stores and settles card records; Prism's system surface, a chat bridge, or the command line renders them.
+- Account key custody. Account keys live at the directory and on user devices; Sanctum holds only the person's identifier and the last verified log head.
+
+## 2. Layer, language, binary, and dependency rules
+
+Sanctum sits at Layer 1 inside `cyfrd`, holds the sole `arca::SecurityCap`, and forbids all `unsafe` code.
+
+| Property | Value |
+|---|---|
+| Path | `crates/sanctum` |
+| Linked into | `cyfrd` |
+| May depend on | `arca`, `prima`; `tokio` (`sync`, `net` for the Teller socket), `ed25519-dalek`, `p256`, `sha2` |
+| Must not depend on | `compendium`, `opus`, `canvas`, `aqua-core`, `aqua`, `aqua-memory`, `emissary`, `teller`, or any HTTP client or server |
+| Unsafe | `#![forbid(unsafe_code)]` |
+| Exclusive | Sole holder of `arca::SecurityCap`; the only module that opens Teller's socket |
+
+Sanctum fetches the account directory log through a transport port supplied by `cyfrd`, keeping HTTP dependencies out of the crate.
+
+## 3. Public contracts and owned state
+
+### 3.1 The gate
+
+Every admitted operation and stream passes through `Gate`, which converts caller proofs into single-use typed tokens scoped to the active transaction.
+
+```rust
+pub enum Caller {                         // built by Sanctum from proofs Emissary, opus or aqua present
+    Anonymous(Ingress),
+    Person(PersonCaller),                 // session or device certificate, at an address
+    Standing(StandingCaller),             // key, schedule, webhook, feed, channel: always one person's
+    Run(RunCaller),                       // an open attempt, with its fence
+    Turn(TurnCaller),                     // a turn's open step, with its fence
+}
+
+impl Gate {
+    pub async fn admit<O: Operation>(&self, caller: &Caller, raw: RawCall) -> Result<Admitted<O>, GateRejection>;
+    /// Admits and runs a call through its first-execution or read-only repeat handler (`<action>_repeat`), recording the decision outcome.
+    pub async fn answer<O, F, R>(&self, caller: &Caller, raw: RawCall, first: F, repeat: R) -> Outcome;
+    pub async fn open<S: Stream>(&self, caller: &Caller, subject: RawSubject) -> Result<Grant<S>, Refusal>;
+    /// By name, from any plane. The handlers stand behind the `Handlers` port (§3.3).
+    pub async fn dispatch(&self, caller: &Caller, name: OpName, raw: RawCall) -> Outcome;
+    /// Type-erased stream subscription by name (e.g., Emissary opening `thread.events` without naming Aqua).
+    pub async fn subscribe(&self, caller: &Caller, name: StreamName, subject: RawSubject, after: Option<Seq>) -> Result<Subscription, Refusal>;
+}
+// `GateRejection` / `Outcome` carry the raised `CardId` alongside `Class::ConfirmationRequired` when fresh confirmation is required (§4.10).
+// `PersonCaller` preserves originating session identity (`SessionId`), expiry, and revocation state for `/sync ready`.
+// For an already-started asynchronous Run or Turn continuing after its originating browser session ends,
+// `RunClaim` and `TurnClaim` carry the originating `Option<StandingId>` (checked at Gate admission and
+// re-verified in `Admitted::enter`, while external channel ceilings remain specific to `Caller::Standing`),
+// `Sanctum::enter_execution` and `Sanctum::seat_execution` (§4.2) mint transaction-branded witnesses
+// strictly against live `ExecutionFences`, live person/athanor, live originating `Option<StandingId>`,
+// and (for shared threads) live seat—decoupled from ephemeral browser cookies—and
+// `Sanctum::watch_execution(person, standing) -> Token` wakes waiting runners via post-commit cancellation
+// whenever the person is denied/archived or the originating standing is suspended/revoked (not on browser sign-out).
+
+pub struct Admitted<O: Operation> { /* private */ }
+impl<O: Operation> Admitted<O> {
+    pub fn args(&self) -> &O::Args;
+    pub fn person(&self) -> PersonId;     // whose rights these are. Every caller has exactly one
+    pub fn key(&self) -> Option<&CallKey>; // caller-scoped `(person, idem)` key for `replay: keyed` operations
+    pub fn execution(&self) -> Option<Execution>;
+    pub fn session(&self) -> Option<&Session>;
+    /// The caller's own athanor, re-verifying live standing, session, and execution fence in `tx`.
+    pub fn enter<'x>(&self, tx: &impl Tx<'x>) -> Result<AthanorGrant<'x>, Refusal>;
+    /// The person's live seat in an open shared thread, re-verifying live standing, session, and execution fence in `tx`.
+    pub fn seat<'x>(&self, tx: &impl Tx<'x>, thread: SharedThreadId) -> Result<SeatCheck<'x>, Refusal>;
+    /// Where a turn may act, read under its live fence in `tx`. None for a person's call (§4.12).
+    pub fn place<'x>(&self, tx: &impl Tx<'x>) -> Result<Option<Place>, Refusal>;
+    /// Says that the answer draws on `scope` beside the rows the call reached (§4.12).
+    pub fn drew_on(&self, scope: ScopeId);
+    pub fn consume_confirmation(&self, tx: &WriteTx<'_>) -> Result<Confirmed, Refusal>;
+}   // `enter` and `seat` serve a write and a read alike, and their answers are good in `tx` alone
+
+/// A turn's own thread, and the one shared thread it was asked beside, if any.
+pub struct Place { /* private: thread, beside */ }
+
+/// Read-only replay handle handed to `<action>_repeat` for an already-completed keyed call (`replay: keyed`).
+/// Cannot open a write transaction; retrieves the original result from caller-scoped rows by `CallKey { person, key }`.
+/// `read` gives the rows the first call reached only while the right it stood on stands in `tx`, the live seat of a
+/// shared thread included; `place` answers what `Admitted::place` does (§4.12).
+pub struct Repeat<O: Operation> { /* private: args, person, key, read(&ReadTx), place(&ReadTx), unanswerable */ }
+
+/// Bound at admission to the parsed subject, resolved scope, revisions, and session/standing/seat revocation (`Ends { revoked, at }`).
+/// Exposes read-only (`Grant::read(&ReadTx<'x>)`, never `&WriteTx`) scoped access for the admitted scope alone, checking live revocation.
+pub struct Grant<S: Stream> { /* private: subject, scope, revoked, ends, read(&ReadTx) */ }
+```
+
+### 3.2 The rest of the surface
+
+Beyond the Gate, Sanctum exposes focused domain facades for tenancy, credentials, cards, flow checks, and Teller custody.
+
+```rust
+pub struct Foundation;    // the first stage: store and capability, no port. Restore and quota live here (§3.3)
+pub struct People;        // admission, administrators, denial, erasure
+pub struct SharedThreads; // make, pair, rename, add, remove, leave; people as a set for the flow check
+pub struct Standings;     // mint, suspend, re-enable, revoke; hold(tx, id) -> StandingLive<'x>. Others keep an id, never a right
+pub struct Reactions;     // enter(tx, record): what a consumer may touch; purge(tx, record) -> PurgeCap<'x>
+pub struct Vault;         // put, narrow, revoke; answers envelopes to Custody alone
+pub struct Shares;        // create, audience, caps, revoke; enter(tx, person, share) -> SharedUse<'x>
+pub struct Flow;          // clear(tx, said) -> Clearance<'x>: may this be said here, now? (§4.11)
+pub mod cards;            // check(caller, Line) -> Allowed | Asked(CardId) | Refused; registry(&Admitted<O>, entry) -> Allowed; raise; settle; leave; withdraw
+pub struct Custody;       // send, disclose, mask, verify, exchange, socket (seal is crate-private): the teller's one client
+
+impl Standings {
+    /// Joins the caller's transaction. Live now, or refused.
+    pub fn hold<'x>(&self, tx: &WriteTx<'x>, id: StandingId) -> Result<StandingLive<'x>, Refusal>;
+}
+pub struct StandingLive<'x> { /* the person, the ceiling, and `grant(): &AthanorGrant<'x>` */ }
+
+impl Custody {
+    /// Is this body signed with this standing's shared secret? Asked before any transaction.
+    pub async fn verify(&self, of: StandingId, scheme: MacScheme, body: &[u8], given: &PresentedMac)
+        -> Result<Verified, Refusal>;
+}
+pub struct Verified { /* private: the standing and the body's digest. Not Clone */ }
+```
+
+`Allowed` and `Confirmed` can be constructed only inside `cards`, and `Allowed` is not `Clone`. `Custody::send` and `Custody::disclose` take `Allowed` by value, ensuring one approval authorizes at most one call.
+
+### 3.3 Two stages and ports
+
+Sanctum initializes in two stages because declared restore must execute before any domain or listener exists, and because its outbound ports are implemented in layers above it.
+
+```rust
+/// Stage one. Takes the capability; needs no port.
+impl Foundation {
+    pub fn new(store: Store, cap: SecurityCap) -> Foundation;
+    pub fn quota(&self) -> Arc<dyn arca::Quota>;
+    pub async fn restore(&self, id: RestoreId) -> Result<Restored, RestoreError>;   // §4.13
+    /// Stage two. Consumes the foundation, so the capability has moved once and has one holder throughout.
+    pub fn open(self, ports: Ports) -> Sanctum;
+}
+pub struct Ports {
+    pub catalog: Catalog,
+    pub entries: Arc<dyn EntryFacts>,       pub tools: Arc<dyn ToolProxy>,
+    pub fences: Arc<dyn ExecutionFences>,   pub handlers: Arc<dyn Handlers>,
+    pub directory: Arc<dyn DirectoryTransport>,
+    pub custody: Custody,                   pub tasks: Arc<dyn Tasks>,
+}
+```
+
+Each port in `Ports` is supplied by a higher layer or by `cyfrd` during startup wiring:
+
+| Port | Implemented by | Answers |
+|---|---|---|
+| `catalog` | Generated catalog table (`cyfrd`) | Closed set of generated operations and streams the Gate will admit |
+| `EntryFacts` | `compendium::ports::Facts` | Whether a release exists here, and its manifest digest. Reads only through the `AthanorRead` it receives and holds no state |
+| `ToolProxy` | `opus::ports::ToolTable` | The declaration of a tool offered by an external server, looked up by name. Reads only through the supplied transaction and holds no state |
+| `ExecutionFences` | `cyfrd` over stateless `opus::ports::Fences` and `aqua::ports::Fences` | `holds(&AthanorRead, Execution) -> Result<bool, Refusal>`: verifies that a claimed run attempt or turn step fence is still live inside the caller's transaction. From the same row, `read_scopes(rows, execution)` answers what the execution has drawn on so far, and `place(rows, execution)` answers a turn's own thread and its `beside` (§4.12) |
+| `Handlers` | `cyfrd`'s roster | Routes an admitted call or stream subscription by name to its owning domain handler/stream source and returns the outcome |
+| `DirectoryTransport` | `cyfrd` | Fetches raw account directory log bytes over the pinned transport |
+
+For how these ports are constructed before the components they represent, see [Architecture](../ARCHITECTURE.md) §4.2.
+
+### 3.4 Tables
+
+Every Sanctum table lives in the `Security` scope, so no other crate can query it directly. Tables marked *athanor* or *thread* carry that owner's ID.
+
+| Table | Holds |
+|---|---|
+| `sanctum_people` | Person identifier, administrator flag, state, `security_rev`, directory log head, last-read timestamp, and outage pause level (`0` active, `1` externally reached standings paused, `2` all work paused) |
+| `sanctum_athanors` | *athanor*. Person (unique), state (`live`, `archived`, `purging`), `security_rev` |
+| `sanctum_shared_threads` | *thread*. Kind (`group`, `pair`), title, `pair_of`, creator, state (`open`, `closed`, `purging`), `audience_rev`, `security_rev` |
+| `sanctum_seats` | *thread*. Person, whether their Aqua receives messages from the thread, and whether they have archived it for themselves |
+| `sanctum_door` | Allow and deny rules, plus open invitations (token hash and expiry) |
+| `sanctum_sessions` | Token hash, person, address, signing key ID, ingress, expiry |
+| `sanctum_devices` | Device key ID, person, certificate, state |
+| `sanctum_standings` | *athanor*. Kind, state, reason, ceiling, `security_rev` |
+| `sanctum_api_keys` | Standing, token hash, label |
+| `sanctum_channels` | Standing, platform, bot account, external user ID, allow-once flag, and any pending pairing code stored as a hash |
+| `sanctum_vault_entries` | *athanor*. Name, kind, provider, destination, disclosable flag, state, revision |
+| `sanctum_vault_envelopes` | *athanor*. Entry, revision, sealed bytes (multiple revisions coexist while an active attempt's disclosure references an older revision) |
+| `sanctum_shares` | *athanor* (the owner's). Subject (a vault entry or a reagent), audience (a person, a shared thread's seated members, or everyone in the home), caps, state |
+| `sanctum_share_uses` | *athanor* (the owner's). Share, person, day, usage count |
+| `sanctum_cards` | *athanor*. Every authority card: kind, requester and its call number, digest, preview, audience revision for an `aloud` line, revision, state, verdict, deadline |
+| `sanctum_answers` | *athanor*. Standing answers only: caller, line digest, allow or deny verdict, entry or share, expiry (`until`) |
+| `sanctum_disclosures` | *athanor*. Attempt, entry, revision, field—written before the disclosed value leaves |
+| `sanctum_decisions` | Actor, operation, scope, class, payload sizes, digests, idempotency key, persisted `read_scopes` for keyed replay, start and end timestamps (kept 30 days, by the one retention constant of §4.12; anonymous refusals are counted in memory with zero database writes) |
+| `sanctum_rates` | Caller, bucket, count, window |
+| `sanctum_settings` | Home settings, capacity caps, and their revision |
+| `sanctum_cursors`, `sanctum_parked` | State for Sanctum's outbox consumers |
+
+### 3.5 Events
+
+For the complete list of outbox records and subscribers across the home, see [Arca](arca.md) §4.4. Sanctum emits and consumes the following records:
+
+| Emits (outbox record) | When |
+|---|---|
+| `sanctum.athanor.made`, `sanctum.athanor.purging`, `sanctum.shared_thread.purging` | A person is admitted, or erasure begins for an archived athanor or a thread with no remaining readers |
+| `sanctum.athanor.follow` | Startup finds a newer shipped release for an existing live athanor. Sanctum only emits it: `compendium.fill` and `aqua.fill` advance what follows the release |
+| `sanctum.standing.changed` | A person's own standing in the home, or one of their derived standings, is suspended, re-enabled, or revoked |
+| `sanctum.seat.changed` | A seat is granted or removed in a shared thread |
+| `sanctum.card.settled` | A card is settled, expires, or is withdrawn |
+| `sanctum.authority.reduced` *(Not built yet)* | Any commit that reduces authority |
+
+| Consumer | Subscribes to | Reaction |
+|---|---|---|
+| `sanctum.entry` | `compendium.entry.activated`, `compendium.entry.removed` | Withdraws open cards and drops standing answers bound to a digest that is no longer active |
+| `sanctum.run` | `opus.run.ended`, `opus.session.ended`, `aqua.turn.ended` | Withdraws open cards owned by the ended run, session, or turn; drops envelope revisions no active attempt references |
+| `sanctum.purge` | `sanctum.athanor.purging`, `sanctum.shared_thread.purging` | Runs last. It waits until every other purge consumer of the record has passed it: `compendium.purge`, `opus.purge`, `canvas.purge`, `aqua.purge`, and `aqua.memory.purge` for an athanor, and the last four for a shared thread, where Compendium keeps nothing. Only then does it delete Sanctum's own rows and remove the athanor or shared thread. A consumer that parked the record has not passed it, and holds the barrier ([Arca](arca.md) §4.4) |
+| `sanctum.witness` *(Not built yet)* | `sanctum.authority.reduced` | Records the authority reduction outside the database and advances once acknowledged ([Arca](arca.md) §4.9) |
+
+All other Sanctum mutations emit signals rather than durable outbox records—including changes to athanors, shared threads, shares, vault entries, raised cards, and notices—because no domain owes an asynchronous reaction to them. Dependent state that must terminate atomically with its cause is removed in the same transaction: when an entry is removed, its owner calls into Sanctum to end its shares before committing.
+
+## 4. Core mechanics and invariants
+
+### 4.1 Admission
+
+The ten admission steps are specified in [Security](../SECURITY.md) §4. Sanctum enforces them with the following implementation rules:
+
+- The catalog table is a compile-time `match` over a generated enum; no operation can be registered at runtime. An external server's tool is not a catalog operation—calling one is, and `ToolProxy` supplies its schema.
+- Steps 1 through 7 read from a single database snapshot. Steps 9 and 10 execute as a single write in the audit lane. An unrecorded read performs no database write.
+- Decoding uses `serde` with unknown fields denied, followed by schema bounds generated as code from the same contract file.
+- A caller without a seat in a shared thread receives `not_found`, built from the same refusal value and read sequence as a nonexistent thread.
+
+### 4.2 Standing, read twice
+
+`Admitted` records the `security_rev` of every row admission relied on: the person, the athanor, and the standing. `Admitted::enter` re-reads those rows inside the caller's transaction, refuses the call if any revision changed, and only then mints an `AthanorGrant` carrying the verified revision. Any right revoked between admission and execution therefore wins.
+
+Seat membership is never cached across transactions. `Admitted::seat` reads the seat row inside the active transaction and mints a `SeatCheck` for reads or writes alike. Both `AthanorGrant` and `SeatCheck` carry the transaction's lifetime brand and cannot be reused in another transaction ([Arca](arca.md) §3.1). A removed member sees nothing posted after their removal.
+
+**Exactly seven witness-minting entry points mint a grant, seat check, or purge capability—all defined in Sanctum, and each re-verifies live state inside the active transaction before minting.** Dedicated tests enforce this boundary, and no other crate can construct these witnesses:
+
+| Function | Purpose | Reads in the caller's transaction |
+|---|---|---|
+| `Admitted::enter` | Access a call's own athanor | Person, athanor, standing, originating session (if session-authenticated), and execution fence (if run/turn plane) |
+| `Admitted::seat` | Access a shared thread | Seat row, thread state `open`, person, standing, and originating session/fence as above |
+| `Sanctum::enter_execution` / `seat_execution` | Continue an already-started asynchronous run or turn independent of an ephemeral browser cookie session | Person, athanor (`Live`), originating `Option<StandingId>` (`Live` if present), live `ExecutionFences::holds` for the `RunClaim`/`TurnClaim`, and (for `seat_execution`) live seat in an `open` shared thread |
+| `Standings::hold` | Scheduled or background execution with no person present (Opus calls this in the transaction that claims a due schedule, delivery, or feed to obtain the person, ceiling, and grant together) | Standing, owning person, athanor |
+| `Shares::enter` | Access the share owner's athanor for a shared visit or credential | Share row, current audience membership, owner's standing |
+| `Reactions::enter` | Outbox consumer processing a record | Named athanor, or every current seat for a shared thread (returns nothing when no one is seated) |
+| `Reactions::purge` | Purge consumer handling a `…purging` record | Confirms the scope's current state is `purging` |
+
+Domain crates never join against Sanctum's tables; they call one of these seven entry points.
+
+**A purge is the only operation executed without a principal.** A shared thread is purged because no members remain (so no seat can be checked), and an archived athanor is erased unread. `Reactions::purge` therefore returns a `PurgeCap<'x>` rather than a grant: it names a single scope, lives for a single transaction, and authorizes a domain only to delete its rows in that scope ([Arca](arca.md) §4.4). It reads nothing, writes nothing, and reveals nothing to the consumer or to logs. No operation, administrator, or plane can request one.
+
+For effects outside the database, the same re-verification runs in the transaction that commits the intent. Each subsequent host call from a run passes through `cards::check`, which re-reads the attempt's owning person.
+
+### 4.3 Athanors
+
+Every person admitted to a home has one private athanor that tracks their lifecycle in the home:
+
+```
+ person admitted ──► Live ──► Archived (the person is denied, or leaves) ──► Purging ──► gone
+                       ▲            │
+                       └── allowed ─┘   the athanor opens again; nothing that was revoked comes back
+```
+
+- An athanor is created with its person in a single transaction and belongs to them permanently. No operation transfers ownership, adds another member, or creates a second athanor for the same person.
+- No operation takes an athanor ID as an argument; the athanor is always derived from the caller. The only cross-athanor mechanism is an explicit share (§4.6).
+- An administrator can archive a person's athanor, inspect its storage size, and erase it unread after the retention period, but cannot open or read it.
+- Purging runs via `sanctum.athanor.purging` ([Arca](arca.md) §4.4): every domain deletes its own data first, and Sanctum deletes the athanor record last.
+
+### 4.4 Shared threads
+
+Shared threads come in two kinds—multi-person groups and two-person pairs—and close automatically when no eligible members remain:
+
+```
+ make(title) ──► Open ── the last person leaves, or a pair's person is denied ──► Closed
+ pair(a, b)  ──► Open ◄────────── the same two pair again ─────────────────────── (pairs only)
+```
+
+- **Peer equality:** Every seated member has equal rights to rename the thread, add a member of the home, remove a member, or leave. There is no owner, moderator, or role hierarchy.
+- **Pairs:** A pair connects two specific people and is created once for that couple. Its membership never changes while both remain admitted to the home.
+- **Closing is an effect, never an action:** Nothing one person does closes a shared thread for everyone else. Archiving only marks that person's own seat.
+- **Automatic purge:** A closed thread with no remaining readers is erased after the retention period via `sanctum.shared_thread.purging`. A closed pair stays while either member still stands in the home, because it reopens if both become admitted again.
+- **No thread principal:** A shared thread holds no vault entries, standings, schedules, or runs, and no assistant speaks on its behalf. Everything that happens in a shared thread is performed by a seated person or by their own Aqua.
+- **Strict seat enforcement:** `Shared`-scoped rows in every domain are reached exclusively through a `SeatCheck`. There is no administrator bypass and no listed exception.
+- **Capacity caps:** Limits on threads a person may create, seats per thread, and pairs per person are enforced inside the writing transaction against the thread row.
+- **Assistant participation switch:** Each seat carries a boolean switch controlling whether messages posted in the thread are forwarded to that person's Aqua.
+
+### 4.5 Standings
+
+A single table and state machine governs every delegated standing—API keys, schedules, webhooks, feeds, and paired channels—that acts when its person is not present:
+
+```
+             person denied · athanor archived · restore · the person's own pause
+   Active ─────────────────────────────────────────────────────────────► Suspended(reason)
+     ▲                                                                        │
+     └────────── the person re-enables it (a fresh confirmation after a restore)
+     └── revoke ──► Revoked (final)
+```
+
+- **Reference-only storage:** Every schedule, webhook, feed, API key, and channel stores only a `standing_id` and no cached rights. Opus claims a due schedule by calling `Standings::hold` in the claiming transaction, so suspending a standing touches no Opus table.
+- **Webhook and chat push verification:** A webhook's signing secret is stored as a `signing` envelope owned by its standing, so Opus names the standing and never sees the secret. Outside any transaction, `Custody::verify` asks Teller to verify the raw payload signature and returns `Verified`. Then, in a single transaction, Opus calls `Standings::hold`, confirms the two standings match, records the delivery, and starts downstream work. An invalid signature returns `unauthenticated`; an unreachable Teller returns `unavailable` so the sender can retry. Chat platform pushes use the same verification path.
+- **Single-person ownership:** Every standing belongs to one athanor and therefore one person. When the person leaves or is denied, a single `UPDATE` suspends all of their standings. Standings are never transferred; another person who wants the same schedule creates their own.
+- **Computed effective rights:** A standing's effective rights are `person ∩ ceiling`, computed on every use and never stored. Writing into a shared thread also requires a live `SeatCheck` for that person on each write.
+
+### 4.6 Shares
+
+A share is one owner's explicit grant of access to a single resource, and is the only way anything inside one person's athanor can be used by someone else:
+
+| Subject | What the audience gets | Whose rights it runs on |
+|---|---|---|
+| Vault entry | A credential their own approval can select for a run; Teller attaches it directly, and no caller sees the plaintext | The caller's run, using the owner's credential |
+| Reagent | Runs as the owner's instance, inside the owner's athanor, on the owner's approvals, keys, state, and budget | The owner's rights; the decision record logs who triggered it |
+
+- **Audience:** One person, the members currently seated in one shared thread, or everyone admitted to the home. Thread membership is evaluated live on every use.
+- **Single owner:** A share never outlives its owner's standing, and only its owner can modify or revoke it. Shared threads cannot own shares.
+- **Vault sharing restrictions:** A vault entry can be shared only when it is not disclosable, is not an OAuth account, and its destination names both allowed HTTP methods and paths. A share never discloses secrets.
+- **Usage caps:** Daily caps apply per person and across all users combined. An omitted cap means unlimited; zero disables use.
+- **Owner visibility:** The owner can view how often each person used the share, but cannot read what it was used for.
+- **Approval routing:** A shared reagent routes all its authority cards to its owner. The recipient receives only its execution results.
+- **Transaction-scoped entry:** `Shares::enter` reads the share row, its current audience, and its owner's standing inside the active transaction, taking the owner's athanor strictly from that row and never from an argument.
+
+### 4.7 Sign-in
+
+Sign-in, invitations, device certificates, cryptographic proofs, and freshness rules are pinned to the test vectors: `sign_in.json`, `identity.json`, `directory_wire.json`, `device.json`, `device_cert.json`, `device_unlock.json`, and `login_directory.json`. Every session and device certificate records the signing key ID that authorized it, so removing that key invalidates them on the home's next read of the directory log.
+
+- **One device codec.** `cyfr-device/v1`, certificates, proofs, unlock, and the login directory are `prima::device` ([Prima](prima.md) §3.6). Sanctum is the home's end and Prism's native host the device's, and both read that one implementation. Sanctum keeps what a home stores of a device: its row, its certificate, and its state.
+- **A browser** signs in on the account pages and exchanges the return for its session cookie (`sign_in.json`).
+- **A native client** signs its person in to their account between its own host and the account pages ([Prism](prism.md) §4.2); the home takes no part in that. The home then admits the device over the device channel, and `session.unlock` issues the one-use ticket the host redeems at `POST /auth/device/complete`.
+- The home polls an active person's account directory log every 5 minutes by default (optional shorten-only `account_poll_ms` down to 2 s in `home.json`, `hosted: false`) through `DirectoryTransport`, verifies every entry itself, and rejects any log that is shorter than or forks from the head it already holds (preserving monotonic `read_at` timestamps on equal heads). Reading new entries past the held sequence records every `remove_key` and `recover` transition, so a key removed and re-added between polls—or any key relisted by a recovery—still terminates sessions and devices opened before that transition.
+- If the directory remains unreachable past the 24-hour freshness window (optional shorten-only `account_freshness_ms` down to 10 s with `freshness >= 3 × poll`), a person with any public session or device pauses all work (except authority-reducing operations) until the directory is read again, while a person whose sessions and devices are strictly local-only pauses externally reached standings (API keys, paired chats, webhooks) and continues local loopback sessions, schedules, and feeds.
+- When the configured account directory answers HTTP `410` with bounded JSON `{"error":"gone"}`, Sanctum atomically closes the person's active access in a single control transaction (ending sessions, devices, and live work, setting `paused = All` and `read_at = 0`, excluding the closed account from administrator counts, and refusing cached-key fallback everywhere including localhost). An unsigned `410 {"error":"gone"}` can end access, never grant it; an in-flight reading closure counter published via `WriteTx::after_commit` ensures overlapping pre-closure readings, concurrent first admissions, and stale WAL reader snapshots cannot reopen the closed account. If the directory later serves a valid signed log for the account, a fresh verified read heals the closed state (a deliberate choice instead of an irreversible local tombstone).
+
+### 4.8 Channels
+
+Paired chat channels follow a four-step lifecycle:
+
+1. `channel.pair` (`replay: never`, requiring fresh confirmation) mints a standing of kind `channel` in state `Suspended(unpaired)` and a single-use pairing code stored exclusively as a SHA-256 hash, valid for 10 minutes and at most 5 tries. Calling `channel.pair` again for the same person, platform, and bot atomically replaces and invalidates any existing pending unpaired standing/code in the same commit (leaving already-paired channels untouched), so at most one pending code is live at a time. When a pending code expires or exhausts its 5 tries, the unpaired standing ends so bridges stop carrying it.
+2. Emissary verifies the platform's signature and calls `Channels::redeem(platform, bot, external user, code)`, committing the binding, activation, and redeeming platform message ID in a single transaction (so replaying the pairing update never starts an Aqua turn). Re-pairing the same `(platform, bot, chat, user)` atomically ends any earlier paired channel for that same chat so messages are never duplicated.
+3. Incoming messages arrive as `Caller::Standing` for the person who paired the channel and route to **their own** Aqua. A channel is one person's private chat with their own athanor; an unpaired sender yields no caller.
+4. Each channel kind enforces a constant permission ceiling ([Security](../SECURITY.md) §10), checked at step 6 of admission and, for card settlements, against the table in §4.10.
+
+### 4.9 The vault
+
+Sanctum owns vault metadata, sealed envelopes, and intake coordination, delegating all cryptographic operations to Teller:
+
+| Operation | Behavior | Teller call | Fresh confirmation |
+|---|---|---|---|
+| `vault.intake` | Answers `{home, athanor, kid, public_key}`: Teller's current intake key, and whose vault a secret sealed to it goes in. A host asks for every seal | None (cached from `hello`) | No |
+| `vault.put` | Takes `{entry, revision, name, kind, provider?, client?, destination, disclosable, sealed: {kid, enc, ciphertext}}` in one call; creates an entry or a new revision, committing the envelope and row together | `seal` | `credential_entry` |
+| `vault.authorize` | Takes `returns` (`browser` or `native`) beside the entry it connects, and answers `authorizing {entry, url, expires_at}`. Starts a provider grant, which the callback completes to create or update an OAuth entry (below) | `exchange` | `credential_entry` |
+| `vault.update` | Renames an entry, sets a default, or **narrows** its destination | `rewrap` when narrowing | No |
+| `vault.revoke` | Ends the entry, its shares, and all standing answers naming it | None | No (`reduces_authority`) |
+| `vault.list` | Returns vault entry metadata; no plaintext read-back operation exists | None | No |
+
+`vault.intake`, `vault.put`, and `vault.authorize` are `kernel_only`: only a trusted host's own code calls them, from its secret page ([Prism](prism.md) §4.7).
+
+- **Either trusted host seals.** The browser host's kernel document and the native host build the same message for every kind a person can enter, and `teller_intake.json` holds both to it ([Teller](teller.md) §4.3). The host generates the entry ID upfront so it knows the complete binding before sealing.
+- **The binding is not the arguments.** `vault.put` rebuilds the binding **from the call's own arguments**—`entry`, `revision`, `kind`, `destination`, and `disclosable`, with `home` and `athanor` as the home itself knows them, and `oauth` from `client` for an `oauth_client` alone—and sends both to Teller. `name`, `provider`, and `client` are arguments alone. If what the host sealed for and what was sent differ by a single byte, Teller refuses to open it.
+- The confirmation preview carries the binding digest, ensuring what the person signs, what they saw, and what Sanctum stores are identical.
+- Replacing a secret creates a new revision of the same entry under the same binding, unless the person also changed where it may be sent.
+- **A rotated intake key.** Teller opens a message sealed to its current intake key, and to the one before it for one day after a rotation ([Teller](teller.md) §4.3). Sanctum decides nothing by `kid` itself: it hands every `vault.put` to `seal`. Once Teller holds the named key no more, `seal` refuses, and before Sanctum answers the `vault.put` with that refusal it asks Teller for its current intake key again (`hello` with `probe`) and replaces the one it had cached. The host's next `vault.intake` therefore answers the key Teller accepts. The host seals again under it and sends that as another call, with a new idempotency key of its own, and cancels any card the first call raised.
+- **An `oauth` entry is never sealed by a host.** Teller seals what it redeemed.
+
+**Provider grants.** `vault.authorize` connects an account its person signs in to at a provider. One shape serves both hosts, pinned by `oauth_return.json`, and the provider's registered redirect is always the home's own `https://<home>/auth/oauth/callback` ([Prism](prism.md) §4.8, [Emissary](emissary.md) §4.8):
+
+- **What the pending grant holds.** Its person, the `session_id` that asked, the entry, the provider client, `returns`, and its expiry, 10 minutes after it was asked.
+- **`state`** is `n.` for a native grant or `b.` for a browser one, followed by 32 random bytes as 43 characters of unpadded base64url: 45 characters, none of which a URL escapes. Sanctum stores its SHA-256 hash, and it is good once.
+- **PKCE.** Teller makes the verifier at `begin` and never releases it; the provider URL in `authorizing` carries only the challenge ([Teller](teller.md) §4.5).
+- **What the callback checks.** `POST /auth/oauth/callback {state, code}` arrives under a session. Sanctum requires that the posting session is the session that asked, that the grant is pending and unexpired, and that the `state` is unused. Anything else is refused, and the grant stays pending until it expires. Only then does Teller redeem the code with the verifier.
+- **A grant is bound to the session that asked.** A return posted under any other session, a new one of the same person included, completes nothing, and the grant expires unredeemed.
+
+### 4.10 Cards
+
+A **card** is CYFR asking a person to decide something only they may authorize. `sanctum::cards` is the sole owner of every authority-bearing card: it raises them, stores them, streams them, enforces who may settle them and how, and settles them. No other crate or screen may implement a separate authorization prompt.
+
+| Kind | Raised by | Question asked |
+|---|---|---|
+| `Line` | Opus (for a run's guarded host call), Aqua (for a turn's guarded step), or Canvas (an `aloud` line for a turn's batch that would widen a shared thread's audience, §4.11) | May this call proceed? |
+| `Ask` | Opus (when a reagent calls `ask`) | May the reagent perform the specific action it describes? |
+| `FreshConfirmation` | Gate (at step 8 of admission) | Sign for this sensitive change. |
+| `RestoreChecklist` | `Foundation::restore` | Review what was suspended and decide what to re-enable. |
+
+These four are every kind there is. `contracts/authority.json` names who raises each, and a surface shows a card of no other kind.
+
+Every card follows one lifecycle state machine:
+
+```
+ raise ──► Open ── settle ──► Settled(verdict) ── used once ──► Spent
+             │                     └── allow always ──► a standing answer
+             ├── its deadline ──► Expired
+             ├── its asker is gone (run, turn, session) ──► Withdrawn
+             └── nobody is watching ──► Left ── settle ──► Settled
+```
+
+- **Commit before stream:** Raising a card commits its row inside the requester's transaction and emits the `sanctum.card.raised` signal. The `system.cards` stream on the system lane reads those rows and delivers them to every surface that person has open; surfaces connecting later catch up from the open rows.
+- **Card payload and untrusted text:** A card holds its kind, owning person, requester, digest of what is asked, a preview of at most 32 labeled facts of at most 512 characters each, revision, and deadline. Prompt wording comes strictly from the catalog or manifest; external text lives in a dedicated untrusted field and is rendered inert.
+- **Single settlement operation:** Any card settles via `system.settle {card, revision, verdict}`, with `signed` beside a *sign*. The first settlement wins; a later attempt returns `conflict` with the recorded verdict.
+- **Strict ownership:** Only the person who owns the run, turn, or change may settle the card (for a shared resource, that is its owner). Nobody else—including an administrator—can view or settle it.
+- **One action, one card:** A person is never asked twice for the same action.
+
+**Who may settle what.** `contracts/authority.json` lists every legal `(card, surface, verdict)` triple. Anything absent from the list is refused here and nowhere else:
+
+| Card | Prism: the system surface of either trusted host | Chat channel | API key / `cyfr` CLI |
+|---|---|---|---|
+| `Line`, neither `secret` nor `once_only` | deny, allow once, allow always | deny; allow once if its person enabled that for the channel | deny |
+| `Line`, `secret` | deny, allow once, allow always | deny | deny |
+| `Line`, `once_only` | deny, allow once | deny | deny |
+| `Ask` | deny, allow once, allow always | deny | deny |
+| `FreshConfirmation` | cancel; sign | cancel | cancel |
+| `RestoreChecklist` | dismiss (each suspended item is re-enabled by its own operation) | none (every channel is suspended) | none (every key is suspended) |
+
+**`once_only` is a restriction on a `Line`, not a kind.** A turn's call to an operation whose `turn_approval` is `once_only` raises a `Line` that carries it ([Contracts](contracts.md) §3.2). Such a line is never answered *allow always* on any surface and leaves no standing answer; only Prism may allow it, once; and a chat channel may only deny it, whether or not its person enabled *allow once* there.
+
+The browser host (the kernel document) and the native host (`prism-host`) are one surface with one row of verdicts: a session and a device certificate answer alike. Whenever a chat channel or API key cannot settle a card, Sanctum provides a link to a surface where the person can. Surfaces render cards and relay verdicts; a surface displaying a disallowed button gains nothing but a refusal. Sanctum holds this ceiling whatever a client sends.
+
+**Who signs.** A *sign* carries a signature over the card's stored record (`confirmation.json`). The native host signs with the device key, after its own presence check for that one decision. For a browser the account pages sign, with the person's passkey. A browser session alone signs nothing ([Prism](prism.md) §4.6, §4.9).
+
+**Inside Prism, a host settles cards and the application cannot.** A host's own calls and the calls it carries for the application reach the home over the host's one socket, so the home cannot tell them apart on the wire. Instead, `system.settle`, `system.cards`, and every operation taking a secret, a sharing audience, or a channel pairing are marked `kernel_only` in the catalog, and each host refuses to carry a `kernel_only` name from the application, from a generated list embedded in it ([Prism](prism.md) §3.1, §4.7; [Contracts](contracts.md) §3.2).
+
+**While storage is depleted,** a card can still be denied or canceled, and a signature is accepted for a change that itself reduces authority. Nothing else settles ([Arca](arca.md) §4.6).
+
+**Lines and asks.** Evaluating a guarded host call or turn step follows a deterministic check before raising a card:
+
+```
+ check(line) ── standing deny ──► Refused
+      ├── standing allow, still fits ──► Allowed
+      ├── same number asked before ──► what was decided
+      └── otherwise ──► a card: Open if someone watches, else Left, and the caller is told `asked`
+```
+
+- Each guarded call has a sequential number within its attempt or turn. Repeating the same number with the same digest returns what was decided; repeating it with a different digest is refused.
+- An `Open` card waits at most until its run's deadline. A `Left` card waits for its person; for an unwatched run, transitioning the card to `Left` and ending the run commit together in one transaction opened by Opus and joined by Sanctum.
+- **Strict `Ask` contract:** An `Ask` returns to the reagent only what `wit/host.wit` defines—`allowed`, `denied`, or `none` (covering `invalid` or `unavailable`). Its card displays the manifest's declared action, the reagent's one-line summary, and the exact operation payload in full. The reagent offers no custom choices.
+- **Credential ranking:** A credential card selects the highest-ranked matching vault entry from the person's own entries and entries shared with them (ranked by: matching manifest provider, the person's default, owned before shared, then entry name) and names any other matching entries as alternatives; the person can change which entry takes precedence via `vault.update`.
+
+**Confirmations.** A caller needing confirmation receives `confirmation_required` and the card ID. Once signed, the caller replays the exact same call naming the card, and the signature is consumed in the transaction that commits the change. A call whose digest differs from the card's digest gets a new card.
+
+**What is not a card.** A form a person fills in (entering a new secret, pairing a chat, or selecting share recipients) is a host page on the system surface ([Prism](prism.md) §4.7); submitting it is an ordinary call to Gate, which raises a `FreshConfirmation` if required. What a person does with a control on a canvas is `canvas.act`: it settles nothing, and no canvas node holds a system card's ID. A failed run or file offer is its owner's domain fact, shown where that owner's facts appear. A coding program's own question belongs to its own thread and authorizes nothing in CYFR.
+
+### 4.11 Speaking where others can read
+
+**The commit transaction decides.** Everything a run or turn writes into a shared thread—a message, a thread card, a canvas batch, or a file offer—is cleared inside the writing transaction against the people seated there at that moment. An earlier check may guide phrasing, but lets nothing through on its own.
+
+```rust
+impl Flow {
+    /// `said`: the scopes read, the caller's digest, and the digest of exactly what is being written.
+    pub fn clear<'x>(&self, tx: &SharedTx<'_, 'x>, said: &Said) -> Result<Clearance<'x>, Refusal>;
+}
+pub enum Clearance<'x> { Cleared(Cleared<'x>), Wider(Widening) }
+pub struct Widening { pub thread: SharedThreadId, pub sources: ScopeSet, pub audience_rev: Revision }
+```
+
+- `Flow::clear` reads the thread's seats inside that transaction and asks `prima::flow::wider` (the single pure flow rule) which source scopes some seated reader could not have opened themselves.
+- **`Cleared<'x>` is a witness** minted exclusively by `Flow::clear` and valid only within that transaction. It carries the thread and the content digest it was made for, and the domain function that writes compares both before it writes. Every domain function that writes to a shared thread on behalf of a run or turn takes one. A person's direct action takes none, because they chose to speak.
+- **`Wider` writes nothing.** The writing domain raises one `Line` card of kind `aloud` through `sanctum::cards`, showing what would be said, the source scopes, and who is seated in the thread, while recording the caller, the source set, the thread, the content digest, and the **audience revision**. Its caller is answered `asked` and waits. Aqua, Opus, and Canvas raise such lines, and `contracts/authority.json` names them.
+- **One decision covers one thing.** A yes on a card answers exactly the question the card asked: the same content digest, the same caller, the same thread, the same source set, and the audience as it stood. `Flow::clear` compares the sources of the write with the sources the card showed for equality, never for inclusion: a write that draws on other sources, more or fewer, is another question and asks again. So do changed content, another caller, and another audience.
+- **The card shows all of it, or none is raised.** The raiser hands over the complete disclosure of what it would write, and Sanctum puts its own facts first: where, who reads there, and what was drawn on. If the rest does not fit what is left of the card's 32 facts of 512 characters, `cards` raises nothing and refuses the raiser, which answers its caller in fixed words that name the card's limit (`disclosure_too_long` for a canvas batch, [Canvas](canvas.md) §4.6). Nothing is cut short, summarized, or counted in place of being shown.
+- **One write asks once.** A write is cleared whole: one `canvas.apply` batch raises at most one `aloud` line, whatever it holds.
+- **Audience revision:** Each shared thread holds an `audience_rev` that increments whenever someone is seated. A person who joins between the card and the write creates a new audience, requiring a fresh card. Someone leaving only narrows the audience and prompts nothing.
+- **Standing answers:** A standing `aloud` answer names one source scope, one shared thread, the caller, and the audience revision—for example, "always share output from my athanor in Studio with the people seated there now." A write whose every widening source a live standing answer covers raises no card.
+- Writes into a person's own athanor never trigger this check, because only they can read there.
+
+### 4.12 A turn's place, repeats, and kept answers
+
+A live seat says that a person may be in a thread. It does not say that this turn was asked to act there, or that a call made again may read what the first one wrote. The Gate answers both for an owner, and Canvas holds every one of its handlers to them ([Canvas](canvas.md) §4.5).
+
+**Where a turn may act.**
+
+- **The place is Aqua's fact, read under the fence.** `ExecutionFences::place(rows, execution)` answers a turn's own thread and the one shared thread it was asked beside, from the same row that holds its live fence, as `read_scopes` does. `aqua::ports::Fences` answers it.
+- **`Admitted::place(tx)`** gives that place to a handler inside its own transaction. A person's call has none: a person may name any own thread, or a shared thread they sit in.
+- **The owner compares before it opens.** A handler whose operation names a thread compares it with the place, and only then takes the `AthanorGrant` or the `SeatCheck`. A turn that names any other thread is answered `not_found`, whatever seats its person has. A turn that ended, or whose step was taken over, fails its fence first, and a seat lost since admission fails the last check.
+- **`place` mints nothing.** It is a fact read under the fence, not a witness, so the seven entry points of §4.2 stand.
+
+**A repeat is let in as the first call was.** A `keyed` call made again under its key reaches its owner as a `Repeat<O>`, which only reads:
+
+- `Repeat::place(tx)` answers what `Admitted::place` does, under the turn's live fence in the snapshot that reads the kept answer.
+- `Repeat::read(tx)` gives the rows the first call reached only while the right it stood on stands in `tx`. For a shared thread that is the caller's live seat.
+- A turn that ended, another turn of the same person that was asked elsewhere, and a seat lost since the first call therefore get what a first call would: a refusal, and nothing of the kept answer.
+
+**What an answer was read from.** A handler calls `Admitted::drew_on` for every scope its answer draws on beside the rows the call reached. The Gate records those with the call's completion and gives them with the answer, a card's ID answered as `asked` included, so a turn's `read_scopes` take them in before it waits. The Gate gives no sources with a refusal. An owner's refusal is therefore fixed words that say nothing of stored rows, and whatever depends on them is a typed answer.
+
+**One key, one retention.**
+
+- **One constant.** The Gate keeps a `keyed` call's decision record, with its key and `read_scopes`, for 30 days. That is Sanctum's one idempotency-retention constant, and an owner keeps its answers to keyed calls by the same one (`canvas_answers`, [Canvas](canvas.md) §3.5).
+- **If the kept answer goes first,** a repeat is `uncertain`. **If the Gate's record goes first,** the key is free: the next call under it is a first call, and its answer replaces the row its owner kept.
+- **What a crash leaves is `uncertain`.** The Gate writes that a call ended, and what its answer was read from, after the handler's commit. If `cyfrd` ends between the two, the handler's write stands and the Gate cannot vouch for its answer: a repeat is refused as `uncertain`, and no owner answers in the Gate's place (§4.14).
+
+### 4.13 Declared restore
+
+`Foundation::restore` executes as a single transaction in the control lane. `cyfrd` runs it after checking the storage reserve and before constructing any port, domain, or listener ([cyfr-host](cyfr-host.md) §4.2). The transaction:
+
+- terminates every session, device admission, open card, unused settled confirmation/approval, pairing code, and invitation;
+- suspends every standing with reason `restore`—keys, schedules, webhooks, feeds, and paired channels alike;
+- revokes every share and deletes every standing allow answer (standing denials stay);
+- marks every vault entry `suspended`, so credential attachment refuses until its owner re-enables it with fresh confirmation;
+- **leaves people, door rules, shared threads, and seats exactly as recorded in the snapshot;**
+- raises every `security_rev` and advances the home's `authority_rev` past both its stored value and the external witness's value *(Not built yet)* (the lease generation was already raised past everything known when the lease was taken);
+- raises one `RestoreChecklist` for each person who has suspended items to review, visible to that person alone (an administrator's checklist also lists everyone currently admitted to the restored home);
+- records the restore ID **and clears the restore marker as its final statement.**
+
+**All or nothing.** Because the restore marker is a row in the same database file, it clears in the same commit as everything above, or not at all. If the transaction cannot commit—for example, on a full disk even after releasing the reserve file—the marker stands, nothing changes, and startup fails with remediation steps so the next opening retries cleanly.
+
+**What a restore cannot know.** Someone removed after the snapshot was taken is a member again in the restored file. Restore leaves them with no session, key, device, share, or channel, but the restored door still admits them if they sign in again, and their seats remain intact when they do. Without an external membership log—the external rollback witness *(Not built yet)* records *that* authority was reduced since the snapshot, not *from whom*—the home cannot detect post-snapshot removals automatically. Consequently, the administrator is shown everyone currently admitted so they can remove anyone who should no longer have access. An optional override suspending every non-administrator account until explicitly re-admitted is deferred *(Not built yet)*.
+
+### 4.14 Edge cases
+
+Sanctum handles concurrent revocations, races, and outages according to the following rules:
+
+| Case | Rule |
+|---|---|
+| Person is denied while their run is open | Next host call is refused; the run settles as `cancelled` |
+| Two members remove each other concurrently | One write commits first; the second sees its seat gone and is refused |
+| Member is removed while their Aqua is writing to the thread | The write checks the seat inside its own transaction and is refused |
+| Last two members leave simultaneously | The first commit leaves one member; the second commit closes the thread |
+| Confirmation arrives after its target record changed | Digest differs; refused, and a fresh card is raised |
+| Share owner narrows the vault entry | Share continues at the narrower destination; any standing answer that no longer fits prompts again |
+| Teller is down | `vault.list` works; attach, disclose, and seal return `unavailable`; the run's host call fails without corrupting the run's state |
+| Idempotency key is reused after a crash | Decision row has no completion: answered `uncertain`, unless the operation is replay-safe |
+| A keyed call is repeated by another turn of the same person, after its turn ended, or after its seat was lost | The repeat is refused as a first call would be, and reads nothing of the kept answer (§4.12) |
+| A provider's return is posted under another session than the one that asked | Refused; the grant stays pending until it expires (§4.9) |
+| A card's disclosure does not fit the card | No card is raised; the raiser is refused and writes nothing (§4.11) |
+
+## 5. Security rules
+
+Every change to Sanctum must maintain seven security invariants:
+
+1. `Admitted`, `Allowed`, `Confirmed`, and `Grant` each have one constructor inside `crates/sanctum`, and none implements `Clone`.
+2. `SecurityCap` moves into `Foundation::new`, moves with it into `Sanctum`, and never leaves the crate. No function returns it or a `SecurityTx`.
+3. Tokens and pairing codes are stored exclusively as SHA-256 hashes and compared in constant time. Every token has at least 128 bits of entropy, except short-lived single-use pairing codes, which are tried at most five times.
+4. No function discloses why a shared thread, person, or entry is missing to a caller who is not authorized to see it.
+5. Administrator status never yields an `AthanorGrant` or a `SeatCheck`; no such code path exists.
+6. A decision record is written before the handler runs, for every operation the catalog marks `recorded`. If it cannot be written, the operation is refused—except for operations that reduce authority. A pure read the catalog marks unrecorded is admitted without one. `canvas.tell` is such a read: what it tells reaches the other seated screens only as an ephemeral `canvas.presence` item, and neither the admission nor the delivery leaves a record ([Security](../SECURITY.md) §1.3 item 16). Being unrecorded covers an admission alone: a refusal to an authenticated caller is recorded whatever the operation.
+7. Adding a capability, line kind, permission ceiling, or `fresh` confirmation row requires updating [Security](../SECURITY.md) first.
+
+## 6. Testing and speed budget
+
+Sanctum runs in the **kernel fortress** CI lane with two mandatory review rounds, governed by the following test budgets:
+
+| Check | Budget | How |
+|---|---|---|
+| Rules: callers × ceilings × operations; cards × verdicts × surfaces; answer matching, with an `aloud` card held to equal sources; a disclosure at and past the card's bound; standing, share, and card state machines | < 1 s | Pure table-driven functions reading all of `contracts/authority.json` |
+| `cargo test -p sanctum` | < 10 s | `arca::testkit`, a fake Teller, and a fake directory. Includes a turn's place for a first call and a repeat (its own thread, the one beside, any other, an ended turn, a lost seat); a keyed call after the retention, with either row gone first; and a provider grant returned under the asking session, another session, expired, and with a spent `state`, for both `returns` |
+| Compile-fail | Within crate budget | Rejects calling a handler with raw args, using `Allowed` twice, building `Admitted` outside `sanctum`, reusing `SeatCheck` or `AthanorGrant` in another transaction, minting `AthanorGrant` in a domain, or building `Sanctum` without consuming `Foundation` |
+| Property | Within crate budget | Verifies a person never has a second athanor, no sequence grants another person's `AthanorGrant`, every open thread has at least one seat, revoking never adds a right, and `enter` refuses after any `security_rev` increment |
+| Vectors | Within crate budget | All identity, sign-in, and device vector files listed in §4.7, with `confirmation.json` and `oauth_return.json` |
+| Conformance | Subsystem, < 60 s | Every operation × every caller kind: admitted or refused exactly as the catalog specifies |
+
+## 7. Test doubles and integration contracts
+
+Every domain crate compiles against Sanctum's public contract and tests against `sanctum::testing`:
+
+- **Stable public contract:** `Caller`, `Admitted` with `place` and `drew_on`, `Repeat` with `place` and `read`, `Allowed`, `Grant`, `Gate` signatures, `Flow::clear` with `Said` and `Cleared`, outbound ports, the retention constant, event kinds, and YAML definitions for Sanctum's operation families.
+- **`sanctum::testing`:**
+  - `AllowGate` and `RefuseGate`, which return real `Admitted<O>` values or real refusals so domain handlers are written once, with a scripted place for a turn's call and its repeat;
+  - `people()`, a fixture home with an administrator and three people, two in a pair and all three seated in one shared thread;
+  - `FakeCustody`, which answers `send` from a script and records requested attachments by entry name;
+  - `lines(script)`, which allows, asks, or denies calls in scripted order, settles raised cards on cue, and refuses a card whose disclosure it cannot show.
+- **Isolated module integration:** Emissary tests against `Gate::dispatch` with `AllowGate`. Aqua and Opus test against `cards::check` with `lines(script)`. Canvas tests against `AllowGate`, `RefuseGate`, `lines(script)`, and a scripted place. Compendium implements `EntryFacts` without Sanctum's engine present.

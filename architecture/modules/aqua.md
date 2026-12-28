@@ -1,0 +1,408 @@
+# Aqua: one person's assistant
+
+> **Path:** `crates/aqua-core`, `crates/aqua`, `crates/aqua-memory` · **Layer:** L2 domain (three independent crates) · **Language:** Rust · **CI lane:** `fast-product.yml`
+>
+> **Related:** [README](../README.md) · [Architecture](../ARCHITECTURE.md) · [Security](../SECURITY.md) · [Verification](../VERIFICATION.md) · [Opus](opus.md) · [Compendium](compendium.md) · [Sanctum](sanctum.md) · [Arca](arca.md) · [Canvas](canvas.md)
+
+## 1. Purpose and non-goals
+
+Aqua is a single person's assistant, split into three independent Rust crates at the top of L2—`crates/aqua-core` (pure decision core), `crates/aqua` (execution shell and thread/crew persistence), and `crates/aqua-memory` (Memory capture, publication, and recall)—so routine changes to assistant behavior stay tightly localized and touch nothing below them. Every assistant acts for exactly one person—who answers for everything it reads, spends, and says—while people collaborate in shared threads, each through their own Aqua under their own seat.
+
+**Owns**
+
+- A person's own threads, plus the content of every thread (own or shared): messages, thread cards, and attachments.
+- Turns and their steps, in own threads only, where a model's proposal becomes a committed decision.
+- The crew: the soul, a person's crew members, their immutable revisions, their files (scrolls and packs), and notes.
+- `aqua::Aloud`: everything a person's Aqua says or places in a shared thread on that person's behalf.
+- Memory: what happened and what is known, captured from the outbox and recalled under the person's current rights.
+
+**Never owns**
+
+- **Lower-layer coupling.** No table in `arca`, no row in `sanctum`, no default entry in the CLI catalog, and no code in Locus names any Aqua crate—neither does `emissary`, and `aqua` and `aqua-memory` never depend on each other.
+- **Authority or credentials.** A turn's tool list grants nothing; Sanctum's Gate admits every call, and Aqua sees vault entry names, never secret material.
+- **Execution.** Any reagent Aqua runs is an ordinary Opus run; any program brain is an Opus session.
+- **Shared thread metadata.** A shared thread's identity, kind (pair or group), title, and members belong solely to Sanctum. Aqua stores no row for a shared thread: it keys content by thread ID and accesses it only through a `SharedTx`.
+- **What a thread's canvas holds.** The document, its assets, and what people did with its controls belong to [Canvas](canvas.md). A turn reads and draws it with ordinary tool calls.
+- **The UI or system cards.** `sanctum::cards` alone spawns, stores, formats, and settles every card that carries authority.
+
+## 2. Layer, language, binary, and dependency rules
+
+Aqua sits at the top of L2 as three independent, fast-iterating Rust crates linked into `cyfrd` (no separate processes), all running in `fast-product.yml` and enforcing `#![forbid(unsafe_code)]`:
+
+| Crate | Owns | May depend on | Must not depend on |
+|---|---|---|---|
+| `crates/aqua-core` | Pure decision core: `Scope`, `OwnThreadKind`, `TurnState`, `TurnEvent`, `Decision`, `step`, total `BrainToolCall` parser, capture value types (`CapturedMessage`, `CapturedTurn`) | **`prima` only** | `arca`, `sanctum`, `compendium`, `opus`, `canvas`, `aqua`, `aqua-memory`, `emissary`, `cyfrd`, `teller`, any I/O, clock, async, or SQLite crate |
+| `crates/aqua` | Execution shell and thread/crew persistence: `aqua::engine`, `Threads`, `Messages`, `Turns`, `Crew`, `Notes`, `Cards`, `Aloud`, `aqua::ports::{Packs, Threads, Fences, Capture}`, seed loader (`crates/aqua/src/seed/`), `crates/aqua/migrations/`, catalog families `thread`, `message`, `crew`, `note`, `card`, consumers `aqua.fill`, `aqua.wake`, `aqua.work`, `aqua.card`, `aqua.standing`, `aqua.seat`, `aqua.purge` | `aqua-core`, `canvas`, `opus`, `compendium`, `sanctum`, `arca`, `prima` | **`aqua-memory`**, `emissary`, `cyfrd`, `teller`, any HTTP or SQLite crate directly |
+| `crates/aqua-memory` | Memory capture, publication, and recall: `Memory` facade, `aqua_memory::CaptureSource` port, `crates/aqua-memory/migrations/`, tables `aqua_memory_*`, catalog family `memory`, consumers `aqua.memory`, `aqua.memory.publish`, and `aqua.memory.purge` | `aqua-core`, `opus`, `sanctum`, `arca`, `prima` | **`aqua`**, **`canvas`**, **`compendium`**, `emissary`, `cyfrd`, `teller`, any HTTP or SQLite crate directly |
+
+```text
+crates/aqua-core     pure: types, `step`, total `BrainToolCall` parser, `CapturedMessage`/`CapturedTurn`. Depends on `prima` alone.
+crates/aqua          the shell: performs core's decisions through opus, compendium, sanctum's Gate, and arca; answers canvas's `OwnThreads`.
+crates/aqua-memory   Memory: outbox capture, fenced publication, and scoped recall via arca, sanctum, opus, and `CaptureSource`.
+```
+
+Because `crates/aqua` and `crates/aqua-memory` share zero Cargo dependency in either direction, the two crates collaborate exclusively through `cyfrd`-wired seams: a turn in `crates/aqua` recalls Memory via `CallTool` through `Gate::admit` on the `turn` plane (dispatched by `cyfrd`'s roster to `crates/aqua-memory`), and `crates/aqua-memory` reads committed Aqua messages and turns during outbox capture via its stateless `aqua_memory::CaptureSource` port (bridged by `cyfrd::CaptureBridge` to `aqua::ports::Capture`, preserving Arca's crate-private `AquaTables` statement ownership). The `aqua` → `canvas` edge carries two things: `aqua::ports::Threads` implements `canvas::OwnThreads`, and `aqua.wake` takes what a person pressed from `canvas::Canvas::take_told` (§4.11). Reading and drawing never use it: they are `CallTool` through the Gate. Downward calls go strictly through each lower crate's public facade. Both persistence crates declare their own crate-private `arca::Domain` markers (`AquaTables` in `crates/aqua` and `AquaMemoryTables` in `crates/aqua-memory`), reach SQLite exclusively through Arca's transaction handles—`WriteTx<'lease>`, `AthanorTx`, `SharedTx` (opened by Arca only against Sanctum's `SeatCheck`), and `PurgeTx`—and spawn tasks via `prima::task::Tasks`.
+
+## 3. Public contracts and owned state
+
+### 3.1 Facades
+
+`crates/aqua` exposes seven facade structs covering threads, messages, turns, crew, notes, thread cards, and shared-thread output, while `crates/aqua-memory` exposes the `Memory` facade:
+
+```rust
+// crates/aqua
+pub struct Threads;  pub struct Messages;  pub struct Turns;   // Turns alone writes aqua_turns, aqua_steps
+pub struct Crew;     pub struct Notes;     pub struct Cards;   // thread cards
+pub struct Aloud;    // a turn's own step speaking or placing in a shared thread
+
+// crates/aqua-memory
+pub struct Memory;   // recall, list, forget
+pub enum CaptureScope<'a, 'x> {
+    Athanor(&'a arca::AthanorGrant<'x>),
+    Shared(&'a arca::SeatCheck<'x>),
+}
+pub trait CaptureSource: Send + Sync {
+    fn message<'x>(&self, tx: &arca::WriteTx<'x>, scope: CaptureScope<'_, 'x>, id: MessageId)
+        -> Result<Option<CapturedMessage>, Refusal>;
+    fn turn<'x>(&self, tx: &arca::WriteTx<'x>, grant: &arca::AthanorGrant<'x>, id: TurnId)
+        -> Result<Option<CapturedTurn>, Refusal>;
+}
+
+// crates/aqua::ports::Capture (stateless read helpers executing `AquaTables` statements under the caller's tx)
+impl ports::Capture {
+    pub fn message<'x>(tx: &arca::WriteTx<'x>, grant: &arca::AthanorGrant<'x>, id: MessageId)
+        -> Result<Option<CapturedMessage>, Refusal>;
+    pub fn shared_message<'x>(tx: &arca::WriteTx<'x>, seat: &arca::SeatCheck<'x>, id: MessageId)
+        -> Result<Option<CapturedMessage>, Refusal>;
+    pub fn turn<'x>(tx: &arca::WriteTx<'x>, grant: &arca::AthanorGrant<'x>, id: TurnId)
+        -> Result<Option<CapturedTurn>, Refusal>;
+}
+
+impl Messages {
+    pub fn post(tx: &AthanorTx, op: &Admitted<ops::MessageSend>, msg: NewMessage)
+        -> Result<MessageId, Refusal>;
+}
+impl Aloud {
+    // `clear` is the witness `sanctum::Flow::clear(tx, &said)` made in this same transaction: both carry
+    // the brand 'x, so a clearance from another transaction does not type-check. It names the thread and
+    // the digest of exactly `line`; `say` recomputes both and refuses a mismatch.
+    pub fn say<'x>(tx: &SharedTx<'_, 'x>, clear: sanctum::Cleared<'x>, step: &OpenStep, line: NewMessage)
+        -> Result<MessageId, Refusal>;
+}
+impl Memory {
+    pub fn recall(own: &AthanorRead, seated: &[SharedRead], query: &RecallQuery)
+        -> Result<Vec<MemoryHit>, Refusal>;
+}
+```
+
+Every effect requires an `Admitted<Op>`. Own threads are accessed with an `AthanorTx`, while shared threads require a `SharedTx` whose `SeatCheck` is verified in the same snapshot as the read or write it guards. No API operation starts a turn directly; posting a message or consuming an outbox record starts one.
+
+### 3.2 Operations
+
+Six operation families span the two persistence crates—one file each in `contracts/catalog/` ([contracts.md](contracts.md) §4.6):
+
+- **`crates/aqua`** owns five families (`thread`, `message`, `crew`, `note`, `card`), generating `crates/aqua/src/gen/<family>.rs`.
+- **`crates/aqua-memory`** owns one family (`memory`), generating `crates/aqua-memory/src/gen/memory.rs`.
+
+`cyfrd` installs both crates' handlers into the dispatch roster (`Roster::new`) so Emissary invokes them by name without referencing any Aqua crate, and `crates/aqua` recalls Memory during a turn via `CallTool` through `Gate::admit` on the `turn` plane. All operations set `cli: false` except `message.send`, `thread.list`, and `note.add`. `message.send` is deduplicated in `crates/aqua` by its `idem` key within its thread.
+
+**`message.send` carries what its author points at.** `pointing?` is a `prima::canvas::Pointing` ([canvas.md](canvas.md) §4.10), accepted from a person and refused from a channel. It is of the canvas of the thread the message names, also when the message is sent `aside`. It is stored with the message and comes back in `thread.events`.
+
+### 3.3 Ports implemented
+
+Aqua's persistence crates participate in five stateless ports (four implemented for lower layers, plus `aqua_memory::CaptureSource` bridged by `cyfrd` between `crates/aqua-memory` and `crates/aqua`):
+
+| Port | Declared by | Implemented by | What it answers |
+|---|---|---|---|
+| `opus::PackSource` | Opus | `aqua::ports::Packs` (`crates/aqua`) | Returns the read-only packs a program session mounts for one person, read synchronously through the `arca::ReadTx<'x>` and `arca::AthanorGrant<'x>` (bound to the same `'x`) supplied by Opus. `aqua::ports::Packs` is stateless: it holds no store and accepts no bare person ID |
+| `canvas::OwnThreads` | Canvas | `aqua::ports::Threads` (`crates/aqua`) | What kind of own thread an ID names, and whether it is archived, read through the `arca::AthanorRead` of the caller's own transaction. An archived thread's canvas can be read and takes no write |
+| `sanctum::ExecutionFences` | Sanctum | `aqua::ports::Fences` (`crates/aqua`), joined with Opus's by `cyfrd` | From the row that holds a turn's live fence: whether the step still holds, its `read_scopes`, and its `place`—the turn's own thread, and the one shared thread it was asked beside |
+| `aqua_memory::CaptureSource` | `crates/aqua-memory` | `cyfrd::CaptureBridge` forwarding to `aqua::ports::Capture` (`crates/aqua`) | Reads committed Aqua message or turn content (`CapturedMessage` / `CapturedTurn` in `crates/aqua-core`, carrying committed text, kind, and `source_scopes`) synchronously inside the capturing `arca::WriteTx<'x>` using a transaction-branded `CaptureScope<'_, 'x>` (`Athanor(&AthanorGrant<'x>)` or `Shared(&SeatCheck<'x>)`)—never a bare ID—preserving both Arca's crate-private `AquaTables` ownership and zero Cargo dependency between `aqua` and `aqua-memory` |
+| `arca::ConsumerSpec` | Arca | `crates/aqua` and `crates/aqua-memory` | Declares each crate's outbox consumers and cursor tables independently (§3.5) |
+
+### 3.4 Owned tables
+
+Each persistence crate declares its own crate-private `arca::Domain` marker and owns its own `migrations/` directory registered with Arca ([arca.md](arca.md) §3.2). In `Either`-scoped tables, `scope_id` identifies either an athanor or a shared thread, never both; because a shared thread's ID serves as both its scope and its thread ID ([arca.md](arca.md) §3.1), a single table and query shape handle rows in both contexts.
+
+**`crates/aqua` (`AquaTables`, `prefix = "aqua_"`, `crates/aqua/migrations/`):**
+
+| Table | Scope | Holds |
+|---|---|---|
+| `aqua_threads` | `Athanor` | Own threads only: ID, kind (`daily`, `workspace`, `crew`), title, day, archived flag |
+| `aqua_messages` | `Either` | Thread, seq, author (person, crew member, server), body, `pointing`, origin surface, `idem`, plus `turn_id` and `source_scopes` when written by Aqua |
+| `aqua_turns` | `Athanor` | Thread, state, crew member & revision, admitted standing, `read_scopes`, the shared thread it was asked beside, fence, end reason, person-stop cutoff (`stopped_at`), and program session tracking (`brain_session`, `brain_posts`, `brain_heard`, `brain_unheard`) |
+| `aqua_live` | `Athanor` | Single active turn carrier fence per own thread (CAS-enforced) |
+| `aqua_settled` | `Athanor` | Early card settlements held while an in-flight call may yet record its card; swept once no call is in flight |
+| `aqua_steps` | `Athanor` | Turn, seq, decision taken, idempotency key, outcome (`pending`, `done`, `uncertain`), and the reference of a picture it looked at |
+| `aqua_crew`, `aqua_crew_revisions` | `Athanor` | A person's crew members; immutable revisions of soul or member text, tool list, and model options |
+| `aqua_notes` | `Athanor` | Body, source turn or person, `source_scopes`, and `gone` tombstone flag (clearing body and `source_scopes` while preserving note numbers and keyed replay) |
+| `aqua_cards` | `Either` | Thread cards: thread, kind, declared acts, published state, revision, `source_scopes` |
+| `aqua_attachments` | `Either` | Message, blob reference, name, media type, size |
+| `aqua_outbox_cursors` | `Home` | One row per `crates/aqua` consumer: the outbox position processed |
+| `aqua_parked` | `Home` | Outbox records a `crates/aqua` consumer failed ten times, retained until resolved ([arca.md](arca.md) §4.4) |
+
+**`crates/aqua-memory` (`AquaMemoryTables`, `prefix = "aqua_memory_"`, `crates/aqua-memory/migrations/`):**
+
+| Table | Scope | Holds |
+|---|---|---|
+| `aqua_memory_items` | `Either` | Scope where learned, kind, text, source event, `sources` (reference to `aqua_memory_sources`), revision, published lease fence |
+| `aqua_memory_sources` | `Either` | Distinct `source_scopes` sets numbered monotonically per scope; unreferenced sets are reclaimed on forget or overwrite |
+| `aqua_memory_forgotten` | `Either` | Tombstones for waiting turns forgotten before their terminal end, deleted once the turn ends for good |
+| `aqua_memory_fts`, `aqua_memory_vectors` | `Either` | Projections of `aqua_memory_items` under the same `scope_id`: an FTS5 index; item, embedder ID, and vector |
+| `aqua_memory_outbox_cursors` | `Home` | One row per `crates/aqua-memory` consumer (`aqua.memory`, `aqua.memory.publish`, `aqua.memory.purge`): the outbox position processed |
+| `aqua_memory_parked` | `Home` | Outbox records a `crates/aqua-memory` consumer failed ten times, retained until resolved ([arca.md](arca.md) §4.4) |
+
+`source_scopes` records the `read_scopes` of the step that wrote the row, preserving provenance across storage: loading a message, thread card, note, or Memory item into a turn adds both the row's own scope and its `source_scopes` to that turn's `read_scopes`. A shared-thread write (`SayAloud` or shared `PlaceCard`) that has been cleared for that thread's audience by `sanctum::Flow` records `{Shared(thread)}` as its `source_scopes`, so every seated member can read and remember what was intentionally disclosed there without leaking the author's private scope provenance.
+
+A shared thread's metadata row belongs to Sanctum. The canvas of every thread, own or shared, belongs to Canvas, keyed by the thread's ID.
+
+### 3.5 Outbox records and signals
+
+Only reactions that must execute reliably use outbox records with a named consumer and cursor. Notifications that simply prompt a reader to re-read use Arca's in-memory `Signal`, which carries no payload. The canonical list of records and consumer names lives in [arca.md](arca.md) §4.4.
+
+`crates/aqua` emits the following outbox records and signals (`crates/aqua-memory` emits none):
+
+| Emits | Channel | Consumed by |
+|---|---|---|
+| `aqua.message.posted` | outbox | `aqua.memory` and `aqua.memory.publish` (`crates/aqua-memory`) |
+| `aqua.turn.ended` | outbox | `aqua.memory` and `aqua.memory.publish` (`crates/aqua-memory`); `sanctum.run` (to withdraw the turn's open cards) |
+| `aqua.card.changed`, and each stream's head | `Signal` only | None: active stream subscribers re-read the row |
+
+Ten outbox consumers run across the two persistence crates—seven in `crates/aqua` and three in `crates/aqua-memory`:
+
+| Consumer | Crate | Reads | Reaction |
+|---|---|---|---|
+| `aqua.fill` | `crates/aqua` | `sanctum.athanor.made`, `sanctum.athanor.follow` | Seeds a new athanor's soul, rules, and scrolls; in an existing one, brings unchanged shipped files up to the release and retires dropped scrolls (§4.8) |
+| `aqua.wake` | `crates/aqua` | `opus.schedule.fired`, `opus.webhook.received`, `canvas.acted` | Posts the trigger note to the bound thread—or, for a press on an own thread's canvas, a note of what the person did (§4.11)—and starts a turn |
+| `aqua.work` | `crates/aqua` | `opus.run.ended`, `compendium.build.ended` | Delivers the outcome to the waiting turn (program session exit is observed directly by the turn's live carrier) |
+| `aqua.card` | `crates/aqua` | `sanctum.card.settled` | Feeds `CardSettled` to the waiting turn, or starts a new turn for a card settled after its original turn ended |
+| `aqua.standing` | `crates/aqua` | `sanctum.standing.changed` | Stops turns started under a revoked or suspended standing |
+| `aqua.seat` | `crates/aqua` | `sanctum.seat.changed` | Ends that person's turns running beside the thread; recall requires no deletion (§4.10) |
+| `aqua.purge` | `crates/aqua` | `sanctum.athanor.purging`, `sanctum.shared_thread.purging` | Deletes every `AquaTables` row and blob reference for that scope under Arca's `PurgeCap<'x>`, then advances its cursor in `aqua_outbox_cursors`. Because the capability is deletion-only, bound to this transaction, reads no content, and needs no `SeatCheck`, a shared thread with no seated members is purged cleanly |
+| `aqua.memory` | `crates/aqua-memory` | `aqua.message.posted`, `aqua.turn.ended`, `opus.run.ended` | Calls `sanctum::Reactions::enter(tx, record)` inside the capturing `WriteTx<'x>` for a transaction-branded witness (skipping cleanly when a shared thread has no seated members or the source row is already purged), reads committed content and `source_scopes` through `CaptureSource` for Aqua records or Opus's scoped facade for `opus.run.ended` (capturing failures/uncertain ordinary runs and bounded top-level schedule/webhook results while skipping completed ordinary/model runs, sub-runs, and feeds), writes raw rows into `aqua_memory_items`, and advances `aqua_memory_outbox_cursors` in one transaction |
+| `aqua.memory.publish` | `crates/aqua-memory` | `aqua.message.posted`, `aqua.turn.ended`, `opus.run.ended` | Waits behind `aqua.memory`'s cursor (waking on capture commit or parked capture), embeds outside any transaction, and commits FTS5 and vector rows fenced by lease fence and base revision |
+| `aqua.memory.purge` | `crates/aqua-memory` | `sanctum.athanor.purging`, `sanctum.shared_thread.purging` | Deletes every `AquaMemoryTables` row (items, source sets, tombstones, FTS5 entries, vectors) and blob reference for that scope under Arca's `PurgeCap<'x>`, then advances `aqua_memory_outbox_cursors` |
+
+Every consumer reaction and its cursor update commit in one transaction. Outbox records grant no authority. Aqua does not consume a card-raised event: the turn learns the card ID directly from the call that raised it.
+
+## 4. Core mechanics and invariants
+
+### 4.1 Threads
+
+Aqua distinguishes three kinds of own threads from Sanctum-owned shared threads:
+
+| Kind | Row | Reached with | Turns |
+|---|---|---|---|
+| `daily` | `aqua_threads`, in an athanor | `AthanorTx` | Yes; one per day; default target for a paired channel |
+| `workspace` | `aqua_threads`, in an athanor | `AthanorTx` | Yes; long-lived |
+| `crew` | `aqua_threads`, in an athanor | `AthanorTx` | Yes; a thread with one crew member |
+| Shared thread | Sanctum's, not Aqua's | `SharedTx`, on a `SeatCheck` | **Never** |
+
+Every thread is a stateful surface with messages, files, thread cards, and a canvas. A shared thread has equal seated members, no execution principal, and no assistant of its own. Messages posted there, and controls pressed on its canvas, are stored and delivered without starting a turn: turns exist exclusively in own threads, enforced by type.
+
+Each own thread has a single runner and at most one live turn. Every step commits only while both the turn's fence and the home's lease hold, verified inside the committing `WriteTx`.
+
+### 4.2 The pure core
+
+All turn logic, the total `BrainToolCall` parser, and the pure capture value types (`CapturedMessage`, `CapturedTurn` carrying committed text, kind, and `source_scopes`) live inside the standalone `crates/aqua-core` crate, centered on a single pure, deterministic state transition function:
+
+```rust
+pub enum Scope { Athanor(AthanorId), Shared(SharedThreadId) }
+pub enum OwnThreadKind { Daily, Workspace, Crew }   // no shared variant exists
+
+pub struct TurnState {
+    pub phase: Phase,                 // Idle | AwaitBrain | AwaitTool | AwaitCard | Ended
+    pub thread_kind: OwnThreadKind,
+    pub beside: Option<SharedThreadId>,
+    pub offered: ToolList,
+    pub read_scopes: ScopeSet,        // only grows
+    pub pending: Vec<PendingCall>,
+    pub held: Option<HeldWrite>,      // a shared write waiting on its `aloud` card
+    pub budget: TurnBudget,
+    pub transcript: Transcript,
+}
+
+pub enum TurnEvent {
+    UserMessage(Message),             // with the `Pointing` its author sent, if any
+    BrainDelta(Delta), BrainToolCall(ToolCall), BrainDone(BrainEnd),
+    ToolResult { call: CallId, result: ToolOutcome, read: ScopeSet },   // text, and at most one picture by reference
+    CardRaised { call: CallId, card: CardId, read: ScopeSet },          // the raising call's own answer, and what it was worked out from
+    CardSettled { call: CallId, outcome: Settlement },
+    WriteHeld { call: CallId, widening: Widening },    // the writing transaction refused: wider audience
+    ScheduleFired(ScheduleNote), Stop(StopReason), Timeout(TimerId), Recovered(Vec<StepRecord>),
+}
+
+pub enum Decision {
+    CallBrain(BrainRequest),
+    CallTool(ToolCall),
+    PostMessage(NewMessage),          // in its own thread
+    SayAloud { thread: SharedThreadId, line: NewMessage },
+    PlaceCard(CardSpec),              // a thread card, in its own thread or a shared one
+    RequestScopeCard(Widening),       // ask sanctum to raise the `aloud` card for a held write
+    Wait(WaitFor),
+    EndTurn(EndReason),
+}
+
+pub fn step(state: &TurnState, event: TurnEvent) -> (TurnState, Vec<Decision>);
+```
+
+`step` is total and deterministic: it uses no clock (time arrives as `Timeout`), no randomness, and no I/O. It holds no seat list and evaluates no audience: seats are always verified where the write commits (§4.7). **What a card was raised from is read before the wait.** On `CardRaised` the core joins `read` to `read_scopes` first and decides `Wait` after, so the turn holds those sources whether its person says yes, says no, or never answers. Because `crates/aqua-core` depends on `prima` alone, its rules compile and run independently of `crates/aqua` and `crates/aqua-memory`.
+
+### 4.3 The shell
+
+`aqua::engine` in `crates/aqua` runs one loop per own thread: read an event, call `aqua_core::step`, persist the new state and each decision as an `aqua_steps` row, commit, and then execute the decisions. Each decision's idempotency key travels with its downstream call so retries remain idempotent at the owning module:
+
+| Decision | Performed by | Answers |
+|---|---|---|
+| `CallBrain` | A model reagent (`opus::Runs::start` of `r:local.openai:2.0.3`, `r:local.openrouter:2.0.4`, or any reagent exporting the chat function in `model_chat.json`), or a message over Opus's brain wire to the member's program session | `BrainDelta`, `BrainToolCall`, `BrainDone` |
+| `CallTool` | `Gate::admit` on the `turn` plane, then the owning module's handler via `cyfrd`'s dispatch roster (including `canvas.read` and `canvas.apply` against Canvas, and Memory recall against `crates/aqua-memory`, preserving zero Cargo dependency between `aqua` and `aqua-memory`) | `ToolResult`, or `CardRaised` followed by `CardSettled` |
+| `PostMessage` | `Messages::post`, inside the same transaction as the step | None |
+| `SayAloud`, `PlaceCard` in a shared thread | `Aloud`, in one `SharedTx` with the clearance of §4.7 | Committed, or `WriteHeld` |
+| `RequestScopeCard` | `sanctum::cards` raises the `aloud` `Line` card; Aqua stores nothing | `CardRaised`, then `CardSettled` |
+| `EndTurn` | Terminal write, `aqua.turn.ended`, and release of all resources held by the turn | None |
+
+### 4.4 Turn state machine
+
+A turn transitions through the following phases:
+
+```
+Idle ──UserMessage | ScheduleFired──▶ AwaitBrain
+AwaitBrain ──BrainToolCall──▶ AwaitTool          (one or several calls)
+AwaitBrain ──BrainDone──▶ Ended(answered)
+AwaitTool ──ToolResult (all in)──▶ AwaitBrain
+AwaitTool ──CardRaised──▶ AwaitCard
+AwaitTool ──WriteHeld──▶ AwaitCard               (decides RequestScopeCard, then Wait)
+AwaitCard ──CardSettled(allow)──▶ AwaitTool      (what waited is made again, and checked again)
+AwaitCard ──CardSettled(deny)──▶ AwaitBrain      (the brain is told it was denied)
+non-terminal ──Stop──▶ Ended(stopped)       non-terminal ──budget spent──▶ Ended(budget)
+non-terminal ──Timeout(turn)──▶ Ended(timeout)
+```
+
+Terminal `Ended(_)` states are absorbing and accept no further transitions. An unwatched turn that reaches an uncovered line ends as `waiting`; Sanctum's card outlasts the turn, and settling the card starts a new turn from the transcript. Ending a turn settles all runs it started.
+
+**Stop-versus-reply ordering (first committed terminal event wins).** Terminal `Ended(_)` states accept no further events and emit zero decisions (no stray `PostMessage`, no `CallTool`, and no unexpected log):
+
+- `AwaitBrain + Stop -> Ended(stopped)`: any subsequent late `BrainDone` or `BrainToolCall` is an idempotent no-op with zero stray reply or unexpected log.
+- `AwaitBrain + BrainDone -> Ended(answered)`: any subsequent late `Stop` is an idempotent no-op preserving the committed reply with zero unexpected log.
+- In `crates/aqua`'s engine runner, if a `Stop` signal is already pending before a racing brain result commits its step transaction, the runner feeds `Stop` first (`Ended(stopped)` and settles the run cleanly); once `BrainDone` has committed, a late `Stop` observes `Ended(answered)` quietly.
+
+### 4.5 Crash recovery
+
+When a home starts up, each own thread whose turn is non-terminal receives `Recovered(steps)`. Any `done` step is replayed into state without re-executing its side effect. Any replay-safe `pending` step—a read, a message post with its idempotency key, or a brain call—is executed again under the same key. Every other `pending` step, except a `canvas.apply` (below), is marked `uncertain`: the brain is told the outcome is unknown, and the action is never repeated silently.
+
+**`canvas.apply` is keyed, not replay-safe.** Automatic recovery re-sends a `pending` `canvas.apply` under the same key only within the 30-day idempotency retention window ([sanctum.md](sanctum.md) §4.12, [canvas.md](canvas.md) §4.5); past that window, or whenever prior execution cannot be excluded (including an expired owner answer), the step is marked `uncertain` instead of re-sending. Within the window, the Gate says what that key is:
+
+| What the Gate has of the key | What comes of it |
+|---|---|
+| Nothing, within the 30-day window | The first call never reached the Gate; it runs as the first call |
+| That the first call ended, and the kept owner answer is still retained | A repeat, which only reads and gives the kept answer |
+| That the first call ended, but the kept owner answer expired, or that it was let in and not that it ended | `uncertain`, also when the batch committed. Nothing is drawn again; the brain reads the canvas, where the revision and its writer say whether it was drawn |
+
+### 4.6 Authority inside a turn
+
+- **Standing lifecycle.** A turn is admitted under its person's standing and records it; a standing change terminates it at its next step, and a scheduled turn does not start once its creator's standing is suspended.
+- **Offer vs. admission.** The brain is offered only the tools listed on the crew member's tool list. That list is merely an offer: every `CallTool` passes through `Gate::admit`, and calls inside a turn can see only that turn's runs.
+
+### 4.7 Acting in a shared thread
+
+A person's Aqua acts for them in a shared thread strictly under their live seat, standing, vault, shares, and consent cards:
+
+- It reads only shared threads in which its person is currently seated, each read through a `SharedRead` backed by a `SeatCheck`.
+- Nothing leaves an athanor for a shared thread except lines the person says aloud, what they draw and press on its canvas, and what their Aqua says, places, or draws there during an active step of a standing turn.
+- `read_scopes` grows with every `ToolResult`, every `CardRaised`, every recall, and every stored row loaded (§3.4).
+- A question asked beside a shared thread sets `beside`. That turn—and all work it starts—reaches only that thread: it posts to no other thread, draws on no other shared canvas, and its Memory items carry that thread's scope.
+
+**The commit is the authority.** Every `SayAloud` and shared `PlaceCard` commits in a single transaction that verifies all three checks in the same snapshot:
+
+1. The writer's live seat: the `SharedTx<'_, 'x>` opens only against a `SeatCheck`.
+2. The thread's live seat set and current audience revision.
+3. `sanctum::Flow::clear(tx, &said)`, where `said` holds the turn's `read_scopes`, the caller, and the digest of the exact payload being written. It returns either `Cleared<'x>` (valid for this transaction alone) or the full `Widening { thread, sources, audience_rev }` payload.
+
+If any seated member cannot open one of the sources, the write succeeds only when a settled `aloud` card covers that exact source set, thread, and audience revision. Otherwise, nothing is written: the core receives `WriteHeld(Widening)`, emits `RequestScopeCard` and `Wait`, and after `CardSettled(allow)` retries and re-checks the write. A member who joined in the meantime increments the audience revision, prompting the person again; a member who left only narrows the audience, so the revision does not rise and no prompt is needed. If the writer lost their own seat, check 1 fails regardless of prior approvals.
+
+This enforces Sanctum's contract ([sanctum.md](sanctum.md) §4.11); Aqua adds the compile-time guarantee that every shared write requires the `Cleared<'x>` produced in its own transaction. A batch drawn on a shared canvas is held to the same three checks by Canvas, in Canvas's transaction (§4.11).
+
+### 4.8 Crew, soul, scrolls, and packs
+
+`aqua.fill` (implemented by the seed loader in `crates/aqua/src/seed/`) seeds the soul from `seed/aqua/aqua.md` and `seed/aqua/rules.md`, and seeds the scrolls from `seed/aqua/scrolls/cyfr/skills/` (`avatars`, `browser`, `builder`, `canvas`, `capability-acquisition`, `packs`, `planner`, `research`, `web`). The `canvas` scroll teaches reading, drawing, and making 3D with the operations of [canvas.md](canvas.md); `builder` teaches writing a reagent. No seeded text names an entry the release does not seed ([compendium.md](compendium.md) §4.9). Each seeded file records the digest it shipped with. **A shipped file nobody changed follows the release; a changed one is kept, and the new one is offered beside it.** Each crew member points to an immutable revision, and every edit creates a new revision. A program session mounts its person's packs read-only: Opus queries `opus::PackSource`, and `aqua::ports::Packs` returns only that person's file set.
+
+### 4.9 Cards, notes, attachments, and schedules
+
+The word "card" has two distinct owners:
+
+- **Thread cards** belong to `crates/aqua` (`card` family, `aqua_cards`): content a person's Aqua places in a thread, with declared acts and published state, carrying no authority. User actions on a thread card arrive as operations through the Gate. A canvas node may show one by its ID; whoever draws that node reads the card from Aqua under their own right to the thread.
+- **System cards** belong to Sanctum: Aqua never spawns, stores, formats, renders, or settles them. When a tool call requires one, the Gate, Opus, or Canvas asks Sanctum to raise it; `crates/aqua` calls `sanctum::cards` only for the `aloud` card of its own held write. In both cases, `crates/aqua-core` decides `Wait` and resumes on `sanctum.card.settled`.
+
+Neither Opus nor Canvas calls Aqua directly. A schedule bound to a thread commits `opus.schedule.fired`, a press on an own thread's canvas commits `canvas.acted`, and `aqua.wake` posts the note and starts the turn in the same transaction that advances its cursor.
+
+### 4.10 Memory
+
+Memory lives in its own independent crate, `crates/aqua-memory`, with its own `AquaMemoryTables` marker (`prefix = "aqua_memory_"`), its own migrations (`crates/aqua-memory/migrations/`), and zero Cargo dependency on `crates/aqua` or `crates/compendium`. Each memory item's scope is where it was learned: either the person's athanor or the shared thread where it was said. Its two index tables carry the same `scope_id`—a single projection of the items rather than a per-reader copy—declared in `crates/aqua-memory/migrations/`. Its FTS5 shadow tables must pass Arca's authorizer, as specified in [arca.md](arca.md) §4.3.
+
+1. **Capture.** Inside the capturing `WriteTx<'x>`, `aqua.memory` calls `sanctum::Reactions::enter(tx, record)` to obtain a transaction-branded witness (`AthanorGrant<'x>` or `SeatCheck<'x>`), skipping cleanly and advancing its cursor when a shared thread has no seated members or the source row is already purged. For `aqua.message.posted` and `aqua.turn.ended`, it reads `CapturedMessage` (under `CaptureScope`) or `CapturedTurn` (under `AthanorGrant<'x>`, because turns exist only in own threads) via its stateless `aqua_memory::CaptureSource` port (bridged by `cyfrd::CaptureBridge` to `aqua::ports::Capture`); for `opus.run.ended`, it calls `opus::Runs::get(&tx.athanor(&grant), run_id)` ([opus.md](opus.md) §3.1) and captures the committed outcome summary and `read_scopes` from `RunView` (skipping cleanly if the run row is already purged). It then inserts raw rows into `aqua_memory_items` with their `source_scopes` and advances `aqua_memory_outbox_cursors` atomically in that same transaction. Capture is durable before it is fast: nothing is summarized or embedded on the write path.
+2. **Publication.** `aqua.memory.publish` trails `aqua.memory`'s cursor as its own consumer, distills and embeds items outside any transaction, and publishes each item and its index rows fenced by the committing transaction's lease fence and base revision.
+3. **Recall.** Opens the caller's `AthanorRead` plus a `SharedRead` for each live seat returned by Sanctum's `Admitted::seats(tx)`, filters provenance before applying candidate limits (via the smaller of visible or hidden source sets in `aqua_memory_sources`), and merges ranks in memory. Any athanor item whose `source_scopes` includes a scope the caller cannot currently open is dropped. During a turn, `crates/aqua` invokes recall via `CallTool` through `Gate::admit` on the `turn` plane (dispatched by `cyfrd`'s roster to `crates/aqua-memory`); everything returned by recall is added to the turn's `read_scopes`, including its `source_scopes`.
+4. **Seat loss** requires no deletion: without a live seat, no `SharedRead` can open, immediately cutting off that thread's items and causing any personal items derived from it to be filtered out by rule 3.
+5. **Forgetting.** `memory.forget` deletes a single item and its index rows (reclaiming any unreferenced `aqua_memory_sources` row, and recording a temporary tombstone in `aqua_memory_forgotten` only while a waiting turn has not reached its terminal end). When `thread` is omitted, the person may always forget their own athanor item regardless of source thread seats; forgetting a shared-thread item requires a live seat and removes it for everyone in that thread. Purging an athanor or shared thread deletes all of its rows through `aqua.memory.purge` under `PurgeCap<'x>`.
+
+**Default:** embeddings are generated by a model reagent run under the same consent rules as any other run *(Not built yet; alpha recall uses FTS5 full-text search)*. **Override:** a local embedder linked into `cyfrd`. A home with neither retains FTS5 full-text recall.
+
+### 4.11 The canvas
+
+Aqua's part in a thread's canvas is what a turn asks of it, what a person's message points at, what a press wakes, and how a brain is shown a picture. The document and its rules are [canvas.md](canvas.md)'s.
+
+**A turn draws with ordinary tool calls.** `canvas.read` and `canvas.apply` are `CallTool` on the `turn` plane, with no decision or event of their own:
+
+- **A brain never writes a thread ID.** Its form of both operations has `beside: true` in place of `thread`. Without it, the core fills in the turn's own thread, also when the turn was asked beside another. With it, the core fills in the shared thread of `beside`; a turn that has none is refused before the Gate. Canvas checks the thread again, against the turn's `place` under its live fence (§3.3).
+- **A newer canvas is an answer.** `changed` comes back as a `ToolResult`: nothing was drawn, and the brain reads again and decides again.
+- **A shared canvas may ask first.** When Canvas finds a wider audience, it writes nothing, raises one `aloud` line for the whole batch, and answers `asked`. The core gets `CardRaised { call, card, read }`. After `CardSettled(allow)` it makes the call again as a new step, with a new key and the same content, and Canvas decides afresh.
+
+**Pointing.** The brain gets a message's `Pointing` as data beside the words. The core reads its shape and resolves nothing: the turn asks `canvas.read` what still holds. A message sent `aside` points at the shared thread's canvas, so its turn asks with `beside: true`.
+
+**A press wakes the presser's own Aqua, in their own thread alone.** `aqua.wake` takes the `Told` of a `canvas.acted` record ([canvas.md](canvas.md) §4.8) in the transaction that passes it, and posts a home note naming the person, the control's label as they read it, who drew it, and the values, quoted as data. The note carries the `Told`'s `source_scopes` and opens the turn as a `UserMessage`. In a shared thread nobody's Aqua is woken: the act stands on its node, attributed to who pressed it, and a turn asked beside the thread reads it there.
+
+**Pictures.** `file.look` ([opus.md](opus.md) §4.13) lets a turn see a picture in its person's files, such as a generator's preview:
+
+- **A turn keeps a reference**: path, revision, and hash, and never the bytes. A result has at most one, and a request carries only the newest of the turn; an older one is named in words.
+- **The bytes are read as the brain is asked**, through `opus::Files::at` and Arca. A model reagent gets the result as text, then a user message with the home's words naming that call and one `prima::model::Block::Image`. A program brain gets the same two in its `BrainPost`, as `BrainBlock::Text` and `BrainBlock::File`.
+- **It counts toward the 262,144 bytes `run.start` takes.** What was said longest ago is left out first. If there is still no room, the picture is left out and the result says so.
+- **What cannot be shown is said.** A model whose `media_types` lack the picture's kind, and a file that changed or went since, are each named in the result, and nothing is shown in the picture's place.
+
+## 5. Security rules
+
+- **No forged witnesses.** Neither `crates/aqua` nor `crates/aqua-memory` constructs `Admitted<Op>`, `SeatCheck`, `Cleared`, or `Secret<T>`, or holds `SecurityCap`; `trybuild` tests in each crate enforce every rule. `crates/aqua-core` depends on `prima` alone and cannot even name persistence or authority witnesses.
+- **Gate-mediated effects.** Every effect outside a crate's own tables—including Memory recall from a turn—requires Gate admission on the `turn` plane. Refusals return to the brain as a `ToolResult`, never as an empty response.
+- **Untrusted model output.** Model output is parsed into `BrainToolCall` by a total parser in `crates/aqua-core`; any unparseable tool call is refused.
+- **Strict principal isolation.** No code path allows one person's turn to use another person's seat, vault, or standing answers.
+- **Commit-time audience verification.** Every write into a shared thread is judged inside its committing transaction against the live seat set, never against a seat list observed earlier by `crates/aqua-core`.
+- **Nobody else wakes an Aqua.** A press starts a turn only for the person who made it, in a thread of their own. What its note quotes is data: anything the turn then does passes the Gate.
+- **Containment.** A bug in any Aqua crate cannot widen authority: the Gate, Arca's scoping, and Teller enforce the boundary independently.
+
+## 6. Testing and speed budget
+
+Test suites across all three crates verify pure turn logic, in-memory engine and Memory behavior, catalog conformance, and compile-time witness invariants:
+
+| Suite | Command | Budget |
+|---|---|---|
+| Rules (pure core) | `cargo test -p aqua-core` | under 1 s |
+| Shell and thread store (Arca's in-memory home and §7 doubles) | `cargo test -p aqua` | under 10 s |
+| Memory (capture, publication, recall, purge on Arca's in-memory home) | `cargo test -p aqua-memory` | under 10 s |
+| Conformance (generated catalog examples) | `cargo test -p aqua --test conformance` · `cargo test -p aqua-memory --test conformance` | under 60 s |
+| Compile-fail | `cargo test -p aqua --test trybuild` · `cargo test -p aqua-memory --test trybuild` | in each crate's budget |
+
+No test in `aqua-core`, `aqua`, or `aqua-memory` starts Locus, Docker, or a browser. Rule tests in `crates/aqua-core` are table-driven rows of `(state, event)` paired with expected outcomes, asserting both stop-versus-reply orderings (`Stop` first followed by late `BrainDone` or late `BrainToolCall` yielding `Ended(stopped)` with zero stray reply or unexpected log, and `BrainDone` first followed by late `Stop` yielding `Ended(answered)` preserving the committed reply with zero unexpected log). Property tests verify that `step` never panics, terminal states accept no events, `read_scopes` never shrinks, a held write is never retried before `CardSettled(allow)`, and no turn waits on a card before it holds the card's sources. Crate tests in `crates/aqua` assert both stop-versus-reply engine orderings (including pending `Stop` winning ahead of an uncommitted brain result, and late `Stop` after a committed reply), mutate a shared thread's seats between decision and commit to prove the write is refused, and prove that a `canvas.acted` record handled twice posts one note and that an act on a shared canvas starts no turn.
+
+## 7. Test doubles and integration contracts
+
+`crates/aqua` and `crates/aqua-memory` build concurrently against test doubles from lower layers until each owning crate lands (`crates/aqua-core` needs only `prima`):
+
+| Needs | Used by | Builds against until the owner lands |
+|---|---|---|
+| `opus::Runs`, `opus::Programs` | `aqua`, `aqua-memory` | `opus::testkit`, scripted from `model_chat.json` and `brain_wire.json` |
+| Sanctum's Gate, cards, seats, and flow clearance | `aqua`, `aqua-memory` | `sanctum::testing` (`AllowGate`, `RefuseGate`, `lines(script)`) |
+| Arca | `aqua`, `aqua-memory` | Arca's in-memory home |
+| Compendium's builds | `aqua` | `compendium::testkit` |
+| Canvas's operations, `Told`, and a scripted `asked` | `aqua` | `canvas::testkit::FakeCanvas` |
+| `aqua_memory::CaptureSource` | `aqua-memory` | `aqua_memory::testkit::FakeCaptureSource` (in-memory scripted `CapturedMessage`/`CapturedTurn` map honoring `CaptureScope`) |
+
+`crates/aqua` publishes the five catalog files for `thread`, `message`, `crew`, `note`, and `card` along with `aqua::testkit` (a scripted thread store behind Aqua's handlers), and `crates/aqua-memory` publishes `memory.yaml` along with `aqua_memory::testkit`, so Prism's application and the chat gateway can generate their calls independently.
