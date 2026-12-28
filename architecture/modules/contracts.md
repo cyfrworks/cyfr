@@ -79,8 +79,6 @@ operations:
     replay: keyed                 # safe | keyed | never
     reduces_authority: false      # true | false | by_card | by_arguments
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: subject, kind: share_subject }
     args:
       type: object
@@ -205,7 +203,7 @@ Every catalog file enforces eight structural invariants:
 4. An omitted optional argument leaves the current value unchanged. `null` is rejected unless the schema explicitly defines what clearing it means.
 5. An operation returns one of its declared answer variants. Refusals are never modeled as answer variants.
 6. `words` holds every user-facing sentence for the operation, both inside and outside system cards. Surfaces add no copy of their own.
-7. Any destructive operation names the target-identifying argument so the CLI can require the user to type it for confirmation.
+7. Any destructive operation names its target: it declares a `resource`, and the argument that holds it is required.
 8. A stream carries either discrete ordered facts (`journal`) or bounded, droppable payload chunks (`delta`, `bytes`). Streams never grant rights.
 
 ### 4.2 Generated outputs
@@ -222,7 +220,7 @@ The generator emits one isolated fragment per family in each of six places, and 
 | Catalog digest | One constant in `cyfrd`, in `apps/prism/host/src/gen/`, in `web/prism/kernel/src/gen/`, and in `web/prism/app/src/gen/` | Each build | `catalog_digest` (below) |
 | Conformance examples | `contracts/generated/conformance/<family>.json` | Conformance runner | Generated and hand-written cases (§4.5) |
 
-- **What the generator does not write.** These six and the digest are all of it. `contracts-gen` writes nothing for the command line (`apps/codex`), and no per-family command-line or MCP fragment exists. The catalog's `cli` and `mcp` members say which surfaces offer an operation and add no fragment kind.
+- **What the generator does not write.** These six and the digest are all of it. `contracts-gen` writes nothing for the command line (`apps/codex`), and no per-family command-line or MCP fragment exists.
 - **Zero cross-family merge conflicts.** Two changes editing different families never touch the same fragment. If two edits conflict inside one family's fragment, take either side and run `write`: every generated file is a pure function of its YAML input. The catalog digest is the one value every family feeds, so two wire changes always meet in it; `write` recomputes it.
 - **Build-time index assembly (no checked-in indexes).** No Rust crate commits a generated module index file. Each crate's `build.rs` scans `src/gen/*.rs` in sorted order and writes the module declarations into `OUT_DIR`, included by a single static `src/gen.rs`. Two concurrent changes adding different families to the same crate never touch a shared file.
 - **Owner-local Rust types.** Operation types live in their owning crate, never in Prima; the one shared object is `prima::canvas::Pointing` (§3.4). Editing `thread.yaml` regenerates `thread` fragments in `crates/aqua`, `crates/cyfrd`, Prism's application, and both of Prism's hosts (and editing `memory.yaml` regenerates `memory` fragments in `crates/aqua-memory` and the same four places); nothing below them—nor the sibling Aqua crate—recompiles.
@@ -297,7 +295,7 @@ The four `canvas_` vectors are specified in [canvas.md](canvas.md) §7. Browser 
 
 The generator derives one canonical example suite from the catalog: for each operation, it emits a baseline valid case, each argument omitted, `null`, empty, and at its bound, one unknown field, and each answer variant at its minimal and maximal shapes. Hand-written cases sit beside them in the family file for constraints JSON Schema cannot express. A shape that several arguments or variants reach through one `$ref`, as each canvas kind is reached from both `add` and `set`, has its cases emitted once for the shared type rather than once for each place that names it.
 
-Every example executes through every caller surface that offers the operation—in-process, HTTP, `/sync` `call`, MCP, the `cyfr` CLI's command, and (where applicable) chat channels—comparing three outcomes:
+Every example executes through every caller surface that offers the operation—in-process, HTTP, `/sync` `call`, MCP, and (where applicable) chat channels—comparing three outcomes:
 
 1. **Handler input**: decoded arguments reaching the handler, byte for byte.
 2. **Refusal origin and class**: which layer rejected a refused call and with which `Refusal` class.
@@ -307,7 +305,7 @@ An operation that declares `door: http` runs through HTTP, and its `/sync` `call
 
 **Authority plane.** A second conformance pass calls every operation as every caller kind (the owning person, another person, a seated member, an unseated user, an administrator, each standing class, a run, and a turn) and checks admission against `authority.json`. It then settles every card kind with every verdict from every surface and verifies that only the exact triples listed in `authority.json` succeed. Any unlisted case fails because the matrices are complete by construction.
 
-**Stub home (`contracts::stub-home`).** A small server generated from the same example suite answers every operation with its declared answers, the `canvas` family's included, letting Prism, the `cyfr` CLI, and the chat bridges build and test before any Rust domain crate exists.
+**Stub home (`contracts::stub-home`).** A small server generated from the same example suite answers every operation with its declared answers, the `canvas` family's included, letting Prism and the chat bridges build and test before any Rust domain crate exists.
 
 ### 4.6 Catalog ownership and clarity
 
@@ -370,6 +368,6 @@ Contracts decouples surface and domain development across the workspace:
 
 - **Stable contract spine.** `catalog.schema.json`, the generated client shapes, and `contracts::stub-home` allow surfaces and domain crates to build and test independently while individual family files evolve with their owners.
 - **One file per family.** Keeping YAML inputs and generated fragments scoped per family prevents cross-family merge conflicts.
-- **YAML before handlers.** Each family owner updates the catalog YAML first so Prism, the `cyfr` CLI, and chat bridges regenerate immediately and run against the stub home.
+- **YAML before handlers.** Each family owner updates the catalog YAML first so Prism and the chat bridges regenerate immediately and run against the stub home.
 - **Vectors before codecs.** Wire vector files land before codec implementations for the same reason.
 - **Change visibility.** `contracts-gen diff` summarizes added, removed, and changed operations in every pull request—listing authority-field edits first—so downstream consumers see contract changes in one place.

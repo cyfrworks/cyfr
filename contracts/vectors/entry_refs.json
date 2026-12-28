@@ -1,5 +1,5 @@
 {
-  "comment": "Verdict-level binding between Prima.EntryRef (Elixir, the canonical grammar) and internal/ref (Go, the CLI's copy). Both test suites read this file and must reach the same verdict on every case. A reference is kind:namespace.name[:version]: the kind is one letter, r for a reagent or t for a tincture, and its only spelling; a long form, a kindless reference and s: (reserved for scrolls) are refused on both sides. A valid case names its kind, namespace, name and version (null when the reference names every version); an invalid case says why.",
+  "comment": "How an entry is named, and which of two versions of one is the later. crates/prima owns both rules, EntryRef::parse and compare_versions, and its tests hold them to every case of `cases` and `version_ordering`. contracts/gen reads `cases` too, for whether a text in the catalog is a reference. A reference is kind:namespace.name[:version]: the kind is one letter, r for a reagent or t for a tincture, and its only spelling; a long form, a kindless reference and s: (reserved for scrolls) are refused. A valid case names its kind, namespace, name and version (null when the reference names none); an invalid case says why.",
   "cases": [
     {
       "ref": "r:local.hello:1.0.0",
@@ -215,7 +215,7 @@
       "version": "1.0.0-rc.1+build.7"
     }
   ],
-  "version_ordering_comment": "Ordering-level binding between Compendium.Semver.compare/2 (Elixir) and ref.CompareVersions (Go). The regex pin covers the grammar and `cases` covers parse verdicts; neither covered ORDERING, and the two sides once disagreed on every mixed pair (Go byte-compared when either side failed the grammar; the server ranks the parsable side higher and byte-compares only when both fail). expect is gt/lt/eq for a-versus-b.",
+  "version_ordering_comment": "Which of two versions is the later, as compare_versions in crates/prima has it: by Semantic Versioning's precedence, in which a build orders nothing. Text that is no version is below every version, and two such texts go by their bytes. expect is gt, lt or eq for a against b, and each pair is asked the other way round as well.",
   "version_ordering": [
     {
       "a": "1.0.0",
@@ -278,7 +278,7 @@
       "expect": "eq"
     }
   ],
-  "tincture_urls_comment": "The tincture URL grammar Prima.TinctureUrl writes: a tincture's public path, /t/@<namespace>/<publisher>/<name>, and a private version's served file, /_s/<credential>/<path inside the version>, under an asset credential that is opaque, URL-safe (base64url segments joined by dots), 16 to 1024 characters and never leads with a dot. parse is what a served-file path reads back as: the credential and the file's segments, or null when the path is refused. Prima's test (crates/prima) reads these cases. Of each path: a public path, and a page under it, names its tincture, and a served file's path names none.",
+  "tincture_urls_comment": "How a tincture's addresses are written: a tincture's public path, /t/@<namespace>/<publisher>/<name>, and a private version's served file, /_s/<credential>/<path inside the version>, under an asset credential that is opaque, URL-safe (base64url segments joined by dots), 16 to 1024 characters and never leads with a dot. parse is what a served-file path reads back as: the credential and the file's segments, or null when the path is refused. No test reads these cases: crates/prima's passes over the section by its name. Of each path: a public path, and a page under it, names its tincture, and a served file's path names none.",
   "tincture_urls": {
     "public": [
       {

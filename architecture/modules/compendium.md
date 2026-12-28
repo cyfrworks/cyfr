@@ -24,7 +24,7 @@ Compendium owns entries: what a reagent is, which versions an athanor holds, whi
 - **System cards.** Compendium raises none, holds no card row, and formats no card text.
 - **Credentials.** Registry tokens are attached by [Teller](teller.md), reached through `sanctum::Custody`.
 - **Locus wire protocols.** The builds wire belongs to Opus, behind the `BuildRunner` port.
-- **What a thread shows.** That is a document of [Canvas](canvas.md), drawn by [Prism](prism.md). A reagent is the only kind of entry, and no entry ships a page.
+- **What a thread shows.** That is a document of [Canvas](canvas.md), drawn by [Prism](prism.md). A tincture is an entry that is a page, and CYFR runs none.
 
 ## 2. Layer, language, binary, and dependency rules
 
@@ -131,7 +131,7 @@ Compendium runs two outbox consumers:
 
 ### 4.1 References
 
-An entry reference has the form `kind:namespace.name[:version]`. The kind is `r`, a reagent, and there is no other; any other letter, a long form, and a kindless reference are refused. Without a version, a reference resolves to the athanor's active version. Prima owns the grammar, and `entry_refs.json` holds its Rust implementation to a verdict on every case.
+An entry reference has the form `kind:namespace.name[:version]`. The kind is one letter: `r`, a reagent, or `t`, a tincture. Any other letter, `s` among them, a long form, and a kindless reference are refused. Without a version, a reference resolves to the athanor's active version. Prima owns the grammar, and `entry_refs.json` holds its Rust implementation to a verdict on every case.
 
 ### 4.2 The manifest
 
