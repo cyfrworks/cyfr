@@ -19,6 +19,9 @@ import (
 //	admin setup-link       a link that sets the home up, and no other does
 //	admin restore-declare  that the home was restored, and the restore's id
 //
+// A restore that is declared takes away what is made before the home has
+// opened once, so it makes no link until then, as cyfrd does not.
+//
 // It is told of the home as serve is, by the one descriptor. A file `fault`
 // in the home's folder has it misbehave: `says WORDS` answers that, `denies
 // WORDS` says so and refuses, and `stuck` never ends.
@@ -60,6 +63,10 @@ func (h *home) admin() (why string, err error) {
 		}
 		select {}
 	}
+	declared := filepath.Join(h.told.Folder, declaredFile)
+	if _, err := os.Stat(declared); err == nil && os.Args[2] == "setup-link" {
+		return "denied", errors.New("a restore of this home is declared, and takes away what is made before the home has opened once")
+	}
 	made, err := counts(filepath.Join(h.told.Folder, os.Args[2]))
 	if err != nil {
 		return "corrupt", err
@@ -68,6 +75,9 @@ func (h *home) admin() (why string, err error) {
 	case "setup-link":
 		fmt.Printf("https://%s/setup#%s-%d\n", h.told.Host, h.told.HomeID, made)
 	case "restore-declare":
+		if err := os.WriteFile(declared, nil, 0o600); err != nil {
+			return "corrupt", err
+		}
 		fmt.Printf("opened and closed again\nCYFR_RESTORE_ID=%s:rst_%d\nCYFR_RESTORE_DECLARED=1\n", h.told.HomeID, made)
 	default:
 		return "usage", fmt.Errorf("there is no `admin %s`", os.Args[2])

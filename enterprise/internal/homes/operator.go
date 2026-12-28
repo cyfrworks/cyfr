@@ -86,6 +86,9 @@ func (h *Home) put(ctx context.Context, from []store.State, do func(context.Cont
 	}
 	if !slices.Contains(from, state) {
 		defer h.mu.Unlock()
+		if h.state == store.Barred {
+			return errBarred
+		}
 		return fmt.Errorf("the home is %s", h.state)
 	}
 	h.aside = make(chan struct{})
@@ -119,35 +122,64 @@ func (h *Home) move(event Event) error {
 	return h.to(event, h.written)
 }
 
+// declare has the home be closed again, whose restore is declared, and known
+// as one that is to open once before anything is made in it.
+func (h *Home) declare() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err := h.to(RestoreDeclared, func(store.State) error { return h.node.Rows.Declared(h.row.ID) }); err != nil {
+		return err
+	}
+	h.declared = true
+	return nil
+}
+
+// errDeclared is of a home that is to open once before a link is made for it,
+// where no node serves it that could open it.
+var errDeclared = errors.New("a restore of the home is declared, and takes away what is made before the home has opened once: start cyfr-hostd first, and ask again")
+
 // SetupLink is a new link that sets the home up, and with it the one before
 // is none any more. It is a credential: whoever has it is given it once, and
 // nothing here keeps it or writes it down. The home is closed for that, and
-// opens again as it is asked for.
+// opens again as it is asked for. One whose restore is declared is opened
+// first, which runs the restore: a link made before that it would take away.
 func (n *Node) SetupLink(ctx context.Context, id string) (link string, err error) {
 	home, err := n.home(id)
 	if err != nil {
 		return "", err
 	}
-	err = home.put(ctx, []store.State{store.Closed}, func(ctx context.Context) error {
-		link, err = n.Machine.SetupLink(ctx, home.row)
-		return err
-	})
-	return link, err
+	for range 2 {
+		var declared bool
+		err = home.put(ctx, []store.State{store.Closed}, func(ctx context.Context) error {
+			home.mu.Lock()
+			declared = home.declared
+			home.mu.Unlock()
+			if declared {
+				return nil
+			}
+			link, err = n.Machine.SetupLink(ctx, home.row)
+			return err
+		})
+		if err != nil || !declared {
+			return link, err
+		}
+		if n.Alone {
+			return "", errDeclared
+		}
+		if err := home.open(ctx); err != nil {
+			return "", fmt.Errorf("a restore of the home is declared, and the home did not open to run it: %w", err)
+		}
+	}
+	return "", errors.New("a restore of the home is declared again, and no link is made before it has opened once more")
 }
 
-// Remove takes a home away with all there is of it. That it is removed is
-// written down first, and its row goes last: one that was not taken away
-// whole is removed by asking again.
+// Remove takes a home away with all there is of it, and closes one that is
+// awake for that. That it is removed is written down first, and its row goes
+// last: one that was not taken away whole is removed by asking again.
 func (n *Node) Remove(ctx context.Context, id string) error {
 	home, err := n.home(id)
 	if err != nil {
 		return err
-	}
-	home.mu.Lock()
-	awake := home.life != nil
-	home.mu.Unlock()
-	if awake {
-		return errors.New("the home is not closed")
 	}
 	return home.put(ctx, []store.State{store.Closed, store.Removed}, func(ctx context.Context) error {
 		home.mu.Lock()
@@ -175,13 +207,15 @@ func (n *Node) Remove(ctx context.Context, id string) error {
 
 // Bar has the homes be closed and nobody open them before a restore of each
 // is declared, and answers once they are. Without an id it is every home but
-// those that are moving or removed. One that is barred is as it was.
-func (n *Node) Bar(ctx context.Context, ids ...string) error {
+// those that are moving or removed. One that is barred is as it was. held are
+// those of them that are barred then, by their ids: each is by itself, so
+// some may be where another failed.
+func (n *Node) Bar(ctx context.Context, ids ...string) (held []string, err error) {
 	all, err := n.chosen(ids, store.Moving, store.Removed)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return each(all, func(home *Home) error {
+	err = each(all, func(home *Home) error {
 		return home.put(ctx, []store.State{store.Closed, store.Barred}, func(context.Context) error {
 			home.mu.Lock()
 			barred := home.state == store.Barred
@@ -192,6 +226,12 @@ func (n *Node) Bar(ctx context.Context, ids ...string) error {
 			return home.move(RestoreBegun)
 		})
 	})
+	for _, home := range all {
+		if home.listed().State == store.Barred {
+			held = append(held, home.row.ID)
+		}
+	}
+	return held, err
 }
 
 // Declared is a home whose restore was declared, and the restore's id.
@@ -227,7 +267,7 @@ func (n *Node) Unbar(ctx context.Context, ids ...string) (declared []Declared, s
 			if err != nil {
 				return err
 			}
-			if err := home.move(RestoreDeclared); err != nil {
+			if err := home.declare(); err != nil {
 				return err
 			}
 			declared = append(declared, Declared{home.row.ID, restore})

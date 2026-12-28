@@ -43,10 +43,18 @@ const keepsToTLS = "max-age=63072000; includeSubDomains"
 // strictTransport is the header that says it.
 const strictTransport = "Strict-Transport-Security"
 
+// Seen is what came that was for no home, which is counted and of which
+// nothing else is kept: what was asked for is written down nowhere.
+type Seen struct {
+	// Unknown are the requests for a name that no home of this node has.
+	Unknown atomic.Int64
+}
+
 // router forwards every request to a home, or refuses it.
 type router struct {
 	homes Homes
 	log   *slog.Logger
+	seen  *Seen
 	// lingers is how long a WebSocket has once its home is gone: enough for
 	// what the home said last. A client may leave its side open for ever.
 	lingers time.Duration
@@ -56,10 +64,10 @@ type router struct {
 // NewServer serves the listener that an operator's proxy on this machine
 // forwards to: what that says of the client is believed, and nothing the
 // client says. With certificates it is everybody's who connects, by TLS, and
-// nobody is believed.
-func NewServer(homes Homes, log *slog.Logger, certificates Certificates) *http.Server {
+// nobody is believed. What comes for no home is counted in seen.
+func NewServer(homes Homes, log *slog.Logger, certificates Certificates, seen *Seen) *http.Server {
 	server := &http.Server{
-		Handler: newRouter(homes, log, time.Second),
+		Handler: newRouter(homes, log, time.Second, seen),
 		// net/http would answer `OPTIONS *` by itself, whoever it is for.
 		DisableGeneralOptionsHandler: true,
 		// Longer than a proxy keeps a connection it may use again, which is
@@ -89,8 +97,11 @@ func Serve(server *http.Server, listener net.Listener) error {
 // silent is where what net/http writes by itself goes.
 var silent = stdlog.New(io.Discard, "", 0)
 
-func newRouter(homes Homes, log *slog.Logger, lingers time.Duration) http.Handler {
-	return &router{homes: homes, log: log, lingers: lingers, forward: httputil.ReverseProxy{
+func newRouter(homes Homes, log *slog.Logger, lingers time.Duration, seen *Seen) http.Handler {
+	if seen == nil {
+		seen = new(Seen) // Whoever starts it reads no count.
+	}
+	return &router{homes: homes, log: log, seen: seen, lingers: lingers, forward: httputil.ReverseProxy{
 		Rewrite: rewrite,
 		// Each request has a connection of its own, whose place it has: one
 		// that was kept would be one of a home that nobody visits.
@@ -137,13 +148,16 @@ func (r *router) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 		return
 	}
 	if !isNamed(request) {
+		r.seen.Unknown.Add(1)
 		through.status = refuse(w, homes.ErrUnknown)
 		return
 	}
 	visit, err := r.homes.Enter(request.Context(), hostname(request.Host))
 	through.visit = visit
 	if err != nil {
-		if !errors.Is(err, homes.ErrUnknown) {
+		if errors.Is(err, homes.ErrUnknown) {
+			r.seen.Unknown.Add(1)
+		} else {
 			keeps(w.Header(), request.Host)
 		}
 		through.status = refuse(w, err)
@@ -200,11 +214,17 @@ func refuse(w http.ResponseWriter, why error) int {
 	return http.StatusServiceUnavailable
 }
 
-// again asks the client to come back later, in whole seconds.
+// again asks the client to come back later, in whole seconds: in a moment
+// for what is over by itself, and later for what somebody has to see to
+// first, as a home that is held for a restore.
 func again(w http.ResponseWriter, after time.Duration) {
 	seconds := max(1, int64((after+time.Second-1)/time.Second))
 	w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
-	http.Error(w, "This CYFR cannot be reached right now. Try again in a moment.", http.StatusServiceUnavailable)
+	when := "in a moment"
+	if after >= time.Minute {
+		when = "later"
+	}
+	http.Error(w, "This CYFR cannot be reached right now. Try again "+when+".", http.StatusServiceUnavailable)
 }
 
 // hostname is the name a request's Host names, in lower case and without

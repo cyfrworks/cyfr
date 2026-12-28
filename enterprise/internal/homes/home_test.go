@@ -110,6 +110,7 @@ func (r *rows) Release(string) error                { return r.write("row releas
 func (r *rows) Remove(string) error                 { return r.write("row gone") }
 func (r *rows) Add(home store.Home) error           { return r.write("add " + home.Host) }
 func (r *rows) Move(_ string, to store.State) error { return r.write("row " + string(to)) }
+func (r *rows) Declared(string) error               { return r.write("row declared") }
 func (r *rows) Opened(_, activation string) error   { return r.write("row open " + activation) }
 func (r *rows) Closed(_ string, said store.Said) error {
 	what := fmt.Sprintf("row closed %d", said.Generation)
@@ -1807,7 +1808,7 @@ func TestANewHomeHasItsRowBeforeItsFolders(t *testing.T) {
 		if _, err := b.node.Create(b.Context(), host); err != nil {
 			t.Error(err)
 		}
-		if _, err := b.node.Create(b.Context(), host); !errors.Is(err, store.ErrTaken) {
+		if _, err := b.node.Create(b.Context(), host); !errors.Is(err, ErrNameTaken) || !strings.Contains(err.Error(), "another home has this name") {
 			t.Errorf("two homes were made at one name: %v", err)
 		}
 		if _, err := b.node.Create(b.Context(), "other.example"); err != nil {

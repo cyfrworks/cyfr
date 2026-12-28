@@ -59,10 +59,13 @@ type Home struct {
 	// other home's is, if it has one or ever had: what there is of a Locus is
 	// found by that.
 	Island sql.Null[int64]
+	// Declared is a home whose restore is declared, and that has not opened
+	// since: its next opening is the one that runs the restore.
+	Declared bool
 }
 
 // layout is the version of the schema, which the file carries.
-const layout = 2
+const layout = 3
 
 // node_id and witness_authority_rev are written by nothing yet: they are of
 // a node that is one of several, and of the rollback witness.
@@ -79,6 +82,7 @@ CREATE TABLE homes (
 	reported INTEGER NOT NULL DEFAULT 0 CHECK (reported IN (0, 1)),
 	leased INTEGER NOT NULL DEFAULT 0,
 	island INTEGER UNIQUE,
+	declared INTEGER NOT NULL DEFAULT 0 CHECK (declared IN (0, 1)),
 	node_id TEXT,
 	witness_generation INTEGER NOT NULL DEFAULT 0,
 	witness_authority_rev INTEGER NOT NULL DEFAULT 0
@@ -88,7 +92,7 @@ CREATE TABLE users (
 	last INTEGER NOT NULL
 ) STRICT;
 INSERT INTO users VALUES (1, 0);
-PRAGMA user_version = 2;`
+PRAGMA user_version = 3;`
 
 // ErrTaken is of a home whose id, name, folder or user another has.
 var ErrTaken = errors.New("another home has its id, its name, its folder, one of its users or its island")
@@ -194,7 +198,7 @@ func (s *Store) write(change func(*sql.Tx) error) error {
 
 // Homes are all there are, the oldest first.
 func (s *Store) Homes() ([]Home, error) {
-	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, island
+	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, island, declared
 		FROM homes ORDER BY rowid`)
 	if err != nil {
 		return nil, err
@@ -203,7 +207,7 @@ func (s *Store) Homes() ([]Home, error) {
 	var homes []Home
 	for rows.Next() {
 		var h Home
-		if err := rows.Scan(&h.ID, &h.Host, &h.State, &h.UIDCyfrd, &h.UIDTeller, &h.Folder, &h.NextWake, &h.Activation, &h.Generation, &h.Reported, &h.Leased, &h.Island); err != nil {
+		if err := rows.Scan(&h.ID, &h.Host, &h.State, &h.UIDCyfrd, &h.UIDTeller, &h.Folder, &h.NextWake, &h.Activation, &h.Generation, &h.Reported, &h.Leased, &h.Island, &h.Declared); err != nil {
 			return nil, err
 		}
 		homes = append(homes, h)
@@ -233,8 +237,8 @@ func (s *Store) Add(h Home) error {
 		if _, err := tx.Exec("UPDATE users SET last = ?", h.UIDCyfrd); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`INSERT INTO homes (id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, island)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, h.ID, h.Host, h.State, h.UIDCyfrd, h.UIDTeller, h.Folder, h.NextWake, h.Activation, h.Generation, h.Reported, h.Leased, h.Island)
+		_, err = tx.Exec(`INSERT INTO homes (id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, island, declared)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, h.ID, h.Host, h.State, h.UIDCyfrd, h.UIDTeller, h.Folder, h.NextWake, h.Activation, h.Generation, h.Reported, h.Leased, h.Island, h.Declared)
 		return err
 	})
 }
@@ -268,9 +272,16 @@ func (s *Store) Settle(id string, island int64) error {
 	return s.change(id, "island = ?", island)
 }
 
-// Opened writes down that a home is open, and the id of the opening.
+// Declared writes down that the restore of a home that was barred is
+// declared: it is closed, and its next opening runs the restore.
+func (s *Store) Declared(id string) error {
+	return s.change(id, "state = ?, declared = 1", Closed)
+}
+
+// Opened writes down that a home is open, and the id of the opening. A
+// restore that was declared of it is run by then.
 func (s *Store) Opened(id, activation string) error {
-	return s.change(id, "state = ?, activation = ?", Open, activation)
+	return s.change(id, "state = ?, activation = ?, declared = 0", Open, activation)
 }
 
 // Remove takes the row of a home away, of which nothing else is left.

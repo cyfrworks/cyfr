@@ -297,14 +297,60 @@ func TestAHomeThatIsNotThereIsNotChanged(t *testing.T) {
 	}
 }
 
+// A home whose restore is declared is closed, and known as that until it has
+// opened, which the next node reads too.
+func TestADeclaredRestoreIsWrittenDownUntilTheHomeOpens(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hostd.db")
+	s := open(t, path)
+	one := home(1)
+	one.State = Barred
+	must(t, s.Add(one))
+	is := func(state State, declared bool) {
+		t.Helper()
+		rows, err := s.Homes()
+		if err != nil || len(rows) != 1 || rows[0].State != state || rows[0].Declared != declared {
+			t.Fatalf("%+v, %v", rows, err)
+		}
+	}
+	is(Barred, false)
+	must(t, s.Declared(one.ID))
+	is(Closed, true)
+	// Closed and moved, it is declared still: it has not opened.
+	must(t, s.Move(one.ID, Waking))
+	must(t, s.Closed(one.ID, Said{}))
+	must(t, s.Close())
+	s = open(t, path)
+	is(Closed, true)
+	must(t, s.Opened(one.ID, "act_1"))
+	is(Open, false)
+	if s.Declared("nobody") == nil {
+		t.Error("the restore of no home was declared")
+	}
+	two := home(2)
+	two.Declared = true
+	must(t, s.Add(two))
+	if rows, err := s.Homes(); err != nil || len(rows) != 2 || !rows[1].Declared {
+		t.Errorf("%+v, %v", rows, err)
+	}
+}
+
 func TestAFileOfAnotherReleaseIsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hostd.db")
 	s := open(t, path)
-	_, err := s.db.Exec("PRAGMA user_version = 1")
-	must(t, errors.Join(err, s.Close()))
-	if _, err := New(path); err == nil || !strings.Contains(err.Error(), "layout is 1") {
-		t.Errorf("it opened: %v", err)
+	for _, earlier := range []string{"1", "2"} {
+		_, err := s.db.Exec("PRAGMA user_version = " + earlier)
+		must(t, errors.Join(err, s.Close()))
+		if s, err = New(path); err == nil || !strings.Contains(err.Error(), "layout is "+earlier+", and this release reads 3") {
+			t.Fatalf("it opened: %v", err)
+		}
+		// Refused, and as it was: the release that made it reads it still.
+		db, err := sql.Open("sqlite", path)
+		must(t, err)
+		_, err = db.Exec("PRAGMA user_version = 3")
+		must(t, errors.Join(err, db.Close()))
+		s = open(t, path)
 	}
+	must(t, s.Close())
 	must(t, os.WriteFile(path, []byte(strings.Repeat("no database", 100)), 0o600))
 	if _, err := New(path); err == nil {
 		t.Error("it opened what is no database")

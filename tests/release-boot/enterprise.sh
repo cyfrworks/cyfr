@@ -48,10 +48,12 @@
 #            person is signed in still.
 #   apart    after both have slept, the session of one home's person is none at
 #            the other, whichever of the two is asked, and is good at its own.
-#   removed  an open home is not removed; a closed one is, with its folder, its
-#            groups and its processes, its name is no home's and is told nothing
-#            of TLS, and the other home is as it was. The daemon then ends
-#            well, and has written down no credential and no home's name.
+#   removed  no home is removed by a command that does not say it is meant
+#            (--yes, where no terminal asks). One that says so removes it, open
+#            as it is and named by its hostname, with its folder, its groups
+#            and its processes; its name is no home's and is told nothing of
+#            TLS, and the other home is as it was. The daemon then ends well,
+#            and has written down no credential and no home's name.
 #
 # It needs Docker Engine 28 or later on a cgroup v2 host, Go, Node, Python and
 # what builds the release, which RELEASE_BOOT_IMAGE takes out of an image and
@@ -160,12 +162,16 @@ if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
   # --- removed ---------------------------------------------------------------
 
   hosted home open "$(cat "$ALPHA/id")" || fail "the operator could not open alpha.test"
-  if hosted home remove "$(cat "$ALPHA/id")" 2>/dev/null; then fail "a home was removed while it was open"; fi
+  # No terminal asks here, so the word that it is meant is the command's own.
+  if hosted home remove "$(cat "$ALPHA/id")" >"$WORK/unmeant" 2>&1; then fail "a home was removed by a command that did not say it is meant"; fi
+  grep -qF -- '--yes' "$WORK/unmeant" || fail "a removal that is refused does not name --yes: $(cat "$WORK/unmeant")"
+  answers "$ALPHA" "$alice" 200 "alpha.test, whose removal was refused, is asked for by its person"
   for kind in "$HOSTED_ROOT/homes/" /sys/fs/cgroup/ /proc/; do
     [[ "$(traces "$ALPHA")" == *"$kind"* ]] || fail "an open home has nothing below $kind, so that nothing is told of one that is gone"
   done
-  hosted home close "$(cat "$ALPHA/id")" || fail "the operator could not close alpha.test"
-  hosted home remove "$(cat "$ALPHA/id")" || fail "the operator could not remove alpha.test"
+  # It is closed for that by the command itself, which names what it removed.
+  removed="$(hosted home remove alpha.test --yes)" || fail "the operator could not remove alpha.test"
+  [ "$removed" = "removed $(cat "$ALPHA/id") alpha.test" ] || fail "the removal of alpha.test printed '$removed'"
   left="$(traces "$ALPHA")"
   [ -z "$left" ] || fail "alpha.test is removed, and this is left of it: $(paste -sd ' ' - <<<"$left")"
   [ -z "$(hosted_listed "$ALPHA")" ] || fail "alpha.test is removed, and is listed"
@@ -177,7 +183,7 @@ if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
   for secret in "${LOG_SECRETS[@]}" alpha.test beta.test; do
     ! grep -qF -- "$secret" "$HOSTED/boot.log" || fail "cyfr-hostd wrote down a credential or a home's name"
   done
-  ok "a closed home is removed with all it had, its name is no home's, and the other home is as it was"
+  ok "a home is removed by who says it is meant alone, open as it is, with all it had; its name is no home's, and the other home is as it was"
 
   step "cyfr-hostd makes homes, opens them as they are asked for, keeps them apart and removes them"
   exit 0
