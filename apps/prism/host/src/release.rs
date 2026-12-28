@@ -98,8 +98,80 @@ fn scan_line(line: &str, mut scan: Scan) -> Scan {
     scan
 }
 
+/// Reads a single-line TOML basic string starting at its opening `"`, decoding
+/// TOML escape sequences and returning `(decoded, next_byte_index)`.
+fn read_basic_string(line: &str, start: usize) -> Option<(String, usize)> {
+    let bytes = line.as_bytes();
+    if bytes.get(start) != Some(&b'"') || bytes[start..].starts_with(b"\"\"\"") {
+        return None;
+    }
+    let mut at = start + 1;
+    let mut out = String::new();
+    while at < bytes.len() {
+        match bytes[at] {
+            b'"' => return Some((out, at + 1)),
+            b'\\' => {
+                at += 1;
+                let escaped = match *bytes.get(at)? {
+                    b'"' => {
+                        at += 1;
+                        '"'
+                    }
+                    b'\\' => {
+                        at += 1;
+                        '\\'
+                    }
+                    b'b' => {
+                        at += 1;
+                        '\u{0008}'
+                    }
+                    b'e' => {
+                        at += 1;
+                        '\u{001B}'
+                    }
+                    b'f' => {
+                        at += 1;
+                        '\u{000C}'
+                    }
+                    b'n' => {
+                        at += 1;
+                        '\n'
+                    }
+                    b'r' => {
+                        at += 1;
+                        '\r'
+                    }
+                    b't' => {
+                        at += 1;
+                        '\t'
+                    }
+                    b'u' | b'U' => {
+                        let digits = if bytes[at] == b'u' { 4 } else { 8 };
+                        at += 1;
+                        let hex = line.get(at..at + digits)?;
+                        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                            return None;
+                        }
+                        let scalar = u32::from_str_radix(hex, 16).ok()?;
+                        at += digits;
+                        char::from_u32(scalar)?
+                    }
+                    _ => return None,
+                };
+                out.push(escaped);
+            }
+            _ => {
+                let ch = line[at..].chars().next()?;
+                out.push(ch);
+                at += ch.len_utf8();
+            }
+        }
+    }
+    None
+}
+
 /// Parses a TOML table (`[a.b]`) or array-of-tables (`[[a.b]]`) header line,
-/// respecting quoted key segments (which may contain `#`, `.`, or `]`).
+/// respecting quoted key segments (which may contain `#`, `.`, `]`, or escapes).
 /// Returns `Some(true)` for `[workspace.package]`, `Some(false)` for any other
 /// valid header, and `None` if `line` is not a table header.
 fn parse_table_header(line: &str) -> Option<bool> {
@@ -146,31 +218,9 @@ fn parse_table_header(line: &str) -> Option<bool> {
         }
         let segment = match bytes.get(at)? {
             b'"' => {
-                if bytes[at..].starts_with(b"\"\"\"") {
-                    return None;
-                }
-                at += 1;
-                let mut out = String::new();
-                let mut closed = false;
-                while at < bytes.len() {
-                    if bytes[at] == b'\\' {
-                        let next = *bytes.get(at + 1)?;
-                        out.push(next as char);
-                        at += 2;
-                    } else if bytes[at] == b'"' {
-                        at += 1;
-                        closed = true;
-                        break;
-                    } else {
-                        let ch = line[at..].chars().next()?;
-                        out.push(ch);
-                        at += ch.len_utf8();
-                    }
-                }
-                if !closed {
-                    return None;
-                }
-                out
+                let (decoded, next) = read_basic_string(line, at)?;
+                at = next;
+                decoded
             }
             b'\'' => {
                 if bytes[at..].starts_with(b"'''") {
@@ -208,21 +258,19 @@ fn parse_table_header(line: &str) -> Option<bool> {
 }
 
 /// Extracts a single-line TOML basic (`"..."`) or literal (`'...'`) string value.
-fn parse_string_value(value: &str) -> Option<&str> {
+fn parse_string_value(value: &str) -> Option<String> {
     let trimmed = value.trim();
-    let (quote, rest) = if let Some(r) = trimmed.strip_prefix('"') {
-        if r.starts_with("\"\"") {
-            return None;
-        }
-        ('"', r)
+    let (text, after) = if trimmed.starts_with('"') {
+        let (decoded, next) = read_basic_string(trimmed, 0)?;
+        (decoded, &trimmed[next..])
     } else {
-        let r = trimmed.strip_prefix('\'')?;
-        if r.starts_with("''") {
+        let rest = trimmed.strip_prefix('\'')?;
+        if rest.starts_with("''") {
             return None;
         }
-        ('\'', r)
+        let (raw, after) = rest.split_once('\'')?;
+        (raw.to_owned(), after)
     };
-    let (text, after) = rest.split_once(quote)?;
     let tail = after.trim();
     if !tail.is_empty() && !tail.starts_with('#') {
         return None;
@@ -253,7 +301,7 @@ pub fn declared(cargo_toml: &str) -> Option<Version> {
             && key.trim() == "version"
         {
             return parse_string_value(value)
-                .and_then(|version| Version::parse(version).ok())
+                .and_then(|version| Version::parse(&version).ok())
                 .filter(is_one);
         }
         scan = scan_line(line, scan);
@@ -325,6 +373,19 @@ edition = \"2024\"
 version = \"9.9.9\"
 ";
         assert_eq!(declared(quoted_hash_table), None);
+        // Basic-string escapes in quoted table keys are decoded per TOML.
+        let escaped_headers = "\
+[\"wo\\rkspace\".package]
+version = \"9.9.9\"
+[\"\\u0077orkspace\".\"\\U00000070ackage\"]
+version = \"\\u0030.6.0-alpha.25\"
+";
+        assert_eq!(
+            declared(escaped_headers)
+                .map(|it| it.to_string())
+                .as_deref(),
+            Some("0.6.0-alpha.25")
+        );
         // Multiline inline table inside `[workspace.package]` does not match top-level `version`.
         let inline_table = "\
 [workspace.package]
