@@ -294,3 +294,63 @@ func TestALesserReadingLowersNothingARefillIsHeldAbove(t *testing.T) {
 		}
 	}
 }
+
+// Where the kernel gives lesser readings alone, a VM that gives memory back and
+// takes it again is held above the same each time, and once that is no longer
+// reserved it is charged what it was measured to hold, not what was reserved
+// beside: however often it is woken, it takes no room it does not hold.
+func TestWakesUnderLesserReadingsDoNotAddUp(t *testing.T) {
+	l := New(2048*mib, false)
+	m, waits := resting(t, l, "ath_a", 5, 1000*mib)
+	is := func(cycle int, when string, s float64, want uint64) {
+		t.Helper()
+		if got := used(l, s); got != want {
+			t.Fatalf("cycle %d, %s: the VM is charged %d MiB, want %d", cycle, when, got/mib, want/mib)
+		}
+	}
+	for cycle := range 4 {
+		s := 20 + 60*float64(cycle)
+		l.Lend(m, 0)
+		l.Lend(m, 576*mib)
+		l.Read(m, 300*mib, true, 0, at(s))
+		is(cycle, "its memory given back", s, 1000*mib)
+		l.Rest(waits, false, at(s+1))
+		is(cycle, "woken", s+1, 1576*mib)
+		l.Read(m, 700*mib, true, 0, at(s+2))
+		l.Restored(m, at(s+2))
+		is(cycle, "made whole", s+2, 1576*mib)
+		l.Read(m, 700*mib, true, 0, at(s+13))
+		is(cycle, "that no longer reserved", s+13, 1000*mib)
+		is(cycle, "its reading old", s+20, 1000*mib)
+		l.Rest(waits, true, at(s+20))
+	}
+	other := session("ath_b", "q1")
+	admitted(t, l.Place(other, at(300)), other)
+}
+
+// What a whole reading showed gone, and the VM took again, is held once it is no
+// longer reserved until a whole reading says otherwise: a lesser one does not
+// say that it is not there. That adds up no more than the other does.
+func TestWhatIsTakenAgainIsHeldUntilAWholeReading(t *testing.T) {
+	l := New(4096*mib, false)
+	m, waits := resting(t, l, "ath_a", 5, 1000*mib)
+	for cycle := range 3 {
+		s := 20 + 60*float64(cycle)
+		l.Lend(m, 0)
+		l.Lend(m, 576*mib)
+		l.Read(m, 450*mib, false, 0, at(s))
+		l.Rest(waits, false, at(s+1))
+		l.Restored(m, at(s+1))
+		for _, after := range []float64{2, 13, 30} {
+			l.Read(m, 200*mib, true, 0, at(s+after))
+			if got := used(l, s+after); got != 1026*mib {
+				t.Fatalf("cycle %d, %.0f s after its wake: read lesser, the VM is charged %d MiB, want what it was read at and took again, 1026", cycle, after-1, got/mib)
+			}
+		}
+		l.Read(m, 600*mib, false, 0, at(s+31))
+		if got := used(l, s+31); got != 600*mib {
+			t.Fatalf("cycle %d: read whole at 600 MiB the VM is charged %d", cycle, got/mib)
+		}
+		l.Rest(waits, true, at(s+31))
+	}
+}

@@ -5,6 +5,7 @@ package serve
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -97,7 +98,9 @@ type fakeVM struct {
 	keeps                 uint64
 	plugsTo, keepsPlugged int
 	plugErr               error
-	did                   []string
+	// onPlugged, where set, runs before each reading of what is plugged.
+	onPlugged func()
+	did       []string
 	// looks counts its balloon's readings, and onInflate, where set, runs
 	// before each ask of it.
 	looks     int
@@ -106,7 +109,7 @@ type fakeVM struct {
 
 // Inflate has the balloon hold what it is asked, from what the guest has
 // available.
-func (f *fakeVM) Inflate(mib int) error {
+func (f *fakeVM) Inflate(_ context.Context, mib int) error {
 	if f.onInflate != nil {
 		f.onInflate(mib)
 	}
@@ -131,7 +134,7 @@ func (f *fakeVM) holdNow() {
 	f.balloon.HeldBytes = want
 }
 
-func (f *fakeVM) Balloon() (vm.Balloon, error) {
+func (f *fakeVM) Balloon(context.Context) (vm.Balloon, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.looks++
@@ -145,7 +148,7 @@ func (f *fakeVM) Balloon() (vm.Balloon, error) {
 }
 
 // Plug plugs what it is asked at once.
-func (f *fakeVM) Plug(mib int) error {
+func (f *fakeVM) Plug(_ context.Context, mib int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.did = append(f.did, fmt.Sprintf("plug %d", mib))
@@ -155,7 +158,10 @@ func (f *fakeVM) Plug(mib int) error {
 	return nil
 }
 
-func (f *fakeVM) Plugged() (int, error) {
+func (f *fakeVM) Plugged(context.Context) (int, error) {
+	if f.onPlugged != nil {
+		f.onPlugged()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.g.slowPlug > 0 {

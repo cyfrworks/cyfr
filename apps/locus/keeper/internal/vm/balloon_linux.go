@@ -4,6 +4,7 @@
 package vm
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -42,18 +43,18 @@ type GuestMemory struct {
 // is the host's as each page of it is given up; less, or 0, gives the rest
 // back. The guest does it in its own time, or never (Balloon.HeldBytes), and
 // takes pages back by itself where it would else run out.
-func (m *Machine) Inflate(mib int) error {
+func (m *Machine) Inflate(ctx context.Context, mib int) error {
 	if mib < 0 {
 		return fmt.Errorf("vm: %s: a balloon of %d MiB", balloon, mib)
 	}
-	_, err := m.call(http.MethodPatch, balloon, map[string]any{"amount_mib": mib})
+	_, err := m.call(ctx, http.MethodPatch, balloon, map[string]any{"amount_mib": mib})
 	return err
 }
 
 // Balloon reads the guest's balloon.
-func (m *Machine) Balloon() (Balloon, error) {
+func (m *Machine) Balloon(ctx context.Context) (Balloon, error) {
 	const path = balloon + "/statistics"
-	answer, err := m.call(http.MethodGet, path, nil)
+	answer, err := m.call(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return Balloon{}, err
 	}

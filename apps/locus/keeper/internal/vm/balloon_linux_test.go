@@ -4,7 +4,9 @@
 package vm
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -76,11 +78,11 @@ func TestABalloonIsAskedForASize(t *testing.T) {
 	f := &fakeVMM{answer: says(http.StatusNoContent, "")}
 	m := vmm(t, f)
 	for _, mib := range []int{128, 0} {
-		if err := m.Inflate(mib); err != nil {
+		if err := m.Inflate(t.Context(), mib); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := m.Inflate(-1); err == nil {
+	if err := m.Inflate(t.Context(), -1); err == nil {
 		t.Fatal("a balloon of less than nothing was asked for")
 	}
 	if want := []string{`PATCH /balloon {"amount_mib":128}`, `PATCH /balloon {"amount_mib":0}`}; !reflect.DeepEqual(f.asked, want) {
@@ -102,7 +104,7 @@ func TestABalloonSaysWhatItHoldsAndWhatItsGuestSaid(t *testing.T) {
 			Balloon{TargetMiB: 128, HeldBytes: 16385 << 12, Guest: GuestMemory{Told: true, Total: 9, Available: 5, Caches: 3, Free: 7, MinorFaults: 8, OOMKills: 1}}},
 	} {
 		f := &fakeVMM{answer: says(http.StatusOK, c.body)}
-		got, err := vmm(t, f).Balloon()
+		got, err := vmm(t, f).Balloon(t.Context())
 		if err != nil || got != c.want {
 			t.Fatalf("%s: %+v, %v", c.body, got, err)
 		}
@@ -125,12 +127,12 @@ func TestABalloonThatIsRefusedOrUnreadableIsAnError(t *testing.T) {
 		{http.StatusOK, `{"target_mib":1,"actual_pages":-1}`, "actual_pages"},
 		{http.StatusOK, `nothing`, "invalid"},
 	} {
-		if _, err := vmm(t, &fakeVMM{answer: says(c.status, c.body)}).Balloon(); err == nil ||
+		if _, err := vmm(t, &fakeVMM{answer: says(c.status, c.body)}).Balloon(t.Context()); err == nil ||
 			!strings.Contains(err.Error(), "/balloon/statistics") || !strings.Contains(err.Error(), c.says) {
 			t.Fatalf("%d %s: %v", c.status, c.body, err)
 		}
 	}
-	if err := vmm(t, &fakeVMM{answer: says(http.StatusBadRequest, "too much")}).Inflate(64); err == nil || !strings.Contains(err.Error(), "too much") {
+	if err := vmm(t, &fakeVMM{answer: says(http.StatusBadRequest, "too much")}).Inflate(t.Context(), 64); err == nil || !strings.Contains(err.Error(), "too much") {
 		t.Fatalf("a refused size: %v", err)
 	}
 }
@@ -144,15 +146,29 @@ func TestABalloonThatDoesNotAnswerIsGivenUpAtTheBound(t *testing.T) {
 	m := vmm(t, &fakeVMM{answer: func(http.ResponseWriter, *http.Request) { <-let }})
 	defer close(let)
 	began := time.Now()
-	_, err := m.Balloon()
+	_, err := m.Balloon(t.Context())
 	if err == nil {
 		t.Fatal("a VMM that said nothing was read")
 	}
-	if err := m.Inflate(64); err == nil {
+	if err := m.Inflate(t.Context(), 64); err == nil {
 		t.Fatal("a VMM that said nothing took a size")
 	}
 	if took := time.Since(began); took > 5*time.Second {
 		t.Fatalf("two requests bound by %s took %s", apiWait, took)
+	}
+	// Nor longer than the caller's own bound, one that has passed included.
+	apiWait = time.Minute
+	began = time.Now()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	m.plugs = true
+	for range 2 {
+		if _, err := m.Plugged(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("past its caller's bound: %v", err)
+		}
+	}
+	if took := time.Since(began); took > 5*time.Second {
+		t.Fatalf("two requests bound by 100 ms took %s", took)
 	}
 }
 
@@ -162,13 +178,13 @@ func TestABalloonThatDoesNotAnswerIsGivenUpAtTheBound(t *testing.T) {
 func TestAMachineWithNothingToPlugHasNonePlugged(t *testing.T) {
 	refuses := &fakeVMM{answer: says(http.StatusBadRequest, `{"fault_message":"Device not found"}`)}
 	m := vmm(t, refuses)
-	if got, err := m.Plugged(); got != 0 || err != nil {
+	if got, err := m.Plugged(t.Context()); got != 0 || err != nil {
 		t.Fatalf("it has %d MiB plugged, %v", got, err)
 	}
-	if err := m.Plug(0); err != nil {
+	if err := m.Plug(t.Context(), 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Plug(PlugMiB); err == nil {
+	if err := m.Plug(t.Context(), PlugMiB); err == nil {
 		t.Fatal("it plugged what it may not have")
 	}
 	if len(refuses.asked) != 0 {
@@ -177,10 +193,10 @@ func TestAMachineWithNothingToPlugHasNonePlugged(t *testing.T) {
 	has := &fakeVMM{answer: says(http.StatusOK, `{"plugged_size_mib":256}`)}
 	m = vmm(t, has)
 	m.plugs = true
-	if got, err := m.Plugged(); got != 256 || err != nil {
+	if got, err := m.Plugged(t.Context()); got != 256 || err != nil {
 		t.Fatalf("one that can has %d MiB plugged, %v", got, err)
 	}
-	if err := m.Plug(PlugMiB); err != nil {
+	if err := m.Plug(t.Context(), PlugMiB); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"GET /hotplug/memory", `PATCH /hotplug/memory {"requested_size_mib":128}`}; !reflect.DeepEqual(has.asked, want) {

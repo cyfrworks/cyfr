@@ -6,6 +6,7 @@
 package serve
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -101,24 +102,30 @@ func (t *tended) look() (again bool, err error) {
 		s.ledger.Lend(m.entry, 0)
 	}
 	whole, plug, steps := m.whole == nil, m.plug(s.shows(m, phase)), s.stepsOf(m)
+	ending := m.ending
 	s.mu.Unlock()
 	switch {
 	case whole:
-		return false, t.plug(plug)
+		return false, t.plug(context.Background(), plug)
 	case !t.returning.IsZero() || phase == admission.Active:
 		return t.giveBack(plug)
 	case phase == admission.Quiet:
 		return t.take(plug, steps)
+	case ending || t.target == 0:
+		return false, nil
 	}
-	return false, nil
+	// A start waits for room: the balloon takes nothing more and gives nothing
+	// back for that, and is watched all the same.
+	_, state := t.watch(t.plugged)
+	return state == unwell, nil
 }
 
 // plug has mib plugged beside the boot's.
-func (t *tended) plug(mib int) error {
+func (t *tended) plug(ctx context.Context, mib int) error {
 	if mib == t.plugged {
 		return nil
 	}
-	if err := t.m.vm.Plug(mib); err != nil {
+	if err := t.m.vm.Plug(ctx, mib); err != nil {
 		return err
 	}
 	t.plugged = mib
@@ -142,38 +149,48 @@ func (s *server) stepsOf(m *machine) int {
 	return 1
 }
 
-// take has the quiet VM give back a step more: first what is plugged beyond
-// plug, then what its guest has available, steps at a time. A guest whose
-// word stood still past admission.StaleAfter, or that is short, is stirred
-// where its balloon holds anything, so it has all of it back and is left alone
-// until it is quiet again.
-func (t *tended) take(plug, steps int) (again bool, err error) {
-	if err := t.plug(plug); err != nil {
-		return false, err
-	}
+// state is what a look at a VM something is taken of finds.
+type state int
+
+const (
+	// unknown is a VM not looked at again yet, or whose guest has said nothing
+	// of the memory it has: nothing is done by it.
+	unknown state = iota
+	// well is a guest that says, of the memory it has, that it can do with it.
+	well
+	// unwell is a guest short of memory, or whose word stood still past
+	// admission.StaleAfter, with something in its balloon: its VM is stirred,
+	// so it has all of it back and is left alone until it is quiet again.
+	unwell
+)
+
+// watch looks at the VM's balloon, whose guest is to have plug plugged beside
+// its boot's: how much more it may be asked to hold, and how the guest is.
+func (t *tended) watch(plug int) (more int, _ state) {
 	at := now()
 	if !t.lookedAt.IsZero() && at.Sub(t.lookedAt) < lookRest {
-		return false, nil
+		return 0, unknown
 	}
 	t.lookedAt = at
 	s, m := t.s, t.m
-	stir := func() (bool, error) {
+	stir := func() (int, state) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		m.drained = true
-		if t.target > 0 {
-			s.ledger.Stir(m.entry, now())
+		if t.target == 0 {
+			return 0, unknown
 		}
-		return t.target > 0, nil
+		s.ledger.Stir(m.entry, now())
+		return 0, unwell
 	}
 	// A VMM that does not answer says nothing new.
-	b, berr := m.vm.Balloon()
-	plugged, perr := m.vm.Plugged()
+	b, berr := m.vm.Balloon(context.Background())
+	plugged, perr := m.vm.Plugged(context.Background())
 	if berr != nil || perr != nil {
 		if at.Sub(t.saidAt) >= admission.StaleAfter {
 			return stir()
 		}
-		return false, nil
+		return 0, unknown
 	}
 	said, had := t.said, t.has
 	if b.Guest.Told && b.Guest != said {
@@ -188,7 +205,7 @@ func (t *tended) take(plug, steps int) (again bool, err error) {
 	switch {
 	case !said.Told:
 		// What it says now is new only if the next differs.
-		return false, nil
+		return 0, unknown
 	case t.saidAt.IsZero(), at.Sub(t.saidAt) >= admission.StaleAfter:
 		return stir()
 	case b.Guest.OOMKills > said.OOMKills, b.HeldBytes < had.held:
@@ -197,20 +214,33 @@ func (t *tended) take(plug, steps int) (again bool, err error) {
 		return stir()
 	}
 	more, short := balloonRoom(b.Guest, max(plugged-plug, 0), t.target)
-	if short {
+	switch {
+	case short:
 		return stir()
-	}
-	if b.HeldBytes < uint64(t.target)<<20 {
+	case b.HeldBytes < uint64(t.target)<<20:
 		// It has not yet got what it was last asked for, or finds no more.
 		s.mu.Lock()
 		m.drained = b.HeldBytes == had.held
 		s.mu.Unlock()
-		return false, nil
-	}
-	if b.Guest == t.before {
+		return 0, unknown
+	case b.Guest == t.before:
 		// Said before its memory was the size it is.
-		return false, nil
+		return 0, unknown
 	}
+	return more, well
+}
+
+// take has the quiet VM give back a step more: first what is plugged beyond
+// plug, then what its guest has available, steps at a time.
+func (t *tended) take(plug, steps int) (again bool, err error) {
+	if err := t.plug(context.Background(), plug); err != nil {
+		return false, err
+	}
+	more, state := t.watch(plug)
+	if state != well {
+		return state == unwell, nil
+	}
+	s, m := t.s, t.m
 	target := t.target + min(steps*balloonStepMiB, more)
 	drained := target == t.target
 	s.mu.Lock()
@@ -226,10 +256,13 @@ func (t *tended) take(plug, steps int) (again bool, err error) {
 		return !quiet, nil
 	}
 	t.target = target
-	if m.vm.Inflate(target) != nil {
+	if m.vm.Inflate(context.Background(), target) != nil {
 		// Asked or not, it is asked back: a VMM that does not take that
 		// either is no longer followed (giveBack).
-		return stir()
+		s.mu.Lock()
+		s.ledger.Stir(m.entry, now())
+		s.mu.Unlock()
+		return true, nil
 	}
 	return false, nil
 }
@@ -264,39 +297,46 @@ const maxGuestBytes = 1 << 44
 // giveBack gives the VM everything back, a look at a time: its balloon is
 // asked for nothing and read until it holds nothing, then what is to be shown
 // is plugged and read until it is there, and only then does what waits for the
-// VM go on. One that has not all of it within wholeWait is no longer followed.
+// VM go on. One that has not all of it within wholeWait is no longer followed,
+// though it be found whole just after: what waits was promised no later.
 func (t *tended) giveBack(plug int) (again bool, err error) {
 	s, m := t.s, t.m
 	if t.returning.IsZero() {
 		t.returning = time.Now()
 		s.heldChanged()
 	}
-	if why := t.restore(plug); why != nil {
-		if time.Since(t.returning) >= wholeWait {
-			return false, fmt.Errorf("it has not all its memory back within %s: %w", wholeWait, why)
-		}
+	deadline := t.returning.Add(wholeWait)
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
+	why := t.restore(ctx, plug)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch late := !time.Now().Before(deadline); {
+	case late && why == nil:
+		return false, fmt.Errorf("it had all its memory back only after %s", wholeWait)
+	case late:
+		return false, fmt.Errorf("it has not all its memory back within %s: %w", wholeWait, why)
+	case why != nil:
 		return true, nil
 	}
 	*t = tended{s: s, m: m, plugged: t.plugged, lookedAt: t.lookedAt}
-	s.mu.Lock()
 	s.ledger.Restored(m.entry, now())
 	close(m.whole)
 	m.whole = nil
-	s.mu.Unlock()
 	return true, nil
 }
 
-// restore goes on with giving the VM everything back, and says what of it is
-// not yet known to be there.
-func (t *tended) restore(plug int) error {
+// restore goes on with giving the VM everything back, within ctx, and says what
+// of it is not yet known to be there.
+func (t *tended) restore(ctx context.Context, plug int) error {
 	if t.target > 0 && !t.emptied {
 		if !t.asked {
-			if err := t.m.vm.Inflate(0); err != nil {
+			if err := t.m.vm.Inflate(ctx, 0); err != nil {
 				return err
 			}
 			t.asked = true
 		}
-		b, err := t.m.vm.Balloon()
+		b, err := t.m.vm.Balloon(ctx)
 		switch {
 		case err != nil:
 			return err
@@ -305,10 +345,10 @@ func (t *tended) restore(plug int) error {
 		}
 	}
 	t.emptied = true
-	if err := t.plug(plug); err != nil {
+	if err := t.plug(ctx, plug); err != nil {
 		return err
 	}
-	got, err := t.m.vm.Plugged()
+	got, err := t.m.vm.Plugged(ctx)
 	if err == nil && got < plug {
 		err = fmt.Errorf("%d MiB of %d are plugged", got, plug)
 	}

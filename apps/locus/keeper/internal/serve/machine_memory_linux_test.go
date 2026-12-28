@@ -4,6 +4,7 @@
 package serve
 
 import (
+	"context"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -24,7 +25,7 @@ const mib = 1 << 20
 // shown is the memory f's programs see, in MiB: its boot's and what it has
 // plugged.
 func (f *fakeVM) shown() int {
-	plugged, _ := f.Plugged()
+	plugged, _ := f.Plugged(context.Background())
 	return f.boot.BootMiB + plugged
 }
 

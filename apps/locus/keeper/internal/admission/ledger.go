@@ -47,11 +47,17 @@ type Entry struct {
 	// quiet (Lend) and it has not everything back (Restored), and wakes that
 	// work came to it since. lent is what it was asked to give back of what
 	// it is charged, and refill what it may take again of that since
-	// refillAt, above refillBase, what it was read to hold then or the lowest
-	// whole reading since; 0 while nothing of it is reserved.
-	stirredAt          time.Time
-	taken, wakes       bool
-	lent               uint64
+	// refillAt, above refillBase, what it was measured to hold then or the
+	// lowest whole reading since; 0 while nothing of it is reserved.
+	stirredAt    time.Time
+	taken, wakes bool
+	lent         uint64
+	// measured is the most a VM may hold by its readings alone, whatever is
+	// reserved beside: a whole one says it, a lesser one only raises it, and
+	// what it takes again of what a whole one had shown gone is added to it.
+	// shown says that a whole one came since anything was taken of it.
+	measured           uint64
+	shown              bool
 	refill, refillBase uint64
 	refillAt           time.Time
 	// base is, for a session in a VM, the VM's reading at the session's
@@ -81,8 +87,9 @@ type Entry struct {
 	reading uint64
 	lesser  bool
 	readAt  time.Time
-	// last is its last charge at a reading, which a place without a fresh
-	// one is never charged under; frozen is an ending's charge.
+	// last is its last charge at a reading, a VM's without what it may take
+	// again, which a place without a fresh one is never charged under; frozen
+	// is an ending's charge.
 	last   uint64
 	frozen uint64
 	// counted is the counter its latest reading is in, countedBytes the
@@ -252,7 +259,7 @@ func (l *Ledger) charge(e *Entry, now time.Time) uint64 {
 	if e.spawnedAt.IsZero() || now.Before(e.spawnedAt.Add(AllowanceFor)) {
 		return max(e.reading, allowance)
 	}
-	if e.lesser || e.readAt.IsZero() || now.Sub(e.readAt) >= StaleAfter {
+	if e.unsure(now) {
 		return max(e.reading, allowance, e.last)
 	}
 	return e.reading
@@ -269,17 +276,28 @@ func (l *Ledger) charge(e *Entry, now time.Time) uint64 {
 // start. A start is under way from its admission until AllowanceFor after its
 // Spawned. A VM given room to grow holds that room for AllowanceFor. What a VM
 // may take again of what it had given back counts as one start more, of that
-// size (Stir). A reading that is lesser, or none for StaleAfter, is never under
-// its last charge. What a VM was asked to give back is no part of this: only a
+// size (Stir), and once it is no longer reserved a VM is charged it by its
+// readings alone. A reading that is lesser, or none for StaleAfter, is never
+// under its last charge, nor under what it was measured to hold. What a VM was asked to give back is no part of this: only a
 // reading says that the host has it.
 func (l *Ledger) machineCharge(m *Entry, now time.Time) uint64 {
+	charge := l.machineHolds(m, m.refilling(now), now)
+	if m.unsure(now) {
+		charge = max(charge, m.last)
+	}
+	return charge
+}
+
+// machineHolds is what the VM m is measured to hold at now, or its starts under
+// way where that is more, and what it may take again with them where refilling
+// says so.
+func (l *Ledger) machineHolds(m *Entry, refilling bool, now time.Time) uint64 {
 	var starting []*Entry
 	for _, e := range l.admitted {
 		if e.Machine == m && (e.spawnedAt.IsZero() || now.Before(e.spawnedAt.Add(AllowanceFor))) {
 			starting = append(starting, e)
 		}
 	}
-	refilling := m.refilling(now)
 	// since is the allowances of the starts admitted at or after at, and
 	// what the VM may take again since then.
 	since := func(at time.Time) uint64 {
@@ -307,14 +325,20 @@ func (l *Ledger) machineCharge(m *Entry, now time.Time) uint64 {
 	for _, e := range starting {
 		held = max(held, e.base+since(e.admittedAt))
 	}
-	return max(m.read(now), held)
+	return max(m.measures(now), held)
 }
 
-// read is what the VM e is read to hold at now: its reading, and never under
-// its last charge where that is lesser, or none came for StaleAfter.
-func (e *Entry) read(now time.Time) uint64 {
-	if e.lesser || e.readAt.IsZero() || now.Sub(e.readAt) >= StaleAfter {
-		return max(e.reading, e.last)
+// unsure says that e's last reading does not say all it holds at now: it is
+// lesser, or none came for StaleAfter.
+func (e *Entry) unsure(now time.Time) bool {
+	return e.lesser || e.readAt.IsZero() || now.Sub(e.readAt) >= StaleAfter
+}
+
+// measures is what the VM e is measured to hold at now: its reading, or the most
+// it may hold by its readings where the last does not say.
+func (e *Entry) measures(now time.Time) uint64 {
+	if e.unsure(now) {
+		return max(e.reading, e.measured)
 	}
 	return e.reading
 }
@@ -492,7 +516,7 @@ func (l *Ledger) Place(e *Entry, now time.Time) Events {
 
 // admit gives e room, at now: a session whose VM is not yet admitted
 // admits it with it, in the same step, and one in a VM takes what the VM is
-// read to hold as its base and stirs it.
+// measured to hold as its base and stirs it.
 func (l *Ledger) admit(e *Entry, now time.Time) {
 	if m := e.Machine; m != nil {
 		if !m.admitted {
@@ -500,7 +524,7 @@ func (l *Ledger) admit(e *Entry, now time.Time) {
 			m.admitted, m.admittedAt, m.assignedAt = true, now, now
 			l.admitted = append(l.admitted, m)
 		}
-		e.base = m.read(now)
+		e.base = m.measures(now)
 		l.Stir(m, now)
 	}
 	if e.vm {
@@ -725,7 +749,12 @@ func (l *Ledger) Phase(m *Entry, now time.Time) Phase {
 func (l *Ledger) Stir(m *Entry, now time.Time) {
 	m.stirredAt, m.wakes = now, m.taken
 	if m.lent > 0 && m.refill == 0 {
-		m.refill, m.refillBase, m.refillAt = m.lent, m.read(now), now
+		m.refill, m.refillBase, m.refillAt = m.lent, m.measures(now), now
+		if m.shown {
+			// Else what it was measured to hold has it still: it takes no more
+			// than that again, however often it gives it back unseen.
+			m.measured = m.refillBase + m.refill
+		}
 	}
 }
 
@@ -734,6 +763,9 @@ func (l *Ledger) Stir(m *Entry, now time.Time) {
 // says what m may take once it is stirred and lowers no charge: what was
 // asked back is free once a reading of m's group shows it gone.
 func (l *Ledger) Lend(m *Entry, bytes uint64) {
+	if !m.taken {
+		m.shown = false
+	}
 	m.taken, m.lent, m.refill = true, bytes, 0
 }
 
@@ -792,7 +824,9 @@ func (l *Ledger) Read(e *Entry, bytes uint64, lesser bool, cpu uint64, now time.
 		e.cpuOwn += ran
 		e.cpuSeen = max(e.cpuSeen, cpu)
 		e.reading, e.lesser, e.readAt = bytes, lesser, now
+		e.measured = max(e.measured, bytes)
 		if !lesser {
+			e.measured, e.shown = bytes, true
 			for _, o := range l.admitted {
 				if o.Machine == e {
 					o.base = min(o.base, bytes)
@@ -800,8 +834,18 @@ func (l *Ledger) Read(e *Entry, bytes uint64, lesser bool, cpu uint64, now time.
 			}
 			// Only a whole reading lowers what a refill is held above.
 			e.refillBase = min(e.refillBase, bytes)
+			if e.refilling(now) {
+				e.measured = e.refillBase + e.refill
+			}
 		}
-		e.last = l.charge(e, now)
+		if !e.ending {
+			// What is reserved of what it takes again lasts as long as that.
+			last := l.machineHolds(e, false, now)
+			if lesser {
+				last = max(last, e.last)
+			}
+			e.last = last
+		}
 		l.counters.read(e, l.computerBytes(e, now), l.computerMeasured(e), gap, ran, now)
 		return
 	}

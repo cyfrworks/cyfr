@@ -608,6 +608,83 @@ func TestWorkIsNotHeldUpByAStartThatWaits(t *testing.T) {
 	}
 }
 
+// While a start waits for room, the balloon of its VM is watched as before: a
+// guest that is short, or whose word stands still, has its memory back, and the
+// start waits on; one that is well keeps its balloon as it is.
+func TestABalloonIsWatchedWhileAStartWaits(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		ails func(f *fakeVM)
+		back bool
+	}{
+		{"a guest that is well", func(*fakeVM) {}, false},
+		{"a guest short of memory", func(f *fakeVM) { f.says.Available, f.says.Free = 150*mib, 150*mib }, true},
+		{"a guest whose word stands still", func(f *fakeVM) { f.mute = true }, true},
+		{"a guest whose kernel ended a process", func(f *fakeVM) { f.says.OOMKills++ }, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			idleFor(t, time.Hour)
+			k := newVMKeeper(t)
+			k.s.ledger = admission.New(1200*mib, false)
+			f, _ := k.resting(t, "ath_a")
+			k.inflated(t, f)
+			k.s.read()()
+			k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypePlace, ID: "p-2", Kind: "program", Athanor: "ath_a", Subject: "mcp_2"})
+			k.idle(t, f)
+			m := k.machineOfAthanor("ath_a")
+			phase := func() admission.Phase {
+				k.s.mu.Lock()
+				defer k.s.mu.Unlock()
+				return k.s.ledger.Phase(m.entry, now())
+			}
+			if got := phase(); got != admission.Awaited {
+				t.Fatalf("while its start waits the VM is in phase %d", got)
+			}
+			f.set(func(f *fakeVM) { f.did = nil; c.ails(f) })
+			for range int(admission.StaleAfter/time.Second) + 1 {
+				if phase() == admission.Awaited {
+					k.second(t, f)
+				}
+			}
+			if c.back {
+				vmEventually(t, "its memory back", func() bool { return f.holds64() == 0 && f.shown() >= shownMiB })
+			} else if did := f.asks(0); len(did) != 0 || f.holds64() != quietMost {
+				t.Fatalf("a guest that is well was asked for %q", did)
+			}
+			k.s.mu.Lock()
+			waits, admitted := k.c.places["p-2"] != nil, k.c.places["p-2"] != nil && k.c.places["p-2"].entry.Admitted()
+			k.s.mu.Unlock()
+			if !waits || admitted {
+				t.Fatalf("the start waits %t, admitted %t", waits, admitted)
+			}
+		})
+	}
+}
+
+// A VM found whole only once its time is over ends all the same: what waited is
+// not sent there.
+func TestAVMThatIsWholeTooLateEnds(t *testing.T) {
+	saved := wholeWait
+	wholeWait = 200 * time.Millisecond
+	k := newVMKeeper(t)
+	t.Cleanup(func() { wholeWait = saved })
+	k.guest.input = make(chan []byte, 8)
+	f, conn := k.resting(t, "ath_a")
+	k.inflated(t, f)
+	late := false
+	f.onPlugged = func() {
+		if f.holds64() == 0 {
+			late = true
+			time.Sleep(wholeWait + 50*time.Millisecond) // sleep-ok: an answer that comes after the bound
+		}
+	}
+	go func() { _, _ = conn.Write([]byte("work")) }()
+	k.expect(t, "released")
+	if !late || !f.ended() || len(k.guest.input) != 0 {
+		t.Fatalf("answered late %t, the VM ended %t, and was sent %d lines", late, f.ended(), len(k.guest.input))
+	}
+}
+
 // A VM that boots with all it may have has nothing to unplug, and gives back
 // by its balloon as any.
 func TestASmallVMGivesBackByItsBalloon(t *testing.T) {

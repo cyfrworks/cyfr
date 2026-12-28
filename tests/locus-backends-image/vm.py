@@ -1416,11 +1416,18 @@ def quiet_vm_gives_back(image):
 
         renewals = []
 
+        def renew():
+            """Renews the person's lease, which the service answers with their programs' own entry, at this epoch, running:
+            one it no longer runs it answers 200 too, among its unknown."""
+            entry = c.running(a, lease_ms=60_000)
+            expect({k: entry[k] for k in ("athanor", "server", "e")} == {k: a[k] for k in ("athanor", "server", "e")},
+                   "the renewed programs are the person's", entry)
+
         def look():
             """What balloon_of finds, the person's lease renewed every 5 s meanwhile, as their CYFR renews it: more often
             than the 15 s a VM is to be left alone for, so were a renewal work to it, it would never be quiet."""
             if not renewals or time.monotonic() - renewals[-1] >= 5:
-                expect(c.renew([a], lease_ms=60_000)[0] == 200, "the person's programs are renewed")
+                renew()
                 renewals.append(time.monotonic())
             return balloon_of(stack, api)
 
@@ -1440,7 +1447,7 @@ def quiet_vm_gives_back(image):
         expect(first >= 15, "nothing is taken of a VM before it has been at rest for 15 s", first)
         target, held, left, word = eventually(full, "the balloon to hold all it is asked for", timeout_s=120)
         full_after = time.monotonic() - started
-        expect(c.renew([a], lease_ms=60_000)[0] == 200, "the person's programs are renewed")
+        renew()
         after = vmm_memory(stack, uid)[1]
         expect(after <= before - GIVEN_BACK_LEAST, "the host has memory of the VM back, by its group's reading",
                [before // MIB, after // MIB])

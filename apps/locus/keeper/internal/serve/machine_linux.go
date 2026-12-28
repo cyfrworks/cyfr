@@ -7,6 +7,7 @@ package serve
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -123,12 +124,12 @@ type guestVM interface {
 	PID() int
 	// Plug and Plugged ask and read what memory it has beside its boot's
 	// (vm.Machine.Plug).
-	Plug(mib int) error
-	Plugged() (int, error)
+	Plug(ctx context.Context, mib int) error
+	Plugged(ctx context.Context) (int, error)
 	// Inflate and Balloon ask and read what of its memory its balloon holds
 	// (vm.Machine.Inflate).
-	Inflate(mib int) error
-	Balloon() (vm.Balloon, error)
+	Inflate(ctx context.Context, mib int) error
+	Balloon(ctx context.Context) (vm.Balloon, error)
 }
 
 // guestControl is a VM's control connection: the relay's Hello, then the

@@ -6,6 +6,7 @@
 package serve
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -170,7 +171,7 @@ func (s *server) awaitShown(m *machine) {
 		return
 	}
 	for deadline := time.Now().Add(shownWait); ; time.Sleep(askRest) {
-		got, err := m.vm.Plugged()
+		got, err := m.vm.Plugged(context.Background())
 		if err != nil || got >= want {
 			return
 		}

@@ -736,13 +736,20 @@ type put struct {
 // hotplug is the VMM's API's own path of the guest's plugged memory.
 const hotplug = "/hotplug/memory"
 
-// call is one request of the VMM's API, within apiWait, and its answer.
-func (m *Machine) call(method, path string, body any) ([]byte, error) {
-	conn, err := m.dialAs(m.api(), apiWait)
+// call is one request of the VMM's API, within ctx and apiWait, and its answer.
+func (m *Machine) call(ctx context.Context, method, path string, body any) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, apiWait)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	left := time.Until(deadline)
+	if left <= 0 {
+		return nil, fmt.Errorf("vm: %s: %w", path, context.DeadlineExceeded)
+	}
+	conn, err := m.dialAs(m.api(), left)
 	if err != nil {
 		return nil, fmt.Errorf("vm: %s: %w", path, err)
 	}
-	client := &http.Client{Timeout: apiWait, Transport: &http.Transport{DisableKeepAlives: true,
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true,
 		DialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil }}}
 	var sent io.Reader
 	if body != nil {
@@ -753,7 +760,7 @@ func (m *Machine) call(method, path string, body any) ([]byte, error) {
 		}
 		sent = bytes.NewReader(data)
 	}
-	req, err := http.NewRequest(method, "http://vmm"+path, sent)
+	req, err := http.NewRequestWithContext(ctx, method, "http://vmm"+path, sent)
 	if err != nil {
 		_ = conn.Close()
 		return nil, err
@@ -798,7 +805,7 @@ func (m *Machine) configure(cfg Config) error {
 		if put.path == "/actions" {
 			m.started = time.Now()
 		}
-		if _, err := m.call(http.MethodPut, put.path, put.body); err != nil {
+		if _, err := m.call(context.Background(), http.MethodPut, put.path, put.body); err != nil {
 			return err
 		}
 	}
@@ -810,24 +817,24 @@ func (m *Machine) configure(cfg Config) error {
 // soon as the guest has moved what it holds there, and what is unplugged
 // is the host's at once. The guest never has more than was asked. One that
 // booted with all it may have takes 0 alone.
-func (m *Machine) Plug(mib int) error {
+func (m *Machine) Plug(ctx context.Context, mib int) error {
 	if !m.plugs {
 		if mib == 0 {
 			return nil
 		}
 		return fmt.Errorf("vm: %s: %d MiB for a guest that booted with all it may have", hotplug, mib)
 	}
-	_, err := m.call(http.MethodPatch, hotplug, map[string]any{"requested_size_mib": mib})
+	_, err := m.call(ctx, http.MethodPatch, hotplug, map[string]any{"requested_size_mib": mib})
 	return err
 }
 
 // Plugged is what the guest has plugged, in MiB: 0 for one that booted with
 // all it may have, whose VMM knows of no such memory.
-func (m *Machine) Plugged() (int, error) {
+func (m *Machine) Plugged(ctx context.Context) (int, error) {
 	if !m.plugs {
 		return 0, nil
 	}
-	answer, err := m.call(http.MethodGet, hotplug, nil)
+	answer, err := m.call(ctx, http.MethodGet, hotplug, nil)
 	if err != nil {
 		return 0, err
 	}
