@@ -1,12 +1,12 @@
 ---
 name: "builder"
-description: "Create, fix or improve a reagent — a program in Rust that exports typed functions, with its WIT, Cargo and manifest work; not a tincture"
+description: "Create, fix or improve a reagent — a program in Rust that exports typed functions, with its WIT, Cargo and manifest work"
 ---
 
 # Builder
 
 How to create, fix and improve a reagent: its Rust source, its WIT, Cargo
-and the manifest. A tincture is the `cyfr:artisan` scroll's.
+and the manifest.
 
 ## Working Style
 
@@ -86,8 +86,10 @@ A reagent is not done until a real run succeeds. What it needs that its
 person has not allowed (a key, a host, a declared ask) it asks them on their
 screen as it runs: tell them what it will ask.
 
-One that ships or was pulled carries no source here: its functions are
-there to read, and to change it is to write your own.
+Use `entry.fork` with a reagent you have as `entry` and a new local name as
+`into` to keep a copy under your own name. A reagent that ships or was pulled
+carries no source here. Read its functions with `entry.inspect`. To change
+its implementation, write source for your own reagent.
 
 ## A first one
 
@@ -166,15 +168,6 @@ are the entry's own.
 
 A request that uses the need names it as its `connection`, and carries no
 credential itself.
-
-## A tincture's backend
-
-A tincture calls the reagents its manifest declares, and anyone holding its
-frame can call their functions directly, bypassing the page. A reagent a
-tincture calls checks its own input and enforces the logic itself; to give a
-page narrower reach than a broad reagent has, write a small reagent whose
-functions do only what the page needs, calling the broad one as a
-dependency.
 
 ## On a Schedule
 

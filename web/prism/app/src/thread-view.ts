@@ -15,7 +15,7 @@ import type { Attachment, Pointing } from "./gen/message.ts";
 import type { Attached, PlacedCard, Thread as Listed } from "./gen/thread.ts";
 import { drawn } from "./markdown.ts";
 import { type Ground, bytes, facts, row, when } from "./parts.ts";
-import { FILE_BYTES, type Item, type Said, type State, Thread, attachment, isShared, why } from "./thread.ts";
+import { Draft, FILE_BYTES, type Item, type Said, type State, Thread, attachment, isShared, why } from "./thread.ts";
 
 /** The most files a message carries. */
 const FILES = 2;
@@ -35,15 +35,17 @@ export interface Kept {
 /** A thread's view. Today's is shown before it is known which thread it is, and is told once it is. */
 export interface ThreadView extends View {
   adopt(thread: string): void;
+  reach(live: boolean, restarted: boolean): void;
+  restoreDraft(draft: string): void;
 }
 
-export function threadView(ground: Ground, kept: Kept, named?: string): ThreadView {
+export function threadView(ground: Ground, kept: Kept, named?: string, live = true, drafts = new Draft(ground.kernel)): ThreadView {
   const { kernel, people } = ground;
   const said = el("ol", { class: "said", "aria-label": "Messages", "aria-live": "polite" });
   const turn = el("p", { class: "turn", role: "status" });
   const trouble = el("p", { class: "trouble", role: "alert" });
   const body = el("textarea", { rows: "2", placeholder: "Say something to your Aqua", "aria-label": "Message" });
-  const files = el("input", { type: "file", multiple: "", "aria-label": "Attach files", hidden: "" });
+  const files = icon("Attach files", "attach", chooseFiles);
   const chosen = el("div", { class: "chosen", hidden: "" });
   const aside = el("input", { type: "checkbox" });
   const send = button("Send", say, { class: "send" });
@@ -70,6 +72,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
    */
   let toWhom = 0;
   let withWhat = 0;
+  let composing = 0;
   const points = el("p", { class: "pointing quiet", role: "status", hidden: "" });
   const talk = el("div", { class: "talk" });
   const board = el("div", { class: "board", hidden: "" });
@@ -82,7 +85,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
     canvas?.resize();
   }
 
-  const thread = new Thread(kernel, draw, named, people.me?.person);
+  const thread = new Thread(kernel, draw, named, people.me?.person, live, drafts);
   if (isShared(named)) body.placeholder = "Say something to everyone here";
 
   /** What goes with the next words is said above them, with the way to leave it out. */
@@ -102,6 +105,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
     canvas = canvasView({
       port: canvasPort(kernel),
       thread: of,
+      live,
       shared: isShared(of),
       name: (person) => people.name(person),
       asks: ground.asks,
@@ -196,7 +200,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
   async function say(): Promise<void> {
     const text = body.value;
     const carried = attached;
-    if (text.trim() === "" && carried.length === 0) return;
+    if (thread.state.sending || (text.trim() === "" && carried.length === 0)) return;
+    const draft = composing;
     body.value = "";
     attach([]);
     const [to, with_] = [toWhom, withWhat];
@@ -209,10 +214,14 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
       return void (carried.length > 0 && sentHere.set(id, carried));
     }
     // What was not said is not lost: it is there to be said again.
-    if (body.value === "") body.value = text;
+    if (!over && composing === draft) body.value = text;
     if (attached.length === 0) attach(carried);
   }
   aside.addEventListener("change", () => void toWhom++);
+  body.addEventListener("input", () => {
+    composing++;
+    thread.editDraft(body.value);
+  });
   body.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
@@ -225,32 +234,42 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
     chosen.hidden = files.length === 0;
     chosen.replaceChildren(...files.map((file) => button(`${file.name} ×`, () => attach(attached.filter((held) => held !== file)), { "aria-label": `Take ${file.name} off` })));
   }
-  files.addEventListener("change", async () => {
-    const picked = [...(files.files ?? [])];
-    files.value = "";
+  async function chooseFiles(): Promise<void> {
+    files.disabled = true;
+    const picked = await asked(() => kernel.pick({ accept: [], many: true }), "Files could not be picked.");
+    files.disabled = false;
+    if (over || !picked?.length) return;
     const tooBig = picked.find(({ size }) => size > FILE_BYTES);
     if (tooBig) return void (trouble.textContent = `${tooBig.name} is over ${bytes(FILE_BYTES)}, the most a message carries. Put it among your files instead.`);
     if (attached.length + picked.length > FILES) return void (trouble.textContent = `A message carries ${FILES} files at most.`);
-    const read = await Promise.all(picked.map(async (file) => ({ name: file.name, media_type: file.type || "application/octet-stream", base64: toBase64(new Uint8Array(await file.arrayBuffer())) })));
+    const read = picked.map(({ name, media, bytes }) => ({ name, media_type: media || "application/octet-stream", base64: toBase64(new Uint8Array(bytes)) }));
     attach([...attached, ...read]);
-  });
+  }
 
   const title = named === undefined || kept.listed?.kind === "daily" ? undefined : (kept.listed?.title ?? kept.title ?? "Shared thread");
   const heading = title === undefined ? el("h1", {}, "Today") : el("h1", {}, title);
-  /** The thread as the tincture its layout names draws it. */
-  const tincture = button("Canvas", () => (known ? ground.go({ page: "canvas", thread: known }) : void (trouble.textContent = "Say something first: a canvas draws what is in a thread.")));
   const element = el(
     "section",
     { class: "thread" },
-    el("header", {}, heading, tabs, tincture, title !== undefined && manage(ground, kept, named as string, title, (sentence) => void (trouble.textContent = sentence))),
+    el("header", {}, heading, tabs, title !== undefined && manage(ground, kept, named as string, title, (sentence) => void (trouble.textContent = sentence))),
     panes,
   );
-  talk.append(said, turn, trouble, points, chosen, el("div", { class: "composer" }, files, icon("Attach files", "attach", () => files.click()), body, send, stop), ...(isShared(named) ? [el("label", { class: "aside" }, aside, " To your Aqua alone")] : []));
+  talk.append(said, turn, trouble, points, chosen, el("div", { class: "composer" }, files, body, send, stop), ...(isShared(named) ? [el("label", { class: "aside" }, aside, " To your Aqua alone")] : []));
   shows("talk");
   if (known) draws(known);
   return {
     element,
     adopt: (of) => thread.adopt(of),
+    reach(reached, restarted) {
+      live = reached;
+      canvas?.reach(live, restarted);
+      thread.reach(live, restarted);
+    },
+    restoreDraft(draft) {
+      if (composing !== 0) return;
+      body.value = draft;
+      thread.restoreDraft(draft);
+    },
     end() {
       over = true;
       thread.end();

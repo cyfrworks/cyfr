@@ -156,7 +156,6 @@ type waitingCard struct {
 	Sentence string   `json:"sentence"`
 	Verdicts []string `json:"verdicts"`
 	Signing  string   `json:"signing"`
-	App      string   `json:"app"`
 	// What a card holds that this device draws nothing of: its facts and
 	// title are the CYFR's rendering of the record, which is drawn itself.
 	Title     json.RawMessage `json:"title"`
@@ -317,11 +316,7 @@ func (s *Shell) pending(ctx context.Context, ref string) (*PendingConfirm, error
 	if record["id"] != ref || record["home"] != s.cfg.Address || operation == "" || preview == nil || title == "" {
 		return nil, errUnreadableConfirmation
 	}
-	var asker map[string]any
-	if c.App != "" {
-		asker = map[string]any{"kind": "frame", "name": c.App}
-	}
-	return &PendingConfirm{Ref: ref, Operation: operation, Preview: preview, Asker: asker,
+	return &PendingConfirm{Ref: ref, Operation: operation, Preview: preview,
 		Words: &Words{Title: title, Sentence: c.Sentence}, card: card{c.Card, *c.Revision, r}, drawn: s.cfg.Now()}, nil
 }
 

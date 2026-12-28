@@ -180,7 +180,6 @@ fn path_of(route: &Route) -> String {
     let named = [
         ("<hash>", "0123456789abcdef"),
         ("<name>", "thread.stop"),
-        ("<frame_id>", "frm_01a09fee-045b-770b-b745-a62792bb8798"),
         ("<slug>", "a-hook"),
         ("<platform>", "telegram"),
         ("<channel_id>", "std_01a09fee-045b-770b-b745-a62792bb8798"),
@@ -279,7 +278,7 @@ async fn each_route_is_held_to_where_its_request_says_it_was_made() {
     }
     assert_eq!(held.len(), 3);
 
-    // And nothing but the two lower rings opens in a frame, whatever it is.
+    // And nothing but the application opens in a frame, whatever it is.
     for route in &ROUTES {
         let by = route.listener().unwrap_or(Ingress::Loopback);
         let framed = asks(route).header("sec-fetch-dest", "iframe");
@@ -401,8 +400,10 @@ async fn a_home_says_whether_it_answers_and_its_counts_on_its_own_machine_alone(
     let cookie = house.alice().await;
     let kernel = Kernel::ready(&house, &cookie).await;
     let of_thread = json!({ "thread": THREAD });
-    let stopped = house.calls(&cookie, "thread.stop", &of_thread).await;
-    assert_eq!(stopped.status, 200);
+    for _ in 0..2 {
+        let stopped = house.calls(&cookie, "thread.stop", &of_thread).await;
+        assert_eq!(stopped.status, 200);
+    }
     house.asks(Ingress::Loopback, Ask::get("/nothing")).await;
 
     let counts = Ask::get("/api/health/metrics");
@@ -417,7 +418,7 @@ async fn a_home_says_whether_it_answers_and_its_counts_on_its_own_machine_alone(
     assert_eq!(requests["Health"]["answered"], 4);
     assert_eq!(requests["sync"]["answered"], 1);
     assert_eq!(requests["nothing"]["refused"], 1);
-    assert!(requests["call"]["answered"].as_u64().unwrap() >= 2);
+    assert_eq!(requests["call"]["answered"], 2);
     // Every way in there is a name for is one of the contract's, or a door.
     let known: BTreeSet<_> = AdmissionEntry::ALL.map(AdmissionEntry::name).into();
     for (admitted, counted) in requests {

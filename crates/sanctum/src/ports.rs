@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use arca::{AthanorRead, SharedTx};
+use arca::AthanorRead;
 use prima::chat::{Need, Platform};
 use prima::digest::Digest;
 use prima::task::{BoxFuture, Tasks};
@@ -151,32 +151,6 @@ pub trait EntryFacts: Send + Sync {
         rows: &AthanorRead<'_, '_>,
         entry: &EntryRef,
     ) -> Result<Option<Digest>, Refusal>;
-
-    /// What a frame of `entry` may ask for, or none when it is no tincture
-    /// of this athanor.
-    fn frame(
-        &self,
-        rows: &AthanorRead<'_, '_>,
-        entry: &EntryRef,
-    ) -> Result<Option<FrameFacts>, Refusal>;
-
-    /// What a frame of the page the shared thread of `rows` has of its own
-    /// may ask for, or none while nobody gave it one. It is of no member's
-    /// athanor.
-    fn page(&self, _rows: &SharedTx<'_, '_>) -> Result<Option<FrameFacts>, Refusal> {
-        Ok(None)
-    }
-}
-
-/// What a tincture's release, or a shared thread's page, declares of its
-/// frame.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FrameFacts {
-    pub manifest: Digest,
-    /// The reagents it may invoke, each at a version.
-    pub invokes: Vec<EntryRef>,
-    /// The operations it may ask its person for.
-    pub requests: Vec<OpName>,
 }
 
 /// What Opus knows of a tool an outside server offers.

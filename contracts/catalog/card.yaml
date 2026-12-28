@@ -6,9 +6,8 @@ owner: aqua
 
 operations:
   # All of them are done, or none is. In a thread of the person's own their
-  # Aqua is told once of what they answered, dismissed or wrote, and of what
-  # only a page keeps on a card it is told nothing. In a shared one no one's
-  # is.
+  # Aqua is told once of what they answered, dismissed or wrote, and of
+  # `params` alone it is told nothing. In a shared one no one's is.
   card.act:
     summary: Answer, dismiss or change cards of a thread.
     effect: write
@@ -16,7 +15,6 @@ operations:
     caller: person
     scope: thread
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: false
     recorded: true
@@ -26,9 +24,6 @@ operations:
       required: [thread, acts]
       properties:
         thread: { $ref: "#/$defs/ThreadRef" }
-        # The page that asks, where one does. It draws this thread, and is
-        # still open as the acts are done.
-        frame: { $ref: "#/$defs/FrameId" }
         # Each on a card of its own, and all of them no more than one frame of
         # /sync holds.
         acts:
@@ -59,7 +54,7 @@ operations:
           revision: { $ref: "#/$defs/Revision" }
     words:
       title: Use these cards
-      labels: { thread: Thread, frame: Page, acts: What to do }
+      labels: { thread: Thread, acts: What to do }
 
   # Without a thread, a turn reads its own. What it reads of a card it has
   # drawn on, with all the card was written from.
@@ -71,7 +66,6 @@ operations:
     caller: person
     scope: thread
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
@@ -110,7 +104,6 @@ operations:
     caller: person
     scope: thread
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
@@ -145,12 +138,6 @@ $defs:
     maxLength: 40
     x-rust: prima::ThreadRef
     examples: [thr_01a09fee-045b-770b-b745-a62792bb8798]
-  FrameId:
-    type: string
-    minLength: 40
-    maxLength: 40
-    x-rust: prima::FrameId
-    examples: [frm_01a09fee-045b-770b-b745-a62792bb8798]
   ThreadCardId:
     type: string
     minLength: 40

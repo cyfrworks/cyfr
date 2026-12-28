@@ -31,7 +31,6 @@ pub struct Operation {
     pub kernel_only: bool,
     /// `sync` or `http`: whether a socket's call takes it too.
     pub door: String,
-    pub requestable: bool,
     pub fresh: Option<String>,
     pub replay: String,
     /// `false`, `true`, `by_card` or `by_arguments`.
@@ -268,7 +267,6 @@ impl Operation {
             scope: text(value, "scope"),
             kernel_only: flag(value, "kernel_only", false),
             door: value["door"].as_str().unwrap_or("sync").to_owned(),
-            requestable: flag(value, "requestable", false),
             fresh: value["fresh"].as_str().map(str::to_owned),
             replay: text(value, "replay"),
             reduces_authority: match &value["reduces_authority"] {

@@ -22,8 +22,6 @@ mod doubles;
 mod entries;
 #[path = "compendium/follow.rs"]
 mod follow;
-#[path = "compendium/frames.rs"]
-mod frames;
 #[path = "compendium/properties.rs"]
 mod properties;
 #[path = "compendium/registry.rs"]

@@ -607,17 +607,6 @@ fn cards_come_one_at_a_time_in_their_order() {
 }
 
 #[test]
-fn a_tinctures_card_is_not_shown() {
-    let mut desk = Desk::new();
-    let card = card_of(
-        1,
-        json!({"kind": "frame_request", "verdicts": ["deny", "approve"]}),
-    );
-    assert!(desk.card("alice", card).is_empty());
-    assert_eq!(desk.surface.waiting(&home("alice")), 0);
-}
-
-#[test]
 fn a_revision_is_another_question() {
     let mut desk = Desk::showing(line(1));
     desk.arm();

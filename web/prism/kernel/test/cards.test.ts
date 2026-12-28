@@ -47,18 +47,6 @@ const ask: Card = {
   verdicts: ["deny", "allow_once", "allow_always"],
   payload: '{"to":"sam@example.com","body":"<a href=//evil.example>green</a>"}',
 };
-const request: Card = {
-  card: "card_01a09fee-045d-770b-b745-a62792bb8792",
-  revision: 1,
-  kind: "frame_request",
-  state: "open",
-  title: "Send a message as you?",
-  facts: [{ label: "Body", value: "hello", untrusted: true }],
-  verdicts: ["deny", "approve"],
-  app: "t:local.weather-lookup:0.5.0",
-  operation: "message.send",
-  payload: '{"body":"hello"}',
-};
 const checklist: Card = {
   card: "card_01a09fee-045d-770b-b745-a62792bb8793",
   revision: 1,
@@ -88,9 +76,8 @@ function layered() {
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign(card) {
-      const framed = card.app !== undefined;
-      if (!framed && !confirmations.holds(card.card)) return elsewhere().message;
-      confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision, framed }, card.signing ?? "");
+      if (!confirmations.holds(card.card)) return elsewhere().message;
+      confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
       return undefined;
     },
     state: (open, waiting) => void states.push([open, waiting]),
@@ -126,7 +113,7 @@ test("a card is shown as the home stored it, in plain text, with the answers it 
 const parts = (dialog: FakeElement) =>
   dialog.elements.filter(({ tagName }) => tagName !== "dl" && tagName !== "div").map((made) => [made.tagName, made.getAttribute("class"), made.textContent]);
 
-test("each of the five kinds is shown as what it is, with its own answers and no markup", async () => {
+test("each of the four kinds is shown as what it is, with its own answers and no markup", async () => {
   const { layer, dialog, button, home, document, wait } = layered();
   const settled = async (verdict: string, card: Card) => {
     const call = home.sent.at(-1) as Json;
@@ -160,25 +147,13 @@ test("each of the five kinds is shown as what it is, with its own answers and no
   button("Always allow").click();
   await settled("allow_always", ask);
 
-  // An app's request: which tincture asks, for which operation, and with what.
-  layer.take(request);
-  assert.equal(dialog.getAttribute("class"), "system frame_request");
-  assert.deepEqual(parts(dialog), [
-    ["p", "from", "t:local.weather-lookup:0.5.0"],
-    ["h2", null, "Send a message as you?"],
-    ["p", null, ""],
-    ["code", "operation", "message.send"],
-    ["pre", "untrusted", '{"body":"hello"}'],
-    ["p", "status", ""],
-  ]);
-  assert.deepEqual(labels(), ["Deny", "Approve"]);
-  assert.equal(document.activeElement, button("Deny"));
-  button("Approve").click();
-  assert.equal(home.sent.at(-1)?.op, "system.settle", "the last card's settlement, and no other yet");
-  assert.equal(home.sent.at(-1)?.args.card, ask.card);
-  wait(GUARD_MS);
-  button("Approve").click();
-  await settled("approve", request);
+  // The confirmation only offers cancel and sign.
+  layer.take(fresh);
+  assert.equal(dialog.getAttribute("class"), "system fresh_confirmation");
+  assert.deepEqual(labels(), ["Cancel", "Sign"]);
+  assert.equal(document.activeElement, button("Cancel"));
+  button("Cancel").click();
+  await settled("cancel", fresh);
 
   // A restore's checklist: what was suspended, read through, and put away.
   layer.take(checklist);
@@ -189,29 +164,6 @@ test("each of the five kinds is shown as what it is, with its own answers and no
   button("Dismiss").click();
   await settled("dismiss", checklist);
   assert.equal(dialog.open, false);
-});
-
-test("a confirmation an app's request raised is signed in any tab, settled, and its call left to the home", async () => {
-  const { layer, button, home, store, left, wait } = layered();
-  const raised = { ...fresh, app: "t:local.weather-lookup:0.5.0" };
-  layer.take(raised);
-  wait(GUARD_MS);
-  button("Sign").click();
-  assert.equal(left.length, 1);
-
-  // Back from the account's pages: the card is settled, and no call is made from here.
-  const { sync, home: later } = wired();
-  sync.start();
-  later.greet();
-  const back = new Confirmations(sync, store, "https://accounts.example", () => {});
-  assert.deepEqual(back.returned(), { kind: "confirm", card: CARD, revision: 3, framed: true });
-  const done = back.signed(CARD, 3, "c2lnbmVk", true);
-  const settled = later.sent.at(-1) as Json;
-  assert.deepEqual([settled.op, settled.args], ["system.settle", { card: CARD, revision: 3, verdict: "sign", signed: "c2lnbmVk" }]);
-  later.say({ t: "ret", id: settled.id, ok: { settled: {} } });
-  assert.deepEqual(await done, { outcome: { ok: { settled: {} } } });
-  assert.equal(later.sent.filter(({ t }) => t === "call").length, 1);
-  assert.equal(home.sent.some(({ t }) => t === "call"), false);
 });
 
 test("a card left to be signed is held to nothing: come back to, or its leaving stopped, it is answered again", async () => {
@@ -240,7 +192,7 @@ test("a card left to be signed is held to nothing: come back to, or its leaving 
 
 test("a card that no longer waits is taken down, whatever its last word leaves out", () => {
   const { layer, dialog } = layered();
-  for (const card of [ask, request]) {
+  for (const card of [ask, line]) {
     for (const state of ["settled", "withdrawn", "expired"]) {
       layer.take(card);
       assert.equal(dialog.open, true);
@@ -321,7 +273,7 @@ test("an approving answer takes no click for 400 ms, and a line is settled by th
   home.say({ t: "ret", id: settle1?.id, ok: { settled: { card: line.card, revision: 1, verdict: "allow_once" } } });
   await settle();
   assert.equal(dialog.open, false);
-  assert.deepEqual(states, [[true, 0], [false, 0]]);
+  assert.deepEqual(states, [[true, 1], [false, 0]]);
 });
 
 test("a safe answer is taken at once, and a refusal is said in the home's own words", async () => {
@@ -344,7 +296,7 @@ test("cards are asked one at a time in the stream's order, and one that ended is
   layer.take(line);
   layer.take(fresh);
   assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, line.title);
-  assert.deepEqual(states.at(-1), [true, 1]);
+  assert.deepEqual(states.at(-1), [true, 2]);
 
   // A card behind the one shown does not arm the one shown anew.
   wait(GUARD_MS);
@@ -354,7 +306,7 @@ test("cards are asked one at a time in the stream's order, and one that ended is
 
   layer.take({ ...line, state: "withdrawn" });
   assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, fresh.title);
-  assert.deepEqual(states.at(-1), [true, 0]);
+  assert.deepEqual(states.at(-1), [true, 1]);
   for (const state of ["settled", "expired", "withdrawn"]) {
     layer.take(fresh);
     layer.take({ ...fresh, state });
@@ -377,8 +329,7 @@ test("the cards the catalog lets a home show are cards here, and what it refuses
     layer.take(card);
     assert.equal(dialog.open, (card.state === "open" || card.state === "left") && card.verdicts.length > 0, why);
   }
-  // Each kind is among them while it still waits: an ask with what it would do, a request with its app and its call.
-  assert.deepEqual([...kinds].sort(), ["ask", "frame_request", "fresh_confirmation", "line", "restore_checklist"]);
+  assert.deepEqual([...kinds].sort(), ["ask", "fresh_confirmation", "line", "restore_checklist"]);
   assert.deepEqual([...waiting].sort(), [...kinds].sort());
   assert.ok(shared.refused.length > 0);
   for (const { why, card } of shared.refused) assert.equal(readCard(card), undefined, why);
@@ -426,13 +377,9 @@ test("what is no card is not shown", () => {
     // A kind is answered what its own row says, and nothing of another's.
     { ...line, verdicts: ["deny", "sign"], signing: "x" },
     { ...line, kind: "ask", verdicts: ["cancel"] },
-    { ...request, verdicts: ["deny", "allow_always"] },
     { ...fresh, verdicts: ["cancel", "sign", "approve"] },
     { ...checklist, verdicts: ["dismiss", "allow_once"] },
-    // An app's request says which app, for what, and with what exactly. An ask shows what would be done.
-    { ...request, app: undefined },
-    { ...request, operation: "" },
-    { ...request, payload: undefined },
+    // An ask shows what would be done.
     { ...ask, payload: undefined },
     { ...ask, payload: "" },
     { ...fresh, signing: undefined },
@@ -456,9 +403,7 @@ test("a name every object has is no card of this tab's: nothing is held, signed 
   const refused = async () => {
     for (const name of none) {
       assert.equal(confirmations.holds(name), false, name);
-      for (const framed of [false, true]) {
-        assert.deepEqual(await confirmations.signed(name, 1, "c2lnbmVk", framed), { outcome: { refusal: elsewhere() } }, name);
-      }
+      assert.deepEqual(await confirmations.signed(name, 1, "c2lnbmVk"), { outcome: { refusal: elsewhere() } }, name);
     }
     assert.equal(home.sent.length, sent);
   };
@@ -560,7 +505,7 @@ test("a change is signed on the account's pages, settled, and made again to the 
   sync.start();
   later.greet();
   const back = new Confirmations(sync, store, "https://accounts.example", () => {});
-  assert.deepEqual(back.returned(), { kind: "confirm", card: CARD, revision: 3, framed: false });
+  assert.deepEqual(back.returned(), { kind: "confirm", card: CARD, revision: 3 });
   assert.equal(back.returned(), undefined);
   const done = back.signed(CARD, 3, "c2lnbmVk");
   const settled = later.sent.at(-1) as Json;
@@ -583,7 +528,7 @@ test("a card nobody was watching still waits, and is answered as an open one", a
   const { layer, dialog, button, home, states, wait } = layered();
   layer.take({ ...line, state: "left" });
   assert.equal(dialog.open, true);
-  assert.deepEqual(states.at(-1), [true, 0]);
+  assert.deepEqual(states.at(-1), [true, 1]);
   wait(GUARD_MS);
   button("Allow once").click();
   const call = home.sent.at(-1) as Json;

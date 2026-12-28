@@ -1,63 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// What a page asks while it loads, before its port is there: the real SDK
-// against the real frame manager, which takes no number twice and none that
-// is lower than the one before it.
-//
-//   node build.mjs && node --test "test/*.test.ts"
+// The application starts on its transferred port while its home is still
+// on the way: a subscription and a call wait for that home and keep their
+// order when its epoch arrives.
 
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
+import { test } from "node:test";
 
-import { type FakeElement, fakeDocument, until } from "../kernel/test/fakes.ts";
-import { type Cyfr, connect } from "../sdk/src/cyfr.ts";
-import { type Json, TinctureHome } from "./tincture-home.ts";
+import { type FromApp, portTransport } from "../app/src/bridge.ts";
+import { Kernel } from "../app/src/kernel.ts";
+import { mount } from "../kernel/src/app.ts";
+import { fakeDocument, settle, until } from "../kernel/test/fakes.ts";
 
-const FRAME = "frm_01a09fee-045b-770b-b745-a62792bb8798";
-const canvas = { prefs: { document: { widgets: {} }, revision: 3 }, appearance: { mode: "dark" }, person: { name: null } };
-const ends: (() => void)[] = [];
-after(() => {
-  for (const end of ends) end();
-});
-
-/** A frame whose page asks what `ask` does before its port comes. */
-function loading<Asked>(ask: (cyfr: Cyfr) => Asked, opened: Json = {}): { asked: Asked; home: TinctureHome } {
+test("the mounted application waits for its home before sending requests", { timeout: 5000 }, async (t) => {
   const stage = fakeDocument().createElement("main");
-  Object.assign(stage, { clientWidth: 1200, clientHeight: 800 });
-  const home = new TinctureHome(stage as unknown as HTMLElement);
-  ends.push(() => home.frames.closeAll());
-  assert.equal(home.open({ frame: FRAME, path: `/_t/${FRAME}/index.html`, streams: { "frame.state": [] }, ...opened }), true);
-  const parent = {};
-  let post: (event: MessageEvent) => void = () => {};
-  const asked = ask(connect({ parent, addEventListener: (_type, heard) => void (post = heard), removeEventListener() {} }));
-  const frame = stage.elements[0] as FakeElement;
+  const posted: FromApp[] = [];
+  const mounted = mount(stage as unknown as HTMLElement, "app1", (message) => void posted.push(message as FromApp));
+  t.after(() => mounted.unmount());
+  const frame = stage.elements[0];
+  assert.ok(frame);
   frame.dispatch("load");
-  post({ source: parent, data: frame.posted[0]?.data, ports: frame.posted[0]?.ports } as unknown as MessageEvent);
-  return { asked, home };
-}
-const weather = (cyfr: Cyfr) => cyfr.invoke("r:local.http:2.0.4", "api#fetch", { url: "https://wttr.in/Paris" }) as Promise<Json>;
+  const port = frame.posted[0]?.ports[0];
+  assert.ok(port);
+  t.after(() => port.close());
 
-test("a stream and a call are both answered", async () => {
-  const { asked, home } = loading((cyfr) => [cyfr.stream("frame.state", null, () => {}), weather(cyfr)] as const);
-  const [stream, answer] = await Promise.all(asked);
-  assert.deepEqual([stream.state, answer.ok.status], ["live", 200]);
-  assert.deepEqual(home.sent.map(({ t, id }) => [t, id]), [["sub", 1], ["invoke", 2]]);
-});
+  const app = new Kernel(portTransport(port));
+  const thread = "thr_01a09fee-045b-770b-b745-a62792bb8798";
+  const items: [unknown, string][] = [];
+  const stop = app.sub("thread.events", { thread }, { item: (item, seq) => void items.push([item, seq]), end() {} });
+  const threads = app.call("thread.list", {});
+  await settle();
+  assert.equal(posted.length, 0);
 
-test("preferences and a put are both carried", async () => {
-  const { asked, home } = loading((cyfr) => [cyfr.prefs({ widgets: { runs: { on: false } } }), cyfr.put("draft", 1, { base: 0 })] as const, { canvas });
-  await until(() => home.sent.length === 2);
-  assert.deepEqual(home.sent.map(({ t, id }) => [t, id]), [["prefs", 1], ["put", 2]]);
-  assert.equal((await asked[0]).outcome, "saved");
-  home.frames.deliver(FRAME, { t: "result", id: 2, ok: { saved: { revision: 1 } } });
-  assert.deepEqual(await asked[1], { outcome: "saved", revision: 1 });
-});
-
-test("a request and a call are each answered for what they are", async () => {
-  const { asked, home } = loading((cyfr) => [cyfr.request("schedule.create"), weather(cyfr)] as const);
-  const [decided, answer] = await Promise.all(asked);
-  // The catalog lets an app ask for nothing yet: it is refused as that, and never for its number.
-  assert.deepEqual([decided, answer.ok.status], [{ outcome: "refused", reason: "forbidden" }, 200]);
-  assert.deepEqual(home.sent.map(({ t, id }) => [t, id]), [["invoke", 2]]);
+  mounted.tell({ t: "home", home: { origin: "https://home.example", name: "Home", epoch: 3, activation: "act_1", state: "live" } });
+  await until(() => posted.length === 2);
+  assert.deepEqual(posted.map(({ epoch, msg }) => [epoch, msg.t, "id" in msg && msg.id]), [[3, "sub", 1], [3, "op", 2]]);
+  const turn = { turn: { state: "answered" } };
+  mounted.tell({ epoch: 3, msg: { t: "ev", id: 1, seq: "12", data: turn } });
+  mounted.tell({ epoch: 3, msg: { t: "ret", id: 2, ok: { threads: { threads: [] } } } });
+  assert.deepEqual(await threads, { threads: { threads: [] } });
+  assert.deepEqual(items, [[turn, "12"]]);
+  stop();
+  await until(() => posted.length === 3);
+  assert.deepEqual(posted[2], { epoch: 3, msg: { t: "unsub", id: 1 } });
 });

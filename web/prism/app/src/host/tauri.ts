@@ -5,6 +5,8 @@
 // hear on. An answer that carries bytes comes as one binary message of the
 // channel, and is put back together here.
 
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+
 import type { Transport } from "../bridge.ts";
 
 /** What a native host's page is given: one way to run a command, and a channel to hear on. */
@@ -13,14 +15,26 @@ export interface Native {
   Channel: new () => { onmessage: (message: unknown) => void };
 }
 
+export function tauriTransport(): Transport | undefined {
+  return isTauri() ? nativeTransport({ Channel, invoke }) : undefined;
+}
+
 /** A native host: one command to post with, and one channel to hear on. */
 export function nativeTransport(native: Native): Transport {
+  // A command is admitted asynchronously. Wait for admission before sending
+  // the next message so the host sees request numbers in the order assigned.
+  let sent = Promise.resolve();
   return {
-    post: (message) => void native.invoke("bridge_post", { message }).catch(() => {}),
+    post: (message) => {
+      const admitted = sent.then(async () => { await native.invoke("bridge_post", { message: JSON.stringify(message) }); });
+      // The caller receives the command's rejection as Tauri gave it. The next post can proceed.
+      sent = admitted.catch(() => {});
+      return admitted;
+    },
     listen: (heard) => {
       const channel = new native.Channel();
       channel.onmessage = (message) => heard(message instanceof ArrayBuffer ? carried(new Uint8Array(message)) : ArrayBuffer.isView(message) ? carried(new Uint8Array(message.buffer, message.byteOffset, message.byteLength)) : message);
-      void native.invoke("bridge_listen", { channel }).catch(() => {});
+      return native.invoke("bridge_listen", { channel }).then(() => {});
     },
   };
 }

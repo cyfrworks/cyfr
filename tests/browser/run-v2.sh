@@ -20,9 +20,6 @@
 # (account-facts.mjs): a change signed for in its own tab, an account service
 # that answers nobody, and their account closed for good.
 #
-# What a frame may do in these homes is not measured here: Prism's own
-# isolation tests and the frame proofs do.
-#
 # It takes about a minute once the release is built, which
 # RELEASE_BOOT_SKIP_BUILD=1 reuses.
 set -euo pipefail

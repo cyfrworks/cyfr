@@ -192,8 +192,6 @@ fn what_the_kernel_alone_sends_is_declared_so_in_the_catalog_and_nothing_else_is
         if is_kernels {
             held.insert(op.name.clone());
         }
-        // What a frame may ask its person for is nothing of the kernel's.
-        assert!(!(op.requestable && op.kernel_only), "{}", op.name);
     }
     for (stream, _) in suite.streams() {
         let reads_alone = words(&kernels["streams"]).contains(&stream.name.as_str());
@@ -349,36 +347,11 @@ fn every_operation_reaches_what_the_rules_say_it_reaches() {
     assert_eq!(settle["caller"], "any");
 }
 
-/// What a frame may do, and what it may ask its person for: the kernel's
-/// own list of what it forwards is the catalog's operations and streams
-/// that are not the kernel's alone, name for name, and whatever a frame may
-/// ask for is something a person may do from outside and the kernel does
-/// not keep, asked on the one card the tables give it.
+/// What the application may do: the kernel's own list of what it forwards is
+/// the catalog's operations and streams that are not the kernel's alone, name
+/// for name.
 #[test]
-fn a_frame_calls_and_asks_for_what_the_catalog_lets_it() {
-    let tables = tables();
-    let cards = &tables["frame_requests"];
-    assert_eq!(cards["with_fresh"], "fresh_confirmation");
-    assert_eq!(cards["without_fresh"], "frame_request");
-    assert_eq!(
-        words(&cards["needs"]),
-        ["frame_live", "requestable", "declared", "shaped"]
-    );
-    let mut requestable = 0;
-    for suite in Suite::both() {
-        for (_, op, _) in suite.operations() {
-            if !op.requestable {
-                continue;
-            }
-            requestable += 1;
-            let external = op.planes.iter().any(|plane| plane == "external");
-            let by_a_person = matches!(op.caller.as_str(), "person" | "any");
-            assert!(external && by_a_person && !op.kernel_only, "{}", op.name);
-        }
-    }
-    // The golden family has one, so the rule is held to something.
-    assert!(requestable >= 1);
-
+fn the_application_calls_what_the_catalog_lets_it() {
     let suite = Suite::catalog();
     let listed = |family: &str, list: &str| -> Vec<String> {
         let fragment = text(&format!("web/prism/kernel/src/gen/allow/{family}.ts"));
@@ -414,7 +387,7 @@ fn a_frame_calls_and_asks_for_what_the_catalog_lets_it() {
         let streams = streams.filter(|it| forwarded(it.kernel_only, &it.planes));
         let streams: Vec<_> = streams.map(|it| it.name.clone()).collect();
         assert_eq!(listed(&family.name, "streams"), streams, "{}", family.name);
-        // Nothing a frame calls is signed for by the kernel alone, settles
+        // Nothing the application calls is signed for by the kernel alone, settles
         // a card or says a secret once.
         for name in &operations {
             let (_, op) = (
@@ -533,16 +506,7 @@ fn a_turns_person_is_asked_as_each_operation_says() {
         .filter(|(_, op, _)| op.effect != "read")
         .map(|(_, op, _)| op.name.as_str())
         .collect();
-    assert_eq!(
-        done,
-        [
-            "file.withdraw",
-            "layout.put",
-            "note.add",
-            "run.start",
-            "run.stop"
-        ]
-    );
+    assert_eq!(done, ["file.withdraw", "note.add", "run.start", "run.stop"]);
 }
 
 /// The cards a surface is told of are those the tables answer: the same
@@ -581,19 +545,18 @@ fn the_cards_stream_speaks_of_the_cards_the_tables_answer() {
 
 /// Who raises each kind of card, and no one else: a line is asked by
 /// whoever makes the guarded call, an ask and a secret's line by a run
-/// alone, a frame's request by the door it comes through, and what is
-/// signed for and a restore's checklist by Sanctum itself. Each line is
-/// asked on the card of its own kind, but for what of it is allowed once at
-/// a time: what storage deletes, and what an operation says of itself.
+/// alone, and what is signed for and a restore's checklist by Sanctum itself.
+/// Each line is asked on the card of its own kind, but for what of it is
+/// allowed once at a time: what storage deletes, and what an operation says
+/// of itself.
 #[test]
 fn each_card_is_raised_by_its_owner_and_each_line_asked_on_its_card() {
     let tables = tables();
-    let raised: [(&str, &[&str]); 7] = [
+    let raised: [(&str, &[&str]); 6] = [
         ("line", &["aqua", "canvas", "compendium", "opus"]),
         ("line_once", &["compendium", "opus"]),
         ("line_secret", &["opus"]),
         ("ask", &["opus"]),
-        ("frame_request", &["emissary"]),
         ("fresh_confirmation", &["sanctum"]),
         ("restore_checklist", &["sanctum"]),
     ];

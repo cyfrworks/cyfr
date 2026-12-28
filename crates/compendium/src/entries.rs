@@ -21,14 +21,12 @@ use crate::activation::{Active, Follows, Release};
 use crate::asking::{Acted, about};
 use crate::bundle::{self, Files};
 use crate::events::{ENTRY_REMOVED, EntryRemoved, owe};
-use crate::frames::{Binding, Frames};
 use crate::manifest::{MANIFEST, Manifest, Need, Storage};
 use crate::ops::{EntryActivate, EntryFork, EntryPublish, EntryPull, EntryRemove};
 use crate::registry::{Published, Pulled};
 use crate::rows::{self, Activated, CORRUPT, Held, Listed, NOT_FOUND, number};
 use crate::sources::{self, TREE_BOUNDS, Tree};
-use crate::tables::{DROP_ACTIVATION, DROP_BINDING, DROP_ENTRY, DROP_PREFS, DROP_VERSIONS, FORKS};
-use crate::tincture::rules::FramePolicy;
+use crate::tables::{DROP_ACTIVATION, DROP_ENTRY, DROP_VERSIONS, FORKS};
 use crate::version::{
     Origin, Provenance, TINCTURE_BOUNDS, Version, VersionId, wit_digest, wit_files,
 };
@@ -158,16 +156,6 @@ impl Entries {
         self.core.bytes(artifact).await
     }
 
-    /// What a frame of the tincture may do.
-    pub fn frame_policy(
-        &self,
-        rows: &impl ScopedRead,
-        version: &VersionId,
-    ) -> Result<FramePolicy, Refusal> {
-        let held = self.core.held(rows, version.entry())?;
-        FramePolicy::of(&held.manifest).ok_or(NOT_FOUND)
-    }
-
     /// Has the version named run from now on. What was admitted before goes
     /// on at the version it began with.
     pub async fn activate(
@@ -218,8 +206,7 @@ impl Entries {
         activated.await
     }
 
-    /// Removes an entry: its versions, its source, its builds and what its
-    /// frames kept.
+    /// Removes an entry: its versions, its source and its builds.
     pub async fn remove(&self, op: Admitted<EntryRemove>) -> Result<Acted<EntryRef>, Refusal> {
         let core = self.core.clone();
         let removed = self.core.store().write(Lane::Normal, move |tx| {
@@ -475,12 +462,6 @@ impl Whole {
         rows.run(DROP_VERSIONS, at)?;
         rows.run(DROP_ENTRY, at)?;
         sources::remove(rows, entry)?;
-        if entry.kind == EntryKind::Tincture {
-            let binding = Binding::Tincture(entry.clone()).text();
-            rows.run(DROP_BINDING, [("binding", Value::Text(&binding))])?;
-            rows.run(DROP_PREFS, at)?;
-            Frames::serves_no_more(tx, rows, entry)?;
-        }
         if !self.versions.is_empty() {
             let removed = EntryRemoved {
                 entry: entry.clone(),

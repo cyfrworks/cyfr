@@ -6,7 +6,6 @@
 
 use aqua_core::{CapturedMessage, CapturedTurn, MessageKind};
 use arca::{AthanorGrant, AthanorRead, ReadTx, ScopedRead, SeatCheck, Value, WriteTx};
-use compendium::ports::{OwnThreads, ThreadFacts};
 use opus::{PackMount, PackSource};
 use prima::{Generation, MessageId, Refusal, Revision, ScopeSet, ThreadId, TurnId};
 use sanctum::{BegunBy, Place};
@@ -33,8 +32,7 @@ impl PackSource for Packs {
     }
 }
 
-/// The threads people have of their own, for a page that draws one and for
-/// what is drawn on one.
+/// The threads people have of their own, for what is drawn on one.
 pub struct Threads;
 
 impl canvas::OwnThreads for Threads {
@@ -51,24 +49,6 @@ impl canvas::OwnThreads for Threads {
                 ThreadKind::Crew => canvas::OwnThreadKind::Crew,
             },
             archived: row.archived,
-        }))
-    }
-}
-
-impl OwnThreads for Threads {
-    fn thread(
-        &self,
-        rows: &AthanorRead<'_, '_>,
-        thread: ThreadId,
-    ) -> Result<Option<ThreadFacts>, Refusal> {
-        let row = crate::threads::find(rows, thread)?;
-        Ok(row.map(|row| ThreadFacts {
-            kind: match row.kind {
-                ThreadKind::Daily => compendium::ports::ThreadKind::Daily,
-                ThreadKind::Workspace => compendium::ports::ThreadKind::Workspace,
-                ThreadKind::Crew => compendium::ports::ThreadKind::Crew,
-            },
-            title: row.title,
         }))
     }
 }

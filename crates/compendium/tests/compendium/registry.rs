@@ -8,11 +8,13 @@
 use std::collections::HashMap;
 
 use compendium::Provenance;
+use compendium::ops::entry::Content;
 use compendium::ops::registry::{Namespace, Registry};
 use compendium::ops::{
-    EntryHandlers, EntryPublish, EntryPublishAnswer, EntryPublishArgs, EntryPull, EntryPullAnswer,
-    EntryPullArgs, RegistryDefaults, RegistryDefaultsArgs, RegistryHandlers, RegistrySet,
-    RegistrySetAnswer, RegistrySetArgs,
+    EntryHandlers, EntryInspect, EntryInspectAnswer, EntryInspectArgs, EntryPublish,
+    EntryPublishAnswer, EntryPublishArgs, EntryPull, EntryPullAnswer, EntryPullArgs,
+    RegistryDefaults, RegistryDefaultsArgs, RegistryHandlers, RegistrySet, RegistrySetAnswer,
+    RegistrySetArgs,
 };
 use compendium::testkit::FakeBuilds;
 use prima::dest::Method;
@@ -619,7 +621,7 @@ async fn a_namespace_that_signs_is_let_in_signed_and_in_no_other_way() {
 }
 
 #[tokio::test]
-async fn a_tincture_is_published_and_pulled_with_what_a_frame_is_served() {
+async fn a_tincture_is_published_and_pulled_with_the_files_of_its_page() {
     let custody = FakeCustody::default().answers(Ok(head(404, &[])));
     let blob = |custody: FakeCustody| {
         custody
@@ -655,11 +657,35 @@ async fn a_tincture_is_published_and_pulled_with_what_a_frame_is_served() {
     let other = Home::with(FakeBuilds::default(), &custody);
     settle(&other, Vec::new()).await;
     pull(&other, "t:alice.sky:0.5.0").await.unwrap();
-    let policy = other.read(athanor_of(me()), |compendium, rows| {
-        let entries = compendium.entries();
-        entries.frame_policy(rows, &entries.version(rows, &entry("t:alice.sky:0.5.0"))?)
-    });
-    assert_eq!(policy.await.unwrap().page(), "index.html");
+    // A fork of what came is changed by its files, which are those that were
+    // published.
+    let args = compendium::ops::EntryForkArgs {
+        entry: entry("t:alice.sky:0.5.0"),
+        into: entry("t:local.mine"),
+    };
+    let call = other.admit::<compendium::ops::EntryFork>(args).await;
+    done(other.compendium.entries().fork(call).await.unwrap());
+    let args = EntryInspectArgs {
+        entry: entry("t:local.mine"),
+        after: None,
+        file: Some("index.html".to_owned()),
+        from: None,
+        functions: None,
+        log: None,
+    };
+    let call = other.admit::<EntryInspect>(args).await;
+    let file = EntryHandlers::inspect(&*other.compendium, call).await;
+    let EntryInspectAnswer::File {
+        content: Content::Text(came),
+        next: None,
+        ..
+    } = file.unwrap()
+    else {
+        panic!("a file, whole")
+    };
+    let shipped = "entries/local/t/weather-lookup/0.5.0/index.html";
+    let shipped = std::fs::read_to_string(compendium::testkit::seed_folder().join(shipped));
+    assert_eq!(came, shipped.unwrap());
 }
 
 #[tokio::test]

@@ -23,8 +23,8 @@ spec = importlib.util.spec_from_file_location("test_seams", SCRIPT)
 seams = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(seams)
 
-MANIFEST = """{"kernel": {"document": "index.html", "script": "_k/aa.js"}, "sdk": {"script": "_k/bb.js"},
- "app": {"root": "_app/cc/", "files": ["index.html"]}}"""
+MANIFEST = """{"kernel": {"document": "index.html", "script": "_k/aa.js"},
+ "app": {"root": "_app/cc/", "files": ["index.html", "inventory.json"]}}"""
 
 
 class Release(unittest.TestCase):
@@ -33,7 +33,7 @@ class Release(unittest.TestCase):
         self.addCleanup(self.scratch.cleanup)
         self.rel = pathlib.Path(self.scratch.name) / "rel"
         prism = self.rel / "share/cyfr/prism"
-        for name in ("index.html", "_k/aa.js", "_k/bb.js", "_app/cc/index.html"):
+        for name in ("index.html", "_k/aa.js", "_app/cc/index.html", "_app/cc/inventory.json"):
             (prism / name).parent.mkdir(parents=True, exist_ok=True)
             (prism / name).write_text("")
         (prism / "manifest.json").write_text(MANIFEST)

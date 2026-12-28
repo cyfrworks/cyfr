@@ -11,7 +11,7 @@ use prima::op::{Lane, Replay};
 use crate::catalog::{Operation, Stream};
 
 pub const CATALOG_DIGEST: &str =
-    "sha256:5fc00c6c8289b369c34d57945772de60eecf8bca920c430e35eb0d171b13c24e";
+    "sha256:69d6351241422dd1a3c123ad7feb5e86708cbbd8c81f7a4b59c70aaccca31e0b";
 
 pub const OPERATIONS: &[Operation] = &[
     Operation {
@@ -291,30 +291,6 @@ pub const OPERATIONS: &[Operation] = &[
         replay: Replay::Safe,
     },
     Operation {
-        name: "frame.open",
-        kernel_only: false,
-        http: false,
-        replay: Replay::Keyed,
-    },
-    Operation {
-        name: "frame.page",
-        kernel_only: false,
-        http: false,
-        replay: Replay::Safe,
-    },
-    Operation {
-        name: "frame.prefs",
-        kernel_only: false,
-        http: false,
-        replay: Replay::Safe,
-    },
-    Operation {
-        name: "frame.put",
-        kernel_only: false,
-        http: false,
-        replay: Replay::Safe,
-    },
-    Operation {
         name: "invitation.create",
         kernel_only: true,
         http: false,
@@ -322,12 +298,6 @@ pub const OPERATIONS: &[Operation] = &[
     },
     Operation {
         name: "invitation.revoke",
-        kernel_only: false,
-        http: false,
-        replay: Replay::Safe,
-    },
-    Operation {
-        name: "layout.put",
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
@@ -768,16 +738,6 @@ pub const STREAMS: &[Stream] = &[
         name: "feed.values",
         kernel_only: false,
         lane: Lane::Bulk,
-    },
-    Stream {
-        name: "frame.state",
-        kernel_only: false,
-        lane: Lane::Interactive,
-    },
-    Stream {
-        name: "layout.changes",
-        kernel_only: false,
-        lane: Lane::Interactive,
     },
     Stream {
         name: "program.output",

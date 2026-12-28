@@ -13,13 +13,12 @@ use prima::entry::EntryKind;
 use prima::link::PeerKey;
 use prima::teller::{CredentialKind, Envelope, OauthBinding};
 use prima::{
-    AthanorId, CardId, EntryId, EntryRef, FrameId, Ingress, PersonId, SessionId, ShareId,
-    SharedThreadId, StandingId,
+    AthanorId, CardId, EntryId, EntryRef, Ingress, PersonId, SessionId, ShareId, SharedThreadId,
+    StandingId,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::authority::StandingKind;
-use crate::frames::FrameBinding;
 use crate::ops::system::Verdict;
 
 pub(crate) type Kept<T> = Result<T, StoreError>;
@@ -429,7 +428,6 @@ impl EntryRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Subject {
     Entry(EntryId),
-    Tincture(EntryRef),
     Reagent(EntryRef),
 }
 
@@ -441,18 +439,14 @@ impl Subject {
             return Some(Self::Entry(entry));
         }
         let entry = EntryRef::parse(text).ok()?;
-        Some(match entry.kind {
-            EntryKind::Tincture => Self::Tincture(entry),
-            EntryKind::Reagent => Self::Reagent(entry),
-        })
+        (entry.kind == EntryKind::Reagent).then_some(Self::Reagent(entry))
     }
 
     /// Whether what this names holds `other`: the very same thing, or the
-    /// tincture or the reagent that `other` is one version of.
+    /// reagent that `other` is one version of.
     pub(crate) fn holds(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Tincture(all), Self::Tincture(one))
-            | (Self::Reagent(all), Self::Reagent(one)) => {
+            (Self::Reagent(all), Self::Reagent(one)) => {
                 all == one || (all.version().is_none() && *all == one.unversioned())
             }
             _ => self == other,
@@ -464,7 +458,7 @@ impl fmt::Display for Subject {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Entry(entry) => entry.fmt(f),
-            Self::Tincture(entry) | Self::Reagent(entry) => entry.fmt(f),
+            Self::Reagent(entry) => entry.fmt(f),
         }
     }
 }
@@ -539,8 +533,6 @@ pub(crate) enum CardKind {
     Line,
     /// What a reagent asks leave for itself.
     Ask,
-    /// What a tincture's app asks to do as its person.
-    FrameRequest,
     Fresh,
     /// What a restore suspended, for its person to look over.
     RestoreChecklist,
@@ -579,10 +571,6 @@ pub(crate) struct CardRow {
     /// What the card shows, as JSON: a line's words and facts, or the
     /// request a confirmation's person signs.
     pub(crate) shown: String,
-    /// The call a frame asked for, as it is made once it is approved.
-    pub(crate) stored_call: Option<String>,
-    /// The frame that asked, which the card ends with.
-    pub(crate) frame: Option<FrameId>,
     /// Where a line would speak, and how its audience stood when it asked.
     pub(crate) thread: Option<SharedThreadId>,
     pub(crate) audience_rev: Option<u64>,
@@ -650,22 +638,6 @@ pub(crate) struct AnswerRow {
     /// The tool server or the program it was signed for with
     /// (`Defined::word`). None for an answer to a card.
     pub(crate) definition: Option<String>,
-}
-
-/// One open frame.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FrameRow {
-    pub(crate) id: FrameId,
-    pub(crate) person: PersonId,
-    pub(crate) athanor: AthanorId,
-    pub(crate) session: SessionId,
-    pub(crate) entry: EntryRef,
-    pub(crate) manifest: Digest,
-    pub(crate) binding: FrameBinding,
-    /// The share it is a visit by. None for a frame of its person's own.
-    pub(crate) share: Option<ShareId>,
-    pub(crate) expires_at: u64,
-    pub(crate) open: bool,
 }
 
 /// One decision of the Gate. It holds what was asked by its digest and its

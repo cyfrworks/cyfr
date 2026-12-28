@@ -2,15 +2,13 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! A home that is open for nobody but this program: its file, its Gate and
-//! the two domains a fixture writes in, wired to each other as `cyfrd` wires
-//! them and to nothing outside.
+//! Sanctum, which a fixture writes in, wired as `cyfrd` wires them and to
+//! nothing outside.
 
-use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 
 use arca::{AthanorRead, DomainSpec, LeaseKeeper, Store};
-use compendium::{BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Compendium, Toolchain};
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Computing, Tasks, Work};
 use prima::{Catalog, Class, Operation, Reason, Refusal};
@@ -68,18 +66,6 @@ impl ToolProxy for Nobody {
     }
 }
 
-/// A tincture whose pages are served as they were written needs no builder,
-/// and nothing else is built here.
-impl BuildRunner for Nobody {
-    fn run(&self, _order: BuildOrder) -> BoxFuture<'_, Result<BuildOutput, BuildRefusal>> {
-        Box::pin(async { Err(BuildRefusal::Unavailable) })
-    }
-
-    fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
-        Box::pin(async { Err(BuildRefusal::Unavailable) })
-    }
-}
-
 /// The directory of the proof's accounts, read from the file that has them.
 /// Sanctum verifies what it is answered, as it does anywhere.
 struct Logs(Arc<Accounts>);
@@ -108,25 +94,12 @@ impl DirectoryTransport for Logs {
     }
 }
 
-/// What the domains began and wait for nobody to do. It is done where the
-/// fixture says so (`Open::settles`), one after another. What a home does by
-/// itself for as long as it is open is never begun: `cyfrd` finds what it is
-/// owed when it opens the home.
-#[derive(Default)]
-struct Later(Mutex<VecDeque<BoxFuture<'static, ()>>>);
-
-impl Later {
-    fn next(&self) -> Option<BoxFuture<'static, ()>> {
-        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        held.pop_front()
-    }
-}
+/// What a home does by itself, or for whoever waits for nobody, is never begun
+/// here: `cyfrd` finds what it is owed when it opens the home.
+struct Later;
 
 impl Tasks for Later {
-    fn effect(&self, _name: &'static str, work: BoxFuture<'static, ()>) {
-        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        held.push_back(work);
-    }
+    fn effect(&self, _name: &'static str, _work: BoxFuture<'static, ()>) {}
 
     fn computes(&self, _name: &'static str, work: Computing) {
         work();
@@ -137,8 +110,6 @@ impl Tasks for Later {
 
 pub(crate) struct Open {
     pub(crate) sanctum: Arc<Sanctum>,
-    pub(crate) compendium: Arc<Compendium>,
-    later: Arc<Later>,
     lease: LeaseKeeper,
     /// The calls made so far: each has a key of its own.
     calls: AtomicU64,
@@ -157,10 +128,8 @@ impl Open {
         let base = Foundation::new(opening.store, opening.cap);
         let token = base.mint_setup_token().await;
         let token = token.map_err(failed("no setup token"))?;
-        let (quota, later) = (base.quota(), Arc::new(Later::default()));
-        let catalog = sanctum::ops::declare(Catalog::default());
         let sanctum = Arc::new(base.open(Ports {
-            catalog: compendium::ops::declare(catalog),
+            catalog: sanctum::ops::declare(Catalog::default()),
             fences: Arc::new(compendium::ports::Fences),
             entries: Arc::new(compendium::ports::Facts),
             tools: Arc::new(Nobody),
@@ -170,14 +139,10 @@ impl Open {
             custody: Custody::new(&described.teller),
             // It carries no chat, and pairs none.
             chats: Chats::default(),
-            tasks: later.clone(),
+            tasks: Arc::new(Later),
         }));
-        let shipped = Vec::new();
-        let compendium = Compendium::new(sanctum.clone(), Arc::new(Nobody), quota, shipped);
         let open = Self {
             sanctum,
-            compendium: Arc::new(compendium),
-            later,
             lease: opening.lease,
             calls: AtomicU64::new(0),
         };
@@ -206,13 +171,6 @@ impl Open {
         serde_json::from_str(answered.get()).map_err(failed(O::NAME))
     }
 
-    /// Does what the domains began, and all that begins.
-    pub(crate) async fn settles(&self) {
-        while let Some(work) = self.later.next() {
-            work.await;
-        }
-    }
-
     /// Keeps the home, which nobody has for long who does not say so.
     pub(crate) async fn keeps(&mut self) -> Result<(), Failed> {
         let kept = self.lease.renew().await;
@@ -221,14 +179,8 @@ impl Open {
 
     /// Lets go of the home, whose file is closed whole.
     pub(crate) async fn closes(self) -> Result<(), Failed> {
-        let Self {
-            sanctum,
-            compendium,
-            later,
-            lease,
-            ..
-        } = self;
-        drop((compendium, later, sanctum));
+        let Self { sanctum, lease, .. } = self;
+        drop(sanctum);
         let released = lease.release().await;
         released.map_err(|_| Failed("the home is another's by now".to_owned()))
     }

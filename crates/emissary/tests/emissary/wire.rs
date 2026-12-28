@@ -6,19 +6,13 @@
 //! and nothing is said between them or after the last.
 
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use opus::testkit::Scripted;
-use opus::{RunEnd, RunState};
 use prima::testkit::own_vectors;
 use prima::{Ingress, StandingId};
-use sanctum::testing::FakeCustody;
 use serde_json::{Value, json};
 
-use crate::support::{Heard, House, Kernel, ORIGIN, WEATHER, WITHIN};
-
-/// The frame the file's exchanges name, which no home has opened.
-const FRAME: &str = "frm_01a09fee-045b-770b-b745-a62792bb8798";
+use crate::support::{Heard, House, Kernel, ORIGIN, WITHIN};
 
 /// Who an exchange's socket is asked for by.
 #[derive(Clone, Copy, PartialEq)]
@@ -42,8 +36,6 @@ struct Home {
     another: bool,
     /// The stream each number reads.
     reads: BTreeMap<u64, String>,
-    /// What the run a frame starts is made to come to.
-    comes_to: Option<Value>,
     cards: u64,
 }
 
@@ -77,11 +69,7 @@ impl Home {
     /// A home that holds what `exchange` says it does, with the socket the
     /// exchange is said over and nothing said over it yet.
     async fn of(exchange: &Value, written: &Value) -> Self {
-        let tells = happens(exchange, "tells");
-        let runs = tells.iter().fold(Scripted::default(), |script, _| {
-            script.then(Ok(RunState::Running))
-        });
-        let house = House::with(runs, FakeCustody::default(), Vec::new());
+        let house = House::new();
         let mut cookie = house.alice().await;
         let who = match happens(exchange, "asks").first().map(|who| text(who)) {
             None => Who::Session,
@@ -139,12 +127,6 @@ impl Home {
         if opens.is_none_or(|opens| opens["activation"] == written["activation"]) {
             named.push((text(&written["activation"]).to_owned(), activation));
         }
-        if !tells.is_empty() {
-            let args = json!({ "entry": WEATHER });
-            let opened = house.calls(&cookie, "frame.open", &args).await.json();
-            let frame = text(&opened["opened"]["frame"]).to_owned();
-            named.push((FRAME.to_owned(), frame));
-        }
         // A session that ends at its own time is met just before it.
         if happens(exchange, "ends")
             .iter()
@@ -171,7 +153,6 @@ impl Home {
             before,
             another,
             reads: BTreeMap::new(),
-            comes_to: None,
             cards,
         }
     }
@@ -201,22 +182,6 @@ impl Home {
         }
         let frame = self.here(frame);
         self.kernel.says_text(&frame).await;
-        // The run a frame asked for comes to what the home was told it does.
-        if said["msg"]["t"] == "invoke"
-            && let Some(ok) = self.comes_to.take()
-        {
-            let started = async {
-                loop {
-                    if let Some(started) = self.house.runs.started().first() {
-                        return started.run;
-                    }
-                    tokio::time::sleep(Duration::from_millis(2)).await;
-                }
-            };
-            let run = tokio::time::timeout(WITHIN, started).await.unwrap();
-            let ok = prima::json::read(ok.to_string().as_bytes()).unwrap();
-            self.house.ends(run, RunEnd::Completed(ok)).await;
-        }
     }
 
     /// The home says `expected` next, a ready and a card apart: those say
@@ -276,13 +241,6 @@ impl Home {
             "forgets" => self.house.thread.forgets(what["gone"].as_u64().unwrap()),
             "revokes" => self.house.thread.revokes(),
             "ends" => self.ends(text(what)).await,
-            "tells" => {
-                // A run a test scripts says nothing while it goes: what it
-                // comes to is all its frame hears of it.
-                let results = what.as_array().unwrap().iter().map(read);
-                let mut results = results.filter(|msg| msg["t"] == "result");
-                self.comes_to = results.next().map(|msg| msg["ok"].clone());
-            }
             other => panic!("no home here {other}"),
         }
     }
@@ -329,12 +287,6 @@ async fn every_exchange_goes_with_a_home_as_it_is_written() {
         let why = text(&exchange["why"]);
         let mut home = Home::of(exchange, &written).await;
         let steps = exchange["steps"].as_array().unwrap();
-        // A run that says something while it goes is none a test scripts.
-        let heard = |step: &&Value| {
-            step.get("home")
-                .is_none_or(|frame| read(frame)["msg"]["t"] != "event")
-        };
-        let steps: Vec<&Value> = steps.iter().filter(heard).collect();
         let mut closed = false;
         for (at, step) in steps.iter().enumerate() {
             if let Some(frame) = step.get("kernel") {
@@ -348,7 +300,7 @@ async fn every_exchange_goes_with_a_home_as_it_is_written() {
                 home.does(&step["happens"]).await;
             }
             // Between two steps nothing else is said.
-            let next = steps.get(at + 1).copied();
+            let next = steps.get(at + 1);
             if !closed && step.get("home").is_none() && !answers(next) {
                 home.kernel.hears_nothing().await;
             }

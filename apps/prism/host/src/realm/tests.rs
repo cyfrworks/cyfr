@@ -1225,6 +1225,73 @@ fn a_person_who_is_signed_out_reaches_no_home() {
 }
 
 #[test]
+fn security_page_settles_waiting_devices_at_the_home() {
+    use crate::system::page::{DeviceVerdict, SecurityItem};
+
+    let catalog: serde_yaml_ng::Value = serde_yaml_ng::from_str(include_str!(
+        "../../../../../contracts/catalog/pairing.yaml"
+    ))
+    .unwrap();
+    let verdicts =
+        &catalog["operations"]["pairing.settle"]["args"]["properties"]["verdict"]["enum"];
+    assert_eq!(
+        verdicts
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .map(|word| word.as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            DeviceVerdict::Approve.catalog_verdict(),
+            DeviceVerdict::Deny.catalog_verdict()
+        ]
+    );
+
+    for (action, verdict, outcome) in [
+        ("approve", "admit", "admitted"),
+        ("deny", "refuse", "refused"),
+    ] {
+        let mut app = App::live();
+        let device = "waiting-device";
+        let asker = Asker {
+            generation: app.homes.generation,
+            id: 1,
+        };
+        app.app(&host(asker.id, "security"));
+        let page = Page::Security {
+            devices: vec![SecurityItem {
+                id: device.to_owned(),
+                name: "Waiting device".to_owned(),
+                facts: Vec::new(),
+            }],
+            answers: Vec::new(),
+            suspended: Vec::new(),
+            may_invite: false,
+        };
+        let now = app.now();
+        let acts = app.homes.open_form(asker, page, now);
+        app.done(acts);
+        app.did();
+
+        app.submits(&json!({"page": "security", "act": {"settle_device": {"id": device, "verdict": action}}}));
+        assert!(app.did().iter().all(|act| !act.starts_with("submitted")));
+        let call = app.answers(
+            "alice",
+            "pairing.settle",
+            &json!({"ok": {(outcome): {"device": device}}}),
+        );
+        assert_eq!(call["args"], json!({"device": device, "verdict": verdict}));
+        assert!(call["idem"].as_str().is_some_and(|key| !key.is_empty()));
+        assert!(
+            app.told
+                .iter()
+                .any(|(_, said)| said["msg"]
+                    == json!({"t": "ret", "id": 1, "ok": {"state": "done"}}))
+        );
+    }
+}
+
+#[test]
 fn signing_out_ends_everything_and_asks_to_sign_in() {
     let mut app = App::live();
     app.app(&host(1, "security"));

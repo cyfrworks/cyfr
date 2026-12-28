@@ -205,7 +205,6 @@
           },
           "most": {
             "card": {
-              "app": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "card": "card_01a09fee-045b-770b-b745-a62792bb8798",
               "deadline": 9007199254740991,
               "facts": {
@@ -233,7 +232,6 @@
                   512
                 ]
               },
-              "operation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "payload": {
                 "$repeat": [
                   "a",
@@ -266,7 +264,7 @@
                   [
                     "dismiss"
                   ],
-                  7
+                  6
                 ]
               }
             }
@@ -834,7 +832,6 @@
           "verdicts": []
         },
         "most": {
-          "app": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "card": "card_01a09fee-045b-770b-b745-a62792bb8798",
           "deadline": 9007199254740991,
           "facts": {
@@ -862,7 +859,6 @@
               512
             ]
           },
-          "operation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "payload": {
             "$repeat": [
               "a",
@@ -895,7 +891,7 @@
               [
                 "dismiss"
               ],
-              7
+              6
             ]
           }
         }

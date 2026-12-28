@@ -1,25 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! That nothing of an erased scope is left, and nothing of any other goes.
-//! Whether a scope is being erased is Sanctum's to say.
+//! That nothing of an erased athanor is left, and nothing of any other goes.
+//! Whether one is being erased is Sanctum's to say.
 
-use arca::testkit::{athanor, clock, opening_with_domains, seated};
+use arca::testkit::{athanor, clock, opening_with_domains};
 use arca::{HolderId, Lane, Opening, Record, Row, ScopedRead, ScopedTx, StoreError, Value};
-use prima::{ScopeId, ScopeSet, SharedThreadId};
+use prima::ScopeId;
 use sanctum::testing::{NoQuota, athanor_of, people};
 
 use super::*;
 use crate::rows;
 use crate::seed::Shipped;
 use crate::tables::{
-    ADD_ACTIVATION, ADD_LAYOUT, ADD_ORDER, ADD_PREFS, ADD_SOURCE, ADD_STATE, LAYOUT, ORDERS, PREFS,
-    SERVED_OF, SERVES, SOURCE, STATE_AFTER,
+    ADD_ACTIVATION, ADD_BUILD, ADD_ORDER, ADD_REGISTRIES, ADD_SOURCE, ENDED_BUILDS, ORDERS,
+    REGISTRIES, SOURCE,
 };
 use crate::testkit::seed_folder;
 use crate::version::Provenance;
 
 struct There;
+
+/// A build that was ordered, by its name.
+#[derive(Debug, PartialEq)]
+struct Ordered(String);
+
+impl Record for Ordered {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self(row.text("build")?.to_owned()))
+    }
+}
 
 impl Record for There {
     fn read(_row: &Row<'_>) -> Result<Self, StoreError> {
@@ -27,34 +37,34 @@ impl Record for There {
     }
 }
 
-fn state(rows: &impl ScopedTx, keys: usize) -> Result<(), StoreError> {
-    let nothing = serde_json::to_string(&ScopeSet::new()).unwrap();
-    for n in 0..keys {
-        let key = format!("k{n}");
+/// Builds of `r:local.a` that ended, each of the sources `digest` names, which
+/// the entry's own source holds.
+fn builds(rows: &impl ScopedTx, digest: &str, builds: i64) -> Result<(), StoreError> {
+    for n in 1..=builds {
+        let build = format!("build {n}");
         let row = [
-            ("binding", Value::Text("page")),
-            ("key", Value::Text(&key)),
-            ("value", Value::Text("1")),
-            ("revision", Value::Integer(n as i64 + 1)),
-            ("source_scopes", Value::Text(&nothing)),
-            ("at", Value::Integer(1)),
+            ("build", Value::Text(&build)),
+            ("entry", Value::Text("r:local.a")),
+            ("version", Value::Text("1.0.0")),
+            ("source_revision", Value::Integer(1)),
+            ("sources_digest", Value::Text(digest)),
+            ("sources_holder", Value::Text("source")),
+            ("sources_bytes", Value::Integer(5)),
+            ("toolchain", Value::Text("rust")),
+            ("libraries", Value::Text("[]")),
+            ("state", Value::Text("ended")),
+            ("generation", Value::Integer(1)),
+            ("ordered_by", Value::Text("whoever ordered it")),
+            ("call_key", Value::Null),
+            ("ordered_at", Value::Integer(n)),
         ];
-        rows.run(ADD_STATE, row)?;
+        rows.run(ADD_BUILD, row)?;
     }
     Ok(())
 }
 
-fn kept(rows: &impl ScopedRead) -> Result<usize, StoreError> {
-    let from = [
-        ("binding", Value::Text("page")),
-        ("after", Value::Integer(0)),
-    ];
-    let state: Vec<There> = rows.many(STATE_AFTER, from)?;
-    Ok(state.len())
-}
-
 #[tokio::test]
-async fn a_purge_goes_in_batches_until_nothing_of_its_scope_is_left() {
+async fn a_purge_goes_in_batches_until_nothing_of_its_athanor_is_left() {
     let Opening { store, cap, .. } =
         opening_with_domains(&clock(), &[sanctum::DOMAIN, crate::DOMAIN]);
     let [gone, stays] = [0, 1].map(|n| athanor_of(people().seated[n]));
@@ -69,8 +79,8 @@ async fn a_purge_goes_in_batches_until_nothing_of_its_scope_is_left() {
         held.push(staged.blob());
         let filled = store.write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&athanor(tx, of));
-            state(&rows, 7)?;
             let digest = staged.blob().digest.to_string();
+            builds(&rows, &digest, 7)?;
             let row = [
                 ("entry", Value::Text("r:local.a")),
                 ("revision", Value::Integer(1)),
@@ -81,17 +91,11 @@ async fn a_purge_goes_in_batches_until_nothing_of_its_scope_is_left() {
             ];
             rows.run(ADD_SOURCE, row)?;
             rows.publish_blob(staged, HolderId("source".to_owned()), charge)?;
-            let layout = [
+            let registries = [
                 ("document", Value::Text("{}")),
                 ("revision", Value::Integer(1)),
             ];
-            rows.run(ADD_LAYOUT, layout)?;
-            let prefs = [
-                ("entry", Value::Text("t:local.canvas")),
-                ("document", Value::Text("{}")),
-                ("revision", Value::Integer(1)),
-            ];
-            rows.run(ADD_PREFS, prefs)?;
+            rows.run(ADD_REGISTRIES, registries)?;
             Ok::<_, StoreError>(())
         });
         filled.await.unwrap();
@@ -114,22 +118,22 @@ async fn a_purge_goes_in_batches_until_nothing_of_its_scope_is_left() {
         let mut left = Vec::new();
         for of in [gone, stays] {
             let rows = tx.athanor(&athanor(tx, of));
-            let source: Vec<There> = rows.many(SOURCE, [("entry", Value::Text("r:local.a"))])?;
-            let layout: Vec<There> = rows.many(LAYOUT, ())?;
-            let canvas = [("entry", Value::Text("t:local.canvas"))];
-            let prefs: Vec<There> = rows.many(PREFS, canvas)?;
-            left.push((kept(&rows)?, source.len(), layout.len(), prefs.len()));
+            let named = [("entry", Value::Text("r:local.a"))];
+            let builds: Vec<There> = rows.many(ENDED_BUILDS, named)?;
+            let source: Vec<There> = rows.many(SOURCE, named)?;
+            let registries: Vec<There> = rows.many(REGISTRIES, ())?;
+            left.push((builds.len(), source.len(), registries.len()));
         }
         Ok::<_, StoreError>(left)
     });
-    assert_eq!(left.await.unwrap(), [(0, 0, 0, 0), (7, 1, 1, 1)]);
+    assert_eq!(left.await.unwrap(), [(0, 0, 0), (7, 1, 1)]);
     store.collect().await.unwrap();
     assert!(blobs.read(&held[0]).await.is_err() && blobs.read(&held[1]).await.is_ok());
 }
 
-/// Two athanors hold the same versions, each its own rows and its own
-/// bytes, with a frame open and a build ordered for each: one is erased
-/// whole, a row at a time, and the other keeps them.
+/// Two athanors hold the same versions, each its own rows and its own bytes,
+/// with a build ordered for each: one is erased whole, a row at a time, and
+/// the other keeps them.
 #[tokio::test]
 async fn the_versions_of_an_erased_athanor_go_and_another_s_stay() {
     let Opening { store, cap, .. } =
@@ -159,20 +163,9 @@ async fn the_versions_of_an_erased_athanor_go_and_another_s_stay() {
                     ("revision", Value::Integer(1)),
                 ];
                 rows.run(ADD_ACTIVATION, runs)?;
-                let (frame, scope) = (format!("{of} {entry}"), scope.to_string());
-                let (digest, bytes) = (version.digest.to_string(), version.artifact.len());
-                let served = [
-                    ("frame_id", Value::Text(&frame)),
-                    ("entry", Value::Text(&entry)),
-                    ("manifest", Value::Text(&version.manifest.canonical)),
-                    ("files_scope", Value::Text(&scope)),
-                    ("files_digest", Value::Text(&digest)),
-                    ("files_bytes", Value::Integer(bytes as i64)),
-                    ("subject", Value::Null),
-                ];
-                tx.home::<CompendiumTables>().run(SERVES, served)?;
+                let (build, scope) = (format!("{of} {entry}"), scope.to_string());
                 let order = [
-                    ("build", Value::Text(&frame)),
+                    ("build", Value::Text(&build)),
                     ("person", Value::Text("whoever ordered it")),
                     ("standing", Value::Null),
                     ("generation", Value::Integer(1)),
@@ -196,6 +189,11 @@ async fn the_versions_of_an_erased_athanor_go_and_another_s_stay() {
     }
     let every: Vec<_> = shipped.iter().map(|it| it.entry().clone()).collect();
     let count = every.len();
+    // Every order of the one that stays is there still, and no other.
+    let ordered: Vec<_> = every
+        .iter()
+        .map(|entry| Ordered(format!("{stays} {}", entry.unversioned())))
+        .collect();
     let left = store.read(move |tx| {
         let mut left = Vec::new();
         for of in [gone, stays] {
@@ -207,43 +205,15 @@ async fn the_versions_of_an_erased_athanor_go_and_another_s_stay() {
                 held += usize::from(rows::activated(&rows, entry)?.is_some());
                 held += usize::from(rows::is_seeded(&rows, entry)?);
             }
-            let scope = ScopeId::Athanor(of).to_string();
-            let frames = [
-                ("files_scope", Value::Text(&scope)),
-                ("from", Value::Text("")),
-                ("until", Value::Text("~")),
-            ];
-            let served: Vec<There> = tx.home::<CompendiumTables>().many(SERVED_OF, frames)?;
-            left.push((versions, held, served.len()));
+            left.push((versions, held));
         }
-        let ordered: Vec<There> = tx.home::<CompendiumTables>().many(ORDERS, ())?;
-        Ok::<_, Refusal>((left, ordered.len()))
+        let ordered: Vec<Ordered> = tx.home::<CompendiumTables>().many(ORDERS, ())?;
+        Ok::<_, Refusal>((left, ordered))
     });
-    let expected = (vec![(0, 0, 0), (count, 3 * count, count)], count);
+    let expected = (vec![(0, 0), (count, 3 * count)], ordered);
     assert_eq!(left.await.unwrap(), expected);
     store.collect().await.unwrap();
     for (of, artifact) in artifacts {
         assert_eq!(blobs.read(&artifact).await.is_ok(), of == stays);
     }
-}
-
-/// Nobody sits in a shared thread that is erased, and nobody has to.
-#[tokio::test]
-async fn a_thread_nobody_sits_in_is_erased_all_the_same() {
-    let Opening { store, cap, .. } =
-        opening_with_domains(&clock(), &[sanctum::DOMAIN, crate::DOMAIN]);
-    let (gone, stays) = (people().thread, SharedThreadId::mint(1, [9; 10]));
-    let erased = store.write(Lane::Normal, move |tx| {
-        for thread in [gone, stays] {
-            state(&tx.shared(&seated(tx, thread, people().seated[0])), 3)?;
-        }
-        let gone = PurgeCap::mint(&cap, tx, ScopeId::Shared(gone));
-        batch(tx, &gone, BATCH)
-    });
-    assert_eq!(erased.await, Ok::<_, Refusal>(Reaction::Done));
-    let left = store.read(move |tx| {
-        let count = |thread| kept(&tx.shared(&seated(tx, thread, people().seated[1])));
-        Ok::<_, StoreError>((count(gone)?, count(stays)?))
-    });
-    assert_eq!(left.await.unwrap(), (0, 3));
 }

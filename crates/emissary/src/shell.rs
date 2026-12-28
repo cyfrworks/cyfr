@@ -2,14 +2,13 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! The screen's own files, as Prism's build leaves them in one folder
-//! (`web/prism/build.mjs`): the kernel document, the two scripts at paths
-//! that name what they hash to, and the application.
+//! (`web/prism/build.mjs`): the kernel document, the kernel's script at a path
+//! that names what it hashes to, and the application.
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 
-use compendium::{SdkScript, content_type};
 use hyper::body::Bytes;
 use serde::Deserialize;
 
@@ -32,7 +31,6 @@ impl std::error::Error for InvalidBundle {}
 #[derive(Deserialize)]
 struct Manifest {
     kernel: Kernel,
-    sdk: Sdk,
     app: App,
 }
 
@@ -45,15 +43,26 @@ struct Kernel {
 }
 
 #[derive(Deserialize)]
-struct Sdk {
-    script: String,
-}
-
-#[derive(Deserialize)]
 struct App {
     hash: String,
     root: String,
     files: Vec<String>,
+}
+
+/// Every kind of file the application is made of, by its extension.
+const SERVED: [(&str, &str); 4] = [
+    ("css", "text/css; charset=utf-8"),
+    ("html", "text/html; charset=utf-8"),
+    ("js", "text/javascript; charset=utf-8"),
+    ("json", "application/json"),
+];
+
+/// What a file of this name is served as, or none for one no page of the
+/// application's is.
+fn content_type(name: &str) -> Option<&'static str> {
+    let (_, extension) = name.rsplit_once('.')?;
+    let served = SERVED.iter().find(|(served, _)| *served == extension);
+    served.map(|(_, content_type)| *content_type)
 }
 
 /// One file of the application.
@@ -65,11 +74,8 @@ pub(crate) struct AppFile {
 pub struct ShellBundle {
     /// The kernel document, before the directory's address and after it.
     document: (String, String),
-    /// The two scripts by their paths.
-    scripts: BTreeMap<String, Bytes>,
-    sdk: SdkScript,
-    /// The SDK's path, as a page names it.
-    sdk_path: String,
+    /// The kernel's script, and the path it is at.
+    script: (String, Bytes),
     app_hash: String,
     app: BTreeMap<String, AppFile>,
 }
@@ -115,7 +121,7 @@ impl ShellBundle {
         let wrong = |what: &str| InvalidBundle(format!("{}: {what}", dist.display()));
         let manifest: Manifest = serde_json::from_slice(&file("manifest.json")?)
             .map_err(|_| wrong("manifest.json is not one of Prism's"))?;
-        let Manifest { kernel, sdk, app } = manifest;
+        let Manifest { kernel, app } = manifest;
 
         if !is_file_name(&kernel.document) {
             return Err(wrong("the kernel document has no plain name"));
@@ -129,16 +135,14 @@ impl ShellBundle {
             })
             .ok_or_else(|| wrong("the kernel document names its account directory not once"))?;
 
-        let mut scripts = BTreeMap::new();
-        for script in [&kernel.script, &sdk.script] {
-            let path = format!("/{script}");
-            if SdkScript::parse(&path).is_none() {
-                return Err(wrong("a script is not at a path of its own hash"));
-            }
-            scripts.insert(path, file(script)?.into());
+        let hash = kernel.script.strip_prefix("_k/");
+        let hash = hash.and_then(|name| name.strip_suffix(".js"));
+        if !hash.is_some_and(|hash| is_file_name(hash) && !hash.contains('.')) {
+            return Err(wrong(
+                "the kernel's script is not at a path of its own hash",
+            ));
         }
-        let sdk_path = format!("/{}", sdk.script);
-        let sdk = SdkScript::parse(&sdk_path).ok_or_else(|| wrong("the SDK has no path"))?;
+        let script = (format!("/{}", kernel.script), file(&kernel.script)?.into());
 
         if !is_file_name(&app.hash) || app.root != format!("_app/{}/", app.hash) {
             return Err(wrong("the application is not below its own hash"));
@@ -157,9 +161,7 @@ impl ShellBundle {
         }
         Ok(Self {
             document: (before.to_owned(), after.to_owned()),
-            scripts,
-            sdk,
-            sdk_path,
+            script,
             app_hash: app.hash,
             app: files,
         })
@@ -171,13 +173,10 @@ impl ShellBundle {
         format!("{before}{}{after}", escaped(directory)).into()
     }
 
-    /// The script at `path`, the kernel's or the SDK's.
+    /// The kernel's script, if `path` is where it is.
     pub(crate) fn script(&self, path: &str) -> Option<Bytes> {
-        self.scripts.get(path).cloned()
-    }
-
-    pub(crate) fn sdk(&self) -> &SdkScript {
-        &self.sdk
+        let (at, script) = &self.script;
+        (path == at).then(|| script.clone())
     }
 
     /// What the application is called by: another build has another.
@@ -189,26 +188,6 @@ impl ShellBundle {
     pub(crate) fn app_file(&self, hash: &str, path: &str) -> Option<&AppFile> {
         (hash == self.app_hash).then(|| self.app.get(path))?
     }
-
-    /// `page` with the SDK's script before the page's own: first in its
-    /// head, or in what a browser makes its head where it names none.
-    /// Nothing else of the page changes.
-    pub(crate) fn with_sdk(&self, page: &[u8]) -> Vec<u8> {
-        let at = after(page, b"<head").or_else(|| after(page, b"<!doctype"));
-        let (before, rest) = page.split_at(at.unwrap_or(0));
-        let script = format!("\n  <script src=\"{}\"></script>", self.sdk_path);
-        [before, script.as_bytes(), rest].concat()
-    }
-}
-
-/// Where the first `tag` of `page` ends.
-fn after(page: &[u8], tag: &[u8]) -> Option<usize> {
-    let ends = |b: &u8| matches!(b, b'>' | b'/') || b.is_ascii_whitespace();
-    let start = page.windows(tag.len() + 1).position(|text| {
-        text[..tag.len()].eq_ignore_ascii_case(tag) && text.last().is_some_and(ends)
-    })?;
-    let end = page[start..].iter().position(|b| *b == b'>')?;
-    Some(start + end + 1)
 }
 
 #[cfg(test)]
@@ -227,7 +206,6 @@ mod tests {
         ));
         assert!(!document.contains("{{"));
         assert!(bundle.script("/_k/0123456789abcdef.js").is_some());
-        assert!(bundle.script("/_k/fedcba9876543210.js").is_some());
         assert!(bundle.script("/_k/0000000000000000.js").is_none());
         assert_eq!(bundle.app_hash(), "a1b2c3d4e5f60718");
         let page = bundle.app_file("a1b2c3d4e5f60718", "index.html").unwrap();
@@ -255,7 +233,7 @@ mod tests {
             ("_app/a1b2c3d4e5f60718/", "_app/"),
             ("{{account_directory}}", "{{nothing}}"),
             ("{{account_directory}}", ""),
-            ("\"sdk\"", "\"skd\""),
+            ("_k/0123456789abcdef.js", "_k/kernel.min.js"),
         ] {
             let folder = prism();
             let manifest = folder.path().join("manifest.json");
@@ -263,37 +241,6 @@ mod tests {
             assert!(text.contains(from), "{from}");
             std::fs::write(&manifest, text.replace(from, to)).unwrap();
             assert!(ShellBundle::read(folder.path()).is_err(), "{from} as {to}");
-        }
-    }
-
-    #[test]
-    fn the_sdk_runs_before_the_pages_own_scripts() {
-        let bundle = ShellBundle::read(prism().path()).unwrap();
-        let sdk = "<script src=\"/_k/fedcba9876543210.js\"></script>";
-        for (page, with) in [
-            (
-                "<html><head>\n  <script src=\"a.js\">",
-                format!("<html><head>\n  {sdk}\n  <script src=\"a.js\">"),
-            ),
-            (
-                "<HEAD lang=\"en\"><title>",
-                format!("<HEAD lang=\"en\">\n  {sdk}<title>"),
-            ),
-            (
-                "<header>x</header><head><b>",
-                format!("<header>x</header><head>\n  {sdk}<b>"),
-            ),
-            // Before its doctype it would be another kind of page.
-            (
-                "<!DOCTYPE html>\n<p>no head",
-                format!("<!DOCTYPE html>\n  {sdk}\n<p>no head"),
-            ),
-            ("<p>neither", format!("\n  {sdk}<p>neither")),
-            ("<head", format!("\n  {sdk}<head")),
-            ("", format!("\n  {sdk}")),
-        ] {
-            let made = String::from_utf8(bundle.with_sdk(page.as_bytes())).unwrap();
-            assert_eq!(made, with, "{page}");
         }
     }
 }

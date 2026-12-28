@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use compendium::testkit::{FakeBuilds, Shelf, facts};
+use compendium::testkit::{FakeBuilds, Shelf, facts, seed_entries, seed_folder};
 use compendium::{BuildOrder, BuildRefusal, BuildRunner, Shipped};
 use prima::digest::Digest;
 use prima::entry::EntryKind;
@@ -17,7 +17,7 @@ use sanctum::testing::{AllowGate, Parts, athanor_of, people};
 use crate::support::entry;
 
 #[tokio::test]
-async fn a_shelf_holds_every_version_that_ships_as_its_own_manifest_has_it() {
+async fn a_shelf_holds_every_version_of_the_seed_folder_as_its_own_manifest_has_it() {
     let sanctum = Arc::new(AllowGate::default().sanctum(Parts::default()));
     let shelf = Shelf::default();
     let named: Vec<_> = shelf.entries().cloned().collect();
@@ -31,16 +31,13 @@ async fn a_shelf_holds_every_version_that_ships_as_its_own_manifest_has_it() {
         for entry in &named {
             let version = entries.version(&rows, &entry.unversioned())?;
             assert_eq!(version.entry(), entry);
-            match entry.kind {
-                EntryKind::Reagent => {
-                    let runnable = entries.runnable(&rows, entry)?;
-                    assert_eq!(runnable, entries.runnable(&rows, &entry.unversioned())?);
-                    artifacts.push(runnable.artifact);
-                }
-                EntryKind::Tincture => {
-                    let policy = entries.frame_policy(&rows, &version)?;
-                    assert_eq!((policy.entry(), policy.sandbox()), (entry, "allow-scripts"));
-                }
+            let view = entries.inspect(&rows, entry)?;
+            assert_eq!(view, entries.inspect(&rows, &entry.unversioned())?);
+            if entry.kind == EntryKind::Reagent {
+                let runnable = entries.runnable(&rows, entry)?;
+                assert_eq!(runnable, entries.runnable(&rows, &entry.unversioned())?);
+                assert_eq!(runnable.manifest, view.manifest);
+                artifacts.push(runnable.artifact);
             }
         }
         // A tincture is no reagent, and another version is no version.
@@ -80,20 +77,21 @@ async fn the_gate_is_told_what_ships() {
     let told = store.read(move |tx| {
         let grant = arca::testkit::athanor(tx, athanor_of(people().seated[0]));
         let rows = tx.athanor(&grant);
-        let frame = facts.frame(&rows, &entry("t:local.weather-lookup"))?;
-        assert_eq!(facts.manifest(&rows, &entry("r:local.gone"))?, None);
-        assert_eq!(facts.frame(&rows, &entry("r:local.http"))?, None);
-        Ok::<_, Refusal>(frame.map(|frame| frame.invokes))
+        for shipped in Shipped::all(&seed_folder())? {
+            let told = facts.manifest(&rows, &shipped.entry().unversioned())?;
+            assert_eq!(told, Some(shipped.manifest()));
+        }
+        facts.manifest(&rows, &entry("r:local.gone"))
     });
-    assert_eq!(told.await, Ok(Some(vec![entry("r:local.http:2.0.4")])));
+    assert_eq!(told.await, Ok::<_, Refusal>(None));
 }
 
-/// Every reagent that ships is one the runner admits, that imports the
-/// host's own interfaces, and whose WIT is of its bytes.
+/// Every reagent of the seed folder is one the runner admits, that imports
+/// the host's own interfaces, and whose WIT is of its bytes.
 #[test]
-fn every_version_that_ships_passes_every_check_of_a_strangers() {
-    let root = compendium::testkit::seed_folder();
-    for named in compendium::testkit::seed_entries() {
+fn every_version_of_the_seed_folder_passes_every_check_of_a_strangers() {
+    let root = seed_folder();
+    for named in seed_entries() {
         let read = Shipped::read(&root, &named);
         assert!(read.is_ok(), "{named}: {:?}", read.map(drop));
     }

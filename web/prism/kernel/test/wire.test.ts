@@ -30,7 +30,6 @@ function played() {
     // That it is told of a ready at all is that the home's catalog was its own.
     for (const { activation, session_id, session_expires, app } of hooks.ready.splice(0)) told.push({ t: "ready", activation, ...BUILT, session_id, session_expires, app });
     for (const reason of hooks.revoked.splice(0)) told.push({ t: "revoke", reason });
-    for (const [frame_id, msg] of hooks.frames.splice(0)) told.push({ t: "frame", frame_id, msg: JSON.stringify(msg) });
     return told.splice(0);
   };
   /** The number the kernel gives what it asks next. */
@@ -72,9 +71,6 @@ function played() {
         break;
       case "call":
         calls(next, frame);
-        break;
-      case "frame":
-        sync.frame(frame.frame_id, frame.msg);
         break;
       case "pong":
         heard('{"t":"ping"}');
@@ -267,7 +263,6 @@ const UNWRITTEN: Record<string, [step: number, why: string]> = {
   "a right that ends ends what is read by it, before another item": [6, "it gives a stream that ended no room"],
   // A chat's, whose carrier is no kernel document: this one is told there is no session, and asks nothing.
   "a chat is told the opening alone, and calls and reads as a kernel does": [3, "it has no session"],
-  "a chat has opened no frame, and what it says one asks is refused": [3, "it has no session"],
 };
 
 test("each exchange is what the kernel says and reads, as far as it says it", async () => {
@@ -304,7 +299,7 @@ test("each exchange is what the kernel says and reads, as far as it says it", as
         const { t, ...rest } = said;
         // Every member is what is said, but for what is read as the text of its JSON, and what a ret leaves out.
         const read: Json = { t, ...rest, ...(t === "ret" ? { ok: "ok" in said ? JSON.stringify(said.ok) : null, refusal: said.refusal ?? null } : {}) };
-        for (const name of ["data", "msg"]) if (name in read) read[name] = JSON.stringify(read[name]);
+        if ("data" in read) read.data = JSON.stringify(read.data);
         if (isOver) {
           assert.deepEqual(kernel.read(), [], where);
         } else if (t === "ready" && !("session_id" in said)) {

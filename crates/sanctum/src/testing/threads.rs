@@ -8,11 +8,10 @@ use std::collections::btree_map::Entry;
 use std::ops::Range;
 
 use super::*;
-use crate::frames::FrameBinding;
 use crate::gate::CallKey;
 use crate::ops::settings::Caps;
 use crate::ops::shared_thread::{Person, Sitting, SittingKind};
-use crate::rows::{AthanorRow, FrameRow, PersonRow, SharedThreadRow, ThreadKind, ThreadState};
+use crate::rows::{AthanorRow, PersonRow, SharedThreadRow, ThreadKind, ThreadState};
 use crate::settings::Settings;
 use crate::shared_threads::{
     Manner, NO_PERSON, PAIR_OF_ONE, PAIR_STAYS, SHARED_THREADS, Seated, Seats, Unseated, drawn,
@@ -558,39 +557,8 @@ pub fn by_device(person: PersonId) -> Caller {
         ingress: Ingress::Loopback,
         session: None,
         device: None,
-        frame: None,
     };
     caller.into()
-}
-
-/// A frame of `person`'s that is open in `session` and whose data is
-/// `thread`'s, or their own without one.
-pub async fn frame_in(
-    sanctum: &Sanctum,
-    person: PersonId,
-    session: SessionId,
-    thread: Option<SharedThreadId>,
-) -> FrameId {
-    let core = sanctum.core.clone();
-    let opened = sanctum.core.store.write(Lane::Normal, move |tx| {
-        let rows = core.rows_mut(tx);
-        let athanor = rows.athanor_of(person)?.ok_or(NOBODY)?.id;
-        let id = FrameId::mint(tx.now().0, crate::entropy::bytes()?);
-        rows.add_frame(&FrameRow {
-            id,
-            person,
-            athanor,
-            session,
-            entry: EntryRef::parse("t:local.together:1.0.0").map_err(|_| NOBODY)?,
-            manifest: Digest::of(b"together"),
-            binding: thread.map_or(FrameBinding::Tincture, FrameBinding::Shared),
-            share: None,
-            expires_at: tx.now().0 + SESSION_MS,
-            open: true,
-        })?;
-        Ok::<_, Refusal>(id)
-    });
-    opened.await.expect("the frame's row is written")
 }
 
 /// The most of each the home lets anyone have, from here on.

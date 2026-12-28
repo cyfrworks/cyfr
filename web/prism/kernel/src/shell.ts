@@ -2,24 +2,21 @@
 // Copyright 2026 CYFR Works Inc.
 
 // The kernel document's parts, put together: the session's socket, the
-// System Layer and the kernel's forms, and the application and each open
-// tincture in sandboxed frames that reach the home only by asking it.
+// System Layer and the kernel's forms, and the application in a sandboxed
+// frame that reaches the home only by asking it.
 
 import { Bridge, mount } from "./app.ts";
+import { Assets } from "./assets.ts";
 import { Bar } from "./bar.ts";
 import { fromBase64Url } from "./bytes.ts";
-import { type Guard, SystemLayer, readCard } from "./cards.ts";
+import { type Guard, SystemLayer } from "./cards.ts";
 import { Confirmations, type Door, type Handoff, type Store, elsewhere } from "./confirm.ts";
 import { el } from "./dom.ts";
 import { Forms } from "./forms.ts";
-import { Frames } from "./frames.ts";
 import { CATALOG_DIGEST } from "./gen/catalog_digest.ts";
 import { showOwn } from "./own.ts";
 import { type Clock, type Dial, type Posted, type Ready, Sync } from "./sync.ts";
-import { type ToApp, isObject } from "./wire/port.ts";
-
-/** How a person's screen shows CYFR: this screen's own, and no home's to keep. */
-export type Appearance = { mode: "light" | "dark"; accent: string; locale: string; time_zone: string; safe_areas: { top: number; right: number; bottom: number; left: number } };
+import { type Fault, type FromHost, isObject } from "./wire/port.ts";
 
 /** What the kernel document has of its browser. */
 export interface Browser {
@@ -29,10 +26,12 @@ export interface Browser {
   /** The address of the account's pages, or "" when the home names none. */
   pages: string;
   leave(url: string): void;
-  /** What was put in this page's fragment, by the account's pages or a device's shell, read once and cleared. */
+  /** What was put in this page's fragment, by the account's pages or a link to it, read once and cleared. */
   fragment(): string;
-  /** Posts `body`, of the media type `type`, to one of the home's own doors. Nothing when it was not reached. */
-  post(path: string, type: string, body: string, headers?: Record<string, string>): Promise<Posted | undefined>;
+  /** Posts the JSON `body` to one of the home's own doors, until `signal` calls it off. Nothing when it was not reached. */
+  post(path: string, body: string, with_?: { headers?: Record<string, string>; signal?: AbortSignal }): Promise<Posted | undefined>;
+  /** The most bytes of pictures and models this page keeps. */
+  room: number;
   /** Writes plain text to the clipboard, within the click that allowed it. */
   copy(text: string): Promise<void>;
   /** Saves `bytes` as a file called `name`. */
@@ -43,8 +42,6 @@ export interface Browser {
   page: string;
   /** The session is this page's: its address becomes the home's own, `/`. */
   arrived(): void;
-  /** Says how the screen looks, at once and whenever it turns light or dark. */
-  looks(hears: (appearance: Appearance) => void): void;
   /** What holds back every answer that gives something to somebody. */
   guard: Guard;
 }
@@ -63,7 +60,7 @@ function older(release: unknown): string {
   if (!home || !page || home === page) return "This page and your CYFR do not match. Reload it.";
   return home < page ? "Your CYFR is older than this page. Update it." : "This page is older than your CYFR. Reload it.";
 }
-/** Whether `text` spells 32 bytes, as a device's ticket and an invitation's code do. */
+/** Whether `text` spells 32 bytes, as an invitation's code does. */
 const isKey = (text: string) => text.length === 43 && fromBase64Url(text)?.length === 32;
 
 /** Fills the document's body, opens the socket, and resolves to the System Layer. */
@@ -75,12 +72,16 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const signedIn = el("span", { class: "own", hidden: "" }, security, signOut);
   const stage = el("main");
 
-  let shown: { hash: string; bridge: Bridge; tell(message: ToApp): void; unmount(): void } | undefined;
+  let shown: { hash: string; bridge: Bridge; assets: Assets; tell(message: FromHost, bytes?: ArrayBuffer[]): void; unmount(): void } | undefined;
   let wanted: string | undefined;
   let cards: number | undefined;
-  let activation: string | undefined;
+  let activation = "";
+  /** Whether the home is there. */
+  let live = false;
+  /** What its person has not sent yet, as the application last said it: it is given to the application that is loaded next in this session. */
+  let draft = "";
   /** Which session this is, from 1. What a session began is not finished in the next, nor after it. */
-  let session = 0;
+  let session = 1;
   let signed = "";
   /** The door its button asks. */
   let door: Door = { kind: "sign_in" };
@@ -92,55 +93,43 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     {
       ready,
       revoke(reason, release) {
-        // The home serves the page that goes with it, which is opened in this one's place: once, for one that comes back as it was.
-        if (reason === "mismatch" && browser.store.getItem(reason) !== CATALOG_DIGEST) return browser.store.setItem(reason, CATALOG_DIGEST), browser.leave("/");
         // The session is over first: nothing it began may load a frame or open a form from here on.
         signedIn.hidden = true;
+        unload(reason === "mismatch" ? "catalog_mismatch" : "epoch_over");
         session++;
         wanted = undefined;
-        unload();
+        draft = "";
         forms.end();
         confirmations.clear();
         layer.clear();
+        // The home serves the matching page. Reload once for this kernel's digest.
+        if (reason === "mismatch" && browser.store.getItem(reason) !== CATALOG_DIGEST) return browser.store.setItem(reason, CATALOG_DIGEST), browser.leave("/");
         stand(reason === "mismatch" ? older(release) : notice || undefined);
         notice = "";
         signIn.focus();
       },
       connected(is) {
+        live = is;
         signOut.disabled = !is;
+        shown?.assets.connected(is);
+        if (!is) shown?.tell(home());
         status.textContent = is ? notice : "Reconnecting…";
         if (is) notice = "";
-        else frames.lost();
       },
-      frame: (frameId, msg) => frames.deliver(frameId, msg),
-      post: (path, body, headers) => browser.post(path, "application/json", body, headers),
+      post: (path, body, headers) => browser.post(path, body, { headers }),
     },
     browser.clock,
   );
   const confirmations = new Confirmations(sync, browser.store, browser.pages, browser.leave);
+  for (const event of ["online", "pageshow", "focus"]) globalThis.addEventListener?.(event, sync.wake);
   const { guard } = browser;
   const forms = new Forms(confirmations, () => layer.open, guard);
-  const frames = new Frames(stage, {
-    send: (frameId, msg) => sync.frame(frameId, msg),
-    tell: (message) => shown?.tell(message),
-    // No form is opened over a card, nor in place of one its person has open.
-    async credential(name, app) {
-      if (layer.open || forms.dialog.open) return undefined;
-      const began = session;
-      const saved = await forms.credential(name, app);
-      // Another card may have come meanwhile. It stands over what was just said.
-      if (began === session) layer.raise();
-      return saved;
-    },
-  }, new Bar(guard, () => layer.open || forms.dialog.open));
-  browser.looks((appearance) => frames.look(appearance));
+  const bar = new Bar(guard, () => layer.open || forms.dialog.open);
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign(card) {
-      // A card an app's request raised is signed wherever it is seen: its call is the home's to make.
-      const framed = card.app !== undefined;
-      if (!framed && !confirmations.holds(card.card)) return elsewhere().message;
-      confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision, framed }, card.signing ?? "");
+      if (!confirmations.holds(card.card)) return elsewhere().message;
+      confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
       return undefined;
     },
     state(open, waiting) {
@@ -164,17 +153,17 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     signIn.hidden = true;
     signedIn.hidden = false;
     browser.arrived();
-    // Another activation is another run of the home: the frames of the last one have no row in it.
-    if (activation !== undefined && activation !== told.activation) frames.closeAll(true);
+    // Another activation is another run of the home, whose streams have ended by now.
     activation = told.activation;
+    shown?.tell(home());
     watch();
     if (/^[A-Za-z0-9_-]{1,64}$/.test(told.app)) wanted = told.app;
     load();
     if (handoff?.kind === "confirm") {
-      const { card, revision, framed } = handoff;
+      const { card, revision } = handoff;
       const began = session;
       handoff = undefined;
-      void confirmations.signed(card, revision, signed, framed).then(({ asked, outcome }) => {
+      void confirmations.signed(card, revision, signed).then(({ asked, outcome }) => {
         if (began !== session) return;
         forms.done(asked, outcome);
         layer.raise();
@@ -188,8 +177,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     confirmations.hearing();
     cards = sync.sub("system.cards", {}, {
       ev(_seq, item) {
-        layer.take(item);
-        const card = readCard(item);
+        const card = layer.take(item);
         if (card) void confirmations.heard(card);
       },
       end(reason) {
@@ -202,22 +190,35 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     });
   }
 
-  /** Loads the application the home names, unless a card is open over the one shown. While the home is not there, nothing is asked of it: neither this nor a sign-out. */
+  /** The home of this page, as the application is told it. */
+  const home = (): FromHost & { t: "home" } => ({ t: "home", home: { origin: location.origin, name: new URL(location.origin).host, epoch: session, activation, state: live ? "live" : "lost" } });
+
+  /** Loads the application the home names, unless its person is asked or fills in something over the one shown. While the home is not there, nothing is asked of it: neither this nor a sign-out. */
   function load(): void {
-    if (signOut.disabled || signedIn.hidden || !wanted || wanted === shown?.hash || layer.open) return;
-    unload();
-    const bridge = new Bridge({ sync, calls: confirmations, frames, forms, host: browser, tell: (message) => shown?.tell(message) });
-    shown = { hash: wanted, bridge, ...mount(stage, wanted, (data) => bridge.heard(data)) };
+    if (!live || signedIn.hidden || !wanted || wanted === shown?.hash || layer.open || forms.dialog.open) return;
+    unload("epoch_over");
+    // What was read for one application is given to no other.
+    const assets = new Assets((body, signal) => browser.post("/api/v2/call/canvas.asset", body, { signal }), browser.clock, browser.room);
+    const bridge = new Bridge({ sync, calls: confirmations, forms, bar, assets, host: browser, tell: (...said) => shown?.tell(...said), draft: (said) => void (draft = said) });
+    shown = { hash: wanted, bridge, assets, ...mount(stage, wanted, (data) => bridge.heard(data)) };
+    bridge.raise(session);
+    bridge.enable();
+    assets.connected(true);
+    // Its home is the first thing it hears.
+    shown.tell({ ...home(), ...(draft ? { draft } : {}) });
+    shown.tell({ t: "sys_state", open: false, waiting: 0 });
   }
 
-  function unload(): void {
-    frames.closeAll();
-    shown?.bridge.end();
+  /** Ends the application there is, and answers what it asked with `why` it is over. */
+  function unload(why: Fault): void {
+    shown?.bridge.shut(why);
+    shown?.bridge.over();
+    shown?.assets.connected(false);
     shown?.unmount();
     shown = undefined;
   }
 
-  const post = (path: string, body: object) => browser.post(path, "application/json", JSON.stringify(body));
+  const post = (path: string, body: object) => browser.post(path, JSON.stringify(body));
   // Each door is asked for what to sign, and later handed what was signed.
   signIn.addEventListener("click", async () => {
     const answer = await post(DOORS[door.kind], {});
@@ -235,32 +236,27 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     if (!(await post("/api/v2/call/session.end", {}))?.ok) status.textContent = "You are still signed in: your CYFR could not be reached.";
   });
 
-  document.body.append(el("header", {}, el("strong", {}, "CYFR"), status, signIn, signedIn, frames.bar.element), stage, forms.dialog, layer.dialog);
+  // What waited for a form to close is loaded once it has.
+  forms.dialog.addEventListener("close", load);
+  document.body.append(el("header", {}, el("strong", {}, "CYFR"), status, signIn, signedIn, bar.element), stage, forms.dialog, layer.dialog);
   // Back from the account's pages: what they signed is in the fragment, and
   // only this page reads it, and only when it left for them.
   let handoff: Handoff | undefined = confirmations.returned();
   const { page } = browser;
-  if (page === "/auth/device/complete" || page === "/setup" || page === "/invite") {
+  if (page === "/setup" || page === "/invite") {
     // Each is opened by a link with one word in it, used once. Whatever this tab had left for is dropped, so the
     // word goes to no other door, and one that is refused opens no older session. Nor is what the tab kept of
     // whoever was here before kept for whoever the word lets in.
     handoff = undefined;
     const word = browser.fragment();
     const isOne = page === "/setup" ? /^[0-9a-f]{64}$/.test(word) : isKey(word);
-    if (isOne || page === "/auth/device/complete") {
-      forms.end();
+    if (isOne) {
       confirmations.clear();
-    }
-    if (page === "/auth/device/complete") {
-      const form = `${new URLSearchParams({ ticket: word })}`;
-      if (!isOne || !(await browser.post(page, "application/x-www-form-urlencoded", form))?.ok) return stand("Not unlocked");
-    } else if (isOne) {
       door = page === "/setup" ? { kind: "setup", token: word } : { kind: "invite", code: word };
       signIn.textContent = page === "/setup" ? "Set up this CYFR" : "Join this CYFR";
       return stand(browser.pages ? "" : undefined);
-    } else {
-      notice = "This link opens nothing.";
     }
+    notice = "This link opens nothing.";
   } else if (page === "/auth/oauth/callback") {
     // Back from another service, which its person let this CYFR into. What it answers is the home's alone to read.
     const query = browser.query();

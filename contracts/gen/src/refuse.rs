@@ -36,10 +36,7 @@ const OWNERS: [(&str, &[&str]); 6] = [
             "settings",
         ],
     ),
-    (
-        "compendium",
-        &["entry", "build", "source", "registry", "layout", "frame"],
-    ),
+    ("compendium", &["entry", "build", "source", "registry"]),
     (
         "opus",
         &[
@@ -138,7 +135,7 @@ const UNSEATED: &str =
 /// Why two threads are refused, wherever the second is held.
 const TWO_THREADS: &str = "a call reaches one thread, and its arguments name more than one";
 
-const OF_OPERATIONS: [Rule<Operation>; 35] = [
+const OF_OPERATIONS: [Rule<Operation>; 32] = [
     // Its person would find out once it is done: they are asked each time,
     // and nothing they said before is taken for a yes.
     (
@@ -163,18 +160,6 @@ const OF_OPERATIONS: [Rule<Operation>; 35] = [
     (
         "door: http needs the external plane: nothing else comes by a door",
         |_, op| op.is_http_alone() && !is_external(&op.planes),
-    ),
-    (
-        "requestable and kernel_only contradict: a frame may not ask for what frames may not do",
-        |_, op| op.requestable && op.kernel_only,
-    ),
-    (
-        "requestable needs a caller that may be a person, who approves it",
-        |_, op| op.requestable && !matches!(op.caller.as_str(), "person" | "any"),
-    ),
-    (
-        "requestable needs the external plane: it is done as the person who approved it",
-        |_, op| op.requestable && !is_external(&op.planes),
     ),
     (
         "an operation that takes a sealed secret needs caller: person",
@@ -938,10 +923,6 @@ pub fn authority(table: &Authority, rows: &[&str]) -> Vec<String> {
         say(format!(
             "{ASKED_EACH_TIME} is allowed for good from {surface}, and it is asked each time"
         ));
-    }
-    let requests = &table.frame_requests;
-    if !is_card(&requests.with_fresh) || !is_card(&requests.without_fresh) {
-        say("a frame's request is asked on no card".to_owned());
     }
     let triple = |it: &Settlement| format!("{} from {} with {}", it.card, it.surface, it.verdict);
     named(

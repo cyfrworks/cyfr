@@ -19,8 +19,7 @@ use compendium::ops::{
 use compendium::ports::{Facts, Fences};
 use compendium::testkit::{FakeBuilds, fill, seed_folder};
 use compendium::{
-    Acted, BUILD_ENDED, BuildRunner, Compendium, ENTRY_ACTIVATED, ENTRY_REMOVED, FRAME_SENT,
-    Shipped,
+    Acted, BUILD_ENDED, BuildRunner, Compendium, ENTRY_ACTIVATED, ENTRY_REMOVED, Shipped,
 };
 use prima::{AthanorId, EntryRef, Operation, PersonId, Refusal};
 use sanctum::testing::{
@@ -253,7 +252,7 @@ pub const HEARD: DomainSpec = DomainSpec::of::<Heard>().consuming(&[Hears::SPEC]
 
 struct Hears(Mutex<Vec<(String, serde_json::Value)>>);
 
-const KINDS: [RecordKind; 4] = [ENTRY_ACTIVATED, ENTRY_REMOVED, BUILD_ENDED, FRAME_SENT];
+const KINDS: [RecordKind; 3] = [ENTRY_ACTIVATED, ENTRY_REMOVED, BUILD_ENDED];
 
 impl Consumer for Hears {
     type Domain = Heard;

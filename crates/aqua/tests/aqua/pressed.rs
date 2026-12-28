@@ -175,6 +175,33 @@ async fn what_is_told_of_a_control_was_written_from_what_that_was() {
     assert!(said.ends_with("You drew it, as the node \"go\"."), "{said}");
 }
 
+/// What somebody pressed is passed by where the home does not let them in as
+/// it is told, and what they press once they are back is heard.
+#[tokio::test]
+async fn a_press_is_heard_again_once_its_person_is_back() {
+    let home = home(Scripted::default().then(Ok(RunState::Running)));
+    testing::resident(&home.sanctum, me()).await;
+    let own = workspace(&home).await;
+    let thread = ThreadRef::Own(own);
+    draws(&home, thread, 0, controls()).await;
+    let said = async || {
+        let read = home.read(me(), own).await.into_iter();
+        let said = read.filter(|(_, it)| it.starts_with("home: "));
+        said.map(|(_, it)| it).collect::<Vec<_>>()
+    };
+    assert!(acts(&home, "a1", (thread, "go"), json!({ "pressed": {} })).await);
+    testing::deny(&home.sanctum, me()).await;
+    hears(&home, "aqua.wake").await;
+    assert_eq!(said().await, [""; 0]);
+    assert!(home.begun().is_none());
+    testing::readmit(&home.sanctum, me()).await;
+    assert!(acts(&home, "a2", (thread, "width"), json!({ "moved": 125 })).await);
+    hears(&home, "aqua.wake").await;
+    let said = said().await;
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("moved the slider \"Width\""), "{said:?}");
+}
+
 #[tokio::test]
 async fn what_is_pressed_where_others_read_wakes_nobody() {
     let home = home(Scripted::default());

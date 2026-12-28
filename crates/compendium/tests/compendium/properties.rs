@@ -5,7 +5,7 @@
 //! or why it does not read them, and never panics.
 
 use compendium::ops::source::Content;
-use compendium::{Layout, Manifest, Shipped, StateKey};
+use compendium::{Manifest, Shipped};
 use prima::EntryRef;
 use proptest::collection::vec;
 use proptest::prelude::*;
@@ -16,7 +16,7 @@ use crate::support::{Home, entry};
 
 /// A text of JSON-like pieces: more of it reads than of any bytes.
 fn pieces() -> impl Strategy<Value = String> {
-    const WORDS: [&str; 31] = [
+    const WORDS: [&str; 26] = [
         "{",
         "}",
         "[",
@@ -43,11 +43,6 @@ fn pieces() -> impl Strategy<Value = String> {
         "\"1.0.0\"",
         "\"entry\"",
         "\"index.html\"",
-        "\"postures\"",
-        "\"desk\"",
-        "\"tinctures\"",
-        "\"daily\"",
-        "\"t:local.canvas\"",
     ];
     vec(select(&WORDS[..]), 0..40).prop_map(|words| words.concat())
 }
@@ -69,10 +64,6 @@ const CANVAS: &str =
     include_str!("../../../../seed/entries/local/t/canvas/0.15.6/cyfr-manifest.json");
 const OPENAI: &str =
     include_str!("../../../../seed/entries/local/r/openai/2.0.3/cyfr-manifest.json");
-const LAYOUT: &str = r#"{"version":4,"daily":"t:local.canvas","workspace":"t:local.canvas",
-    "playground":{"placement":"window","order":0,"geometry":{"x":0,"y":0,"w":1,"h":1},"minimised":false},
-    "postures":{"desk":{"tinctures":[{"tincture":"t:local.a","placement":"tile","order":1,
-    "side":"left","share":5000,"minimised":true}]}}}"#;
 
 /// Reads `bytes` as the manifest of whatever they may be of. One that reads
 /// is kept in a spelling that reads the same.
@@ -111,20 +102,6 @@ proptest! {
         let mut whole = "r:stripe.com.payments:2.0.0-rc.1".to_owned();
         whole.remove(at.index(whole.len()));
         let _ = EntryRef::parse(&whole);
-        let _ = StateKey::parse(&any);
-    }
-
-    #[test]
-    fn no_bytes_panic_the_reader_of_a_layout(
-        any in vec(any::<u8>(), 0..512),
-        pieces in pieces(),
-        nearly in nearly(LAYOUT),
-    ) {
-        for bytes in [any, pieces.into_bytes(), nearly] {
-            if let Ok(read) = Layout::read(&bytes) {
-                assert_eq!(Layout::read(read.canonical().as_bytes()), Ok(read));
-            }
-        }
     }
 }
 

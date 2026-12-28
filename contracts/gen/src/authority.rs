@@ -31,7 +31,6 @@ pub struct Authority {
     pub surfaces: Vec<String>,
     pub verdicts: Vec<String>,
     pub settlements: Vec<Settlement>,
-    pub frame_requests: FrameRequests,
     pub fresh: Vec<Row>,
     pub kernel_only: KernelOnly,
     pub machines: Machines,
@@ -118,14 +117,6 @@ pub struct Settlement {
     pub when: Option<String>,
     /// `always`, `never`, or `reducing`.
     pub depleted: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FrameRequests {
-    pub needs: Vec<String>,
-    pub with_fresh: String,
-    pub without_fresh: String,
 }
 
 /// A row of the confirmation table.

@@ -10,12 +10,6 @@ pub mod card {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct CardActArgs {
         pub acts: Vec<Act>,
-        #[serde(
-            default,
-            deserialize_with = "::prima::op::present",
-            skip_serializing_if = "Option::is_none"
-        )]
-        pub frame: Option<::prima::FrameId>,
         pub thread: ::prima::ThreadRef,
     }
     ::prima::object_only!(CardActArgs);
@@ -29,9 +23,6 @@ pub mod card {
             ::prima::op::check_len("acts", self.acts.len(), 1, 250)?;
             for item in &self.acts {
                 ::prima::op::Bounded::check(item)?;
-            }
-            if let Some(value) = &self.frame {
-                ::prima::op::check_written("frame", value, 40, 40)?;
             }
             ::prima::op::check_written("thread", &self.thread, 40, 40)?;
             Ok(())
@@ -78,13 +69,12 @@ pub mod card {
             scope: ::prima::op::ScopeClass::Thread,
             kernel_only: false,
             door: ::prima::op::Door::Sync,
-            requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
             resource: None,
-            labels: &[("acts", "What to do"), ("frame", "Page"), ("thread", "Thread")],
+            labels: &[("acts", "What to do"), ("thread", "Thread")],
             summary: "Answer, dismiss or change cards of a thread.",
             args_schema: None,
             title: "Use these cards",
@@ -178,7 +168,6 @@ pub mod card {
             scope: ::prima::op::ScopeClass::Thread,
             kernel_only: false,
             door: ::prima::op::Door::Sync,
-            requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
@@ -276,7 +265,6 @@ pub mod card {
             scope: ::prima::op::ScopeClass::Thread,
             kernel_only: false,
             door: ::prima::op::Door::Sync,
-            requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,

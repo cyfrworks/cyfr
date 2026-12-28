@@ -48,8 +48,7 @@ jobs:
       run_prism: >-
         ${{ contains(format(' {0} ', steps.change.outputs.suites), ' prism-kernel ')
         || contains(format(' {0} ', steps.change.outputs.suites), ' prism-rings ')
-        || contains(format(' {0} ', steps.change.outputs.suites), ' prism-app ')
-        || contains(format(' {0} ', steps.change.outputs.suites), ' prism-sdk ') }}
+        || contains(format(' {0} ', steps.change.outputs.suites), ' prism-app ') }}
       run_prism_native: >-
         ${{ github.event_name == 'push'
         || contains(format(' {0} ', steps.change.outputs.suites), ' prism-native ') }}

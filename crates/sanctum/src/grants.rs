@@ -626,9 +626,6 @@ impl Vault {
         let Caller::Person(caller) = caller else {
             return Err(NO_GRANT);
         };
-        if caller.frame().is_some() {
-            return Err(NO_GRANT);
-        }
         let (person, session) = (caller.person(), caller.session().cloned());
         let device = caller.device().cloned();
         let hash = Digest::of(came.state.as_bytes());

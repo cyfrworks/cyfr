@@ -12,9 +12,8 @@
 use prima::teller::CredentialKind;
 use sanctum::VaultEntry;
 use sanctum::authority::{Card as Asked, Circumstances, StandingKind, Surface, tables};
-use sanctum::cards::StorageAction;
+use sanctum::cards::{StorageAction, Withdrawal};
 
-use super::frames::{Apps, Pin, apps_of};
 use super::shares::lendable;
 use super::*;
 
@@ -23,11 +22,10 @@ fn word(verdict: Verdict) -> String {
     word.as_str().unwrap().to_owned()
 }
 
-const VERDICTS: [Verdict; 7] = [
+const VERDICTS: [Verdict; 6] = [
     Verdict::Deny,
     Verdict::AllowOnce,
     Verdict::AllowAlways,
-    Verdict::Approve,
     Verdict::Cancel,
     Verdict::Sign,
     Verdict::Dismiss,
@@ -35,12 +33,11 @@ const VERDICTS: [Verdict; 7] = [
 
 /// Every kind of card, and of the changes that are signed for one that only
 /// takes authority away.
-const RAISED: [(Asked, bool); 8] = [
+const RAISED: [(Asked, bool); 7] = [
     (Asked::Line, false),
     (Asked::LineOnce, false),
     (Asked::LineSecret, false),
     (Asked::Ask, false),
-    (Asked::FrameRequest, false),
     (Asked::FreshConfirmation, false),
     (Asked::FreshConfirmation, true),
     (Asked::RestoreChecklist, false),
@@ -72,21 +69,19 @@ fn so(reduces: bool, once: bool, depleted: bool) -> Circumstances {
     }
 }
 
-/// A home that was restored, with a frame of its person's open since: the
-/// checklist waits, and whoever answers is there as `ANSWERED` has them.
+/// A home that was restored: the checklist waits, and whoever answers is
+/// there as `ANSWERED` has them.
 struct Answering {
-    apps: Apps,
+    home: Home,
     me: Caller,
     chat: Caller,
     /// The chat's own standing.
     standing: StandingId,
-    frame: FrameId,
 }
 
 impl Answering {
     async fn new() -> Self {
-        let apps = apps_of(|parts| LiveGate.sanctum(parts));
-        let home = &apps.home;
+        let home = home();
         // What a restore suspends is what its checklist is about.
         testing::chat_of(&home.sanctum, person_of(&home.alice().await)).await;
         home.is_restored().await;
@@ -111,13 +106,11 @@ impl Answering {
         // The table says what a chat may do with a card of its own. Of any
         // other it is told nothing, and allows nothing.
         home.begins_by(BegunBy::Standing(standing));
-        let frame = apps.showing(&me, manifest()).await;
         Self {
-            apps,
+            home,
             me,
             chat,
             standing,
-            frame,
         }
     }
 
@@ -130,7 +123,7 @@ impl Answering {
 
     /// The card of `of`, about something of its own for each `number`.
     async fn raises(&self, (of, reduces): (Asked, bool), number: u64) -> CardId {
-        let (home, me) = (&self.apps.home, &self.me);
+        let (home, me) = (&self.home, &self.me);
         let run = RunId::mint(1, [1; 10]);
         let line = http(run, person_of(me), number, &format!("code {number}"));
         let kind = match of {
@@ -153,11 +146,6 @@ impl Answering {
                 summary: "act".to_owned(),
                 payload: "act".to_owned(),
             },
-            Asked::FrameRequest => {
-                let args = json!({ "note": format!("n {number}") }).to_string();
-                let asked = self.apps.asks(me, self.frame, Pin::NAME, &args);
-                return asked.await.unwrap();
-            }
             Asked::FreshConfirmation if reduces => {
                 let args = json!({ "account": format!("per_{number:064x}") });
                 return asked(home.asks(me, "athanor.erase", raw(args)).await);
@@ -177,7 +165,7 @@ impl Answering {
 
     /// Leaves `card` for its person.
     async fn leaves(&self, card: CardId) {
-        let sanctum = &self.apps.home.sanctum;
+        let sanctum = &self.home.sanctum;
         let cards = sanctum.cards();
         let left = sanctum
             .store()
@@ -193,7 +181,7 @@ impl Answering {
 /// of them leaves as it was.
 async fn answered(depleted: bool, left: bool) -> BTreeSet<Cell> {
     let at_home = Answering::new().await;
-    let (home, account) = (&at_home.apps.home, alice());
+    let (home, account) = (&at_home.home, alice());
 
     // Each is raised while there is room: a card takes room to ask.
     let mut cards = Vec::new();
@@ -332,11 +320,11 @@ async fn a_home_takes_each_answer_the_table_lists_and_no_other() {
     assert_eq!(taken, listed(false));
     // In the kernel a line, a secret's and an ask are each denied, allowed
     // once and allowed always, a line that is asked each time is denied and
-    // allowed once, what a frame asks for is denied and approved, a change of
-    // either kind is cancelled and signed, and the checklist is dismissed.
-    // From a chat each but that is denied or cancelled, and a line that an
-    // answer for good could cover is allowed once, by the chat that may.
-    assert_eq!(taken.len(), 3 * 3 + 2 + 2 + 2 * 2 + 1 + 2 * 7 + 1);
+    // allowed once, a change of either kind is cancelled and signed, and the
+    // checklist is dismissed. From a chat each but that is denied or
+    // cancelled, and a line that an answer for good could cover is allowed
+    // once, by the chat that may.
+    assert_eq!(taken.len(), 3 * 3 + 2 + 2 * 2 + 1 + 2 * 6 + 1);
 }
 
 #[tokio::test]
@@ -351,7 +339,7 @@ async fn a_depleted_home_takes_each_answer_the_table_lists_for_one_and_no_other(
     // What takes authority away, and nothing else: a denial or a
     // cancellation from everywhere, and a signature for a change that only
     // does that.
-    assert_eq!(taken.len(), 7 * 3 + 1);
+    assert_eq!(taken.len(), 6 * 3 + 1);
 }
 
 /// A card that was settled, used, withdrawn or that expired takes no verdict
@@ -360,7 +348,7 @@ async fn a_depleted_home_takes_each_answer_the_table_lists_for_one_and_no_other(
 #[tokio::test]
 async fn a_card_that_waits_for_nobody_or_for_another_is_answered_from_nowhere() {
     let at_home = Answering::new().await;
-    let (home, sanctum) = (&at_home.apps.home, &at_home.apps.home.sanctum);
+    let (home, sanctum) = (&at_home.home, &at_home.home.sanctum);
     let line = (Asked::Line, false);
     let settled = at_home.raises(line, 1).await;
     answer(home.says(&at_home.me, settled, "deny").await);
@@ -368,13 +356,13 @@ async fn a_card_that_waits_for_nobody_or_for_another_is_answered_from_nowhere() 
     answer(home.says(&at_home.me, spent, "allow_once").await);
     let run = RunId::mint(1, [1; 10]);
     let used = http(run, person_of(&at_home.me), 2, "code 2");
+    let by = used.by;
     assert!(matches!(home.checks(used).await, Checked::Allowed(_)));
     let expired = at_home.raises((Asked::FreshConfirmation, false), 3).await;
-    let withdrawn = at_home.raises((Asked::FrameRequest, false), 4).await;
-    let (frames, frame) = (sanctum.frames(), at_home.frame);
-    let session = at_home.me.session().unwrap().clone();
-    let closes = move |tx: &arca::WriteTx<'_>| frames.revoke(tx, &session, frame);
-    sanctum.store().write(Lane::Normal, closes).await.unwrap();
+    let withdrawn = at_home.raises((Asked::Ask, false), 4).await;
+    let cards = sanctum.cards();
+    let ends = move |tx: &arca::WriteTx<'_>| cards.withdraw(tx, by, Withdrawal::AskerEnded);
+    sanctum.store().write(Lane::Normal, ends).await.unwrap();
     home.clock.advance_ms(6 * MINUTE_MS);
     home.waiting(&at_home.me).await;
 
@@ -388,7 +376,7 @@ async fn a_card_that_waits_for_nobody_or_for_another_is_answered_from_nowhere() 
         ("settled", Some(Asked::Line), settled, &over),
         ("spent", Some(Asked::Line), spent, &over),
         ("expired", Some(Asked::FreshConfirmation), expired, &over),
-        ("withdrawn", Some(Asked::FrameRequest), withdrawn, &over),
+        ("withdrawn", Some(Asked::Ask), withdrawn, &over),
         ("open", None, theirs, &not_there),
         ("", None, CardId::mint(9, [9; 10]), &not_there),
     ] {
@@ -435,7 +423,7 @@ async fn a_card_that_waits_for_nobody_or_for_another_is_answered_from_nowhere() 
 #[tokio::test]
 async fn a_device_answers_as_its_persons_session_does() {
     let at_home = Answering::new().await;
-    let home = &at_home.apps.home;
+    let home = &at_home.home;
     let device = testing::by_device(person_of(&at_home.me));
     let mut number = 0;
     for of in RAISED {
@@ -449,5 +437,5 @@ async fn a_device_answers_as_its_persons_session_does() {
             assert_eq!(testing::card_state(&home.sanctum, card).await, "settled");
         }
     }
-    assert_eq!(number, 3 * 3 + 2 + 2 + 2 + 1);
+    assert_eq!(number, 3 * 3 + 2 + 2 + 1);
 }

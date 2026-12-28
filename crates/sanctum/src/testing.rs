@@ -29,9 +29,9 @@ use prima::teller::{
     MAX_DATA_BYTES, Sealed, WireRefusal,
 };
 use prima::{
-    AthanorId, CardId, Catalog, Class, EntryId, EntryRef, FrameId, GateRejection, Generation,
-    Ingress, OpDecl, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, ScopeSet,
-    SessionId, ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
+    AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress,
+    OpDecl, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, ScopeSet, SessionId,
+    ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
 };
 
 use crate::cards::{
@@ -43,7 +43,6 @@ use crate::custody::{
     Reader, Reply, Rest, SOCKET_OVER, Said,
 };
 use crate::events::StandingChange;
-use crate::frame_requests::FrameCalls;
 use crate::gate::{
     Admission, Basis, Caller, Decided, Ended, Execution, Found, Going, IDEMPOTENCY_RETENTION_MS,
     Judge, KEY_TAKEN, Met, NOT_KNOWN, Named, PersonCaller, RawCall, Reach, RecordId, Recorded,
@@ -52,8 +51,8 @@ use crate::gate::{
 use crate::live::Live;
 use crate::people::Freshness;
 use crate::ports::{
-    Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Logged,
-    Place, Ports, Subscribe, ToolFacts, ToolProxy,
+    Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, Handlers, Logged, Place,
+    Ports, Subscribe, ToolFacts, ToolProxy,
 };
 use crate::rows::{AthanorState, StandingState};
 use crate::source::{Items, Source};
@@ -68,10 +67,10 @@ mod conformance;
 mod consumers;
 mod devices;
 mod flow;
-mod frames;
 mod rates;
 mod reactions;
 mod restore;
+mod seats;
 mod shares;
 mod standings;
 mod threads;
@@ -83,8 +82,7 @@ pub(crate) use restore::a_card;
 pub use restore::{Filled, beneath, fill};
 pub use standings::{StandingFacts, standing, stores, suspend_all};
 pub use threads::{
-    KeptThread, account, by_device, cap, closed_pairs, erasing, frame_in, kept_threads, neighbour,
-    unseated,
+    KeptThread, account, by_device, cap, closed_pairs, erasing, kept_threads, neighbour, unseated,
 };
 
 pub use cards::{
@@ -95,8 +93,8 @@ pub use conformance::{CODE, Decision, Made, card_state, decisions, last_decision
 pub use devices::{connected, has_device};
 
 pub use consumers::{entry_changed, sealed, shown_to, work_ended};
-pub use frames::{FrameEnd, closes, frames_end, known, shares_tincture, sits};
 pub use rates::unhurried;
+pub use seats::{closes, known, sits};
 pub use shares::{lend, let_in, resident, seat, unseat};
 pub use vault::store;
 
@@ -173,7 +171,6 @@ pub fn signed_in(person: PersonId) -> (PersonCaller, Canceller) {
         ingress: Ingress::Loopback,
         session: Some(session),
         device: None,
-        frame: None,
     };
     (caller, canceller)
 }
@@ -1167,14 +1164,8 @@ pub async fn stop(sanctum: &Sanctum, standing: StandingId, for_good: bool) {
     stopped.await.expect("the standing's row is written");
 }
 
-/// Hands Sanctum's own consumer the next record it is owed.
-pub async fn react(sanctum: &Sanctum) -> Result<Delivery, arca::StoreError> {
-    let consumer = Arc::new(FrameCalls::of(sanctum));
-    sanctum.core.store.deliver(&consumer).await
-}
-
-/// Hands the consumer that erases what is being erased the next record it
-/// is owed.
+/// Hands the consumer that erases what is being erased the next record it is
+/// owed.
 pub async fn erase(sanctum: &Sanctum) -> Result<Delivery, arca::StoreError> {
     let consumer = Arc::new(crate::purge::Purge {
         core: sanctum.core.clone(),
@@ -1383,14 +1374,6 @@ impl EntryFacts for Nothing {
         _rows: &arca::AthanorRead<'_, '_>,
         _entry: &EntryRef,
     ) -> Result<Option<Digest>, Refusal> {
-        Ok(None)
-    }
-
-    fn frame(
-        &self,
-        _rows: &arca::AthanorRead<'_, '_>,
-        _entry: &EntryRef,
-    ) -> Result<Option<FrameFacts>, Refusal> {
         Ok(None)
     }
 }

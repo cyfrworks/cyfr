@@ -10,7 +10,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use emissary::Emissary;
-use opus::testkit::Scripted;
 use prima::chat::{
     BridgeCx, BridgeError, BridgeRequest, ChatBridge, Credential, Delivered, Inbound, InboundSink,
     Need, Outbound, Platform, Press, Pushed, RawPush, Said, Signed, Transport,
@@ -259,7 +258,7 @@ impl Chats {
         }));
         let custody = script(FakeCustody::default().answers(sealed()));
         let bridges: Vec<Box<dyn ChatBridge>> = vec![Box::new(platforms.clone())];
-        let house = House::with(Scripted::default(), custody, bridges);
+        let house = House::with(custody, bridges);
         let cookie = house.alice().await;
         let carries = carries(&house.emissary);
         let chats = Self {
@@ -407,7 +406,6 @@ impl Chats {
     pub fn opens_again(&mut self) {
         let emissary = Arc::new(Emissary::new(
             self.house.sanctum.clone(),
-            self.house.compendium.clone(),
             self.house.opus.clone(),
             vec![Box::new(self.platforms.clone())],
             Arc::new(crate::support::Spawned::default()),

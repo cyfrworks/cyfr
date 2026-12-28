@@ -158,8 +158,6 @@ ids! {
     ThreadCardId = "tcd";
     /// A key, schedule, webhook, feed or channel that acts for its person.
     StandingId = "std";
-    /// One open frame.
-    FrameId = "frm";
     /// One signed-in session of a person's browser.
     SessionId = "ses";
     /// One opening of the home.
@@ -421,7 +419,6 @@ mod tests {
             CardId,
             ThreadCardId,
             StandingId,
-            FrameId,
             SessionId,
             Activation,
             RestoreId,

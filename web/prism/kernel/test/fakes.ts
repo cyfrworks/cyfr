@@ -75,7 +75,6 @@ export interface Told {
   ready: Ready[];
   revoked: string[];
   connected: boolean[];
-  frames: [string, unknown][];
   /** What was posted to the door for a call, and how it answers: at first it is not reached. */
   posted: [path: string, body: string, headers: Record<string, string>][];
   door: Posted | undefined;
@@ -85,12 +84,11 @@ export interface Told {
 export function wired(random = () => 1): { sync: Sync; home: FakeHome; clock: FakeClock; told: Told } {
   const home = new FakeHome();
   const clock = new FakeClock();
-  const told: Told = { ready: [], revoked: [], connected: [], frames: [], posted: [], door: undefined };
+  const told: Told = { ready: [], revoked: [], connected: [], posted: [], door: undefined };
   const hooks: Hooks = {
     ready: (ready) => void told.ready.push(ready),
     revoke: (reason) => void told.revoked.push(reason),
     connected: (is) => void told.connected.push(is),
-    frame: (frameId, msg) => void told.frames.push([frameId, msg]),
     post: async (...posted) => (told.posted.push(posted), told.door),
   };
   return { sync: new Sync(home.dial, hooks, clock, random), home, clock, told };
@@ -227,6 +225,8 @@ export class FakeElement {
     const listeners = this.#listeners.get(type) ?? [];
     this.#listeners.set(type, listeners.filter(({ once }) => !once));
     for (const { run } of listeners) run(event);
+    const handler = (this as unknown as Record<string, unknown>)[`on${type}`];
+    if (typeof handler === "function") handler.call(this, event);
     return event;
   }
 

@@ -6,11 +6,10 @@
 
 use aqua_core::{
     Board, BrainEnd, BrainRequest, CANVAS_APPLY, CANVAS_READ, CallId, CardEdit, CardOf, CardsSpec,
-    Decision, Delta, EndReason, FrameTarget, Inside, MAX_MESSAGE_CHARS, MAX_RESULT_BYTES, Message,
-    NewMessage, OwnThreadKind, PUT_CARDS, PendingCall, Phase, Picture, Place, Pointed, SAY_ALOUD,
-    ScheduleNote, Settlement, StateKey, StepRecord, StopReason, TimerId, ToolCall, ToolList,
-    ToolOutcome, Transcript, TurnBudget, TurnEvent, TurnState, WRITE_FRAME_STATE, WaitFor,
-    Widening, step,
+    Decision, Delta, EndReason, Inside, MAX_MESSAGE_CHARS, MAX_RESULT_BYTES, Message, NewMessage,
+    OwnThreadKind, PUT_CARDS, PendingCall, Phase, Picture, Place, Pointed, SAY_ALOUD, ScheduleNote,
+    Settlement, StepRecord, StopReason, TimerId, ToolCall, ToolList, ToolOutcome, Transcript,
+    TurnBudget, TurnEvent, TurnState, WaitFor, Widening, step,
 };
 use prima::canvas::{PartName, Pick, Pointing};
 use prima::digest::Digest;
@@ -25,7 +24,7 @@ use proptest::prelude::*;
 const WHY: Refusal = Refusal::new(Class::Unavailable, Reason::new("test"), "Not now.");
 const STOP: TurnEvent = TurnEvent::Stop(StopReason::Person);
 const SAID: &str = r#"{"body":"Hello, all."}"#;
-const WRITTEN: &str = r#"{"key":"board","value":{"n":1},"at_revision":2,"beside":true}"#;
+const PLACED: &str = r#"{"cards":[{"card_kind":"poll","title":"Tea?"}],"beside":true}"#;
 
 fn person(body: &str) -> Message {
     Message::Person {
@@ -131,14 +130,7 @@ fn fired() -> TurnEvent {
 }
 
 fn idle() -> TurnState {
-    let offered = [
-        "run.start",
-        CANVAS_READ,
-        CANVAS_APPLY,
-        SAY_ALOUD,
-        PUT_CARDS,
-        WRITE_FRAME_STATE,
-    ];
+    let offered = ["run.start", CANVAS_READ, CANVAS_APPLY, SAY_ALOUD, PUT_CARDS];
     TurnState {
         phase: Phase::Idle,
         thread: thread(),
@@ -205,7 +197,6 @@ enum Did {
     Post,
     Say,
     Place,
-    Write,
     AskScope,
     Wait,
     End(EndReason),
@@ -218,7 +209,6 @@ fn did(decision: &Decision) -> Did {
         Decision::PostMessage(_) => Did::Post,
         Decision::SayAloud { .. } => Did::Say,
         Decision::PutCards(_) => Did::Place,
-        Decision::WriteFrameState { .. } => Did::Write,
         Decision::RequestScopeCard(_) => Did::AskScope,
         Decision::Wait(_) => Did::Wait,
         Decision::EndTurn(why) => Did::End(why.clone()),
@@ -234,17 +224,6 @@ fn ended(why: EndReason) -> (Phase, Vec<Did>) {
 #[test]
 fn a_turn_goes_from_each_place_where_the_table_says() {
     let hi = || TurnEvent::UserMessage(person("Hi"));
-    let conflict = TurnEvent::FrameStateConflict {
-        call: id("c1"),
-        current: Document::parse(r#"{"n":2}"#).unwrap(),
-        revision: Revision(3),
-        read: ScopeSet::new(),
-    };
-    let wrote = TurnEvent::FrameStateWritten {
-        call: id("c1"),
-        revision: Revision(3),
-    };
-    let writes = || asks("c1", WRITE_FRAME_STATE, WRITTEN);
     type Row = (&'static str, TurnState, TurnEvent, Phase, Vec<Did>);
     let rows: Vec<Row> = vec![
         (
@@ -287,13 +266,6 @@ fn a_turn_goes_from_each_place_where_the_table_says() {
             vec![Did::Place],
         ),
         (
-            "a write of a page's state",
-            asked(),
-            TurnEvent::BrainToolCall(writes()),
-            Phase::AwaitTool,
-            vec![Did::Write],
-        ),
-        (
             "an answer",
             asked(),
             said("Hello."),
@@ -327,20 +299,6 @@ fn a_turn_goes_from_each_place_where_the_table_says() {
             raised("c1", 1),
             Phase::AwaitCard,
             vec![Did::Wait],
-        ),
-        (
-            "a page's state is written",
-            calling(writes()),
-            wrote,
-            Phase::AwaitBrain,
-            vec![Did::CallBrain],
-        ),
-        (
-            "a page's state was written by another first",
-            calling(writes()),
-            conflict,
-            Phase::AwaitBrain,
-            vec![Did::CallBrain],
         ),
         (
             "a call is allowed",
@@ -748,22 +706,14 @@ fn what_is_said_aloud_goes_where_the_turn_was_asked_beside_and_nowhere_else() {
         line,
     };
     assert_eq!(decided, [aloud]);
-    let write = asks("c2", WRITE_FRAME_STATE, WRITTEN);
-    let (_, decided) = step(&asked(), TurnEvent::BrainToolCall(write));
-    let [
-        Decision::WriteFrameState {
-            target,
-            key,
-            at_revision,
-            ..
-        },
-    ] = &decided[..]
-    else {
+    let puts = asks("c2", PUT_CARDS, PLACED);
+    let (_, decided) = step(&asked(), TurnEvent::BrainToolCall(puts));
+    let [Decision::PutCards(spec)] = &decided[..] else {
         panic!("{decided:?}")
     };
-    let expected = (FrameTarget(Place::Beside(beside())), Revision(2));
-    assert_eq!((*target, *at_revision), expected);
-    assert_eq!(*key, StateKey("board".to_owned()));
+    let place = Place::Beside(beside());
+    assert_eq!((&spec.call, spec.place), (&id("c2"), place));
+    assert_eq!(spec.cards[0].title.as_deref(), Some("Tea?"));
 }
 
 /// A turn has read what a card was raised from before it waits at it, or
@@ -875,38 +825,6 @@ fn what_a_brain_drew_on_to_answer_is_read_by_its_turn() {
     let (state, decided) = step(&idle(), TurnEvent::BrainDrew(scope(2)));
     assert!(decided.is_empty());
     assert_eq!(state.read_scopes, scope(1));
-}
-
-#[test]
-fn a_conflict_tells_the_brain_what_stands() {
-    let write = asks("c1", WRITE_FRAME_STATE, WRITTEN);
-    let conflict = TurnEvent::FrameStateConflict {
-        call: id("c1"),
-        current: Document::parse(r#"{"n":2}"#).unwrap(),
-        revision: Revision(3),
-        read: scope(2),
-    };
-    let (state, _) = step(&calling(write), conflict);
-    // Whoever is told what stands has read what that was written from.
-    assert!(state.read_scopes.iter().any(|it| scope(2).contains(it)));
-    let Some(Message::Tool {
-        outcome: ToolOutcome::Done(told),
-        ..
-    }) = state.transcript.0.last()
-    else {
-        panic!("it is told")
-    };
-    let stands = told.value().get("conflict").unwrap();
-    assert_eq!(stands.get("revision").unwrap().as_integer(), Some(3));
-    assert_eq!(
-        stands
-            .get("current")
-            .unwrap()
-            .get("n")
-            .unwrap()
-            .as_integer(),
-        Some(2)
-    );
 }
 
 #[test]
@@ -1272,16 +1190,9 @@ fn nothing_a_brain_wrote_is_printed() {
                 choices: Some(vec![text()]),
                 inside: Inside::Keep,
                 after: None,
-                params: Some(answer.clone()),
+                params: Some(answer),
             }],
         }),
-        Decision::WriteFrameState {
-            call: named(),
-            target: FrameTarget(Place::Own),
-            key: StateKey(text()),
-            value: answer,
-            at_revision: Revision(1),
-        },
     ];
     for printed in [
         format!("{state:?}{state:#?}"),
@@ -1307,15 +1218,11 @@ fn any_event() -> impl Strategy<Value = TurnEvent> {
             Just(("nothing", "{}")),
             Just((SAY_ALOUD, SAID)),
             Just((SAY_ALOUD, "{}")),
-            Just((
-                PUT_CARDS,
-                r#"{"cards":[{"card_kind":"poll","title":"Tea?"}],"beside":true}"#
-            )),
+            Just((PUT_CARDS, PLACED)),
             Just((
                 PUT_CARDS,
                 r#"{"cards":[{"card_kind":"poll","title":"Tea?"}]}"#
             )),
-            Just((WRITE_FRAME_STATE, WRITTEN)),
             Just((CANVAS_READ, "{}")),
             Just((CANVAS_APPLY, r#"{"base":0,"beside":true}"#)),
             Just((CANVAS_APPLY, r#"{"base":0,"thread":"x"}"#)),
@@ -1350,22 +1257,12 @@ fn any_event() -> impl Strategy<Value = TurnEvent> {
         3 => (name.clone(), 1..3u8).prop_map(|(name, n)| raised(name, n)),
         1 => (name.clone(), outcome).prop_map(|(name, outcome)| settled(name, outcome)),
         1 => (name.clone(), 1..4u8).prop_map(|(name, read)| came(name, scope(read))),
-        1 => name.clone().prop_map(held),
+        1 => name.prop_map(held),
     ];
     let others = prop_oneof![
         Just(TurnEvent::UserMessage(person("Hi"))),
         Just(fired()),
         Just(TurnEvent::BrainDelta(Delta("Hel".to_owned()))),
-        name.clone().prop_map(|name| TurnEvent::FrameStateWritten {
-            call: id(name),
-            revision: Revision(3),
-        }),
-        name.prop_map(|name| TurnEvent::FrameStateConflict {
-            call: id(name),
-            current: Document::parse("null").unwrap(),
-            revision: Revision(3),
-            read: scope(3),
-        }),
         (1..4u8).prop_map(|read| TurnEvent::BrainDrew(scope(read))),
         proptest::collection::vec(step_of, 0..3).prop_map(TurnEvent::Recovered),
     ];
@@ -1418,7 +1315,7 @@ fn of_a_canvas(decision: &Decision) -> Option<String> {
 
 /// Whether `decision` writes where others read for the call `call`.
 fn is_write_of(decision: &Decision, call: &CallId) -> bool {
-    let aloud = matches!(did(decision), Did::Say | Did::Place | Did::Write);
+    let aloud = matches!(did(decision), Did::Say | Did::Place);
     aloud && decision.call() == Some(call)
 }
 

@@ -39,7 +39,7 @@
     },
     {
       "name": "DeviceUnlock",
-      "routes": ["GET /auth/device/complete", "POST /auth/device/complete"],
+      "routes": ["POST /auth/device/complete"],
       "served_by": "emissary",
       "decided_by": "A one-use ticket a device was issued over its channel, good at the address the device reached this home at.",
       "origin": "browser",
@@ -51,14 +51,6 @@
       "served_by": "emissary",
       "decided_by": "A device's certificate and its proof of its key for the connection, or a first device's hello: its key, its signature over this home's challenge and what admits its account.",
       "origin": "machine",
-      "ingress": null
-    },
-    {
-      "name": "FrameAssets",
-      "routes": ["GET /_t/<frame_id>/*"],
-      "served_by": "emissary",
-      "decided_by": "The frame's live row, for that frame's own files. Cookies are not read.",
-      "origin": null,
       "ingress": null
     },
     {

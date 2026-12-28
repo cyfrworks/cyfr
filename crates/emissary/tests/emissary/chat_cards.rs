@@ -170,7 +170,7 @@ async fn no_card_above_a_chats_ceiling_is_allowed_from_it() {
     chats.may_allow(channel, true).await;
     let operation = |name: &'static str| LineKind::Operation {
         operation: OpName::declared(name),
-        on: "r:local.weather".to_owned(),
+        on: "std_01a09fee-07cc-791f-a598-e7f90608c9e2".to_owned(),
         entry: None,
         registry: None,
     };
@@ -180,8 +180,8 @@ async fn no_card_above_a_chats_ceiling_is_allowed_from_it() {
             action: StorageAction::Delete,
             declared: "data/notes/".to_owned(),
         },
-        operation("entry.remove"),
-        operation("entry.publish"),
+        operation("feed.delete"),
+        operation("schedule.delete"),
     ] {
         let asked = format!("{kind:?}");
         let card = chats.house.turn_asks(&chats.cookie, kind).await;

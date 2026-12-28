@@ -3,17 +3,14 @@
 
 //! The frames of `/sync` (`contracts/vectors/sync_wire.json`), each one JSON
 //! object whose `t` says what it is: a kernel's calls and their answers
-//! (`contracts/vectors/rejection.json`), its streams with their credit and
-//! cursors, and what passes between a home and an open tincture's frame.
+//! (`contracts/vectors/rejection.json`), and its streams with their credit
+//! and cursors.
 
 use arca::WallTime;
-use prima::confirm::Reference;
-use prima::json::{Value, object};
-
-use prima::{Activation, CardId, FrameId, GateRejection, OpName, PersonId, Seq, SessionId};
+use prima::{Activation, CardId, GateRejection, OpName, Seq, SessionId};
 use sanctum::{Outcome, RawCall, Session};
-use serde::de::{Error as _, IgnoredAny};
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 use crate::{Release, kernel};
@@ -136,15 +133,14 @@ impl std::fmt::Debug for Call {
 }
 
 impl Call {
-    /// The call of the Gate this is, made in `frame` where a frame made it,
-    /// or none when it names what is no operation's name.
-    pub fn into_raw(self, frame: Option<FrameId>) -> Option<(OpName, RawCall)> {
+    /// The call of the Gate this is, or none when it names what is no
+    /// operation's name.
+    pub fn into_raw(self) -> Option<(OpName, RawCall)> {
         let CallTag::Call = self.t;
         let raw = RawCall {
             args: self.args.into(),
             idem: Some(self.idem),
             confirmation: self.confirmation,
-            frame,
         };
         Some((OpName::parse(&self.op)?, raw))
     }
@@ -253,17 +249,6 @@ pub struct Credit {
     pub n: u32,
 }
 
-/// What an open tincture's frame says, as its kernel carries it. The frame's
-/// own row says whose it is, and nothing here does.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Framed {
-    #[serde(rename = "t")]
-    _t: IgnoredAny,
-    pub frame_id: FrameId,
-    pub msg: Box<RawValue>,
-}
-
 /// One frame of a kernel's.
 pub enum Said {
     Hello(Hello),
@@ -271,7 +256,6 @@ pub enum Said {
     Sub(Sub),
     Unsub(Unsub),
     Credit(Credit),
-    Frame(Framed),
     Pong,
 }
 
@@ -304,266 +288,11 @@ impl Said {
             "sub" => Self::Sub(serde_json::from_str(text).ok()?),
             "unsub" => Self::Unsub(serde_json::from_str(text).ok()?),
             "credit" => Self::Credit(serde_json::from_str(text).ok()?),
-            "frame" => Self::Frame(serde_json::from_str(text).ok()?),
             "pong" => serde_json::from_str::<Bare>(text)
                 .map(|_| Self::Pong)
                 .ok()?,
             _ => return None,
         })
-    }
-}
-
-/// A run a tincture asks for: a function of a reagent its release names.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Invoke {
-    #[serde(rename = "t")]
-    _t: IgnoredAny,
-    /// The frame's own number for it.
-    pub id: u64,
-    #[serde(rename = "ref")]
-    pub reagent: String,
-    #[serde(rename = "fn")]
-    pub function: String,
-    pub args: Box<RawValue>,
-}
-
-/// Something an app asks its person to have done as them: one operation,
-/// with exactly these arguments.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Request {
-    #[serde(rename = "t")]
-    _t: IgnoredAny,
-    /// The frame's own number for it.
-    pub id: u64,
-    pub operation: String,
-    pub args: Box<RawValue>,
-}
-
-/// What a frame says to the others that are open on what it is open on. It
-/// is passed on and kept nowhere.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Tell {
-    #[serde(rename = "t")]
-    _t: IgnoredAny,
-    pub value: Box<RawValue>,
-}
-
-/// A stream a frame reads from here on, under the number it asks with. Null
-/// is of nothing in particular.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Reads {
-    #[serde(rename = "t")]
-    _t: IgnoredAny,
-    pub id: u64,
-    pub stream: String,
-    pub subject: Option<String>,
-}
-
-/// A stream a frame reads no more.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Leaves {
-    #[serde(rename = "t")]
-    _t: IgnoredAny,
-    pub id: u64,
-}
-
-/// One key of what a frame's page keeps, at the revision the page read.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Put {
-    #[serde(rename = "t")]
-    _t: IgnoredAny,
-    pub id: u64,
-    pub key: String,
-    /// Null removes the key.
-    pub value: Box<RawValue>,
-    pub base: u64,
-    /// Whether the page says it to its person's Aqua.
-    pub send: bool,
-}
-
-/// How its person likes a canvas, at the revision the page holds.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Likes {
-    #[serde(rename = "t")]
-    _t: IgnoredAny,
-    pub id: u64,
-    pub document: Box<RawValue>,
-    pub base: u64,
-}
-
-/// What a canvas does with cards of its thread: all of it, or nothing.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Cards {
-    #[serde(rename = "t")]
-    _t: IgnoredAny,
-    pub id: u64,
-    pub acts: Vec<Act>,
-}
-
-/// One act on one card, as a page spells it: by `act`, with what that act
-/// says beside it. Written, it is the case the catalog has of it. What it
-/// says of a card is that card's owner's to judge.
-#[derive(Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Act {
-    Answer(Answered),
-    Dismiss(Dismissed),
-    Change(Changed),
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Answered {
-    #[serde(rename = "act", skip_serializing)]
-    _act: IgnoredAny,
-    card: String,
-    question: String,
-    #[serde(
-        default,
-        deserialize_with = "prima::op::present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    picked: Option<Vec<u64>>,
-    #[serde(
-        default,
-        deserialize_with = "prima::op::present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    words: Option<String>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Dismissed {
-    #[serde(rename = "act", skip_serializing)]
-    _act: IgnoredAny,
-    card: String,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Changed {
-    #[serde(rename = "act", skip_serializing)]
-    _act: IgnoredAny,
-    card: String,
-    pub set: Edit,
-    base: u64,
-}
-
-/// What a page sets of a card. What it keeps on it is any JSON, which goes as
-/// its text.
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Edit {
-    #[serde(
-        default,
-        deserialize_with = "prima::op::present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub title: Option<String>,
-    #[serde(
-        default,
-        deserialize_with = "prima::op::present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub text: Option<String>,
-    #[serde(
-        default,
-        deserialize_with = "prima::op::present",
-        serialize_with = "as_text",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub params: Option<Box<RawValue>>,
-}
-
-fn as_text<S: Serializer>(value: &Option<Box<RawValue>>, to: S) -> Result<S::Ok, S::Error> {
-    to.serialize_str(value.as_ref().map_or("null", |value| value.get()))
-}
-
-impl<'de> Deserialize<'de> for Act {
-    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        struct Named {
-            act: String,
-        }
-        let raw = Box::<RawValue>::deserialize(from)?;
-        let read = |text: &str| {
-            let Named { act } = serde_json::from_str(text)?;
-            Ok(match act.as_str() {
-                "answer" => Self::Answer(serde_json::from_str(text)?),
-                "dismiss" => Self::Dismiss(serde_json::from_str(text)?),
-                "change" => Self::Change(serde_json::from_str(text)?),
-                _ => return Err(serde::de::Error::custom("no act on a card")),
-            })
-        };
-        read(raw.get()).map_err(|why: serde_json::Error| D::Error::custom(why))
-    }
-}
-
-/// A link of a card, as its page read the card at `revision`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct OpensLink {
-    #[serde(rename = "t")]
-    _t: IgnoredAny,
-    pub id: u64,
-    pub card: String,
-    pub revision: u64,
-    pub url: String,
-}
-
-/// What a frame's message asks.
-pub enum FromFrame {
-    Invoke(Invoke),
-    Request(Request),
-    Tell(Tell),
-    Reads(Reads),
-    Leaves(Leaves),
-    Put(Put),
-    Likes(Likes),
-    Cards(Cards),
-    OpensLink(OpensLink),
-    /// Its kernel closed it.
-    Close,
-}
-
-impl FromFrame {
-    pub fn read(msg: &RawValue) -> Option<Self> {
-        match kind(msg.get())?.as_str() {
-            "invoke" => serde_json::from_str(msg.get()).ok().map(Self::Invoke),
-            "request" => serde_json::from_str(msg.get()).ok().map(Self::Request),
-            "tell" => serde_json::from_str(msg.get()).ok().map(Self::Tell),
-            "sub" => serde_json::from_str(msg.get()).ok().map(Self::Reads),
-            "unsub" => serde_json::from_str(msg.get()).ok().map(Self::Leaves),
-            "put" => serde_json::from_str(msg.get()).ok().map(Self::Put),
-            "prefs" => serde_json::from_str(msg.get()).ok().map(Self::Likes),
-            "card" => serde_json::from_str(msg.get()).ok().map(Self::Cards),
-            "open_link" => serde_json::from_str(msg.get()).ok().map(Self::OpensLink),
-            "close" => Some(Self::Close),
-            _ => None,
-        }
-    }
-
-    /// The frame's own number for what it asks, if it waits for an answer.
-    pub fn id(&self) -> Option<u64> {
-        match self {
-            Self::Invoke(asked) => Some(asked.id),
-            Self::Request(asked) => Some(asked.id),
-            Self::Reads(asked) => Some(asked.id),
-            Self::Put(asked) => Some(asked.id),
-            Self::Likes(asked) => Some(asked.id),
-            Self::Cards(asked) => Some(asked.id),
-            Self::OpensLink(asked) => Some(asked.id),
-            Self::Leaves(_) | Self::Tell(_) | Self::Close => None,
-        }
     }
 }
 
@@ -607,152 +336,6 @@ pub fn revoke(reason: &str) -> String {
 
 pub const PING: &str = r#"{"t":"ping"}"#;
 
-/// What a frame hears: of the run or the stream its message `id` began, of
-/// what became of what that message asked for, and what another frame told.
-/// Its kernel alone hears that it is closed.
-#[derive(Serialize)]
-#[serde(tag = "t", rename_all = "snake_case")]
-enum ToFrame<'a> {
-    Event {
-        id: u64,
-        event: &'a RawValue,
-    },
-    Result {
-        id: u64,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        ok: Option<&'a RawValue>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        refusal: Option<&'a GateRejection>,
-    },
-    Told {
-        value: &'a RawValue,
-        from: PersonId,
-        at: &'a str,
-        revision: u64,
-    },
-    Closed,
-}
-
-fn to_frame(frame_id: FrameId, msg: &ToFrame<'_>) -> String {
-    #[derive(Serialize)]
-    #[serde(tag = "t", rename = "frame")]
-    struct Frame<'a> {
-        frame_id: FrameId,
-        msg: &'a ToFrame<'a>,
-    }
-    written(&Frame { frame_id, msg })
-}
-
-/// `value` as text that is JSON already.
-fn raw(value: &Value) -> Box<RawValue> {
-    let text = RawValue::from_string(prima::json::write(value));
-    text.unwrap_or_else(|_| RawValue::NULL.to_owned())
-}
-
-/// Something the run said.
-pub fn frame_event(frame: FrameId, id: u64, event: &Value) -> String {
-    let event = &raw(event);
-    to_frame(frame, &ToFrame::Event { id, event })
-}
-
-/// What the run came to: what its function returned, or why it did not.
-pub fn frame_result(frame: FrameId, id: u64, came: &Result<Value, GateRejection>) -> String {
-    let returned = came.as_ref().ok().map(raw);
-    let (ok, refusal) = (returned.as_deref(), came.as_ref().err());
-    to_frame(frame, &ToFrame::Result { id, ok, refusal })
-}
-
-/// What became of what a frame asked its person for: that it was approved
-/// and done, or that it was not approved. What the operation answered is
-/// its person's, and is never said here.
-pub fn frame_decided(frame: FrameId, id: u64, approved: bool) -> String {
-    let decided = if approved {
-        r#"{"approved":{}}"#
-    } else {
-        r#"{"cancelled":{}}"#
-    };
-    let decided = RawValue::from_string(decided.to_owned());
-    let decided = decided.unwrap_or_else(|_| RawValue::NULL.to_owned());
-    let ok = Some(&*decided);
-    to_frame(
-        frame,
-        &ToFrame::Result {
-            id,
-            ok,
-            refusal: None,
-        },
-    )
-}
-
-/// The person of a frame is asked for what its message `id` wants done.
-/// `request` names the card, and is nothing by which it is answered.
-pub fn frame_requested(frame: FrameId, id: u64, request: Reference) -> String {
-    let event = object([("requested", (*request.to_string()).into())]);
-    frame_event(frame, id, &event)
-}
-
-/// What becomes of a stream a frame reads, each as one event of the message
-/// that asked for it.
-pub enum Streamed<'a> {
-    /// It is read from here on, and what there is of it follows.
-    Subscribed,
-    Item {
-        stream: &'a str,
-        data: Value,
-    },
-    /// That was all there is of it by now.
-    Snapshot {
-        at: &'a str,
-        revision: u64,
-    },
-    /// What was heard of it is not how it stands: all there is follows.
-    Resync,
-}
-
-pub fn frame_streamed(frame: FrameId, id: u64, streamed: Streamed<'_>) -> String {
-    let event = match streamed {
-        Streamed::Subscribed => object([("type", "subscribed".into())]),
-        Streamed::Item { stream, data } => object([
-            ("type", "event".into()),
-            ("stream", stream.into()),
-            ("subject", Value::Null),
-            ("id", Value::Null),
-            ("data", data),
-        ]),
-        Streamed::Snapshot { at, revision } => object([
-            ("type", "snapshot".into()),
-            ("at", at.into()),
-            ("revision", revision.into()),
-        ]),
-        Streamed::Resync => object([("type", "resync".into())]),
-    };
-    frame_event(frame, id, &event)
-}
-
-/// What another frame told the ones open beside it: whose frame it was, and
-/// when. `revision` rises with each that is told in this opening.
-pub fn frame_told(
-    frame: FrameId,
-    value: &RawValue,
-    from: PersonId,
-    at: &str,
-    revision: u64,
-) -> String {
-    let told = ToFrame::Told {
-        value,
-        from,
-        at,
-        revision,
-    };
-    to_frame(frame, &told)
-}
-
-/// The frame has ended, by whatever its right stood on: its kernel takes it
-/// away.
-pub fn frame_closed(frame: FrameId) -> String {
-    to_frame(frame, &ToFrame::Closed)
-}
-
 impl Ready {
     pub fn write(&self) -> String {
         written(self)
@@ -792,7 +375,7 @@ mod tests {
             let call: Call = serde_json::from_str(text(&case["frame"])).unwrap();
             assert_eq!(serde_json::to_string(&call).unwrap(), text(&case["frame"]));
             assert_eq!(call.id, integer(&case["id"]));
-            let (name, raw) = call.into_raw(None).unwrap();
+            let (name, raw) = call.into_raw().unwrap();
             assert_eq!(name.as_str(), text(&case["op"]));
             assert_eq!(raw.args.get(), text(&case["args"]));
             assert_eq!(raw.idem.as_deref(), case["idem"].as_str());
@@ -868,9 +451,6 @@ mod tests {
             Said::Call(call) => json!({
                 "id": call.id, "op": call.op, "args": call.args.get(), "idem": call.idem,
                 "confirmation": call.confirmation,
-            }),
-            Said::Frame(framed) => json!({
-                "frame_id": framed.frame_id, "msg": framed.msg.get(),
             }),
             Said::Pong => json!({}),
         }
@@ -969,7 +549,6 @@ mod tests {
     fn a_home_writes_each_frame_as_the_wire_has_it() {
         let vectors = own_vectors("sync_wire");
         let raw = |text: &str| RawValue::from_string(text.to_owned()).unwrap();
-        let value = |text: &str| prima::json::read(text.as_bytes()).unwrap();
         for case in vectors.cases("home") {
             let (frame, reads) = (text(&case["frame"]), &case["reads"]);
             let id = || integer(&reads["id"]);
@@ -990,19 +569,6 @@ mod tests {
                         None => Err(serde_json::from_value(reads["refusal"].clone()).unwrap()),
                     };
                     Ret::of(id(), outcome).write()
-                }
-                "frame" => {
-                    let frame = FrameId::parse(text(&reads["frame_id"])).unwrap();
-                    let msg: serde_json::Value = serde_json::from_str(text(&reads["msg"])).unwrap();
-                    let id = integer(&msg["id"]);
-                    match text(&msg["t"]) {
-                        "event" => frame_event(frame, id, &value(&msg["event"].to_string())),
-                        "result" => {
-                            let came = Ok(value(&msg["ok"].to_string()));
-                            frame_result(frame, id, &came)
-                        }
-                        other => panic!("{other}"),
-                    }
                 }
                 other => panic!("{other}"),
             };
@@ -1027,7 +593,7 @@ mod tests {
         let nameless = r#"{"t":"call","id":1,"op":"nothing","args":{},"idem":"k"}"#;
         let call: Call = serde_json::from_str(nameless).unwrap();
         assert_eq!(format!("{call:?}"), "call 1 of 2 bytes");
-        assert!(call.into_raw(None).is_none());
+        assert!(call.into_raw().is_none());
     }
 
     #[test]
@@ -1070,16 +636,6 @@ mod tests {
             Said::Credit(Credit { id: 3, n: 32, .. })
         ));
         assert!(matches!(read(r#" {"t":"pong"}"#), Said::Pong));
-        let frame = FrameId::mint(1, [2; 10]);
-        let said = format!(r#"{{"t":"frame","frame_id":"{frame}","msg":{{"t":"close"}}}}"#);
-        let Said::Frame(framed) = read(&said) else {
-            panic!("a frame's")
-        };
-        assert_eq!(framed.frame_id, frame);
-        assert!(matches!(
-            FromFrame::read(&framed.msg),
-            Some(FromFrame::Close)
-        ));
     }
 
     #[test]
@@ -1101,7 +657,6 @@ mod tests {
             r#"{"t":"sub","id":1,"stream":"a.b","args":{},"cursor":"last"}"#,
             r#"{"t":"sub","id":1,"stream":"a.b","args":{},"credit":-1}"#,
             r#"{"t":"credit","id":1}"#,
-            r#"{"t":"frame","frame_id":"frm_1","msg":{}}"#,
         ] {
             assert!(Said::read(text).is_none(), "{text}");
         }
@@ -1116,199 +671,5 @@ mod tests {
         );
         assert_eq!(end(3, "gap"), r#"{"t":"end","id":3,"reason":"gap"}"#);
         assert_eq!(revoke("ended"), r#"{"t":"revoke","reason":"ended"}"#);
-        let frame = FrameId::mint(1, [2; 10]);
-        let value = |text: &str| prima::json::read(text.as_bytes()).unwrap();
-        let msg = |msg: &str| format!(r#"{{"t":"frame","frame_id":"{frame}","msg":{msg}}}"#);
-        assert_eq!(
-            frame_event(frame, 1, &value(r#"{"n":1.50}"#)),
-            msg(r#"{"t":"event","id":1,"event":{"n":1.5}}"#)
-        );
-        assert_eq!(
-            frame_result(frame, 1, &Ok(value(r#"{"ok":{"status":200}}"#))),
-            msg(r#"{"t":"result","id":1,"ok":{"ok":{"status":200}}}"#)
-        );
-        // Nothing is an answer too.
-        assert_eq!(
-            frame_result(frame, 1, &Ok(Value::Null)),
-            msg(r#"{"t":"result","id":1,"ok":null}"#)
-        );
-        let why = prima::Refusal::new(
-            prima::Class::Forbidden,
-            prima::Reason::new("undeclared"),
-            "No.",
-        );
-        assert_eq!(
-            frame_result(frame, 2, &Err(why.into())),
-            msg(
-                r#"{"t":"result","id":2,"refusal":{"class":"forbidden","reason":"undeclared","message":"No.","stage":"handler"}}"#
-            )
-        );
-    }
-
-    #[test]
-    fn a_frame_asks_for_a_run_as_its_sdk_writes_it() {
-        let read = |text: &str| FromFrame::read(&RawValue::from_string(text.to_owned()).unwrap());
-        // `cyfr.invoke("r:local.http:2.0.4", "api#fetch", { url })`, as
-        // `web/prism/sdk/src/cyfr.ts` posts it and the kernel carries it.
-        let Some(FromFrame::Invoke(asked)) = read(
-            r#"{"t":"invoke","id":1,"ref":"r:local.http:2.0.4","fn":"api#fetch","args":{"url":"https://wttr.in/"}}"#,
-        ) else {
-            panic!("a run is asked for")
-        };
-        assert_eq!((asked.id, &*asked.reagent), (1, "r:local.http:2.0.4"));
-        assert_eq!(asked.function, "api#fetch");
-        assert_eq!(asked.args.get(), r#"{"url":"https://wttr.in/"}"#);
-        for text in [
-            r#"{"t":"invoke","id":1,"ref":"r:a.b:1","args":{}}"#,
-            r#"{"t":"invoke","id":1,"ref":"r:a.b:1","fn":"f","args":{},"frame":"x"}"#,
-            r#"{"t":"request","id":1}"#,
-            r#"{"t":"request","id":1,"operation":"a.b","args":{},"confirmation":"card_1"}"#,
-            r#"{"t":"tell"}"#,
-            r#"{"t":"tell","value":1,"to":"frm_1"}"#,
-            "null",
-        ] {
-            assert!(read(text).is_none(), "{text}");
-        }
-    }
-
-    #[test]
-    fn a_frame_asks_its_person_and_tells_its_neighbours() {
-        let read = |text: &str| FromFrame::read(&RawValue::from_string(text.to_owned()).unwrap());
-        let asked = r#"{"t":"request","id":4,"operation":"message.send","args":{"body":"Hi"}}"#;
-        let Some(FromFrame::Request(asked)) = read(asked) else {
-            panic!("its person is asked")
-        };
-        assert_eq!((asked.id, &*asked.operation), (4, "message.send"));
-        assert_eq!(asked.args.get(), r#"{"body":"Hi"}"#);
-        let Some(told) = read(r#"{"t":"tell","value":{"cursor":[1,2]}}"#) else {
-            panic!("the others are told")
-        };
-        assert_eq!(told.id(), None);
-        let FromFrame::Tell(told) = told else {
-            panic!("the others are told")
-        };
-        let frame = FrameId::mint(1, [2; 10]);
-        let msg = |msg: &str| format!(r#"{{"t":"frame","frame_id":"{frame}","msg":{msg}}}"#);
-        let from = PersonId::mint(1, [3; 10]);
-        assert_eq!(
-            frame_told(frame, &told.value, from, "2026-12-10T09:32:00.000Z", 7),
-            msg(&format!(
-                r#"{{"t":"told","value":{{"cursor":[1,2]}},"from":"{from}","at":"2026-12-10T09:32:00.000Z","revision":7}}"#
-            ))
-        );
-        // That its person is asked, by a name nobody answers a card by.
-        let request = Reference::of("card_1");
-        assert_eq!(
-            frame_requested(frame, 4, request),
-            msg(&format!(
-                r#"{{"t":"event","id":4,"event":{{"requested":"{request}"}}}}"#
-            ))
-        );
-        assert_eq!(frame_closed(frame), msg(r#"{"t":"closed"}"#));
-        // What its person decided, and nothing of what was done.
-        assert_eq!(
-            frame_decided(frame, 4, true),
-            msg(r#"{"t":"result","id":4,"ok":{"approved":{}}}"#)
-        );
-        assert_eq!(
-            frame_decided(frame, 4, false),
-            msg(r#"{"t":"result","id":4,"ok":{"cancelled":{}}}"#)
-        );
-    }
-    #[test]
-    fn a_page_asks_in_the_words_of_the_sdk_and_in_no_others() {
-        let read = |text: &str| FromFrame::read(&RawValue::from_string(text.to_owned()).unwrap());
-        for (text, id) in [
-            (
-                r#"{"t":"sub","id":1,"stream":"frame.state","subject":null}"#,
-                Some(1),
-            ),
-            (
-                r#"{"t":"sub","id":2,"stream":"feed.results","subject":"btc"}"#,
-                Some(2),
-            ),
-            (r#"{"t":"unsub","id":2}"#, None),
-            (
-                r#"{"t":"put","id":3,"key":"a","value":null,"base":0,"send":false}"#,
-                Some(3),
-            ),
-            (r#"{"t":"prefs","id":4,"document":{},"base":1}"#, Some(4)),
-            (
-                r#"{"t":"card","id":6,"acts":[{"card":"1","act":"dismiss"}]}"#,
-                Some(6),
-            ),
-            (
-                r#"{"t":"open_link","id":7,"card":"1","revision":1,"url":"https://a.example/"}"#,
-                Some(7),
-            ),
-        ] {
-            let read = read(text).unwrap_or_else(|| panic!("{text}"));
-            assert_eq!(read.id(), id, "{text}");
-        }
-        for text in [
-            r#"{"t":"sub","id":1,"stream":"frame.state","subject":null,"cursor":1}"#,
-            r#"{"t":"sub","stream":"frame.state","subject":null}"#,
-            r#"{"t":"unsub"}"#,
-            r#"{"t":"put","id":3,"key":"a","value":1,"base":-1,"send":false}"#,
-            r#"{"t":"put","id":3,"key":"a","value":1,"base":0}"#,
-            r#"{"t":"put","id":3,"key":"a","value":1,"base":0,"send":false,"thread":"thr_1"}"#,
-            r#"{"t":"prefs","id":4,"document":{},"base":1,"entry":"t:local.a"}"#,
-            r#"{"t":"card","acts":[]}"#,
-            r#"{"t":"card","id":6,"acts":[{"card":"1","act":"erase"}]}"#,
-            r#"{"t":"card","id":6,"acts":[{"card":"1","act":"dismiss","base":1}]}"#,
-            r#"{"t":"card","id":6,"acts":[{"card":"1","act":"answer","question":"q","words":null}]}"#,
-            r#"{"t":"card","id":6,"acts":[{"card":"1","act":"change","set":{"title":null},"base":1}]}"#,
-            r#"{"t":"card","id":6,"acts":[{"card":"1","act":"change","set":{"mark":"done"},"base":1}]}"#,
-            r#"{"t":"action","id":5,"name":"refresh","args":{}}"#,
-        ] {
-            assert!(read(text).is_none(), "{text}");
-        }
-    }
-
-    #[test]
-    fn an_act_is_written_as_the_catalog_has_it() {
-        let text = r#"{"t":"card","id":6,"acts":[
-            {"card":"1","act":"answer","question":"q","picked":[0,2],"words":"Friday"},
-            {"card":"2","act":"dismiss"},
-            {"card":"3","act":"change","set":{"title":"A","params":{"n": 1.50}},"base":4}]}"#;
-        let read = FromFrame::read(&RawValue::from_string(text.to_owned()).unwrap());
-        let Some(FromFrame::Cards(cards)) = read else {
-            panic!("cards")
-        };
-        assert_eq!(
-            serde_json::to_string(&cards.acts).unwrap(),
-            concat!(
-                r#"[{"answer":{"card":"1","question":"q","picked":[0,2],"words":"Friday"}},"#,
-                r#"{"dismiss":{"card":"2"}},"#,
-                r#"{"change":{"card":"3","set":{"title":"A","params":"{\"n\": 1.50}"},"base":4}}]"#
-            )
-        );
-    }
-
-    #[test]
-    fn a_page_hears_of_a_stream_as_the_sdk_reads_it() {
-        let frame = FrameId::mint(1, [2; 10]);
-        let msg = |event: &str| {
-            let event = format!(r#"{{"t":"event","id":1,"event":{event}}}"#);
-            format!(r#"{{"t":"frame","frame_id":"{frame}","msg":{event}}}"#)
-        };
-        let says = |streamed| frame_streamed(frame, 1, streamed);
-        assert_eq!(says(Streamed::Subscribed), msg(r#"{"type":"subscribed"}"#));
-        let item = Streamed::Item {
-            stream: "frame.state",
-            data: object([("key", "a".into())]),
-        };
-        assert_eq!(
-            says(item),
-            msg(
-                r#"{"data":{"key":"a"},"id":null,"stream":"frame.state","subject":null,"type":"event"}"#
-            )
-        );
-        let at = "2026-12-10T09:31:00.500Z";
-        assert_eq!(
-            says(Streamed::Snapshot { at, revision: 15 }),
-            msg(r#"{"at":"2026-12-10T09:31:00.500Z","revision":15,"type":"snapshot"}"#)
-        );
-        assert_eq!(says(Streamed::Resync), msg(r#"{"type":"resync"}"#));
     }
 }

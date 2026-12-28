@@ -12,9 +12,7 @@ use sanctum::ops::{
     SharedThreadAdd, SharedThreadCreate, SharedThreadHandlers, SharedThreadList, SharedThreadPair,
     SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate,
 };
-use sanctum::testing::{
-    KeptThread, by_device, cap, erasing, frame_in, kept_threads, neighbour, unseated,
-};
+use sanctum::testing::{KeptThread, by_device, cap, erasing, kept_threads, neighbour, unseated};
 use sanctum::{Entered, Grant, SEAT_CHANGED, SHARED_THREADS, SeatChanged, Unseated};
 
 use super::heard::Owed;
@@ -770,7 +768,6 @@ async fn what_a_seat_opened_ends_with_it_and_nothing_else_does() {
     let home = home();
     let me = home.alice().await;
     let a = person_of(&me);
-    let session = me.session().unwrap().id();
     let [(bob, b), _] = two(&home).await;
     let thread = home.group(&bob, &[a]).await;
     let beside = home.group(&bob, &[a]).await;
@@ -778,26 +775,11 @@ async fn what_a_seat_opened_ends_with_it_and_nothing_else_does() {
     let elsewhere = home.listens(&me, beside).await.unwrap();
     let theirs = home.listens(&bob, thread).await.unwrap();
     let work = home.sanctum.watch_execution(a, None);
-    let mut frames = Vec::new();
-    for of in [Some(thread), Some(beside), None] {
-        frames.push(frame_in(&home.sanctum, a, session, of).await);
-    }
-    let open = || async {
-        let mut open = Vec::new();
-        for frame in &frames {
-            let (frames, frame) = (home.sanctum.frames(), *frame);
-            let read = home.sanctum.store();
-            let read = read.read(move |tx| frames.enter(tx, frame).map(drop));
-            open.push(read.await.is_ok());
-        }
-        open
-    };
-    let mut heads = [FRAMES, Head::of(SEAT_CHANGED), SHARED_THREADS]
-        .map(|head| home.sanctum.store().signal(head));
+    let mut heads =
+        [Head::of(SEAT_CHANGED), SHARED_THREADS].map(|head| home.sanctum.store().signal(head));
     heads.iter_mut().for_each(|head| {
         head.borrow_and_update();
     });
-    assert_eq!(open().await, [true; 3]);
     // Whoever waits is told nothing by a removal that did not happen.
     let refused = home.removes(&bob, SharedThreadId::mint(1, [9; 10]), a);
     assert_eq!(why(refused.await), nowhere());
@@ -808,7 +790,6 @@ async fn what_a_seat_opened_ends_with_it_and_nothing_else_does() {
     let ended = [&mine, &elsewhere, &theirs].map(|it| it.revoked().is_cancelled());
     assert_eq!(ended, [true, false, false]);
     assert!(!work.is_cancelled());
-    assert_eq!(open().await, [false, true, true]);
     assert!(heads.iter().all(|head| head.has_changed().unwrap()));
     // The grant of whoever still sits there reads that thread.
     let read = home.sanctum.store();
@@ -818,7 +799,6 @@ async fn what_a_seat_opened_ends_with_it_and_nothing_else_does() {
     // Seated again, they are ended by nothing that was before, and by their
     // own place in the home.
     answer(home.adds(&bob, thread, a).await);
-    assert_eq!(open().await, [false, true, true]);
     let again = home.listens(&me, thread).await.unwrap();
     assert!(!again.revoked().is_cancelled() && mine.revoked().is_cancelled());
     testing::deny(&home.sanctum, a).await;

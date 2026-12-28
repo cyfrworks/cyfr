@@ -19,13 +19,12 @@ use crate::authority::StandingKind;
 use crate::channels::CHANNELS;
 use crate::deck::{self, MAX_FACTS, MAX_VALUE_CHARS, Shown, ShownFact};
 use crate::events::{self, StandingChange, StandingChanged};
-use crate::gate::ENDED;
 use crate::rows::{
     AthanorRow, AthanorState, Bridged, CardKind, CardRow, CardState, Carried, EntryState, Kept,
     PersonRow, StandingRow, StandingState,
 };
 use crate::tables::RowsMut;
-use crate::{Foundation, RestoreError, Restored, entropy, frame_requests};
+use crate::{Foundation, RestoreError, Restored, entropy};
 
 /// How long it may take: the most any transaction has. It changes whole
 /// tables, and nothing but the renewal of the lease waits for it.
@@ -80,11 +79,7 @@ fn take_away(tx: &WriteTx<'_>, rows: &RowsMut<'_, '_>) -> Kept<u32> {
         // What was allowed and not done is allowed no more. A card says yes
         // for good by the answer it left, which is gone.
         for mut card in rows.cards_allowed(athanor.id)? {
-            if card.stored_call.is_some() {
-                frame_requests::came_to(rows, card.id, Some(&ENDED))?;
-            } else {
-                deck::lapse(rows, &mut card)?;
-            }
+            deck::lapse(rows, &mut card)?;
         }
         let mut groups = suspended(rows, person, &athanor)?;
         // Whoever left after the snapshot was taken is let in again, and
@@ -258,8 +253,6 @@ fn checklist(id: CardId, athanor: &AthanorRow, groups: &[Group]) -> Kept<CardRow
         line: None,
         entry: None,
         shown,
-        stored_call: None,
-        frame: None,
         thread: None,
         audience_rev: None,
         revision: 0,

@@ -1,7 +1,7 @@
 {
   "name": "cyfr-prism",
   "private": true,
-  "description": "Prism: the kernel document (Ring 1), the application (Ring 2) and the tincture SDK (Ring 3).",
+  "description": "Prism's browser kernel and shared application.",
   "license": "Apache-2.0",
   "type": "module",
   "engines": {
@@ -13,8 +13,8 @@
     "dev": "node dev.mjs",
     "measure": "node test/measure.mjs",
     "isolation": "node build.mjs && node test/isolation.mjs",
-    "proof": "node build.mjs && node test/proof.mjs && node test/app.mjs && node test/tinctures.mjs && node test/isolation.mjs",
-    "test": "npm test --prefix kernel && npm test --prefix app && npm test --prefix sdk && node build.mjs && node --test \"test/*.test.ts\""
+    "proof": "node build.mjs && node test/proof.mjs && node test/app.mjs && node test/isolation.mjs",
+    "test": "node --test --test-concurrency=2 \"kernel/test/*.test.ts\" \"app/test/*.test.ts\" && node build.mjs && node --test --test-concurrency=2 \"test/*.test.ts\""
   },
   "devDependencies": {
     "@types/node": "26.6.12",
@@ -23,6 +23,7 @@
     "typescript": "7.0.2"
   },
   "dependencies": {
+    "@tauri-apps/api": "2.13.0",
     "three": "0.188.0"
   }
 }

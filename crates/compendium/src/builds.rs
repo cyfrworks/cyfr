@@ -45,7 +45,7 @@ use crate::tables::{
     ENDED_BUILDS, HOLDS_BUILD, LAPSE_ORDER, LAST_BUILD, OPEN_BUILDS, ORDER, ORDERS, RUN_BUILD,
     SET_ORDER,
 };
-use crate::version::{Content, Embedded, Provenance, Version, served, wit_files};
+use crate::version::{Content, Embedded, Provenance, Version, page_files, wit_files};
 use crate::{Core, Put, lock};
 
 /// The most of a build's outputs (`tests/fixtures/locus_builds.json`).
@@ -66,7 +66,7 @@ const KEPT: usize = 5;
 /// the builds service knows them by.
 const RUST: &str = "rust";
 const JAVASCRIPT: &str = "javascript";
-/// A tincture that nothing makes: its source is what a frame is served.
+/// A tincture that nothing makes: its source is the files it holds.
 const STATIC: &str = "static";
 
 /// A reagent build's component, its lockfile and its WIT's folder.
@@ -1050,7 +1050,7 @@ fn content(
     }
     match kind {
         EntryKind::Tincture => {
-            let mut files = served(sources);
+            let mut files = page_files(sources);
             files.extend(outputs);
             Ok(Content::Tincture(files))
         }

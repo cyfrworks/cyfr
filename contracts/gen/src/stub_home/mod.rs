@@ -145,8 +145,6 @@ struct State {
     /// The call each key is of, and what it was answered.
     keys: BTreeMap<String, (String, Outcome)>,
     streams: BTreeMap<String, Arc<Held>>,
-    /// What a frame hears of the run it asks for.
-    frame_hears: Option<Vec<String>>,
     /// How many sockets its one session has.
     sockets: usize,
     pace: Pace,
@@ -379,7 +377,6 @@ impl StubHome {
                 answers,
                 keys: BTreeMap::new(),
                 streams,
-                frame_hears: None,
                 sockets: 0,
                 pace: Pace::default(),
                 changes: 0,
@@ -470,11 +467,6 @@ impl StubHome {
         });
     }
 
-    /// What a frame hears of each run it asks for from here on.
-    pub fn tells_frames(&self, hears: Vec<String>) {
-        self.change(|state| state.frame_hears = Some(hears));
-    }
-
     /// Ends every socket there is.
     pub fn ends(&self, over: Over) {
         self.change(|state| state.over = Some(over));
@@ -513,10 +505,6 @@ impl StubHome {
             .get(stream)
             .cloned()
             .unwrap_or_default()
-    }
-
-    fn frame_hears(&self) -> Option<Vec<String>> {
-        self.state().frame_hears.clone()
     }
 
     /// Whether a socket's call of `name` is judged at all: one that HTTP's door

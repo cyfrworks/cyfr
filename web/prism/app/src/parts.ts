@@ -7,11 +7,11 @@
 
 import { type Args, type Operation, words } from "./catalog.ts";
 import { type Child, type View, button, el, sure } from "./dom.ts";
-import type { Kernel, Posture } from "./kernel.ts";
+import { type Kernel, Refused } from "./kernel.ts";
+import type { Posture } from "./layout.ts";
 import type { Asks } from "./markdown.ts";
 import type { People } from "./people.ts";
 import type { Place } from "./places.ts";
-import { Refused } from "./kernel.ts";
 import { why } from "./thread.ts";
 
 /** What a page stands on. */
@@ -23,8 +23,6 @@ export interface Ground {
   go(place: Place): void;
   /** How the screen is held: a desk's, or one in a hand. */
   posture(): Posture;
-  /** Opens a tincture beside the page. */
-  open(tincture: string): void;
 }
 
 /** What an operation does that is not undone: it is asked for twice. */

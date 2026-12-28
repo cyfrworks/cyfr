@@ -31,14 +31,13 @@ use aqua_core::{
 };
 use arca::{AthanorRead, AthanorTx, Blobs, Head, Lane, ScopedRead, Store, WriteTx};
 use canvas::Canvas;
-use compendium::{Binding, Compendium, Frames, StateWrite, Writer};
 use opus::ops::{FileLook, FileLookAnswer, FileLookArgs, RunStart, RunStartAnswer};
 use opus::{
     Brain, BrainBegan, BrainBlock, BrainNo, BrainPost, BrainPosted, BrainReply, BrainSaid,
     BrainSession, BrainStart, Opus, RunEnd, RunState,
 };
 use prima::digest::Digest;
-use prima::json::{self, Document, Value, object};
+use prima::json::{self, Value, object};
 use prima::model::Tool;
 use prima::task::{Exit, Token};
 use prima::{
@@ -99,7 +98,6 @@ enum Came {
 #[derive(Clone)]
 pub(crate) struct Engine {
     pub(crate) sanctum: Arc<Sanctum>,
-    pub(crate) compendium: Arc<Compendium>,
     pub(crate) opus: Arc<Opus>,
     pub(crate) canvas: Arc<Canvas>,
     /// Where what is attached to a message and what a person's files have in
@@ -325,9 +323,7 @@ impl Engine {
                     };
                     self.lands(turn, &open, events, token).await?
                 }
-                Work::Say { .. } | Work::Put(_) | Work::Write { .. } => {
-                    self.writes(turn, &open, token).await?
-                }
+                Work::Say { .. } | Work::Put(_) => self.writes(turn, &open, token).await?,
             };
             match landed {
                 Some(Landed::On) => {}
@@ -512,7 +508,7 @@ impl Engine {
                 OpName::parse(&call.operation).ok_or(NO_SUCH_TOOL),
                 arguments(call),
             ),
-            Work::Say { .. } | Work::Put(_) | Work::Write { .. } => return Ok(None),
+            Work::Say { .. } | Work::Put(_) => return Ok(None),
         };
         let came = match (name, raw) {
             (Err(why), _) | (_, Err(why)) => Some(Came::Refused(why)),
@@ -1033,7 +1029,6 @@ impl Engine {
         step: &OpenStep,
         work: &Work,
     ) -> Result<TurnEvent, Refusal> {
-        let frames = self.compendium.frames();
         match work {
             Work::Say { call, thread, line } => {
                 let digest = Aloud::said(*thread, line);
@@ -1065,62 +1060,6 @@ impl Engine {
                     })
                 }
             },
-            Work::Write {
-                call,
-                place,
-                key,
-                value,
-                at,
-            } => {
-                let key = match compendium::StateKey::parse(&key.0) {
-                    Ok(key) => key,
-                    Err(why) => return Ok(refused(call, why)),
-                };
-                let value = value.value();
-                // What the key was written from, as it stands after this.
-                let read;
-                let wrote = match place {
-                    Place::Own => {
-                        let binding = Binding::Thread(turn.thread);
-                        let wrote =
-                            frames.write_own(turns.rows, &binding, &step.read, &key, value, *at);
-                        read = stands(&frames, turns.rows, &binding, &key);
-                        wrote
-                    }
-                    Place::Beside(thread) => {
-                        let Some(seat) = self.seated(tx, turn, *thread)? else {
-                            return Ok(refused(call, NOT_SEATED));
-                        };
-                        let said = self.said(turns, step, Frames::said(*thread, &key, value, *at)?);
-                        let shared = tx.shared(&seat);
-                        let wrote = frames.write(&shared, Writer::Flow(&said), &key, value, *at);
-                        read = stands(&frames, &shared, &Binding::Shared(*thread), &key);
-                        wrote
-                    }
-                };
-                Ok(match wrote {
-                    Ok(StateWrite::Written { revision }) => TurnEvent::FrameStateWritten {
-                        call: call.clone(),
-                        revision,
-                    },
-                    Ok(StateWrite::Conflict { current, revision }) => {
-                        let current = Document::parse(&json::write(&current));
-                        // Whoever is told what stands has read what that was
-                        // written from.
-                        TurnEvent::FrameStateConflict {
-                            call: call.clone(),
-                            current: current.map_err(|_| UNREADABLE)?,
-                            revision,
-                            read: read?,
-                        }
-                    }
-                    Ok(StateWrite::Widening(widening)) => TurnEvent::WriteHeld {
-                        call: call.clone(),
-                        widening,
-                    },
-                    Err(why) => refused(call, why),
-                })
-            }
             Work::Brain(_) | Work::Tool(_) => Err(UNREADABLE),
         }
     }
@@ -1250,19 +1189,6 @@ struct Thinking {
     has_it: bool,
     /// What it came to, until that has landed.
     came: Option<Vec<TurnEvent>>,
-}
-
-/// What the key `key` of `binding` was written from as it stands, with the
-/// scope it is kept in: whoever reads the key has read all of that.
-fn stands(
-    frames: &Frames,
-    rows: &impl ScopedRead,
-    binding: &Binding,
-    key: &compendium::StateKey,
-) -> Result<ScopeSet, Refusal> {
-    let kept = frames.state(rows, binding, Revision(0))?;
-    let stands = kept.into_iter().find(|it| it.key == *key);
-    Ok(stands.map_or_else(|| ScopeSet::from_iter([rows.scope()]), |it| it.sources))
 }
 
 fn brain_failed(why: Refusal) -> Vec<TurnEvent> {

@@ -67,14 +67,13 @@ impl Verdict {
 /// Whose families' files are the fast lane's.
 const FAST_OWNERS: [&str; 3] = ["aqua", "aqua-memory", "canvas"];
 
-const FAST: [&str; 8] = [
+const FAST: [&str; 7] = [
     "crates/aqua-core/",
     "crates/aqua/",
     "crates/aqua-memory/",
     "crates/bridges/",
     "crates/canvas/",
     "web/prism/app/",
-    "web/prism/sdk/",
     "seed/",
 ];
 
@@ -559,7 +558,6 @@ mod tests {
             ("crates/canvas/build.rs", Lane::Fortress),
             ("crates/bridges/telegram/src/lib.rs", Lane::Fast),
             ("web/prism/app/src/thread.ts", Lane::Fast),
-            ("web/prism/sdk/src/index.ts", Lane::Fast),
             ("seed/aqua/aqua.md", Lane::Fast),
             ("README.md", Lane::Fast),
             ("crates/sanctum/README.md", Lane::Fast),

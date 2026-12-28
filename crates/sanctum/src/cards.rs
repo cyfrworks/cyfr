@@ -636,7 +636,7 @@ pub(crate) fn unshowable(why: &Unconfirmable) -> Refusal {
 /// Why a card nobody settled goes away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Withdrawal {
-    /// The run, turn or frame that asked has ended.
+    /// The run or turn that asked has ended.
     AskerEnded,
     /// The change it was for is no longer the one it showed.
     Superseded,

@@ -115,15 +115,3 @@ browser_account_service() {
     *) return 1 ;;
   esac
 }
-
-# Publishes the layout document `$3` for the person whose session token is `$2`
-# on cell `$1`, over the revision `${4:-0}`.
-browser_layout() {
-  local answer
-  answer="$(server_fixture "$1" console "$2" layout.put "{\"document\":$3,\"at\":${4:-0}}")"
-  [[ "$answer" == '{"ok"'* ]] || fail "the layout was not published: $answer"
-}
-
-# The V2 application lists a person's tinctures itself, and no layout of
-# another canvas stands in the way of it.
-browser_picker_layout() { :; }

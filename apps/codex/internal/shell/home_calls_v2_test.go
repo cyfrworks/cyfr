@@ -120,7 +120,7 @@ func TestCalls_AreTheCatalogs(t *testing.T) {
 	if _, ok := one.Answers["card"]; !ok || !slices.Equal(one.Args.Required, []string{"reference"}) {
 		t.Errorf("system.card takes %v and answers %v", one.Args.Required, slices.Collect(maps.Keys(one.Answers)))
 	}
-	has("a card", system.Defs["Card"], "card", "revision", "kind", "state", "sentence", "verdicts", "signing", "app")
+	has("a card", system.Defs["Card"], "card", "revision", "kind", "state", "sentence", "verdicts", "signing")
 	if kinds := system.Defs["Card"].Properties["kind"].Enum; !slices.Contains(kinds, "fresh_confirmation") {
 		t.Errorf("a card is one of %v", kinds)
 	}
@@ -509,15 +509,6 @@ func TestCard_AnAnswerThatIsNoSettlementIsNotSaidAsConfirmedOrAsRefused(t *testi
 			t.Fatalf("a refusal is said as:\n%s", page)
 		}
 	})
-}
-
-// The card of a change a tincture's app asked for says so.
-func TestCard_ATincturesAppIsNamedAsTheAsker(t *testing.T) {
-	home, b, _ := confirmable(t)
-	home.says(confirmRef, map[string]any{"app": "t:local.kanban:1.4.1"})
-	if page := body(b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)); !strings.Contains(page, "<dt>Asked by</dt><dd>the tincture t:local.kanban:1.4.1</dd>") {
-		t.Fatalf("the page names no asker:\n%s", page)
-	}
 }
 
 // An unlock's answers are read by the names the catalog gives them alone:
