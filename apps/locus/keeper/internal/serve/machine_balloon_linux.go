@@ -25,18 +25,26 @@ import (
 //
 // The guest's word decides what is asked of it and nothing else: the pool has
 // what a VM gave back once the VMM's group's reading shows it gone, and the
-// group's own bound stands whatever the balloon does. A guest whose word is no
-// longer new, or that is short of memory, is asked for nothing more and has
-// everything back.
+// group's own bound stands whatever the balloon does. A step is asked for by
+// what the guest said of its memory since it has been the size it is, never
+// twice by one word. A guest whose word is no longer new, or that is short of
+// memory, is asked for nothing more and has everything back.
 const (
 	// balloonStepMiB is what the balloon grows by at each look, and
 	// pressedSteps how many steps at once where the pool is pressed, for the
 	// longest at rest of the VMs that still have something to give.
 	balloonStepMiB = 64
 	pressedSteps   = 4
-	// guestReserveMiB is what a guest keeps outside its programs' group
-	// (cmd/cyfr-guest's guestReserve).
-	guestReserveMiB = 64
+	// shortMiB is how much more than its programs go on unslowed with
+	// (vm.GuestFree) a guest has free when it is short: it has its memory back
+	// before it slows them, since its own first process asks for none of what
+	// its balloon holds. spareMiB is how much more than that a balloon leaves
+	// free, past the 128 MiB that free memory falls by for a moment while the
+	// guest reports pages, so that nothing is taken and given back in turn.
+	// Together they are more than a session's start is allowed beside what a
+	// guest keeps (admission.Allowance and GrowSpareBytes).
+	shortMiB = 64
+	spareMiB = 192
 	// lookRest is the least time between two looks at a balloon: the guest
 	// says something new once a second (vm.GuestMemory).
 	lookRest = 500 * time.Millisecond
@@ -45,14 +53,11 @@ const (
 	balloonPoll = 2 * time.Millisecond
 )
 
-// growthMiB is what stays available to a quiet VM beside its reserve and its
-// files: what a session's start is allowed, and a step of growth.
-var growthMiB = int((admission.Allowance(admission.Session) + admission.GrowSpareBytes) >> 20)
-
-// balloonWait bounds a balloon's giving back all it holds, which takes it
-// milliseconds: past it the guest is in no known state, and the VM ends. A
-// variable its tests shorten.
-var balloonWait = 10 * time.Second
+// wholeWait bounds a VM's having everything back, its balloon empty and its
+// memory plugged, which takes it milliseconds: past it the guest is in no
+// known state, and the VM ends with nothing sent to it. A variable its tests
+// shorten.
+var wholeWait = 10 * time.Second
 
 // tended is a VM's memory as tendMemory last asked for it: its goroutine's
 // alone.
@@ -60,19 +65,28 @@ type tended struct {
 	s *server
 	m *machine
 	// plugged and target are what is asked to be plugged and what the
-	// balloon is asked to hold, in MiB; held is what it held at the last
-	// look.
+	// balloon is asked to hold, in MiB.
 	plugged, target int
-	held            uint64
+	// has is what the balloon held and what was plugged at the last look,
+	// and before what the guest had last said when a look first found that:
+	// only what it says after is of the memory it has.
+	has    sizes
+	before vm.GuestMemory
 	// lookedAt is when the balloon was last read; said is what the guest
 	// said then, and saidAt when that was last new, zero before it was once.
 	lookedAt, saidAt time.Time
 	said             vm.GuestMemory
-	// returning is since when the VM is being given everything back, asked
-	// that its balloon was told so, and emptied since when that is known to
-	// hold nothing; zero for not.
-	returning, emptied time.Time
-	asked              bool
+	// returning is since when the VM is being given everything back, zero
+	// for not, asked that its balloon was told so, and emptied that it is
+	// known to hold nothing.
+	returning      time.Time
+	asked, emptied bool
+}
+
+// sizes are what a VM's balloon holds and what is plugged in it.
+type sizes struct {
+	held    uint64
+	plugged int
 }
 
 // look brings the VM's memory a step nearer to what its phase asks for, and
@@ -84,6 +98,7 @@ func (t *tended) look() (again bool, err error) {
 	phase := s.ledger.Phase(m.entry, now())
 	if phase == admission.Quiet && m.whole == nil {
 		m.whole, m.drained = make(chan struct{}), false
+		s.ledger.Lend(m.entry, 0)
 	}
 	whole, plug, steps := m.whole == nil, m.plug(s.shows(m, phase)), s.stepsOf(m)
 	s.mu.Unlock()
@@ -160,21 +175,23 @@ func (t *tended) take(plug, steps int) (again bool, err error) {
 		}
 		return false, nil
 	}
-	said, held := t.said, t.held
+	said, had := t.said, t.has
 	if b.Guest.Told && b.Guest != said {
 		if said.Told {
 			t.saidAt = at
 		}
 		t.said = b.Guest
 	}
-	t.held = b.HeldBytes
+	if t.has = (sizes{b.HeldBytes, plugged}); t.has != had {
+		t.before = b.Guest
+	}
 	switch {
 	case !said.Told:
 		// What it says now is new only if the next differs.
 		return false, nil
 	case t.saidAt.IsZero(), at.Sub(t.saidAt) >= admission.StaleAfter:
 		return stir()
-	case said.Told && b.Guest.OOMKills > said.OOMKills, b.HeldBytes < held:
+	case b.Guest.OOMKills > said.OOMKills, b.HeldBytes < had.held:
 		// The kernel ended a process there, or took pages of the balloon
 		// back so as not to.
 		return stir()
@@ -186,21 +203,26 @@ func (t *tended) take(plug, steps int) (again bool, err error) {
 	if b.HeldBytes < uint64(t.target)<<20 {
 		// It has not yet got what it was last asked for, or finds no more.
 		s.mu.Lock()
-		m.drained = b.HeldBytes == held
+		m.drained = b.HeldBytes == had.held
 		s.mu.Unlock()
 		return false, nil
 	}
+	if b.Guest == t.before {
+		// Said before its memory was the size it is.
+		return false, nil
+	}
 	target := t.target + min(steps*balloonStepMiB, more)
+	drained := target == t.target
 	s.mu.Lock()
-	m.drained = target == t.target
+	m.drained = drained
 	// Decided and said in one step: work that comes after it finds what was
 	// asked for here to reserve, and waits until it is given back.
 	quiet := s.ledger.Phase(m.entry, now()) == admission.Quiet
-	if quiet && !m.drained {
+	if quiet && !drained {
 		s.ledger.Lend(m.entry, uint64(target)<<20)
 	}
 	s.mu.Unlock()
-	if !quiet || m.drained {
+	if !quiet || drained {
 		return !quiet, nil
 	}
 	t.target = target
@@ -215,21 +237,24 @@ func (t *tended) take(plug, steps int) (again bool, err error) {
 // balloonRoom is how much more a balloon asked for target MiB may be asked to
 // hold, in whole steps, by its guest's word g, of whose memory leaving MiB are
 // about to be unplugged; and whether the guest is short of memory as it is.
-// What the guest has available is its programs' first: its reserve, the files
-// they run from and read again, and what a start or a step of growth takes
-// (growthMiB) are not asked for; nor does a guest go under what a VM and one
-// session are allowed together.
+// What the guest has free is its programs' first, by the bound it slows them
+// at itself (vm.GuestFree): it is short a little before that, and keeps more
+// beside. The files they run from and read again are not asked for, nor what
+// only its kernel's caches would make room for; nor does a guest go under what
+// a VM and one session are allowed together.
 func balloonRoom(g vm.GuestMemory, leaving, target int) (more int, short bool) {
 	// The guest's numbers are its own: each is read as no more than all it
 	// says it has, and that as no more than a VM may be.
 	total := int(min(g.Total, maxGuestBytes) >> 20)
 	in := func(bytes uint64) int { return int(min(bytes, g.Total, maxGuestBytes) >> 20) }
-	spare := in(g.Available) - leaving - guestReserveMiB - in(g.Caches)
-	if spare < int(admission.GrowSpareBytes>>20) {
+	free := min(in(g.Available)-in(g.Caches), in(g.Free)) - leaving
+	has := max(total-leaving-target, 0)
+	floor := int(vm.GuestFree(uint64(has)<<20)>>20) + shortMiB
+	if free < floor {
 		return 0, true
 	}
 	least := int((admission.MachineBytes + admission.Allowance(admission.Session)) >> 20)
-	more = min(spare-growthMiB, total-leaving-target-least)
+	more = min(free-floor-spareMiB, has-least)
 	return max(more, 0) / balloonStepMiB * balloonStepMiB, false
 }
 
@@ -238,52 +263,54 @@ const maxGuestBytes = 1 << 44
 
 // giveBack gives the VM everything back, a look at a time: its balloon is
 // asked for nothing and read until it holds nothing, then what is to be shown
-// is plugged, for at most shownWait, and what waits for the VM goes on.
+// is plugged and read until it is there, and only then does what waits for the
+// VM go on. One that has not all of it within wholeWait is no longer followed.
 func (t *tended) giveBack(plug int) (again bool, err error) {
 	s, m := t.s, t.m
 	if t.returning.IsZero() {
 		t.returning = time.Now()
 		s.heldChanged()
 	}
-	if t.emptied.IsZero() {
-		if t.target > 0 {
-			if err := t.empty(); err != nil {
-				if time.Since(t.returning) >= balloonWait {
-					return false, fmt.Errorf("its balloon was not empty within %s: %w", balloonWait, err)
-				}
-				return true, nil
-			}
+	if why := t.restore(plug); why != nil {
+		if time.Since(t.returning) >= wholeWait {
+			return false, fmt.Errorf("it has not all its memory back within %s: %w", wholeWait, why)
 		}
-		t.target, t.held, t.emptied = 0, 0, time.Now()
-	}
-	if err := t.plug(plug); err != nil {
-		return false, err
-	}
-	if got, err := m.vm.Plugged(); err == nil && got < plug && time.Since(t.emptied) < shownWait {
 		return true, nil
 	}
-	t.returning, t.emptied, t.asked = time.Time{}, time.Time{}, false
-	t.said, t.saidAt = vm.GuestMemory{}, time.Time{}
+	*t = tended{s: s, m: m, plugged: t.plugged, lookedAt: t.lookedAt}
 	s.mu.Lock()
-	s.ledger.Lend(m.entry, 0)
+	s.ledger.Restored(m.entry, now())
 	close(m.whole)
 	m.whole = nil
 	s.mu.Unlock()
 	return true, nil
 }
 
-// empty asks the VM's balloon for nothing, once, and says why it is not yet
-// known to hold nothing.
-func (t *tended) empty() error {
-	if !t.asked {
-		if err := t.m.vm.Inflate(0); err != nil {
-			return err
+// restore goes on with giving the VM everything back, and says what of it is
+// not yet known to be there.
+func (t *tended) restore(plug int) error {
+	if t.target > 0 && !t.emptied {
+		if !t.asked {
+			if err := t.m.vm.Inflate(0); err != nil {
+				return err
+			}
+			t.asked = true
 		}
-		t.asked = true
+		b, err := t.m.vm.Balloon()
+		switch {
+		case err != nil:
+			return err
+		case b.HeldBytes > 0:
+			return fmt.Errorf("its balloon still holds %d bytes", b.HeldBytes)
+		}
 	}
-	b, err := t.m.vm.Balloon()
-	if err == nil && b.HeldBytes > 0 {
-		err = fmt.Errorf("it holds %d MiB", b.HeldBytes>>20)
+	t.emptied = true
+	if err := t.plug(plug); err != nil {
+		return err
+	}
+	got, err := t.m.vm.Plugged()
+	if err == nil && got < plug {
+		err = fmt.Errorf("%d MiB of %d are plugged", got, plug)
 	}
 	return err
 }

@@ -155,3 +155,35 @@ func TestABalloonThatDoesNotAnswerIsGivenUpAtTheBound(t *testing.T) {
 		t.Fatalf("two requests bound by %s took %s", apiWait, took)
 	}
 }
+
+// A VMM whose guest booted with all it may have knows of no memory to plug,
+// and refuses to be asked of it: the machine has none plugged, takes none back
+// and says so itself. One that has the device is asked.
+func TestAMachineWithNothingToPlugHasNonePlugged(t *testing.T) {
+	refuses := &fakeVMM{answer: says(http.StatusBadRequest, `{"fault_message":"Device not found"}`)}
+	m := vmm(t, refuses)
+	if got, err := m.Plugged(); got != 0 || err != nil {
+		t.Fatalf("it has %d MiB plugged, %v", got, err)
+	}
+	if err := m.Plug(0); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Plug(PlugMiB); err == nil {
+		t.Fatal("it plugged what it may not have")
+	}
+	if len(refuses.asked) != 0 {
+		t.Fatalf("its VMM was asked %q", refuses.asked)
+	}
+	has := &fakeVMM{answer: says(http.StatusOK, `{"plugged_size_mib":256}`)}
+	m = vmm(t, has)
+	m.plugs = true
+	if got, err := m.Plugged(); got != 256 || err != nil {
+		t.Fatalf("one that can has %d MiB plugged, %v", got, err)
+	}
+	if err := m.Plug(PlugMiB); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"GET /hotplug/memory", `PATCH /hotplug/memory {"requested_size_mib":128}`}; !reflect.DeepEqual(has.asked, want) {
+		t.Fatalf("its VMM was asked %q", has.asked)
+	}
+}

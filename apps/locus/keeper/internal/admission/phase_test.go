@@ -103,7 +103,7 @@ func TestAStirredVMHoldsWhatItGaveBack(t *testing.T) {
 	l.Spawned(second, at(24))
 	l.Read(m, 700*mib, false, 0, at(32))
 	is("not yet given all of it", 32.5, 1396*mib)
-	l.Lend(m, 0)
+	l.Restored(m, at(32.5))
 	is("past the time and given it", 32.5, 1084*mib)
 	l.Read(m, 700*mib, false, 0, at(35))
 	is("past the start's time too", 35, 700*mib)
@@ -203,6 +203,9 @@ func TestAVMsCountersAreItsReadingsAcrossWhatItGivesBack(t *testing.T) {
 				l.Stir(m, at(s))
 			}
 			l.Lend(m, step.lent*mib)
+			if step.lent == 0 {
+				l.Restored(m, at(s))
+			}
 			s++
 			usec += 1500
 			l.Read(m, step.reading*mib, false, usec, at(s))
@@ -217,5 +220,77 @@ func TestAVMsCountersAreItsReadingsAcrossWhatItGivesBack(t *testing.T) {
 	l.Drop(m, at(s))
 	if _, gotCPU = total(s); gotCPU-cpu != usec/1000 {
 		t.Fatalf("three cycles count %d ms of processor time, want %d", gotCPU-cpu, usec/1000)
+	}
+}
+
+// Work that comes to a VM something was taken of is not kept waiting by a
+// start that waits for room beside it, nor by the time it takes: the VM is
+// active until it has everything back, whether or not its balloon held any of
+// it, and quiet again only after.
+func TestAStirredVMIsActiveUntilItHasEverythingBack(t *testing.T) {
+	for _, lent := range []uint64{0, 640 * mib} {
+		l := New(1500*mib, false)
+		m, _ := resting(t, l, "ath_a", 4, 1000*mib)
+		l.Lend(m, lent)
+		l.Read(m, 1200*mib, false, 0, at(20))
+		start := inVM(m, "p2")
+		if ev := l.Place(start, at(20)); len(ev.Admitted)+len(ev.Refused) != 0 {
+			t.Fatalf("a start with no room: %+v", ev)
+		}
+		is := func(when string, s float64, want Phase) {
+			t.Helper()
+			if got := l.Phase(m, at(s)); got != want {
+				t.Fatalf("with %d MiB lent, %s the VM is in phase %d, want %d", lent/mib, when, got, want)
+			}
+		}
+		is("while the start alone waits", 20, Awaited)
+		l.Stir(m, at(21))
+		is("work having come beside it", 21, Active)
+		is("QuietAfter later, the start waiting on", 21.5+QuietAfter.Seconds(), Active)
+		late := 20 + RoomWait.Seconds()
+		if ev := l.Tick(at(late)); len(ev.Refused) != 1 {
+			t.Fatalf("the start is not refused at its wait: %+v", ev)
+		}
+		is("the start refused", late, Active)
+		is("a minute after", late+60, Active)
+		l.Restored(m, at(late+60))
+		is("everything given back", late+60, Active)
+		is("QuietAfter from then", late+60+QuietAfter.Seconds(), Quiet)
+	}
+}
+
+// A reading that is lesser says less than the VM holds: what a refill, or a
+// start, is held above is what the VM was charged before it, until a whole
+// reading says otherwise.
+func TestALesserReadingLowersNothingARefillIsHeldAbove(t *testing.T) {
+	for _, start := range []bool{false, true} {
+		l := New(2048*mib, false)
+		m, waits := resting(t, l, "ath_a", 5, 1000*mib)
+		took := uint64(640 * mib)
+		if start {
+			took = Allowance(Session)
+		} else {
+			l.Lend(m, took)
+		}
+		l.Read(m, 300*mib, true, 0, at(21))
+		if start {
+			second := inVM(m, "p2")
+			admitted(t, l.Place(second, at(21)), second)
+		} else {
+			l.Rest(waits, false, at(21))
+		}
+		if got := used(l, 21); got != 1000*mib+took {
+			t.Fatalf("start %t: a VM charged 1000 MiB that takes %d more is charged %d", start, took/mib, got/mib)
+		}
+		if b := build("ath_b"); !start {
+			if ev := l.Place(b, at(21)); len(ev.Admitted) != 0 {
+				t.Fatal("a build of 800 MiB is admitted beside 1640 in a pool of 2048")
+			}
+			l.Drop(b, at(21))
+		}
+		l.Read(m, 700*mib, false, 0, at(22))
+		if got := used(l, 22); got != 700*mib+took {
+			t.Fatalf("start %t: read whole at 700 MiB it is charged %d", start, got/mib)
+		}
 	}
 }

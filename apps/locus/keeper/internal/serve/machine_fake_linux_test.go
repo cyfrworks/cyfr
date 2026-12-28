@@ -91,7 +91,13 @@ type fakeVM struct {
 	says, said vm.GuestMemory
 	lazy, mute bool
 	apiErr     error
-	did        []string
+	// keeps is what its balloon holds on to of what is asked back; plugsTo,
+	// where set, is the most it plugs, keepsPlugged the least it has plugged,
+	// and plugErr what a reading of that fails with.
+	keeps                 uint64
+	plugsTo, keepsPlugged int
+	plugErr               error
+	did                   []string
 	// looks counts its balloon's readings, and onInflate, where set, runs
 	// before each ask of it.
 	looks     int
@@ -119,7 +125,7 @@ func (f *fakeVM) Inflate(mib int) error {
 
 // holdNow has the balloon hold what it was last asked; f.mu is held.
 func (f *fakeVM) holdNow() {
-	want := uint64(f.balloon.TargetMiB) << 20
+	want := max(uint64(f.balloon.TargetMiB)<<20, min(f.keeps, f.balloon.HeldBytes))
 	f.says.Available += f.balloon.HeldBytes - want
 	f.says.Free += f.balloon.HeldBytes - want
 	f.balloon.HeldBytes = want
@@ -156,7 +162,11 @@ func (f *fakeVM) Plugged() (int, error) {
 		f.g.slowPlug--
 		return 0, nil
 	}
-	return f.plugged, nil
+	got := max(f.plugged, f.keepsPlugged)
+	if f.plugsTo > 0 {
+		got = min(got, f.plugsTo)
+	}
+	return got, f.plugErr
 }
 
 // ask has the guest ask to hold mib, as its first process does.
@@ -599,6 +609,8 @@ type vmKeeper struct {
 	ln      net.Listener
 	// roleEnds are the role's halves of each session's streams, accepted.
 	roleEnds chan net.Conn
+	// most, where set, is the operator's ceiling on each person's sessions.
+	most uint64
 }
 
 func newVMKeeper(t *testing.T) *vmKeeper {
@@ -815,7 +827,11 @@ func (k *vmKeeper) expect(t *testing.T, typ string) map[string]any {
 // place places a session of athanor's, answered placed.
 func (k *vmKeeper) place(t *testing.T, id, athanor string) {
 	t.Helper()
-	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypePlace, ID: id, Kind: "program", Athanor: athanor, Subject: "mcp_" + id})
+	req := &protocol.Request{V: protocol.Version, Type: protocol.TypePlace, ID: id, Kind: "program", Athanor: athanor, Subject: "mcp_" + id}
+	if k.most > 0 {
+		req.AthanorMax = &k.most
+	}
+	k.s.handle(k.c, req)
 	if m := k.next(t); m["type"] != "placed" || m["id"] != id {
 		t.Fatalf("the place answered %v", m)
 	}

@@ -45,7 +45,7 @@ const (
 	// alarmAhead is how far beyond what is held the alarm is, what a fast
 	// program takes while an ask is answered, and so where the kernel begins
 	// to take the group's file cache back.
-	alarmAhead = 192 << 20
+	alarmAhead = vm.GuestAlarmBytes
 	// askAhead is the least an ask is beyond what is held, or a quarter of
 	// that where it is more, so a large program asks no oftener than a
 	// small one. What stays unused is given back to askAhead.
@@ -107,9 +107,7 @@ type bounds struct{ high, max uint64 }
 func (m *memory) step(h held, tick bool) (b bounds, ask uint64, plugging bool) {
 	needs := h.needs()
 	whole := h.total+m.reserved+askStep > m.ceiling
-	// Near its last free page the kernel slows everyone: programs are
-	// stopped well before what is plugged runs out.
-	plugged := h.total - min(h.total, 2*guestReserve+h.total/32)
+	plugged := vm.GuestPlugged(h.total)
 	short := needs+alarmAhead > m.room && m.room < m.ceiling
 	b.max = h.in(h.total - min(h.total, guestReserve))
 	switch {

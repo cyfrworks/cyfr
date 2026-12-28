@@ -43,11 +43,14 @@ type Entry struct {
 	// (Hold): a VM held is not at rest.
 	holds int
 	// stirredAt is, for a VM's place, when work last came to it (Stir), at
-	// rest or not. lent is what it was asked to give back since it went
-	// quiet (Lend), and refill what it may take again of that since
-	// refillAt, above refillBase, its reading then or the lowest whole one
-	// since; 0 while nothing of it is reserved.
+	// rest or not, or went on in it (Restored). taken is that something of it is taken since it went
+	// quiet (Lend) and it has not everything back (Restored), and wakes that
+	// work came to it since. lent is what it was asked to give back of what
+	// it is charged, and refill what it may take again of that since
+	// refillAt, above refillBase, what it was read to hold then or the lowest
+	// whole reading since; 0 while nothing of it is reserved.
 	stirredAt          time.Time
+	taken, wakes       bool
 	lent               uint64
 	refill, refillBase uint64
 	refillAt           time.Time
@@ -304,11 +307,16 @@ func (l *Ledger) machineCharge(m *Entry, now time.Time) uint64 {
 	for _, e := range starting {
 		held = max(held, e.base+since(e.admittedAt))
 	}
-	reading := m.reading
-	if m.lesser || m.readAt.IsZero() || now.Sub(m.readAt) >= StaleAfter {
-		reading = max(reading, m.last)
+	return max(m.read(now), held)
+}
+
+// read is what the VM e is read to hold at now: its reading, and never under
+// its last charge where that is lesser, or none came for StaleAfter.
+func (e *Entry) read(now time.Time) uint64 {
+	if e.lesser || e.readAt.IsZero() || now.Sub(e.readAt) >= StaleAfter {
+		return max(e.reading, e.last)
 	}
-	return max(reading, held)
+	return e.reading
 }
 
 // computerBytes is what the VM m holds at now beyond its sessions'
@@ -483,8 +491,8 @@ func (l *Ledger) Place(e *Entry, now time.Time) Events {
 }
 
 // admit gives e room, at now: a session whose VM is not yet admitted
-// admits it with it, in the same step, and one in a VM takes the VM's
-// reading as its base and stirs it.
+// admits it with it, in the same step, and one in a VM takes what the VM is
+// read to hold as its base and stirs it.
 func (l *Ledger) admit(e *Entry, now time.Time) {
 	if m := e.Machine; m != nil {
 		if !m.admitted {
@@ -492,7 +500,7 @@ func (l *Ledger) admit(e *Entry, now time.Time) {
 			m.admitted, m.admittedAt, m.assignedAt = true, now, now
 			l.admitted = append(l.admitted, m)
 		}
-		e.base = m.reading
+		e.base = m.read(now)
 		l.Stir(m, now)
 	}
 	if e.vm {
@@ -679,12 +687,13 @@ const (
 type Phase int
 
 const (
-	// Active is a VM that work is in or came to within QuietAfter. It is to
-	// have all that is its own, and work is sent to it once it has.
+	// Active is a VM that work is in or came to within QuietAfter, or came to
+	// before it had back what was taken of it. It is to have all that is its
+	// own, and work is sent to it once it has.
 	Active Phase = iota
-	// Awaited is a VM otherwise at rest that a start waits for: nothing of
-	// it changes until the start has its room, what the VM gave back within
-	// it. One that is ending is left so too.
+	// Awaited is a VM otherwise at rest that a start waits for, and nothing
+	// else came to: nothing of it changes until the start has its room, what
+	// the VM gave back within it. One that is ending is left so too.
 	Awaited
 	// Quiet is a VM at rest that nothing has come to for QuietAfter.
 	Quiet
@@ -695,12 +704,11 @@ func (l *Ledger) Phase(m *Entry, now time.Time) Phase {
 	switch {
 	case m.ending:
 		return Awaited
+	case m.wakes || now.Sub(m.stirredAt) < QuietAfter:
+		// Whatever waits beside it, and however long ago it came.
+		return Active
 	case l.Rests(m):
-		since := m.assignedAt
-		if m.stirredAt.After(since) {
-			since = m.stirredAt
-		}
-		if now.Sub(since) >= QuietAfter {
+		if now.Sub(m.assignedAt) >= QuietAfter {
 			return Quiet
 		}
 	case m.admitted && m.holds == 0 && !slices.ContainsFunc(l.admitted, func(e *Entry) bool { return e.Machine == m && !e.rests }):
@@ -710,26 +718,30 @@ func (l *Ledger) Phase(m *Entry, now time.Time) Phase {
 }
 
 // Stir says work comes to the VM m at now, one at rest too: it is quiet no
-// more, and what it gave back is reserved for it again before anything is
-// sent there. It is running work, whose room it had before, so it waits for
+// more until it has everything back (Restored), and what it gave back is
+// reserved for it again before anything is sent there. It is running work, whose room it had before, so it waits for
 // none; a start that is still to be admitted waits for it with its own
 // (startNeed).
 func (l *Ledger) Stir(m *Entry, now time.Time) {
-	m.stirredAt = now
+	m.stirredAt, m.wakes = now, m.taken
 	if m.lent > 0 && m.refill == 0 {
-		m.refill, m.refillBase, m.refillAt = m.lent, m.reading, now
+		m.refill, m.refillBase, m.refillAt = m.lent, m.read(now), now
 	}
 }
 
-// Lend says bytes in all are asked back of the quiet VM m, or, for 0, that
-// it has everything again. It says what m may take once it is stirred and
-// lowers no charge: what was asked back is free once a reading of m's group
-// shows it gone.
+// Lend says something of the quiet VM m is taken from under it, and that
+// bytes in all are asked back of what it is charged, 0 where none are. It
+// says what m may take once it is stirred and lowers no charge: what was
+// asked back is free once a reading of m's group shows it gone.
 func (l *Ledger) Lend(m *Entry, bytes uint64) {
-	m.lent = bytes
-	if bytes > 0 {
-		m.refill = 0
-	}
+	m.taken, m.lent, m.refill = true, bytes, 0
+}
+
+// Restored says the VM m has back at now everything that was taken of it: the
+// work it was given back for goes on from now, so it is quiet no sooner than
+// QuietAfter from here.
+func (l *Ledger) Restored(m *Entry, now time.Time) {
+	m.stirredAt, m.taken, m.wakes, m.lent = now, false, false, 0
 }
 
 // LongestQuiet is the quiet VMs at now, the longest at rest first.
@@ -786,6 +798,7 @@ func (l *Ledger) Read(e *Entry, bytes uint64, lesser bool, cpu uint64, now time.
 					o.base = min(o.base, bytes)
 				}
 			}
+			// Only a whole reading lowers what a refill is held above.
 			e.refillBase = min(e.refillBase, bytes)
 		}
 		e.last = l.charge(e, now)

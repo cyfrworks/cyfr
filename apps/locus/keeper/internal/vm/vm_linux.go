@@ -164,7 +164,10 @@ type Machine struct {
 	started time.Time
 	// network is a person's VM's route, its zero for none.
 	network Network
-	device  *Device
+	// plugs is that the guest boots with less than it may have, so its VMM
+	// has the device by which the rest is plugged (puts).
+	plugs  bool
+	device *Device
 	// console closes when the console's copier has read its last byte.
 	console chan struct{}
 	// clear ends what is left of the machine's uid and removes its folder
@@ -303,7 +306,7 @@ func start(cfg Config) (*Machine, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &Machine{uid: uid, allotted: allotted, gid: int(st.Gid), device: cfg.Device, done: make(chan struct{})}
+	m := &Machine{uid: uid, allotted: allotted, gid: int(st.Gid), device: cfg.Device, done: make(chan struct{}), plugs: cfg.MemoryMiB > cfg.BootMiB}
 	m.group, err = cfg.Groups.Create(cgroup.Name(uid), uint64(cfg.MemoryMiB+groupSlackMiB)<<20,
 		uint64(cfg.VCPUs)*cgroup.CPUPeriod)
 	if err != nil {
@@ -805,14 +808,25 @@ func (m *Machine) configure(cfg Config) error {
 // Plug asks the guest to have mib of memory plugged beside what it booted
 // with, a multiple of PlugMiB: more is there within milliseconds, less as
 // soon as the guest has moved what it holds there, and what is unplugged
-// is the host's at once. The guest never has more than was asked.
+// is the host's at once. The guest never has more than was asked. One that
+// booted with all it may have takes 0 alone.
 func (m *Machine) Plug(mib int) error {
+	if !m.plugs {
+		if mib == 0 {
+			return nil
+		}
+		return fmt.Errorf("vm: %s: %d MiB for a guest that booted with all it may have", hotplug, mib)
+	}
 	_, err := m.call(http.MethodPatch, hotplug, map[string]any{"requested_size_mib": mib})
 	return err
 }
 
-// Plugged is what the guest has plugged, in MiB.
+// Plugged is what the guest has plugged, in MiB: 0 for one that booted with
+// all it may have, whose VMM knows of no such memory.
 func (m *Machine) Plugged() (int, error) {
+	if !m.plugs {
+		return 0, nil
+	}
 	answer, err := m.call(http.MethodGet, hotplug, nil)
 	if err != nil {
 		return 0, err

@@ -129,10 +129,11 @@ which hold nothing of the container's /probe mount.
   not touched; once that person's VM is at rest it gives way instead.
 - The memory a quiet VM gives back, by its VMM's own word: a program that
   waits holds 256 MiB; once 15 s have passed, what is plugged beside the
-  boot's goes and the balloon fills, the guest asking for none of it again
-  and the VM's charge no more than before. A message then finds the balloon
-  empty and the 4 GiB there before the program answers it, the program and
-  what it holds the same, and the kernel has ended nothing.
+  boot's goes and the balloon fills, the guest asking for none of it again,
+  and the VMM's group is read to hold at least 32 MiB less. Their lease is
+  renewed every 5 s all the while, which wakes nothing. A message then finds
+  the balloon empty and the 4 GiB there before the program answers it, the
+  program and what it holds the same, and the kernel has ended nothing.
 - A removal: an administrator's removal of a person's disk kills their
   VM, which stood, before anything else, its group gone, then their image
   and record go; another person's session is the same session after it,
@@ -1378,6 +1379,10 @@ def memory_follows_need(image):
         stack.down()
 
 
+# The least that a quiet VM's charge falls by, of the hundred or so MiB its guest's caches and freed pages held.
+GIVEN_BACK_LEAST = 32 * MIB
+
+
 def balloon_of(stack, api):
     """The VMM's balloon and what is plugged beside its guest's boot, from its own API: what the balloon is asked to hold
     and holds, and what is plugged, in MiB, then the guest's own word of its memory."""
@@ -1406,25 +1411,39 @@ def quiet_vm_gives_back(image):
 
         session = c.mcp(a, "probe", key="k", home_id=row_of(a)).session
         waits = json.dumps({"jsonrpc": "2.0", "method": "notifications/waits"})
-        expect(c.send(a, session, [waits], rests=True)[0] == 200, "the program waits")
         started = time.monotonic()
+        expect(c.send(a, session, [waits], rests=True)[0] == 200, "the program waits")
+
+        renewals = []
+
+        def look():
+            """What balloon_of finds, the person's lease renewed every 5 s meanwhile, as their CYFR renews it: more often
+            than the 15 s a VM is to be left alone for, so were a renewal work to it, it would never be quiet."""
+            if not renewals or time.monotonic() - renewals[-1] >= 5:
+                expect(c.renew([a], lease_ms=60_000)[0] == 200, "the person's programs are renewed")
+                renewals.append(time.monotonic())
+            return balloon_of(stack, api)
 
         def full():
-            """The balloon's size once two looks 5 s apart find the same there, and what it was asked for."""
-            first = balloon_of(stack, api)
-            if first[0] == 0 or first[2] >= plugged:
-                return None
-            time.sleep(5)  # sleep-ok: a balloon grows by a step each second; one that did not in five is full
-            second = balloon_of(stack, api)
-            return second if second[:2] == first[:2] and second[1] >= second[0] else None
+            """What look finds once the balloon has held all it was asked for, the same, for 10 s, two renewals within."""
+            since, first = time.monotonic(), look()
+            while first[0] > 0 and first[2] < plugged and first[1] >= first[0]:
+                if time.monotonic() - since >= 10:
+                    return first
+                time.sleep(1)  # sleep-ok: a balloon grows by a step in a few seconds; one that did not in ten is full
+                if look()[:3] != first[:3]:
+                    break
+            return None
 
-        eventually(lambda: balloon_of(stack, api)[1] > 0, "the balloon of a quiet VM to fill", timeout_s=40)
+        eventually(lambda: look()[1] > 0, "the balloon of a quiet VM to fill, its person's lease renewed", timeout_s=40)
         first = time.monotonic() - started
         expect(first >= 15, "nothing is taken of a VM before it has been at rest for 15 s", first)
-        target, held, left, word = eventually(full, "the balloon to hold all it is asked for", timeout_s=60)
+        target, held, left, word = eventually(full, "the balloon to hold all it is asked for", timeout_s=120)
         full_after = time.monotonic() - started
+        expect(c.renew([a], lease_ms=60_000)[0] == 200, "the person's programs are renewed")
         after = vmm_memory(stack, uid)[1]
-        expect(after <= before + CHARGE_SLACK, "the VM's charge is no more than before", [before // MIB, after // MIB])
+        expect(after <= before - GIVEN_BACK_LEAST, "the host has memory of the VM back, by its group's reading",
+               [before // MIB, after // MIB])
         expect(word.get("oom_kill") == 0 and word["available_memory"] > 256 * MIB,
                "the guest has memory to go on with, and its kernel ended nothing", word)
 
@@ -1438,7 +1457,8 @@ def quiet_vm_gives_back(image):
         expect(boot_id(c, a) == a_boot, "the VM is the same")
         print(f"a VM charged {before // MIB} MiB, its program waiting, began to give memory back after {first:.1f} s "
               f"and after {full_after:.1f} s had {plugged - left} MiB unplugged, {held} MiB in its balloon and was "
-              f"charged {after // MIB} MiB; its next message was answered in {took * 1000:.0f} ms", flush=True)
+              f"charged {after // MIB} MiB, its lease renewed {len(renewals)} times; its next message was answered in "
+              f"{took * 1000:.0f} ms", flush=True)
     finally:
         stack.down()
 

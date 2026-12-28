@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/cyfr/locus/keeper/internal/vm"
 )
 
 const (
@@ -296,6 +298,25 @@ func TestAFaultIsCounted(t *testing.T) {
 		}
 		if faults() == before {
 			t.Fatal("no minor fault was counted")
+		}
+	}
+}
+
+// Under a balloon, programs that hold less than the machine may are slowed,
+// with nothing asked of the host, once less is free than vm.GuestFree: the
+// host goes by that bound to give the balloon back before it.
+func TestProgramsUnderABalloonAreSlowedAtTheHostsBound(t *testing.T) {
+	for _, balloon := range []uint64{0, 640 * mib} {
+		has := 1500*mib - balloon
+		for _, c := range []struct {
+			free   uint64
+			slowed bool
+		}{{vm.GuestFree(has), false}, {vm.GuestFree(has) - mib, true}} {
+			m := machine(4 * gib)
+			_, ask, plugging := m.step(held{total: has, free: c.free, group: has - c.free - 100*mib}, false)
+			if plugging != c.slowed || ask != 0 {
+				t.Fatalf("with %d MiB in the balloon and %d free: waits for memory %t, asks for %d", balloon/mib, c.free/mib, plugging, ask/mib)
+			}
 		}
 	}
 }
