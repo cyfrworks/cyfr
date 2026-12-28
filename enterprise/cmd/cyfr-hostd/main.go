@@ -102,7 +102,7 @@ func run(args []string, oneUser bool) int {
 	}
 	command, root, err := operator.Read(args)
 	if help := operator.Help(""); errors.As(err, &help) {
-		fmt.Print(help)
+		fmt.Print(string(help))
 		return operator.Done
 	}
 	if err == nil {

@@ -278,10 +278,11 @@ func groupHelp(group string) Help {
 }
 
 // Help is what was asked for in the place of a command: the text that says
-// how one command is typed and what it does, or all of them.
+// how one command is typed and what it does, or all of them. It is that text
+// however it is printed.
 type Help string
 
-func (Help) Error() string { return "help was asked for" }
+func (h Help) Error() string { return string(h) }
 
 // misuse is what was typed that is no command, and how the command it was
 // meant for is typed, where it was meant for one.

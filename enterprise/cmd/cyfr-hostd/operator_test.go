@@ -450,6 +450,27 @@ func TestWhatIsDoneToAHomeIsWrittenDownWhoeverDoesIt(t *testing.T) {
 	}
 }
 
+// What there is to type is printed for who asks, of every command or of one,
+// and is no failure.
+func TestItSaysWhatThereIsToType(t *testing.T) {
+	for _, args := range [][]string{{"help"}, {"--help"}, {"-h"}} {
+		if out, err := hostd(t, args...).Output(); err != nil || string(out) != operator.Usage {
+			t.Errorf("%q printed %q, %v", args, out, err)
+		}
+	}
+	for _, args := range [][]string{{"help", "home", "remove"}, {"home", "remove", "--help"}, {"home", "remove", "abcdefghijklmnop", "-h"}} {
+		out, err := hostd(t, args...).Output()
+		if err != nil || !strings.HasPrefix(string(out), "usage: cyfr-hostd home remove HOME [--yes] [--root FOLDER]\n\nDeletes the home with all it has") {
+			t.Errorf("%q printed %q, %v", args, out, err)
+		}
+	}
+	for _, args := range [][]string{{"help", "node"}, {"node", "--help"}} {
+		if out, err := hostd(t, args...).Output(); err != nil || !strings.HasPrefix(string(out), "usage: cyfr-hostd node <status|stop|bar|unbar|parts>") {
+			t.Errorf("%q printed %q, %v", args, out, err)
+		}
+	}
+}
+
 func TestItSaysWhichCyfrHostdItIs(t *testing.T) {
 	for _, word := range []string{"version", "--version"} {
 		out, err := hostd(t, word).Output()
