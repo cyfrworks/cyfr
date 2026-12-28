@@ -116,8 +116,8 @@ const credit = (value: unknown) => count(value) && value <= 0xffff_ffff;
  * itself, with nobody's name in it, in the characters an address has (RFC
  * 3986) and in no other, so that what is said of it is where a browser goes.
  */
-const PAGE = /^(?:https:\/\/(?:[\w-]{1,63}(?:\.[\w-]{1,63})*|\[[\da-fA-F:.]+\])|http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]))(?::\d{1,5})?(?:[/?#][!#-;=?-[\]_a-z~]*)?$/;
-const isPage = (value: unknown) => text(value, LIMITS.address_chars) && PAGE.test(value) && URL.canParse(value);
+const PAGE = /^(?:https:\/\/(?:[\w-]{1,63}(?:\.[\w-]{1,63})*|\[[\da-fA-F:.]+\])|http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]))(?::\d{1,5})?(?:[/?#][\x21-\x7e]*)?$/;
+const isPage = (value: unknown) => text(value, LIMITS.address_chars) && PAGE.test(value) && !/["<>\\^`{|}]/.test(value) && URL.canParse(value);
 
 /**
  * Why `value` is no message as it stands. A port carries far more than JSON
