@@ -6,20 +6,27 @@
 
 use semver::Version;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Multiline {
+    #[default]
     None,
     Basic,
     Literal,
 }
 
-/// Advances multiline-string state across a single TOML line, ignoring comments
-/// and single-line strings.
-fn scan_multiline(line: &str, mut state: Multiline) -> Multiline {
+#[derive(Clone, Copy, Default)]
+struct Scan {
+    multiline: Multiline,
+    depth: usize,
+}
+
+/// Advances multiline-string and bracket/brace nesting state across a TOML line,
+/// ignoring comments and single-line strings.
+fn scan_line(line: &str, mut scan: Scan) -> Scan {
     let bytes = line.as_bytes();
     let mut at = 0;
     while at < bytes.len() {
-        match state {
+        match scan.multiline {
             Multiline::Basic => {
                 if bytes[at] == b'\\' {
                     at += 2;
@@ -29,7 +36,7 @@ fn scan_multiline(line: &str, mut state: Multiline) -> Multiline {
                         quotes += 1;
                     }
                     at += quotes;
-                    state = Multiline::None;
+                    scan.multiline = Multiline::None;
                 } else {
                     at += 1;
                 }
@@ -41,7 +48,7 @@ fn scan_multiline(line: &str, mut state: Multiline) -> Multiline {
                         quotes += 1;
                     }
                     at += quotes;
-                    state = Multiline::None;
+                    scan.multiline = Multiline::None;
                 } else {
                     at += 1;
                 }
@@ -50,11 +57,11 @@ fn scan_multiline(line: &str, mut state: Multiline) -> Multiline {
                 b'#' => break,
                 b'"' if bytes[at..].starts_with(b"\"\"\"") => {
                     at += 3;
-                    state = Multiline::Basic;
+                    scan.multiline = Multiline::Basic;
                 }
                 b'\'' if bytes[at..].starts_with(b"'''") => {
                     at += 3;
-                    state = Multiline::Literal;
+                    scan.multiline = Multiline::Literal;
                 }
                 b'"' => {
                     at += 1;
@@ -76,39 +83,128 @@ fn scan_multiline(line: &str, mut state: Multiline) -> Multiline {
                     }
                     at += usize::from(at < bytes.len());
                 }
+                b'[' | b'{' => {
+                    scan.depth += 1;
+                    at += 1;
+                }
+                b']' | b'}' => {
+                    scan.depth = scan.depth.saturating_sub(1);
+                    at += 1;
+                }
                 _ => at += 1,
             },
         }
     }
-    state
+    scan
 }
 
-/// Parses a TOML table header line (`[a.b]`, not `[[a.b]]`) and returns whether
-/// it names `[workspace.package]`.
-fn is_workspace_package_header(line: &str) -> Option<bool> {
-    let rest = line.strip_prefix('[')?;
-    if rest.starts_with('[') {
-        return Some(false);
+/// Parses a TOML table (`[a.b]`) or array-of-tables (`[[a.b]]`) header line,
+/// respecting quoted key segments (which may contain `#`, `.`, or `]`).
+/// Returns `Some(true)` for `[workspace.package]`, `Some(false)` for any other
+/// valid header, and `None` if `line` is not a table header.
+fn parse_table_header(line: &str) -> Option<bool> {
+    let bytes = line.as_bytes();
+    if bytes.first() != Some(&b'[') {
+        return None;
     }
-    let body = rest.split('#').next()?.trim();
-    let table = body.strip_suffix(']')?.trim();
-    let mut parts = table.split('.').map(|segment| {
-        let trimmed = segment.trim();
-        trimmed
-            .strip_prefix('"')
-            .and_then(|s| s.strip_suffix('"'))
-            .or_else(|| {
-                trimmed
-                    .strip_prefix('\'')
-                    .and_then(|s| s.strip_suffix('\''))
-            })
-            .unwrap_or(trimmed)
-    });
-    Some(
-        parts.next() == Some("workspace")
-            && parts.next() == Some("package")
-            && parts.next().is_none(),
-    )
+    let array = bytes.get(1) == Some(&b'[');
+    let mut at = if array { 2 } else { 1 };
+    let mut segments: Vec<String> = Vec::new();
+    let mut expect_segment = true;
+    while at < bytes.len() {
+        while at < bytes.len() && bytes[at].is_ascii_whitespace() {
+            at += 1;
+        }
+        if !expect_segment {
+            match bytes.get(at)? {
+                b'.' => {
+                    at += 1;
+                    expect_segment = true;
+                    continue;
+                }
+                b']' => {
+                    at += 1;
+                    if array {
+                        if bytes.get(at) != Some(&b']') {
+                            return None;
+                        }
+                        at += 1;
+                    }
+                    let tail = line[at..].trim();
+                    if !tail.is_empty() && !tail.starts_with('#') {
+                        return None;
+                    }
+                    return Some(
+                        !array
+                            && segments.len() == 2
+                            && segments[0] == "workspace"
+                            && segments[1] == "package",
+                    );
+                }
+                _ => return None,
+            }
+        }
+        let segment = match bytes.get(at)? {
+            b'"' => {
+                if bytes[at..].starts_with(b"\"\"\"") {
+                    return None;
+                }
+                at += 1;
+                let mut out = String::new();
+                let mut closed = false;
+                while at < bytes.len() {
+                    if bytes[at] == b'\\' {
+                        let next = *bytes.get(at + 1)?;
+                        out.push(next as char);
+                        at += 2;
+                    } else if bytes[at] == b'"' {
+                        at += 1;
+                        closed = true;
+                        break;
+                    } else {
+                        let ch = line[at..].chars().next()?;
+                        out.push(ch);
+                        at += ch.len_utf8();
+                    }
+                }
+                if !closed {
+                    return None;
+                }
+                out
+            }
+            b'\'' => {
+                if bytes[at..].starts_with(b"'''") {
+                    return None;
+                }
+                at += 1;
+                let start = at;
+                while at < bytes.len() && bytes[at] != b'\'' {
+                    at += 1;
+                }
+                if bytes.get(at) != Some(&b'\'') {
+                    return None;
+                }
+                let out = line[start..at].to_owned();
+                at += 1;
+                out
+            }
+            _ => {
+                let start = at;
+                while at < bytes.len()
+                    && (bytes[at].is_ascii_alphanumeric() || matches!(bytes[at], b'_' | b'-'))
+                {
+                    at += 1;
+                }
+                if at == start {
+                    return None;
+                }
+                line[start..at].to_owned()
+            }
+        };
+        segments.push(segment);
+        expect_segment = false;
+    }
+    None
 }
 
 /// Extracts a single-line TOML basic (`"..."`) or literal (`'...'`) string value.
@@ -138,17 +234,17 @@ fn parse_string_value(value: &str) -> Option<&str> {
 /// which is the one a release is tagged by. None where it declares no release.
 pub fn declared(cargo_toml: &str) -> Option<Version> {
     let mut in_workspace_package = false;
-    let mut multiline = Multiline::None;
+    let mut scan = Scan::default();
     for raw in cargo_toml.lines() {
-        if multiline != Multiline::None {
-            multiline = scan_multiline(raw, multiline);
+        if scan.multiline != Multiline::None || scan.depth > 0 {
+            scan = scan_line(raw, scan);
             continue;
         }
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if let Some(matched) = is_workspace_package_header(line) {
+        if let Some(matched) = parse_table_header(line) {
             in_workspace_package = matched;
             continue;
         }
@@ -160,7 +256,7 @@ pub fn declared(cargo_toml: &str) -> Option<Version> {
                 .and_then(|version| Version::parse(version).ok())
                 .filter(is_one);
         }
-        multiline = scan_multiline(line, Multiline::None);
+        scan = scan_line(line, scan);
     }
     None
 }
@@ -195,7 +291,7 @@ mod tests {
                 .as_deref(),
             Some("0.6.0-alpha.25")
         );
-        // Fake headers inside multiline basic or literal strings are ignored.
+        // Fake headers inside multiline strings or nested arrays are ignored.
         let spoofed = "\
 [workspace.metadata]
 note = \"\"\"
@@ -206,6 +302,12 @@ other = '''
 [workspace.package]
 version = '8.8.8'
 '''
+nested = [
+[[ \"\"\"
+[workspace.package]
+version = \"7.7.7\"
+\"\"\" ]]
+]
 # \"\"\" comment must not open multiline
 
 [workspace.package]
@@ -213,6 +315,26 @@ version = \"0.6.0-alpha.25\"
 ";
         assert_eq!(
             declared(spoofed).map(|it| it.to_string()).as_deref(),
+            Some("0.6.0-alpha.25")
+        );
+        // Quoted table keys containing `#` close `[workspace.package]`.
+        let quoted_hash_table = "\
+[workspace.package]
+edition = \"2024\"
+[workspace.metadata.\"one#two\"]
+version = \"9.9.9\"
+";
+        assert_eq!(declared(quoted_hash_table), None);
+        // Multiline inline table inside `[workspace.package]` does not match top-level `version`.
+        let inline_table = "\
+[workspace.package]
+metadata = {
+  version = \"9.9.9\"
+}
+version = \"0.6.0-alpha.25\"
+";
+        assert_eq!(
+            declared(inline_table).map(|it| it.to_string()).as_deref(),
             Some("0.6.0-alpha.25")
         );
         assert_eq!(
