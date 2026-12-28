@@ -15,6 +15,8 @@ export const KTX2_LEVELS = 13;
 /** The colour models of a Basis Universal texture, as its data format descriptor names them. */
 const ETC1S = 163;
 const UASTC = 166;
+/** The transfer function of sRGB, as a data format descriptor names it. */
+const SRGB = 2;
 
 export type Ktx2Encoding = "etc1s" | "uastc" | "uastc_zstd";
 
@@ -22,6 +24,8 @@ export interface Ktx2 {
   width: number;
   height: number;
   encoding: Ktx2Encoding;
+  /** Its colours are as sRGB has them. Those of any other are linear, and are drawn as they are. */
+  srgb: boolean;
   /** Each level's blocks, the largest first. */
   blocks: number[];
 }
@@ -51,7 +55,7 @@ export function readKtx2(bytes: Uint8Array, edge: number): Ktx2 {
   const [dfdAt, dfdLength, kvdAt, kvdLength, sgdAt, sgdLength] = [u32(48), u32(52), u32(56), u32(60), u64(64), u64(72)];
   if (dfdLength < 16) unfit("Its texture does not say how it is encoded.");
   within(dfdAt, dfdLength);
-  const model = bytes[dfdAt + 12];
+  const [model, transfer] = [bytes[dfdAt + 12], bytes[dfdAt + 14]];
   if (kvdLength > 0) held(bytes.subarray(within(kvdAt, kvdLength), kvdAt + kvdLength), view, kvdAt);
 
   let encoding: Ktx2Encoding;
@@ -74,7 +78,7 @@ export function readKtx2(bytes: Uint8Array, edge: number): Ktx2 {
     if (encoding === "uastc" && length !== unpacked) unfit("Its texture's levels are not the size its dimensions give.");
     blocks.push(count);
   }
-  return { width, height, encoding, blocks };
+  return { width, height, encoding, srgb: transfer === SRGB, blocks };
 }
 
 /** What is said beside the texture: which way up it is, and which channel is which. */
@@ -96,8 +100,11 @@ function held(data: Uint8Array, view: DataView, from: number): void {
 /** What a device's own format takes for a block: 8 or 16 compressed, or 64 where it has only plain pixels. */
 export type BlockBytes = 8 | 16 | 64;
 
-/** What a texture takes once it is on a graphics card, from `level` down. */
-export const ktx2Bytes = (texture: Ktx2, block: BlockBytes, level = 0): number => times(plus(...texture.blocks.slice(level)), block);
+/** What a texture takes once it is on a graphics card, from `level` down: its blocks, or, as plain pixels, four bytes for each it has. */
+export function ktx2Bytes({ width, height, blocks }: Ktx2, block: BlockBytes, level = 0): number {
+  if (block !== 64) return times(plus(...blocks.slice(level)), block);
+  return times(plus(...blocks.map((_, at) => (at < level ? 0 : times(Math.max(1, width >> at), Math.max(1, height >> at))))), 4);
+}
 
 /**
  * What a block of a texture takes where it is drawn from `level` down, on a

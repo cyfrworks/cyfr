@@ -174,6 +174,15 @@ export function work(): void {
     };
   }
 
+  /** Answers. Where the levels cannot be sent, that is the answer; where nothing can be, the worker fails aloud, which its starter hears. */
+  const says = (answer: Answer) => {
+    try {
+      self.postMessage(answer, { transfer: (answer.levels ?? []).map((level) => level.data.buffer) });
+    } catch (why) {
+      if (answer.levels) says({});
+      else self.reportError(why);
+    }
+  };
   let begun: ReturnType<typeof begin>;
   self.onmessage = async ({ data }: MessageEvent<Begin | Ask>) => {
     if ("basis" in data) {
@@ -186,6 +195,8 @@ export function work(): void {
     } catch {
       // It could not be read, and the answer says so.
     }
-    self.postMessage(answer, { transfer: (answer.levels ?? []).map((level) => level.data.buffer) });
+    says(answer);
   };
+  // Something that was sent here did not arrive: what waits for it is told.
+  self.onmessageerror = () => says({});
 }

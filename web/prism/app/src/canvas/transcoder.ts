@@ -36,6 +36,7 @@ const BECOMES: Record<Ktx2Encoding, Format[]> = { etc1s: [ETC2, BC7, ASTC, BC3, 
 /** One texture that was asked for. The first of them is the one being worked on. */
 interface Job {
   ask: () => Ask;
+  signal: AbortSignal;
   format: Levels["format"];
   settle(made: Levels | undefined): void;
 }
@@ -67,6 +68,7 @@ export class Transcoder {
       const off = () => this.#callOff(job);
       const job: Job = {
         ask: () => ({ file: bytes.slice(), format: basis, from: ktx2.from }),
+        signal,
         format,
         settle: (made) => {
           signal.removeEventListener("abort", off);
@@ -96,23 +98,26 @@ export class Transcoder {
   }
 
   #next(): void {
+    // One signal may call off several: no worker is started for any of them.
+    while (this.#jobs[0]?.signal.aborted) this.#jobs.shift()?.settle(undefined);
     const job = this.#jobs[0];
     if (!job) return;
     try {
-      this.#worker ??= this.#start();
+      const worker = this.#worker ?? this.#start();
       const ask = job.ask();
-      this.#worker.postMessage(ask, [ask.file.buffer]);
+      worker.postMessage(ask, [ask.file.buffer]);
     } catch {
       this.#answered({});
     }
   }
 
   #start(): Worker {
-    const worker = new Worker(this.#source);
+    // It is held from the moment there is one, so that whatever fails next ends it.
+    const worker = (this.#worker = new Worker(this.#source));
     // One that was stopped may have answered already: what it says is of nothing that is waited for.
     const answered = (answer: Answer) => worker === this.#worker && this.#answered(answer);
     worker.onmessage = ({ data }: MessageEvent<Answer>) => void answered(data);
-    worker.onerror = () => void answered({});
+    worker.onerror = worker.onmessageerror = () => void answered({});
     worker.postMessage({ basis: this.#basis } satisfies Begin);
     return worker;
   }

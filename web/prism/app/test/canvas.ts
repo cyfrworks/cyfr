@@ -168,8 +168,45 @@ export function glb(json: unknown, bin?: Uint8Array, more: { version?: number; l
 /** A square of two triangles in the plane of X and Y, one unit a side, facing +Z. */
 export const SQUARE = { positions: [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], indices: [0, 1, 2, 0, 2, 3] };
 
+/** What each of ETC1's eight tables adds to a base colour, by the selector of a pixel. */
+export const ETC1_ADDS = [[-8, -2, 2, 8], [-17, -5, 5, 17], [-29, -9, 9, 29], [-42, -13, 13, 42], [-60, -18, 18, 60], [-80, -24, 24, 80], [-106, -33, 33, 106], [-183, -47, 47, 183]];
+
+/**
+ * A block of UASTC of one colour, as an encoder writes it (its mode 8): the
+ * colour, then the ETC1 block that is nearest it, which is all a transcoder
+ * to ETC1 or ETC2 reads of it. A block that leaves that out is black there.
+ */
+export function uastcBlock([red, green, blue, alpha]: readonly [number, number, number, number]): Uint8Array {
+  const near = { off: Infinity, table: 0, selector: 0, base: [0, 0, 0] };
+  for (const [table, adds] of ETC1_ADDS.entries()) {
+    for (const [selector, add] of adds.entries()) {
+      const each = [red, green, blue].map((is) => {
+        const offs = Array.from({ length: 32 }, (_, base) => Math.abs(Math.min(255, Math.max(0, ((base << 3) | (base >> 2)) + add)) - is));
+        const off = Math.min(...offs);
+        return { off, base: offs.indexOf(off) };
+      });
+      const off = each.reduce((sum, one) => sum + one.off ** 2, 0);
+      if (off < near.off) Object.assign(near, { off, table, selector, base: each.map(({ base }) => base) });
+    }
+  }
+  let [bits, at] = [0n, 0n];
+  for (const [value, width] of [[0b1_0111, 5], [red, 8], [green, 8], [blue, 8], [alpha, 8], [1, 1], [near.table, 3], [near.selector, 2], ...near.base.map((base) => [base, 5])] as [number, number][]) {
+    bits |= BigInt(value) << at;
+    at += BigInt(width);
+  }
+  return Uint8Array.from({ length: 16 }, (_, nth) => Number((bits >> BigInt(nth * 8)) & 255n));
+}
+
+/** A KTX2 texture of plain UASTC with one level: a block of one colour at each place, by its column and its row from the top. */
+export function painted(width: number, height: number, colour: (column: number, row: number) => readonly [number, number, number, number], said: { transfer?: number } = {}): Uint8Array {
+  const made = ktx2({ width, height, alpha: true, ...said });
+  const from = Number(new DataView(made.buffer).getBigUint64(80, true));
+  for (let row = 0; row < height / 4; row++) for (let column = 0; column < width / 4; column++) made.set(uastcBlock(colour(column, row)), from + (row * (width / 4) + column) * 16);
+  return made;
+}
+
 /** A KTX2 file's header, with levels of the sizes its encoding asks for unless a test says otherwise. */
-export function ktx2(said: { width?: number; height?: number; levels?: number; scheme?: number; model?: number; vkFormat?: number; faces?: number; unpacked?: (blocks: number) => number; packed?: (blocks: number) => number; notes?: Record<string, string>; sgd?: number } = {}): Uint8Array {
+export function ktx2(said: { transfer?: number; alpha?: boolean; width?: number; height?: number; levels?: number; scheme?: number; model?: number; vkFormat?: number; faces?: number; unpacked?: (blocks: number) => number; packed?: (blocks: number) => number; notes?: Record<string, string>; sgd?: number } = {}): Uint8Array {
   const { width = 64, height = 64, levels = 1, scheme = 0, model = 166, vkFormat = 0, faces = 1 } = said;
   const blocks = (level: number) => Math.ceil(Math.max(1, width >> level) / 4) * Math.ceil(Math.max(1, height >> level) / 4);
   const unpacked = said.unpacked ?? ((count: number) => (scheme === 1 ? 0 : count * 16));
@@ -199,7 +236,10 @@ export function ktx2(said: { width?: number; height?: number; levels?: number; s
   const into = new DataView(made.buffer);
   for (const [where, value, wide] of put) wide ? into.setBigUint64(where, BigInt(value), true) : into.setUint32(where, value, true);
   into.setUint32(dfdAt, 44, true);
-  made[dfdAt + 12] = model;
+  // Its descriptor: version 2, of 40 bytes; the colour model, BT.709's primaries, sRGB unless it is said to be linear; blocks of 4 by 4; and one sample over all of a block's bits.
+  made.set([2, 0, 40, 0, model, 1, said.transfer ?? 2, 0, 3, 3], dfdAt + 8);
+  made.set([127, said.alpha ? 3 : 0], dfdAt + 30);
+  into.setUint32(dfdAt + 40, 0xffff_ffff, true);
   return made;
 }
 

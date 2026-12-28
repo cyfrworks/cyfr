@@ -195,9 +195,15 @@ export function preflightCanvas(assets: readonly Asset[], scenes: readonly NodeI
 }
 
 /** The picture a material is drawn with, where it names one. */
-const pictured = (material: Material | undefined): AssetId[] => (material?.texture === undefined ? [] : [material.texture]);
-/** Every picture the materials of a scene's own nodes name. */
-export const materialTextures = (nodes: readonly NodeView[]): Set<AssetId> => new Set(nodes.flatMap((view) => [...pictured(propsOf(view, "solid")?.material), ...(propsOf(view, "voxels")?.blocks ?? []).flatMap((block) => pictured(block.material)), ...(propsOf(view, "model")?.parts ?? []).flatMap((part) => pictured(part.material))]));
+const pictured = (material: Material | undefined): { id: AssetId; blocky: boolean }[] => (material?.texture === undefined ? [] : [{ id: material.texture, blocky: material.blocky === true }]);
+/** A block's material: blocky, unless it says it is not. */
+export const blockMaterial = (material: Material | undefined): Material => ({ blocky: true, ...material });
+/** Every picture the materials of a scene's own nodes name, and how many times the graphics card holds it: once read blocky, once smooth. */
+export function materialTextures(nodes: readonly NodeView[]): Map<AssetId, number> {
+  const ways = new Map<AssetId, Set<boolean>>();
+  for (const { id, blocky } of nodes.flatMap((view) => [...pictured(propsOf(view, "solid")?.material), ...(propsOf(view, "voxels")?.blocks ?? []).flatMap((block) => pictured(blockMaterial(block.material))), ...(propsOf(view, "model")?.parts ?? []).flatMap((part) => pictured(part.material))])) ways.set(id, (ways.get(id) ?? new Set()).add(blocky));
+  return new Map([...ways].map(([id, { size }]) => [id, size]));
+}
 
 /** What a scene comes to on this screen. */
 export interface SceneFit {
@@ -207,8 +213,8 @@ export interface SceneFit {
   placeholders: Map<NodeId, string>;
   /** Each model asset it draws, once. */
   blobs: Map<Blob, Fitted>;
-  /** Each picture its materials are drawn with, once. One that does not fit is left out, and said. */
-  textures: Map<AssetId, Fitted>;
+  /** Each picture its materials are drawn with, how many times the graphics card holds it, and what it takes there in all. One that does not fit is left out, and said. */
+  textures: Map<AssetId, Fitted & { uploads: number }>;
   /** What is said beside the scene of what it draws without. */
   notes: string[];
   triangles: number;
@@ -262,11 +268,11 @@ export function preflightScene(nodes: readonly NodeView[], assetOf: (asset: Asse
       if ("refused" in one) fit.placeholders.set(view.node, one.refused);
       else triangles = plus(triangles, one.ok);
     }
-    for (const id of materialTextures(nodes.filter((view) => !fit.placeholders.has(view.node)))) {
+    for (const [id, uploads] of materialTextures(nodes.filter((view) => !fit.placeholders.has(view.node)))) {
       const asset = assetOf(id);
       const fitted = typeof asset === "object" && !asset.model ? preflightAsset(asset, budget, block) : { refused: typeof asset === "string" ? asset : "It is not a picture on this canvas." };
       if ("refused" in fitted) fit.notes.push(`A material's picture is not drawn: ${fitted.refused}`);
-      else fit.textures.set(id, fitted.ok);
+      else fit.textures.set(id, { ...fitted.ok, texture_bytes: times(fitted.ok.texture_bytes, uploads), uploads });
     }
     if (copies > budget.scene_copies) unfit(`It makes ${many(copies)} copies, and this screen draws ${many(budget.scene_copies)}.`);
     if (triangles > budget.scene_triangles) unfit(`It has ${many(triangles)} triangles, and this screen draws ${many(budget.scene_triangles)}.`);

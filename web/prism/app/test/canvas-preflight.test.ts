@@ -178,10 +178,10 @@ test("a KTX2 texture has edges of a multiple of four, at most thirteen levels an
   assert.equal(whyNot(ktx2({ notes: { KTXorientation: "rd", KTXswizzle: "rgba", KTXwriter: "a test" } })), "");
   assert.match(whyNot(ktx2({ notes: { KTXorientation: "ru" } })), /other way up/);
   assert.match(whyNot(ktx2({ notes: { KTXswizzle: "bgra" } })), /swaps its channels/);
-  // What it is charged is the format this device picked: a block's blocks count is the ceiling of its edges over four.
+  // What it is charged is the format this device picked: its blocks, or, as plain pixels, the pixels there are.
   const odd = readKtx2(ktx2({ width: 20, height: 12, levels: 3, scheme: 2 }), 4096);
   assert.deepEqual(odd.blocks, [5 * 3, 3 * 2, 2 * 1]);
-  assert.deepEqual([8, 16, 64].map((block) => ktx2Bytes(odd, block as 8 | 16 | 64)), [23 * 8, 23 * 16, 23 * 64]);
+  assert.deepEqual([8, 16, 64].map((block) => ktx2Bytes(odd, block as 8 | 16 | 64)), [23 * 8, 23 * 16, (20 * 12 + 10 * 6 + 5 * 3) * 4]);
 });
 
 /** A file with one mesh of two primitives, tagged as a modeller tags its faces. */

@@ -12,7 +12,7 @@ import { PerspectiveCamera, Raycaster, RepeatWrapping, SRGBColorSpace, Vector2, 
 
 import type { Extensions } from "./extensions.ts";
 import { type Drawable, type Model, buildModel, decode, textureOf } from "./gltf3d.ts";
-import type { Inspected, Picture } from "./glb.ts";
+import { type Inspected, type Picture, isSrgb } from "./glb.ts";
 import type { BlockBytes } from "./ktx2.ts";
 import { type BuiltScene, type SceneInput, buildScene, castRay } from "./scene3d.ts";
 import { Transcoder } from "./transcoder.ts";
@@ -57,17 +57,13 @@ export class Stage {
     return buildModel(file, (read) => this.#decode(read, signal));
   }
 
-  /** A picture asset as a texture of a solid's or a block's material, at the size this screen holds it. */
+  /** A picture asset as what a material's textures are made of, at the size this screen holds it, with its first row where a model file has it. */
   async picture(read: Picture, signal: AbortSignal): Promise<{ dispose(): void }> {
     const source = await this.#decode(read, signal);
     const made = textureOf(source);
-    made.colorSpace = SRGBColorSpace;
-    // What the engine decoded has its first row at the top, and a shape made here counts its rows from the bottom.
+    if (isSrgb(read)) made.colorSpace = SRGBColorSpace;
     made.flipY = false;
     made.wrapT = RepeatWrapping;
-    made.repeat.y = -1;
-    made.offset.y = 1;
-    made.needsUpdate = true;
     const dispose = made.dispose.bind(made);
     made.dispose = () => {
       dispose();

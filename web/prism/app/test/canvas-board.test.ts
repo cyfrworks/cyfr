@@ -43,12 +43,14 @@ class FakeStage implements Staging {
   waits: Promise<unknown> | undefined;
   /** Scenes in which something plays. */
   readonly plays = new Set<string>();
-  async model(file: { geometry_bytes: number }, signal: AbortSignal): Promise<never> {
+  /** Whether no picture of the next model can be read. */
+  unread = false;
+  async model(file: { geometry_bytes: number; texture_upload_bytes: number }, signal: AbortSignal): Promise<never> {
     this.did.push(["model"]);
     this.signals.push(signal);
     await this.waits;
     if (this.fails) throw new Error("no room on the graphics card");
-    return { instance: () => ({}), missing: this.missing, geometry_bytes: file.geometry_bytes, dispose: () => void this.did.push(["model let go"]) } as never;
+    return { instance: () => ({}), missing: this.missing, geometry_bytes: file.geometry_bytes, texture_bytes: this.unread ? 0 : file.texture_upload_bytes, dispose: () => void this.did.push(["model let go"]) } as never;
   }
   /** What calls off each model and picture that was asked for. */
   readonly signals: AbortSignal[] = [];
@@ -876,6 +878,42 @@ test("a material's compressed texture is asked for, charged what this device's o
   opened.home.says("canvas.changes", batch(5, scene.map((node) => ({ ...node, changed: 5 })), [], [basis]));
   await settle(8);
   assert.deepEqual([words(opened.node("yard"), "cv-scene-note"), opened.made.viewports.ledger.total], [["A material's picture is not drawn: wood_1 could not be read."], box_bytes]);
+});
+
+test("a model is charged each texture its file makes, and what a picture that could not be read was charged is given back", async () => {
+  // One picture, laid twice in two ways: it is on the graphics card twice.
+  const file = new GlbFile();
+  file.mesh(SQUARE.positions, SQUARE.indices, { primitive: { material: 0 } });
+  file.json.images = [{ bufferView: file.bytes(ktx2({ width: 64, height: 64 })) }];
+  file.json.samplers = [{ magFilter: 9728 }, { magFilter: 9729 }];
+  file.json.textures = [{ source: 0, sampler: 0 }, { source: 0, sampler: 1 }];
+  file.json.materials = [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } }, emissiveTexture: { index: 1 } }];
+  const bytes = file.done().buffer as ArrayBuffer;
+  for (const [unread, takes] of [[false, 2 * 16 * 16 * 16], [true, 0]] as const) {
+    const opened = await canvas([], { assets: [model()], files: { [BLOB]: bytes } });
+    opened.drawing.unread = unread;
+    opened.home.says("canvas.changes", batch(5, yard().map((node) => ({ ...node, changed: 5 })), [], [model()]));
+    await settle(8);
+    assert.deepEqual([opened.drawing.count("set"), opened.made.viewports.ledger.total], [1, PLATE_BYTES + takes]);
+  }
+});
+
+test("a material's picture is charged once for each way it is read, and again as the scene comes to read it", async () => {
+  const smooth = box(1);
+  const blocky = view("blocky", { solid: { form: "cuboid", size: { x: 1, y: 1, z: 1 }, material: { texture: "wood_1", blocky: true } } }, { inside: "yard" });
+  const assets = [wood(1, 21_846)];
+  const { home, made, drawing } = await canvas([view("yard", { scene: {} }, at(40, 40, 640, 400)), smooth, { ...smooth, node: "box2" }], { assets, files: { [assets[0]?.blob as string]: png(64, 64).buffer as ArrayBuffer } });
+  await settle(8);
+  const [solid, picture] = [12 * 96 + 64, Math.ceil((64 * 64 * 4 * 4) / 3)];
+  assert.equal(made.viewports.ledger.total, 2 * solid + picture);
+  home.says("canvas.changes", batch(6, [{ ...blocky, changed: 6 }]));
+  await settle(8);
+  assert.equal(made.viewports.ledger.total, 3 * solid + 2 * picture);
+  home.says("canvas.changes", batch(7, [{ ...smooth, changed: 7, hidden: true }, { ...smooth, node: "box2", changed: 7, is: blocky.is }]));
+  home.says("canvas.changes", batch(8, [{ ...smooth, changed: 8, is: blocky.is }]));
+  await settle(8);
+  // It was asked for and made once, whatever became of it.
+  assert.deepEqual([made.viewports.ledger.total, drawing.count("picture"), home.asked("asset").length], [3 * solid + picture, 1, 1]);
 });
 
 test("a scene is held to this device's own format as soon as it is known: textures a home counts within a scene may be past it as plain pixels", async () => {

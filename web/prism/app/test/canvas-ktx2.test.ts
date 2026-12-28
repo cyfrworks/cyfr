@@ -18,7 +18,7 @@ import { type Answer, type Ask, type Begin, work } from "../src/canvas/basis.wor
 import { inspectGlb, picture } from "../src/canvas/glb.ts";
 import { DESK, HAND } from "../src/canvas/preflight.ts";
 import { Transcoder } from "../src/canvas/transcoder.ts";
-import { ktx2, settle } from "./canvas.ts";
+import { ETC1_ADDS, ktx2, painted, settle } from "./canvas.ts";
 
 const file = (name: string) => new Uint8Array(readFileSync(new URL(`../../../../tests/fixtures/canvas_assets/${name}`, import.meta.url)));
 const BASIS = new Uint8Array(readFileSync(new URL("../../node_modules/three/examples/jsm/libs/basis/basis_transcoder.wasm", import.meta.url)));
@@ -32,9 +32,16 @@ const [ORANGE, GREY] = [[0xd9, 0x77, 0x57, 255], [124, 124, 124, 255]];
  * not be there.
  */
 function realm(posted: (answer: Answer) => void) {
-  const self: { onmessage?: (event: { data: Begin | Ask }) => Promise<void>; postMessage(answer: Answer, with_: { transfer: ArrayBuffer[] }): void } = {
-    postMessage: (answer, { transfer }) => posted(structuredClone(answer, { transfer })),
-  };
+  const self: Realm = { postMessage: (answer, { transfer }) => posted(structuredClone(answer, { transfer })), reportError: (why) => assert.fail(String(why)) };
+  return running(self);
+}
+interface Realm {
+  onmessage?: (event: { data: Begin | Ask }) => Promise<void>;
+  onmessageerror?: () => void;
+  postMessage(answer: Answer, with_: { transfer: ArrayBuffer[] }): void;
+  reportError(why: unknown): void;
+}
+function running(self: Realm) {
   const within = createContext({ self, TextDecoder }, { codeGeneration: { strings: false, wasm: true } });
   runInContext(`(${work})()`, within);
   return (data: Begin | Ask) => void self.onmessage?.({ data: structuredClone(data) });
@@ -77,6 +84,20 @@ test("a texture is transcoded from the level that is asked for, to blocks of 16 
   for (const { levels } of blocks) assert.deepEqual(levels?.map(({ data }) => data.length), [32, 16, 16, 16]);
   // Each format says the same picture in its own way.
   assert.equal(new Set(blocks.map(({ levels }) => levels?.[0]?.data.join())).size, 4);
+});
+
+test("a block of one colour becomes that colour in ETC2 as well: an encoder writes the ETC1 block beside it, and one that is left out is black", async () => {
+  /** The one colour of a level's first block of ETC2, by its base and what its selectors add. Both halves of the block are alike. */
+  const colour = (block: Uint8Array) => {
+    const [r = 0, g = 0, b = 0, how = 0, , high = 0, , low = 0] = block.subarray(8, 16);
+    // A selector's two bits are kept apart, and count from the least that is added, then the most, then what is taken away.
+    const add = ETC1_ADDS[how >> 5]?.[[2, 3, 1, 0][((high & 1) << 1) | (low & 1)] ?? 0] ?? 0;
+    return [r, g, b].map((base) => Math.min(255, Math.max(0, ((base >> 3) << 3) + (base >> 5) + add)));
+  };
+  const [whole, bare] = await answers([painted(8, 8, () => [0xd9, 0x77, 0x57, 255]), file("uastc.ktx2")].map((bytes) => ({ file: bytes, format: 1, from: 0 })));
+  const near = colour(whole?.levels?.[0]?.data as Uint8Array);
+  assert.ok(near.every((is, nth) => Math.abs(is - (ORANGE[nth] as number)) <= 4), `${near}`);
+  assert.ok(colour(bare?.levels?.[0]?.data as Uint8Array).every((is) => is < 10));
 });
 
 test("the largest texture there is fits: the module is given the memory it asks for", async () => {
@@ -124,12 +145,37 @@ test("a texture whose levels are not what it says they are is refused, and answe
 
 // ── what starts it ────────────────────────────────────────
 
+test("a worker that is sent what does not arrive says so, and so does one whose levels cannot be sent; one that can say nothing fails aloud", async () => {
+  const [said, aloud]: [Answer[], unknown[]] = [[], []];
+  let refuses = (_: Answer) => false;
+  const self: Realm = {
+    postMessage: (answer) => {
+      if (refuses(answer)) throw new Error("not sent");
+      said.push(structuredClone(answer));
+    },
+    reportError: (why) => void aloud.push(why),
+  };
+  const tell = running(self);
+  self.onmessageerror?.();
+  assert.deepEqual([said, aloud.length], [[{}], 0]);
+  tell({ basis: BASIS });
+  const asked = { file: file("basis.ktx2"), format: PLAIN, from: 0 };
+  refuses = (answer) => answer.levels !== undefined;
+  await self.onmessage?.({ data: asked });
+  assert.deepEqual([said, aloud.length], [[{}, {}], 0]);
+  refuses = () => true;
+  await self.onmessage?.({ data: asked });
+  await self.onmessage?.({ data: { ...asked, file: new Uint8Array(8) } });
+  assert.deepEqual([said.length, aloud.map(String)], [2, ["Error: not sent", "Error: not sent"]]);
+});
+
 /** Workers as a page starts them, each kept, and each run by a realm of its own unless a test answers for it. */
-function workers(t: TestContext, runs = true) {
+function workers(t: TestContext, runs = true, refuses: (data: Begin | Ask) => boolean = () => false) {
   const made: FakeWorker[] = [];
   class FakeWorker {
     onmessage: ((event: { data: Answer }) => void) | undefined;
     onerror: (() => void) | undefined;
+    onmessageerror: (() => void) | undefined;
     ended = false;
     readonly asked: Ask[] = [];
     readonly begun: Begin[] = [];
@@ -138,6 +184,7 @@ function workers(t: TestContext, runs = true) {
       made.push(this);
     }
     postMessage(data: Begin | Ask): void {
+      if (refuses(data)) throw new Error("not sent");
       if ("basis" in data) this.begun.push(data);
       else this.asked.push(data);
       if (runs) this.#tell(data);
@@ -172,10 +219,8 @@ test("a texture becomes the best format its device samples, in linear light and 
       const read = picture(file(name), DESK, transcoder.block);
       const made = await transcoder.transcode(read, goes());
       assert.deepEqual([made.format, made.width, made.height], [format, read.width, read.height], `${name} by ${device}`);
-      // The ledger was charged what is put on the graphics card, to the byte, but for the edges of plain levels under a block.
-      const bytes = made.levels.reduce((sum, { data }) => sum + data.length, 0);
-      if (block === 16) assert.equal(bytes, read.charge);
-      else assert.ok(bytes <= read.charge);
+      // The ledger was charged what is put on the graphics card, to the byte.
+      assert.equal(made.levels.reduce((sum, { data }) => sum + data.length, 0), read.charge);
     }
     transcoder.dispose();
   }
@@ -187,8 +232,8 @@ test("a hand draws from the first level that fits it, and as plain pixels where 
     return [shrink, read?.from, read?.block, charge];
   };
   assert.deepEqual(drawn(4096, 4096), [2, 1, 16, (512 * 512 + 256 * 256) * 16]);
-  assert.deepEqual(drawn(4096, 4096, 64), [2, 1, 64, (512 * 512 + 256 * 256) * 64]);
-  assert.deepEqual(drawn(4096, 20), [2, 1, 64, (512 * 3 + 256 * 2) * 64]);
+  assert.deepEqual(drawn(4096, 4096, 64), [2, 1, 64, (2048 * 2048 + 1024 * 1024) * 4]);
+  assert.deepEqual(drawn(4096, 20), [2, 1, 64, (2048 * 10 + 1024 * 5) * 4]);
   assert.deepEqual(drawn(2048, 20), [1, 0, 16, (512 * 5 + 256 * 3 + 128 * 2) * 16]);
 });
 
@@ -264,6 +309,48 @@ test("what is called off is let go of at once: a texture that waits is never ask
   for (const one of last) await assert.rejects(one);
   await assert.rejects(transcoder.transcode(read, goes()));
   assert.deepEqual([made.length, made[1]?.ended], [2, true]);
+});
+
+test("an answer that does not arrive is one that failed: its texture is answered, and what waits begins with a new worker", async (t) => {
+  const made = workers(t, false);
+  const transcoder = new Transcoder(samples(), BASIS);
+  const read = picture(file("basis.ktx2"), DESK, 64);
+  const [first, second] = [transcoder.transcode(read, goes()), transcoder.transcode(read, goes())];
+  made[0]?.onmessageerror?.();
+  await assert.rejects(first);
+  assert.deepEqual([made.length, made[0]?.ended, made[1]?.asked.length], [2, true, 1]);
+  // The one that ended is nobody's any more, whatever it still says.
+  made[0]?.onmessageerror?.();
+  made[0]?.onerror?.();
+  made[1]?.onmessage?.({ data: { levels: [{ data: new Uint8Array(64), width: 4, height: 4 }] } });
+  assert.equal((await second).levels.length, 1);
+  transcoder.dispose();
+});
+
+test("one signal that calls off several textures starts no worker for any of them, and what is left begins with one", async (t) => {
+  const made = workers(t, false);
+  const transcoder = new Transcoder(samples(), BASIS);
+  const read = picture(file("basis.ktx2"), DESK, 64);
+  const several = new AbortController();
+  const off = [1, 2, 3].map(() => transcoder.transcode(read, several.signal));
+  const stays = transcoder.transcode(read, goes());
+  several.abort();
+  for (const one of off) await assert.rejects(one);
+  assert.deepEqual(made.map(({ ended, asked }) => [ended, asked.length]), [[true, 1], [false, 1]]);
+  made[1]?.onmessage?.({ data: { levels: [{ data: new Uint8Array(64), width: 4, height: 4 }] } });
+  assert.equal((await stays).levels.length, 1);
+  transcoder.dispose();
+});
+
+test("a worker that cannot be sent its module, or a texture, is ended", async (t) => {
+  for (const refuses of [(data: Begin | Ask) => "basis" in data, (data: Begin | Ask) => "file" in data]) {
+    const made = workers(t, false, refuses);
+    const transcoder = new Transcoder(samples(), BASIS);
+    const read = picture(file("basis.ktx2"), DESK, 64);
+    for (const one of await Promise.allSettled([transcoder.transcode(read, goes()), transcoder.transcode(read, goes())])) assert.equal(one.status, "rejected");
+    assert.deepEqual(made.map(({ ended }) => ended), [true, true]);
+    transcoder.dispose();
+  }
 });
 
 test("where no worker can be started, every texture is answered: it could not be made", async (t) => {

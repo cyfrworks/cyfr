@@ -12,7 +12,7 @@
 
 import { button, el } from "../dom.ts";
 import { type Clock, CLOCK } from "./presence.ts";
-import { checked, plus } from "./checked.ts";
+import { checked, plus, times } from "./checked.ts";
 import type { Palette } from "./colours.ts";
 import type { Extensions } from "./extensions.ts";
 import { type Inspected, type Picture, inspectGlb, picture } from "./glb.ts";
@@ -66,7 +66,7 @@ export interface Staging {
   resize(width: number, height: number, ratio: number): void;
   /** Makes a model file ready to draw, unless `signal` calls it off first. */
   model(file: Inspected, signal: AbortSignal): Promise<Model>;
-  /** A picture asset as a texture of a material. What it answers lets go of the texture and of what it was decoded to. */
+  /** A picture asset as what a material's textures are made of. What it answers lets go of the texture and of what it was decoded to. */
   picture(read: Picture, signal: AbortSignal): Promise<{ dispose(): void }>;
   set(scene: NodeId, input: SceneInput): Seen;
   drop(scene: NodeId): void;
@@ -138,7 +138,8 @@ interface Shown {
   reading?: AbortSignal;
   retry: boolean;
   models: Map<Blob, { model: Model; file: Inspected }>;
-  textures: Map<AssetId, { dispose(): void }>;
+  /** Each picture of its materials, and what it takes each time it is on the graphics card. */
+  textures: Map<AssetId, { texture: { dispose(): void }; charge: number }>;
   /** What it holds in the ledger, by what each charge is for. */
   charges: Map<string, number>;
   /** Charges taken for what is still being made, each with the making that took it: it alone gives it back, or the making after it does. */
@@ -388,7 +389,7 @@ export class Viewports {
     shown.calls.abort();
     this.#stage?.drop(scene);
     for (const { model } of shown.models.values()) model.dispose();
-    for (const texture of shown.textures.values()) texture.dispose();
+    for (const { texture } of shown.textures.values()) texture.dispose();
     shown.models.clear();
     shown.textures.clear();
     shown.charges.clear();
@@ -532,7 +533,7 @@ export class Viewports {
       shown.models.delete(blob);
       this.#uncharge(scene, shown, `model:${blob}`);
     }
-    for (const [id, texture] of shown.textures) {
+    for (const [id, { texture }] of shown.textures) {
       if (fit.textures.has(id)) continue;
       texture.dispose();
       shown.textures.delete(id);
@@ -582,11 +583,13 @@ export class Viewports {
     // The scene's sum again, by what its files really take: of each picture at the size this screen holds it.
     const fileOf = (blob: Blob) => shown.models.get(blob)?.file ?? files.get(blob);
     const drawn = models.filter((node) => !skipped.has(node.node));
-    const used = [...new Set(drawn.map((node) => blobOf(node.node) as Blob))].flatMap((blob) => fileOf(blob) ?? []);
+    const blobs = [...new Set(drawn.map((node) => blobOf(node.node) as Blob))];
+    const used = blobs.flatMap((blob) => fileOf(blob) ?? []);
+    const uploads = (id: AssetId) => fit.textures.get(id)?.uploads ?? 0;
     const sum = checked(() => ({
       // Of each file, what this screen makes of it or what its home counts, whichever is more.
       geometry: plus(fit.declared_bytes, ...used.map((file) => Math.max(file.geometry_bytes, file.upload_bytes))),
-      texture: plus(...used.map((file) => file.texture_bytes), ...[...shown.textures.keys()].map((id) => shown.charges.get(`texture:${id}`) ?? 0), ...[...pictures.values()].map((read) => read.charge)),
+      texture: plus(...blobs.map((blob) => shown.models.get(blob)?.model.texture_bytes ?? files.get(blob)?.texture_upload_bytes ?? 0), ...[...shown.textures, ...pictures].map(([id, { charge }]) => times(charge, uploads(id)))),
       // Every use of a file counts, and so does what the scene draws without one.
       triangles: plus(fit.triangles, ...drawn.map((node) => Math.max(0, (fileOf(blobOf(node.node) as Blob)?.triangles ?? 0) - (fit.blobs.get(blobOf(node.node) as Blob)?.triangles ?? 0)))),
     }));
@@ -597,6 +600,14 @@ export class Viewports {
 
     // Now it is made. A charge is taken before each thing is, and given back where the thing is never finished.
     if (!this.#charge(scene, shown, "declared", fit.declared_bytes)) return refuse("there is no room left for it on this screen.");
+    // A picture that is kept is held as often as the scene now has it: read blocky as well as smooth, or one of them no more.
+    for (const [id, { texture, charge }] of shown.textures) {
+      if (this.#charge(scene, shown, `texture:${id}`, charge * uploads(id))) continue;
+      texture.dispose();
+      shown.textures.delete(id);
+      this.#uncharge(scene, shown, `texture:${id}`);
+      shown.refused.set(id, "there is no room left for it on this screen.");
+    }
     /** Takes a charge, makes the thing, and keeps the charge only if the thing was made for this making. */
     const made = async <Is extends { dispose(): void }>(what: string, bytes: number, makes: () => Promise<Is>, keep: (is: Is) => void): Promise<"kept" | "full" | "failed" | "stale"> => {
       if (!this.#charge(scene, shown, what, bytes)) return "full";
@@ -625,13 +636,17 @@ export class Viewports {
     };
     for (const [blob, file] of files) {
       const users = models.filter((node) => blobOf(node.node) === blob && !skipped.has(node.node));
-      const came = await made(`model:${blob}`, file.upload_bytes + file.texture_bytes, () => stage.model(file, calls.signal), (model) => void shown.models.set(blob, { model, file }));
+      const came = await made(`model:${blob}`, file.upload_bytes + file.texture_upload_bytes, () => stage.model(file, calls.signal), (model) => {
+        shown.models.set(blob, { model, file });
+        // What a picture that could not be read was charged is given back.
+        this.#charge(scene, shown, `model:${blob}`, file.upload_bytes + model.texture_bytes);
+      });
       // What was kept is the scene's, and whatever ended the making since has let go of it with the scene.
       if (came === "stale" || stale()) return;
       if (came !== "kept") for (const node of users) skipped.set(node.node, came === "full" ? "There is no room left for it on this screen." : "It could not be made ready to draw.");
     }
     for (const [id, read] of pictures) {
-      const came = await made(`texture:${id}`, read.charge, () => stage.picture(read, calls.signal), (texture) => void shown.textures.set(id, texture));
+      const came = await made(`texture:${id}`, read.charge * uploads(id), () => stage.picture(read, calls.signal), (texture) => void shown.textures.set(id, { texture, charge: read.charge }));
       if (came === "stale" || stale()) return;
       if (came !== "kept") shown.refused.set(id, came === "full" ? "there is no room left for it on this screen." : `${id} could not be read.`);
     }
@@ -648,7 +663,7 @@ export class Viewports {
           const ready = blob === undefined ? undefined : shown.models.get(blob);
           return ready && blob !== undefined ? { model: ready.model, file: ready.file, blob, tags: this.#whole(blob) ? ready.file.tags : undefined } : undefined;
         },
-        texture: (asset) => shown.textures.get(asset) as never,
+        texture: (asset) => shown.textures.get(asset)?.texture as never,
         ...(extensions.avatar ? { avatar: extensions.avatar } : {}),
       });
     } catch {
