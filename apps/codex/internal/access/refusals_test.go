@@ -13,9 +13,8 @@ import (
 	"time"
 )
 
-// refusalSection is access.json's refusals section, which
-// `mix cyfr.gen.access_refusals` renders from Prima.Refusal beside
-// refusals_gen.go.
+// refusalSection is access.json's refusals section, whose rows
+// refusals_gen.go has too.
 type refusalSection []struct {
 	Code     string `json:"code"`
 	Class    string `json:"class"`
@@ -48,7 +47,7 @@ func readRefusalSection(t *testing.T) refusalSection {
 	return file.Refusals
 }
 
-// The generated rows are the section's, code for code and variant for
+// The rows of refusals_gen.go are the section's, code for code and variant for
 // variant, and nothing else.
 func TestRefusalRowsAreTheVectorSection(t *testing.T) {
 	section := readRefusalSection(t)
@@ -61,7 +60,7 @@ func TestRefusalRowsAreTheVectorSection(t *testing.T) {
 		want[row.Code] = r
 	}
 	if !reflect.DeepEqual(refusalRows, want) {
-		t.Errorf("refusals_gen.go is not access.json's refusals section: run `mix cyfr.gen.access_refusals`")
+		t.Errorf("refusals_gen.go is not tests/fixtures/access.json's refusals section: write each code's class and variants (fixed, slots, template) into refusalRows as the section has them")
 	}
 }
 

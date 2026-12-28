@@ -8,6 +8,8 @@ import (
 	"io"
 )
 
+//go:generate go run sources_write.go
+
 // exitUsage is builds-sources' exit for an argument it does not take, the
 // keeper's usage exit (serve.ExitUsage); exitWrite its exit when what it
 // prints could not be written, which the image's Cargo seed trusts.

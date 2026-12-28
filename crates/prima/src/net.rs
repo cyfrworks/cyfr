@@ -59,11 +59,13 @@ const fn v6(head: [u16; 3], prefix: u8) -> Ipv6Net {
 }
 
 /// The metadata addresses, each inside a range that would name another
-/// reason.
-const METADATA_V4: [Ipv4Addr; 3] = [
+/// reason. Whatever Locus's guard refuses is refused here too
+/// (`contracts/vectors/egress_blocks.json`).
+const METADATA_V4: [Ipv4Addr; 4] = [
     Ipv4Addr::new(169, 254, 169, 254),
     Ipv4Addr::new(169, 254, 170, 2),
     Ipv4Addr::new(100, 100, 100, 200),
+    Ipv4Addr::new(192, 0, 0, 192),
 ];
 const METADATA_V6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254);
 
@@ -122,36 +124,46 @@ const REACHED_V6: [Ipv6Net; 7] = [
 const PRIVATE_V6: Ipv6Net = v6([0xfc00, 0, 0], 7);
 
 /// The one classification of an address, asked before one is pinned and
-/// again before it is dialed. An IPv4 address carried in an IPv6 one is
-/// judged by itself, and the first rule that matches decides:
+/// again before it is dialed. An address is judged by every one it carries
+/// (`carried`), and the first rule that any of them matches decides:
 ///
 /// 1. A cloud's metadata service is refused.
 /// 2. What is on one of this home's own networks is refused, by the address
-///    as it is written or by the one it carries.
+///    as it is written or by one it carries.
 /// 3. What is never dialed is refused, whatever anyone allowed.
 /// 4. A private address passes only for a host the operator listed.
 /// 5. Every other address is public.
 pub fn judge(address: IpAddr, reach: Reach<'_>) -> Verdict {
-    let carried = unwrapped(address);
-    let metadata = match carried {
-        IpAddr::V4(v4) => METADATA_V4.contains(&v4),
-        IpAddr::V6(v6) => v6 == METADATA_V6,
-    };
-    if metadata {
+    let carried = carried(address);
+    if carried.iter().any(is_metadata) {
         return Verdict::Refused(Blocked::Metadata);
     }
-    let is_own = |net: &IpNet| net.contains(&address) || net.contains(&carried);
+    let is_own = |net: &IpNet| net.contains(&address) || carried.iter().any(|at| net.contains(at));
     if reach.own.iter().any(is_own) {
         return Verdict::Refused(Blocked::Own);
     }
-    let private = match carried {
-        IpAddr::V4(v4) => PRIVATE_V4.iter().any(|net| net.contains(&v4)),
-        IpAddr::V6(v6) => PRIVATE_V6.contains(&v6),
-    };
-    match (private, reach.private_host) {
-        (false, _) => blocked(carried).map_or(Verdict::Public, Verdict::Refused),
+    let mut others = carried.iter().filter(|at| !is_private(at));
+    if let Some(why) = others.find_map(|at| blocked(*at)) {
+        return Verdict::Refused(why);
+    }
+    match (carried.iter().any(is_private), reach.private_host) {
+        (false, _) => Verdict::Public,
         (true, true) => Verdict::Private,
         (true, false) => Verdict::Refused(Blocked::Private),
+    }
+}
+
+fn is_metadata(address: &IpAddr) -> bool {
+    match address {
+        IpAddr::V4(v4) => METADATA_V4.contains(v4),
+        IpAddr::V6(v6) => *v6 == METADATA_V6,
+    }
+}
+
+fn is_private(address: &IpAddr) -> bool {
+    match address {
+        IpAddr::V4(v4) => PRIVATE_V4.iter().any(|net| net.contains(v4)),
+        IpAddr::V6(v6) => PRIVATE_V6.contains(v6),
     }
 }
 
@@ -173,25 +185,33 @@ fn blocked(address: IpAddr) -> Option<Blocked> {
     }
 }
 
-/// The IPv4 address an IPv4-mapped, NAT64 or 6to4 address carries, or the
-/// address itself.
+/// The addresses `address` is judged by. The first is the IPv4 address an
+/// IPv4-mapped, NAT64 or 6to4 address carries, in whose place it is judged, or
+/// the address itself. The second is the one an ISATAP interface identifier
+/// carries (RFC 5214), under any prefix, which has a judgment of its own, or
+/// the first again.
 ///
 /// Where a network's own NAT64 prefix (64:ff9b:1::/48) puts the IPv4
 /// address is that network's to say (RFC 6052 §2.2), so none is read from
 /// it.
-fn unwrapped(address: IpAddr) -> IpAddr {
+fn carried(address: IpAddr) -> [IpAddr; 2] {
     let IpAddr::V6(v6) = address else {
-        return address;
+        return [address; 2];
     };
     let embedded = |high: u16, low: u16| {
         let ([a, b], [c, d]) = (high.to_be_bytes(), low.to_be_bytes());
         IpAddr::V4(Ipv4Addr::new(a, b, c, d))
     };
-    match v6.segments() {
+    let segments = v6.segments();
+    let stands_for = match segments {
         [0, 0, 0, 0, 0, 0xffff, high, low]
         | [0x64, 0xff9b, 0, 0, 0, 0, high, low]
         | [0x2002, high, low, ..] => embedded(high, low),
         _ => address,
+    };
+    match segments {
+        [_, _, _, _, 0 | 0x0200, 0x5efe, high, low] => [stands_for, embedded(high, low)],
+        _ => [stands_for; 2],
     }
 }
 
@@ -309,7 +329,7 @@ pub fn method_allowed(method: &str, methods: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testkit::vectors;
+    use crate::testkit::{own_vectors, text, vectors};
 
     fn judged(address: &str, private_host: bool) -> Verdict {
         let own = [
@@ -349,6 +369,7 @@ mod tests {
             ("169.254.1.1", Blocked::LinkLocal),
             ("fe80::1", Blocked::LinkLocal),
             ("169.254.169.254", Blocked::Metadata),
+            ("192.0.0.192", Blocked::Metadata),
             ("fd00:ec2::254", Blocked::Metadata),
             ("224.0.0.1", Blocked::Multicast),
             ("ff02::1", Blocked::Multicast),
@@ -362,6 +383,7 @@ mod tests {
             // As it is written, and by the address it carries.
             ("2002:909:909::7", Blocked::Own),
             ("::ffff:172.16.231.2", Blocked::Own),
+            ("2606:4700::5efe:172.16.231.2", Blocked::Own),
             // An own network says more of an address than its range does.
             ("64:ff9b:1:7::1", Blocked::Own),
         ];
@@ -546,9 +568,121 @@ mod tests {
                 format!("::ffff:{high:x}:{low:x}"),
                 format!("64:ff9b::{high:x}:{low:x}"),
                 format!("2002:{high:x}:{low:x}::1"),
+                format!("2606:4700::5efe:{high:x}:{low:x}"),
+                format!("2606:4700::200:5efe:{high:x}:{low:x}"),
             ] {
                 assert_eq!(judged(&spelled, false), plain, "{spelled}");
             }
+        }
+    }
+
+    /// Why an address is refused, as `egress_blocks.json` names it, and none
+    /// for one that is public. A private one is `private` for a host that is
+    /// not listed, and passes for one that is.
+    fn refused_as(address: IpAddr) -> Option<&'static str> {
+        let judged = |private_host| {
+            judge(
+                address,
+                Reach {
+                    own: &[],
+                    private_host,
+                },
+            )
+        };
+        let (unlisted, listed) = (judged(false), judged(true));
+        if unlisted == Verdict::Refused(Blocked::Private) {
+            assert_eq!(listed, Verdict::Private, "{address}");
+            return Some("private");
+        }
+        assert_eq!(listed, unlisted, "{address}");
+        match unlisted {
+            Verdict::Public => None,
+            Verdict::Refused(why) => Some(match why {
+                Blocked::Unspecified => "unspecified",
+                Blocked::Loopback => "loopback",
+                Blocked::LinkLocal => "link_local",
+                Blocked::Multicast => "multicast",
+                Blocked::Broadcast => "broadcast",
+                Blocked::Documentation => "documentation",
+                Blocked::Metadata => "metadata",
+                Blocked::Reserved => "reserved",
+                Blocked::Own | Blocked::Private => panic!("{address}: {why:?}"),
+            }),
+            Verdict::Private => panic!("{address} passes unlisted"),
+        }
+    }
+
+    /// `v4` as a carrier of `egress_blocks.json` has it: each of its bytes
+    /// at its place in the address around it.
+    fn carried_by(carrier: &serde_json::Value, v4: Ipv4Addr) -> IpAddr {
+        let around: Ipv6Addr = text(&carrier["around"]).parse().unwrap();
+        let mut bytes = around.octets();
+        for (at, byte) in carrier["at"].as_array().unwrap().iter().zip(v4.octets()) {
+            let place = usize::try_from(at.as_u64().unwrap()).unwrap();
+            let inverted = carrier["inverted"] == true;
+            bytes[place] = if inverted { !byte } else { byte };
+        }
+        IpAddr::V6(Ipv6Addr::from(bytes))
+    }
+
+    /// Locus's guard holds its own table to the same vector
+    /// (`apps/locus/keeper/guard/egress_blocks_test.go`).
+    #[test]
+    fn what_is_refused_is_what_the_guards_vector_has() {
+        let blocks = own_vectors("egress_blocks");
+        blocks.assert_sections(&["addresses", "carriers"], &[]);
+        let mut named = Vec::new();
+        for case in blocks.cases("addresses") {
+            let address: IpAddr = text(&case["address"]).parse().unwrap();
+            let refused = case["refused"].as_str();
+            assert_eq!(refused_as(address), refused, "{address}");
+            // The guard refuses nothing that is dialed from here.
+            assert!(refused.is_some() || case["guard"].is_null(), "{address}");
+            named.push(address);
+            let IpAddr::V4(v4) = address else { continue };
+            for carrier in blocks.cases("carriers") {
+                let carried = carried_by(carrier, v4);
+                let judged = refused_as(carried);
+                match text(&carrier["refused"]) {
+                    "as_carried" => assert_eq!(judged, refused, "{carried} carries {address}"),
+                    "always" => assert!(judged.is_some(), "{carried} carries {address}"),
+                    other => panic!("a carrier is refused {other}"),
+                }
+            }
+        }
+        // A range that is added here is added there.
+        let ranges = BLOCKED_V4.iter().map(|(net, _)| IpNet::V4(*net));
+        let ranges = ranges.chain(BLOCKED_V6.iter().map(|(net, _)| IpNet::V6(*net)));
+        let ranges = ranges.chain(PRIVATE_V4.map(IpNet::V4));
+        for range in ranges.chain([IpNet::V6(PRIVATE_V6)]) {
+            assert!(named.contains(&range.network()), "{range} has no case");
+        }
+        let metadata = METADATA_V4.map(IpAddr::V4);
+        for address in metadata.into_iter().chain([IpAddr::V6(METADATA_V6)]) {
+            assert!(named.contains(&address), "{address} has no case");
+        }
+    }
+
+    /// An ISATAP address is where its prefix leads and where the address it
+    /// carries does: neither makes the other one public.
+    #[test]
+    fn an_isatap_address_is_judged_by_its_prefix_too() {
+        for (address, why) in [
+            ("fe80::5efe:808:808", Blocked::LinkLocal),
+            ("fe80::5efe:a9fe:a9fe", Blocked::Metadata),
+            ("2001:db8::5efe:808:808", Blocked::Documentation),
+            ("2001:db8::5efe:a00:1", Blocked::Documentation),
+            ("fd00::5efe:7f00:1", Blocked::Loopback),
+            ("2002:808:808:0:200:5efe:a9fe:a9fe", Blocked::Metadata),
+            ("2002:a9fe:a9fe:0:0:5efe:808:808", Blocked::Metadata),
+        ] {
+            for private_host in [false, true] {
+                let judged = judged(address, private_host);
+                assert_eq!(judged, Verdict::Refused(why), "{address}");
+            }
+        }
+        for address in ["fd00::5efe:808:808", "2606:4700::5efe:a00:1"] {
+            assert_eq!(judged(address, true), Verdict::Private, "{address}");
         }
     }
 

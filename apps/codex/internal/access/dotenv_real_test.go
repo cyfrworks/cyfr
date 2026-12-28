@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//go:build unix && !cyfr_v2
+//go:build unix
 
 package access
 
@@ -138,14 +138,14 @@ func TestEditEnvWritesALiteralDollarAndQuoteComposeReadsBack(t *testing.T) {
 	t.Setenv("SOL_REVIEW_EXPAND", "unexpected-expansion")
 	dir := t.TempDir()
 	const value = "it's ${SOL_REVIEW_EXPAND}"
-	env, err := EditEnv([]byte("CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n"+linkLine), map[string]string{"CUSTOM": value}, nil)
+	env, err := EditEnv([]byte(standInEnv), map[string]string{"CUSTOM": value}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, ".env"), env, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "compose.yml"), []byte("services:\n  cyfr:\n    image: busybox:latest\n    env_file: .env\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "compose.yml"), []byte(standIn(givenEnv)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	e, err := Open(dir, nil)
@@ -169,8 +169,8 @@ func TestEditEnvWritesALiteralDollarAndQuoteComposeReadsBack(t *testing.T) {
 	}
 }
 
-// Every name the engine and the CLI write to .env (the head's keys,
-// restore's bar, the snapshot keyring's keys, init's keys) takes any value
+// Every name the engine and the CLI write to .env (the head's keys and
+// writtenKeys) takes any value
 // compose can read back as written: each value with `$`, `${…}`, quotes,
 // backslashes and line breaks reads back from real compose byte for byte,
 // beside the shipped template's own lines. A value single quotes cannot
@@ -178,19 +178,14 @@ func TestEditEnvWritesALiteralDollarAndQuoteComposeReadsBack(t *testing.T) {
 func TestEditEnvWritesEveryKeyComposeReadsBack(t *testing.T) {
 	requireCompose(t)
 	t.Setenv("ACCESS_ROUND_TRIP", "expanded")
-	written := append(headKeys(),
-		"CYFR_RESTORE_INCOMPLETE",                                               // restore's bar
-		"CYFR_CRYPTO_KEYRING",                                                   // the snapshot keyring, and init's
-		"CYFR_SECRET_KEY_BASE", "CYFR_CORS_ALLOWED_ORIGINS", "CYFR_SETUP_TOKEN", // init
-		"LOCUS_RUNTIME_KEY", "CYFR_LOCUS_BACKENDS_KEY", "CYFR_LOCUS_BUILDS_KEY", "CYFR_PRIVATE_EGRESS_TARGETS",
-	)
+	written := append(headKeys(), writtenKeys...)
 	values := []string{
 		"plain", "", "$", "$$", "${ACCESS_ROUND_TRIP}", "$ACCESS_ROUND_TRIP", "a $b ${c:-d}",
 		"it's", `"double"`, `'single'`, "mixed 'one' \"two\" `three`", `back\slash`, `\\two`, `\n literal`,
 		"two\nlines", "three\nlines\n", "trailing space ", " leading space", "# hash", "a #b", "a\t#b",
 		"x\\\\'y", "ünïcode ✓", "=leading", ": colon", "tab\tin",
 	}
-	base := string(withLink(repoFile(t, ".env.example")))
+	base := string(shippedEnv(t))
 	for i, key := range written {
 		for j, value := range values {
 			// Each key takes each value, a few keys at a time.

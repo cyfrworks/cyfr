@@ -61,6 +61,10 @@ func scenarioConfig(s *updateScenario, env map[string]string) map[string]any {
 	}}}
 }
 
+// schemaAsk is the program and its arguments by which the running cyfr is
+// asked for its schema.
+const schemaAsk = "bin/cyfr rpc " + testSchema
+
 // schemaRead is the docker log of the schema read, which runs before the
 // lock: the running cyfr found by its compose labels and asked, or, with
 // none running, a one-off container of its image that mounts nothing,
@@ -68,7 +72,7 @@ func scenarioConfig(s *updateScenario, env map[string]string) map[string]any {
 func (s *updateScenario) schemaRead(running bool) []string {
 	reads := []string{"ps -q --filter label=com.docker.compose.project=" + access.ProjectName(s.project) + " --filter label=com.docker.compose.service=cyfr --filter status=running"}
 	if running {
-		return append(reads, "exec c0ffee bin/cyfr rpc "+testSchema)
+		return append(reads, "exec c0ffee "+schemaAsk)
 	}
 	// The image the compose file named when the update read it.
 	original := filepath.Join(s.t.TempDir(), "docker-compose.yml")
@@ -306,3 +310,18 @@ const screenToken = "CYFR_SETUP_TOKEN=the-token\n"
 // storageFiles are the files without which no snapshot of the storage stands,
 // by their names in its archive: none.
 var storageFiles map[string]string
+
+// barless is the repository's compose file as a release before env_file had
+// it, which gives cyfr no bar: the settings cyfr needs are written out, which
+// is valid compose.
+func barless(t *testing.T) string {
+	t.Helper()
+	compose := string(shippedCompose(t))
+	const envFile = "    env_file:\n      - .env\n"
+	if !strings.Contains(compose, envFile) {
+		t.Fatal("fixture no longer contains cyfr env_file")
+	}
+	compose = strings.Replace(compose, envFile, "", 1)
+	compose = strings.Replace(compose, "    environment:\n", "    environment:\n      - CYFR_SECRET_KEY_BASE="+keyBase+"\n      - 'CYFR_CRYPTO_KEYRING="+keyring+"'\n", 1)
+	return compose
+}
