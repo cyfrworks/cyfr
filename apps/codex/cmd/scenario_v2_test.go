@@ -138,13 +138,17 @@ func scenarioConfig(s *updateScenario, env map[string]string) map[string]any {
 	}}
 }
 
+// schemaAsk is the program and its arguments by which the running cyfrd is
+// asked for its schema.
+const schemaAsk = access.Cyfrd + " " + testSchema
+
 // schemaRead is the docker calls the schema read makes: through the running
 // cyfrd, or offline from the image the compose file names.
 func (s *updateScenario) schemaRead(running bool) []string {
 	reads := []string{"ps -q --filter label=com.docker.compose.project=" + access.ProjectName(s.project) +
 		" --filter label=com.docker.compose.service=cyfrd --filter label=com.docker.compose.oneoff=False --filter status=running"}
 	if running {
-		return append(reads, "exec c0ffee /usr/local/bin/cyfrd "+testSchema)
+		return append(reads, "exec c0ffee "+schemaAsk)
 	}
 	return append(reads,
 		"run --ulimit core=1:1 --rm --name "+testSchemaContainer+" --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint /usr/local/bin/cyfrd ghcr.io/cyfrworks/cyfr:latest "+testSchema,
@@ -380,3 +384,15 @@ const screenToken = ""
 // storageFiles are the files without which no snapshot of the home stands, by
 // their names in its archive.
 var storageFiles = map[string]string{storageAt + "/home.db": sqliteBytes, storageAt + "/home.json": scenarioDescription}
+
+// barless is the shipped compose file with no bar for cyfrd, the one variable
+// its service reads.
+func barless(t *testing.T) string {
+	t.Helper()
+	compose := string(shippedCompose(t))
+	const bar = "    environment:\n      - CYFR_RESTORE_INCOMPLETE=${CYFR_RESTORE_INCOMPLETE:-}\n"
+	if strings.Count(compose, bar) != 1 {
+		t.Fatal("deploy/v2/docker-compose.yml no longer gives cyfrd the bar alone")
+	}
+	return strings.Replace(compose, bar, "", 1)
+}
