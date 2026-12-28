@@ -133,6 +133,16 @@ func TestATransferThatIsOverStaysSo(t *testing.T) {
 			t.Errorf("it holds %+v", got)
 		}
 	}
+	for what, change := range map[string]func(*Transfer){
+		"no id": func(t *Transfer) { t.ID = "" }, "no home": func(t *Transfer) { t.Home = "" }, "no name": func(t *Transfer) { t.Host = "" },
+		"from nowhere": func(t *Transfer) { t.From = "" }, "to nowhere": func(t *Transfer) { t.To = "" }, "to where it is": func(t *Transfer) { t.To = t.From },
+	} {
+		none := transfer("t1", "one")
+		change(&none)
+		if err := s.AddTransfer(none); err == nil || errors.Is(err, ErrTransferring) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
 	strange := transfer("t1", "one")
 	strange.State = "lost"
 	if s.AddTransfer(strange) == nil {

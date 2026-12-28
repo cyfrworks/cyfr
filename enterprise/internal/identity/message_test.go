@@ -134,17 +134,34 @@ func TestWhatIsNotSignedByTheNodeItNamesIsRefused(t *testing.T) {
 	refused("signed as no message", loose, "node-2", knows)
 }
 
-// A null body reads as none and would be written as null again, which no node
-// signs.
-func TestABodyThatIsNullIsNoMessages(t *testing.T) {
+// What Sign refuses is refused too where the key signed it all the same, and
+// nobody is asked who it is from. A body that is null is written as null again.
+func TestAMessageThatSaysTooLittleIsNotReadWhoeverSignedIt(t *testing.T) {
 	key := load(t, t.TempDir())
-	m := message()
-	m.Body = nil
-	said, err := m.signs()
-	must(t, err)
-	text, err := json.Marshal(signed{m, ed25519.Sign(key.private, said)})
-	must(t, err)
-	if _, err := Verify(text, "node-2", group{"node-1": key.Public()}.known); !errors.Is(err, ErrUnsigned) {
-		t.Errorf("it was read: %v", err)
+	for what, change := range map[string]func(*Message){
+		"nothing": func(*Message) {}, "from nobody": func(m *Message) { m.From = "" }, "to nobody": func(m *Message) { m.To = "" },
+		"of no kind": func(m *Message) { m.Kind = "" }, "about nothing": func(m *Message) { m.About = "" }, "no body": func(m *Message) { m.Body = nil },
+	} {
+		m := message()
+		change(&m)
+		said, err := m.signs()
+		must(t, err)
+		text, err := json.Marshal(signed{m, ed25519.Sign(key.private, said)})
+		must(t, err)
+		for _, to := range []string{"node-2", ""} {
+			asked := 0
+			got, err := Verify(text, to, func(string) (ed25519.PublicKey, bool) {
+				asked++
+				return key.Public(), true
+			})
+			if what == "nothing" && to == "node-2" {
+				// The control: signed so, one that is whole is read.
+				if err != nil || asked != 1 || !reflect.DeepEqual(got, m) {
+					t.Errorf("one that is whole: %+v, %v, asked %d times", got, err, asked)
+				}
+			} else if !errors.Is(err, ErrUnsigned) || asked != 0 || !reflect.DeepEqual(got, Message{}) {
+				t.Errorf("%s is left out, and it is read by %q: %+v, %v, asked %d times", what, to, got, err, asked)
+			}
+		}
 	}
 }

@@ -45,8 +45,9 @@ func (s *Store) Nodes() ([]Node, error) {
 }
 
 // Report writes down what a node says of itself, in the place of what it said
-// before, and answers whether it did: what comes after something later is
-// passed over.
+// before, and answers whether that is what is written down of it now. What
+// comes after something later is passed over, and so is what is of the same
+// moment and says something else. The same may be said again.
 func (s *Store) Report(n Node) (written bool, err error) {
 	err = s.write(func(tx *sql.Tx) error {
 		done, err := tx.Exec(`INSERT INTO nodes (id, address, kvm, capacity_bytes, available_bytes, cpu_capacity, active_vms, reserved_bytes, hibernated_vms, disk_free_bytes, state, report_epoch, reported_at)
@@ -55,7 +56,9 @@ func (s *Store) Report(n Node) (written bool, err error) {
 				available_bytes = excluded.available_bytes, cpu_capacity = excluded.cpu_capacity, active_vms = excluded.active_vms,
 				reserved_bytes = excluded.reserved_bytes, hibernated_vms = excluded.hibernated_vms, disk_free_bytes = excluded.disk_free_bytes,
 				state = excluded.state, report_epoch = excluded.report_epoch, reported_at = excluded.reported_at
-			WHERE (excluded.report_epoch, excluded.reported_at) >= (nodes.report_epoch, nodes.reported_at)`,
+			WHERE (excluded.report_epoch, excluded.reported_at) > (nodes.report_epoch, nodes.reported_at)
+				OR (excluded.address, excluded.kvm, excluded.capacity_bytes, excluded.available_bytes, excluded.cpu_capacity, excluded.active_vms, excluded.reserved_bytes, excluded.hibernated_vms, excluded.disk_free_bytes, excluded.state, excluded.report_epoch, excluded.reported_at)
+				= (nodes.address, nodes.kvm, nodes.capacity_bytes, nodes.available_bytes, nodes.cpu_capacity, nodes.active_vms, nodes.reserved_bytes, nodes.hibernated_vms, nodes.disk_free_bytes, nodes.state, nodes.report_epoch, nodes.reported_at)`,
 			n.ID, n.Address, n.KVM, n.Capacity, n.Available, n.Processors, n.Active, n.Reserved, n.Hibernated, n.DiskFree, n.State, n.Epoch, n.At)
 		if err != nil {
 			return err

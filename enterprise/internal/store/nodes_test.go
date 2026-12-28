@@ -57,7 +57,8 @@ func TestWhatANodeSaysLastIsThereAfterTheFileIsOpenedAgain(t *testing.T) {
 	}
 }
 
-// A report may come late. The clock of a node counts within one epoch.
+// A report may come late, or twice. The clock of a node counts within one
+// epoch, and of two that are of one moment the first is what it said.
 func TestAReportThatComesAfterALaterOneIsPassedOver(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
 	last := node("one")
@@ -65,7 +66,7 @@ func TestAReportThatComesAfterALaterOneIsPassedOver(t *testing.T) {
 	for _, one := range []struct {
 		epoch, at int64
 		later     bool
-	}{{3, last.At - 1, false}, {2, last.At + 1000, false}, {3, last.At, true}, {3, last.At + 1, true}, {4, 1, true}, {3, last.At + 2, false}} {
+	}{{3, last.At - 1, false}, {2, last.At + 1000, false}, {3, last.At, false}, {3, last.At + 1, true}, {4, 1, true}, {3, last.At + 2, false}} {
 		report := last
 		report.Epoch, report.At = one.epoch, one.at
 		report.Available--
@@ -75,6 +76,50 @@ func TestAReportThatComesAfterALaterOneIsPassedOver(t *testing.T) {
 		}
 		if got := nodes(t, s); !reflect.DeepEqual(got, []Node{last}) {
 			t.Errorf("after %+v it holds %+v", one, got)
+		}
+		// What it said last it may say again.
+		reports(t, s, last, true)
+	}
+	// No part of it is another at that moment.
+	for what, change := range map[string]func(*Node){
+		"address": func(n *Node) { n.Address = "elsewhere" }, "KVM": func(n *Node) { n.KVM = false }, "capacity": func(n *Node) { n.Capacity++ },
+		"available": func(n *Node) { n.Available++ }, "processors": func(n *Node) { n.Processors++ }, "active": func(n *Node) { n.Active++ },
+		"reserved": func(n *Node) { n.Reserved++ }, "hibernated": func(n *Node) { n.Hibernated++ }, "free": func(n *Node) { n.DiskFree++ }, "state": func(n *Node) { n.State = "x" },
+	} {
+		other := last
+		change(&other)
+		reports(t, s, other, false)
+		if got := nodes(t, s); !reflect.DeepEqual(got, []Node{last}) {
+			t.Errorf("its %s is another: it holds %+v", what, got)
+		}
+	}
+	if _, err := s.Report(Node{}); err == nil {
+		t.Error("a node with no id was written down")
+	}
+}
+
+func TestOfManyReportsOfOneMomentOneIsKept(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
+	var all sync.WaitGroup
+	kept := make([]bool, 20)
+	for i := range kept {
+		all.Go(func() {
+			report := node("one")
+			report.Active = int64(i)
+			var err error
+			if kept[i], err = s.Report(report); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	all.Wait()
+	got := nodes(t, s)
+	if len(got) != 1 {
+		t.Fatalf("it holds %+v", got)
+	}
+	for i, was := range kept {
+		if was != (got[0].Active == int64(i)) {
+			t.Errorf("report %d was kept: %v, and %d is what is there", i, was, got[0].Active)
 		}
 	}
 }

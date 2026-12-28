@@ -29,6 +29,17 @@ type Message struct {
 	Body []byte `json:"body"`
 }
 
+// whole is whether the message has all that one has, each as the text it is
+// sent as. No node signs another, and none is read, whoever signed it.
+func (m Message) whole() bool {
+	for _, text := range []string{m.From, m.To, m.Kind, m.About} {
+		if text == "" || !utf8.ValidString(text) {
+			return false
+		}
+	}
+	return m.Body != nil
+}
+
 // signed is a message on its way.
 type signed struct {
 	Message   Message `json:"message"`
@@ -42,13 +53,11 @@ var ErrUnsigned = errors.New("it is no message from the node it names to this on
 
 // Sign is the message as it is sent, in the one form it has.
 func (k *Key) Sign(m Message) ([]byte, error) {
-	for _, text := range []string{m.From, m.To, m.Kind, m.About} {
-		if text == "" || !utf8.ValidString(text) {
-			return nil, errors.New("a message says who it is from, to whom, of what kind and about what")
-		}
-	}
 	if m.Body == nil {
 		m.Body = []byte{}
+	}
+	if !m.whole() {
+		return nil, errors.New("a message says who it is from, to whom, of what kind and about what")
 	}
 	said, err := m.signs()
 	if err != nil {
@@ -74,11 +83,14 @@ func Verify(text []byte, to string, known func(from string) (ed25519.PublicKey, 
 	}
 	// Written again it is the same, or it was in another form than the one that
 	// was signed.
-	if again, err := json.Marshal(s); err != nil || !bytes.Equal(again, text) || s.Message.Body == nil {
+	if again, err := json.Marshal(s); err != nil || !bytes.Equal(again, text) {
+		return Message{}, ErrUnsigned
+	}
+	if !s.Message.whole() || to == "" || s.Message.To != to {
 		return Message{}, ErrUnsigned
 	}
 	key, is := known(s.Message.From)
-	if !is || len(key) != ed25519.PublicKeySize || s.Message.To != to {
+	if !is || len(key) != ed25519.PublicKeySize {
 		return Message{}, ErrUnsigned
 	}
 	said, err := s.Message.signs()

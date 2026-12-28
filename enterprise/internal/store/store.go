@@ -99,7 +99,7 @@ CREATE TABLE users (
 ) STRICT;
 INSERT INTO users VALUES (1, 0);
 CREATE TABLE nodes (
-	id TEXT PRIMARY KEY,
+	id TEXT PRIMARY KEY CHECK (id <> ''),
 	address TEXT NOT NULL,
 	kvm INTEGER NOT NULL CHECK (kvm IN (0, 1)),
 	capacity_bytes INTEGER NOT NULL,
@@ -114,11 +114,11 @@ CREATE TABLE nodes (
 	reported_at INTEGER NOT NULL
 ) STRICT;
 CREATE TABLE transfers (
-	id TEXT PRIMARY KEY,
-	home_id TEXT NOT NULL,
-	host TEXT NOT NULL,
-	from_node TEXT NOT NULL,
-	to_node TEXT NOT NULL,
+	id TEXT PRIMARY KEY CHECK (id <> ''),
+	home_id TEXT NOT NULL CHECK (home_id <> ''),
+	host TEXT NOT NULL CHECK (host <> ''),
+	from_node TEXT NOT NULL CHECK (from_node <> ''),
+	to_node TEXT NOT NULL CHECK (to_node NOT IN ('', from_node)),
 	state TEXT NOT NULL CHECK (state IN ('preparing', 'draining', 'shipped', 'handed_off', 'claimed', 'routed', 'done', 'abandoned')),
 	predecessor_generation INTEGER NOT NULL DEFAULT 0,
 	claimed_generation INTEGER NOT NULL DEFAULT 0,
@@ -140,46 +140,75 @@ const busy = 5
 // Store is the open file, which no other process can open meanwhile.
 type Store struct {
 	db *sql.DB
+	// file is the same, by which this process holds it (holds).
+	file *os.File
 	// closes has it be given back once, and closed is how that went.
 	closes sync.Once
 	closed error
 }
 
-// New opens the file at path, made when there is none.
+// New opens the file at path, made when there is none. One of another layout,
+// or that holds something and says no layout, is refused, and neither it nor
+// anything beside it is changed by that.
 func New(path string) (*Store, error) {
-	// Made here, so that it is nobody else's to read from its first byte. What
-	// SQLite puts beside it has its mode.
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	s, err := begin(path)
 	if err != nil {
-		return nil, err
-	}
-	if err := errors.Join(file.Chmod(0o600), file.Close()); err != nil {
-		return nil, err
-	}
-	// In this order: the lock is one process's from the first read on, and
-	// FULL has every commit on the disk before it is answered.
-	pragmas := url.Values{"_pragma": {"locking_mode(EXCLUSIVE)", "journal_mode(WAL)", "synchronous(FULL)"}, "_txlock": {"immediate"}}
-	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: pragmas.Encode()}).String())
-	if err != nil {
-		return nil, err
-	}
-	// The lock is the connection's, so there is one.
-	db.SetMaxOpenConns(1)
-	s := &Store{db: db}
-	if err := errors.Join(s.prepare(), syncFolder(filepath.Dir(path))); err != nil {
 		var is *sqlite.Error
 		if errors.As(err, &is) && is.Code()&0xff == busy {
 			err = ErrLocked
 		}
-		return nil, errors.Join(fmt.Errorf("%s: %w", path, err), db.Close())
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return s, nil
 }
 
-// prepare makes the tables in a file that is new, and refuses one that
-// another release made.
+func begin(path string) (_ *Store, err error) {
+	file, err := holds(path)
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{file: file}
+	defer func() {
+		if err != nil {
+			if s.db != nil {
+				err = errors.Join(err, s.db.Close())
+			}
+			err = errors.Join(err, s.lets())
+		}
+	}()
+	if err := fits(file); err != nil {
+		return nil, err
+	}
+	// It is nobody else's to read. What SQLite puts beside it has its mode.
+	if err := file.Chmod(0o600); err != nil {
+		return nil, err
+	}
+	// The lock is one process's from the first read on, and FULL has every
+	// commit on the disk before it is answered.
+	if s.db, err = opens(path, url.Values{"_pragma": {"locking_mode(EXCLUSIVE)", "synchronous(FULL)"}, "_txlock": {"immediate"}}); err != nil {
+		return nil, err
+	}
+	if err := errors.Join(s.prepare(), syncFolder(filepath.Dir(path))); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// opens has SQLite open the file at path, by one connection: a lock is a
+// connection's.
+func opens(path string, by url.Values) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: by.Encode()}).String())
+	if err == nil {
+		db.SetMaxOpenConns(1)
+	}
+	return db, err
+}
+
+// prepare makes the tables in a file that is new, in one step: one that was
+// begun and is not whole is new still. Only then does it have a log, which is
+// in the file for good.
 func (s *Store) prepare() error {
-	return s.write(func(tx *sql.Tx) error {
+	err := s.write(func(tx *sql.Tx) error {
 		var version int
 		if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 			return err
@@ -191,9 +220,20 @@ func (s *Store) prepare() error {
 			_, err := tx.Exec(schema)
 			return err
 		default:
-			return fmt.Errorf("its layout is %d, and this release reads %d", version, layout)
+			return another(version)
 		}
 	})
+	if err != nil {
+		return err
+	}
+	var mode string
+	if err := s.db.QueryRow("PRAGMA journal_mode = WAL").Scan(&mode); err != nil {
+		return err
+	}
+	if mode != "wal" {
+		return fmt.Errorf("its journal is of mode %s, and not a log", mode)
+	}
+	return nil
 }
 
 // syncFolder has what was made in the folder be there after a power cut.
@@ -214,7 +254,7 @@ func (s *Store) Close() error {
 		if err == nil && busy != 0 {
 			err = errors.New("what was written last is not in the file")
 		}
-		s.closed = errors.Join(err, s.db.Close())
+		s.closed = errors.Join(err, s.db.Close(), s.lets())
 	})
 	return s.closed
 }

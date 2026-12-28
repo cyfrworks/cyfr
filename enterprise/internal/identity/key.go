@@ -56,7 +56,7 @@ func Load(root string) (*Key, error) {
 	return key, nil
 }
 
-func read(path string) (*Key, error) {
+func read(path string) (_ *Key, err error) {
 	// It is no link to another file, and nobody is waited for who would write
 	// to a pipe in its place.
 	from, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
@@ -76,11 +76,22 @@ func read(path string) (*Key, error) {
 		return nil, fmt.Errorf("%s is of user %d, and not of %d", path, of, os.Geteuid())
 	}
 	text, err := io.ReadAll(io.LimitReader(from, ed25519.PrivateKeySize+1))
+	defer func() {
+		if err != nil {
+			clear(text)
+		}
+	}()
 	if err != nil {
 		return nil, err
 	}
-	if len(text) != ed25519.PrivateKeySize || !ed25519.NewKeyFromSeed(text[:ed25519.SeedSize]).Equal(ed25519.PrivateKey(text)) {
-		return nil, fmt.Errorf("%s is damaged: it holds no key", path)
+	damaged := fmt.Errorf("%s is damaged: it holds no key", path)
+	if len(text) != ed25519.PrivateKeySize {
+		return nil, damaged
+	}
+	whole := ed25519.NewKeyFromSeed(text[:ed25519.SeedSize])
+	defer clear(whole)
+	if !whole.Equal(ed25519.PrivateKey(text)) {
+		return nil, damaged
 	}
 	return &Key{text}, nil
 }
@@ -91,6 +102,7 @@ func create(path string) error {
 	if err != nil {
 		return err
 	}
+	defer clear(private)
 	folder := filepath.Dir(path)
 	made, err := os.CreateTemp(folder, file+".*") // Its owner's alone, as it is made.
 	if err != nil {
