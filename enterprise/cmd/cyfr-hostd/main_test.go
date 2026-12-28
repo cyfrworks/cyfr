@@ -112,6 +112,11 @@ func TestWhatItIsStartedWith(t *testing.T) {
 		"one that names a user":          with("--directory", "https://operator:directory-secret@accounts.example"),
 		"one with a query":               with("--directory", "https://accounts.example/a?key=directory-secret"),
 		"one with a fragment":            with("--directory", "https://accounts.example#directory-secret"),
+		// Each time it is named, whichever comes last: all that is typed is kept.
+		"one that names a user, and another after it": with("--directory", "https://operator:directory-secret@accounts.example", "--directory", "https://accounts.example"),
+		"one with a query, by one dash and an equals": with("-directory=https://accounts.example?key=directory-secret", "--directory", "https://accounts.example"),
+		"one that is none after one that is":          with("--directory", "https://accounts.example", "--directory", "accounts.example"),
+		"none at all, and one after it":               with("--directory", "", "--directory", "https://accounts.example"),
 	} {
 		var said strings.Builder
 		if _, err := read(args, &said); err == nil || errors.Is(err, flag.ErrHelp) || said.Len() == 0 {
@@ -151,6 +156,34 @@ func TestARootThatIsNotThisUsersAloneIsRefused(t *testing.T) {
 		if prepare(path) == nil {
 			t.Errorf("%s was taken", path)
 		}
+	}
+}
+
+// An address that is no directory's is refused before anything is kept of
+// what serve was started with, another after it or not: what was typed is
+// kept as it was typed, and a secret may be in it.
+func TestADirectoryThatIsNoneIsKeptNowhere(t *testing.T) {
+	root := filepath.Join(hosttest.Root(t, ""), "root")
+	for _, named := range [][]string{
+		{"--directory", "https://operator:directory-secret@accounts.example", "--directory", "https://accounts.example"},
+		{"--directory", "https://accounts.example", "--directory=https://accounts.example?key=directory-secret"},
+	} {
+		cmd := hostd(t, append([]string{"serve", "--root", root, "--listen", "127.0.0.1:0"}, named...)...)
+		// One that serves after all is ended, and has failed by then.
+		serves := time.AfterFunc(10*time.Second, func() { _ = cmd.Process.Kill() })
+		said, err := cmd.CombinedOutput()
+		serves.Stop()
+		var ended *exec.ExitError
+		if !errors.As(err, &ended) || ended.ExitCode() != operator.Misused || !strings.Contains(string(said), "--directory is the account directory's address") || strings.Contains(string(said), "directory-secret") {
+			t.Errorf("%q: %v, %s", named, err, said)
+		}
+		if _, err := os.Lstat(root); !os.IsNotExist(err) {
+			t.Errorf("%q: it made something: %v", named, err)
+		}
+	}
+	// Named twice as one, it is the last, and that is what is kept.
+	if o, err := read([]string{"--directory", "https://first.example", "--directory", "https://accounts.example"}, io.Discard); err != nil || o.host.Directory != "https://accounts.example" {
+		t.Errorf("%+v, %v", o.host.Directory, err)
 	}
 }
 

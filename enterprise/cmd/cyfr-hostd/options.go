@@ -66,6 +66,28 @@ type taken struct {
 	*flag.FlagSet
 	o            options
 	work, memory *int64
+	// directory is the account directory as it was named, each time.
+	directory addressed
+}
+
+// addressed is the account directory's address as it is named to serve: the
+// last time, if it is named more than once, and whether any of them was no
+// address of one. What is none is not kept, and is never said again: a
+// secret may be in it, whichever comes after it.
+type addressed struct {
+	last    *string
+	refused bool
+}
+
+func (a *addressed) String() string { return "" }
+
+func (a *addressed) Set(named string) error {
+	if !homes.IsDirectory(named) {
+		a.refused = true
+		return nil
+	}
+	*a.last = named
+	return nil
 }
 
 // takes is every option of serve, with what each is where nobody names it.
@@ -76,7 +98,8 @@ func takes(args []string) *taken {
 	// What is wrong with it is said here, and as it is typed.
 	flags.SetOutput(io.Discard)
 	flags.Usage = func() {}
-	flags.StringVar(&o.host.Directory, "directory", "", "needed: the `URL` of the account directory, which every home is told and asks who a person is, as https://cyfr.run is. cyfr-hostd asks it too, whether it answers")
+	t.directory.last = &o.host.Directory
+	flags.Var(&t.directory, "directory", "needed: the `URL` of the account directory, which every home is told and asks who a person is, as https://cyfr.run is. cyfr-hostd asks it too, whether it answers")
 	flags.StringVar(&o.root, "root", operator.DefaultRoot, "the `folder` of hostd.db and of every home's folders, which is root's alone")
 	flags.StringVar(&o.mode, "mode", behindProxy, "the `mode` requests come by: "+behindProxy+", in the clear from a proxy on this machine that ends TLS, or "+terminate+", to end TLS here")
 	flags.StringVar(&o.listen, "listen", "", "the `address` and port requests come to (default "+usualListen[behindProxy]+", or "+usualListen[terminate]+" with --mode "+terminate+")")
@@ -151,15 +174,16 @@ func read(args []string, says io.Writer) (options, error) {
 	given := map[string]bool{}
 	flags.Visit(func(one *flag.Flag) { given[one.Name] = true })
 	switch {
+	// Each time it is named, and before any of what was typed is kept: what
+	// is refused is not said again, since a secret may be in it.
+	case flags.directory.refused:
+		return refuse("--directory is the account directory's address: http:// or https://, a host name in lower case, its port where that is not the scheme's own, and a path that ends with no slash, with no user, no query and no fragment")
 	case flags.NArg() > 0:
 		return refuse("nothing follows the options")
 	case !filepath.IsAbs(o.root) || !filepath.IsAbs(o.host.Cyfrd) || !filepath.IsAbs(o.host.CyfrTeller):
 		return refuse("--root, --cyfrd and --cyfr-teller are paths from the root")
 	case o.host.Directory == "":
 		return refuse("--directory is needed")
-	// What was typed is not said again: a secret may be in what is refused.
-	case !homes.IsDirectory(o.host.Directory):
-		return refuse("--directory is the account directory's address: http:// or https://, a host name in lower case, its port where that is not the scheme's own, and a path that ends with no slash, with no user, no query and no fragment")
 	case !isMode:
 		return refuse("--mode is " + behindProxy + " or " + terminate)
 	case !ofMachine:

@@ -5,12 +5,13 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
-	"net/url"
 	"sync"
 	"time"
 
@@ -71,6 +72,10 @@ func (d *directory) ask(ctx context.Context) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.is.Asked && d.is.Answers == (why == nil) {
+		// It is as it was, and why is what it is now.
+		if why != nil {
+			d.is.Why = why.Error()
+		}
 		return
 	}
 	d.is = operator.Directory{URL: d.url, Asked: true, Answers: why == nil, Since: time.Now()}
@@ -82,39 +87,75 @@ func (d *directory) ask(ctx context.Context) {
 	d.log.Warn("the account directory does not answer", "directory", d.url, "why", d.is.Why)
 }
 
-// mostAnswered is the most that is read of what the directory answers.
+// mostAnswered is the most bytes the directory may answer with.
 const mostAnswered = 1 << 20
 
+// Why the directory does not answer, in this program's own words and no
+// others: what a server says of itself, and what Go says of what a server
+// sent, may have in it whatever that server chose, which is written to the
+// log and shown to whoever asks how the node stands.
+var (
+	errNotAsked   = errors.New("its address is none to ask")
+	errLate       = errors.New("it did not answer in time")
+	errSecured    = errors.New("its certificate or its TLS is not as it is to be")
+	errUnnamed    = errors.New("its name leads to no address")
+	errUnreached  = errors.New("no connection to it was made")
+	errNoAnswer   = errors.New("what it sent is no answer")
+	errTooLarge   = errors.New("its answer is larger than one is")
+	errIncomplete = errors.New("its answer did not come whole")
+)
+
 // answers is nil where the directory answers, and why it does not: nothing
-// came back whole in time, or what came is a fault of its own. Why is said
-// without the address that was asked, which is said beside it.
+// came back whole in time, or what came is a fault of its own. Why is one of
+// the sentences above, or the number of the status it answered with.
 func (d *directory) answers(ctx context.Context) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, d.url+directoryPage, nil)
 	if err != nil {
-		return errors.New("its address is none to ask")
+		return errNotAsked
 	}
 	answer, err := d.client.Do(request)
 	if err != nil {
-		return cause(err)
+		return unasked(err)
 	}
 	defer answer.Body.Close()
-	// An answer that ends before its end, or not in time, is none.
-	if _, err := io.Copy(io.Discard, io.LimitReader(answer.Body, mostAnswered)); err != nil {
-		return fmt.Errorf("its answer did not come whole: %w", cause(err))
-	}
-	if answer.StatusCode >= http.StatusInternalServerError {
-		return fmt.Errorf("it answered %s", answer.Status)
+	// One byte past the most, so that an answer of more is not read as one
+	// that ended there.
+	read, err := io.Copy(io.Discard, io.LimitReader(answer.Body, mostAnswered+1))
+	switch {
+	case read > mostAnswered:
+		return errTooLarge
+	case err != nil && unasked(err) == errLate:
+		return errLate
+	case err != nil || answer.ContentLength >= 0 && read != answer.ContentLength:
+		return errIncomplete
+	case answer.StatusCode >= http.StatusInternalServerError:
+		return fmt.Errorf("it answered HTTP %d", answer.StatusCode)
 	}
 	return nil
 }
 
-// cause is why asking failed, without what was asked: net/http says the
-// address again with every failure.
-func cause(err error) error {
-	if asked := new(url.Error); errors.As(err, &asked) {
-		return asked.Err
+// unasked is why asking failed, as one of the sentences this program has for
+// it: what the failure itself says is not repeated.
+func unasked(err error) error {
+	var (
+		late       interface{ Timeout() bool }
+		unverified *tls.CertificateVerificationError
+		header     tls.RecordHeaderError
+		alert      tls.AlertError
+		unnamed    *net.DNSError
+		unreached  *net.OpError
+	)
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &late) && late.Timeout():
+		return errLate
+	case errors.As(err, &unverified) || errors.As(err, &header) || errors.As(err, &alert):
+		return errSecured
+	case errors.As(err, &unnamed):
+		return errUnnamed
+	case errors.As(err, &unreached):
+		return errUnreached
 	}
-	return err
+	return errNoAnswer
 }
 
 // said is what is known of it now.

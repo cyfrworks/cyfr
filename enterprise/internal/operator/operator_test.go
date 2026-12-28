@@ -636,10 +636,10 @@ func TestANodeSaysHowItStands(t *testing.T) {
 		t.Errorf("%+v, %v", read, err)
 	}
 	down := Status{Serving: true, States: map[store.State]int{}, Unknown: 3,
-		Directory: Directory{URL: "https://accounts.example", Asked: true, Since: since, Why: "it answered 503 Service Unavailable"}}
+		Directory: Directory{URL: "https://accounts.example", Asked: true, Since: since, Why: "it answered HTTP 503"}}
 	if out := stands(down, false); out != "CYFR-HOSTD             serving\n"+
 		"HOMES                  0\n"+
-		"DIRECTORY              https://accounts.example does not answer, since 2027-01-01T00:00:00Z: it answered 503 Service Unavailable\n"+
+		"DIRECTORY              https://accounts.example does not answer, since 2027-01-01T00:00:00Z: it answered HTTP 503\n"+
 		"UNKNOWN-HOST REQUESTS  3\n" {
 		t.Errorf("it printed\n%s", out)
 	}

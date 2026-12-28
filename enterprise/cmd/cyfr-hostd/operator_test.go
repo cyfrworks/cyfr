@@ -102,7 +102,7 @@ func TestALinkAfterARestoreTakesACyfrHostdThatServes(t *testing.T) {
 		t.Errorf("a home whose restore is declared is written down as %+v", row)
 	}
 	out, said, exit := types(t, root, "home", "setup-link", id)
-	if exit != operator.NotDone || out != "" || !strings.Contains(said, "cyfr-hostd: a restore of the home is declared") || !strings.Contains(said, "start cyfr-hostd first") || strings.Contains(said, "78") {
+	if exit != operator.NotDone || out != "" || !strings.Contains(said, "cyfr-hostd: a restore of the home is declared") || !strings.Contains(said, "start cyfr-hostd first") || strings.Contains(said, "ended with 78") || strings.Contains(said, "cyfrd admin") {
 		t.Errorf("it ended with %d, and printed %q: %s", exit, out, said)
 	}
 	d = must(t, root)
@@ -364,7 +364,7 @@ func TestANodeSaysThatTheAccountDirectoryDoesNotAnswer(t *testing.T) {
 	root := daemons(t)
 	d := must(t, root, "--directory", address)
 	eventually(t, "the account directory is asked", func() bool { return stands(t, root).Directory.Answers != nil })
-	if is := stands(t, root); *is.Directory.Answers || !strings.Contains(is.Directory.Why, "connection refused") || is.Directory.Since == nil {
+	if is := stands(t, root); *is.Directory.Answers || is.Directory.Why != "no connection to it was made" || is.Directory.Since == nil {
 		t.Errorf("it stands as %+v", is)
 	}
 	if table := does(t, root, "node", "status"); !strings.Contains(table, address+" does not answer, since ") {
@@ -407,7 +407,7 @@ func TestTheAccountDirectoryAnswersOrDoesNot(t *testing.T) {
 		status.Store(int64(one.status))
 		d.ask(t.Context())
 		is := d.said()
-		if !is.Asked || is.Answers != one.answers || (is.Why == "") != one.answers {
+		if !is.Asked || is.Answers != one.answers || (is.Why == "") != one.answers || !one.answers && is.Why != fmt.Sprintf("it answered HTTP %d", one.status) {
 			t.Errorf("answered %d: %+v", one.status, is)
 		}
 		// It is so since it began to be, and not since it was asked last.
@@ -419,7 +419,7 @@ func TestTheAccountDirectoryAnswersOrDoesNot(t *testing.T) {
 	accounts.Close()
 	d.ask(t.Context())
 	// Why is said without what was asked: that is said beside it.
-	if is := d.said(); is.Answers || !strings.Contains(is.Why, "connection refused") || strings.Contains(is.Why, "http") || strings.Contains(is.Why, directoryPage) {
+	if is := d.said(); is.Answers || is.Why != "no connection to it was made" {
 		t.Errorf("of one that is gone: %+v", is)
 	}
 	if want := slices.Repeat([]string{"GET /account/config.json"}, 6); !slices.Equal(asked, want) {
@@ -513,8 +513,9 @@ func TestItSaysWhatThereIsToType(t *testing.T) {
 func TestAnAnswerOfTheDirectoryThatIsNotWholeIsNone(t *testing.T) {
 	stalls := make(chan struct{})
 	defer close(stalls)
+	var asked atomic.Int64
 	for why, answers := range map[string]http.HandlerFunc{
-		"its answer did not come whole: unexpected EOF": func(w http.ResponseWriter, _ *http.Request) {
+		"its answer did not come whole": func(w http.ResponseWriter, _ *http.Request) {
 			conn, _, err := http.NewResponseController(w).Hijack()
 			if err != nil {
 				t.Error(err)
@@ -523,26 +524,113 @@ func TestAnAnswerOfTheDirectoryThatIsNotWholeIsNone(t *testing.T) {
 			defer conn.Close()
 			_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{\"directory\":")
 		},
-		"its answer did not come whole: context deadline exceeded": func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Length", "100")
-			_, _ = io.WriteString(w, "{\"directory\":")
-			_ = http.NewResponseController(w).Flush()
+		"it did not answer in time": func(w http.ResponseWriter, r *http.Request) {
+			// Its beginning and nothing more, or nothing at all.
+			if r.Header.Get("User-Agent") != "" && asked.Add(1)%2 == 0 {
+				w.Header().Set("Content-Length", "100")
+				_, _ = io.WriteString(w, "{\"directory\":")
+				_ = http.NewResponseController(w).Flush()
+			}
 			<-stalls
 		},
-		"context deadline exceeded": func(http.ResponseWriter, *http.Request) { <-stalls },
 	} {
 		accounts := httptest.NewServer(answers)
 		var log hosttest.Log
 		d := newDirectory(accounts.URL, slog.New(slog.NewJSONHandler(&log, nil)))
 		d.client.Timeout = 200 * time.Millisecond
-		d.ask(t.Context())
-		if is := d.said(); !is.Asked || is.Answers || !strings.HasPrefix(is.Why, why) || strings.Contains(is.Why, "http") {
-			t.Errorf("it stands as %+v, and not as one of which %s", is, why)
+		for range 2 {
+			d.ask(t.Context())
+			if is := d.said(); !is.Asked || is.Answers || is.Why != why {
+				t.Errorf("it stands as %+v, and not as one of which %s", is, why)
+			}
 		}
 		if text := log.String(); strings.Count(text, "the account directory does not answer") != 1 {
 			t.Errorf("it wrote down\n%s", text)
 		}
 		accounts.CloseClientConnections()
+	}
+}
+
+// sends is a directory that answers with these bytes, whatever is asked.
+func sends(t *testing.T, bytes ...string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		for _, part := range bytes {
+			if _, err := io.WriteString(conn, part); err != nil {
+				return // Whoever asked has read enough.
+			}
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+// An answer is as large as one may be at the most, and all of what it says
+// it is: one of more is none, and nor is one that ends at the most where it
+// said it would go on.
+func TestAnAnswerOfTheDirectoryIsNoLargerThanOneIs(t *testing.T) {
+	most := strings.Repeat("a", mostAnswered)
+	head := func(length int) string { return fmt.Sprintf("HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n", length) }
+	for why, accounts := range map[string]*httptest.Server{
+		"":                                 sends(t, head(mostAnswered), most),
+		"its answer did not come whole":    sends(t, head(mostAnswered+12), most),
+		"its answer is larger than one is": sends(t, head(mostAnswered+1), most, "a"),
+	} {
+		d := newDirectory(accounts.URL, slog.New(slog.DiscardHandler))
+		d.ask(t.Context())
+		if is := d.said(); !is.Asked || is.Answers != (why == "") || is.Why != why {
+			t.Errorf("it stands as {Answers:%v Why:%q}, and not as one of which %q", is.Answers, is.Why, why)
+		}
+	}
+	// One that says no length is held to the most all the same.
+	endless := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		for range 2 {
+			_, _ = io.WriteString(w, most)
+			_ = http.NewResponseController(w).Flush()
+		}
+	}))
+	defer endless.Close()
+	d := newDirectory(endless.URL, slog.New(slog.DiscardHandler))
+	d.ask(t.Context())
+	if is := d.said(); is.Answers || is.Why != "its answer is larger than one is" {
+		t.Errorf("of one with no end it stands as {Answers:%v Why:%q}", is.Answers, is.Why)
+	}
+}
+
+// Why a directory does not answer is said in this program's own words: what
+// the directory says of itself, and what is said of what it sent, is neither
+// written down nor shown to whoever asks how the node stands.
+func TestWhatTheDirectorySendsIsNeverSaidAgain(t *testing.T) {
+	t.Parallel()
+	const leaked = "leaked-by-the-directory"
+	for why, accounts := range map[string]*httptest.Server{
+		"it answered HTTP 503":      sends(t, "HTTP/1.1 503 "+leaked+"\r\nContent-Length: 0\r\nX-Why: "+leaked+"\r\n\r\n"),
+		"what it sent is no answer": sends(t, "HTTP/1.1 302 Found\r\nLocation: http://"+leaked+".example/%zz?token="+leaked+"\r\nContent-Length: 0\r\n\r\n"),
+	} {
+		var log hosttest.Log
+		d := newDirectory(accounts.URL, slog.New(slog.NewJSONHandler(&log, nil)))
+		d.ask(t.Context())
+		if is := d.said(); is.Answers || is.Why != why || strings.Contains(log.String(), leaked) || !strings.Contains(log.String(), `"why":"`+why+`"`) {
+			t.Errorf("it stands as %+v, and wrote down\n%s", is, log.String())
+		}
+		// And so by the program itself, to its log and to its operator.
+		root := daemons(t)
+		served := must(t, root, "--directory", accounts.URL)
+		eventually(t, "the account directory is asked", func() bool { return stands(t, root).Directory.Answers != nil })
+		if is := stands(t, root); *is.Directory.Answers || is.Directory.Why != why {
+			t.Errorf("it stands as %+v", is)
+		}
+		table := does(t, root, "node", "status")
+		whole := does(t, root, "node", "status", "--json")
+		if log := served.ends(served.terminate); strings.Contains(log+table+whole, leaked) || !strings.Contains(table, "does not answer, since ") || !strings.Contains(log, `"why":"`+why+`"`) {
+			t.Errorf("it stands as\n%s%s\nand wrote down\n%s", table, whole, log)
+		}
 	}
 }
 
