@@ -42,7 +42,6 @@
   --border-strong: light-dark(#797f76, #82897e);
 
   --accent: light-dark(#0b655f, #78d5c8);
-  --accent-strong: light-dark(#0b655f, #78d5c8);
   --status-warn: light-dark(#764d00, #f6cc4c);
   --status-bad: light-dark(#a72c42, #ffacb5);
   --status-info: light-dark(#155577, #9dd9f1);
@@ -89,6 +88,7 @@
   --font-display: var(--font-sans);
   --page-gutter: var(--space-6);
   --status-good: var(--accent);
+  --accent-strong: var(--accent);
   --accent-soft: var(--status-good-soft);
   --water-line: var(--accent);
   --scroll-thumb: color-mix(in srgb, var(--ink-muted) 55%, transparent);

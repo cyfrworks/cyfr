@@ -233,7 +233,7 @@ const SHOWS: Record<Section, (ground: Ground, page: Page) => void> = {
         };
         return row(name, el("span", { class: "setting-meta" }, retired && pill("Retired"), thinks), button("Change", change));
       },
-      "No crew members yet.",
+      "There is no crew.",
     );
     const add = page.form("crew.set", [{ name: "name" }, { name: "text", kind: "long" }, { name: "tools", optional: true }, { name: "reagent", label: "Thinks with a model, by", optional: true, like: "r:local.openai:2.0.3" }, { name: "model", label: "Which model", optional: true }, { name: "program", label: "Or with a program of yours", optional: true }], ({ name, text, tools, reagent, model, program }) => ({ name, text, ...(tools ? { tools: several(tools) } : {}), ...(program ? { brain: { program: { name: program } } } : reagent && model ? { brain: { model: { reagent, model } } } : {}) }), () => crew.again(), "Add one to your crew");
     const notes = page.list(
