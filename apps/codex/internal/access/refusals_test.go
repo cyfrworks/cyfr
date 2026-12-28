@@ -4,17 +4,18 @@
 package access
 
 import (
+	"bytes"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cyfr/codex/internal/repotest"
 )
 
 // refusalSection is access.json's refusals section, whose rows
-// refusals_gen.go has too.
+// refusal_rows.go has too.
 type refusalSection []struct {
 	Code     string `json:"code"`
 	Class    string `json:"class"`
@@ -31,23 +32,27 @@ type refusalSection []struct {
 
 func readRefusalSection(t *testing.T) refusalSection {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "access.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := repotest.Vector(t, "access.json")
 	var file struct {
-		Refusals refusalSection `json:"refusals"`
+		Refusals json.RawMessage `json:"refusals"`
 	}
 	if err := json.Unmarshal(raw, &file); err != nil {
 		t.Fatal(err)
 	}
-	if len(file.Refusals) == 0 {
+	// What the rows here have no place for would go unheld.
+	var section refusalSection
+	dec := json.NewDecoder(bytes.NewReader(file.Refusals))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&section); err != nil {
+		t.Fatalf("access.json's refusals section: %v", err)
+	}
+	if len(section) == 0 {
 		t.Fatal("access.json has no refusals section")
 	}
-	return file.Refusals
+	return section
 }
 
-// The rows of refusals_gen.go are the section's, code for code and variant for
+// The rows of refusal_rows.go are the section's, code for code and variant for
 // variant, and nothing else.
 func TestRefusalRowsAreTheVectorSection(t *testing.T) {
 	section := readRefusalSection(t)
@@ -57,16 +62,19 @@ func TestRefusalRowsAreTheVectorSection(t *testing.T) {
 		for _, v := range row.Variants {
 			r.Variants = append(r.Variants, refusalVariant{Fixed: v.Fixed, Slots: v.Slots, Template: v.Template})
 		}
+		if _, twice := want[row.Code]; twice {
+			t.Errorf("access.json has %s twice", row.Code)
+		}
 		want[row.Code] = r
 	}
 	if !reflect.DeepEqual(refusalRows, want) {
-		t.Errorf("refusals_gen.go is not tests/fixtures/access.json's refusals section: write each code's class and variants (fixed, slots, template) into refusalRows as the section has them")
+		t.Errorf("refusal_rows.go is not contracts/vectors/access.json's refusals section: write each code's class and variants (fixed, slots, template) into refusalRows as the section has them")
 	}
 }
 
-// Every variant renders its example to the sentence Prima.Refusal gives
-// the same code and payload, with the row's class.
-func TestRefusalsRenderPrimaRefusalsSentences(t *testing.T) {
+// Every variant renders its example to the vector's sentence, with the row's
+// class.
+func TestRefusalsRenderTheVectorsSentences(t *testing.T) {
 	for _, row := range readRefusalSection(t) {
 		for _, v := range row.Variants {
 			r := Refuse(row.Code, v.Example.Payload)

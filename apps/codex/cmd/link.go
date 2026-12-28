@@ -28,7 +28,7 @@ import (
 
 var accessLinkCmd = &cobra.Command{
 	Use:         "link <on|off|show|rotate>",
-	Annotations: map[string]string{startsAnnotation: "yes", hostingAnnotation: "yes"},
+	Annotations: map[string]string{startsAnnotation: "yes"},
 	Short:       "Turn on or off the link the CYFR app reaches CYFR through, print it, or give it a new one",
 	Long: `The link is how the CYFR app reaches CYFR from any network, through a relay, with no browser address: cyfr://link/1/<port>/<address>. Only the installations on its device list get through; while no one is set up on it, an installation reaches its setup page alone.
 
@@ -150,7 +150,7 @@ func linkSwitched(ctx context.Context, out io.Writer, app bool) func(stackEngine
 			_, _ = readyLink(ctx, e, head, linkWait, io.Discard)
 		default:
 			l, err := readyLink(ctx, e, head, linkWait, out)
-			sayLink(out, l, err, setupTokenFor(ctx, e, head))
+			sayLink(out, l, err, "")
 		}
 	}
 }
@@ -199,7 +199,7 @@ func runLinkShow(ctx context.Context, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("The link for the CYFR app is not ready yet (%v). Run `cyfr access link show` again in a minute; `cyfr up` starts CYFR if it is stopped, and `cyfr access link off` turns the link off.", err)
 	}
-	sayLink(out, l, nil, setupTokenFor(ctx, e, head))
+	sayLink(out, l, nil, "")
 	return nil
 }
 
@@ -220,46 +220,25 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 	if err != nil {
 		return fmt.Errorf("generate %s: %w", link.KeyVar, err)
 	}
-	// The change as shown (rotateShown): the new private address by name
-	// where this key is the one written, a new one where the change is not
-	// made; then, where that address is the key's (rotateMovesAddress),
-	// what changes with an address, as the engine lists it, unless no one
-	// can be signed in at the old one (accessChange.consequences: CYFR
-	// never booted here, or, read under the lock, its log says no one is
-	// set up on it); then what this computer's own screens do.
-	change := func(e stackEngine, made bool) (access.Head, string, error) {
+	// The change as shown (rotateShown).
+	change := func(e stackEngine) (access.Head, error) {
 		head, err := e.Head()
 		if err != nil {
-			return head, "", engineFailure(err)
+			return head, engineFailure(err)
 		}
 		words, err := e.Words()
 		if err != nil {
-			return head, "", engineFailure(err)
+			return head, engineFailure(err)
 		}
-		next, shown := public.Address(head.Port), "a new one"
-		if made {
-			shown = next
-		}
-		fmt.Fprintln(out, rotateShown(words.Private, shown))
-		if !rotateMovesAddress {
-			return head, next, nil
-		}
-		c := accessChange{fresh: neverBooted(), read: setUpUnknown}
-		if made && !c.fresh {
-			c.read = readSetUp(ctx, e, head)
-		}
-		if c.consequences() {
-			printAddressChanges(out, access.AddressChanges(), true)
-			fmt.Fprintln(out, "On this computer, the CYFR app and the box's screen send nothing more to the old address: press this CYFR in the list, on a box's screen This box, to open it at the new one.")
-		}
-		return head, next, nil
+		fmt.Fprintln(out, rotateShown(words.Private))
+		return head, nil
 	}
 	if !yes && !askTerminal() {
 		e, err := openEngine(".")
 		if err != nil {
 			return engineFailure(err)
 		}
-		if _, _, err := change(e, false); err != nil {
+		if _, err := change(e); err != nil {
 			return err
 		}
 		return errNoTerminal
@@ -275,7 +254,7 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 	if err := refuseUnfinished(receipts); err != nil {
 		return err
 	}
-	head, next, err := change(e, true)
+	head, err := change(e)
 	if err != nil {
 		return err
 	}
@@ -298,7 +277,7 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 		if written != nil {
 			return fmt.Errorf("The new tunnel key could not be written to .env (%v). Nothing was changed.", written)
 		}
-		fmt.Fprintf(out, "Done. %s. CYFR is not running; `cyfr up` starts it and prints the link for the CYFR app.\n", rotateMade(next))
+		fmt.Fprintf(out, "Done. CYFR's link is new. CYFR is not running; `cyfr up` starts it and prints the link for the CYFR app.\n")
 		return nil
 	}
 	// The start closes the hold whatever it answers.
@@ -312,10 +291,10 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 	case started != nil && !errors.As(started, &local):
 		return fmt.Errorf("CYFR has its new tunnel key in .env, but it did not start again (%v); `cyfr up` starts it with the new key.", started)
 	}
-	fmt.Fprintf(out, "Done. %s: give %s the new link.\n", rotateMade(next), linkTakers)
+	fmt.Fprintf(out, "Done. CYFR's link is new: give %s the new link.\n", linkTakers)
 	if head.Link() {
 		l, err := readyLink(ctx, e, head, linkWait, out)
-		sayLink(out, l, err, setupTokenFor(ctx, e, head))
+		sayLink(out, l, err, "")
 	}
 	return started
 }
@@ -493,21 +472,6 @@ func composeRead(ctx context.Context, e stackEngine, head access.Head, args ...s
 	return string(res.Stdout), callFailure(e.Redactor(), res, err)
 }
 
-// setupTokenFor is the setup token .env holds while the log of the CYFR at
-// head says no one is set up on it (readSetUp), "" otherwise.
-func setupTokenFor(ctx context.Context, e stackEngine, head access.Head) string {
-	if readSetUp(ctx, e, head) != setUpNone {
-		return ""
-	}
-	return setupToken()
-}
-
-// setupToken is the setup token .env holds, as setupLink reads it.
-func setupToken() string {
-	values, _ := access.ReadEnvValues(".env")
-	return strings.TrimSpace(values[setupTokenVar])
-}
-
 // sayLink prints the link l, as readyLink answered it with err, for the
 // CYFR app: the sentence that says what to do with it (linkShown), at a
 // terminal its QR code (askTerminal), which no one scans from anywhere
@@ -669,9 +633,8 @@ func linkUnread(err error) *desktop.WaysLink {
 // waysLink is the link for the CYFR app as Ways in shows it: its setting
 // (linkSetting), and while it is on the link the server holds now, read
 // once under the lock as cyfr access link show reads it, or why it holds
-// none. The lock is taken without recovery, as a look for the setup token
-// takes it (lookForToken): opening Ways in finishes no change a command
-// lost, which only a command does, saying what it recovered.
+// none. The lock is taken without recovery: opening Ways in finishes no
+// change a command lost, which only a command does, saying what it recovered.
 func waysLink(ctx context.Context) *desktop.WaysLink {
 	if w := linkSetting(); w.State != access.LinkOn {
 		return w
@@ -698,7 +661,7 @@ func waysLink(ctx context.Context) *desktop.WaysLink {
 		w.Why = "The link is on, but not connected yet (" + err.Error() + "). Open Ways in again in a minute; Open CYFR starts CYFR if it is stopped."
 		return w
 	}
-	w.Line, w.Text = linkShown(l, setupTokenFor(ctx, e, head), true)
+	w.Line, w.Text = linkShown(l, "", true)
 	if w.Size, w.Path, err = setup.QRPath(w.Text); err != nil {
 		w.Size, w.Path = 0, ""
 	}

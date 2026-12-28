@@ -6,14 +6,11 @@ package shell
 import (
 	"bytes"
 	"context"
-	"crypto/ecdh"
 	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -32,6 +29,8 @@ import (
 	"github.com/cyfr/codex/internal/disk"
 	"github.com/cyfr/codex/internal/holder"
 	"github.com/cyfr/codex/internal/link"
+	"github.com/cyfr/codex/internal/repotest"
+	"gopkg.in/yaml.v3"
 )
 
 // box is one screen under test: its shell, its pages and the CYFR it
@@ -1096,36 +1095,32 @@ func TestLock_RetiresEachSessionAndUnlockNeedsTheSecretAgain(t *testing.T) {
 	}
 }
 
-// leastTicket is the least ticket session.unlock declares (the operation
-// contract's vector), for the session it reserved.
+// leastTicket is the least ticket session.unlock answers
+// (contracts/catalog/session.yaml), for the session it reserved: the members it
+// has to have, each at the least the catalog takes.
 func leastTicket(t *testing.T, session string) map[string]any {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "operation_contract.json"))
-	if err != nil {
+	var family struct {
+		Operations map[string]struct {
+			Answers map[string]struct {
+				Required   []string `yaml:"required"`
+				Properties map[string]struct {
+					MinLength int `yaml:"minLength"`
+				} `yaml:"properties"`
+			} `yaml:"answers"`
+		} `yaml:"operations"`
+		Defs map[string]struct {
+			Minimum *int64 `yaml:"minimum"`
+		} `yaml:"$defs"`
+	}
+	if err := yaml.Unmarshal(repotest.File(t, "contracts/catalog/session.yaml"), &family); err != nil {
 		t.Fatal(err)
 	}
-	var vector struct {
-		Operations []struct {
-			Tool    string                                `json:"tool"`
-			Action  string                                `json:"action"`
-			Answers map[string]map[string]json.RawMessage `json:"answers"`
-		} `json:"operations"`
+	ticketed, at := family.Operations["session.unlock"].Answers["ticketed"], family.Defs["Time"].Minimum
+	if !slices.Equal(slices.Sorted(slices.Values(ticketed.Required)), []string{"expires_at", "session_id", "ticket"}) || ticketed.Properties["ticket"].MinLength == 0 || at == nil {
+		t.Fatalf("the catalog's session.unlock answers %+v, at %v at the least", ticketed, at)
 	}
-	if err := json.Unmarshal(raw, &vector); err != nil {
-		t.Fatal(err)
-	}
-	for _, op := range vector.Operations {
-		if op.Tool == "session" && op.Action == "unlock" {
-			var least map[string]any
-			if err := json.Unmarshal(op.Answers["ticket"]["least"], &least); err != nil {
-				t.Fatal(err)
-			}
-			least["session_id"] = session
-			return least
-		}
-	}
-	t.Fatal("the vector holds no session.unlock")
-	return nil
+	return map[string]any{"expires_at": *at, "session_id": session, "ticket": strings.Repeat("A", ticketed.Properties["ticket"].MinLength)}
 }
 
 // An unlock CYFR answered its least ticket for the session it reserved goes
@@ -1602,7 +1597,7 @@ func TestConfirm_AnotherConfirmationOpensWithoutAWrongPassphrasesSentence(t *tes
 
 // The confirmation page asks the change in the words its operation
 // declares, as the CYFR's record carries them and
-// tests/fixtures/confirmation_pending.json holds them: its title and
+// contracts/vectors/confirmation_pending.json holds them: its title and
 // resource as one question, then where it was asked and each detail by
 // the label its preview carries, in the labels' order, a list a line an
 // item, and nowhere the operation's tool.action name. Its sentence stands
@@ -1798,45 +1793,18 @@ func TestConfirm_ARefreshItCannotReadTakesTheQuestionAway(t *testing.T) {
 	}
 }
 
-// newPasskey is a passkey as a browser makes one: a P-256 point,
-// uncompressed, and a random credential id.
-func newPasskey(t *testing.T) account.Key {
-	t.Helper()
-	priv, err := ecdh.P256().GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pub := priv.PublicKey().Bytes()
-	cid := make([]byte, 16)
-	_, _ = rand.Read(cid)
-	return account.Key{Kid: account.Kid(pub), Alg: "es256", Kind: "passkey", Pub: pub, CredentialID: cid}
-}
-
-// passkeyAsked sets a box up through to Prism, its account's only key the
-// box's own, and has the CYFR hold one passkey a browser asks to add under
-// waitingRef. It answers the box's passphrase, its key record and the passkey.
-func passkeyAsked(t *testing.T) (*fakeHome, *box, string, *holder.Record, account.Key) {
+// deviceWaits sets a box up through to Prism, its account's only key the
+// box's own, and has the CYFR hold one device that waits to be let in under
+// waitingRef. It answers the box's passphrase.
+func deviceWaits(t *testing.T) (*fakeHome, *box, string) {
 	t.Helper()
 	home := newFakeHome(t)
 	b := newBox(t, home, t.TempDir())
 	p := setUpAndOpen(t, home, b)
-	rec, err := holder.Load(b.record)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if st := home.accounts.State(t, rec.Identifier); len(st.Keys) != 1 || st.Keys[0].Kid != account.Kid(rec.PublicKey) {
-		t.Fatalf("the account's keys are not the box's alone: %+v", st.Keys)
-	}
-	key := newPasskey(t)
 	home.mu.Lock()
-	home.waiting[waitingRef] = waitingPasskey(waitingRef, key)
+	home.waiting[waitingRef] = waitingDevice(waitingRef)
 	home.mu.Unlock()
-	return home, b, p, rec, key
-}
-
-func answered(status int, body string) *http.Response {
-	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}},
-		Body: io.NopCloser(strings.NewReader(body))}
+	return home, b, p
 }
 
 // A CYFR whose bound is spent closes the channel 1013 with when to try

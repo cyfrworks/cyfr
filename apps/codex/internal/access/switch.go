@@ -4,7 +4,6 @@
 package access
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -15,42 +14,31 @@ import (
 	"strings"
 
 	"github.com/cyfr/codex/internal/link"
-	"github.com/cyfr/codex/internal/release"
 )
 
 // AccountsUnchanged closes the list of what changes with the address.
 const AccountsUnchanged = "Accounts and their passkeys do not change: they live at the account service, not at CYFR's address."
 
-// addressChanges is what changes when an address CYFR is reached at
-// changes, its browser address (a preview's AddressChanges) or its private
-// address (AddressChanges), shown before the change is made.
+// addressChanges is what changes when the address CYFR is reached at
+// changes, as a preview lists it before the change is made.
 var addressChanges = []string{
 	"Every browser and CYFR app signed in at the address that goes signs in again, with the same passkey, and a device connected there introduces itself at the new one with the same key. Sign-ins at an address CYFR keeps stay.",
 	"Where you gave out the old address, update it: the redirect address in OAuth apps you registered (vault credentials), the URL your webhook senders call, CLI contexts and MCP clients.",
 	"Every device that saved the old address needs the new one.",
 }
 
-// AddressChanges is what changes when an address CYFR is reached at
-// changes, as a preview of a change of its browser address lists it.
-func AddressChanges() []string { return slices.Clone(addressChanges) }
-
 // envState is .env as an operation reads it: the head it holds, or the
 // boot refusal that says why it holds none, the tunnel key that names its
-// private address, or the boot's refusal of the one it holds, and what a
-// new head keeps of it. On a hosting machine (hosting, CYFR_ENTERPRISE=on)
-// the machine has no private address of its own, each hosted CYFR having
-// its own, so no tunnel key is read; hostingErr refuses a setting that is
-// neither on nor unset.
+// link, or the boot's refusal of the one it holds, and what a
+// new head keeps of it.
 type envState struct {
-	env        *dotenv
-	head       Head
-	headErr    error
-	link       link.Public
-	linkErr    *Refusal
-	cur        Current
-	curErr     *Refusal
-	hosting    bool
-	hostingErr error
+	env     *dotenv
+	head    Head
+	headErr error
+	link    link.Public
+	linkErr *Refusal
+	cur     Current
+	curErr  *Refusal
 }
 
 func (e *Engine) readState() (envState, error) {
@@ -63,12 +51,8 @@ func (e *Engine) readState() (envState, error) {
 	if env != nil {
 		values = env.values()
 	}
-	st.hosting, st.hostingErr = release.Enterprise(values)
-	st.cur.Enterprise = st.hosting
 	st.head, st.headErr = headOf(values)
-	if !st.hosting {
-		st.link, st.linkErr = linkOf(values[link.PublicVar])
-	}
+	st.link, st.linkErr = linkOf(values[link.PublicVar])
 	if st.headErr == nil && st.head.Browser == BrowserProxy {
 		st.cur.Publish = st.head.Publish
 	}
@@ -91,32 +75,16 @@ func (e *Engine) readState() (envState, error) {
 	return st, nil
 }
 
-// headOf is the head a .env's own read holds, as a release would boot it:
-// whether this is a hosting machine (CYFR_ENTERPRISE, release.Enterprise),
-// its access settings, then on an ordinary machine the browser address
-// its CYFR's description requires and the tunnel key that names its
-// private address, whose refusals come after any of theirs. A hosting
-// machine's head is its access settings alone.
+// headOf is the head a .env's own read holds, as a start would take it: no
+// setting that nothing reads (checkSettings), its access settings, then the
+// tunnel key that names its link, whose refusal comes after any of theirs.
 func headOf(values map[string]string) (Head, error) {
 	if err := checkSettings(values); err != nil {
-		return Head{}, err
-	}
-	hosting, err := release.Enterprise(values)
-	if err != nil {
 		return Head{}, err
 	}
 	b, err := ResolveBoot(BootInput{File: values, Process: values, Release: true})
 	if err != nil {
 		return Head{}, err
-	}
-	if hosting {
-		return b.Head, nil
-	}
-	if b.Head.Browser == BrowserProxy && b.Head.PublicURL == "" {
-		// Proxy with no browser address is a hosting machine's: the
-		// ordinary release's description refuses it with this sentence
-		// (Cyfr.RuntimeConfig.instance_description/0).
-		return Head{}, refuse("access_domain_host_invalid", map[string]string{"browser": BrowserProxy, "host": b.Head.Host})
 	}
 	if _, err := linkOf(values[link.PublicVar]); err != nil {
 		return Head{}, err
@@ -153,28 +121,13 @@ func (st envState) words() string {
 	return wordsText(st.describe(st.head))
 }
 
-// describe is head h's words on the server .env's tunnel key names, which
-// name no private address when .env holds no key that reads, nor on a
-// hosting machine, which has none of its own.
+// describe is head h's words on this server.
 func (st envState) describe(h Head) Words {
-	private := ""
-	if !st.hosting && st.linkErr == nil {
-		private = privateAddress(st.link, h.Port)
-	}
-	w := Describe(h, private)
+	w := Describe(h, privateAddress(h.Port))
 	if h.Browser == BrowserDomain && st.env != nil {
 		w = w.on(st.env.values())
 	}
 	return w
-}
-
-// shared is the address a server with head h gives out (Head.shared):
-// on a hosting machine its browser address alone, "" with none.
-func (st envState) shared(h Head) string {
-	if st.hosting {
-		return h.PublicURL
-	}
-	return h.shared(st.link)
 }
 
 // describe is head h's words on this server, from the tunnel key .env
@@ -202,7 +155,7 @@ func (st envState) heldKeys(keys []string) map[string]string {
 // when one is given.
 func wordsText(w Words) string {
 	text := w.Who
-	if address := cmp.Or(w.Shared(), w.Hosted); address != "" {
+	if address := w.Shared(); address != "" {
 		text += ", at " + address
 	}
 	if w.CertificateEmail != "" {
@@ -248,13 +201,13 @@ func (e *Engine) preview(ctx context.Context, t Target, joinID string) (Preview,
 		p.Old, p.OldWords = st.head, st.describe(st.head)
 		if p.OldDigest == p.NewDigest && p.Trust == [2]string{} {
 			if !e.reopens(ctx, st) {
-				return Preview{}, Refuse("access_unchanged", map[string]string{"address": st.shared(st.head)})
+				return Preview{}, Refuse("access_unchanged", map[string]string{"address": st.head.shared()})
 			}
 			p.Reopen = true
 			return p, nil
 		}
 	}
-	if st.headErr != nil || st.shared(st.head) != st.shared(d.Head) {
+	if st.headErr != nil || st.head.shared() != d.Head.shared() {
 		p.AddressChanges = slices.Clone(addressChanges)
 	}
 	return p, nil
@@ -306,11 +259,8 @@ func (e *Engine) servesHead(ctx context.Context, content []byte) bool {
 // derive is the head t makes from .env's settings and, for tailnet, the
 // machine: the one join joinID froze, or with no join id the machine
 // this home has now (machine). A .env without the tunnel key that names
-// its private address boots on no head.
+// its link boots on no head.
 func (e *Engine) derive(ctx context.Context, st envState, t Target, joinID string) (Derivation, error) {
-	if st.hostingErr != nil {
-		return Derivation{}, st.hostingErr
-	}
 	if st.curErr != nil {
 		return Derivation{}, st.curErr
 	}
@@ -435,7 +385,7 @@ func (e *Engine) doSwitch(ctx context.Context, r SwitchRequest) (Receipt, error)
 	reopen := st.headErr == nil && st.head.Digest() == d.Head.Digest() && !d.changesTrust(held)
 	switch {
 	case reopen && !e.closedTailnet(st):
-		return refuse(Refuse("access_unchanged", map[string]string{"address": st.shared(st.head)}))
+		return refuse(Refuse("access_unchanged", map[string]string{"address": st.head.shared()}))
 	case reopen && !e.reopens(ctx, st):
 		// The preview was a reopen of a running home, which has stopped
 		// since: nothing would open Serve.
@@ -458,7 +408,7 @@ func (e *Engine) doSwitch(ctx context.Context, r SwitchRequest) (Receipt, error)
 	j := &journal{
 		Op: "switch", RequestID: r.ID, RequestDigest: digest,
 		NewHead: &d.Head, OldKeys: held, NewKeys: newKeys,
-		Running: cyfrRunning(cs), Services: []string{cyfrService}, Reopen: reopen,
+		Running: cyfrRunning(cs), Services: []string{CyfrService}, Reopen: reopen,
 	}
 	if st.headErr == nil {
 		j.OldHead = &st.head

@@ -206,19 +206,13 @@ type PendingConfirm struct {
 	Ref       string
 	Operation string
 	Preview   map[string]any
-	Asker     map[string]any
 	Words     *Words
-	// OneStep is the CYFR's word, from its stored record alone, that this
-	// device's own press asked for a change CYFR ships: its proof's system
-	// prompt is the one step, and no window is shown where the device has
-	// one.
-	OneStep bool
-	card    card
-	drawn   time.Time
+	card      card
+	drawn     time.Time
 }
 
 // Words are what a person reads of a change waiting for their
-// confirmation, as its operation declares them (Prima.Operation) and the
+// confirmation, as its operation declares them and the
 // CYFR answers them beside its record: a title that starts a question and
 // one sentence. What each detail is called is in the preview.
 type Words struct {
@@ -251,37 +245,6 @@ func (p *PendingConfirm) Reason() string {
 	}
 	r, n := utf8.DecodeRuneInString(q)
 	return string(unicode.ToLower(r)) + q[n:]
-}
-
-// Asked is who asked for the change, in the words Prism's card says it
-// (PrismWeb.SystemLayer's asked_by), from the name the CYFR's record gives
-// the client that asked: "" where it names none this device can say.
-func (p *PendingConfirm) Asked() string {
-	kind, _ := p.Asker["kind"].(string)
-	name, _ := p.Asker["name"].(string)
-	switch {
-	case kind == "key" && name != "":
-		return "the API key " + name
-	case kind == "key":
-		return "an API key"
-	case kind == "client":
-		return "a paired device"
-	case kind == "frame" && name != "":
-		return "the tincture " + name
-	case kind == "frame":
-		return "a tincture"
-	case kind == "session" && name == "unlock":
-		return "the CYFR app"
-	case kind == "session" && name == "passkey":
-		return "a browser signed in with a passkey"
-	case kind == "session" && name == "device":
-		return "a browser signed in with a device of your account"
-	case kind == "session":
-		return "a signed-in browser"
-	case kind == "unbound" && name != "":
-		return "a request at " + name
-	}
-	return ""
 }
 
 // making is an account being made from this device: the attempt, the

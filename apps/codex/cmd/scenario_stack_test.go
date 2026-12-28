@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//go:build cyfr_v2
-
 package cmd
 
 import (
@@ -21,6 +19,7 @@ import (
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/link"
+	"github.com/cyfr/codex/internal/repotest"
 )
 
 // What the scenarios' cyfr asks a release, and the offline container a
@@ -54,27 +53,10 @@ const scenarioEnv = "CYFR_BROWSER=domain\nCYFR_HOST=cyfr.example.com\nCYFR_PUBLI
 // stackServices are the services the scenarios' stack runs.
 var stackServices = []string{"caddy", "cyfrd", "locus", "locus-guard", "teller"}
 
-// shippedCompose is the stack's file as a release's scaffold has it: Locus is
-// part of every CYFR, and an image is named by its repository.
+// shippedCompose is the stack's file as a release's scaffold has it.
 func shippedCompose(t *testing.T) []byte {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(packageDir, "..", "..", "..", "deploy", "v2", "docker-compose.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(data)
-	for _, swap := range [][2]string{
-		{"    profiles: [\"locus\"]\n", ""},
-		{"${CYFRD_IMAGE:?names the image, which docker build -f Dockerfile.cyfrd makes}", "ghcr.io/cyfrworks/cyfr:latest"},
-		{"${CYFR_LOCUS_IMAGE:-ghcr.io/cyfrworks/cyfr-locus:latest}", "ghcr.io/cyfrworks/cyfr-locus:latest"},
-		{"${CYFR_NET:-172.16.241}", "172.16.241"},
-	} {
-		if !strings.Contains(text, swap[0]) {
-			t.Fatalf("deploy/v2/docker-compose.yml has no %q", swap[0])
-		}
-		text = strings.ReplaceAll(text, swap[0], swap[1])
-	}
-	return []byte(text)
+	return repotest.Stack(t)
 }
 
 // scenarioData writes a home's folders into the project: the database with
@@ -196,13 +178,6 @@ const (
 // storageRead reports whether args are tar's of the home's archive.
 func storageRead(args []string) bool { return args[len(args)-1] == storageAt }
 
-// bootRead is the docker calls by which cyfr reads whether anyone is set up on
-// the CYFR it started: none, since it knows of a first start alone.
-func bootRead(string) []string { return nil }
-
-// bootLogRead is bootRead where compose answers its container.
-func bootLogRead(string, string) []string { return nil }
-
 // writesRegion reports whether line is the restore's write of the link's
 // relay region, through the stack.
 func writesRegion(line string) bool {
@@ -216,20 +191,15 @@ const regionUnwritten = " ("
 // readShippedTemplate is the .env.example a release's scaffold has.
 func readShippedTemplate(t *testing.T) string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(packageDir, "..", "..", "..", "deploy", "v2", ".env.example"))
-	if err != nil {
-		t.Fatalf("read shipped .env.example: %v", err)
-	}
-	return string(raw)
+	return string(repotest.File(t, ".env.example"))
 }
 
-// homeAddress is the address on this computer of a CYFR on port, whatever its
-// tunnel key.
-func homeAddress(_ string, port int) (string, error) {
+// homeAddress is the address on this computer of a CYFR on port.
+func homeAddress(port int) string {
 	if port == 80 {
-		return strings.TrimSuffix(testPrivateAt, ":"), nil
+		return strings.TrimSuffix(testPrivateAt, ":")
 	}
-	return testPrivateAt + strconv.Itoa(port), nil
+	return testPrivateAt + strconv.Itoa(port)
 }
 
 // localContextIs fails where cyfr wrote a file of the person's own: it keeps
@@ -243,12 +213,6 @@ func localContextIs(t *testing.T, _ string) {
 	if entries, err := os.ReadDir(filepath.Join(home, ".cyfr")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("cyfr wrote %v in the person's own .cyfr (%v)", entries, err)
 	}
-}
-
-// neverStarted is how a change of how a CYFR that never started is reached
-// ends.
-func neverStarted(*testing.T, string) string {
-	return "Next: cyfr up, which prints the link that sets up its first person.\n"
 }
 
 // anotherCYFRs are the fixed networks of a CYFR, by their names.
@@ -280,27 +244,9 @@ var refusedLines = []refusedLine{
 // the first had them.
 var shellLines = [][]string{{"setup-link", "--yes"}}
 
-// settingsWritten fails unless env is the .env a first run wrote.
-func settingsWritten(t *testing.T, env string) {
-	t.Helper()
-	if id, _ := parseEnvFile(env).value(instanceIDVar); len(id) != 16 {
-		t.Fatal("the folder entered has no CYFR's id")
-	}
-	if token, ok := parseEnvFile(env).value(setupTokenVar); ok {
-		t.Fatalf(".env holds a setup token, %q", token)
-	}
-}
-
 // templateKeys are the settings the shipped template assigns empty for a first
 // run to write.
 var templateKeys = []string{instanceIDVar, link.KeyVar, link.PublicVar, link.SecretVar, backendsKeyVar, workerRootVar, serviceKeyVar, buildsKeyVar, appArmorEnv}
-
-// firstStart is what the engine's stand-in runs, under the selection given,
-// between the stack's check and the start of a CYFR no one is set up on: its
-// setup link's making, with nobody serving it.
-func firstStart(string) []string {
-	return []string{mintCall}
-}
 
 // homeAnswers is what the real engine's stand-ins answer a call that asks of
 // the home itself, ok false for every other: it is open, and its folders are
@@ -316,17 +262,11 @@ func homeAnswers(c access.Call) (access.Result, bool) {
 	return access.Result{}, false
 }
 
-// privateStart is how the address on this computer of any CYFR starts.
-const privateStart = "http://localhost:"
-
 // forgetSetup ends what one run of cyfr knows of the setup link it made.
 func forgetSetup(t *testing.T) {
 	setupMinted = ""
 	t.Cleanup(func() { setupMinted = "" })
 }
-
-// saysWhoIsSetUp is whether a running CYFR says whether anyone is set up on it.
-const saysWhoIsSetUp = false
 
 // readsBeforeStop is how many reads through the stack a snapshot takes before
 // the stop: the three that place what a home and its teller cannot be without,
@@ -354,32 +294,11 @@ func (s *updateScenario) buildsLocus() {
 // cyfrServices are the services of the scenario's stack that run CYFR's image.
 var cyfrServices = []string{access.CyfrService, "teller"}
 
-// localKeys are the .env lines of a folder's CYFR on this computer that name
-// what is its own beside its home (testHomeLine): none.
-func localKeys() string { return "" }
-
 // testHomeLine is the .env line that names a server's home.
 const testHomeLine = "CYFR_INSTANCE_ID=" + servedHome + "\n"
 
 // servedHome is the home Docker says a container was made for.
 const servedHome = "scenarioscenario"
-
-// handedSetup has the setup token testToken be this program's to offer, as
-// after a run of setup here that had the home servedHome make it.
-func handedSetup(t *testing.T) {
-	keepSetup(workMessage{Look: &folderLook{Bound: localBound{Home: servedHome}, Token: testToken}})
-	t.Cleanup(func() { made.home, made.token, made.to = "", "", nil })
-}
-
-// tokenWork is the reading by which a first hello finds the setup token.
-const tokenWork = workLook
-
-// ownWork are the asks of setup's work this build alone has: none.
-func ownWork(*testing.T) [][]string { return nil }
-
-// screenToken is the .env line of the setup token of the screen tests' folder:
-// none is kept there.
-const screenToken = ""
 
 // storageFiles are the files without which no snapshot of the home stands, by
 // their names in its archive.
@@ -392,7 +311,7 @@ func barless(t *testing.T) string {
 	compose := string(shippedCompose(t))
 	const bar = "    environment:\n      - CYFR_RESTORE_INCOMPLETE=${CYFR_RESTORE_INCOMPLETE:-}\n"
 	if strings.Count(compose, bar) != 1 {
-		t.Fatal("deploy/v2/docker-compose.yml no longer gives cyfrd the bar alone")
+		t.Fatal("docker-compose.yml no longer gives cyfrd the bar alone")
 	}
 	return strings.Replace(compose, bar, "", 1)
 }

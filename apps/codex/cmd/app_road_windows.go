@@ -73,7 +73,7 @@ func (msiRoad) replace(out io.Writer, s *staged, _ bool, closeApp func() error) 
 	}
 	// The closed app's processes may outlive its answer to the quit by
 	// tens of milliseconds, holding its files, which the installer, ending
-	// no program (desktop/scripts/msi-project.mjs), would leave for a
+	// no program, would leave for a
 	// restart.
 	if bundle := appBundleOf(carried); bundle != "" {
 		if err := appGone(filepath.Join(bundle, "CYFR.exe"), appQuitWithin); err != nil {

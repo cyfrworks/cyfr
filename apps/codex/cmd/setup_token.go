@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//go:build cyfr_v2
-
 package cmd
 
 import (
@@ -10,18 +8,6 @@ import (
 	"net/http"
 	"sync"
 )
-
-const (
-	workUse   = "setup-project probe | run DIR | look DIR | access DIR look|preview|change [WAY]"
-	workUsage = "setup-project takes probe, run or look and a folder's whole path, or access, that path, look, preview or change, and the way asked"
-)
-
-// workOfItsOwn are the readings this build alone asks setup's work for: none.
-var workOfItsOwn map[string]func(ctx context.Context, dir, holder string) (*folderLook, error)
-
-// keptToken is the setup token .env's values keep: a home tells its own once,
-// and it is kept in no file.
-func keptToken(map[string]string) string { return "" }
 
 // setUpLook is what a run of setup answers of the folder dir beside its end,
 // done or failed: the token of the setup link it had the home make, with the
@@ -36,7 +22,7 @@ func setUpLook(dir string) *folderLook {
 	if err != nil {
 		return nil
 	}
-	return &folderLook{Bound: read.localBound, Token: setupMinted}
+	return &folderLook{Bound: read, Token: setupMinted}
 }
 
 // made is the setup token the last run of setup here had a home make, until

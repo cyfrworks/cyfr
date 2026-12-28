@@ -8,7 +8,7 @@ import (
 	"errors"
 )
 
-// SignInProtocol is the protocol a CYFR's request carries (Prima.SignIn).
+// SignInProtocol is the protocol a CYFR's request carries.
 const SignInProtocol = "cyfr-sign-in/v1"
 
 // Request is a request a CYFR minted for one sign-in, confirmation or
@@ -26,7 +26,7 @@ type Request struct {
 
 var purposeFields = map[string][]string{"sign_in": nil, "confirm": {"subject"}, "registry": {"registry_request"}}
 
-// ReadRequest reads a request from its JSON value in Prima.SignIn's
+// ReadRequest reads a request from its JSON value, in this
 // order: protocol, purpose, exact fields, audience (a home), challenge
 // (32 bytes), expiry, return (a URL on the audience), subject, and the
 // registry request to sign.

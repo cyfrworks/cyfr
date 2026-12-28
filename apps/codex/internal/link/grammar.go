@@ -38,7 +38,7 @@ type Role string
 // cyfr://link/<version>/<port>/<tailcat address>[/setup|/invite][#<secret>]:
 // the port its private address carries, its tailcat address in the
 // self-contained form with the relay region inside, and the role and
-// its secret, if any. tests/fixtures/link.json holds its parses and
+// its secret, if any. contracts/vectors/link.json holds its parses and
 // refusals.
 type Link struct {
 	Port    int
@@ -174,7 +174,7 @@ func selfContained(text string) error {
 	return nil
 }
 
-// inviteCode is an invitation's code as Sanctum.Invitations spells it:
+// inviteCode is whether text is an invitation's code as a CYFR spells it:
 // 32 bytes in unpadded base64url, in their one spelling.
 func inviteCode(text string) bool {
 	if !codeText.MatchString(text) {
@@ -185,7 +185,7 @@ func inviteCode(text string) bool {
 }
 
 // InvitePath is what follows a CYFR's address in an invitation at that
-// address, as Sanctum.Invitations makes its browser's: the code comes after
+// address, as a CYFR makes its browser's: the code comes after
 // it, in the fragment.
 const InvitePath = "/invite#"
 
@@ -215,7 +215,7 @@ func refuse(why string) error { return fmt.Errorf("%w: %s", errNotALink, why) }
 // ControlProtocol and carrying CYFR_LINK_SECRET in SecretHeader and no
 // PeerHeader. Every other request the service sends there carries exactly
 // one PeerHeader, the tunnel peer's public key in 64 lowercase hex.
-// tests/fixtures/link.json pins the names and the messages.
+// contracts/vectors/link.json pins the names and the messages.
 const (
 	ControlPath     = "/link/control"
 	ControlProtocol = "cyfr-link-control/v1"

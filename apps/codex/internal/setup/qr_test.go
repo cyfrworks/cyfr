@@ -7,12 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/boombuler/barcode/qr"
+	"github.com/cyfr/codex/internal/repotest"
 )
 
 // A link is drawn as a QR code a reader finds: a square of 21+4k modules,
@@ -189,7 +189,7 @@ func TestQRTextDecodesToTheSameText(t *testing.T) {
 	}
 }
 
-// tests/fixtures/link_code.json is cyfr's drawing of a setup link as long
+// contracts/vectors/link_code.json is cyfr's drawing of a setup link as long
 // as a real one, which the CYFR app's code reader reads back (the
 // chooser's test): each of its codes is the link's modules at that level,
 // M as QRPath draws it for the app's Ways in and L as QRText draws it at a
@@ -204,10 +204,7 @@ func TestTheLinkCodeVectorIsCyfrsDrawingOfItsLink(t *testing.T) {
 			Rows    []string `json:"rows"`
 		} `json:"codes"`
 	}
-	raw, err := os.ReadFile("../../../../tests/fixtures/link_code.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := repotest.Vector(t, "link_code.json")
 	if err := json.Unmarshal(raw, &vector); err != nil {
 		t.Fatal(err)
 	}

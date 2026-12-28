@@ -60,23 +60,22 @@ func linkSaid(t *testing.T, line, text string) string {
 }
 
 const (
-	linkLine       = "In the CYFR app, under Connect to CYFR Server, scan this code or paste the link:"
-	linkSetupToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	linkSecret     = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
-	notSetUp       = "[Cyfr] Not set up: no one is set up on this CYFR yet. Its first person, who administers it, opens the setup link.\n"
-	waitLine       = "Waiting up to a minute for the link for the CYFR app; Ctrl-C stops the wait, and `cyfr access link show` prints the link later.\n"
-	linkStartedAt  = "2026-10-28T00:01:02.123456789Z"
+	linkLine   = "In the CYFR app, under Connect to CYFR Server, scan this code or paste the link:"
+	linkSecret = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	waitLine   = "Waiting up to a minute for the link for the CYFR app; Ctrl-C stops the wait, and `cyfr access link show` prints the link later.\n"
 	// upRest is what follows the link in the ending of cyfr up in
 	// linkScenario, on this machine's own terminal: CYFR's two addresses.
 	upRest = "\n  Prism on this computer: " + testPrivate + "/\n  Prism in a browser:     https://cyfr.example.com/\n"
-	// firstSteps begin the ending of a first start with the link on, and
-	// firstRest is what follows the link there.
+	// firstSteps begin the ending of a first start with the link on.
 	firstSteps = "\nNext: make yourself its first person\n  1. On your own computer, get the CYFR app from https://github.com/cyfrworks/cyfr/releases\n  2. "
-	firstRest  = upRest + "Open https://cyfr.example.com/setup#" + linkSetupToken + " to set up its first person.\n"
 	// lostLink follows the setup link of a first start that has not given it
 	// through the link.
-	lostLink = "Should you lose this link, run `" + setupLinkAgain + "` " + setupLinkHow + ".\n"
+	lostLink = "Should you lose this link, run `cyfr setup-link` to make its setup link.\n"
 )
+
+// firstRest is what follows the link in the ending of a first start with the
+// link on.
+var firstRest = upRest + "Open https://cyfr.example.com/setup#" + madeToken + " to set up its first person.\n"
 
 // notReady is what is said of a link that is not ready yet, for why.
 func notReady(why string) string {
@@ -89,17 +88,15 @@ func setHere(private, token string) string {
 	return "\nOpen " + private + "/setup#" + token + " to set up its first person.\n" + lostLink
 }
 
-// linkScenario is the update scenario's home with its link on and its
-// setup token, the waits for the link a test's own: every look at once.
+// linkScenario is the update scenario's home with its link on, the waits for
+// the link a test's own: every look at once.
 func linkScenario(t *testing.T, extra string) *updateScenario {
 	t.Helper()
 	s := newUpdateScenario(t, shippedCompose(t), nil)
-	s.edit(".env", scenarioEnv+"CYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\nCYFR_SETUP_TOKEN="+linkSetupToken+"\n"+extra)
+	s.edit(".env", scenarioEnv+"CYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n"+extra)
 	savedWait, savedGrace, savedPoll := linkWait, linkGrace, linkPoll
 	t.Cleanup(func() { linkWait, linkGrace, linkPoll = savedWait, savedGrace, savedPoll })
 	linkWait, linkGrace, linkPoll = 300*time.Millisecond, 100*time.Millisecond, 10*time.Millisecond
-	s.answer("ps.out", "c0ffee\n")
-	s.answer("inspect.out", linkStartedAt+"\n")
 	return s
 }
 
@@ -167,13 +164,13 @@ func TestUpPrintsTheLink(t *testing.T) {
 	machine.screenService = func() (bool, bool, error) { return false, false, nil }
 	l := serverLink(t)
 	s.answer("rpc.out", "booting\n"+linkText(l))
-	s.answer("logs.out", notSetUp)
+	s.fresh()
 	var out bytes.Buffer
 	if err := runUp(context.Background(), &out, false); err != nil {
 		t.Fatalf("cyfr up: %v", err)
 	}
-	setupText := l.String() + "/setup#" + linkSetupToken
-	if parsed, err := link.ParseLink(setupText); err != nil || parsed.Role != link.Setup || parsed.Secret != linkSetupToken {
+	setupText := l.String() + "/setup#" + madeToken
+	if parsed, err := link.ParseLink(setupText); err != nil || parsed.Role != link.Setup || parsed.Secret != madeToken {
 		t.Fatalf("the setup link %q reads as %+v (%v)", setupText, parsed, err)
 	}
 	want := "CYFR is running.\n" + firstSteps + linkSaid(t, linkLine, setupText) + firstRest
@@ -181,9 +178,8 @@ func TestUpPrintsTheLink(t *testing.T) {
 		t.Errorf("cyfr up printed\n%s\nwant\n%s", out.String(), want)
 	}
 	sel := headSelection(t, s)
-	want0 := append([]string{"ENGINE lock up", "ENGINE resume", "ENGINE check-stack"}, firstStart(sel)...)
-	want0 = append(append(want0, "ENGINE start up", sel+"up -d"), bootLogRead(sel, linkStartedAt)...)
-	want0 = append(want0, sel+linkReadLine)
+	want0 := []string{"ENGINE lock up", "ENGINE resume", "ENGINE check-stack", mintCall}
+	want0 = append(want0, "ENGINE start up", sel+"up -d", sel+linkReadLine)
 	if log := s.log(); !slices.Equal(log, want0) {
 		t.Errorf("cyfr up ran\n%s\nwant\n%s", strings.Join(log, "\n"), strings.Join(want0, "\n"))
 	}
@@ -192,7 +188,7 @@ func TestUpPrintsTheLink(t *testing.T) {
 	}
 
 	// A later start: the link's own QR code is drawn.
-	s.answer("logs.out", "booting\n")
+	bootedHere(t)
 	out.Reset()
 	if err := runUp(context.Background(), &out, false); err != nil {
 		t.Fatalf("cyfr up: %v", err)
@@ -210,7 +206,6 @@ func TestUpWithNoTerminalPrintsTheLinkAlone(t *testing.T) {
 	s := linkScenario(t, "")
 	askTerminal = func() bool { return false }
 	stubLauncher(t, true, nil)
-	s.answer("logs.out", "booting\n")
 	started := "CYFR is running.\n"
 	s.answer("rpc.out", linkMarker+"\n")
 	var out bytes.Buffer
@@ -230,7 +225,7 @@ func TestUpWithNoTerminalPrintsTheLinkAlone(t *testing.T) {
 		t.Errorf("cyfr up with no terminal printed\n%s\nwant\n%s", out.String(), want)
 	}
 	s.answer("rpc.out", linkMarker+"\n")
-	s.answer("logs.out", notSetUp)
+	s.fresh()
 	out.Reset()
 	if err := runUp(context.Background(), &out, false); err != nil {
 		t.Fatalf("cyfr up: %v", err)
@@ -264,7 +259,6 @@ func TestUpSaysALinkThatIsNotReady(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s := linkScenario(t, "")
 			askTerminal = func() bool { return true }
-			s.answer("logs.out", "booting\n")
 			s.answer("rpc.out", c.rpc)
 			s.answer("rpc.exit", cmp.Or(c.rpcExit, "0"))
 			s.linkLog(c.log)
@@ -311,7 +305,7 @@ func TestUpsWaitForTheLinkEndsAtCtrlC(t *testing.T) {
 	s := linkScenario(t, "")
 	askTerminal = func() bool { return true }
 	linkWait = time.Minute
-	s.answer("logs.out", notSetUp)
+	s.fresh()
 	s.answer("rpc.out", linkMarker+"\n")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -340,7 +334,7 @@ func TestUpsWaitForTheLinkEndsAtCtrlC(t *testing.T) {
 func TestUpErasesItsWaitOnceTheLinkIsReady(t *testing.T) {
 	s := linkScenario(t, "")
 	askTerminal = func() bool { return true }
-	s.answer("logs.out", notSetUp)
+	s.fresh()
 	s.answer("rpc.out", linkMarker+"\n")
 	l := serverLink(t)
 	out := &doneAt{at: waitLine, then: func() { s.answer("rpc.out", linkText(l)) }}
@@ -349,7 +343,7 @@ func TestUpErasesItsWaitOnceTheLinkIsReady(t *testing.T) {
 	}
 	// The wait's line, 127 characters, takes two rows of a terminal 80
 	// wide, the width taken where the output's does not read.
-	want := "CYFR is running.\n" + waitLine + "\x1b[2A\r\x1b[J" + firstSteps + linkSaid(t, linkLine, l.String()+"/setup#"+linkSetupToken) + firstRest
+	want := "CYFR is running.\n" + waitLine + "\x1b[2A\r\x1b[J" + firstSteps + linkSaid(t, linkLine, l.String()+"/setup#"+madeToken) + firstRest
 	if out.String() != want {
 		t.Errorf("cyfr up printed\n%q\nwant\n%q", out.String(), want)
 	}
@@ -381,7 +375,6 @@ func TestAccessLinkTurnsOffAndOn(t *testing.T) {
 	askTerminal = func() bool { return true }
 	l := serverLink(t)
 	s.answer("rpc.out", linkText(l))
-	s.answer("logs.out", "booting\n")
 	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
 	reached := "by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine"
 
@@ -478,34 +471,23 @@ func TestAccessLinkChangesNothingUnasked(t *testing.T) {
 }
 
 // `cyfr access link show` prints the link the endpoint holds with its QR
-// code, read once under the lock; the setup link while no one is set up;
-// and fails saying so for a link that is off or not ready yet.
+// code, read once under the lock, and fails saying so for a link that is off or not ready yet.
 func TestAccessLinkShow(t *testing.T) {
 	s := linkScenario(t, "")
 	askTerminal = func() bool { return true }
 	l := serverLink(t)
 	s.answer("rpc.out", linkText(l))
-	s.answer("logs.out", "booting\n")
 	var out bytes.Buffer
 	if err := runLink(context.Background(), "show", false, "", &out); err != nil || out.String() != linkSaid(t, linkLine, l.String()) {
 		t.Errorf("show answered %v:\n%s", err, out.String())
-	}
-	s.answer("logs.out", notSetUp)
-	out.Reset()
-	shown := l.String()
-	if saysWhoIsSetUp {
-		shown += "/setup#" + linkSetupToken
-	}
-	if err := runLink(context.Background(), "show", false, "", &out); err != nil || out.String() != linkSaid(t, linkLine, shown) {
-		t.Errorf("show on a CYFR no one is set up on answered %v:\n%s", err, out.String())
 	}
 	s.answer("rpc.out", linkMarker+"\n")
 	err := runLink(context.Background(), "show", false, "", &bytes.Buffer{})
 	if err == nil || err.Error() != "The link for the CYFR app is not ready yet (the link service has not given the server its link). Run `cyfr access link show` again in a minute; `cyfr up` starts CYFR if it is stopped, and `cyfr access link off` turns the link off." {
 		t.Errorf("show of a link not ready answered %v", err)
 	}
-	if n := strings.Count(strings.Join(s.log(), "\n"), linkReadLine); n != 3 {
-		t.Errorf("show asked the endpoint %d times over three shows, want once each", n)
+	if n := strings.Count(strings.Join(s.log(), "\n"), linkReadLine); n != 2 {
+		t.Errorf("show asked the endpoint %d times over two shows, want once each", n)
 	}
 	s.edit(".env", scenarioEnv)
 	err = runLink(context.Background(), "show", false, "", &bytes.Buffer{})
@@ -517,7 +499,7 @@ func TestAccessLinkShow(t *testing.T) {
 	}
 }
 
-// `cyfr access link rotate` mints a new tunnel key, as init does, and
+// `cyfr access link rotate` mints a new tunnel key, as the first run does, and
 // writes both halves to .env under the lock: a new public half, 64
 // lowercase hex, beside the key it is the public half of, after what the
 // change says of itself (rotateSays), this CYFR having booted with someone
@@ -528,15 +510,13 @@ func TestAccessLinkRotateMintsANewKey(t *testing.T) {
 	s := linkScenario(t, "CYFR_LINK_KEY=privkey:"+strings.Repeat("1", 64)+",psk:"+strings.Repeat("2", 64)+"\n")
 	l := serverLink(t)
 	s.answer("rpc.out", linkText(l))
-	s.answer("logs.out", "booting\n")
 	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
 	oldKey := envAssignments(".env")[link.KeyVar]
 	before := read(t, ".env")
 	var out bytes.Buffer
-	// With no terminal and no --yes the change is shown, the address it
-	// would take unnamed, and not made.
+	// With no terminal and no --yes the change is shown and not made.
 	if err := runLink(context.Background(), "rotate", false, "", &out); !errors.Is(err, errNoTerminal) || read(t, ".env") != before ||
-		out.String() != rotateSays("a new one") {
+		out.String() != rotateSays {
 		t.Errorf("rotate with no terminal answered %v and printed\n%s", err, out.String())
 	}
 	out.Reset()
@@ -551,9 +531,7 @@ func TestAccessLinkRotateMintsANewKey(t *testing.T) {
 	if _, _, err := link.ParseKey(env[link.KeyVar]); err != nil || env[link.KeyVar] == oldKey {
 		t.Errorf("rotate left CYFR_LINK_KEY unread (%v) or unchanged", err)
 	}
-	p, _ := link.ParsePublic(public)
-	next := p.Address(4000)
-	want := rotateSays(next) + rotateEnds(next) + linkPasted(linkLine, l.String())
+	want := rotateSays + rotateEnds + linkPasted(linkLine, l.String())
 	if out.String() != want {
 		t.Errorf("rotate printed\n%s\nwant\n%s", out.String(), want)
 	}
@@ -606,6 +584,47 @@ func TestAccessStatusSaysTheLink(t *testing.T) {
 			if !strings.Contains(out.String(), line) {
 				t.Errorf("the status lacks %q:\n%s", line, out.String())
 			}
+		}
+	}
+}
+
+const (
+	// rotateSays is what a rotate prints before it is made: that the link
+	// changes, that whoever comes by the new one is let in anew, and that no
+	// address a browser opens changes.
+	rotateSays = "This gives CYFR a new tunnel key, and with it a new link, so every installation of the CYFR app that reaches it by its link must be given the new link. By it each is a new installation to CYFR, which somebody there has to let in again before it opens. The addresses a browser opens CYFR at stay as they are, " + testPrivate + " on this computer among them.\n"
+	// rotateEnds is what it prints once made, before the new link.
+	rotateEnds = "Done. CYFR's link is new: give every installation of the CYFR app that reaches it by its link the new link.\n"
+)
+
+// The tunnel key names the link and no address: the one CYFR has on this
+// computer is the same with another key, and so is what the command says of
+// itself. Its show promises no setup link, which CYFR tells once.
+func TestARotateIsOfTheLinkAlone(t *testing.T) {
+	s := linkScenario(t, "")
+	private := func() string {
+		t.Helper()
+		_, _, address, err := access.ReadProjectAlone(s.project)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return address
+	}
+	before := private()
+	if err := runLink(t.Context(), "rotate", true, "", &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	if now := private(); now != before || now != testPrivate {
+		t.Errorf("a rotate moved CYFR from %s to %s", before, now)
+	}
+	for _, wrong := range []string{"private address", "signs in again", "stays on the device list", "/setup#"} {
+		if strings.Contains(accessLinkCmd.Long, wrong) {
+			t.Errorf("cyfr access link says %q of itself", wrong)
+		}
+	}
+	for _, says := range []string{"rotate  gives CYFR a new tunnel key", "has to let in again before it opens"} {
+		if !strings.Contains(accessLinkCmd.Long, says) {
+			t.Errorf("cyfr access link does not say %q of its rotate", says)
 		}
 	}
 }

@@ -30,8 +30,8 @@ import (
 
 // Setup's work is every local Docker call and project change the CYFR app
 // and the screen make, always in a process of its own, cyfr internal
-// setup-project (setupWork starts it). init and up act on their working
-// directory and take their process's signals; the app's cyfr keeps its
+// setup-project (setupWork starts it). cyfr up acts on its working
+// directory and takes its process's signals; the app's cyfr keeps its
 // stdout for main's messages alone; the docker group reaches only a new
 // process; and an app's PATH lacks Docker Desktop's docker. The process
 // serves nothing. The end of its stdin is the one cancel.
@@ -85,25 +85,24 @@ const maxWorkLine = 1 << 20
 
 // setupLockFile is the lock one setup of a folder holds while it runs, as
 // the run takes the stack's lock for each step it runs; setupStepStart is
-// the step a run begins after init's.
+// the step a run begins after the first run's.
 const (
 	setupLockFile  = ".cyfr/setup.lock"
 	setupStepStart = "start"
 )
 
 var setupProjectCmd = &cobra.Command{
-	Use:    workUse,
+	Use:    "setup-project probe | run DIR | look DIR | access DIR look|preview|change [WAY]",
 	Short:  "Do setup's work in a folder",
 	Hidden: true,
 	Args: func(_ *cobra.Command, args []string) error {
 		switch {
 		case len(args) == 1 && args[0] == workProbe:
 		case len(args) == 2 && (args[0] == workRun || args[0] == workLook) && filepath.IsAbs(args[1]):
-		case len(args) == 3 && workOfItsOwn[args[0]] != nil && filepath.IsAbs(args[1]) && args[2] != "":
 		case len(args) == 3 && args[0] == workAccess && filepath.IsAbs(args[1]) && args[2] == desktop.WaysLook:
 		case len(args) == 4 && args[0] == workAccess && filepath.IsAbs(args[1]) && (args[2] == desktop.WaysPreview || args[2] == desktop.WaysChange):
 		default:
-			return errors.New(workUsage)
+			return errors.New("setup-project takes probe, run or look and a folder's whole path, or access, that path, look, preview or change, and the way asked")
 		}
 		return nil
 	},
@@ -151,8 +150,6 @@ func runSetupWork(ctx context.Context, in io.Reader, out io.Writer, args []strin
 		end.Look = setUpLook(args[1])
 	case workAccess:
 		end.Ways, err = waysInFolder(ctx, args[1], args[2], args[3:])
-	default:
-		end.Look, err = workOfItsOwn[args[0]](ctx, args[1], args[2])
 	}
 	if err != nil {
 		say(workMessage{Type: workFailed, Sentence: err.Error(), Look: end.Look})
@@ -277,7 +274,7 @@ func dockerAnswersHere(ctx context.Context) error {
 // errWorkNotBegun is setup's work that never began: nothing was asked.
 var errWorkNotBegun = errors.New("setup's work could not begin")
 
-// setupProject is the one setup action, for every folder: init's sequence
+// setupProject is the one setup action, for every folder: the first run's sequence
 // where dir holds no .env, then up's start. Asked again it mints nothing
 // again and repeats what is left. Before anything is written it refuses
 // the account's home directory, whose .cyfr is the account's own, a folder
@@ -334,7 +331,7 @@ func setupProject(ctx context.Context, dir string, step func(string)) error {
 		return errSetupCancelled
 	}
 	if !fileExists(".env") {
-		// init's printing is for a terminal, and its setup link for no
+		// the first run's printing is for a terminal, and its setup link for no
 		// pipe or log. What it warned is said if it wrote no .env.
 		var warned bytes.Buffer
 		err := initProject(ctx, initOptions{project: project}, step, io.Discard, &warned)
@@ -479,7 +476,7 @@ func preparer() func(context.Context, []string) (workBegin, error) {
 // prepare makes setup's work ready to begin as a process of its own, in a
 // process group of its own: through sg with the docker group where this
 // one is older than it (throughGroup), and with no environment but what
-// keeps keeps, since the work runs init and up in a folder and compose
+// keeps keeps, since the work does a first run and a start in a folder and compose
 // would put this process's environment over that folder's .env. What it
 // asks of this computer ends with ctx. The begin it answers makes the
 // pipes and starts the process, and nothing else.
@@ -715,9 +712,6 @@ var workKeeps = func(name string) bool {
 	upper := strings.ToUpper(name)
 	return slices.Contains(workKept, upper) || strings.HasPrefix(upper, "LC_") || strings.HasPrefix(upper, "DOCKER_")
 }
-
-// workEnvironment is environ as setup's work gets it now (environment).
-func workEnvironment(environ []string) []string { return newWorkLauncher().environment(environ) }
 
 // environment is environ as setup's work gets it: what keeps keeps, and on
 // macOS and Windows Docker Desktop's own docker after PATH.

@@ -298,7 +298,7 @@ func NewToken() string {
 
 // RunHeader is the header that carries the run token on the chooser's
 // requests, which main adds to those of the chooser's own top document
-// alone (desktop/src/app.js): the page holds the token nowhere, and a
+// alone: the page holds the token nowhere, and a
 // request that names it in its body is refused as one with an unknown
 // field.
 const RunHeader = "Cyfr-Run"

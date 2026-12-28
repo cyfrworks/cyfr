@@ -17,7 +17,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -336,45 +335,6 @@ func TestTheUpdateServiceRunsWithItsOwnEnvironment(t *testing.T) {
 	want := "PATH=/usr/sbin:/usr/bin:/sbin:/bin\nDEBIAN_FRONTEND=noninteractive\nLANG=C.UTF-8\n"
 	if out.String() != want {
 		t.Errorf("root's commands ran with %q, want %q", out.String(), want)
-	}
-}
-
-// The service is reached only as its units say: their socket and
-// argument are the code's, only root and the sudo group may connect, one
-// request at a time, and the unit's bound holds every bound of a request.
-func TestTheUpdateServiceUnitsAreTheCodes(t *testing.T) {
-	read := func(name string) map[string]string {
-		data, err := os.ReadFile(filepath.Join("..", "desktop", "linux", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		keys, section := map[string]string{}, ""
-		for _, line := range strings.Split(string(data), "\n") {
-			if strings.HasPrefix(line, "[") {
-				section = strings.Trim(line, "[]")
-			} else if k, v, ok := strings.Cut(line, "="); ok && !strings.HasPrefix(line, "#") {
-				keys[section+"."+k] = v
-			}
-		}
-		return keys
-	}
-	socket := read("cyfr-update.socket")
-	for k, v := range map[string]string{"Socket.ListenStream": appUpdateSocket, "Socket.SocketMode": "0660", "Socket.SocketGroup": "sudo", "Socket.Accept": "yes", "Socket.MaxConnections": "1", "Socket.RemoveOnStop": "yes"} {
-		if socket[k] != v {
-			t.Errorf("cyfr-update.socket has %s=%q, want %q", k, socket[k], v)
-		}
-	}
-	service := read("cyfr-update@.service")
-	carried, _ := installedAppCyfr()
-	for k, v := range map[string]string{"Service.ExecStart": carried + " " + appUpdateServiceArg, "Service.StandardInput": "socket", "Service.StandardOutput": "journal", "Service.KillSignal": "SIGKILL", "Service.ProtectHome": "yes", "Service.PrivateTmp": "yes", "Unit.CollectMode": "inactive-or-failed"} {
-		if service[k] != v {
-			t.Errorf("cyfr-update@.service has %s=%q, want %q", k, service[k], v)
-		}
-	}
-	bound, err := strconv.Atoi(service["Service.RuntimeMaxSec"])
-	need := askWithin + fetchBinaryTimeout + goWithin + appQuitWithin + appReplaceWithin
-	if err != nil || time.Duration(bound)*time.Second < need {
-		t.Errorf("cyfr-update@.service's RuntimeMaxSec is %q, want at least %v", service["Service.RuntimeMaxSec"], need)
 	}
 }
 

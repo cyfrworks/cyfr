@@ -1002,8 +1002,7 @@ var groupRunning bool
 
 // groupLogin is why a bare docker command fails in the terminal of a run
 // through the group (groupRunning), said where cyfr gives one to run
-// there: a hosting machine's create command and the uninstall's volume
-// command.
+// there: the uninstall's volume command.
 const groupLogin = "the docker group applies from your next login"
 
 // commandSaid is the command a person runs again: cyfr and argv, each

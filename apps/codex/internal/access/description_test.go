@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//go:build cyfr_v2
-
 package access
 
 import (
@@ -20,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cyfr/codex/internal/repotest"
 	"gopkg.in/yaml.v3"
 )
 
@@ -80,7 +79,7 @@ func TestDescriptionsAreOnesCyfrdOpensBy(t *testing.T) {
 			Description map[string]any `json:"description"`
 		} `json:"descriptions"`
 	}
-	if err := json.Unmarshal(repoFile(t, "contracts/vectors/host_control.json"), &vector); err != nil {
+	if err := json.Unmarshal(repotest.File(t, "contracts/vectors/host_control.json"), &vector); err != nil {
 		t.Fatal(err)
 	}
 	known := map[string]string{}
@@ -282,7 +281,7 @@ func TestSettingsNoHomeIsDescribedBy(t *testing.T) {
 // .env.example has every setting there is and no other, and each keeps its
 // place in a first run's .env.
 func TestEverySettingIsInTheExample(t *testing.T) {
-	example := string(repoFile(t, "deploy/v2/.env.example"))
+	example := string(repotest.File(t, ".env.example"))
 	named := map[string]bool{}
 	for _, m := range regexp.MustCompile(`(?m)^#? ?([A-Z][A-Z0-9_]+)=`).FindAllStringSubmatch(example, -1) {
 		named[m[1]] = true
@@ -297,13 +296,13 @@ func TestEverySettingIsInTheExample(t *testing.T) {
 		}
 	}
 	written["CYFR_TRUSTED_PROXY_CIDRS"] = true // refused wherever it says anything
-	for _, name := range Settings() {
+	for _, name := range settings {
 		if !named[name] && !written[name] {
 			t.Errorf(".env.example does not have %s", name)
 		}
 	}
 	for name := range named {
-		if strings.HasPrefix(name, "CYFR_") && !slices.Contains(Settings(), name) {
+		if strings.HasPrefix(name, "CYFR_") && !slices.Contains(settings, name) {
 			t.Errorf(".env.example has %s, which nothing reads", name)
 		}
 	}
@@ -382,14 +381,14 @@ func TestNoOtherPublicationStands(t *testing.T) {
 // described, and says which.
 func TestAStackThatFixesNoAddressIsRefused(t *testing.T) {
 	for name, c := range map[string]struct{ from, to, says string }{
-		"its own":  {"        ipv4_address: ${CYFR_NET:-172.16.241}.130\n", "", "no address of cyfrd on its default network"},
-		"the way":  {"          gateway: ${CYFR_NET:-172.16.241}.129\n", "", "no gateway of its default network"},
-		"Locus's":  {"        ipv4_address: ${CYFR_NET:-172.16.241}.2\n", "        aliases: [home]\n", "no address of cyfrd on the locus network"},
+		"its own":  {"        ipv4_address: 172.16.241.130\n", "", "no address of cyfrd on its default network"},
+		"the way":  {"          gateway: 172.16.241.129\n", "", "no gateway of its default network"},
+		"Locus's":  {"        ipv4_address: 172.16.241.2\n", "        aliases: [home]\n", "no address of cyfrd on the locus network"},
 		"no cyfrd": {"  cyfrd:\n    <<", "  other:\n    <<", "has no cyfrd service"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHome(t)
-			stack := string(shippedStack(t))
+			stack := string(repotest.Stack(t))
 			changed := strings.Replace(stack, c.from, c.to, 1)
 			if changed == stack {
 				t.Fatalf("the stack has no %q", c.from)
@@ -519,7 +518,7 @@ func TestCertificatesAreSaidWhereEnvWritesThemOut(t *testing.T) {
 // Every step at which cyfrd may find a database unread is one that is read here,
 // by its own source, so that none it says is taken for a fault of another kind.
 func TestEveryStepCyfrdNamesIsRead(t *testing.T) {
-	arca := func(name string) string { return string(repoFile(t, "crates/arca/src/"+name)) }
+	arca := func(name string) string { return string(repotest.File(t, "crates/arca/src/"+name)) }
 	if !strings.Contains(arca("error.rs"), `Self::Corrupt { statement } => write!(f, "{statement} read what no release wrote")`) {
 		t.Error("cyfrd says it otherwise now")
 	}

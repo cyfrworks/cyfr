@@ -121,7 +121,7 @@ func TestSwitchFenceRefusesAStalePreview(t *testing.T) {
 	}
 }
 
-// A failed start: the target's proxy starts, cyfr's health fails.
+// A failed start: the target's proxy starts, CYFR's health fails.
 // The target's proxy and cyfr are stopped and verified stopped before
 // .env is restored or the old head starts; the receipt says rolled back,
 // in the generated sentence.
@@ -299,7 +299,7 @@ func TestAuthKeyFingerprintIsTheTrimmedKeys(t *testing.T) {
 
 // A switch refuses a stated trust every start would refuse, by the boot's
 // own refusal and with the stack stopped, before .env is written: each
-// boot vector the trust's rule refuses (tests/fixtures/access.json) is
+// boot vector the trust's rule refuses (contracts/vectors/access.json) is
 // the input, to every kind with a proxy listener.
 func TestStoppedSwitchRefusesTheTrustEveryStartRefuses(t *testing.T) {
 	var cases int
@@ -397,12 +397,12 @@ func TestATunnelKeyIsRead(t *testing.T) {
 		}
 	}
 	for _, c := range []struct{ text, code string }{{"", "access_link_missing"}, {"  ", "access_link_missing"}, {"nodekey:" + testLink, "access_link_invalid"}} {
-		if _, err := ResolveLink(c.text, 4000); refusalCode(err) != c.code {
-			t.Errorf("ResolveLink(%q) answered %v, want %s", c.text, err, c.code)
+		if _, ref := linkOf(c.text); ref == nil || ref.Code != c.code {
+			t.Errorf("linkOf(%q) answered %v, want %s", c.text, ref, c.code)
 		}
 	}
-	if got, err := ResolveLink(" "+testLink+" ", 4000); err != nil || got != "http://h-xeypbemm44chehc5.localhost:4000" {
-		t.Errorf("ResolveLink answered %q, %v", got, err)
+	if public, ref := linkOf(" " + testLink + " "); ref != nil || linkName(public) != "h-xeypbemm44chehc5.localhost" {
+		t.Errorf("linkOf answered %v, %v", public, ref)
 	}
 	for _, code := range []string{"access_link_missing", "access_link_invalid"} {
 		if class := Refuse(code, nil).Class; class != map[string]string{"access_link_missing": "setup_required", "access_link_invalid": "invalid_argument"}[code] {

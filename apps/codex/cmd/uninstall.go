@@ -20,7 +20,6 @@ import (
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/apparmor"
-	"github.com/cyfr/codex/internal/config"
 	"github.com/cyfr/codex/internal/shell"
 	"github.com/spf13/cobra"
 )
@@ -47,7 +46,7 @@ Where CYFR's folder holds no CYFR, or was never made, it says so and removes thi
 
 CYFR never asks for, reads or keeps a password. When the screen service, the app or the link is to go, an account outside the sudo and admin groups is refused before anything is shown or asked, with those commands as one sudo line for whoever administers the machine. Otherwise, after the question and before the stack stops, CYFR says whose password sudo will ask for, when it will ask, and sudo asks in its own prompt; a refused password changes nothing, and so does a sudo that needs a password with no terminal to ask at.
 
-It leaves every file in CYFR's folder as cyfr down leaves it (` + folderKeeps + `), the stack's volumes, ~/.cyfr with this program's settings and this account's device key, the CYFR app's own data folder, and the AppArmor profile .env names, which every CYFR on the machine may share. It ends by naming each by its path, with the command that removes it.
+It leaves every file in CYFR's folder as cyfr down leaves it (` + folderKeeps + `), the stack's volumes, ~/.cyfr with this account's device key, the CYFR app's own data folder, and the AppArmor profile .env names, which every CYFR on the machine may share. It ends by naming each by its path, with the command that removes it.
 
 Each step is said as it is done; when one fails, the command says what is already gone and what is still here.`,
 	Example: "  cyfr uninstall\n  cyfr uninstall --yes",
@@ -119,19 +118,18 @@ type uninstallPlan struct {
 	cache string
 	// own is this program's folder for this account, ~/.cyfr, where it
 	// holds anything besides the cache: it stays, and is named with its
-	// removal. owns says what of this program's it holds, its settings and
-	// this account's device key, the key and the CYFR it connects to. ""
-	// when there is none or the folder holds it, as one that resolves into
-	// the folder is the folder's.
-	own  string
-	owns []string
+	// removal. ownsKey is whether it holds this account's device key, with the
+	// CYFR it connects to. "" when there is none or the folder holds it, as one
+	// that resolves into the folder is the folder's.
+	own     string
+	ownsKey bool
 	// ownGone is that folder where the cache is all it holds, or it holds
 	// nothing: it goes with the cache. ownLink is where it links, where it
 	// is a link, which alone goes. "" otherwise.
 	ownGone, ownLink string
 	// appData is the folder the CYFR app's engine keeps for this account,
 	// with the key that this account's device keys are encrypted under on
-	// macOS and Windows (desktop/src/app.js wrappingKey): it stays. ""
+	// macOS and Windows through the system's own store: it stays. ""
 	// when there is none or the folder holds it.
 	appData string
 	// appArmor is the AppArmor profile this CYFR runs under, as .env names
@@ -228,7 +226,7 @@ func readUninstallPlanOf(dir string, alone bool) (*uninstallPlan, error) {
 			}
 		}
 	}
-	if own, err := config.DefaultConfigDir(); err == nil && !resolvesInto(realDir, own) {
+	if own, err := accountFolder(); err == nil && !resolvesInto(realDir, own) {
 		p.readOwn(own)
 	}
 	// The engine's own place for an app of this name (app.getPath userData).
@@ -275,15 +273,10 @@ func (p *uninstallPlan) readOwn(own string) {
 		return
 	}
 	p.own = own
-	if settings, err := config.DefaultConfigPath(); err == nil {
-		if _, err := os.Lstat(settings); err == nil {
-			p.owns = append(p.owns, "this program's settings")
-		}
-	}
 	for _, keys := range []func() (string, error){shell.DeviceFolder, shell.AppFolder} {
 		if folder, err := keys(); err == nil {
 			if _, err := os.Lstat(folder); err == nil {
-				p.owns = append(p.owns, "this account's device key")
+				p.ownsKey = true
 				break
 			}
 		}
@@ -292,10 +285,10 @@ func (p *uninstallPlan) readOwn(own string) {
 
 // ownWords say what this program's folder for this account holds.
 func (p *uninstallPlan) ownWords() string {
-	if len(p.owns) == 0 {
-		return "this program's files, in " + p.own
+	if p.ownsKey {
+		return "this account's device key, in " + p.own
 	}
-	return strings.Join(p.owns, " and ") + ", in " + p.own
+	return "this program's files, in " + p.own
 }
 
 // ownGoneWords name this program's folder for this account as it goes:

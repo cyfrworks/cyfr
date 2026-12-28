@@ -14,9 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/cyfr/codex/internal/link"
-	"github.com/cyfr/codex/internal/release"
 )
 
 // composeKey is the first name, in byte order, of the COMPOSE_* settings
@@ -377,9 +374,8 @@ func sha256Hex(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// ReadEnvValues reads the .env file at path as Docker Compose reads it
-// for a service that takes it as its env_file, with no environment:
-// entries of its own (readDotenv): every name it assigns and its value,
+// ReadEnvValues reads the .env file at path as Docker Compose reads one
+// (readDotenv): every name it assigns and its value,
 // interpolated from this process's environment as compose run by cyfr
 // interpolates it, the last statement of a name winning; a bare name
 // takes its value from the environment, and is absent when that holds
@@ -443,8 +439,8 @@ func checkEnv(data []byte) error {
 }
 
 // ReadProjectAlone is one reading of dir's .env from that file alone: its
-// values, the head they name and the server's private address, "" on a
-// hosting machine, which has none of its own (headOf). Unlike
+// values, the head they name (headOf) and the server's private address.
+// Unlike
 // ReadEnvValues and Engine.Head, which read as compose does under this
 // process's environment, no value is taken or interpolated from the
 // environment, so whoever started this process sets nothing of what is
@@ -467,12 +463,5 @@ func ReadProjectAlone(dir string) (map[string]string, Head, string, error) {
 	if err != nil {
 		return nil, Head{}, "", refused.err(err)
 	}
-	if hosting, _ := release.Enterprise(values); hosting {
-		return values, head, "", nil
-	}
-	public, ref := linkOf(values[link.PublicVar])
-	if ref != nil {
-		return nil, Head{}, "", refused.err(ref)
-	}
-	return values, head, privateAddress(public, head.Port), nil
+	return values, head, privateAddress(head.Port), nil
 }

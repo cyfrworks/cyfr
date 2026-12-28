@@ -80,7 +80,7 @@ func publishedNames(dir string) []string {
 
 // engineWords are the names and words the engine itself says: its
 // services, the modes, the settings the boot reads by name.
-var engineWords = slices.Concat([]string{cyfrService, serveService, BrowserNone, BrowserTailnet, BrowserDomain, BrowserProxy, "localhost", redactedText}, readKeys)
+var engineWords = slices.Concat([]string{CyfrService, serveService, BrowserNone, BrowserTailnet, BrowserDomain, BrowserProxy, "localhost", redactedText}, readKeys)
 
 // plainSettings are the settings of .env beside the head's that say where a
 // file is or which port is opened, each with whether a value is one: such a
@@ -237,22 +237,6 @@ func (st statement) evaluated(d *dotenv) (string, bool) {
 		return v, ok
 	})
 	return v, err == nil
-}
-
-// holding is r with values a command holds redacted too, whatever their
-// length and whatever name they equal.
-func (r *redactor) holding(values []string) *redactor {
-	out := &redactor{secrets: slices.Clone(r.secrets), keep: slices.DeleteFunc(slices.Clone(r.keep), func(k string) bool { return slices.Contains(values, k) })}
-	for _, v := range values {
-		if v == "" {
-			continue
-		}
-		out.secrets = append(out.secrets, separated(v)...)
-		out.secrets = append(out.secrets, redactable(v)...)
-	}
-	slices.SortFunc(out.secrets, func(a, b string) int { return len(b) - len(a) })
-	out.secrets = slices.Compact(out.secrets)
-	return out
 }
 
 // with is r and o together: what either redacts is redacted.
@@ -530,13 +514,11 @@ func (e *redactedError) As(target any) bool {
 // wrote, which the engine never reads, and what it says of it. It redacts
 // the values of every .env it has seen the project hold, read afresh at
 // each use, so a .env a command puts in place is redacted as well as the
-// one it replaced, and the values the command holds itself (Hold).
+// one it replaced.
 type Redactor struct {
 	dir  string
 	mu   sync.Mutex
 	seen map[string]bool
-	base *redactor
-	held []string
 	r    *redactor
 }
 
@@ -545,20 +527,11 @@ func NewRedactor(projectDir string) *Redactor {
 	if abs, err := filepath.Abs(projectDir); err == nil {
 		projectDir = abs
 	}
-	return &Redactor{dir: projectDir, seen: map[string]bool{}, base: &redactor{keep: slices.Clone(engineWords)}}
+	return &Redactor{dir: projectDir, seen: map[string]bool{}, r: &redactor{keep: slices.Clone(engineWords)}}
 }
 
 // Redactor is the redactor of the engine's project.
 func (e *Engine) Redactor() *Redactor { return NewRedactor(e.dir) }
-
-// Hold adds values the command holds, a keyring's keys, redacted as .env's
-// are, whatever their length.
-func (r *Redactor) Hold(values ...string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.held = append(r.held, values...)
-	r.r = nil
-}
 
 // current is the pass with .env as it reads now folded in.
 func (r *Redactor) current() *redactor {
@@ -567,11 +540,7 @@ func (r *Redactor) current() *redactor {
 	data, _ := os.ReadFile(filepath.Join(r.dir, ".env"))
 	if sum := sha256Hex(data); !r.seen[sum] {
 		r.seen[sum] = true
-		r.base = r.base.with(redactorFor(data, publishedNames(r.dir)))
-		r.r = nil
-	}
-	if r.r == nil {
-		r.r = r.base.holding(r.held)
+		r.r = r.r.with(redactorFor(data, publishedNames(r.dir)))
 	}
 	return r.r
 }

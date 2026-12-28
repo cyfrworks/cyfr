@@ -28,12 +28,12 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/cyfr/codex/internal/repotest"
 	"github.com/digitorus/timestamp"
 	ct "github.com/google/certificate-transparency-go"
 	cttls "github.com/google/certificate-transparency-go/tls"
@@ -47,11 +47,11 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
-var regenerate = flag.Bool("regenerate", false, "rewrite the signature section of tests/fixtures/release_manifest.json under a new test instance")
+var regenerate = flag.Bool("regenerate", false, "rewrite the signature section of contracts/vectors/release_manifest.json under a new test instance")
 
-var fixturePath = filepath.Join("..", "..", "..", "..", "tests", "fixtures", "release_manifest.json")
+var fixturePath = repotest.Path("contracts/vectors/release_manifest.json")
 
-// releaseFixture is tests/fixtures/release_manifest.json.
+// releaseFixture is contracts/vectors/release_manifest.json.
 type releaseFixture struct {
 	Comment         string            `json:"comment"`
 	Valid           json.RawMessage   `json:"valid"`

@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//go:build cyfr_v2
-
 package cmd
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cyfr/codex/internal/repotest"
 )
 
 const otherHome = "anotheranotheran"
@@ -65,10 +63,7 @@ func intakeOf(ring string) string {
 // the one contracts/vectors/teller_intake.json has among it, and what it
 // refuses to start on is refused, saying nothing of what is in it.
 func TestTheTellersFilesAreReadAsTheTellerReadsThem(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join(packageDir, "..", "..", "..", "contracts", "vectors", "teller_intake.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := repotest.Vector(t, "teller_intake.json")
 	var vector struct{ Keyring json.RawMessage }
 	if err := json.Unmarshal(raw, &vector); err != nil || len(vector.Keyring) == 0 {
 		t.Fatalf("the vector has no keyring (%v)", err)

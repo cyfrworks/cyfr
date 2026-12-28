@@ -7,12 +7,12 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/cyfr/codex/internal/repotest"
 	"gopkg.in/yaml.v3"
 )
 
@@ -50,10 +50,7 @@ func TestDockerTestsAreTheOnesCIRequires(t *testing.T) {
 	slices.Sort(calling)
 	calling = slices.Compact(calling)
 
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", ".github", "workflows", "codex-ci.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := repotest.File(t, ".github/workflows/codex-ci.yml")
 	var workflow struct {
 		Jobs map[string]struct {
 			Steps []struct {
@@ -97,10 +94,7 @@ func TestWindowsTestsAreTheOnesCIRequires(t *testing.T) {
 	}
 	slices.Sort(tests)
 
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", ".github", "workflows", "codex-ci.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := repotest.File(t, ".github/workflows/codex-ci.yml")
 	var workflow struct {
 		Jobs map[string]struct {
 			Steps []struct {

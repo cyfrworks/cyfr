@@ -151,36 +151,3 @@ func TestSubmit_ANewerPolicyIsAskedAgain(t *testing.T) {
 		t.Fatalf("a newer policy is %v", err)
 	}
 }
-
-// A terminal's key adds another device's key to its account: add_key
-// after the head, signed by the terminal's key; a key listed already is
-// ErrListed, and a signer the log does not list adds nothing.
-func TestApprove_AddsTheKeyByThisDevicesSignature(t *testing.T) {
-	svc := accounttest.New(t)
-	dev := newDevice(t)
-	devPub := dev.Public().(ed25519.PublicKey)
-	a, _, key, _ := account.Begin(config(t, svc), "mira", "", devPub, now())
-	if err := account.Submit(context.Background(), &a, key, now, nil, func(account.Attempt) error { return nil }); err != nil {
-		t.Fatal(err)
-	}
-	other := newDevice(t).Public().(ed25519.PublicKey)
-	d := account.Directory{URL: a.Directory}
-	sign := func(m []byte) []byte { return ed25519.Sign(dev, m) }
-	svc.Lose = 1
-	if err := account.Approve(context.Background(), d, a.Identifier, devPub, sign, account.DeviceKey(other), now()); err != nil {
-		t.Fatal(err)
-	}
-	st := svc.State(t, a.Identifier)
-	if _, listed := st.Key(account.Kid(other)); !listed || len(svc.Log(a.Identifier)) != 3 {
-		t.Fatalf("the log lists %d keys in %d entries", len(st.Keys), len(svc.Log(a.Identifier)))
-	}
-	if err := account.Approve(context.Background(), d, a.Identifier, devPub, sign, account.DeviceKey(other), now()); !errors.Is(err, account.ErrListed) {
-		t.Fatalf("a listed key is %v", err)
-	}
-	stranger := newDevice(t)
-	err := account.Approve(context.Background(), d, a.Identifier, stranger.Public().(ed25519.PublicKey),
-		func(m []byte) []byte { return ed25519.Sign(stranger, m) }, account.DeviceKey(newDevice(t).Public().(ed25519.PublicKey)), now())
-	if !errors.Is(err, account.ErrNotListed) {
-		t.Fatalf("an unlisted signer is %v", err)
-	}
-}

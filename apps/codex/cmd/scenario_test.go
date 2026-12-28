@@ -26,12 +26,6 @@ import (
 	"github.com/cyfr/codex/internal/version"
 )
 
-// unsetenv unsets key for the test and restores it after.
-func unsetenv(t *testing.T, key string) {
-	t.Setenv(key, "")
-	os.Unsetenv(key)
-}
-
 // ---- the update ceremony, against a fake docker ---------------------------
 
 // fakeDocker stands in for docker on PATH. It appends each invocation's
@@ -175,13 +169,13 @@ var (
 	digestLocus     = "sha256:" + strings.Repeat("b", 64)
 	digestCaddy     = "sha256:" + strings.Repeat("c", 64)
 	digestTailscale = "sha256:" + strings.Repeat("d", 64)
-	digestHosting   = "sha256:" + strings.Repeat("e", 64)
+	digestHostd     = "sha256:" + strings.Repeat("e", 64)
 	takenAt         = time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC)
 	// schemaRelease is the release's schema fingerprint, which the
 	// scenarios' running cyfr answers too; schemaOther is another schema's.
 	schemaRelease = strings.Repeat("5e", 32)
 	schemaOther   = strings.Repeat("a0", 32)
-	testImages    = release.Images{Cyfr: digestCyfr, CyfrEnterprise: digestHosting, CyfrLocus: digestLocus, Caddy: digestCaddy, Tailscale: digestTailscale}
+	testImages    = release.Images{Cyfr: digestCyfr, CyfrEnterprise: digestHostd, CyfrLocus: digestLocus, Caddy: digestCaddy, Tailscale: digestTailscale}
 )
 
 // updateScenario is one update's project directory, fake docker and fake
@@ -368,15 +362,7 @@ func (s *updateScenario) edit(rel, content string) {
 	}
 }
 
-// answer writes a scenario file of the fake docker.
-// addVolume adds volume to the cyfr service's mounts in the scenario's
-// `compose config` answer.
-func (s *updateScenario) addVolume(volume map[string]any) {
-	s.t.Helper()
-	s.editCyfr(func(cyfr map[string]any) { cyfr["volumes"] = append(cyfr["volumes"].([]any), volume) })
-}
-
-// editCyfr changes the cyfr service of the configuration compose answers.
+// editCyfr changes CYFR's own service of the configuration compose answers.
 func (s *updateScenario) editCyfr(edit func(cyfr map[string]any)) {
 	s.t.Helper()
 	raw, err := os.ReadFile(filepath.Join(s.fake, "config.out"))
@@ -503,21 +489,6 @@ func (s *updateScenario) log() []string {
 	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
 }
 
-// startedComposes answers, for each start the fake engine ran through the
-// fake docker, the md5 of the compose file that start saw: the old stack's
-// start again sees the file the update read, the new release's the
-// switched one.
-func (s *updateScenario) startedComposes() []string {
-	state, _ := os.ReadFile(filepath.Join(s.fake, "state"))
-	var sums []string
-	for _, line := range strings.Split(strings.TrimSpace(string(state)), "\n") {
-		if fields := strings.Fields(line); len(fields) >= 2 && fields[0] == "up" {
-			sums = append(sums, fields[1])
-		}
-	}
-	return sums
-}
-
 // md5Hex is data's md5, as the fake docker records a compose file's.
 func md5Hex(data []byte) string { return fmt.Sprintf("%x", md5.Sum(data)) }
 
@@ -608,12 +579,6 @@ var profiles string
 // docker logs the compose call it runs.
 func started(cause string) []string {
 	return []string{"ENGINE start " + cause, profiles + "up -d"}
-}
-
-// startedAndUp is the new release's start, as started logs it, then the
-// update's wait for every service of the stack it started.
-func startedAndUp() []string {
-	return append(started("update"), profiles+"config --services", profiles+"ps --format json")
 }
 
 // backup runs `cyfr backup` in the scenario's project, and fails if the
@@ -714,17 +679,6 @@ func newRestoreScenario(t *testing.T, compose []byte, env map[string]string, pre
 	}
 	s.answer("mark.out", "starting the repo\n"+testMarked)
 	return r
-}
-
-// stagedConfig is the restore's read of the configuration the snapshot's
-// compose file gives, staged beside docker-compose.yml, override files
-// after it: under the snapshot's head's profiles, the project named.
-func (r *restoreScenario) stagedConfig(overrides ...string) string {
-	files := "-f " + stagedCompose
-	for _, o := range overrides {
-		files += " -f " + o
-	}
-	return "compose -p " + access.ProjectName(r.project) + " " + files + " --project-directory . --profile domain config --format json"
 }
 
 // restore runs `cyfr restore` of the scenario's snapshot; the lock is
@@ -864,8 +818,8 @@ if [ "$1" = compose ]; then
     stop) answer "stop-${1:-all}" ;;
     config)
       [ "$file" = docker-compose.yml ] && [ -f "$d/config-project.out" ] && answer config-project
-      # compose merges .env (env_file) into the service's environment, so
-      # the restore's bar reaches the answer as .env sets it.
+      # compose gives cyfrd the restore's bar, so it reaches the answer as .env
+      # sets it.
       # The engine's editor writes the bar bare, or single-quoted when it
       # needs quoting.
       v="$(sed -n -e "s/^CYFR_RESTORE_INCOMPLETE='\(.*\)'\$/\1/p" -e "t" -e "s/^CYFR_RESTORE_INCOMPLETE=\([^'].*\)\$/\1/p" .env 2>/dev/null | tail -n 1)"
@@ -948,9 +902,9 @@ exit 0
 
 const (
 	testRestored = "rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9e"
-	// testMarked is the declaration in the scenario's one CYFR, as
-	// Cyfr.Release.mark_restore/0 prints it, and testDeclared the
-	// restore's words for it.
+	// testMarked is the declaration in the scenario's one CYFR, as `cyfrd
+	// admin restore-declare` prints it, and testDeclared the restore's words
+	// for it.
 	testMarked   = "CYFR_RESTORE_ID=scenarioscenario:" + testRestored + "\nCYFR_RESTORE_DECLARED=1\n"
 	testDeclared = testRestored + " in CYFR scenarioscenario"
 	sqliteBytes  = "SQLite format 3\x00main"
@@ -963,13 +917,12 @@ const (
 )
 
 // backupScaffold gives the scenario a SQLite database restore recognises,
-// managed scaffold files beside its own, and a person's own Aqua crew
-// member, which is no managed file.
+// managed scaffold files beside its own, and a person's own notes, which are
+// no managed file.
 func (s *updateScenario) backupScaffold() {
 	s.edit(databaseAt, sqliteDatabase)
 	s.edit("wit/cyfr/a.wit", "package cyfr:a;\n")
-	s.edit("aqua/aqua.md", "# soul\n")
-	s.edit("aqua/crew/mine.md", "# the person's own\n")
+	s.edit("notes/mine.md", "# the person's own\n")
 }
 
 // askWith answers the home step's question from answer on a terminal, or
@@ -1058,7 +1011,7 @@ func (r *restoreScenario) barred() {
 	}
 }
 
-// setService sets key on the cyfr service in the scenario's `compose
+// setService sets key on CYFR's own service in the scenario's `compose
 // config` answer.
 func (s *updateScenario) setService(key string, value any) {
 	s.t.Helper()
@@ -1102,6 +1055,9 @@ var digestOld = "sha256:" + strings.Repeat("c", 64)
 // sqliteDatabase is a database file as restore recognises SQLite's: its
 // header first.
 const sqliteDatabase = "SQLite format 3\x00 the scenario's database"
+
+// fresh makes the scenario's home one that never opened: it has no database.
+func (s *updateScenario) fresh() { s.lose(databaseAt) }
 
 // bootedHere leaves a database where a CYFR that has started here has its own.
 func bootedHere(t *testing.T) {

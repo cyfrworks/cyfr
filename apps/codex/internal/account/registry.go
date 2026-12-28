@@ -15,8 +15,8 @@ import (
 	"slices"
 )
 
-// The registry request (Prima.RegistryRequest) and the handle answer
-// (Prima.HandleAnswer).
+// The registry request and the handle answer
+// (contracts/vectors/registry_wire.json).
 const (
 	RegistryProtocol = "cyfr-registry-request/v2"
 	handleProtocol   = "cyfr-handle/v1"

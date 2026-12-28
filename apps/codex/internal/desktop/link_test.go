@@ -26,16 +26,14 @@ import (
 
 	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/link"
+	"github.com/cyfr/codex/internal/repotest"
 	"github.com/cyfr/codex/internal/shell"
 )
 
-// linkVector is the link vectors' link of role, from tests/fixtures/link.json.
+// linkVector is the link vectors' link of role, from contracts/vectors/link.json.
 func linkVector(t *testing.T, role string) (text string, l link.Link) {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "link.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := repotest.Vector(t, "link.json")
 	var v struct {
 		Links []struct {
 			Text string `json:"text"`

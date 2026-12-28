@@ -213,12 +213,11 @@ func (e *Engine) dropFiles(extra []string, finishing bool) error {
 // config is the part of a flattened configuration the engine reads.
 type config struct {
 	Services map[string]struct {
-		Image       string             `yaml:"image"`
-		Build       any                `yaml:"build"`
-		Profiles    []string           `yaml:"profiles"`
-		Environment map[string]*string `yaml:"environment"`
-		Ports       []publication      `yaml:"ports"`
-		NetworkMode string             `yaml:"network_mode"`
+		Image       string        `yaml:"image"`
+		Build       any           `yaml:"build"`
+		Profiles    []string      `yaml:"profiles"`
+		Ports       []publication `yaml:"ports"`
+		NetworkMode string        `yaml:"network_mode"`
 		Networks    map[string]struct {
 			IPv4Address string `yaml:"ipv4_address"`
 		} `yaml:"networks"`
@@ -329,30 +328,19 @@ func otherServices(c config, h Head) []string {
 	return out
 }
 
-// cyfrEnv is the cyfr service's flattened environment.
-func cyfrEnv(c config) map[string]string {
-	env := map[string]string{}
-	for k, v := range c.Services[cyfrService].Environment {
-		if v != nil {
-			env[k] = *v
-		}
-	}
-	return env
-}
-
-// checkEffective validates the values cyfr would start with: ResolveBoot
-// with .env's own read as the file and the flattened environment as the
-// process, a release's rules, and the head that answers must be h without
-// its profiles no kind selects: those choose more of the stack's own
-// services (an update's selection of the stack an older release left) and
-// reach no setting of cyfr's.
+// checkEffective validates what CYFR would start with: ResolveBoot of .env's
+// own read, by which the engine describes the home, whatever a service's
+// environment holds, and the head that answers must be h without its
+// profiles no kind selects: those choose more of the stack's own services
+// (an update's selection of the stack it leaves) and reach no setting of
+// CYFR's.
 func (e *Engine) checkEffective(h Head, content []byte) error {
 	c, err := parseConfig(content)
 	if err != nil {
 		return err
 	}
-	if _, ok := c.Services[cyfrService]; !ok {
-		return fmt.Errorf("access: the stack's configuration has no %s service", cyfrService)
+	if _, ok := c.Services[CyfrService]; !ok {
+		return fmt.Errorf("access: the stack's configuration has no %s service", CyfrService)
 	}
 	env, err := e.readEnv()
 	if err != nil {
@@ -362,7 +350,7 @@ func (e *Engine) checkEffective(h Head, content []byte) error {
 	if env != nil {
 		file = env.values()
 	}
-	b, err := ResolveBoot(BootInput{File: file, Process: bootEnv(file, c), Release: true})
+	b, err := ResolveBoot(BootInput{File: file, Process: file, Release: true})
 	if err != nil {
 		return err
 	}
@@ -397,10 +385,9 @@ func (e *Engine) checkStack(ctx context.Context) error {
 // write a name with `$`, as a list entry, which compose interpolates
 // into another name, a head key's among them, or as a mapping key: cyfr
 // resolves no name and takes only plain ones. No head key may be
-// assigned in the cyfr service's own environment: entries there would
-// override what .env says, and the flattened configuration cannot show
-// where a value came from. .env must reach cyfr through its env_file.
-// Values are not read. It answers every file it read.
+// assigned in CYFR's own service's environment: CYFR is described from .env
+// alone, so an entry there would say another thing than what it is started
+// with. Values are not read. It answers every file it read.
 func (e *Engine) checkProvenance() ([]string, error) {
 	files, err := e.defaultFiles()
 	if err != nil {
@@ -412,26 +399,13 @@ func (e *Engine) checkProvenance() ([]string, error) {
 			return nil, err
 		}
 	}
-	if readsEnvFile && !p.envFile {
-		// The file to fix is the first that defines cyfr, where the
-		// shipped stack gives it .env.
-		file := files[0]
-		if len(p.defines) > 0 {
-			file = p.defines[0]
-		}
-		return nil, Refuse("compose_override_refused", map[string]string{"file": file, "service": cyfrService})
-	}
 	return slices.Sorted(maps.Keys(p.read)), nil
 }
 
 type provenance struct {
-	e       *Engine
-	seen    map[string]bool
-	read    map[string]bool
-	envFile bool
-	// defines are the files that define the cyfr service, in the order
-	// compose reads them.
-	defines []string
+	e    *Engine
+	seen map[string]bool
+	read map[string]bool
 }
 
 func (p *provenance) rel(path string) string {
@@ -501,10 +475,7 @@ func (p *provenance) file(path string) error {
 		if !ok {
 			continue
 		}
-		if name == cyfrService {
-			p.defines = append(p.defines, p.rel(path))
-		}
-		if err := p.service(path, svc, name, name == cyfrService, map[string]bool{}); err != nil {
+		if err := p.service(path, svc, name, name == CyfrService, map[string]bool{}); err != nil {
 			return err
 		}
 	}
@@ -525,8 +496,7 @@ func (p *provenance) local(from, name, what string) (string, error) {
 }
 
 // service checks one definition of a service and the service it extends:
-// the names its environment: assigns as written, and, in cyfr's chain,
-// its env_file.
+// the names its environment: assigns as written.
 func (p *provenance) service(path string, svc map[string]any, name string, cyfr bool, chain map[string]bool) error {
 	key := path + "\x00" + name
 	if chain[key] {
@@ -539,13 +509,6 @@ func (p *provenance) service(path string, svc map[string]any, name string, cyfr 
 			return Refuse("compose_override_refused", map[string]string{"file": p.rel(path), "service": name, "key": k, "why": "interpolated"})
 		case cyfr && slices.Contains(headKeys(), k):
 			return Refuse("compose_override_refused", map[string]string{"file": p.rel(path), "service": name, "key": k})
-		}
-	}
-	if cyfr {
-		for _, f := range envFiles(svc["env_file"]) {
-			if target, err := p.local(path, f, "env_file:"); err == nil && target == filepath.Join(p.e.dir, ".env") {
-				p.envFile = true
-			}
 		}
 	}
 	if svc["extends"] == nil {
@@ -599,27 +562,4 @@ func environmentKeys(env any) []string {
 	}
 	slices.Sort(keys)
 	return keys
-}
-
-// envFiles are the paths an env_file: names, as one path, a list of
-// paths, or a list of {path, required}.
-func envFiles(v any) []string {
-	switch f := v.(type) {
-	case string:
-		return []string{f}
-	case []any:
-		var out []string
-		for _, item := range f {
-			switch x := item.(type) {
-			case string:
-				out = append(out, x)
-			case map[string]any:
-				if s, ok := x["path"].(string); ok {
-					out = append(out, s)
-				}
-			}
-		}
-		return out
-	}
-	return nil
 }

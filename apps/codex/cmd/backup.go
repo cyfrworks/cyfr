@@ -224,8 +224,8 @@ func (u *updater) backupLeft(came string) error {
 }
 
 // managedPresent answers the managed scaffold files (scaffold.IsManaged)
-// the working directory holds, sorted: the guides, the seccomp
-// profiles and what is managed under wit/ and aqua/. A backup holds every
+// the working directory holds, sorted: the seccomp profiles and what is
+// managed under scaffold.Folders. A backup holds every
 // one or is not made, so a managed name that is there as something other
 // than a regular file refuses as update's fetchScaffold refuses one, and a
 // directory managed files may lie under (scaffold.HoldsManaged) that is
@@ -236,7 +236,7 @@ func managedPresent() ([]string, error) {
 		return fmt.Errorf("%s, a scaffold file cyfr backup holds, is not a regular file, so the snapshot cannot hold it; nothing was changed", name)
 	}
 	var names []string
-	for _, name := range append(slices.Clone(scaffold.Guides), scaffold.SeccompProfiles...) {
+	for _, name := range scaffold.SeccompProfiles {
 		info, err := os.Lstat(name)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -291,7 +291,7 @@ type snapshotManifest struct {
 	// files the directory holds.
 	Scaffold []string `json:"scaffold"`
 	// TakenBy is the command that took the snapshot, update or backup
-	// (updater.command). A cyfr before 0.6.0-alpha.24 wrote none.
+	// (updater.command).
 	TakenBy  string `json:"taken_by"`
 	Complete bool   `json:"complete"`
 }
@@ -388,18 +388,13 @@ func (m snapshotManifest) taken() string {
 }
 
 // takeSnapshot copies the stopped CYFR of release into
-// backups/<UTC timestamp>/: the database, the local storage root or, on
-// S3 storage, the host's state and a hosting machine's CYFRs (readFolder),
-// the folders programs keep
+// backups/<UTC timestamp>/: the home's folder and its teller's with the file
+// of certificates .env names (readStorage), the folders programs keep
 // (readHomes), the link service's relay region when it keeps one
 // (readLinkRegion), the scaffold files managed names (scaffold.IsManaged)
-// as they stand, the keyring, .env and the compose file as the command
-// read it, then snapshot.json, which `cyfr restore` reads. A hosting
-// machine's (CYFR_ENTERPRISE=on) has no database or keyring part: each of
-// its CYFRs' database, with whatever -wal and -shm lie beside it, storage
-// and secrets lie in its folder under the storage root, and come with it.
-// Directories are
-// 0700 and files 0600. backups/ holds a .gitignore ignoring all of it,
+// as they stand, .env and the compose file as the command read it, then
+// snapshot.json, which `cyfr restore` reads. Directories are 0700 and files
+// 0600. backups/ holds a .gitignore ignoring all of it,
 // since a snapshot holds the keyring. cyfr update and cyfr backup both
 // take it.
 func (u *updater) takeSnapshot(release string, managed []string) error {
@@ -436,9 +431,6 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 		}
 		parts = append(parts, "homes")
 	}
-	if c.storage != "local" {
-		fmt.Fprintln(u.out, s3OutsideSnapshot)
-	}
 	held, err := u.readLinkRegion(dir)
 	if err != nil {
 		return err
@@ -452,11 +444,6 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	}
 	parts = append(parts, "scaffold")
 
-	keys, err := u.writeKeys(dir)
-	if err != nil {
-		return err
-	}
-	parts = append(parts, keys...)
 	if err := copyFile(".env", filepath.Join(dir, ".env")); err != nil {
 		return err
 	}
@@ -472,7 +459,7 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 		Version:        release,
 		TakenAt:        now.Format(time.RFC3339),
 		Parts:          parts,
-		StorageAdapter: c.storage,
+		StorageAdapter: storageAdapter,
 		Scaffold:       managed,
 		TakenBy:        u.command,
 		Complete:       true,

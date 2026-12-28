@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//go:build cyfr_v2
-
 package access
 
 import (
@@ -30,15 +28,8 @@ import (
 // CyfrService is the stack's service that is CYFR itself: cyfrd.
 const CyfrService = "cyfrd"
 
-// cyfrService is CyfrService, as the engine names it.
-const cyfrService = CyfrService
-
-// readsEnvFile is whether CYFR reads .env itself. cyfrd reads its
-// description (Description), which the engine writes from .env.
-const readsEnvFile = false
-
 // Where cyfrd's container has what it reads, as docker-compose.yml mounts it
-// and Dockerfile.cyfrd places it.
+// and Dockerfile places it.
 const (
 	// Cyfrd is the program, which cyfr asks through `admin` too.
 	Cyfrd = "/usr/local/bin/cyfrd"
@@ -125,9 +116,6 @@ var settings = slices.Concat(headKeys(), []string{
 	HTTPPortVar, HTTPSPortVar, "CYFR_RESTORE_INCOMPLETE",
 })
 
-// Settings are the CYFR_* names a .env may assign.
-func Settings() []string { return slices.Clone(settings) }
-
 // checkSettings refuses a CYFR_* setting no part of the stack reads
 // (settings), and a keyring in .env, whatever it holds.
 func checkSettings(values map[string]string) error {
@@ -152,10 +140,10 @@ func checkSettings(values map[string]string) error {
 	return fmt.Errorf("nothing of CYFR reads %s, which .env sets. Nothing started. Take the line out, or correct the name (.env.example has every one)", strings.Join(unknown, ", "))
 }
 
-// privateAddress is the address the server has on this computer. Its private
-// name, which its tunnel key names, is the link's: a home answers to a name
-// on one of its listeners alone, and there the CYFR app calls it by that one.
-func privateAddress(_ link.Public, port int) string {
+// privateAddress is the address the server has on this computer, at port. The
+// name its tunnel key gives it is the link's: a home answers to a name on one
+// of its listeners alone, and there the CYFR app calls it by that one.
+func privateAddress(port int) string {
 	if port == 80 {
 		// As a browser writes it.
 		return "http://localhost"
@@ -172,11 +160,6 @@ func checkTrust(values map[string]string) error {
 	}
 	return errors.New("with proxy, CYFR believes the one proxy that calls it about who is calling, and no other, so it is the only trust to state: --proxy-hops 1 (CYFR_TRUSTED_PROXY_HOPS=1 in .env, and no CYFR_TRUSTED_PROXY_CIDRS)")
 }
-
-// bootEnv is what CYFR boots with beside .env's values file: those values.
-// The engine describes the home by them, and nothing of a service's
-// environment changes a description.
-func bootEnv(file map[string]string, _ config) map[string]string { return file }
 
 // overlaid is whether h has a compose file of its own (overlay): every head
 // does but the selection of a stack's services by their profiles alone.
@@ -198,7 +181,7 @@ func (e *Engine) overlay(h Head, c config) ([]byte, error) {
 		})
 	}
 	return yaml.Marshal(map[string]any{"services": map[string]any{
-		cyfrService:   map[string]any{"ports": ports, "labels": map[string]string{digestLabel: sha256Hex(home.description), homeLabel: home.id}},
+		CyfrService:   map[string]any{"ports": ports, "labels": map[string]string{digestLabel: sha256Hex(home.description), homeLabel: home.id}},
 		tellerService: map[string]any{"labels": map[string]string{digestLabel: sha256Hex(home.policy)}},
 	}})
 }
@@ -225,9 +208,9 @@ func published(h Head) ([]Listener, error) {
 // is. A cyfrd in the host's network is refused too: nothing is published
 // there, and Locus's runners have no address of its to call.
 func checkPublished(c config, b Boot) error {
-	cyfrd := c.Services[cyfrService]
+	cyfrd := c.Services[CyfrService]
 	if cyfrd.NetworkMode != "" {
-		return fmt.Errorf("access: the stack's %s service runs in another network than its own (network_mode: %s), where nothing holds it to where it is published. Nothing started. Remove network_mode from it", cyfrService, cyfrd.NetworkMode)
+		return fmt.Errorf("access: the stack's %s service runs in another network than its own (network_mode: %s), where nothing holds it to where it is published. Nothing started. Remove network_mode from it", CyfrService, cyfrd.NetworkMode)
 	}
 	want, err := published(b.Head)
 	if err != nil {
@@ -238,12 +221,12 @@ func checkPublished(c config, b Boot) error {
 			return p.Target == b.Head.Port && cmp.Or(p.Protocol, "tcp") == "tcp" && p.HostIP == l.Address && p.Published == strconv.Itoa(l.Port)
 		})
 		if at < 0 {
-			return fmt.Errorf("access: the stack's configuration publishes %s's port %s, and it is published on this machine's own loopback alone, where cyfr publishes it. Nothing started. Remove that publication from the compose file that adds it", cyfrService, p)
+			return fmt.Errorf("access: the stack's configuration publishes %s's port %s, and it is published on this machine's own loopback alone, where cyfr publishes it. Nothing started. Remove that publication from the compose file that adds it", CyfrService, p)
 		}
 		want = slices.Delete(want, at, at+1)
 	}
 	if len(want) > 0 {
-		return fmt.Errorf("access: the stack's configuration does not publish %s at %s:%d. Nothing started", cyfrService, want[0].Address, want[0].Port)
+		return fmt.Errorf("access: the stack's configuration does not publish %s at %s:%d. Nothing started", CyfrService, want[0].Address, want[0].Port)
 	}
 	return nil
 }
@@ -371,13 +354,13 @@ func addressesOf(c config) (addresses, error) {
 	refuse := func(what string) (addresses, error) {
 		return addresses{}, fmt.Errorf("access: the stack's configuration fixes no %s, by which CYFR is reached. Nothing started. Give it the shipped docker-compose.yml's", what)
 	}
-	cyfrd, ok := c.Services[cyfrService]
+	cyfrd, ok := c.Services[CyfrService]
 	if !ok {
-		return addresses{}, fmt.Errorf("access: the stack's configuration has no %s service", cyfrService)
+		return addresses{}, fmt.Errorf("access: the stack's configuration has no %s service", CyfrService)
 	}
 	at := addresses{own: cyfrd.Networks["default"].IPv4Address}
 	if at.own == "" {
-		return refuse("address of " + cyfrService + " on its default network")
+		return refuse("address of " + CyfrService + " on its default network")
 	}
 	for _, pool := range c.Networks["default"].Ipam.Config {
 		at.gateway = cmp.Or(at.gateway, pool.Gateway)
@@ -387,7 +370,7 @@ func addressesOf(c config) (addresses, error) {
 	}
 	if _, runs := c.Services[locusService]; runs {
 		if at.island = cyfrd.Networks[locusService].IPv4Address; at.island == "" {
-			return refuse("address of " + cyfrService + " on the locus network")
+			return refuse("address of " + CyfrService + " on the locus network")
 		}
 	}
 	return at, nil
@@ -660,9 +643,9 @@ func (e *Engine) MakeSetupLink(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, e.redactor().err(err)
 	}
-	image := c.Services[cyfrService].Image
+	image := c.Services[CyfrService].Image
 	if image == "" {
-		return Result{}, fmt.Errorf("access: the stack's configuration has no %s service with an image", cyfrService)
+		return Result{}, fmt.Errorf("access: the stack's configuration has no %s service with an image", CyfrService)
 	}
 	return e.docker.Run(ctx, Call{Deadline: StartDeadline, Args: append(ContainerRun(
 		"--rm", "--network", "none", "--log-driver", "none", "--user", "10001:10001", "--cap-drop", "ALL",
@@ -725,7 +708,7 @@ func (e *Engine) lastFault(ctx context.Context, name, began, ended string) strin
 	}
 	said := ""
 	for line := range strings.Lines(string(res.Stdout) + "\n" + string(res.Stderr)) {
-		if why, ok := strings.CutPrefix(strings.TrimSpace(line), cyfrService+": "); ok {
+		if why, ok := strings.CutPrefix(strings.TrimSpace(line), CyfrService+": "); ok {
 			said = why
 		}
 	}
@@ -760,7 +743,7 @@ func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
 		cs, err := e.observe(ctx)
 		if err != nil {
 			last = err.Error()
-		} else if name, ok := containerOf(cs, cyfrService); ok {
+		} else if name, ok := containerOf(cs, CyfrService); ok {
 			res, err := e.docker.Run(ctx, Call{Args: []string{"inspect", "--format", "{{json .State}}", name}, Deadline: probeDeadline})
 			var st struct {
 				Status     string
@@ -774,9 +757,9 @@ func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
 			case json.Unmarshal(res.Stdout, &st) != nil:
 				last = "docker inspect answered what is not its JSON"
 			case st.Status != "running" && st.ExitCode == exitRefused:
-				return cyfrService + " refused to open this CYFR" + stopped(name, ", and was stopped")
+				return CyfrService + " refused to open this CYFR" + stopped(name, ", and was stopped")
 			case st.Status == "exited" || st.Status == "dead":
-				return fmt.Sprintf("%s exited with status %d before it was open", cyfrService, st.ExitCode)
+				return fmt.Sprintf("%s exited with status %d before it was open", CyfrService, st.ExitCode)
 			case st.Status != "running":
 				last = fmt.Sprintf("it ended with status %d and is started again", st.ExitCode)
 				if st.FinishedAt == fault.at {
@@ -794,9 +777,9 @@ func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
 					break
 				}
 				if SaysUnread(said) {
-					return fmt.Sprintf("%s (%s: %s)%s", DatabaseUnread, cyfrService, said, stopped(name, ", so it was stopped"))
+					return fmt.Sprintf("%s (%s: %s)%s", DatabaseUnread, CyfrService, said, stopped(name, ", so it was stopped"))
 				}
-				return fmt.Sprintf("%s ends each time it is started with the same words, %q, and Docker goes on starting it", cyfrService, said)
+				return fmt.Sprintf("%s ends each time it is started with the same words, %q, and Docker goes on starting it", CyfrService, said)
 			default:
 				state, err := e.state(ctx, name)
 				if state == "open" {
@@ -808,7 +791,7 @@ func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
 			}
 		}
 		if !e.now().Before(end) {
-			return fmt.Sprintf("%s was not open within %s (%s)", cyfrService, limit, last)
+			return fmt.Sprintf("%s was not open within %s (%s)", CyfrService, limit, last)
 		}
 		if err := e.sleep(ctx, ReadsApart); err != nil {
 			return err.Error()

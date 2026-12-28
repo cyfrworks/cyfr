@@ -12,16 +12,6 @@ import (
 	"testing"
 )
 
-// barredEnv is withBarrier's text for env, failing t when it refuses.
-func barredEnv(t *testing.T, env []byte, snapshot string) []byte {
-	t.Helper()
-	out, err := withBarrier(env, snapshot)
-	if err != nil {
-		t.Fatalf("withBarrier refused %q: %v", env, err)
-	}
-	return out
-}
-
 // A single-quoted value holds a quote its backslash escapes and goes on
 // across lines that look like assignments, the barrier's name among
 // them; real compose reads them all as the one value. The barrier is

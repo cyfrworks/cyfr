@@ -18,7 +18,6 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -26,6 +25,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/link"
+	"github.com/cyfr/codex/internal/repotest"
 	"github.com/cyfr/codex/internal/version"
 )
 
@@ -118,10 +118,7 @@ func TestNothingAfterTheQuestionFailsCyfrUp(t *testing.T) {
 			local := startedLocalReceipt("switch")
 			s.switchReceipt = &local
 		}, []string{"2", "yes", "yes"}, false, access.Refuse("tailnet_node_mismatch", mismatch()).Message() + "\n"},
-		{"an interrupt of their proxy's check, the change made", func(*fakeStack) {
-			// The database the first boot makes, so CYFR has booted.
-			bootedHere(t)
-		}, []string{"4", "cyfr.example.com", "yes"}, true,
+		{"an interrupt of their proxy's check, the change made", func(*fakeStack) {}, []string{"4", "cyfr.example.com", "yes"}, true,
 			"\nInterrupted. CYFR is set to be reached at https://cyfr.example.com, and whether your proxy serves it was not checked.\n" + look},
 		{"an interrupt", func(*fakeStack) {}, nil, true, "\nInterrupted; how CYFR is reached was not changed.\n" + asBefore},
 	} {
@@ -164,8 +161,7 @@ func TestTheQuestionOfAnotherWayInEndsOnAnInterrupt(t *testing.T) {
 }
 
 // cyfr access alone says how CYFR is reached and asks the first run's
-// question; a hosting machine, which has no CYFR of its own, is asked
-// nothing.
+// question.
 func TestAccessAloneSaysHowCYFRIsReachedAndAsks(t *testing.T) {
 	s := newAccessProject(t)
 	askTerminal = func() bool { return true }
@@ -178,14 +174,6 @@ func TestAccessAloneSaysHowCYFRIsReachedAndAsks(t *testing.T) {
 	askInput = typed(t, "3", "cyfr.example.com", "yes")
 	if out, err := runCommand(t, t.Context(), "access"); err != nil || accessOf(t) != access.BrowserDomain {
 		t.Errorf("cyfr access, answered a domain, left CYFR at %s (%v):\n%s", accessOf(t), err, out)
-	}
-
-	if err := os.WriteFile(".env", []byte("CYFR_ENTERPRISE=on\n"+read(t, ".env")), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	askInput = noInput{t}
-	if _, err := runCommand(t, t.Context(), "access"); err == nil || !strings.HasPrefix(err.Error(), "A hosting machine has no CYFR of its own") {
-		t.Errorf("cyfr access on a hosting machine answered %v", err)
 	}
 }
 
@@ -325,7 +313,7 @@ func TestTheSiteOfAProxyThatIsNoMoreGoes(t *testing.T) {
 // README.md's nginx block is nginx's site as cyfr fills it in for the
 // address the guide gives.
 func TestTheReadmesNginxSiteIsTheTemplates(t *testing.T) {
-	readme := read(t, filepath.Join(packageDir, "..", "..", "..", "README.md"))
+	readme := string(repotest.File(t, "README.md"))
 	site := nginxSite(access.Head{Host: "cyfr.example.com:8443", Publish: access.DefaultPublish})
 	if strings.Count(readme, "```nginx\n") != 1 || !strings.Contains(readme, "```nginx\n"+site+"```\n") {
 		t.Errorf("README.md's nginx block is not the template's; it must be:\n%s", site)

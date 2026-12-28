@@ -48,8 +48,6 @@ func startSWTPM(t *testing.T) *swtpm {
 	return s
 }
 
-func (s *swtpm) log() string { return s.Log() }
-
 // restart shuts the TPM down in order, as an operating system does before a
 // reboot, stops swtpm and starts a new swtpm process on the same state.
 func (s *swtpm) restart(t *testing.T) {

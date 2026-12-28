@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//go:build cyfr_v2
-
 package cmd
 
 import "github.com/spf13/cobra"
@@ -56,13 +54,12 @@ It holds the stack's lock throughout. Exit status 3: the update is done, but CYF
 
 // Parts of what `cyfr uninstall` and `cyfr access` say of themselves: the
 // files CYFR's folder keeps, the ports a domain is served on, the form of
-// CYFR's address on this computer, what a hosting machine has of it, and whose
-// forwarded headers are believed with proxy.
+// CYFR's address on this computer, and whose forwarded headers are believed
+// with proxy.
 const (
 	folderKeeps      = "the compose file, the Caddyfile, .env, .gitignore, .cyfr/, data/, backups/"
 	domainPortsHelp  = "80 and 443, or the ones CYFR_HTTP_PORT and CYFR_HTTPS_PORT name in .env (a public certificate is issued only where the domain's own 80 and 443 reach them)"
 	privateForm      = "http://localhost:<CYFR_PORT>"
-	accessHosting    = ""
 	proxyTrustStated = "CYFR believes that proxy about who is calling, and none before it: state so with --proxy-hops 1, which the change writes to .env, or .env states it already; without it the change is refused."
 )
 
@@ -102,10 +99,6 @@ const (
 `
 )
 
-// rotateMovesAddress is whether a new tunnel key gives CYFR another address
-// on this computer: a home's there names no key.
-const rotateMovesAddress = false
-
 // linkTakers are who is given a new link: the app on the computer CYFR runs
 // on opens it in its folder, by no link.
 const linkTakers = "every installation of the CYFR app that reaches it by its link"
@@ -113,9 +106,7 @@ const linkTakers = "every installation of the CYFR app that reaches it by its li
 // rotateShown is what a new tunnel key changes and leaves, private among it,
 // the address on this computer. The key an installation is on the device list
 // by is of the address its link names (shell.Homes.Join), so by a new link it
-// has another, which is on no list yet. rotateMade is what it changed.
-func rotateShown(private, _ string) string {
+// has another, which is on no list yet.
+func rotateShown(private string) string {
 	return "This gives CYFR a new tunnel key, and with it a new link, so " + linkTakers + " must be given the new link. By it each is a new installation to CYFR, which somebody there has to let in again before it opens. The addresses a browser opens CYFR at stay as they are, " + private + " on this computer among them."
 }
-
-func rotateMade(string) string { return "CYFR's link is new" }

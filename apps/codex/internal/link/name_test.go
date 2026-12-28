@@ -8,15 +8,14 @@ import (
 	"crypto/ecdh"
 	"encoding/hex"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cyfr/codex/internal/repotest"
 )
 
-// vectors is tests/fixtures/link.json, which Cyfr.RuntimeConfig reads
-// too: the package's one reader of it, which the grammar's and the
-// service's tests read through.
+// vectors is contracts/vectors/link.json, by the package's one reader of it
+// (readVectors), which the grammar's and the service's tests read through.
 type vectors struct {
 	Names []struct {
 		Why     string `json:"why"`
@@ -81,7 +80,7 @@ type vectors struct {
 }
 
 // A control channel key is one of the vectors' secrets, and no refused
-// form is, as Cyfr.RuntimeConfig.resolve_link_secret/1 reads them too.
+// form is.
 func TestSecretVectors(t *testing.T) {
 	v := readVectors(t)
 	if len(v.Secrets) == 0 || len(v.SecretRefusals) == 0 {
@@ -103,8 +102,8 @@ func TestSecretVectors(t *testing.T) {
 // the vectors' digits; a text that is no request names none.
 func TestRequestVectors(t *testing.T) {
 	v := readVectors(t)
-	if len(v.Requests) == 0 || len(v.RequestRefusals) == 0 {
-		t.Fatal("link.json has no requests or request refusals")
+	if len(v.Requests) == 0 {
+		t.Fatal("link.json has no requests")
 	}
 	for _, r := range v.Requests {
 		p, ok := ParsePublic(r.Key)
@@ -114,26 +113,15 @@ func TestRequestVectors(t *testing.T) {
 		if got := Request(p); got != r.Request {
 			t.Errorf("%s: Request = %q, want %q", r.Why, got, r.Request)
 		}
-		if back, ok := ParseRequest(r.Request); !ok || back != p {
-			t.Errorf("%s: ParseRequest(%q) = %v, %v", r.Why, r.Request, back, ok)
-		}
 		if code, check := Code(p); code != r.Code || check != r.Check {
 			t.Errorf("%s: Code = %s %s, want %s %s", r.Why, code, check, r.Code, r.Check)
-		}
-	}
-	for _, r := range v.RequestRefusals {
-		if _, ok := ParseRequest(r.Text); ok {
-			t.Errorf("%s: ParseRequest(%q) read a key", r.Why, r.Text)
 		}
 	}
 }
 
 func readVectors(t *testing.T) vectors {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "link.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := repotest.Vector(t, "link.json")
 	var v vectors
 	if err := json.Unmarshal(raw, &v); err != nil {
 		t.Fatal(err)

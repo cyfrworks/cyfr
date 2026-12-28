@@ -51,7 +51,7 @@ var pages = template.Must(template.New("page").Funcs(template.FuncMap{"handles":
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 {{if or .Waiting .Unwatched .Unreached .Signing}}<meta http-equiv="refresh" content="{{if .Silent}}15{{else}}2{{end}};url=/">{{end}}
 {{if .Reread}}<meta http-equiv="refresh" content="{{.Reread}}">{{end}}
-<title>{{if .One}}CYFR one step{{else}}CYFR{{end}}</title><style>{{.Style}}</style>
+<title>CYFR</title><style>{{.Style}}</style>
 <main{{if .Proof}} data-proof="{{.Proof}}"{{end}}{{if .To}} data-to="{{.To}}"{{end}}>
 {{if and .Notice (not .Marked)}}<p class="notice" role="status">{{handles .Notice}}</p>{{end}}
 {{if .Unwatched}}
@@ -78,7 +78,7 @@ var pages = template.Must(template.New("page").Funcs(template.FuncMap{"handles":
 {{else if eq .Answer "answered"}}
 <h1>Done</h1><script>{{.Close}}</script>
 {{else if eq .Answer "ended"}}
-{{template "approval ended"}}
+<h1>Let a device in</h1>
 {{else if .Signing}}{{template "signing" .}}
 {{else if and .SignIn (eq .Page "enroll") (eq .Way "")}}{{template "ways" .}}
 {{else if and .SignIn (eq .Page "setup") (eq .Way "signin") .Store}}{{template "ways" .}}
@@ -126,24 +126,30 @@ var pages = template.Must(template.New("page").Funcs(template.FuncMap{"handles":
 {{else if and (eq .Page "confirm") (not .Confirm)}}
 <h1>A confirmation is open</h1>
 <p>It is shown in the window that asked for it.</p>
-{{else if and (eq .Page "confirm") .One}}
-<form id="one" method="post" action="/confirm/decide">{{template "proof"}}
-<input type="hidden" name="ref" value="{{.Confirm.Ref}}"><input type="hidden" name="one" value="1">
-<input type="hidden" name="decision" value="confirm"></form><script>{{.OneScript}}</script>
 {{else if eq .Page "confirm"}}
 <h1>{{.Confirm.Question}}</h1>
 {{with .Confirm.Words}}{{if .Sentence}}<p>{{.Sentence}}</p>{{end}}{{end}}
-<dl>{{range .Fields}}<dt>{{.Label}}</dt><dd>{{range .Lines}}<div>{{.}}</div>{{end}}</dd>{{end}}{{with .Confirm.Asked}}<dt>Asked by</dt><dd>{{.}}</dd>{{end}}</dl>
+<dl>{{range .Fields}}<dt>{{.Label}}</dt><dd>{{range .Lines}}<div>{{.}}</div>{{end}}</dd>{{end}}</dl>
 <form class="decide" method="post" action="/confirm/decide">{{template "proof"}}
-<input type="hidden" name="ref" value="{{.Confirm.Ref}}">{{template "confirmation shown" .}}
+<input type="hidden" name="ref" value="{{.Confirm.Ref}}"><input type="hidden" name="card" value="{{.Confirm.Bound}}">
 {{if not .Store}}{{template "again" .}}{{end}}
 <button name="decision" value="confirm"{{if .Store}} autofocus{{end}}>Confirm</button>
 <button name="decision" value="cancel" class="quiet" formnovalidate>Cancel</button>
 </form>
 {{else if and (eq .Page "passkey") (not .Passkey)}}
-{{template "approval open"}}
+<h1>A device asks to be let in</h1>
+<p>It is shown in the window that asked for it.</p>
 {{else if eq .Page "passkey"}}
-{{template "approval" .}}
+<h1>Let {{.Passkey.Name}} in?</h1>
+<p>Let it in only if it is yours. The code of its key:</p>
+<p class="code">{{.Passkey.Code}}</p>
+<form class="decide" method="post" action="/passkey/decide">{{template "proof"}}
+<input type="hidden" name="ref" value="{{.Passkey.Ref}}">
+<input type="hidden" name="key" value="{{.Passkey.Digest}}">
+{{if not .Store}}{{template "again" .}}{{end}}
+<button name="decision" value="approve"{{if .Store}} autofocus{{end}}>Let it in</button>
+<button name="decision" value="cancel" class="quiet" formnovalidate>Cancel</button>
+</form>
 {{else}}
 <h1>CYFR is unlocked</h1>
 <form method="post" action="/open">{{template "proof"}}<button autofocus>Open CYFR</button></form>
@@ -244,4 +250,4 @@ var pages = template.Must(template.New("page").Funcs(template.FuncMap{"handles":
 {{define "proof"}}<input type="hidden" name="proof">{{end}}
 {{define "typed"}}<label>{{if .Digits}}PIN{{else}}Passphrase{{end}}<input name="secret" type="password" {{if .Digits}}inputmode="numeric" maxlength="6"{{end}} autocomplete="off" autofocus required title=""></label>{{end}}
 {{define "terms"}}{{if .Terms}}<label class="box"><input type="checkbox" name="accept" value="yes" required title="">I accept the terms</label>
-{{if .TermsText}}<details><summary>{{.TermsTitle}}</summary><div class="terms"{{if .Links}} data-links{{end}}>{{.TermsText}}</div></details><script type="module">{{.TermsScript}}</script>{{else}}<p>The terms are at <span class="code">{{if .Links}}<a href="{{.Terms}}" target="_blank" rel="noopener">{{.Terms}}</a>{{else}}{{.Terms}}{{end}}</span></p>{{end}}{{end}}{{end}}` + approvalPages))
+{{if .TermsText}}<details><summary>{{.TermsTitle}}</summary><div class="terms"{{if .Links}} data-links{{end}}>{{.TermsText}}</div></details><script type="module">{{.TermsScript}}</script>{{else}}<p>The terms are at <span class="code">{{if .Links}}<a href="{{.Terms}}" target="_blank" rel="noopener">{{.Terms}}</a>{{else}}{{.Terms}}{{end}}</span></p>{{end}}{{end}}{{end}}`))

@@ -13,15 +13,13 @@ import (
 	"github.com/tailscale/tailcat"
 
 	"github.com/cyfr/codex/internal/link"
+	"github.com/cyfr/codex/internal/repotest"
 )
 
-// linkOf is the link vectors' link of role, from tests/fixtures/link.json.
+// linkOf is the link vectors' link of role, from contracts/vectors/link.json.
 func linkOf(t *testing.T, role string) link.Link {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "link.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := repotest.Vector(t, "link.json")
 	var v struct {
 		Links []struct {
 			Text string `json:"text"`

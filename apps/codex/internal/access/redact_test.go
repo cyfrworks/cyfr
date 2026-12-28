@@ -172,18 +172,6 @@ func TestAPathIsRedactedInEitherSystemsForm(t *testing.T) {
 				t.Errorf("%q: %q is said as %q, want %q", env, text, got, want)
 			}
 		}
-		for text, want := range said {
-			if got := r.holding(nil).text(text); got != want {
-				t.Errorf("%q, held beside nothing: %q is said as %q, want %q", env, text, got, want)
-			}
-		}
-	}
-	// One a command holds is so at any length.
-	held := redactorFor(nil, nil).holding([]string{"a/key", "b/c", `d\e`})
-	for _, text := range []string{"a/key", `a\key`, "b/c", `b\c`, "d/e", `d\e`} {
-		if got := held.text("x " + text + " y"); got != "x <redacted> y" {
-			t.Errorf("%q, which a command holds, is said as %q", text, got)
-		}
 	}
 }
 
@@ -303,8 +291,7 @@ func TestWatchdogLinesAreRedacted(t *testing.T) {
 }
 
 // A command's redactor is the engine's pass: .env's values, of every .env
-// the project has held while it was used, and the values the command
-// holds, whatever their length; its writer redacts a secret split across
+// the project has held while it was used; its writer redacts a secret split across
 // writes, passing on all but the tail a secret may still be arriving in,
 // so progress shows, and the rest at Flush.
 func TestCommandRedactorIsTheEnginesPass(t *testing.T) {
@@ -315,8 +302,7 @@ func TestCommandRedactorIsTheEnginesPass(t *testing.T) {
 		t.Errorf("the first .env's value reads %q", got)
 	}
 	writeFile(t, filepath.Join(dir, ".env"), []byte("CYFR_BROWSER=none\nSECOND=second-env-secret\n"))
-	r.Hold("pw", "postgres://u:pw@db/x")
-	if got := r.Text("first-env-secret second-env-secret postgres://u:pw@db/x pw local"); got != "<redacted> <redacted> <redacted> <redacted> local" {
+	if got := r.Text("first-env-secret second-env-secret local"); got != "<redacted> <redacted> local" {
 		t.Errorf("the redactor reads %q", got)
 	}
 	var out bytes.Buffer
@@ -459,16 +445,12 @@ func TestRedactedStreamKeepsTheCoverOfAnOccurrencePassedOn(t *testing.T) {
 }
 
 // A value of white space alone is not redacted, it holds nothing to keep
-// secret, unless the command holds it; one with anything else in it is
-// redacted whole, its white space included.
+// secret; one with anything else in it is redacted whole, its white space included.
 func TestOnlyAWhitespaceOnlyValueIsLeftUnredacted(t *testing.T) {
 	for _, v := range []string{"    ", "\t\t\t\t", "\n\n\n\n"} {
 		r := redactorFor([]byte("SECRET='"+v+"'\n"), nil)
 		if got := r.text(v); got != v {
 			t.Errorf("the whitespace-only value %q reads %q", v, got)
-		}
-		if got := r.holding([]string{v}).text(v); got != redactedText {
-			t.Errorf("the held whitespace-only value %q reads %q", v, got)
 		}
 	}
 	for _, v := range []string{" abc ", "\ta\t\t", " \nq ", " a  "} {

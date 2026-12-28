@@ -29,8 +29,8 @@ import (
 // from an earlier reading and nothing comes from outside the folder.
 //
 // A reading is the folder's .env read once and alone (readFolder): the
-// private address, the account service and the setup token where .env keeps
-// it, with no value taken or interpolated from this process's environment.
+// CYFR's id, the private address and the account service, with no value
+// taken or interpolated from this process's environment.
 //
 // A reading names the CYFR by its private address, and by its id where every
 // CYFR on this computer has an address of the same form (access.HomeNamed):
@@ -41,15 +41,13 @@ import (
 // listener, which the folder's cyfr container publishes at 127.0.0.1 and
 // CYFR_PORT, under the private address's name, which the folder's tunnel
 // key names. That name is what is signed and shown, and is never looked up
-// or connected to; the engine's pages reach it at loopback too
-// (apps/codex/desktop/src/policy.js LOCALHOST_IS_IPV4). As each connection opens the
-// folder is read again, a reading naming another CYFR than the one opened
+// or connected to. As each connection opens the folder is read again, a reading naming another CYFR than the one opened
 // sends nothing, and Docker names the container publishing that port, by
 // its id and its start: the same before the connection was made and
 // after, so that no other program holding the port is taken for it. A
-// setup token goes only on a connection to the one container whose log
-// was read for it. A retained address therefore never receives what was
-// read for another.
+// setup token goes only on a connection to the one container serving the
+// home that made it (setupToken). A retained address therefore never
+// receives what was read for another.
 //
 // Each reading made as a connection opens, or as the setup token is asked
 // for, and Docker's word of it are made together in setup's work (look,
@@ -82,51 +80,42 @@ type folderLook struct {
 	// Lasting is a refusal waiting does not cure: only a new login gives
 	// this account's processes the docker group.
 	Lasting bool `json:"lasting,omitempty"`
-	// Token is the setup token that goes with this reading, where there is
-	// one to offer (setupToken).
+	// Token is the setup token of the link a run of setup had the CYFR make
+	// (setUpLook), where it made one.
 	Token string `json:"token,omitempty"`
 }
 
-type localReading struct {
-	localBound
-	// token is the setup token the folder keeps, if it keeps one.
-	token string
-}
-
 // readFolder is one reading of dir: its .env, once and alone.
-func readFolder(dir string) (localReading, error) {
+func readFolder(dir string) (localBound, error) {
 	values, head, private, err := access.ReadProjectAlone(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return localReading{}, errors.New("no CYFR is there now")
+		return localBound{}, errors.New("no CYFR is there now")
 	}
 	if err != nil {
-		return localReading{}, err
+		return localBound{}, err
 	}
 	// The spelling the CYFR signs and is signed to in
-	// (Prima.Identity.Encoding.canonical_home): a default port is dropped.
+	// (contracts/vectors/addresses.json): a default port is dropped.
 	address, ok := account.CanonicalHome(private)
 	if !ok {
-		return localReading{}, fmt.Errorf("%s is not an address a device can open", private)
+		return localBound{}, fmt.Errorf("%s is not an address a device can open", private)
 	}
 	home, err := access.HomeNamed(values)
 	if err != nil {
-		return localReading{}, err
+		return localBound{}, err
 	}
-	return localReading{
-		localBound: localBound{
-			Home:      home,
-			Address:   address,
-			Directory: cmp.Or(strings.TrimSpace(values[directoryVar]), account.DefaultDirectory),
-			Port:      head.Port,
-		},
-		token: keptToken(values),
+	return localBound{
+		Home:      home,
+		Address:   address,
+		Directory: cmp.Or(strings.TrimSpace(values[directoryVar]), account.DefaultDirectory),
+		Port:      head.Port,
 	}, nil
 }
 
 // localFolder is the CYFR in dir as one reading opened it.
 type localFolder struct {
-	dir, holder string
-	opened      localBound
+	dir    string
+	opened localBound
 	// name is the opened address's host and port, loopback where its
 	// container publishes it on this computer.
 	name, loopback string
@@ -153,36 +142,35 @@ const localDialWithin = 20 * time.Second
 
 // openFolder is the CYFR set up in dir as one reading of it opens it,
 // everything begun for it begun under work.
-func openFolder(work *shell.Work, dir, holder string) (*localFolder, localReading, error) {
+func openFolder(work *shell.Work, dir string) (*localFolder, error) {
 	read, err := readFolder(dir)
 	if err != nil {
-		return nil, read, err
+		return nil, err
 	}
 	at, err := url.Parse(read.Address)
 	if err != nil {
-		return nil, read, err
+		return nil, err
 	}
-	return &localFolder{dir: dir, holder: holder, opened: read.localBound,
+	return &localFolder{dir: dir, opened: read,
 		name: hostPort(at), loopback: net.JoinHostPort("127.0.0.1", strconv.Itoa(read.Port)),
-		work: work, begin: beginUnder(work, preparer())}, read, nil
+		work: work, begin: beginUnder(work, preparer())}, nil
 }
 
 // readLocal is the CYFR set up in dir, as the screen and the CYFR app open
 // it: one reading (readFolder), with no call to Docker and nothing
 // started, and the client bound to it, which asks Docker through setup's
-// work alone, begun under work. holder names the caller in the stack's
-// lock while it reads whether setup is open.
-func readLocal(work *shell.Work, dir, holder string) (desktop.Local, error) {
-	f, read, err := openFolder(work, dir, holder)
+// work alone, begun under work.
+func readLocal(work *shell.Work, dir string) (desktop.Local, error) {
+	f, err := openFolder(work, dir)
 	if err != nil {
 		return desktop.Local{}, err
 	}
 	client := &http.Client{Transport: f.transport(nil)}
-	l := desktop.Local{Home: read.Home, Work: work}
+	l := desktop.Local{Home: f.opened.Home, Work: work}
 	l.Shell = shell.Config{
-		Address:    read.Address,
+		Address:    f.opened.Address,
 		Client:     client,
-		Directory:  read.Directory,
+		Directory:  f.opened.Directory,
 		DataDir:    filepath.Join(dir, "data"),
 		SetupToken: f.setupToken,
 	}
@@ -355,8 +343,8 @@ func lookInFolder(ctx context.Context, dir string) (*folderLook, error) {
 	return lookedAt(ctx, dir, read), nil
 }
 
-func lookedAt(ctx context.Context, dir string, read localReading) *folderLook {
-	look := &folderLook{Bound: read.localBound}
+func lookedAt(ctx context.Context, dir string, read localBound) *folderLook {
+	look := &folderLook{Bound: read}
 	container, err := servingIn(ctx, dir, read.Port)
 	if err != nil {
 		var login loginMissing

@@ -313,7 +313,7 @@ func TestScreenShell_TheAppsLockEndsAnUnsavedRecoveryCode(t *testing.T) {
 	accounts := accounttest.NewTLS(t)
 	screenAccounts(t, accounts)
 	port := screenCYFR(t)
-	env := "CYFR_BROWSER=none\nCYFR_PORT=" + port + "\n" + screenToken + "CYFR_DIRECTORY_URL=" + accounts.URL() + "\n" + testLinkLine
+	env := "CYFR_BROWSER=none\nCYFR_PORT=" + port + "\nCYFR_DIRECTORY_URL=" + accounts.URL() + "\n" + testLinkLine
 	if err := os.WriteFile(".env", []byte(env), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -475,7 +475,7 @@ func TestScreenShell_TheNextLockPageNamesTheFolderUpdatedAtItsAddress(t *testing
 	accounts := accounttest.NewTLS(t)
 	screenAccounts(t, accounts)
 	port := screenCYFR(t)
-	env := "CYFR_BROWSER=none\nCYFR_PORT=" + port + "\n" + screenToken + "CYFR_DIRECTORY_URL=" + accounts.URL() + "\n" + testLinkLine
+	env := "CYFR_BROWSER=none\nCYFR_PORT=" + port + "\nCYFR_DIRECTORY_URL=" + accounts.URL() + "\n" + testLinkLine
 	if err := os.WriteFile(".env", []byte(env), 0o600); err != nil {
 		t.Fatal(err)
 	}

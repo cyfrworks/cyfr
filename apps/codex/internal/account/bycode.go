@@ -18,6 +18,11 @@ var ErrCodeReplaced = errors.New("code_replaced")
 // signed after that read: nothing was added.
 var ErrMoved = errors.New("moved")
 
+// ErrUnanswered is an add_key sent whose answer did not arrive, and that
+// nothing after it showed the log to hold or not to hold: the directory
+// may hold it. It is also ErrUnreachable.
+var ErrUnanswered = errors.New("the account's answer did not arrive")
+
 // Recovery is the account a recovery code names and the recovery key the code
 // derives, held from the code's reading until that key has signed.
 type Recovery struct {
@@ -48,7 +53,7 @@ func (r *Recovery) Erase() {
 }
 
 // AddByRecovery adds key, a device key, to r's account, signed by r's key
-// (tests/fixtures/app_sign_in.json, answers). Where the account lists key,
+// (contracts/vectors/app_sign_in.json, answers). Where the account lists key,
 // or one of the keys known names by kid, as a device's, that kid answers and
 // nothing is added. It answers the account and the kid.
 //

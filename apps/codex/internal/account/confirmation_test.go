@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//go:build cyfr_v2
-
 package account
 
 import (
@@ -78,9 +76,9 @@ func TestConfirmation_RecordsDigestsAndRefusals(t *testing.T) {
 	}
 	reads("the record", v.Record, v.Digest)
 	for _, c := range v.Variations {
-		// A V2 home's reader takes no name of one label for the relying
+		// A home's reader takes no name of one label for the relying
 		// party of what is below it (crates/prima/src/confirm.rs), and
-		// neither does this one, which reads what such a home sends.
+		// neither does this one, which reads what a home sends.
 		if c.Record["rp_id"] == "example" {
 			var refusal *Refusal
 			if _, err := ReadConfirmation(c.Record); !errors.As(err, &refusal) || refusal.Reason != "invalid_rp_id" {

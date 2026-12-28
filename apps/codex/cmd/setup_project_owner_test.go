@@ -133,7 +133,7 @@ func TestNothingBeginsOnceTheFoldersWorkEnded(t *testing.T) {
 				handedSetup(t)
 				begun := countedWork(t)
 				work := shell.NewWork(t.Context())
-				l, err := readLocal(work, setUpFolder(t), "the test")
+				l, err := readLocal(work, setUpFolder(t))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -345,7 +345,7 @@ func TestARemoteDockerIsNoStaleGroup(t *testing.T) {
 		return nil
 	}
 	sgProgram = filepath.Join(t.TempDir(), "no-sg")
-	l, err := readLocal(shell.NewWork(t.Context()), s.project, "screen")
+	l, err := readLocal(shell.NewWork(t.Context()), s.project)
 	if err != nil {
 		t.Fatal(err)
 	}

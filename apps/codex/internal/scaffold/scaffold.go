@@ -281,14 +281,15 @@ func replaceFile(root *os.Root, name string, data []byte, mode os.FileMode) erro
 	return root.Rename(tmp, name)
 }
 
-// HoldsManaged reports whether dir is a directory above managed files
-// (IsManaged) that is no managed name itself: wit/, aqua/, aqua/scrolls/
-// and CYFR's own pack. Under wit/ and inside CYFR's own pack every name is
-// managed. One that is there as a link or a file holds managed files a
+// HoldsManaged reports whether dir is one of Folders, under which every name
+// is managed (IsManaged). One that is there as a link or a file holds managed files a
 // walk that follows no link does not reach.
 func HoldsManaged(dir string) bool {
-	return slices.Contains(Folders, dir) || holdsManagedAqua(dir)
+	return slices.Contains(Folders, dir)
 }
+
+// Folders are the folders at a project's root that managed files lie under.
+var Folders = []string{"wit"}
 
 // The seccomp profiles docker-compose.yml names beside it: the keeper's,
 // which the locus service runs under, and the stack's container profile,
@@ -303,22 +304,12 @@ const (
 // SeccompProfiles are both, as one managed set.
 var SeccompProfiles = []string{KeeperProfile, ContainerProfile}
 
-// IsManaged returns true for files that are maintained by cyfr and should be
-// overwritten during an update (guides, WIT interface definitions, the
-// seccomp profiles, and the shipped Aqua soul and scrolls).
-// It is the one policy for what `cyfr update` overwrites, snapshots and
-// `cyfr restore` puts back.
+// IsManaged is whether path is a file that is CYFR's own, which an update
+// writes over: a seccomp profile, and everything under wit/. It is the one
+// policy for what `cyfr update` overwrites, snapshots and `cyfr restore` puts
+// back.
 func IsManaged(path string) bool {
-	if slices.Contains(SeccompProfiles, path) || slices.Contains(Guides, path) {
-		return true
-	}
-	// Everything under wit/ is managed.
-	if strings.HasPrefix(path, "wit/") || path == "wit" {
-		return true
-	}
-	// The shipped Aqua files are managed; a member's own crew files and
-	// scrolls are preserved.
-	return isManagedAqua(path)
+	return slices.Contains(SeccompProfiles, path) || path == "wit" || strings.HasPrefix(path, "wit/")
 }
 
 // Fetch downloads the scaffold tarball for version and reads it whole,

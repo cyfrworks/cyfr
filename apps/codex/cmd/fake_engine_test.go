@@ -24,8 +24,6 @@ import (
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
-	"github.com/cyfr/codex/internal/link"
-	"github.com/cyfr/codex/internal/release"
 	"gopkg.in/yaml.v3"
 )
 
@@ -38,7 +36,6 @@ import (
 // environment. It writes each engine call it answers to the fake docker's
 // log, as `ENGINE <call>`, so a test reads one order of both.
 type fakeStack struct {
-	homeState
 	t  *testing.T
 	mu sync.Mutex
 
@@ -78,7 +75,7 @@ type fakeStack struct {
 	joins                  []access.JoinRequest
 	joinKeys               [][]byte
 	locks, starts, cancels int
-	// healths are the waits for cyfr's health each start asked for.
+	// healths are the waits for CYFR's health each start asked for.
 	healths []time.Duration
 	// calls are the docker calls the runner ran, as the engine's runner
 	// takes them.
@@ -86,7 +83,7 @@ type fakeStack struct {
 }
 
 // useFakeEngine stands a fakeStack in for the engine until t ends, and the
-// terminal init and reach ask on for none.
+// terminal commands ask on for none.
 func useFakeEngine(t *testing.T) *fakeStack {
 	t.Helper()
 	savedOpen, savedOpenAs, savedTerminal, savedInput := openEngine, openEngineAs, askTerminal, askInput
@@ -98,7 +95,7 @@ func useFakeEngine(t *testing.T) *fakeStack {
 }
 
 // installFakeEngine stands a new fakeStack in for the engine, and the
-// terminal init and reach ask on for none; t, when there is one, reports
+// terminal commands ask on for none; t, when there is one, reports
 // what the fake cannot do.
 func installFakeEngine(t *testing.T) *fakeStack {
 	s := &fakeStack{t: t, joined: map[string]access.Join{}, startReceipt: okReceipt("start"), stopReceipt: okReceipt("stop")}
@@ -373,23 +370,14 @@ func (e *fakeEngine) Head() (access.Head, error) {
 	return b.Head, err
 }
 
-// Words are .env's head's words on the private address its tunnel key
-// names, none on a hosting machine, refused as the engine's Words are.
+// Words are .env's head's words on the address on this computer, refused as
+// the engine's Words are.
 func (e *fakeEngine) Words() (access.Words, error) {
 	h, err := e.Head()
 	if err != nil {
 		return access.Words{}, err
 	}
-	env := envAssignments(filepath.Join(e.dir, ".env"))
-	// A hosting machine has no private address of its own.
-	if hosting, _ := release.Enterprise(env); hosting {
-		return access.Describe(h, ""), nil
-	}
-	private, err := homeAddress(env[link.PublicVar], h.Port)
-	if err != nil {
-		return access.Words{}, err
-	}
-	return access.Describe(h, private), nil
+	return access.Describe(h, homeAddress(h.Port)), nil
 }
 
 // envAssignments are the names and values the dotenv file at path assigns,
@@ -505,17 +493,14 @@ func (e *fakeEngine) Preview(ctx context.Context, t access.Target, joinID string
 	if err != nil {
 		return access.Preview{}, err
 	}
-	public := envAssignments(filepath.Join(e.dir, ".env"))[link.PublicVar]
-	newPrivate, _ := homeAddress(public, d.Head.Port)
-	p := access.Preview{New: d.Head, NewDigest: d.Head.Digest(), NewWords: access.Describe(d.Head, newPrivate)}
+	p := access.Preview{New: d.Head, NewDigest: d.Head.Digest(), NewWords: access.Describe(d.Head, homeAddress(d.Head.Port))}
 	// As the engine's: a .env whose head does not read has no old head
 	// to compare with.
 	if headErr != nil {
 		p.AddressChanges = e.s.addressChanges
 		return p, nil
 	}
-	oldPrivate, _ := homeAddress(public, old.Port)
-	p.Old, p.OldDigest, p.OldWords = old, old.Digest(), access.Describe(old, oldPrivate)
+	p.Old, p.OldDigest, p.OldWords = old, old.Digest(), access.Describe(old, homeAddress(old.Port))
 	if p.OldDigest == p.NewDigest {
 		e.s.mu.Lock()
 		reopen := e.s.serveClosed && t.Browser == access.BrowserTailnet
@@ -670,7 +655,7 @@ func (e *fakeEngine) ForgetJoin() error {
 	return e.s.forgetErr
 }
 
-// Start is StartWithin the engine's own wait for cyfr's health.
+// Start is StartWithin the engine's own wait for CYFR's health.
 func (e *fakeEngine) Start(ctx context.Context, cause string) (access.Receipt, error) {
 	return e.StartWithin(ctx, cause, access.HealthDeadline)
 }
@@ -697,6 +682,10 @@ func (e *fakeEngine) StartWithin(ctx context.Context, cause string, health time.
 		if err := callFailure(e.Redactor(), res, err); err != nil {
 			return access.Receipt{Op: "start", State: "completed", Outcome: "failed", FinalHead: &h}, fmt.Errorf("cyfr did not become healthy (docker compose up: %v)", err)
 		}
+		// A home that opens has its database from then on.
+		if err := e.opened(); err != nil {
+			return access.Receipt{}, err
+		}
 		// The receipt names the head the start brought up, as the
 		// engine's does.
 		if rc.FinalHead == nil {
@@ -704,6 +693,15 @@ func (e *fakeEngine) StartWithin(ctx context.Context, cause string, health time.
 		}
 	}
 	return receiptAnswered(rc)
+}
+
+// opened leaves a new home the database its first opening makes.
+func (e *fakeEngine) opened() error {
+	at := filepath.Join(e.dir, databaseAt)
+	if _, err := os.Stat(at); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return errors.Join(os.MkdirAll(filepath.Dir(at), 0o755), os.WriteFile(at, nil, 0o600))
 }
 
 func (e *fakeEngine) Stop(ctx context.Context, cause string, all bool) (access.Receipt, error) {
@@ -822,4 +820,23 @@ func useRealEngine(t *testing.T, d access.Docker) {
 		}
 		return e, nil
 	}
+}
+
+// MakeSetupLink asks the scenario's docker as the engine does.
+func (e *fakeEngine) MakeSetupLink(ctx context.Context) (access.Result, error) {
+	return fakeRunner{}.Run(ctx, access.Call{Args: append(access.ContainerRun("--rm", "--log-driver", "none", stackImage), access.Ask("setup-link")...)})
+}
+
+// PlaceHome writes nothing, and answers that the home is new where the folder
+// holds no database, as the engine's does. A new home then makes the setup
+// link the test answers with, or one of madeToken.
+func (e *fakeEngine) PlaceHome(context.Context) (bool, error) {
+	if _, err := os.Stat(filepath.Join(e.dir, databaseAt)); err == nil {
+		return false, nil
+	}
+	made := filepath.Join(os.Getenv("FAKE_DOCKER_DIR"), "setup-link.out")
+	if _, err := os.Stat(made); err == nil {
+		return true, nil
+	}
+	return true, os.WriteFile(made, []byte("http://localhost/setup#"+madeToken+"\n"), 0o600)
 }

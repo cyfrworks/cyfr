@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//go:build cyfr_v2
-
 package cmd
 
 import (
@@ -36,46 +34,29 @@ func stackKeys(values map[string]string, fresh bool) (map[string]string, []envCh
 		return nil, nil, err
 	}
 	keys.profile(values, fresh)
-	if fresh && values[instanceIDVar] == "" {
-		if err := keys.mint(instanceIDVar, generateInstanceID); err != nil {
+	if fresh {
+		if err := keys.newHome(values); err != nil {
 			return nil, nil, err
 		}
-	}
-	if err := keys.freshAlone(values, fresh, false); err != nil {
-		return nil, nil, err
 	}
 	return keys.add, keys.changes, nil
 }
 
-// cyfrKeys are the settings of one CYFR's own keys that a hosting machine's
-// .env never holds: such a machine has no .env, since cyfr sets none up.
-var cyfrKeys []string
-
-// hostingCreate is the operator's command that makes a CYFR on a hosting
-// machine, whose answer holds the CYFR's setup link.
-func hostingCreate(string) string {
-	return "cyfr-hostd home create --address https://<its address>"
-}
-
-// hostingInit refuses --enterprise: a machine that hosts many CYFRs runs
-// cyfr-hostd, a service of the machine's own, and no stack of cyfr's.
-func hostingInit(asked, _ bool) (bool, error) {
+// refuseEnterprise refuses --enterprise: a machine that hosts many CYFRs
+// runs cyfr-hostd, a service of the machine's own, and no stack of cyfr's.
+func refuseEnterprise(asked bool) error {
 	if !asked {
-		return false, nil
+		return nil
 	}
-	return false, errors.New("cyfr up sets up one CYFR, and nothing was changed. A machine that hosts many runs cyfr-hostd as a service of its own, from the image ghcr.io/cyfrworks/cyfr-enterprise (cyfr-hostd serve --help says how). There, each CYFR is made at the address your proxy serves it, and the answer is its setup link:\n  " + hostingCreate(""))
+	return errors.New("cyfr up sets up one CYFR, and nothing was changed. A machine that hosts many runs cyfr-hostd as a service of its own, from the image ghcr.io/cyfrworks/cyfr-enterprise (cyfr-hostd serve --help says how). There, each CYFR is made at the address your proxy serves it, and the answer is its setup link:\n  cyfr-hostd home create --address https://<its address>")
 }
 
 // devBuildNotice is what a first run of a development build ends on.
 const devBuildNotice = `
 ⚠  dev build — docker-compose.yml, Caddyfile, .env.example and the seccomp
    profiles are only fetched for released versions. Lay a release's scaffold
-   down here (scripts/v2/release/scaffold.sh makes one of a checkout).
+   down here (scripts/release/scaffold.sh makes one of a checkout).
 `
-
-// layRest lays down nothing beside .gitignore: CYFR's folders are its own
-// users', which each start makes (access.PlaceHome).
-func layRest(int, io.Writer) {}
 
 // setupMinted is the token of the setup link this run made, for a CYFR that
 // it starts for the first time: it is told once, and kept nowhere.
@@ -106,7 +87,7 @@ func mintSetupToken(ctx context.Context, e stackEngine) (string, error) {
 // beforeStart writes what CYFR is started with (access.PlaceHome) and, for
 // one that has never been started, has it make its setup link, which it does
 // only while nobody serves it.
-func beforeStart(ctx context.Context, e stackEngine, _ access.Head, _ io.Writer) error {
+func beforeStart(ctx context.Context, e stackEngine) error {
 	setupMinted = ""
 	fresh, err := e.PlaceHome(context.WithoutCancel(ctx))
 	if err != nil {
@@ -121,21 +102,11 @@ func beforeStart(ctx context.Context, e stackEngine, _ access.Head, _ io.Writer)
 	return nil
 }
 
-// startedToken is the setup token of a CYFR that was started for the first
-// time.
-func startedToken() string { return setupMinted }
-
-// The command that gives a setup link once more, and what it does.
-const (
-	setupLinkAgain = "cyfr setup-link"
-	setupLinkHow   = "to make its setup link"
-)
-
 // setupLink is the link that sets up the CYFR at address with the token this
 // run made: its setup page, the token in the fragment, which no request
 // carries and so no server log records. With none made here there is no such
 // link, and ok is false.
-func setupLink(address string, _ map[string]string) (link string, ok bool) {
+func setupLink(address string) (link string, ok bool) {
 	if setupMinted == "" {
 		return "", false
 	}
@@ -156,29 +127,10 @@ func sayUnusedSetup(out io.Writer, words access.Words, failed error) {
 		fmt.Fprintln(out, "\n"+setupHere(out, words))
 		return
 	}
-	fmt.Fprintln(out, "\nNo one is set up on this CYFR yet. Once it runs and you can reach it, `"+setupLinkAgain+"` makes its setup link.")
-}
-
-// upThenSetup is the next step of a CYFR that never booted.
-func upThenSetup(io.Writer, string, map[string]string) string {
-	return "Next: cyfr up, which prints the link that sets up its first person."
-}
-
-// readSetUp is setUp for the CYFR at head as this run knows it: no one is on
-// the one it starts for the first time. cyfrd says of no other whether anyone
-// is, in its log or to whoever asks.
-func readSetUp(context.Context, stackEngine, access.Head) setUp {
-	if setupMinted != "" {
-		return setUpNone
-	}
-	return setUpUnknown
+	fmt.Fprintln(out, "\nNo one is set up on this CYFR yet. Once it runs and you can reach it, `cyfr setup-link` makes its setup link.")
 }
 
 // bootFatalMarker matches the start of the line a program of the stack ends
 // with when it refuses to start: cyfrd's and the teller's own names, and
 // Locus's `[Locus] FATAL:`.
-var bootFatalMarker = regexp.MustCompile(`\[[A-Z][A-Za-z.]*\] FATAL:|^cyfrd: |^cyfr-teller: `)
-
-// schemaFatal is a refusal said in cyfr's own words, "" for one that stands as
-// the program said it, as each of cyfrd's does.
-func schemaFatal(string) string { return "" }
+var bootFatalMarker = regexp.MustCompile(`\[Locus\] FATAL:|^cyfrd: |^cyfr-teller: `)

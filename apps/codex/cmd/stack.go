@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//go:build cyfr_v2
-
 package cmd
 
 import (
@@ -79,19 +77,11 @@ func raisedMessage(streams ...[]byte) string {
 // requiredServices are the services of the bundled stack by their names.
 var requiredServices = []string{access.CyfrService, "teller"}
 
-// serviceSecrets are the settings of CYFR's service that hold a key to its
-// data: none, since its teller alone reads one, and from no setting.
-var serviceSecrets []string
-
 // stopOrder is the order the stop step stops services in: whoever is in
 // front of CYFR first, then CYFR, then the teller it still asks while it
 // closes, then locus before the guard whose network namespace it shares. A
 // running service it does not name is stopped with the rest after them.
 var stopOrder = []string{"caddy", "tailscale", linkService, access.CyfrService, "teller", "locus", "locus-guard"}
-
-// deletesCallDetail is whether the update deletes what an older release kept
-// of each call: no release of this CYFR kept any.
-func (u *updater) deletesCallDetail() bool { return false }
 
 // databaseFile is the home's database at its place in CYFR's folder.
 var databaseFile = filepath.Join("data", "home", "home.db")
@@ -103,10 +93,6 @@ func neverBooted() bool {
 	_, err := os.Lstat(databaseFile)
 	return errors.Is(err, fs.ErrNotExist)
 }
-
-// noDatabase is whether CYFR's folder, the working directory, is seen to hold
-// no database.
-func noDatabase() bool { return neverBooted() }
 
 // readRunningSchema answers `cyfrd admin schema` from this directory's cyfrd:
 // through its running container, found by the compose project's labels, or,
@@ -129,7 +115,7 @@ func readRunningSchema(ctx context.Context, image string, own bool) (string, err
 			err = errNothingToAsk
 		}
 		return output, err
-	case own || image == "" || noDatabase():
+	case own || image == "" || neverBooted():
 		return "", errNothingToAsk
 	}
 	// Named, so it is removed by its name however the read ends: a docker
@@ -140,13 +126,10 @@ func readRunningSchema(ctx context.Context, image string, own bool) (string, err
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--entrypoint", access.Cyfrd, image, "admin", schemaExpr)...)
 }
 
-// The places of the home's folders in a container that reads or writes them:
-// data/ whole, at the folder cyfrd's and the teller's own containers have
-// theirs in.
-var (
-	placeRoot   = path.Dir(access.HomeFolder)
-	homeStorage = access.HomeFolder
-)
+// placeRoot is where a container that reads or writes the home's folders has
+// data/ whole: the folder cyfrd's and the teller's own containers have theirs
+// in.
+var placeRoot = path.Dir(access.HomeFolder)
 
 // readConfig reads the stack's configuration and derives what the snapshot
 // copies, refusing a stack it cannot snapshot: the home's folders are read
@@ -159,7 +142,7 @@ func (u *updater) readConfig() error {
 	if err != nil {
 		return fmt.Errorf("docker compose could not read the stack's configuration (%v); %s", err, u.unchanged(nothingWasChanged))
 	}
-	raw, err := u.configOutput(ctx, args...)
+	raw, err := u.dockerOutput(ctx, args...)
 	if err != nil {
 		return fmt.Errorf("docker compose could not read the stack's configuration (%v); %s", err, u.unchanged(nothingWasChanged))
 	}
@@ -217,8 +200,8 @@ func readStack(raw string) (*stackConfig, string, error) {
 	c := &stackConfig{
 		image:    config.Services["locus"].Image,
 		mounts:   []composeMount{{Type: "bind", Source: filepath.Join(project, "data"), Target: placeRoot}},
-		dataPath: placeRoot, dbPath: homeStorage + "/home.db", dbReal: homeStorage + "/home.db",
-		storage: "local", kept: kept,
+		dataPath: placeRoot, dbPath: access.HomeFolder + "/home.db",
+		kept: kept,
 	}
 	if c.image == "" {
 		return nil, "", errors.New("the stack's configuration has no locus service with an image, through which cyfr reads and writes CYFR's folders")
@@ -226,8 +209,8 @@ func readStack(raw string) (*stackConfig, string, error) {
 	return c, serviceSetting(config.Services[access.CyfrService].Environment, restoreBarrier), nil
 }
 
-// homeEngine is what the engine does for this build's CYFR alone: it writes
-// what CYFR is started with.
+// homeEngine is what the engine does of the home itself: it writes what CYFR
+// is started with, and has it make its setup link.
 type homeEngine interface {
 	PlaceHome(ctx context.Context) (fresh bool, err error)
 	MakeSetupLink(ctx context.Context) (access.Result, error)

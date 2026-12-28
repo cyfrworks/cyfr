@@ -222,7 +222,7 @@ func onlyGone(stderr []byte) bool {
 
 // cyfrRunning reports whether the project's cyfr container runs.
 func cyfrRunning(cs []Container) bool {
-	return slices.ContainsFunc(cs, func(c Container) bool { return c.Service == cyfrService && running(c.State) })
+	return slices.ContainsFunc(cs, func(c Container) bool { return c.Service == CyfrService && running(c.State) })
 }
 
 // anyRunning reports whether any container of the project, or any join

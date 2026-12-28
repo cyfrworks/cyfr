@@ -31,16 +31,13 @@ type Target struct {
 // loopback listener's port, where the proxy listener is published when
 // .env has proxy, whether .env states whose forwarded headers the proxy
 // listener trusts, read by the boot's rule (TrustErr is the boot's
-// refusal of a stated trust no rule reads), whether the link is on, and
-// whether this is a hosting machine (CYFR_ENTERPRISE=on,
-// release.Enterprise), whose proxy needs no domain.
+// refusal of a stated trust no rule reads), and whether the link is on.
 type Current struct {
-	Port       int
-	Publish    string
-	Trusted    bool
-	TrustErr   error
-	Link       bool
-	Enterprise bool
+	Port     int
+	Publish  string
+	Trusted  bool
+	TrustErr error
+	Link     bool
 }
 
 // Join is a tailnet join's record: the machine's name and its stable node
@@ -138,9 +135,6 @@ func Kept(h Head, link string) Target {
 // tailnet, the join record, with the .env change that writes it. A domain
 // is read without case; every other input is taken as given. An input that
 // is not UTF-8 is refused first, by the name it would be written under.
-// Proxy with no domain is a hosting machine's alone: its head has host
-// localhost and no browser address of the machine's own, each request's
-// host choosing among its CYFRs; an ordinary machine refuses it.
 func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 	if key := unreadableInput(t, join); key != "" {
 		return Derivation{}, refuse("access_setting_invalid", map[string]string{"key": key})
@@ -189,11 +183,6 @@ func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 		}
 		h.Host, h.NodeID, h.PublicURL = join.Name, join.NodeID, "https://"+join.Name
 	case BrowserDomain, BrowserProxy:
-		if domain == "" && t.Browser == BrowserProxy && cur.Enterprise {
-			// A hosting machine's proxy: no browser address of its own.
-			h.Host = "localhost"
-			break
-		}
 		if domain == "" {
 			return Derivation{}, refuse("access_domain_host_invalid", map[string]string{"browser": t.Browser})
 		}
@@ -351,7 +340,7 @@ type Boot struct {
 	Head     Head
 	Exposure string // "public" for domain and proxy, "private" otherwise
 	// BrowserAddress is the browser address, CYFR_PUBLIC_URL, "" with
-	// none. The private address every server has is ResolveLink's.
+	// none. The private address every server has is privateAddress's.
 	BrowserAddress string
 	Loopback       Listener
 	Proxy          *Listener // nil with none, which has no proxy listener
@@ -383,9 +372,8 @@ var readKeys = func() []string {
 	return keys
 }()
 
-// ResolveBoot answers what Cyfr.RuntimeConfig.resolve_access/1 answers for
-// the same input, a refusal by the same code and payload: the first in
-// the order that function documents.
+// ResolveBoot is the browser address and link in's settings hold together, or
+// the first refusal of them (contracts/vectors/access.json, boot).
 func ResolveBoot(in BootInput) (Boot, error) {
 	get := func(key string) string { return strings.TrimSpace(in.Process[key]) }
 
@@ -491,19 +479,9 @@ func ResolveBoot(in BootInput) (Boot, error) {
 	return b, nil
 }
 
-// ResolveLink answers what Cyfr.RuntimeConfig.resolve_link/3 answers for
-// CYFR_LINK_PUBLIC's text and the server's port, which the boot asks once
-// its access settings are coherent: the server's private address, or the
-// refusal of a boot whose tunnel key is missing (access_link_missing) or
-// is not a public key (access_link_invalid).
-func ResolveLink(text string, port int) (string, error) {
-	public, err := linkOf(text)
-	if err != nil {
-		return "", err
-	}
-	return public.Address(port), nil
-}
-
+// linkOf is the tunnel key CYFR_LINK_PUBLIC's text is, or the refusal of a
+// start whose tunnel key is missing (access_link_missing) or is not a public
+// key (access_link_invalid).
 func linkOf(text string) (link.Public, *Refusal) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -540,7 +518,7 @@ func bootHead(browser string, get func(string) string) (Head, error) {
 		if browser == BrowserProxy {
 			valid = ProxyHost
 		}
-		if !valid(host) && !addressless(browser, host, publicURL) {
+		if !valid(host) {
 			payload := omitEmpty(map[string]string{"browser": browser, "host": host})
 			if name, ported := strings.CutSuffix(host, ":443"); browser == BrowserProxy && ported && PublicDomain(name) {
 				// The one fault is the default port written out.
@@ -552,7 +530,7 @@ func bootHead(browser string, get func(string) string) (Head, error) {
 	switch {
 	case browser == BrowserNone && publicURL != "":
 		return Head{}, refuse("access_none_mismatch", map[string]string{"key": "CYFR_PUBLIC_URL", "value": publicURL})
-	case browser != BrowserNone && !addressless(browser, host, publicURL) && publicURL != "https://"+host:
+	case browser != BrowserNone && publicURL != "https://"+host:
 		return Head{}, refuse("access_public_url_mismatch", omitEmpty(map[string]string{"browser": browser, "expected": "https://" + host, "value": publicURL}))
 	case browser != BrowserDomain && email != "":
 		return Head{}, refuse("access_key_outside_browser", map[string]string{"key": "CADDY_ACME_EMAIL", "browser": browser, "needs": BrowserDomain})
@@ -583,15 +561,6 @@ func bootHead(browser string, get func(string) string) (Head, error) {
 		Browser: browser, Host: host, NodeID: nodeID, PublicURL: publicURL, Port: p,
 		ACMEEmail: email, Publish: publish, Profiles: Profiles(browser, on),
 	}, nil
-}
-
-// addressless reports whether the settings are proxy with no browser
-// address of the machine's own: CYFR_HOST localhost and no
-// CYFR_PUBLIC_URL, the head a hosting machine's derivation writes. Both
-// releases boot it; the ordinary CYFR's description refuses it, as the
-// engine's head read does on an ordinary machine (headOf).
-func addressless(browser, host, publicURL string) bool {
-	return browser == BrowserProxy && host == "localhost" && publicURL == ""
 }
 
 // exposure is how far a kind reaches: public for a domain, whether

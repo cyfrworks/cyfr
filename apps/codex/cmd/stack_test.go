@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//go:build cyfr_v2
-
 package cmd
 
 import (
 	"encoding/hex"
-	"go/build"
 	"maps"
 	"path/filepath"
 	"regexp"
@@ -20,9 +17,8 @@ import (
 )
 
 // A new .env has every key of the stack and the one id its home opens under
-// for good, each another in another .env, and no keyring and no setup token:
-// the teller makes the first and the home the second, and neither is kept
-// there.
+// for good, each another in another .env, and no keyring, which the teller
+// makes and keeps in a folder of its own.
 func TestANewEnvHasTheStacksKeysAndNoKeyring(t *testing.T) {
 	got, changes := newEnvFromTemplate(t)
 	var added []string
@@ -50,10 +46,8 @@ func TestANewEnvHasTheStacksKeysAndNoKeyring(t *testing.T) {
 	if values[serviceKeyVar] != hex.EncodeToString(workerKey(root, defaultServiceID)) {
 		t.Errorf("%s does not derive from %s", serviceKeyVar, workerRootVar)
 	}
-	for _, key := range []string{keyringVar, setupTokenVar} {
-		if v, there := values[key]; there {
-			t.Errorf("a new .env assigns %s=%q", key, v)
-		}
+	if v, there := values[access.KeyringVar]; there {
+		t.Errorf("a new .env assigns %s=%q", access.KeyringVar, v)
 	}
 	if _, more, err := stackKeys(values, false); err != nil || len(more) != 0 {
 		t.Errorf("the .env a first run wrote is given %v more (%v)", more, err)
@@ -109,7 +103,7 @@ func TestAnExistingEnvIsGivenOnlyWhatTheStackLacks(t *testing.T) {
 
 // `cyfr up --enterprise` sets nothing up, whatever the folder holds, and says
 // what a machine that hosts many CYFRs runs and how a CYFR is made there.
-func TestUpEnterpriseNamesWhatAHostingMachineRuns(t *testing.T) {
+func TestUpEnterpriseNamesWhatAMachineOfManyRuns(t *testing.T) {
 	s := newFirstRunScenario(t)
 	absent := filepath.Join(t.TempDir(), "cyfr")
 	for name, folder := range map[string]string{"no folder": absent, "a CYFR's folder": s.project} {
@@ -178,43 +172,5 @@ func TestUpForceRefusesAStoppedCYFROfAnotherSchema(t *testing.T) {
 	s.refusedUnchanged(upForced(t), otherSchemaBuilt+".\n"+filesFirst+"To start over on release 0.9.0", before)
 	if s.count("--entrypoint /usr/local/bin/cyfrd ghcr.io/cyfrworks/cyfr:0.8.0@"+digestOld+" admin schema") != 1 {
 		t.Errorf("the stopped CYFR's own image was not asked:\n%s", strings.Join(s.log(), "\n"))
-	}
-}
-
-// Nothing of a client of a CYFR's resources is in this cyfr: of the packages
-// it is built from, none has the MCP client, and none but the shell the
-// operations' types.
-func TestThisCyfrIsNoClientOfACYFRsResources(t *testing.T) {
-	const module = "github.com/cyfr/codex"
-	root := filepath.Join(packageDir, "..")
-	tagged := build.Default
-	tagged.BuildTags = append(slices.Clone(tagged.BuildTags), "cyfr_v2")
-	importers := map[string][]string{}
-	for queue, seen := []string{module}, map[string]bool{module: true}; len(queue) > 0; queue = queue[1:] {
-		p, err := tagged.ImportDir(filepath.Join(root, strings.TrimPrefix(queue[0], module)), 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, imported := range p.Imports {
-			if !strings.HasPrefix(imported, module+"/") {
-				continue
-			}
-			importers[imported] = append(importers[imported], queue[0])
-			if !seen[imported] {
-				seen[imported] = true
-				queue = append(queue, imported)
-			}
-		}
-	}
-	if len(importers[module+"/internal/access"]) == 0 {
-		t.Fatalf("the packages of this cyfr did not read: %v", importers)
-	}
-	if by := importers[module+"/internal/mcp"]; len(by) != 0 {
-		t.Errorf("%v import the MCP client", by)
-	}
-	for _, by := range importers[module+"/internal/ops"] {
-		if by != module+"/internal/shell" {
-			t.Errorf("%s imports the operations, which the shell alone may", by)
-		}
 	}
 }

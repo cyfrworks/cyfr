@@ -58,7 +58,7 @@ type fakeHome struct {
 	// the commit.
 	lostBefore, lostAfter bool
 	// doorTells tells a hello the door refuses its refusal before the
-	// close, as the CYFR's door does (Prima.Refusal's {:door, :denied}).
+	// close, as the CYFR's door does.
 	doorTells bool
 	// openDoor admits anyone.
 	openDoor  bool
@@ -135,7 +135,7 @@ type fakeClient struct {
 }
 
 // doorRefusal is the sentence the CYFR's door refuses one it has not let
-// in with (apps/prima/lib/prima/refusal.ex).
+// in with.
 const doorRefusal = "This CYFR has not let you in. Whoever runs it can let you in."
 
 func newFakeHome(t *testing.T) *fakeHome {
@@ -174,12 +174,6 @@ func (h *fakeHome) setupOpen(context.Context) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return !h.setupUsed && len(h.members) == 0
-}
-
-func reply(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
 }
 
 func randomB64(n int) string {
@@ -604,7 +598,7 @@ func (h *fakeHome) decided() []string {
 }
 
 // answered is whether answer is the device's signature, by the key the
-// channel's binding names, over request's digest (Prima.SignIn).
+// channel's binding names, over request's digest.
 func (h *fakeHome) answered(request, answer, binding map[string]any) bool {
 	r, err := account.ReadRequest(request)
 	if err != nil {
@@ -720,9 +714,5 @@ func (h *fakeHome) account(t *testing.T, name string) (string, ed25519.PrivateKe
 // account lists, as another device of the person's does.
 func (h *fakeHome) approve(t *testing.T, identifier string, dev ed25519.PrivateKey, pub []byte) {
 	t.Helper()
-	err := account.Approve(context.Background(), account.Directory{URL: h.accounts.URL()}, identifier,
-		dev.Public().(ed25519.PublicKey), func(m []byte) []byte { return ed25519.Sign(dev, m) }, account.DeviceKey(pub), time.Now().UnixMilli())
-	if err != nil {
-		t.Fatal(err)
-	}
+	h.accounts.AddKey(t, identifier, dev, account.DeviceKey(pub))
 }

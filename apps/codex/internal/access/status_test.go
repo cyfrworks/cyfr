@@ -387,7 +387,7 @@ func TestStartImagesOfAHeadEnvDoesNotHoldYet(t *testing.T) {
 func TestStartImagesAreTheConfigurationsOverrideIncluded(t *testing.T) {
 	h := newHome(t)
 	const local = "proof/cyfr:local"
-	writeFile(t, filepath.Join(h.dir, "docker-compose.override.yml"), []byte("services:\n"+overrides(local)+"  "+cyfrService+":\n    image: "+local+"\n    build: .\n  link:\n    image: "+local+"\n"))
+	writeFile(t, filepath.Join(h.dir, "docker-compose.override.yml"), []byte("services:\n"+overrides(local)+"  "+CyfrService+":\n    image: "+local+"\n    build: .\n  link:\n    image: "+local+"\n"))
 	head, err := h.e.Head()
 	if err != nil {
 		t.Fatal(err)

@@ -6,6 +6,7 @@ package account
 import (
 	"context"
 	"errors"
+	"html"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/cyfr/codex/internal/repotest"
 )
 
 type loginDirectory struct {
@@ -138,8 +141,7 @@ func (h hostRewriter) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
-// The app takes a CYFR's account service by one rule, which its main
-// process holds too (desktop/test/policy.test.mjs).
+// The app takes a CYFR's account service by one rule.
 func TestAccountServiceVectors(t *testing.T) {
 	var v struct {
 		Services []struct {
@@ -200,5 +202,42 @@ func TestAddressVectors(t *testing.T) {
 	// No case mapping beyond ASCII makes a host (the Kelvin sign to k).
 	if got, ok := CanonicalHome("http://\u212ayfr.example.com"); ok {
 		t.Errorf("a Unicode host was spelled %q", got)
+	}
+}
+
+// The document a CYFR serves at /login is Prism's kernel document, with
+// the directory written on its root as HTML escapes an attribute: the
+// reader reads every directory the vectors name from it, over HTTP and
+// without credentials, on the attribute and at the path the vectors give.
+func TestDiscoverReadsPrismsKernelDocument(t *testing.T) {
+	raw := repotest.File(t, "web/prism/kernel/static/index.html")
+	v := readLoginDirectory(t)
+	const place = "{{account_directory}}"
+	if strings.Count(string(raw), v.Attribute+`="`+place+`"`) != 1 {
+		t.Fatalf("the kernel document does not name its directory once on %s", v.Attribute)
+	}
+	read := 0
+	for _, p := range v.Pages {
+		if p.Refused != "" {
+			continue
+		}
+		read++
+		document := strings.Replace(string(raw), place, html.EscapeString(p.Directory), 1)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != v.Path || r.Method != http.MethodGet || r.Header.Get("Cookie") != "" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(document))
+		}))
+		got, err := Discover(t.Context(), srv.Client(), srv.URL)
+		srv.Close()
+		if want := (Discovered{Directory: p.Directory, Origin: p.Origin}); err != nil || got != want {
+			t.Errorf("%s: read %+v (%v), want %+v", p.Name, got, err, want)
+		}
+	}
+	if read == 0 {
+		t.Fatal("the vectors name no directory")
 	}
 }

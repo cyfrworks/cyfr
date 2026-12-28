@@ -409,32 +409,6 @@ func TestScreenWatch_ASleepSwayidleDidNotReportLocksOnTheFirstTickAfterWaking(t 
 	}
 }
 
-// screenWatchAfter is set where tests/desktop-proof/screen/idle.sh runs
-// TestScreenWatchHelper under a real compositor.
-const screenWatchAfter = "CYFR_SCREEN_WATCH_AFTER"
-
-// TestScreenWatchHelper is the screen's watches as a process of their own,
-// counting a time short enough to wait for, for that proof to read: each
-// lock, and each time the screen became watched or unwatched.
-func TestScreenWatchHelper(t *testing.T) {
-	if os.Getenv(screenWatchAfter) == "" {
-		t.Skip("run by tests/desktop-proof/screen/idle.sh")
-	}
-	after, err := time.ParseDuration(os.Getenv(screenWatchAfter))
-	if err != nil {
-		t.Fatal(err)
-	}
-	w := newScreenWatches(after, func(why string) {
-		if why == "" {
-			fmt.Println("watching")
-		} else {
-			fmt.Println("unwatched: " + why)
-		}
-	})
-	w.lock = func(why string) { fmt.Println("locked: " + why) }
-	w.keep(t.Context())
-}
-
 // runningScreen is the screen's shell running until the test ends, its
 // page read as the screen's own browser reads it.
 type runningScreen struct {

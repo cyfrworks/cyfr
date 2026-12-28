@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//go:build cyfr_v2
-
 package cmd
 
 import (
@@ -130,8 +128,9 @@ func (u *updater) readStorage(dir string) ([]string, error) {
 	return parts, err
 }
 
-// writeKeys writes no part: the teller's folder is one already.
-func (u *updater) writeKeys(string) ([]string, error) { return nil, nil }
+// storageAdapter is what snapshot.json says of where the home was kept: in
+// CYFR's own folder.
+const storageAdapter = "local"
 
 // snapshotParts are the parts a snapshot holds, in the order it writes them.
 // None is the tailnet's state volume or the access engine's .cyfr/: a node's
@@ -147,7 +146,7 @@ var folderParts = []string{homePart, tellerPart, "scaffold"}
 // the file of certificates are not every home's, and that file is one's whose
 // .env, of these values, names it.
 func checkParts(s *snapshotFiles, values map[string]string) error {
-	if s.manifest.StorageAdapter != "local" {
+	if s.manifest.StorageAdapter != storageAdapter {
 		return fmt.Errorf("snapshot.json's storage adapter is %s, and this release keeps no home there", s.manifest.StorageAdapter)
 	}
 	for _, part := range snapshotParts {
@@ -211,18 +210,6 @@ func checkContents(s *snapshotFiles) error {
 	return checkTeller(s.path(tellerPart), described.HomeID)
 }
 
-// placed is where the put-back writes: the home's folders, always at their
-// places under data/. aside is where the home's own folder goes, unchanged,
-// where its database is damaged (refuseLiveHome), as a container has it, and
-// damage what cyfrd says of it then.
-type placed struct{ aside, damage string }
-
-// placeSteps are the steps that settle where the put-back writes, once the
-// snapshot's compose file is in place.
-func (r *restorer) placeSteps() []func() error {
-	return []func() error{r.checkLayout, r.placeRestoredDatabase, r.refuseLiveHome}
-}
-
 // readRestoredConfig reads the configuration the snapshot's compose file and
 // .env give, and checks that the snapshot fits it: a stack whose folders and
 // kept homes cyfr can write (readStack), whose CYFR takes the bar.
@@ -236,7 +223,7 @@ func (r *restorer) readRestoredConfig() error {
 	if err != nil {
 		return refuse("%v", err)
 	}
-	raw, err := r.configOutput(ctx, staged...)
+	raw, err := r.dockerOutput(ctx, staged...)
 	if err != nil {
 		return fmt.Errorf("docker compose could not read the snapshot's configuration (%v)", err)
 	}
@@ -283,8 +270,9 @@ func (r *restorer) checkLayout() error {
 
 // placeRestoredDatabase makes the place the put-back writes through the stack
 // ready: the snapshot's image on this machine, and data/ and the folder the
-// folders programs keep are mounted from, made where they are not there. It reads whether there is a database, an empty file
-// among them, whose holder has to be asked for, and whether the folders programs keep are there.
+// folders programs keep are mounted from, made where they are not there. It
+// reads whether there is a database, an empty file among them, whose holder
+// has to be asked for, and whether the folders programs keep are there.
 func (r *restorer) placeRestoredDatabase() error {
 	if err := r.haveImage(); err != nil {
 		return err

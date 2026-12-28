@@ -18,7 +18,7 @@ import (
 // The engine's route to a server it reaches through the link: a SOCKS5
 // proxy on loopback, which the app's engine is told to use for that
 // server's session alone, with the engine's own loopback bypass taken
-// away (desktop/src/policy.js linkRoute), so that the private name, which
+// away, so that the private name, which
 // the engine would otherwise resolve itself to this computer's loopback,
 // is asked of the proxy by name. The proxy carries a CONNECT to that one
 // host and port through the tunnel, and refuses every other request: an

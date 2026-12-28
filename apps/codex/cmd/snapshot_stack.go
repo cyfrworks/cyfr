@@ -7,6 +7,7 @@ import (
 	"archive/tar"
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -26,31 +27,19 @@ import (
 	"github.com/cyfr/codex/internal/access"
 )
 
-// A snapshot reads CYFR's storage (the SQLite database with its
-// write-ahead log, and the local storage root) through the stack itself,
-// as the server sees it: one-off containers of the image the cyfr service
-// runs, each mount of the service's resolved configuration mounted read
-// only where the service mounts it, run as the container's root holding no
-// capability but reading past permissions (DAC_READ_SEARCH). They run only
-// programs that read (realpath, find and tar) and write nothing: their root
-// filesystem and every mount are read only, which also keeps a read from
-// changing an access time, they never pull, have no network and log
-// nothing, and the image's entrypoint (which hands /app/data to the image's
-// user) is skipped. tar streams to cyfr's standard output, and cyfr, run as
-// the person, writes every file of the snapshot itself, so the snapshot is
-// the person's whatever owns the storage. It is the one way the snapshot
-// reads the storage, on every platform.
-//
-// What the snapshot holds is what the host copy before it held: the
-// database the service opens, its links resolved, and the write-ahead log
-// beside that file; the storage root as the service sees it, links kept as
-// links, without the database's files or the access engine's state, which
-// are left out by which file they are (device and inode), however a mount
-// spells their path. A hosting machine has no database of its own: each
-// of its CYFRs' databases, with whatever -wal and -shm lie beside it,
-// its storage and its secrets lie in its folder under the storage root
-// (cyfrs/<id>/), which the storage holds whole, or on S3 storage the
-// part cyfrsPart.
+// A snapshot reads CYFR's folders, and a restore writes them, through the
+// stack itself: one-off containers of the image Locus runs, which has the
+// programs for it, data/ mounted where CYFR's own containers have it
+// (readStack), since the folders are other users' than the person's. A read
+// runs as the container's root holding no capability but reading past
+// permissions (DAC_READ_SEARCH). They run only programs that read (find, du
+// and tar) and write nothing: their root filesystem and every mount are read
+// only, which also keeps a read from changing an access time, they never
+// pull, have no network and log nothing, and the image's entrypoint is
+// skipped. tar streams to cyfr's standard output, and cyfr, run as the
+// person, writes every file of the snapshot itself, so the snapshot is the
+// person's whoever owns the folders. It is the one way the snapshot reads
+// them, on every platform. Links are kept as links.
 
 // Each read through the stack ends when it has streamed nothing for
 // stackReadStall, and in any case at stackReadBackstop, the bound the
@@ -74,7 +63,7 @@ type stackEntry struct {
 // stackRunArgs are the docker arguments of a run through the stack named
 // name that runs program with args as call says, stdin open when the
 // program reads its standard input. A read (call.writable nil) mounts
-// every mount of the service read only and holds no capability but
+// every mount of the configuration (stackConfig.mounts) read only and holds no capability but
 // reading past permissions; a write mounts the mounts at the container
 // paths call.writable writable, every other read only, and holds no
 // capability but writing past permissions, and is labelled the project's
@@ -123,7 +112,7 @@ func stackRunArgs(name string, c *stackConfig, call stackCall, program string, a
 	return append(append(run, c.image), args...)
 }
 
-// mountSpec is the service's mount m as docker's --mount, read only when
+// mountSpec is the mount m as docker's --mount, read only when
 // readonly.
 func mountSpec(m composeMount, readonly bool) string {
 	fields := []string{"type=" + m.Type}
@@ -166,7 +155,7 @@ func stackRunName(write bool) string {
 // none), the container paths of the mounts it writes (nil for a read,
 // which writes none), what consumes its standard output as it arrives
 // (nil discards it), and whether it runs on the folders programs keep
-// (kept) rather than the cyfr service's storage, or on mounts of its own
+// (kept) rather than CYFR's own folders, or on mounts of its own
 // alone (mounts: the link service's volume); the capabilities it holds
 // where they are not a read's or a write's own, the settings of its
 // environment, and stderr, where its programs' own lines go: they may name
@@ -473,16 +462,13 @@ func parseStackEntry(record string) (stackEntry, bool) {
 	return stackEntry{path: path.Clean(fields[4]), kind: fields[2][0], size: size, id: fields[0] + ":" + fields[1]}, true
 }
 
-// readFolder writes the folder at the container path folder into the new
-// snapshot directory dir as part, read through the stack as the storage
-// root is (what names it in what it says): the host's state (hostPart),
-// or a hosting machine's CYFRs on S3 storage (cyfrsPart), each CYFR's
-// database with whatever -wal and -shm lie beside it, read together. The
-// part is empty where the folder is not there, as the folders programs
+// readFolder writes the folder at the container path folder, one of
+// ownedFolders, into the new snapshot directory dir as part, read through the
+// stack (what names it in what it says): the home's has its database with
+// whatever -wal and -shm lie beside it, read together. The part is empty where the folder is not there, as the folders programs
 // keep are where their mount is not (readHomes), and refused where it is
 // no directory.
 func (u *updater) readFolder(dir, part, folder, what string) error {
-	c := u.config
 	free := context.WithoutCancel(u.ctx)
 	if err := os.Mkdir(filepath.Join(dir, part), 0700); err != nil {
 		return err
@@ -503,7 +489,7 @@ func (u *updater) readFolder(dir, part, folder, what string) error {
 		return err
 	}
 	defer root.Close()
-	w := &stackWriter{c: c, dir: dir, out: u.out, root: folder, storage: root, made: map[string]bool{".": true}}
+	w := &stackWriter{out: u.out, root: folder, storage: root, made: map[string]bool{".": true}}
 	err = u.runThroughStack(free, nil, func(r io.Reader) error { return w.writeStorage(tar.NewReader(r)) },
 		"tar", "--hard-dereference", "-C", "/", "-cf", "-", "--", rootRel(folder))
 	if err == nil && !w.rootSeen {
@@ -522,24 +508,21 @@ func underPath(p, root string) bool {
 }
 
 // stackWriter writes an archive the stack streamed into the snapshot. The
-// archive comes from storage the server and its reagents write, so it
+// archive comes from folders the server and its reagents write, so it
 // is untrusted: every entry is placed by its container path, an absolute
-// name or one that climbs is refused, the entries of the folder root (the
-// storage root, or the host's state) land under the snapshot's part
-// through an os.Root (storage), each under a directory this archive made
-// (so never through a link it holds, which stays a link), and only files,
-// directories and links are written, files 0600 and directories 0700, as
-// the copy before it wrote them.
+// name or one that climbs is refused, the entries of the folder root land
+// under the snapshot's part through an os.Root (storage), each under a
+// directory this archive made (so never through a link it holds, which stays
+// a link), and only files, directories and links are written, files 0600 and
+// directories 0700.
 type stackWriter struct {
-	c       *stackConfig
-	dir     string
 	out     io.Writer
 	root    string
 	storage *os.Root
-	// made are the storage directories this archive made, by their path
-	// under the root ("." the root itself).
-	made                    map[string]bool
-	database, wal, rootSeen bool
+	// made are the directories this archive made, by their path under the
+	// root ("." the root itself).
+	made     map[string]bool
+	rootSeen bool
 }
 
 // nextEntry answers the archive's next entry and its container path, or
@@ -559,36 +542,6 @@ func nextEntry(tr *tar.Reader) (*tar.Header, string, error) {
 	return h, "/" + name, nil
 }
 
-// writeDatabase writes the database's archive: the database and its
-// write-ahead log, each a file, their links followed.
-func (w *stackWriter) writeDatabase(tr *tar.Reader) error {
-	for {
-		h, p, err := nextEntry(tr)
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		switch {
-		case p == w.c.dbReal && h.Typeflag == tar.TypeReg:
-			w.database = true
-			err = copyTo(tr, filepath.Join(w.dir, "database"))
-		case p == w.c.dbReal+"-wal" && h.Typeflag == tar.TypeReg:
-			if h.Size == 0 {
-				continue
-			}
-			w.wal = true
-			err = copyTo(tr, filepath.Join(w.dir, "database-wal"))
-		default:
-			err = fmt.Errorf("the stack's read of the SQLite database holds %s, which is no part of it", p)
-		}
-		if err != nil {
-			return err
-		}
-	}
-}
-
 // writeStorage writes the archive of the folder w.root under the
 // snapshot's part.
 func (w *stackWriter) writeStorage(tr *tar.Reader) error {
@@ -604,7 +557,7 @@ func (w *stackWriter) writeStorage(tr *tar.Reader) error {
 			return fmt.Errorf("the stack's read of its storage holds %s, which is no part of a snapshot", p)
 		}
 		rel := strings.TrimPrefix(strings.TrimPrefix(p, w.root), "/")
-		if err := w.storageEntry(h, tr, cmpString(rel, "."), p); err != nil {
+		if err := w.storageEntry(h, tr, cmp.Or(rel, "."), p); err != nil {
 			return err
 		}
 	}
@@ -644,14 +597,6 @@ func (w *stackWriter) storageEntry(h *tar.Header, body io.Reader, rel, p string)
 		fmt.Fprintf(w.out, "Skipped %s, neither a file, a directory nor a link.\n", p)
 		return nil
 	}
-}
-
-// cmpString is s, or fallback when s is empty.
-func cmpString(s, fallback string) string {
-	if s != "" {
-		return s
-	}
-	return fallback
 }
 
 // resolvedOr is p with its links resolved, or p where they do not resolve.

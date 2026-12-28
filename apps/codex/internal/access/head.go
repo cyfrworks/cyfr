@@ -5,10 +5,8 @@
 // derived setting comes from, its canonical form and digest, the words a
 // person reads for it, its two addresses (the private address its tunnel
 // key names and the browser address the head holds), and the coherence
-// check of a deployment's settings that the release applies at boot
-// (Cyfr.RuntimeConfig.resolve_access/1, then resolve_link/3).
-// tests/fixtures/access.json binds this package and the release to one
-// answer.
+// check of .env's settings before a start. contracts/vectors/access.json holds
+// its answers.
 package access
 
 import (
@@ -18,8 +16,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/cyfr/codex/internal/link"
 )
 
 // The kinds of browser address a server has (CYFR_BROWSER): none, its
@@ -54,8 +50,8 @@ type Head struct {
 	Profiles  []string `json:"profiles"`
 }
 
-// Refusal is an access refusal: the code of its Prima.Refusal row, the
-// row's class, and the payload its sentence is rendered from. No payload
+// Refusal is an access refusal: its code, the class of the code's row
+// (refusalRows, classes), and the payload its sentence is rendered from. No payload
 // carries a secret.
 type Refusal struct {
 	Code    string
@@ -63,8 +59,8 @@ type Refusal struct {
 	Payload map[string]string
 }
 
-// classes are the Prima.Refusal classes of the codes this package refuses
-// with; the vectors hold both sides to them.
+// classes are the classes of the codes the settings are refused with; the
+// vectors hold them.
 var classes = map[string]string{
 	"access_source_conflict":        "conflict",
 	"access_assertion_from_file":    "forbidden",
@@ -145,8 +141,7 @@ func HeadProfiles() []string {
 	return out
 }
 
-// Canonical is the head's RFC 8785 canonical JSON, as Prima.JCS writes it:
-// keys in order, absent keys omitted, strings escaped only where JSON
+// Canonical is the head's RFC 8785 canonical JSON: keys in order, absent keys omitted, strings escaped only where JSON
 // requires it.
 func (h Head) Canonical() []byte {
 	var b strings.Builder
@@ -191,8 +186,7 @@ func (h Head) Canonical() []byte {
 	return []byte(b.String())
 }
 
-// Digest is the head's digest in Prima.JCS.hash/1's form: sha256: and the
-// lowercase hex of its canonical bytes.
+// Digest is the head's digest: sha256: and the lowercase hex of its canonical bytes.
 func (h Head) Digest() string {
 	sum := sha256.Sum256(h.Canonical())
 	return "sha256:" + hex.EncodeToString(sum[:])
@@ -285,13 +279,12 @@ func ProxyHost(host string) bool {
 	return PublicDomain(name) && err == nil && portDigits.MatchString(port) && n <= 65535 && n != 443
 }
 
-// shared is the address a server with head h and the tunnel key public
-// gives out, in a copied address, a webhook's, an invitation and the setup
-// link: its browser address when it has one, otherwise its private
-// address.
-func (h Head) shared(public link.Public) string {
+// shared is the address a server with head h gives out, in a copied address,
+// a webhook's, an invitation and the setup link: its browser address when it
+// has one, otherwise its private address.
+func (h Head) shared() string {
 	if h.PublicURL != "" {
 		return h.PublicURL
 	}
-	return privateAddress(public, h.Port)
+	return privateAddress(h.Port)
 }

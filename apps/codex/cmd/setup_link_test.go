@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//go:build cyfr_v2
-
 package cmd
 
 import (
@@ -58,7 +56,6 @@ func TestTheFirstUpMakesTheSetupLinkOnce(t *testing.T) {
 	}
 
 	bootedHere(t)
-	s.answer("logs.out", "")
 	if out, err = firstUp(t, false); err != nil {
 		t.Fatalf("cyfr up again: %v\n%s", err, out)
 	}
@@ -81,7 +78,7 @@ func TestAFirstUpThatMakesNoSetupLinkStartsNothing(t *testing.T) {
 			s.answer("setup-link.out", c.out)
 			s.answer("setup-link.err", c.err)
 			s.answer("setup-link.exit", c.exit)
-			s.engine.homeFresh = true
+			s.fresh()
 			err := runUp(context.Background(), &bytes.Buffer{}, false)
 			if err == nil || !strings.Contains(err.Error(), c.says) {
 				t.Fatalf("cyfr up answered %v, want it to say %q", err, c.says)
@@ -123,7 +120,9 @@ func TestTheFirstUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
 			s.edit(".env", c.env)
-			s.engine.homeFresh = !c.later
+			if !c.later {
+				s.fresh()
+			}
 			s.answer("setup-link.out", "http://localhost/setup#"+madeToken+"\n")
 			stubLauncher(t, c.display, nil)
 			savedScreen, savedRemote := machine.screenService, machine.remote
@@ -316,7 +315,7 @@ func TestASetupLinkOfACYFROnThisMachineAloneOpensHere(t *testing.T) {
 	here := "http://localhost:4000/setup#" + madeToken + " on this computer to "
 	runs := map[string]func(s *updateScenario, out *bytes.Buffer) error{
 		"cyfr up": func(s *updateScenario, out *bytes.Buffer) error {
-			s.engine.homeFresh = true
+			s.fresh()
 			return runUp(t.Context(), out, false)
 		},
 		"cyfr setup-link": func(_ *updateScenario, out *bytes.Buffer) error { return runSetupLink(t.Context(), true, out) },
@@ -368,7 +367,7 @@ func TestASetupLinkOfACYFROnThisMachineAloneOpensHere(t *testing.T) {
 // failure says how to make another, and the link itself nowhere.
 func TestAFailedFirstUpSaysHowTheLinkIsMadeAgain(t *testing.T) {
 	s := setupLinkScenario(t, "exited")
-	s.engine.homeFresh = true
+	s.fresh()
 	s.answer("up.exit", "1")
 	var out bytes.Buffer
 	err := runUp(t.Context(), &out, false)
@@ -385,8 +384,7 @@ func TestAFailedFirstUpSaysHowTheLinkIsMadeAgain(t *testing.T) {
 // runs cyfr up reads it there. It is on no other stream.
 func TestTheFirstSetupLinkIsOneLineOfTheOutput(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
-	s.answer("logs.out", notSetUpLine)
-	s.answer("setup-link.out", "http://localhost/setup#"+madeToken+"\n")
+	s.fresh()
 	stdout, stderr, status := runAsCyfr(t, "plain", s.project, "up", "--no-pull")
 	if status != 0 {
 		t.Fatalf("cyfr up exited %d:\n%s\n%s", status, stdout, stderr)

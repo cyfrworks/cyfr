@@ -14,9 +14,9 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// TestCommandTree holds the commands this build registers, each with the
-// flags of its own, to the build's own list (commandsGolden), so a command
-// one build lost, or one both files of a pair register, fails here.
+// TestCommandTree holds the commands cyfr registers, each with the flags of
+// its own, to the list of them, so a command lost, or registered twice,
+// fails here.
 // CYFR_WRITE_GOLDEN=1 writes the list.
 func TestCommandTree(t *testing.T) {
 	var lines []string
@@ -47,7 +47,7 @@ func TestCommandTree(t *testing.T) {
 	}
 	walk(rootCmd)
 	got := strings.Join(lines, "\n") + "\n"
-	golden := filepath.Join("testdata", commandsGolden)
+	golden := filepath.Join("testdata", "commands.txt")
 	if os.Getenv("CYFR_WRITE_GOLDEN") != "" {
 		if err := os.WriteFile(golden, []byte(got), 0o644); err != nil {
 			t.Fatal(err)

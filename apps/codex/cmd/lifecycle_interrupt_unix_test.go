@@ -82,10 +82,7 @@ func TestUpInterruptHoldsTheLockUntilComposeEnds(t *testing.T) {
 // being said.
 func TestUpInterruptedOnACYFRNoOneIsSetUpOnNamesTheSetupLink(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
-	s.answer("ps.out", "c0ffee\n")
-	s.answer("inspect.out", "2026-12-06T00:01:02.123456789Z\n")
-	s.answer("logs.out", notSetUpLine)
-	s.answer("logs.exit", "0")
+	s.fresh()
 	s.answer("up.block", "")
 	result := make(chan error, 1)
 	t.Cleanup(func() {
@@ -110,7 +107,7 @@ func TestUpInterruptedOnACYFRNoOneIsSetUpOnNamesTheSetupLink(t *testing.T) {
 	s.answer("up.release", "")
 	select {
 	case err := <-result:
-		want := "cyfr up was interrupted once CYFR had begun to start, so the start ran to its end: CYFR runs, and no one is set up on it yet. Run `" + setupLinkAgain + "` " + setupLinkHow
+		want := "cyfr up was interrupted once CYFR had begun to start, so the start ran to its end: CYFR runs, and no one is set up on it yet. Run `cyfr setup-link` to make its setup link"
 		if err == nil || err.Error() != want {
 			t.Fatalf("cyfr up answered %v, want %q", err, want)
 		}

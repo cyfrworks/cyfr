@@ -485,26 +485,3 @@ func (v containerView) du(w io.Writer, args []string) error {
 	fmt.Fprintf(w, "%d\ttotal\n", total)
 	return missing
 }
-
-// standInArchive is the archive of the storage root the stack would
-// stream for the scenario: tar of every entry under data, as its container
-// sees it through the scenario's one bind.
-func standInArchive(t interface{ Fatal(...any) }, project string, names ...string) string {
-	v := containerView{binds: []composeMount{{Type: "bind", Source: filepath.Join(project, dataFolder), Target: "/" + storageAt}}}
-	var list bytes.Buffer
-	var b bytes.Buffer
-	if err := v.find(&list, []string{"/" + storageAt}); err != nil {
-		t.Fatal(err)
-	}
-	var stdin []byte
-	for _, record := range bytes.Split(list.Bytes(), []byte{0}) {
-		fields := strings.SplitN(string(record), " ", 5)
-		if len(fields) == 5 && !slices.Contains(names, path.Base(fields[4])) {
-			stdin = append(append(stdin, rootRel(fields[4])...), 0)
-		}
-	}
-	if err := v.tar(&b, []string{"--no-recursion", "-T", "-"}, stdin, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	return b.String()
-}

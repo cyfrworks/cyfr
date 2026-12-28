@@ -99,7 +99,7 @@ var (
 	liveSlotsWindow = 20 * time.Second
 	liveSlotsPoll   = time.Second
 	// stackHealthWindow bounds the wait for every service of the started
-	// stack, measured from cyfr's health: the shipped compose file's
+	// stack, measured from CYFR's opening: the shipped compose file's
 	// slowest health check to call a service unhealthy, start_period and
 	// retries × (interval + timeout), is tailscale's 20 s + 3 × 35 s, and
 	// 25 s of slack (TestStackHealthWindowCoversTheShippedHealthChecks).
@@ -112,7 +112,7 @@ const (
 	pullTimeout       = 30 * time.Minute
 	composeRunTimeout = 2 * time.Minute
 	stopTimeout       = 10 * time.Minute
-	// startHealth bounds the wait for cyfr's health in an update's and a
+	// startHealth bounds the wait for CYFR's health in an update's and a
 	// restore's start: a release's migrations run in that start.
 	startHealth = 900 * time.Second
 )
@@ -127,41 +127,17 @@ func fetchVerifiedScaffold(version string) (scaffoldRelease, error) {
 	return r, nil
 }
 
-// managedRepositories are the repositories the release's manifest carries a
-// digest for, normalized as Docker normalizes a reference.
-var managedRepositories = []string{release.RepoCyfr, release.RepoCyfrEnterprise, release.RepoCyfrLocus, release.RepoCaddy, release.RepoTailscale}
-
-// cyfrRepository is the repository a machine's cyfr lines run: the
-// enterprise image on a hosting machine (.env's CYFR_ENTERPRISE=on), the
-// ordinary image otherwise.
-func cyfrRepository(enterprise bool) string {
-	if enterprise {
-		return release.RepoCyfrEnterprise
-	}
-	return release.RepoCyfr
-}
-
-// enterpriseMachine reads whether the .env at path makes this a hosting
-// machine (release.Enterprise); a .env that is not there is an ordinary
-// machine's, and a value the setting does not take refuses. A .env that
-// does not read refuses ending on closing (unchanged).
-func enterpriseMachine(path, closing string) (bool, error) {
-	if !fileExists(path) {
-		return false, nil
-	}
-	values, err := access.ReadEnvValues(path)
-	if err != nil {
-		return false, fmt.Errorf("read %s: %w; %s", path, engineFailure(err), closing)
-	}
-	return release.Enterprise(values)
-}
+// managedRepositories are the repositories of the images a release's stack
+// runs, for each of which its manifest carries a digest, normalized as Docker
+// normalizes a reference.
+var managedRepositories = []string{release.RepoCyfr, release.RepoCyfrLocus, release.RepoCaddy, release.RepoTailscale}
 
 var manifestDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // stackLacks names what of the bundled stack a compose file's services
-// lack: a service named cyfr, and a service, under any name, whose image is
-// the managed Locus repository as written; none when it has both. Other
-// names are the release's own file's to choose.
+// lack: each of requiredServices, and a service, under any name, whose image
+// is the managed Locus repository as written; none when it has them all.
+// Other names are the release's own file's to choose.
 func stackLacks(services *yaml.Node) []string {
 	var lacks []string
 	for _, name := range requiredServices {
@@ -359,12 +335,8 @@ func (u *updater) plan() error {
 			return fmt.Errorf("The manifest of release %s did not verify (no sha256 digest for %s); %s", u.version, repo, u.unchanged(nothingWasChanged))
 		}
 	}
-	enterprise, err := enterpriseMachine(".env", u.unchanged(nothingWasChanged))
-	if err != nil {
-		return err
-	}
-	u.hosting = enterprise
-	u.compose, err = planCompose("docker-compose.yml", u.manifest, u.version, enterprise, u.unchanged(nothingWasChanged))
+	var err error
+	u.compose, err = planCompose("docker-compose.yml", u.manifest, u.version, u.unchanged(nothingWasChanged))
 	return err
 }
 
@@ -514,9 +486,8 @@ type updater struct {
 	engine stackEngine
 	head   access.Head
 	// own are the profiles of the stack's running services that no access
-	// mode selects, as an older release ran its builds under a profile
-	// .env's head no longer names, learnt from the stack itself
-	// (listRunning); beside are those services. Until the compose file in
+	// mode selects, as a service the person added may run under one, learnt
+	// from the stack itself (listRunning); beside are those services. Until the compose file in
 	// place changes, every compose call runs under the head and own, and a
 	// start starts beside again after the head's services.
 	own, beside []string
@@ -580,11 +551,8 @@ type updater struct {
 	// installed and handed over to (--continue-as), so an update that ends
 	// unmade has changed the program already.
 	replaced bool
-	// hosting says the directory is a hosting machine's (enterpriseMachine),
-	// whose update stops every CYFR it serves.
-	hosting bool
-	// offlineEnv are the settings each offline eval sets in its one-off
-	// container: a restore's lifts its own bar (restoreBarrier).
+	// offlineEnv are the settings each offline ask sets in its one-off
+	// container (offlineEval): a restore's lifts its own bar (restoreBarrier).
 	offlineEnv []string
 	// servedLocally is the new release's start that left the home on this
 	// machine alone (startedLocally), reported once the update is.
@@ -816,10 +784,6 @@ func (u *updater) change() (text, edits, none string, err error) {
 	case off:
 		fmt.Fprintln(&b, devicesGone("update"))
 	}
-	if u.deletesCallDetail() {
-		fmt.Fprintf(&b, "The first time release %s opens the database it deletes, once, the stored detail of every call made until then: what each was given and what it answered, where a password or a key somebody typed could stand. Activities still lists those calls. It then rebuilds the database, so that nothing of that detail stays in its file: that can take up to a minute for each gigabyte of it, and CYFR answers nothing meanwhile. Where the rebuild cannot finish, for want of free room say, CYFR starts all the same, the file may still hold some of that detail, and every later start tries again: 'docker compose logs cyfr', run in CYFR's folder, then says \"the database was not rebuilt\" and why.\n", u.version)
-		fmt.Fprintln(&b, "A copy in backups/ holds the detail of the calls made before that copy, the snapshot this update takes among them. Once the database is rebuilt and you are sure you will not go back, make a new copy with 'cyfr backup' and delete the older ones.")
-	}
 	fmt.Fprintf(&b, "Once release %s has started, only the snapshot takes CYFR back. Read the release notes first: %s/tag/%s\n", u.version, releasesPage, u.version)
 	return b.String(), edits, "", nil
 }
@@ -886,16 +850,9 @@ func (u *updater) showChange() error {
 // before the CYFR app's yes, each only where it applies; edited says the
 // compose file is not the one its release shipped.
 func (u *updater) mustKnow(edited bool) []string {
-	who := "Nobody can use it until it has started again."
-	if u.hosting {
-		who = "Nobody can use any CYFR on this machine until it has started again."
-	}
-	says := []string{who + " Your threads, files, keys and settings stay."}
+	says := []string{"Nobody can use it until it has started again. Your threads, files, keys and settings stay."}
 	if !u.compose.onRelease() {
 		says[0] += " A copy is made first, in case you want to go back."
-	}
-	if u.deletesCallDetail() {
-		says = append(says, "The stored detail of earlier calls is deleted: what each was given and answered.")
 	}
 	if edited || len(u.compose.overrides) > 0 {
 		says = append(says, "Your own changes to docker-compose.yml are not carried over. The copy keeps them.")
@@ -950,15 +907,10 @@ func (u *updater) offer(yes bool, confirmed string) (bool, error) {
 		}
 		return false, nil
 	}
-	// A hosting machine's update stops every CYFR it serves, not one.
-	what, stops := "this CYFR", ""
-	if u.hosting {
-		what, stops = "this machine", " Every CYFR it serves stops until the update ends."
-	}
-	question := fmt.Sprintf("Update %s?%s (yes/no)", what, stops)
+	question := "Update this CYFR? (yes/no)"
 	if edits != "" {
 		fmt.Fprint(u.out, edits)
-		question = fmt.Sprintf("Replace docker-compose.yml with release %s's and update %s?%s (yes/no)", u.version, what, stops)
+		question = fmt.Sprintf("Replace docker-compose.yml with release %s's and update this CYFR? (yes/no)", u.version)
 	}
 	if err := u.refuseUnasked(yes, edits); err != nil {
 		return true, err
@@ -1243,14 +1195,11 @@ type composePlan struct {
 	// repository as written once (pinRelease).
 	release []byte
 	pulls   []string
-	// enterprise is a hosting machine's: its cyfr lines run the enterprise
-	// image (cyfrRepository).
-	enterprise bool
 }
 
 // planCompose reads the person's compose file and refuses one that lacks
 // the bundled stack (stackLacks) before any docker call.
-func planCompose(path string, m *release.Manifest, ver string, enterprise bool, closing string) (*composePlan, error) {
+func planCompose(path string, m *release.Manifest, ver, closing string) (*composePlan, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("cyfr update could not read %s (%v); %s. Run 'cyfr up --force' to lay it down again (.env is kept) and start CYFR", path, err, closing)
@@ -1269,8 +1218,8 @@ func planCompose(path string, m *release.Manifest, ver string, enterprise bool, 
 	if lacks := stackLacks(services); len(lacks) > 0 {
 		return nil, fmt.Errorf("docker-compose.yml lacks the bundled stack's %s, so this project predates the stack; %s.\nRun 'cyfr up --force' to lay docker-compose.yml down again (.env is kept) and start CYFR, then 'cyfr update' again.", strings.Join(lacks, " and "), closing)
 	}
-	plan := &composePlan{path: path, original: data, enterprise: enterprise}
-	plan.managed, plan.overrides, _ = imageLines(services, m, ver, enterprise)
+	plan := &composePlan{path: path, original: data}
+	plan.managed, plan.overrides, _ = imageLines(services, m, ver)
 	return plan, nil
 }
 
@@ -1278,11 +1227,8 @@ func planCompose(path string, m *release.Manifest, ver string, enterprise bool, 
 // value the release pins it to, cyfr and cyfr-locus at the version and the
 // manifest's digest, the bundled Caddy and Tailscale at their own tags and
 // the digest; every other line an override; and the managed images to
-// pull, each repository once, by the manifest's digest. A line naming the
-// ordinary or the enterprise cyfr image is pinned to the one the machine
-// runs (cyfrRepository), so a hosting machine's cyfr and link services run
-// the enterprise image and an ordinary machine's the ordinary one.
-func imageLines(services *yaml.Node, m *release.Manifest, ver string, enterprise bool) (managed, overrides []imageLine, pulls []string) {
+// pull, each repository once, by the manifest's digest.
+func imageLines(services *yaml.Node, m *release.Manifest, ver string) (managed, overrides []imageLine, pulls []string) {
 	for i := 0; i+1 < len(services.Content); i += 2 {
 		name, svc := services.Content[i].Value, services.Content[i+1]
 		node := serviceImage(svc, 0)
@@ -1300,11 +1246,7 @@ func imageLines(services *yaml.Node, m *release.Manifest, ver string, enterprise
 			overrides = append(overrides, line)
 			continue
 		}
-		pinned := line.repository
-		if repo == release.RepoCyfr || repo == release.RepoCyfrEnterprise {
-			pinned = cyfrRepository(enterprise)
-		}
-		want, _ := m.Digest(normalizeRepository(pinned))
+		want, _ := m.Digest(repo)
 		switch repo {
 		case release.RepoCaddy, release.RepoTailscale:
 			line.replacement = line.repository
@@ -1313,10 +1255,10 @@ func imageLines(services *yaml.Node, m *release.Manifest, ver string, enterprise
 			}
 			line.replacement += "@" + want
 		default:
-			line.replacement = pinned + ":" + ver + "@" + want
+			line.replacement = line.repository + ":" + ver + "@" + want
 		}
 		managed = append(managed, line)
-		if pull := pinned + "@" + want; !slices.Contains(pulls, pull) {
+		if pull := line.repository + "@" + want; !slices.Contains(pulls, pull) {
 			pulls = append(pulls, pull)
 		}
 	}
@@ -1326,7 +1268,7 @@ func imageLines(services *yaml.Node, m *release.Manifest, ver string, enterprise
 // pinRelease answers the release's docker-compose.yml with every managed
 // image line rewritten in place to the value imageLines pins it to, every
 // other byte as the release ships it, and the images to pull.
-func pinRelease(data []byte, m *release.Manifest, ver string, enterprise bool) ([]byte, []string, error) {
+func pinRelease(data []byte, m *release.Manifest, ver string) ([]byte, []string, error) {
 	var root yaml.Node
 	if err := yaml.Unmarshal(data, &root); err != nil {
 		return nil, nil, err
@@ -1338,7 +1280,7 @@ func pinRelease(data []byte, m *release.Manifest, ver string, enterprise bool) (
 	if services == nil || services.Kind != yaml.MappingNode {
 		return nil, nil, errors.New("it has no services")
 	}
-	managed, _, pulls := imageLines(services, m, ver, enterprise)
+	managed, _, pulls := imageLines(services, m, ver)
 	type edit struct {
 		start, end int
 		text       string
@@ -1397,7 +1339,7 @@ func (p *composePlan) homeRelease() string {
 func sharedRelease(images iter.Seq2[string, string]) string {
 	found := ""
 	for repository, tag := range images {
-		if repo := normalizeRepository(repository); repo != release.RepoCyfr && repo != release.RepoCyfrEnterprise {
+		if normalizeRepository(repository) != release.RepoCyfr {
 			continue
 		}
 		if !release.IsVersion(tag) || found != "" && tag != found {
@@ -1408,8 +1350,6 @@ func sharedRelease(images iter.Seq2[string, string]) string {
 	return found
 }
 
-// cyfrImage answers the cyfr service's image as written, or the first
-// managed line's when no service is named cyfr.
 // serviceImage answers the image line of service as written, managed or
 // an override, "" when the compose file names none.
 func (p *composePlan) serviceImage(service string) string {
@@ -1421,6 +1361,8 @@ func (p *composePlan) serviceImage(service string) string {
 	return ""
 }
 
+// cyfrImage answers CYFR's own service's image as written, or the first
+// managed line's when no service has its name.
 func (p *composePlan) cyfrImage() string {
 	for _, line := range p.managed {
 		if line.service == access.CyfrService {
@@ -1666,28 +1608,6 @@ func (u *updater) dockerOutput(ctx context.Context, args ...string) (string, err
 	return string(res.Stdout), callFailure(u.redactor(), res, err)
 }
 
-// configOutput runs `docker compose config` (full, its whole argument
-// list) as dockerOutput does, but holds the keys to the data that the
-// configuration gives cyfr before anything of the read is echoed: Compose
-// can supply them from outside .env, which the redactor reads, and its own
-// warnings can quote them. A read that yields no configuration has nothing
-// to hold, and its stderr is redacted with what .env gives.
-func (u *updater) configOutput(ctx context.Context, full ...string) (string, error) {
-	res, err := u.engine.Docker().Run(ctx, access.Call{Args: full, Deadline: callDeadline(ctx)})
-	var config composeConfig
-	if json.Unmarshal(res.Stdout, &config) == nil {
-		for _, name := range serviceSecrets {
-			if v := config.Services[access.CyfrService].Environment[name]; v != nil && strings.TrimSpace(*v) != "" {
-				u.redactor().Hold(*v)
-			}
-		}
-	}
-	if len(res.Stderr) > 0 {
-		io.WriteString(u.errOut, u.redactor().Text(string(res.Stderr)))
-	}
-	return string(res.Stdout), callFailure(u.redactor(), res, err)
-}
-
 // composeOutput runs the compose command args under the update's head as
 // dockerOutput does.
 func (u *updater) composeOutput(ctx context.Context, args ...string) (string, error) {
@@ -1741,50 +1661,18 @@ func (u *updater) detached(timeout time.Duration) (context.Context, context.Canc
 
 // ---- preflight ----------------------------------------------------------------
 
-// stackConfig is what the snapshot needs from cyfr's effective environment.
+// stackConfig is what a snapshot reads of the stack's configuration and a
+// restore writes by it (readStack).
 type stackConfig struct {
-	// image is the image the cyfr service runs and mounts every mount of
-	// the service as resolved, through which a snapshot reads the storage
-	// as the server sees it (readThroughStack): dbPath is the SQLite
-	// database's container path, dbReal that path with its links
-	// resolved (placeDatabase), dataPath the storage root's; state are
-	// the container paths at which the mounts show the access engine's
-	// state, which no snapshot holds.
-	image                    string
-	mounts                   []composeMount
-	dbPath, dbReal, dataPath string
-	state                    []string
-	storage                  string // local | s3
-	// hostState is the host's state's container path on S3 storage,
-	// <data path>/host, a part of the snapshot of its own (readFolder);
-	// empty on local storage, whose storage root holds it.
-	hostState string
-	// enterprise is a hosting machine's configuration: .env's
-	// release.EnterpriseVar is `on` (enterpriseMachine), the one source of
-	// the machine's kind, which no container reads. Its CYFRs lie under the
-	// storage root, each its own file, keyring and storage (cyfrs/<id>/),
-	// so it has no single database (dbPath and dbReal are empty) and no
-	// keyring of its own (keyring is empty).
-	enterprise bool
-	// cyfrs is an enterprise machine's CYFRs' container path on S3
-	// storage, <data path>/cyfrs, each CYFR's file and secrets, a part of
-	// the snapshot of its own; empty elsewhere, where the storage root
-	// holds it or there is none.
-	cyfrs string
-	// keyring is the snapshot's keyring file, dotenv lines; empty on an
-	// enterprise machine.
-	keyring string
+	// image is Locus's, whose programs read and write CYFR's folders
+	// (runStack) at mounts, data/ alone: dataPath is where a container has
+	// it, and dbPath the home's database there.
+	image            string
+	mounts           []composeMount
+	dataPath, dbPath string
 	// kept is the Locus service's kept-homes mount, nil where the
 	// configuration runs no Locus service (snapshot_homes.go).
 	kept *keptHomes
-}
-
-// storageMount is one bind making up the storage root: rel is where it
-// sits under the root (empty for the root itself), and host its resolved
-// host path.
-type storageMount struct {
-	rel  string
-	host string
 }
 
 // composeConfig is the part of `docker compose config --format json` the
@@ -1808,9 +1696,8 @@ type composeSource struct {
 
 // resolve answers mounts as docker mounts them: a named volume by its
 // name in the engine, an anonymous one as an empty tmpfs over its place,
-// a secret or a config from a file as a bind of that file. A secret or a config compose makes from no file is left out: no
-// snapshot reads it, since no SQLite database or storage root lies on
-// anything but a bind (readConfig).
+// a secret or a config from a file as a bind of that file. A secret or a
+// config compose makes from no file is left out.
 func (config composeConfig) resolve(mounts []composeMount) []composeMount {
 	var out []composeMount
 	for _, m := range mounts {
@@ -1851,10 +1738,9 @@ type composeService struct {
 	Environment map[string]*string `json:"environment"`
 	Volumes     []composeMount     `json:"volumes"`
 	// Tmpfs is a path or a list of them, each with its options after `:`.
-	Tmpfs       json.RawMessage `json:"tmpfs"`
-	Secrets     []composeFile   `json:"secrets"`
-	Configs     []composeFile   `json:"configs"`
-	VolumesFrom []string        `json:"volumes_from"`
+	Tmpfs   json.RawMessage `json:"tmpfs"`
+	Secrets []composeFile   `json:"secrets"`
+	Configs []composeFile   `json:"configs"`
 }
 
 // composeMount is one mount into a service's filesystem.
@@ -1873,8 +1759,7 @@ type composeFile struct {
 // mounts answers every mount compose makes into svc: its volumes of every
 // type, its tmpfs paths, and its secrets and configs at their targets.
 // Another service's volumes (volumes_from) are not among them, since what
-// those put where is not in the configuration: each caller refuses them
-// first.
+// those put where is not in the configuration.
 func (svc composeService) mounts() ([]composeMount, error) {
 	mounts := slices.Clone(svc.Volumes)
 	var tmpfs []string
@@ -1883,7 +1768,7 @@ func (svc composeService) mounts() ([]composeMount, error) {
 		if err := json.Unmarshal(svc.Tmpfs, &one); err == nil {
 			tmpfs = []string{one}
 		} else if err := json.Unmarshal(svc.Tmpfs, &tmpfs); err != nil {
-			return nil, errors.New("the cyfr service's tmpfs did not read")
+			return nil, errors.New("a service's tmpfs did not read")
 		}
 	}
 	for _, entry := range tmpfs {
@@ -1906,14 +1791,6 @@ func (svc composeService) mounts() ([]composeMount, error) {
 	}
 	return mounts, nil
 }
-
-// keyringVar is the setting holding the keys to a CYFR's data, which the
-// snapshot's keyring file carries.
-const keyringVar = "CYFR_CRYPTO_KEYRING"
-
-// s3OutsideSnapshot is the stated limit of a snapshot of a cell whose store
-// is S3.
-const s3OutsideSnapshot = "The object store (S3) is outside the snapshot; it relies on the bucket's own versioning."
 
 // serviceSetting answers a service's environment setting, trimmed; empty
 // when unset.
@@ -1960,34 +1837,6 @@ func holdingMount(mounts []composeMount, p string) (composeMount, string, bool) 
 	return held, under, best >= 0 && bind
 }
 
-// nestedMount is a mount whose target lies under a container path, rel
-// being where under it.
-type nestedMount struct {
-	rel   string
-	mount composeMount
-}
-
-// mountsUnder answers every mount whose target lies strictly under the
-// container path root, in the configuration's order.
-func mountsUnder(mounts []composeMount, root string) []nestedMount {
-	var nested []nestedMount
-	for _, v := range mounts {
-		rel, ok := strings.CutPrefix(path.Clean(v.Target), strings.TrimSuffix(root, "/")+"/")
-		if ok && rel != "" {
-			nested = append(nested, nestedMount{rel: rel, mount: v})
-		}
-	}
-	return nested
-}
-
-// sortByDepth orders storage mounts shallower before deeper, keeping the
-// order of mounts of one depth.
-func sortByDepth(mounts []storageMount) {
-	slices.SortStableFunc(mounts, func(a, b storageMount) int {
-		return strings.Count(a.rel, "/") - strings.Count(b.rel, "/")
-	})
-}
-
 // pull fetches every managed image by the manifest's digest before
 // anything stops: a failure leaves the deployment as it was. Docker's
 // output reaches the person through the redactor, never the terminal
@@ -2032,7 +1881,7 @@ func (u *updater) fetchScaffold() error {
 	if !ok {
 		return fmt.Errorf("Release %s's scaffold carries no docker-compose.yml; the running stack was not touched, and %s", u.version, u.composeAsRead())
 	}
-	pinned, pulls, err := pinRelease(compose, u.manifest, u.version, u.compose.enterprise)
+	pinned, pulls, err := pinRelease(compose, u.manifest, u.version)
 	if err != nil {
 		return fmt.Errorf("Release %s's docker-compose.yml could not be pinned to its manifest (%v); the running stack was not touched, and %s", u.version, err, u.composeAsRead())
 	}
@@ -2046,7 +1895,7 @@ func (u *updater) writeScaffold() error {
 	if err := u.scaffold.Write(true); err != nil {
 		return fmt.Errorf("Writing the scaffold files failed (%v)", err)
 	}
-	shipped := slices.Clone(scaffold.Guides)
+	var shipped []string
 	for _, folder := range scaffold.Folders {
 		shipped = append(shipped, folder+"/")
 	}
@@ -2186,8 +2035,8 @@ func envNames(example []byte) map[string]bool {
 // line may still name.
 //
 //   - A setting the old .env.example declared, set or commented, that the
-//     new one no longer declares is removed, since the new server refuses
-//     to boot on a name it does not read; a name the old .env.example never
+//     new one no longer declares is removed, since a start refuses a name
+//     nothing reads (access.PlaceHome); a name the old .env.example never
 //     shipped is the person's, kept whatever its value.
 //   - A line holding exactly the value the old .env.example shipped, where
 //     the new one ships another, is the release's and takes the new value;
@@ -2555,7 +2404,7 @@ func (u *updater) revertScaffold(reason error) error {
 // --force, which brings no manifest. A cyfr that runs
 // is asked itself, whatever image, the one docker-compose.yml names, says.
 // With none running, nothing is read where there is no database yet
-// (noDatabase), or where image is this cyfr's own release's or none: those are
+// (neverBooted), or where image is this cyfr's own release's or none: those are
 // an install and a repair to finish. Every other start leaves the refusal to the
 // release's own boot, which changes nothing in the database.
 //
@@ -2565,15 +2414,14 @@ func (u *updater) revertScaffold(reason error) error {
 // refused update changes nothing at all, and the read itself is made so
 // it changes nothing: plain docker calls outside the engine, finding the
 // running cyfr by its compose labels, or, while it is stopped, a one-off
-// container of its image that mounts nothing, skips the entrypoint's
-// seeding and ownership steps, has no network and never pulls.
+// container of its image that mounts nothing, has no network and never
+// pulls.
 //
-// The fingerprint read is the code's, not the one the database records:
-// the two are one because a cyfr boots only on a database its own schema
-// built (Arca.SchemaFingerprint.verify!/0 at every boot). They differ only
-// for a CYFR whose image already does not boot on its database, which an
-// update cannot make worse: its start fails, and stopAfterSwitch prints
-// the boot's FATAL line.
+// The fingerprint read is the program's, not one the database records: the
+// two are one because cyfrd opens only a database its own schema built
+// (crates/arca, at every opening). They differ only for a CYFR whose image
+// already does not open its database, which an update cannot make worse: its
+// start fails, and stopAfterSwitch prints what the program ended with.
 func (u *updater) readSchema(image string) error {
 	_, named, _ := splitImageReference(image)
 	ctx, cancel := context.WithTimeout(u.ctx, composeRunTimeout)
@@ -2689,7 +2537,7 @@ var schemaDocker = func(ctx context.Context, env []string, args ...string) (stri
 	return stdout.String(), nil
 }
 
-// schemaFingerprint is a schema fingerprint as Arca records it.
+// schemaFingerprint is a schema fingerprint as `cyfrd admin schema` prints it.
 var schemaFingerprint = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // shortFingerprint shortens a schema fingerprint to its first 12 hex
@@ -2702,13 +2550,12 @@ func shortFingerprint(fingerprint string) string {
 }
 
 // rosterSlot is one live slot as the roster and the offline read answer it:
-// Instance is the CYFR whose file it holds (Cyfr.Release.holders/0).
+// Instance is the CYFR whose file it holds.
 type rosterSlot struct {
-	Instance   string  `json:"instance"`
-	Node       string  `json:"node"`
-	Owner      *string `json:"owner"`
-	Release    string  `json:"release"`
-	LeaseUntil string  `json:"lease_until"`
+	Instance string  `json:"instance"`
+	Node     string  `json:"node"`
+	Owner    *string `json:"owner"`
+	Release  string  `json:"release"`
 }
 
 // markedLine answers the payload of the one line of output starting with
@@ -2777,9 +2624,8 @@ func (u *updater) readRoster() error {
 
 // listRunning reads the stack's running services into u.running under the
 // stack's own selection: the head and every profile of its own the compose
-// file set declares (ownServices), since a compose file an older release
-// left may run services under a profile .env's head does not name. The
-// running services of its own are beside, and their profiles are own.
+// file set declares (ownServices), since a service the person added may run
+// under a profile .env's head does not name. The running services of its own are beside, and their profiles are own.
 func (u *updater) listRunning(ctx context.Context) error {
 	apart, wide, err := u.ownServices(ctx)
 	if err != nil {
@@ -2810,8 +2656,8 @@ func (u *updater) listRunning(ctx context.Context) error {
 
 // ownServices answers, by name, the services of the stack's compose file
 // set that run only under profiles of its own, which no browser address
-// kind selects (DeclaredProfiles), as an older release ran its builds under
-// one: none of them starts under .env's head. Each maps to those of its
+// kind selects (DeclaredProfiles), as one the person added may be: none of
+// them starts under .env's head. Each maps to those of its
 // profiles; wide are every such profile the file set declares.
 func (u *updater) ownServices(ctx context.Context) (apart map[string][]string, wide []string, err error) {
 	declared, err := u.engine.DeclaredProfiles(ctx)
@@ -2828,7 +2674,7 @@ func (u *updater) ownServices(ctx context.Context) (apart map[string][]string, w
 	if err != nil {
 		return nil, nil, fmt.Errorf("docker compose could not read the stack's configuration (%v)", engineFailure(err))
 	}
-	raw, err := u.configOutput(ctx, args...)
+	raw, err := u.dockerOutput(ctx, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("docker compose could not read the stack's configuration (%v)", err)
 	}
@@ -3089,8 +2935,8 @@ func (u *updater) switchCompose() error {
 
 // up starts the switched stack through the one start path every cyfr
 // start takes (access.Engine.Start): the stack checked, a tailnet node
-// validated before Serve opens, and cyfr's health awaited, the image's
-// health check being its readiness. The update is done only when every
+// validated before Serve opens, and CYFR's own word that it is open awaited
+// (cyfrd admin roster). The update is done only when every
 // service of the stack it started is up as well (waitStack).
 func (u *updater) up() error {
 	fmt.Fprintf(u.out, "Starting release %s...\n", u.version)
@@ -3123,7 +2969,7 @@ func (u *updater) waitStack() error {
 	listed := ""
 	args, err := u.composeArgs(call, "config", "--services")
 	if err == nil {
-		listed, err = u.configOutput(call, args...)
+		listed, err = u.dockerOutput(call, args...)
 	}
 	cancelCall()
 	services := strings.Fields(listed)
@@ -3218,7 +3064,7 @@ func readContainers(raw string) ([]stackContainer, error) {
 
 // start starts the stack as .env and the compose file hold it, through the
 // one start path (access.Engine.StartWithin), cause naming the command,
-// waiting startHealth for cyfr's health, then the services beside the
+// waiting startHealth for CYFR's health, then the services beside the
 // head's under the stack's own selection, those alone: none they depend on
 // starts, so nothing that did not run before the stop runs after it. The
 // head the start read is the update's from then on, so what is waited for
@@ -3384,12 +3230,7 @@ func restoreCommand(snapshot string) string {
 // that CYFR runs.
 func (u *updater) report() {
 	fmt.Fprintf(u.out, "\nUpdated to release %s.\n", u.version)
-	undoes := "That undoes everything done since"
-	if u.config.storage == "s3" {
-		// s3OutsideSnapshot: the bucket is no part of the copy.
-		undoes = "That undoes what was done on this computer since, while newer objects stay in your bucket"
-	}
-	fmt.Fprintf(u.out, "To go back to release %s, restore the copy this update took. %s, and everyone signs in and enters their Vault's credentials again:\n  %s\n", u.oldRelease, undoes, restoreCommand(u.snapshot))
+	fmt.Fprintf(u.out, "To go back to release %s, restore the copy this update took. That undoes everything done since, and everyone signs in and enters their Vault's credentials again:\n  %s\n", u.oldRelease, restoreCommand(u.snapshot))
 	if held := copiesHeld(filepath.Dir(u.snapshot)); held != "" {
 		fmt.Fprintln(u.out, held)
 	}

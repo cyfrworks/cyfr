@@ -118,7 +118,7 @@ type Terms struct {
 
 // ReadTerms reads the terms p's URL serves, as the registry answers them:
 // {name, title, content_markdown}, the account pages' own reading
-// (apps/cyfr/assets/account/network.js).
+// (web/account/src/network.js).
 func ReadTerms(ctx context.Context, client *http.Client, p Policy) (Terms, error) {
 	status, body, err := call(ctx, client, http.MethodGet, p.URL, nil)
 	if err != nil {

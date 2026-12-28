@@ -3,7 +3,7 @@
 
 // Package desktop is the cyfr side of the CYFR app: the private messages
 // between the app's main process and the cyfr program it starts
-// (tests/fixtures/desktop-process.json), and the service that program runs,
+// (contracts/vectors/desktop-process.json), and the service that program runs,
 // the chooser pages and the device's pages on literal loopback.
 package desktop
 
@@ -98,8 +98,7 @@ const (
 const (
 	// Store is main's first message to the CYFR app's cyfr, which says
 	// ready only once it has it: key is the wrapping key the system's key
-	// store keeps for this person (Electron's safeStorage), absent where the
-	// app uses none.
+	// store keeps for this person, absent where the app uses none.
 	TypeStore     = "store"
 	TypeHomeReady = "home-ready"
 	TypeLock      = "lock"

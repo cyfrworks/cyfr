@@ -165,7 +165,7 @@ func TestLock_ThePageAtTheHideIsTheLockPage(t *testing.T) {
 			return b
 		}},
 		{"a passkey request drawn", PagePasskey, func(t *testing.T) *box {
-			_, b, _, _ := passkeyDrawn(t, func(*Config) {}, true)
+			_, b, _ := deviceDrawn(t, func(*Config) {}, true)
 			return b
 		}},
 	} {

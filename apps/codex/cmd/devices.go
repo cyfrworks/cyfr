@@ -79,7 +79,7 @@ func deviceEdits(values, want map[string]string) map[string]string {
 	return set
 }
 
-// newDevices are the device settings init gives the .env of a project it
+// newDevices are the device settings the first run gives the .env of a project it
 // makes: this machine's, unless Docker holds volumes of the project's
 // name, which an earlier CYFR in this folder left and a person's data
 // outlives (cyfr uninstall keeps them), or cannot say whether it does:
@@ -100,7 +100,7 @@ func newDevices(ctx context.Context, project string) map[string]string {
 
 // projectVolumes is whether Docker holds volumes of the compose project, as
 // compose labels them, asked through the engine's runner. A Docker not
-// installed, as init may not have installed it yet, holds none.
+// installed, as the first run may not have installed it yet, holds none.
 func projectVolumes(ctx context.Context, project string) (bool, error) {
 	dir, err := filepath.Abs(".")
 	if err != nil {

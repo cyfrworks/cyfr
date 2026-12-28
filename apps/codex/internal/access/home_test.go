@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//go:build cyfr_v2
-
 package access
 
 import (
-	"bytes"
 	"encoding/base64"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cyfr/codex/internal/repotest"
 )
 
 // The keys a test's home has beside its tunnel's.
@@ -22,26 +21,11 @@ const (
 	testBackends = "0909090909090909090909090909090909090909090909090909090909090909"
 )
 
-// shippedStack is the compose file a home of a test has, as a first run
-// writes it (scripts/v2/release/scaffold.sh): Locus is part of every CYFR.
-func shippedStack(t testing.TB) []byte {
-	t.Helper()
-	stack := repoFile(t, "deploy/v2/docker-compose.yml")
-	always := bytes.ReplaceAll(stack, []byte("    profiles: [\"locus\"]\n"), nil)
-	if bytes.Equal(stack, always) {
-		t.Fatal("deploy/v2/docker-compose.yml has no locus profile to take away")
-	}
-	const unnamed = "${CYFRD_IMAGE:?names the image, which docker build -f Dockerfile.cyfrd makes}"
-	if !bytes.Contains(always, []byte(unnamed)) {
-		t.Fatalf("deploy/v2/docker-compose.yml has no %s", unnamed)
-	}
-	return bytes.ReplaceAll(always, []byte(unnamed), []byte("ghcr.io/cyfrworks/cyfr:latest"))
-}
-
-// shippedEnv is its .env, with the keys a first run mints.
+// shippedEnv is the .env a home of a test has, beside the stack's file
+// (repotest.Stack), with the keys a first run mints.
 func shippedEnv(t testing.TB) []byte {
 	t.Helper()
-	env := string(withLink(repoFile(t, "deploy/v2/.env.example")))
+	env := string(withLink(repotest.File(t, ".env.example")))
 	for name, value := range map[string]string{
 		InstanceVar: testInstance, "CYFR_LINK_SECRET": testSecret,
 		runtimeVar: testRoot, buildsVar: testBuilds, backendsVar: testBackends,
@@ -58,7 +42,7 @@ func shippedEnv(t testing.TB) []byte {
 // baseStack are the services every kind runs.
 var baseStack = []string{"cyfrd", "locus", "locus-guard", "teller"}
 
-// placed is what a fake Docker keeps for this build's CYFR alone: the
+// placed is what a fake Docker keeps of what CYFR is started with: the
 // description and the policy last written, and whether a database is there.
 type placed struct {
 	Description, Policy string
@@ -94,7 +78,7 @@ func (f *fakeDocker) runs(c *fakeCall) (fakeAnswer, bool) {
 // asks answers what cyfrd is asked in its container: it is open where its
 // health is said to be good.
 func (f *fakeDocker) asks(ct *fakeContainer, command []string) (fakeAnswer, bool) {
-	if ct.Service != cyfrService || len(command) == 0 || command[0] != Cyfrd {
+	if ct.Service != CyfrService || len(command) == 0 || command[0] != Cyfrd {
 		return fakeAnswer{}, false
 	}
 	state := "opening"

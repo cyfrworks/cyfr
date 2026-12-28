@@ -19,6 +19,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cyfr/codex/internal/link"
 )
 
 // realProject writes files into a new project directory dir, which may
@@ -112,7 +114,7 @@ func TestRealComposeConversionDiagnosticCarriesNoEnvValue(t *testing.T) {
 	if err == nil {
 		t.Fatal("invalid cpus unexpectedly passed")
 	}
-	if text := said(err); strings.Contains(text, secret) || !strings.Contains(text, "it refused the value of services["+cyfrService+"].deploy.resources.limits.cpus") {
+	if text := said(err); strings.Contains(text, secret) || !strings.Contains(text, "it refused the value of services["+CyfrService+"].deploy.resources.limits.cpus") {
 		t.Fatalf("Docker diagnostic disclosed .env secret: %v", text)
 	}
 }
@@ -127,8 +129,8 @@ type leakCheck struct {
 	// boot are the tokens of the boot's own settings that are not head
 	// keys (CYFR_BIND_ADDRESS, CYFR_PROXY_*, CYFR_TRUSTED_PROXY_*): an
 	// invalid one fills access_setting_invalid's value slot under the
-	// cross-language boot-refusal contract (Prima.Refusal, the ResolveBoot
-	// vectors of access.json), so raw does not check them; they are
+	// boot-refusal contract (the boot vectors of access.json), so raw does
+	// not check them; they are
 	// redacted at the engine's boundary, which out checks.
 	boot []string
 }
@@ -388,7 +390,7 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 	})
 	t.Run("an env file a value names", func(t *testing.T) {
 		e, l := home(t, map[string]string{
-			"compose.override.yml": "services:\n  " + cyfrService + ":\n    env_file:\n      - ${SECRET_ENV_FILE}\n",
+			"compose.override.yml": "services:\n  " + CyfrService + ":\n    env_file:\n      - ${SECRET_ENV_FILE}\n",
 			"envfile-" + fileTok:   "DATABASE_URL=\"postgres://alice:no such service: " + insideTok + "@db/cyfr\n",
 		})
 		reads(e, l)
@@ -399,9 +401,9 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 		settle(e, l)
 	})
 	t.Run("a value compose refuses at services[..]", func(t *testing.T) {
-		e, l := home(t, map[string]string{"compose.override.yml": "services:\n  " + cyfrService + ":\n    deploy:\n      resources:\n        limits:\n          cpus: ${SECRET_CPU}\n"})
+		e, l := home(t, map[string]string{"compose.override.yml": "services:\n  " + CyfrService + ":\n    deploy:\n      resources:\n        limits:\n          cpus: ${SECRET_CPU}\n"})
 		reads(e, l)
-		if err := e.CheckStack(bg); err == nil || !strings.Contains(err.Error(), "it refused the value of services["+cyfrService+"].deploy.resources.limits.cpus") {
+		if err := e.CheckStack(bg); err == nil || !strings.Contains(err.Error(), "it refused the value of services["+CyfrService+"].deploy.resources.limits.cpus") {
 			t.Errorf("CheckStack answered %v", err)
 		}
 		operate(e, l, "Start", func() (Receipt, error) { return e.doStart(bg, "up", HealthDeadline) })
@@ -426,7 +428,7 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 		settle(e, l)
 	})
 	t.Run("an image compose cannot find", func(t *testing.T) {
-		e, l := home(t, map[string]string{"compose.override.yml": "services:\n  " + cyfrService + ":\n    image: ${SECRET_IMAGE}\n    pull_policy: never\n"})
+		e, l := home(t, map[string]string{"compose.override.yml": "services:\n  " + CyfrService + ":\n    image: ${SECRET_IMAGE}\n    pull_policy: never\n"})
 		reads(e, l)
 		rc := operate(e, l, "Start", func() (Receipt, error) { return e.doStart(bg, "up", HealthDeadline) })
 		if rc.Outcome != "failed" {
@@ -499,7 +501,7 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 		tok := token()
 		e, l := home(t, map[string]string{".env": string(env) + "CYFR_TRUSTED_PROXY_HOPS=sec-" + tok + "\n"})
 		// Before the last pass the boot refusal holds the value, as the
-		// cross-language contract has it; past the boundary it is
+		// contract has it; past the boundary it is
 		// redacted (leakCheck.boot).
 		l.boot = []string{tok}
 		reads(e, l)
@@ -523,5 +525,29 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 			}
 			settle(e, l)
 		})
+	}
+}
+
+// unplanted are the settings of .env.example, beside those the boot reads,
+// that hold no secret by design: the tunnel key's public half, and what is
+// said as it is where it is a path or a port (plainSettings), and refused
+// where it is none (refusedSettings).
+var unplanted = []string{link.PublicVar, HTTPPortVar, HTTPSPortVar, RootsVar}
+
+// leastPlanted is how many settings of .env.example a secret is planted in, at
+// the least.
+const leastPlanted = 15
+
+// refusedSettings are lines of .env that hold text where no home can be
+// described by it, by what is wrong: each is refused before compose is asked
+// or by what the home is described by, and says none of it.
+func refusedSettings(text string) map[string]string {
+	return map[string]string{
+		"a port that is none":            HTTPPortVar + "=" + text + "\n",
+		"certificates that are no file":  RootsVar + "=" + text + "\n",
+		"a range of private hosts":       privateVar + "=" + text + "/8\n",
+		"a link's secret that is no key": "CYFR_LINK=on\n" + link.SecretVar + "=" + text + "\n",
+		"a keyring":                      KeyringVar + "=" + text + "\n",
+		"a setting nothing reads":        "CYFR_SETUP_TOKEN=" + text + "\n",
 	}
 }

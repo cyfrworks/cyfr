@@ -186,7 +186,7 @@ func newDesktopService(ctx context.Context, device, folder string, tell func(des
 					work.End()
 				}
 			}()
-			l, err := readLocal(work, project, "the CYFR app")
+			l, err := readLocal(work, project)
 			if err != nil {
 				return desktop.Local{}, engineFailure(err)
 			}

@@ -256,16 +256,15 @@ func confirmDrawn(t *testing.T, edit func(*Config), draw bool) (*fakeHome, *box,
 	return home, b, p
 }
 
-func passkeyDrawn(t *testing.T, edit func(*Config), draw bool) (*fakeHome, *box, string, account.Key) {
+func deviceDrawn(t *testing.T, edit func(*Config), draw bool) (*fakeHome, *box, string) {
 	home, b, p := opened(t, edit)
-	key := newPasskey(t)
 	home.mu.Lock()
-	home.waiting[waitingRef] = waitingPasskey(waitingRef, key)
+	home.waiting[waitingRef] = waitingDevice(waitingRef)
 	home.mu.Unlock()
 	if draw {
 		b.do(http.MethodGet, "/passkey?ref="+waitingRef, "", nil)
 	}
-	return home, b, p, key
+	return home, b, p
 }
 
 func handlerCases() []handlerCase {
@@ -298,11 +297,11 @@ func handlerCases() []handlerCase {
 			return scene{b: b, home: home, query: "?ref=cnr_none"}
 		}},
 		{"GET /passkey", "", anAction, func(t *testing.T, e func(*Config)) scene {
-			home, b, _, _ := passkeyDrawn(t, e, false)
+			home, b, _ := deviceDrawn(t, e, false)
 			return scene{b: b, home: home, query: "?ref=" + waitingRef}
 		}},
 		{"GET /passkey", "drawn again, gone", anAction, func(t *testing.T, e func(*Config)) scene {
-			home, b, _, _ := passkeyDrawn(t, e, true)
+			home, b, _ := deviceDrawn(t, e, true)
 			home.mu.Lock()
 			clear(home.waiting)
 			home.mu.Unlock()
@@ -539,19 +538,19 @@ func handlerCases() []handlerCase {
 			return scene{b: b, home: home, fields: url.Values{"ref": {confirmRef}, "decision": {"cancel"}}}
 		}},
 		{"POST /passkey/decide", "approve", anAction, func(t *testing.T, e func(*Config)) scene {
-			home, b, p, key := passkeyDrawn(t, e, true)
-			return scene{b: b, home: home, fields: url.Values{"ref": {waitingRef}, "key": {approvalDigest(waitingRef, key)}, "decision": {"approve"}, "secret": {p}}}
+			home, b, p := deviceDrawn(t, e, true)
+			return scene{b: b, home: home, fields: url.Values{"ref": {waitingRef}, "key": {approvalDigest(waitingRef)}, "decision": {"approve"}, "secret": {p}}}
 		}},
 		{"POST /passkey/decide", "approve, the request gone", anAction, func(t *testing.T, e func(*Config)) scene {
-			home, b, p, key := passkeyDrawn(t, e, true)
+			home, b, p := deviceDrawn(t, e, true)
 			home.mu.Lock()
 			clear(home.waiting)
 			home.mu.Unlock()
-			return scene{b: b, home: home, fields: url.Values{"ref": {waitingRef}, "key": {approvalDigest(waitingRef, key)}, "decision": {"approve"}, "secret": {p}}}
+			return scene{b: b, home: home, fields: url.Values{"ref": {waitingRef}, "key": {approvalDigest(waitingRef)}, "decision": {"approve"}, "secret": {p}}}
 		}},
 		{"POST /passkey/decide", "cancel", anAction, func(t *testing.T, e func(*Config)) scene {
-			home, b, _, key := passkeyDrawn(t, e, true)
-			return scene{b: b, home: home, fields: url.Values{"ref": {waitingRef}, "key": {approvalDigest(waitingRef, key)}, "decision": {"cancel"}}}
+			home, b, _ := deviceDrawn(t, e, true)
+			return scene{b: b, home: home, fields: url.Values{"ref": {waitingRef}, "key": {approvalDigest(waitingRef)}, "decision": {"cancel"}}}
 		}},
 	}
 }

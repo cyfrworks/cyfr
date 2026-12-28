@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-// The identity log's protocol and bounds (Prima.Identity).
+// The identity log's protocol and bounds.
 const (
 	Protocol      = "cyfr-identity/v2"
 	maxEntryBytes = 16384
@@ -189,13 +189,6 @@ func Hash(entry map[string]any) (string, error) {
 	return "sha256:" + hex.EncodeToString(sum[:]), nil
 }
 
-// Identifier is the account a genesis makes: per_ and the hex of SHA-256
-// over its JCS bytes.
-func Identifier(genesis map[string]any) (string, error) {
-	h, err := Hash(genesis)
-	return "per_" + strings.TrimPrefix(h, "sha256:"), err
-}
-
 // normal is an entry made by this side read back as one received, its
 // numbers json.Number, so its JCS bytes are the same either way.
 func normal(m map[string]any) map[string]any {
@@ -217,14 +210,6 @@ func UserID(identifier string) ([]byte, bool) {
 	}
 	raw, err := hex.DecodeString(identifier[4:])
 	return raw, err == nil
-}
-
-// IdentifierForUserID is the identifier a passkey's user handle names.
-func IdentifierForUserID(raw []byte) (string, bool) {
-	if len(raw) != 32 {
-		return "", false
-	}
-	return "per_" + hex.EncodeToString(raw), true
 }
 
 var (
@@ -391,7 +376,7 @@ func keyList(v any) ([]Key, bool) {
 }
 
 // Walk verifies a log from its genesis and answers its state, or the
-// index of the first entry refused and why (Prima.Identity.verify_chain).
+// index of the first entry refused and why.
 // Each entry is a decoded JSON map (Decode), so its JCS bytes are the ones
 // its signer signed.
 func Walk(entries []any) (State, error) {
@@ -549,7 +534,7 @@ func readAssertion(v any) (Assertion, bool) {
 
 // VerifyAssertion checks an assertion by the passkey whose point is pub
 // over challenge at the directory whose origin and host are origin and
-// rpID, refusing in Prima.Identity.WebAuthn's order.
+// rpID, refusing in the vectors' order (contracts/vectors/identity.json).
 func VerifyAssertion(a Assertion, pub, challenge []byte, origin, rpID string) error {
 	cv, err := Decode(a.ClientData)
 	client, ok := cv.(map[string]any)

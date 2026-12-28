@@ -44,7 +44,7 @@ func screenProject(t *testing.T) *standIn {
 	// The CYFR app of this cyfr's version is installed, unless a test
 	// says otherwise, so screen on fetches nothing.
 	s.installed, s.app = []string{appPackage}, version.Version
-	for name, body := range map[string]string{"docker-compose.yml": "services: {}\n", ".env": "CYFR_BROWSER=none\nCYFR_PORT=4321\n" + screenToken + testLinkLine} {
+	for name, body := range map[string]string{"docker-compose.yml": "services: {}\n", ".env": "CYFR_BROWSER=none\nCYFR_PORT=4321\n" + testLinkLine} {
 		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -721,8 +721,8 @@ func TestTheQuestionOffersTheScreenOnlyWhereOneIsConnected(t *testing.T) {
 // A start that asks nothing, with no terminal on a CYFR someone is set up
 // on, does not ask systemd of the screen either.
 func TestAStartThatAsksNothingLeavesTheScreenServiceUnasked(t *testing.T) {
-	s := newFirstRunScenario(t)
-	s.answer("logs.out", "booting\n")
+	newFirstRunScenario(t)
+	bootedHere(t)
 	saved := machine.screenService
 	t.Cleanup(func() { machine.screenService = saved })
 	machine.screenService = func() (bool, bool, error) {
@@ -788,8 +788,8 @@ func TestTheScreensAppStartsOnItsFolderAlone(t *testing.T) {
 	}
 }
 
-// No person's command named screen remains: cyfr screen is unknown, and
-// the screen's own two commands, which the CYFR app and the screen's
+// A person's command for the screen is cyfr access screen alone: cyfr screen
+// is unknown, and the screen's own two commands, which the CYFR app and the screen's
 // launcher run, are cyfr internal's, which no help lists.
 func TestTheScreenIsUnderAccessAndItsOwnCommandsAreInternal(t *testing.T) {
 	for _, args := range [][]string{{"screen", "on"}, {"screen", "off"}, {"screen", "shell"}, {"screen", "app", "/home/alice/cyfr"}} {

@@ -12,14 +12,11 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"os"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sigstore/sigstore-go/pkg/root"
-	"gopkg.in/yaml.v3"
 )
 
 func tarGz(t *testing.T, name string, body []byte) []byte {
@@ -238,8 +235,7 @@ func signedPackage(version, goos, goarch string) ([]byte, error) {
 // for amd64 and arm64, the Mac's for Apple silicon alone.
 var installers = [][2]string{{"linux", "amd64"}, {"linux", "arm64"}, {"darwin", "arm64"}, {"windows", "amd64"}, {"windows", "arm64"}}
 
-// The installers are named as desktop/scripts/build.mjs names them, one
-// format for each system.
+// The app's installers have one format for each system.
 func TestPackageNameIsTheBuildsName(t *testing.T) {
 	for _, c := range []struct{ goos, goarch, want string }{
 		{"linux", "amd64", "cyfr-desktop_0.9.0-rc.1_linux_amd64.deb"},
@@ -353,42 +349,5 @@ func TestFetchPackageRefusesAPackageChangedAfterItsSumWasRead(t *testing.T) {
 	r.serve(t)
 	if got, err := FetchPackage(context.Background(), version, "windows", "amd64", sum); got != nil || !errors.Is(err, ErrUnverified) {
 		t.Errorf("FetchPackage = %d bytes, %v; want ErrUnverified and none", len(got), err)
-	}
-}
-
-// The release sums, and attaches, exactly the CYFR app's five installers,
-// each by the name FetchPackage asks for (PackageName).
-func TestTheReleaseShipsTheNamesFetchPackageAsks(t *testing.T) {
-	raw, err := os.ReadFile("../../.goreleaser.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	type files struct {
-		Extra []struct {
-			Glob string `yaml:"glob"`
-		} `yaml:"extra_files"`
-	}
-	var config struct {
-		Checksum files `yaml:"checksum"`
-		Release  files `yaml:"release"`
-	}
-	if err := yaml.Unmarshal(raw, &config); err != nil {
-		t.Fatal(err)
-	}
-	const version = "0.9.0-rc.1"
-	var want []string
-	for _, p := range installers {
-		want = append(want, PackageName(version, p[0], p[1]))
-	}
-	for where, list := range map[string]files{"checksum": config.Checksum, "release": config.Release} {
-		var got []string
-		for _, f := range list.Extra {
-			if name, ok := strings.CutPrefix(f.Glob, "{{ .Env.RELEASE_PACKAGES_DIR }}/"); ok {
-				got = append(got, strings.ReplaceAll(name, "{{ .Version }}", version))
-			}
-		}
-		if !slices.Equal(got, want) {
-			t.Errorf(".goreleaser.yml's %s names the packages %q, want %q", where, got, want)
-		}
 	}
 }

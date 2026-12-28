@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//go:build cyfr_v2
-
 package cmd
 
 import (
@@ -126,7 +124,7 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 		return errors.Join(fmt.Errorf("No link was made: %w", minted), started)
 	}
 	setupMinted = token
-	link, _ := setupLink(address, nil)
+	link, _ := setupLink(address)
 	if address == words.Private && machine.remote() {
 		fmt.Fprintln(out, tunnelled(address))
 		where = " in a browser there"

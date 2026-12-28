@@ -158,7 +158,7 @@ func exitCases() []exitCase {
 			return b
 		})},
 		{name: "a passkey drawn", page: PagePasskey, made: still(func(t *testing.T) *box {
-			_, b, _, _ := passkeyDrawn(t, keep, true)
+			_, b, _ := deviceDrawn(t, keep, true)
 			return b
 		})},
 		{name: "a state nobody listed", page: "unlisted", made: still(func(t *testing.T) *box {

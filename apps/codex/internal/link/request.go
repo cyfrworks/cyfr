@@ -6,7 +6,6 @@ package link
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"strings"
 )
 
 // requestPrefix opens an installation's request to be let onto a
@@ -21,16 +20,6 @@ const joinLabel = "cyfr join v1"
 // Request is the request an installation shows, as text and as a QR
 // code, to be let onto a server's device list by its tunnel public key.
 func Request(p Public) string { return requestPrefix + p.String() }
-
-// ParseRequest reads a request as Request writes it, with no space
-// around it, and answers the key it names.
-func ParseRequest(text string) (Public, bool) {
-	key, ok := strings.CutPrefix(text, requestPrefix)
-	if !ok {
-		return Public{}, false
-	}
-	return ParsePublic(key)
-}
 
 // Code is the code and check an installation shows beside its request:
 // the first 16 and the next 8 lowercase hexadecimal digits of SHA-256 of

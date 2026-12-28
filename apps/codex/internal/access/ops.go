@@ -157,7 +157,7 @@ func (e *Engine) doStop(ctx context.Context, cause string, all bool) (Receipt, e
 		return Receipt{}, err
 	}
 	defer e.dropFiles(nil, false)
-	services := []string{cyfrService}
+	services := []string{CyfrService}
 	j, _ := e.readJournal()
 	if j != nil {
 		services = union(services, j.Services)

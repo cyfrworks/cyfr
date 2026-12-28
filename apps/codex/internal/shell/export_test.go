@@ -3,7 +3,12 @@
 
 package shell
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
+
+func (d *duration) Set(v time.Duration) { d.Store(int64(v)) }
 
 // OpenForTest is a shell set up and open at this package's stand-in CYFR,
 // hiding its screen through restart, for tests outside the package; told

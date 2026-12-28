@@ -17,13 +17,11 @@ import (
 // one, as Forward is said with proxy alone; Link is "on" or "off", the
 // link the CYFR app reaches the server through. CertificateEmail is the
 // email a domain's certificates are asked for under, "" with none, and
-// said only when there is one. Hosted is where a hosting
-// machine's CYFRs are reached, with proxy and no browser address of the
-// machine's own: each at its own address, "" otherwise. Certificate is what a
-// domain's public certificate needs of the ports, "" where the ports are the
-// ones it is asked for by.
+// said only when there is one. Certificate is what a domain's public
+// certificate needs of the ports, "" where the ports are the ones it is asked
+// for by.
 type Words struct {
-	Who, Private, Browser, Link, CertificateEmail, Ports, Certificate, Forward, Hosted string
+	Who, Private, Browser, Link, CertificateEmail, Ports, Certificate, Forward string
 }
 
 // The settings that name the ports a domain is served on, on this machine.
@@ -95,9 +93,6 @@ func Describe(h Head, private string) Words {
 	case BrowserProxy:
 		w.Who = "whoever your own proxy lets through, who still has to sign in"
 		w.Forward = "http://" + h.Publish
-		if h.PublicURL == "" {
-			w.Hosted = "each CYFR's own address"
-		}
 	}
 	if h.ACMEEmail != "" {
 		w.CertificateEmail = h.ACMEEmail
@@ -115,11 +110,9 @@ func (w Words) Shared() string {
 }
 
 // Sentences are the lines the words are printed as, in the order shown:
-// who reaches CYFR, its address on this computer when it has one (a
-// hosting machine has none of its own), its browser address when it has
-// one (on a hosting machine each CYFR's own), whether its link is on, the
-// certificate email when there is one, the ports, and with proxy where the
-// person's proxy sends CYFR's requests.
+// who reaches CYFR, its address on this computer, its browser address when it
+// has one, whether its link is on, the certificate email when there is one,
+// the ports, and with proxy where the person's proxy sends CYFR's requests.
 func (w Words) Sentences() []string {
 	lines := []string{"Who can reach CYFR: " + w.Who}
 	if w.Private != "" {
@@ -127,9 +120,6 @@ func (w Words) Sentences() []string {
 	}
 	if w.Browser != "" {
 		lines = append(lines, "Browser address: "+w.Browser)
-	}
-	if w.Hosted != "" {
-		lines = append(lines, "Browser address: "+w.Hosted)
 	}
 	lines = append(lines, "Link for the CYFR app: "+w.Link)
 	if w.CertificateEmail != "" {
@@ -159,8 +149,8 @@ var settingForms = map[string]string{
 	"CYFR_LINK_SOCKET":            "a clean absolute path of at most 107 bytes",
 }
 
-// Sentence is a boot refusal's sentence, word for word the release's
-// (Prima.Refusal), which cyfr up prints for an incoherent .env. A code
+// Sentence is a boot refusal's sentence, which cyfr up prints for an
+// incoherent .env (contracts/vectors/access.json, boot). A code
 // that is not a boot refusal reads as its code.
 func (r *Refusal) Sentence() string {
 	p := r.Payload

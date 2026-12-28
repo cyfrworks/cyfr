@@ -142,11 +142,10 @@ func overrideNames(file, service, key string) string {
 	return "`" + file + "` names `" + key + "` in the `" + service + "` service's environment, a name with `$` in it, which cyfr cannot check before Docker Compose reads it. Nothing started. Write the name in `" + file + "` without `$`."
 }
 
-// Provenance, before anything is flattened: a head key in the cyfr
-// service's own environment: entries in any file of the source set is
-// refused with compose_override_refused naming the file, the service and
-// the key, even with the value .env holds; .env must reach cyfr through
-// its env_file; access settings through env_file alone pass. A name written
+// Provenance, before anything is flattened: a head key in CYFR's own
+// service's environment: entries in any file of the source set is refused
+// with compose_override_refused naming the file, the service and the key,
+// even with the value .env holds. A name written
 // with `$` in any service's environment, a list entry's or a mapping
 // key, is refused as written, whatever compose would make of it; a value
 // is not read, so one that interpolates, even a variable set nowhere,
@@ -160,23 +159,23 @@ func TestCheckStackReadsTheSourcesProvenance(t *testing.T) {
 		plain              string
 	}{
 		{name: "shipped"},
-		{"override", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      - CYFR_HOST=localhost\n"}, "docker-compose.override.yml", cyfrService, "CYFR_HOST", ""},
-		{"mapping form", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      CYFR_BROWSER: none\n"}, "docker-compose.override.yml", cyfrService, "CYFR_BROWSER", ""},
-		{"inherited", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      - CYFR_PORT\n"}, "docker-compose.override.yml", cyfrService, "CYFR_PORT", ""},
+		{"override", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      - CYFR_HOST=localhost\n"}, "docker-compose.override.yml", CyfrService, "CYFR_HOST", ""},
+		{"mapping form", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      CYFR_BROWSER: none\n"}, "docker-compose.override.yml", CyfrService, "CYFR_BROWSER", ""},
+		{"inherited", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      - CYFR_PORT\n"}, "docker-compose.override.yml", CyfrService, "CYFR_PORT", ""},
 		{"include", map[string]string{
 			"docker-compose.override.yml": "include:\n  - extra/more.yml\n",
 			"extra/more.yml":              "services:\n  cyfr:\n    environment:\n      CYFR_PUBLIC_URL: https://x.example.com\n",
-		}, "extra/more.yml", cyfrService, "CYFR_PUBLIC_URL", ""},
+		}, "extra/more.yml", CyfrService, "CYFR_PUBLIC_URL", ""},
 		{"extends", map[string]string{
 			"docker-compose.override.yml": "services:\n  cyfr:\n    extends:\n      file: base.yml\n      service: base\n",
 			"base.yml":                    "services:\n  base:\n    environment:\n      - CYFR_TAILNET_NODE_ID=n1\n",
 		}, "base.yml", "base", "CYFR_TAILNET_NODE_ID", ""},
 		{name: "remote include", files: map[string]string{"docker-compose.override.yml": "include:\n  - oci://example.com/stack\n"}, plain: "cannot check"},
 		// A name with `$`, wherever and however it is written.
-		{"interpolated key", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      - ${HOSTKEY}=localhost\n"}, "docker-compose.override.yml", cyfrService, "${HOSTKEY}", ""},
-		{"interpolated bare name", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      - $HOSTKEY\n"}, "docker-compose.override.yml", cyfrService, "$HOSTKEY", ""},
-		{"unresolvable key", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      - ${NOT_SET_ANYWHERE}=localhost\n"}, "docker-compose.override.yml", cyfrService, "${NOT_SET_ANYWHERE}", ""},
-		{"interpolated mapping key", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      ${HOSTKEY}: localhost\n"}, "docker-compose.override.yml", cyfrService, "${HOSTKEY}", ""},
+		{"interpolated key", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      - ${HOSTKEY}=localhost\n"}, "docker-compose.override.yml", CyfrService, "${HOSTKEY}", ""},
+		{"interpolated bare name", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      - $HOSTKEY\n"}, "docker-compose.override.yml", CyfrService, "$HOSTKEY", ""},
+		{"unresolvable key", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      - ${NOT_SET_ANYWHERE}=localhost\n"}, "docker-compose.override.yml", CyfrService, "${NOT_SET_ANYWHERE}", ""},
+		{"interpolated mapping key", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      ${HOSTKEY}: localhost\n"}, "docker-compose.override.yml", CyfrService, "${HOSTKEY}", ""},
 		{"interpolated key in another service", map[string]string{"docker-compose.override.yml": "services:\n  locus:\n    environment:\n      - ${PREFIX}_SETTING=1\n"}, "docker-compose.override.yml", "locus", "${PREFIX}_SETTING", ""},
 		{"interpolated key in an extended service", map[string]string{
 			"docker-compose.override.yml": "services:\n  helper:\n    image: busybox:latest\n    extends:\n      file: base.yml\n      service: base\n",
@@ -185,15 +184,15 @@ func TestCheckStackReadsTheSourcesProvenance(t *testing.T) {
 		{name: "interpolated value", files: map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      SOME_SETTING: ${HOSTKEY}\n"}},
 		{name: "unset value", files: map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      - SOME_SETTING=${NOT_SET_ANYWHERE}\n"}},
 		// Every merge form.
-		{"merged service sequence", map[string]string{"docker-compose.override.yml": "x-part: &part\n  cyfr:\n    environment:\n      CYFR_HOST: localhost\nservices:\n  <<: [*part]\n"}, "docker-compose.override.yml", cyfrService, "CYFR_HOST", ""},
-		{"merged environment alias", map[string]string{"docker-compose.override.yml": "x-env: &env\n  CYFR_PORT: \"4000\"\nservices:\n  cyfr:\n    environment:\n      <<: *env\n"}, "docker-compose.override.yml", cyfrService, "CYFR_PORT", ""},
-		{"nested merges", map[string]string{"docker-compose.override.yml": "x-inner: &inner\n  environment:\n    CYFR_BROWSER: none\nx-outer: &outer\n  <<: [*inner]\nx-svc: &svc\n  cyfr:\n    <<: *outer\nservices:\n  <<: *svc\n"}, "docker-compose.override.yml", cyfrService, "CYFR_BROWSER", ""},
+		{"merged service sequence", map[string]string{"docker-compose.override.yml": "x-part: &part\n  cyfr:\n    environment:\n      CYFR_HOST: localhost\nservices:\n  <<: [*part]\n"}, "docker-compose.override.yml", CyfrService, "CYFR_HOST", ""},
+		{"merged environment alias", map[string]string{"docker-compose.override.yml": "x-env: &env\n  CYFR_PORT: \"4000\"\nservices:\n  cyfr:\n    environment:\n      <<: *env\n"}, "docker-compose.override.yml", CyfrService, "CYFR_PORT", ""},
+		{"nested merges", map[string]string{"docker-compose.override.yml": "x-inner: &inner\n  environment:\n    CYFR_BROWSER: none\nx-outer: &outer\n  <<: [*inner]\nx-svc: &svc\n  cyfr:\n    <<: *outer\nservices:\n  <<: *svc\n"}, "docker-compose.override.yml", CyfrService, "CYFR_BROWSER", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHome(t)
 			for name, text := range c.files {
 				os.MkdirAll(filepath.Dir(filepath.Join(h.dir, name)), 0o755)
-				writeFile(t, filepath.Join(h.dir, name), []byte(strings.ReplaceAll(text, "  cyfr:\n", "  "+cyfrService+":\n")))
+				writeFile(t, filepath.Join(h.dir, name), []byte(strings.ReplaceAll(text, "  cyfr:\n", "  "+CyfrService+":\n")))
 			}
 			writeFile(t, h.e.envPath(), []byte(h.env()+"HOSTKEY=CYFR_HOST\n"))
 			err := h.e.CheckStack(bg)
@@ -284,7 +283,7 @@ func TestComposeArgsFollowsItsInputs(t *testing.T) {
 	}
 }
 
-// StartWithin waits as long as its caller says for cyfr's health; Start
+// StartWithin waits as long as its caller says for CYFR's health; Start
 // waits HealthDeadline.
 func TestStartWithinWaitsItsOwnHealth(t *testing.T) {
 	h := newHome(t)

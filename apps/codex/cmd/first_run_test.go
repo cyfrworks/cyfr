@@ -84,17 +84,11 @@ func nothingWritten(t *testing.T, names ...string) {
 	}
 }
 
-// notSetUpLine is the boot's line of a CYFR no one is set up on yet, as
-// cyfr's log holds it.
-const notSetUpLine = "[Cyfr] Not set up: no one is set up on this CYFR yet. Its first person, who administers it, opens the setup link.\n"
-
 // newFirstRunScenario is a machine on which no CYFR is set up: CYFR's
 // folder, the scenario's project, holds no compose file and no .env; the
 // first run's download of a release is stood in for by one that lays the
-// shipped docker-compose.yml and .env.example down; and the fake docker
-// answers the cyfr the start brings up with the boot's line of no one set
-// up yet. The machine has a display, so no ssh line follows the setup
-// link.
+// shipped docker-compose.yml and .env.example down. The machine has a
+// display, so no ssh line follows the setup link.
 func newFirstRunScenario(t *testing.T) *updateScenario {
 	t.Helper()
 	s := newUpdateScenario(t, shippedCompose(t), nil)
@@ -107,10 +101,6 @@ func newFirstRunScenario(t *testing.T) *updateScenario {
 	fetchScaffold = func(string) (scaffoldRelease, error) {
 		return releaseFiles{"docker-compose.yml": compose, ".env.example": []byte(template), scaffold.KeeperProfile: []byte("{}")}, nil
 	}
-	s.answer("ps.out", "c0ffee\n")
-	s.answer("inspect.out", "2026-12-06T00:01:02.123456789Z\n")
-	s.answer("logs.out", notSetUpLine)
-	s.answer("logs.exit", "0")
 	stubLauncher(t, true, nil)
 	t.Cleanup(func() {
 		for _, name := range []string{"no-pull", "enterprise", "force"} {
@@ -157,8 +147,7 @@ func firstUp(t *testing.T, terminal bool, answers ...string) (string, error) {
 }
 
 // firstSetupLine is the line a first start whose link is ready gives the setup
-// link of the CYFR at address on, with the setup token the working directory's
-// .env holds.
+// link of the CYFR at address on, with the setup token this run made.
 func firstSetupLine(t *testing.T, address string) string {
 	t.Helper()
 	return "Open " + address + "/setup#" + setupTokenOf(t) + " to set up its first person.\n"
@@ -194,14 +183,6 @@ func TestTheFirstRunStartsOnThisComputer(t *testing.T) {
 				t.Errorf("the first run did not start CYFR on this computer:\n%s", out)
 			}
 		})
-	}
-}
-
-// cyfr init is no command.
-func TestInitIsAnUnknownCommand(t *testing.T) {
-	_, err := runCommand(t, t.Context(), "init")
-	if err == nil || !strings.HasPrefix(err.Error(), `unknown command "init" for "cyfr"`) {
-		t.Errorf("cyfr init answered %v", err)
 	}
 }
 
@@ -256,9 +237,8 @@ func TestAFirstRunThatWritesNothingLeavesNoFolder(t *testing.T) {
 }
 
 // A first run that installs no Docker itself, with no terminal or on a
-// system other than Ubuntu 26.04, where Docker does not answer, an
-// ordinary one and a hosting machine's alike, ends at once saying CYFR
-// needs Docker, why, and what mends that cause, naming the command as
+// system other than Ubuntu 26.04, where Docker does not answer, whatever its
+// flags, ends at once saying CYFR needs Docker, why, and what mends that cause, naming the command as
 // given. A Docker that is absent is to be installed: on Ubuntu 26.04 that
 // command at a terminal, which installs it, or the commands as root;
 // elsewhere Docker's page. One installed that does not answer is never
@@ -283,11 +263,11 @@ func TestAFirstRunWithoutDockerSaysCYFRNeedsIt(t *testing.T) {
 	}{
 		{"ordinary, no terminal", []string{"up", "--no-pull"}, false, true, absent,
 			needs + "Run `cyfr up --no-pull` at a terminal, which installs it, or run this as root first:\n  sudo sh -c 'apt-get update &&\n    apt-get install -y"},
-		{"hosting, no terminal", []string{"up", "--no-pull", "--enterprise"}, false, true, absent,
+		{"--enterprise, no terminal", []string{"up", "--no-pull", "--enterprise"}, false, true, absent,
 			needs + "Run `cyfr up --enterprise --no-pull` at a terminal, which installs it, or run this as root first:\n  sudo sh -c 'apt-get update &&\n    apt-get install -y"},
 		{"ordinary, no terminal, the AppArmor profile lacking too", []string{"up", "--no-pull"}, false, true, func(s *standIn) { absent(s); s.appArmor = true },
 			needs + "Run `cyfr up --no-pull` at a terminal, which installs it, or run this as root first:\n  sudo sh -c 'apt-get update &&\n    apt-get install -y -o DPkg::Lock::Timeout=-1 --no-install-recommends docker.io docker-compose-v2 apparmor &&\n    systemctl enable --now docker &&\n    usermod -aG docker " + currentAccount(t) + "' &&\n  cyfr apparmor-profile | sudo sh -c 'cat > " + apparmor.Target(apparmor.ProfileName) + " && apparmor_parser -r -W " + apparmor.Target(apparmor.ProfileName) + "'"},
-		{"hosting, another Linux at a terminal", []string{"up", "--no-pull", "--enterprise"}, true, false, absent,
+		{"--enterprise, another Linux at a terminal", []string{"up", "--no-pull", "--enterprise"}, true, false, absent,
 			needs + "Install it (" + dockerEnginePage + "), then run `cyfr up --enterprise --no-pull` again"},
 		{"installed and stopped, no terminal", []string{"up", "--no-pull"}, false, true, func(s *standIn) {
 			s.installed = append(s.installed, dockerPackages...)
@@ -430,8 +410,8 @@ func TestAFirstRunWhoseFilesCannotBeHadStartsNothingAndLeavesNoFolder(t *testing
 func TestTheFirstRunReadsAnExistingEnvAsComposeDoes(t *testing.T) {
 	newInitProject(t)
 	useFakeEngine(t)
-	const kept = "kept-secret-key-base-kept-secret-key-base-kept-secret-key-base-kept"
-	env := "export CYFR_BROWSER=none\nexport " + secretKeyBaseVar + "=" + kept + "\nCYFR_PORT=4000\nCYFR_PORT: 4123\n"
+	kept := strings.Repeat("7e", 32)
+	env := "export CYFR_BROWSER=none\nexport " + backendsKeyVar + "=" + kept + "\nCYFR_PORT=4000\nCYFR_PORT: 4123\n"
 	if err := os.WriteFile(".env", []byte(env), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -440,8 +420,8 @@ func TestTheFirstRunReadsAnExistingEnvAsComposeDoes(t *testing.T) {
 		t.Fatalf("the first run on %q: %v\n%s", env, err, out.String())
 	}
 	f := projectEnv(t)
-	if v, _ := f.value(secretKeyBaseVar); v != kept || len(f.assignments(secretKeyBaseVar)) != 1 {
-		t.Errorf("the first run rewrote the kept %s (now %q, on %d lines):\n%s", secretKeyBaseVar, v, len(f.assignments(secretKeyBaseVar)), f.String())
+	if v, _ := f.value(backendsKeyVar); v != kept || len(f.assignments(backendsKeyVar)) != 1 {
+		t.Errorf("the first run rewrote the kept %s (now %q, on %d lines):\n%s", backendsKeyVar, v, len(f.assignments(backendsKeyVar)), f.String())
 	}
 	if !strings.HasPrefix(f.String(), env) {
 		t.Errorf("the first run moved .env's own lines:\n%s", f.String())
@@ -449,8 +429,8 @@ func TestTheFirstRunReadsAnExistingEnvAsComposeDoes(t *testing.T) {
 	localContextIs(t, "http://127.0.0.1:4123")
 }
 
-// The CLI's local context and Prism's address are the loopback port the
-// template names, and the first start's setup link is at it.
+// Prism's address is the loopback port the template names, and the first
+// start's setup link is at it.
 func TestTheFirstRunFollowsTheTemplatesPort(t *testing.T) {
 	newFirstRunScenario(t)
 	template := strings.Replace(readShippedTemplate(t), "\nCYFR_PORT=4000\n", "\nCYFR_PORT=4123\n", 1)
@@ -467,9 +447,7 @@ func TestTheFirstRunFollowsTheTemplatesPort(t *testing.T) {
 	}
 }
 
-// A dev build fetches no scaffold, and says where its files come from: a
-// repo checkout, or the checkout's own source development stack, never a
-// bare `mix phx.server`, which runs no reagent.
+// A dev build fetches no scaffold, and says where its files come from.
 func TestTheFirstRunOnADevBuildSaysWhereTheScaffoldComesFrom(t *testing.T) {
 	newInitProject(t)
 	useFakeEngine(t)
@@ -753,8 +731,7 @@ func TestAnUnfinishedSetupIsNamedOnceAndCyfrUpGoesOnFromIt(t *testing.T) {
 }
 
 // One computer holds one CYFR: where Docker holds another CYFR's stack, a
-// first run, ordinary or a hosting machine's, is refused before it writes
-// or asks anything, naming where that CYFR is, and where Docker cannot be
+// first run is refused before it writes or asks anything, naming where that CYFR is, and where Docker cannot be
 // asked, it says so and writes nothing. Docker is asked about the machine
 // with the networks the release's compose file fixes, though the folder
 // the first run would make does not exist yet.

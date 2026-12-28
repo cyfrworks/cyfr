@@ -28,8 +28,8 @@ import (
 	"github.com/cyfr/codex/internal/access"
 )
 
-// bootSentence is the sentence the boot refuses the .env text env with, as
-// the release prints it after `[Cyfr] FATAL:`.
+// bootSentence is the sentence the access settings of the .env text env are
+// refused with (access.ResolveBoot).
 func bootSentence(t *testing.T, env string) string {
 	t.Helper()
 	values := envAssignments(writeTemp(t, ".env", env))
@@ -68,46 +68,26 @@ func TestUpRefusesAnIncoherentEnvBeforeAnythingStarts(t *testing.T) {
 	}
 }
 
-// An undeclared setting passes the access coherence check, which reads
-// only access settings. The release refuses it at boot; `cyfr up` reads
-// the boot's refusal from cyfr's log through the engine and prints it,
-// rather than a bare failed start.
+// A start that fails says what a program of the stack last refused to start
+// with, read from the services' logs through the engine, rather than a bare
+// failed start; a log that holds no refusal leaves the start's own failure.
 func TestUpSurfacesTheBootRefusal(t *testing.T) {
-	const unknownSetting = "CYFR_UNKNOWN_TEST_SETTING"
-	const fatal = "[Cyfr] FATAL: " + unknownSetting + " is not a variable this server reads: no platform setting, deployment variable or compose-only name declares it. Remove it, or use the name `.env.example` gives."
+	const refused = "cyfrd: the description: locus: host_api and host_bind name two addresses"
 	s := newUpdateScenario(t, shippedCompose(t), nil)
-	s.edit(".env", scenarioEnv+unknownSetting+"=true\n")
 	s.answer("up.exit", "1")
-	s.answer("logs.out", "ERROR! Config provider Config.Reader failed with:\n** (RuntimeError) "+fatal+"\n    (elixir 1.19.0) lib/config/provider.ex:137\n")
+	s.answer("logs.out", "starting\ncyfrd: an earlier start's refusal\nstarting\n"+refused+"\n")
 	err := runUp(context.Background(), &bytes.Buffer{}, false)
-	if err == nil || !strings.Contains(err.Error(), "A service refused to boot, and its log says why:\n  "+fatal) {
-		t.Fatalf("cyfr up answered %v, want the boot's FATAL line", err)
+	if err == nil || !strings.HasSuffix(err.Error(), "\nA service refused to boot, and its log says why:\n  "+refused) {
+		t.Fatalf("cyfr up answered %v, want the boot's refusal", err)
 	}
 	want := []string{"ENGINE lock up", "ENGINE resume", "ENGINE check-stack", "ENGINE start up", profiles + "up -d", profiles + "logs --no-color --no-log-prefix --tail 200"}
 	if log := s.log(); !slices.Equal(log, want) {
 		t.Errorf("cyfr up ran\n%s\nwant\n%s", strings.Join(log, "\n"), strings.Join(want, "\n"))
 	}
 
-	// Any part of cyfr's refusal is read as it logged it, Arca's among them.
-	const arcaFatal = "[Arca] FATAL: the schema fingerprint of /app/data/cyfr.db could not be read. Check that the file is readable and not held by another program, then restart."
-	s.answer("logs.out", "12:00:00.000 [error] "+arcaFatal+"\n")
+	s.answer("logs.out", "starting\n")
 	err = runUp(context.Background(), &bytes.Buffer{}, false)
-	if err == nil || !strings.HasSuffix(err.Error(), "\nA service refused to boot, and its log says why:\n  "+arcaFatal) {
-		t.Fatalf("cyfr up answered %v, want Arca's FATAL line", err)
-	}
-
-	// A Locus service's refusal, in its own container's log, is read too.
-	const locusFatal = "[Locus] FATAL: a server holding LOCUS_RUNTIME_KEY serves the runtime alone."
-	s.answer("logs.out", "locus starting\n"+locusFatal+"\n")
-	err = runUp(context.Background(), &bytes.Buffer{}, false)
-	if err == nil || !strings.HasSuffix(err.Error(), "\nA service refused to boot, and its log says why:\n  "+locusFatal) {
-		t.Fatalf("cyfr up answered %v, want Locus's FATAL line", err)
-	}
-
-	// A log that holds no refusal leaves the start's own failure.
-	s.answer("logs.out", "cyfr is starting\n")
-	err = runUp(context.Background(), &bytes.Buffer{}, false)
-	if err == nil || strings.Contains(err.Error(), "FATAL") || !strings.Contains(err.Error(), "cyfr did not become healthy") {
+	if err == nil || strings.Contains(err.Error(), "refused to boot") || !strings.Contains(err.Error(), "cyfr did not become healthy") {
 		t.Errorf("cyfr up answered %v", err)
 	}
 }
@@ -123,7 +103,7 @@ func TestUpStartsThroughTheEngine(t *testing.T) {
 	if err := runUp(context.Background(), &out, false); err != nil {
 		t.Fatalf("cyfr up: %v", err)
 	}
-	want := append([]string{"ENGINE lock up", "ENGINE resume", "ENGINE check-stack", "ENGINE start up", profiles + "up -d"}, bootRead(profiles)...)
+	want := []string{"ENGINE lock up", "ENGINE resume", "ENGINE check-stack", "ENGINE start up", profiles + "up -d"}
 	if log := s.log(); !slices.Equal(log, want) {
 		t.Errorf("cyfr up ran\n%s\nwant\n%s", strings.Join(log, "\n"), strings.Join(want, "\n"))
 	}
@@ -261,7 +241,7 @@ func TestDownStopsEverythingUnderTheLock(t *testing.T) {
 // that runs compose, before any docker call: compose would read it to
 // choose the stack's files, project or services behind cyfr's back. The
 // engine refuses it at recovery, under the lock, so the lock and the
-// recovery are the only engine calls; init, which runs no compose, refuses
+// recovery are the only engine calls; the first run, which runs no compose, refuses
 // an existing .env naming one, and `cyfr access status` shows the refusal.
 func TestComposeKeysInEnvAreRefusedBeforeAnyDockerCall(t *testing.T) {
 	want := access.Refuse("compose_env_refused", map[string]string{"key": "COMPOSE_PROFILES"}).Message()
@@ -465,8 +445,7 @@ func runAsCyfr(t *testing.T, scenario, dir string, args ...string) (string, stri
 
 // A start that leaves the home running on this machine only, its tailnet
 // machine not ready to serve it, is no success and no failed start: the
-// cyfr process prints its refusal's sentence, Prima.Refusal's word for
-// word, and exits 3, from cyfr up, cyfr restore and the switch of cyfr
+// cyfr process prints its refusal's sentence and exits 3, from cyfr up, cyfr restore and the switch of cyfr
 // access alike, a machine not .env's and HTTPS off alike; a failed start
 // exits 1.
 func TestStartedOnThisMachineOnlyExitsThree(t *testing.T) {
@@ -787,7 +766,7 @@ func (d *tailnetDocker) Run(ctx context.Context, c access.Call) (access.Result, 
 }
 
 // newTailnetHome makes the working directory a project of the shipped
-// compose file whose .env, init's, holds the tailnet head of the machine
+// compose file whose .env, the first run's, holds the tailnet head of the machine
 // cyfr.tail1234.ts.net (node nAAAAAAAAACNTRL), and answers its directory.
 func newTailnetHome(t *testing.T) string {
 	t.Helper()

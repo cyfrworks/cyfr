@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//go:build cyfr_v2
-
 package account
 
 import (
@@ -20,7 +18,7 @@ var purposeCarries = map[string][]string{"confirm": {"record", "title"}}
 const maxTitleBytes = 255
 
 // MaxFragmentBytes bounds a fragment, which is not decoded past it
-// (tests/fixtures/sign_in.json's max_fragment_bytes).
+// (contracts/vectors/sign_in.json's max_fragment_bytes).
 const MaxFragmentBytes = 32768
 
 // readCarried holds a confirm request to what it carries: a record a

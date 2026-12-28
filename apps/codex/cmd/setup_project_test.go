@@ -21,6 +21,7 @@ import (
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/prompt"
+	"github.com/cyfr/codex/internal/repotest"
 	"github.com/cyfr/codex/internal/shell"
 )
 
@@ -163,7 +164,7 @@ func TestAFolderThatIsGoneSaysNoCYFRIsThere(t *testing.T) {
 // made and offers no token, whatever else it says.
 func TestALookNamingNoContainerSendsNothing(t *testing.T) {
 	dir := t.TempDir()
-	env := "CYFR_BROWSER=none\nCYFR_PORT=4100\n" + localKeys() + testLinkLine
+	env := "CYFR_BROWSER=none\nCYFR_PORT=4100\n" + testLinkLine
 	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(env), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +174,7 @@ func TestALookNamingNoContainerSendsNothing(t *testing.T) {
 	}
 	for name, look := range map[string]*folderLook{
 		"no reading":   nil,
-		"no container": {Bound: read.localBound, Token: testToken},
+		"no container": {Bound: read, Token: testToken},
 	} {
 		t.Run(name, func(t *testing.T) {
 			saved, savedDial := startWork, dialTCP
@@ -187,7 +188,7 @@ func TestALookNamingNoContainerSendsNothing(t *testing.T) {
 				t.Error("a connection was made")
 				return nil, errors.New("the test makes no connection")
 			}
-			l, err := readLocal(shell.NewWork(t.Context()), dir, "the test")
+			l, err := readLocal(shell.NewWork(t.Context()), dir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -236,7 +237,7 @@ func TestAReadingThatNeverCameBackBlamesNoDocker(t *testing.T) {
 			startWork = func(context.Context, []string) (workBegin, error) { return c.start, nil }
 			ctx, end := context.WithTimeout(t.Context(), 200*time.Millisecond)
 			defer end()
-			f, _, err := openFolder(shell.NewWork(t.Context()), dir, "the test")
+			f, err := openFolder(shell.NewWork(t.Context()), dir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -323,7 +324,7 @@ func heldLauncher(t *testing.T) (starting chan struct{}, given chan context.Cont
 
 // A reading whose caller has gone starts no work, a run neither.
 func TestACancelledReadingStartsNothing(t *testing.T) {
-	for _, args := range append([][]string{{workProbe}, {workLook, t.TempDir()}, {workRun, t.TempDir()}}, ownWork(t)...) {
+	for _, args := range [][]string{{workProbe}, {workLook, t.TempDir()}, {workRun, t.TempDir()}} {
 		t.Run(args[0], func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
@@ -376,7 +377,7 @@ func TestARunIsWaitedForThoughItsCallerWentAsItStarted(t *testing.T) {
 // goes at its ctx's end, and the launcher's ctx ends with it.
 func TestAReadingIsNotWaitedForWhileItsWorkStarts(t *testing.T) {
 	starting, given, _ := heldLauncher(t)
-	f, _, err := openFolder(shell.NewWork(t.Context()), setUpFolder(t), "the test")
+	f, err := openFolder(shell.NewWork(t.Context()), setUpFolder(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,8 +410,8 @@ func TestSetupsWorkGetsNoSettingOfACYFR(t *testing.T) {
 	t.Cleanup(func() { dockerDesktop, machine.system = savedDesktop, savedSystem })
 	dockerDesktop = func(string) (string, string) { return "app", "desktop-bin" }
 	given := []string{
-		"CYFR_BROWSER=domain", "CYFR_PORT=4999", "CYFR_SETUP_TOKEN=launchers", "CYFR_DIRECTORY_URL=https://launcher.example",
-		"COMPOSE_PROJECT_NAME=other", "LOCUS_RUNTIME_KEY=k", "ELECTRON_RUN_AS_NODE=1", "SOMETHING=else",
+		"CYFR_BROWSER=domain", "CYFR_PORT=4999", "CYFR_DIRECTORY_URL=https://launcher.example",
+		"COMPOSE_PROJECT_NAME=other", "LOCUS_RUNTIME_KEY=k", "NODE_OPTIONS=--inspect", "SOMETHING=else",
 		"HOME=/home/ada", "https_proxy=http://proxy:3128", "LC_ALL=C.UTF-8", "DOCKER_CONFIG=/home/ada/.docker", "Path=the-path",
 	}
 	kept := []string{"HOME=/home/ada", "https_proxy=http://proxy:3128", "LC_ALL=C.UTF-8", "DOCKER_CONFIG=/home/ada/.docker"}
@@ -421,7 +422,7 @@ func TestSetupsWorkGetsNoSettingOfACYFR(t *testing.T) {
 		"windows": append(slices.Clone(kept), "PATH="+after),
 	} {
 		machine.system = func() string { return system }
-		if got := workEnvironment(given); !slices.Equal(got, want) {
+		if got := newWorkLauncher().environment(given); !slices.Equal(got, want) {
 			t.Errorf("%s gets %q, want %q", system, got, want)
 		}
 	}
@@ -600,12 +601,9 @@ func TestTheProbeNamesWhatMakesDockerAnswerHere(t *testing.T) {
 }
 
 // Every page the probe can name is one main opens in the person's
-// browser (tests/fixtures/desktop-process.json external_pages).
+// browser (contracts/vectors/desktop-process.json external_pages).
 func TestEveryPageTheProbeNamesIsOneMainOpens(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "tests", "fixtures", "desktop-process.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := repotest.Vector(t, "desktop-process.json")
 	var v struct {
 		Pages []string `json:"external_pages"`
 	}
@@ -620,12 +618,11 @@ func TestEveryPageTheProbeNamesIsOneMainOpens(t *testing.T) {
 }
 
 // publishing has the fake docker say container c0ffee of the folder at dir
-// runs publishing port, its log logs.
-func (s localStack) publishing(dir string, port int, logs string) {
+// runs publishing port.
+func (s localStack) publishing(dir string, port int) {
 	s.t.Helper()
 	s.answer("context.out", "unix:///var/run/docker.sock\n")
 	s.runs("c0ffee", dir, nil, port)
-	s.answer("logs.out", logs)
 }
 
 // portOf is the port the .env in dir names.

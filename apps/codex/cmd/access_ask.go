@@ -102,7 +102,7 @@ func askWayIn(ctx context.Context, out io.Writer, stay, stayed string, pull bool
 // as was, runs as before, where that is so: the failure of a change that
 // was made, or one that left CYFR stopped, says what stands itself.
 func sayWayNotAdded(ctx context.Context, e stackEngine, was access.Head, err error, out io.Writer) {
-	fmt.Fprintln(out, forAPerson(err))
+	fmt.Fprintln(out, err)
 	now, headErr := e.Head()
 	st, _ := e.Status(ctx)
 	runs := slices.ContainsFunc(st.Containers, func(c access.Container) bool { return c.Service == endpointService && c.Running() })

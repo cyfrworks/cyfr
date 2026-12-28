@@ -18,7 +18,7 @@ import (
 )
 
 // ProofProtocol is the protocol every device challenge and proof names
-// (tests/fixtures/device_cert.json and device_unlock.json).
+// (contracts/vectors/device_cert.json and device_unlock.json).
 const ProofProtocol = "cyfr-device-proof/v1"
 
 // The fields every purpose binds (B in the plan's C1), the freshness pair

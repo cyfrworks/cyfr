@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//go:build cyfr_v2
-
 package account
 
 import (
@@ -18,7 +16,7 @@ import (
 // ConfirmationProtocol is the protocol a confirmation's record names.
 const ConfirmationProtocol = "cyfr-confirmation/v1"
 
-// The bounds of what a preview shows (tests/fixtures/confirmation.json's
+// The bounds of what a preview shows (contracts/vectors/confirmation.json's
 // record, as every side reads one).
 const (
 	maxPreviewTextBytes  = 1024

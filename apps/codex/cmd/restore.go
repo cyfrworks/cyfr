@@ -22,7 +22,6 @@ import (
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/apparmor"
 	"github.com/cyfr/codex/internal/link"
-	"github.com/cyfr/codex/internal/release"
 	"github.com/cyfr/codex/internal/scaffold"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -58,17 +57,14 @@ const (
 	restoreDeclared = "CYFR_RESTORE_ID="
 	restoreCount    = "CYFR_RESTORE_DECLARED="
 
-	// restoreBarrier is the .env setting that bars the cell from starting
-	// while a restore has not been declared, its value the snapshot being
-	// put back. The cyfr service reads .env (env_file) on every start, and
-	// docker-entrypoint.sh refuses to run while it is set, so it reaches
-	// every start of a new container of any configuration; 'cyfr up' and
+	// restoreBarrier is the .env setting that bars CYFR from starting while
+	// a restore has not been declared, its value the snapshot being put
+	// back. docker-compose.yml gives it to cyfrd, which opens no home while
+	// it is set, so it reaches every start of a new container; 'cyfr up' and
 	// 'cyfr update' refuse it too. The restore's own offline runs set it
-	// empty for their one-off container, which the server's settings
-	// roster admits as a name the CLI and the entrypoint own. The name,
-	// the entrypoint's exit and the declaration's wire are spelled once, in
-	// tests/fixtures/restore_barrier.json, which restore_test.go holds
-	// these constants to.
+	// empty for their one-off container. The name and the declaration's wire
+	// are spelled once, in contracts/vectors/restore_barrier.json
+	// (restore_declaration_test.go).
 	restoreBarrier = "CYFR_RESTORE_INCOMPLETE"
 )
 
@@ -78,13 +74,8 @@ const (
 const restoredSignIns = "Every program's sign-in in the folders programs keep is back as the snapshot held it, and works: one signed out since the snapshot is signed in again. Where a copy of the snapshot may be known, sign each program out at its provider and reset its folder (Reset folder on the program), then sign it in again."
 
 // sayNext says, as a declared restore ends, what its people do next: their
-// pages list what there is to do, where there is any
-// (PrismWeb.SystemLayer.RestoreChecklist).
-func (r *restorer) sayNext() {
-	if len(r.declared) > 0 {
-		fmt.Fprintln(r.out, restoreNext)
-	}
-}
+// pages list what there is to do, where there is any.
+func (r *restorer) sayNext() { fmt.Fprintln(r.out, restoreNext) }
 
 // restoreIDPattern is each id of a declaration's line, the CYFR's and the
 // restore's.
@@ -100,14 +91,6 @@ type snapshotFiles struct {
 	dir      string
 	manifest snapshotManifest
 	parts    map[string]bool
-	// keyring are the keyring file's settings, read as .env is read; nil
-	// for an enterprise one.
-	keyring map[string]string
-	// enterprise is a hosting machine's snapshot: its .env sets
-	// release.EnterpriseVar on (release.Enterprise), the one truth of it.
-	// It holds no database and no keyring, each CYFR's lying in its own
-	// folder under the storage root, and on S3 storage the part cyfrsPart.
-	enterprise bool
 	// roots is the file of certificates its .env names, "" for none, and
 	// rootsNamed the value that names it.
 	roots, rootsNamed string
@@ -120,16 +103,12 @@ func (s *snapshotFiles) path(part string) string { return filepath.Join(s.dir, p
 
 // readSnapshot reads the snapshot at dir and refuses one it cannot put
 // back: no snapshot.json or one not complete, a part listed twice, unknown
-// or missing, an entry no part names, a database that is not a SQLite
-// file, storage/ or host/ against the storage adapter, scaffold files
-// snapshot.json does not list as managed ones, a keyring file with no
-// key, a hosting machine's snapshot (its .env sets release.EnterpriseVar
-// on) that holds a database or a keyring of its own, or on S3 storage no
-// cyfrs part, an ordinary one that holds a cyfrs part, a link-region the link service would not start on (link.ReadRegion)
-// or one beside a compose file that declares no link service, or a .env
-// the engine refuses (access.CheckEnvFile). A snapshot
-// without the scaffold part, which no released cyfr took, is refused as
-// one it cannot put back whole.
+// or missing (checkParts), an entry no part names, a home or a teller's
+// folder that would not open (checkContents), scaffold files snapshot.json
+// does not list as managed ones (checkScaffoldPart), a link-region the link
+// service would not start on (link.ReadRegion) or one beside a compose file
+// that declares no link service, or a .env the engine refuses
+// (access.CheckEnvFile).
 func readSnapshot(dir string) (*snapshotFiles, error) {
 	refuse := func(format string, args ...any) error {
 		return fmt.Errorf("%s cannot be restored: %s; nothing was changed", dir, fmt.Sprintf(format, args...))
@@ -167,8 +146,6 @@ func checkSnapshot(dir string, m snapshotManifest) (*snapshotFiles, error) {
 		return nil, errors.New("snapshot.json does not say complete")
 	case m.Version == "":
 		return nil, errors.New("snapshot.json names no release")
-	case m.StorageAdapter != "local" && m.StorageAdapter != "s3":
-		return nil, fmt.Errorf("snapshot.json's storage adapter %q is neither local nor s3", m.StorageAdapter)
 	}
 	if _, err := time.Parse(time.RFC3339, m.TakenAt); err != nil {
 		return nil, fmt.Errorf("snapshot.json's taken_at %q is no time", m.TakenAt)
@@ -469,8 +446,8 @@ const (
 // Every restore at a terminal asks, one that goes on with a restore cut off
 // half way included: no sign in the folder answers for a person. What needs
 // no person is refused first, the lock taken only to see that it is free.
-// The answer is one line read by ask, never by stdinLines, whose reader goes
-// on and would take from sudo the password it asks for before the start.
+// The answer is one line read by ask, whose reader takes no more, so that
+// sudo has the password it asks for before the start.
 func confirmRestore(ctx context.Context, snap *snapshotFiles, out io.Writer) error {
 	if !personAtTerminal() {
 		return nil
@@ -504,18 +481,7 @@ func confirmRestore(ctx context.Context, snap *snapshotFiles, out io.Writer) err
 	}
 	// readSnapshot read both.
 	fmt.Fprintf(out, "This puts back the snapshot of release %s taken at %s (%s).\n", snap.manifest.Version, snap.manifest.taken(), snap.dir)
-	values, _ := access.ReadEnvValues(".env")
-	holder := "this CYFR"
-	if hosting, _ := release.Enterprise(values); hosting {
-		holder = "each CYFR on this machine"
-	}
-	gone := "work made since that snapshot is gone"
-	if snap.manifest.StorageAdapter == "s3" || strings.EqualFold(strings.TrimSpace(values["CYFR_STORAGE"]), "s3") {
-		holder, gone = holder+" holds now but the files in the S3 bucket, which stay", "other "+gone
-	} else {
-		holder += " holds now"
-	}
-	fmt.Fprintf(out, "It replaces everything %s: %s.\n", holder, gone)
+	fmt.Fprintln(out, "It replaces everything this CYFR holds now: work made since that snapshot is gone.")
 	// cyfr backup refuses while any restore is undeclared, and copies no
 	// database that does not read.
 	switch reads := databaseReads(ctx, e); {
@@ -551,15 +517,15 @@ type restorer struct {
 	held     map[string][]byte
 	heldMode map[string]os.FileMode
 	// sqliteLive reports whether the restored configuration's SQLite file
-	// exists, so a server may hold its lease; a hosting machine's CYFRs'
-	// are always read.
+	// exists, so a server may hold its lease.
 	sqliteLive bool
 	// declared are the CYFRs the declaration declared the restore in,
 	// each with its restore id, in the order it marked them.
 	declared []declaredRestore
-	// placed is what the steps of this build's put-back (placeSteps) learn
-	// of where it writes.
-	placed
+	// aside is where the home's own folder goes, unchanged, where its
+	// database is damaged (refuseLiveHome), as a container has it, and damage
+	// what cyfrd says of it then.
+	aside, damage string
 	// barredBy is the snapshot the bar in .env named when this restore
 	// began, empty for none: a restore of it cut short left the bar, and
 	// may have left the SQLite file it wrote in place half written.
@@ -604,9 +570,6 @@ func (r *restorer) run() error {
 	if err := r.restoreDevices(); err != nil {
 		return err
 	}
-	if m.StorageAdapter == "s3" {
-		fmt.Fprintln(r.out, s3OutsideSnapshot+" Objects written since the snapshot stay in the bucket.")
-	}
 	ctx, cancel := context.WithTimeout(r.ctx, composeRunTimeout)
 	err := r.listRunning(ctx)
 	cancel()
@@ -636,8 +599,9 @@ func (r *restorer) run() error {
 	// What the put-back writes through the stack is read last, after the
 	// live read, whose offline run may touch the database's files, and
 	// nothing after it until the put-back runs a container.
-	steps := []func() error{r.holdConfigFiles, r.freeNetworks, r.releaseHold, r.raiseBarrier, r.putConfigFiles, r.readRestoredConfig, r.publishCompose}
-	for _, step := range append(steps, r.placeSteps()...) {
+	steps := []func() error{r.holdConfigFiles, r.freeNetworks, r.releaseHold, r.raiseBarrier, r.putConfigFiles, r.readRestoredConfig, r.publishCompose,
+		r.checkLayout, r.placeRestoredDatabase, r.refuseLiveHome}
+	for _, step := range steps {
 		err := step()
 		if err == nil && r.ctx.Err() != nil {
 			err = errors.New("cyfr restore was interrupted")
@@ -648,7 +612,7 @@ func (r *restorer) run() error {
 	}
 
 	// Putting the parts back and declaring the restore run to their end, so
-	// the cell is never left half-restored by an interrupt.
+	// CYFR is never left half-restored by an interrupt.
 	if err := r.putParts(); err != nil {
 		return fmt.Errorf("Putting the snapshot back failed: %v.\nThe stack is left stopped and is not declared restored, so it stays barred from starting (%s in .env); docker-compose.yml, .env and the seccomp profiles are the snapshot's. Fix the cause and run 'cyfr restore %s' again, which puts every part back from the start", r.redactor().Text(err.Error()), restoreBarrier, r.snap.dir)
 	}
@@ -658,11 +622,7 @@ func (r *restorer) run() error {
 	if err := r.lowerBarrier(); err != nil {
 		return fmt.Errorf("The restore %s is declared, but %s could not be taken out of .env (%v); take that line out of .env and start the stack with 'cyfr up'", r.declaredWords(), restoreBarrier, err)
 	}
-	if len(r.declared) == 0 {
-		fmt.Fprintf(r.out, "Declared restore %s: this machine holds none.\n", r.declaredWords())
-	} else {
-		fmt.Fprintf(r.out, "Declared restore %s; %s.\n", r.declaredWords(), restoreTakesAway)
-	}
+	fmt.Fprintf(r.out, "Declared restore %s; %s.\n", r.declaredWords(), restoreTakesAway)
 	if r.config.kept != nil {
 		fmt.Fprintln(r.out, restoredSignIns)
 	}
@@ -1178,40 +1138,31 @@ func firstUnwritable(dirs []string) error {
 	return nil
 }
 
-// refuseLiveMembers reads who holds the database the restore writes
-// (Cyfr.Release.holders/0), offline in the snapshot's image, until no lease
-// is live or the window closes; on a hosting machine, every CYFR's file
-// it holds, each holder named by its CYFR. Any live holder refuses,
-// whatever its release: the restore replaces the bytes it writes. A SQLite
-// database that does not exist holds no slot (sqliteLive); a
-// hosting machine's are always read, a CYFR whose file is missing or whose
-// secrets do not read refusing as the release says. A read that does not
-// answer as one the same restore cut short left half written does, under its
-// own bar, which has kept every server off, is put back (unansweredHolders);
-// any other read that fails refuses, and another's bar is refused
-// before anything stops (refuseOtherBar).
+// refuseLiveMembers reads who holds the database the restore writes, offline
+// in the snapshot's image, until no lease is live or the window closes. Any
+// live holder refuses, whatever its release: the restore replaces the bytes
+// it writes. A database that does not exist holds no slot (sqliteLive). A
+// read that does not answer as one the same restore cut short left half
+// written does, under its own bar, which has kept every server off, is put
+// back (unansweredHolders); any other read that fails refuses, and another's
+// bar is refused before anything stops (refuseOtherBar).
 func (r *restorer) refuseLiveMembers() error {
-	c := r.config
-	if !c.enterprise && !r.sqliteLive {
-		fmt.Fprintf(r.out, "No database is at %s yet, so no server holds a slot in it.\n", c.dbPath)
+	at := r.config.dbPath
+	if !r.sqliteLive {
+		fmt.Fprintf(r.out, "No database is at %s yet, so no server holds a slot in it.\n", at)
 		return nil
-	}
-	// The words of the one database, or of a hosting machine's many.
-	what, its, it, back, database := "The SQLite database at "+c.dbPath+" does", "its", "it", "it is", "this database"
-	if c.enterprise {
-		what, its, it, back, database = "This machine's CYFRs' databases do", "their", "them", "they are", "a CYFR's database"
 	}
 	_, live, err := r.waitLiveSlots()
 	if err != nil && r.unansweredHolders(err) {
 		// Its bar has kept every server off it since.
-		fmt.Fprintf(r.out, "%s not answer for %s live slots (%v), and the bar this restore left in .env when it was cut short has kept every server off %s since; %s put back whole.\n", what, its, err, it, back)
+		fmt.Fprintf(r.out, "The SQLite database at %s does not answer for its live slots (%v), and the bar this restore left in .env when it was cut short has kept every server off it since; it is put back whole.\n", at, err)
 		return nil
 	}
 	if err != nil {
 		return err
 	}
 	if len(live) > 0 {
-		return fmt.Errorf("A server is still live on %s %s after the stop: %s. A restore needs every server of the database stopped; stop it on its host with 'cyfr down', then run 'cyfr restore %s' again", database, liveSlotsWindow, slotNames(live), r.snap.dir)
+		return fmt.Errorf("A server is still live on this database %s after the stop: %s. A restore needs every server of the database stopped; stop it on its host with 'cyfr down', then run 'cyfr restore %s' again", liveSlotsWindow, slotNames(live), r.snap.dir)
 	}
 	return nil
 }
@@ -1239,7 +1190,7 @@ func (r *restorer) declare() error {
 type declaredRestore struct{ instance, restore string }
 
 // readDeclaration reads what the declaration (declareWords) printed, its
-// wire (tests/fixtures/restore_barrier.json): any number of
+// wire (contracts/vectors/restore_barrier.json): any number of
 // lines restoreDeclared<CYFR id>:<restore id>, each id restoreIDPattern's
 // and no CYFR twice, then exactly one restoreCount<n>, n their number
 // written as a number is, and none of either after it; other lines are

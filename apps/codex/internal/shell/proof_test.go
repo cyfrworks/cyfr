@@ -9,20 +9,17 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/cyfr/codex/internal/account"
+	"github.com/cyfr/codex/internal/repotest"
 )
 
+// fixture decodes the vectors' file name with its numbers as json.Number.
 func fixture(t *testing.T, name string, v any) {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", name))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := repotest.Vector(t, name)
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	if err := dec.Decode(v); err != nil {
@@ -44,7 +41,7 @@ func keyOf(t *testing.T, seed string) (seedKey, []byte) {
 	return seedKey{priv}, priv.Public().(ed25519.PublicKey)
 }
 
-// deviceCertVectors is the part of tests/fixtures/device_cert.json a
+// deviceCertVectors is the part of contracts/vectors/device_cert.json a
 // signing device reproduces: its keys, the held challenges and their
 // proofs.
 type deviceCertVectors struct {
@@ -113,7 +110,7 @@ func TestChallenge_RefusesWhatThisDeviceDidNotAskFor(t *testing.T) {
 	}
 }
 
-// unlockVectors is tests/fixtures/device_unlock.json as a signing device
+// unlockVectors is contracts/vectors/device_unlock.json as a signing device
 // reads it.
 type unlockVectors struct {
 	Protocol     string `json:"protocol"`

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//go:build cyfr_v2
-
 package shell
 
 import (
@@ -274,9 +272,8 @@ func refusedAs(err error, class string) bool {
 // can follow. It draws a confirmation this device may sign. The
 // change's title, its operation and its preview are the record's, which
 // the card's own request carries and its digest binds, so those are what
-// is signed, and the record must name itself ref. The card's sentence and
-// the tincture whose app asked are the CYFR's words beside them, which no
-// signature covers.
+// is signed, and the record must name itself ref. The card's sentence is the
+// CYFR's word beside them, which no signature covers.
 func (s *Shell) pending(ctx context.Context, ref string) (*PendingConfirm, error) {
 	if !account.IsReference(ref) {
 		return nil, errNoConfirmation

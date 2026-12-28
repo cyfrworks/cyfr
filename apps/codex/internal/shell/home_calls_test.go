@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//go:build cyfr_v2
-
 package shell
 
 import (
@@ -14,8 +12,6 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -23,6 +19,7 @@ import (
 	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/confirmation"
 	"github.com/cyfr/codex/internal/holder"
+	"github.com/cyfr/codex/internal/repotest"
 	"gopkg.in/yaml.v3"
 )
 
@@ -67,10 +64,7 @@ func TestCalls_AreTheCatalogs(t *testing.T) {
 		Defs map[string]schema `yaml:"$defs"`
 	}
 	read := func(name string) family {
-		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "contracts", "catalog", name+".yaml"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		raw := repotest.File(t, "contracts/catalog/"+name+".yaml")
 		var f family
 		if err := yaml.Unmarshal(raw, &f); err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -536,25 +530,17 @@ func TestUnlock_AnswersAreReadByTheirNames(t *testing.T) {
 	}
 }
 
-// deviceAsked sets a box up through to Prism and has a device wait at the
-// CYFR to be let in as its person, under the id of its key.
-func deviceAsked(t *testing.T) (*fakeHome, *box, string) {
-	t.Helper()
-	home, b, p, _, _ := passkeyAsked(t)
-	return home, b, p
-}
-
 // The box lets a device that waits in: its page shows the name the device
 // gave and the code of its key, the PIN is asked again, and the CYFR is
 // told to admit exactly that device.
 func TestDevice_TheBoxLetsTheWaitingDeviceIn(t *testing.T) {
-	home, b, p := deviceAsked(t)
+	home, b, p := deviceWaits(t)
 	page := body(b.do(http.MethodGet, "/passkey?ref="+url.QueryEscape(waitingRef), "", nil))
 	if !strings.Contains(page, "<h1>Let A laptop in?</h1>") || !strings.Contains(page, `<p class="code">`+account.ShortCode(waitingRef)+`</p>`) ||
 		!strings.Contains(page, `name="ref" value="`+waitingRef+`"`) {
 		t.Fatalf("the device's page:\n%s", page)
 	}
-	digest := approvalDigest(waitingRef, account.Key{})
+	digest := approvalDigest(waitingRef)
 	wrong := body(b.post("/passkey/decide", url.Values{"ref": {waitingRef}, "key": {digest}, "decision": {"approve"}, "secret": {otherPassphrase(t, p)}}))
 	if !strings.Contains(wrong, "not this device") || len(home.decided()) != 0 {
 		t.Fatalf("a wrong passphrase let the device in, or was not said:\n%s", wrong)
@@ -572,7 +558,7 @@ func TestDevice_TheBoxLetsTheWaitingDeviceIn(t *testing.T) {
 // shows another device than the one that waits now, a device that waits no
 // more and one whose id is no key's each leave the CYFR as it was.
 func TestDevice_AnUnapprovedRequestLetsNothingIn(t *testing.T) {
-	digest := approvalDigest(waitingRef, account.Key{})
+	digest := approvalDigest(waitingRef)
 	for _, c := range []struct {
 		name, said string
 		decision   string
@@ -587,7 +573,7 @@ func TestDevice_AnUnapprovedRequestLetsNothingIn(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			home, b, p := deviceAsked(t)
+			home, b, p := deviceWaits(t)
 			b.do(http.MethodGet, "/passkey?ref="+url.QueryEscape(waitingRef), "", nil)
 			home.mu.Lock()
 			c.change(home)
@@ -609,7 +595,7 @@ func TestDevice_AnUnapprovedRequestLetsNothingIn(t *testing.T) {
 		"no name":                           "",
 	} {
 		t.Run(name, func(t *testing.T) {
-			home, b, _ := deviceAsked(t)
+			home, b, _ := deviceWaits(t)
 			home.mu.Lock()
 			home.waiting[waitingRef]["name"] = called
 			home.mu.Unlock()
@@ -620,7 +606,7 @@ func TestDevice_AnUnapprovedRequestLetsNothingIn(t *testing.T) {
 		})
 	}
 	t.Run("an id that is no key's", func(t *testing.T) {
-		home, b, _ := deviceAsked(t)
+		home, b, _ := deviceWaits(t)
 		home.mu.Lock()
 		home.waiting["pkw_1"] = map[string]any{"at": 1, "device": "pkw_1", "name": "A laptop"}
 		home.mu.Unlock()
@@ -634,20 +620,20 @@ func TestDevice_AnUnapprovedRequestLetsNothingIn(t *testing.T) {
 // What the page of a device that waits carries back binds everything the
 // CYFR said of it.
 func TestDevice_TheApprovalIsBoundToWhatTheCYFRSaid(t *testing.T) {
-	said := waitingPasskey(waitingRef, account.Key{})
+	said := waitingDevice(waitingRef)
 	raw, _ := account.JCS(normalJSON(said))
 	sum := sha256.Sum256(raw)
-	if got := approvalDigest(waitingRef, account.Key{}); got != account.B64(sum[:]) {
+	if got := approvalDigest(waitingRef); got != account.B64(sum[:]) {
 		t.Fatalf("the digest is %s", got)
 	}
 	for field := range said {
-		home, b, _ := deviceAsked(t)
+		home, b, _ := deviceWaits(t)
 		before := body(b.do(http.MethodGet, "/passkey?ref="+url.QueryEscape(waitingRef), "", nil))
 		home.mu.Lock()
 		home.waiting[waitingRef][field] = "sha256:" + strings.Repeat("0", 64)
 		home.mu.Unlock()
 		after := body(b.do(http.MethodGet, "/passkey?ref="+url.QueryEscape(waitingRef), "", nil))
-		digest := `name="key" value="` + approvalDigest(waitingRef, account.Key{}) + `"`
+		digest := `name="key" value="` + approvalDigest(waitingRef) + `"`
 		if !strings.Contains(before, digest) || strings.Contains(after, digest) {
 			t.Errorf("a changed %s leaves the page's digest as it was", field)
 		}
@@ -675,9 +661,9 @@ func (h *fakeHome) loseAnswer(ctx context.Context, operation string) context.Con
 // have recorded; only the CYFR's own refusal is said as not let in.
 func TestDevice_AnAnswerThatIsNoAdmissionIsNotSaidToLetNothingIn(t *testing.T) {
 	const unknown = "so it does not know whether the device was let in. Look at your devices in CYFR."
-	digest := approvalDigest(waitingRef, account.Key{})
+	digest := approvalDigest(waitingRef)
 	t.Run("an answer that is lost", func(t *testing.T) {
-		home, b, p := deviceAsked(t)
+		home, b, p := deviceWaits(t)
 		b.do(http.MethodGet, "/passkey?ref="+url.QueryEscape(waitingRef), "", nil)
 		ctx := home.loseAnswer(t.Context(), "pairing.settle")
 		settled := b.shell.DecidePasskey(ctx, waitingRef, digest, true, []byte(p))
@@ -702,7 +688,7 @@ func TestDevice_AnAnswerThatIsNoAdmissionIsNotSaidToLetNothingIn(t *testing.T) {
 		"an admission that is no object":   {"admitted": waitingRef},
 	} {
 		t.Run(name, func(t *testing.T) {
-			home, b, p := deviceAsked(t)
+			home, b, p := deviceWaits(t)
 			b.do(http.MethodGet, "/passkey?ref="+url.QueryEscape(waitingRef), "", nil)
 			home.mu.Lock()
 			home.admitted = answer
@@ -717,7 +703,7 @@ func TestDevice_AnAnswerThatIsNoAdmissionIsNotSaidToLetNothingIn(t *testing.T) {
 	// whether the device was let in.
 	for name, refusal := range unreadRefusals() {
 		t.Run(name, func(t *testing.T) {
-			home, b, p := deviceAsked(t)
+			home, b, p := deviceWaits(t)
 			b.do(http.MethodGet, "/passkey?ref="+url.QueryEscape(waitingRef), "", nil)
 			home.mu.Lock()
 			home.admitRefused = refusal
@@ -729,7 +715,7 @@ func TestDevice_AnAnswerThatIsNoAdmissionIsNotSaidToLetNothingIn(t *testing.T) {
 		})
 	}
 	t.Run("a refusal", func(t *testing.T) {
-		home, b, p := deviceAsked(t)
+		home, b, p := deviceWaits(t)
 		b.do(http.MethodGet, "/passkey?ref="+url.QueryEscape(waitingRef), "", nil)
 		home.mu.Lock()
 		home.admitted = refuses("forbidden", "You may not let devices in here.")
@@ -946,7 +932,7 @@ func TestAnswers_AMemberNamedTwiceLeavesTheOutcomeUnknown(t *testing.T) {
 		})
 	}
 	const unknown = "so it does not know whether the device was let in. Look at your devices in CYFR."
-	digest := approvalDigest(waitingRef, account.Key{})
+	digest := approvalDigest(waitingRef)
 	admissions := map[string]written{
 		"a refusal of two classes": {refusal: twice},
 		"an admission of two":      {answer: `{"admitted":{"device":"sha256:` + strings.Repeat("0", 64) + `","device":"` + waitingRef + `"}}`},
@@ -954,7 +940,7 @@ func TestAnswers_AMemberNamedTwiceLeavesTheOutcomeUnknown(t *testing.T) {
 	}
 	for name, sent := range admissions {
 		t.Run(name, func(t *testing.T) {
-			home, b, p := deviceAsked(t)
+			home, b, p := deviceWaits(t)
 			b.do(http.MethodGet, "/passkey?ref="+url.QueryEscape(waitingRef), "", nil)
 			home.mu.Lock()
 			home.admitWritten = &sent
@@ -977,7 +963,7 @@ func TestDevice_AnEntryThatNamesAMemberTwiceIsNotOffered(t *testing.T) {
 		"another entry's twice": `{"at":1790000000000,"device":"` + waitingRef + `","name":"A laptop"},{"at":1,"at":2,"device":"x","name":"y"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			home, b, _ := deviceAsked(t)
+			home, b, _ := deviceWaits(t)
 			home.mu.Lock()
 			home.waitingWritten = &written{answer: `{"waiting":{"devices":[` + entry + `]}}`}
 			home.mu.Unlock()
@@ -988,7 +974,7 @@ func TestDevice_AnEntryThatNamesAMemberTwiceIsNotOffered(t *testing.T) {
 		})
 	}
 	// The same list with each member once is offered.
-	home, b, _ := deviceAsked(t)
+	home, b, _ := deviceWaits(t)
 	home.mu.Lock()
 	home.waitingWritten = &written{answer: `{"waiting":{"devices":[{"at":1790000000000,"device":"` + waitingRef + `","name":"A laptop"}]}}`}
 	home.mu.Unlock()

@@ -38,7 +38,7 @@ var screenFiles embed.FS
 const (
 	screenDir  = ".cyfr/screen"
 	screenUnit = "/etc/systemd/system/cyfr-screen.service"
-	// appPackage is the CYFR app's Linux package (desktop/scripts/build.mjs),
+	// appPackage is the CYFR app's Linux package,
 	// the screen's browser, which the launcher runs.
 	appPackage = "cyfr-desktop"
 	// screenAppFile is where `cyfr access screen on` keeps the app's
@@ -65,9 +65,8 @@ var (
 var screenPath = regexp.MustCompile(`^[A-Za-z0-9/._-]+$`)
 
 var accessScreenCmd = &cobra.Command{
-	Use:         "screen <on|off>",
-	Annotations: map[string]string{hostingAnnotation: "yes"},
-	Short:       "Show CYFR on this machine's own screen, or give the screen back to its login prompt",
+	Use:   "screen <on|off>",
+	Short: "Show CYFR on this machine's own screen, or give the screen back to its login prompt",
 	Long: `Show CYFR full-screen on this machine's own screen at power-on, alone on it with no login prompt, on Ubuntu 26.04 LTS on amd64 or arm64. The screen runs the CYFR app on this machine, self-contained: it gets you your @name, with a PIN (a passphrase on a machine without a TPM chip) and this box as its first device, and shows your recovery code, or adds the box to the account you have once a device of yours approves it; then it opens Prism. It locks after five minutes without input, whatever is playing on it, at a suspend and from its Lock, and unlocks with the PIN. It never starts or stops CYFR.
 
   on   shows CYFR on the screen from the next power-on: it says what it does, shows the commands and runs them through one sudo, asking nothing; Ctrl-C at sudo's prompt stops with nothing changed. Where the machine lacks the CYFR app of this cyfr's release, it first downloads the app's package and installs it only as the release's signed checksums name it. Run it again to rewrite what shows CYFR.
@@ -528,7 +527,7 @@ const (
 )
 
 // runScreenShell is the screen's session inside labwc, which the CYFR app
-// started in the project's folder (desktop/src/app.js): what desktop-serve
+// started in the project's folder: what desktop-serve
 // serves the app on a desktop (desktop.Service) on loopback (listen takes
 // its address), the list of CYFRs, the rail, the chooser and the device's
 // pages at the CYFR selected, with this folder's CYFR its This box; the
@@ -641,9 +640,8 @@ func runScreenShell(ctx context.Context, listen func() (net.Listener, error), in
 }
 
 // screenHideWithin is how long a hide has to be confirmed by the
-// compositor (screenApp): a hide takes 6 to 727 ms from its cause on the
-// screen step (tests/desktop-proof/screen/app.sh), and 2 s is that step's
-// bound too.
+// compositor (screenApp): one took 6 to 727 ms from its cause under a real
+// compositor.
 const screenHideWithin = 2 * time.Second
 
 // endScreenApp carries out a hide the compositor did not confirm, why

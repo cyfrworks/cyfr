@@ -1,12 +1,7 @@
-/* The console's look, which every page of the app's own starts its style
- * with (style in bootstrap.go). Go embeds only within its package, so the
- * block copies the console's roles (the first @theme of apps/cyfr/assets/
- * css/app.css), which stay the one definition: each colour a pair,
- * `light-dark(light, dark)`, shown as the system is set. The button and
- * the input below are the console's core ones (core_components.ex button
- * and input), drawn with the roles alone as they are there; tokens.test.mjs
- * in the app's suite holds the block equal to the console and the pages to
- * the roles. The pages write no colour but through these. */
+/* The look every page of the app's own starts its style with (style in
+ * bootstrap.go): each colour a pair, `light-dark(light, dark)`, shown as the
+ * system is set, then the button and the input, drawn with these alone. The
+ * pages write no colour but through them (style_test.go). */
 :root {
   --color-surface-base: light-dark(#f6f6f3, #1d1e1c);
   --color-surface-raised: light-dark(#ffffff, #262725);
