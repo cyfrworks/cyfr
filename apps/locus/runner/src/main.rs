@@ -168,9 +168,11 @@ fn run(
             }
         }
     });
-    // Standard input is read on a blocking thread, which a shutdown would
-    // wait on for a line that may never come.
-    runtime.shutdown_background();
+    // A blocking stdin read may never finish. `shutdown_background()`
+    // calls `pthread_detach` on exiting workers, which can race on glibc
+    // 2.39 and 2.41 (BZ #19951). Forgetting the runtime skips detach and
+    // lets the process exit immediately with its status.
+    std::mem::forget(runtime);
     status
 }
 
