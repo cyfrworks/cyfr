@@ -8,8 +8,35 @@
   font-display: swap;
 }
 
-/* The surface, ink and drawing roles of CYFR Prism. Theme scopes may override them. */
+/* Sizes, type and rhythm: the same in every theme. */
 :root {
+  --font-sans: Nunito, ui-rounded, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --weight-normal: 520;
+  --weight-medium: 650;
+  --weight-semibold: 760;
+  --weight-bold: 810;
+
+  --radius-2xl: 1.375rem;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --control-height: 36px;
+  --strip: 220px;
+  --head: 48px;
+  --aqua-dock: clamp(300px, 44vw, 360px);
+}
+
+/* The surface, ink and drawing roles of CYFR Prism, as CYFR Classic has them.
+ * Every scope of a theme begins from these, so that one inside another takes
+ * nothing of the one around it. */
+:root, [data-theme] {
   color-scheme: light dark;
 
   --surface-shell: light-dark(#f6f6f3, #1d1e1c);
@@ -29,12 +56,6 @@
   --action-hover: light-dark(#101712, #ffffff);
   --action-hover-ink: light-dark(#ffffff, #19221c);
   --action-ink: light-dark(#ffffff, #19221c);
-  --font-sans: Nunito, ui-rounded, system-ui, sans-serif;
-  --font-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
-  --weight-normal: 520;
-  --weight-medium: 650;
-  --weight-semibold: 760;
-  --weight-bold: 810;
 
   --border-subtle: light-dark(#edf0e9, #343632);
   --border-default: light-dark(#dfe2db, #414440);
@@ -42,6 +63,7 @@
   --border-strong: light-dark(#797f76, #82897e);
 
   --accent: light-dark(#0b655f, #78d5c8);
+  --status-good: var(--accent);
   --status-warn: light-dark(#764d00, #f6cc4c);
   --status-bad: light-dark(#a72c42, #ffacb5);
   --status-info: light-dark(#155577, #9dd9f1);
@@ -59,48 +81,296 @@
   --hat-line: light-dark(#34184c, #3a1c55);
   --liquid-1: light-dark(#6fc4b8, #4fa699);
 
-  --radius-sm: 6px;
-  --radius-md: 0.625rem;
-  --radius-lg: 0.875rem;
-  --radius-2xl: 1.375rem;
-  --radius-pill: 9999px;
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 20px;
-  --space-6: 24px;
-  --space-8: 32px;
-  --space-10: 40px;
-  --space-12: 48px;
-  --control-height: 36px;
-  --strip: 220px;
-  --head: 48px;
-  --aqua-dock: clamp(300px, 44vw, 360px);
-
-  /* Chrome around Canvas content. Canvas's renderer owns its painted colors. */
+  --canvas-node-border: var(--border-default);
+  --canvas-grid: var(--border-default);
   --canvas-note-bg: light-dark(#fbf2cf, #403723);
   --canvas-note-shadow: 0 2px 6px light-dark(#27282012, #00000012);
   --overlay-shadow: 0 2px 5px light-dark(#2728200a, #00000021), 0 6px 22px light-dark(#27282014, #00000033);
+
+  /* The named colours of a canvas. What is painted reads them too: each is one colour, or one for light and one for dark. */
+  --canvas-red: light-dark(#c2372b, #ff9b8f);
+  --canvas-orange: light-dark(#b8610e, #ffb36b);
+  --canvas-yellow: light-dark(#f4dd7a, #6f6222);
+  --canvas-green: light-dark(#1f7a45, #7fd6a0);
+  --canvas-teal: light-dark(#11748a, #74d2e6);
+  --canvas-blue: light-dark(#1f5fd1, #8db3ff);
+  --canvas-purple: light-dark(#6c3fc4, #c3a6ff);
+  --canvas-pink: light-dark(#b3327f, #ff9ed2);
+  --canvas-gray: light-dark(#8b8d94, #7c7f87);
+
+  /* How a theme frames what stands on a surface, rules its board and shapes its controls. */
+  --radius-sm: 6px;
+  --radius-md: 0.625rem;
+  --radius-lg: 0.875rem;
+  --radius-pill: 9999px;
+  --frame: 0 0 #0000;
+  --frame-marks: none;
+  --canvas-grid-form: dots;
+  --canvas-frame-form: plain;
+  --action-frame: 0 0 #0000;
+  --rule: 1px solid;
+  --font-display: var(--font-sans);
+  --display-spacing: -0.018em;
+
+  /* The strip at the edge may stand in colours of its own. */
+  --strip-shell: var(--surface-shell);
+  --strip-raised: var(--surface-raised);
+  --strip-subtle: var(--surface-subtle);
+  --strip-inset: var(--surface-inset);
+  --strip-overlay: var(--surface-overlay);
+  --strip-ink: var(--ink-primary);
+  --strip-secondary: var(--ink-secondary);
+  --strip-muted: var(--ink-muted);
+  --strip-accent: var(--accent);
+  --strip-good: var(--status-good);
+  --strip-line: var(--border-default);
+  --strip-outline: var(--border-strong);
+  --strip-action: var(--action-bg);
+  --strip-action-ink: var(--action-ink);
+  --strip-pattern: none;
 }
 
-/* Resolve aliases again where a theme redefines their source roles. */
+[data-theme="light"] { color-scheme: light; }
+[data-theme="dark"] { color-scheme: dark; }
+
+/* Grand Line: a sea chart. Parchment, navy ink, brass rules with a stud at each corner, and a crimson seal. The strip is the ship's side. */
+[data-theme="grand-line"] {
+  color-scheme: light;
+  --surface-shell: #f4ebd6;
+  --surface-ground: #f4ebd6;
+  --surface-raised: #fbf5e6;
+  --surface-subtle: #efe3c6;
+  --surface-canvas: #f0e5cb;
+  --surface-inset: #e8d9b6;
+  --surface-overlay: #f7eed9;
+  --surface-scrim: #0e1b2a80;
+  --ink-primary: #172536;
+  --ink-secondary: #3a4a5c;
+  --ink-muted: #4f5b67;
+  --ink-on-accent: #fff8ea;
+  --action-bg: #1b3350;
+  --action-hover: #0f2238;
+  --action-hover-ink: #fff8ea;
+  --action-ink: #fff8ea;
+  --border-subtle: #e6d7b2;
+  --border-default: #c2a468;
+  --border-strong: #8a6328;
+  --accent: #a82f28;
+  --status-good: #1d5e55;
+  --status-warn: #6f4700;
+  --status-bad: #9c1f38;
+  --status-info: #1c4f78;
+  --status-good-soft: #dbe7d6;
+  --status-warn-soft: #f6e0a8;
+  --status-bad-soft: #f6dcd2;
+  --wait-accent: #5b3385;
+  --wait-mark: #7c4fae;
+  --wait-surface: #e9dcea;
+  --liquid-1: #6aa6b8;
+  --canvas-note-bg: #f6dc98;
+  --canvas-note-shadow: 0 2px 5px #17253624;
+  --overlay-shadow: 0 2px 4px #17253622, 0 8px 22px #17253626;
+  --canvas-red: #a82f28;
+  --canvas-orange: #a4560f;
+  --canvas-yellow: #f0cf7c;
+  --canvas-green: #2c6b49;
+  --canvas-teal: #17657a;
+  --canvas-blue: #24528c;
+  --canvas-purple: #63408f;
+  --canvas-pink: #99335f;
+  --canvas-gray: #7d7466;
+  --canvas-node-border: #9a7030;
+  --canvas-grid: #cdb581;
+  --canvas-grid-form: chart;
+  --canvas-frame-form: double;
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 4px;
+  --radius-pill: 5px;
+  /* A neat line within the edge, run out to it at the corners as a chart's is, with a brass stud where the two cross. */
+  --frame-marks:
+    radial-gradient(circle at 5px 5px, #9a7030 2px, #0000 2.6px),
+    radial-gradient(circle at calc(100% - 5px) 5px, #9a7030 2px, #0000 2.6px),
+    radial-gradient(circle at 5px calc(100% - 5px), #9a7030 2px, #0000 2.6px),
+    radial-gradient(circle at calc(100% - 5px) calc(100% - 5px), #9a7030 2px, #0000 2.6px),
+    linear-gradient(#0000 4.5px, #c2a468 4.5px 5.5px, #0000 5.5px calc(100% - 5.5px), #c2a468 calc(100% - 5.5px) calc(100% - 4.5px), #0000 calc(100% - 4.5px)),
+    linear-gradient(90deg, #0000 4.5px, #c2a468 4.5px 5.5px, #0000 5.5px calc(100% - 5.5px), #c2a468 calc(100% - 5.5px) calc(100% - 4.5px), #0000 calc(100% - 4.5px));
+  --action-frame: inset 0 0 0 2px #1b3350, inset 0 0 0 3px #b08a4a;
+  --rule: 3px double;
+  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "URW Palladio L", P052, Georgia, serif;
+  --display-spacing: 0;
+  --strip-shell: #14283f;
+  --strip-raised: #1c3550;
+  --strip-subtle: #21405f;
+  --strip-inset: #2a4a6a;
+  --strip-overlay: #1c3550;
+  --strip-ink: #f7eed9;
+  --strip-secondary: #d9d3bf;
+  --strip-muted: #b9bba9;
+  --strip-accent: #f1c878;
+  --strip-good: #86d6b5;
+  --strip-line: #a07a3a;
+  --strip-outline: #b08a4a;
+  --strip-action: #f1c878;
+  --strip-action-ink: #14283f;
+  --strip-pattern: repeating-linear-gradient(90deg, #ffffff0a 0 1px, #0000 1px 44px), repeating-linear-gradient(#ffffff0a 0 1px, #0000 1px 44px);
+}
+
+/* Hidden Leaf: a scroll of washi. Charcoal ink, a vermilion seal, and cedar for the rods and the strip. */
+[data-theme="hidden-leaf"] {
+  color-scheme: light;
+  --surface-shell: #f5efe1;
+  --surface-ground: #f5efe1;
+  --surface-raised: #fcf8ee;
+  --surface-subtle: #eee6d2;
+  --surface-canvas: #f3ecdb;
+  --surface-inset: #e6dcc3;
+  --surface-overlay: #f8f2e4;
+  --surface-scrim: #1f1c1880;
+  --ink-primary: #1f1c18;
+  --ink-secondary: #4a443a;
+  --ink-muted: #5f584b;
+  --ink-on-accent: #fff9ee;
+  --action-bg: #b83520;
+  --action-hover: #96270f;
+  --action-hover-ink: #fff9ee;
+  --action-ink: #fff9ee;
+  --border-subtle: #e9e0ca;
+  --border-default: #cfc2a3;
+  --border-strong: #7f745c;
+  --accent: #2c5b3a;
+  --status-good: #2c5b3a;
+  --status-warn: #6f4a08;
+  --status-bad: #a3201a;
+  --status-info: #28506b;
+  --status-good-soft: #dde7d3;
+  --status-warn-soft: #f4e2b4;
+  --status-bad-soft: #f7ddd2;
+  --wait-accent: #5d3a78;
+  --wait-mark: #7d56a0;
+  --wait-surface: #eadfe8;
+  --hat: #2c5b3a;
+  --hat-line: #173421;
+  --liquid-1: #7fb08a;
+  --canvas-note-bg: #f1e2ae;
+  --canvas-note-shadow: 0 1px 0 #cfc2a3, 0 3px 7px #1f1c181c;
+  --overlay-shadow: 0 1px 3px #1f1c1820, 0 8px 24px #1f1c1820;
+  --canvas-red: #b83520;
+  --canvas-orange: #ab5a12;
+  --canvas-yellow: #ecd98f;
+  --canvas-green: #2c5b3a;
+  --canvas-teal: #22696b;
+  --canvas-blue: #2f4f86;
+  --canvas-purple: #664485;
+  --canvas-pink: #a03d63;
+  --canvas-gray: #7a7264;
+  --canvas-node-border: #8d8063;
+  --canvas-grid: #ddd1b2;
+  --canvas-grid-form: mats;
+  --canvas-frame-form: scroll;
+  --radius-sm: 2px;
+  --radius-md: 2px;
+  --radius-lg: 2px;
+  --radius-pill: 3px;
+  --frame: inset 0 3px #2c5b3a, inset 0 -3px #2c5b3a;
+  --font-display: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", "Noto Serif CJK JP", "Source Serif 4", "Noto Serif", Georgia, serif;
+  --display-spacing: 0.01em;
+  --strip-shell: #23412d;
+  --strip-raised: #2c4e38;
+  --strip-subtle: #305540;
+  --strip-inset: #3a624b;
+  --strip-overlay: #2c4e38;
+  --strip-ink: #f8f2e4;
+  --strip-secondary: #dcdcc6;
+  --strip-muted: #ccd5c0;
+  --strip-accent: #ffd2a0;
+  --strip-good: #b4e2a6;
+  --strip-line: #18301f;
+  --strip-outline: #8fa88f;
+  --strip-action: #f8f2e4;
+  --strip-action-ink: #23412d;
+  --strip-pattern: repeating-linear-gradient(90deg, #00000014 0 2px, #0000 2px 7px, #ffffff08 7px 8px, #0000 8px 19px);
+}
+
+/* Citadel Dusk: dressed obsidian, gilded lettering and an ember. Every plate has an engraved line within its edge. */
+[data-theme="citadel"] {
+  color-scheme: dark;
+  --surface-shell: #141518;
+  --surface-ground: #17181c;
+  --surface-raised: #1e2025;
+  --surface-subtle: #292b31;
+  --surface-canvas: #17181b;
+  --surface-inset: #30323a;
+  --surface-overlay: #25272d;
+  --surface-scrim: #000000a6;
+  --ink-primary: #ebe5d5;
+  --ink-secondary: #c9c1ac;
+  --ink-muted: #ada58f;
+  --ink-on-accent: #17140c;
+  --action-bg: #d4a24c;
+  --action-hover: #e8bb6a;
+  --action-hover-ink: #17140c;
+  --action-ink: #17140c;
+  --border-subtle: #2b2c31;
+  --border-default: #54492f;
+  --border-strong: #9b814a;
+  --accent: #d4a24c;
+  --status-good: #9cc7a0;
+  --status-warn: #f0c667;
+  --status-bad: #f0a294;
+  --status-info: #a9c6dc;
+  --status-good-soft: #263a2d;
+  --status-warn-soft: #43351a;
+  --status-bad-soft: #472822;
+  --wait-accent: #cdb0ea;
+  --wait-mark: #9d78c8;
+  --wait-surface: #322741;
+  --hat: #6d5a2c;
+  --hat-line: #2d2511;
+  --liquid-1: #c78f3d;
+  --canvas-note-bg: #3d3420;
+  --canvas-note-shadow: 0 2px 6px #00000059;
+  --overlay-shadow: 0 2px 5px #00000066, 0 10px 28px #00000073;
+  --canvas-red: #e8907e;
+  --canvas-orange: #e0a05a;
+  --canvas-yellow: #6a5722;
+  --canvas-green: #93bf94;
+  --canvas-teal: #86bcc0;
+  --canvas-blue: #96b2de;
+  --canvas-purple: #bfa3e0;
+  --canvas-pink: #e0a0ba;
+  --canvas-gray: #8b8573;
+  --canvas-node-border: #9b814a;
+  --canvas-grid: #35322a;
+  --canvas-grid-form: paving;
+  --canvas-frame-form: engraved;
+  --radius-sm: 2px;
+  --radius-md: 2px;
+  --radius-lg: 2px;
+  --radius-pill: 2px;
+  --frame: inset 0 0 0 1px #0b0c0e, inset 0 0 0 4px #1e2025, inset 0 0 0 5px #5b4d2e;
+  --action-frame: inset 0 1px #f3d28e, inset 0 -1px #8d682a;
+  --font-display: Cinzel, "Trajan Pro", "Cormorant Garamond", "Palatino Linotype", P052, Georgia, serif;
+  --display-spacing: 0.03em;
+  --strip-shell: #0f1013;
+  --strip-line: #54492f;
+  --strip-pattern: linear-gradient(90deg, #ffffff06, #0000 40%), repeating-linear-gradient(#0000 0 46px, #ffffff08 46px 47px);
+}
+
+/* What follows from the roles above, worked out anew in each scope. */
 :root, [data-theme] {
-  --font-display: var(--font-sans);
   --page-gutter: var(--space-6);
-  --status-good: var(--accent);
   --accent-strong: var(--accent);
   --accent-soft: var(--status-good-soft);
   --water-line: var(--accent);
   --scroll-thumb: color-mix(in srgb, var(--ink-muted) 55%, transparent);
-  --canvas-grid: var(--border-default);
   --canvas-node-bg: var(--surface-raised);
-  --canvas-node-border: var(--border-default);
+  --head-surface: var(--surface-raised);
 }
+[data-theme="grand-line"] { --accent-soft: #f6dcd2; }
+[data-theme="citadel"] { --accent-soft: #3a301b; }
 
 [data-theme] { color: var(--ink-primary); font-family: var(--font-sans); }
-[data-theme="light"] { color-scheme: light; }
-[data-theme="dark"] { color-scheme: dark; }
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
@@ -125,7 +395,26 @@ body { display: grid; grid-template: "strip notes" auto "strip page" minmax(0, 1
   min-width: 0;
   min-height: 0;
   border-inline-end: 1px solid var(--border-default);
-  background: var(--surface-shell);
+  background: var(--strip-pattern) var(--surface-shell);
+}
+.strip, .look-strip {
+  --surface-shell: var(--strip-shell);
+  --surface-raised: var(--strip-raised);
+  --surface-subtle: var(--strip-subtle);
+  --surface-inset: var(--strip-inset);
+  --surface-overlay: var(--strip-overlay);
+  --ink-primary: var(--strip-ink);
+  --ink-secondary: var(--strip-secondary);
+  --ink-muted: var(--strip-muted);
+  --accent: var(--strip-accent);
+  --accent-strong: var(--strip-accent);
+  --border-default: var(--strip-line);
+  --border-strong: var(--strip-outline);
+  --status-good: var(--strip-good);
+  --action-bg: var(--strip-action);
+  --action-ink: var(--strip-action-ink);
+  --scroll-thumb: color-mix(in srgb, var(--ink-muted) 55%, transparent);
+  color: var(--ink-primary);
 }
 .brand { display: flex; align-items: center; flex: none; gap: var(--space-2); min-width: 0; min-height: var(--head); padding-inline: var(--space-3); }
 .brand > .glyph { width: 28px; height: 28px; }
@@ -210,8 +499,8 @@ body { display: grid; grid-template: "strip notes" auto "strip page" minmax(0, 1
 
 /* Controls and document typography. */
 h1, h2, h3, h4, h5, h6 { margin: 0; line-height: 1.25; font-weight: var(--weight-semibold); overflow-wrap: anywhere; }
-h1 { font: var(--weight-bold) 1.15rem/1.3 var(--font-display); letter-spacing: -0.018em; }
-h2 { font-size: 16px; }
+h1 { font: var(--weight-bold) 1.15rem/1.3 var(--font-display); letter-spacing: var(--display-spacing); }
+h2 { font-family: var(--font-display); font-size: 16px; }
 h3, h4, h5, h6 { font-size: 15px; }
 p { margin: 0; }
 button, input, select, textarea, summary { font: inherit; color: inherit; }
@@ -234,6 +523,7 @@ button.primary, button.send, .form.primary > summary {
   background: var(--action-bg);
   color: var(--action-ink);
   border-color: transparent;
+  box-shadow: var(--action-frame);
 }
 button:is(.primary, .send):hover:enabled, .form.primary > summary:hover {
   background: var(--action-hover);
@@ -294,7 +584,7 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
  * flush beside the strip, and the canvas has all the rest. Pinned, the panel
  * has a place of its own; not pinned it lies over the canvas. */
 .thread { display: grid; grid-template: var(--head) minmax(0, 1fr) auto / minmax(0, 1fr); height: 100%; min-height: 20rem; }
-.thread-head { grid-area: 1 / 1; position: relative; display: flex; align-items: center; gap: var(--space-1); min-width: 0; padding-inline: var(--space-4) var(--space-2); border-block-end: 1px solid var(--border-default); }
+.thread-head { grid-area: 1 / 1; position: relative; display: flex; align-items: center; gap: var(--space-1); min-width: 0; padding-inline: var(--space-4) var(--space-2); border-block-end: var(--rule) var(--border-default); }
 .thread-head > h1 { flex: 1; min-width: 0; }
 .thread-head > :is(h1, p) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-head > p { flex: none; max-width: 40%; margin-inline-end: var(--space-1); font-size: 13px; }
@@ -437,7 +727,7 @@ figure { margin: var(--space-2) 0 0; }
 
 /* Page headings, ledger rows and inline form drawers. */
 .sheet, .page-title, .page-head > *, .body > *, .page-columns > * { min-width: 0; }
-.page-head { position: sticky; z-index: 4; inset-block-start: 0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-2) var(--space-4); min-height: var(--head); padding: var(--space-1) var(--page-gutter); border-block-end: 1px solid var(--border-default); background: var(--surface-raised); }
+.page-head { position: sticky; z-index: 4; inset-block-start: 0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-2) var(--space-4); min-height: var(--head); padding: var(--space-1) var(--page-gutter); border-block-end: var(--rule) var(--border-default); background: var(--surface-raised); }
 .sheet > :is(.trouble, .feedback) { margin: var(--space-4) var(--page-gutter) 0; }
 .page-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); }
 .page-title p { font-size: 14px; }
@@ -571,6 +861,51 @@ summary::-webkit-details-marker { display: none; }
 .setting-detail:empty { display: none; }
 .usage-table .num { white-space: nowrap; }
 
+/* The looks a person chooses among: each card is a small Prism in its own theme. */
+.looks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15.5rem), 1fr)); gap: var(--space-4); }
+.look { display: grid; grid-template-rows: auto auto 1fr; gap: 2px; min-width: 0; height: auto; padding: var(--space-2); border: 1px solid var(--border-strong); border-radius: calc(var(--radius-lg) + 2px); text-align: start; font-weight: var(--weight-normal); }
+.look:hover:enabled { border-color: var(--ink-secondary); background: var(--surface-subtle); }
+.look[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.look-name { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-block-start: var(--space-2); padding-inline: var(--space-1); font-weight: var(--weight-semibold); }
+.look[aria-pressed="true"] > .look-name::after { content: "In use"; flex: none; padding: 1px var(--space-2); border-radius: var(--radius-pill); background: var(--accent); color: var(--surface-raised); font-size: 12px; font-weight: var(--weight-medium); }
+.look-tagline { padding: 0 var(--space-1) var(--space-1); color: var(--ink-secondary); font-size: 13px; }
+.look-kept[data-kept="saved"] { color: var(--status-good); }
+.look-kept:is([data-kept="away"], [data-kept="unread_error"], [data-kept="unsaved_error"]) { width: fit-content; max-width: 100%; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--status-warn-soft); color: var(--status-warn); }
+.look-sample { display: grid; grid-template-columns: 26px minmax(0, 1.15fr) minmax(0, 1fr); height: 132px; overflow: hidden; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-raised); font-size: 10px; line-height: 1.35; }
+.look-sample > span { min-width: 0; }
+.look-strip { display: grid; align-content: start; justify-items: center; gap: 6px; padding-block: 8px; border-inline-end: 1px solid var(--border-default); background: var(--strip-pattern) var(--surface-shell); }
+.look-strip > span { width: 12px; height: 12px; border-radius: min(4px, var(--radius-sm)); background: var(--surface-inset); }
+.look-strip > .look-here { background: var(--accent); }
+.look-talk { display: flex; flex-direction: column; align-items: start; gap: 6px; padding: 0 8px 8px; }
+.look-heading { align-self: stretch; margin-inline: -8px; padding: 5px 8px 4px; border-block-end: var(--rule) var(--border-default); font: var(--weight-bold) 11px/1.2 var(--font-display); letter-spacing: var(--display-spacing); }
+.look-mine { align-self: end; padding: 4px 8px; border-radius: min(8px, var(--radius-lg)); background: var(--surface-subtle); }
+.look-send { align-self: end; margin-block-start: auto; padding: 3px 12px; border-radius: var(--radius-pill); background: var(--action-bg); box-shadow: var(--action-frame); color: var(--action-ink); font-weight: var(--weight-semibold); }
+.look-board { position: relative; border-inline-start: 1px solid var(--border-default); background: radial-gradient(circle at 1px 1px, var(--canvas-grid) 1px, #0000 1.5px) 0 0 / 12px 12px var(--surface-canvas); }
+[data-theme="grand-line"] > .look-board { background: linear-gradient(90deg, var(--canvas-grid) 1px, #0000 1px) 0 0 / 22px 22px, linear-gradient(var(--canvas-grid) 1px, #0000 1px) 0 0 / 22px 22px, var(--surface-canvas); }
+[data-theme="hidden-leaf"] > .look-board { background: linear-gradient(90deg, var(--canvas-grid) 1px, #0000 1px) 0 0 / 40px 44px, linear-gradient(var(--canvas-grid) 1px, #0000 1px 3px, var(--canvas-grid) 3px 4px, #0000 4px) 0 0 / 40px 22px, var(--surface-canvas); }
+[data-theme="citadel"] > .look-board { background: conic-gradient(at 1px 1px, #0000 75%, var(--canvas-grid) 0) 0 0 / 34px 20px, conic-gradient(at 1px 1px, #0000 75%, var(--canvas-grid) 0) 17px 10px / 34px 20px, linear-gradient(var(--canvas-grid) 1px, #0000 1px) 0 0 / 34px 10px, var(--surface-canvas); }
+.look-note { position: absolute; inset: 12px auto auto 10px; width: 56%; padding: 5px 6px 12px; border-radius: min(3px, var(--radius-sm)); background: var(--canvas-note-bg); box-shadow: var(--canvas-note-shadow); }
+.look-card { position: absolute; inset: auto 10px 22px auto; width: 58%; height: 42px; padding: 7px 9px; border: 1px solid var(--canvas-node-border); border-radius: min(6px, var(--radius-md)); background: var(--frame-marks), var(--canvas-node-bg); box-shadow: var(--frame); font-weight: var(--weight-semibold); }
+.look-accent { position: absolute; inset: auto auto 10px 10px; width: 18px; height: 18px; border: 2px solid var(--surface-canvas); border-radius: 50%; background: var(--accent); outline: 1px solid var(--accent); }
+.look-scene { display: block; height: 96px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); overflow: hidden; }
+.look-studio { background:
+  linear-gradient(var(--surface-raised), var(--surface-raised)) 24px 20px / 84px 46px no-repeat, linear-gradient(var(--border-strong), var(--border-strong)) 23px 19px / 86px 48px no-repeat,
+  linear-gradient(var(--canvas-note-bg), var(--canvas-note-bg)) 146px 34px / 50px 40px no-repeat, linear-gradient(var(--accent), var(--accent)) 109px 50px / 38px 2px no-repeat,
+  radial-gradient(circle at 1px 1px, var(--canvas-grid) 1px, #0000 1.5px) 0 0 / 14px 14px, var(--surface-canvas); }
+.look-voxel { background:
+  linear-gradient(#ffd884, #ffd884) 66px 56px / 8px 8px no-repeat, linear-gradient(#ffd884, #ffd884) 90px 56px / 8px 8px no-repeat, linear-gradient(#6e4526, #6e4526) 78px 56px / 8px 16px no-repeat,
+  linear-gradient(#b98a52, #b98a52) 58px 48px / 48px 24px no-repeat, linear-gradient(#b5402f, #b5402f) 50px 40px / 64px 8px no-repeat, linear-gradient(#b5402f, #b5402f) 58px 32px / 48px 8px no-repeat, linear-gradient(#9c3626, #9c3626) 66px 24px / 32px 8px no-repeat,
+  linear-gradient(#4b8a33, #4b8a33) 146px 24px / 32px 24px no-repeat, linear-gradient(#5b9a40, #5b9a40) 154px 16px / 16px 8px no-repeat, linear-gradient(#6b4a2b, #6b4a2b) 158px 48px / 8px 24px no-repeat,
+  linear-gradient(#ffffff, #ffffff) 18px 14px / 32px 8px no-repeat, linear-gradient(#ffffff, #ffffff) 112px 8px / 24px 8px no-repeat, linear-gradient(#fff7d8, #fff7d8) 200px 10px / 16px 16px no-repeat,
+  linear-gradient(#0000 72px, #6fae3d 72px 80px, #8a6239 80px) , linear-gradient(#4f9be0, #cfe6f5 72px); }
+.look-citadel { background:
+  radial-gradient(ellipse 7px 12px at 34px 62px, #fff1c0 20%, #ffb04a 50%, #0000 72%), radial-gradient(ellipse 7px 12px at calc(100% - 34px) 62px, #fff1c0 20%, #ffb04a 50%, #0000 72%),
+  radial-gradient(circle at 34px 62px, #ff8f3a66, #0000 52px), radial-gradient(circle at calc(100% - 34px) 62px, #ff8f3a66, #0000 52px),
+  linear-gradient(#d9ae5c, #d9ae5c) 50% 44px / 32px 2px no-repeat, linear-gradient(#24252c, #24252c) 50% 46px / 28px 34px no-repeat,
+  radial-gradient(circle at 50% 24px, #f0cd84 4px, #05060a 4px 5px, #6f97d2 5px 11px, #05060a 11px 12px, #3a5f9e 12px 17px, #0000 17px),
+  repeating-linear-gradient(90deg, #0000 0 14px, #3b3a40 14px 16px, #55525a 16px 20px, #3b3a40 20px 22px, #0000 22px 52px),
+  linear-gradient(#0000 78px, #35302b 78px), linear-gradient(#0d1019, #1b1a20 78px); }
+
 /* ── a thread's canvas ───────────────────────────────────── */
 /* The board is the whole of it. What acts on it floats over its head: its bar, what went wrong, and the outline while it is asked for. */
 .cv { display: grid; grid-template: auto auto auto minmax(0, 1fr) / minmax(0, 1fr); height: 100%; min-height: 0; isolation: isolate; }
@@ -590,6 +925,10 @@ summary::-webkit-details-marker { display: none; }
   .cv-bar button { padding-inline: var(--space-1); }
   .cv-follow { padding-inline: var(--space-1); font-size: 12px; }
 }
+/* Which way the canvas is walked: one of three, in a groove of their own. */
+.cv-lens { display: flex; gap: 2px; margin-inline-end: var(--space-1); padding: 2px; border-radius: var(--radius-pill); background: var(--surface-inset); }
+.cv-bar .cv-lens button { min-height: 28px; color: var(--ink-secondary); }
+.cv-bar .cv-lens button[aria-pressed="true"] { background: var(--surface-raised); box-shadow: 0 0 0 1px var(--border-strong); color: var(--ink-primary); }
 .cv-zoom { min-width: 3.5em; text-align: center; color: var(--ink-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
 .cv-follow { display: flex; align-items: center; gap: var(--space-1); min-height: 32px; padding-inline: var(--space-2); color: var(--ink-secondary); font-size: 13px; }
 .cv-banner { grid-area: 2 / 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -698,6 +1037,44 @@ summary::-webkit-details-marker { display: none; }
 .cv-flowing > .cv-strip.cv-told { position: static; width: auto; }
 .cv-flowing.cv-scene > .cv-content { aspect-ratio: 16 / 10; }
 .cv-flowing.cv-card { border: 1px solid var(--canvas-node-border); border-radius: var(--radius-md); background: var(--canvas-node-bg); }
+/* The canvas as a world: what is drawn, the name over what is looked at, and the card that opens on it. */
+.cv-world { position: absolute; inset: 0; z-index: 1; overflow: hidden; background: var(--surface-canvas); }
+.cv-world-ground, .cv-world-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cv-world-ground { touch-action: none; cursor: grab; }
+.cv-world-ground:active { cursor: grabbing; }
+.cv-world-ground:focus-visible { outline-offset: -3px; }
+.cv-world-label { position: absolute; left: 0; top: 0; max-width: min(20rem, 70%); margin: 0; padding: 3px 10px; overflow: hidden; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--surface-raised); font-size: 13px; font-weight: var(--weight-medium); text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.cv-world-note { position: absolute; left: 50%; bottom: var(--space-4); margin: 0; padding: var(--space-1) var(--space-3); transform: translateX(-50%); border-radius: var(--radius-pill); background: var(--surface-raised); color: var(--ink-secondary); font-size: 13px; }
+.cv-world-note:empty { display: none; }
+.cv-world-card { position: absolute; inset-block-start: 64px; inset-inline-end: var(--space-4); display: grid; align-content: start; gap: var(--space-3); width: min(23rem, 100% - var(--covered, 0px) - 2 * var(--space-4)); max-height: calc(100% - 64px - var(--space-4)); padding: var(--space-4); overflow: auto; overscroll-behavior: contain; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-raised); box-shadow: var(--overlay-shadow); }
+.cv-world-card:focus { outline: none; }
+.cv-world-card > header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.cv-world-card > header > h3 { min-width: 0; font: var(--weight-semibold) 16px/1.3 var(--font-display); }
+.cv-world-close { min-height: 32px; border-color: transparent; background: transparent; color: var(--ink-secondary); }
+.cv-world-said > * + * { margin-block-start: var(--space-2); }
+.cv-world-said { max-height: 15rem; overflow: auto; overflow-wrap: anywhere; }
+.cv-world-when, .cv-world-pointed { font-size: 13px; }
+.cv-world-picture { max-width: 100%; height: auto; border-radius: var(--radius-sm); }
+.cv-world-slot:empty, .cv-world-shows:empty, .cv-world-bare .cv-content { display: none; }
+.cv-world-shows { display: grid; gap: var(--space-3); min-width: 0; }
+.cv-world-slot .cv-node { gap: var(--space-2); }
+.cv-world-slot .cv-content { max-height: 46vh; }
+/* In the card a node says its own words on the card itself. Who drew it and who sees it stand at its foot. */
+.cv-world-slot > :is(.cv-markdown, .cv-annotation, .cv-table, .cv-chart, .cv-inspector, .cv-form, .cv-card) > .cv-content { padding: 0; border: 0; background: none; box-shadow: none; }
+.cv-world-slot > .cv-card { border: 0; background: none; }
+.cv-world-slot > .cv-node > .cv-inside { gap: var(--space-6); padding: var(--space-2) 0 0; }
+.cv-world-slot > .cv-picked > .cv-content { outline: none; }
+.cv-world-card .cv-world-slot > .cv-node > .cv-strip { position: static; font-size: 13px; order: 1; width: auto; margin: 0; padding: 0; opacity: 1; background: none; white-space: normal; pointer-events: auto; }
+/* What the card itself offers is offered once. */
+.cv-world-slot > .cv-node > .cv-strip > :is(.cv-ask, .cv-inspect-on) { display: none; }
+.cv-world-card .cv-world-slot > .cv-slider > .cv-content { padding: var(--space-2) var(--space-3); }
+.cv-world-slot > .cv-node > .cv-status { margin: 0; padding: 0; background: none; font-size: 13px; }
+.cv-world-slot :is(.cv-toggle, .cv-button) > .cv-content { min-height: 44px; }
+.cv-world-card .acts button[aria-pressed="true"]::before { content: "✓ "; }
+.cv-world-failed { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: var(--space-4); padding: var(--space-6); background: var(--surface-canvas); text-align: center; }
+.cv-world-failed > p { max-width: 26rem; }
+.cv-world-failed > .acts { justify-content: center; }
+
 .cv-outline { position: relative; grid-area: 4 / 1; align-self: start; width: 20rem; max-height: min(26rem, 100% - var(--space-5)); overflow: auto; margin-block-start: var(--space-2); border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-raised); box-shadow: var(--overlay-shadow); }
 .board:not([data-outlined]) .cv-outline { display: none; }
 .cv-outline:has(ul:empty) { height: 40px; }
@@ -710,6 +1087,14 @@ summary::-webkit-details-marker { display: none; }
 .cv-outline ul:focus-visible li.cv-active { outline: 2px solid var(--accent); outline-offset: -2px; }
 @media (prefers-reduced-motion: no-preference) { .cv-strip { transition: opacity 120ms; } }
 
+
+/* A theme's frame, on every plate that holds words. */
+:is(.said > li:is(.mine, .peer, .home, .card), .form-panel, .cv-world-card, .cv-flowing.cv-card, .cv-note > .cv-content), :is(.cv-table, .cv-chart, .cv-form, .cv-inspector, .cv-markdown, .cv-annotation) > .cv-content { background-image: var(--frame-marks); box-shadow: var(--frame); }
+.cv-note > .cv-content { background-image: none; box-shadow: var(--canvas-note-shadow); }
+.cv-world-card { box-shadow: var(--frame), var(--overlay-shadow); }
+:is(.page-actions, .manage) .form-panel { box-shadow: var(--frame), var(--overlay-shadow); }
+.cv-inside > :is(.cv-markdown, .cv-table, .cv-chart, .cv-inspector) > .cv-content, .cv-world-card .cv-world-slot > .cv-node > .cv-content, .cv-world-card .cv-world-slot > .cv-card { background-image: none; box-shadow: none; }
+.cv-world-card .cv-world-slot > .cv-note > .cv-content { box-shadow: var(--canvas-note-shadow); }
 
 /* The strip of icons, each with its name under it. */
 @media (min-width: 720px) and (max-width: 1279px) {
@@ -743,7 +1128,7 @@ summary::-webkit-details-marker { display: none; }
   .brand > .glyph { grid-area: page; z-index: 5; align-self: start; margin: 9px 0 0 var(--space-3); width: 29px; height: 29px; pointer-events: none; }
   .brand-name { display: none; }
   .brand .home-status { grid-area: home; justify-content: center; width: 100%; border-radius: 0; }
-  .brand .home-status:is([data-standing="live"], [data-standing="connecting"]) { grid-area: page; z-index: 5; align-self: start; width: 7px; margin: 31px 0 0 35px; outline: 2px solid var(--surface-raised); border-radius: 50%; }
+  .brand .home-status:is([data-standing="live"], [data-standing="connecting"]) { grid-area: page; z-index: 5; align-self: start; width: 7px; margin: 31px 0 0 35px; outline: 2px solid var(--head-surface); border-radius: 50%; }
   .drawer { position: relative; grid-area: page; z-index: 3; display: flex; align-items: center; align-self: start; justify-self: start; min-height: 36px; margin: 6px 0 0 48px; padding-inline: 10px; border-color: transparent; background: var(--surface-subtle); color: var(--ink-secondary); font-size: 13px; white-space: nowrap; }
   .drawer .glyph { display: none; }
   /* It takes a press as tall as the head. */
@@ -773,7 +1158,12 @@ summary::-webkit-details-marker { display: none; }
   .cv > :not(.cv-body) { max-width: calc(100% - 2 * var(--space-2)); margin-inline: var(--space-2); }
   .cv-bar { margin-block-start: var(--space-2); }
   .cv-bar button { min-width: 40px; min-height: 44px; }
+  .cv-bar .cv-lens button { min-width: 0; min-height: 40px; }
   .cv-follow { min-height: 44px; }
+  /* In a hand the card rises from the foot, and the world stays in sight over it. */
+  .cv-world-card { inset: auto 0 0; width: 100%; max-height: 52%; border-width: 1px 0 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+  .cv-world-close { min-height: 44px; }
+  .looks { grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr)); gap: var(--space-3); }
   .composer { margin-inline: var(--space-2); }
   .pointing button { min-height: 36px; }
 

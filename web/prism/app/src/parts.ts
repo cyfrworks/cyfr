@@ -5,6 +5,7 @@
 // time, forms, and buttons that each do one operation. What an operation
 // is called, warns of and asks for are the catalog's words.
 
+import type { Appearance } from "./appearance.ts";
 import { type Args, type Operation, words } from "./catalog.ts";
 import { type Child, type View, button, el, sure } from "./dom.ts";
 import { type Kernel, Refused } from "./kernel.ts";
@@ -18,6 +19,8 @@ import { why } from "./thread.ts";
 export interface Ground {
   kernel: Kernel;
   people: People;
+  /** How this person's Prism looks. */
+  appearance: Appearance;
   /** What a link and a copy ask the kernel for. */
   asks: Asks;
   go(place: Place): void;

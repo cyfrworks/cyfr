@@ -9,6 +9,7 @@
 
 import { Pictures, fromBase64, isPicture, textOf, toBase64 } from "./blobs.ts";
 import { type CanvasView, canvasView } from "./canvas/board.ts";
+import { LIGHTS, type Spoken } from "./canvas/landmarks.ts";
 import { canvasPort } from "./canvas/port.ts";
 import { type View, button, copyButton, el, floating, icon, sure } from "./dom.ts";
 import { aquaFace, brew, symbol } from "./icons.ts";
@@ -200,8 +201,34 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     points.hidden = many === 0;
     points.replaceChildren(...(many === 0 ? [] : [
       symbol("canvas"), el("span", {}, el("strong", {}, "Pointing"), ` · ${many === 1 ? "1 Canvas item" : `${many} Canvas items`}`),
-      button("Leave it out", () => (withWhat++, (left = true), void (points.hidden = true)), { "aria-label": "Leave it out of the next message" }),
+      button("Leave it out", leaveOut, { "aria-label": "Leave it out of the next message" }),
     ]));
+    canvas?.attached(many > 0);
+  }
+
+  /** What is picked out stays picked out, and does not go with the next words. */
+  function leaveOut(): void {
+    withWhat++;
+    left = points.hidden = true;
+    canvas?.attached(false);
+  }
+
+  /** Whether words are an Aqua's or the home's, and so Markdown. What a person wrote is shown as they wrote it. */
+  const isMarkdown = ({ mine, author }: Said): boolean => !mine && author !== undefined && !("person" in author);
+
+  /** The newest of what stands in the thread, as a world tells it. */
+  const spoken = (): Spoken[] =>
+    thread.state.items.slice(-LIGHTS).map((item) => ("said" in item ? { id: String(item.place), who: item.said.mine ? "You" : people.by(item.said.author), says: item.said.body, ...(isMarkdown(item.said) ? { isMarkdown: true } : {}), ...(item.said.at === undefined ? {} : { at: item.said.at }) } : { id: String(item.place), who: people.by(item.card.author), says: item.card.title, at: item.card.at }));
+
+  /** Shows a message where it stands among the others, wherever they were. */
+  function showMessage(id: string): void {
+    keepMessages(true);
+    shows("talk");
+    const element = shown.get(Number(id))?.element;
+    if (!element) return;
+    element.setAttribute("tabindex", "-1");
+    element.scrollIntoView({ block: "center" });
+    element.focus({ preventScroll: true });
   }
 
   /** Draws the canvas of the thread this is, over the application's one way out: read, followed and written as the home has it. */
@@ -214,6 +241,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       name: (person) => people.name(person),
       asks: ground.asks,
       posture: ground.posture,
+      appearance: ground.appearance,
+      messages: spoken,
+      showMessage,
       pointed: pointing,
       // Nothing is sent by it: the words are the person's to write, to their own Aqua alone, with what they asked about.
       askAqua(about) {
@@ -244,6 +274,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     shown = now;
     if (isNew) {
       said.replaceChildren(...[...now.values()].map(({ element }) => element));
+      canvas?.spoke();
     }
     showHistory(state);
     const does = thread.working ? "Your Aqua is working…" : state.turn?.state === "failed" ? "Your Aqua could not answer." : "";
@@ -271,8 +302,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const by = isShared(known) && !mine ? el("span", { class: "by" }, who) : undefined;
     const here = sentHere.get(id) ?? [];
     const with_ = attachments.map((file, nth) => drawFile(file, id, nth, here[nth]?.base64));
-    // What a person wrote is shown as they wrote it. What an Aqua wrote is Markdown.
-    const what = mine || !author || "person" in author ? [message.body] : drawn(message.body, ground.asks);
+    const what = isMarkdown(message) ? drawn(message.body, ground.asks) : [message.body];
     const attributes = { class: cls, "data-by": by ? undefined : who, title: [who, when(at)].filter(Boolean).join(", ") };
     return el("li", attributes, by, ...what, ...with_, copyButton("Copy", () => ground.asks.copy(message.body)));
   }

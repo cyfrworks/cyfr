@@ -213,6 +213,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const attached = new Map<string, Json[]>();
   /** The person's own threads, today's first. */
   const threads: Json[] = [{ id: thread, kind: "daily", title: "", day, archived: false, at: Date.now() }];
+  /** What was written among the person's files since the home began, by its path. */
+  const written = new Map<string, { bytes: Buffer; revision: number }>();
   let cardSeq = 0;
   let turn: { id: string; card?: string } | undefined;
 
@@ -435,6 +437,19 @@ export async function stubHome(options: Options): Promise<StubHome> {
         if (stopped.card) end(stopped.card, "withdrawn");
         say({ turn: { id: stopped.id, state: "stopped" } }, args.thread);
         return { ok: { stopped: { turn: stopped.id } } };
+      }
+      case "file.read": {
+        const held = written.get(args.path);
+        const ok = held ? { piece: { content: { base64: held.bytes.toString("base64") }, revision: held.revision, size: held.bytes.length } } : reads(op, args);
+        return ok ? { ok } : { refusal: refusal("not_found", "file_not_found", "There is no such file.", "handler") };
+      }
+      case "file.write": {
+        const held = written.get(args.path);
+        const at = { revision: held?.revision ?? 0, size: held?.bytes.length ?? 0 };
+        if (args.seen !== undefined && args.seen !== at.revision) return { ok: { changed: at } };
+        const bytes = "text" in args.content ? Buffer.from(args.content.text) : Buffer.from(args.content.base64, "base64");
+        written.set(args.path, { bytes, revision: at.revision + 1 });
+        return { ok: { written: { revision: at.revision + 1, size: bytes.length } } };
       }
       case "canvas.read":
         if (!knows(args.thread)) return { refusal: refusal("not_found", "not_found", "There is nothing here.", "handler") };

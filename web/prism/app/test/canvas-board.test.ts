@@ -10,11 +10,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { Appearance } from "../src/appearance.ts";
 import { type CanvasOptions, type CanvasView, canvasView } from "../src/canvas/board.ts";
 import { LOSSES, RESTORE_MS, type Region, type Seen, type Staging, dollied, panned, turned } from "../src/canvas/viewport3d.ts";
 import type { Acted, Asset, CanvasPort, Form, NodeView, Pointing } from "../src/canvas/types.ts";
 import { BLOB, FakeHome, GlbFile, SQUARE, THREAD, batch, clock, ktx2, later, model, page as paged, png, settle, view } from "./canvas.ts";
-import { refusal } from "./home.ts";
+import { FakeKernel, refusal } from "./home.ts";
 import { Page, page } from "./page.ts";
 
 const NAMES: Record<string, string> = { per_me: "You", per_ana: "Ana", per_ben: "Ben" };
@@ -91,6 +92,9 @@ class FakeStage implements Staging {
   }
   dispose(): void {
     this.did.push(["dispose"]);
+  }
+  release(): void {
+    this.did.push(["release"]);
   }
   count(what: string): number {
     return this.did.filter(([name]) => name === what).length;
@@ -172,6 +176,33 @@ async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "de
     return found;
   };
   return { home, made, root, stage, asked, pointed, time, drawing, held, copied, loads: () => loads, frame: () => frames.splice(0).forEach((run, nth) => run(16 * (nth + 1))), node };
+}
+/** A canvas with one scene on it, whose person may walk it another way, over what loads its 3D. */
+async function canvasOf(appearance: Appearance, load: CanvasOptions["load"], worlds: string[]): Promise<{ root: Page; made: CanvasView }> {
+  page();
+  const made = canvasView({
+    port: new FakeHome({ "canvas.read": paged(4, [view("room", { scene: {} }, at(100, 100, 300, 200))]), "canvas.tell": { told: {} } }),
+    thread: THREAD,
+    shared: false,
+    name: (person) => person,
+    asks: { open() {}, copy() {} },
+    posture: () => "desk",
+    askAqua() {},
+    clock: clock().as,
+    nextFrame() {},
+    appearance,
+    ...(load ? { load } : {}),
+    loadWorld: async (_canvas, id) => {
+      worlds.push(id);
+      return { resize() {}, set() {}, people() {}, mark() {}, around: () => ({}), near() {}, frame() {}, at() {}, pick() {}, dispose() {} } as never;
+    },
+  });
+  const root = made.element as unknown as Page;
+  for (const name of ["cv-stage", "cv-body"]) (root.classed(name)[0] as Page).rect = { x: 0, y: 0, width: 1000, height: 600 };
+  await settle();
+  made.resize();
+  await settle();
+  return { root, made };
 }
 const words = (element: Page, name: string) => element.classed(name).map((part) => part.textContent);
 
@@ -1644,4 +1675,41 @@ test("a further page of who used a control that waits its turn is not asked for 
     assert.deepEqual(forActs(home).filter(([, after]) => after !== undefined), [], ends);
     assert.deepEqual(forActs(home).slice(2), ends === "another" ? [["go", undefined]] : [], ends);
   }
+});
+
+test("while a world is walked the board's 3D has no context, and has one of its own again when a scene is next looked at", async () => {
+  const made: FakeStage[] = [];
+  const surfaces: unknown[] = [];
+  const appearance = new Appearance(new FakeKernel().as);
+  const waits = [later<void>(), later<void>()];
+  const worlds: string[] = [];
+  const { root, made: canvas } = await canvasOf(appearance, async (surface, _extensions, isWanted) => {
+    await waits[surfaces.length === 0 ? 0 : 1]?.promise;
+    if (!isWanted()) return undefined;
+    surfaces.push(surface);
+    made.push(new FakeStage());
+    return made.at(-1);
+  }, worlds);
+  assert.equal(root.classed("cv-gl").length, 1);
+  // Gone before it was loaded: none is made.
+  appearance.setLens("voxel");
+  waits[0]?.resolve();
+  await settle();
+  assert.deepEqual([made.length, worlds, root.classed("cv-gl").length, canvas.viewports.loaded], [0, ["voxel"], 0, false]);
+  appearance.setLens("studio");
+  await settle();
+  assert.deepEqual([made.length, canvas.viewports.loaded, root.classed("cv-gl").length], [1, true, 1]);
+  const first = root.classed("cv-gl")[0] as Page;
+  appearance.setLens("citadel");
+  await settle();
+  assert.deepEqual([made[0]?.count("dispose"), made[0]?.count("release"), root.classed("cv-gl").length], [1, 1, 0]);
+  // The loss of the context that was given up is no loss of anything on the screen.
+  first.dispatch("webglcontextlost");
+  assert.equal(canvas.viewports.stopped, false);
+  waits[1]?.resolve();
+  appearance.setLens("studio");
+  await settle();
+  assert.deepEqual([made.length, made[1]?.count("set"), new Set(surfaces).size], [2, 1, 2], "a surface of its own, with the scene on it");
+  canvas.end?.();
+  assert.deepEqual(made.map((stage) => [stage.count("dispose"), stage.count("release")]), [[1, 1], [1, 1]]);
 });

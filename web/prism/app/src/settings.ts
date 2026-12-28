@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// The settings, a section on each page: a person's credentials and who
-// they share with, the chats, devices and servers that reach them, their
+// The settings, a section on each page: how a person's Prism looks, their
+// credentials and who they share with, the chats, devices and servers that reach them, their
 // crew, and for an administrator the people and the limits of this CYFR.
 // A secret is typed in the kernel's own form: this page asks for the form,
 // learns how it ended, and reads of a credential only what it is called
 // and where it may go.
 
+import type { Kept } from "./appearance.ts";
 import { type View, button, el } from "./dom.ts";
 import type { Audience } from "./gen/share.ts";
 import { type Ground, type Listing, Page, bytes, facts, part, pill, row, several, when } from "./parts.ts";
 import type { Section } from "./places.ts";
 import { servers } from "./servers.ts";
+import { LENSES, THEMES, type Theme } from "./themes.ts";
 
 const AREAS: Record<Section, [title: string, subtitle: string]> = {
+  appearance: ["Appearance", "Only you see these choices. Everyone else keeps their own."],
   credentials: ["Credentials", "Manage the credentials your CYFR can send and where it can send them."],
   shares: ["Shares", "See what you share, who can use it, and what others share with you."],
   chats: ["Chats", "Paired chats talk to your Aqua as you."],
@@ -27,6 +30,7 @@ const AREAS: Record<Section, [title: string, subtitle: string]> = {
   home: ["This CYFR", "Review your standing, shared limits, and decisions made on your behalf."],
 };
 const GROUPS: readonly [title: string, areas: readonly Section[]][] = [
+  ["Personal", ["appearance"]],
   ["Access", ["credentials", "shares", "chats", "devices"]],
   ["Tools", ["aqua", "servers", "registries"]],
   ["Home", ["usage", "people", "home"]],
@@ -65,8 +69,8 @@ export function settings(ground: Ground, section: Section): View {
     expand(false);
     toggle.focus();
   });
-  SHOWS[section](ground, page);
-  return { element: el("div", { class: "settings" }, navigation, page.element) };
+  const end = SHOWS[section](ground, page);
+  return { element: el("div", { class: "settings" }, navigation, page.element), ...(end ? { end } : {}) };
 }
 
 /** Where something remembered was learned. */
@@ -89,7 +93,60 @@ const asks = ({ kernel }: Ground, page: Page, label: string, act: "secret_form" 
     { class: "primary" },
   );
 
-const SHOWS: Record<Section, (ground: Ground, page: Page) => void> = {
+/** What is said of how the appearance is kept. While it is only being read or written, nothing is. */
+const KEPT: Record<Kept, string> = {
+  unread: "",
+  current: "",
+  saving: "",
+  saved: "Saved to your CYFR",
+  away: "Your CYFR is out of reach. Your choice shows here and is saved once it is back.",
+  unread_error: "Your saved appearance could not be read. What you choose still shows here.",
+  unsaved_error: "Your choice shows here, and could not be saved to your CYFR.",
+};
+
+/** A small Prism in a theme: the strip, a message and its answer, a note and a card on the board, and the theme's accent. */
+const sample = (theme: Theme): HTMLElement =>
+  el(
+    "span",
+    { class: "look-sample", "data-theme": theme.id, "aria-hidden": "true" },
+    el("span", { class: "look-strip" }, el("span", { class: "look-here" }), el("span"), el("span")),
+    el("span", { class: "look-talk" }, el("span", { class: "look-heading" }, "Today"), el("span", { class: "look-mine" }, "Plan the trip"), el("span", { class: "look-theirs" }, "Three stops, two nights."), el("span", { class: "look-send" }, "Send")),
+    el("span", { class: "look-board" }, el("span", { class: "look-note" }, "Pack light"), el("span", { class: "look-card" }, "Route"), el("span", { class: "look-accent" })),
+  );
+
+/** What each section shows, and what ends with it. */
+const SHOWS: Record<Section, (ground: Ground, page: Page) => void | (() => void)> = {
+  appearance({ appearance }, page) {
+    const kept = el("p", { class: "look-kept quiet", role: "status" });
+    const themes = THEMES.map((theme) => {
+      const card = button("", () => appearance.setTheme(theme.id), { class: "look" });
+      card.append(sample(theme), el("span", { class: "look-name" }, theme.name), el("span", { class: "look-tagline" }, theme.tagline));
+      return { id: theme.id, card };
+    });
+    const lenses = LENSES.map((lens) => {
+      const card = button("", () => appearance.setLens(lens.id), { class: "look look-view" });
+      card.append(el("span", { class: `look-scene look-${lens.id}`, "aria-hidden": "true" }), el("span", { class: "look-name" }, `${lens.name} (${lens.kind})`), el("span", { class: "look-tagline" }, lens.tagline));
+      return { id: lens.id, card };
+    });
+    const shows = () => {
+      const { theme, lens } = appearance.get();
+      for (const { id, card } of themes) card.setAttribute("aria-pressed", String(id === theme));
+      for (const { id, card } of lenses) card.setAttribute("aria-pressed", String(id === lens));
+      kept.textContent = KEPT[appearance.kept];
+      kept.setAttribute("data-kept", appearance.kept);
+    };
+    shows();
+    page.add(
+      kept,
+      part("Theme", el("div", { class: "looks", role: "group", "aria-label": "Theme" }, ...themes.map(({ card }) => card))),
+      part("Thread view", el("p", { class: "quiet" }, "The same thread, shown as a board or as a place you walk through."), el("div", { class: "looks", role: "group", "aria-label": "Thread view" }, ...lenses.map(({ card }) => card))),
+    );
+    // Another device of theirs may have changed it since.
+    const end = appearance.subscribe(shows);
+    appearance.again();
+    return end;
+  },
+
   credentials(ground, page) {
     const { kernel } = ground;
     const details = el("div", { class: "setting-detail" });

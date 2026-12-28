@@ -75,7 +75,11 @@ export interface Staging {
   frame(shown: readonly Region[], seconds: number): Map<NodeId, (Point | undefined)[]>;
   cast(region: Region, at: Point, surfaces: (node: NodeId) => boolean): Met | Promise<Met>;
   dispose(): void;
+  /** Gives its context up for good, once it is disposed of: its surface is drawn on by nothing any more. */
+  release(): void;
 }
+/** Loads what draws, and gives it `canvas` to draw on. Where nobody wants it by the time it is loaded, no context is made and nothing comes of it. */
+export type StageLoad = (canvas: HTMLCanvasElement, extensions: Extensions, isWanted: () => boolean) => Promise<Staging | undefined>;
 
 export interface Viewing {
   store: CanvasStore;
@@ -89,7 +93,7 @@ export interface Viewing {
   clock?: Clock;
   /** What a host's build adds to what is drawn. */
   extensions?: Extensions;
-  load?: (canvas: HTMLCanvasElement, extensions: Extensions) => Promise<Staging>;
+  load?: StageLoad;
   /** Runs before the next repaint. */
   nextFrame?: (run: (ms: number) => void) => void;
 }
@@ -106,7 +110,10 @@ export const POSTER_MS = 1000;
 /** A frame longer than this, in a hand, is drawn with fewer pixels. */
 const SLOW_MS = 24;
 
-const loadStage = async (canvas: HTMLCanvasElement, extensions: Extensions): Promise<Staging> => new (await import("./stage3d.ts")).Stage(canvas, extensions);
+const loadStage: StageLoad = async (canvas, extensions, isWanted) => {
+  const { Stage } = await import("./stage3d.ts");
+  return isWanted() ? new Stage(canvas, extensions) : undefined;
+};
 
 /** A look turned about what it looks at, by a stretch of the screen. */
 export const turned = (look: Look, dx: number, dy: number): Look => ({ ...look, azimuth: look.azimuth - dx * 0.008, polar: Math.min(Math.PI - 0.05, Math.max(0.05, look.polar - dy * 0.008)) });
@@ -159,7 +166,8 @@ export class Viewports {
   readonly #to: Viewing;
   readonly #clock: Clock;
   readonly #shown = new Map<NodeId, Shown>();
-  readonly #canvas = el("canvas", { class: "cv-gl", "aria-hidden": "true" });
+  /** What is drawn on. Another takes its place once its context was given up. */
+  #canvas = this.#surface();
   readonly #resume = button("Draw 3D again", () => this.#remake(), { class: "cv-resume", hidden: "" });
   #stage: Staging | undefined;
   #loading: Promise<Staging | undefined> | undefined;
@@ -186,11 +194,32 @@ export class Viewports {
     this.#clock = to.clock ?? CLOCK;
     this.#posture = to.posture();
     this.ledger = new Ledger(budgetOf(this.#posture).ledger_bytes);
-    this.#canvas.addEventListener("webglcontextlost", (event) => {
+  }
+
+  /** A drawing surface of its own. One whose context was given up says nothing more of any. */
+  #surface(): HTMLCanvasElement {
+    const canvas = el("canvas", { class: "cv-gl", "aria-hidden": "true" });
+    canvas.addEventListener("webglcontextlost", (event) => {
+      if (canvas !== this.#canvas) return;
       event.preventDefault();
       this.contextLost();
     });
-    this.#canvas.addEventListener("webglcontextrestored", () => this.contextRestored());
+    canvas.addEventListener("webglcontextrestored", () => canvas === this.#canvas && this.contextRestored());
+    return canvas;
+  }
+
+  /** Nothing of the third layer is looked at for now, and something else draws: what draws it is let go of with its context, and made anew when a scene is next shown. */
+  rest(): void {
+    if (this.#ended || this.#shown.size > 0) return;
+    const [stage, canvas] = [this.#stage, this.#canvas];
+    this.#waits?.();
+    this.#waits = undefined;
+    this.#lost = false;
+    this.#resume.hidden = true;
+    this.#canvas = this.#surface();
+    canvas.remove();
+    this.#letGo();
+    stage?.release();
   }
 
   /** Whether anything of the third layer was loaded. */
@@ -351,8 +380,10 @@ export class Viewports {
     this.#life++;
     this.#waits?.();
     for (const scene of [...this.#shown.keys()]) this.hide(scene);
-    this.#stage?.dispose();
+    const stage = this.#stage;
     this.#stage = undefined;
+    stage?.dispose();
+    stage?.release();
     this.#canvas.remove();
     this.#resume.remove();
   }
@@ -442,10 +473,15 @@ export class Viewports {
     const life = this.#life;
     this.#loading ??= (async () => {
       try {
-        if (!this.#canvas.parentElement) this.#to.host.append(this.#canvas);
-        const stage = await (this.#to.load ?? loadStage)(this.#canvas, this.#to.extensions ?? {});
-        // One that comes for a time that is over draws nothing, and holds nothing.
-        if (this.#life !== life) return void stage.dispose();
+        const canvas = this.#canvas;
+        if (!canvas.parentElement) this.#to.host.append(canvas);
+        const stage = await (this.#to.load ?? loadStage)(canvas, this.#to.extensions ?? {}, () => this.#life === life);
+        // One that comes for a time that is over draws nothing, and holds nothing. A surface that is drawn on again keeps its context.
+        if (this.#life !== life) {
+          stage?.dispose();
+          if (this.#ended || canvas !== this.#canvas) stage?.release();
+          return undefined;
+        }
         return (this.#stage = stage);
       } catch {
         return undefined;

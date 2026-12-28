@@ -20,6 +20,9 @@ import { Transcoder } from "./transcoder.ts";
 import type { NodeId, Point } from "./types.ts";
 import type { Look, Met, Region, Seen } from "./viewport3d.ts";
 
+/** The worlds a thread is walked in wait with the rest of what draws 3D. */
+export { mountWorld } from "./world3d.ts";
+
 export class Stage {
   readonly #renderer: WebGLRenderer;
   readonly #camera = new PerspectiveCamera();
@@ -144,6 +147,11 @@ export class Stage {
     for (const scene of [...this.#scenes.keys()]) this.drop(scene);
     this.#transcoder.dispose();
     this.#renderer.dispose();
+  }
+
+  /** Gives the context up: a screen has only so many. */
+  release(): void {
+    this.#renderer.forceContextLoss();
   }
 }
 

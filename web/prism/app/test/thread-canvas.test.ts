@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { Appearance } from "../src/appearance.ts";
 import type { NodeView } from "../src/canvas/types.ts";
 import type { Posture } from "../src/layout.ts";
 import type { Ground } from "../src/parts.ts";
@@ -33,7 +34,7 @@ async function ground(nodes: NodeView[], posture: Posture = "desk", more: Record
   const people = new People(kernel.as);
   await people.read();
   kernel.calls.length = 0;
-  const made: Ground = { kernel: kernel.as, people, asks: { open() {}, copy() {} }, go() {}, posture: () => posture };
+  const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as), asks: { open() {}, copy() {} }, go() {}, posture: () => posture };
   return { ground: made, kernel };
 }
 async function shown(view: ThreadView): Promise<Page> {
