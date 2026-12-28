@@ -111,7 +111,7 @@ def shipped(prefix, manifest):
     the seed."""
     said = json.loads(manifest)
     app = said["app"]
-    prism = ["manifest.json", said["kernel"]["document"], said["kernel"]["script"], said["sdk"]["script"]]
+    prism = ["manifest.json", said["kernel"]["document"], said["kernel"]["script"]]
     prism += [app["root"] + name for name in app["files"]]
     return {f"{prefix}/prism/{name}" for name in prism} | {f"{prefix}/{name}" for name in seed()}
 

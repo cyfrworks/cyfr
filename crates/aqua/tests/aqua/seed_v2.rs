@@ -158,37 +158,8 @@ fn of_itself() -> BTreeMap<String, Takes> {
     takes.collect()
 }
 
-/// The streams a page may read: every page's own, and those the canvases
-/// that ship name.
-fn streams() -> BTreeSet<String> {
-    let mut streams = BTreeSet::from(["frame.state", "frame.told"].map(str::to_owned));
-    for (path, bytes) in files(&root().join("seed/entries/local/t")) {
-        if path.ends_with("/cyfr-manifest.json") {
-            let manifest: Value = serde_json::from_slice(&bytes).unwrap();
-            let data = &manifest["tincture"]["canvas"]["data"];
-            let data = data.as_array().into_iter().flatten();
-            streams.extend(data.map(|it| it.as_str().unwrap().to_owned()));
-        }
-    }
-    streams
-}
-
-/// What a manifest and a page's own window have that is spelt as an operation
-/// is: their members, and what a canvas does to a card.
-const MEMBERS: [&str; 12] = [
-    "answer.words",
-    "change.params",
-    "change.words",
-    "caps.egress",
-    "caps.limits",
-    "caps.storage",
-    "dependencies.static",
-    "element.style",
-    "tincture.canvas",
-    "tincture.entry",
-    "window.cyfr",
-    "window.top",
-];
+/// Manifest members written like operations.
+const MEMBERS: [&str; 3] = ["caps.egress", "caps.limits", "caps.storage"];
 /// Words in code that have an underscore and are the name of no tool: a
 /// manifest's limits and a crate's function.
 const WORDS: [&str; 5] = [
@@ -224,13 +195,6 @@ fn prose(text: &str) -> String {
 
 /// Everything `text` names that reads as a tool and is none of `tools`.
 fn unknown(text: &str, tools: &BTreeMap<String, Takes>) -> BTreeSet<String> {
-    let sdk = std::fs::read_to_string(root().join("web/prism/sdk/src/cyfr.ts")).unwrap();
-    let (_, sdk) = sdk.split_once("export interface Cyfr {").unwrap();
-    let (sdk, _) = sdk.split_once("\n}\n").unwrap();
-    let in_sdk = |name: &str| {
-        sdk.contains(&format!("\n  {name}(")) || sdk.contains(&format!("\n  readonly {name}:"))
-    };
-    let streams = streams();
     let text = prose(text);
     let mut unknown = BTreeSet::new();
     // A call as an earlier release wrote one: `card(action: "put")`.
@@ -249,10 +213,7 @@ fn unknown(text: &str, tools: &BTreeMap<String, Takes>) -> BTreeSet<String> {
         if !is_word(family) || !is_word(name) || tools.contains_key(run) {
             continue;
         }
-        let known = FILES.contains(&name)
-            || MEMBERS.contains(&run)
-            || streams.contains(run)
-            || family == "cyfr" && in_sdk(name);
+        let known = FILES.contains(&name) || MEMBERS.contains(&run);
         if !known {
             unknown.insert(run.to_owned());
         }
@@ -311,7 +272,7 @@ fn tools() -> BTreeMap<String, Takes> {
 fn every_tool_it_names_is_one_a_turn_has() {
     let tools = tools();
     let told = told("aqua-v2");
-    assert_eq!(told.len(), 12, "{:?}", told.keys());
+    assert_eq!(told.len(), 11, "{:?}", told.keys());
     for (path, text) in &told {
         assert_eq!(unknown(text, &tools), BTreeSet::new(), "{path}");
     }
@@ -528,14 +489,9 @@ fn a_call_there_is_not_is_found_however_it_is_written() {
 /// Reads `text` as the manifest of the entry it names itself.
 fn manifest(text: &str, why: &str) {
     let named: Value = serde_json::from_str(text).expect(why);
-    let kind = if named["tincture"].is_object() {
-        't'
-    } else {
-        'r'
-    };
     let [of, name, version] =
         ["publisher", "name", "version"].map(|part| named[part].as_str().expect(why));
-    let entry = EntryRef::parse(&format!("{kind}:{of}.{name}:{version}")).expect(why);
+    let entry = EntryRef::parse(&format!("r:{of}.{name}:{version}")).expect(why);
     Manifest::read(&entry, text.as_bytes()).expect(why);
 }
 
@@ -544,15 +500,16 @@ async fn it_is_read_whole_seeded_and_found_by_a_program_of_the_athanor() {
     let release = Release::new();
     let shipped = Shipped::read(&release.0).unwrap();
     assert!(shipped.soul().starts_with("# Aqua\n"));
-    // The same scrolls as `seed/aqua`, whose place it takes.
-    let paths = |of: &str| -> Vec<String> {
-        let scrolls = files(&root().join("seed").join(of).join("scrolls"));
-        scrolls.into_keys().collect()
-    };
     let held: Vec<_> = shipped.files().keys().cloned().collect();
-    assert_eq!(held, paths("aqua"));
-    let scroll = |path: &&String| path.ends_with("/SKILL.md");
-    assert_eq!(held.iter().filter(scroll).count(), 10);
+    let mut expected = files(&root().join("seed/aqua/scrolls"));
+    assert!(expected.remove("cyfr/skills/artisan/SKILL.md").is_some());
+    assert_eq!(held, expected.into_keys().collect::<Vec<_>>());
+    assert_eq!(
+        held.iter()
+            .filter(|path| path.ends_with("/SKILL.md"))
+            .count(),
+        9
+    );
     for (path, bytes) in shipped.files() {
         let Some(name) = path.strip_suffix("/SKILL.md") else {
             continue;

@@ -46,25 +46,16 @@
 //       A credential NAME, sealed to the teller's own key and signed for: an
 //       `api_key` for the field `value`, and else a `bundle` of the one field
 //       FIELD, which code may be shown. Answers its id and name.
-//   tincture TOKEN DIR NAME
-//       The files below DIR as the person's tincture `t:local.NAME`, built and
-//       chosen. Answers its name and the entry at its version.
-//   page TOKEN NAME
-//       That tincture opened: its frame, and the path of its page.
 //   key TOKEN NAME
 //       A chat app of the person's own, NAME: the token it calls with, `key`,
 //       which is what a machine presents to a V2 home.
 
-import { existsSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { accountsIn, accountsOf, published } from "../lib/accounts.mjs";
 import { Home, Refused, passkeySigns, virtualCredential } from "../lib/home.mjs";
-
-const MANIFEST = "cyfr-manifest.json";
-/** How long a tincture nothing builds may take to be made. */
-const MADE_MS = 30_000;
 
 /** A cell of release-v2.sh, by its folder. */
 export class Cell {
@@ -160,36 +151,6 @@ export class Cell {
   }
 }
 
-/** Every file below `folder` by its path there, the manifest first. */
-function files(folder) {
-  const all = readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
-  const paths = all.map((entry) => relative(folder, join(entry.parentPath, entry.name)));
-  return paths.sort((a, b) => (b === MANIFEST) - (a === MANIFEST) || (a < b ? -1 : 1));
-}
-
-/** The files below `folder` as the person's tincture `entry`, built and chosen. Answers it at its version. */
-export async function tincture(session, folder, entry) {
-  let at = 0;
-  for (const path of files(folder)) {
-    const bytes = readFileSync(join(folder, path));
-    const text = bytes.toString("utf8");
-    const content = Buffer.from(text).equals(bytes) ? { text } : { base64: bytes.toString("base64") };
-    const { written } = await session.call("source.write", { entry, at, path, content });
-    if (!written) throw new Error(`${entry} has a source already`);
-    at = written.revision;
-  }
-  const { build } = await session.call("build.compile", { entry });
-  for (const until = Date.now() + MADE_MS; ; ) {
-    const { entry: held } = await session.call("entry.inspect", { entry });
-    if (held.build?.state === "built") break;
-    if (held.build?.state === "refused") throw new Error(`${build.entry} was not made: ${held.build.reason}`);
-    if (Date.now() > until) throw new Error(`${build.entry} was not made within ${MADE_MS} ms`);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  await session.call("entry.activate", { entry: build.entry });
-  return build.entry;
-}
-
 /** What `asks` comes to, as `ok`, or the home's refusal of it, as `error`. */
 async function outcome(asks) {
   try {
@@ -245,11 +206,6 @@ const commands = {
     const fields = kind === "bundle" ? { [field]: value } : { value };
     const { entry } = await cell.session(token).stores({ name, kind, fields, destination, disclosable: true });
     return { id: entry, name };
-  },
-  tincture: async (cell, token, folder, name) => ({ name, entry: await tincture(cell.session(token), folder, `t:local.${name}`) }),
-  async page(cell, token, name) {
-    const { opened } = await cell.session(token).call("frame.open", { entry: `t:local.${name}` });
-    return { frame: opened.frame, path: opened.path };
   },
   async key(cell, token, name) {
     const { created } = await cell.session(token).confirmed("channel.create", { label: name });

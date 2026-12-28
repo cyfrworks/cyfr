@@ -388,8 +388,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     "canvas_shape.json" => [
       {"apps/prima/test/prima/canvas/shape_test.exs",
        ~w(types max_depth reasons shapes canonical spellings times values results)},
-      {"apps/prima/test/prima/manifest/results_test.exs", ~w(values results)},
-      {"web/prism/sdk/test/surface.test.ts", ~w(shapes values)}
+      {"apps/prima/test/prima/manifest/results_test.exs", ~w(values results)}
     ],
     "cards_stream.json" => [
       {"apps/cyfr/assets/test/canvas/card_pieces.test.mjs", ~w(stream envelope bindings)},
@@ -398,9 +397,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/assets/test/canvas/shipped_canvas.test.mjs", ~w(stream envelope bindings)},
       {"apps/cyfr/assets/test/canvas/village.test.mjs", ~w(stream envelope bindings)},
       {"apps/cyfr/test/cyfr/providers/cards_test.exs", ~w(stream envelope bindings)},
-      {"crates/aqua/tests/aqua/cards.rs", ~w(bindings)},
-      {"web/prism/sdk/test/streams.test.ts", ~w(stream envelope bindings)},
-      {"web/prism/test/tincture-seeds.ts", ~w(bindings)}
+      {"crates/aqua/tests/aqua/cards.rs", ~w(bindings)}
     ],
     "operation_contract.json" => [
       {"apps/codex/cmd/answer_test.go", ~w(operations)},
@@ -480,8 +477,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/test/prism_web/controllers/device_unlock_controller_test.exs", ~w(exchange)},
       {"apps/prima/test/prima/device_cert_test.exs", ~w(keys proofs purpose_fields verify)},
       {"apps/prima/test/prima/device_unlock_test.exs",
-       ~w(protocol common_fields purpose_fields keys proofs verify exchange)},
-      {"web/prism/kernel/test/shell.test.ts", ~w(exchange)}
+       ~w(protocol common_fields purpose_fields keys proofs verify exchange)}
     ],
     "feed.json" => [
       {"apps/cyfr/test/opus/feeds_test.exs", ~w(bindings inputs outputs)},
@@ -605,8 +601,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/prima/test/prima/locus_pool_test.exs", ~w(replies invalid_replies)}
     ],
     "layout.json" => [
-      {"apps/prima/test/prima/layout_test.exs", ~w(valid canonical digest invalid unsupported)},
-      {"web/prism/app/test/layout.test.ts", ~w(valid)}
+      {"apps/prima/test/prima/layout_test.exs", ~w(valid canonical digest invalid unsupported)}
     ],
     "link.json" => [
       {"apps/codex/desktop/test/link.test.mjs", ~w(names)},
@@ -733,8 +728,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     "prose_links.json" => [
       {"apps/cyfr/assets/test/sdk/client.test.mjs", ~w(texts)},
       {"apps/prima/test/prima/links_test.exs", ~w(texts)},
-      {"crates/aqua-core/src/links.rs", ~w(texts)},
-      {"web/prism/sdk/test/surface.test.ts", ~w(texts)}
+      {"crates/aqua-core/src/links.rs", ~w(texts)}
     ],
     "recovery_code.json" => [
       {"apps/codex/internal/account/wire_test.go", ~w(refused spellings valid)},
@@ -837,12 +831,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/test/opus/tincture_test.exs", ~w(requests answers)},
       {"apps/prima/test/prima/tincture_wire_test.exs",
        ~w(version bearer_header route requests public_request answers refusal streams connection stream_rejections delivery shell shell_invalid canvas function_names state shared)},
-      {"crates/opus/src/canvas/tests.rs", ~w(stream_events)},
-      {"web/prism/kernel/test/frames.test.ts", ~w(shell shell_invalid state)},
-      {"web/prism/sdk/test/streams.test.ts", ~w(delivery stream_rejections state shared)},
-      {"web/prism/sdk/test/surface.test.ts",
-       ~w(shell canvas shared shell_invalid function_names state)},
-      {"web/prism/test/tincture-seeds.ts", ~w(stream_events)}
+      {"crates/opus/src/canvas/tests.rs", ~w(stream_events)}
     ],
     "wire_json.json" => [
       {"apps/locus/keeper/internal/wire/macenvelope/macenvelope_test.go", ~w(base64url base64)},
