@@ -5,21 +5,17 @@ package confirmation
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/cyfr/codex/internal/repotest"
 )
 
-// The shared vector binds this derivation to Prima.Confirmation.ref/1, which
-// reads the same file: a glass, the CLI and the home must name one record by
-// one ref.
+// The shared vector binds this derivation to crates/prima's, which reads the
+// same file: a page, the CLI and the home must name one record by one ref.
 func TestRef_ReproducesTheSharedVector(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "confirmation.json"))
-	if err != nil {
-		t.Fatalf("read shared fixture: %v", err)
-	}
+	raw := repotest.Vector(t, "confirmation.json")
 
 	var fixture struct {
 		Ref struct {

@@ -18,7 +18,7 @@ func installedAppPath() (string, error) {
 }
 
 // installedAppCyfr is the cyfr the app's bundle carries beside its
-// executable (desktop/scripts/build.mjs's extraResources).
+// executable.
 func installedAppCyfr() (string, error) {
 	return installedAppBundle + "/Contents/Resources/cyfr", nil
 }

@@ -309,7 +309,7 @@ func TestInitNeedsNoContinuation(t *testing.T) {
 }
 
 // A daemon that stops right after a successful start leaves a process that
-// has the group where it was, and sg would give it nothing: init goes on.
+// has the group where it was, and sg would give it nothing: the first run goes on.
 func TestInitDoesNotRepeatSgWithTheSameGroup(t *testing.T) {
 	s := standInMachine(t)
 	s.installed = dockerPackages
@@ -462,7 +462,7 @@ func emptyDir(t *testing.T) {
 	}
 }
 
-// A refused password runs no command, says so with the retry, and init
+// A refused password runs no command, says so with the retry, and the first run
 // writes nothing.
 func TestInitRefusedPasswordChangesNothing(t *testing.T) {
 	s := standInMachine(t)
@@ -481,7 +481,7 @@ func TestInitRefusedPasswordChangesNothing(t *testing.T) {
 
 // An account outside Ubuntu's sudo and admin groups is told so before
 // anything is asked, with the commands as one sudo line for whoever
-// administers the machine; nothing runs and init writes nothing.
+// administers the machine; nothing runs and the first run writes nothing.
 func TestInitTellsAnAccountOutsideTheSudoGroups(t *testing.T) {
 	s := standInMachine(t)
 	s.administrator = nil
@@ -579,7 +579,7 @@ const (
 	dockerAnswer = "Docker answers. Going on.\n"
 )
 
-// On macOS and Windows without Docker Desktop, init offers to open Docker's
+// On macOS and Windows without Docker Desktop, the first run offers to open Docker's
 // own installer page, says what the system's prompt will be, and goes on
 // once Docker answers, with Docker Desktop's docker on its PATH; it asks
 // for no password and runs no sudo.
@@ -613,7 +613,7 @@ func TestInitOffersDockerDesktopsInstaller(t *testing.T) {
 	}
 }
 
-// Declined, init opens nothing, says the next step and writes nothing.
+// Declined, the first run opens nothing, says the next step and writes nothing.
 func TestInitDockerDesktopDeclined(t *testing.T) {
 	_, opened := desktopStandIn(t, "darwin", false, 1<<30)
 	askInput = strings.NewReader("no\n")
@@ -630,7 +630,7 @@ func TestInitDockerDesktopDeclined(t *testing.T) {
 	emptyDir(t)
 }
 
-// Docker Desktop installed and stopped asks nothing and opens nothing: init
+// Docker Desktop installed and stopped asks nothing and opens nothing: the first run
 // waits for it to start.
 func TestInitWaitsForAnInstalledDockerDesktop(t *testing.T) {
 	_, opened := desktopStandIn(t, "windows", true, 2)
@@ -646,7 +646,7 @@ func TestInitWaitsForAnInstalledDockerDesktop(t *testing.T) {
 	}
 }
 
-// An interrupt while init waits for Docker ends it, having written nothing;
+// An interrupt while the first run waits for Docker ends it, having written nothing;
 // a Docker that answers already is not waited for.
 func TestInitDockerDesktopWaitEnds(t *testing.T) {
 	t.Run("interrupted", func(t *testing.T) {
@@ -719,15 +719,15 @@ func TestInitInstallFails(t *testing.T) {
 }
 
 // Where there is no sg, which is also newgrp, as on Ubuntu 26.04 without
-// util-linux-extra, init advises neither: where Docker's socket refused
+// util-linux-extra, the first run advises neither: where Docker's socket refused
 // this process it says what gives the account the group, a new login. A
-// daemon that is not there is no missing login: init says that instead.
+// daemon that is not there is no missing login: the first run says that instead.
 func TestInitSaysLogInAgainWhereThereIsNoNewgrp(t *testing.T) {
 	inGroup := func(s *standIn) { s.member = []string{dockerGroup} }
 	for name, c := range map[string]struct {
 		set func(*standIn)
 		// stale is whether the account was in the docker group before
-		// init: then nothing is installed, with a terminal or without.
+		// the first run: then nothing is installed, with a terminal or without.
 		stale bool
 	}{
 		"installed before": {func(s *standIn) { inGroup(s); s.installed, s.running = dockerPackages, true }, true},
@@ -769,7 +769,7 @@ func TestInitSaysLogInAgainWhereThereIsNoNewgrp(t *testing.T) {
 }
 
 // A Docker whose endpoint is another computer's is no missing login,
-// though this process lacks the docker group its account is in: init does
+// though this process lacks the docker group its account is in: the first run does
 // not say to log in again.
 func TestInitSaysNoLoginForADockerElsewhere(t *testing.T) {
 	s := standInMachine(t)
@@ -783,7 +783,7 @@ func TestInitSaysNoLoginForADockerElsewhere(t *testing.T) {
 	}
 }
 
-// A continued init's status is init's.
+// A continued first run's status is the first run's.
 func TestInitAnswersTheContinuationsStatus(t *testing.T) {
 	s := standInMachine(t)
 	s.installed, s.running, s.member = dockerPackages, true, []string{"docker"}

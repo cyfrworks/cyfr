@@ -2,355 +2,96 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The handle proof (README.md): a handle at the registry names the account
-# another CYFR allows, whose passkey signs the person in there with no
-# address typed, end to end. `cyfr` releases started as the browser
-# harness starts homes (tests/browser/harness.sh), each a SQLite cell on a
-# `.test` name behind the harness's HTTPS front: a.test, which the person
-# sets up with their account, and b.test, set up by its administrator's,
-# where they sign in. The registry, directory and account pages are
-# cyfr.run's, built from the
-# checkout CYFR_RUN_DIR names (its `git archive HEAD`, as its Dockerfile
-# builds it), on a PostgreSQL of the run's own, behind a front of the
-# identity proof's kind (tests/identity-proof/front.sh and cells.sh) at
-# registry.test. proof.mjs drives the browsers; this script answers its
-# asks for the servers' part
-# (`ask-N.json`, answered `answer-N.json`).
+# The handle proof (README.md).
+# https://a.test and https://b.test are two homes of `cyfrd` that nobody was put
+# in. Their account directory, and the pages accounts are made at, are those of
+# the real cyfr.run at https://registry.test, built from the checkout
+# CYFR_RUN_DIR names, on a database of the run's own.
 #
 # Usage: CYFR_RUN_DIR=<cyfr.run checkout> tests/handle-proof/run.sh
-# Without CYFR_RUN_DIR it says it did not run and exits 69, a missing
-# prerequisite, which counts as not passed: CI cannot read cyfr.run's
-# source, so the proof runs where both checkouts are. Writes
-# handle-proof.json and handle-proof.md into PROOF_OUT (default: the
-# scratch directory, kept with RELEASE_BOOT_KEEP=1) and prints the table.
-# RELEASE_BOOT_SKIP_BUILD=1 reuses a release a previous run built.
-#
-# Everything it starts is removed when it ends, whether it succeeds or
-# fails: the cells' servers, the fronts, the registry's and its
-# database's containers and image, the Playwright container, and the
-# scratch directory with the run's authority key, every token and cookie.
-#
-# With RELEASE_BOOT_STACK=v2 it is run-v2.sh, whose header says what it shows.
+# Without CYFR_RUN_DIR it says it did not run and exits 69, which counts as not
+# passed: GitHub has no such checkout, so the host's nightly runs it.
 set -euo pipefail
-
-if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
-  exec bash "$(cd "$(dirname "$0")" && pwd)/run-v2.sh" "$@"
-fi
 
 if [ -z "${CYFR_RUN_DIR:-}" ]; then
   echo "handle proof: not run: CYFR_RUN_DIR names no cyfr.run checkout, and the registry is built from one" >&2
   exit 69
 fi
-if [ ! -f "$CYFR_RUN_DIR/cmd/smokeid/main.go" ] || ! git -C "$CYFR_RUN_DIR" rev-parse --verify HEAD >/dev/null 2>&1; then
-  echo "::error::CYFR_RUN_DIR ($CYFR_RUN_DIR) is no cyfr.run checkout with cmd/smokeid" >&2
-  exit 1
-fi
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-handle-proof-XXXXXX")"
-# shellcheck source=../release-boot/release.sh
-source "$(cd "$(dirname "$0")" && pwd)/../release-boot/release.sh"
-# shellcheck source=../browser/harness.sh
-source "$ROOT/tests/browser/harness.sh"
-# shellcheck source=../identity-proof/front.sh
-source "$ROOT/tests/identity-proof/front.sh"
-# shellcheck source=../identity-proof/cells.sh
-source "$ROOT/tests/identity-proof/cells.sh"
-# shellcheck source=registry.sh
-source "$ROOT/tests/handle-proof/registry.sh"
-OUT="${PROOF_OUT:-$WORK/out}"
-PROOF_PID=""
-SECRETS="$WORK/secrets"
-mkdir -p -m 700 "$SECRETS"
+PROOF=handle
+# shellcheck source=../identity-proof/lib.sh
+source "$(cd "$(dirname "$0")" && pwd)/../identity-proof/lib.sh"
+# shellcheck source=front.sh
+source "$ROOT/tests/handle-proof/front.sh"
+git -C "$CYFR_RUN_DIR" rev-parse --verify HEAD >/dev/null 2>&1 || fail "CYFR_RUN_DIR ($CYFR_RUN_DIR) is no cyfr.run checkout"
 RUN="${PROOF_RUN_PREFIX:-}cyfr-handle-proof-$$"
-PG="$RUN-pg"
-PG_VOLUME="$RUN-pgdata"
-REGISTRY="$RUN-registry"
-REGISTRY_IMAGE="$RUN-registry:$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+PG="$RUN-pg" REGISTRY="$RUN-registry" REGISTRY_IMAGE="$RUN-registry:proof"
 REGISTRY_HOST=registry.test
-SMOKEID="$WORK/bin/smokeid"
 
-cleanup() {
-  local code=$?
-  [ -n "$PROOF_PID" ] && kill "$PROOF_PID" 2>/dev/null || true
-  stop_proof_container
-  identity_front_stop
-  docker rm -f -v "$REGISTRY" "$PG" >/dev/null 2>&1 || true
-  docker volume rm "$PG_VOLUME" >/dev/null 2>&1 || true
-  docker image rm -f "$REGISTRY_IMAGE" >/dev/null 2>&1 || true
-  jobs -p | xargs -r kill 2>/dev/null || true
-  ( server_stop ) || [ "$code" -ne 0 ] || code=1
-  rm -f "$OUT"/ask-* "$OUT"/answer-* 2>/dev/null || true
-  if [ "${RELEASE_BOOT_KEEP:-}" = 1 ]; then
-    echo "kept $WORK"
-  else
-    rm -rf "$WORK"
-  fi
-  exit "$code"
-}
-trap cleanup EXIT
-# A signal ends the run through its exit, so the cleanup runs on it too.
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
-# This proof's fixture (fixture.exs) inside cell `$1`'s running server.
-handle_fixture() {
-  local cell="$1"
-  shift
-  cell_fixture "$cell" "$ROOT/tests/handle-proof/fixture.exs" FIXTURE "$@"
+proof_leaves() {
+  front_stop
+  docker rm --force --volumes "$REGISTRY" "$PG" >/dev/null 2>&1 || true
+  docker image rm --force "$REGISTRY_IMAGE" >/dev/null 2>&1 || true
 }
 
-# A request to the registry at https://registry.test through its front,
-# trusting the run's authority: `$1` the method, `$2` the path, `$3...`
-# curl's further arguments. Prints `{status, body}`.
-registry_http() {
-  local method="$1" path="$2" body status
-  shift 2
-  body="$(mktemp "$WORK/body.XXXXXX")"
-  status="$(curl -sS -m 30 -o "$body" -w '%{http_code}' -X "$method" \
-    --resolve "$REGISTRY_HOST:443:$REGISTRY_FRONT" --cacert "$BROWSER_AUTHORITY/authority.pem" \
-    "$@" "https://$REGISTRY_HOST$path")" || status=0
-  python3 -I -c 'import json, sys; print(json.dumps({"status": int(sys.argv[1]), "body": open(sys.argv[2]).read()}))' "$status" "$body"
-  rm -f "$body"
-}
+# The one account service of the run is cyfr.run: no stand-in is declared, and
+# none is started with a home or stopped with the last.
+browser_directory() { :; }
+directory_shared_start() { :; }
+directory_shared_stop() { :; }
 
 release_build
 
-step "the registry's image from $CYFR_RUN_DIR ($(git -C "$CYFR_RUN_DIR" rev-parse --short HEAD)), and its smoke's person"
-mkdir -p "$WORK/registry-src" "$WORK/bin"
+step "cyfr.run's image, from $CYFR_RUN_DIR ($(git -C "$CYFR_RUN_DIR" rev-parse --short HEAD))"
+mkdir -p "$WORK/registry-src"
 git -C "$CYFR_RUN_DIR" archive HEAD | tar -x -C "$WORK/registry-src"
-docker build -q -t "$REGISTRY_IMAGE" "$WORK/registry-src" >"$WORK/registry-build.log" 2>&1 || {
+docker build --quiet --tag "$REGISTRY_IMAGE" "$WORK/registry-src" >"$WORK/registry-build.log" 2>&1 || {
   tail -n 40 "$WORK/registry-build.log" >&2
-  fail "the registry's image did not build"
+  fail "cyfr.run's image did not build"
 }
-(cd "$WORK/registry-src" && CGO_ENABLED=0 go build -mod=readonly -o "$SMOKEID" ./cmd/smokeid) || fail "cmd/smokeid did not build"
 
-step "the run's authority and the homes"
+step "cyfr.run at https://$REGISTRY_HOST, on a database of its own"
 browser_authority
-A="$WORK/a"
-B="$WORK/b"
-browser_home "$A" a.test
-browser_home "$B" b.test
-browser_certificate "$REGISTRY_HOST"
-openssl rand -hex 32 | tr -d '\n' >"$SECRETS/setup-a"
-openssl rand -hex 32 | tr -d '\n' >"$SECRETS/setup-b"
-
-identity_directory "$REGISTRY_HOST"
-REGISTRY_FRONT="${IDENTITY_FRONTS[$REGISTRY_HOST]}"
-identity_reaches_directory "$A" registry.test
-identity_reaches_directory "$B" registry.test
-for cell in "$A" "$B"; do
-  identity_env "$cell" CYFR_REGISTRY_URL "$REGISTRY_HOST"
-  identity_env "$cell" CYFR_OCI_REGISTRY_URL
-done
-identity_env "$A" CYFR_SETUP_TOKEN "$(cat "$SECRETS/setup-a")"
-identity_env "$B" CYFR_SETUP_TOKEN "$(cat "$SECRETS/setup-b")"
-
-step "the registry's database, the registry, and its front at $REGISTRY_HOST"
 cell_pick_port PG_PORT
-openssl rand -hex 16 | tr -d '\n' >"$SECRETS/pg"
-docker volume create "$PG_VOLUME" >/dev/null || fail "the registry's database volume was not made"
-docker run -d --name "$PG" -p "127.0.0.1:$PG_PORT:5432" -v "$PG_VOLUME:/var/lib/postgresql/data" \
-  -e POSTGRES_USER=cyfrrun -e POSTGRES_DB=cyfrrun -e "POSTGRES_PASSWORD=$(cat "$SECRETS/pg")" \
-  postgres:16-alpine >/dev/null || fail "the registry's database did not start"
-closes=$((SECONDS + 60))
-# Ready over TCP, never the socket: the image's first start runs its init
-# scripts on a server that listens on the socket alone, then restarts it,
-# so a socket answer can come from the server about to stop.
-until docker exec "$PG" pg_isready -h 127.0.0.1 -p 5432 -U cyfrrun -d cyfrrun >/dev/null 2>&1; do
-  [ "$SECONDS" -lt "$closes" ] || fail "the registry's database did not answer within 60 s"
-  sleep 1
-done
 cell_pick_port REGISTRY_PORT
-openssl rand -hex 32 | tr -d '\n' >"$SECRETS/admin-token"
-(
-  umask 077
-  printf '%s\n' \
-    "PORT=$REGISTRY_PORT" \
-    "DATABASE_URL=postgres://cyfrrun:$(cat "$SECRETS/pg")@127.0.0.1:$PG_PORT/cyfrrun?sslmode=disable" \
-    "ZOT_INTERNAL_URL=http://127.0.0.1:9" \
-    "DOMAIN=$REGISTRY_HOST" \
-    "ADMIN_TOKEN=$(cat "$SECRETS/admin-token")" \
-    "LOG_LEVEL=info" >"$SECRETS/registry.env"
-)
-
-docker run -d --name "$REGISTRY" --network host --env-file "$SECRETS/registry.env" \
-  "$REGISTRY_IMAGE" >/dev/null || fail "the registry did not start"
+password="$(openssl rand -hex 16)" admin="$(openssl rand -hex 32)"
+LOG_SECRETS+=("$password" "$admin")
+(umask 077 && printf 'POSTGRES_USER=cyfrrun\nPOSTGRES_DB=cyfrrun\nPOSTGRES_PASSWORD=%s\n' "$password" >"$WORK/pg.env" &&
+  printf '%s\n' "PORT=$REGISTRY_PORT" "DATABASE_URL=postgres://cyfrrun:$password@127.0.0.1:$PG_PORT/cyfrrun?sslmode=disable" \
+    ZOT_INTERNAL_URL=http://127.0.0.1:9 "DOMAIN=$REGISTRY_HOST" "ADMIN_TOKEN=$admin" LOG_LEVEL=info >"$WORK/registry.env")
+docker run --detach --name "$PG" --publish "127.0.0.1:$PG_PORT:5432" --env-file "$WORK/pg.env" postgres:16-alpine >/dev/null ||
+  fail "cyfr.run's database did not start"
+# Over TCP: what answers on its socket at first is a server about to stop.
+closes=$((SECONDS + 60))
+until docker exec "$PG" pg_isready -h 127.0.0.1 -p 5432 -U cyfrrun -d cyfrrun >/dev/null 2>&1; do
+  [ "$SECONDS" -lt "$closes" ] || fail "cyfr.run's database does not answer"
+  sleep 0.2
+done
+docker run --detach --name "$REGISTRY" --network host --env-file "$WORK/registry.env" "$REGISTRY_IMAGE" >/dev/null ||
+  fail "cyfr.run did not start"
 closes=$((SECONDS + 90))
 until curl -fsS -m 2 -o /dev/null "http://127.0.0.1:$REGISTRY_PORT/health" 2>/dev/null; do
-  if [ "$(docker inspect -f '{{.State.Running}}' "$REGISTRY" 2>/dev/null)" != true ] || [ "$SECONDS" -ge "$closes" ]; then
+  if [ "$(docker inspect --format '{{.State.Running}}' "$REGISTRY" 2>/dev/null)" != true ] || [ "$SECONDS" -ge "$closes" ]; then
     docker logs "$REGISTRY" 2>&1 | tail -n 40 >&2
-    fail "the registry did not become ready"
+    fail "cyfr.run does not serve"
   fi
-  sleep 1
+  sleep 0.2
 done
+browser_routed directory "$REGISTRY_HOST" "$REGISTRY_PORT"
+front_start "$REGISTRY_HOST" "$REGISTRY_PORT"
 
-# The registry's front: front.mjs, as front.sh starts a directory's, but
-# forwarding to the registry's listener.
-REGISTRY_FRONT_NAME="$RUN-front-registry"
-front_token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-browser_image || fail "the Playwright image could not be pulled"
-docker run -d --name "$REGISTRY_FRONT_NAME" --network host -u 0 \
-  -v "$BROWSER_AUTHORITY:/authority:ro" -v "$ROOT/tests/identity-proof:/front:ro" \
-  "$PLAYWRIGHT_IMAGE" \
-  node /front/front.mjs "$REGISTRY_FRONT:443" 9443 "$REGISTRY_HOST" \
-  "/authority/$REGISTRY_HOST.pem" "/authority/$REGISTRY_HOST.key" "$REGISTRY_PORT" "$front_token" >/dev/null ||
-  fail "the registry's front did not start"
-IDENTITY_FRONT_NAMES[$REGISTRY_HOST]="$REGISTRY_FRONT_NAME"
-closes=$((SECONDS + 60))
-until [ "$(field "$(curl -fsS -m 2 "http://$REGISTRY_FRONT:9443/health" 2>/dev/null || echo '{}')" token 2>/dev/null)" = "$front_token" ]; do
-  [ "$SECONDS" -lt "$closes" ] || fail "the registry's front did not answer"
-  sleep 1
-done
-answer="$(registry_http GET /health)"
-[ "$(field "$answer" status)" = 200 ] || fail "the registry does not answer through its front: $answer"
+step "two homes nobody was put in"
+DIRECTORY_URL="https://$REGISTRY_HOST" DIRECTORY_PORT="$REGISTRY_PORT" CELL_DIRECTORY_ADDRESS="$FRONT_ADDRESS"
+for name in a b; do browser_home "$WORK/$name" "$name.test"; done
+for name in a b; do server_start "$WORK/$name"; done
 
-step "starting the CYFRs a.test and b.test"
-for cell in "$A" "$B"; do identity_start "$cell"; done
-RUN_STARTED_MS="$(date +%s%3N)"
-
-# The registry's operator account, made once through its one-shot
-# bootstrap, and its signed-in session's cookies (`registry_admin`).
-ADMIN_COOKIE=""
-ADMIN_CSRF=""
-registry_admin() {
-  local window status headers="$WORK/admin-headers" password="$SECRETS/admin-password"
-  [ -z "$ADMIN_COOKIE" ] || return 0
-  export CYFR_SMOKE_ADMIN_TOTP_SECRET
-  CYFR_SMOKE_ADMIN_TOTP_SECRET="$(openssl rand 20 | base32)"
-  (umask 077 && openssl rand -hex 16 | tr -d '\n' >"$password")
-  printf 'authorization: Bearer %s\n' "$(cat "$SECRETS/admin-token")" >"$SECRETS/admin-header"
-  status="$(field "$(registry_http POST /admin/bootstrap -H "@$SECRETS/admin-header" \
-    --data-urlencode "email=handle-proof@example.com" \
-    --data-urlencode "password@$password" --data-urlencode "password_confirm@$password" \
-    --data-urlencode "totp_secret=$CYFR_SMOKE_ADMIN_TOTP_SECRET" \
-    --data-urlencode "totp_code=$("$SMOKEID" totp)")" status)"
-  [ "$status" = 303 ] || fail "the registry's bootstrap answered $status"
-  # A TOTP code is spent once: the sign-in waits for the next window.
-  window=$(( $(date +%s) / 30 ))
-  while [ $(( $(date +%s) / 30 )) = "$window" ]; do sleep 1; done
-  status="$(curl -sS -m 30 -o /dev/null -D "$headers" -w '%{http_code}' -X POST \
-    --resolve "$REGISTRY_HOST:443:$REGISTRY_FRONT" --cacert "$BROWSER_AUTHORITY/authority.pem" \
-    --data-urlencode "email=handle-proof@example.com" --data-urlencode "password@$password" \
-    --data-urlencode "totp_code=$("$SMOKEID" totp)" "https://$REGISTRY_HOST/admin/login")"
-  [ "$status" = 303 ] || fail "the registry's admin sign-in answered $status"
-  ADMIN_COOKIE="$(tr -d '\r' <"$headers" | sed -n 's/^[Ss]et-[Cc]ookie: __Host-cyfr_admin_session=\([^;]*\).*/\1/p' | tail -1)"
-  curl -sS -m 30 -o /dev/null -D "$headers" \
-    --resolve "$REGISTRY_HOST:443:$REGISTRY_FRONT" --cacert "$BROWSER_AUTHORITY/authority.pem" \
-    -H "Cookie: __Host-cyfr_admin_session=$ADMIN_COOKIE" "https://$REGISTRY_HOST/admin/identities" >/dev/null
-  ADMIN_CSRF="$(tr -d '\r' <"$headers" | sed -n 's/^[Ss]et-[Cc]ookie: cyfr_admin_csrf=\([^;]*\).*/\1/p' | tail -1)"
-  [ -n "$ADMIN_COOKIE" ] && [ -n "$ADMIN_CSRF" ] || fail "the registry's admin sign-in set no session"
-}
-
-# Each step the proof asks for (harness.sh `answer_asks`).
 answer_ask() {
-  local ask="$1" op cell column value file
-  op="$(asked "$ask" op)"
-  case "$op" in
-    setup_token)
-      ANSWER="$(python3 -I -c 'import json, sys; print(json.dumps({"token": open(sys.argv[1]).read().strip()}))' "$SECRETS/setup-$(asked "$ask" cell)")"
-      ;;
-    run_started)
-      ANSWER="{\"at\":$RUN_STARTED_MS}"
-      ;;
-    rows)
-      # Every rows ask names its column and value, empty for a whole table
-      # (proof.mjs cyfrRows); one that does not is refused in words, which
-      # fails the read that asked.
-      if ! column="$(asked "$ask" column 2>/dev/null)" || ! value="$(asked "$ask" value 2>/dev/null)"; then
-        ANSWER='{"error":"the rows ask names no column and value"}'
-        return
-      fi
-      cell="$WORK/$(asked "$ask" cell)"
-      if [ -z "$column" ]; then
-        ANSWER="$(handle_fixture "$cell" rows "$(asked "$ask" table)")" || ANSWER=""
-      else
-        ANSWER="$(handle_fixture "$cell" rows "$(asked "$ask" table)" "$column" "$value")" || ANSWER=""
-      fi
-      ;;
-    set)
-      cell="$WORK/$(asked "$ask" cell)"
-      file="$(mktemp "$WORK/value.XXXXXX")"
-      python3 -I -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1]))["value"]))' "$ask" >"$file"
-      ANSWER="$(handle_fixture "$cell" set "$(asked "$ask" table)" "$(asked "$ask" id)" "$(asked "$ask" field)" "@$file")" || ANSWER=""
-      rm -f "$file"
-      ;;
-    credential)
-      ANSWER="$(handle_fixture "$A" credential "$(asked "$ask" user_id)" "$(asked "$ask" registry)" "$(asked "$ask" slug)")" || ANSWER=""
-      ;;
-    refusal)
-      ANSWER="$(handle_fixture "$WORK/$(asked "$ask" cell)" refusal "$(asked "$ask" reason)")" || ANSWER=""
-      ;;
-    state)
-      ANSWER="$(handle_fixture "$WORK/$(asked "$ask" cell)" state "$(asked "$ask" table)")" || ANSWER=""
-      ;;
-    reseal)
-      file="$(mktemp "$WORK/patch.XXXXXX")"
-      python3 -I -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1]))["patch"]))' "$ask" >"$file"
-      ANSWER="$(handle_fixture "$A" reseal "$(asked "$ask" user_id)" "$(asked "$ask" registry)" "$(asked "$ask" slug)" "@$file")" || ANSWER=""
-      rm -f "$file"
-      ;;
-    session_digest)
-      file="$SECRETS/cookie"
-      (umask 077 && python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["cookie"])' "$ask" >"$file")
-      ANSWER="$(handle_fixture "$WORK/$(asked "$ask" cell)" session_digest "@$file")" || ANSWER=""
-      rm -f "$file"
-      ;;
-    setting)
-      ANSWER="$(handle_fixture "$WORK/$(asked "$ask" cell)" setting "$(asked "$ask" key)")" || ANSWER=""
-      ;;
-    registry_rows)
-      ANSWER="$(registry_rows "$(asked "$ask" table)" "$(asked "$ask" column)" "$(asked "$ask" value)")" || ANSWER=""
-      ;;
-    registry_state)
-      ANSWER="$(registry_state "$(asked "$ask" table)")" || ANSWER=""
-      ;;
-    admin_id)
-      ANSWER="$(registry_sql <<'SQL'
-SELECT json_build_object('id', id) FROM admin_accounts WHERE email = 'handle-proof@example.com';
-SQL
-)" || ANSWER=""
-      ;;
-    registry_set)
-      value="$(python3 -I -c 'import json, sys; a = json.load(open(sys.argv[1])); print(json.dumps({a["field"]: a["value"]}))' "$ask")"
-      if ANSWER="$(registry_set "$(asked "$ask" table)" "$(asked "$ask" key)" "$(asked "$ask" key_value)" \
-        "$(asked "$ask" field)" "$value" "$(asked "$ask" phase)" 2>"$WORK/psql.err" | tail -n 1)" && [ -n "$ANSWER" ]; then :; else
-        ANSWER="$(python3 -I -c 'import json, sys; print(json.dumps({"error": "the registry refused the write: " + open(sys.argv[1]).read().strip()}))' "$WORK/psql.err")"
-      fi
-      ;;
-    legal_version)
-      ANSWER="$(python3 -I -c 'import json, sys; a = json.loads(sys.argv[1]); print(json.dumps({"status": a["status"], "policy_version": json.loads(a["body"]).get("policy_version")}))' "$(registry_http GET /v1/legal/version)")" || ANSWER=""
-      ;;
-    handle_answer)
-      ANSWER="$(registry_http GET "/v1/handles/$(asked "$ask" handle)")"
-      ;;
-    ban)
-      registry_admin
-      ANSWER="$(registry_http POST /admin/identities/ban \
-        -H "Cookie: __Host-cyfr_admin_session=$ADMIN_COOKIE; cyfr_admin_csrf=$ADMIN_CSRF" \
-        --data-urlencode "x-csrf-token=$ADMIN_CSRF" --data-urlencode "identity=$(asked "$ask" handle)" \
-        --data-urlencode "category=spam" --data-urlencode "reason=handle proof")"
-      ;;
-    token_use)
-      file="$SECRETS/push-token"
-      handle_fixture "$A" token_to "$(asked "$ask" user_id)" "$(asked "$ask" registry)" "$(asked "$ask" slug)" "$file" >/dev/null
-      [ -s "$file" ] || fail "A's push token was not read"
-      printf 'authorization: Bearer %s\n' "$(cat "$file")" >"$file.header"
-      ANSWER="$(registry_http GET "/v1/namespaces/$(asked "$ask" slug)/tokens" -H "@$file.header")"
-      rm -f "$file" "$file.header"
-      ;;
-    clock)
-      ANSWER="{\"at\":$(date +%s%3N)}"
-      ;;
-    *) fail "the proof asked for '$op', which this script does not do" ;;
-  esac
+  local cell
+  cell="$(asked "$1" cell)"
+  [[ "$(asked "$1" op) $cell" =~ ^setup_token\ [ab]$ ]] || fail "the proof asked for what nobody here does"
+  proof_setup_token "$WORK/$cell"
 }
-
 step "the handle proof in Chromium, in $PLAYWRIGHT_IMAGE"
-mkdir -p "$OUT"
-rm -f "$OUT"/ask-* "$OUT"/answer-*
-playwright_run handle-proof proof.mjs /authority/homes.json /out "$REGISTRY_PORT" &
-PROOF_PID=$!
-proof_await answer_ask
-
-echo "the record: $OUT/handle-proof.json and $OUT/handle-proof.md"
-exit "$PROOF_STATUS"
+proof_in_browser answer_ask
+proof_ends
+step "an account made at cyfr.run under a name of its person's is who they are at every home that lets them in"

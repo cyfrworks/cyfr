@@ -53,7 +53,7 @@ vec="$S/vec"
 git init -q -b main "$vec"
 mkdir -p "$vec/scripts"
 cp "$ROOT/scripts/image.sh" "$vec/scripts/"
-put "$vec/.dockerignore" '**/_build/'
+put "$vec/.dockerignore" '**/target/'
 put "$vec/Dockerfile.locus" 'FROM scratch
 COPY --chmod=0755 apps/locus/health.sh /usr/local/bin/locus-health'
 put "$vec/apps/locus/health.sh" '#!/bin/sh'
@@ -88,9 +88,9 @@ done
 base_locus=$(tag_of "$repo" locus)
 base_app=$(tag_of "$repo" app)
 begin 'an edit under a COPY source gives a new tag'
-printf '# edited\n' >>"$repo/config/config.exs"
-[ "$(tag_of "$repo" locus)" != "$base_locus" ] || fail 'an edited config/config.exs kept the tag'
-git -C "$repo" checkout -q -- config/config.exs
+printf '# edited\n' >>"$repo/wit/world.wit"
+[ "$(tag_of "$repo" locus)" != "$base_locus" ] || fail 'an edited wit/world.wit kept the tag'
+git -C "$repo" checkout -q -- wit/world.wit
 [ "$(tag_of "$repo" locus)" = "$base_locus" ] || fail 'the restored tree did not give its tag back'
 
 begin 'an edit outside every source keeps the tag'
@@ -100,35 +100,35 @@ printf 'more\n' >>"$repo/notes/readme.txt"
 git -C "$repo" checkout -q -- notes/readme.txt
 
 begin 'a mode change on a source gives a new tag'
-chmod +x "$repo/config/config.exs"
-[ "$(tag_of "$repo" locus)" != "$base_locus" ] || fail 'chmod +x config/config.exs kept the tag'
-chmod -x "$repo/config/config.exs"
+chmod +x "$repo/wit/world.wit"
+[ "$(tag_of "$repo" locus)" != "$base_locus" ] || fail 'chmod +x wit/world.wit kept the tag'
+chmod -x "$repo/wit/world.wit"
 
 begin 'an untracked file under a source gives a new tag'
-put "$repo/config/new.exs" 'import Config'
-[ "$(tag_of "$repo" locus)" != "$base_locus" ] || fail 'an untracked config/new.exs kept the tag'
-rm "$repo/config/new.exs"
+put "$repo/wit/new.wit" 'package cyfr:new;'
+[ "$(tag_of "$repo" locus)" != "$base_locus" ] || fail 'an untracked wit/new.wit kept the tag'
+rm "$repo/wit/new.wit"
 
 begin 'an ignored file under a source keeps the tag and stays out of the context'
-put "$repo/config/debug.log" 'noise'
-[ "$(tag_of "$repo" locus)" = "$base_locus" ] || fail 'an ignored config/debug.log changed the tag'
+put "$repo/wit/debug.log" 'noise'
+[ "$(tag_of "$repo" locus)" = "$base_locus" ] || fail 'an ignored wit/debug.log changed the tag'
 out=$(cd "$repo" && scripts/image.sh locus 2>/dev/null)
 [ "$out" = "$base_locus" ] || fail "the build printed $out"
 context_paths "$(last_context)" >"$S/got"
 printf '%s\n' .dockerignore Dockerfile.locus apps/locus/keeper/go.mod apps/locus/health.sh \
-  apps/locus/keeper/main.go config/config.exs mix.exs mix.lock | LC_ALL=C sort >"$S/want"
+  apps/locus/keeper/main.go wit/world.wit rust-toolchain.toml deny.toml | LC_ALL=C sort >"$S/want"
 diff "$S/want" "$S/got" >/dev/null || fail "the locus context is not the source list: $(diff "$S/want" "$S/got" | tr '\n' ' ')"
-rm "$repo/config/debug.log"
+rm "$repo/wit/debug.log"
 
 begin 'attributes cannot change what one tag holds: the context is the hashed blobs'
-context_paths "$(last_context)" | grep -qxF config/config.exs || fail 'the base context lacks config/config.exs'
-printf 'config/config.exs export-ignore\n' >"$repo/.git/info/attributes"
-printf 'config/config.exs export-ignore\n' >"$repo/.gitattributes"
+context_paths "$(last_context)" | grep -qxF wit/world.wit || fail 'the base context lacks wit/world.wit'
+printf 'wit/world.wit export-ignore\n' >"$repo/.git/info/attributes"
+printf 'wit/world.wit export-ignore\n' >"$repo/.gitattributes"
 [ "$(tag_of "$repo" locus)" = "$base_locus" ] || fail 'export-ignore attributes changed the tag'
 rm "$(image_file "$base_locus")"
 out=$(cd "$repo" && scripts/image.sh locus 2>/dev/null)
 [ "$out" = "$base_locus" ] || fail "the rebuild printed $out"
-context_paths "$(last_context)" | grep -qxF config/config.exs || fail 'export-ignore took config/config.exs out of the context of an unchanged tag'
+context_paths "$(last_context)" | grep -qxF wit/world.wit || fail 'export-ignore took wit/world.wit out of the context of an unchanged tag'
 diff "$S/want" <(context_paths "$(last_context)") >/dev/null || fail "the context changed under attributes: $(diff "$S/want" <(context_paths "$(last_context)") | tr '\n' ' ')"
 rm "$repo/.git/info/attributes" "$repo/.gitattributes"
 
@@ -141,26 +141,26 @@ second=$(last_context)
 [ "$first" != "$second" ] || fail 'the rebuild kept no new context'
 [ "$(sha256 <"$first")" = "$(sha256 <"$second")" ] || fail "two contexts of one tree differ: $(sha256 <"$first") $(sha256 <"$second")"
 
-begin 'apps/*/mix.exs resolves to the mix files alone, a continued COPY line is read whole'
+begin 'crates/*/Cargo.toml resolves to the manifests of the crates alone, a continued COPY line is read whole'
 out=$(cd "$repo" && scripts/image.sh app 2>/dev/null)
 [ "$out" = "$base_app" ] || fail "the build printed $out"
 context_paths "$(last_context)" >"$S/got"
-printf '%s\n' .dockerignore Dockerfile LICENSE README.md apps/locus/mix.exs apps/prima/mix.exs seed/a.txt | LC_ALL=C sort >"$S/want"
+printf '%s\n' .dockerignore Dockerfile LICENSE README.md crates/prima/Cargo.toml crates/teller/Cargo.toml seed/a.txt | LC_ALL=C sort >"$S/want"
 diff "$S/want" "$S/got" >/dev/null || fail "the app context is not the source list: $(diff "$S/want" "$S/got" | tr '\n' ' ')"
 
 begin "a RUN bind mount's source is an input and in the context; a cache mount and one from a stage read none"
 cp "$repo/Dockerfile" "$S/Dockerfile.orig"
 printf '%s\n' 'RUN --mount=type=cache,target=/c --mount=type=bind,from=keeper,target=/k \' \
-  '    --mount=type=bind,source=config/config.exs,target=/t true' >>"$repo/Dockerfile"
+  '    --mount=type=bind,source=wit/world.wit,target=/t true' >>"$repo/Dockerfile"
 mounted=$(tag_of "$repo" app)
 [ "$mounted" != "$base_app" ] || fail 'the mount left the tag as it was'
 (cd "$repo" && scripts/image.sh app) >/dev/null 2>&1
 context_paths "$(last_context)" >"$S/got"
-printf '%s\n' .dockerignore Dockerfile LICENSE README.md apps/locus/mix.exs apps/prima/mix.exs config/config.exs seed/a.txt | LC_ALL=C sort >"$S/want"
+printf '%s\n' .dockerignore Dockerfile LICENSE README.md crates/prima/Cargo.toml crates/teller/Cargo.toml wit/world.wit seed/a.txt | LC_ALL=C sort >"$S/want"
 diff "$S/want" "$S/got" >/dev/null || fail "the mounted context is not the source list: $(diff "$S/want" "$S/got" | tr '\n' ' ')"
-printf '%s\n' '# an edit' >>"$repo/config/config.exs"
+printf '%s\n' '# an edit' >>"$repo/wit/world.wit"
 [ "$(tag_of "$repo" app)" != "$mounted" ] || fail 'an edit of the mounted source kept the tag'
-git -C "$repo" checkout -q -- config/config.exs
+git -C "$repo" checkout -q -- wit/world.wit
 cp "$S/Dockerfile.orig" "$repo/Dockerfile"
 
 begin 'dated and undated builds get different tags'
@@ -176,16 +176,16 @@ refused() {
   [ "$status" = 65 ] || fail "\`$text\` exited $status, not 65"
   grep -qF "Dockerfile.locus:$line: $why" "$S/err" || fail "\`$text\` was refused as: $(cat "$S/err")"
 }
-refused 11 'ADD config/config.exs /x' 'ADD is not read here'
-refused 11 'COPY ["config/config.exs", "/x"]' 'the JSON array form of COPY is not read here'
+refused 11 'ADD wit/world.wit /x' 'ADD is not read here'
+refused 11 'COPY ["wit/world.wit", "/x"]' 'the JSON array form of COPY is not read here'
 refused 11 'COPY <<EOF /x' 'a heredoc is not read here'
 refused 11 'COPY $SOURCE /x' '`$SOURCE` holds a `$`'
-refused 11 'COPY confi?/ /x' '`confi?/` holds a glob character other than a `*` within a segment'
-refused 11 'COPY config/[a-z]* /x' '`config/[a-z]*` holds a glob character other than a `*` within a segment'
-refused 11 'COPY **/mix.exs /x' '`**/mix.exs` holds a glob character other than a `*` within a segment'
+refused 11 'COPY wi?/ /x' '`wi?/` holds a glob character other than a `*` within a segment'
+refused 11 'COPY wit/[a-z]* /x' '`wit/[a-z]*` holds a glob character other than a `*` within a segment'
+refused 11 'COPY **/Cargo.toml /x' '`**/Cargo.toml` holds a glob character other than a `*` within a segment'
 refused 11 'COPY missing/ /x' '`missing/` resolves to no file of the tree'
-refused 11 'COPY --exclude=*.md config/ /x' 'the flag `--exclude=*.md` is not read here'
-refused 11 'COPY config/' 'a COPY needs a source and a destination'
+refused 11 'COPY --exclude=*.md wit/ /x' 'the flag `--exclude=*.md` is not read here'
+refused 11 'COPY wit/' 'a COPY needs a source and a destination'
 refused 11 'RUN --mount=type=bind,target=/t true' 'the bind mount `--mount=type=bind,target=/t` names no source, and the whole context is not read here'
 refused 11 'RUN --mount=type=bind,source=missing.sh,target=/t true' '`missing.sh` resolves to no file of the tree'
 refused 13 'RUN true \
@@ -213,7 +213,7 @@ status=0; (cd "$repo" && scripts/image.sh --for 0x1 locus) >/dev/null 2>&1 || st
 [ "$status" = 64 ] || fail "--for 0x1 exited $status, not 64"
 
 begin 'the build carries --platform with the hashed platform, whatever DOCKER_DEFAULT_PLATFORM says'
-printf '# platform\n' >>"$repo/mix.exs"
+printf '# platform\n' >>"$repo/rust-toolchain.toml"
 : >"$DOCKER_STUB/calls"
 tag=$(cd "$repo" && DOCKER_DEFAULT_PLATFORM=linux/arm64 scripts/image.sh locus 2>/dev/null)
 grep -q "^build --platform linux/amd64 -f Dockerfile.locus .*--tag $tag -\$" "$DOCKER_STUB/calls" ||
@@ -226,7 +226,7 @@ out=$(cd "$S/wt2" && scripts/image.sh locus 2>"$S/err")
 [ "$out" = "$base_locus" ] && grep -qxF "image: reused $base_locus" "$S/err" || fail "the second worktree said: $out $(cat "$S/err")"
 
 begin 'two worktrees asking for one tag at once: one builds, the other waits and reuses'
-git -C "$repo" checkout -q -- mix.exs
+git -C "$repo" checkout -q -- rust-toolchain.toml
 undated_app=$(tag_of "$repo" --undated app)
 [ ! -e "$(image_file "$undated_app")" ] || fail 'the undated app image exists already'
 : >"$DOCKER_STUB/calls"
@@ -242,7 +242,7 @@ rm "$DOCKER_STUB/build-sleep"
   fail "they said: $(cat "$S/a.err" "$S/b.err" | grep '^image:' | tr '\n' ' ')"
 
 begin '--tag-only never builds, locks or writes a use'
-printf '# tag only\n' >>"$repo/mix.lock"
+printf '# tag only\n' >>"$repo/deny.toml"
 : >"$DOCKER_STUB/calls"
 tag=$(tag_of "$repo" locus)
 h=${tag##*:in-}
@@ -258,7 +258,7 @@ rm "$DOCKER_STUB/build-fail"
 [ ! -e "$(image_file "$tag")" ] || fail 'the failed build left its tag'
 [ ! -s "$STATE/$h.uses" ] || fail "the failed build wrote a use: $(cat "$STATE/$h.uses")"
 [ -e "$STATE/$h.lock" ] || fail 'the lock file went'
-git -C "$repo" checkout -q -- mix.lock
+git -C "$repo" checkout -q -- deny.toml
 
 begin 'outside a checkout, or without a Docker daemon, it exits 69'
 mkdir -p "$S/loose/scripts"

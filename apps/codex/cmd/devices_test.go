@@ -57,7 +57,7 @@ func devicesAre(t *testing.T, kvm, tun string) {
 	}
 }
 
-// initDocker stands a docker in for init's one question, through the
+// initDocker stands a docker in for the first run's one question, through the
 // engine's runner: the volumes of the project's name it lists, and its
 // exit status. It answers the log of its calls.
 func initDocker(t *testing.T, volumes string, exit int) func() []string {
@@ -79,7 +79,7 @@ func initDocker(t *testing.T, volumes string, exit int) func() []string {
 	}
 }
 
-// volumesAsked is the one docker call init makes before it gives a new
+// volumesAsked is the one docker call the first run makes before it gives a new
 // project the devices: the volumes Docker holds of the project's name.
 func volumesAsked(dir string) string {
 	return "volume ls -q --filter label=com.docker.compose.project=" + access.ProjectName(dir)
@@ -96,7 +96,7 @@ func runInitHere(t *testing.T) string {
 	return out.String()
 }
 
-// init gives the devices only to a project it makes: there each is the
+// The first run gives the devices only to a project it makes: there each is the
 // machine's, both or neither. In a project that exists it writes no device
 // line, whatever the machine has, and leaves the lines it finds as they
 // are: where the machine could run each person's programs in a computer of
@@ -159,7 +159,7 @@ func TestInitGivesTheDevicesOnlyToAProjectItMakes(t *testing.T) {
 
 // A project whose folder holds no .env but whose volumes Docker still
 // holds, which a person's data outlives the folder's files in (cyfr
-// uninstall keeps them), is no new project: init gives it no device, so
+// uninstall keeps them), is no new project: the first run gives it no device, so
 // no start removes their kept folders unasked, and says cyfr update turns
 // them on; so too where Docker answers the question with a failure. A
 // Docker not installed holds none.

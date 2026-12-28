@@ -43,7 +43,7 @@ type fakeState struct {
 	Containers map[string]*fakeContainer
 	Volumes    map[string]*fakeNode
 	Networks   map[string]bool
-	// Health is what cyfr's health check reads once it starts.
+	// Health is what CYFR's health check reads once it starts.
 	Health string
 	// The machines a login makes: their tailnet's domain, whether HTTPS
 	// certificates are on, and how many logins there have been.
@@ -575,7 +575,7 @@ func (f *fakeDocker) compose(c *fakeCall) fakeAnswer {
 				name = project + "-" + n + "-1"
 			}
 			ct := &fakeContainer{Name: name, Service: n, State: "running", Image: svc.Image, Profiles: svc.Profiles, Env: svc.Environment}
-			if n == cyfrService {
+			if n == CyfrService {
 				ct.Health = f.st.Health
 			}
 			if n == serveService {
@@ -942,4 +942,27 @@ func (f *fakeDocker) startStack(t interface{ Fatalf(string, ...any) }, h Head) {
 	if a.Code != 0 {
 		t.Fatalf("start the stack: %s", a.Stderr)
 	}
+}
+
+// envFiles are the paths an env_file: names, as one path, a list of paths, or
+// a list of {path, required}.
+func envFiles(v any) []string {
+	switch f := v.(type) {
+	case string:
+		return []string{f}
+	case []any:
+		var out []string
+		for _, item := range f {
+			switch x := item.(type) {
+			case string:
+				out = append(out, x)
+			case map[string]any:
+				if s, ok := x["path"].(string); ok {
+					out = append(out, s)
+				}
+			}
+		}
+		return out
+	}
+	return nil
 }

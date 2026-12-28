@@ -3,13 +3,13 @@
 # Copyright 2026 CYFR Works Inc.
 """OpenAI Codex's brain driver runs beside its harness in a kept folder of the backends image.
 
-Driven only by requests signed as CYFR signs them (harness.py), as the
-holder (`Opus.Brain`) drives it: an owner whose one program is a brain row,
+Driven only by requests signed as CYFR signs them (harness.py), as CYFR
+drives a brain: an owner whose one program is a brain row,
 `cyfr-codex` followed by the harness's command, kept. The harness is
 fake-openai-codex.mjs, a stand-in for Codex's app-server speaking the lines
 the app-server was proved to speak, which keeps its threads in the folder
 as Codex does. Every line the driver writes is read against the wire's
-vectors (tests/fixtures/brain_wire.json): its message is one of the events,
+vectors (contracts/vectors/brain_wire.json): its message is one of the events,
 with exactly its members.
 
 - A run session's first line is the driver's `hello`, naming the wire's
@@ -73,7 +73,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import ROOT, Stack, ending, eventually, expect, owner_of, probe, require_docker  # noqa: E402
 from packs import held  # noqa: E402
 
-with open(os.path.join(ROOT, "tests", "fixtures", "brain_wire.json"), encoding="utf-8") as _vectors:
+with open(os.path.join(ROOT, "contracts", "vectors", "brain_wire.json"), encoding="utf-8") as _vectors:
     VECTORS = json.load(_vectors)
 EVENTS = VECTORS["events"]
 

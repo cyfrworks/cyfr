@@ -120,7 +120,7 @@ func testMachine(system string) machineSeams {
 	}
 }
 
-// TestMain runs the package's tests under a home of their own: init and
+// TestMain runs the package's tests under a home of their own: the first run and
 // the commands that sign in save the CLI's config under ~/.cyfr, and no
 // test reads or writes the home of the person running it, nor opens its
 // browser.

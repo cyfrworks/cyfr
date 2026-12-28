@@ -41,7 +41,7 @@ import imagesuite  # noqa: E402
 
 CONTAINER = "cyfr-locus-1"
 PROCESS_LINE = ("4242|4000|1001,1001,1001,1001|00000000000000e0|00000000000000e0|00000000000000e0|0|"
-                "beam.smp -- backend\n")
+                "/usr/local/bin/cyfr-locus role backends\n")
 HOME = os.path.join(harness.HOME_ROOT, "backend-a1")
 
 OTHER = "OCI runtime exec failed: unable to start container process"
@@ -105,7 +105,7 @@ class Processes(Stub):
     def test_a_readable_container_lists_what_it_holds(self):
         self.assertEqual(self.container(stdout=PROCESS_LINE).processes(), [{
             "pid": 4242, "sid": 4000, "uids": [1001] * 4, "cap_eff": "00000000000000e0", "cap_prm": "00000000000000e0",
-            "cap_bnd": "00000000000000e0", "no_new_privs": False, "cmd": "beam.smp -- backend"}])
+            "cap_bnd": "00000000000000e0", "no_new_privs": False, "cmd": "/usr/local/bin/cyfr-locus role backends"}])
 
     def test_a_process_the_kernel_lets_go_as_it_is_listed_is_not_listed(self):
         ending = PROCESS_LINE.replace("4242|4000|", "4243|-1|")
@@ -286,9 +286,10 @@ class Logs(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.observed(harness.Stack, 1, "").guard_logs()
 
-    def test_a_failed_read_of_the_app_log_fails_it(self):
-        with self.assertRaises(SystemExit):
-            self.observed(e2e.CyfrStack, 1, "").cyfr_logs()
+    def test_a_failed_read_of_the_homes_logs_fails_it(self):
+        for read in ("cyfrd_logs", "teller_logs"):
+            with self.subTest(read=read), self.assertRaises(SystemExit):
+                getattr(self.observed(e2e.CyfrdStack, 1, ""), read)()
 
     def test_the_service_log_that_was_read_is_the_control(self):
         self.assertIn("[cyfr-locus] info: stopped", self.observed(harness.Stack, 0, "[cyfr-locus] info: stopped\n").logs())

@@ -1,0 +1,308 @@
+# Enterprise: many homes on one node
+
+> **Path:** `enterprise/` · **Layer:** Hosting (Fair Source) · **Language:** Go · **CI lane:** `kernel-fortress.yml`
+>
+> **Related:** [README](../README.md) · [Architecture](../ARCHITECTURE.md) · [Security](../SECURITY.md) · [Verification](../VERIFICATION.md) · [cyfr-host](cyfr-host.md) · [Teller](teller.md) · [Arca](arca.md) · [Opus](opus.md) · [Prism](prism.md)
+
+## 1. Purpose and non-goals
+
+Enterprise is the multi-home hosting daemon: `cyfr-hostd`, the single long-lived process on a hosting node. One machine hosts many homes, and each home has the same isolation footprint it would on a private server: one `cyfrd` process, one `cyfr-teller` process, and one dedicated directory tree on disk, connecting to a shared node Locus with per-home credentials *(Not built yet)*.
+
+**Owns**
+
+- Routing from hostname to a home's socket, plus TLS termination for those hostnames.
+- Each home's lifecycle: waking on demand, draining when idle, and restarting after a fault.
+- Each home's host isolation boundary: directories, two dedicated UIDs, cgroups, and sockets.
+- Starting each home's `cyfr-teller` on demand and provisioning per-home credentials for the shared node Locus *(Not built yet)*.
+- The operator commands for creating, managing, and removing hosted homes.
+- Replication, inter-node transfer, VM placement on the KVM pool, and the external rollback witness *(Not built yet)*.
+
+**Never owns**
+
+- **Home content.** `cyfr-hostd` is strictly **content-free**: it inspects only the request's hostname, parses no body, stores no path, query, or header, and holds no session, keyring, or signing key belonging to any home.
+- **Home decisions or system cards.** It admits no operations and renders no cards. After a declared restore, each affected person receives their own `RestoreChecklist`, raised by `cyfrd` through Sanctum and shown only to that person once they sign back in. `cyfr-hostd`'s tables never name a person, an athanor, or a thread.
+- **Home-internal schema or multi-tenancy inside `cyfrd`.** It owns no tables inside a home's database and introduces no multi-tenant branches into `cyfrd`: the same `cyfrd` binary runs self-hosted and hosted, serving only the single home named in its description ([cyfr-host.md](cyfr-host.md)).
+
+## 2. Layer, language, binary, and dependency rules
+
+`cyfr-hostd` lives in an isolated Fair Source Go module at the hosting layer so no Apache-licensed component can depend on it.
+
+| Property | Value |
+|---|---|
+| Language | Go |
+| Source | `enterprise/` (standalone Go module); binary at `enterprise/cmd/cyfr-hostd` |
+| License | Fair Source, per `FAIR_SOURCE.md` at the repository root; every file carries its SPDX header |
+| Image | `cyfr-enterprise`, containing `cyfr-hostd`, `cyfrd`, and `cyfr-teller` |
+| Layer | Hosting (top-level; no other layer references or depends on it) |
+
+Package layout under `enterprise/`:
+
+```
+enterprise/
+  cmd/cyfr-hostd/      main: serve, and the operator's subcommands
+  internal/store/      hostd.db
+  internal/route/      listener, TLS, Host → socket
+  internal/homes/      state machine, spawn, drain, fault backoff, the teller's start
+  internal/control/    the description it writes and the status lines it reads
+  internal/operator/   create, open, close, remove, setup-link, list
+  internal/replicate/  internal/transfer/  internal/place/  internal/witness/   *(Not built yet)*
+```
+
+**Allowed dependencies:** Go's standard library, `golang.org/x/sys`, `golang.org/x/crypto/acme`, and one pure-Go SQLite driver.
+
+**Forbidden dependencies:**
+
+- Any import of CYFR's Apache-licensed Go code (`apps/codex`, `apps/locus/keeper`).
+- Any generated operation client: a `cyfr-hostd` capable of constructing requests to a home's API would cease to be content-free.
+- Any dependency on `enterprise/` from `crates/`, `web/`, `apps/`, or `contracts/`. The license boundary check (`tests/license_boundary_test.py`, `scripts/ci/license-boundary.py`) enforces this boundary.
+
+**Deployment mode:**
+
+- **Default:** `cyfr-hostd` runs as a host service installed from the image by `cyfr up --enterprise`, with access to the machine's container engine.
+- **Override:** Run `cyfr-hostd` inside the `cyfr-enterprise` container with the container engine's socket mounted.
+- In either mode, `cyfr-hostd` retains only the capabilities needed to bind its ports, change a child's UID, own home directories, and manage cgroups, and it never runs home code inside its own process.
+
+## 3. Public contracts and owned state
+
+### 3.1 `hostd.db`
+
+`hostd.db` is a single SQLite file under the hosting root, opened exclusively by `cyfr-hostd`. It stores no data that a home uses for authorization or application decisions.
+
+| Table | Columns | Holds |
+|---|---|---|
+| `homes` | `id`, `host` (unique), `state`, `uid_cyfrd`, `uid_teller`, `folder`, `next_wake`, `activation`, `node_id`, `reported`, `witness_generation`, `witness_authority_rev` | One row per home on this node; `reported` holds an operator-only fault hold across restarts; the last two columns store the external witness counters *(Not built yet)*. |
+| `nodes` | `id`, `address`, `kvm`, `capacity`, `state` | The nodes belonging to one hosting group. |
+| `transfers` | `id`, `home_id`, `from_node`, `to_node`, `state` (`preparing`, `draining`, `shipped`, `handed_off`, `claimed`, `routed`, `done`, `abandoned`), `predecessor_generation`, `claimed_generation`, `started_at` | An in-progress home transfer, resumed from its recorded step after a restart *(Not built yet)*. |
+
+### 3.2 A home's directory layout
+
+Each home gets an isolated directory tree whose permissions separate `cyfrd` from `cyfr-teller`:
+
+```
+<root>/homes/<home_id>/        owned by root, mode 0711: three siblings, as cyfr-host.md §4.1,
+                               so neither uid passes through a folder of the other's
+    home/                      uid_cyfrd, 0700: home.db and its log, blobs/, reserve, lock
+    teller/                    uid_teller, 0700: keyring.json, floor, policy.json
+    run/                       home group, 1770: admin.sock (cyfrd, 0600),
+                               http.sock (hostd's listener, handed to cyfrd),
+                               teller.sock (the teller's), witness.sock (hostd's, *(Not built yet)*)
+```
+
+Each home receives two dedicated UIDs used by nothing else on the node and a separate cgroup for each of its two processes (constraining memory, process count, and CPU weight).
+
+### 3.3 The hand-off to `cyfrd`
+
+The process-control protocol is defined in [cyfr-host.md](cyfr-host.md) (§3.2 to §3.4, §4.5) and pinned by `host_control.json`, which both `cyfr-hostd`'s fake home and `cyfrd`'s fake host read.
+
+| Descriptor | Content |
+|---|---|
+| 3 | The home description as a single JSON document read once: home ID, directory path, hostname, Teller socket path, Locus addresses and credentials, resource limits, and the witness endpoint *(Not built yet)*. Never passed via environment variables or CLI arguments. |
+| 4 | The `HomeSocket` listener (`http.sock`), bound by `cyfr-hostd` before spawn so requests arriving during wake queue in the socket backlog. |
+| 5 | The status pipe, carrying one JSON object per line from home to `cyfr-hostd` only: `ready` (with activation), `busy`, `idle` (with next wake), and `exit` (with next wake and highest generation). |
+
+To drain a home, `cyfr-hostd` sends `SIGTERM` and nothing else. A home whose status pipe loses its reader drains and exits `0` on its own (§4.4). `cyfr-hostd` handles process exit codes as follows:
+
+| Exit | `cyfr-hostd` action |
+|---|---|
+| 0 | Leaves the home closed until a request, a due wake, or an operator command arrives. |
+| 70 (fault) | Restarts on demand, subject to exponential backoff. |
+| 75 (lease held or Teller did not answer) | Retries. |
+| 78 (refused by description, schema release, restore barrier, or floor) | Does not restart; reports the failure to the operator. |
+
+### 3.4 Teller
+
+Per [teller.md](teller.md) §2.1, `cyfr-hostd` starts `cyfr-teller` on demand beside `cyfrd` under its own UID and cgroup. A client that finds the socket absent retries for up to 5 s.
+
+```
+cyfr-teller --dir <root>/homes/<home_id>/teller --socket <root>/homes/<home_id>/run/teller.sock --home-uid <uid_cyfrd>
+```
+
+Exit `0` signals an idle exit; exit `78` signals a refused configuration, which `cyfr-hostd` reports to the operator. `cyfr-hostd` keeps a `cyfr-teller` running beside every open home and restarts it cold whenever it exits `0`, matching Compose's `restart: always` behavior. A cold `cyfr-teller` has loaded no keys yet.
+
+### 3.5 Operator commands
+
+These subcommands expose host-level home management directly and through `cyfr`.
+
+| Command | Action | Guard |
+|---|---|---|
+| `cyfr-hostd home create --address https://<name>` | Allocates UIDs and directories, provisions the home's Locus credential *(Not built yet)*, inserts the row as `closed`, and prints the home ID and a setup link. | Hostname is unused; node has capacity. |
+| `cyfr-hostd home setup-link <id>` | Prints a fresh setup link and invalidates the previous one. | State is not `removed`. |
+| `cyfr-hostd home open <id>` | Wakes the home. | State is not `barred` or `removed`. |
+| `cyfr-hostd home close <id>` | Drains the home; the next request or due wake reopens it. | — |
+| `cyfr-hostd home remove <id>` | Deletes the home's directories, its Locus volume (including retained program directories), its object-storage prefix, and finally its database row. | State is `closed`; no active lease stands. |
+| `cyfr-hostd home list` | Lists each home's ID, hostname, state, disk usage, and next wake time. | — |
+
+A setup link is a credential: the home mints it via `cyfrd admin setup-link` under its own UID, and `cyfr-hostd` relays it to the operator's terminal once without retaining a copy.
+
+## 4. Core mechanics and invariants
+
+### 4.1 The home state machine
+
+A home occupies one of seven states: `closed`, `waking`, `open`, `draining`, `barred`, `moving`, or `removed`. The authoritative state lives in `homes.state` in `hostd.db` and is written and synced before `cyfr-hostd` acts on it. `barred` and `moving` are **held states**: nothing changes them except the specific event that ends them, including a restart of `cyfr-hostd` (§4.4).
+
+| Transition | Trigger | Guard and effect |
+|---|---|---|
+| `closed → waking` | Inbound request for its hostname, due `next_wake`, or `home open` | Not `barred` or `removed`; below the node's open-home ceiling (otherwise returns `503` with `Retry-After`). `cyfr-hostd` binds the listeners and starts `cyfr-teller` and `cyfrd`. |
+| `waking → open` | `ready` status line received and `/api/health/ready` responds on `http.sock` | Must complete within the 15 s wake deadline (which covers the 10 s an opening may wait for Teller). `cyfr-hostd` records the activation. |
+| `waking → closed` | Wake deadline expires without `ready`, or process exits | Queued requests receive `503`; the exit code determines follow-up action. |
+| `open → draining` | Quiet window expires, `home close`, or stack shutdown | Quiet means no active connection through `cyfr-hostd` and the last status line is `idle`. `cyfr-hostd` sends `SIGTERM`; a home never closes itself unilaterally. |
+| `draining → closed` | Process exits | `cyfr-hostd` stores `next_wake` and the generation, then stops `cyfr-teller`. A home exceeding the 40 s drain deadline (against its own 30 s bound) is killed and its lease lapses on its own. |
+| `open → closed` | Process exits unexpectedly | Handled per §4.4. |
+| `closed ⇄ barred` | Restore starts / restore is declared for that home | Every home is barred before a snapshot's first part lands. A declared home's next opening consumes the marker before its Gate opens. |
+| `closed → moving` | Transfer drain finishes on the source node (§4.8) | No request, due wake, or operator `open` can wake a `moving` home; requests for it receive `503` with `Retry-After`. |
+| `moving → removed` | Transfer reaches `done` | Source copy is deleted. |
+| `moving → closed` | Transfer is abandoned and the source wins back the claim (§4.8) | Only after reclaiming may the source wake the home again. |
+| `closed → removed` | `home remove` | Handled per §3.5. |
+
+A request arriving for a `draining` home waits for the drain to finish, then wakes the home again. **Default** quiet window: 10 minutes; **override:** per node.
+
+### 4.2 Wake and spawn
+
+Waking a closed home follows four steps:
+
+1. `cyfr-hostd` creates the listening sockets so subsequent requests queue in the backlog.
+2. It starts `cyfr-teller`, then spawns `cyfrd` under `uid_cyfrd` inside its cgroup with no new privileges, file descriptors 3 to 5, and an empty environment.
+3. `cyfrd` queries Teller for its floor, acquires its lease, runs its boot transition, and writes `ready` to descriptor 5.
+4. `cyfr-hostd` forwards the queued requests.
+
+The wake latency budget is 150 ms at p95, measured from the first byte of a request for a closed home to the first byte forwarded. Locus availability stays outside this budget: a home opens without waiting for Locus, and any runs wait or are refused per [opus.md](opus.md).
+
+`cyfr-hostd` tracks only each home's next due wake timestamp, never what work is due. A closed home consists solely of its on-disk directories and one database row—zero processes and zero RAM.
+
+### 4.3 Proxying
+
+- `cyfr-hostd` selects the target home by hostname and forwards the raw byte stream to `http.sock`. WebSocket upgrades pass through unchanged and count as open connections.
+- It strips every inbound `Forwarded` and `X-Forwarded-*` header (and request trailers), then sets the forwarded host, scheme (`https`), and client address (`X-Forwarded-For`, using the last valid IP from the local reverse proxy on loopback, falling back to the peer address) itself. A home trusts those headers from `http.sock` alone (using `X-Forwarded-For` exclusively for rate limiting, per [SECURITY.md](../SECURITY.md) §8.1 and [emissary.md](emissary.md) §4.1); nothing else is rewritten.
+- Requests for an unknown hostname and requests for a removed home's hostname both return `421`.
+- Request and response bodies stream directly; body size limits are enforced by the home.
+- Access logs record only the home ID, HTTP status class, byte counts, and duration—never a path, query string, header, or body. A query can carry a credential: a provider returns a grant's `state` and `code` on `/auth/oauth/callback` ([prism.md](prism.md) §4.8).
+
+### 4.4 Faults
+
+- A fault inside one home terminates only that home's processes.
+- `cyfr-hostd` restarts a faulted home only on demand, applying exponential backoff that doubles from 1 s to 60 s.
+- `cyfr-hostd` never acquires, extends, or breaks a home's lease. A new activation claims a lapsed lease like any normal opening; if an existing lease is still held, `cyfrd` exits `75`.
+
+**When `cyfr-hostd` itself stops.** Because inherited pipes cannot be reattached by a new process, `cyfr-hostd` adopts no running children across restarts. **Default:** supervised restart:
+
+1. Every `cyfrd` and `cyfr-teller` started by `cyfr-hostd` runs as its child inside that home's cgroup.
+2. When `cyfr-hostd` exits, each open home detects EOF on its status pipe reader, stops admitting work, drains within its 30 s bound, releases its lease, and exits `0`. Its `cyfr-teller` exits on its idle timer.
+3. The host's service manager restarts `cyfr-hostd`. On startup, it reads `hostd.db`, inspects every home's cgroup, waits out the drain bound, and kills any stragglers (whose leases then lapse on their own). It resets only transient running states (`waking`, `open`, `draining`) to `closed`. Any home in `barred`, `moving`, or `removed` keeps that state verbatim, and any unfinished `transfers` row resumes from its recorded step.
+4. `cyfr-hostd` resumes listening and wakes homes on demand as after any normal close.
+
+From a user's perspective, open sockets drop, in-flight requests wait out the drain and wake cycle, and Prism reconnects and resumes. Two processes never serve the same home concurrently. This relies on [cyfr-host.md](cyfr-host.md) requiring a home to drain and exit when its status pipe reader closes. **Override:** a reconnectable per-home control socket that lets a restarted `cyfr-hostd` adopt running homes.
+
+### 4.5 TLS
+
+Each node runs in one of two TLS modes:
+
+| Mode | `cyfr-hostd` listener | Certificates |
+|---|---|---|
+| `terminate` | Listens on port 443, terminates TLS, and forwards plaintext bytes. | ACME per hostname, or an operator-supplied wildcard certificate. |
+| `behind-proxy` | Listens on `127.0.0.1:4001` over plain HTTP. | Managed by the operator's reverse proxy, which forwards requests with `Host` intact. |
+
+In `terminate` mode, decrypted request bytes transit `cyfr-hostd`'s memory: keeping `cyfr-hostd` content-free is therefore an invariant enforced by its code, and a typed secret is sealed to Teller by Prism's trusted host before it leaves the device ([prism.md](prism.md) §4.7). TLS SNI splicing *(Not built yet)* belongs to the Locus egress guard, not `cyfr-hostd`.
+
+### 4.6 Shared Locus and workload placement *(Not built yet)*
+
+Hosted homes share a node-level Locus service rather than running one keeper and egress guard per home. Each home holds its own Locus credential and dials Locus directly over the outbound wire, never sharing credentials across homes; one home cannot forge or inspect another home's attempts ([ARCHITECTURE.md](../ARCHITECTURE.md) §5.7).
+
+- **Routing and placement:** Neither `cyfr-hostd` nor `cyfrd` assumes a single Locus address per home. `opus::locus` queries a `LocusRouter` for the endpoint handling `(athanor, workload_kind)` ([opus.md](opus.md) §2). On a hosting node, `internal/place/` feeds that router from the hoster's KVM pool; the same seam accepts a user-supplied remote endpoint for an athanor over a pinned or Tailscale transport.
+- **VM density and scaling:** Per-person workloads run on Firecracker microVMs placed across the KVM pool, combining VM hibernation and `virtio-balloon` memory reclamation with capacity-based KVM pool scaling so idle workloads consume minimal host RAM.
+- **Egress protection:** Outbound TLS SNI splicing lives in `locus-guard`, keeping traffic inspection and egress enforcement inside the Locus boundary rather than `cyfr-hostd`.
+- A home without a running Locus still opens normally and refuses runs, builds, and programs.
+
+### 4.7 Backup, restore, and update
+
+Backup, restore, and update remain host-level `cyfr` commands. Each stops the stack cleanly: `cyfr-hostd` drains every home, waits for every process to exit, and stops.
+
+- A snapshot captures each home's complete `home/` and `teller/` directories along with the retained program directories from its Locus volume. The snapshot is as sensitive as the homes it contains.
+- `cyfr restore` places the restore barrier on the machine before the first snapshot part lands, as pinned by `contracts/vectors/restore_barrier.json`. A barred `cyfrd` exits `78`, and `cyfr-hostd` holds every home `barred` until its restore is declared (`cyfrd admin restore-declare`).
+
+### 4.8 Replication, transfer, standby hubs, and rollback witness *(Not built yet)*
+
+**The fence is a claim, not the lease.** Two copies of a home's database file share no SQLite lease row, so the database lease alone cannot prevent two nodes from opening the same home. The single arbiter both nodes can reach is the home's replication prefix in object storage.
+
+Every opening of a replicated home first claims its generation in object storage via Arca's conditional write ([arca.md](arca.md), [cyfr-host.md](cyfr-host.md)): a **conditional external claim that names `(expected_predecessor_generation, eligible_owner_node)`**. Object storage accepts the claim only if the newest recorded claim is still that predecessor and that predecessor's handoff names this node as the eligible successor. A higher generation number alone is insufficient: a returning stale source cannot out-claim an active target because it is neither the eligible owner nor matching the newest predecessor. A `cyfrd` whose claim fails opens nothing, writes nothing, and exits; `cyfr-hostd` leaves the home closed and reports the error. Object storage is therefore the single replication target, and standby nodes replay from it.
+
+- **Replication.** `cyfr-hostd` ships a home's WAL segments and new blobs as raw bytes under its claimed generation; object storage rejects any segment carrying an older claim. A replicated home whose segments go unacknowledged past its ship deadline (**Default:** 15 s) exits, ensuring a partitioned node stops serving.
+- **Transfer.** Inter-node transfers execute in five strict steps:
+  1. *Prepare.* The target allocates UIDs and directories; its `cyfr-teller` generates an import key in the new `teller/` directory and prints the public half.
+  2. *Drain.* The source drains and exits `0`. `cyfr-hostd` persists its row as `moving` so no request, due wake, or operator command can reopen it.
+  3. *Ship.* The final WAL segment and blobs reach object storage. The source's `cyfr-teller` exports `keyring.json`, `floor`, and `policy.json` sealed to the target's import key, and `cyfr-hostd` relays the sealed bytes (**Default**; **override:** the operator moves `teller/` over an out-of-band channel). Neither `cyfr-hostd` reads any key.
+  4. *Hand off, then claim.* As its final act under its own claim, the source records the target as its eligible successor. The target's `cyfr-teller` imports the sealed keyring, and the target's witness records the source's `(generation, authority_rev)`. The target's `cyfrd` then submits its conditional claim naming `(source's generation, target node)` before acquiring its lease or writing anything. Its Teller refuses any generation below the imported floor.
+  5. *Route.* Only after the target emits `ready` does hostname routing move to the target; the source then deletes its copy.
+- **Interrupted transfers.** Every transfer state guarantees at most one node can open the home:
+
+| `transfers.state` | May open | Why |
+|---|---|---|
+| `preparing` | Source only | Nothing has moved; abandoning deletes the target's directories. |
+| `draining`, `shipped` | Neither | The source's row is persisted as `moving` so a restarted `cyfr-hostd` will not wake it, and the target holds no claim. Retrying repeats the step. Abandoning is permitted only before a handoff is recorded: the source then claims its own successor and returns to `closed`. |
+| `handed_off` | Target alone, once it claims | Object storage names the target as the eligible successor; any source claim is refused regardless of generation number. |
+| `claimed` | Target alone | The target holds the newest claim; a returning source is neither the eligible successor nor holding the expected predecessor. |
+| `routed`, `done` | Target only | The source deletes its copy upon reaching `done`. |
+| `abandoned` | Source only, after its successor claim succeeds | Abandoning after `handed_off` is refused: once handed off, the transfer only moves forward. |
+
+- **Standby hubs.** A standby node is pre-registered as the eligible successor of the primary's current claim and renewed on each primary opening. It opens only via the same conditional claim, and only after the ship deadline plus a safety margin has elapsed since the last segment acknowledged by object storage. Before opening, the standby must hold both prerequisites or remain closed:
+  - **Current custody:** the primary Teller's sealed export (`keyring.json`, `floor`, `policy.json`), re-exported to the standby Teller's import key whenever the keyring or floor changes and imported by the standby Teller before opening.
+  - **Current witness state:** the `(generation, authority_rev)` last acknowledged by the primary's witness, read by the standby's `cyfr-hostd` from object storage alongside the claims and loaded into its local witness.
+  - A returning primary is no longer the eligible successor of anything: its next ship or opening attempt is refused, and it remains closed.
+- **KVM pool placement.** The `nodes` table tracks which nodes provide KVM and available capacity. A home requests placement using an opaque handle of its own making; `cyfr-hostd` selects a node by capacity and tracks aggregate counts per node without storing per-handle rows.
+- **The witness.** `cyfr-hostd` acts as the hosted home's external rollback witness ([arca.md](arca.md) §4.9). Over `witness.sock` (which a home may reconnect to at any time), the home's `sanctum.witness` consumer reports `(home, generation, authority_rev)`. `cyfr-hostd` persists the greater of each counter in `homes` and syncs before replying. On boot, the home reads both values before taking its lease and refuses to open (exit `78`, unwritten) if its database falls below either counter without a declared restore. Both values are monotonic counters revealing no content; during a transfer, the target witness receives them and retains the greater of each.
+
+## 5. Security rules
+
+The following isolation and fail-closed invariants hold across every hosting node:
+
+| Rule | Enforced by |
+|---|---|
+| Fail closed on routing | Unknown hostnames, `barred` homes, and capacity-exceeded nodes are refused; nothing falls through to a default home. |
+| No ambient authority to a home | The home description and listeners arrive strictly as file descriptors; the child environment is empty. |
+| The keyring belongs to Teller | `teller/` is owned by `uid_teller`; neither `cyfrd` nor `cyfr-hostd` ever opens it, including during transfers (Teller seals its own export). |
+| Per-home Locus credentials *(Not built yet)* | Scoped to one home, never logged, never stored in `hostd.db`, and never placed in another home's description. |
+| Homes share nothing | Each home has dedicated processes, memory, UIDs, directories, and sockets, shared with no other home. |
+
+Visibility boundary exposed by `cyfr-hostd` to a node operator:
+
+| Operator sees | Operator does not see |
+|---|---|
+| Hostnames, home IDs, states, and disk usage | Paths, queries, headers, or bodies |
+| Memory and CPU per home, plus wake and exit times | People, athanors, threads, files, or vault entries |
+| Next scheduled wake timestamp | What work is due at that timestamp |
+| Byte counts and HTTP status classes | Sessions, keys, or setup links after their one-time display |
+
+The node operator holds root on the host: the table above defines what `cyfr-hostd` itself exposes, not what a root operator could inspect directly on the machine.
+
+## 6. Testing and speed budget
+
+Verification for `enterprise/` splits into fast pure-rule checks, full race-checked module tests, a 20-home benchmark, license boundary enforcement, and a release-boot parity proof.
+
+| Level | Scope | Command | Budget |
+|---|---|---|---|
+| Rules | State machine as a pure function, hostname routing, header stripping, backoff, and exit codes | `go test ./internal/homes/... ./internal/route/...` in `enterprise/` | Under 1 s |
+| Module | Full daemon behavior against a fake home and a fake Teller | `go test ./... -race` in `enterprise/` | Under 60 s |
+| Benchmark | 20-home private RSS and wake latency benchmarks | `enterprise/bench/` | Reported, then enforced as a ceiling |
+| License boundary | Confirms no Apache-licensed component depends on `enterprise/` | `tests/license_boundary_test.py` | — |
+| Parity proof | Create home, open setup link, sign in, close, wake on request, and remove | `tests/release-boot/enterprise.sh`, CI job `release-enterprise` | — |
+
+CI lane: `kernel-fortress.yml` ([VERIFICATION.md](../VERIFICATION.md)).
+
+## 7. Test doubles and integration contracts
+
+Sibling modules build and test against frozen wire fixtures and fakes without blocking on `cyfr-hostd`:
+
+| Sibling | Builds against | Without waiting for |
+|---|---|---|
+| `cyfrd` | `host_control.json` and a fake host | `cyfr-hostd` |
+| `cyfr-hostd` | Fake home and fake Teller | `cyfrd`, `cyfr-teller` |
+| Teller | Its CLI flags and exit codes | `cyfr-hostd` |
+| Opus | The description's `locus` field (identical hosted and self-hosted) | `cyfr-hostd`'s Locus provisioning |
+| The `cyfr` CLI (`apps/codex`) | Operator command names, flags, and printed CLI golden output | A running node |
+
+**Frozen contracts:** `host_control.json` pins the description fields, descriptor numbers, status lines, and exit codes; CLI golden fixtures pin the operator commands.
+
+**Cross-module contract requirements:**
+
+- [cyfr-host.md](cyfr-host.md): a home drains and exits when its status pipe reader closes, plus a dedicated exit code for a lost generation claim.
+- [arca.md](arca.md): the conditional generation claim and ship deadline semantics.
+- [teller.md](teller.md): Teller's sealed export and import of its `teller/` directory.

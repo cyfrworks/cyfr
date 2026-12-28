@@ -5,23 +5,20 @@
 
 A Stack runs docker-compose.yml's `locus` service behind its egress guard
 with the backends key alone, layered with compose.backends.yml, which adds
-only the
-image under test, the probe program (probe-backend.mjs, an MCP server), the
-residue canary, the pool's uid range, the kept homes' root and uid range
-(the keeper's `--kept-homes`), on the guard
-a loopback port and a tools directory first on its PATH, a stand-in for
-cyfr and IPv6 on the locus network, and lets compose name the containers
-after the project. Everything else (the backends key from
-CYFR_LOCUS_BACKENDS_KEY, capabilities, security options, read-only root,
-`ipc: none`, tmpfs mounts, the `homes` volume, limits, the network, the
-guard's rules and the service's wait for the guard's health) is the
-shipped stack. The service
-listens in the guard's namespace, so its port is read on the guard, and a
-second instance of it runs in a namespace of its own (`alone`).
+only the image under test, the probe program (probe-backend.mjs, an MCP
+server), the residue canary, the pool's uid range, the kept homes' root and
+uid range (the keeper's `--kept-homes`), on the guard a loopback port and a
+tools directory first on its PATH, a stand-in for CYFR and IPv6 on the locus
+network. Everything else (the backends key from CYFR_LOCUS_BACKENDS_KEY,
+capabilities, security options, read-only root, `ipc: none`, tmpfs mounts,
+the `homes` volume, limits, the network, the guard's rules and the service's
+wait for the guard's health) is the shipped stack. The service listens in
+the guard's namespace, so its port is read on the guard, and a second
+instance of it runs in a namespace of its own (`alone`).
 
-A Controller is the control plane's side of the backends wire
-(`Prima.LocusBackends`), reimplemented here from its vector file,
-tests/fixtures/locus_backends.json: control messages signed under the
+A Controller is the control plane's side of the backends wire,
+reimplemented here from its vector file,
+contracts/vectors/locus_backends.json: control messages signed under the
 control key with a rising sequence, program environments sealed to the
 owner and the service lifetime `hello` learned, and session messages
 (open, send and recv of a `run` session; input, output and resize of
@@ -38,10 +35,10 @@ file: `check_vectors` runs when this module is loaded, before any container
 starts, and `python3 tests/locus-backends-image/harness.py --self-check`
 runs it alone, with no Docker.
 
-The backends role's facts and the release's (its service, pool, port, user
-and directories) are read from the role table's vector file,
-tests/fixtures/locus_roles.json (`Prima.LocusRoles`), when this module is
-loaded: the suites take them from here and spell none.
+The backends role's facts and the release's (its service, pool, port, user and
+directories) are read from the role table's vector file,
+contracts/vectors/locus_roles.json, when this module is loaded: the suites
+take them from here and spell none.
 
 Prerequisites of the suites that import this module: Docker Engine 28 or
 later on a cgroup v2 host (the service bounds every backend with a cgroup of
@@ -77,13 +74,13 @@ from imagesuite import PROJECT_PREFIX, listing, read_output, run  # noqa: E402
 
 imagesuite.stop_on_signals()
 
-with open(os.path.join(ROOT, "tests", "fixtures", "locus_roles.json"), encoding="utf-8") as _roles:
+with open(os.path.join(ROOT, "contracts", "vectors", "locus_roles.json"), encoding="utf-8") as _roles:
     _TABLE = json.load(_roles)
 
 RELEASE = imagesuite.release_of(_TABLE["release"])
 ROLE = next((role for role in _TABLE["roles"] if role["name"] == "backends"), None)
 if ROLE is None:
-    sys.exit("FAIL: tests/fixtures/locus_roles.json names no backends role")
+    sys.exit("FAIL: contracts/vectors/locus_roles.json names no backends role")
 
 SERVICE = RELEASE["service"]
 GUARD = RELEASE["guard"]
@@ -93,8 +90,8 @@ RUNTIME_PORT = next(r["port"] for r in _TABLE["roles"] if r["name"] == "runtime"
 POOL_FIRST, POOL_LAST = ROLE["first_uid"], ROLE["last_uid"]
 ENDPOINT_ADDRESS = RELEASE["endpoint_address"]
 HOST_API_ADDRESS = RELEASE["host_api_address"]
-# The stand-in for cyfr the overlay starts, under cyfr's name and at cyfr's
-# fixed address on the locus network, and at cyfr's fixed endpoint address.
+# The stand-in for CYFR the overlay starts, by CYFR's name and at its fixed
+# address on the locus network, and at its fixed endpoint address.
 STAND_IN = "cyfr-stand-in"
 # The backends role's process: its user and uid, its run folder and its
 # spawns' homes' root.
@@ -106,12 +103,8 @@ PROBE = "node /probe/probe-backend.mjs"
 # cyfr-locus's effective, permitted and bounding sets: SETUID, SETGID and
 # KILL alone.
 KEEPER_CAPS = "00000000000000e0"
-# The MCP revision cyfr's own /mcp speaks (Prima.MCP.Protocol), which e2e's
-# person declares.
-MCP_VERSION = "2026-07-28"
-# The revision an MCP client initializes a stdio program at, as CYFR's does
-# (Prima.MCP.Protocol.legacy_version/0).
-MCP_LEGACY_VERSION = "2025-03-26"
+# The MCP revision a client initializes a stdio program at.
+MCP_VERSION = "2025-03-26"
 # The kept homes: the keeper's `--kept-homes <root>:<first>-<last>`, which
 # the shipped compose entrypoint names and the overlay repeats. A kept
 # home's uid is drawn from this range, outside the pools and the image's
@@ -119,7 +112,7 @@ MCP_LEGACY_VERSION = "2025-03-26"
 KEPT_ROOT = ROLE["kept_root"]
 KEPT_FIRST, KEPT_LAST = ROLE["kept_first_uid"], ROLE["kept_last_uid"]
 
-with open(os.path.join(ROOT, "tests", "fixtures", "locus_backends.json"), encoding="utf-8") as _vectors:
+with open(os.path.join(ROOT, "contracts", "vectors", "locus_backends.json"), encoding="utf-8") as _vectors:
     WIRE = json.load(_vectors)
 
 VERSION = WIRE["version"]
@@ -193,7 +186,7 @@ def unb64(text):
     return base64.b64decode(text, validate=True)
 
 
-# ————— AES-256-GCM, as the seal is (Prima.MacEnvelope.seal/6) —————
+# ————— AES-256-GCM, as the seal is (crates/prima/src/seal.rs) —————
 #
 # The standard library has no AES, and the suites take no third-party
 # package, so the block cipher and GCM are written out here and held to the
@@ -313,7 +306,7 @@ def aes_gcm_decrypt(key, iv, ciphertext, aad, tag):
 
 
 def derive(key, *lines):
-    """HMAC-SHA256 of `key` over the lines, one per line (Prima.MacEnvelope.derive)."""
+    """HMAC-SHA256 of `key` over the lines, one per line."""
     return hmac.new(key, "\n".join(str(line) for line in lines).encode(), hashlib.sha256).digest()
 
 
@@ -489,7 +482,7 @@ def check_vectors():
         compare(f"refusal.{code}", (refusal or {}).get("status"), status)
 
     if wrong:
-        sys.exit("FAIL: harness.py does not speak the backends wire as tests/fixtures/locus_backends.json says\n"
+        sys.exit("FAIL: harness.py does not speak the backends wire as contracts/vectors/locus_backends.json says\n"
                  + json.dumps(wrong, indent=2))
 
 
@@ -526,7 +519,7 @@ class Request:
 
 
 class Controller:
-    """The control plane's side of the wire, signing as `Opus.Programs` and the owners that speak over its sessions do."""
+    """The control plane's side of the wire, signing as CYFR and the owners that speak over its sessions do."""
 
     def __init__(self, base, key, generation=1, cyfr_boot=None):
         self.base = base
@@ -850,7 +843,7 @@ class McpClient:
         self.session, self.after, self.resumed = answer["session"], 0, answer["resumed"]
         if not answer["resumed"]:
             status, answer = self._request("initialize", {
-                "protocolVersion": MCP_LEGACY_VERSION, "capabilities": {},
+                "protocolVersion": MCP_VERSION, "capabilities": {},
                 "clientInfo": {"name": "locus-backends-image", "version": "0"}})
             if status != 200 or "result" not in answer:
                 self.session = None
@@ -1018,7 +1011,7 @@ class Stack(imagesuite.Stack):
         # (compose.names.yml), which starts beside it.
         self.names = names
         # With devices, the stack is given the two devices of a person's VM,
-        # as cyfr writes them to .env where the machine has them
+        # as `cyfr` writes them to .env where the machine has them
         # (CYFR_LOCUS_KVM, CYFR_LOCUS_TUN); without, docker-compose.yml gives
         # /dev/null at their paths. A suite may change it between two `up`s,
         # and the next `up` recreates the containers as it says.
@@ -1029,7 +1022,7 @@ class Stack(imagesuite.Stack):
         # the image's own tools, unless a test gives it one.
         self.guard_tools_dir = guard_tools_dir or imagesuite.temporary_directory("cyfr-guard-tools-", 0o755)
         # The backends key of this run: compose gives it to the service as
-        # LOCUS_BACKENDS_KEY, from the name cyfr's .env holds it under.
+        # LOCUS_BACKENDS_KEY, from the name CYFR's .env holds it under.
         self.key = secrets.token_bytes(32)
         self.base = None
         self.container = None
@@ -1042,7 +1035,6 @@ class Stack(imagesuite.Stack):
     def env(self, **extra):
         return {
             **os.environ,
-            "CYFRD_IMAGE": os.environ.get("CYFRD_IMAGE", "cyfrd:unused"),
             "BACKENDS_IMAGE": self.image,
             "CYFR_LOCUS_APPARMOR": imagesuite.APPARMOR,
             "PROBE_DIR": HERE,
@@ -1060,7 +1052,7 @@ class Stack(imagesuite.Stack):
         }
 
     def compose(self, *args, check=True, env=None):
-        files = [self.base_compose(), os.path.join(HERE, "compose.backends.yml")]
+        files = [self.base_compose, os.path.join(HERE, "compose.backends.yml")]
         if self.names:
             files.append(os.path.join(HERE, "compose.names.yml"))
         return run(
@@ -1075,7 +1067,7 @@ class Stack(imagesuite.Stack):
         `work_bytes` makes the pool's work, which every session's bound is half
         of, exactly that on this machine (`imagesuite.work_settings`); none
         keeps the shipped reserve and share. `stand_in` starts the stand-in for
-        cyfr beside it.
+        CYFR beside it.
         """
         self.pool = pool or f"{POOL_FIRST}-{POOL_LAST}"
         self.pool_settings = imagesuite.work_settings(self.image, work_bytes) if work_bytes else {}
@@ -1356,4 +1348,4 @@ if __name__ == "__main__":
     if sys.argv[1:] != ["--self-check"]:
         sys.exit("usage: harness.py --self-check")
     print("ok: harness.py derives the keys, signs every control and session message, and seals and opens "
-          "the environment as tests/fixtures/locus_backends.json says")
+          "the environment as contracts/vectors/locus_backends.json says")

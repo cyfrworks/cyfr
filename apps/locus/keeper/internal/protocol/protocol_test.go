@@ -81,7 +81,7 @@ type athanorIDVectors struct {
 
 func loadVectors(t *testing.T) vectors {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "tests", "fixtures", "keeper_protocol.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "contracts", "vectors", "keeper_protocol.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

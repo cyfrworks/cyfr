@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 //
 // What every browser of the harness's matrix finds at the homes of one
-// `cyfr-hostd` (run-v2.sh, whose header says what each check is):
+// `cyfr-hostd` (run.sh, whose header says what each check is):
 //
 //   node smoke.mjs HOMES.json ACCOUNTS.json NAME OUT KEEPS_TO_TLS
 //

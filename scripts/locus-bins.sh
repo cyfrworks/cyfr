@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Build or name Locus's test binaries, which the core's suite runs the
-# runtime role as (apps/cyfr/test/support/runtime_service.ex):
+# Build or name Locus's test binaries, which the proofs that start a home and
+# the runtime role's own tests run Locus as:
 #   scripts/locus-bins.sh build   the runner's pair (scripts/runner.sh build)
 #                                 where it is missing or stale, then the test
 #                                 build of cyfr-locus, its runtime role with
@@ -24,9 +24,8 @@
 # cyfr-locus-test.stamp beside the binary, so a source changed during the
 # build leaves the pair stale. The role is built into _build/locus-bins
 # unless LOCUS_BINS_DIR names another folder; the runner's pair is
-# scripts/runner.sh's. stage-deps.sh builds what is missing or stale before
-# a test row, the core's test helper refuses a stale pair, and test.yml's
-# locus-bins job runs build and uploads the four files.
+# scripts/runner.sh's. Whoever runs a stale pair is refused, and suites.yml's
+# job locus-bins runs build and uploads the four files.
 #
 # Exit 0 when every step passed, cargo's or go's status at the first that
 # failed, 1 for a binary missing or stale, 64 on usage, 69 without go (for

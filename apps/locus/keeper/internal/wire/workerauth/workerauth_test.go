@@ -18,7 +18,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 )
 
-// vectors is the part of tests/fixtures/worker_auth.json, the vector file
+// vectors is the part of contracts/vectors/worker_auth.json, the vector file
 // of Prima.WorkerAuth, that a worker service's side reproduces.
 type vectors struct {
 	RootHex  string `json:"root_hex"`

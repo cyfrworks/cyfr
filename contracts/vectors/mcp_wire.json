@@ -1,0 +1,223 @@
+{
+  "comment": "The vectors pinning the MCP wire as CYFR speaks it to a tool server: the client in crates/opus (src/mcp) is held to them by its own tests (src/mcp/tests.rs). Every request declares `protocol_version` in its params._meta under the `meta` keys, there being no handshake, and a server answers `supported`. A CYFR that answers is a server like any other to that client, and what one adds is here as it is read: the keys CYFR adds for a pending confirmation are `meta`'s too: `confirmation_id` names the secret a repeated `tools/call` presents, and `confirmation_withdraw`, `true` beside it, withdraws that request instead of repeating it. A request mirrors its method into the Mcp-Method header and its named subject into Mcp-Name: `named_subject` cases are a request in and the headers it carries out, Mcp-Name absent (null) for a method that names no subject and present, encoded, for one that names an empty one. A header value travels as itself when it is non-empty visible ASCII with no surrounding whitespace that does not start with the sentinel, and otherwise as =?base64?<standard base64 with padding>?=: `header_values` cases are a value and its header, which decodes back to the value, and `header_refused` are headers whose sentinel does not decode. `error_codes` are the JSON-RPC codes by name, the specification's and CYFR's; a code name no table knows answers `fallback_code`. `consent_tags` name the consent signal, confirmation_required, answered with its CYFR code; its error is contracts/vectors/confirmation.json's `signal.mcp`, defined there alone. A client reads the tag from data, and from the code when a proxy stripped data: a `consent_errors` case is a signal (`tag`, and `payload` when its data was not stripped) and the whole JSON-RPC error `response` it is answered as, `data_stripped` when a proxy stripped its data. A refusal a tool's handler raised is a failed tool result, not a JSON-RPC error, and carries its class (prima::Class) in the result's _meta under `meta`'s `refusal_class`: a `tool_errors` case is the whole `response` and the `class` a client reads from it, \"\" when it names none. A run that broke carries its id there too, under `meta`'s `execution_id`: the case names it as `execution_id`, absent where the result carries none. A refusal answered as a JSON-RPC error carries its class in the error's `data` under the same key, besides its code, and a confirmation's signal alone does not, its tag being its class: a `protocol_errors` case is the whole `response` and the `class` a client reads from it, \"\" when its `data` holds none under that key. crates/opus declares the version and its own keys, writes header values and the routing headers, tells by a code which revision a server speaks, and reads each tool error as a failed result and each protocol and consent error by its code and its message. It reads no class, and it passes over `version`, `header_refused` and `consent_tags`, which are for whoever answers as a server.",
+  "version": 1,
+  "protocol_version": "2026-07-28",
+  "supported": ["2026-07-28"],
+  "meta": {
+    "protocol_version": "io.modelcontextprotocol/protocolVersion",
+    "client_info": "io.modelcontextprotocol/clientInfo",
+    "client_capabilities": "io.modelcontextprotocol/clientCapabilities",
+    "server_info": "io.modelcontextprotocol/serverInfo",
+    "confirmation_id": "cyfr/confirmationId",
+    "confirmation_withdraw": "cyfr/confirmationWithdraw",
+    "refusal_class": "cyfr/refusalClass",
+    "execution_id": "cyfr/executionId"
+  },
+  "header_values": [
+    {"why": "a plain tool name", "value": "weather.get", "header": "weather.get"},
+    {"why": "a URI with a space travels as itself: a space is visible ASCII inside the value", "value": "file:///notes/a b.txt", "header": "file:///notes/a b.txt"},
+    {"why": "an empty value", "value": "", "header": "=?base64??="},
+    {"why": "surrounding whitespace", "value": " padded ", "header": "=?base64?IHBhZGRlZCA=?="},
+    {"why": "characters outside ASCII, as UTF-8", "value": "météo.get", "header": "=?base64?bcOpdMOpby5nZXQ=?="},
+    {"why": "a value that itself starts with the sentinel", "value": "=?base64?abc?=", "header": "=?base64?PT9iYXNlNjQ/YWJjPz0=?="},
+    {"why": "a control character", "value": "tab\there", "header": "=?base64?dGFiCWhlcmU=?="},
+    {"why": "DEL is outside visible ASCII", "value": "del\u007f", "header": "=?base64?ZGVsfw==?="}
+  ],
+  "header_refused": [
+    {"why": "a payload outside base64", "header": "=?base64?!!!?="},
+    {"why": "base64 without its padding", "header": "=?base64?YQ?="},
+    {"why": "no closing ?=", "header": "=?base64?YWJj"},
+    {"why": "text after the closing ?=", "header": "=?base64?YWJj?=x"}
+  ],
+  "named_subject": [
+    {
+      "why": "tools/call names its tool",
+      "request": {"method": "tools/call", "params": {"name": "weather.get", "arguments": {}}},
+      "headers": {"Mcp-Method": "tools/call", "Mcp-Name": "weather.get"}
+    },
+    {
+      "why": "a tool name outside ASCII travels in the sentinel",
+      "request": {"method": "tools/call", "params": {"name": "météo.get", "arguments": {"city": "Lyon"}}},
+      "headers": {"Mcp-Method": "tools/call", "Mcp-Name": "=?base64?bcOpdMOpby5nZXQ=?="}
+    },
+    {
+      "why": "resources/read names its URI",
+      "request": {"method": "resources/read", "params": {"uri": "cyfr://athanor/home/notes"}},
+      "headers": {"Mcp-Method": "resources/read", "Mcp-Name": "cyfr://athanor/home/notes"}
+    },
+    {
+      "why": "tools/list names no subject",
+      "request": {"method": "tools/list", "params": {}},
+      "headers": {"Mcp-Method": "tools/list", "Mcp-Name": null}
+    },
+    {
+      "why": "server/discover names no subject",
+      "request": {"method": "server/discover", "params": {}},
+      "headers": {"Mcp-Method": "server/discover", "Mcp-Name": null}
+    },
+    {
+      "why": "a tools/call whose name is not a string names no subject",
+      "request": {"method": "tools/call", "params": {"name": 7}},
+      "headers": {"Mcp-Method": "tools/call", "Mcp-Name": null}
+    },
+    {
+      "why": "a resources/read with no URI names no subject",
+      "request": {"method": "resources/read", "params": {"name": "notes"}},
+      "headers": {"Mcp-Method": "resources/read", "Mcp-Name": null}
+    },
+    {
+      "why": "an empty tool name is a subject still, sent encoded, since a server refuses a tools/call without Mcp-Name",
+      "request": {"method": "tools/call", "params": {"name": "", "arguments": {}}},
+      "headers": {"Mcp-Method": "tools/call", "Mcp-Name": "=?base64??="}
+    },
+    {
+      "why": "prompts/get names its prompt, as the specification's standard request headers list it",
+      "request": {"method": "prompts/get", "params": {"name": "summarize"}},
+      "headers": {"Mcp-Method": "prompts/get", "Mcp-Name": "summarize"}
+    }
+  ],
+  "error_codes": {
+    "jsonrpc": {
+      "parse_error": -32700,
+      "invalid_request": -32600,
+      "method_not_found": -32601,
+      "invalid_params": -32602,
+      "internal_error": -32603,
+      "resource_not_found": -32002,
+      "header_mismatch": -32020,
+      "unsupported_protocol_version": -32022
+    },
+    "cyfr": {
+      "auth_required": -33001,
+      "auth_invalid": -33002,
+      "insufficient_permissions": -33004,
+      "internal": -33100,
+      "conflict": -33101,
+      "not_owner": -33102,
+      "unavailable": -33103,
+      "corrupt": -33104,
+      "timeout": -33105,
+      "uncertain": -33106,
+      "rate_limited": -33304,
+      "request_cancelled": -33305,
+      "setup_required": -33501,
+      "confirmation_required": -33505
+    },
+    "fallback_code": -32603
+  },
+  "consent_tags": ["confirmation_required"],
+  "consent_errors": [
+    {
+      "why": "a confirmation error whose data a proxy stripped: the code names the tag",
+      "tag": "confirmation_required",
+      "data_stripped": true,
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 8,
+        "error": {
+          "code": -33505,
+          "message": "Confirmation required: vault.create needs a fresh confirmation — confirm it in Prism"
+        }
+      }
+    }
+  ],
+  "tool_errors": [
+    {
+      "why": "a handler's refusal the CYFR could not answer now carries its class",
+      "class": "unavailable",
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 9,
+        "result": {
+          "content": [{"type": "text", "text": "The service could not answer — retry shortly"}],
+          "isError": true,
+          "resultType": "complete",
+          "_meta": {
+            "cyfr/refusalClass": "unavailable",
+            "io.modelcontextprotocol/serverInfo": {"name": "CYFR", "version": "0.0.0"}
+          }
+        }
+      }
+    },
+    {
+      "why": "a handler's refusal of an argument carries its own class",
+      "class": "invalid_argument",
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 10,
+        "result": {
+          "content": [{"type": "text", "text": "the handler refused this argument"}],
+          "isError": true,
+          "resultType": "complete",
+          "_meta": {
+            "cyfr/refusalClass": "invalid_argument",
+            "io.modelcontextprotocol/serverInfo": {"name": "CYFR", "version": "0.0.0"}
+          }
+        }
+      }
+    },
+    {
+      "why": "a run that broke is refused under its id",
+      "class": "internal",
+      "execution_id": "exec_019f1c00-0000-7000-8000-000000000001",
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 18,
+        "result": {
+          "content": [{"type": "text", "text": "The reagent broke."}],
+          "isError": true,
+          "resultType": "complete",
+          "_meta": {
+            "cyfr/refusalClass": "internal",
+            "cyfr/executionId": "exec_019f1c00-0000-7000-8000-000000000001",
+            "io.modelcontextprotocol/serverInfo": {"name": "CYFR", "version": "0.0.0"}
+          }
+        }
+      }
+    },
+    {
+      "why": "a tool error with no _meta names no class",
+      "class": "",
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 11,
+        "result": {
+          "content": [{"type": "text", "text": "Unknown tool: search"}],
+          "isError": true
+        }
+      }
+    }
+  ],
+  "protocol_errors": [
+    {
+      "why": "a refusal the gate made before any tool ran carries its class in the error's data",
+      "class": "forbidden",
+      "response": {"jsonrpc": "2.0", "id": 12, "error": {"code": -33004, "message": "Unauthorized: this API key does not hold the admin permission", "data": {"cyfr/refusalClass": "forbidden"}}}
+    },
+    {
+      "why": "arguments the gate refused carry their class",
+      "class": "invalid_argument",
+      "response": {"jsonrpc": "2.0", "id": 13, "error": {"code": -32602, "message": "Unknown field: extra", "data": {"cyfr/refusalClass": "invalid_argument"}}}
+    },
+    {
+      "why": "a credential the key entry refused carries its class with the auth_invalid code",
+      "class": "unauthenticated",
+      "response": {"jsonrpc": "2.0", "id": 14, "error": {"code": -33002, "message": "Invalid API key", "data": {"cyfr/refusalClass": "unauthenticated"}}}
+    },
+    {
+      "why": "a call that needs a credential and carried none carries its class with the auth_required code",
+      "class": "unauthenticated",
+      "response": {"jsonrpc": "2.0", "id": 15, "error": {"code": -33001, "message": "Unauthorized: tool 'key' requires authentication", "data": {"cyfr/refusalClass": "unauthenticated"}}}
+    },
+    {
+      "why": "a protocol error with no data names no class",
+      "class": "",
+      "response": {"jsonrpc": "2.0", "id": 16, "error": {"code": -32600, "message": "The request could not be read"}}
+    },
+    {
+      "why": "a class under any key but CYFR's own names none",
+      "class": "",
+      "response": {"jsonrpc": "2.0", "id": 17, "error": {"code": -33004, "message": "Unauthorized: insufficient permissions", "data": {"class": "forbidden", "refusalClass": "forbidden"}}}
+    }
+  ]
+}

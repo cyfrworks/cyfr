@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
-	"github.com/cyfr/codex/internal/prompt"
 )
 
 // blockAfter is a terminal's input that holds the lines answered and then
@@ -133,21 +132,5 @@ func TestAnInterruptedStepPrintsItsSentence(t *testing.T) {
 	}
 	if !strings.HasSuffix(out, "\n"+goOn(dockerStoppedAtSudo, "cyfr up --no-pull")+"\n") || strings.Contains(out, "Error:") {
 		t.Errorf("the interrupted first run printed:\n%s", out)
-	}
-}
-
-// A form ends when the command's context does, as prompt.ErrAborted.
-func TestAFormEndsWithTheContext(t *testing.T) {
-	// TERM=dumb selects huh's accessible mode, which does not observe ctx.
-	t.Setenv("TERM", "xterm-256color")
-	in, asked := blockAfter(t)
-	restore := prompt.UseTerminal(in, &bytes.Buffer{})
-	t.Cleanup(restore)
-	err := interruptAt(t, asked, func(ctx context.Context) error {
-		_, err := prompt.SelectOne(ctx, "Pick one", []prompt.Option{{Label: "a", Value: "a"}})
-		return err
-	})
-	if !errors.Is(err, prompt.ErrAborted) || ExitStatus(err) != exitInterrupted {
-		t.Errorf("the form answered %v", err)
 	}
 }

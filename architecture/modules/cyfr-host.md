@@ -1,0 +1,325 @@
+# cyfr-host: the composition root
+
+> **Path:** `crates/cyfrd` · **Layer:** Composition root binary (`cyfrd`, one static binary, one process per open home) · **Language:** Rust · **CI lane:** Kernel fortress
+>
+> **Related:** [README](../README.md) · [Architecture](../ARCHITECTURE.md) §2, §7 · [Security](../SECURITY.md) · [Verification](../VERIFICATION.md) · [Arca](arca.md) §4.8 · [Canvas](canvas.md) · [Emissary](emissary.md) · [Enterprise](enterprise.md)
+
+## 1. Purpose and non-goals
+
+`cyfrd` turns a home directory on disk into a running home process and brings it cleanly back to disk on shutdown. It is the only crate that imports the rest of the workspace, doing so solely to wire modules together and supervise their lifecycle.
+
+**Owns**
+
+- Home description loading: reading, validating, and rejecting malformed or contradictory configurations.
+- Startup sequencing: lease, migrations, declared restore, storage reserve, wiring, Gate opening, and listeners in strict order.
+- Dependency wiring: instantiating every port implementation and passing it as an explicit constructor argument.
+- Listeners and sealing each accepted connection with its ingress identity.
+- Process supervision: `Scope`, the reserved runtime, and the stall watchdog.
+- Graceful shutdown: draining connections, settling in-flight work, and releasing the lease.
+- `cyfrd admin` commands invoked by the local `cyfr` CLI, plus the local admin socket queried by three of them (`roster`, `dump`, `link-text`).
+- Lifecycle status lines read by a hosting supervisor.
+
+**Never owns**
+
+- Product rules, database tables, or catalog operations. Any conditional branch about a person, shared thread, or run belongs in a domain crate, not `cyfrd`.
+- HTTP or WebSocket routes. Emissary owns every route; `cyfrd` hands it accepted connections.
+- A second home. No home ID appears in any function signature past startup.
+- TLS termination, certificates, or domain verification. A reverse proxy, `cyfr-link`, or `cyfr-hostd` terminates TLS upstream.
+- Managing Teller's or Locus's processes. `cyfrd` connects only to the addresses provided in its description.
+
+## 2. Layer, language, binary, and dependency rules
+
+`cyfrd` compiles as a thin, statically linked binary with no `unsafe` code and a strict size cap so workspace relinks remain fast.
+
+| Property | Value |
+|---|---|
+| Path | `crates/cyfrd`: `main.rs`, `description`, `opening`, `wiring`, `scope`, `listen`, `status`, `admin`, `gen/roster.rs` |
+| Binary | `cyfrd`, static, no shared libraries. Embedded: the browser host's content-hashed static assets, `/_k/<hash>.js` (kernel) and `/_app/<hash>/*` (application) ([Prism](prism.md) §2), and the catalog digest that `contracts-gen` writes |
+| May depend on | Every shipped workspace crate except `teller`, and none of the development-only ones (`contracts-gen`, `workspace-check`, `cyfr-fixture`; [Architecture](../ARCHITECTURE.md) §2.2); `tokio`, `rustix`, `tracing` |
+| Unsafe | `#![forbid(unsafe_code)]` |
+| Size | Under 4,500 lines of first-party code; grows only when a new workspace module is added |
+| Release profile | `testkit` features trigger a compile error; `panic = "unwind"` (required by §4.3); debug symbols stored in a separate file |
+
+Because `cyfrd` is the only crate that relinks whenever any other crate changes, it stays thin: concrete wiring, no heavy generics, and no domain logic beyond the pure checks listed in §6.
+
+## 3. Public contracts and owned state
+
+`cyfrd` owns no database tables and emits no outbox events. Its public interface consists of its CLI commands, home description schema, exit codes, and supervisor status lines.
+
+### 3.1 Command line
+
+The binary exposes `serve` for running a home and `admin` subcommands for local inspection and maintenance:
+
+| Command | Prerequisites | Behavior |
+|---|---|---|
+| `cyfrd serve --description <path or fd:N>` | Valid description and home folder | Opens the home and serves until signaled to stop |
+| `cyfrd admin schema` | None (no home, file, or lock) | Prints two compile-time lines: this release's migration fingerprint (`CYFR_SCHEMA=`) and release identifier (`CYFR_RELEASE=`) |
+| `cyfrd admin holders` | Database file (read-only, without a lock) | Prints the active lease holder as `CYFR_LIVE_SLOTS=<json>` |
+| `cyfrd admin roster` | Running home via its admin socket | Prints open state and activation ID as `CYFR_ROSTER=<json>` |
+| `cyfrd admin dump` | Running home via its admin socket | Prints active scopes, queue depths, and lane waits |
+| `cyfrd admin link-text` | Running home via its admin socket | Prints the live link text as `CYFR_LINK_TEXT=` (empty line and exit `0` while `cyfr-link` has not reported a link yet; refused if no tunnel listener is configured; never logged or included in `roster`/`dump`) |
+| `cyfrd admin restore-declare` | Exclusive access to the database file (takes the OS lock and refuses if a home is running) | Writes the restore marker and prints `CYFR_RESTORE_ID=` and `CYFR_RESTORE_DECLARED=`, pinned by `restore_barrier.json` |
+| `cyfrd admin setup-link` | Exclusive access to the database file | Generates and prints a new setup link once |
+| `cyfrd admin check` | Exclusive access to the database file | Verifies digests and invariants without modifying state |
+
+`schema`, `holders`, `roster`, `link-text`, and `restore-declare` serve the local `cyfr` CLI's lifecycle and update workflows using stable `CYFR_*=` line prefixes. Because `cyfr update` queries a *running* container for its schema before stopping anything, `schema` must require no database file or lock.
+
+**The admin socket** is `run/admin.sock` (§4.1), mode `0600`, owned by the home's user. `cyfrd` serves it and `cyfrd admin` calls it inside the same container or, on a hosting machine, under the same user. It answers only `roster`, `dump`, and `link-text` (`roster` and `dump` with counts, IDs, and timestamps; `link-text` with the live link credential held in memory, which is never logged and rejects embedded control characters). It verifies the caller's UID, accepts no arguments, reaches no Gate, and speaks no HTTP—so it needs no network listener, behaves identically for self-hosted and hosted homes, and exposes nothing outside the machine.
+
+### 3.2 The description
+
+Home configuration is one closed, versioned JSON document pinned by `host_control.json`. Self-hosted homes read it from `<home>/home.json` (written by `cyfr`); hosted homes read it from file descriptor 3:
+
+| Field | Description |
+|---|---|
+| `version`, `home_id` | Description schema version and home identifier |
+| `folder` | Home data directory; must be owned by this process's user with mode `0700` |
+| `listeners` | Any combination of `loopback`, `proxy`, `tunnel` (requiring 64-lowercase-hex `secret` whenever present), and `home`, each with its address or descriptor and served hostnames |
+| `trusted_proxies` | Trusted upstream proxy addresses (for `proxy` listeners only) |
+| `teller` | Path to Teller's socket (Teller's directory is never named here because `cyfrd` has no use for it) |
+| `locus` | Addresses and keys for this home's Locus roles, or absent (a home without Locus still opens, and refuses runs, builds, and programs) |
+| `directory`, `directory_roots`, `account_poll_ms`, `account_freshness_ms` | Account directory address, optional pinned PEM root certificates for it, and optional shorten-only poll/freshness bounds (`2–300 s`, `10–86,400 s`, `freshness >= 3 × poll`, `hosted: false`) |
+| `prism`, `seed` | Built Prism static asset directory and shipped seed entries directory |
+| `telegram_api`, `discord_api`, `discord_gateway`, `whatsapp_api`, `chat_socket_roots`, `status_fd` | Optional chat API/Gateway base URL overrides, optional PEM root certificates for the dedicated chat-socket TLS client alone (`hosted: false`), and optional status pipe descriptor number (default `5` when hosted) |
+| `blobs` | Local path, or an S3 location and its machine credential |
+| `private_hosts` | Private addresses allowed by the operator |
+| `limits` | Capacity ceilings |
+| `witness` | External rollback witness endpoint *(Not built yet)* |
+
+Contradictions are refused by name: a `proxy` listener without trusted proxy addresses, a `loopback` listener on a public address, or a hostname served by two listeners. No environment variable overrides any field in the description.
+
+### 3.3 Exit codes
+
+`cyfrd` exits with distinct status codes so supervisors can choose between stopping, backing off, retrying, or requiring human action:
+
+| Code | Meaning | Supervisor action |
+|---|---|---|
+| 0 | Closed cleanly | Leave it closed, or start it when requested |
+| 70 | Runtime fault: escalated panic, watchdog stall, unfollowed release (`release_unfollowed`), or detected corruption | Restart with backoff |
+| 75 | Transient failure: another opening holds the lease, Teller did not answer, or object storage for a replicated home failed to respond | Retry |
+| 76 *(Not built yet)* | Claim lost: another machine holds a generation at or above this one ([Arca](arca.md) §4.10) | Leave it closed and report it—retrying is wrong because the home is or may be open elsewhere |
+| 78 | Refused configuration or barrier: invalid description, incompatible release schema, mutated shipped release (`release_changed`), restore bar set, generation below floor, or a restore that cannot commit | Do not restart; an operator must act |
+
+Exit code `78` matches the code pinned by `restore_barrier.json`.
+
+### 3.4 Status lines
+
+On a hosting machine, `cyfrd` writes one JSON object per line to descriptor 5: `ready` with its activation ID, `busy`, `idle` with its next wake time, and `exit` with its next wake time and highest generation ([Enterprise](enterprise.md) §3.3). Elsewhere there is no pipe and nothing is written.
+
+**When the reader of that pipe is gone, so is the supervisor.** The home drains as on `SIGTERM` and exits `0`. No home runs on unsupervised, and a restarting `cyfr-hostd` finds every home closed or closing ([Enterprise](enterprise.md) §4.4).
+
+## 4. Core mechanics and invariants
+
+### 4.1 Folders
+
+Home data, Teller key material, and runtime sockets live in three sibling folders so neither OS user traverses a directory owned by the other:
+
+```
+<place>/                its parent: the machine's, mode 0711
+  home/                 the home's user, 0700
+    home.json             the description (self-hosted)
+    home.db               and its log
+    blobs/  reserve  lock
+  teller/               the teller's user, 0700. cyfrd cannot open it
+    keyring.json  floor  policy.json
+  run/                  the machine's, the home's group, 1770: each side makes its own socket
+                        and cannot take the other's away
+    teller.sock           the teller's, 0660
+    admin.sock            cyfrd's, 0600
+    http.sock             hosting only
+    witness.sock          hosting only *(Not built yet)*
+```
+
+`run/` maps to `/run/cyfr` inside the shipped image. Teller's user belongs to the home's group solely to reach this folder; because `home/` is mode `0700`, group membership exposes nothing else to Teller.
+
+`<place>` is `./data` in a Compose directory and `<root>/homes/<home_id>` on a hosting machine ([Enterprise](enterprise.md) §3.2). The link socket stays in the volume shared with `cyfr-link`.
+
+### 4.2 Opening
+
+Startup runs 16 ordered steps; each step finishes before the next, and any failure exits with the code from §3.3 having admitted nothing:
+
+```
+ 1  limits: core 1, not dumpable, no new privileges; the panic hook that logs no text
+ 2  read the description; refuse unknown, contradictory or unsafe values
+ 3  refuse while the restore bar stands (CYFR_RESTORE_INCOMPLETE)
+ 4  ask the teller for its floor (probe), and the external rollback witness for its numbers *(Not built yet)*
+ 5  open the file and read its row. Below a floor with no restore declared → 78, and nothing is written
+ 6  take the lease at max(row, floor) + 1; start renewal on the reserved runtime
+ 7  migrations, in layer order
+ 8  teller hello(generation): the floor rises; older openings are refused from here on
+    the external rollback witness records this opening and answers before step 15 *(Not built yet)*
+ 9  the storage reserve and its latch
+10  Foundation::new(store, cap)
+11  a restore is declared → Foundation::restore: one transaction, the marker cleared by its own commit
+12  clients, then port adapters, then Foundation::open and the domains, the roster, Emissary (§4.6)
+13  settle what the last opening left: open attempts, turns, builds, cards, staged blobs
+14  outbox consumers, schedules; startup release follow (`sanctum.athanor.follow`) drains to quiescence before opening listeners (changed shipped bytes/WIT → `78`; parked fill consumer → `70`; quota/low-disk skips cleanly)
+15  open the gate; bind listeners and hand them to Emissary
+16  status `ready`
+```
+
+- **No early exposure:** Until step 15, nothing outside can reach the home. A health probe finds no listener rather than a home reporting itself unhealthy.
+- **Floor check before lease (step 5 before step 6):** Taking the lease raises the generation; refusing a rolled-back file after raising it would let it pass on the next launch.
+- **Replication claim *(Not built yet)*:** For a replicated home, `cyfrd` claims its generation in object storage between steps 5 and 6 ([Arca](arca.md) §4.10). Losing the claim exits `76` without writing. A home whose segments remain unacknowledged past the ship deadline exits `75` and must claim again to reopen.
+- **Lease before Teller advance (step 8 after step 6):** Teller never serves a generation that the database file does not hold.
+- **Storage reserve before restore (step 9 before step 11):** Checking the reserve first lets a restore on a full disk detect the state. Because restore only reduces authority, the depleted latch allows it, and a `Depleted` home has already released its reserve file to free space. If its single transaction still cannot commit, the marker stands, nothing changes, and startup exits `78` naming the space required.
+- **Restore before wiring (step 11 before step 12):** No domain or port is ever built over authority that a restore is about to revoke. Because restore needs no outbound ports, Sanctum separates construction into `Foundation` and `open` ([Sanctum](sanctum.md) §3.3).
+
+### 4.3 `Scope`: supervision
+
+All long-lived tasks and outbound effects inside `cyfrd` run under a structured supervision tree built on `Scope`:
+
+```rust
+pub struct Scope { /* name, parent, children, a cancellation token, a restart policy */ }
+impl Scope {
+    pub fn child(&self, name: &'static str, policy: Policy) -> Scope;
+    pub fn run<F, Fut>(&self, name: &'static str, task: F)
+    where F: Fn(Token) -> Fut + Send + Sync + 'static, Fut: Future<Output = Exit> + Send + 'static;
+    pub fn effect<T, Fut>(&self, name: &'static str, work: Fut) -> Handle<T>
+    where Fut: Future<Output = T> + Send + 'static, T: Send + 'static;
+    pub async fn close(self, deadline: Duration) -> Closed;
+}
+pub enum Policy { Never, OnFault { max: u32, within: Duration }, Always { backoff: Backoff } }
+```
+
+- **Single spawn path:** `tokio::spawn`, `std::thread::spawn`, and `JoinSet` are on Clippy's disallowed list everywhere outside `scope.rs`, Arca's writer, and the reserved runtime. Lower crates never see `Scope`; they receive `prima::task::Tasks`, an object-safe trait implemented by `Scope`, so domains can spawn tasks without naming `cyfrd`.
+- **Long-lived tasks (`run`):** Restart policy defines how faults are handled. Past its restart limit, the fault escalates to the parent scope; past the root scope, the process exits `70`.
+- **Must-finish effects (`effect`):** An effect is owned by the scope rather than the caller, so dropping the `Handle` stops waiting without canceling the effect. Every outbound request, Teller job, and state-changing Locus call runs in an `effect`.
+- **Ordered close:** Closing cancels children in reverse startup order, waits for each up to its deadline, and reports any dropped effects. A dropped effect is recorded as `uncertain` in its owner's journal.
+- **Panic isolation:** A panic ends only its task. Any lock held during the panic becomes poisoned so untrusted state is never reused, and the owning scope restarts.
+
+### 4.4 The two runtimes
+
+`cyfrd` isolates lease maintenance and shutdown control from general workload traffic across two Tokio runtimes:
+
+| Runtime | Threads | Runs |
+|---|---|---|
+| Work | One per CPU core, up to 8 | Everything else |
+| Reserved | One dedicated OS thread, raised priority where allowed | Lease renewal, revocation sweep, reserve monitor, signals, shutdown, and watchdog |
+
+- **Blocking pool:** CPU-bound work taking more than a millisecond—hashing a blob, parsing a component, inspecting a canvas asset, rendering a page of history—runs on a bounded blocking pool.
+- **Stall watchdog:** The watchdog posts a task to the work runtime every second and measures latency. Late by `2 s`, it logs all running scopes. Late past the lease's belief margin, it exits `70`: a home that cannot execute its own tasks must not continue assuming it owns the database file.
+
+### 4.5 Listeners
+
+`cyfrd` binds up to four listener types, sealing each accepted connection with its ingress before handing it off:
+
+| Ingress | Bound to | Serves |
+|---|---|---|
+| `Loopback` | A loopback address (`127.0.0.1` or `::1`) | The CLI and a browser on this machine |
+| `Proxy` | The edge network's fixed address | The home's domain or tailnet name |
+| `Tunnel` | A Unix socket in the volume shared with `cyfr-link` | Link peers and link control |
+| `HomeSocket` | Descriptor 4 from `cyfr-hostd` | A hosted home's single hostname |
+
+`cyfrd` accepts connections, seals the ingress and peer into an `AcceptedIngress`, and hands it to Emissary. Any crate may inspect `prima::Ingress`, but only `listen.rs` can construct `AcceptedIngress` ([Prima](prima.md) §3.1)—request bytes cannot alter it, and Emissary cannot forge one. `run/admin.sock` stays inside `cyfrd`. Every accept loop bounds open connections per ingress and per peer.
+
+### 4.6 Wiring
+
+All workspace crates wire together in one straight-line function (~1 page) matching [Architecture](../ARCHITECTURE.md) §4.2, with nothing initialized lazily afterward:
+
+```rust
+fn home(base: Foundation, d: &Description, tasks: Arc<dyn Tasks>) -> Home {
+    let quota   = base.quota();
+    let custody = Custody::new(&d.teller);
+    let locus   = Arc::new(LocusClient::new(d.locus.as_ref()));
+    let (sending, receiving) = mailbox();                       // the two halves of `Handlers`
+
+    let sanctum = Arc::new(base.open(Ports {
+        catalog:   gen::catalog(),                              // the generated table of operations and streams the Gate admits
+        entries:   Arc::new(compendium::ports::Facts),          // reads through the transaction it is handed
+        tools:     Arc::new(opus::ports::ToolTable),            // the same, as is `Packs` below
+        fences:    Arc::new(OwnersFences),                      // opus::ports::Fences and aqua::ports::Fences
+        handlers:  Arc::new(sending),
+        directory: Arc::new(PinnedDirectory::new(&d.directory)),
+        custody, tasks: tasks.clone(),
+    }));
+    let compendium = Arc::new(Compendium::new(sanctum.clone(), Arc::new(BuildClient::new(locus.clone())), quota.clone()));
+    let opus       = Arc::new(Opus::new(sanctum.clone(), compendium.clone(), locus, Arc::new(aqua::ports::Packs), quota.clone()));
+    let canvas     = Arc::new(Canvas::new(sanctum.clone(), files_port, Arc::new(aqua::ports::Threads)));   // canvas::Files, canvas::OwnThreads
+    let aqua        = Arc::new(Aqua::new(sanctum.clone(), compendium.clone(), opus.clone(), canvas.clone(), quota));
+    let aqua_memory = Arc::new(AquaMemory::new(sanctum.clone(), opus.clone(), Arc::new(CaptureBridge)));
+    let roster      = Roster::new(receiving, &sanctum, &compendium, &opus, &canvas, &aqua, &aqua_memory);
+    let emissary    = Emissary::new(sanctum, opus, bridges(), tasks);
+    Home { roster, emissary, /* … */ }
+}
+```
+
+- `SecurityCap` moves into `Foundation::new`, and `open` consumes `Foundation`; there is one holder from first line to last.
+- `OwnersFences` (`crates/cyfrd/src/fences.rs`) implements `sanctum::ExecutionFences` over the stateless `opus::ports::Fences` and `aqua::ports::Fences`. From the row that holds an execution's live fence it answers `holds`, `read_scopes`, and `place`: a turn's own thread and the one shared thread it was asked beside, which is Aqua's to answer ([Sanctum](sanctum.md) §3.3, [Canvas](canvas.md) §4.5).
+- `aqua::ports::Threads` answers `canvas::OwnThreads` and a stateless `cyfrd` adapter over `opus::Files::at` answers `canvas::Files`, both through the `AthanorRead` of the caller's own transaction. Both are required arguments of `Canvas::new`: a missing port fails compilation ([Canvas](canvas.md) §3.4). Canvas is built after Opus (via its `Files` adapter) and before Aqua, whose `aqua.wake` takes what a person pressed with `Canvas::take_told`.
+- `CaptureBridge` is a stateless adapter in `cyfrd` implementing `aqua_memory::CaptureSource` by forwarding to `aqua::ports::Capture`, preserving zero Cargo dependency between `crates/aqua` and `crates/aqua-memory` ([Aqua](aqua.md) §3.3).
+- The generated roster binds each operation and stream to its handler; any one lacking a handler is a compile error in `cyfrd`. A `keyed` call made again reaches its owner's repeat handler as a `Repeat<O>`. The `canvas` family is bound like any other: its five operations, its two streams, and `Canvas::apply_repeat` and `Canvas::act_repeat` ([Canvas](canvas.md) §3.1–§3.3).
+- Emissary is given no Canvas. It serves the family by name through the roster and has no canvas route: `canvas.asset` is answered at the HTTP door alone, as the catalog's `door: http` says ([Emissary](emissary.md) §4.4).
+- The outbox registry is closed over every domain's `ConsumerSpec` ([Arca](arca.md) §4.4). `canvas.purge` is one of the five purge consumers `sanctum.purge` waits for on an athanor and one of the four on a shared thread, and `aqua.wake` consumes `canvas.acted`.
+- The catalog digest and the release identifier are compile-time constants of `cyfrd`. Emissary sends them as `catalog` and `release` in every `ready` ([Emissary](emissary.md) §4.2).
+- Domains sit behind `Arc<dyn …>` in the roster, so no handler's concrete types leak into other crates, and editing one domain relinks `cyfrd` without recompiling its neighbors.
+
+### 4.7 Closing
+
+`SIGTERM`, supervisor pipe closure, a lost lease or claim, and an escalated fault all enter a single shutdown path, differing only in how much may still be written:
+
+```
+ stop accepting → emissary drains: streams end `closing`, requests finish (10 s)
+   → stop starting: schedules, consumers, turns, runs
+   → settle: runs and turns to a durable state; teller jobs finish or are marked uncertain (15 s)
+   → compute the next wake: earliest of a due schedule, a pending outbox record, an expiry that must be told
+   → checkpoint, release the lease, write last_close → status `exit` → 0
+```
+
+- **Total bound:** `30 s`, fitting inside the `40 s` grace period configured in Compose today.
+- **Zero writes after lease loss:** If the lease is lost, nothing is written. All scopes are canceled and the process exits; the next opening settles unfinished state.
+- **Idle status:** A home is `idle` when no connection is open, no run, turn, session, build, or Teller stream is live, and no consumer is behind. `cyfr-hostd` decides whether to close it; a home never closes itself for being idle.
+
+### 4.8 Telemetry
+
+Structured logs write via `tracing` to standard error as JSON lines, with spans carrying IDs and classifications ([Security](../SECURITY.md) §13). Metrics are exposed as counters and histograms at `/api/health/metrics` on the `Loopback` ingress alone. `cyfrd admin dump` prints active scopes, queue depths, and lane waits for a running home. There is no remote shell into a home and no debug operation in the catalog.
+
+### 4.9 Edge cases
+
+`cyfrd` handles missing peers, disk pressure, and shutdown interrupts as follows:
+
+| Case | Behavior |
+|---|---|
+| Teller is not up yet | Step 4 waits `10 s`, then exits `75` |
+| Locus is not up | Home opens normally; runs wait or refuse as Opus dictates |
+| Account directory is unreachable | Home opens normally; Sign-in freshness rules apply |
+| Disk is full at opening | If migrations are due, exits `78` naming the space required; with none due, opens in `Depleted` state |
+| `SIGTERM` received twice | Second signal skips the remaining drain and settles immediately |
+| Started twice by mistake | Second instance finds the OS lock held by a live process and exits `75` |
+| New release opens the file, then old release opens it | Older release encounters an unknown migration and exits `78` |
+
+## 5. Security rules
+
+Every change to `cyfrd` must maintain six security invariants:
+
+1. `cyfrd` runs as the home's user with zero capabilities, `no_new_privs`, a read-only root filesystem, and only `home/` and `run/` writable.
+2. Description secrets (Locus role keys, machine S3 credentials) are wrapped in `Secret<T>` as they are parsed. The description file is mode `0400`, or delivered via an inherited pipe descriptor read once to EOF (keeping `#![forbid(unsafe_code)]`; the supervisor closes its write end immediately after writing).
+3. No environment variable, CLI argument, header, or request alters the description. The restore bar is the sole environment variable read, and it can only refuse startup.
+4. The OS process list shows only a path or file descriptor number and nothing else.
+5. `cyfrd admin` runs locally as the home's user; it is unreachable through the API, and its socket answers that UID alone.
+6. A release build with `testkit` features enabled fails to compile, and no command or setting injects state. Real-stack proofs prepare a home offline with a dedicated helper binary before `cyfrd` opens it ([Verification](../VERIFICATION.md) §4.7).
+
+## 6. Testing and speed budget
+
+`cyfrd` runs in the **kernel fortress** CI lane; every fast-lane pull request also builds and boots `cyfrd` once, since a relink is what a product change costs here:
+
+| Check | Budget | How |
+|---|---|---|
+| Description: every accepted and refused case of `host_control.json` | < 1 s | Pure unit tests |
+| `Scope`: restart limits, escalation, close order, effect outliving its caller | < 1 s | Paused-time tests |
+| Next wake and idle detection | < 1 s | Pure unit tests |
+| Opening order | < 10 s | Temporary home folder with `testkit` components recording when each step touched them; each step fails once to prove nothing after it ran |
+| Kill at every step of opening and closing | Subsystem, < 60 s | Real `cyfrd` and Teller child processes |
+| Real start: wake to first answer, private memory | Measured on host | Timing benchmarks against the 150 ms wake and 25 MB memory budgets |
+| Shipped stack | Shipped-stack proofs | `tests/release-boot`, `tests/compose-proof`, `tests/link-proof` |
+
+## 7. Test doubles and integration contracts
+
+`cyfrd` publishes narrow task traits, test fixtures, and a compiling wiring skeleton so sibling modules build and test concurrently:
+
+- **For every crate:** `prima::task::Tasks` and a test implementation on paused time, so domains write and test background tasks without `Scope`.
+- **For Emissary:** A `testkit` listener that delivers in-memory connections sealed with any `Ingress` a test specifies.
+- **For `cyfr-hostd`:** `host_control.json`, read by both `cyfr-hostd`'s fake home and `cyfrd`'s fake host.
+- **For the command line:** A stub `cyfrd admin` printing the `CYFR_*=` output lines so CLI tests need no live home.
+- **Incremental wiring:** `wiring::home` compiles with `testkit` parts behind the `testkit` feature so each crate can be swapped in independently during development; release builds forbid `testkit` (§2, §5). Canvas's part is `canvas::testkit::FakeCanvas`, the real scene rules over memory behind the handler trait ([Canvas](canvas.md) §7).
+- **Fixtures as files:** `tests/fixtures/canvas_assets/` is read by path from Rust and TypeScript, so no crate depends on another for it and the dependency roster gains no test edge.

@@ -18,8 +18,7 @@ import (
 // none. Over SSH that address opens nothing where the person sits, so it
 // says how it is brought there (tunnelled).
 func setupHere(out io.Writer, words access.Words) string {
-	values, _ := access.ReadEnvValues(".env")
-	link, ok := setupLink(words.Private, values)
+	link, ok := setupLink(words.Private)
 	if !ok || words.Private == "" {
 		return ""
 	}
@@ -32,7 +31,7 @@ func setupHere(out io.Writer, words access.Words) string {
 }
 
 // setupLost is what a person does who has a setup link no more.
-const setupLost = "Should you lose this link, run `" + setupLinkAgain + "` " + setupLinkHow + "."
+const setupLost = "Should you lose this link, run `cyfr setup-link` to make its setup link."
 
 // tunnelled is what a person who reached this machine over SSH runs on their
 // own computer so that address, which this machine alone answers at, opens

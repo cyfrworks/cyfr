@@ -12,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/cyfr/codex/internal/repotest"
 )
 
 var updateLogo = flag.Bool("update-logo", false, "write assets/logo.png from the shipped logo")
@@ -19,17 +21,14 @@ var updateLogo = flag.Bool("update-logo", false, "write assets/logo.png from the
 // logoSize is the side of the app's icon, in pixels.
 const logoSize = 512
 
-// shippedLogo is the logo Prism serves, which the icon is made from.
-var shippedLogo = filepath.Join("..", "..", "..", "cyfr", "priv", "static", "images", "logo.png")
+// shippedLogo is CYFR's logo in the repository, which the icon is made from.
+const shippedLogo = ".github/logo.png"
 
 // The app's icon is the shipped logo scaled to 512 pixels, pixel for
 // pixel; `go test ./internal/setup -run TestLogo -update-logo` writes it
 // again from the shipped one.
 func TestLogoIsTheShippedLogoScaled(t *testing.T) {
-	raw, err := os.ReadFile(shippedLogo)
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := repotest.File(t, shippedLogo)
 	src, err := png.Decode(bytes.NewReader(raw))
 	if err != nil {
 		t.Fatal(err)

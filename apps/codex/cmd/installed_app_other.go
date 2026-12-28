@@ -18,9 +18,8 @@ func installedAppPath() (string, error) {
 	return "/opt/cyfr/CYFR", nil
 }
 
-// installedAppCyfr is the cyfr the package carries beside the app
-// (desktop/scripts/build.mjs's extraResources), which it links as
-// /usr/bin/cyfr.
+// installedAppCyfr is the cyfr the package carries beside the app, which it
+// links as /usr/bin/cyfr.
 func installedAppCyfr() (string, error) {
 	return "/opt/cyfr/resources/cyfr", nil
 }

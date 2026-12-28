@@ -1,0 +1,2871 @@
+{
+  "comment": "The vectors pinning the authority a runner reads from its assignment: Prima.Authority.from_wire/1 of `authority`, the map an assignment carries (Prima.Authority.to_wire/1 with every nil member omitted), and what a reader takes from it, the limits governing the execution (Prima.Limits.to_map/1 of Prima.Authority.limits/1: its bound node's, or the zero limits unbound). Each `refused` authority is one from_wire/1 refuses in a part a runner reads: the cursor or the bound node's limits. Generated with Prima's constructors (Prima.Authority.root/3 and its child constructors over a parsed Prima.Authority.Blob). Read by crates/prima, crates/opus and crates/compendium, and by the runner's crate. The worker service reads an authority's cursor, its bound node's limits and its resources' egress, and refuses what Prima refuses there. durations are texts read as Prima.Limits.parse_duration/1 reads them, to their milliseconds or null: ms, s, m and h tried in that order and exactly one taken off, or a bare integer of seconds, an integer being an optional sign and ASCII digits of any size. egress are authorities whose resources' egress varies, each read as from_wire/1 reads it to its four lists (an absent or null list none), or null for one it refuses. A duration marked go is one outside an int64 of milliseconds, -2^63 to 2^63 - 1, which Prima reads and Go does not hold: go's ms, null, is the Go reader's answer, each side's test asserting its own. ceiling is the platform's hard ceiling, Prima.Limits.Ceiling.lowered/1 of no override: no run's timeout passes its timeout, which bounds how long a worker service watches a subtree it assigned.",
+  "version": 1,
+  "read": [
+    {
+      "why": "an unbound authority: no policy, no resources, the zero limits",
+      "authority": {
+        "activation": {},
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [],
+        "cursor": "unbound",
+        "depth": 0
+      },
+      "limits": {
+        "max_concurrent_tasks": 1,
+        "max_memory_bytes": 67108864,
+        "max_request_size": 1048576,
+        "max_response_size": 5242880,
+        "rate_limit": {
+          "requests": 100,
+          "window": "1m"
+        },
+        "timeout": "30s"
+      }
+    },
+    {
+      "why": "an unbound child of a bound root: its chain and depth, the zero limits",
+      "authority": {
+        "activation": {},
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report",
+          "r:evil.corp.tool"
+        ],
+        "cursor": "unbound",
+        "depth": 1
+      },
+      "limits": {
+        "max_concurrent_tasks": 1,
+        "max_memory_bytes": 67108864,
+        "max_request_size": 1048576,
+        "max_response_size": 5242880,
+        "rate_limit": {
+          "requests": 100,
+          "window": "1m"
+        },
+        "timeout": "30s"
+      }
+    },
+    {
+      "why": "a bound root whose node's limits differ from the defaults in every field, its ingress granting nothing: resources an empty edge",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {}
+              },
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            }
+          }
+        },
+        "resources": {},
+        "source_ref": "r:local.daily-report"
+      },
+      "limits": {
+        "max_concurrent_tasks": 4,
+        "max_memory_bytes": 33554432,
+        "max_request_size": 524288,
+        "max_response_size": 2097152,
+        "rate_limit": {
+          "requests": 20,
+          "window": "10s"
+        },
+        "timeout": "45s"
+      }
+    },
+    {
+      "why": "a bound authority whose resources are absent: read as none, its node's limits still its own",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {}
+              },
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            }
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      },
+      "limits": {
+        "max_concurrent_tasks": 4,
+        "max_memory_bytes": 33554432,
+        "max_request_size": 524288,
+        "max_response_size": 2097152,
+        "rate_limit": {
+          "requests": 20,
+          "window": "10s"
+        },
+        "timeout": "45s"
+      }
+    },
+    {
+      "why": "a bound child through an edge that grants nothing: its chain and depth, and its node's limits",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report",
+          "r:supabase.com.database"
+        ],
+        "cursor": {
+          "bound": "r:supabase.com.database"
+        },
+        "depth": 1,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {},
+                "r:supabase.com.database|source": {}
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": 67108864,
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 100,
+                  "window": "1m"
+                },
+                "timeout": "15m"
+              }
+            }
+          }
+        },
+        "resources": {},
+        "source_ref": "r:local.daily-report"
+      },
+      "limits": {
+        "max_concurrent_tasks": 4,
+        "max_memory_bytes": 33554432,
+        "max_request_size": 524288,
+        "max_response_size": 2097152,
+        "rate_limit": {
+          "requests": 20,
+          "window": "10s"
+        },
+        "timeout": "45s"
+      }
+    },
+    {
+      "why": "a node allowed no memory at all: read as zero, which the runner refuses to run before it fetches the reagent",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {}
+              },
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 0,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            }
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      },
+      "limits": {
+        "max_concurrent_tasks": 4,
+        "max_memory_bytes": 0,
+        "max_request_size": 524288,
+        "max_response_size": 2097152,
+        "rate_limit": {
+          "requests": 20,
+          "window": "10s"
+        },
+        "timeout": "45s"
+      }
+    },
+    {
+      "why": "durations in each spelling Prima's parser reads: whole seconds with no unit, milliseconds, and a leading plus",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {}
+              },
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "+500ms"
+                },
+                "timeout": "90"
+              }
+            }
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      },
+      "limits": {
+        "max_concurrent_tasks": 4,
+        "max_memory_bytes": 33554432,
+        "max_request_size": 524288,
+        "max_response_size": 2097152,
+        "rate_limit": {
+          "requests": 20,
+          "window": "+500ms"
+        },
+        "timeout": "90"
+      }
+    }
+  ],
+  "refused": [
+    {
+      "why": "a bound cursor naming no node of the policy",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.ghost"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {
+                  "egress": {
+                    "domains": [
+                      "prod.supabase.co"
+                    ],
+                    "methods": [],
+                    "private_ips": [],
+                    "schemes": [
+                      "https"
+                    ]
+                  }
+                }
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": 67108864,
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 100,
+                  "window": "1m"
+                },
+                "timeout": "15m"
+              }
+            }
+          }
+        },
+        "resources": {
+          "egress": {
+            "domains": [
+              "prod.supabase.co"
+            ],
+            "methods": [],
+            "private_ips": [],
+            "schemes": [
+              "https"
+            ]
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      }
+    },
+    {
+      "why": "a bound cursor with no policy",
+      "authority": {
+        "activation": {},
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0
+      }
+    },
+    {
+      "why": "a cursor of another shape: the word bound alone",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": "bound",
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {
+                  "egress": {
+                    "domains": [
+                      "prod.supabase.co"
+                    ],
+                    "methods": [],
+                    "private_ips": [],
+                    "schemes": [
+                      "https"
+                    ]
+                  }
+                }
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": 67108864,
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 100,
+                  "window": "1m"
+                },
+                "timeout": "15m"
+              }
+            }
+          }
+        },
+        "resources": {
+          "egress": {
+            "domains": [
+              "prod.supabase.co"
+            ],
+            "methods": [],
+            "private_ips": [],
+            "schemes": [
+              "https"
+            ]
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      }
+    },
+    {
+      "why": "a cursor of another shape: a bound naming the empty ref",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": ""
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {
+                  "egress": {
+                    "domains": [
+                      "prod.supabase.co"
+                    ],
+                    "methods": [],
+                    "private_ips": [],
+                    "schemes": [
+                      "https"
+                    ]
+                  }
+                }
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": 67108864,
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 100,
+                  "window": "1m"
+                },
+                "timeout": "15m"
+              }
+            }
+          }
+        },
+        "resources": {
+          "egress": {
+            "domains": [
+              "prod.supabase.co"
+            ],
+            "methods": [],
+            "private_ips": [],
+            "schemes": [
+              "https"
+            ]
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      }
+    },
+    {
+      "why": "a cursor of another shape: a bound naming a number",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": 7
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {
+                  "egress": {
+                    "domains": [
+                      "prod.supabase.co"
+                    ],
+                    "methods": [],
+                    "private_ips": [],
+                    "schemes": [
+                      "https"
+                    ]
+                  }
+                }
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": 67108864,
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 100,
+                  "window": "1m"
+                },
+                "timeout": "15m"
+              }
+            }
+          }
+        },
+        "resources": {
+          "egress": {
+            "domains": [
+              "prod.supabase.co"
+            ],
+            "methods": [],
+            "private_ips": [],
+            "schemes": [
+              "https"
+            ]
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      }
+    },
+    {
+      "why": "a cursor of another shape: a list",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": [
+          "bound",
+          "r:local.daily-report"
+        ],
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {
+                  "egress": {
+                    "domains": [
+                      "prod.supabase.co"
+                    ],
+                    "methods": [],
+                    "private_ips": [],
+                    "schemes": [
+                      "https"
+                    ]
+                  }
+                }
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": 67108864,
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 100,
+                  "window": "1m"
+                },
+                "timeout": "15m"
+              }
+            }
+          }
+        },
+        "resources": {
+          "egress": {
+            "domains": [
+              "prod.supabase.co"
+            ],
+            "methods": [],
+            "private_ips": [],
+            "schemes": [
+              "https"
+            ]
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      }
+    },
+    {
+      "why": "a cursor of another shape: absent",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {
+                  "egress": {
+                    "domains": [
+                      "prod.supabase.co"
+                    ],
+                    "methods": [],
+                    "private_ips": [],
+                    "schemes": [
+                      "https"
+                    ]
+                  }
+                }
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": 67108864,
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 100,
+                  "window": "1m"
+                },
+                "timeout": "15m"
+              }
+            }
+          }
+        },
+        "resources": {
+          "egress": {
+            "domains": [
+              "prod.supabase.co"
+            ],
+            "methods": [],
+            "private_ips": [],
+            "schemes": [
+              "https"
+            ]
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      }
+    },
+    {
+      "why": "a cursor of another shape: a bound with a member more than its node",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report",
+          "note": "example"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {
+                  "egress": {
+                    "domains": [
+                      "prod.supabase.co"
+                    ],
+                    "methods": [],
+                    "private_ips": [],
+                    "schemes": [
+                      "https"
+                    ]
+                  }
+                }
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": 67108864,
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 100,
+                  "window": "1m"
+                },
+                "timeout": "15m"
+              }
+            }
+          }
+        },
+        "resources": {
+          "egress": {
+            "domains": [
+              "prod.supabase.co"
+            ],
+            "methods": [],
+            "private_ips": [],
+            "schemes": [
+              "https"
+            ]
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      }
+    },
+    {
+      "why": "a node's limits missing a field",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {
+                  "egress": {
+                    "domains": [
+                      "prod.supabase.co"
+                    ],
+                    "methods": [],
+                    "private_ips": [],
+                    "schemes": [
+                      "https"
+                    ]
+                  }
+                }
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": 67108864,
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 100,
+                  "window": "1m"
+                }
+              }
+            }
+          }
+        },
+        "resources": {
+          "egress": {
+            "domains": [
+              "prod.supabase.co"
+            ],
+            "methods": [],
+            "private_ips": [],
+            "schemes": [
+              "https"
+            ]
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      }
+    },
+    {
+      "why": "a limit of the wrong JSON type: a byte count as text",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {
+                  "egress": {
+                    "domains": [
+                      "prod.supabase.co"
+                    ],
+                    "methods": [],
+                    "private_ips": [],
+                    "schemes": [
+                      "https"
+                    ]
+                  }
+                }
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": "64MiB",
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 100,
+                  "window": "1m"
+                },
+                "timeout": "15m"
+              }
+            }
+          }
+        },
+        "resources": {
+          "egress": {
+            "domains": [
+              "prod.supabase.co"
+            ],
+            "methods": [],
+            "private_ips": [],
+            "schemes": [
+              "https"
+            ]
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      }
+    },
+    {
+      "why": "a limit of the wrong JSON type: a timeout as a number",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {
+                  "egress": {
+                    "domains": [
+                      "prod.supabase.co"
+                    ],
+                    "methods": [],
+                    "private_ips": [],
+                    "schemes": [
+                      "https"
+                    ]
+                  }
+                }
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": 67108864,
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 100,
+                  "window": "1m"
+                },
+                "timeout": 30
+              }
+            }
+          }
+        },
+        "resources": {
+          "egress": {
+            "domains": [
+              "prod.supabase.co"
+            ],
+            "methods": [],
+            "private_ips": [],
+            "schemes": [
+              "https"
+            ]
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      }
+    },
+    {
+      "why": "a limit of the wrong JSON type: a rate limit's requests as a fraction",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {
+                  "egress": {
+                    "domains": [
+                      "prod.supabase.co"
+                    ],
+                    "methods": [],
+                    "private_ips": [],
+                    "schemes": [
+                      "https"
+                    ]
+                  }
+                }
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": 67108864,
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 1.5,
+                  "window": "1m"
+                },
+                "timeout": "15m"
+              }
+            }
+          }
+        },
+        "resources": {
+          "egress": {
+            "domains": [
+              "prod.supabase.co"
+            ],
+            "methods": [],
+            "private_ips": [],
+            "schemes": [
+              "https"
+            ]
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      }
+    },
+    {
+      "why": "a timeout that is no duration",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {}
+              },
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "soon"
+              }
+            }
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      }
+    },
+    {
+      "why": "a negative timeout",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {}
+              },
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "-1s"
+              }
+            }
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      }
+    },
+    {
+      "why": "a duration with two units",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {}
+              },
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "5mm"
+              }
+            }
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      }
+    },
+    {
+      "why": "a rate limit's window of zero: no window to count in",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {}
+              },
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "0s"
+                },
+                "timeout": "45s"
+              }
+            }
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      }
+    },
+    {
+      "why": "a node's limits carrying a member Prima does not know",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {}
+              },
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s",
+                "spare_bytes": 1
+              }
+            }
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      }
+    },
+    {
+      "why": "a node's limits carrying batch_timeout, a limit Prima no longer has",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {}
+              },
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s",
+                "batch_timeout": "5m"
+              }
+            }
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      }
+    },
+    {
+      "why": "a rate limit carrying a member Prima does not know",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {}
+              },
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s",
+                  "burst": 5
+                },
+                "timeout": "45s"
+              }
+            }
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      }
+    },
+    {
+      "why": "a negative byte count",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {}
+              },
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": -1,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            }
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      }
+    },
+    {
+      "why": "a byte count one past 2^53 - 1, the bound of every integer a canonical blob holds",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {}
+              },
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 9007199254740992,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            }
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      }
+    },
+    {
+      "why": "a rate limit's requests one past 2^53 - 1",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {}
+              },
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 9007199254740992,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            }
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      }
+    }
+  ],
+  "durations": [
+    {
+      "ms": 500,
+      "text": "500ms"
+    },
+    {
+      "ms": 30000,
+      "text": "30s"
+    },
+    {
+      "ms": 300000,
+      "text": "5m"
+    },
+    {
+      "ms": 3600000,
+      "text": "1h"
+    },
+    {
+      "ms": 90000,
+      "text": "90"
+    },
+    {
+      "ms": 0,
+      "text": "0"
+    },
+    {
+      "ms": 0,
+      "text": "0s"
+    },
+    {
+      "ms": 120000,
+      "text": "+2m"
+    },
+    {
+      "ms": -1000,
+      "text": "-1s"
+    },
+    {
+      "ms": 0,
+      "text": "-0"
+    },
+    {
+      "ms": 7000,
+      "text": "007s"
+    },
+    {
+      "ms": null,
+      "text": "1_000"
+    },
+    {
+      "ms": null,
+      "text": " 5"
+    },
+    {
+      "ms": null,
+      "text": "5 "
+    },
+    {
+      "ms": null,
+      "text": ""
+    },
+    {
+      "ms": null,
+      "text": "s"
+    },
+    {
+      "ms": null,
+      "text": "ms"
+    },
+    {
+      "ms": null,
+      "text": "5mm"
+    },
+    {
+      "ms": null,
+      "text": "5sm"
+    },
+    {
+      "ms": null,
+      "text": "1.5s"
+    },
+    {
+      "ms": null,
+      "text": "1e3"
+    },
+    {
+      "ms": null,
+      "text": "5S"
+    },
+    {
+      "ms": null,
+      "text": "5M"
+    },
+    {
+      "ms": null,
+      "text": "+"
+    },
+    {
+      "ms": null,
+      "text": "-"
+    },
+    {
+      "ms": null,
+      "text": "--1"
+    },
+    {
+      "ms": null,
+      "text": "+-1"
+    },
+    {
+      "ms": null,
+      "text": "٥s"
+    },
+    {
+      "go": {
+        "ms": null
+      },
+      "ms": 359999999999999999996400000,
+      "text": "99999999999999999999h"
+    },
+    {
+      "ms": 9007199254740991,
+      "text": "9007199254740991ms"
+    },
+    {
+      "ms": 9007199254740992,
+      "text": "9007199254740992ms"
+    },
+    {
+      "go": {
+        "ms": null
+      },
+      "ms": 35999999999999996400000,
+      "text": "9999999999999999h"
+    },
+    {
+      "go": {
+        "ms": null
+      },
+      "ms": -35999999999999996400000,
+      "text": "-9999999999999999h"
+    },
+    {
+      "go": {
+        "ms": null
+      },
+      "ms": 18446744073711600000,
+      "text": "5124095576031h"
+    },
+    {
+      "go": {
+        "ms": null
+      },
+      "ms": 18446744073709551616000,
+      "text": "18446744073709551616"
+    },
+    {
+      "ms": null,
+      "text": "5d"
+    },
+    {
+      "ms": null,
+      "text": "1hms"
+    },
+    {
+      "ms": 9007199254740993,
+      "text": "9007199254740993ms"
+    },
+    {
+      "ms": 9223372036854775807,
+      "text": "9223372036854775807ms"
+    },
+    {
+      "go": {
+        "ms": null
+      },
+      "ms": 9223372036854775808,
+      "text": "9223372036854775808ms"
+    },
+    {
+      "text": "-9223372036854775808ms",
+      "ms": -9223372036854775808
+    },
+    {
+      "text": "-9223372036854775809ms",
+      "ms": -9223372036854775809,
+      "go": {
+        "ms": null
+      }
+    }
+  ],
+  "egress": [
+    {
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {
+                  "egress": {
+                    "domains": [
+                      "prod.supabase.co"
+                    ],
+                    "methods": [],
+                    "private_ips": [],
+                    "schemes": [
+                      "https"
+                    ]
+                  }
+                }
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": 67108864,
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 100,
+                  "window": "1m"
+                },
+                "timeout": "15m"
+              }
+            }
+          }
+        },
+        "resources": {
+          "egress": {
+            "domains": [
+              "a.test",
+              "*.b.test"
+            ],
+            "methods": [
+              "GET",
+              "post"
+            ],
+            "private_ips": [
+              "10.0.0.0/8"
+            ],
+            "schemes": [
+              "https"
+            ]
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      },
+      "egress": {
+        "domains": [
+          "a.test",
+          "*.b.test"
+        ],
+        "methods": [
+          "GET",
+          "post"
+        ],
+        "private_ips": [
+          "10.0.0.0/8"
+        ],
+        "schemes": [
+          "https"
+        ]
+      },
+      "why": "every list"
+    },
+    {
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {
+                  "egress": {
+                    "domains": [
+                      "prod.supabase.co"
+                    ],
+                    "methods": [],
+                    "private_ips": [],
+                    "schemes": [
+                      "https"
+                    ]
+                  }
+                }
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": 67108864,
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 100,
+                  "window": "1m"
+                },
+                "timeout": "15m"
+              }
+            }
+          }
+        },
+        "resources": {
+          "egress": {
+            "domains": null,
+            "schemes": [
+              "http"
+            ]
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      },
+      "egress": {
+        "domains": [],
+        "methods": [],
+        "private_ips": [],
+        "schemes": [
+          "http"
+        ]
+      },
+      "why": "lists null and absent, read as none"
+    },
+    {
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {
+                  "egress": {
+                    "domains": [
+                      "prod.supabase.co"
+                    ],
+                    "methods": [],
+                    "private_ips": [],
+                    "schemes": [
+                      "https"
+                    ]
+                  }
+                }
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": 67108864,
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 100,
+                  "window": "1m"
+                },
+                "timeout": "15m"
+              }
+            }
+          }
+        },
+        "resources": {
+          "egress": {}
+        },
+        "source_ref": "r:local.daily-report"
+      },
+      "egress": {
+        "domains": [],
+        "methods": [],
+        "private_ips": [],
+        "schemes": []
+      },
+      "why": "an empty egress"
+    },
+    {
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {
+                  "egress": {
+                    "domains": [
+                      "prod.supabase.co"
+                    ],
+                    "methods": [],
+                    "private_ips": [],
+                    "schemes": [
+                      "https"
+                    ]
+                  }
+                }
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": 67108864,
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 100,
+                  "window": "1m"
+                },
+                "timeout": "15m"
+              }
+            }
+          }
+        },
+        "resources": {
+          "egress": {
+            "domains": [
+              "",
+              "A.TEST",
+              "A.TEST"
+            ],
+            "methods": [
+              "GeT"
+            ]
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      },
+      "egress": {
+        "domains": [
+          "",
+          "A.TEST",
+          "A.TEST"
+        ],
+        "methods": [
+          "GeT"
+        ],
+        "private_ips": [],
+        "schemes": []
+      },
+      "why": "strings kept as written, an empty one and a repeat among them"
+    },
+    {
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {
+                  "egress": {
+                    "domains": [
+                      "prod.supabase.co"
+                    ],
+                    "methods": [],
+                    "private_ips": [],
+                    "schemes": [
+                      "https"
+                    ]
+                  }
+                }
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": 67108864,
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 100,
+                  "window": "1m"
+                },
+                "timeout": "15m"
+              }
+            }
+          }
+        },
+        "resources": {},
+        "source_ref": "r:local.daily-report"
+      },
+      "egress": {
+        "domains": [],
+        "methods": [],
+        "private_ips": [],
+        "schemes": []
+      },
+      "why": "no egress at all"
+    },
+    {
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {
+                  "egress": {
+                    "domains": [
+                      "prod.supabase.co"
+                    ],
+                    "methods": [],
+                    "private_ips": [],
+                    "schemes": [
+                      "https"
+                    ]
+                  }
+                }
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": 67108864,
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 100,
+                  "window": "1m"
+                },
+                "timeout": "15m"
+              }
+            }
+          }
+        },
+        "resources": {
+          "egress": null
+        },
+        "source_ref": "r:local.daily-report"
+      },
+      "egress": null,
+      "why": "an egress of null"
+    },
+    {
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {
+                  "egress": {
+                    "domains": [
+                      "prod.supabase.co"
+                    ],
+                    "methods": [],
+                    "private_ips": [],
+                    "schemes": [
+                      "https"
+                    ]
+                  }
+                }
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": 67108864,
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 100,
+                  "window": "1m"
+                },
+                "timeout": "15m"
+              }
+            }
+          }
+        },
+        "resources": {
+          "egress": [
+            "a.test"
+          ]
+        },
+        "source_ref": "r:local.daily-report"
+      },
+      "egress": null,
+      "why": "an egress that is a list"
+    },
+    {
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {
+                  "egress": {
+                    "domains": [
+                      "prod.supabase.co"
+                    ],
+                    "methods": [],
+                    "private_ips": [],
+                    "schemes": [
+                      "https"
+                    ]
+                  }
+                }
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": 67108864,
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 100,
+                  "window": "1m"
+                },
+                "timeout": "15m"
+              }
+            }
+          }
+        },
+        "resources": {
+          "egress": {
+            "domains": "a.test"
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      },
+      "egress": null,
+      "why": "a list that is a string"
+    },
+    {
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {
+                  "egress": {
+                    "domains": [
+                      "prod.supabase.co"
+                    ],
+                    "methods": [],
+                    "private_ips": [],
+                    "schemes": [
+                      "https"
+                    ]
+                  }
+                }
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": 67108864,
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 100,
+                  "window": "1m"
+                },
+                "timeout": "15m"
+              }
+            }
+          }
+        },
+        "resources": {
+          "egress": {
+            "methods": [
+              "GET",
+              1
+            ]
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      },
+      "egress": null,
+      "why": "a list holding a number"
+    },
+    {
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {
+                  "egress": {
+                    "domains": [
+                      "prod.supabase.co"
+                    ],
+                    "methods": [],
+                    "private_ips": [],
+                    "schemes": [
+                      "https"
+                    ]
+                  }
+                }
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": 67108864,
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 100,
+                  "window": "1m"
+                },
+                "timeout": "15m"
+              }
+            }
+          }
+        },
+        "resources": {
+          "egress": {
+            "schemes": [
+              null
+            ]
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      },
+      "egress": null,
+      "why": "a list holding null"
+    },
+    {
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report"
+        },
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {
+                  "egress": {
+                    "domains": [
+                      "prod.supabase.co"
+                    ],
+                    "methods": [],
+                    "private_ips": [],
+                    "schemes": [
+                      "https"
+                    ]
+                  }
+                }
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": 67108864,
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 100,
+                  "window": "1m"
+                },
+                "timeout": "15m"
+              }
+            }
+          }
+        },
+        "resources": {
+          "egress": {
+            "domains": [],
+            "ports": [
+              443
+            ]
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      },
+      "egress": null,
+      "why": "a member no egress has"
+    }
+  ],
+  "ceiling": {
+    "timeout": "30m",
+    "max_memory_bytes": 268435456,
+    "max_request_size": 10485760,
+    "max_response_size": 52428800,
+    "rate_limit_requests": 10000,
+    "max_concurrent_tasks": 50
+  }
+}

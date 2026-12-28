@@ -33,13 +33,14 @@ import (
 // workDocker stands in for docker for setup's work, a process of its own.
 // It logs each call, keeps the environment its info was asked in, waits
 // for <key>.release where <key>.block is, and answers <key>.out and
-// <key>.exit: key is the subcommand, up for a compose up and cyfrps for ps.
+// <key>.exit: key is the subcommand, up for a compose up, setup-link for the
+// making of a setup link and cyfrps for ps.
 // A compose config is held at config.block, and answered as compose.
 const workDocker = `#!/bin/sh
 d="$FAKE_DOCKER_DIR"
 printf '%s\n' "$*" >>"$d/log"
 k="$1"
-case " $* " in " compose "*" up "*) k=up ;; esac
+case " $* " in " compose "*" up "*) k=up ;; *" admin setup-link "*) k=setup-link ;; esac
 [ "$k" = ps ] && k=cyfrps
 [ "$k" = info ] && env >"$d/environ"
 printf '%s %s\n' "$1" "$(pwd -P)" >>"$d/cwd"
@@ -228,9 +229,9 @@ func TestSetupsWorkLinksTheMacAppsCyfrForTerminalFirst(t *testing.T) {
 	}
 }
 
-// One action sets CYFR up in a folder and starts it once: init's steps
+// One action sets CYFR up in a folder and starts it once: the first run's steps
 // then the start. Asked again it mints nothing again and starts. Neither
-// the setup token nor a setup link is on its stdout. The link init turns
+// the setup token nor a setup link is on its stdout. The link the first run turns
 // on is neither waited for nor read: the app's setup prints no link.
 func TestSetupsWorkSetsUpAFolderAndStartsIt(t *testing.T) {
 	p := newWorkProject(t)
@@ -424,11 +425,10 @@ func TestSetupsWorkWritesOnlyInTheFolderItEntered(t *testing.T) {
 			case <-time.After(20 * time.Second):
 				t.Fatal("setup did not end")
 			}
-			// The account's own CLI settings are init's to write there;
-			// nothing of the folder's is.
+			// Nothing is written in the account's own folder.
 			var written []string
 			walkErr := filepath.WalkDir(home, func(path string, _ os.DirEntry, err error) error {
-				if rel, _ := filepath.Rel(home, path); rel != "." && rel != ".cyfr" && rel != filepath.Join(".cyfr", "config.json") {
+				if rel, _ := filepath.Rel(home, path); rel != "." {
 					written = append(written, rel)
 				}
 				return err
@@ -825,7 +825,7 @@ func TestSetupsWorkTakesNoSettingFromTheLauncher(t *testing.T) {
 	p := newWorkProject(t)
 	for name, value := range map[string]string{
 		"CYFR_PORT": "4999", "CYFR_BROWSER": "domain", "COMPOSE_PROJECT_NAME": "launchers",
-		setupTokenVar: strings.Repeat("cd", 32), directoryVar: "https://launcher.example",
+		backendsKeyVar: strings.Repeat("cd", 32), directoryVar: "https://launcher.example",
 	} {
 		t.Setenv(name, value)
 	}
@@ -839,7 +839,7 @@ func TestSetupsWorkTakesNoSettingFromTheLauncher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, setting := range []string{"CYFR_PORT=", "CYFR_BROWSER=", "COMPOSE_PROJECT_NAME=launchers", setupTokenVar + "=", directoryVar + "="} {
+	for _, setting := range []string{"CYFR_PORT=", "CYFR_BROWSER=", "COMPOSE_PROJECT_NAME=launchers", backendsKeyVar + "=", directoryVar + "="} {
 		if strings.Contains(string(environ), setting) {
 			t.Errorf("docker was given %s", setting)
 		}
@@ -1075,7 +1075,7 @@ func TestAReadingsWorkDeafToItsEndIsGoneWithinTheBound(t *testing.T) {
 					}, nil
 				}
 			}
-			l, err := readLocal(shell.NewWork(t.Context()), setUpFolder(t), "the test")
+			l, err := readLocal(shell.NewWork(t.Context()), setUpFolder(t))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1326,7 +1326,7 @@ func TestAFirstPersonWhereOnlySetupsWorkReachesDocker(t *testing.T) {
 				t.Fatalf("this process reaches docker at %s itself", found)
 			}
 			token := p.setsUp()
-			p.publishing(p.project, cyfr.port, logNotSetUp)
+			p.publishing(p.project, cyfr.port)
 			cyfr.admitting, cyfr.holds = home, accounts
 			a := newLocalApp(t, p.project, accounts)
 			a.opens(home, home)
@@ -1335,5 +1335,19 @@ func TestAFirstPersonWhereOnlySetupsWorkReachesDocker(t *testing.T) {
 				t.Fatalf("the first hello carries no token of that folder's")
 			}
 		})
+	}
+}
+
+// saysOpen has the docker of setup's work answer for the CYFR it started: it
+// is open.
+func (p workProject) saysOpen() {
+	p.answer("exec.out", `CYFR_ROSTER={"state":"open","slots":[]}`+"\n")
+}
+
+// settingsWritten fails unless env is the .env a first run wrote.
+func settingsWritten(t *testing.T, env string) {
+	t.Helper()
+	if id, _ := parseEnvFile(env).value(instanceIDVar); len(id) != 16 {
+		t.Fatal("the folder entered has no CYFR's id")
 	}
 }

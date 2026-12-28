@@ -8,7 +8,7 @@ description: "Find, verify and synthesize information on the web: several search
 How to answer a question from the web: find the information, verify it
 against more than one source, and synthesize it into an answer that
 leads, followed by its evidence. To read one known address, the `cyfr:web`
-scroll's `http` reads are quicker.
+scroll is quicker.
 
 ## Working Style
 
@@ -20,9 +20,11 @@ scroll's `http` reads are quicker.
 
 ## Search
 
-Search with the search you have: a model's native search, or a
-program's own web search. Without either, say so in the reply rather
-than answer from memory.
+Search with the search you have: a program's own web search, or a tool of
+a server the person connected (`toolserver.list`). Without either, say so in
+the reply rather than answer from memory, and offer to read the addresses the
+person names. Read what you find by the `cyfr:web` scroll: a search's own
+summary is no source.
 
 ## Research Method
 

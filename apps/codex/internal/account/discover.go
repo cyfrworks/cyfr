@@ -29,7 +29,7 @@ type Discovered struct {
 // ServiceOf is directory as the account service of the CYFR at home, when
 // the app may open that CYFR with it: an https account service, and no
 // other. No CYFR serves accounts, so no plain http origin is one, a CYFR's
-// own private address included (tests/fixtures/desktop-process.json,
+// own private address included (contracts/vectors/desktop-process.json,
 // account_services).
 func ServiceOf(home, directory string) (Discovered, bool) {
 	origin, _, ok := DirectoryOrigin(directory)
@@ -40,7 +40,7 @@ func ServiceOf(home, directory string) (Discovered, bool) {
 }
 
 // Why a sign-in page names no directory the app can use
-// (tests/fixtures/login_directory.json, pages[].refused).
+// (contracts/vectors/login_directory.json, pages[].refused).
 var (
 	errDirectoryMissing   = errors.New("missing")
 	errDirectoryDuplicate = errors.New("duplicate")

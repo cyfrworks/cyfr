@@ -68,9 +68,9 @@
 # prefix scripts/lib/run-names.sh gives the worktree holding the caller's
 # working directory, else the checkout this script lives in, with this
 # script's pid. It also gets the count n of its processors (placed) or a
-# quarter of the machine's, at least 1 (not placed), as CYFR_TEST_CORES=n,
-# CARGO_BUILD_JOBS=n and `+S n:n` after the caller's own ERL_FLAGS, so
-# every BEAM, cargo build and Node runner it starts is bounded by it.
+# quarter of the machine's, at least 1 (not placed), as CYFR_TEST_CORES=n and
+# CARGO_BUILD_JOBS=n, so every cargo build and Node runner it starts is
+# bounded by it.
 #
 # The command runs contained (scripts/lib/contain.sh) as the leader of a
 # session of its own, without the lock descriptors, and every session
@@ -85,7 +85,7 @@
 # again.
 #
 # Each holder writes a record, one line, for example
-#   pid=41237 quarter=2 cpus=2,3,10,11 since=2026-10-28T21:14:03+0000 hold=2700s group=41251 watchdog=41250 checkout=/home/x/cyfr command=mix dialyzer
+#   pid=41237 quarter=2 cpus=2,3,10,11 since=2026-10-28T21:14:03+0000 hold=2700s group=41251 watchdog=41250 checkout=/home/x/cyfr command=cargo test
 # in LOCK.quarter<i>.holder, where cpus is its processors or `unplaced`,
 # checkout the directory it was started from, group the command's process
 # group and watchdog its watchdog's pid; each waiter's ticket holds pid=,
@@ -643,7 +643,6 @@ else
   share=$(( cores / 4 )); [ "$share" -ge 1 ] || share=1
 fi
 export CYFR_TEST_CORES="$share" CARGO_BUILD_JOBS="$share"
-export ERL_FLAGS="${ERL_FLAGS:+$ERL_FLAGS }+S $share:$share"
 
 # The command never holds the lock descriptor, so nothing it leaves
 # behind can keep the quarter. The watchdog holds it instead, so a check

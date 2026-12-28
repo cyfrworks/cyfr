@@ -35,7 +35,7 @@ func olderFolder(t *testing.T) *updateScenario {
 		return releaseFiles{"docker-compose.yml": own, ".env.example": []byte(template), scaffold.KeeperProfile: []byte("{}")}, nil
 	}
 	s.edit(".env.example", string(template))
-	env, _, _, err := newEnv(".env.example", noDevices(), false)
+	env, _, _, err := newEnv(".env.example", noDevices())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestUpForceFinishesAnInstallThatNeverBooted(t *testing.T) {
 			lay(s)
 			err := upForced(t)
 			asked := slices.DeleteFunc(s.log(), func(line string) bool {
-				return slices.Contains(firstStart(""), line) || !strings.HasPrefix(line, "run ")
+				return line == mintCall || !strings.HasPrefix(line, "run ")
 			})
 			if err != nil || s.engine.starts != 1 || len(asked) != 0 || s.hasCall("pull ") {
 				t.Fatalf("answered %v after %d starts:\n%s", err, s.engine.starts, strings.Join(s.log(), "\n"))

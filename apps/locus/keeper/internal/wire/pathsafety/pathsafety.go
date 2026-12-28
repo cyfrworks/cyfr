@@ -4,7 +4,7 @@
 // Package pathsafety is Prima.PathSafety's relative-path contract in Go
 // (Prima.PathSafety.validate_relative_path/1), which the builds wire holds
 // every source and output path to. Prima's module is the one definition;
-// tests/fixtures/locus_builds.json's paths hold this package to it.
+// contracts/vectors/locus_builds.json's paths hold this package to it.
 //
 // A path is refused, in this order:
 //   - AbsolutePath: it begins with "/";

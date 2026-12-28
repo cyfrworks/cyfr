@@ -3,7 +3,7 @@
 
 // Package brainwire is the brain wire, version 20, a driver's side, for
 // every brain driver (cmd/cyfr-claude-code, cmd/cyfr-codex, cmd/cyfr-acp):
-// tests/fixtures/brain_wire.json defines it (its "comment") and binds this
+// contracts/vectors/brain_wire.json defines it (its "comment") and binds this
 // package and the holder (Opus.Brain.Wire) to the same lines. Commands come
 // from the holder on standard input, events go to it on standard output,
 // one JSON object per line, each read strictly. Beside the wire it holds

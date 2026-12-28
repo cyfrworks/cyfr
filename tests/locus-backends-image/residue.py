@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 """A pooled uid of the backends image hands nothing to its next holder.
 
-Run as docker-compose.yml's locus-backends service with a pool of one uid,
+Run as docker-compose.yml's locus service with a pool of one uid,
 and driven only by requests signed as CYFR signs them (harness.py):
 
 - Outside its home a program's process writes only its space's own /tmp,

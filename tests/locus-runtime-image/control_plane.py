@@ -1,64 +1,60 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-"""CYFR's host API as the runtime image tests script it: the host routes
-`Prima.WorkerWire` names, served on the host machine at the default bridge's gateway alone, which
-the runtime's role process reaches by that address (it is a private one,
-and the guard lets the private role reach every private address), each
-request verified as CYFR
-verifies it (`Prima.WorkerAuth`: a runner's call under the attempt's call
-key, its sealed body opened and its answer sealed back; a worker service's
-plain report under the service's dispatch key) under the tests' own root,
-recorded with its time, and answered from a script.
+"""CYFR's host API as the runtime image tests script it: the worker wire's
+host routes, served on the host machine at the default bridge's gateway
+alone, which the runtime's role process reaches by that address (it is a
+private one, and the guard lets the private role reach every private
+address), each request verified as CYFR verifies it (a runner's call under
+the attempt's call key, its sealed body opened and its answer sealed back; a
+worker service's plain report under the service's dispatch key) under the
+tests' own root, recorded with its time, and answered from a script.
 
-The wire is versioned (`Prima.WorkerWire`): every body and answer this
-plane writes carries `"v": 4` first; a header at another version is
-answered `401 {"v":4,"error":"unknown_version"}` before its body is read,
-on a connection closed with the body unread; and a body that opens without
-`v`, or at another version, is answered `400` `unknown_version` before its
-`op` is read. Every other header refusal is `401 lost`, as CYFR answers it.
+The wire is versioned: every body and answer this plane writes carries
+`"v": 4` first; a header at another version is answered
+`401 {"v":4,"error":"unknown_version"}` before its body is read, on a
+connection closed with the body unread; and a body that opens without `v`, or
+at another version, is answered `400` `unknown_version` before its `op` is
+read. Every other header refusal is `401 lost`, as CYFR answers it.
 
-A guest's outbound target is an `egress_pin` host call, answered from a
-table the test sets (`egress`): a host pinned to an address, as a
-`Prima.PinnedTarget` naming the URL's own scheme, host and port, or
-refused by name (`denied`, `metadata`, `resolution`,
-`redirect_credentials`); a host the table does not name does not resolve.
-A `redirect` names, as `from`, a pin this plane answered the same attempt
-within two windows, and keeps its scheme and host, or it is
+A guest's outbound target is an `egress_pin` host call, answered from a table
+the test sets (`egress`): a host pinned to an address, as a pin naming the
+URL's own scheme, host and port, or refused by name (`denied`, `metadata`,
+`resolution`, `redirect_credentials`); a host the table does not name does not
+resolve. A `redirect` names, as `from`, a pin this plane answered the same
+attempt within two windows, and keeps its scheme and host, or it is
 `redirect_credentials`, as CYFR decides it. Every pin answered is kept
 (`pins`).
 
-A guest's request naming a connection is an `attached_fetch` host call,
-made by this plane as CYFR makes it: a connection the attempt was minted
-with (`mint`'s `attached`) has a value, the rule that attaches it and the
-hosts it may go to. A request carrying a credential header, or a header
-that routes, frames or overrides it (the rosters of
-`tests/fixtures/host_api.json`), a connection the attempt does not hold
-and a host outside the connection's are each refused as one sealed
-`guest_error` naming the request's `call_id`. Otherwise the rule is
-applied, the request is made to the local upstream (this machine, at the
-address the upstream's listener binds, `upstream_host`, and the URL's port,
-the URL's host kept for `Host`), the value is masked out of
-the answer's header values and body, and the answer is streamed back as
-`Prima.WorkerAuth` frames sealed for the call id, chunked under
-`application/vnd.cyfr.frames`, the `end` last. Its record names the
-connection and the URL, never the value.
+A guest's request naming a connection is an `attached_fetch` host call, made
+by this plane as CYFR makes it: a connection the attempt was minted with
+(`mint`'s `attached`) has a value, the rule that attaches it and the hosts it
+may go to. A request carrying a credential header, or a header that routes,
+frames or overrides it (the rosters of `contracts/vectors/host_api.json`), a
+connection the attempt does not hold and a host outside the connection's are
+each refused as one sealed `guest_error` naming the request's `call_id`.
+Otherwise the rule is applied, the request is made to the local upstream (this
+machine, at the address the upstream's listener binds, `upstream_host`, and
+the URL's port, the URL's host kept for `Host`), the value is masked out of
+the answer's header values and body, and the answer is streamed back as frames
+sealed for the call id, chunked under `application/vnd.cyfr.frames`, the `end`
+last. Its record names the connection and the URL, never the value.
 
-A guest's read of a credential field is a `secret_get` host call, decided
-as CYFR decides it (`Opus.Host`) under the attempt's authority, whose
-`needs` declare each need's fields and whether CYFR only attaches it: a
-field no need declares is refused `secret_denied`, and one of a need CYFR
-only attaches `disclosure_refused`, both before any question; a field a
-need discloses is answered the value `mint`'s `secrets` holds for it, as
-CYFR answers it once the person's standing answer covers the get. Each
-answer is the shape `tests/fixtures/host_api.json`'s guarded secret cases
-write (`secret_answer`). An attach discloses nothing: it is answered an
-empty object, as CYFR answers it.
+A guest's read of a credential field is a `secret_get` host call, decided as
+CYFR decides it (crates/opus/src/host/secrets.rs) under the attempt's
+authority, whose `needs` declare each need's fields and whether CYFR only
+attaches it: a field no need declares is refused `secret_denied`, and one of a
+need CYFR only attaches `disclosure_refused`, both before any question; a
+field a need discloses is answered the value `mint`'s `secrets` holds for it,
+as CYFR answers it once the person's standing answer covers the get. Each
+answer is the shape `contracts/vectors/host_api.json`'s guarded secret cases
+write (`secret_answer`). An attach discloses nothing: it is answered an empty
+object, as CYFR answers it.
 
 `mint` makes an attempt as CYFR would — its keys, a signed assignment, the
 keys sealed for the worker service, the artifact the runner fetches by the
 assignment's digest, the field values its gets disclose and the
 connections its attached requests may name — and `start`,
-`kill` and `status` post `Prima.WorkerAPI` requests to the service signed
+`kill` and `status` post CYFR's requests of a worker service to it, signed
 with its dispatch key. `script` sets what an operation answers for one
 execution or for all: a value the runner reads as `{"v": 4, "ok": value}`, a
 refusal, `DROP` (a 500 with no body: an answer that never arrives, which
@@ -102,8 +98,8 @@ class Raw:
         self.status = status
         self.body = body
 LEASE_MS = 60_000
-# The authority every minted assignment carries: `Prima.Authority.zero/0` as
-# `tests/fixtures/worker_auth.json` spells it on the wire.
+# The authority every minted assignment carries: the zero authority, as
+# `contracts/vectors/worker_auth.json` spells it on the wire.
 ZERO_AUTHORITY = {
     "activation": {},
     "budget": {"id": "bgt_AAAAAAAAAAHKmY6r"},
@@ -117,11 +113,11 @@ MASK = "[REDACTED]"
 # A worker service's reports: plain under its dispatch key, a runner's exit
 # and its runners' operator events, each answered plain and recorded.
 REPORTS = ("runner_exited", "report_events")
-with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "host_api.json")) as _vectors:
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "contracts", "vectors", "host_api.json")) as _vectors:
     HOST_VECTORS = json.load(_vectors)
 # The headers an attached request may not set beyond the credential roster:
 # those that route or frame it and those that override it, as
-# `tests/fixtures/host_api.json` lists them.
+# `contracts/vectors/host_api.json` lists them.
 RESERVED_HEADERS = auth.header_rosters(HOST_VECTORS)
 
 
@@ -153,7 +149,7 @@ def secret_answer(said, field, value=None):
         return {**shape, "ok": value}
     return {**shape, "message": field}
 
-# The sentences CYFR refuses an attached request with (`Prima.Refusal`).
+# The sentences CYFR refuses an attached request with.
 ATTACHED_REFUSALS = {
     "credential_header_refused": "A request that names a connection carries no credential header.",
     "connection_not_granted": "This connection is none of your own vault entries the reagent can use; name one of them, or none.",
@@ -460,7 +456,7 @@ class ControlPlane:
         if op == "egress_pin":
             return self.pin(args, caller)
         # A report naming a memory limit CYFR does not read is refused as
-        # CYFR refuses it (Opus.Host): lost.
+        # CYFR refuses it: lost.
         if op == "runner_exited" and "memory" in args and args["memory"] not in ("cap", "machine", "either"):
             return {"error": "lost"}
         if op in ("take_rate", "record_denial", "release_child", *REPORTS):
@@ -468,7 +464,7 @@ class ControlPlane:
         return {"error": "guest_error", "type": "dispatch_error", "message": "The scripted control plane has no answer for this call."}
 
     def secret_get(self, args, caller):
-        """The `secret_get` answer for `args` from the calling attempt, as CYFR decides it (`Opus.Host`): the first
+        """The `secret_get` answer for `args` from the calling attempt, as CYFR decides it: the first
         need, by name, of the attempt's authority that declares the field; none is `secret_denied`, one CYFR only
         attaches `disclosure_refused`, and one it discloses the value minted for the field; None when none was."""
         field = args.get("field")
@@ -647,9 +643,9 @@ class ControlPlane:
     def mint(self, boot, ref, wasm, call, athanor_id, timeout_ms, secrets=None, parent=None, lease_ms=LEASE_MS, authority=None, attached=None,
              libraries=0):
         """An attempt of reagent `ref` on this control plane, as CYFR mints one for the worker service on `boot`, under
-        `authority` (the zero authority when None): its input is the call document `call`, `{"function", "args"}`
-        (Prima.Call), whose bytes' digest the assignment signs. `libraries` is how many libraries are composed into
-        the reagent, which the assignment carries only when there are some (Prima.Assignment).
+        `authority` (the zero authority when None): its input is the call document `call`, `{"function", "args"}`,
+        whose bytes' digest the assignment signs. `libraries` is how many libraries are composed into
+        the reagent, which the assignment carries only when there are some.
         `attached` names the connections its attached requests may make: each a need's name to
         `{"value", "attach": {"in", "name", "template"}, "hosts": [host]}`. `secrets` holds the value of each field a
         need of `authority` discloses, which its get is answered (`secret_get`)."""
@@ -720,7 +716,7 @@ class ControlPlane:
 
     def child_answer(self, child):
         """The `admit_child` answer for a minted `child`: its assignment, its keys sealed with the parent's seal key and its
-        input, as `tests/fixtures/host_api.json`'s admitted connection cases answer one."""
+        input, as `contracts/vectors/host_api.json`'s admitted connection cases answer one."""
 
         def answer(args, caller, entry):
             parent_seal = auth.attempt_seal_key(self.root, caller)

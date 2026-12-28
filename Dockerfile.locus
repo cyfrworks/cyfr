@@ -4,20 +4,20 @@
 # cyfr-locus starts: holding LOCUS_RUNTIME_KEY, cyfr-locus's own `role
 # runtime` is the runtime, the WASM runner's worker service, reached by CYFR
 # on its own listener and reaching CYFR's host API over HTTP
-# (Prima.WorkerAPI, Prima.HostAPI); holding LOCUS_BUILDS_KEY, its own
-# `role builds` compiles reagents and tinctures over the build wire
-# (Prima.BuilderProtocol), sources in a signed request and artifacts in its
-# answer; holding LOCUS_BACKENDS_KEY, its own `role backends` runs the stdio
-# MCP servers CYFR registers over the backends wire (Prima.LocusBackends).
+# (contracts/vectors/worker_api.json and host_api.json); holding
+# LOCUS_BUILDS_KEY, its own `role builds` compiles reagents and tinctures over
+# the build wire (contracts/vectors/locus_builds.json), sources in a signed
+# request and artifacts in its answer; holding LOCUS_BACKENDS_KEY, its own
+# `role backends` runs the stdio MCP servers CYFR registers over the backends
+# wire (contracts/vectors/locus_backends.json).
 # No role sees another's key, variables, processes, files, port or spawns.
-# The app image (Dockerfile) carries no compilers, engine or backend; this
-# one carries no endpoint of the product's, no database, no tenant state
-# and no Erlang runtime. Compose runs it once as locus, behind its
-# egress guard, and once more as that guard (`cyfr-locus guard-control`,
-# apps/locus/keeper/guard): the guard holds NET_ADMIN alone,
-# installs the egress rules in a network namespace of its own, which locus
-# then shares, makes each role process's and each spawn's one route, and
-# runs no role.
+# The home's image (Dockerfile) carries no compilers, engine or backend; this
+# one carries no endpoint of the product's, no database and no tenant state.
+# Compose runs it once as locus, behind its egress guard, and once more as that
+# guard (`cyfr-locus guard-control`, apps/locus/keeper/guard): the guard holds
+# NET_ADMIN alone, installs the egress rules in a network namespace of its own,
+# which locus then shares, makes each role process's and each spawn's one route,
+# and runs no role.
 #
 # Process model: cyfr-locus runs as root holding only SETUID, SETGID and
 # KILL (it refuses to start with any other capability) and starts, for each
@@ -27,7 +27,7 @@
 # /run/locus and an environment holding its own variables alone. It runs
 # every runner, build or backend under a pooled uid of its own — runners
 # as locus-runner01…locus-runner96 (30101-30196), as many at once as
-# the pool's memory admits (Prima.LocusRoles says why 96), builds as
+# the pool's memory admits (contracts/vectors/locus_roles.json), builds as
 # locus-build01…locus-build16 (30001-30016), backends as
 # locus-backend01…locus-backend32 (20001-20032) — with a 0700 home under
 # its role's folder of /var/lib/locus/homes, or a program's kept home
@@ -207,7 +207,7 @@ LABEL org.opencontainers.image.licenses="Apache-2.0"
 
 # Debian publishes a fixed package before the base image is rebuilt around
 # it, so take what the archive has at build time: the image scans in
-# test.yml and release.yml fail on a fixable HIGH or CRITICAL.
+# suites.yml and release.yml fail on a fixable HIGH or CRITICAL.
 # APT_REFRESH is the archive's key (scripts/apt-key.sh), which CI reads
 # when its build starts: the layer is reused while the archive holds what
 # it held, and built again on the archive's packages as soon as one moves,

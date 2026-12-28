@@ -12,7 +12,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
 )
 
-// hostSections are the sections of tests/fixtures/host_api.json this test reads.
+// hostSections are the sections of contracts/vectors/host_api.json this test reads.
 type hostSections struct {
 	PinAnswerRefusals json.RawMessage `json:"pin_answer_refusals"`
 	PinExpiry         json.RawMessage `json:"pin_expiry"`

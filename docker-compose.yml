@@ -1,437 +1,118 @@
-# CYFR self-hosted stack:
-#   cyfr        — the one endpoint (:4000): Prism (chat + console), API, MCP,
-#                 tinctures; its host API (:4300) takes the runtime's host
-#                 calls, signed with a runtime worker's key, on cyfr's own
-#                 address of the locus network alone
-#   locus       — the one Locus: cyfr-locus, its keeper, starts a role
-#                 process for each role whose key it holds, each under a
-#                 uid of its own, in a space of its own, with its own run
-#                 folder, its own bounds and a channel to the keeper that
-#                 reaches its own spawns alone:
-#                   runtime  (:4200, LOCUS_RUNTIME_KEY) runs reagents
-#                            as CYFR assigns them; every request is signed
-#                            under the worker key CYFR derives for
-#                            LOCUS_RUNTIME_SERVICE_ID;
-#                   builds   (:4100, CYFR_LOCUS_BUILDS_KEY) compiles
-#                            reagents and tinctures; on once `cyfr up`
-#                            mints its key, off with the key empty;
-#                   backends (:4101, CYFR_LOCUS_BACKENDS_KEY) runs the
-#                            programs CYFR registers (`programs` rows),
-#                            one owner a row; its one state is the kept
-#                            homes on its `homes` volume, which every
-#                            snapshot holds whole.
-#                 No role holds tenant state, and none sees another's key,
-#                 processes, files, port or spawns.
-#   locus-guard — Locus's egress guard: the same image running
-#                 `cyfr-locus guard-control` with NET_ADMIN alone, whose network namespace `locus`
-#                 shares. It makes each role process's, each build's and
-#                 each program session's one route out of its space, so a
-#                 build or a backend reaches public hosts and the private
-#                 hosts CYFR_PRIVATE_EGRESS_TARGETS names, the runtime
-#                 reaches cyfr's host API, and none reaches a link-local or
-#                 metadata address, the control plane, another private
-#                 address or another space. Locus starts only once its guard
-#                 is healthy, which it is only with every rule installed.
-# Locus runs under keeper.seccomp.json, shipped beside this file, and on a
-# host with AppArmor under the profile .env names (CYFR_LOCUS_APPARMOR),
-# which cyfr carries and `cyfr up` and `cyfr update` load, on a host that
-# allows unprivileged user namespaces (the locus service says each). Every
-# other service runs under container.seccomp.json, shipped beside it:
-# Docker's default seccomp profile with socket's and socketpair's domain and
-# personality's persona compared by their low 32 bits, as the kernel reads
-# them, socketcall denied and every 32-bit and x32 call killed. Docker's
-# own compares those arguments whole, so a domain whose low 32 bits are
-# AF_VSOCK's passes it and makes an AF_VSOCK socket. keeper.seccomp.json is
-# this profile and the keeper's three differences.
-#   link       — the link service, cyfr-link from the cyfr image: it holds
-#                 the server's tunnel on a relay, admits the installations
-#                 of the CYFR application cyfr answers yes for, and carries
-#                 their requests to cyfr's tunnel listener, the Unix socket
-#                 in the link-socket volume the two alone mount. It keeps
-#                 the relay region it chose in link-state, its own volume.
-#                 It shares no network with cyfr: its own reaches the relay.
-#                                                         [profile: link]
-#   caddy      — TLS and the reverse proxy in front of a server whose
-#                 browser address is a domain, on :80 and :443, forwarding
-#                 to cyfr's proxy listener on the edge network.
-#                                                         [profile: domain]
-#   tailscale  — Tailscale Serve in front of a tailnet address, forwarding to
-#                 cyfr's proxy listener on the edge network; SOCKS5 on
-#                 host loopback for this device's browser. [profile: tailnet]
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
 #
-# The server's browser address is CYFR_BROWSER in .env (none, tailnet,
-# domain or proxy), which `cyfr up` and `cyfr access browser` write with
-# every setting it implies, and its link is CYFR_LINK (on or off), which
-# `cyfr up` and `cyfr access link` write. `cyfr up`, `cyfr access`,
-# `cyfr update` and `cyfr restore` start the stack with the kind's proxy
-# profile (`tailnet` or `domain`; none for `none` and for `proxy`, whose
-# proxy is your own) and with `link` while the link is on.
-# With `proxy` they also publish cyfr's proxy listener on this machine's
-# loopback at CYFR_PROXY_PUBLISH, which this file never does: a compose
-# file of cyfr's own, read after this one, publishes it and binds the
-# listener beside the loopback listener on the default network. They run
-# Docker Compose with every COMPOSE_* variable cleared,
-# refuse a .env that sets one, and check the home's settings and its
-# tailnet machine before anything is served. Running `docker compose`
-# directly skips those checks. To build nothing, set CYFR_LOCUS_BUILDS_KEY
-# empty. See the "Deploy to a Server" section of README.md.
+# One CYFR: `cyfrd` and `cyfr-teller`, which alone reads its keys, each in a
+# container and under a user of its own, and what is beside them:
+#
+#   locus        the one Locus: its runtime role runs reagents, its builds
+#                role compiles them, its backends role runs programs
+#   locus-guard  the way out of Locus, which holds NET_ADMIN and nothing else
+#   link         the tunnel by which the CYFR app reaches CYFR from any
+#                network                                    [profile: link]
+#   caddy        TLS in front of a domain                 [profile: domain]
+#   tailscale    TLS in front of a tailnet's name        [profile: tailnet]
+#
+# `cyfr up` lays this file down in CYFR's folder, with each image by its
+# release's digest, and starts it. It writes the home's description
+# (data/home/home.json) from .env first, and publishes the ways in this file
+# publishes none of: CYFR at 127.0.0.1:CYFR_PORT, and with your own proxy at
+# CYFR_PROXY_PUBLISH too. So start and change CYFR by `cyfr`: `docker
+# compose up` by itself starts it as it was last described.
+#
+# The home's folders are three, beside each other, and nobody owns two of
+# them:
+#   data/home     cyfrd's, 0700        the description, the file and the blobs
+#   data/teller   the teller's, 0700   the keyring, its floor and its policy
+#   data/run      the machine's, 1770 and the home's group: each program makes
+#                 its own socket in it and takes no other's away
+# The home's group is the teller's own group too, only for that last folder.
+#
+# Without `cyfr`, scripts/prepare-home.sh makes such folders in a checkout, for
+# the try-out home and the tests: Caddy is then the way in, and
+# CYFRD_IMAGE and CYFR_LOCUS_IMAGE in .env name the images. A checkout's stack
+# has a name of its own, so that it is never taken for a CYFR of this machine's.
+name: cyfr-checkout
+
+x-program: &program
+  image: ${CYFRD_IMAGE:?names the image, which docker build -f Dockerfile makes}
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt: &confined
+    - no-new-privileges:true
+    - seccomp=./apps/locus/keeper/seccomp/container.json
+  ipc: none
+  # At 1 the kernel writes no core, and gives none to a collector, which at 0
+  # it still does. What is started here has a key or a session in its memory.
+  ulimits: &ulimits
+    core:
+      soft: 1
+      hard: 1
+  logging: &logging
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
 
 services:
-  cyfr:
-    container_name: cyfr
-    image: ghcr.io/cyfrworks/cyfr:latest
-    expose:
-      - "${CYFR_PORT:-4000}"
-      # The proxy listener, reached by caddy and tailscale over the edge
-      # network; published only with CYFR_BROWSER=proxy, by cyfr itself
-      # (the header says how).
-      - "${CYFR_PROXY_PORT:-4001}"
-      # The host API, reached by Locus's runtime over the locus network;
-      # never published.
-      - "${CYFR_HOST_API_PORT:-4300}"
-    ports:
-      # The loopback listener, published on the host's loopback alone: the
-      # Codex CLI and an SSH tunnel reach
-      # http://127.0.0.1:${CYFR_PORT:-4000}, and nothing off this machine
-      # does.
-      - "127.0.0.1:${CYFR_PORT:-4000}:${CYFR_PORT:-4000}"
-    volumes:
-      - ./data:/app/data
-      - ./aqua:/app/seed/aqua
-      - link-socket:/run/cyfr-link
-      # The seed bundle is baked into the image. To serve a custom bundle,
-      # mount one over the image's copy:
-      #   - ./my-bundle:/app/seed/entries:ro
-    env_file:
-      - .env
-    # Every access setting (CYFR_BROWSER, CYFR_HOST, CYFR_PUBLIC_URL,
-    # CYFR_TAILNET_NODE_ID, CYFR_PROXY_PUBLISH, CYFR_PORT, CYFR_LINK)
-    # reaches cyfr from .env through env_file alone: `cyfr` refuses to
-    # start a stack whose configuration assigns one here.
+  cyfrd:
+    <<: *program
+    user: "10001:10001"
+    # The one variable it reads: `cyfr restore` sets it, and a home that has
+    # it does not open. Everything else is in its description.
     environment:
-      # The private hosts outbound calls may reach; Locus is one.
-      - CYFR_PRIVATE_EGRESS_TARGETS=${CYFR_PRIVATE_EGRESS_TARGETS:-locus}
-      # Where cyfr reaches Locus's backends role. Stdio MCP servers need
-      # this and CYFR_LOCUS_BACKENDS_KEY, which cyfr reads from .env
-      # (env_file above). The builds role answers beside it, at the same
-      # host on its own port, whenever .env sets CYFR_LOCUS_BUILDS_KEY.
-      - CYFR_LOCUS_BACKENDS_URL=${CYFR_LOCUS_BACKENDS_URL:-http://locus:4101}
-      # The runtime cyfr dispatches runs to, and where it listens for the
-      # runtime's host calls: cyfr's own address on the locus network
-      # (below), so the host API is reachable from that network alone, and
-      # serves there only calls signed with a runtime worker's key.
-      # CYFR_LOCUS_RUNTIME_ROOT, the root the runtime's key derives from,
-      # comes from .env.
-      - CYFR_LOCUS_RUNTIME_WORKERS=${CYFR_LOCUS_RUNTIME_WORKERS:-wrk_locus=http://locus:4200}
-      - CYFR_HOST_API_BIND=172.16.231.2
-      - CYFR_HOST_API_PORT=${CYFR_HOST_API_PORT:-4300}
-      # The loopback listener binds cyfr's own fixed address on the default
-      # network (below), which Docker publishes on the host's loopback port
-      # and no other container joins, so only this machine reaches it. A
-      # release refuses a bind that is not a loopback address unless the
-      # process environment asserts this; the assertion comes from this
-      # file alone, and a .env that sets it is refused.
-      - CYFR_BIND_ADDRESS=172.16.230.2
-      - CYFR_LOCAL_INGRESS_ASSERTED=true
-      # The proxy listener, served with a browser address alone, binds
-      # cyfr's fixed address on the edge network, where caddy and tailscale
-      # reach it; it trusts forwarded headers from those two addresses
-      # alone. With proxy, cyfr's own compose file moves it to the default
-      # network's address and takes the trust from .env alone.
-      - CYFR_PROXY_BIND_ADDRESS=172.16.234.2
-      - CYFR_TRUSTED_PROXY_CIDRS=${CYFR_TRUSTED_PROXY_CIDRS:-172.16.234.3,172.16.234.4}
-      # The tunnel listener, served while the link is on: a Unix socket in
-      # the link-socket volume, which only the link service also mounts,
-      # as the one user both run as. This file alone names it, as it alone
-      # names the loopback listener's address; a .env that sets it
-      # otherwise is refused.
-      - CYFR_LINK_SOCKET=/run/cyfr-link/endpoint.sock
+      - CYFR_RESTORE_INCOMPLETE=${CYFR_RESTORE_INCOMPLETE:-}
+    volumes:
+      - ./data/home:/srv/cyfr/home
+      - ./data/run:/run/cyfr
+      - edge-socket:/run/cyfr-edge
+      - link-socket:/run/cyfr-link
+    # What its Locus calls back is bound to its address on their network
+    # (data/home/home.json), so that no other network has it.
     networks:
-      # A fixed address, the one CYFR_BIND_ADDRESS names: outside the
-      # network's ip_range, so no container started first can take it. The
-      # network is cyfr's gateway (gw_priority), so Docker maps the
-      # published loopback port to this address whatever other networks
-      # cyfr joins and in whatever order they came up (the network is
-      # dual-stack for the same reason, see `networks`); without that, an
-      # IPv6-enabled island network takes the mapping, and the port
-      # answers nothing (tests/compose-proof/run.sh --case bind holds it).
       default:
-        ipv4_address: 172.16.230.2
+        ipv4_address: ${CYFR_NET:-172.16.241}.130
         gw_priority: 1
-      # A fixed address, the one CYFR_PROXY_BIND_ADDRESS names, outside the
-      # network's ip_range. No gw_priority: the default network keeps the
-      # published port.
-      edge:
-        ipv4_address: 172.16.234.2
-      # A fixed address, the one CYFR_HOST_API_BIND names: outside the
-      # network's ip_range, so no container started first can take it.
       locus:
-        ipv4_address: 172.16.231.2
+        ipv4_address: ${CYFR_NET:-172.16.241}.2
+    # The home waits for its teller by itself, and says so when none comes.
+    depends_on:
+      - teller
     restart: unless-stopped
-    # A core limit of 1, for the reason the locus service's says: cyfr's
-    # memory holds the decrypted credentials and every signed-in session.
-    ulimits:
-      core:
-        soft: 1
-        hard: 1
-    # The endpoints drain connections for up to 30s on shutdown; compose's
-    # default 10s grace would SIGKILL mid-drain.
+    # Its close takes 30 seconds at the most.
     stop_grace_period: 40s
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
     deploy:
       resources:
         limits:
           memory: 2G
-          # The control plane's own share of the host: reagents run in
-          # Locus, under the runtime's bounds.
-          cpus: "${CYFR_CPU_LIMIT:-4}"
-    # Healthcheck: inherited from the image (Dockerfile HEALTHCHECK) so the
-    # port and the probed path have one author.
-    # The stack's container profile (the header says it).
-    security_opt:
-      - seccomp=./container.seccomp.json
 
-  # The one Locus: the image's entrypoint, cyfr-locus serving every role
-  # whose key this environment holds (Dockerfile.locus). Pulled as
-  # published; a source checkout builds it with `docker compose build
-  # locus`.
-  locus:
-    container_name: cyfr-locus
-    image: ghcr.io/cyfrworks/cyfr-locus:latest
-    build:
-      context: .
-      dockerfile: Dockerfile.locus
-    # docker-init is PID 1 and forwards stop signals to cyfr-locus, the
-    # child subreaper of every role process and every build, runner and
-    # backend: an orphaned process is reparented to it, not to docker-init,
-    # and retired with its uid.
-    init: true
-    # cyfr-locus refuses to start with any capability other than these: it
-    # starts each role process and each build, runner or backend under
-    # their own uids and signals their processes. Every process it starts
-    # runs with none.
-    cap_drop:
-      - ALL
-    cap_add:
-      - SETUID
-      - SETGID
-      - KILL
-    # A person's VM, on a machine that can run one: the KVM device its VMM
-    # holds and the tun device of its card, at the paths .env names, which
-    # `cyfr up` and each `cyfr update` write from what the machine has.
-    # Where it has neither, /dev/null stands at both paths, which the keeper
-    # reads as no device: each person's work runs in its own space, and the
-    # keeper's start line says why.
-    devices:
-      - ${CYFR_LOCUS_KVM:-/dev/null}:/dev/kvm
-      - ${CYFR_LOCUS_TUN:-/dev/null}:/dev/net/tun
-    # no-new-privileges:true: no process in the container gains a privilege
-    # by executing a setuid or file-capability binary.
-    # writable-cgroups=true (Docker Engine 28 or later, on a cgroup v2 host)
-    # mounts the container's own cgroup writable, which adds no capability:
-    # cyfr-locus makes the pool's groups there: every build, runner and
-    # backend in one memory bound for all of Locus's work, each role's at
-    # its processors (below), and each a group of its own inside it,
-    # bounded by its kind: a build at 1 GiB, a runner and a session at half
-    # of that one bound, never under 416 MiB and 384 MiB, and a person's
-    # machine at the most it may grow to (Prima.LocusPool).
-    # Without the option nothing runs unbounded and nothing runs:
-    # cyfr-locus refuses to start, since no role's group can be made, and
-    # the container restart-loops.
-    # seccomp=./keeper.seccomp.json: cyfr-locus clones each role process
-    # and every build, runner and backend into a space of its own, a user,
-    # network, IPC, pid, mount and cgroup namespace with files of its own,
-    # which the space's first process mounts in its own mount namespace.
-    # Docker's default seccomp profile denies a clone that makes a
-    # namespace and every mount, so Locus runs under keeper.seccomp.json,
-    # shipped beside this file (the image's /etc/cyfr/keeper.json):
-    # Docker's default with those clones and the space's mounts allowed,
-    # unshare, setns and socketcall denied, socket's and socketpair's domain
-    # and personality's persona compared by their low 32 bits, so a domain
-    # whose low 32 bits are AF_VSOCK's is AF_VSOCK to the profile, as it is
-    # to the kernel, and every 32-bit and x32 call killed: no 32-bit program
-    # runs in Locus.
-    # apparmor: on a host with AppArmor, the container runs under the
-    # profile .env's CYFR_LOCUS_APPARMOR names, cyfr-locus- and 12 hex
-    # digits of its content's hash, which cyfr carries and `cyfr up` and
-    # `update` write there and load (`cyfr apparmor-profile` prints it);
-    # unset, it names no profile, which Docker refuses: Docker's default
-    # with the user namespace allowed, the space's mounts under its new root
-    # allowed and no other mount. A host without AppArmor, Docker Desktop
-    # among them, ignores the option. systempaths=unconfined: a /proc that
-    # Docker has masked lets no space mount its own, so the container's
-    # system paths are unmasked; on a host with AppArmor the profile denies
-    # them again, and on one without, the keeper alone, never a space, may
-    # write /proc/sys. The keeper proves at its boot that it runs under its
-    # image's profile name, enforced, or that the host has no AppArmor. The
-    # host must allow unprivileged user namespaces:
-    # user.max_user_namespaces above 0. Without any of these cyfr-locus
-    # refuses to start, naming what to check, and the container
-    # restart-loops.
-    security_opt:
-      - no-new-privileges:true
-      - writable-cgroups=true
-      - seccomp=./keeper.seccomp.json
-      - apparmor=${CYFR_LOCUS_APPARMOR:-cyfr-locus-unset}
-      - systempaths=unconfined
-    # Locus holds no tenant state: the root is read-only, the tmpfs mounts
-    # and the kept homes below are its only writable surfaces, and
-    # cyfr-locus refuses to start if any other location is writable by a
-    # role's or a pool's uid. `ipc: none` leaves /dev/shm unmounted.
-    read_only: true
-    ipc: none
-    restart: unless-stopped
-    # A core limit of 1, soft and hard, for every process in the container,
-    # the health probe and anything `docker exec` starts among them: at 1 the
-    # kernel writes no core file, and pipes nothing to the host's core
-    # collector where the host's kernel.core_pattern is a pipe (Ubuntu's
-    # apport, systemd-coredump), which at 0 is given a crashing process's
-    # whole memory. cyfr-locus and the guard set the same limit first at
-    # their start, and refuse to start where the container's hard core
-    # limit is 0, which cannot be raised to 1: set by these ulimits, the
-    # engine's default-ulimits (daemon.json) or LimitCORE in its own unit.
-    # No core limit keeps the memory from a host whose kernel.core_pattern
-    # names a socket (@): cyfr-locus warns of one at its start, and a pipe
-    # or file form of the host's pattern keeps it from the collector.
-    ulimits:
-      core:
-        soft: 1
-        hard: 1
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-    # Locus's settings from .env.locus, one file for every role. Locus
-    # never sees the rest of .env: not the keyring, not the database, not
-    # the runtime's root, and each role process sees its own variables
-    # alone (LOCUS_<ROLE>_*), which the keeper hands it; a role refuses to
-    # start with any control-plane variable in its environment.
-    env_file:
-      - path: .env.locus
-        required: false
-    environment:
-      # The three keys, each a role's: a role starts when its key is set
-      # and is off when it is empty. Each is 32 random bytes as 64
-      # hexadecimal digits. The runtime's is the worker key CYFR derives
-      # for LOCUS_RUNTIME_SERVICE_ID from CYFR_LOCUS_RUNTIME_ROOT; the
-      # builds and backends keys are the values cyfr reads as
-      # CYFR_LOCUS_BUILDS_KEY and CYFR_LOCUS_BACKENDS_KEY, which `cyfr up`
-      # mints. A key of another form refuses that role's start, and its
-      # process restart-loops alone.
-      - LOCUS_RUNTIME_KEY=${LOCUS_RUNTIME_KEY:-}
-      - LOCUS_BUILDS_KEY=${CYFR_LOCUS_BUILDS_KEY:-}
-      - LOCUS_BACKENDS_KEY=${CYFR_LOCUS_BACKENDS_KEY:-}
-      # The runtime's id, cyfr's host API it reaches over its route, and
-      # its listener, which the guard forwards its port to.
-      - LOCUS_RUNTIME_SERVICE_ID=${LOCUS_RUNTIME_SERVICE_ID:-wrk_locus}
-      - LOCUS_RUNTIME_HOST_API_URL=${LOCUS_RUNTIME_HOST_API_URL:-http://cyfr:${CYFR_HOST_API_PORT:-4300}}
-      - LOCUS_RUNTIME_BIND=0.0.0.0
-      - LOCUS_RUNTIME_PORT=4200
-      # The pool, the one definition of its defaults: all of Locus's work
-      # shares one memory bound, the machine's memory less the reserve kept
-      # for CYFR itself beside it (2304 MiB, which holds about 1.7 GiB at its
-      # peak, the screen's app included), less the services' share
-      # (800 MiB); the services sit outside it (Prima.LocusPool,
-      # configuration-guide.md). Each role's processors are split between
-      # its service and its work, neither lending to the other; the
-      # backends' have no bound. Each runner's processors, of the runtime's
-      # work, are the keeper's, whose default is one (Prima.LocusPool): it
-      # refuses more than the machine or that work holds. The runners at
-      # once are as many as the pool's memory admits, each under one of the
-      # image's 96 pooled uids (Prima.LocusRoles).
-      - LOCUS_CORE_RESERVE_BYTES=${LOCUS_CORE_RESERVE_BYTES:-2415919104}
-      - LOCUS_SERVICE_BYTES=${LOCUS_SERVICE_BYTES:-838860800}
-      - LOCUS_RUNTIME_CPU_LIMIT=${LOCUS_RUNTIME_CPU_LIMIT:-4}
-      - LOCUS_BUILDS_CPU_LIMIT=${LOCUS_BUILDS_CPU_LIMIT:-2}
-      - LOCUS_RUNTIME_RUNNER_PROCESSORS=${LOCUS_RUNTIME_RUNNER_PROCESSORS:-}
-    # Only cyfr reaches Locus: it shares the network namespace of its
-    # guard, which sits on the locus network, which cyfr also joins; caddy
-    # and tailscale never see a role's port. Each role process listens in
-    # a space of its own, which the guard forwards the role's port to from
-    # the network alone. The network is not `internal`: cargo and npm need
-    # crates.io and the registry, and a program its upstream API. What a
-    # role process, a build or a session reaches out to is its route's
-    # rules (the guard's): public hosts, or the hosts a program's row named
-    # at its start, and the private hosts CYFR_PRIVATE_EGRESS_TARGETS
-    # names; the runtime's role process cyfr's host API and every private
-    # address besides, and its runners nothing but their relays; nothing
-    # link-local, no metadata address, not the control plane and no other
-    # space. Locus starts only once the guard is healthy, which it is only
-    # with every rule installed; a guard that restarts takes a fresh
-    # namespace, and the keeper, which loses its control, ends every role,
-    # spawn and person's VM, waits, within the keeper's bound
-    # (guardSuccessorTimeout), for the guard's successor to answer on the
-    # control socket, and ends: Docker's restart of this container then
-    # joins the successor's namespace.
-    network_mode: service:locus-guard
-    depends_on:
-      locus-guard:
-        condition: service_healthy
-    # These tmpfs mounts are the only writable surfaces under the
-    # read-only root but the kept homes, so no role or spawn has a shared
-    # /tmp, /var/tmp or /dev/shm. Each role's spawns' homes, a mount of the
-    # role's own: each spawn's uid creates its own 0700 home there holding
-    # its temporary files (a build's sources, Cargo home, npm cache and
-    # target, a runner's files, a program's npx cache); mode 1733 lets
-    # it create one without listing the others, and spawns run from there,
-    # so it allows exec. What a spawn writes to its home counts against its
-    # memory bound, and the mount's size bounds what all of a role's spawns
-    # write. /run/locus is root's, 0711, holding each role's run folder, a
-    # tmpfs of the role's own uid, 0700, which the keeper takes as the
-    # role's: its temporary files and the socket its spawns'
-    # relays attach to, bounded apart so no role fills another's, and no
-    # role reaches another's.
-    tmpfs:
-      - /var/lib/locus/homes/runtime:mode=1733,exec,size=256m
-      - /var/lib/locus/homes/builds:mode=1733,exec,size=2g
-      - /var/lib/locus/homes/backends:mode=1733,exec,size=2g
-      - /run/locus:mode=0711,size=1m
-      - /run/locus/runtime:uid=10011,gid=10011,mode=0700,size=16m
-      - /run/locus/builds:uid=10012,gid=10012,mode=0700,size=16m
-      - /run/locus/backends:uid=10013,gid=10013,mode=0700,size=16m
-    # Kept homes: a program's home that outlives its process, one 0700
-    # folder per login entry on its person's disk, under the disk's one uid,
-    # which the keeper alone finds, lists and draws. The volume is the homes' whole disk and their
-    # only bound beside a row's own home_max_bytes; it is never under data/,
-    # and every snapshot `cyfr backup` and `cyfr update` take holds it whole. The image makes its root root's and the
-    # locus group's, 1773, which a new volume takes; no role mounts it or
-    # is of that group. The guard's control, read-only here: its folder is
-    # root's own, 0700, so in this container the keeper alone reaches it.
-    # The machines' device and each machine's sockets, the `guest` volume
-    # below, the keeper's alone: no role mounts it.
+  # Once it has read a key it ends when no job was under way for a minute,
+  # and what it held in memory with it. That is an end like any other, exit
+  # 0, and it is started again cold.
+  teller:
+    <<: *program
+    user: "10002:10001"
+    entrypoint: ["/usr/local/bin/cyfr-teller"]
+    command: ["--dir", "/srv/cyfr/teller", "--socket", "/run/cyfr/teller.sock", "--home-uid", "10001"]
     volumes:
-      - homes:/var/lib/locus/kept
-      - guard-control:/run/cyfr-guard-control:ro
-      - guest:/var/lib/locus/guest
-    # Shutdown ends every role: running attempts close or are reported and
-    # every backend is retired; compose's default 10s grace would SIGKILL
-    # mid-report.
-    stop_grace_period: 40s
-    # Healthcheck: the image's (Dockerfile.locus HEALTHCHECK,
-    # apps/locus/health.sh), which probes each role whose key is set at its
-    # port, each at its wire's version.
+      - ./data/teller:/srv/cyfr/teller
+      - ./data/run:/run/cyfr
+    networks:
+      - teller
+    restart: always
+    stop_grace_period: 10s
+    # The two are one number: nothing of its memory goes to a disk's swap. It
+    # is what all of a home's sessions and requests take at once, where nobody
+    # reads or takes any of it (crates/sanctum/tests/live/crowd.rs).
+    mem_limit: 128m
+    memswap_limit: 128m
 
-  # Locus's egress guard: the Locus image running `cyfr-locus
-  # guard-control` (apps/locus/keeper/guard) in the network namespace locus
-  # shares, holding NET_ADMIN and no other capability. It carries Locus's
-  # service name as an alias, so cyfr's URLs for each role resolve to the
-  # namespace the roles listen in. Its health is the ready file the guard
-  # writes only once every rule is installed and its control listens, re-checked against the rules
-  # in place; a guard whose rules failed never turns healthy, so Locus
-  # never starts. It runs no role and holds no key.
+  # Whose network Locus is in: each role's, each build's and each program's
+  # one way out of its space, by rules it installs before it is healthy.
   locus-guard:
-    container_name: cyfr-locus-guard
-    image: ghcr.io/cyfrworks/cyfr-locus:latest
-    build:
-      context: .
-      dockerfile: Dockerfile.locus
-    # The roles' ports, which they are reached at in this namespace: Docker
-    # takes a port's exposure from the namespace's owner alone.
+    profiles: ["locus"]
+    image: ${CYFR_LOCUS_IMAGE:-ghcr.io/cyfrworks/cyfr-locus:latest}
+    # The roles' ports, in the network that they share.
     expose:
       - "4100"
       - "4101"
@@ -442,35 +123,26 @@ services:
       - ALL
     cap_add:
       - NET_ADMIN
-    # The tun device a person's VM's route needs, as the locus service is
-    # given it: /dev/null where the machine has none.
+    # The tun device the way out of a person's own computer needs, or
+    # /dev/null where the machine has none.
     devices:
       - ${CYFR_LOCUS_TUN:-/dev/null}:/dev/net/tun
-    security_opt:
-      - no-new-privileges:true
-      - seccomp=./container.seccomp.json
+    security_opt: *confined
     read_only: true
     ipc: none
-    # A route forwards a space's packets, and every refusal is answered at
-    # once: the guard refuses to start in a namespace without these.
+    # It forwards a space's packets, and answers what it refuses at once.
     sysctls:
       net.ipv4.ip_forward: "1"
       net.ipv4.icmp_ratelimit: "0"
-    # The ready file's tmpfs, the guard's only writable surface beside its
-    # control's volume.
     tmpfs:
       - /run/cyfr-guard:mode=0755,size=1m
+    # What no role may reach is CYFR at the one address; what the runtime
+    # alone may is CYFR at the other, where its runners call it back.
     environment:
-      # cyfr's fixed address on the default network; the private hosts the
-      # deployment names, the one exception to the private ranges; the
-      # control's socket, on the `guard-control` volume, the one other place
-      # the guard writes: each route, made before its space starts; and
-      # cyfr's host API, its fixed address on the locus network and its
-      # port, which the runtime's role process alone reaches.
-      - CYFR_GUARD_CONTROL_PLANE=172.16.230.2
+      - CYFR_GUARD_CONTROL_PLANE=${CYFR_NET:-172.16.241}.130
       - CYFR_PRIVATE_EGRESS_TARGETS=${CYFR_PRIVATE_EGRESS_TARGETS:-locus}
       - CYFR_GUARD_CONTROL=/run/cyfr-guard-control/guard.sock
-      - CYFR_GUARD_HOST_API=172.16.231.2:${CYFR_HOST_API_PORT:-4300}
+      - CYFR_GUARD_HOST_API=${CYFR_NET:-172.16.241}.2:4300
     volumes:
       - guard-control:/run/cyfr-guard-control
     networks:
@@ -484,146 +156,146 @@ services:
       start_period: 5s
       retries: 3
     restart: unless-stopped
-    # A core limit of 1, for the reason the locus service's says: the
-    # guard's memory holds every routed space's names and routes.
-    ulimits:
-      core:
-        soft: 1
-        hard: 1
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-    # Its memory grows with the spaces it routes, and a guard ended for
-    # memory ends every routed session on the machine. Measured with a
-    # person's VM each: a peak of 18.0 MiB with none and 30.6 MiB with 25,
-    # about 0.5 MiB a VM, so 256 MiB holds (256 - 18) / 0.5, about 470.
+    ulimits: *ulimits
+    logging: *logging
     deploy:
       resources:
         limits:
           memory: 256M
 
-  # The link service: cyfr-link, from the cyfr image, as its app user. It
-  # reads its own settings alone, never the whole .env: the tunnel key
-  # CYFR_LINK_KEY, the key to cyfr's control channel CYFR_LINK_SECRET and
-  # the port the private address carries. The relay region it first chose
-  # is its own, kept in link-state, so every later start, a restart by
-  # Docker, a new container or a new image, runs on it and the link stays
-  # the same.
+  # Each role whose key is set starts, under a user of its own and in a space
+  # of its own; one whose key is empty is off. No role has anything of the
+  # home's but its own key. What each option is for is in the comments of
+  # the image's own Dockerfile.locus and of apps/locus.
+  locus:
+    profiles: ["locus"]
+    image: ${CYFR_LOCUS_IMAGE:-ghcr.io/cyfrworks/cyfr-locus:latest}
+    init: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - KILL
+    # What a person's own computer runs through, by the paths .env names, or
+    # /dev/null where the machine has none.
+    devices:
+      - ${CYFR_LOCUS_KVM:-/dev/null}:/dev/kvm
+      - ${CYFR_LOCUS_TUN:-/dev/null}:/dev/net/tun
+    security_opt:
+      - no-new-privileges:true
+      - writable-cgroups=true
+      - seccomp=./apps/locus/keeper/seccomp/keeper.json
+      - apparmor=${CYFR_LOCUS_APPARMOR:-cyfr-locus-unset}
+      - systempaths=unconfined
+    read_only: true
+    ipc: none
+    env_file:
+      - path: .env.locus
+        required: false
+    environment:
+      - LOCUS_RUNTIME_KEY=${LOCUS_RUNTIME_KEY:-}
+      - LOCUS_BUILDS_KEY=${CYFR_LOCUS_BUILDS_KEY:-}
+      - LOCUS_BACKENDS_KEY=${CYFR_LOCUS_BACKENDS_KEY:-}
+      - LOCUS_RUNTIME_SERVICE_ID=${LOCUS_RUNTIME_SERVICE_ID:-wrk_locus}
+      - LOCUS_RUNTIME_HOST_API_URL=http://${CYFR_NET:-172.16.241}.2:4300
+      - LOCUS_RUNTIME_BIND=0.0.0.0
+      - LOCUS_RUNTIME_PORT=4200
+      - LOCUS_CORE_RESERVE_BYTES=${LOCUS_CORE_RESERVE_BYTES:-2415919104}
+      - LOCUS_SERVICE_BYTES=${LOCUS_SERVICE_BYTES:-838860800}
+      - LOCUS_RUNTIME_CPU_LIMIT=${LOCUS_RUNTIME_CPU_LIMIT:-4}
+      - LOCUS_BUILDS_CPU_LIMIT=${LOCUS_BUILDS_CPU_LIMIT:-2}
+      - LOCUS_RUNTIME_RUNNER_PROCESSORS=${LOCUS_RUNTIME_RUNNER_PROCESSORS:-}
+    network_mode: service:locus-guard
+    depends_on:
+      locus-guard:
+        condition: service_healthy
+    tmpfs:
+      - /var/lib/locus/homes/runtime:mode=1733,exec,size=256m
+      - /var/lib/locus/homes/builds:mode=1733,exec,size=2g
+      - /var/lib/locus/homes/backends:mode=1733,exec,size=2g
+      - /run/locus:mode=0711,size=1m
+      - /run/locus/runtime:uid=10011,gid=10011,mode=0700,size=16m
+      - /run/locus/builds:uid=10012,gid=10012,mode=0700,size=16m
+      - /run/locus/backends:uid=10013,gid=10013,mode=0700,size=16m
+    # The folders programs keep are the one thing of it that a snapshot has.
+    volumes:
+      - homes:/var/lib/locus/kept
+      - guard-control:/run/cyfr-guard-control:ro
+      - guest:/var/lib/locus/guest
+    restart: unless-stopped
+    stop_grace_period: 40s
+    ulimits: *ulimits
+    logging: *logging
+
+  # It holds the tunnel's key and no data, and admits nobody by itself: it
+  # passes on to CYFR, by the socket the two share, who asks. Its user is
+  # neither of the programs', in the group that socket is open to.
   link:
+    <<: *program
     profiles: ["link"]
-    container_name: cyfr-link
-    image: ghcr.io/cyfrworks/cyfr:latest
-    user: app
+    user: "10003:10001"
     entrypoint: ["/usr/local/bin/cyfr-link"]
+    command: []
     environment:
       - CYFR_LINK_KEY=${CYFR_LINK_KEY:-}
       - CYFR_LINK_SECRET=${CYFR_LINK_SECRET:-}
       - CYFR_PORT=${CYFR_PORT:-4000}
       - CYFR_LINK_SOCKET=/run/cyfr-link/endpoint.sock
-      # An admitted installation is told the public address and port the
-      # relay's STUN sees, never this container's own interface addresses,
-      # which on Docker's bridge network no other machine can use. This
-      # line alone decides it: false would tell them too.
+      # An installation is told the address the relay sees, never a
+      # container's own.
       - TS_DEBUG_OMIT_LOCAL_ADDRS=true
     volumes:
       - link-socket:/run/cyfr-link
       - link-state:/var/lib/cyfr-link
     networks:
       - link
-    # The image's health check asks cyfr's loopback listener, which this
-    # container does not serve; a link that stops serving exits and is
-    # restarted.
-    healthcheck:
-      disable: true
-    read_only: true
     tmpfs:
       - /tmp:mode=1777,size=16m
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-      - seccomp=./container.seccomp.json
     restart: unless-stopped
-    # A core limit of 1, for the reason the locus service's says: the link
-    # service's memory holds the tunnel key and the control channel's key.
-    ulimits:
-      core:
-        soft: 1
-        hard: 1
     stop_grace_period: 10s
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
     deploy:
       resources:
         limits:
           memory: 256M
 
+  # The home answers at its socket to the machine's own user and to itself,
+  # so that both proxies are user 0, in the home's group and with no right a
+  # root has: what they may open is what that group may.
   caddy:
     profiles: ["domain"]
-    # Pinned by digest, the tag kept for the reader: the release's manifest
-    # carries this digest, and `cyfr update` rewrites the line to it.
     image: caddy:2.11-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    user: "0:10001"
     ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"   # HTTP/3
+      - "${CYFR_HTTP_PORT:-80}:80"
+      - "${CYFR_HTTPS_PORT:-443}:443"
+      - "${CYFR_HTTPS_PORT:-443}:443/udp"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - edge-socket:/run/cyfr-edge
       - caddy_data:/data
       - caddy_config:/config
     environment:
       - CYFR_HOST=${CYFR_HOST:-localhost}
-      # The port the Caddyfile proxies to: cyfr's proxy listener, with its
-      # default.
-      - CYFR_PROXY_PORT=${CYFR_PROXY_PORT:-4001}
       - CADDY_ACME_EMAIL=${CADDY_ACME_EMAIL:-}
-    # The edge network alone, at the address cyfr trusts forwarded headers
-    # from; caddy never joins the default network, so it never reaches the
-    # loopback listener.
     networks:
-      edge:
-        ipv4_address: 172.16.234.3
-    # No capability but binding ports 80 and 443, which the caddy binary
-    # carries as a file capability and cannot exec without; no process
-    # gains a privilege by executing a setuid or file-capability binary
-    # beyond it.
+      - edge
     cap_drop:
       - ALL
     cap_add:
       - NET_BIND_SERVICE
-    security_opt:
-      - no-new-privileges:true
-      - seccomp=./container.seccomp.json
+    security_opt: *confined
     depends_on:
-      cyfr:
-        condition: service_healthy
+      - cyfrd
     restart: unless-stopped
-    # A core limit of 1, for the reason the locus service's says: Caddy's
-    # memory holds the TLS keys and every request it forwards, sign-ins
-    # among them.
-    ulimits:
-      core:
-        soft: 1
-        hard: 1
+    ulimits: *ulimits
     healthcheck:
-      # The running server's answer: caddy has no health endpoint, so this
-      # asks its admin API, on the container's own loopback, for the config
-      # it has loaded, which only a live caddy holding a config answers.
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
       interval: 30s
       timeout: 5s
       start_period: 10s
       retries: 3
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+    logging: *logging
     deploy:
       resources:
         limits:
@@ -631,142 +303,81 @@ services:
 
   tailscale:
     profiles: ["tailnet"]
-    # Pinned by digest, the tag kept for the reader. A passing real-tailnet
-    # run (tests/tailnet-real/run.sh) records the reference it verified in
-    # tests/tailnet-real/verified-image, and CI fails while no run has
-    # verified this line's reference or the record names another, a new
-    # digest under the same tag included.
     image: tailscale/tailscale:v1.106.4@sha256:f35eb2bb8142b452a8f3bd04b163406200c3a28cb11437b539efdec9bad23a9c
+    user: "0:10001"
     environment:
-      # No TUN device and no capability: tailscaled's own netstack.
       - TS_USERSPACE=true
-      # The machine's tailnet identity, kept in a volume of its own, which no
-      # snapshot holds. `cyfr access browser tailnet` joins it once.
       - TS_STATE_DIR=/var/lib/tailscale
       - TS_AUTH_ONCE=true
       - TS_ACCEPT_DNS=false
       - TS_SOCKS5_SERVER=:1055
       - TS_SOCKET=/var/run/tailscale/tailscaled.sock
-      # Serve's configuration, which `cyfr` alone writes: `{}`, serving
-      # nothing, until it has checked that this machine is the one .env
-      # names, and then the forward to cyfr's proxy listener.
+      # What Serve forwards: nothing, until `cyfr` has seen that this machine
+      # is the one .env names, and then CYFR's socket.
       - TS_SERVE_CONFIG=/serve/serve.json
     volumes:
       - tailscale_state:/var/lib/tailscale
-      # A directory, so containerboot sees the file change; cyfr's own
-      # mounts never reach it.
       - ./.cyfr/tailscale-serve:/serve:ro
-    # The device's own browser reaches the home's address through this
-    # sidecar, on the host's loopback only. The connection arrives through
-    # Serve's proxy ingress and carries no loopback-ingress authority.
-    # This is a general proxy on this machine's loopback for the device's
-    # own browser; a program on this machine can reach through it whatever
-    # the sidecar can reach.
-    ports:
-      - "127.0.0.1:1055:1055"
-    # The edge network alone, at the address cyfr trusts forwarded headers
-    # from.
+      - edge-socket:/run/cyfr-edge
     networks:
-      edge:
-        ipv4_address: 172.16.234.4
-    # No capability: userspace networking needs no TUN device, and Serve
-    # listens inside tailscaled's own network stack.
+      - edge
     cap_drop:
       - ALL
-    security_opt:
-      - no-new-privileges:true
-      - seccomp=./container.seccomp.json
+    security_opt: *confined
+    depends_on:
+      - cyfrd
     restart: unless-stopped
-    # A core limit of 1, for the reason the locus service's says:
-    # tailscale's memory holds its node key and the traffic it carries.
-    ulimits:
-      core:
-        soft: 1
-        hard: 1
+    ulimits: *ulimits
     healthcheck:
       test: ["CMD", "tailscale", "status"]
       interval: 30s
       timeout: 5s
       start_period: 20s
       retries: 3
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+    logging: *logging
     deploy:
       resources:
         limits:
           memory: 256M
 
+# Whoever comes by the port `cyfr` publishes comes through that gateway, to a
+# listener of the home's for a proxy, since the container's own loopback cannot
+# be reached from here. The home still takes http://localhost:CYFR_PORT for an
+# address of this machine alone. Two things are a proxy listener's own: what a
+# program on this machine says in X-Forwarded-For is where its tries are counted,
+# and /api/health/metrics, which only a loopback listener has, is not served.
+#
+# The home's two addresses are fixed: its Locus calls it back at one, which
+# the guard lets the runtime reach, and is kept from the other, where this
+# machine alone reaches it, from the gateway. CYFR_NET is the network both are
+# of, which a second stack on one machine has another of.
 networks:
-  # cyfr's loopback listener and the host's published loopback port, and
-  # nothing else: no other service joins it, by name or by naming no
-  # network. Its subnet is fixed so cyfr can hold the fixed address its
-  # loopback listener binds (CYFR_BIND_ADDRESS), outside the pools Docker
-  # draws the other networks' subnets from by default, as the
-  # locus network's is (below); a container on it would take an
-  # address from its ip_range alone. Docker publishes 127.0.0.1:${CYFR_PORT:-4000} to that address
-  # (tests/compose-proof/run.sh --case bind holds it to that). The network
-  # is dual-stack, with the unique-local IPv6 subnet Docker assigns: Docker
-  # maps a published port to the container's address on an IPv6-enabled
-  # network ahead of an IPv4-only one, so a network cyfr joins that has
-  # IPv6 on (an island network an operator enables it on, or every network
-  # under a daemon that enables it by default) would otherwise take the
-  # mapping from this one; with IPv6 on here, cyfr's gw_priority decides.
+  # The home's own way out, and this machine's way in.
   default:
-    enable_ipv6: true
     ipam:
       config:
-        - subnet: 172.16.230.0/24
-          ip_range: 172.16.230.128/25
-  # cyfr's proxy listener and the two proxies that forward to it, caddy and
-  # tailscale, each at a fixed address outside the ip_range, the addresses
-  # cyfr trusts forwarded headers from. IPv4 alone, and no gw_priority, so
-  # the default network keeps the published loopback port.
-  edge:
-    ipam:
-      config:
-        - subnet: 172.16.234.0/24
-          ip_range: 172.16.234.128/25
-  # cyfr <-> locus-guard only, whose namespace locus shares (see the locus
-  # service): caddy and tailscale never see a role's port. The network is
-  # not `internal` (see the locus service), so the isolation is who is
-  # attached. Its subnet is fixed so cyfr can hold the fixed address its
-  # host API binds, the address the guard lets the runtime reach. It lies
-  # outside the pools Docker draws the other networks' subnets from by
-  # default (172.17.0.0/16 to 172.31.0.0/16, and 192.168.0.0/16), and the
-  # other containers on it take addresses from its ip_range alone.
+        - subnet: ${CYFR_NET:-172.16.241}.128/25
+          ip_range: ${CYFR_NET:-172.16.241}.192/26
+          gateway: ${CYFR_NET:-172.16.241}.129
+  # The home and its Locus.
   locus:
     ipam:
       config:
-        - subnet: 172.16.231.0/24
-          ip_range: 172.16.231.128/25
-  # The link service's own network, its one way to the relay; no other
-  # service joins it, and Docker picks its range.
+        - subnet: ${CYFR_NET:-172.16.241}.0/25
+          ip_range: ${CYFR_NET:-172.16.241}.64/26
+  # The teller's, which nobody else is on.
+  teller: {}
+  # Whoever is in front of the home, who reaches it by its socket alone.
+  edge: {}
   link: {}
 
 volumes:
-  # The tunnel listener's directory, mounted by cyfr and the link service
-  # alone (the Dockerfile gives it to app, mode 0700).
+  edge-socket:
   link-socket:
-  # The link service's own: the relay region it runs on, which it chose at
-  # its first start. Mounted by it alone (the Dockerfile gives the folder
-  # to app, mode 0700). A snapshot carries the region and a restore puts
-  # it back; its removal with no snapshot to restore chooses a region
-  # anew, and a new link.
   link-state:
-  homes:
-  # The machines' device: the image's programs as one read-only squashfs,
-  # which the keeper makes from its own root the first time it starts a
-  # person's machine under an image, named by the image's digest. A new
-  # release makes its own and removes the old; it holds nothing of a
-  # person's.
-  guest:
-  # The guard's control socket, which the guard alone writes; locus mounts
-  # it read-only. Nothing in it outlives the guard: a guard that starts
-  # removes a socket an earlier one left.
-  guard-control:
   caddy_data:
   caddy_config:
   tailscale_state:
+  homes:
+  guard-control:
+  guest:

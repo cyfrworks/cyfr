@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/cyfr/codex/internal/repotest"
 )
 
 // .env reads as compose's dotenv reads it: `export`, `:` as well as `=`,
@@ -66,7 +68,7 @@ func noEnv(string) (string, bool) { return "", false }
 func TestEnvWriterChangesOnlyTheHeadsKeys(t *testing.T) {
 	before := strings.Join([]string{
 		"# keep me",
-		"CYFR_SECRET_KEY_BASE=abc",
+		"CYFR_LOCUS_BACKENDS_KEY=abc",
 		"CYFR_BROWSER=domain",
 		`CYFR_HOST="home.example.com"`,
 		"CYFR_PORT='4000'",
@@ -79,7 +81,7 @@ func TestEnvWriterChangesOnlyTheHeadsKeys(t *testing.T) {
 	}, "\n")
 	want := strings.Join([]string{
 		"# keep me",
-		"CYFR_SECRET_KEY_BASE=abc",
+		"CYFR_LOCUS_BACKENDS_KEY=abc",
 		"CYFR_BROWSER=tailnet",
 		`CYFR_HOST=cyfr.tail1234.ts.net`,
 		"CYFR_PORT='4000'",
@@ -129,8 +131,8 @@ func TestComposeSettingsInEnvAreRefused(t *testing.T) {
 	for _, line := range []string{"COMPOSE_PROFILES=domain,tailnet", "COMPOSE_PROFILES: domain", "  export COMPOSE_FILE = x.yml\nCOMPOSE_PROFILES=domain", "COMPOSE_PROJECT_NAME"} {
 		dir := filepath.Join(t.TempDir(), "home")
 		os.Mkdir(dir, 0o755)
-		writeFile(t, filepath.Join(dir, ".env"), append(withLink(repoFile(t, ".env.example")), []byte(line+"\n")...))
-		writeFile(t, filepath.Join(dir, "docker-compose.yml"), repoFile(t, "docker-compose.yml"))
+		writeFile(t, filepath.Join(dir, ".env"), append(withLink(repotest.File(t, ".env.example")), []byte(line+"\n")...))
+		writeFile(t, filepath.Join(dir, "docker-compose.yml"), repotest.File(t, "docker-compose.yml"))
 		fake := newFakeDocker(dir, nil)
 		e, err := Open(dir, fake)
 		if err != nil {

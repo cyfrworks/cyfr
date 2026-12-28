@@ -24,20 +24,16 @@
 # sorted by path from the checkout's root.
 # `build` writes it, as it stood when the build began, to cyfr-runner.stamp
 # beside the binary, so a source changed during the build leaves the pair
-# stale. stage-deps.sh builds a missing or stale pair before a test row,
-# through scripts/locus-bins.sh, which builds the runtime role's test build
-# beside it; the Go runtime's tests and the core's test helper refuse
-# one.
+# stale. scripts/locus-bins.sh builds a missing or stale pair with the runtime
+# role's test build beside it; the Go runtime's tests refuse one.
 #
 # Every cargo step is --locked to the committed Cargo.lock, under the Rust
 # release rust-toolchain.toml names, and builds into _build/runner (the
 # crate's .cargo/config.toml) unless CARGO_TARGET_DIR names another. The crate's tests read
-# the vector files under tests/fixtures. handoff's runner row
-# (scripts/stages.tsv) runs check; test.yml's runner-build job runs build,
-# and its runner job runs check and then the imports test and the memory
-# tests again on that job's pair (tests/libc_imports.rs, tests/support).
-# tests/runner-pair-test.sh holds pair's refusals, run by its own handoff
-# row and by the runner job.
+# the vector files under contracts/vectors. suites.yml's job locus-bins runs
+# build, and its job runner runs check and then the imports test and the memory
+# tests again on that job's pair (tests/libc_imports.rs, tests/support), and
+# tests/runner-pair-test.sh, which holds pair's refusals.
 #
 # Exit 0 when every step passed, cargo's status at the first that failed,
 # 1 for a pair missing or stale, 64 on usage, 69 without cargo, rustfmt,

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -19,19 +18,17 @@ import (
 	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/refusal"
+	"github.com/cyfr/codex/internal/repotest"
 	"github.com/cyfr/codex/internal/shell"
 )
 
 // invitationVector is the invitation at a CYFR's browser address that
-// tests/fixtures/invitation_qr.json holds, as the CYFR's page draws it
-// (Sanctum.Invitations' browser link): its text, that CYFR's address and
+// contracts/vectors/invitation_qr.json holds, as the CYFR's page draws it:
+// its text, that CYFR's address and
 // the code.
 func invitationVector(t *testing.T) (text, home, code string) {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "invitation_qr.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := repotest.Vector(t, "invitation_qr.json")
 	var v struct {
 		Codes []struct {
 			Link string `json:"link"`
@@ -469,7 +466,7 @@ func TestACYFRThatRefusedThisComputerIsAskedNothingMoreByItself(t *testing.T) {
 // notListed is the shell's error for a first hello the door of a CYFR
 // reached by its link refused, this computer never let in there
 // (shell.ErrNotOnDeviceList), in the CYFR's words for a person there on a
-// new computer (Prima.Refusal's link_refused).
+// new computer.
 func notListed() error {
 	return fmt.Errorf("%w (%w)", shell.ErrNotOnDeviceList, &refusal.Error{Class: "forbidden",
 		Message: "This installation of the CYFR app is not on this CYFR's device list. A device already in can allow it under Devices, or a person on this CYFR's own machine."})

@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! `cards.changes`: what a canvas draws of the thread it is open on, whole at
-//! each reading (`tests/fixtures/cards_stream.json`).
+//! each reading (`contracts/vectors/cards_stream.json`).
 //!
 //! Of a Daily thread it is the cards of every day up to its own, and how each
 //! workspace stands. A card that was dismissed, or is inside one that was, is

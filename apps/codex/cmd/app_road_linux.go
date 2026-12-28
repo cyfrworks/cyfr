@@ -27,7 +27,7 @@ func systemAppRoad() appRoad { return &serviceRoad{} }
 // one root command bounded by appReplaceWithin. dpkg puts back the files
 // of an install that fails while it unpacks; one ended part way leaves
 // dpkg interrupted, and apt refuses every install, saying so, until an
-// administrator runs dpkg --configure -a (the README's update section).
+// administrator runs dpkg --configure -a.
 type debRoad struct{}
 
 func (debRoad) fetch(ctx context.Context, out io.Writer, _, target string) (*staged, error) {

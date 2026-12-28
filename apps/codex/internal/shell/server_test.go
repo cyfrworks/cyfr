@@ -165,7 +165,7 @@ func TestPages_RunOnlyTheHashedScripts(t *testing.T) {
 			t.Errorf("%s: the style is not the hashed one", name)
 		}
 		csp := c.page.Header().Get("Content-Security-Policy")
-		if !strings.Contains(csp, "script-src "+hash(printScript)+" "+hash(copyScript)+" "+hash(closeScript)+" "+hash(nowScript)+" "+hash(oneScript)+" "+hash(keepScript)+" "+hash(unlockScript)+" "+hash(signingScript)+" "+hash(termsScript)+";") {
+		if !strings.Contains(csp, "script-src "+hash(printScript)+" "+hash(copyScript)+" "+hash(closeScript)+" "+hash(nowScript)+" "+hash(keepScript)+" "+hash(unlockScript)+" "+hash(signingScript)+" "+hash(termsScript)+";") {
 			t.Errorf("%s: the policy %s", name, csp)
 		}
 	}
@@ -718,8 +718,8 @@ func TestServer_APlainReadShowsNoConfirmation(t *testing.T) {
 // names its reference: a plain read, a read naming none and one naming
 // another are shown neither, and the request stays drawn for its own.
 func TestServer_APlainReadShowsNoPasskeyRequest(t *testing.T) {
-	_, b, _, _, key := passkeyAsked(t)
-	code := approvalCode(waitingRef, key)
+	_, b, _ := deviceWaits(t)
+	code := account.ShortCode(waitingRef)
 	if drawn := body(b.do(http.MethodGet, "/passkey?ref="+waitingRef, "", nil)); !strings.Contains(drawn, code) || !strings.Contains(drawn, `value="`+waitingRef+`"`) {
 		t.Fatalf("the drawing request is not shown its passkey request:\n%s", drawn)
 	}

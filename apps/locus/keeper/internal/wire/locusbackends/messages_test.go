@@ -15,7 +15,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
 )
 
-// codecVectors is the part of tests/fixtures/locus_backends.json the
+// codecVectors is the part of contracts/vectors/locus_backends.json the
 // readers' and writers' tests read: every message's body and answers, the
 // invalid messages, the refusals and the capacity refusal. A section's
 // keys, header and seal are other tests', taken whole here.

@@ -325,7 +325,7 @@ func (s *Service) ask(run context.Context, epoch uint64, home string, from shell
 // that brought an invitation's link is told why that CYFR may not let this
 // computer in, never its request: a CYFR lets in any computer with an open
 // invitation, so it is starting again or takes no more people joining at
-// once (Sanctum.Link's bound), or its invitation is used, cancelled or
+// once, or its invitation is used, cancelled or
 // expired. The link's silence is the same for each, so the sentence says the
 // ones that pass first.
 // Any other press, a row's among them, whatever code its entry keeps, is

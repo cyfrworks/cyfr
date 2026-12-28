@@ -193,7 +193,7 @@ class Listings(unittest.TestCase):
 
     def test_the_runtime_role_is_the_keepers_own_executable_as_role_runtime_under_its_uid(self):
         uid, pooled = stack.SERVICE_UID, stack.POOL_FIRST
-        lines = (f"9|{uid},{uid},{uid},{uid}|0000000000000000|/app/erts-15.2/bin/beam.smp -- -root /app\n"
+        lines = (f"9|{uid},{uid},{uid},{uid}|0000000000000000|/usr/local/bin/cyfr-locus relay\n"
                  f"10|0,0,0,0|00000000000000e0|cyfr-locus serve --self-role runtime\n"
                  f"11|{pooled},{pooled},{pooled},{pooled}|0000000000000000|/usr/local/bin/cyfr-locus role runtime\n"
                  f"12|{uid},{uid},{uid},{uid}|0000000000000000|/usr/local/bin/cyfr-locus role runtime\n")

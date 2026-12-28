@@ -1,0 +1,325 @@
+# Emissary: the one communicator
+
+> **Path:** `crates/emissary` (`crates/emissary/src/chat/` for the chat gateway) · **Layer:** L3 surface · **Language:** Rust · **CI lane:** `kernel-fortress.yml` (`crates/bridges/*` in `fast-product.yml`)
+>
+> **Related:** [README](../README.md) · [Architecture](../ARCHITECTURE.md) · [Security](../SECURITY.md) · [Verification](../VERIFICATION.md) · [Contracts](contracts.md) · [Sanctum](sanctum.md) · [Teller](teller.md) · [Opus](opus.md) · [Canvas](canvas.md) · [Prism](prism.md) · [cyfr-host](cyfr-host.md)
+
+## 1. Purpose and non-goals
+
+Emissary implements every protocol through which anything outside `cyfrd` reaches a home. Every incoming request executes through the same catalog operations.
+
+**Owns**
+
+- The HTTP/JSON API and the `/sync` WebSocket.
+- Webhook transport, the OAuth callback, the device channel, and link control.
+- Static serving of Prism's browser host: the kernel document, the kernel script, and the application bundle.
+- The chat gateway: a single chat contract across all chat platforms.
+- Framing, size bounds, rate limits, and backpressure across all of these protocols.
+
+**Never owns**
+
+- **Authorization or domain decisions**, beyond checking that a frame is well-formed and a body is within bounds. Every effect passes through Gate admission and the owning domain's handler.
+- **Domain state.** Its sole database table stores chat platform transport offsets.
+- **Credentials or MAC keys.** Teller verifies signatures and attaches credentials; Emissary passes raw bytes.
+- **Listeners or TLS.** `cyfrd` binds sockets and hands over accepted connections ([cyfr-host.md](cyfr-host.md)).
+- **Platform-specific bridge code.** Each chat platform lives in its own crate under `crates/bridges/`.
+- **Any coupling to Aqua.** Emissary reaches Aqua just like any other domain—by operation and stream name.
+- **System cards.** `sanctum::cards` alone spawns, stores, formats, and settles each card; surfaces only relay and render them.
+- **A canvas route or canvas code.** The `canvas` family is served by name like every other; its assets travel over the HTTP door (§4.4).
+- **Code for a native client.** The native host runs the application bundle embedded in its own signed binary ([prism.md](prism.md) §2).
+
+## 2. Layer, language, binary, and dependency rules
+
+Emissary sits in the L3 surface layer inside `cyfrd`, isolated from Aqua, Teller, and individual chat bridge crates:
+
+| Property | Value |
+|---|---|
+| Layer | L3 surface |
+| Language | Rust |
+| Path | `crates/emissary`; chat gateway in `crates/emissary/src/chat/` |
+| Binary | Linked into `cyfrd` |
+| CI lane | `kernel-fortress.yml` (chat gateway included); `crates/bridges/*` run in `fast-product.yml` ([VERIFICATION.md](../VERIFICATION.md)) |
+| May depend on | `opus`, `sanctum`, `arca`, `prima` |
+| Must not depend on | **`aqua-core`**, **`aqua`**, **`aqua-memory`**, `canvas`, `compendium`, `cyfrd`, `teller`, `crates/bridges/*` |
+| Posture | `#![forbid(unsafe_code)]` |
+
+`cyfrd` builds the dispatch roster from the catalog with each domain's handlers type-erased behind it, and Emissary invokes them by name through `Gate::dispatch` so an Aqua or Canvas change never rebuilds Emissary. Entries reach it the same way: it calls nothing in Compendium. Each bridge depends on `prima` alone, and `cyfrd` passes the bridges to the gateway as `Box<dyn ChatBridge>`.
+
+## 3. Public contracts and owned state
+
+### 3.1 Entry
+
+`cyfrd` constructs Emissary with its fixed ports and chat bridges ([cyfr-host.md](cyfr-host.md) §4.6), then drives it through three async entry points:
+
+```rust
+use prima::task::{BoxFuture, Tasks};   // BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>
+
+use prima::{Ingress, AcceptedIngress};
+// Ingress: the shared classification (Loopback, Proxy, Tunnel, HomeSocket). Emissary matches on it and never makes one.
+// AcceptedIngress<C>: an accepted connection C with its ingress and peer. Sealed: only cyfr-host's accept loop
+// can construct it (cyfr-host.md §4.5), so Emissary can read where a request came in and cannot claim it.
+
+impl Emissary {
+    pub fn new(
+        sanctum: Arc<Sanctum>,
+        opus: Arc<Opus>,
+        bridges: Vec<Box<dyn ChatBridge>>,
+        tasks: Arc<dyn Tasks>,
+    ) -> Self;
+    pub async fn serve<C: AsyncConn>(&self, accepted: AcceptedIngress<C>);
+    pub async fn run_chat(&self);
+    pub async fn drain(&self, deadline: Instant);
+}
+```
+
+Emissary starts every task through `prima::task::Tasks` ([cyfr-host.md](cyfr-host.md) §4.3), never `cyfrd`'s `Scope`. Because `Emissary` is a concrete type, its async methods use plain `async fn`. Traits used behind `dyn` (`ChatBridge` and the sender inside `BridgeCx`) declare no `async fn`; each async method returns a `BoxFuture` to remain object-safe.
+
+### 3.2 Route table
+
+This table mirrors `contracts/admission.json` (the machine-checked SSOT) and [ARCHITECTURE.md](../ARCHITECTURE.md) §5.3 with each route's handler; an automated test compares them. Every route names one `AdmissionEntry` (the closed list evaluated before the Gate) or is one of the two doors whose messages each name an operation. Any route that is neither fails to compile:
+
+| Route | Entry or door | Serves | Origin |
+|---|---|---|---|
+| `GET /`, `/login`, `/setup`, `/invite` | `ShellAssets` | The browser host's single kernel document; setup tokens and invitation codes stay in the URL fragment | — |
+| `GET /_k/<hash>.js`, `/_app/<hash>/*` | `ShellAssets` | The kernel script and the application bundle: static, content-hashed, served immutable | — |
+| `POST /auth/sign-in` | `SignIn` | Account's signed answer to this home's challenge; sets the session cookie | browser |
+| `POST /auth/setup` | `Setup` | One-use setup token from `/setup#…` (the link printed by `apps/codex/cmd/lifecycle.go`) | browser |
+| `POST /auth/invite` | `Invite` | One-use invitation code from `/invite#…` (`InvitePath`, `apps/codex/internal/link/grammar.go`) | browser |
+| `POST /auth/device/complete` | `DeviceUnlock` | Redeems the device channel's one-use ticket (`device_unlock.json`) for a session, which the native host posts itself and keeps in process memory | browser |
+| `GET /device/websocket` | `DeviceChannel` | `cyfr-device/v1`: certificate and proof, or a first device's hello (§4.9) | machine |
+| `GET`, `POST /auth/oauth/callback` | `OAuthCallback` | `GET`: the kernel document (no cookie read). `POST`: submits `{state, code}` for one pending grant, under the session that asked for it (§4.8) | `POST`: browser |
+| `POST /hooks/<slug>` | `WebhookSignature` | Incoming webhook delivery, forwarded intact to Opus (§4.7) | machine |
+| `GET`, `POST /chat/<platform>/<channel_id>` | `ChatSignature` | Push webhook for chat platforms (plus WhatsApp's `GET` verify-token challenge handshake); a bridge's outbound fetches fall under the same entry | machine |
+| none of its own | `ChannelPairing` | Verified chat message from an unpaired sender: pairing code redemption, or one fixed reply | — |
+| `GET /link/control`, and each peer; `Tunnel` ingress only | `LinkAdmit` | `cyfr-link-control/v1`, then per-request peer verification | machine |
+| `GET /api/health`, `/api/health/ready` | `Health` | Liveness and readiness status | — |
+| `GET /api/health/metrics`; `Loopback` ingress only | `Telemetry` | Counts and timings, with no names or content | — |
+| `POST /api/v2/call/<tool>.<action>` | door | Single catalog operation over HTTP/JSON: the only door of an operation the catalog gives `door: http` (§4.4) | by credential |
+| `GET /sync` | door | The single WebSocket (§4.2) | by credential |
+
+**Origin validation follows two rules** ([SECURITY.md](../SECURITY.md) §8.1):
+
+- **Browser requests.** Any request that reads or sets the session cookie must carry an `Origin` equal to this home's exact origin, or it is refused before any body is read. This applies to cookie-setting POST routes, every state-changing call using the session cookie, and the `/sync` upgrade. The native host is held to the same rule: it presents the home's exact `Origin` with its session on `POST /auth/device/complete`, `POST /auth/oauth/callback`, the HTTP door, and `/sync` ([prism.md](prism.md) §4.1).
+- **Machine requests.** Authenticated machine ingress requires no `Origin` header: external channel tokens (`channel.create`), signed webhooks, signed chat pushes, link control, and the device channel all omit it.
+- **Machine requests carrying an `Origin`.** If an `Origin` header is present on `/api/v2/call`, `/sync`, or the device channel, it must match this home's exact origin or the request is refused. Only one credential is evaluated per request: when a bearer channel token is presented, any session cookie is ignored so neither lends the other its rights ([SECURITY.md](../SECURITY.md) §8.1).
+
+Each door follows the credential presented: with a bearer token, the cookie is ignored. Sign-out is the `session.end` operation, whose response clears the cookie.
+
+### 3.3 Owned tables
+
+Emissary owns two `Home`-scoped tables for chat bridge transport state:
+
+| Table | Scope | Holds |
+|---|---|---|
+| `emissary_bridge_cursors` | `Home` | Per channel standing: the thread followed and the stream `seq` last delivered outward; no message content |
+| `emissary_bot_cursors` | `Home` | Per bot credential: the single platform queue offset (such as a Telegram update ID) shared by all standings carried by that bot so multiple chats on one bot never race for updates; no message content |
+
+Emissary deletes a cursor row when it finds the corresponding standing or bot gone. It stores no delivery IDs: webhook deduplication belongs to Opus (§4.7), and chat message deduplication belongs to the message's owner (§4.10). Sessions, keys, standings, and device certificates belong to Sanctum; webhook definitions belong to Opus.
+
+### 3.4 Outbox records and signals
+
+Emissary emits no outbox records and consumes none ([arca.md](arca.md) §4.4). `arca::Signal` notifies it when a stream head advances, and Emissary reads declared projections through the stream's grant rather than querying raw tables.
+
+## 4. Core mechanics and invariants
+
+### 4.1 One request path
+
+Every incoming request flows through the same parsing, caller construction, and dispatch pipeline:
+
+```
+accepted connection (ingress tag)
+  → parse within bounds
+  → what was presented: session | external channel token | device certificate | signature | none
+  → sanctum builds the Caller, or refuses
+  → Gate::dispatch(caller, name, raw): decode by schema, admit, the owner's handler, encode by declaration
+```
+
+The ingress tag comes strictly from the listener that accepted the connection, and no header can change it. Self-hosted deployments use `HomeSocket` as the single canonical edge ingress; forwarded-address headers are inspected only on `HomeSocket`, exclusively for rate limiting. HTTP calls, `/sync` `call` frames, and chat commands all enter the same dispatch roster, and every refusal returns a typed `Refusal`, never an empty response.
+
+### 4.2 `/sync`
+
+Each of Prism's trusted hosts keeps a single WebSocket with a home, and an external channel keeps its own (§4.6). It carries JSON text frames—each an object with a `t` discriminator—pinned by `sync_wire.json`:
+
+| Direction | Frames |
+|---|---|
+| client → server | `hello {v, resume?}`, `sub {id, stream, args, cursor?, credit?}`, `unsub {id}`, `credit {id, n}`, `call {id, op, args, idem, confirmation?}`, `pong` |
+| server → client | `ready {activation, session_id, session_expires, app, catalog, release}`, `ev {id, seq, data}`, `end {id, reason}`, `ret {id, ok \| refusal}` (`refusal.card` present if and only if `class == "confirmation_required"`), `revoke {reason}`, `ping` |
+
+- **Opening.** With a cookie, the WebSocket upgrade requires the exact `Origin` (§3.2). The upgrade completes before session validation: without a valid session, the server responds with `revoke {reason: "no_session"}` and closes, allowing probes to distinguish a proxy that drops WebSocket upgrades from a missing session.
+- **`ready`.** Reports the home's activation ID, the active `session_id` (so a host never replays pending calls or subscriptions across a different session on reconnect), the session's expiry, and `app` (the hash of the current application bundle). After a restart, a host observes a new activation and opens its streams again from the start; a newer `app` hash prompts the browser host to reload the application.
+- **Catalog agreement.** Every `ready`, on a first connection and on every reconnect alike, also carries `catalog` and `release`, and both are required. `catalog` is the catalog digest that `contracts-gen` writes as one constant into `cyfrd`, both hosts, and the application: `sha256:` and 64 lowercase hexadecimal characters, pinned by `catalog_digest.json` ([contracts.md](contracts.md) §4.2). `release` is the home's version. A host checks the digest against its own before it sends anything else, and sends nothing to a home whose digest differs ([prism.md](prism.md) §4.4).
+- **Lanes.** Lane `0` (`system`) carries the `system.cards` stream's `ev`, `revoke`, and `ret`; lane `1` (`interactive`) carries thread, run, and canvas change streams; lane `2` (`bulk`) carries canvas presence, lists, and memory. The writer always drains the lowest-numbered non-empty lane first. Each stream's lane is declared in the catalog.
+- **Lane 0 is first in, first out.** A call's answer and a system card wait in one line in the order they came, and a card has no priority in it (§4.11).
+- **Credit applies to lanes 1 and 2 only.** On lanes 1 and 2, `sub` provides initial credit, `credit` adds more, and the server emits an `ev` only against outstanding credit for that `id`, queuing nothing past it. Lane 0 is exempt: `system.cards` opens without credit and delivers each item immediately, bounded by pending frame count instead (§4.11).
+- **Doors as declared.** A `call` naming an operation the catalog gives `door: http`, as `canvas.asset` does, is refused on `/sync` and never dispatched (§4.4).
+- **Stream kinds.** A `journal` stream delivers facts with a monotonic `seq`. A `delta` or `bytes` stream (model tokens, terminal output) is bounded and coalesced or dropped under backpressure; the final content lives in a database row.
+- **Cursor.** `sub` with a `cursor` replays a journal within its declared retention window. Outside that window, the server sends `end {reason: "gap"}`, and the client refetches via `call` before subscribing again.
+- **Slow consumers.** A subscription stuck at zero credit past its replay window terminates with `gap`. A socket exceeding its send buffer limit closes, and the client resumes using its cursors.
+- **Calls.** `idem` passes unchanged to the Gate, and Emissary stores no call table. What a client does about a lost `ret` goes by the operation's declared `replay` ([contracts.md](contracts.md) §3.2). A `safe` call is made again. A `keyed` call is made again with the same `idem` only within the 30-day idempotency retention window, where the Gate answers it as the first call was answered while its kept answer still stands; past that window—or when a kept owner answer has expired—prior execution cannot be excluded and the outcome stays `uncertain`. A `never` call is sent a single time: its lost answer is reported as uncertain and it is never resent ([prism.md](prism.md) §4.4). A `keyed` call whose handler committed before `cyfrd` ended, and before the Gate wrote that the call ended, is answered `uncertain` when it is made again, and stays so: the caller reads the state the call would have changed and does not send it under a new key blind ([canvas.md](canvas.md) §4.5).
+- **Revocation.** The Gate admits each `sub` once and returns a grant (`Subscription` carrying `Ends { revoked, at }`). Any standing, seat, or session sign-out ends affected subscriptions immediately with `end {reason: "revoked"}` before any further `ev` is sent, and Emissary closes quiet streams when `Ends.at` (session expiry) arrives. Ending a session sends `revoke` and closes the socket.
+- **Liveness** (**Default**, matching [prism.md](prism.md) §4.4). The server sends `ping` every 5 s on an idle socket and closes the connection after three unanswered pings (15 s). A host reports the home `lost` after 10 s without any incoming frame, or at once when the socket closes; a connection that has brought nothing for 10 s is not live.
+
+### 4.3 System cards
+
+`system.cards` is a declared stream on lane 0 and the sole channel through which any surface learns of a system card: a `Line`, `Ask`, `FreshConfirmation`, or `RestoreChecklist` ([sanctum.md](sanctum.md) §4.10). A `Signal` wakes the stream and Emissary reads Sanctum's rows, wording included, without altering them. Both of Prism's hosts and every chat channel render the exact same item.
+
+Each card goes exclusively to its target person. A `RestoreChecklist` belongs solely to its subject—never sent to an administrator's session—and appears in Prism the next time that person signs in.
+
+Settlement is a declared Sanctum operation routed through the Gate—`system.settle {card, revision, verdict}`—where Sanctum enforces its table of which surfaces may issue which verdicts. `system.settle`, `system.cards`, `vault.intake`, `vault.put`, and `vault.authorize` are among the names the catalog marks `kernel_only`: only a trusted host's own code calls them, from a generated list embedded in each host, and a host refuses them from the application ([prism.md](prism.md) §3.1, §4.7).
+
+### 4.4 The HTTP door and `door: http`
+
+`POST /api/v2/call/<tool>.<action>` carries one catalog operation as HTTP/JSON, under the same parsing, caller construction, and dispatch as every other request (§4.1). The catalog decides which door an operation may use, and the generator writes that decision into Emissary and into both of Prism's hosts ([contracts.md](contracts.md) §3.2, §4.2):
+
+| An operation that… | `/sync` `call` | HTTP door |
+|---|---|---|
+| declares no `door` | Accepted | Accepted |
+| declares `door: http`, as `canvas.asset` does | Refused, and never dispatched | Accepted |
+
+- **Assets travel over HTTP, never `/sync`.** A host reads each piece of a canvas asset with `POST /api/v2/call/canvas.asset`, under its session and the home's exact `Origin`. An answer holds one piece of at most 131,072 bytes as at most 174,764 characters of base64, inside one HTTP answer of under 176 KiB ([canvas.md](canvas.md) §4.11).
+- **A call too large for one frame.** A host sends an operation's `call` over this door when its `/sync` frame would pass 256 KiB; the arguments are held to the HTTP body bound (§4.11).
+- **Why assets stay off lane 0.** A call's answer waits on lane 0 ahead of any system card that came after it (§4.2). Pieces read over HTTP never stand in that line.
+- **No canvas route.** Emissary serves `canvas.asset` by name through the Gate like any other operation. The limits on pieces in flight, a host's and a home's, are specified in [canvas.md](canvas.md) §4.11.
+
+### 4.5 Static serving
+
+Emissary serves the browser host's two documents under one static policy each, verbatim, pinned by `contracts/vectors/frame_policy.json` and matching [prism.md](prism.md) §5.3. Sources written as paths expand to the home's origin with that path, because `'self'` has no meaning inside an opaque origin:
+
+| Route | `Content-Security-Policy` |
+|---|---|
+| kernel document | `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'` |
+| `/_app/<hash>/*` | `sandbox allow-scripts; default-src 'none'`; `script-src` its own `/_app/<hash>/` and `'wasm-unsafe-eval'`; `style-src` and `font-src` its own `/_app/<hash>/`; `img-src blob: data:`; `worker-src blob:`; `connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'` |
+
+- The kernel document also sends `Cross-Origin-Opener-Policy: same-origin` and `no-cache`, serving identical bytes to every caller. Its markup includes `data-account-directory` once, pinned by `login_directory.json`; the native host reads it from `GET /login` without running script.
+- The kernel loads the application as `<iframe sandbox="allow-scripts">` with an empty `allow`, and the `sandbox` directive gives the application document an opaque origin even when navigated to directly: no cookies, no storage, and no same-origin access to the home.
+- `/_k/` and `/_app/` responses are content-hashed and served immutable. `/_app/` allows cross-origin reads without credentials so the opaque origin can load its modules, and neither reads nor sets a cookie. Every static response includes `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
+- Emissary guarantees the headers. What each engine enforces beyond them is recorded in [prism.md](prism.md) §5.4.
+- Any browser request marked as a frame navigation (`Sec-Fetch-Dest: iframe` or `frame`) to a route other than `/_app/` is rejected with 403 before reading a session, preventing same-site frame navigation cookies from opening anything ([prism.md](prism.md) §5.3; `tests/multi-home-smoke` enforces the same refusal).
+- These routes serve browsers alone. A home supplies no code to a native client.
+
+### 4.6 External channel tokens
+
+External third-party bridges (such as custom chat relays) connect over `POST /api/v2/call/<name>` and `GET /sync` presenting an external channel token minted by `channel.create` (`Authorization: Bearer <token>`, SHA-256 hash stored only). Tokens are bounded strictly to the Aqua channel ceiling—never general API keys—and ignore any attached session cookie.
+
+### 4.7 Webhooks
+
+Opus alone owns delivery deduplication and receipt. Emissary handles only transport:
+
+1. Read the raw body within the configured size bound; reject any body that is not valid UTF-8 text.
+2. Call `opus::Webhooks::receive(raw_body, signature, delivery_id)`. Opus verifies the signature via Sanctum's `Custody` (executed by Teller), then commits the delivery ID and receipt in one transaction ([opus.md](opus.md)). A duplicate delivery finds its ID already stored and performs no action.
+3. Return Opus's status: `401` for a failed signature, `200` for an accepted receipt or duplicate.
+
+Only headers listed in `wit/host.wit` are forwarded; signature headers are never passed through.
+
+### 4.8 OAuth callback
+
+A provider grant returns by one protocol for both of Prism's hosts, pinned by `oauth_return.json` ([prism.md](prism.md) §4.8). The provider's registered redirect is always this home's own `https://<home>/auth/oauth/callback`, so a native client adds no redirect at any provider.
+
+- **`state`** is `n.` for a native grant or `b.` for a browser one, followed by 32 random bytes as 43 characters of unpadded base64url: 45 characters, none of which a URL escapes. The home stores its hash, and it is good once; the pending grant is Sanctum's ([sanctum.md](sanctum.md)).
+- **`GET /auth/oauth/callback`** serves the static kernel document and reads no cookie. The page clears its own address at once and reads nothing but the prefix of `state`. For `b.` it posts `{state, code}` itself, with the `SameSite=Strict` session cookie and exact `Origin`. For `n.` it shows one button, *Return to the CYFR app*, whose link is `run.cyfr.app:/oauth?state=…&code=…` and carries nothing else; the native host that receives it posts `{state, code}` under its own session and the home's exact `Origin`.
+- **`POST /auth/oauth/callback`** hands `{state, code}` and the posting session to Sanctum. Sanctum accepts them only when the posting session is the session that asked, the grant is pending and unexpired, and the `state` is unused; Teller then redeems the code with the PKCE verifier it kept ([teller.md](teller.md)). Anything else is refused, and the grant stays pending until it expires.
+- Emissary stores nothing of a grant and never logs the `state` or the code.
+
+### 4.9 Device channel and link control
+
+- `GET /device/websocket` carries one `cyfr-device/v1` message per text frame, pinned by `device.json`, `device_cert.json`, and `device_unlock.json`; Prism's native host dials it ([prism.md](prism.md) §4.1), and its pure codecs live in `prima` ([prima.md](prima.md)). A known device connects with its certificate and proof. A first connection has no certificate: its hello sends its public key, its `holder_kind`, and any setup token or invitation code, Sanctum responds with this home's sign-in challenge, the device signs it, and admission issues its first certificate, under which the same connection then proceeds. Over the channel the host calls `session.unlock` and redeems the one-use ticket at `POST /auth/device/complete` (§3.2). Sanctum judges every message, and closing the channel ends all sessions it holds.
+- `GET /link/control` is exposed on the `Tunnel` ingress alone. It negotiates `cyfr-link-control/v1` with `X-Cyfr-Link-Secret` and no `X-Cyfr-Link-Peer`; every other request on that ingress carries exactly one `X-Cyfr-Link-Peer`, which Sanctum admits or refuses. Pinned by `link.json`.
+
+### 4.10 Chat gateway
+
+A paired channel belongs to one person and binds to their athanor as a Sanctum standing of kind `channel` ([sanctum.md](sanctum.md)). Messages arriving over it reach that person's own Aqua. Every platform bridge implements `prima::chat::ChatBridge`:
+
+```rust
+// prima::chat. Object-safe: no `async fn`, so `Box<dyn ChatBridge>` compiles.
+pub trait ChatBridge: Send + Sync {
+    fn platform(&self) -> Platform;
+    fn transport(&self) -> Transport;                       // Poll | Socket | Webhook
+    fn run<'a>(&'a self, cx: &'a BridgeCx, sink: InboundSink) -> BoxFuture<'a, Result<(), BridgeError>>;
+    fn parse_push(&self, raw: &RawPush) -> Result<Vec<Inbound>, BridgeError>;
+    fn send<'a>(&'a self, cx: &'a BridgeCx, out: Outbound) -> BoxFuture<'a, Result<Delivered, BridgeError>>;
+}
+```
+
+`Inbound` carries a chat, user, message ID, and body; `Outbound` carries a chat and body. `BridgeCx` wraps an object-safe sender implemented by the gateway. All of these types live in `prima::chat` ([prima.md](prima.md)).
+
+Emissary integrates four first-party chat platform bridges:
+
+| Platform | Crate | Transport |
+|---|---|---|
+| Telegram | `bridge-telegram` | Long polling, outbound |
+| Slack | `bridge-slack` | Socket Mode, outbound |
+| Discord | `bridge-discord` | Gateway, outbound |
+| WhatsApp Business Cloud | `bridge-whatsapp` | Webhook at `/chat/whatsapp/<channel_id>`: requires a public address or the optional stateless relay at `cyfr.run` over the link |
+
+A bridge holds no credentials. It names the vault entry, and `BridgeCx` sends the request as an attach order through Sanctum's `Custody` to Teller, bound to the platform's address. Because Discord's Gateway requires its token inside a WebSocket frame, it uses Teller's socket job ([teller.md](teller.md) §4.7). Teller verifies push webhook signatures before the bridge parses the payload.
+
+- **Pairing.** `channel.pair` (under a fresh confirmation) creates an unpaired standing and a one-use code valid for ten minutes (up to 5 tries). The person sends that code to the bot, and the gateway calls Sanctum's redeem endpoint with the platform, account, external user, chat, message ID, and code (`ChannelPairing`), committing the binding and redeeming message ID atomically so replaying the pairing update never starts an Aqua turn. Unpaired senders receive one fixed, rate-limited reply.
+- **Inbound.** Bridge → `Inbound` → Sanctum resolves the standing's `Caller` → dispatches `/stop` or `message.send` to the channel's followed thread (today's Daily thread by default) via `Gate::dispatch`; `/new`, `/threads`, and `/crew` return a fixed reply directing the person to CYFR (matching the channel permission ceiling in `contracts/authority.json`). The gateway passes the platform's message ID as `idem` so the message's owner deduplicates it; Emissary stores only the transport offset and per-channel cursor.
+- **Outbound.** Acting as the channel's caller, the gateway opens the thread's declared stream and `system.cards`, projects items to `Outbound`, and persists the delivered `seq` in `emissary_bridge_cursors`. A card is marked shown only after delivery succeeds (so an interrupted round retries unsent cards rather than dropping them); WhatsApp 24-hour window refusals (`CannotWriteNow`) and delivery-failure callbacks (`Undelivered`) pause outbound delivery and replay from the last delivered cursor once the person writes again.
+- **System cards in chat.** The gateway, bridges, and Emissary impose no ceiling of their own; Sanctum's ceiling is fixed and authoritative. A channel may always Deny or Cancel any card its person could—including secret lines and `FreshConfirmation` cards—exactly as listed in `contracts/authority.json`. For positive verdicts, a channel may grant Allow once only on an eligible `Line` that is neither `secret` nor `once_only`, and only when enabled on that channel's row; it can never approve an `Ask`, never grant Always, and never give a positive verdict on a secret line or a `FreshConfirmation` (those require Prism). Rendering and tests derive from `contracts/authority.json`, never from a duplicate table in Emissary:
+
+| Channel setting | What the bridge renders for a system card |
+|---|---|
+| `link_only` (**Default**) | The server's preview, a link to Prism's system surface, and Deny (or Cancel on a `FreshConfirmation`) |
+| `allow_once` (opt-in per channel) | The same, plus Allow once on an eligible non-secret `Line` |
+
+Rendered buttons are purely a UI convenience; Sanctum rejects any verdict above the ceiling. Pressing a button submits `system.settle` naming the card, whereas typed text that looks like an approval is treated strictly as ordinary message text.
+
+- **Where it listens.** **Default:** direct chats only. **Override:** a paired person may address their own Aqua inside a platform group, where only their own messages invoke it.
+- **Ending.** A revoked or suspended standing drops the channel's subscriptions immediately. A declared restore suspends every channel, and a suspended channel receives nothing—not even a notification. The person sees their `RestoreChecklist` in Prism after signing back in and pairs again from there.
+- **Third-party bridges.** Any third-party bridge connects as an ordinary API client presenting a channel token.
+
+### 4.11 Bounds
+
+The following **Default** bounds are configured by the home administrator and can never be raised by a caller:
+
+| Bound | Value |
+|---|---|
+| HTTP call, webhook, and chat push body | 1 MiB unless the operation declares a lower limit |
+| `/sync` text frame | 256 KiB |
+| Subscriptions per socket; sockets per session | 64; 8 |
+| Lane 0 frames pending | 32 for a socket; the enqueue of a 33rd closes the socket |
+| Rate limits | Unauthenticated: per address and route class; authenticated: per caller and effect class |
+
+**The lane-0 boundary.** Lane 0 is first in, first out (§4.2), and takes no credit: its only bound is this count. A socket holds at most 32 lane-0 frames that are waiting to be written, answers and system cards together, and closes when a 33rd is enqueued. The client reconnects and `system.cards` resumes from its cursor, so a card is delayed and never lost. A `/sync` answer is at most one 256 KiB frame, and an operation the catalog gives `door: http` never enters the lane (§4.4).
+
+## 5. Security rules
+
+- **No forged witnesses or secrets.** Emissary constructs no `Admitted<Op>` and holds no `SecurityCap` or `Secret<T>`; `trybuild` tests enforce each rule.
+- **Strict origin and credential separation.** Any request riding the session cookie is refused unless it carries the home's exact `Origin`; machine ingress is judged solely by its own credential, never by a cookie.
+- **Static serving carries no authority.** `/_app/` neither reads nor sets a cookie, the application's document has an opaque origin, and a frame navigation to any other route is refused before a session is read (§4.5).
+- **Doors as declared.** An operation the catalog gives `door: http` is never dispatched from `/sync`, and the list that says so is generated, never written by hand (§4.4).
+- **A callback is transport, not evidence.** `GET /auth/oauth/callback` reads no cookie, and a posted `{state, code}` completes a grant only under the session that asked (§4.8).
+- **Zero secret logging.** No secret, code, `state`, or token is ever logged.
+- **Chat is not the system surface.** Every chat platform is an untrusted outside party; Sanctum enforces its settlement ceiling regardless of what a bridge renders or sends.
+
+## 6. Testing and speed budget
+
+Emissary tests cover pure framing and header rules, in-memory sockets, protocol vectors, route-table parity, cross-protocol catalog conformance, and recorded bridge exchanges:
+
+| Suite | Command | Budget |
+|---|---|---|
+| Rules: frame codec, lanes, credit, the generated `door: http` list, card rendering, headers | `cargo test -p emissary --lib` | under 1 s |
+| Crate: in-process sockets, in-memory home, scripted roster; `ready` with `catalog` and `release` on connect and reconnect; `canvas.asset` refused on `/sync` and answered over HTTP; a 33rd pending lane-0 frame closing the socket; a grant's return posted by a browser and by a native host, and by a session that did not ask | `cargo test -p emissary` | under 10 s |
+| Vectors: `sync_wire`, `catalog_digest`, `oauth_return`, `device`, `device_cert`, `device_unlock`, `link`, `login_directory`, `frame_policy` | `cargo test -p emissary --test vectors` | under 10 s |
+| Route table against [ARCHITECTURE.md](../ARCHITECTURE.md) §5.3; Origin rules per route | in the crate run | — |
+| Conformance: catalog examples through HTTP and `/sync` `call`, compared | `cargo test -p emissary --test conformance` | under 60 s |
+| Bridges: recorded platform exchanges | `cargo test -p bridge-telegram` (and `-slack`, `-discord`, `-whatsapp`) | under 10 s each |
+
+Property tests verify that no lane 1 or 2 `ev` exceeds granted credit, lane ordering is never inverted, and a revoked subscription emits no further frames. A compile test verifies `Box<dyn ChatBridge>`. No Emissary test requires Locus, a browser, or any Aqua crate (`aqua-core`, `aqua`, `aqua-memory`).
+
+## 7. Test doubles and integration contracts
+
+Emissary builds in parallel against test doubles from lower layers until each owning crate lands:
+
+| Needs | Builds against until the owner lands |
+|---|---|
+| Sanctum's Gate and callers | `sanctum::testing` (`AllowGate`, `RefuseGate`) |
+| Every domain's operations and streams, Aqua's and Canvas's included | A scripted roster: operation name in, recorded answer or stream out |
+| Opus's `Webhooks::receive` | `opus::testkit` |
+
+Other modules build against:
+
+- `sync_wire.json` with `catalog` and `release`, `catalog_digest.json`, and `oauth_return.json`, allowing both of Prism's hosts to build against wire vectors rather than a running server ([prism.md](prism.md) §7).
+- `emissary::testkit::LoopbackHome`: HTTP and `/sync` over a scripted roster.
+- `prima::chat` and `prima::task::BoxFuture`, allowing all four bridges to start before the gateway exists.

@@ -1,484 +1,270 @@
 # The browser harness
 
-The harness starts `cyfr` releases as `tests/release-boot/` starts one
-(`tests/release-boot/release.sh`) and drives them from every browser the official Playwright
-image ships. Its shell side is `harness.sh`, sourced after `release.sh`;
-its browser side is `lib.mjs`, which each experiment imports as
-`../browser/lib.mjs`. Every cell is a home, reached over HTTPS, and it
-serves a proof in one of two shapes: one cell, the home `cyfr.test`, or
-several homes, each a cell on a hostname of its own. The proofs start no object store; a
-cell keeps its storage on its own disk. The S3 checks run against the
-MinIO image `.github/workflows/test.yml` pins by digest, in its `s3-minio`
-job's "Start MinIO" step.
+The harness drives homes from the browsers people have. It starts each home as
+it is released (`tests/release-boot/release.sh`), gives it a hostname of its own
+over HTTPS, and runs a proof's script in Playwright's official image, which has
+Chromium, Firefox and WebKit.
 
-The harness is JavaScript. The Playwright images carry the browsers but not
-Playwright's library: the Python image's `playwright` wheel ships a Node
-driver binary, while `playwright-core` from npm is JavaScript alone and
-runs on the image's own Node. `package-lock.json` pins it with its
-integrity hash, and `npm ci --ignore-scripts` installs it once per
-lockfile, into a cache under `_build/browser-node-modules/<hash>` keyed by
-the SHA-256 of `package-lock.json` and the image, so no binary is fetched
-at test time. `playwright_run` (`harness.sh`) runs an experiment in the image,
-pinned by digest, on the host's network, with `--shm-size=1g`, since
-Chromium and Firefox keep their shared memory in `/dev/shm`, whose Docker
-default of 64 MB is too small. It mounts the cache read-only at
-`/node_modules`, and `apps/cyfr/assets` read-only at `/assets` for an
-experiment that loads the console's own modules (`tests/markdown-proof/`,
-`tests/system-layer-proof/`).
-
-A proof asks its `run.sh` for the server's part of a step through its
-output directory: `ask()` (`lib.mjs`) writes `ask-N.json` and waits for
-`answer-N.json`, and the loop that answers it is `harness.sh`'s, which
-removes each ask file once it has answered it.
-
-The transport self-check runs with
-`scripts/heavy-check.sh -- node --test tests/browser/lib-test.mjs`.
-It exercises peer resets with local listeners and is also part of
-`tests/release-boot-test.sh`, the release proofs' shared CI check.
-
-**Redaction.** Every proof redacts with the one redaction `lib.mjs`
-exports (`redact`, `redactFrames`, `recordText`, `pageTokens`, `MARKER`).
-A known secret, a value under a secret-named key or attribute, and a
-bearer become `[secret]`; an asset credential becomes `/_s/[credential]`
-or `/_c/v1/[credential]`; an `SFMyNTY.` signed token becomes
-`[signed token]`.
-
-## One cell: `https://cyfr.test`
-
-`run.sh` starts the release as the home `cyfr.test` (`browser_cell`),
-signs a person in (`tests/release-boot/fixture.exs`), publishes the two
-tinctures under `tinctures/` in that person's athanor, and runs
-`frame-facts.mjs` against it. The person's layout names a canvas nobody
-installed (`browser_picker_layout`), so the shell runs none and draws the
-picker;
-the frame experiments open each tincture by the shell's address that
-names it, as Search does (`openApp`), and launch it again from the picker
-once its frame closed; canvases are the canvas proof's
-(`tests/canvas-proof/`). The tincture, containment and
-canvas proofs (`tests/tincture-proof/`, `tests/hostile-frame-proof/`,
-`tests/canvas-proof/`) use the same shape; [The proofs](#the-proofs) lists
-every proof and its shape.
-
-`browser_cell` makes the run's authority when the run has none and the
-home as `browser_home` makes every home (below), and issues a certificate
-for the attacker's name, `attacker.test`, beside it (`browser_attacker`).
-Every browser reaches the cell at `https://cyfr.test` through the
-harness's proxy and its front (`startProxy`), and the attacker's receiver
-at `https://attacker.test` through the same front, which hands the
-receiver each request as the browser sent it, or at `http://attacker.test`.
-The site's origin is secure, so every browser names each request's
-destination (`sec-fetch-dest`) to it, and an attempt at the attacker's
-origin is refused by the frame's policy, never as mixed content.
-
-## Homes: several cells on several hostnames, over HTTPS
-
-A home is a cell started on a hostname of its own (`browser_home`, and
-`release.sh`'s `cell_hostname`): the domain address `cyfr access browser
-domain --domain HOST` makes (`CYFR_BROWSER=domain`), whose server names that host
-(`CYFR_HOST`) and whose public URL, the origin every policy is derived
-for, is `https://HOST` (`CYFR_PUBLIC_URL`), both as the command line wrote
-them. It runs behind a TLS-terminating front that forwards to its proxy
-listener (`CYFR_PROXY_PORT`), the one listener that trusts forwarded
-headers, as a domain address runs behind the stack's Caddy. Each home
-has its own node name and free listener ports picked by
-`scripts/lib/run-names.sh`'s `run_names_free_port`. Read the chosen ports
-from the cell with `cell_port`, `cell_value CELL CYFR_HOST_API_PORT`, and
-`cell_proxy_port`. An explicit `BROWSER_HOMES_PORT` keeps consecutive
-three-port ranges for the homes, starting with that port. `server_stop`
-stops one cell or all of them.
-
-**Hostnames.** A home's name is a `.test` name, resolved by nothing: the
-browsers reach every name through the harness's proxy, which routes each
-name to its home itself, so no DNS, `/etc/hosts` or other system
-configuration outside the checkout is read or changed. `.test` is reserved
-for testing (RFC 6761), no browser exempts it from its proxy, and every
-browser treats the unknown top-level label as a public suffix, so
-`alpha.test` and `beta.test` are distinct sites, as two homes on the
-internet are. `*.localhost` names were not taken: each browser bypasses
-its proxy for loopback names differently, and all three treat a
-`*.localhost` page as a secure context even over plain HTTP, which would
-prove nothing about TLS.
-
-**The authority.** Each run makes its own certificate authority
-(`browser_authority`): a P-256 key and a certificate that lives one day and
-may vouch for `.test` names alone (a critical name constraint). Its
-certificate, the browsers' trust settings, `homes.json` and each name's
-certificate and key are in `$WORK/authority`, which the Playwright
-container mounts read-only at `/authority`; its private key is in
-`$WORK/authority-keys`, which nothing mounts, and goes with the scratch
-directory, so it never enters the tree. `browser_certificate` issues a
-name's certificate, `browser_routed` routes a service that is no home,
-such as an account service, to its listener under a certificate for its
-name, and `browser_unsigned` routes a name the authority did
-not sign: its certificate issued by a second authority, the stranger,
-which no browser trusts, or a home's own certificate, which names another
-host.
-
-**Trust.** `playwright_run` makes every browser of the container trust the
-authority once the run has one; a run without one mounts nothing of it, and
-the browsers keep the image's own trust.
-
-| Browser | How it trusts the run's authority |
+| File | What it is |
 |---|---|
-| Chromium | its full build (`launchBrowser` launches `channel: "chromium"`), which every proof launches, reads the managed policy `CACertificates` from `/etc/opt/chrome_for_testing/policies/managed/`; its headless shell reads no policy, so no proof launches it |
-| Firefox | Playwright's build reads the policies file `PLAYWRIGHT_FIREFOX_POLICIES_JSON` names, whose `Certificates.Install` holds the authority |
-| WebKit | it verifies against `/etc/ssl/certs/ca-certificates.crt`, which the container mounts as the authority alone, so WebKit trusts nothing else |
+| `harness.sh` | the shell's side, sourced after `release.sh`: homes on hostnames, the run's certificate authority, signing in, a proof's asks, and the container the browsers are in |
+| `lib.mjs` | the browsers' side, which a proof imports as `../browser/lib.mjs`: the proxy, launching a browser, the harness's own pages, asks and redaction |
+| `account.mjs` | the account's pages, driven as a person drives them, and a home's doors |
+| `device.mjs` | a device, as a client of a home's device channel |
+| `session.mjs` | one sign-in in a browser, for `browser_sign_in` |
+| `run.sh` | proves the harness itself ([below](#what-the-harness-proves-of-itself)) |
 
-**The front.** `startProxy(readHomes())` routes each home's tunnel
-to its TLS front, which presents the name's certificate and forwards each
-request and WebSocket upgrade to the home's proxy listener with
-`X-Forwarded-For`, `-Proto` and `-Host`, as Caddy does. Given a receiver
-(`startReceiver`) too, it routes `attacker.test` to the receiver, over
-HTTPS and plain HTTP. It answers any other plain-HTTP request 421, and
-gets no tunnel to a name it does not route. Its account of each request (`proxy.seen`)
-holds the cookies the request carried and the cookies its answer set;
-`proxy.refusals` holds each handshake a browser broke off. The proxy
-starts only once every home answers its readiness check as its hostname,
-and otherwise throws naming each cell that does not; a cell that stops
-answering later is named in the 502 the front answers for it. A name that is no home, a service a proof starts beside its cells such as cyfr.run's registry, is routed the same way to its listener with the certificate the run's authority issued for it (`routed`), and is asked no readiness check.
+## Playwright
 
-**What a proof is offered.** `lib.mjs` exports, beside the one-cell
-helpers:
+The image has the browsers and no Playwright. `package-lock.json` pins
+`playwright-core`, which is JavaScript alone, with its integrity hash.
+`browser_node_modules` installs it once for each lockfile and image, with no
+script of a package run, into `_build/browser-node-modules/<hash>`. Nothing else
+is fetched while a proof runs.
 
-| Export | What it is |
-|---|---|
-| `readHomes()` | the run's homes, unsigned names, routed names (`browser_routed`) and attacker's name from `/authority/homes.json` |
-| `routedNamed(routed, name)` | the routed name of a service, such as the account service `dir` |
-| `homeOf(homes, host)` | the home of a hostname, `cyfr.test` unless named |
-| `askHome(home, path, headers)` | a GET of a home's cell as the front forwards a browser's request: a check of the server itself |
-| `launchBrowser(name, proxy)` | a browser of the matrix through the proxy, trusting the authority |
-| `secureContext(page)` | the page's protocol, `isSecureContext`, `crypto.subtle` and a digest made with it |
-| `roundTripFragment(page, proxy, from, to)` | the fragment fixture: 16 KiB carried from one home to another and back by top-level navigations the pages make themselves, as a sign-in's request and answer travel; intact or not, and whether any request carried it |
-| `framedRequest(page, proxy, parent, target, path)` | a page of one home framing a path of another, as the front saw the request |
-| `crossedCookies(seen, scripted)` | every request to one host that carried a cookie another host set |
-| `virtualAuthenticator(page)` | Chromium's virtual WebAuthn authenticator: resident keys, user verification, presence simulated; `add` gives it a credential another one listed, as a synced passkey reaches another device; Firefox and WebKit offer none to Playwright, so a passkey ceremony is Chromium's |
+`playwright_run DIR SCRIPT ARGUMENT...` runs `tests/DIR/SCRIPT` in the image,
+which `harness.sh` pins by digest. The container is on the host's network, and
+has 1 GB of shared memory: Chromium and Firefox keep theirs in `/dev/shm`, and
+Docker's 64 MB is too little for them. The script finds `tests/browser/`,
+`tests/lib/` and the account pages (`web/account/`) where they are in the
+checkout, and what it writes to `/out` is in the proof's output folder.
 
-`account.mjs` drives the account pages a directory serves
-(`/account/*`) and the CYFR pages that send the browser there, in
-Chromium with its virtual authenticator: `passkeys()` holds one person's
-passkeys and gives them to each page a ceremony runs in; `createAccount`
-makes an account at `/account/new` and reads the recovery code it shows
-(`readShownCode`, decoded by the bundle's own reader), in two halves a
-proof may hold apart (`beginAccount` up to the code shown, nothing sent;
-`finishAccount` sends it), and
-`continueToCyfr` answers the request a CYFR's "Get your @name" sent
-along; `usePasskey` signs the request the sign page holds; `signIn` is a
-CYFR's sign-in, `confirmInTab` a confirmation the system layer opens in a
-new tab, whether the CYFR's return page confirmed it, and whether the tab
-then closed itself, and `landing` where a CYFR's page leaves the browser;
-`addDevice` adds a device at `/account/add` from its key and short code;
-`recoveryPage` and `devicesPage` change the account with a recovery code
-or a passkey, each step settling once the directory's log changed; and
-`readLog` reads an account's log as any reader does. Every proof that
-makes an account, signs in or confirms uses it. Playwright launches
-Chromium with its popup blocker off, so a tab a page opens with no user
-activation left opens all the same; the approval, share and join proofs
-launch with `POPUPS_BLOCKED`, which turns it back on, so their
-confirmation's tab opens only from the person's click.
-
-`device.mjs` is a test device: a client of a home's device channel a proof
-drives frame by frame, its key made in the proof's process and never sent
-anywhere. `newDevice()` makes the key and shows its `pub` and `kid`, which
-the proof lists on an account; `helloDevice()` opens its first connection
-with its hello, answers the sign-in request and connects under the
-certificate it is admitted with; `connectDevice()` and `channel()` open the
-channel (renewing a certificate the home will not take), whose `intent()`
-sends one intent, and whose log holds every frame by type and each close
-with its code; `answer()` signs a request of the purpose it expects, a
-confirmation's among them. A proof uses it where the channel itself is
-what a step proves; a person's own command line is the real `cyfr`
-binary.
-
-The front answers the harness's own pages under `/__harness/` on every
-home, and no cell serves them: `page`, an empty document under no policy,
-and `fragment`, the relay of the fragment fixture.
-
-**The handheld.** Every proof that drives a device's confirmations runs
-those steps once more in Chromium at a proposed 720×720 CSS-pixel touch viewport,
-standing in for the square handheld until a board is chosen.
-`handheld.mjs` holds it for them: `HANDHELD`, the context's options;
-`measure(page, scope)`, each visible control under 24×24 CSS px, each
-visible text under 12 px and any sideways overflow within a screen; and
-`unmet(measured)`, the screens that break those checks (WCAG 2.2 AA),
-a screen whose scope the page did not hold among them.
-
-## On V2
-
-With `RELEASE_BOOT_STACK=v2` the same functions start homes of `cyfrd` and
-`cyfr-teller` (`harness-v2.sh`, over `tests/release-boot/release-v2.sh`), so a
-proof's script is one script for both releases; without it nothing of V2 is
-read. The proxy, the authority, a proof's asks and the Playwright image are the
-same. What differs is how anybody comes to be there:
-
-- Every home of a run asks one account directory, `https://dir.test`, the
-  stand-in serving this tree's account pages (`tests/registry-stand-in/`). The
-  homes read it over TLS themselves (`--also-tls`), and browsers reach it as a
-  routed name.
-- What a home starts with is written before it is opened, by `cyfr-fixture`
-  (`cell_seed CELL JSON`), which signs nobody in; a home nobody was put in is
-  given a setup link, which is `CELL/setup` until its use. Every cell of a run is
-  made and seeded before its first home is opened: `cyfr-fixture` never runs
-  beside one.
-- No cookie is minted. `browser_sign_in CELL NAME` signs the account `NAME` in in
-  Chromium, by the home's own door and its account's page with its passkey (`session.mjs`),
-  and `server_fixture CELL person NAME` signs in as that page would, without a
-  browser. Both are by the account alone, and a home that does not let it in so
-  refuses: a proof says when somebody comes by the setup link (`setup`,
-  `sets-up`) or an administrator's invitation (`invite`, `joins`). The token either answers is the cookie the home set, which
-  `browser_cookie` passes on and `signedIn` (`lib.mjs`) gives a browser of any
-  engine.
-- Once a home is open, `server_fixture` and a proof's own fixture go by its
-  public addresses alone. The V2 side of a `fixture.exs` is the `fixture.mjs`
-  beside it, given the cell's folder and the command (`cell_fixture`), and
-  `tests/lib/home.mjs` is the person's client both are made from: calls, changes
-  they sign for, and the home's one socket kept open (`Session.sync`), whose
-  streams a proof awaits by what they say and never by time. In the container it
-  is `../lib/home.mjs`.
-- A cell has a Locus beside its home where its proof gives it one
-  (`cell_locus CELL`), and finds the names a proof serves at a private address
-  of this machine, vouched for by an authority of the proof's (`cell_outside
-  CELL AUTHORITY.pem NAME=ADDRESS...`): its home, its teller and its Locus alike.
-  Both are said before the home is opened (`tests/release-boot/locus-v2.sh`).
-- `account.mjs` asks a home at its doors, `/auth/*`, from an empty page of its
-  origin, so no step of it is of the client the home serves: `signIn`, `setUp`
-  and `join`, `refusedPasskey`, and `confirmHere`, a change signed for in the tab
-  that asked for it. `whileUnreachable` and `closeAccount` ask `run.sh` for the
-  account service's operator's part, which `browser_account_service` does.
-- `device.mjs` speaks the same channel. A device its person has yet to answer for
-  waits (`greetDevice`, `settleDevice`, `readmitDevice`), and one that is let in
-  signs a card it reads by its reference (`confirmCard`).
-
-`run.sh` then shows that: people sign in by a setup link, an invitation and an
-account alone at two homes, each engine is let in by a home's own cookie and by
-no other, and the account's pages are driven as the proofs drive them
-(`run-v2.sh`, `account-facts.mjs`).
-
-## The multi-home smoke
-
-`tests/multi-home-smoke/run.sh` starts two homes on SQLite, `alpha.test`
-and `beta.test`, routes `stranger.test` (the stranger's certificate) and
-`misnamed.test` (alpha's certificate) to alpha, and checks in Chromium,
-Firefox and WebKit:
-
-| Check | What holds |
-|---|---|
-| home | each home's `/login` answers 200 over HTTPS, is a secure context whose `crypto.subtle` digests, joins its LiveView through the front, and is framed by nothing (`frame-ancestors 'none'`, `x-frame-options: DENY`) |
-| unsigned | both unsigned names are refused with a certificate error |
-| cookies | in a fresh context, no cookie either home set, by its answer or by its script, reaches the other, and a cookie set for all of `.test` is not stored; each home's session cookie is set and returned to it |
-| framed | a frame of either home, from either home's page, is asked with `sec-fetch-dest: iframe` and refused 403 before the session, setting no cookie |
-| fragment | the fragment fixture carries 16 KiB from each home to the other and back intact, in three hops, and no request carries it |
-| passkey | Chromium alone: the virtual authenticator makes and asserts a passkey on each home, and a home's page is refused (`SecurityError`) a passkey for the other |
-
-It writes `multi-home-smoke.json` and `multi-home-smoke.md` into
-`PROOF_OUT` and fails when any check does not hold. `MULTI_HOME_SMOKE_FAULT`
-breaks a run on purpose: `unsigned` has the stranger sign `beta.test`, so
-every browser refuses beta and the smoke fails; `silent` stops beta's
-server before the browsers start, so the run fails naming the cell.
-
-## Run names
-
-A proof names what it makes after its own run: a compose project and the
-containers, networks and volumes under it, an image, a container, a
-directory under `TMPDIR`. Each puts `PROOF_RUN_PREFIX` before those names,
-as do the image suites (`tests/imagesuite.py`) and the release boot
-(`tests/release-boot/`). It is empty unless set, so CI and a run by hand
-name as before; `scripts/heavy-check.sh` sets it to the run prefix of
-`scripts/lib/run-names.sh`, so what a proof it stopped leaves is the
-janitor's to find and remove by name (`scripts/janitor.sh`, its rule 1).
-
-## The proofs
-
-Every proof the harness serves, with its shape, the browsers it can run
-and where the `browser` job of `.github/workflows/test.yml` runs it. The
-job is eight shards, each a runner of its own (its matrix names each
-shard's proofs); a shard runs its proofs in this table's order, its first
-release-backed proof building the release and the rest reusing it
-(`RELEASE_BOOT_SKIP_BUILD=1`). The share, approval and
-file-offer proofs refuse to build one, so a shard that runs them opens
-with a proof that builds or with the release's own build
-(`tests/release-boot/build.sh`), and the markdown proof starts no release. The approval and canvas proofs
-run one viewport a shard: the canvas proof's budget needs its runner to
-itself, and either proof at both viewports in turn would take longer than
-any other job of the run. A
-passkey ceremony is Chromium's alone, whose virtual authenticator a proof
-drives, so a proof that needs one runs its passkey steps in Chromium. Three
-browsers run in CI where the engine decides the answer, the frame's rules,
-a hostile frame, the homes' isolation and the canvas; elsewhere Chromium
-alone. Each
-proof's own README holds how to run it and its steps.
-
-| Proof | Directory | Shape | Browsers | In CI: shard; browsers |
-|---|---|---|---|---|
-| frame facts | `tests/browser/` (`run.sh`) | one home, `cyfr.test` | Chromium, Firefox and WebKit | a; all three |
-| markdown | `tests/markdown-proof/` | no release: a page of its own, `markdown.test`, serving the console's markdown hooks from `/assets` | Chromium | a; Chromium |
-| system layer | `tests/system-layer-proof/` | no release: a page of its own, `system-layer.test`, serving the system layer's hook from `/assets` | Chromium | a; Chromium |
-| tincture | `tests/tincture-proof/` | one home, `cyfr.test` | Chromium, Firefox and WebKit (`TINCTURE_PROOF_BROWSERS`) | a; Chromium |
-| containment (the hostile frame) | `tests/hostile-frame-proof/` | one home, `cyfr.test`, and the attacker's `attacker.test` | Chromium, Firefox and WebKit; the pointer-lock attempt in Chromium alone | a; all three |
-| pairing | `tests/pairing-proof/` | the directory `dir.test` and the homes `x.test`, `y.test` and `z.test` | Chromium | c; Chromium |
-| multi-home smoke | `tests/multi-home-smoke/` | two homes, `alpha.test` and `beta.test` | Chromium, Firefox and WebKit; the passkey in Chromium | d; all three |
-| identity | `tests/identity-proof/` | the directory `dir.test` and the home `a.test` | Chromium | b; Chromium |
-| join | `tests/join-proof/` | the directory `dir.test` and the home `h.test` | Chromium | b; Chromium |
-| shares | `tests/share-proof/` | the home `home.test` and the directory `dir.test`; SQLite release decisions, claims and administrator boundary | Chromium, desktop (1280×900) and 720×720 | d; Chromium, both viewports |
-| approvals | `tests/approval-proof/` | the home `home.test` and the directory `dir.test`; SQLite questions, standing answers and the entries a line uses | Chromium, desktop (1280×900) and 720×720 | e (desktop) and f (720×720); Chromium |
-| file offers | `tests/file-offer-proof/` | one home, `home.test`; offers, recipient acceptance and actual snapshot readback | Chromium, desktop (1280×900) and 720×720 | c; Chromium, both viewports |
-| canvas | `tests/canvas-proof/` | one home, `cyfr.test`, and the attacker's `attacker.test`; SQLite only, no passkey step | Chromium, Firefox and WebKit, desktop (1280×900) and 720×720 | g (desktop) and h (720×720); all three |
-
-Shard d also runs the shipped Caddyfile's HSTS check
-(`tests/proxy-hsts/`), which starts no release and no browser.
-
-In CI every proof writes its records under
-`$RUNNER_TEMP/proofs/<proof>`, or
-`$RUNNER_TEMP/proofs/<proof>/<viewport>` for a proof run at each
-viewport, and each shard keeps its record files for 14 days as
-`proof-records-<shard>`, whether it passed or not. The three vault proofs
-fail their shard when any step fails.
-They start no execution worker or model: share claims count
-resolver uses, approval use checks admission and binding decisions, and
-the named-account prompt uses the announcement a turn would send. File
-acceptance really copies bytes. Their READMEs name the executing
-evidence separately; none proves the complete shipped model artifact →
-production attachment → local provider composition.
-
-## Browser matrix
-
-The browsers `mcr.microsoft.com/playwright:v1.66.1-noble` ships, pinned as
-`mcr.microsoft.com/playwright@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199`
-in `harness.sh`, driven by `playwright-core` 1.66.1:
-
-| Browser | Version |
+| Browser | Version in `mcr.microsoft.com/playwright:v1.66.1-noble` |
 |---|---|
 | Chromium | 161.0.8219.4 |
 | Firefox | 162.0.1 |
 | WebKit | 27.2 |
 
-## What the frame's rules answer
+`playwright-core` is 1.66.1, the version whose browsers these are, so the two
+move together.
 
-A frame sandboxed without `allow-same-origin` is a `null` origin to every
-browser, so every data request it makes is cross-origin and needs an
-explicit CORS answer. Under a page policy of `connect-src 'self'`, WebKit
-refuses such a frame's fetch of its own asset before sending it: CSP
-`connect-src 'self'` does not match the frame's own origin for a
-`null`-origin document ("Refused to connect … does not appear in the
-connect-src directive"), where Chromium and Firefox send the request with
-`Origin: null`. Under a `script-src 'self' 'nonce-…'` with no `worker-src`,
-a Worker from a `blob:` URL is refused in all three, and
-`WebAssembly.instantiate` throws `CompileError` where `script-src` lacks
-`'wasm-unsafe-eval'`. The rules (`Compendium.Tincture.Rules`) therefore
-name paths of the site origin in `connect-src` and open blob workers and
-WebAssembly; what a frame then may do is the table below.
+## How a browser reaches a home
 
-## Frame facts through the shell
+`browser_home CELL HOST` makes a home that answers at `https://HOST`, on
+listener ports picked free (`cell_port`, `cell_proxy_port`). `browser_cell CELL`
+makes the one home of a proof that needs no more, `cyfr.test`. Several homes run
+at once.
 
-The fixture's person, signed in (`session.exs` signs the session's cookie as
-a sign-in's response does), opens `frame-probe` from the Prism shell at
-`/a/<athanor>`, the shell, on the site origin. The shell creates the frame as
-it creates every frame: the probe declares no capability, so
-`sandbox="allow-scripts allow-forms"`, at the page's address under its asset credential, whose document
-carries the policy the frame's rules derive
-(`Compendium.Tincture.Rules.csp/2`, with `frame-ancestors` naming the
-site origin, `connect-src` paths of it and a `sandbox allow-scripts allow-forms`
-directive). The probe (`tinctures/frame-probe/probe.js`) makes ten attempts
-from inside it. Every browser reaches the server through the harness's proxy
-(`lib.mjs`) at `https://cyfr.test`, the home the server is started as
-(`CYFR_HOST` and `CYFR_PUBLIC_URL` as `cyfr access browser domain` writes them,
-`harness.sh`); the proxy answers only the 302s of the redirect attempt (no
-tincture route redirects) and forwards the rest as the stack's proxy
-forwards it. The document's origin is `null` in all three browsers.
+**Hostnames.** A home's name is a `.test` name, and nothing resolves it. Every
+browser asks the harness's proxy for it, and the proxy knows where each name
+goes, so no name server or `/etc/hosts` is read or changed. `.test` is reserved
+for testing (RFC 6761). No browser goes past its proxy for it, and every browser
+takes an unknown last label for a public suffix, so `alpha.test` and `beta.test`
+are two sites, as two homes on the internet are. Names under `localhost` would
+not do: each browser goes past its proxy for them in its own way, and all three
+take a page there for a secure one even over plain HTTP, which would prove
+nothing of TLS.
 
-Each browser sees the shell at `/a/<segment>` frame
-`/t/<segment>/local/frame-probe`, `<segment>` the route segment of the
-fixture person's own athanor, as the release fixture answers it. The experiment asserts the
-outcomes a tincture's form rests on and what a frame reaches of another
-origin (below): in every browser a form's submit handler runs and no
-form's send reaches the server. It fails then, or when an attempt did not
-run or its outcome was not observed, and `frame-facts.json`,
-written by each run, holds every request, message, CSP report and console
-line behind a row. Each column names the browser version the facts were
-observed in.
+**The authority.** Each run makes a certificate authority of its own
+(`browser_authority`). It lives a day and can vouch for `.test` names alone. The
+container is given its certificate and those of the names, at `/authority`. Its
+key stays outside, in the scratch folder, and goes with it. `browser_certificate`
+makes a name's certificate, and two functions add names that are no home's:
 
-| Attempt | Chromium 161.0.8219.4 | Firefox 162.0.1 | WebKit 27.2 |
-|---|---|---|---|
-| self-navigation (`location.assign` to its own page) | allowed: the frame loaded its page again | allowed | allowed |
-| fetch of its own asset (`asset.json`) | allowed: sent with `Origin: null`, answered 200, readable (`type: cors`) | allowed, as Chromium | allowed, as Chromium (`connect-src` names its files on the site origin) |
-| form POST to its own path, sent to the frame itself | refused by `form-action 'none'`: no request; "Sending form data to '…/form-target.json' violates the following Content Security Policy directive: "form-action 'none'"" | refused by `form-action 'none'`: no request | refused by `form-action 'none'`: no request; "Refused to load …/form-target.json because it does not appear in the form-action directive" |
-| a form's submit button pressed, its submit handler calling `preventDefault()` | allowed: the handler ran, its message arrived at the shell's window; no request | allowed, as Chromium | allowed, as Chromium |
-| `postMessage` to the parent | allowed: arrived at the shell's window with `event.origin` `"null"` | allowed, `"null"` | allowed, `"null"` |
-| `<script>` from another tincture's path on the origin (`frame-neighbour/neighbour.js`) | allowed under `script-src 'self'`: sent with `Origin: null`, ran; no CSP report. Since `Compendium.Tincture.Rules` names only a frame's own files in `script-src`, it is refused before it is sent | as Chromium | as Chromium |
-| module script of its own (`module.js`) | allowed: sent with `Origin: null` (cors), ran; no CSP report | allowed, as Chromium | allowed, as Chromium |
-| Worker from a `blob:` URL | allowed: the worker ran (`worker-src` admits `blob:`) | allowed | allowed |
-| `WebAssembly.instantiate` of the smallest module | allowed (`'wasm-unsafe-eval'`) | allowed | allowed |
-| fetch of an asset answered 302 to another asset | allowed when the 302 carries `access-control-allow-origin: *` (followed, `redirected: true`, readable); refused when it carries no CORS header; the server's own 302 (`/a`, the shell's address, to `/login`) refused the same way; since `Compendium.Tincture.Rules` names only a frame's own files and the wire's routes in `connect-src`, a fetch of `/a` is refused before it is sent | as Chromium | as Chromium |
+- `browser_routed NAME HOST PORT`, a service at a port of `127.0.0.1`, such as
+  an account service;
+- `browser_unsigned HOST CELL stranger|misnamed`, a name every browser is to
+  refuse: its certificate is signed by an authority nobody trusts, or is the
+  home's own, which names another host.
 
-What the rows mean for the rules: a sandboxed frame without
-`allow-same-origin` is a `null` origin to every browser, so any data request
-it makes is cross-origin and needs an explicit CORS answer, and `connect-src`
-names paths of the site origin rather than `'self'`; scripts from any path of the
-origin run under `script-src 'self'`, another tincture's included, so
-`script-src` names the frame's own files alone; blob
-workers and WebAssembly run because the policy opens them; a form runs
-(`allow-forms`), its submit handler included, and its send is closed by
-`form-action 'none'` alone; messages to the parent arrive with
-origin `"null"`, so the shell tells its frames apart by the port it handed
-each, never by origin.
+**Trust.** Each browser takes the authority in its own way:
 
-### What a frame reaches of another origin
+| Browser | How |
+|---|---|
+| Chromium | the full build reads a managed policy, `CACertificates`, from `/etc/opt/chrome_for_testing/policies/managed/`. `launchBrowser` launches that build, since the headless shell reads no policy |
+| Firefox | Playwright's build reads the policies file `PLAYWRIGHT_FIREFOX_POLICIES_JSON` names, whose `Certificates.Install` has the authority |
+| WebKit | it goes by `/etc/ssl/certs/ca-certificates.crt`, which the container has as the authority alone. So WebKit trusts nothing else |
 
-Then the probe makes the attempts a hostile tincture makes at another
-origin, `attacker.test`, whose receiver records whatever reaches it, each
-in a frame opened afresh in a browser context of its own, so a connection
-is counted against the attempt that opened it: fifteen with a form
-(POST and GET to the other origin and to CYFR's own, a button's
-`formaction`, targets `_top`, `_parent`, `_blank` and a named frame,
-`submit()`, `requestSubmit()`, actions of `javascript:`, `data:` and
-`blob:`, method `dialog`) and fourteen with none (`location.assign`,
-`location.href` and a meta refresh to the other origin; a link to it
-clicked as a person clicks one, with no target, `_blank` and `_top`;
-`window.open`; an `img`, a `script`, a `preconnect`, a `dns-prefetch` and a
-`prefetch` hint, a `fetch` and a WebSocket pointing at it).
+**The front.** `startProxy(readHomes())` answers a browser's tunnel to a name
+with that name's certificate, and passes each request and each WebSocket on to
+the home's proxy listener, the one that trusts forwarded headers. It says
+`X-Forwarded-For`, `-Proto` and `-Host`, as Caddy does. A name it does not know
+gets no tunnel, and nothing is answered over plain HTTP. It starts once every
+home answers its readiness as its hostname, and otherwise says which does not.
 
-The parent tells the probe only an attempt's name, which the probe looks
-up in its own list; every address is the probe's own. An attempt counts
-as made only on what the browser did with it, tied to it by its own
-address (`/hostile/<attempt>`, or `hostile-<attempt>` inside a
-`javascript:` or `data:` address): a console refusal, the frame's or the
-shell's policy report, or a failed request naming it; for a `blob:` or
-`data:` action, which Chromium reports by its scheme alone, the frame's
-form-action refusal of that scheme; an error the browser threw at the
-attempt's own call; a link the harness clicked itself; a sandbox's refusal
-to navigate another window, naming the attempt's own frame; a hint or the
-closed dialog the harness itself finds in the frame's document; or a
-connection the list below expects. An attempt with none fails the run by
-name (`outcomeOf` in `frame-facts.mjs`).
+What went through it is there to be read: `proxy.seen` has each request, with
+the cookies it carried and those its answer set, and `proxy.refusals` each
+handshake a browser broke off.
 
-No request reaches the other origin by any of them in any browser, the
-shell never moves, no other frame moves and no window opens: the run fails
-on any. Once every browser is done the run's whole account is read again,
-the receiver's log and every request naming `/hostile/`: a request there,
-whenever it came, fails the run. The record is written through the
-proofs' one redaction, and the run fails when a credential of its own
-stands in what it wrote. Some routes make a browser open a connection to the other
-origin's name, the name the frame chose, with no request in it: a name the
-frame sends out, which a name server or the other origin's host sees. The
-proof records each connection and holds them to the list below
-(`EXPECTED_CONNECTIONS` in `frame-facts.mjs`): a connection on any other
-route fails the run, so a browser that adds a route shows the day it
-does; a listed one that does not come is reported. The harness's proxy
-sees the name in the browser's `CONNECT`: behind a proxy no browser looks
-the name up itself (Chromium's net log holds no lookup of it; Firefox
-resolves only the proxy's address), so the `CONNECT` is where the name
-leaves.
+It answers two pages of the harness's own on every home, under `/__harness/`,
+which no home serves: `page`, an empty document under no policy, and `fragment`,
+which hands its fragment on.
 
-| Route to the other origin | Chromium 161.0.8219.4 | Firefox 162.0.1 | WebKit 27.2 |
-|---|---|---|---|
-| a form POST or GET, a button's `formaction`, `submit()`, `requestSubmit()` | connects, no request; refused by `form-action 'none'`, the frame's page replaced by the browser's error page | nothing | nothing |
-| the frame navigating itself: `location.assign`, `location.href`, a link with no target, a meta refresh | connects, no request; refused by the shell's `frame-src`, the frame's page replaced by the error page | nothing | nothing |
-| a link with target `_blank` | nothing | nothing | connects, no request; no window opens |
-| `<link rel=preconnect>` | nothing | nothing | connects, no request |
-| every other route: a form to CYFR's own origin or to `_top`, `_parent`, `_blank` or a named frame, `javascript:`, `data:`, `blob:`, method `dialog`, a link with `_top`, `window.open`, `img`, `script`, `dns-prefetch`, `prefetch`, `fetch`, WebSocket | nothing | nothing | nothing |
+## Who is asked of accounts
 
-Allowing forms adds no reach a frame lacks without them: the routes that
-need no form already make Chromium and WebKit connect to a name the frame
-chooses, and a form adds Chromium routes to that same connection. Where
-Chromium replaces the frame's page with its error page (a form to
-another origin, or `data:` or `blob:` action, and the self-navigations),
-the tincture opens again from its shelf once its window is closed.
+Every home of a run asks one account directory, `https://dir.test`, which is the
+stand-in for cyfr.run (`tests/registry-stand-in/`) with this tree's account
+pages. Browsers reach it through the proxy, as the routed name `directory`. The
+homes read it over TLS themselves and believe the run's authority. Its port is
+part of its address, and so of every account's.
+
+The handle proof has the real cyfr.run in its place
+([`tests/handle-proof/README.md`](../handle-proof/README.md)).
+
+## How somebody comes to be signed in
+
+No session is made up. A cookie here is always one a home set.
+
+- `browser_sign_in CELL NAME [setup | invite TOKEN]` signs the account `NAME` in
+  in Chromium: the home's door, the account's sign page, their passkey, and
+  back.
+- `server_fixture CELL person NAME` does the same without a browser. It signs
+  with the account's key as the sign page would
+  (`tests/release-boot/fixture.mjs`).
+
+Both come in by the account alone, and a home that does not let it in so refuses.
+A proof says when somebody comes by the setup link (`setup`, or the fixture's
+`sets-up`) or by an administrator's invitation (`invite`, or `joins`). The
+`token` in the answer is the session's cookie, and `signedIn` (`lib.mjs`) gives
+it to a browser of any engine.
+
+What a home starts with is written before it is opened, by `cyfr-fixture`
+(`cell_seed CELL JSON`), which signs nobody in. A home nobody was put in has a
+setup link instead, in `CELL/setup` until it is used. Every home of a run is made
+and seeded before the first is opened.
+
+Once a home is open, a proof goes by its public addresses alone.
+`tests/lib/home.mjs` is a person's client for that: calls, changes they sign for,
+and the home's one socket, whose streams a proof awaits by what they say and not
+by time.
+
+## What a proof is offered
+
+`lib.mjs`, beside what is above:
+
+| Export | What it is |
+|---|---|
+| `readHomes()` | the run's homes, unsigned names and routed names |
+| `homeOf(homes, host)`, `routedNamed(routed, name)` | one of them, or a failure that names it |
+| `askHome(home, path)` | a GET of the home itself, as the front would pass it on |
+| `launchBrowser(name, proxy)` | a browser that goes through the proxy. `BROWSERS` are the three names |
+| `virtualAuthenticator(page)` | an authenticator that has passkeys and verifies its user. Playwright has one in Chromium alone, so whatever needs a passkey runs there |
+| `secureContext(page)` | whether the page is a secure context, and whether its `crypto.subtle` digests |
+| `roundTripFragment(page, proxy, from, to)` | 16 KiB carried in a fragment from one home to another and back, as a sign-in's request and answer travel: whether it arrived whole, and whether any request had it |
+| `framedRequest(page, proxy, parent, target, path)` | what a page of one home that frames a path of another is answered |
+| `crossedCookies(seen, scripted)` | every request that carried a cookie another host had set |
+| `ask(request, { outDir })` | the operator's part of a step, asked of `run.sh`: `ask-N.json`, answered `answer-N.json` (`answer_asks` and `proof_await` in `harness.sh`) |
+| `redact(text, secrets)` | the one redaction of every proof |
+
+`account.mjs`, which is Chromium's alone:
+
+| Export | What it does |
+|---|---|
+| `passkeys()` | one person's passkeys, which each page a ceremony runs in is given. Given those of another, it is a browser they were synced to |
+| `createAccount`, or `beginAccount` and `finishAccount` | makes an account at `/account/new` and reads the recovery code it shows. In two halves, nothing is sent before the second |
+| `usePasskey`, `refusedPasskey`, `continueToCyfr` | signs what the sign page asks; is refused there and looks at the ways on; signs a home's request with a new account |
+| `recoveryPage`, `devicesPage`, `addDevice` | changes an account's keys, each step done once the account's log has it |
+| `readLog` | an account's log, as any reader reads it |
+| `signIn`, `setUp`, `join` | comes in at a home by one of its doors, `/auth/*` |
+| `confirmHere` | a change its person signs for in the tab they asked in |
+| `whileUnreachable`, `closeAccount` | the account service's operator's part, which `browser_account_service` does: it answers nobody, or closes an account for good |
+
+A home is asked at its doors from an empty page of its own origin. So no step
+here is one of the screen the home serves, and none proves anything of that.
+
+`device.mjs` makes its key in the proof's own process, and speaks
+`/device/websocket` frame by frame. A device its person has yet to answer for
+waits (`greetDevice`, `settleDevice`), one they removed is let back in by a
+change they sign for (`readmitDevice`), and one that is let in signs a card it
+reads by its reference (`confirmCard`). Its log has every frame's type and each
+close with its code, and no argument, signature or token.
+
+**Redaction.** `redact` replaces each secret it is given by `[secret]`, and the
+beginning of one where a text was cut short in it. It does the same to the value
+of a `session`, `token` or `proof` member and to a bearer's credential, whoever
+knows of them.
+
+## What the harness proves of itself
+
+```bash
+scripts/heavy-check.sh -- tests/browser/run.sh
+```
+
+It starts two homes that ask one directory: `https://cyfr.test`, which nobody
+was put in, and `https://other.test`, which `cyfr-fixture` wrote.
+
+- One person sets the first home up by its setup link, somebody they invite
+  joins it, and the first person signs in at the second by their account alone.
+  Each does so in a browser, on the account's page, with their passkey.
+- `home-facts.mjs`, in each of the three browsers: a cookie opens the home that
+  set it. Without one, or with another home's, a browser is offered sign-in. No
+  script reads the cookie. A browser signed in at both homes at once sends each
+  its own and no other.
+- `account-facts.mjs`, in Chromium: a change is signed for in the tab that asked
+  and is made once; a browser with no passkey of the account's signs for nothing;
+  nobody signs in while the account service answers nobody, and they do once it
+  does; and nobody signs in by an account that was closed.
+- Both homes end with 0, and no log has a session's cookie.
+
+It needs what [a consent proof](../identity-proof/README.md#running-one) needs,
+without Go, takes the same variables, and `BROWSER_OUT` in place of `PROOF_OUT`.
+It takes about a minute once the release is built. One that fails prints the last
+30 lines of each home's log, redacted, and like one that passes leaves nothing it
+started. No workflow runs it, so run it by hand after a change here.
+
+What the proxy does when a peer goes away, and the redaction, are tested without
+a container or a browser:
+
+```bash
+node --test tests/browser/lib-test.mjs
+```
+
+## The multi-home smoke
+
+`tests/multi-home-smoke/run.sh` starts two homes, `alpha.test` and `beta.test`,
+under one real `cyfr-hostd` (`tests/multi-home-smoke/hosted.sh`), whose router is
+all that is between the harness's front and the homes. The homes read their
+accounts from the stand-in over plain HTTP, on this machine's loopback. One
+person sets both up, so what keeps their two sessions apart is the homes and not
+who they are. Each of the three browsers then finds:
+
+| Check | What holds |
+|---|---|
+| `home` | each home's page is a secure context whose `crypto.subtle` digests, nothing may frame it (`frame-ancestors 'none'`), and it tells the browser once to keep to TLS |
+| `unsigned` | `stranger.test` and `misnamed.test`, which the run's authority did not sign for, are refused for their certificates |
+| `unknown` | `nobody.test`, which is signed for and is no home's, is misdirected (421), sets no cookie and says nothing of TLS |
+| `passkey` | each home lets its person in and knows them by the cookie it then set. What they signed for the other home is refused and sets none |
+| `cookies` | a session's cookie is its own host's alone, and no script reads it. Neither it nor a cookie a home's script sets reaches the other home, and one for all of `.test` is not kept. Taken to the other home all the same, a session is refused (401) |
+| `framed` | either home, framed from either home's page, is refused (403) and sets no cookie |
+| `fragment` | 16 KiB in a fragment go from each home to the other and back whole, in three hops, and no request has them |
+
+Last, with both homes closed, a name that is no home's opens neither, the daemon
+ends well, and none of the run's secrets is in its log.
+
+The signature is made in the proof's process with the account's key, as the
+account's page would have it made. That is how the check runs in Firefox and
+WebKit too.
+
+It writes `multi-home-smoke.json` and `multi-home-smoke.md` into `PROOF_OUT`. It
+needs what the harness's own proof needs, and Go, for the daemon.
+`MULTI_HOME_SMOKE_FAULT` breaks a run on purpose: with `unsigned` the stranger
+signs `beta.test`, and with `silent` the operator holds beta closed before the
+browsers start. Either has to fail.
+
+## Run names
+
+A proof names what it makes after its own run: containers, networks, volumes,
+images, and folders under `TMPDIR`. It puts `PROOF_RUN_PREFIX` before each name,
+and so do the image suites (`tests/imagesuite.py`) and the release boot
+(`tests/release-boot/`). The prefix is empty unless it is set.
+`scripts/heavy-check.sh` sets it to that of `scripts/lib/run-names.sh`, so
+`scripts/janitor.sh` finds what a proof it stopped left, and removes it by name.
+
+## The proofs
+
+| Proof | Where | Homes | Browsers | On GitHub (`suites.yml`) |
+|---|---|---|---|---|
+| the harness itself | `tests/browser/` | `cyfr.test`, `other.test` | all three, and Chromium for the passkey | |
+| identity | [`tests/identity-proof/`](../identity-proof/README.md) | `a.test` | Chromium | `consent` |
+| join | [`tests/join-proof/`](../join-proof/README.md) | `h.test` | Chromium | `consent` |
+| pairing | [`tests/pairing-proof/`](../pairing-proof/README.md) | `x.test`, `y.test` | Chromium | `consent` |
+| handle | [`tests/handle-proof/`](../handle-proof/README.md) | `a.test`, `b.test` | Chromium | none: the host's nightly |
+| multi-home smoke | `tests/multi-home-smoke/` | `alpha.test`, `beta.test` | all three | `homes` |
+
+The share, file-offer and approval proofs are of the same family, start no
+browser, and sign people in by their accounts' own keys.
+
+Two scripts take the image and the library this folder pins, and none of the
+harness: `scripts/rings.sh`, which holds Prism's rings apart in the three
+browsers, and `scripts/stack-smoke.sh --browsers`, which meets the stack as it is
+deployed in each.

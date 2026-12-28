@@ -6,7 +6,6 @@ set -eu
 # Install script for cyfr CLI
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | sh
-#   curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | sh -s -- --enterprise
 #
 # The script's arguments are cyfr up's: the cyfr up it runs at the end
 # takes them, and so does the line it ends on when it runs none.
@@ -62,7 +61,7 @@ main() {
     if [ "$os" = "windows" ]; then
         binary="${BINARY_NAME}.exe"
     fi
-    refuse_installers_cyfr "$install_dir/$binary"
+    refuse_owned_cyfr "$install_dir/$binary"
 
     printf "Installing cyfr v%s, %s (%s/%s), to %s\n" "$version" "$(which_release "$version")" "$os" "$arch" "$install_dir"
 
@@ -88,10 +87,6 @@ main() {
     cyfr="cyfr"
     up_words="$(words "$@")"
     check_path "$install_dir" || cyfr="$install_dir/$binary"
-
-    if [ "$os" = "darwin" ]; then
-        homebrew_tip "$version"
-    fi
 
     set_up "$cyfr" "$install_dir/$binary" "$@"
 }
@@ -151,23 +146,6 @@ which_release() {
     esac
 }
 
-# macOS's tip for the version $1 installed, before the next step. The
-# Homebrew cask installs the latest release that is not a pre-release, so
-# it is offered for a bare version alone; a pre-release (0.6.0-alpha.1, a
-# version with a pre-release part) is told the cask follows the first such
-# release.
-homebrew_tip() {
-    case "$1" in
-        *-*)
-            printf "\nThe Homebrew cask follows the first release that is not a pre-release; v%s is a pre-release, installed by this script alone.\n" "$1"
-            ;;
-        *)
-            printf "\nTip: You can also install via Homebrew:\n"
-            printf "  brew tap cyfrworks/cyfr && brew install --cask cyfr\n"
-            ;;
-    esac
-}
-
 detect_os() {
     case "$(uname -s)" in
         Linux*)   echo "linux" ;;
@@ -221,7 +199,7 @@ resolve_version() {
     fi
 
     # List recent releases and take the one `cyfr update` takes
-    # (internal/release.Latest; tests/fixtures/release_manifest.json's
+    # (internal/release.Latest; contracts/vectors/release_manifest.json's
     # selection): the newest release that is not a pre-release and, while
     # none is listed, the newest pre-release, by SemVer precedence, whatever
     # order or page the API lists them in. A pre-release is one GitHub marks as such
@@ -586,24 +564,22 @@ resolve_path() {
     echo "$p"
 }
 
-# A cyfr the CYFR app carries, Homebrew's cask installed or a package of
-# the system's owns is its own installer's to replace: one at $1, or a
-# link at $1 or among its folders that leads to one or into an app's
-# folder, is refused before anything is downloaded,
-# since copying over a link writes into what it leads to, and a cyfr
-# rewritten inside an app breaks the app's signature. cyfr update brings
-# each to a release through its installer.
-refuse_installers_cyfr() {
+# A cyfr inside an installed app, or one a package of the system's owns, is
+# not this script's to replace: one at $1, or a link at $1 or among its
+# folders that leads to one or into an app's folder, is refused before
+# anything is downloaded, since copying over a link writes into what it
+# leads to, and a cyfr rewritten inside an app breaks the app's signature.
+refuse_owned_cyfr() {
     dest="$1"
     real="$(resolve_path "$dest")"
     case "$real" in
         *.app/Contents/*|*/Caskroom/*|/opt/cyfr/*|*/cyfr-desktop/resources/*)
-            printf "Error: %s is the cyfr inside %s, which its own installer updates. Run 'cyfr update' to update it, or set CYFR_INSTALL_DIR to another folder.\n" "$dest" "$real" >&2
+            printf "Error: %s is %s, inside an installed app, which this script does not change; nothing was installed. Remove that app first, or set CYFR_INSTALL_DIR to another folder.\n" "$dest" "$real" >&2
             exit 1
             ;;
     esac
     if command -v dpkg-query >/dev/null 2>&1 && dpkg-query --search -- "$real" >/dev/null 2>&1; then
-        printf "Error: %s is %s, which a package of this system's installed and its package tool updates. Run 'cyfr update' to update it, or set CYFR_INSTALL_DIR to another folder.\n" "$dest" "$real" >&2
+        printf "Error: %s is %s, which a package of this system's installed, and this script does not change it; nothing was installed. Remove that package first, or set CYFR_INSTALL_DIR to another folder.\n" "$dest" "$real" >&2
         exit 1
     fi
 }

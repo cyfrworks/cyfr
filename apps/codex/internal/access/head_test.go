@@ -6,17 +6,16 @@ package access
 import (
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cyfr/codex/internal/repotest"
 )
 
-// vectors is tests/fixtures/access.json, which binds this package to
-// Cyfr.RuntimeConfig: Elixir generated every canonical, digest and boot
-// answer in it, and every section is read here.
+// vectors is contracts/vectors/access.json, which holds this package's
+// answers: every section but the refusals' is read here (readRefusalSection).
 type vectors struct {
 	Derive   []deriveVector  `json:"derive"`
 	Boot     []bootVector    `json:"boot"`
@@ -75,8 +74,7 @@ type nameVector struct {
 }
 
 // headsVector is a .env's own read: the head it holds, or the refusal
-// that says why it holds none, on an ordinary machine and a hosting one
-// (CYFR_ENTERPRISE=on).
+// that says why it holds none.
 type headsVector struct {
 	Name    string            `json:"name"`
 	Env     map[string]string `json:"env"`
@@ -92,14 +90,13 @@ type wordsVector struct {
 
 func (c *Current) UnmarshalJSON(b []byte) error {
 	var raw struct {
-		Port       int    `json:"port"`
-		Publish    string `json:"publish"`
-		Trusted    bool   `json:"trusted"`
-		Link       bool   `json:"link"`
-		Enterprise bool   `json:"enterprise"`
+		Port    int    `json:"port"`
+		Publish string `json:"publish"`
+		Trusted bool   `json:"trusted"`
+		Link    bool   `json:"link"`
 	}
 	err := json.Unmarshal(b, &raw)
-	c.Port, c.Publish, c.Trusted, c.Link, c.Enterprise = raw.Port, raw.Publish, raw.Trusted, raw.Link, raw.Enterprise
+	c.Port, c.Publish, c.Trusted, c.Link = raw.Port, raw.Publish, raw.Trusted, raw.Link
 	return err
 }
 
@@ -115,10 +112,7 @@ func (j *Join) UnmarshalJSON(b []byte) error {
 
 func readVectors(t *testing.T) vectors {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "access.json"))
-	if err != nil {
-		t.Fatalf("read access.json: %v", err)
-	}
+	raw := repotest.Vector(t, "access.json")
 	var v vectors
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	if err := dec.Decode(&v); err != nil {
@@ -192,9 +186,8 @@ func TestNamesVectors(t *testing.T) {
 	}
 }
 
-// Every derived head's canonical bytes and digest are Elixir's, from
-// Go's own derivation of the head.
-func TestHeadCanonicalAgreesWithElixir(t *testing.T) {
+// Every derived head's canonical bytes and digest are the vectors'.
+func TestHeadCanonicalIsTheVectors(t *testing.T) {
 	seen := map[string]string{}
 	for _, v := range readVectors(t).Derive {
 		if v.Head == nil {
@@ -252,27 +245,12 @@ func TestCanonicalEscapesOnlyWhatJSONRequires(t *testing.T) {
 }
 
 // Every .env's own read holds its head, or is refused with its code,
-// class, payload and sentence: on a hosting machine its access settings
-// alone, with no link key asked; on an ordinary machine, as the ordinary
-// release's CYFR description requires, a browser address for proxy, then
-// the link key. Both ways are among the vectors.
+// class, payload and sentence, a browser address for proxy and then the link
+// key among what is asked of it. Both are among the vectors.
 func TestHeadsVectors(t *testing.T) {
-	var hosting, ordinary, refused int
+	var held, refused int
 	for _, v := range readVectors(t).Heads {
-		if v.Env["CYFR_ENTERPRISE"] == "on" {
-			hosting++
-		} else {
-			ordinary++
-		}
 		h, err := headOf(v.Env)
-		if unread := checkSettings(v.Env); unread != nil {
-			// A setting nothing of this build's CYFR reads, a hosting
-			// machine's among them.
-			if err == nil || err.Error() != unread.Error() {
-				t.Errorf("%s: %v, want %v", v.Name, err, unread)
-			}
-			continue
-		}
 		if v.Refusal != nil {
 			refused++
 			var r *Refusal
@@ -285,13 +263,14 @@ func TestHeadsVectors(t *testing.T) {
 			}
 			continue
 		}
+		held++
 		if err != nil {
 			t.Errorf("%s: %v", v.Name, err)
 		} else if !reflect.DeepEqual(h, *v.Head) {
 			t.Errorf("%s: head\n got %+v\nwant %+v", v.Name, h, *v.Head)
 		}
 	}
-	if hosting == 0 || ordinary == 0 || refused == 0 {
-		t.Errorf("the heads vectors hold %d hosting, %d ordinary and %d refused; each is needed", hosting, ordinary, refused)
+	if held == 0 || refused == 0 {
+		t.Errorf("the heads vectors hold %d heads and %d refusals; each is needed", held, refused)
 	}
 }

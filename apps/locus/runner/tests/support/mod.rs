@@ -51,9 +51,9 @@ pub fn bytes(path: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
-/// A vector file under `tests/fixtures`.
+/// A vector file under `contracts/vectors`.
 pub fn fixture(name: &str) -> Value {
-    serde_json::from_slice(&bytes(&format!("tests/fixtures/{name}"))).expect("a vector file")
+    serde_json::from_slice(&bytes(&format!("contracts/vectors/{name}"))).expect("a vector file")
 }
 
 /// The test WASM of Locus's suite and the seed's reagents.
@@ -535,7 +535,7 @@ impl Service {
         let socket = dir.join("relay.sock");
         let listener = UnixListener::bind(&socket).expect("the relay socket");
         // The binary `CYFR_TEST_RUNNER_BINARY` names when it names one, as
-        // `tests/libc_imports.rs` reads it: test.yml's runner job runs the
+        // `tests/libc_imports.rs` reads it: suites.yml's runner job runs the
         // memory tests on the release binary too, the build that ships.
         let runner = std::env::var_os("CYFR_TEST_RUNNER_BINARY")
             .unwrap_or_else(|| env!("CARGO_BIN_EXE_cyfr-runner").into());

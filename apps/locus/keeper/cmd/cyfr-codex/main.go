@@ -15,7 +15,7 @@
 // in to Codex on the same row (brainwire's SignInWord), and installs
 // nothing there.
 // Otherwise its one host, Opus.Brain, speaks the brain wire to it over the
-// `run` session's standard input and output (tests/fixtures/brain_wire.json,
+// `run` session's standard input and output (contracts/vectors/brain_wire.json,
 // its "comment"; internal/brainwire serves it, as it does for every brain
 // driver), and it speaks Codex's own app-server protocol to the harness it
 // starts, the command followed by `app-server` (codex.go). It writes

@@ -27,9 +27,9 @@ import (
 )
 
 // The CYFR app's update service: the one thing on Linux that installs a
-// release of the app as root with no password. Its two units ship in the
-// app's package (desktop/linux/), which enables the socket at install and
-// removes both with the package. systemd holds the socket, root's and
+// release of the app as root with no password. Its two units are the app's
+// package's, which enables the socket at install and removes both with the
+// package. systemd holds the socket, root's and
 // the sudo group's alone, and starts the package's own cyfr as root once
 // per request (appUpdateServiceArg), one at a time, in a unit of its own
 // bounded by RuntimeMaxSec, killing everything it started at the bound,
@@ -183,9 +183,8 @@ var rootHost = serviceHost{
 	},
 }
 
-// debVersion is release version v as the app's DEB names it: electron-
-// builder writes a pre-release's hyphen as a tilde, which dpkg orders
-// before the release.
+// debVersion is release version v as the app's DEB names it, a pre-release's
+// hyphen a tilde, which dpkg orders before the release.
 func debVersion(v string) string { return strings.ReplaceAll(v, "-", "~") }
 
 // unheld writes to the caller only what it takes at once (unheldWithin):

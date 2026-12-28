@@ -181,7 +181,7 @@ async fn a_thread_nobody_sits_in_leaves_no_offer_no_copy_and_no_charge() {
     );
 }
 
-/// Whoever of the two is erased, and however far their offer had come. V1:
+/// Whoever of the two is erased, and however far their offer had come:
 /// "the sender's athanor purged after the commit: the receipt and its custody
 /// publish".
 #[test]

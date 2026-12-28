@@ -81,7 +81,7 @@ const maxWholeLength = 12
 // variables are the names the runtime role reads, in the order its reader
 // reads them: the runtime's, then the log's. The release grace ends at the
 // longest grace the keeper takes (protocol.MaxGraceMs), so no release of
-// the role's is one the keeper refuses. tests/fixtures/locus_settings.json
+// the role's is one the keeper refuses. contracts/vectors/locus_settings.json
 // holds each.
 var variables = append([]Variable{
 	{Name: "LOCUS_RUNTIME_SERVICE_ID", Setting: "service_id", Accepted: "`wrk_` followed by 1 to 64 letters, digits, `_` or `-`", Default: "wrk_local"},
@@ -98,7 +98,7 @@ var variables = append([]Variable{
 // buildsVariables are the names the builds role reads, in the order
 // Builds reads them: the builds', then the log's. The port is read
 // in any length, as Elixir's Integer.parse/1 reads one.
-// tests/fixtures/locus_settings.json's builds section holds each.
+// contracts/vectors/locus_settings.json's builds section holds each.
 var buildsVariables = append([]Variable{
 	{Name: "LOCUS_BUILDS_KEY", Setting: "request_key", Accepted: "64 hexadecimal digits (a 32-byte key)", Required: true},
 	{Name: "LOCUS_BUILDS_BIND", Setting: "bind", Accepted: "an IPv4 or IPv6 address", Default: "0.0.0.0"},
@@ -110,7 +110,7 @@ var buildsVariables = append([]Variable{
 
 // backendsVariables are the names the backends role reads, in the order
 // Backends reads them: the backends', then the log's. The port is read as
-// the builds role reads its own. tests/fixtures/locus_settings.json's
+// the builds role reads its own. contracts/vectors/locus_settings.json's
 // backends section holds each.
 var backendsVariables = append([]Variable{
 	{Name: "LOCUS_BACKENDS_KEY", Setting: "keys", Accepted: "64 hexadecimal digits (a 32-byte key)", Required: true},
@@ -306,7 +306,7 @@ func Builds(environ []string) (BuildsSettings, error) {
 
 // errNoKey refuses a runtime role that holds no runtime key, so serves
 // nothing; it names that key alone, the one the role reads.
-var errNoKey = errors.New("LOCUS_RUNTIME_KEY is unset; the runtime role serves with it (64 hexadecimal digits: the key `mix cyfr.locus.runtime_key` derives from CYFR_LOCUS_RUNTIME_ROOT).")
+var errNoKey = errors.New("LOCUS_RUNTIME_KEY is unset; the runtime role serves with it (64 hexadecimal digits, which `cyfr up` writes to .env).")
 
 // errNoBuildsKey refuses a builds role that holds no builds key, so
 // serves nothing; it names that key alone, the one the role reads.

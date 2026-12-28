@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package refusal holds a CYFR's classified refusal as the command line
-// reads it, from every way a CYFR tells one: the device channel's refused
-// message (Prima.Device's refused), a tool's error on /mcp, whose class
-// rides its _meta, and a JSON-RPC error on /mcp, whose class rides its
-// data.
+// Package refusal holds a CYFR's classified refusal as cyfr reads it, from the
+// ways a CYFR tells one: the device channel's refused message and an HTTP
+// error body.
 package refusal
 
 import (
@@ -16,28 +14,14 @@ import (
 	"net/http"
 )
 
-// Error is a CYFR's refusal: its class (Prima.Refusal's, "" when the CYFR
-// sent none) and the sentence a person reads. Its JSON is the object the
-// command line prints for a refusal under --json, {"class", "message"},
-// on standard error in place of the Error: line. Err, when set, is the
-// error the refusal arrived as (a JSON-RPC error), which errors.Is and
-// errors.As reach and whose words the refusal says. A run that broke is
-// refused under its id, ExecutionID, in the JSON too.
+// Error is a CYFR's refusal: its class, "" when the CYFR sent none, and the
+// sentence a person reads.
 type Error struct {
-	Class       string `json:"class"`
-	Message     string `json:"message"`
-	ExecutionID string `json:"execution_id,omitempty"`
-	Err         error  `json:"-"`
+	Class   string
+	Message string
 }
 
-func (e *Error) Error() string {
-	if e.Err != nil {
-		return e.Err.Error()
-	}
-	return e.Message
-}
-
-func (e *Error) Unwrap() error { return e.Err }
+func (e *Error) Error() string { return e.Message }
 
 // Pause is whether the refusal may pass on its own: the CYFR could not
 // answer now, or is refusing attempts for a moment.
@@ -54,7 +38,7 @@ func (s Status) Error() string { return fmt.Sprintf("HTTP %d", int(s)) }
 const Busy = "This CYFR takes no more connections from this computer for a moment. Try again in a minute."
 
 // Of is the refusal a CYFR answered an HTTP request with, as its error body
-// carries it ({"code", "message"}, CyfrWeb.ApiError): its class and the
+// carries it ({"code", "message"}): its class and the
 // sentence a person reads, a bound's with when to try again. A body that
 // is no such refusal is fallback's sentence, in class.
 func Of(resp *http.Response, class, fallback string) *Error {

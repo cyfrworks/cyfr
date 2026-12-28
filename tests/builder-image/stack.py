@@ -2,48 +2,44 @@
 # Copyright 2026 CYFR Works Inc.
 """The builds service under docker compose, for the builder image tests.
 
-A Stack runs docker-compose.yml's `locus` service behind its egress guard
-with the builds key alone, so the keeper starts the builds role and no
-other, layered with compose.builds.yml, which adds only the image under
-test, the residue canary, the pool's uid range and the build deadline, on
-the guard a loopback port and a tools directory first on its PATH, a
-stand-in for cyfr and IPv6 on the locus network, and lets compose name the
-containers after the project. Everything else (capabilities, security
-options, read-only root, `ipc: none`, tmpfs mounts, bounds, the guard's
-rules and Locus's wait for the guard's health) is the shipped stack. The
-builds role listens in a space the guard forwards its port to, so its port
-is read on the guard. `up`
-can also start it without the `writable-cgroups=true` option
-(compose.no-writable-cgroups.yml), as a deployment that lacks it would,
-and a Stack made with a tools directory holding an `ip6tables` that fails
-starts a guard whose rules fail (`up_refused`).
+A Stack runs docker-compose.yml's `locus` service behind its egress guard with
+the builds key alone, so the keeper starts the builds role and no other,
+layered with compose.builds.yml, which adds only the image under test, the
+residue canary, the pool's uid range and the build deadline, on the guard a
+loopback port and a tools directory first on its PATH, a stand-in for CYFR and
+IPv6 on the locus network. Everything else (capabilities, security options,
+read-only root, `ipc: none`, tmpfs mounts, bounds, the guard's rules and
+Locus's wait for the guard's health) is the shipped stack. The builds role
+listens in a space the guard forwards its port to, so its port is read on the
+guard. `up` can also start it without the `writable-cgroups=true` option
+(compose.no-writable-cgroups.yml), as a deployment that lacks it would, and a
+Stack made with a tools directory holding an `ip6tables` that fails starts a
+guard whose rules fail (`up_refused`).
 
-The Stack is a client of the build wire (`Prima.BuilderProtocol`): it signs
-every build request under `cyfr-locus/v1` with a builds key it makes for
-the run, which compose hands the service as LOCUS_BUILDS_KEY. What the wire
-fixes (its version, label, header, routes and statuses) is read from the
-wire's vector file, tests/fixtures/locus_builds.json, and the signing here
-must reproduce that file's request vector: `check_signing` runs when this
-module is loaded, before any container starts, and
-`python3 tests/builder-image/stack.py` runs it alone. An answer is read as a
-client reads it (`read_answer`): its progress lines are the build's log,
-each `stage: message`; its output lines carry the files in order, held to
-the wire's rules (each line the next `seq` and of at least one byte, a
-file's lines together, a path never come back to, the wire's bounds on
-files and bytes); and only a result that names every file sent, each at
-the size and digest of its bytes, and any other only as a file of no
-bytes, keeps them. The first result or refusal ends the answer: nothing
-after it is read, and a refusal keeps nothing of the lines before it. A
-line that breaks a rule fails the suite as a `WireError`, named by the
-wire's error.
+The Stack is a client of the build wire: it signs every build request under
+`cyfr-locus/v1` with a builds key it makes for the run, which compose hands
+the service as LOCUS_BUILDS_KEY. What the wire fixes (its version, label,
+header, routes and statuses) is read from the wire's vector file,
+contracts/vectors/locus_builds.json, and the signing here must reproduce that
+file's request vector: `check_signing` runs when this module is loaded, before
+any container starts, and `python3 tests/builder-image/stack.py` runs it
+alone. An answer is read as a client reads it (`read_answer`): its progress
+lines are the build's log, each `stage: message`; its output lines carry the
+files in order, held to the wire's rules (each line the next `seq` and of at
+least one byte, a file's lines together, a path never come back to, the wire's
+bounds on files and bytes); and only a result that names every file sent, each
+at the size and digest of its bytes, and any other only as a file of no bytes,
+keeps them. The first result or refusal ends the answer: nothing after it is
+read, and a refusal keeps nothing of the lines before it. A line that breaks a
+rule fails the suite as a `WireError`, named by the wire's error.
 
 The command runner, the teardown on a signal and the part of the Stack that
 does not depend on the service come from tests/imagesuite.py.
 
-The builds role's facts and the release's (its service, profile, pool,
-port, user, binary and directories) are read from the role table's vector
-file, tests/fixtures/locus_roles.json (`Prima.LocusRoles`), when this
-module is loaded: the suites take them from here and spell none.
+The builds role's facts and the release's (its service, pool, port, user and
+directories) are read from the role table's vector file,
+contracts/vectors/locus_roles.json, when this module is loaded: the suites
+take them from here and spell none.
 """
 
 import base64
@@ -70,13 +66,13 @@ from imagesuite import PROJECT_PREFIX, listing, read_output, run  # noqa: E402
 
 imagesuite.stop_on_signals()
 
-with open(os.path.join(ROOT, "tests", "fixtures", "locus_roles.json"), encoding="utf-8") as _roles:
+with open(os.path.join(ROOT, "contracts", "vectors", "locus_roles.json"), encoding="utf-8") as _roles:
     _TABLE = json.load(_roles)
 
 RELEASE = imagesuite.release_of(_TABLE["release"])
 ROLE = next((role for role in _TABLE["roles"] if role["name"] == "builds"), None)
 if ROLE is None:
-    sys.exit("FAIL: tests/fixtures/locus_roles.json names no builds role")
+    sys.exit("FAIL: contracts/vectors/locus_roles.json names no builds role")
 
 SERVICE = RELEASE["service"]
 GUARD = RELEASE["guard"]
@@ -84,10 +80,10 @@ NETWORK = RELEASE["network"]
 POOL_FIRST, POOL_LAST = ROLE["first_uid"], ROLE["last_uid"]
 PORT = ROLE["port"]
 ENDPOINT_ADDRESS = RELEASE["endpoint_address"]
-# The stand-in for cyfr the overlay starts, under cyfr's name and at cyfr's
-# fixed address on the locus network, where it answers as core's host API
-# (the guard is given CYFR_GUARD_HOST_API at that address and the suite's
-# CYFR_HOST_API_PORT), and at cyfr's fixed endpoint address.
+# The stand-in for CYFR the overlay starts, by CYFR's name and at its fixed
+# address on the locus network, where it answers as the host API too (at
+# HOST_API_PORT, as docker-compose.yml's CYFR_GUARD_HOST_API names it to the
+# guard), and at CYFR's fixed endpoint address.
 STAND_IN = "cyfr-stand-in"
 BUILDS_SUBNET = RELEASE["subnet"]
 HOST_API_ADDRESS = RELEASE["host_api_address"]
@@ -99,7 +95,7 @@ ROLE_USER = ROLE["user"]
 HOME_ROOT = ROLE["home_root"]
 RUN_DIR = ROLE["run_dir"]
 
-with open(os.path.join(ROOT, "tests", "fixtures", "locus_builds.json"), encoding="utf-8") as _vectors:
+with open(os.path.join(ROOT, "contracts", "vectors", "locus_builds.json"), encoding="utf-8") as _vectors:
     WIRE = json.load(_vectors)
 
 VERSION = WIRE["version"]
@@ -152,7 +148,7 @@ def check_signing():
     }
     wrong = {name: {"signed": ours, "vector": theirs} for name, (ours, theirs) in wrong.items() if ours != theirs}
     if wrong:
-        sys.exit("FAIL: stack.py does not sign a build request as tests/fixtures/locus_builds.json says\n"
+        sys.exit("FAIL: stack.py does not sign a build request as contracts/vectors/locus_builds.json says\n"
                  + json.dumps(wrong, indent=2))
 
 
@@ -186,7 +182,7 @@ class Stack(imagesuite.Stack):
         # the image's own tools, unless a test gives it one.
         self.guard_tools_dir = guard_tools_dir or imagesuite.temporary_directory("cyfr-guard-tools-", 0o755)
         # The builds key of this run: compose gives it to the service as
-        # LOCUS_BUILDS_KEY, from the name the server's .env holds it under.
+        # LOCUS_BUILDS_KEY, from the name CYFR's .env holds it under.
         self.key = secrets.token_hex(32)
         self.base = None
         self.container = None
@@ -195,7 +191,6 @@ class Stack(imagesuite.Stack):
     def env(self):
         return {
             **os.environ,
-            "CYFRD_IMAGE": os.environ.get("CYFRD_IMAGE", "cyfrd:unused"),
             "BUILDER_IMAGE": self.image,
             "CYFR_LOCUS_APPARMOR": imagesuite.APPARMOR,
             "CANARY_DIR": self.canary_dir,
@@ -203,7 +198,7 @@ class Stack(imagesuite.Stack):
             "NAME_LISTENER_DIR": os.path.join(ROOT, "tests", "locus-backends-image"),
             "ENDPOINT_ADDRESS": ENDPOINT_ADDRESS,
             "HOST_API_ADDRESS": HOST_API_ADDRESS,
-            "CYFR_HOST_API_PORT": str(HOST_API_PORT),
+            "HOST_API_PORT": str(HOST_API_PORT),
             "CYFR_LOCUS_BUILDS_KEY": self.key,
             "BUILD_POOL": self.pool,
             "LOCUS_BUILDS_TIMEOUT_MS": str(self.timeout_ms or ""),
@@ -214,9 +209,7 @@ class Stack(imagesuite.Stack):
     writable_cgroups = True
 
     def compose(self, *args, check=True):
-        files = [self.base_compose(), os.path.join(HERE, "compose.builds.yml")]
-        if imagesuite.is_v2():
-            files.append(os.path.join(HERE, "compose.builds.v2.yml"))
+        files = [self.base_compose, os.path.join(HERE, "compose.builds.yml")]
         if not self.writable_cgroups:
             files.append(os.path.join(HERE, "compose.no-writable-cgroups.yml"))
         if self.names:
@@ -233,7 +226,7 @@ class Stack(imagesuite.Stack):
 
         `writable_cgroups=False` starts it as a deployment without the
         `writable-cgroups=true` security option would; `stand_in` starts
-        the stand-in for cyfr beside it.
+        the stand-in for CYFR beside it.
         """
         self.pool = pool
         self.timeout_ms = timeout_ms
@@ -584,4 +577,4 @@ def brief(answer):
 
 
 if __name__ == "__main__":
-    print("ok: stack.py signs the request of tests/fixtures/locus_builds.json as the vector file says")
+    print("ok: stack.py signs the request of contracts/vectors/locus_builds.json as the vector file says")

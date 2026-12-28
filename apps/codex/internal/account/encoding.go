@@ -85,9 +85,8 @@ const (
 	maxPortDigits = 5
 )
 
-// CanonicalHome is the one spelling of a home written another way, as
-// Prima.Identity.Encoding.canonical_home gives a CYFR its own
-// (tests/fixtures/addresses.json, spelled): scheme and host lowercased in
+// CanonicalHome is the one spelling of a home written another way, as a CYFR
+// gives itself its own (contracts/vectors/addresses.json, spelled): scheme and host lowercased in
 // ASCII, the port read as at most five digits (a leading zero among them,
 // an empty one the scheme's own), the scheme's default port and a
 // trailing / dropped.

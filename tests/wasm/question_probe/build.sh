@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # Build question_probe.wasm from src/lib.rs, Cargo.toml, Cargo.lock
-# and wit/, with apps/cyfr/test/support/test_wasm/build-fixture.sh (which
+# and wit/, with tests/wasm/build-fixture.sh (which
 # says how).
 #
 # Usage, from anywhere in the repository:
@@ -19,4 +19,4 @@ case "$#:${1:-}" in
     ;;
 esac
 here="$(dirname "$0")"
-exec "$here/../../../apps/cyfr/test/support/test_wasm/build-fixture.sh" question_probe "$here" "$@"
+exec "$here/../build-fixture.sh" question_probe "$here" "$@"

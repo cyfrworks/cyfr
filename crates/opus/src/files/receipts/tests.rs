@@ -85,7 +85,7 @@ fn landed(files: &[(String, &[u8])]) -> Everything {
         .collect()
 }
 
-/// V1: "after the commit, before publication".
+/// "after the commit, before publication".
 #[tokio::test]
 async fn an_acceptance_left_once_it_is_made_is_finished_by_the_sweep_once() {
     let home = home();
@@ -109,7 +109,7 @@ async fn an_acceptance_left_once_it_is_made_is_finished_by_the_sweep_once() {
     assert_eq!(home.everything(home.recipient).await, expected);
 }
 
-/// V1: "an issued attempt whose read answers not_found is re-issued at the
+/// "an issued attempt whose read answers not_found is re-issued at the
 /// same path" and "a claimant dying mid-publication: the claim expires and
 /// the sweep resumes at the recorded path". The folder is written down as the
 /// files are accepted, and a claim that is not used is respected for its time.
@@ -136,7 +136,7 @@ async fn whoever_goes_on_after_one_that_is_gone_goes_to_the_folder_that_was_writ
     home.is_over(offer, whose).await;
 }
 
-/// V1: "after published, before the release", "after the create, before
+/// "after published, before the release", "after the create, before
 /// published: the retry matches, publishes and releases without the cap" and
 /// "a recipient who edits the just-landed file before the comparison". The
 /// file and the word that it is there are one commit here, so whoever goes
@@ -171,7 +171,7 @@ async fn a_file_that_is_in_its_place_is_not_put_there_again() {
     home.is_over(offer, whose).await;
 }
 
-/// V1: "a stale completer cannot publish or release another claimant's
+/// "a stale completer cannot publish or release another claimant's
 /// custody" and "a create sent to path 1 lands late after a delete there".
 #[tokio::test]
 async fn whoever_lost_their_claim_puts_nothing_anywhere_and_lets_nothing_go() {
@@ -289,7 +289,7 @@ async fn whoever_is_past_their_time_puts_nothing_anywhere_and_lets_nothing_go() 
     home.is_over(offer, whose).await;
 }
 
-/// V1: "the acceptance handler's complete racing the sweep's: one publishes,
+/// "the acceptance handler's complete racing the sweep's: one publishes,
 /// the other is busy" and "expiry cleanup racing an in-flight publication".
 #[tokio::test]
 async fn of_two_who_finish_one_acceptance_at_once_one_does() {
@@ -318,7 +318,7 @@ async fn of_two_who_finish_one_acceptance_at_once_one_does() {
     assert_eq!(again[0].path, Some(at(offer, "", "a.txt")));
 }
 
-/// V1: "the recipient precreating the offer's folder: the create answers
+/// "the recipient precreating the offer's folder: the create answers
 /// exists, the transfer lands under -2".
 #[tokio::test]
 async fn what_its_person_puts_there_first_is_never_written_over() {
@@ -340,7 +340,7 @@ async fn what_its_person_puts_there_first_is_never_written_over() {
     home.is_over(offer, whose).await;
 }
 
-/// V1: "a foreign file at one name in the offer's folder moves that file
+/// "a foreign file at one name in the offer's folder moves that file
 /// alone to the next index".
 #[tokio::test]
 async fn a_file_whose_name_is_taken_goes_to_the_next_folder_alone() {
@@ -361,7 +361,7 @@ async fn a_file_whose_name_is_taken_goes_to_the_next_folder_alone() {
     home.is_over(offer, whose).await;
 }
 
-/// V1: "the recipient filling the cap between acceptance and publication
+/// "the recipient filling the cap between acceptance and publication
 /// waits, then publishes" and "a read that cannot answer during
 /// reconciliation changes nothing, and the next sweep finishes".
 #[tokio::test]
@@ -460,7 +460,7 @@ async fn the_same_bytes_twice_in_one_offer_are_two_files_once_they_land() {
     assert_eq!(there, BTreeMap::from([(places[1].clone(), TEN.to_vec())]));
 }
 
-/// V1: "a receipt's completion is announced once it commits, by the
+/// "a receipt's completion is announced once it commits, by the
 /// acceptance or the sweep". Whoever looks is told to look again each time
 /// something of an offer has changed, and what they find then is so.
 #[tokio::test]
@@ -489,9 +489,8 @@ async fn whoever_watches_is_told_of_each_change_once_it_is_so() {
     assert!(!told());
 }
 
-/// V1: "an acceptance racing a withdrawal: whichever lands first wins, the
-/// other is refused", held where V1 holds it and between the copy and the
-/// commit.
+/// "an acceptance racing a withdrawal: whichever lands first wins, the
+/// other is refused", held before the copy and between it and the commit.
 #[tokio::test]
 async fn of_an_acceptance_and_a_withdrawal_the_first_to_commit_stands() {
     let home = home();
@@ -536,7 +535,7 @@ async fn of_an_acceptance_and_a_withdrawal_the_first_to_commit_stands() {
     assert_eq!(home.everything(home.recipient).await, expected);
 }
 
-/// V1: "two acceptances of one offer", where the one that is behind finds
+/// "two acceptances of one offer", where the one that is behind finds
 /// out before its copy, after it, and where there is room for one alone. It
 /// is one person who asks twice, so whoever is behind is told what the other
 /// is, and keeps no copy.
@@ -590,7 +589,7 @@ async fn two_acceptances_of_one_offer_are_one() {
     assert_eq!(home.used(home.recipient).await, 27);
 }
 
-/// V1: "the sender's athanor purged after the commit: the receipt and its
+/// "the sender's athanor purged after the commit: the receipt and its
 /// custody publish". Nobody who leaves takes with them what was accepted.
 #[tokio::test]
 async fn what_was_accepted_lands_though_its_sender_is_gone() {

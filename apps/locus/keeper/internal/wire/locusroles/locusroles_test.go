@@ -12,7 +12,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
 )
 
-// Each Go role's row of tests/fixtures/locus_roles.json, found by its
+// Each Go role's row of contracts/vectors/locus_roles.json, found by its
 // name and named once, is its Role as encoding/json writes it under Role's
 // own tags, compared as JSON trees whose numbers are kept as written: a
 // member either has and the other lacks, a null for a value, a number of

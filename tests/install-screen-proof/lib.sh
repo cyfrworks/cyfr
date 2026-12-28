@@ -3,34 +3,39 @@
 # shellcheck shell=bash
 #
 # The install proof's helpers, sourced by run.sh after cleanup.sh. The
-# case is one function made of them: proof_image_use,
-# proof_kvm_preflight, proof_base_verify and proof_seed once per run, then
-# per guest guest_boot, which starts a fresh guest and records that it runs
-# under KVM and reached its login prompt; tty1_login, which signs the test
-# account in on the guest's own screen and starts the tmux session `proof`
-# there; the pane_ helpers, which type into that terminal and read it back
-# over SSH, so what a case types reaches the program under test through the
-# guest's terminal as a person's typing does; guest_ssh and guest_copy_in
-# for evidence and files apart from the terminal; guest_screenshot; and
-# proof_guest_stop (cleanup.sh). check records each verdict. Around the
-# stack: candidate_build and candidate_server_use once per run, this
-# tree's cyfr with its scaffold, and its server and Locus images; per
-# guest cyfr_run_guard, which keeps it from cyfr.run and tailcat.dev,
-# candidate_scaffold_load, candidate_server_load, and account_standin,
-# account_settings, account_trust and account_service, the box's account
-# service in its guest. On the screen:
-# guest_chord types on its keyboard, screen_press and screen_tap press what
-# its display shows and screen_shows reads it (guest/screen.py), and
-# observe_start, screen_cookie and cookie_answer read the session cookie
-# the app sends CYFR and ask the home what it opens.
+# case is one function made of them: proof_image_use, proof_kvm_preflight,
+# proof_base_verify, proof_seed, candidate_images_use and candidate_build
+# once, before the guest; guest_boot, which starts a fresh guest and records
+# that it runs under KVM and reached its login prompt; tty1_login, which
+# signs the test account in on the guest's own display and starts the tmux
+# session `proof` there; the pane_ helpers, which type into that terminal and
+# read it back over SSH, so what the case types reaches the program under
+# test through the guest's terminal as a person's typing does; guest_ssh,
+# guest_root and guest_copy_in for evidence and files apart from the
+# terminal; guest_screenshot; guest_reboot; and proof_guest_stop
+# (cleanup.sh). check records each verdict. Around the stack: cyfr_run_guard,
+# which keeps the guest from cyfr.run and tailcat.dev, candidate_release_load
+# and candidate_images_load, this tree's release and its images in the guest,
+# account_standin and account_service, the account service in the guest,
+# home_settings, which has the guest's home read accounts there, link_off, and
+# guest_forward, a port of this machine's that is the guest's.
+#
+# No setup link's token is kept: pane_save takes it out of every transcript,
+# and guest_screenshot takes no picture while one is on the display.
 #
 # They read PROOF_PREFIX, VOLUME, WORK, OUT, HERE and ROOT, which run.sh
-# sets, and set IMAGE, and GUEST and GUEST_DIR for the guest under way. A
-# guest's evidence goes under GUEST_DIR.
+# sets, INSTALL_VERSION, the release the guest's own is stamped as, and
+# CYFRD_IMAGE, an image of this tree's Dockerfile, and set IMAGE, and GUEST
+# and GUEST_DIR for the guest under way. A guest's evidence goes under
+# GUEST_DIR.
 
 # The guests' base and the host's cache of it (CLOUD_*, BASE_DIR).
 # shellcheck source=base-image.sh
 . "$HERE/base-image.sh"
+# shellcheck source=../lib/candidate-release.sh
+. "$ROOT/tests/lib/candidate-release.sh"
+# shellcheck source=printed.sh
+. "$HERE/printed.sh"
 
 PROOF_USER=proof
 # A password prompt of sudo-rs or of sudo, which run.sh's cases read.
@@ -49,6 +54,14 @@ CASE_DEADLINE=$((SECONDS + CASE_SECONDS))
 GUEST="" GUEST_PART="" GUEST_DIR="" IMAGE="" STAND_IN=""
 CHECK_FAILURES=0
 PANE_ANSWERED=() PANE_SCREEN="" PANE_BUDGET=0
+# Set while the display may show a setup link.
+LINK_SHOWN=""
+
+# The home's address on the guest, and what the guest's compose project, its
+# folder's name, calls it (apps/codex/internal/access, privateAddress).
+HOME_AT=http://localhost:4000
+# shellcheck disable=SC2034 # run.sh's
+HOME_CONTAINER=cyfr-cyfrd-1
 
 step() { printf '\n==> %s\n' "$*"; }
 ok() { printf 'ok: %s\n' "$*"; }
@@ -157,7 +170,7 @@ sys.exit(1)' "$1"
 proof_base_verify() {
   step "the pinned Ubuntu 26.04 cloud image, from the host's cache $BASE_DIR, verified"
   if [ ! -f "$BASE_DIR/$CLOUD_IMAGE" ]; then
-    echo "install-screen proof: the base image is not in $BASE_DIR; run tests/install-screen-proof/prepare.sh first, outside the queue" >&2
+    echo "install proof: the base image is not in $BASE_DIR; run tests/install-screen-proof/prepare.sh first, outside the queue" >&2
     exit 69
   fi
   proof_own volume "$VOLUME" || fail "the volume $VOLUME cannot be the run's"
@@ -226,9 +239,11 @@ guest_copy_in() {
   guest_ssh_in "cat >$(printf '%q' "$2")" <"$1"
 }
 
-# guest_screenshot NAME: the guest's display as the PNG GUEST_DIR/NAME.
+# guest_screenshot NAME: the guest's display as the PNG GUEST_DIR/NAME; none
+# while a setup link is on it.
 guest_screenshot() {
   local name=$1
+  [ -z "$LINK_SHOWN" ] || { echo "no picture $name: a setup link is on the display" >&2; return 1; }
   guest_qmp screendump "{\"filename\": \"/case/$name\", \"format\": \"png\"}" >/dev/null &&
     docker cp "$GUEST:/case/$name" "$GUEST_DIR/$name" >/dev/null 2>&1 &&
     [ "$(od -An -N8 -tx1 "$GUEST_DIR/$name" | tr -d ' \n')" = 89504e470d0a1a0a ]
@@ -249,7 +264,7 @@ guest_boot() {
   # them, as every container this proof starts.
   docker create --init --name "$GUEST" ${HEAVY_CHECK_CPUS:+--cpuset-cpus "$HEAVY_CHECK_CPUS"} --device /dev/kvm --group-add "$(kvm_gid)" \
     --volume "$VOLUME:/disk" --volume "$BASE_DIR:/base:ro" "$IMAGE" \
-    /proof/guest-boot.sh "$part" "$memory" "$disk" 4 "$CLOUD_IMAGE" "${GUEST_TPM:-swtpm}" >/dev/null ||
+    /proof/guest-boot.sh "$part" "$memory" "$disk" 4 "$CLOUD_IMAGE" >/dev/null ||
     fail "the QEMU container $GUEST was not made"
   # docker cp makes them root's and keeps their mode, and names each so
   # that /seed itself stays the container user's.
@@ -391,8 +406,9 @@ pane_capture() {
   return 1
 }
 
+# The pane's history as GUEST_DIR/$1, no setup link's token in it.
 pane_save() {
-  pane_capture >"$GUEST_DIR/$1" 2>&1
+  pane_capture 2>&1 | links_redacted >"$GUEST_DIR/$1"
 }
 
 # Types the line $1 into the pane, then Enter.
@@ -426,15 +442,14 @@ pane_wait() {
 # second until a line matches the extended regex DONE, within SECONDS cut
 # at the case's deadline (PANE_BUDGET holds what it waited). Whenever more
 # lines match a PATTERN than it has answered, it types that PATTERN's
-# ANSWER: a line, for @password the test account's password, or for
-# @interrupt Ctrl-C.
+# ANSWER: a line, or for @password the test account's password.
 # PANE_ANSWERED[i] counts the answers to the i-th PATTERN, which is the
 # number of times what it matches was asked; PANE_SCREEN holds the last
 # read. Returns 1 at the deadline, or when a PATTERN is asked a fourth time.
 pane_converse() {
   local done_re=$2 closes i seen
   local -a patterns=() answers=()
-  PANE_ANSWERED=() PANE_FIRST=() PANE_DONE_AT="" PANE_MARK_AT=()
+  PANE_ANSWERED=()
   budget "$1" || { PANE_BUDGET=0; return 1; }
   PANE_BUDGET=$BUDGET
   shift 2
@@ -444,42 +459,29 @@ pane_converse() {
     shift 2
   done
   for i in "${!patterns[@]}"; do PANE_ANSWERED[i]=0; done
-  PANE_START=$SECONDS
   closes=$((SECONDS + PANE_BUDGET))
   while :; do
     PANE_SCREEN=$(pane_capture 2>/dev/null) || PANE_SCREEN=""
-    for i in "${!PANE_MARKS[@]}"; do
-      [ -n "${PANE_MARK_AT[i]:-}" ] || ! grep -qE -- "${PANE_MARKS[i]}" <<<"$PANE_SCREEN" || PANE_MARK_AT[i]=$SECONDS
-    done
     for i in "${!patterns[@]}"; do
       seen=$(grep -cE -- "${patterns[i]}" <<<"$PANE_SCREEN")
-      [ "$seen" -gt 0 ] && [ -z "${PANE_FIRST[i]:-}" ] && PANE_FIRST[i]=$SECONDS
       [ "$seen" -gt "${PANE_ANSWERED[i]}" ] || continue
       [ "${PANE_ANSWERED[i]}" -lt 3 ] || return 1
       if [ "${answers[i]}" = @password ]; then
         pane_password || return 1
-      elif [ "${answers[i]}" = @interrupt ]; then
-        guest_ssh 'tmux send-keys -t proof C-c' || return 1
       else
         pane_type "${answers[i]}" || return 1
       fi
       PANE_ANSWERED[i]=$((PANE_ANSWERED[i] + 1))
     done
-    if grep -qE -- "$done_re" <<<"$PANE_SCREEN"; then
-      PANE_DONE_AT=$SECONDS
-      return 0
-    fi
+    grep -qE -- "$done_re" <<<"$PANE_SCREEN" && return 0
     [ "$SECONDS" -lt "$closes" ] || return 1
     sleep 1
   done
 }
 
-# PANE_MARKS holds extended regexes whose first sighting pane_converse
-# times, in PANE_MARK_AT, as PANE_FIRST times each answered pattern's and
-# PANE_DONE_AT the end's, all in SECONDS. A step's evidence is its own: the
-# pane's history is saved as transcript-NAME.txt and cleared, so the next
-# step counts only its own prompts.
-PANE_MARKS=() PANE_MARK_AT=() PANE_FIRST=() PANE_DONE_AT="" PANE_START=""
+# A step's evidence is its own: the pane's history is saved as
+# transcript-NAME.txt and cleared, so the next step counts only its own
+# prompts.
 pane_step_end() {
   pane_save "transcript-$1.txt"
   pane_type 'clear' && guest_ssh 'tmux clear-history -t proof' || return 1
@@ -504,182 +506,109 @@ pane_step() {
   pane_save "transcript-$name.txt"
 }
 
-# This tree's cyfr for the guests, built once per run and stamped as the
-# published release INSTALL_VERSION, with the releaseproof tag as the
-# update proofs build theirs (apps/codex/cmd/release_proof.go): it reads
-# its releases from GUEST_RELEASES on the guest, unsigned, so cyfr up's
-# first run lays down this tree's scaffold (scripts/scaffold-tarball.sh), which
-# candidate_build makes beside it and candidate_scaffold_load puts there.
-# Its own bytes are not a signed release: the case runs it in place of the
-# program the installer put down, a stand-in for a signed candidate, and
-# says so in candidate.txt and in results.txt.
-CANDIDATE_BIN="" CANDIDATE_SCAFFOLD=""
+# The two images the guest's home runs: CYFRD_IMAGE, and this tree's Locus
+# image, which scripts/image.sh --undated locus builds outside the queue
+# before the run, its use by this run recorded so the janitor keeps it while
+# the run lives; without it the run exits 69, naming its command, and it never
+# builds it. Each is known by the digest the image store names it by, which
+# the guest's store then has too.
+CYFRD_DIGEST="" LOCUS_IMAGE="" LOCUS_DIGEST="" SCHEMA=""
+candidate_images_use() {
+  step "this tree's images: Dockerfile's, and Locus's by scripts/image.sh --undated (stand-in for a signed candidate)"
+  CYFRD_DIGEST=$(store_digest "$CYFRD_IMAGE") || exit 1
+  LOCUS_IMAGE=$("$ROOT/scripts/image.sh" --undated --tag-only locus) || fail "scripts/image.sh named no Locus image for this tree"
+  if [ "$(docker image inspect -f '{{index .Config.Labels "works.cyfr.image-inputs"}}' "$LOCUS_IMAGE" 2>/dev/null)" != "${LOCUS_IMAGE#*:in-}" ]; then
+    echo "install proof: this tree's Locus image $LOCUS_IMAGE is not built; run scripts/image.sh --undated locus first, outside the queue" >&2
+    exit 69
+  fi
+  "$ROOT/scripts/image.sh" --undated --for "$$" locus >/dev/null 2>>"$OUT/candidate-images.log" ||
+    fail "the run's use of $LOCUS_IMAGE was not recorded ($OUT/candidate-images.log)"
+  LOCUS_DIGEST=$(store_digest "$LOCUS_IMAGE") || exit 1
+  SCHEMA=$(release_schema "$CYFRD_IMAGE") || exit 1
+  ok "using $CYFRD_IMAGE ($CYFRD_DIGEST) and $LOCUS_IMAGE ($LOCUS_DIGEST)"
+}
+
+# This tree's release for the guest, stamped as the published release
+# INSTALL_VERSION and made as release.yml makes one: the scaffold, which names
+# the two images by their digests, its manifest, and the command line, which
+# reads them from GUEST_RELEASES on the guest, unsigned
+# (apps/codex/cmd/release_proof.go). Its bytes are not a signed release: the
+# case runs it in place of the program the installer put down, a stand-in for
+# a signed candidate, and says so in candidate.txt and in results.txt.
+CANDIDATE_BIN="" CANDIDATE_SCAFFOLD="" CANDIDATE_MANIFEST=""
 GUEST_RELEASES=/opt/cyfr-proof/releases
 candidate_build() {
-  [ -z "$CANDIDATE_BIN" ] || return 0
-  step "this tree's cyfr for linux/amd64 and its scaffold, stamped $INSTALL_VERSION (stand-in for a signed candidate)"
-  CANDIDATE_BIN="$WORK/cyfr"
-  proof_fg timeout 300 env CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -C "$ROOT/apps/codex" -trimpath -tags releaseproof \
-    -ldflags "-s -w -X github.com/cyfr/codex/internal/version.Version=$INSTALL_VERSION -X github.com/cyfr/codex/internal/version.Commit=$(git -C "$ROOT" rev-parse --short HEAD) -X github.com/cyfr/codex/cmd.proofReleases=$GUEST_RELEASES" \
-    -o "$CANDIDATE_BIN" . >"$OUT/candidate-build.log" 2>&1 || fail "the candidate did not build within 300 s ($OUT/candidate-build.log)"
-  CANDIDATE_SCAFFOLD="$WORK/cyfr-scaffold.tar.gz"
-  "$ROOT/scripts/scaffold-tarball.sh" "$CANDIDATE_SCAFFOLD" >>"$OUT/candidate-build.log" 2>&1 ||
-    fail "this tree's scaffold did not build ($OUT/candidate-build.log)"
-  STAND_IN="stand-in: after the installer ran, cyfr is this tree's, built here with the releaseproof tag and stamped $INSTALL_VERSION, not a signed release's delivery; cyfr up's first run lays down this tree's scaffold from $GUEST_RELEASES, unsigned"
+  step "this tree's cyfr for linux/amd64, its scaffold and its manifest, stamped $INSTALL_VERSION (stand-in for a signed candidate)"
+  CANDIDATE_BIN="$WORK/cyfr" CANDIDATE_SCAFFOLD="$WORK/cyfr-scaffold.tar.gz" CANDIDATE_MANIFEST="$WORK/release.json"
+  GOOS=linux GOARCH=amd64 proof_fg release_cli "$ROOT/apps/codex" "$INSTALL_VERSION" "$GUEST_RELEASES" "$CANDIDATE_BIN" >"$OUT/candidate-build.log" 2>&1 ||
+    fail "the candidate did not build ($OUT/candidate-build.log)"
+  "$ROOT/scripts/release/scaffold.sh" "$CANDIDATE_SCAFFOLD" "$INSTALL_VERSION" "$CYFRD_DIGEST" "$LOCUS_DIGEST" >>"$OUT/candidate-build.log" 2>&1 ||
+    fail "this tree's scaffold was not packed ($OUT/candidate-build.log)"
+  # The run builds no enterprise image, and no step here reads its digest.
+  "$ROOT/scripts/release/manifest.sh" "$CANDIDATE_SCAFFOLD" "$INSTALL_VERSION" "$CYFRD_DIGEST" "$NO_ENTERPRISE_IMAGE" "$LOCUS_DIGEST" "$SCHEMA" \
+    >"$CANDIDATE_MANIFEST" 2>>"$OUT/candidate-build.log" || fail "this tree's release.json was not written ($OUT/candidate-build.log)"
+  STAND_IN="stand-in: after the installer ran, cyfr is this tree's, built here with the releaseproof tag and stamped $INSTALL_VERSION, not a signed release's delivery; its first run lays down this tree's scaffold from $GUEST_RELEASES, unsigned, whose images are $CYFRD_IMAGE and $LOCUS_IMAGE, loaded into the guest"
   {
     echo "$STAND_IN"
     echo "built from $ROOT at $(git -C "$ROOT" rev-parse HEAD), with these changes:"
     git -C "$ROOT" status --short
     echo "sha256: $(sha256sum <"$CANDIDATE_BIN" | cut -d ' ' -f 1)"
     echo "scaffold sha256: $(sha256sum <"$CANDIDATE_SCAFFOLD" | cut -d ' ' -f 1)"
+    echo "cyfrd and the teller: $CYFRD_IMAGE, $CYFRD_DIGEST, schema $SCHEMA, an image given to the run and not built by it"
+    echo "Locus: $LOCUS_IMAGE, $LOCUS_DIGEST"
   } >"$OUT/candidate.txt"
+  cp "$CANDIDATE_MANIFEST" "$OUT/release.json" || fail "the manifest was not kept"
   ok "built the candidate, $(sed -n 's/^sha256: //p' "$OUT/candidate.txt")"
 }
 
-# candidate_scaffold_load: the guest under way holds this tree's scaffold
-# as release INSTALL_VERSION's, and names it the newest, in
-# GUEST_RELEASES, root's and readable by every account, before the first
-# run.
-candidate_scaffold_load() {
-  guest_copy_in "$CANDIDATE_SCAFFOLD" cyfr-scaffold.tar.gz || fail "the scaffold was not copied into the guest"
+# The guest under way holds this tree's release as INSTALL_VERSION's, and names
+# it the newest, in GUEST_RELEASES, root's and readable by every account,
+# before the first run.
+candidate_release_load() {
+  guest_copy_in "$CANDIDATE_SCAFFOLD" cyfr-scaffold.tar.gz && guest_copy_in "$CANDIDATE_MANIFEST" release.json ||
+    fail "this tree's release was not copied into the guest"
   guest_root "install -d -m 0755 $GUEST_RELEASES/$INSTALL_VERSION &&
-    install -m 0644 /home/proof/cyfr-scaffold.tar.gz $GUEST_RELEASES/$INSTALL_VERSION/ && rm /home/proof/cyfr-scaffold.tar.gz &&
+    install -m 0644 /home/proof/cyfr-scaffold.tar.gz /home/proof/release.json $GUEST_RELEASES/$INSTALL_VERSION/ &&
+    rm /home/proof/cyfr-scaffold.tar.gz /home/proof/release.json &&
     echo $INSTALL_VERSION >$GUEST_RELEASES/latest && chmod 0644 $GUEST_RELEASES/latest" ||
-    fail "the scaffold was not put in $GUEST_RELEASES ($GUEST_DIR/root.txt)"
+    fail "this tree's release was not put in $GUEST_RELEASES ($GUEST_DIR/root.txt)"
 }
 
-# candidate_app_build: the CYFR app's package around that cyfr, built from
-# this tree and stamped $INSTALL_VERSION, which clean_install puts in the
-# guest beside it, so `cyfr access screen on` finds the app of its release
-# installed and fetches none; candidate.txt says so. The build's packages
-# are installed first, into this tree's apps/codex/desktop from its lock
-# file (npm ci --ignore-scripts, as CI's jobs install them): a fresh
-# checkout has none.
-CANDIDATE_DEB=""
-candidate_app_build() {
-  [ -z "$CANDIDATE_DEB" ] || return 0
-  step "this tree's CYFR app around that cyfr, stamped $INSTALL_VERSION (stand-in for a signed candidate)"
-  proof_fg timeout 300 env -C "$ROOT/apps/codex/desktop" npm ci --ignore-scripts --no-audit --no-fund >"$OUT/candidate-npm.log" 2>&1 ||
-    fail "the CYFR app's build packages did not install from its lock file, within 300 s or at all ($OUT/candidate-npm.log)"
-  # electron-builder reads the package from its working directory.
-  proof_fg timeout 600 env -C "$ROOT/apps/codex/desktop" TMPDIR="$WORK" node scripts/build.mjs --cyfr "$CANDIDATE_BIN" \
-    --version "$INSTALL_VERSION" --arch amd64 --out "$WORK/app" >"$OUT/candidate-app.log" 2>&1 ||
-    fail "the candidate app did not build, within 600 s or at all ($OUT/candidate-app.log)"
-  CANDIDATE_DEB="$WORK/app/cyfr-desktop_${INSTALL_VERSION}_linux_amd64.deb"
-  [ -f "$CANDIDATE_DEB" ] || fail "the candidate app's package is not at $CANDIDATE_DEB ($OUT/candidate-app.log)"
-  STAND_IN="$STAND_IN; the CYFR app's package is this tree's, around that cyfr, installed before the first run"
-  echo "stand-in: the CYFR app's package is this tree's, sha256 $(sha256sum <"$CANDIDATE_DEB" | cut -d ' ' -f 1), installed in the guest before the first run" >>"$OUT/candidate.txt"
-  ok "built the candidate app"
-}
-
-# This tree's server and Locus images for the guests, which
-# scripts/image.sh --undated app and locus build outside the queue before
-# the run, their use by this run recorded so the janitor keeps them while
-# the run lives; without one the run exits 69, naming its command, and it
-# never builds them. candidate_server_load puts them in each guest in
-# place of the images the scaffold's docker-compose.yml names, a stand-in
-# for a signed candidate's, which candidate.txt and results.txt say, with
-# the tree's commit and each image's id.
-APP_IMAGE="" APP_IMAGE_ID="" LOCUS_IMAGE="" LOCUS_IMAGE_ID=""
-candidate_image() {
-  local tag
-  tag=$("$ROOT/scripts/image.sh" --undated --tag-only "$1") || fail "scripts/image.sh named no $1 image for this tree"
-  if [ "$(docker image inspect -f '{{index .Config.Labels "works.cyfr.image-inputs"}}' "$tag" 2>/dev/null)" != "${tag#*:in-}" ]; then
-    echo "install-screen proof: this tree's $1 image $tag is not built; run scripts/image.sh --undated $1 first, outside the queue" >&2
-    exit 69
-  fi
-  "$ROOT/scripts/image.sh" --undated --for "$$" "$1" >/dev/null 2>>"$OUT/candidate-server.log" ||
-    fail "the run's use of $tag was not recorded ($OUT/candidate-server.log)"
-  printf '%s\n' "$tag"
-}
-candidate_server_use() {
-  step "this tree's server and Locus images, built by scripts/image.sh --undated (stand-in for a signed candidate)"
-  APP_IMAGE=$(candidate_image app) || exit $?
-  LOCUS_IMAGE=$(candidate_image locus) || exit $?
-  APP_IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$APP_IMAGE") || fail "$APP_IMAGE has no id"
-  LOCUS_IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$LOCUS_IMAGE") || fail "$LOCUS_IMAGE has no id"
-  STAND_IN="$STAND_IN; the stack runs this tree's images $APP_IMAGE and $LOCUS_IMAGE in place of the ones its docker-compose.yml names"
-  {
-    echo "stand-in: the cyfr service runs $APP_IMAGE, image id $APP_IMAGE_ID, and the Locus services $LOCUS_IMAGE, image id $LOCUS_IMAGE_ID"
-    echo "built by scripts/image.sh --undated from $ROOT at $(git -C "$ROOT" rev-parse HEAD)"
-  } >>"$OUT/candidate.txt"
-  ok "using $APP_IMAGE ($APP_IMAGE_ID) and $LOCUS_IMAGE ($LOCUS_IMAGE_ID)"
-}
-
-# aqua_digest DIR: one digest over every file of DIR/aqua, by its path
-# and bytes; the guest runs the same line over its own folder.
-FOLDER_DIGEST='find aqua -type f | LC_ALL=C sort | xargs -d "\n" sha256sum | sha256sum | cut -d " " -f 1'
-aqua_digest() { (cd "$1" && sh -c "$FOLDER_DIGEST"); }
-
-# Loads the server and Locus images into the guest under way, whose
-# Docker the first run installed, and points the docker-compose.yml it laid
-# down at them: each line naming a cyfr or cyfr-locus image changes, and
-# nothing else. cyfr up starts what that file names and pulls nothing the
-# host holds. The aqua/ the first run wrote is this tree's seed/aqua, as the
-# scaffold ships it.
-candidate_server_load() {
-  local loaded image id
-  docker save "$APP_IMAGE" "$LOCUS_IMAGE" | GUEST_SSH_TIMEOUT=600 guest_ssh_in 'cat >cyfr-candidate.tar' ||
-    fail "the server and Locus images were not copied into the guest"
+# Loads the two images into the guest under way, whose Docker the first run
+# installed, under the names the scaffold has them by, so that a start finds
+# there what no registry has. Nothing the first run laid down is touched.
+candidate_images_load() {
+  local one repository image digest name held
+  docker save "$CYFRD_IMAGE" "$LOCUS_IMAGE" | GUEST_SSH_TIMEOUT=600 guest_ssh_in 'cat >cyfr-candidate.tar' ||
+    fail "the images were not copied into the guest"
   guest_root 'docker load -i /home/proof/cyfr-candidate.tar; status=$?; rm -f /home/proof/cyfr-candidate.tar; exit $status' ||
-    fail "the guest's Docker did not load the server and Locus images ($GUEST_DIR/root.txt)"
-  for image in "$APP_IMAGE=$APP_IMAGE_ID" "$LOCUS_IMAGE=$LOCUS_IMAGE_ID"; do
-    id=${image#*=} image=${image%%=*}
-    loaded=$(guest_root_out "docker image inspect -f '{{.Id}}' $image")
-    check "the guest holds this tree's image $image, id $id (it holds ${loaded:-none})" test "$loaded" = "$id"
+    fail "the guest's Docker did not load the images ($GUEST_DIR/root.txt)"
+  guest_ssh 'cat ~/cyfr/docker-compose.yml' >"$GUEST_DIR/docker-compose.yml" || fail "the guest's docker-compose.yml was not read"
+  for one in "ghcr.io/cyfrworks/cyfr $CYFRD_IMAGE $CYFRD_DIGEST" "ghcr.io/cyfrworks/cyfr-locus $LOCUS_IMAGE $LOCUS_DIGEST"; do
+    read -r repository image digest <<<"$one"
+    name=$(stack_image "$repository" "$GUEST_DIR/docker-compose.yml")
+    check "docker-compose.yml names $repository by this release and this tree's image's digest (it names ${name:-none})" \
+      test "$name" = "$repository:$INSTALL_VERSION@$digest"
+    guest_root "docker tag $image $repository:$INSTALL_VERSION && docker image rm $image" || fail "$image was not named $repository in the guest ($GUEST_DIR/root.txt)"
+    held=$(guest_root_out "docker image inspect -f '{{.Id}}' $repository:$INSTALL_VERSION@$digest")
+    check "the guest's Docker has that image by that very name (it answers ${held:-none})" test -n "$held"
   done
-  guest_ssh "cd ~/cyfr && cp docker-compose.yml ~/docker-compose.scaffold.yml &&
-    sed -i -E 's#^([[:space:]]*image:[[:space:]]*)ghcr\.io/cyfrworks/cyfr:[^[:space:]]+#\1$APP_IMAGE#; s#^([[:space:]]*image:[[:space:]]*)ghcr\.io/cyfrworks/cyfr-locus:[^[:space:]]+#\1$LOCUS_IMAGE#' docker-compose.yml
-    diff ~/docker-compose.scaffold.yml docker-compose.yml" >"$GUEST_DIR/compose-candidate.diff" 2>&1
-  check "docker-compose.yml names this tree's images for cyfr and Locus, its only changed lines, one for each the scaffold names" \
-    python3 -I -c '
-import re, sys
-diff, compose, app, locus = open(sys.argv[1]).read().splitlines(), open(sys.argv[2]).read(), sys.argv[3], sys.argv[4]
-named = [m.group(1) for m in re.finditer(r"^\s*image:\s*ghcr\.io/cyfrworks/(cyfr|cyfr-locus):\S+\s*$", compose, re.M)]
-old = [l for l in diff if l.startswith("<")]
-new = [l for l in diff if l.startswith(">")]
-want = [app if n == "cyfr" else locus for n in named]
-# The cyfr image runs twice: cyfr and the link service (cyfr-link).
-sys.exit(0 if named.count("cyfr") == 2 and named.count("cyfr-locus") >= 1 and len(old) == len(named)
-         and [l.split("image:")[1].strip() for l in new] == want else 1)' \
-    "$GUEST_DIR/compose-candidate.diff" "$ROOT/docker-compose.yml" "$APP_IMAGE" "$LOCUS_IMAGE"
-  check "the guest's aqua/ is this tree's seed/aqua, file for file, as the first run laid it down" \
-    test "$(guest_ssh "cd ~/cyfr && $FOLDER_DIGEST")" = "$(aqua_digest "$ROOT/seed")"
 }
 
-# The box reads its people's accounts at an account service outside its
-# CYFR, as a person's box does: the cyfr.run stand-in
+# The guest's home reads its people's accounts at an account service outside
+# itself, as a person's does: the cyfr.run stand-in
 # (tests/registry-stand-in/standin.py), which checks no signature and no
-# quota, run in the guest by a root unit of the harness's (proof-standin)
-# at https://dir.test, on 0.0.0.0:443 with TLS of its own and this tree's
-# account pages, its state kept across the guest's boots. The run's own
-# authority, made on this host, issued its certificate. Each side resolves
-# and trusts dir.test in its own way:
-#   * the guest, where the screen's shell makes the account and the proof
-#     reads it: dir.test is 127.0.0.1 in /etc/hosts and the authority is
-#     in its system store (account_standin);
-#   * the box's CYFR container: an inetrc naming dir.test at Docker's
-#     default bridge gateway, that gateway among its private egress
-#     targets (account_settings), and the authority loaded into its node
-#     after every boot with CYFR up (account_trust).
+# quota, run in the guest by a root unit of the harness's (proof-standin). It
+# answers at https://dir.test, on 0.0.0.0:443 with TLS of its own and this
+# tree's account pages, and on the guest's own loopback without TLS, which is
+# how this machine writes an account to it (tests/lib/accounts.mjs); its state
+# is kept across the guest's boots. The run's own authority, made on this host,
+# issued its certificate. The guest finds dir.test in /etc/hosts and trusts the
+# authority by its system store (account_standin); the home by what its
+# operator says (home_settings).
 ACCOUNT_SERVICE=https://dir.test
 STANDIN_DIR=/opt/proof-standin
-# The box's private address, http://<private name>.localhost:4000, the name
-# the tunnel key the first run minted in ~/cyfr/.env gives it
-# (apps/codex/internal/link): the home the proof asks what a cookie opens.
-# account_settings sets it, once the first run has written .env.
-BOX_HOME=""
-
-# box_address: the box's private address, from the public half of the
-# tunnel key in its ~/cyfr/.env.
-box_address() {
-  local public
-  public=$(guest_ssh "sed -n 's/^CYFR_LINK_PUBLIC=//p' ~/cyfr/.env" 2>/dev/null) || return 1
-  python3 -I -c 'import base64, hashlib, sys
-public = bytes.fromhex(sys.argv[1])
-if len(public) != 32: sys.exit(1)
-print("http://h-%s.localhost:4000" % base64.b32encode(hashlib.sha256(public).digest()).decode().lower()[:16])' "$public"
-}
+STANDIN_PLAIN_PORT=8080
 
 # account_standin: before the install script, the run's authority and its
 # certificate for dir.test, made on this host, and the stand-in, its pages,
@@ -706,12 +635,12 @@ account_standin() {
     guest_copy_in "$dir/authority.pem" proof-standin/authority.pem &&
     guest_copy_in "$dir/cert.pem" proof-standin/cert.pem &&
     guest_copy_in "$dir/key.pem" proof-standin/key.pem || fail "the account service was not copied into the guest"
-  for file in "$ROOT"/apps/cyfr/priv/static/account/*; do
+  for file in "$ROOT"/web/account/dist/*; do
     guest_copy_in "$file" "proof-standin/pages/$(basename "$file")" || fail "the account pages were not copied into the guest"
   done
-  printf '%s\n' '[Unit]' "Description=The install-screen proof's account service, dir.test: the cyfr.run stand-in" \
+  printf '%s\n' '[Unit]' "Description=The install proof's account service, dir.test: the cyfr.run stand-in" \
     'After=network.target' '' '[Service]' \
-    "ExecStart=/usr/bin/python3 -I $STANDIN_DIR/standin.py --address 0.0.0.0 --port 443 --state /var/lib/proof-standin/state.json --ready-file /run/proof-standin/ready --origin $ACCOUNT_SERVICE --pages $STANDIN_DIR/pages --tls $STANDIN_DIR/cert.pem $STANDIN_DIR/key.pem" \
+    "ExecStart=/usr/bin/python3 -I $STANDIN_DIR/standin.py --address 127.0.0.1 --port $STANDIN_PLAIN_PORT --also-tls 0.0.0.0:443 $STANDIN_DIR/cert.pem $STANDIN_DIR/key.pem --state /var/lib/proof-standin/state.json --ready-file /run/proof-standin/ready --origin $ACCOUNT_SERVICE --pages $STANDIN_DIR/pages" \
     'StateDirectory=proof-standin' 'RuntimeDirectory=proof-standin' 'Restart=on-failure' '' '[Install]' 'WantedBy=multi-user.target' |
     guest_ssh_in 'cat >proof-standin.service' || fail "the account service's unit was not copied into the guest"
   guest_root "install -d -m 0755 $STANDIN_DIR $STANDIN_DIR/pages &&
@@ -727,57 +656,9 @@ account_standin() {
     fail "the account service was not started in the guest ($GUEST_DIR/root.txt)"
 }
 
-# account_settings: once the first run has written .env, before the start, .env names
-# the account service as the directory and the registry, lets the server's
-# calls reach Docker's default bridge gateway, where the guest's stand-in
-# answers it, and names the inetrc in ~/cyfr/data/proof/ (the data folder
-# the stack binds at /app/data) that resolves dir.test there; the
-# authority beside it, which account_trust loads.
-account_settings() {
-  local gateway
-  BOX_HOME=$(box_address) || fail "~/cyfr/.env holds no tunnel key the first run minted"
-  gateway=$(guest_root_out "docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}'") &&
-    [[ "$gateway" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Docker's default bridge in the guest has no IPv4 gateway ($gateway)"
-  printf '{host, {%s}, ["dir.test"]}.\n{lookup, [file, native]}.\n' "${gateway//./,}" |
-    guest_ssh_in 'mkdir -p ~/cyfr/data/proof && cat >~/cyfr/data/proof/inetrc && cp ~/proof-standin/authority.pem ~/cyfr/data/proof/' ||
-    fail "the inetrc and the authority were not put in ~/cyfr/data/proof"
-  printf '%s\n' "CYFR_DIRECTORY_URL=$ACCOUNT_SERVICE" "CYFR_REGISTRY_URL=${ACCOUNT_SERVICE#https://}" \
-    "CYFR_PRIVATE_EGRESS_TARGETS=locus,$gateway" "ERL_INETRC=/app/data/proof/inetrc" |
-    guest_ssh_in 'cd ~/cyfr && sed -i -E "/^(CYFR_REGISTRY_URL|CYFR_DIRECTORY_URL|CYFR_PRIVATE_EGRESS_TARGETS|ERL_INETRC)=/d" .env &&
-    { [ -z "$(tail -c 1 .env)" ] || echo; cat; } >>.env' || fail ".env was not given the account service"
-  guest_ssh "grep -E '^(CYFR_REGISTRY_URL|CYFR_DIRECTORY_URL|CYFR_PRIVATE_EGRESS_TARGETS|ERL_INETRC)=' ~/cyfr/.env" >"$GUEST_DIR/env-account.txt" 2>&1
-  check ".env reads accounts at $ACCOUNT_SERVICE, reached at the guest's Docker bridge gateway $gateway" \
-    sh -c 'grep -qx "CYFR_DIRECTORY_URL=$2" "$1" && grep -qx "CYFR_PRIVATE_EGRESS_TARGETS=locus,$3" "$1" && grep -qx ERL_INETRC=/app/data/proof/inetrc "$1"' \
-    sh "$GUEST_DIR/env-account.txt" "$ACCOUNT_SERVICE" "$gateway"
-}
-
-# link_off: once the first run has written .env, before the start, the box's link is
-# off, CYFR_LINK out of .env as `cyfr access link off` leaves it, as the
-# update and compose proofs turn it off and for their reason: on, the box
-# would reach tailcat.dev and Tailscale's relays every night.
-# tests/link-proof proves the link, against a relay of its own.
-link_off() {
-  guest_ssh "sed -i '/^CYFR_LINK=/d' ~/cyfr/.env" >"$GUEST_DIR/link-off.txt" 2>&1 || fail "the box's link was not turned off ($GUEST_DIR/link-off.txt)"
-  check "the box's .env has the link off" guest_ssh "! grep -q '^CYFR_LINK=' ~/cyfr/.env"
-}
-
-# account_trust WHEN: the box's CYFR node takes the run's authority as its
-# trusted store (`:public_key.cacerts_load/1` over `bin/cyfr rpc`), as an
-# operator adds a certificate authority to a node's store, after a boot
-# with CYFR up and before anything reads an account: a node's store is
-# its memory's, so each start of the container needs it again. A load
-# that fails (no file, or none it can read) does not match :ok, so it
-# raises and the mark is never printed.
-account_trust() {
-  guest_root_out "docker exec -u app cyfr /app/bin/cyfr rpc ':ok = :public_key.cacerts_load(\"/app/data/proof/authority.pem\"); IO.puts(\"TRUST=ok\")'" \
-    >"$GUEST_DIR/trust-$1.txt" 2>&1
-  check "the box's CYFR trusts the run's authority, which issued dir.test's certificate ($1)" grep -qx TRUST=ok "$GUEST_DIR/trust-$1.txt"
-}
-
-# account_service WHEN: the account service answers the guest, where the
-# screen asks it, at https://dir.test over the guest's trust: its
-# directory and its registry that origin, and the policy a new account
-# accepts. It waits, within the case's budget, for the unit after a boot.
+# account_service WHEN: the account service answers the guest at
+# https://dir.test over the guest's trust: its directory and its registry
+# that origin, and the policy a new account accepts. It waits, within the case's budget, for the unit after a boot.
 account_service() {
   local closes
   budget 120 || fail "the case's deadline came before the account service answered"
@@ -787,7 +668,7 @@ account_service() {
     sleep 2
   done
   guest_ssh "curl -sS --max-time 5 $ACCOUNT_SERVICE/account/config.json" >"$GUEST_DIR/account-config-guest-$1.json" 2>&1
-  check "the account service answers the guest at $ACCOUNT_SERVICE, where the screen asks it, naming itself and its policy ($1)" \
+  check "the account service answers the guest at $ACCOUNT_SERVICE, naming itself and its policy ($1)" \
     python3 -I -c '
 import json, sys
 o = sys.argv[2]
@@ -803,6 +684,32 @@ account_seen() {
   guest_root_out 'journalctl -u proof-standin --no-pager -o cat' >"$GUEST_DIR/standin-$1.txt" 2>&1
 }
 
+# The guest's home reads its people's accounts at the stand-in, as an operator
+# has it read an account service of their own (.env.example):
+# CYFR_DIRECTORY_URL names it, and CYFR_CERTIFICATE_ROOTS the file beside .env
+# of whoever vouches for it. dir.test is in no DNS, so a compose file of the
+# operator's own says where it is: the guest, by Docker's own name for it.
+home_settings() {
+  guest_ssh_in 'cat >~/cyfr/docker-compose.override.yml' <<'YAML' || fail "the operator's compose file was not written"
+services:
+  cyfrd:
+    extra_hosts:
+      - "dir.test:host-gateway"
+YAML
+  printf '%s\n' "CYFR_DIRECTORY_URL=$ACCOUNT_SERVICE" "CYFR_CERTIFICATE_ROOTS=roots.pem" |
+    guest_ssh_in 'cd ~/cyfr && cp ~/proof-standin/authority.pem roots.pem && { [ -z "$(tail -c 1 .env)" ] || echo; cat; } >>.env' ||
+    fail ".env was not given the account service"
+}
+
+# link_off: once the first run has written .env, before the start, the home's
+# link is off, CYFR_LINK out of .env as `cyfr access link off` leaves it: on,
+# the guest would reach tailcat.dev and Tailscale's relays every night.
+# tests/link-proof proves the link, against a relay of its own.
+link_off() {
+  guest_ssh "sed -i '/^CYFR_LINK=/d' ~/cyfr/.env" >"$GUEST_DIR/link-off.txt" 2>&1 || fail "the home's link was not turned off ($GUEST_DIR/link-off.txt)"
+  check "the home's .env has the link off" guest_ssh "! grep -q '^CYFR_LINK=' ~/cyfr/.env"
+}
+
 # Nothing in the run reaches cyfr.run: before the install script, the
 # guest's firewall drops every packet to cyfr.run's addresses, as this
 # host resolves them, whether a program on the guest or a container sends
@@ -810,13 +717,11 @@ account_seen() {
 # at every boot. Their counters say whether anything tried.
 #
 # Nor does anything learn an address of tailcat.dev, where a link service
-# fetches its relays at every start: the box's own link is off (link_off),
-# but its second CYFR, ~/setup-here, set up through the app, has its link
-# on. The same unit drops every DNS question for that name sent to port
-# 53, UDP or TCP, over IPv4 or IPv6, so neither family's address, nor one
-# the name answers with later, is ever learnt. Those rules count questions
-# for the name: ~/setup-here's link service is expected to ask, so the
-# count is read at each guard read, not held at zero.
+# fetches its relays at every start, though the home's own link is off
+# (link_off). The same unit drops every DNS question for that name sent to
+# port 53, UDP or TCP, over IPv4 or IPv6, so neither family's address, nor
+# one the name answers with later, is ever learnt. Those rules count the
+# questions for the name, which each guard read says.
 CYFR_RUN_ADDRESSES=""
 cyfr_run_guard() {
   local exec="" a family chain proto
@@ -836,7 +741,7 @@ ExecStart=/usr/sbin/iptables -w -t raw -A PREROUTING -d $a -m comment --comment 
       done
     done
   done
-  printf '[Unit]\nDescription=The install-screen proof keeps this guest from cyfr.run and tailcat.dev\nDefaultDependencies=no\nAfter=local-fs.target systemd-modules-load.service\nBefore=network-pre.target docker.service\nWants=network-pre.target\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\n%s\n[Install]\nWantedBy=multi-user.target\n' "$exec" |
+  printf '[Unit]\nDescription=The install proof keeps this guest from cyfr.run and tailcat.dev\nDefaultDependencies=no\nAfter=local-fs.target systemd-modules-load.service\nBefore=network-pre.target docker.service\nWants=network-pre.target\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\n%s\n[Install]\nWantedBy=multi-user.target\n' "$exec" |
     guest_ssh_in 'cat >cyfr-proof-guard.service' || fail "the guard's unit was not copied into the guest"
   guest_root 'install -m 0644 /home/proof/cyfr-proof-guard.service /etc/systemd/system/ && rm -f /home/proof/cyfr-proof-guard.service &&
     systemctl daemon-reload && systemctl enable --now cyfr-proof-guard.service' || fail "the guard was not set ($GUEST_DIR/root.txt)"
@@ -873,190 +778,90 @@ guest_root_out() {
   { cat "$WORK/password"; printf '\n'; } | guest_ssh_in "sudo -S -k -p '' sh -c $(printf '%q' "$1")" 2>>"$GUEST_DIR/root.txt"
 }
 
-# box_helpers copies box.py into the guest (tests/install-screen-proof/
-# box.py) and gives root its own copy, which observe_start runs: as root,
-# a unit of its own recording each request head the guest's loopback
-# carries to CYFR and to the screen's shell in OBSERVED, root's alone,
-# from each boot on. The record holds the screen's session cookies and
-# never leaves the guest; the evidence holds their digests.
-OBSERVED=/root/proof-observe.jsonl
-box_helpers() {
-  guest_copy_in "$HERE/box.py" box.py || fail "box.py was not copied into the guest"
-  guest_root 'install -m 0700 /home/proof/box.py /root/box.py' || fail "box.py was not given to root ($GUEST_DIR/root.txt)"
-  observe_start
-}
-observe_start() {
-  guest_root "systemctl reset-failed proof-observe 2>/dev/null; systemd-run --unit=proof-observe --collect python3 -I /root/box.py observe $OBSERVED" ||
-    fail "the request heads are not observed ($GUEST_DIR/root.txt)"
-}
-
-# screen_cookie NAME: the session cookie the screen last sent CYFR, once it
-# is one no earlier capture held, kept in the guest's
-# ~/proof-cookies/NAME.header, mode 600, and never in the evidence, which
-# records its digest in GUEST_DIR/cookies.txt, as COOKIE_DIGEST[NAME]
-# holds it; answers 1 within 90 s without one, holding none.
-declare -A COOKIE_DIGEST=()
-COOKIE_SEEN=""
-screen_cookie() {
-  local closes digest
-  unset "COOKIE_DIGEST[$1]"
-  budget 90 || return 1
+# Reboots the guest and waits for its SSH on the next boot, its boot id
+# another (an old boot still shutting down answers SSH too), the cyfr.run
+# guard's counters read first, as a boot clears them.
+REBOOTS=0
+guest_reboot() {
+  local closes boot now
+  REBOOTS=$((REBOOTS + 1))
+  cyfr_run_guarded "before-reboot-$REBOOTS" final
+  boot=$(guest_ssh 'cat /proc/sys/kernel/random/boot_id') || fail "the guest's boot id was not read"
+  guest_root 'systemd-run --on-active=2 systemctl reboot' || fail "the guest was not rebooted ($GUEST_DIR/root.txt)"
+  sleep 15
+  budget 300 || fail "the case's deadline came before the guest came back"
   closes=$((SECONDS + BUDGET))
-  while :; do
-    digest=$(guest_root_out "install -d -m 700 -o proof -g proof /home/proof/proof-cookies &&
-      python3 -I /root/box.py header $OBSERVED 0 /home/proof/proof-cookies/$1.header &&
-      chown proof:proof /home/proof/proof-cookies/$1.header")
-    case "$COOKIE_SEEN " in
-      *" $digest "*) ;;
-      *) if [ -n "$digest" ]; then
-           COOKIE_SEEN="$COOKIE_SEEN $digest" COOKIE_DIGEST[$1]=$digest
-           printf '%s %s\n' "$1" "$digest" >>"$GUEST_DIR/cookies.txt"
-           return 0
-         fi ;;
-    esac
-    if [ "$SECONDS" -ge "$closes" ]; then
-      guest_ssh "rm -f ~/proof-cookies/$1.header" || true
-      return 1
-    fi
-    sleep 5
-  done
-}
-
-# cookie_answer NAME: how the home answers the cookie NAME on a page that
-# needs a session: "in" when it serves it (200, or a redirect elsewhere
-# than the sign-in page), "out" when it sends it to sign in, then the
-# status and the redirect, each answer a line of GUEST_DIR/cookie-NAME.txt
-# with this host's time.
-cookie_answer() {
-  local got
-  got=$(guest_ssh "curl -s -o /dev/null --max-time 10 -w '%{http_code} %{redirect_url}' -H @\$HOME/proof-cookies/$1.header $BOX_HOME/chat" 2>&1)
-  printf '%s %s\n' "$(date -u +%T)" "$got" >>"$GUEST_DIR/cookie-$1.txt"
-  case $got in
-    200* | 30[1237]\ *) case $got in *"/login"*) echo "out $got" ;; *) echo "in $got" ;; esac ;;
-    401* | 403*) echo "out $got" ;;
-    *) echo "unknown $got" ;;
-  esac
-}
-
-# uncaptured NAME: " (no cookie was captured)" when screen_cookie NAME
-# captured none, which a check's name then says in place of a reading of
-# a cookie that does not exist; nothing otherwise.
-uncaptured() { [ -n "${COOKIE_DIGEST[$1]:-}" ] || printf ' (no cookie was captured)'; }
-
-# took_said NAME TOOK MOST: what a check reading the cookie NAME saw: "in
-# TOOK s", "in more than MOST s", or that no cookie was captured.
-took_said() {
-  if [ -z "${COOKIE_DIGEST[$1]:-}" ]; then printf 'no cookie was captured'
-  else printf 'in %s s' "${2:-more than $3}"; fi
-}
-
-# cookie_out_within NAME SECONDS: the seconds until the home sends the
-# cookie NAME to sign in, read each 5 s, or nothing when it serves it
-# still after SECONDS.
-cookie_out_within() {
-  local start=$SECONDS closes
-  budget "$2" || return 0
-  closes=$((SECONDS + BUDGET))
-  while :; do
-    case $(cookie_answer "$1") in out*) echo $((SECONDS - start)); return 0 ;; esac
-    [ "$SECONDS" -lt "$closes" ] || return 0
-    sleep 5
-  done
-}
-
-# guest_chord KEY...: the keys, by QMP qcode, pressed together.
-guest_chord() {
-  local keys="" k
-  for k in "$@"; do keys+="${keys:+, }{\"type\": \"qcode\", \"data\": \"$k\"}"; done
-  guest_qmp send-key "{\"keys\": [$keys]}" >/dev/null
-}
-
-# The screen as a person at the box meets it (guest/screen.py): what its
-# display shows, read by tesseract on a screendump, and presses of the
-# guest's USB tablet there.
-screen_read() { proof_fg timeout 180 docker exec "$GUEST" python3 /proof/screen.py "$PROOF_QMP_SOCKET" "$@"; }
-
-# screen_press TEXT [last]: TEXT pressed where the display shows it; each
-# press, and each miss with the words read then, is a line of
-# GUEST_DIR/screen-press.txt, and each miss a picture of the display,
-# screen-missed-N.png, named there.
-MISSES=0
-screen_press() {
-  local at
-  if at=$(screen_read press "$@" 2>>"$GUEST_DIR/screen-press.txt"); then
-    printf '%s pressed %s at %s\n' "$(date -u +%T)" "$1" "$at" >>"$GUEST_DIR/screen-press.txt"
-    return 0
-  fi
-  screen_missed "$1"
-  return 1
-}
-screen_missed() {
-  local picture
-  MISSES=$((MISSES + 1))
-  picture=screen-missed-$MISSES.png
-  guest_screenshot "$picture" || picture="no picture: the screendump failed"
-  { printf '%s missed %s (%s); the display read:\n' "$(date -u +%T)" "$1" "$picture"; screen_read words; } >>"$GUEST_DIR/screen-press.txt" 2>&1
-}
-
-# screen_shows TEXT SECONDS: whether the display shows TEXT within SECONDS.
-screen_shows() {
-  local closes
-  budget "$2" || return 1
-  closes=$((SECONDS + BUDGET))
-  until screen_read shows "$1"; do
-    [ "$SECONDS" -lt "$closes" ] || return 1
+  until now=$(guest_ssh 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null) && [ -n "$now" ] && [ "$now" != "$boot" ]; do
+    [ "$SECONDS" -lt "$closes" ] || fail "the guest did not come back on a new boot within $BUDGET s"
     sleep 2
   done
 }
 
-# screen_shows_not TEXT SECONDS: whether the display stops showing TEXT
-# within SECONDS, as a read that worked found it (screen.py exits 2 on a
-# failed one).
-screen_shows_not() {
-  local closes status
-  budget "$2" || return 1
-  closes=$((SECONDS + BUDGET))
-  while :; do
-    status=0
-    screen_read shows "$1" || status=$?
-    [ "$status" != 1 ] || return 0
-    [ "$status" = 0 ] && [ "$SECONDS" -lt "$closes" ] || return 1
-    sleep 2
-  done
+# guest_forward PORT: a port of this machine's loopback that is the guest's
+# loopback's PORT while the run's SSH connection stands, in FORWARDED.
+FORWARDED=""
+guest_forward() {
+  FORWARDED=$(run_names_free_port) || fail "no port of this machine for the guest's $1"
+  timeout 30 ssh -F /dev/null -o "ControlPath=$WORK/ssh-$GUEST_PART" -O forward -L "127.0.0.1:$FORWARDED:127.0.0.1:$1" "$PROOF_USER@guest" >/dev/null 2>"$WORK/forward.err" ||
+    fail "the guest's port $1 was not forwarded to this machine: $(cat "$WORK/forward.err")"
 }
 
-# screen_to_lock SECONDS: Prism's Lock, on Settings' first screen, read
-# within SECONDS. The desktop names no page and its search does: Ctrl+Shift+K,
-# Settings typed, and Enter, which opens the first result, the page named.
-screen_to_lock() {
-  guest_chord ctrl shift k || return 1
-  sleep 3
-  printf 'Settings\n' | guest_keys || return 1
-  screen_shows Lock "$1"
+# home_answers: whether the guest's home serves its screen at its address, as
+# scripts/release/smoke.sh reads it.
+home_answers() { guest_ssh "curl -sf --max-time 5 $HOME_AT/ | grep -q '/_k/[0-9a-f]*\.js'"; }
+
+# home_runs [RECORD]: whether the services that run are those of a home reached
+# from this computer alone, its link off, within a minute, named in
+# GUEST_DIR/RECORD (runs.txt): the teller ends and starts again when it has had
+# nothing to do.
+home_runs() {
+  guest_root_out "for n in \$(seq 1 30); do
+      runs=\$(docker ps --filter label=com.docker.compose.project=cyfr --format '{{.Label \"com.docker.compose.service\"}}' | sort | paste -sd ' ')
+      [ \"\$runs\" != 'cyfrd locus locus-guard teller' ] || exit 0
+      sleep 2
+    done
+    echo \"\$runs\"
+    exit 1" >"$GUEST_DIR/${1:-runs.txt}"
 }
 
-# screen_reaches_lock SECONDS: the same, asked again until Lock is read or
-# SECONDS are gone, for a Prism that is still opening: keys sent before it
-# has drawn reach nothing.
-screen_reaches_lock() {
-  local closes
-  budget "$1" || return 1
-  closes=$((SECONDS + BUDGET))
-  until screen_to_lock 10; do
-    [ "$SECONDS" -lt "$closes" ] || return 1
-    guest_chord esc || return 1
-  done
+# profile_loaded: whether the AppArmor profile the guest's .env names is loaded,
+# and enforced.
+profile_loaded() {
+  guest_root 'grep -qF "$(sed -n s/^CYFR_LOCUS_APPARMOR=//p /home/proof/cyfr/.env) (enforce)" /sys/kernel/security/apparmor/profiles'
 }
 
-# screen_tap CHARACTERS: CHARACTERS tapped on the on-screen keyboard's
-# keys, read from the display, a newline its Enter; a miss is recorded as
-# screen_press's are.
-screen_tap() { screen_read tap "$1" 2>>"$GUEST_DIR/screen-press.txt" || { screen_missed "a key of the keyboard"; return 1; }; }
+# token_in_no_file RECORD: whether the token on standard input is in no
+# process's arguments and in no file of CYFR's folder, read as root, where it is
+# found named in GUEST_DIR/RECORD. It travels on standard input and stays in a
+# shell's memory.
+token_in_no_file() {
+  local token
+  token=$(cat)
+  [ -n "$token" ] || return 1
+  { cat "$WORK/password"; printf '\n%s\n' "$token"; } |
+    guest_ssh_in "sudo -S -k -p '' bash -c $(printf '%q' 'IFS= read -r token && [ "${#token}" = 64 ] || exit 2
+      case "$(ps -eo args)" in *"$token"*) echo "an argument holds it"; exit 1 ;; esac
+      printf "%s\n" "$token" | grep -rlF -f - /home/proof/cyfr
+      [ "${PIPESTATUS[1]}" = 1 ]')" >"$GUEST_DIR/$1" 2>>"$GUEST_DIR/root.txt"
+}
+
+# What an uninstall is to leave as it is, read as root: CYFR's folder and each
+# of its volumes, every entry's kind, size, mode, owner and link, and every
+# file's digest.
+left_as_it_is() {
+  guest_root_out '
+    set -eu
+    for of in /home/proof/cyfr $(docker volume ls -q --filter label=com.docker.compose.project=cyfr | sort | xargs -r docker volume inspect -f "{{.Mountpoint}}"); do
+      echo "$of:"
+      cd "$of"
+      find . -printf "%p %y %s %m %U:%G %l\n" | LC_ALL=C sort
+      find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum
+    done'
+}
 
 # The boot's journal and apt's history, read once nothing else is to be
-# observed: reading the system journal takes root, so this is the run's
-# one elevation outside the terminal, its password on sudo's standard
-# input.
+# observed. Reading the system journal takes root, its password on sudo's
+# standard input.
 guest_journal() {
   { cat "$WORK/password"; printf '\n'; } |
     guest_ssh_in 'sudo -S -k journalctl -b --no-pager -o short-iso' >"$GUEST_DIR/journal.txt" 2>"$GUEST_DIR/journal.err" || true

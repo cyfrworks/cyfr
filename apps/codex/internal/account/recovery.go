@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-// The recovery code (Prima.RecoveryCode): CYFR- and 112 Crockford base32
+// The recovery code: CYFR- and 112 Crockford base32
 // symbols in 14 groups of 8, spelling the 32 digest bytes an identifier
 // names, the 32-byte recovery secret and a 6-byte check, the first 6
 // bytes of SHA-256 over the protocol string, a zero byte, the digest and

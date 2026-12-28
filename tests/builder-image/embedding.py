@@ -34,7 +34,7 @@ def read(path, mode="r"):
 
 
 def nested_digests(wasm):
-    """The digests of the components nested at a component's top level, in section order (Prima.Wasm's components):
+    """The digests of the components nested at a component's top level, in section order:
     each section of id 4 after the 8-byte preamble, its size a LEB128 before its bytes."""
     digests, at = [], 8
     while at < len(wasm):

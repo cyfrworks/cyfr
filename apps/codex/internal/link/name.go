@@ -3,14 +3,11 @@
 
 // Package link owns a server's tunnel key as cyfr keeps it: the key pair
 // the first run (`cyfr up`) mints, and the private name and address its public half
-// gives the server. tests/fixtures/link.json binds it to
-// Cyfr.RuntimeConfig (private_name/1, resolve_link/3), which derives the
-// same name from the same key. It also holds the link service, cyfr-link
+// gives the server, which contracts/vectors/link.json holds. It also holds the link service, cyfr-link
 // (Serve), and the grammar of the link and of an installation's request.
 //
 // The link service's outbound calls, the whole of the pinned tailcat
-// library's network use, are its own inventory beside the control
-// plane's (Sanctum.Egress):
+// library's network use, are its own inventory:
 //   - at every start, a GET of https://tailcat.dev/derpmap.json, Tailscale's
 //     relay regions, with the header Tailcat-Mode: server (a DNS lookup;
 //     HTTPS_PROXY is honoured);

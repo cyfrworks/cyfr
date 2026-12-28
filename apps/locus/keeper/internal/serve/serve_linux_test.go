@@ -963,7 +963,7 @@ func TestServeRefusesRunnersProcessorsPastTheCeiling(t *testing.T) {
 // on the channel, before any helper runs, and a request after them is still
 // handled.
 func TestHomeRequestsWithoutKeptHomesAreRefused(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "tests", "fixtures", "keeper_protocol.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "contracts", "vectors", "keeper_protocol.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

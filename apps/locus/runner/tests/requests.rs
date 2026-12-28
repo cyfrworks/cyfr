@@ -347,7 +347,7 @@ fn credited(pieces: Vec<(Upstream, usize)>) -> (Vec<Upstream>, u64) {
 }
 
 /// The sentence CYFR answers an attached request it refuses as `kind`
-/// (`tests/fixtures/host_api.json`'s `attached_fetch` refusals), with
+/// (`contracts/vectors/host_api.json`'s `attached_fetch` refusals), with
 /// `{host}` where the request's host stands: the words the runner's own
 /// refusal of the same request, and of a pin for the same reason, speak.
 fn cyfrs_sentence(kind: &str) -> String {
@@ -758,7 +758,7 @@ fn a_url_of_a_scheme_no_edge_admits_is_refused_scheme_blocked_and_recorded_unpin
 
 #[test]
 fn a_request_the_runner_refuses_in_its_own_words_is_answered_the_guest_error_vectors_sentence() {
-    // `tests/fixtures/guest_error.json`'s `fetch_refusals`, each sentence
+    // `contracts/vectors/guest_error.json`'s `fetch_refusals`, each sentence
     // naming what the reagent's author changes. A case whose request holds
     // a member of no typed form (a body that is no text) is refused by the
     // world's types before any import, and is not sent.

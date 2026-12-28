@@ -5,7 +5,7 @@
 # The cyfr.run stand-in's self-test, each check against a stand-in of its
 # own on 127.0.0.1, every resource in one temporary directory removed on
 # exit:
-#   - the registry: tests/fixtures/registry_wire.json's claim and resolve, a
+#   - the registry: contracts/vectors/registry_wire.json's claim and resolve, a
 #     taken name, an unknown name and a malformed body, and the account
 #     service's configuration (/account/config.json); a stand-in started
 #     without --directory names its own directory routes, one started with
@@ -13,12 +13,11 @@
 #     origin as its directory and registry, and its host in its name
 #     answers;
 #   - the account pages, served with --pages from the tree's built bundle
-#     (apps/cyfr/priv/static/account, and web/account/dist where the tree
-#     has it): each of the eight names answers its
-#     file's bytes with its type, the pages' three headers and its ETag,
-#     and a revalidation naming the ETag, weakly, strongly or as *, answers
-#     304; any other /account/ name answers 404 with the headers; without
-#     --pages a page name answers 404 as any unowned route;
+#     (web/account/dist): each of the eight names answers its file's bytes
+#     with its type, the pages' three headers and its ETag, and a
+#     revalidation naming the ETag, weakly, strongly or as *, answers 304; any
+#     other /account/ name answers 404 with the headers; without --pages a page
+#     name answers 404 as any unowned route;
 #   - TLS: a stand-in started with --tls and a certificate the test's own
 #     authority issued for dir.test and 127.0.0.1 answers each of the
 #     pages, the configuration, the policy and a name over TLS, verified
@@ -26,7 +25,7 @@
 #     plain HTTP; a client that speaks plain HTTP to it gets no answer,
 #     and the next TLS client is answered; one started with --also-tls
 #     answers at both its addresses, of one state;
-#   - the directory: every scenario of tests/fixtures/directory_wire.json but
+#   - the directory: every scenario of contracts/vectors/directory_wire.json but
 #     the three of production limits, each step but those whose expected
 #     answer is `unverified` for a signature (the stand-in checks none, and
 #     a step refused that way changes nothing at a directory), a tombstone
@@ -34,7 +33,7 @@
 #   - the names: every scenario of directory_wire.json's handles section,
 #     a claim signed by nothing (the stand-in checks no signature) after its
 #     identifier accepts the policy;
-#   - the account log's grammar: every chain of tests/fixtures/identity.json
+#   - the account log's grammar: every chain of contracts/vectors/identity.json
 #     with an entry naming a passkey's maker (`aaguid`) is posted entry by
 #     entry, and its last entry is accepted, or refused with the field the
 #     chain names; none of them turns on a signature;
@@ -59,12 +58,10 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 STANDIN = os.path.join(HERE, "standin.py")
-REGISTRY = json.load(open(os.path.join(ROOT, "tests", "fixtures", "registry_wire.json"), encoding="utf-8"))
-DIRECTORY = json.load(open(os.path.join(ROOT, "tests", "fixtures", "directory_wire.json"), encoding="utf-8"))
-PAGES = os.path.join(ROOT, "apps", "cyfr", "priv", "static", "account")
-# The same pages as V2 builds them, which a tree may not have.
-V2_PAGES = os.path.join(ROOT, "web", "account", "dist")
-IDENTITY = json.load(open(os.path.join(ROOT, "tests", "fixtures", "identity.json"), encoding="utf-8"))
+REGISTRY = json.load(open(os.path.join(ROOT, "contracts", "vectors", "registry_wire.json"), encoding="utf-8"))
+DIRECTORY = json.load(open(os.path.join(ROOT, "contracts", "vectors", "directory_wire.json"), encoding="utf-8"))
+PAGES = os.path.join(ROOT, "web", "account", "dist")
+IDENTITY = json.load(open(os.path.join(ROOT, "contracts", "vectors", "identity.json"), encoding="utf-8"))
 LIMITS = {"sixth genesis from one source", "identity capacity", "log capacity and recovery reserve"}
 
 failures = []
@@ -273,11 +270,11 @@ PAGE_HEADERS = {
 }
 
 
-def page_checks(folder=PAGES, bundle="pages"):
-    pages = StandIn(bundle, "--origin", "https://dir.test", "--pages", folder)
+def page_checks():
+    pages = StandIn("pages", "--origin", "https://dir.test", "--pages", PAGES)
     headed = lambda headers: all(headers.get(k) == v for k, v in PAGE_HEADERS.items())
     for name, file, content_type in PAGE_NAMES:
-        body = open(os.path.join(folder, file), "rb").read()
+        body = open(os.path.join(PAGES, file), "rb").read()
         tag = '"%s"' % hashlib.sha256(body).hexdigest()
         status, sent, headers = pages.request("GET", "/account/" + name, raw=True)
         check(status == 200 and sent == body and headers.get("content-type") == content_type and headed(headers)
@@ -302,7 +299,7 @@ def page_checks(folder=PAGES, bundle="pages"):
     check(status == 405, "a POST to a page answers 405", status)
     pages.stop()
 
-    bare = StandIn(bundle + "-none")
+    bare = StandIn("pages-none")
     status, _, headers = bare.request("GET", "/account/new")
     check(status == 404 and "content-security-policy" not in headers,
           "without --pages a page name answers 404 as a route the stand-in does not own", (status, headers))
@@ -310,7 +307,7 @@ def page_checks(folder=PAGES, bundle="pages"):
 
     missing = os.path.join(scratch, "pages-missing")
     os.makedirs(missing, exist_ok=True)
-    refused = StandIn(bundle + "-refused", "--pages", missing)
+    refused = StandIn("pages-refused", "--pages", missing)
     code = refused.process.wait(timeout=10)
     check(code not in (0, None) and refused.port is None, "--pages naming a folder without the bundle refuses the start", code)
 
@@ -612,10 +609,6 @@ try:
     identity_checks()
     unowned_checks()
     page_checks()
-    if os.path.isdir(V2_PAGES):
-        page_checks(V2_PAGES, "pages-v2")
-    else:
-        print("NOTE: this tree has no web/account/dist, so V2's build of the account pages was not checked")
     tls_checks()
     lifecycle_checks()
 finally:

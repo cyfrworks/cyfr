@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// The account's pages in front of a V2 home, driven in Chromium as the proofs
-// drive them (account.mjs), for run-v2.sh:
+// The account's pages in front of a home, driven in Chromium as the proofs
+// drive them (account.mjs), for run.sh:
 //
 //   node account-facts.mjs HOST SIGN-IN.json OUT
 //

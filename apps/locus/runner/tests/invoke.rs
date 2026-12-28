@@ -872,7 +872,7 @@ fn tool_calls_answer_cyfrs_results_and_refusals_as_they_are() {
     let tools = calls(&service, "tool_call", &job);
     assert_eq!(tools.len(), 4, "{:?}", service.ops());
     // The body the invocation posted is the shared vector's, byte for byte
-    // and in the order the runner writes its members (tests/fixtures/
+    // and in the order the runner writes its members (contracts/vectors/
     // host_api.json, which CYFR's host test answers): the tool's name and
     // action beside its args, which are as the guest gave them.
     let vector = support::fixture("host_api.json")["calls"]
@@ -1063,7 +1063,7 @@ fn args_that_do_not_read_or_a_child_naming_no_reagent_are_refused_and_reach_nobo
                 tool_text("entry", "search", &large),
                 tool_text("entry", "search", &integer(longest + 1)),
                 // CYFR reads an integer of at most `max_integer_chars`
-                // characters (`tests/fixtures/wire_json.json`): this one
+                // characters (`contracts/vectors/wire_json.json`): this one
                 // reaches it whole.
                 tool_text("entry", "search", &integer(longest)),
             ]}),

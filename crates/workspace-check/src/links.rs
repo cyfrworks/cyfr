@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The links of the documents that stand beside V2's code: each leads to a
+//! The links of the documents that stand in the repository: each leads to a
 //! file that is there, and to a heading that file has.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// Where they are. Those of the root are the released product's.
-const FOLDERS: [&str; 4] = ["contracts", "crates", "deploy/v2", "web/prism"];
+/// Where they are, and those of the root.
+const FOLDERS: [&str; 4] = ["architecture", "contracts", "crates", "web/prism"];
+const PAPERS: [&str; 4] = [
+    "CONTRIBUTING.md",
+    "FAIR_SOURCE.md",
+    "README.md",
+    "reagent-guide.md",
+];
 
 const MADE: [&str; 4] = ["target", "node_modules", "dist", "data"];
 
@@ -17,6 +23,8 @@ pub fn broken(root: &Path) -> Result<Vec<String>, String> {
     for folder in FOLDERS {
         found(root, folder, &mut documents)?;
     }
+    let papers = PAPERS.iter().filter(|paper| root.join(paper).is_file());
+    documents.extend(papers.map(|paper| (*paper).to_owned()));
     if documents.is_empty() {
         return Err("no document was found, so no link was read".to_owned());
     }

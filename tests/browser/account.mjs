@@ -2,10 +2,10 @@
 // Copyright 2026 CYFR Works Inc.
 //
 // The account pages a directory serves (`/account/*`, built from
-// apps/cyfr/assets/account), driven as a person drives them, and a CYFR's
+// web/account/src), driven as a person drives them, and a CYFR's
 // pages that send the browser there and take it back: an account made at
 // `/account/new`, a request signed at `/account/sign` (a sign-in, a
-// confirmation in the tab the system layer opens), a device added at
+// change confirmed in the tab that asked for it), a device added at
 // `/account/add`, the recovery code's page `/account/recover` and the
 // devices page `/account/devices`. Every passkey is made and used by
 // Chromium's virtual WebAuthn authenticator (lib.mjs `virtualAuthenticator`),
@@ -24,21 +24,15 @@
 // person reads it and joins the proof's `secrets` (lib.mjs `redact`)
 // before it is decoded, its secret once decoded.
 //
-// With RELEASE_BOOT_STACK=v2 a CYFR is asked at its own doors, `/auth/*`, by a
-// page of its origin that is nobody's: `signIn`, `setUp` and `join` there are a
-// person's browser and their account's pages, and press nothing of whatever
-// client the CYFR serves. A change is confirmed in the tab that asked for it
-// (`confirmHere`).
+// A CYFR is asked at its own doors, `/auth/*`, by a page of its origin that is
+// nobody's: `signIn`, `setUp` and `join` are a person's browser and their
+// account's pages, and press nothing of whatever client the CYFR serves. A
+// change is confirmed in the tab that asked for it (`confirmHere`).
 
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 import { SESSION_COOKIE, askHome, virtualAuthenticator, waitFor } from "./lib.mjs";
 
 const STEP_MS = 60_000;
-const V2 = process.env.RELEASE_BOOT_STACK === "v2";
-// How long a return page that said "Confirmed" has to close its tab.
-const CLOSE_MS = 15_000;
 
 // A person's passkeys: every credential an authenticator of theirs made,
 // given to each page `attach` names. `list()` reads them back first.
@@ -99,18 +93,10 @@ async function settle(page, sections, { orError = true, timeoutMs = STEP_MS } = 
   }, { timeoutMs, stepMs: 100, what: `the account page to show ${sections.join(" or ")}` });
 }
 
-// The account pages' own recovery code reader: from the checkout beside
-// this file, or, in the Playwright container, from the assets it mounts at
-// /assets (harness.sh `playwright_run`).
-const READER = "account/recovery_code.js";
+// The account pages' own recovery code reader, beside this file as it is in the
+// checkout; harness.sh `playwright_run` has it there in the container too.
 let reader = null;
-function codeReader() {
-  if (!reader) {
-    const beside = new URL(`../../apps/cyfr/assets/${READER}`, import.meta.url);
-    reader = import(existsSync(beside) ? beside.href : pathToFileURL(`/assets/${READER}`).href);
-  }
-  return reader;
-}
+const codeReader = () => (reader ??= import("../../web/account/src/recovery_code.js"));
 
 // The recovery code `code`, as `where` showed it, decoded:
 // `{code, identifier, secret}`, both joined to `secrets` as they are read.
@@ -226,12 +212,7 @@ export async function usePasskey(page, keys, { timeoutMs = STEP_MS } = {}) {
 // name, whether "Use your recovery code" carries the sign page's request,
 // and the recovery page it opens.
 export async function refusedPasskey(page, keys, home, { timeoutMs = STEP_MS } = {}) {
-  if (V2) await asksToSign(page, home, await requested(page, home, "sign_in"));
-  else {
-    await page.goto(`${home.origin}/login`);
-    await page.waitForSelector(".phx-connected", { timeout: timeoutMs });
-    await page.locator('[data-test="sign-in"]').click();
-  }
+  await asksToSign(page, home, await requested(page, home, "sign_in"));
   await page.waitForURL((url) => url.pathname === "/account/sign", { timeout: timeoutMs });
   await keys.attach(page);
   const asked = await settle(page, ["ask"], { timeoutMs });
@@ -358,54 +339,18 @@ export async function devicesPage(page, keys, { directory, identifier, timeoutMs
 }
 
 // ---------------------------------------------------------------------------
-// A CYFR's pages
+// A CYFR's doors
 // ---------------------------------------------------------------------------
 
-// Where a CYFR's page left the browser once an answer came back: `landed`
-// at `home` off its sign-in, setup and invitation pages, or the error the
-// page it stayed on shows.
-export async function landing(page, home, { timeoutMs = STEP_MS } = {}) {
-  const errors = page.locator('[data-test="sign-in-error"], [data-test="setup-error"], [data-test="invite-error"]');
-  return waitFor(async () => {
-    const url = new URL(page.url());
-    if (url.origin === home.origin && !["/login", "/setup", "/invite"].includes(url.pathname) &&
-      !url.pathname.startsWith("/auth/")) return { landed: true, at: url.pathname, error: null };
-    if (await errors.count().catch(() => 0)) {
-      const error = (await errors.first().innerText().catch(() => "")).trim();
-      if (error) return { landed: false, at: url.pathname, error };
-    }
-    return null;
-  }, { timeoutMs, stepMs: 100, what: `the browser to land at ${home.host}` });
-}
+// A sign-in at `home`: what the sign page asked, and whether the browser
+// `landed` with a session, or the `error`.
+export const signIn = (page, keys, home, { timeoutMs = STEP_MS } = {}) => comesIn(page, keys, home, { timeoutMs });
 
-// A sign-in at `home`: its sign-in page's one button, the sign page's
-// passkey, and the landing.
-export async function signIn(page, keys, home, { timeoutMs = STEP_MS } = {}) {
-  if (V2) return comesIn(page, keys, home, { timeoutMs });
-  await page.goto(`${home.origin}/login`);
-  await page.waitForSelector(".phx-connected", { timeout: timeoutMs });
-  await page.locator('[data-test="sign-in"]').click();
-  const asked = await usePasskey(page, keys, { timeoutMs });
-  if (!asked.returned) return { ...asked, landed: false };
-  return { what: asked.what, ...(await landing(page, home, { timeoutMs })) };
-}
+// `home` set up by its first person, with the `token` of its setup link.
+export const setUp = (page, keys, home, token, { timeoutMs = STEP_MS } = {}) => comesIn(page, keys, home, { door: "setup", word: token, timeoutMs });
 
-// `home` set up by its first person through its setup link (`token` in
-// the fragment): "Sign in with your @name", the sign page's passkey, and
-// the landing; answers what the sign page asked and where the browser
-// landed.
-export async function setUp(page, keys, home, token, { timeoutMs = STEP_MS } = {}) {
-  if (V2) return comesIn(page, keys, home, { door: "setup", word: token, timeoutMs });
-  await page.goto(`${home.origin}/setup#${token}`);
-  await page.locator('[data-test="setup-sign-in"]').click({ timeout: timeoutMs });
-  const asked = await usePasskey(page, keys, { timeoutMs });
-  if (!asked.returned) return { ...asked, landed: false };
-  return { what: asked.what, ...(await landing(page, home, { timeoutMs })) };
-}
-
-// ---------------------------------------------------------------------------
-// A V2 CYFR's doors
-// ---------------------------------------------------------------------------
+// Somebody new come in at `home` by the `code` of an invitation's link.
+export const join = (page, keys, home, code, { timeoutMs = STEP_MS } = {}) => comesIn(page, keys, home, { door: "invite", word: code, timeoutMs });
 
 // Each door, and what the word of the link that opens it is called there.
 const DOORS = { sign_in: { path: "/auth/sign-in" }, setup: { path: "/auth/setup", word: "token" }, invite: { path: "/auth/invite", word: "code" } };
@@ -450,7 +395,7 @@ async function requested(page, home, door) {
 }
 
 // Sends `page` to have `request` signed, at the account service `home` names on
-// its sign-in page before any script of it runs (tests/fixtures/login_directory.json).
+// its sign-in page before any script of it runs (contracts/vectors/login_directory.json).
 async function asksToSign(page, home, request) {
   const { status, body } = await askHome(home, RETURN);
   const directory = /\sdata-account-directory="(https?:\/\/[^"&]+)"/.exec(body)?.[1];
@@ -483,11 +428,8 @@ async function comesIn(page, keys, home, { door = "sign_in", word, timeoutMs = S
   return { landed: false, ...outcome };
 }
 
-// Somebody new come in at a V2 `home` by the `code` of an invitation's link.
-export const join = (page, keys, home, code, { timeoutMs = STEP_MS } = {}) => comesIn(page, keys, home, { door: "invite", word: code, timeoutMs });
-
 // A change its person signs for in the tab they ask in: `op` called with `args`
-// in `session`, theirs at a V2 `home` (tests/lib/home.mjs `Home.session`), the
+// in `session`, theirs at `home` (tests/lib/home.mjs `Home.session`), the
 // card it raises signed on the account's page, which `page` leaves for and comes
 // back from, and the very same call made again, naming the card. Answers what
 // the sign page asked, whether the change was `confirmed` and what it did, as
@@ -516,7 +458,7 @@ export async function confirmHere(page, keys, home, session, op, args, { timeout
 
 // ---------------------------------------------------------------------------
 // The account service's operator's part, asked of run.sh (`ask` as the proof
-// has it; harness-v2.sh `browser_account_service`)
+// has it; harness.sh `browser_account_service`)
 // ---------------------------------------------------------------------------
 
 // `does` while the account service answers nobody, which it does again after
@@ -537,74 +479,10 @@ export async function closeAccount(ask, identifier) {
   return answer;
 }
 
-// The session cookie `page`'s browser holds for `home`, the value a run
-// reads the session from (harness.sh `browser_session`), or null.
+// The value of the session cookie `page`'s browser holds for `home`, or null.
 export async function sessionCookie(page, home) {
   const cookie = (await page.context().cookies(home.origin)).find((c) => c.name === SESSION_COOKIE.name);
   return cookie ? cookie.value : null;
-}
-
-// Chromium's launch options under which its popup blocker decides, as in a
-// person's browser: Playwright turns the blocker off by default, so there
-// a tab the page opens with no user activation left opens all the same. A
-// proof that walks a confirmation launches with them, so `confirmInTab`'s
-// tab opens only from the person's click.
-export const POPUPS_BLOCKED = Object.freeze({ ignoreDefaultArgs: ["--disable-popup-blocking"] });
-
-// A confirmation given with the passkey: `click` makes the page ask (the
-// system layer's "Confirm with a passkey", which opens the sign page in a
-// new tab), the tab's request is signed, and the tab returns to the CYFR's
-// return page, which confirms the record and only then says so and closes
-// its tab, the page that asked going on by itself. Answers what the sign
-// page asked and whether the return page `confirmed` it, or the error it
-// shows, and `by` which sign it was: `closed` (the tab closed itself),
-// `said` ("Confirmed", the tab still open `CLOSE_MS` after it said so) or
-// `went` (to the page the request named); a tab left open is closed. The
-// page says "Confirmed" as it asks its tab to close, so "said" is answered
-// only once the tab had that long to close: a proof of a flow that
-// promises the tab closes requires `closed`.
-export async function confirmInTab(page, keys, home, click, { timeoutMs = STEP_MS } = {}) {
-  const [tab] = await Promise.all([page.context().waitForEvent("page", { timeout: timeoutMs }), click()]);
-  // Whether the tab came back to `home`, seen as it navigates: the return
-  // page may close the tab before any reading of its address.
-  let back = false;
-  tab.on("framenavigated", (frame) => {
-    if (frame === tab.mainFrame() && new URL(frame.url()).origin === home.origin) back = true;
-  });
-  try {
-    const asked = await usePasskey(tab, keys, { timeoutMs });
-    if (!asked.returned) return { ...asked, confirmed: false };
-    const outcome = await confirmed(tab, home, () => back, { timeoutMs });
-    if (outcome.by === "said" && (tab.isClosed() || await tab.waitForEvent("close", { timeout: CLOSE_MS }).then(() => true, () => false)))
-      return { what: asked.what, ...outcome, by: "closed" };
-    return { what: asked.what, ...outcome };
-  } finally {
-    await keys.sync();
-    await tab.close().catch(() => {});
-  }
-}
-
-// Whether the return page took the confirmation the tab brought back. It
-// closes its tab (`account:close`) only once the record is confirmed,
-// showing "Confirmed" meanwhile, and shows its error otherwise; a request
-// that named a page to go back to sends the tab there once confirmed. A
-// tab that closed before it came back to `home` confirmed nothing.
-async function confirmed(tab, home, cameBack, { timeoutMs = STEP_MS } = {}) {
-  const error = tab.locator('[data-test="sign-in-error"]');
-  return waitFor(async () => {
-    if (tab.isClosed()) {
-      return cameBack()
-        ? { confirmed: true, by: "closed", error: null }
-        : { confirmed: false, by: null, error: `the tab closed before it came back to ${home.host}` };
-    }
-    const url = new URL(tab.url());
-    if (url.origin !== home.origin || url.pathname.startsWith("/auth/")) return null;
-    if (url.pathname !== "/login") return { confirmed: true, by: "went", at: url.pathname, error: null };
-    if (await tab.locator('[data-test="confirmed"]').count().catch(() => 0))
-      return { confirmed: true, by: "said", error: null };
-    const said = (await error.first().innerText().catch(() => "")).trim();
-    return said ? { confirmed: false, by: null, error: said } : null;
-  }, { timeoutMs, stepMs: 100, what: `the return page at ${home.host} to confirm` });
 }
 
 // ---------------------------------------------------------------------------

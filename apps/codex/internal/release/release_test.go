@@ -105,7 +105,7 @@ func TestLatestRejectsShellMetacharacters(t *testing.T) {
 	}
 }
 
-// selectionCase is one of tests/fixtures/release_manifest.json's selection
+// selectionCase is one of contracts/vectors/release_manifest.json's selection
 // rows: a listing as the GitHub releases API answers it, page by page, and
 // the release taken from it, null for none.
 type selectionCase struct {

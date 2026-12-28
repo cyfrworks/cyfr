@@ -1,65 +1,66 @@
 ---
 name: "web"
-description: "Read a known URL directly — a page as Markdown, an API's response, a link's health, on any host including localhost; reads only, never sends"
+description: "Read a known public address directly: a page as Markdown, an API's response, a page's links, whether an address answers; reads only, never sends"
 ---
 
 # Web
 
-How to read a known URL directly — read a page, fetch from an API,
-check a URL. Any URL works, including localhost and internal services.
-This only reads: a request that changes anything (POST, PUT, PATCH or
-DELETE) is no read, and it is sent, so send one only when the job asks
-for it. Research that
-needs a search engine follows the `cyfr:research` scroll.
+How to read a known address: a page, an API's response, or whether it
+answers. It is done with a reagent that ships with CYFR, `r:local.http`,
+run by `run.start`, which waits for the answer. It reaches public hosts
+alone: an address on this machine or a private network is refused. This
+scroll only reads. A request that sends or changes something at its other
+end is no read: make one only when the person's ask is for that very thing.
+Research that needs a search follows the `cyfr:research` scroll.
 
 ## Working Style
 
-- `http(action: "read", url: ...)` for anything meant to be read — it returns clean Markdown.
-- `links` and `metadata` read a page too — for the links on it, or its title, description and metadata.
-- `get` returns the raw response body — use it for JSON APIs and exact responses.
-- On a redirect or an empty body, check the URL and retry with the resolved one.
+- `api#read` for anything meant to be read: it answers clean Markdown.
+- `api#links` and `api#metadata` read a page too, for the links on it, or its title, description and metadata.
+- `api#fetch` answers the raw response, for JSON APIs and exact responses. Its `body` is the bytes as base64, and `truncated` says that it was cut.
+- A redirect is answered as it is: read the address it names.
+- An answer is the function's own: its `ok` is what you asked for, and its `err` why not.
 - Summarize large pages; quote the relevant sections.
 
 ## Operations
 
 Read a page as Markdown:
 ```
-http(action: "read", url: "https://docs.example.com/api")
+run.start {"entry": "r:local.http", "function": "api#read", "input": {"url": "https://docs.example.com/api"}}
 ```
 
 Call a JSON API:
 ```
-http(action: "get", url: "https://api.example.com/v1/items",
-     headers: { "Accept": "application/json" })
+run.start {"entry": "r:local.http", "function": "api#fetch", "input": {"url": "https://api.example.com/v1/items", "headers": [["accept", "application/json"]]}}
 ```
 
-Check a URL without downloading it — `head` answers with its content type and size:
+Check an address without downloading it; `api#head` answers its status, content type and size:
 ```
-http(action: "head", url: "https://example.com/large-file.zip")
+run.start {"entry": "r:local.http", "function": "api#head", "input": {"url": "https://example.com/large-file.zip"}}
 ```
 
-The links on a page:
+The links on a page, at most so many:
 ```
-http(action: "links", url: "https://docs.example.com/")
+run.start {"entry": "r:local.http", "function": "api#links", "input": {"url": "https://docs.example.com/", "max": 50}}
 ```
 
 A page's title, description and metadata:
 ```
-http(action: "metadata", url: "https://example.com/article")
+run.start {"entry": "r:local.http", "function": "api#metadata", "input": {"url": "https://example.com/article"}}
 ```
 
-`options` takes the same shape: `url` and optional `headers`.
+## Which Function
 
-## Which Verb
-
-| Need | Verb |
+| Need | Function |
 |------|------|
-| Read docs, articles, pages for their content | `read` |
-| The links on a page | `links` |
-| A page's title, description and metadata | `metadata` |
-| Fetch from a REST API | `get` |
-| Is it alive; content type and size | `head` |
-| Which methods a URL allows | `options` |
+| Read docs, articles, pages for their content | `api#read` |
+| The links on a page | `api#links` |
+| A page's title, description and metadata | `api#metadata` |
+| Fetch from a REST API | `api#fetch` |
+| Is it alive; content type and size | `api#head` |
+
+A page that only shows itself in a browser, or needs a sign-in, is the
+`cyfr:browser` scroll's.
 
 ## Output Format
 

@@ -6,7 +6,7 @@ package admission
 import "time"
 
 // The pool's fixed numbers beside FloorBytes, each Prima.LocusPool's, which
-// tests/fixtures/locus_pool.json carries to this package's test.
+// contracts/vectors/locus_pool.json carries to this package's test.
 const (
 	// FloorRunners is how many fresh runners the warm floor keeps.
 	FloorRunners = 1
@@ -49,7 +49,7 @@ var Kinds = map[string]Class{
 // its counter and of a refusal's holding of it, which hold what the VM
 // holds beyond its sessions' readings. It is no place's kind, so no role
 // places one: a counter or a holding carries one of Kinds or it
-// (Prima.LocusPool's counter kinds, which tests/fixtures/locus_pool.json
+// (Prima.LocusPool's counter kinds, which contracts/vectors/locus_pool.json
 // carries to this package's test).
 const ComputerKind = "computer"
 

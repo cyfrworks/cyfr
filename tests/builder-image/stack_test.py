@@ -8,7 +8,7 @@ container is not running, or is restarting, is the one exception, and it is
 read from the call.
 
 An answer's lines are read as the wire's vectors say every reader reads
-them: each stream under `lines.streams` of tests/fixtures/locus_builds.json,
+them: each stream under `lines.streams` of contracts/vectors/locus_builds.json,
 which `stack.WIRE` holds, reads to its files and log, to its refusal keeping
 nothing, or fails by the error the vector names.
 
@@ -34,7 +34,7 @@ import stack  # noqa: E402
 import imagesuite  # noqa: E402
 
 CONTAINER = "cyfr-locus-1"
-PROCESS_LINE = "4242|1001,1001,1001,1001|00000000000000e0|beam.smp -- builder\n"
+PROCESS_LINE = "4242|1001,1001,1001,1001|00000000000000e0|/usr/local/bin/cyfr-locus role builds\n"
 HOME_LINE = "build-a1\n"
 
 OTHER = "OCI runtime exec failed: unable to start container process"
@@ -105,13 +105,13 @@ class Listings(unittest.TestCase):
     def test_a_readable_container_lists_what_it_holds(self):
         observed = self.container(stdout=PROCESS_LINE)
         self.assertEqual(observed.processes(), [{"pid": 4242, "uids": [1001] * 4, "cap_eff": "00000000000000e0",
-                                                 "cmd": "beam.smp -- builder"}])
+                                                 "cmd": "/usr/local/bin/cyfr-locus role builds"}])
         observed = self.container(stdout=HOME_LINE)
         self.assertEqual(observed.homes(), ["build-a1"])
 
     def test_the_builds_role_is_the_keepers_own_executable_as_role_builds_under_its_uid(self):
         uid, pooled = stack.ROLE_UID, stack.POOL_FIRST
-        lines = (f"9|{uid},{uid},{uid},{uid}|0000000000000000|/app/erts-15.2/bin/beam.smp -- -root /app\n"
+        lines = (f"9|{uid},{uid},{uid},{uid}|0000000000000000|/usr/local/bin/cyfr-locus relay\n"
                  f"10|0,0,0,0|00000000000000e0|cyfr-locus serve --self-role builds\n"
                  f"11|{pooled},{pooled},{pooled},{pooled}|0000000000000000|/usr/local/bin/cyfr-locus role builds\n"
                  f"12|{uid},{uid},{uid},{uid}|0000000000000000|/usr/local/bin/cyfr-locus role builds\n"

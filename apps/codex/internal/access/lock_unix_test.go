@@ -375,7 +375,7 @@ func TestOrphanedStartNeverLandsAfterRecovery(t *testing.T) {
 	h, state := binaryHome(t, true)
 	dir := t.TempDir()
 	st := readFakeState(t, state)
-	st.Pause = &fakePause{Match: "up -d --no-deps " + cyfrService, Paused: filepath.Join(dir, "paused"), Release: filepath.Join(dir, "release")}
+	st.Pause = &fakePause{Match: "up -d --no-deps " + CyfrService, Paused: filepath.Join(dir, "paused"), Release: filepath.Join(dir, "release")}
 	writeFakeState(t, state, st)
 	ready := filepath.Join(dir, "ready")
 	cmd := exec.Command(exeOrSkip(t), "-access.holder", h.dir, ready, "switch", BrowserDomain, id(1))

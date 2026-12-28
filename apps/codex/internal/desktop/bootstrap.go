@@ -20,8 +20,8 @@ import (
 // What main says, whether the page is the app's or a box's and the notices, is
 // read from an address that
 // says which, which main's own loads do and no page's can reach
-// (desktop/src/policy.js chooserPath refuses every navigation to the
-// chooser's addresses, a frame's and a redirect's among them). It is kept in this
+// (main refuses every navigation to the chooser's addresses, a frame's and a
+// redirect's among them). It is kept in this
 // entry of the history, where no page of another origin writes: a reload
 // of main's load still shows it, and coming back to the entry by history
 // (main refuses a page that move, and is not asked for the engine's own)

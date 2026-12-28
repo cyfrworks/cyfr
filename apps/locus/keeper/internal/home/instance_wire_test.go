@@ -31,7 +31,7 @@ type instanceWireVectors struct {
 
 func loadInstanceWire(t *testing.T) instanceWireVectors {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "tests", "fixtures", "instance_wire.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "contracts", "vectors", "instance_wire.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

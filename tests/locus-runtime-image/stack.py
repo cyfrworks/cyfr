@@ -4,27 +4,24 @@
 
 A Stack runs docker-compose.yml's `locus` service behind its guard with the
 runtime's key alone, layered with compose.runtime.yml, which adds only the
-image under test, a loopback port on the guard,
-the host gateway the scripted control plane (control_plane.py, on this
-machine) is reached through and the runner settings a test chooses; its project directory holds the seccomp
-profiles the services name, as a scaffolded project does. A Stack made
-with `work_bytes` sizes the pool's work, which every runner's bound is half
-of, to exactly that on this machine, through the reserve and share
-docker-compose.yml reads (`imagesuite.work_settings`). The pool keeps the
-warm floor's fresh runners ahead (`imagesuite.FLOOR_RUNNERS`); no setting
-sizes it.
-Everything else — cyfr-locus's capabilities, the security options, the
-read-only root, `ipc: none`, the tmpfs mounts, the limits, the restart
-policy — is the shipped service. A Stack made with
-`writable_cgroups=False` also layers compose.no-writable-cgroups.yml, as a
-deployment without that security option runs it. What the container's
-processes, home root, cgroups and CPU accounting show is read as root
-inside it.
+image under test, a loopback port on the guard, the scripted control plane
+(control_plane.py, on this machine) as the host API the runtime calls back and
+the runner settings a test chooses. A Stack made with `work_bytes` sizes the
+pool's work, which every runner's bound is half of, to exactly that on this
+machine, through the reserve and share docker-compose.yml reads
+(`imagesuite.work_settings`). The pool keeps the warm floor's fresh runners
+ahead (`imagesuite.FLOOR_RUNNERS`); no setting sizes it. Everything else —
+cyfr-locus's capabilities, the security options, the read-only root, `ipc:
+none`, the tmpfs mounts, the limits, the restart policy — is the shipped
+service. A Stack made with `writable_cgroups=False` also layers
+compose.no-writable-cgroups.yml, as a deployment without that security option
+runs it. What the container's processes, home root, cgroups and CPU accounting
+show is read as root inside it.
 
-The runtime role's facts and the release's (its compose service, pool,
-port, user and directories) are read from the role table's vector file,
-tests/fixtures/locus_roles.json (`Prima.LocusRoles`), when this module is
-loaded: the suites take them from here and spell none.
+The runtime role's facts and the release's (its compose service, pool, port,
+user and directories) are read from the role table's vector file,
+contracts/vectors/locus_roles.json, when this module is loaded: the suites
+take them from here and spell none.
 
 The command runner, the teardown on a signal and the part of the Stack that
 does not depend on the service come from tests/imagesuite.py.
@@ -52,13 +49,13 @@ imagesuite.stop_on_signals()
 # The keeper's seccomp profile, which the image carries too.
 PROFILE = imagesuite.SECCOMP_PROFILES["keeper.seccomp.json"]
 
-with open(os.path.join(ROOT, "tests", "fixtures", "locus_roles.json"), encoding="utf-8") as _roles:
+with open(os.path.join(ROOT, "contracts", "vectors", "locus_roles.json"), encoding="utf-8") as _roles:
     _TABLE = json.load(_roles)
 
 RELEASE = imagesuite.release_of(_TABLE["release"])
 ROLE = next((role for role in _TABLE["roles"] if role["name"] == "runtime"), None)
 if ROLE is None:
-    sys.exit("FAIL: tests/fixtures/locus_roles.json names no runtime role")
+    sys.exit("FAIL: contracts/vectors/locus_roles.json names no runtime role")
 
 # The worker service id the scripted control plane knows the service by.
 SERVICE = "wrk_image"
@@ -118,7 +115,6 @@ class Stack(imagesuite.Stack):
     def env(self):
         return {
             **os.environ,
-            "CYFRD_IMAGE": os.environ.get("CYFRD_IMAGE", "cyfrd:unused"),
             "LOCUS_RUNTIME_IMAGE": self.image,
             "CYFR_LOCUS_APPARMOR": imagesuite.APPARMOR,
             "LOCUS_RUNTIME_SERVICE_ID": SERVICE,
@@ -132,9 +128,7 @@ class Stack(imagesuite.Stack):
         }
 
     def compose(self, *args, check=True):
-        files = [self.base_compose(), os.path.join(HERE, "compose.runtime.yml")]
-        if imagesuite.is_v2():
-            files.append(os.path.join(HERE, "compose.runtime.v2.yml"))
+        files = [self.base_compose, os.path.join(HERE, "compose.runtime.yml")]
         if not self.writable_cgroups:
             files.append(os.path.join(HERE, "compose.no-writable-cgroups.yml"))
         return run(
@@ -202,7 +196,7 @@ class Stack(imagesuite.Stack):
     # ------------------------------------------------------------------
 
     def status(self):
-        """The service's status request: its HTTP status and answer; a 200 whose answer `Prima.WorkerAPI.read_status/1` refuses raises."""
+        """The service's status request: its HTTP status and answer; a 200 whose answer is no status raises."""
         code, answer = self.plane.status(self.base)
         if code == 200 and auth.read_status(answer.get("ok")) is None:
             raise AssertionError(f"the service answered a status the contract refuses\n{json.dumps(answer, indent=2)}")

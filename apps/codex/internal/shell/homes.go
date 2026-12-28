@@ -97,7 +97,7 @@ type ClientRecord struct {
 }
 
 // InvitationLife is how long an invitation lives from the moment it is
-// made, as a CYFR makes one (Sanctum.Invitations): a code kept longer than
+// made, as a CYFR makes one: a code kept longer than
 // this since its paste can admit nobody, so the entry keeps it no longer.
 const InvitationLife = 7 * 24 * time.Hour
 

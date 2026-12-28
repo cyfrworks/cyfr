@@ -197,8 +197,8 @@ func (e *Engine) ComposeArgs(ctx context.Context, h Head, args ...string) ([]str
 // DeclaredProfiles answers the profiles the stack's compose file set
 // declares, each service's whichever selection runs it (`docker compose
 // config --profiles` over the default file set): what a command operating
-// a stack the head .env holds does not wholly select, as an update does the
-// stack an older release left, learns that stack's own profiles from.
+// a stack the head .env holds does not wholly select, as one with a service
+// the person added is, learns that stack's own profiles from.
 func (e *Engine) DeclaredProfiles(ctx context.Context) ([]string, error) {
 	if err := e.requireLock(); err != nil {
 		return nil, err
@@ -208,8 +208,7 @@ func (e *Engine) DeclaredProfiles(ctx context.Context) ([]string, error) {
 }
 
 // Head is the head .env holds now, or the boot refusal that says why it
-// holds none (ResolveBoot with .env's own read, Release true, then
-// ResolveLink).
+// holds none (headOf).
 func (e *Engine) Head() (Head, error) {
 	h, err := e.envHead()
 	return h, e.redactor().err(err)
@@ -232,10 +231,9 @@ func (e *Engine) Words() (Words, error) {
 // before anything starts: in any file of the source set (the main file,
 // its override, every include: and extends:) no service's environment:
 // names a variable with `$` (compose_override_refused, the name as
-// written) and no access setting is assigned in the cyfr service's own, .env
-// reaches cyfr through its env_file, and the effective values, which the
-// sources' check does not read, pass ResolveBoot with .env's own
-// read as File and the flattened environment as Process.
+// written) and no access setting is assigned in CYFR's own service's, and
+// what CYFR would start with is .env's head, published where it says
+// (checkEffective).
 func (e *Engine) CheckStack(ctx context.Context) error { return e.redactor().err(e.checkStack(ctx)) }
 
 // Receipt is an operation's answer: rejected (Code says why, nothing
@@ -498,7 +496,7 @@ func (e *Engine) ForgetJoin() error { return e.redactor().err(e.forgetJoin()) }
 // checks the stack (CheckStack), writes Serve's empty configuration,
 // removes, verified, any running access service the head does not select,
 // starts cyfr and the head's access services, waits HealthDeadline for
-// cyfr's health, and validates a tailnet node against the head before
+// CYFR's health, and validates a tailnet node against the head before
 // Serve opens: a node that cannot serve the head (tailnet_node_mismatch,
 // tailnet_not_joined, tailnet_https_off) leaves Serve closed and cyfr
 // running, Outcome started_local. While a join waits for its approval it
@@ -508,12 +506,12 @@ func (e *Engine) Start(ctx context.Context, cause string) (Receipt, error) {
 	return e.StartWithin(ctx, cause, HealthDeadline)
 }
 
-// ErrWaitStopped is the answer of a start whose wait for cyfr's health ended
+// ErrWaitStopped is the answer of a start whose wait for CYFR's health ended
 // with its ctx: everything of h is started, and what follows its health (a
 // tailnet's Serve) is not done.
 var ErrWaitStopped = errors.New("the wait for CYFR to open was stopped")
 
-// StartWithin is Start with its own wait for cyfr's health, for a start
+// StartWithin is Start with its own wait for CYFR's health, for a start
 // that may take longer, as an update's migrations do. An end of ctx ends that
 // wait alone (ErrWaitStopped): what is started before it runs to its end.
 func (e *Engine) StartWithin(ctx context.Context, cause string, health time.Duration) (Receipt, error) {

@@ -10,13 +10,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/account/accounttest"
+	"github.com/cyfr/codex/internal/repotest"
 )
 
 // signInAnswers is app_sign_in.json's answers: what the account lists, the
@@ -38,8 +37,7 @@ func deviceKeys(t *testing.T) map[string]account.Key {
 	var v struct {
 		Keys map[string]map[string]string `json:"keys"`
 	}
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "identity.json"))
-	if err != nil || json.Unmarshal(raw, &v) != nil {
+	if json.Unmarshal(repotest.Vector(t, "identity.json"), &v) != nil {
 		t.Fatal("identity.json does not read")
 	}
 	keys := map[string]account.Key{}
@@ -63,10 +61,11 @@ func recovered(t *testing.T, svc *accounttest.Service, listed ...account.Key) (s
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Register(context.Background(), genesis); err != nil {
+	registered, err := d.Register(context.Background(), genesis)
+	if err != nil {
 		t.Fatal(err)
 	}
-	identifier, _ := account.Identifier(genesis)
+	identifier := registered.Identifier
 	for i, key := range listed {
 		entry, err := account.Sign(account.Next(svc.State(t, identifier), "add_key", map[string]any{"key": key.Map()},
 			1_700_000_000_001+int64(i), account.RecoverySigner(pub)), rk)
@@ -110,8 +109,7 @@ func TestReadRecovery_ErasesTheCodeTyped(t *testing.T) {
 
 func TestAddByRecovery_AnswersAsTheFixtureSays(t *testing.T) {
 	var v signInAnswers
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "app_sign_in.json"))
-	if err != nil || json.Unmarshal(raw, &v) != nil || len(v.Answers) == 0 {
+	if json.Unmarshal(repotest.Vector(t, "app_sign_in.json"), &v) != nil || len(v.Answers) == 0 {
 		t.Fatal("app_sign_in.json's answers do not read")
 	}
 	keys := deviceKeys(t)

@@ -15,7 +15,7 @@
 //! and `authority` are held as JSON objects and read no further here (an
 //! attempt reads what it needs of the authority, `crate::authority`), and the
 //! canonical form of its reagent's `ref` is not checked against the
-//! reference grammar. `tests/fixtures/worker_auth.json`'s
+//! reference grammar. `contracts/vectors/worker_auth.json`'s
 //! `assignment_reads` holds the tokens both sides read alike.
 //!
 //! Every integer member is at most 2^53 − 1, the greatest integer the

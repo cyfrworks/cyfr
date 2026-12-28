@@ -41,7 +41,7 @@ type writeCase struct {
 	Go        string `json:"go" wire:"optional"`
 }
 
-// wireVectors is tests/fixtures/wire_json.json, which Prima's test holds
+// wireVectors is contracts/vectors/wire_json.json, which Prima's test holds
 // Jason and Elixir's Base to; its base64 sections are package
 // macenvelope's.
 type wireVectors struct {

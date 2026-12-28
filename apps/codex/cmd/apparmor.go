@@ -18,7 +18,7 @@ const appArmorPolicies = "/sys/kernel/security/apparmor/policy/profiles"
 
 // appArmorEnv is the .env setting that names, to docker-compose.yml's
 // security_opt, the profile the Locus services run under: cyfr's own, set
-// by init and update to the profile built into cyfr.
+// by the first run and update to the profile built into cyfr.
 const appArmorEnv = "CYFR_LOCUS_APPARMOR"
 
 // loadAppArmorFormat is the one command that installs and loads the

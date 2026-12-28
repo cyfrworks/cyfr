@@ -3,28 +3,26 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # Proves that an image a release build loaded starts on this runner's
-# architecture and answers its own health probe, before release.yml hands
-# its digest to the merge: the arm64 build runs on an arm64 runner, so an
-# arm64 image nothing could start never reaches a version tag.
+# architecture and answers, before release.yml hands its digest to the merge:
+# the arm64 build runs on an arm64 runner, so an arm64 image nothing could
+# start never reaches a version tag.
 #
 # Usage: scripts/ci/image-boots.sh cyfr|cyfr-enterprise|cyfr-locus LOADED
 #
-#   cyfr        the app image with only what a boot needs (CYFR_BROWSER, a
-#               fresh tunnel key's public half, CYFR_LINK_PUBLIC, which names
-#               its private address, and a fresh CYFR_SECRET_KEY_BASE,
-#               CYFR_CRYPTO_KEYRING and CYFR_INSTANCE_ID),
-#               healthy by the image's own
-#               HEALTHCHECK (readiness: database, cache and registries up);
-#               then the cosign on its PATH, the one `Compendium.Cosign`
-#               runs, run through the image's entrypoint as its user, is the
-#               pinned version, and Compendium.Cosign verifies with it keyed
-#               and keyless and refuses another signer (scripts/cosign.sh
-#               check)
-#   cyfr-enterprise  the hosting application's image as a hosting machine
-#               starts it, naming no CYFR: CYFR_BROWSER and a fresh
-#               CYFR_SECRET_KEY_BASE alone, healthy by the image's own
-#               HEALTHCHECK (readiness: the host's index loaded, with no
-#               CYFR open); then its cosign, as cyfr's
+#   cyfr        the home's image, its two programs each in a container of its
+#               own and under its own user, confined as docker-compose.yml
+#               confines them: cyfr-teller, with 128 MiB and no network, and
+#               cyfrd, whose description names one listener, on this
+#               machine's loopback. The home answers readiness
+#               (/api/health/ready) and serves Prism's page, and closes with
+#               0 when it is stopped
+#   cyfr-enterprise  the hosting machine's image as such a machine runs it:
+#               cyfr-hostd as root in a cgroup of its own to share out, at an
+#               address of this machine's loopback, as behind a proxy. It
+#               serves; its operator makes a home; a request for that home's
+#               name opens it, by the image's own cyfrd and cyfr-teller, and
+#               is answered with Prism's page; and the daemon ends with 0
+#               once it is told to
 #   cyfr-locus  the Locus image as docker-compose.yml's locus service runs
 #               it (its capabilities, options, the keeper's seccomp profile
 #               and the AppArmor profile cyfr-locus, which
@@ -32,43 +30,121 @@
 #               the kept homes' volume) with a fresh builds key alone, so
 #               the keeper starts the builds role, behind its egress guard
 #               as compose starts it (locus-guard: the same image as
-#               `cyfr-locus guard-control`, NET_ADMIN alone, on a network of the script's
-#               own, its control on a volume the service reads), healthy by
-#               the image's own HEALTHCHECK (apps/locus/health.sh: the
-#               builds wire's health operation at the guard's address) once
-#               the guard is healthy by its own
+#               `cyfr-locus guard-control`, NET_ADMIN alone, on a network of
+#               the script's own, its control on a volume the service reads),
+#               healthy by the image's own HEALTHCHECK (apps/locus/health.sh:
+#               the builds wire's health operation at the guard's address)
+#               once the guard is healthy by its own
 #
-# The container is the script's own and is removed however it ends; on a
-# failure its log's last lines are printed. Exit status: 0 healthy, 1 not
-# healthy within the bound or the check after it failed, 64 usage.
+# The containers, their volumes and their network are the script's own and
+# are removed however it ends; on a failure the last lines of each container
+# are printed. Needs docker, curl and python3. Exit status: 0 it started and
+# answered, 1 it did not within the bound, 64 usage.
 set -euo pipefail
 
-if [ "$#" -ne 2 ] || [ -z "$2" ]; then
-  echo "usage: $0 cyfr|cyfr-enterprise|cyfr-locus LOADED" >&2
-  exit 64
-fi
+usage() { echo "usage: $0 cyfr|cyfr-enterprise|cyfr-locus LOADED" >&2; exit 64; }
+[ "$#" -eq 2 ] && [ -n "$2" ] || usage
 kind=$1
 image=$2
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 name="${PROOF_RUN_PREFIX:-}image-boots-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
-trap 'docker rm -f "$name" "$name-guard" >/dev/null 2>&1 || true
-docker volume rm "$name-control" "$name-homes" >/dev/null 2>&1 || true
+# Every container and volume a kind may make.
+containers=("$name" "$name-guard" "$name-teller" "$name-stop")
+volumes=("$name-control" "$name-homes" "$name-home" "$name-keys" "$name-run" "$name-hosted")
+trap 'docker rm -f "${containers[@]}" >/dev/null 2>&1 || true
+docker volume rm "${volumes[@]}" >/dev/null 2>&1 || true
 docker network rm "$name-net" >/dev/null 2>&1 || true' EXIT
+
+failed() {
+  echo "::error::$image ($kind) $*" >&2
+  for one in "${containers[@]}"; do
+    docker inspect "$one" >/dev/null 2>&1 || continue
+    echo "----- $one -----" >&2
+    docker logs --tail 40 "$one" >&2 2>&1 || true
+  done
+  exit 1
+}
+free_port() { python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+healthy() { [ "$(docker inspect --format '{{.State.Health.Status}}' "$1")" = healthy ]; }
+# within SECONDS WHAT COMMAND...: waits until COMMAND holds, while each
+# container there is by now runs.
+within() {
+  local bound=$1 closes=$((SECONDS + $1)) what=$2 state
+  shift 2
+  until "$@"; do
+    for one in "${containers[@]}"; do
+      state=$(docker inspect --format '{{.State.Status}}' "$one" 2>/dev/null) || continue
+      [ "$state" = running ] || failed "stopped ($state) before $what"
+    done
+    [ "$SECONDS" -lt "$closes" ] || failed "started $bound s ago, and still it is not so that $what"
+    sleep 1
+  done
+}
+# Whether Prism's page, which names the script that starts it, is what the
+# address `$2` answers for the name `$1`.
+serves_prism() { curl --silent --fail --max-time 20 --header "Host: $1" "$2/" 2>/dev/null | grep -q '/_k/[0-9a-f]*\.js'; }
+ended_well() {
+  local status
+  status=$(docker wait "$name")
+  [ "$status" = 0 ] || failed "ended with $status, not 0"
+}
 
 case "$kind" in
   cyfr)
-    docker run --detach --name "$name" \
-      -e CYFR_BROWSER=none -e "CYFR_LINK_PUBLIC=$(openssl rand -hex 32)" \
-      -e "CYFR_SECRET_KEY_BASE=$(openssl rand -hex 48)" \
-      -e "CYFR_CRYPTO_KEYRING={\"primary\":\"k1\",\"keys\":{\"k1\":\"$(openssl rand -base64 32)\"}}" \
-      -e "CYFR_INSTANCE_ID=$(openssl rand 10 | base32 | tr A-Z a-z)" \
-      "$image" >/dev/null
+    port=$(free_port)
+    confined=(--read-only --cap-drop ALL --ipc none --ulimit core=1:1 --security-opt no-new-privileges:true
+      --security-opt "seccomp=$root/apps/locus/keeper/seccomp/container.json" --volume "$name-run:/run/cyfr")
+    # A new volume takes its folder's owner and mode from the image.
+    docker create --name "$name" --network host "${confined[@]}" --stop-timeout 40 \
+      --volume "$name-home:/srv/cyfr/home" "$image" >/dev/null
+    python3 -I - "$port" <<'PY' | docker cp --archive - "$name:/srv/cyfr/home" >/dev/null || failed "takes no description"
+import base64, io, json, os, sys, tarfile
+
+told = json.dumps({
+    "version": 1,
+    "home_id": base64.b32encode(os.urandom(10)).decode().lower(),
+    "folder": "/srv/cyfr/home",
+    "teller": "/run/cyfr/teller.sock",
+    "directory": "https://cyfr.run",
+    "listeners": {"loopback": {"bind": f"127.0.0.1:{sys.argv[1]}", "hosts": ["localhost", "127.0.0.1"]}},
+    "prism": "/usr/share/cyfr/prism",
+    "seed": "/usr/share/cyfr/seed",
+}).encode()
+with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as packed:
+    its = tarfile.TarInfo("home.json")
+    its.uid = its.gid = 10001
+    its.mode, its.size = 0o400, len(told)
+    packed.addfile(its, io.BytesIO(told))
+PY
+    docker run --detach --name "$name-teller" --network none "${confined[@]}" --user 10002:10001 \
+      --memory 128m --memory-swap 128m --restart unless-stopped --volume "$name-keys:/srv/cyfr/teller" \
+      --entrypoint /usr/local/bin/cyfr-teller "$image" \
+      --dir /srv/cyfr/teller --socket /run/cyfr/teller.sock --home-uid 10001 >/dev/null
+    docker start "$name" >/dev/null
+    ready() { curl --silent --fail --max-time 5 --output /dev/null "http://localhost:$port/api/health/ready"; }
+    within 60 "the home is ready" ready
+    serves_prism "localhost:$port" "http://127.0.0.1:$port" || failed "is ready and does not serve Prism's page"
+    docker stop "$name" >/dev/null
+    ended_well
     ;;
   cyfr-enterprise)
-    # The key base reaches docker through its environment, never its
-    # arguments.
-    CYFR_SECRET_KEY_BASE="$(openssl rand -hex 48)" docker run --detach --name "$name" \
-      -e CYFR_BROWSER=none -e CYFR_SECRET_KEY_BASE "$image" >/dev/null
+    port=$(free_port)
+    # What a home's program asks for (pidfd_getfd) and the daemon starts it
+    # by (clone3) are denied by the engine's own seccomp profile.
+    docker run --detach --init --name "$name" --network host --read-only --volume "$name-hosted:/var/lib/cyfr-hostd" \
+      --cgroupns private --memory 4g --memory-swap 4g --pids-limit 4096 \
+      --security-opt writable-cgroups=true --security-opt seccomp=unconfined --cap-add SYS_PTRACE \
+      "$image" serve --listen "127.0.0.1:$port" --directory https://cyfr.run \
+      --prism /usr/share/cyfr/prism --seed /usr/share/cyfr/seed >/dev/null
+    serving() { docker logs "$name" 2>&1 | grep -F '"msg":"serving"' >/dev/null; }
+    within 60 "cyfr-hostd serves" serving
+    # The setup link it prints is a credential, and is told to nobody.
+    docker exec "$name" /usr/local/bin/cyfr-hostd home create --address https://boots.test >/dev/null || failed "makes no home"
+    opened() { serves_prism boots.test "http://127.0.0.1:$port"; }
+    within 60 "the home it made opens" opened
+    docker run --rm --name "$name-stop" --network none --volumes-from "$name" "$image" node stop >/dev/null ||
+      failed "does not end when it is told to"
+    ended_well
     ;;
   cyfr-locus)
     # The guard, as compose starts locus-guard: each role process listens
@@ -87,15 +163,7 @@ case "$kind" in
       -v "$name-control:/run/cyfr-guard-control" --network "$name-net" \
       --health-cmd "cyfr-locus guard-check" --health-interval 2s --health-timeout 3s --health-retries 3 \
       --entrypoint cyfr-locus "$image" guard-control >/dev/null
-    closes=$((SECONDS + 60))
-    until [ "$(docker inspect --format '{{.State.Health.Status}}' "$name-guard")" = healthy ]; do
-      [ "$(docker inspect --format '{{.State.Status}}' "$name-guard")" = running ] && [ "$SECONDS" -lt "$closes" ] || {
-        echo "::error::$image ($kind)'s egress guard was not healthy within 60 s" >&2
-        docker logs --tail 40 "$name-guard" >&2 2>&1 || true
-        exit 1
-      }
-      sleep 1
-    done
+    within 60 "its egress guard is healthy" healthy "$name-guard"
     docker run --detach --name "$name" --init --network "container:$name-guard" \
       -v "$name-control:/run/cyfr-guard-control:ro" -v "$name-homes:/var/lib/locus/kept" \
       --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add KILL \
@@ -112,31 +180,10 @@ case "$kind" in
       --tmpfs /run/locus/backends:uid=10013,gid=10013,mode=0700,size=16m \
       -e "LOCUS_BUILDS_KEY=$(openssl rand -hex 32)" \
       "$image" >/dev/null
+    # The image's probe runs every 10 s from its start: healthy comes within
+    # a minute of a good boot; three minutes bound a slow runner.
+    within 180 "it is healthy" healthy "$name"
     ;;
-  *)
-    echo "usage: $0 cyfr|cyfr-enterprise|cyfr-locus LOADED" >&2
-    exit 64
-    ;;
+  *) usage ;;
 esac
-
-failed() {
-  echo "::error::$image ($kind) $*" >&2
-  docker logs --tail 40 "$name" >&2 2>&1 || true
-  exit 1
-}
-
-# The app image's probe runs every 10 s from its start: healthy comes
-# within a minute of a good boot; three minutes bound a slow runner.
-health="" closes=$((SECONDS + 180))
-while [ "$SECONDS" -lt "$closes" ]; do
-  read -r state health <<<"$(docker inspect --format '{{.State.Status}} {{.State.Health.Status}}' "$name")"
-  [ "$state" = running ] || failed "stopped ($state) before it was healthy"
-  [ "$health" = healthy ] && break
-  sleep 2
-done
-[ "$health" = healthy ] || failed "is ${health:-without health} after 180 s"
-echo "$image ($kind) started on $(uname -m) and is healthy"
-
-if [ "$kind" = cyfr ] || [ "$kind" = cyfr-enterprise ]; then
-  "$root/scripts/cosign.sh" check image "$image" || failed "does not verify with its cosign"
-fi
+echo "$image ($kind) started on $(uname -m) and answered"

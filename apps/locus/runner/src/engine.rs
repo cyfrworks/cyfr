@@ -32,7 +32,7 @@
 //! "Reagent compilation failed: ..."; otherwise valid with the
 //! validator's defaults it uses a refused feature, and invalid it is no
 //! WebAssembly, each in Prima's sentence
-//! (`tests/fixtures/reagent_features.json`). Nothing validates on the
+//! (`contracts/vectors/reagent_features.json`). Nothing validates on the
 //! runner's own thread, so an attempt's budget, its lease and both
 //! channels run on whatever the compile thread is doing. A compile is
 //! kept for 15 minutes by digest, and leaves when they pass.
@@ -167,7 +167,7 @@ pub fn classify(bytes: &[u8]) -> Result<(), Unadmitted> {
 }
 
 /// The sentence of a refusal of the reagent of `digest`
-/// (`Prima.Refusal`'s, held to `tests/fixtures/reagent_features.json`).
+/// (`Prima.Refusal`'s, held to `contracts/vectors/reagent_features.json`).
 pub fn unadmitted(refusal: Unadmitted, digest: &str) -> String {
     match refusal {
         Unadmitted::FeatureRefused => format!(

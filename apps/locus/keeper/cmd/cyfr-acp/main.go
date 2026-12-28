@@ -20,7 +20,7 @@
 // place, so the person signs the program in on the same row, and installs
 // nothing there. Otherwise its one host,
 // Opus.Brain, speaks the brain wire to it over the `run` session's standard
-// input and output (tests/fixtures/brain_wire.json, its "comment";
+// input and output (contracts/vectors/brain_wire.json, its "comment";
 // internal/brainwire serves it), and it speaks ACP to the program it
 // starts, the command followed by the profile's words (`acp`). It writes
 // nothing to its output but the wire's lines, and nothing of the program's

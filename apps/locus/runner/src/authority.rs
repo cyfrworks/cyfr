@@ -11,7 +11,7 @@
 //! neither `"unbound"` nor `{"bound": ref}`, a bound cursor with no policy
 //! or naming no node of it, and a node's limits that `Prima.Limits.new/1`
 //! refuses. The rest of the authority is CYFR's, and is not read.
-//! `tests/fixtures/authority_wire.json` holds what both sides read alike.
+//! `contracts/vectors/authority_wire.json` holds what both sides read alike.
 
 use serde_json::Value;
 

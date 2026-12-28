@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What comes in by the tunnel's listener (`tests/fixtures/link.json`): the
+//! What comes in by the tunnel's listener (`contracts/vectors/link.json`): the
 //! link service's control channel, and what it passes on for each
 //! installation, as far as that installation reaches.
 

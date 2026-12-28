@@ -15,18 +15,16 @@
 # the builds role's listener, which the guard forwards into the role's
 # space, and a tools directory first on its PATH, empty in every case but
 # the one that starts the guard with an ip6tables that fails. It adds a
-# stand-in for cyfr, the image under test answering on port 4000 at cyfr's
-# fixed endpoint address and, under cyfr's name, at cyfr's fixed address on
-# the locus network, where it stands in for core's host API, which the
-# guard is given (CYFR_GUARD_HOST_API, the suite's CYFR_HOST_API_PORT) and
-# the suite proves a private role alone reaches; and it enables IPv6 on the
-# locus network, so the guard's IPv6 rules meet routed packets. The
-# containers take the names compose gives them from the project, so a run
-# does not meet a deployed stack on the same host.
+# stand-in for CYFR, the image under test answering at CYFR's fixed endpoint
+# address and, by its name there too, at its fixed address on the locus
+# network. It answers on port 4000 and on the host API's (HOST_API_PORT),
+# where it stands in for the host API the guard is given
+# (CYFR_GUARD_HOST_API) and the suite proves a private role alone reaches;
+# and it enables IPv6 on the locus network, so the guard's IPv6 rules meet
+# routed packets.
 services:
   locus:
     image: ${BUILDER_IMAGE:?set BUILDER_IMAGE}
-    container_name: !reset null
     pull_policy: never
     volumes:
       - ${CANARY_DIR:?set CANARY_DIR}:/canary:ro
@@ -35,7 +33,6 @@ services:
       - LOCUS_BUILDS_TIMEOUT_MS=${LOCUS_BUILDS_TIMEOUT_MS:-}
   locus-guard:
     image: ${BUILDER_IMAGE:?set BUILDER_IMAGE}
-    container_name: !reset null
     pull_policy: never
     ports:
       - "127.0.0.1::4100"
@@ -46,7 +43,7 @@ services:
   cyfr-stand-in:
     image: ${BUILDER_IMAGE:?set BUILDER_IMAGE}
     pull_policy: never
-    entrypoint: ["node", "-e", "require('http').createServer((q, s) => s.end('stand-in')).listen(4000, '::')"]
+    entrypoint: ["node", "-e", "const h = require('http'); for (const port of [4000, ${HOST_API_PORT:?set HOST_API_PORT}]) h.createServer((q, s) => s.end('stand-in')).listen(port, '::')"]
     cap_drop:
       - ALL
     read_only: true
@@ -56,7 +53,7 @@ services:
       locus:
         ipv4_address: ${HOST_API_ADDRESS:?set HOST_API_ADDRESS}
         aliases:
-          - cyfr
+          - cyfrd
 networks:
   locus:
     enable_ipv6: true

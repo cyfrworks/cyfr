@@ -10,7 +10,7 @@ import (
 )
 
 // refusalRow is one code's class and its sentence variants
-// (refusals_gen.go).
+// (refusal_rows.go).
 type refusalRow struct {
 	Class    string
 	Variants []refusalVariant
@@ -26,7 +26,7 @@ type refusalVariant struct {
 }
 
 // Refuse is the refusal code answers with payload, its class the row's:
-// the engine's and `cyfr up`'s rows (refusals_gen.go), else the boot's.
+// the engine's and `cyfr up`'s rows (refusal_rows.go), else the boot's.
 func Refuse(code string, payload map[string]string) *Refusal {
 	r := refuse(code, payload)
 	if row, ok := refusalRows[code]; ok {
@@ -41,10 +41,9 @@ func Stale(now Words) *Refusal {
 	return Refuse("access_stale", map[string]string{"words": wordsText(now)})
 }
 
-// Message is the sentence the CLI prints for r, word for word the one
-// Prima.Refusal holds for the same code and payload: an engine row from
-// its generated template, a boot refusal as the release says it. A payload
-// no variant takes reads as the code.
+// Message is the sentence the CLI prints for r: a row's from its template,
+// a boot refusal's as Sentence has it. A payload no variant takes reads as the
+// code.
 func (r *Refusal) Message() string {
 	row, ok := refusalRows[r.Code]
 	if !ok {

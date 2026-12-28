@@ -95,7 +95,7 @@ func TestTheAppsWaysInAreCyfrAccessOwnSteps(t *testing.T) {
 	for _, kind := range access.Browsers {
 		kinds = append(kinds, desktop.WayKind{Kind: kind, Who: access.Describe(access.Head{Browser: kind}, "").Who, Options: access.Options(kind)})
 	}
-	// The link init turned on is read under the lock, from a server that
+	// The link the first run turned on is read under the lock, from a server that
 	// does not answer here.
 	unanswered := &desktop.WaysLink{State: access.LinkOn, Why: "The link is on, but not connected yet (the server did not answer: this test set up no fake docker). Open Ways in again in a minute; Open CYFR starts CYFR if it is stopped."}
 	want := desktop.WaysAnswer{Kind: access.BrowserNone, Private: projectPrivate(t), Kinds: kinds, Link: unanswered}
@@ -164,7 +164,7 @@ func TestTheAppsWaysInAreCyfrAccessOwnSteps(t *testing.T) {
 }
 
 // What a preview lists of what an address change breaks follows the
-// command's confirmed rule (setUpAt), and the change works it out again
+// command's confirmed rule (accessChange.consequences), and the change works it out again
 // under the lock: a change shown before CYFR first booted, with no list,
 // and confirmed once it has booted, when the list applies, is the
 // engine's stale refusal, nothing switched; what recovery printed first is
@@ -293,32 +293,6 @@ func TestAChangeHeedsAQuitOnlyUntilItHoldsTheLock(t *testing.T) {
 	}
 }
 
-// A CYFR that booted and waits for its first person: the preview, which
-// cannot read cyfr's log without the lock, lists what an address change
-// breaks; the change, which reads under the lock that no one is set up,
-// would list nothing, and is made all the same.
-func TestAChangeShownWithAListThatNoLongerAppliesIsMade(t *testing.T) {
-	s := newUpdateScenario(t, shippedCompose(t), nil)
-	s.edit(".env", scenarioEnv)
-	s.engine.addressChanges = []string{"Every browser signs in again."}
-	s.answer("ps.out", "c0ffee\n")
-	s.answer("inspect.out", "2026-10-28T00:01:02.123456789Z\n")
-	s.answer("logs.out", "booting\n[Cyfr] Not set up: no one is set up on this CYFR yet.\n")
-	s.answer("logs.exit", "0")
-	stubLauncher(t, true, nil)
-	way := shownWay(t, desktop.Way{Kind: access.BrowserNone})
-	if !slices.Contains(way.Lines, "The address changes, so:") {
-		t.Fatalf("the preview, without the lock, showed %q", way.Lines)
-	}
-	made, err := waysWork(t, desktop.WaysChange, &way)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if made.Error != "" || len(s.engine.switches) != 1 {
-		t.Fatalf("a change shown with a list that no longer applies answered %+v after %d switches", *made, len(s.engine.switches))
-	}
-}
-
 // When setup's work ends without answering after a change began, the
 // person reads the engine's own uncertain outcome, which names cyfr access
 // --resume; work that never began changed nothing, and says so as the app
@@ -362,7 +336,6 @@ func TestWaysInTurnsTheLinkOffAndOnThroughTheEngine(t *testing.T) {
 	s := linkScenario(t, "")
 	l := serverLink(t)
 	s.answer("rpc.out", linkText(l))
-	s.answer("logs.out", "booting\n")
 	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
 	reached := "by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine"
 	shownLink := func(line, text string) *desktop.WaysLink {
@@ -451,14 +424,6 @@ func TestWaysInTurnsTheLinkOffAndOnThroughTheEngine(t *testing.T) {
 		t.Fatalf("on left CYFR_LINK=%q after switches %+v", got, s.engine.switches)
 	}
 
-	s.answer("logs.out", notSetUp)
-	toSetUp := l.String()
-	if saysWhoIsSetUp {
-		toSetUp += "/setup#" + linkSetupToken
-	}
-	if setUp, err := waysWork(t, desktop.WaysLook, nil); err != nil || !reflect.DeepEqual(setUp.Link, shownLink(linkLine, toSetUp)) {
-		t.Fatalf("a look at a CYFR no one is set up on answered %+v, %v", setUp.Link, err)
-	}
 	s.answer("rpc.out", linkMarker+"\n")
 	notYet, err := waysWork(t, desktop.WaysLook, nil)
 	want := &desktop.WaysLink{State: access.LinkOn, Why: "The link is on, but not connected yet (the link service has not given the server its link). Open Ways in again in a minute; Open CYFR starts CYFR if it is stopped."}

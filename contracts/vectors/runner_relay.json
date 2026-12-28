@@ -1,0 +1,2608 @@
+{
+  "comment": "The vectors pinning Prima.RunnerRelay, the relay between a runner and its worker service: the runner's host calls and pinned fetches, carried on a socketpair the keeper makes for every spawn of an isolated pool as the runner's file descriptor 4, beside Prima.RunnerControl on fd 3, and over the attach connection as the keeper's relay stream (5, contracts/vectors/keeper_protocol.json), which the service opens with a zero-length frame. The runner's crate (apps/locus/runner/tests/vectors.rs) reads the runner's half: it encodes every runner frame of `exchange` to exactly its bytes, decodes every service frame, and takes each refusal whose receiver is the runner. The Go runtime role's codec test (apps/locus/keeper/internal/runnerwire/relay_test.go) reads them all but call_checks: the worker service's end takes each refusal the service receives. A frame is a 4-byte big-endian length and one JSON object of that many bytes. `exchange` is played in order between a runner's channel and a service's, each opened for `attempt`: the sender encodes each frame to exactly `json` behind its length and the receiver decodes it; a `json_fill` is `prefix`, then `repeat` written `times` times, then `suffix`, and `encoded_sha256` is the SHA-256 of the whole frame, length included. Bodies travel in standard base64 with padding, at most max_body_bytes decoded; a fetch starts with initial_credit, and the service sends no chunk past the credit outstanding. Each refusal is decoded by `receiver` after the first `after` frames of `exchange` have passed, and closes the channel with `reason`. Every host_call's header is a real one: the egress_pin call in `exchange` is signed with contracts/vectors/worker_auth.json's attempt call key over its `call` fields and its body is sealed with that attempt's seal key and `body_iv_hex`, and the host_answer's body is that call's answer, a pin carrying the call's number 1, sealed with `answer_iv_hex`, so a service verifies and opens them as it would a runner's (Prima.WorkerAuth.verify_host_call_header_under/3). A fetch is pinned (pin, method, path, headers, body) or attached (call_id, ask_no, connection, purpose, method, url, headers, body; ask_no is its number, a guarded call's, Prima.HostAPI.valid_ask_no?/1), told apart by the connection it names, and never both: the service posts an attached fetch to CYFR as host_api.json's attached_fetch call, member for member, and relays the answer as attached_frame frames (each frame of the answer, its kind byte and sealed value, unopened, charged to the fetch's credit by those bytes) or one attached_refusal (the call's signed header as posted and CYFR's sealed answer as received), before the fetch_end. The exchange's attached frames open for its first attached fetch's call_id under worker_auth.json's attempt seal key, and its refusal is host_api.json's attached_fetch call refused destination_mismatch, naming the second's. A refusal whose reason names a member carries it as `field`. max_headers, max_header_name_bytes and max_header_value_bytes bound a fetch's headers (Prima.AttachedRequest's bounds); max_signed_header_bytes bounds a signed header (Prima.WorkerAuth.max_host_call_header_bytes/0); max_attached_frame_bytes bounds an attached_frame's decoded bytes (Prima.WorkerAuth.max_frame_bytes/0); ops are the host API callbacks a host_call may name (Prima.RunnerRelay.ops/0). The refusals a runner receives hold each rule a runner's decoder applies to a service's frame, one case for each: the frame's length, its JSON and version, its kind and direction, each member's presence, JSON type, grammar and bound, the order of seq, and what the channel's state takes. encode_refusals are frames a runner's channel refuses to send, after the first `after` frames of `exchange`, before it numbers them or records anything: each `frame` as the encoder takes it (its kind, its attempt and its kind's members, a body in base64), refused for its `member`, the first in the kind's order that is not of its type, grammar or bound (Prima's encoder raises, naming it), or for its `reason`, what the channel's state does not take. methods are the methods a fetch names (Prima.Destination.methods/0), purposes an attached fetch's, max_path_bytes a pinned fetch's path bound and max_url_bytes an attached fetch's URL bound (Prima.AttachedRequest.max_url_bytes/0); an attached fetch's URL is an http or https URL with a host and no user information, as Prima.Network.parse_url/1 reads it. A member given twice is its first. max_calls and max_fetches are the most host calls unanswered and fetches open (each until its fetch_end, read or not) a service carries of one runner; the one past either closes the channel (too_many_calls, too_many_fetches), and a runner refuses its guest rather than send it (Prima.RunnerRelay.max_calls/0, max_fetches/0). codes are every code a service names, each with what it means (Prima.RunnerRelay.fetch_end_codes/0, close_codes/0): a fetch_end's error is one of `fetch_end`, or the transport's own name for a failure after the request was sent, and a close's reason one of `close`; the `pin_` codes end a fetch whose service's own ask for its pin got none, one for each refusal of Prima.PinnedTarget.refusals/0 and for unavailable, lost, elsewhere and expired (Prima.RunnerRelay.pin_code/1). Decoding holds a code to its form alone. call_checks are the service's checks of a runner's host call (relay: run against the service's relay itself, by the runtime's relay test, apps/locus/keeper/internal/runtime/relay_test.go), in the order they are decided, each case played on an attempt of its own whose limits hold max_request_size. A case's call is signed under the attempt's call key, or another for call_key other, over the attempt's own fields, the service's boot and runner, the assignment's member, a fresh nonce and the relay's clock as its ts, with `fields` over them and `ts_ms` added to its ts; its body is `op`'s request body of `args`, or `plaintext`, sealed under the attempt's seal key, or another for seal_key other, over the header's fields with `seal_fields` over them; the header names another sealing of the body for body_hash other, `header` is sent in the header's place, and the frame names `frame_op` where a case gives one. `unanswered` renew calls the relay has posted and CYFR has not answered are read before it, and it is sent `sent` times at successive seqs. Each case closes the channel with `reason`, nothing of the call posted; with none, the call is posted to CYFR as it came, each time it is sent, and CYFR's answer handed to the runner. The relay keeps no nonces (CYFR refuses one it has seen), measures a push_deltas event only when it is text, and reads a member given twice as its first. counted are what a worker service holds of the frames it writes to a runner, in its one count (Prima.RunnerRelay.held/2, piece_held/1, refusal_held/1 and answer_room/0, the one definition every service reads): a body of `bytes` in `frames` frames holds the bytes, their base64 and each frame's envelope of envelope_bytes (bodies, none for no body); a fetch's piece is written in fetch_chunk frames of at most chunk_bytes body bytes, one frame at least (pieces); CYFR's refusal of an attached fetch is one frame and the call's signed header beside it, twice max_signed_header_bytes (refusals); a pinned fetch's head, its headers as the service filters them, is each name and value at most three times over (the bytes, and as long again escaped twice in its frame's JSON), eight bytes of each pair's punctuation and the frame's envelope (heads, Prima.RunnerRelay.head_held/1). answer_room is the room a fetch's ask that waits on a runner or an upstream leaves the answers free: the refusal at max_body_bytes. read_ahead_room is the piece's room a read-ahead of read_ahead_bytes (Prima.LocusRoles' runtime fetch_read_ahead_bytes) leaves beside it. max_call_depth is the deepest a host call's body nests, the body itself the first, that a worker service reads (Prima.RunnerRelay.max_call_depth/0): a guest's output sits three levels into complete's body ({\"v\": 4, \"op\": \"complete\", \"args\": {\"outcome\": {\"output\": ...}}}), so it may nest to one level under runner_control.json's max_input_depth, and every other part of a guest's document a call carries sits no deeper, so it is max_input_depth and two; CYFR reads a body of any depth, and a service closes the channel for one deeper (malformed_call).",
+  "version": 1,
+  "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+  "max_body_bytes": 5242880,
+  "max_frame_bytes": 8388608,
+  "initial_credit": 1048576,
+  "max_headers": 128,
+  "max_header_name_bytes": 256,
+  "max_header_value_bytes": 8192,
+  "max_signed_header_bytes": 2322,
+  "max_attached_frame_bytes": 65536,
+  "ops": [
+    "attach",
+    "renew",
+    "complete",
+    "fail",
+    "push_deltas",
+    "oauth_token",
+    "take_rate",
+    "fetch_artifact",
+    "storage",
+    "admit_child",
+    "tool_call",
+    "record_denial",
+    "release_child",
+    "egress_pin",
+    "question_ask",
+    "question_wait",
+    "secret_get"
+  ],
+  "methods": [
+    "DELETE",
+    "GET",
+    "HEAD",
+    "OPTIONS",
+    "PATCH",
+    "POST",
+    "PUT"
+  ],
+  "purposes": [
+    "fetch",
+    "stream"
+  ],
+  "max_path_bytes": 8192,
+  "max_url_bytes": 8192,
+  "max_calls": 64,
+  "max_fetches": 16,
+  "max_call_depth": 4098,
+  "codes": {
+    "fetch_end": [
+      {
+        "code": "timeout",
+        "why": "the attempt's deadline or the node's timeout passed before the answer ended"
+      },
+      {
+        "code": "connect_timeout",
+        "why": "the pinned address was not connected to in time"
+      },
+      {
+        "code": "rate_limited",
+        "why": "the node's rate is exhausted"
+      },
+      {
+        "code": "method_blocked",
+        "why": "the method is outside the edge's egress methods"
+      },
+      {
+        "code": "scheme_blocked",
+        "why": "the scheme is outside the edge's egress schemes"
+      },
+      {
+        "code": "domain_blocked",
+        "why": "the host is outside the edge's egress domains"
+      },
+      {
+        "code": "invalid_request",
+        "why": "a header frames or routes the request or overrides its method or target"
+      },
+      {
+        "code": "request_too_large",
+        "why": "the body, URL and headers pass the node's max_request_size"
+      },
+      {
+        "code": "response_too_large",
+        "why": "the answer passed the node's max_response_size"
+      },
+      {
+        "code": "private_ip_blocked",
+        "why": "the pinned address is a metadata address"
+      },
+      {
+        "code": "http_error",
+        "why": "the request failed after it was sent"
+      },
+      {
+        "code": "fetch_failed",
+        "why": "the service's worker for the fetch ended without an end"
+      },
+      {
+        "code": "refused",
+        "why": "CYFR refused the attached request before admitting it (its attached_refusal)"
+      },
+      {
+        "code": "bad_frame",
+        "why": "CYFR's attached answer does not read"
+      },
+      {
+        "code": "lost",
+        "why": "CYFR did not answer the attached request as admitted"
+      },
+      {
+        "code": "uncertain",
+        "why": "no answer to the attached request reached the service"
+      },
+      {
+        "code": "pin_domain",
+        "why": "the service's own ask for the fetch's pin was answered domain"
+      },
+      {
+        "code": "pin_denied",
+        "why": "the service's own ask for the fetch's pin was answered denied"
+      },
+      {
+        "code": "pin_metadata",
+        "why": "the service's own ask for the fetch's pin was answered metadata"
+      },
+      {
+        "code": "pin_resolution",
+        "why": "the service's own ask for the fetch's pin was answered resolution"
+      },
+      {
+        "code": "pin_redirect_credentials",
+        "why": "the service's own ask for the fetch's pin was answered redirect_credentials"
+      },
+      {
+        "code": "pin_malformed",
+        "why": "the service's own ask for the fetch's pin was answered malformed"
+      },
+      {
+        "code": "pin_asked",
+        "why": "the service's own ask for the fetch's pin was answered asked"
+      },
+      {
+        "code": "pin_line_denied",
+        "why": "the service's own ask for the fetch's pin was answered line_denied"
+      },
+      {
+        "code": "pin_spent",
+        "why": "the service's own ask for the fetch's pin was answered spent"
+      },
+      {
+        "code": "pin_call_mismatch",
+        "why": "the service's own ask for the fetch's pin was answered call_mismatch"
+      },
+      {
+        "code": "pin_unavailable",
+        "why": "the service's own ask for the fetch's pin was answered unavailable"
+      },
+      {
+        "code": "pin_lost",
+        "why": "the service's own ask for the fetch's pin was answered lost"
+      },
+      {
+        "code": "pin_elsewhere",
+        "why": "the service's own ask for the fetch's pin was answered elsewhere"
+      },
+      {
+        "code": "pin_expired",
+        "why": "the service's own ask for the fetch's pin was answered expired"
+      }
+    ],
+    "close": [
+      {
+        "code": "frame_too_large",
+        "why": "a frame's length is past max_frame_bytes"
+      },
+      {
+        "code": "malformed",
+        "why": "a frame is no JSON object, or a member is missing, of another type or invalid"
+      },
+      {
+        "code": "bad_version",
+        "why": "a frame's v is not the version"
+      },
+      {
+        "code": "unknown_kind",
+        "why": "a frame's kind is none of the nine"
+      },
+      {
+        "code": "wrong_direction",
+        "why": "a frame of a kind its sender does not send"
+      },
+      {
+        "code": "body_too_large",
+        "why": "a body past max_body_bytes"
+      },
+      {
+        "code": "out_of_order",
+        "why": "a seq other than the next"
+      },
+      {
+        "code": "unknown_attempt",
+        "why": "an attempt the channel does not carry"
+      },
+      {
+        "code": "unknown_reference",
+        "why": "an re naming no unanswered call or open fetch"
+      },
+      {
+        "code": "wrong_answer",
+        "why": "an answer its fetch does not take"
+      },
+      {
+        "code": "credit_exceeded",
+        "why": "a chunk or frame past its fetch's credit"
+      },
+      {
+        "code": "done",
+        "why": "the channel's work is over"
+      },
+      {
+        "code": "take_rate",
+        "why": "a runner's take_rate, which is the service's own call"
+      },
+      {
+        "code": "too_many_calls",
+        "why": "a host call past max_calls unanswered"
+      },
+      {
+        "code": "too_many_fetches",
+        "why": "a fetch past max_fetches open"
+      },
+      {
+        "code": "unknown_pin",
+        "why": "a pinned fetch naming a pin the service holds none of"
+      },
+      {
+        "code": "attempt_mismatch",
+        "why": "a host call's header naming another attempt"
+      },
+      {
+        "code": "runner_mismatch",
+        "why": "a host call's header naming another runner"
+      },
+      {
+        "code": "boot_mismatch",
+        "why": "a host call's header naming another boot"
+      },
+      {
+        "code": "member_mismatch",
+        "why": "a host call's header naming another member"
+      },
+      {
+        "code": "unknown_version",
+        "why": "a host call's header of another version"
+      },
+      {
+        "code": "outside_window",
+        "why": "a host call's header outside the window"
+      },
+      {
+        "code": "bad_mac",
+        "why": "a host call's header or body that does not verify"
+      },
+      {
+        "code": "malformed_call",
+        "why": "a host call's body that does not open as its operation"
+      },
+      {
+        "code": "request_too_large",
+        "why": "an emitted event past the node's max_request_size"
+      }
+    ]
+  },
+  "exchange": [
+    {
+      "why": "host_call: the runner's egress_pin call for https://api.example.com/v1/items?page=2, its header signed with worker_auth.json's attempt call key over its call fields and its body sealed with the attempt seal key and body_iv",
+      "from": "runner",
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":0,\"kind\":\"host_call\",\"op\":\"egress_pin\",\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249602 nonce=n_7d3e9a body=8d732f2cc8301b6949cb629e6a5b2feed2867d8fa29447fc9d8975ead45f59e9 mac=OvtRV1GAv4dqe6kcA6zTfazkuKwWMXW5iK51OqyhzC0\",\"body\":\"c0xHeXM3UzF0cmU0dWJxN2N2RmRqOEVTWmxocUtMNVNabWZzX0FiLWhkWjdTZEZnTWRXRThsTHdGMmRsZ0pqOWE5NXllajhzQzdtQ0xNWU1oMjJEb2FUSV9lZGQtc3I1OEZYUGtGNVdqemhTQUN3a1JqcWJOa2NkUUpIb1lFeW4yMVNsT2M2dGVfY3BNUlYwMldqZ0pIWGFuUF9teGVDUTYzQmNBRFFPYlEwQXFlQUViVnQxbHpfakFn\"}"
+    },
+    {
+      "why": "host_answer: CYFR's 200 to that call, relayed: the pin pin_2mT0c1Fh sealed with the attempt seal key and answer_iv",
+      "from": "service",
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":0,\"kind\":\"host_answer\",\"re\":0,\"status\":200,\"body\":\"d01IQ3c4VEZ4c2ZJeWNyTGI5WmJtbHVrelJRQjVVTmU1eDd1MUY0eVlwZ2tNUmhEOFVCcmxiMDFmUlFGekh0bVBwcUktYmNrN2hiMUZlZDVyNUF4UHQwNVJNTDczRy1ocFcyWVJtejdLSUUyZVkzQmFfNWdtekFsWll4ZThEejRadEdzcFh3dUR6dWtTYUNQQmpSbFVRcGpFQXByaDk0aWFySjZBR2RVLVkxUExwekdZSXhhTWM1czMtTWk4aFp6TGhvbVM4c1NvaDgtZWxCUll0WjNUZkZHeGMwa2VQY0FQR29mbGwzMDVoRUxTM2xoZzMxbA==\"}"
+    },
+    {
+      "why": "fetch: a GET through the pin CYFR granted",
+      "from": "runner",
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"fetch\",\"pin\":\"pin_2mT0c1Fh\",\"method\":\"GET\",\"path\":\"/v1/items?page=2\",\"headers\":[[\"accept\",\"application/json\"]],\"body\":\"\"}"
+    },
+    {
+      "why": "fetch_chunk: the answer's first chunk, carrying its status and headers",
+      "from": "service",
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"fetch_chunk\",\"re\":1,\"status\":200,\"headers\":[[\"content-type\",\"application/json\"]],\"body\":\"eyJpdGVtcyI6WzE=\"}"
+    },
+    {
+      "why": "fetch_chunk: a chunk spending the rest of the initial credit (1048565 bytes of 'a')",
+      "from": "service",
+      "json_fill": {
+        "prefix": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":2,\"kind\":\"fetch_chunk\",\"re\":1,\"status\":null,\"headers\":null,\"body\":\"",
+        "repeat": "YWFh",
+        "times": 349521,
+        "suffix": "YWE=\"}"
+      },
+      "encoded_sha256": "8816dbceb73fe4b717e91e087c2f00872f0798867d99c5a888f93153e19ad523"
+    },
+    {
+      "why": "credit: the runner grants 1024 more bytes",
+      "from": "runner",
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":2,\"kind\":\"credit\",\"re\":1,\"bytes\":1024}"
+    },
+    {
+      "why": "fetch_chunk: a chunk within the new credit",
+      "from": "service",
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":3,\"kind\":\"fetch_chunk\",\"re\":1,\"status\":null,\"headers\":null,\"body\":\"LDJdfQ==\"}"
+    },
+    {
+      "why": "fetch_end: the answer delivered whole",
+      "from": "service",
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":4,\"kind\":\"fetch_end\",\"re\":1,\"error\":null}"
+    },
+    {
+      "from": "runner",
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":3,\"kind\":\"fetch\",\"call_id\":\"AAECAwQFBgcICQoLDA0ODw\",\"ask_no\":2,\"connection\":\"api_key\",\"purpose\":\"fetch\",\"method\":\"GET\",\"url\":\"https://api.example.com/v1/items?page=2\",\"headers\":[[\"accept\",\"application/json\"]],\"body\":\"\"}",
+      "why": "fetch: an attached fetch naming the connection api_key, its call id chosen by the runner; it asks for no pin"
+    },
+    {
+      "from": "service",
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":5,\"kind\":\"attached_frame\",\"re\":3,\"frame\":\"aDhQSHk4X1QxOXZmNC1mb0EyaXJBSnlhWWM4eVVyY0JtU1NwYmg5WXpHNlQzcU5VZEZRbXlHSG1PaFZ6SmFmT3daNDc1VzJ0SXhLc1IzR2NqZkpQZW02VUFwNnlWMFRoekgxYWh2LXdyOERKbzF3ZXRCTEx0aTc5Rw==\"}",
+      "why": "attached_frame: the answer's head, as CYFR sealed it for the fetch's call id, relayed unopened"
+    },
+    {
+      "from": "service",
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":6,\"kind\":\"attached_frame\",\"re\":3,\"frame\":\"YzhQSHk4X1QxOXZmNC1mb0JkTzdybFdlNFNSbjNyWW5wdVhJNzBuMjFBZElManFHTHJMNHVBNGt3Y3c=\"}",
+      "why": "attached_frame: the answer's one chunk"
+    },
+    {
+      "from": "service",
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":7,\"kind\":\"attached_frame\",\"re\":3,\"frame\":\"ZThQSHk4X1QxOXZmNC1mb0NpZnlDeC1sN1U2T0h0dzBaSVR5X05R\"}",
+      "why": "attached_frame: the answer's end"
+    },
+    {
+      "from": "service",
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":8,\"kind\":\"fetch_end\",\"re\":3,\"error\":null}",
+      "why": "fetch_end: the attached answer delivered whole"
+    },
+    {
+      "from": "runner",
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":4,\"kind\":\"fetch\",\"call_id\":\"EBESExQVFhcYGRobHB0eHw\",\"ask_no\":4,\"connection\":\"api_key\",\"purpose\":\"stream\",\"method\":\"POST\",\"url\":\"https://api.example.com/v1/chat\",\"headers\":[[\"content-type\",\"application/json\"]],\"body\":\"eyJxIjoxfQ==\"}",
+      "why": "fetch: an attached streamed POST, which the service posts as host_api.json's attached_fetch call"
+    },
+    {
+      "from": "service",
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":9,\"kind\":\"attached_refusal\",\"re\":4,\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305251900 nonce=n_host_attached_fetch body=3cf1b2af2a1077d4632bdcbe4f250be4443b15b51cb5fae6ef9caaf564f65359 mac=kFeW523HdxYEgIQ3yfQQaiBFkfv6NHagfOvIhGUepAI\",\"body\":\"b2FLanBLV21wNmlwcXFzQ0ZhLUdPYm1ia2tDWFh2bHIxejBoR0gxdGRTX2p3RHZNNmxwU3dpc2dCRG9nZGtvRFVhcmU5N3JUNmdpQWZkbGZTQVpWYjNzRkdIQXRuYUtJanpnaDBjcE1sR3NLdFBmVmVQTlZNOUpJRldPZ3VTY3BHQld5WnlrVVJfV3FLSl9hMFlzNWhTWUpXQTFMOW1jUGdSN2VFcWtTTjZHd2ZFRENacUJlZXBONDZQQVNQcS1ESnBoYjBFSDlXcHhxSzJZZTVTOFZ5dFZHMGpvZDF6Q18wWFNiUWloMmYwUXQ2c005MXZkWUpxa1FSaEdZcUFFeWFtdzMteFdWVDExUXhvbw==\"}",
+      "why": "attached_refusal: CYFR's refusal before admission, the call's header as posted and its answer sealed as received, naming the fetch's call id"
+    },
+    {
+      "from": "service",
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":10,\"kind\":\"fetch_end\",\"re\":4,\"error\":\"refused\"}",
+      "why": "fetch_end: the refused attached fetch ends"
+    },
+    {
+      "why": "close: the runner's work is over",
+      "from": "runner",
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":5,\"kind\":\"close\",\"reason\":\"done\"}"
+    }
+  ],
+  "refusals": [
+    {
+      "why": "a frame naming an attempt the channel does not carry",
+      "receiver": "service",
+      "after": 0,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0bbb-7ccc-8ddd-eeeeeeeeeeee\",\"seq\":0,\"kind\":\"host_call\",\"op\":\"renew\",\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249602 nonce=n_7d3e9a body=ccb6785cbe09463300fb795d32f642ba5efddeffa7204c9e820a497346cd5585 mac=2QShZbjA0--RuMryYoM97Y_QlEdavlKuiBpuPGrJS34\",\"body\":\"AAEC\"}",
+      "reason": "unknown_attempt"
+    },
+    {
+      "why": "a seq out of order: the runner's first frame numbered 1",
+      "receiver": "service",
+      "after": 0,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"host_call\",\"op\":\"renew\",\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249602 nonce=n_7d3e9a body=ccb6785cbe09463300fb795d32f642ba5efddeffa7204c9e820a497346cd5585 mac=2QShZbjA0--RuMryYoM97Y_QlEdavlKuiBpuPGrJS34\",\"body\":\"AAEC\"}",
+      "reason": "out_of_order"
+    },
+    {
+      "why": "a body one byte over the bound",
+      "receiver": "service",
+      "after": 0,
+      "json_fill": {
+        "prefix": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":0,\"kind\":\"host_call\",\"op\":\"renew\",\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249602 nonce=n_7d3e9a body=ccb6785cbe09463300fb795d32f642ba5efddeffa7204c9e820a497346cd5585 mac=2QShZbjA0--RuMryYoM97Y_QlEdavlKuiBpuPGrJS34\",\"body\":\"",
+        "repeat": "YWFh",
+        "times": 1747627,
+        "suffix": "\"}"
+      },
+      "reason": "body_too_large"
+    },
+    {
+      "why": "a chunk past the granted credit: one byte after the initial credit is spent, before the runner grants more",
+      "receiver": "runner",
+      "after": 5,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":3,\"kind\":\"fetch_chunk\",\"re\":1,\"status\":null,\"headers\":null,\"body\":\"YQ==\"}",
+      "reason": "credit_exceeded"
+    },
+    {
+      "why": "a length above the frame bound, refused as soon as the length is in",
+      "receiver": "service",
+      "after": 0,
+      "encoded_hex": "00800001",
+      "reason": "frame_too_large"
+    },
+    {
+      "why": "a kind the peer does not send: a host_call reaching the runner",
+      "receiver": "runner",
+      "after": 0,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":0,\"kind\":\"host_call\",\"op\":\"renew\",\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249602 nonce=n_7d3e9a body=ccb6785cbe09463300fb795d32f642ba5efddeffa7204c9e820a497346cd5585 mac=2QShZbjA0--RuMryYoM97Y_QlEdavlKuiBpuPGrJS34\",\"body\":\"AAEC\"}",
+      "reason": "wrong_direction"
+    },
+    {
+      "why": "a fetch naming both a connection and a pin: an attached fetch carries no pin",
+      "receiver": "service",
+      "after": 0,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":0,\"kind\":\"fetch\",\"call_id\":\"AAECAwQFBgcICQoLDA0ODw\",\"ask_no\":2,\"connection\":\"api_key\",\"purpose\":\"fetch\",\"method\":\"GET\",\"url\":\"https://api.example.com/v1/items\",\"headers\":[],\"body\":\"\",\"pin\":\"pin_2mT0c1Fh\"}",
+      "reason": "unknown_field",
+      "field": "pin"
+    },
+    {
+      "why": "a fetch naming neither a pin nor a connection: a pinned fetch's pin is missing",
+      "receiver": "service",
+      "after": 0,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":0,\"kind\":\"fetch\",\"method\":\"GET\",\"path\":\"/v1/items\",\"headers\":[],\"body\":\"\"}",
+      "reason": "missing_field",
+      "field": "pin"
+    },
+    {
+      "why": "a pinned fetch carrying a member of an attached fetch, its url",
+      "receiver": "service",
+      "after": 0,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":0,\"kind\":\"fetch\",\"pin\":\"pin_2mT0c1Fh\",\"method\":\"GET\",\"path\":\"/v1/items\",\"headers\":[],\"body\":\"\",\"url\":\"https://api.example.com/v1/items\"}",
+      "reason": "unknown_field",
+      "field": "url"
+    },
+    {
+      "why": "an attached fetch carrying a pinned fetch's path",
+      "receiver": "service",
+      "after": 0,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":0,\"kind\":\"fetch\",\"call_id\":\"AAECAwQFBgcICQoLDA0ODw\",\"ask_no\":2,\"connection\":\"api_key\",\"purpose\":\"fetch\",\"method\":\"GET\",\"url\":\"https://api.example.com/v1/items\",\"headers\":[],\"body\":\"\",\"path\":\"/v1/items\"}",
+      "reason": "unknown_field",
+      "field": "path"
+    },
+    {
+      "why": "an attached fetch naming no number",
+      "receiver": "service",
+      "after": 0,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":0,\"kind\":\"fetch\",\"call_id\":\"AAECAwQFBgcICQoLDA0ODw\",\"connection\":\"api_key\",\"purpose\":\"fetch\",\"method\":\"GET\",\"url\":\"https://api.example.com/v1/items?page=2\",\"headers\":[[\"accept\",\"application/json\"]],\"body\":\"\"}",
+      "reason": "missing_field",
+      "field": "ask_no"
+    },
+    {
+      "why": "an attached fetch whose number is 0",
+      "receiver": "service",
+      "after": 0,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":0,\"kind\":\"fetch\",\"call_id\":\"AAECAwQFBgcICQoLDA0ODw\",\"ask_no\":0,\"connection\":\"api_key\",\"purpose\":\"fetch\",\"method\":\"GET\",\"url\":\"https://api.example.com/v1/items?page=2\",\"headers\":[[\"accept\",\"application/json\"]],\"body\":\"\"}",
+      "reason": "invalid_field",
+      "field": "ask_no"
+    },
+    {
+      "why": "an attached fetch whose number is one past 2^53 - 1",
+      "receiver": "service",
+      "after": 0,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":0,\"kind\":\"fetch\",\"call_id\":\"AAECAwQFBgcICQoLDA0ODw\",\"ask_no\":9007199254740992,\"connection\":\"api_key\",\"purpose\":\"fetch\",\"method\":\"GET\",\"url\":\"https://api.example.com/v1/items?page=2\",\"headers\":[[\"accept\",\"application/json\"]],\"body\":\"\"}",
+      "reason": "invalid_field",
+      "field": "ask_no"
+    },
+    {
+      "why": "an attached fetch whose number is text",
+      "receiver": "service",
+      "after": 0,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":0,\"kind\":\"fetch\",\"call_id\":\"AAECAwQFBgcICQoLDA0ODw\",\"ask_no\":\"2\",\"connection\":\"api_key\",\"purpose\":\"fetch\",\"method\":\"GET\",\"url\":\"https://api.example.com/v1/items?page=2\",\"headers\":[[\"accept\",\"application/json\"]],\"body\":\"\"}",
+      "reason": "wrong_type",
+      "field": "ask_no"
+    },
+    {
+      "why": "a pinned fetch naming a number: only an attached fetch carries ask_no, a pinned one's is its pin's",
+      "receiver": "service",
+      "after": 0,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":0,\"kind\":\"fetch\",\"pin\":\"pin_2mT0c1Fh\",\"method\":\"GET\",\"path\":\"/v1/items?page=2\",\"headers\":[[\"accept\",\"application/json\"]],\"body\":\"\",\"ask_no\":1}",
+      "reason": "unknown_field",
+      "field": "ask_no"
+    },
+    {
+      "why": "an attached_frame for a pinned fetch",
+      "receiver": "runner",
+      "after": 3,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"attached_frame\",\"re\":1,\"frame\":\"aDhQSHk4X1QxOXZmNC1mb0EyaXJBSnlhWWM4eVVyY0JtU1NwYmg5WXpHNlQzcU5VZEZRbXlHSG1PaFZ6SmFmT3daNDc1VzJ0SXhLc1IzR2NqZkpQZW02VUFwNnlWMFRoekgxYWh2LXdyOERKbzF3ZXRCTEx0aTc5Rw==\"}",
+      "reason": "wrong_answer"
+    },
+    {
+      "why": "a fetch_chunk for an attached fetch",
+      "receiver": "runner",
+      "after": 9,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":5,\"kind\":\"fetch_chunk\",\"re\":3,\"status\":200,\"headers\":[],\"body\":\"\"}",
+      "reason": "wrong_answer"
+    },
+    {
+      "why": "an attached_refusal after a frame of the same fetch was relayed",
+      "receiver": "runner",
+      "after": 10,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":6,\"kind\":\"attached_refusal\",\"re\":3,\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305251900 nonce=n_host_attached_fetch body=06099906d6c79432a5db9cca5aad9e47825b55bee2856a22a9dd23758e260ed0 mac=YQMB2WafqrezgDgEMNFiFjo0EfmMZ_2F5mOkKzLpoiY\",\"body\":\"b2FLanBLV21wNmlwcXFzQzF5cjNZMURpS1N4Yy1mVXBWNGZhVlgxdGRTX2p4VHZNNmxwU3dpc2dCRG9nZGtvRFVhcmU5N3JUNmdpQWZkbGZTQVpWYjNzRkdIQXRuYUtJanpnaDBjcE1sR3NLdFBmVmVQTlZNOUpJRldPZ3VTY3BHQld5WnlrVVJfV3FLSl9hMFlzNWhTWUpXQTFMOW1jUGdSN2VFcWtTTjZHd2ZFRENacUJlZXBONDZQQVNQcS1ESnBoYjBFSDlXcHhxSzJZZTVTOFZ5dFZHMGpvZDF6Q18wWFNiUWloMmYwUXQ2c005MXZkWUpxa1FSaEdZcUFFeWFtdzMteFdWVDExUXhvbw==\"}",
+      "reason": "wrong_answer"
+    },
+    {
+      "why": "a length above the frame bound, refused by the runner as soon as the length is in",
+      "receiver": "runner",
+      "after": 0,
+      "encoded_hex": "00800001",
+      "reason": "frame_too_large"
+    },
+    {
+      "why": "a frame that is no JSON object: an array",
+      "receiver": "runner",
+      "after": 2,
+      "json": "[1]",
+      "reason": "malformed"
+    },
+    {
+      "why": "a frame that is not JSON",
+      "receiver": "runner",
+      "after": 2,
+      "json": "{\"v\":1,",
+      "reason": "malformed"
+    },
+    {
+      "why": "a frame at version 2",
+      "receiver": "runner",
+      "after": 2,
+      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"host_answer\",\"re\":0,\"status\":200,\"body\":\"\"}",
+      "reason": "bad_version"
+    },
+    {
+      "why": "a frame without its version",
+      "receiver": "runner",
+      "after": 2,
+      "json": "{\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"host_answer\",\"re\":0,\"status\":200,\"body\":\"\"}",
+      "reason": "bad_version"
+    },
+    {
+      "why": "a kind of no frame",
+      "receiver": "runner",
+      "after": 2,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"ping\"}",
+      "reason": "unknown_kind"
+    },
+    {
+      "why": "a host_answer carrying a member no frame of its kind carries",
+      "receiver": "runner",
+      "after": 2,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"host_answer\",\"re\":0,\"status\":200,\"body\":\"\",\"extra\":1}",
+      "reason": "unknown_field",
+      "field": "extra"
+    },
+    {
+      "why": "a host_answer without its body",
+      "receiver": "runner",
+      "after": 2,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"host_answer\",\"re\":0,\"status\":200}",
+      "reason": "missing_field",
+      "field": "body"
+    },
+    {
+      "why": "an attempt id with a space",
+      "receiver": "runner",
+      "after": 2,
+      "json": "{\"v\":1,\"attempt\":\"att 1\",\"seq\":1,\"kind\":\"host_answer\",\"re\":0,\"status\":200,\"body\":\"\"}",
+      "reason": "invalid_field",
+      "field": "attempt"
+    },
+    {
+      "why": "a seq below zero",
+      "receiver": "runner",
+      "after": 2,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":-1,\"kind\":\"host_answer\",\"re\":0,\"status\":200,\"body\":\"\"}",
+      "reason": "invalid_field",
+      "field": "seq"
+    },
+    {
+      "why": "an re one above the largest integer every JSON reader holds exactly",
+      "receiver": "runner",
+      "after": 2,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"host_answer\",\"re\":9007199254740992,\"status\":200,\"body\":\"\"}",
+      "reason": "invalid_field",
+      "field": "re"
+    },
+    {
+      "why": "an re as text",
+      "receiver": "runner",
+      "after": 2,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"host_answer\",\"re\":\"0\",\"status\":200,\"body\":\"\"}",
+      "reason": "wrong_type",
+      "field": "re"
+    },
+    {
+      "why": "a status as text",
+      "receiver": "runner",
+      "after": 2,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"host_answer\",\"re\":0,\"status\":\"200\",\"body\":\"\"}",
+      "reason": "wrong_type",
+      "field": "status"
+    },
+    {
+      "why": "a status above 599",
+      "receiver": "runner",
+      "after": 2,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"host_answer\",\"re\":0,\"status\":600,\"body\":\"\"}",
+      "reason": "invalid_field",
+      "field": "status"
+    },
+    {
+      "why": "a status below 100",
+      "receiver": "runner",
+      "after": 2,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"host_answer\",\"re\":0,\"status\":99,\"body\":\"\"}",
+      "reason": "invalid_field",
+      "field": "status"
+    },
+    {
+      "why": "a body that is not base64",
+      "receiver": "runner",
+      "after": 2,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"host_answer\",\"re\":0,\"status\":200,\"body\":\"%%%%\"}",
+      "reason": "invalid_field",
+      "field": "body"
+    },
+    {
+      "why": "a body without its padding",
+      "receiver": "runner",
+      "after": 2,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"host_answer\",\"re\":0,\"status\":200,\"body\":\"YQ\"}",
+      "reason": "invalid_field",
+      "field": "body"
+    },
+    {
+      "why": "a host_answer's body one byte over the bound",
+      "receiver": "runner",
+      "after": 2,
+      "json_fill": {
+        "prefix": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"host_answer\",\"re\":0,\"status\":200,\"body\":\"",
+        "repeat": "YWFh",
+        "times": 1747627,
+        "suffix": "\"}"
+      },
+      "reason": "body_too_large"
+    },
+    {
+      "why": "a chunk's headers that are no list",
+      "receiver": "runner",
+      "after": 3,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"fetch_chunk\",\"re\":1,\"status\":200,\"headers\":\"content-type\",\"body\":\"\"}",
+      "reason": "wrong_type",
+      "field": "headers"
+    },
+    {
+      "why": "a chunk's header of three members",
+      "receiver": "runner",
+      "after": 3,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"fetch_chunk\",\"re\":1,\"status\":200,\"headers\":[[\"a\",\"b\",\"c\"]],\"body\":\"\"}",
+      "reason": "invalid_field",
+      "field": "headers"
+    },
+    {
+      "why": "a chunk's header name with a space",
+      "receiver": "runner",
+      "after": 3,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"fetch_chunk\",\"re\":1,\"status\":200,\"headers\":[[\"content type\",\"text/plain\"]],\"body\":\"\"}",
+      "reason": "invalid_field",
+      "field": "headers"
+    },
+    {
+      "why": "a chunk's header value with a line feed",
+      "receiver": "runner",
+      "after": 3,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"fetch_chunk\",\"re\":1,\"status\":200,\"headers\":[[\"x-note\",\"a\\nb\"]],\"body\":\"\"}",
+      "reason": "invalid_field",
+      "field": "headers"
+    },
+    {
+      "why": "a chunk's header name one byte over max_header_name_bytes",
+      "receiver": "runner",
+      "after": 3,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"fetch_chunk\",\"re\":1,\"status\":200,\"headers\":[[\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"b\"]],\"body\":\"\"}",
+      "reason": "invalid_field",
+      "field": "headers"
+    },
+    {
+      "why": "a chunk's header value one byte over max_header_value_bytes",
+      "receiver": "runner",
+      "after": 3,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"fetch_chunk\",\"re\":1,\"status\":200,\"headers\":[[\"x-note\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]],\"body\":\"\"}",
+      "reason": "invalid_field",
+      "field": "headers"
+    },
+    {
+      "why": "a chunk with one header more than max_headers",
+      "receiver": "runner",
+      "after": 3,
+      "json_fill": {
+        "prefix": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"fetch_chunk\",\"re\":1,\"status\":200,\"headers\":[",
+        "repeat": "[\"a\",\"b\"],",
+        "times": 128,
+        "suffix": "[\"a\",\"b\"]],\"body\":\"\"}"
+      },
+      "reason": "invalid_field",
+      "field": "headers"
+    },
+    {
+      "why": "a first chunk without the answer's status and headers",
+      "receiver": "runner",
+      "after": 3,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"fetch_chunk\",\"re\":1,\"status\":null,\"headers\":null,\"body\":\"\"}",
+      "reason": "invalid_field",
+      "field": "status"
+    },
+    {
+      "why": "a later chunk carrying a status and headers again",
+      "receiver": "runner",
+      "after": 4,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":2,\"kind\":\"fetch_chunk\",\"re\":1,\"status\":200,\"headers\":[],\"body\":\"\"}",
+      "reason": "invalid_field",
+      "field": "status"
+    },
+    {
+      "why": "a fetch_end whose error is no code",
+      "receiver": "runner",
+      "after": 3,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"fetch_end\",\"re\":1,\"error\":\"Refused\"}",
+      "reason": "invalid_field",
+      "field": "error"
+    },
+    {
+      "why": "a close whose reason is no code",
+      "receiver": "runner",
+      "after": 2,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"close\",\"reason\":\"done!\"}",
+      "reason": "invalid_field",
+      "field": "reason"
+    },
+    {
+      "why": "a close whose reason is null",
+      "receiver": "runner",
+      "after": 2,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"close\",\"reason\":null}",
+      "reason": "wrong_type",
+      "field": "reason"
+    },
+    {
+      "why": "an attached_frame of one byte: a kind byte without its sealed value",
+      "receiver": "runner",
+      "after": 9,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":5,\"kind\":\"attached_frame\",\"re\":3,\"frame\":\"aA==\"}",
+      "reason": "invalid_field",
+      "field": "frame"
+    },
+    {
+      "why": "an attached_frame one byte over max_attached_frame_bytes",
+      "receiver": "runner",
+      "after": 9,
+      "json_fill": {
+        "prefix": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":5,\"kind\":\"attached_frame\",\"re\":3,\"frame\":\"",
+        "repeat": "YWFh",
+        "times": 21845,
+        "suffix": "YWE=\"}"
+      },
+      "reason": "invalid_field",
+      "field": "frame"
+    },
+    {
+      "why": "an attached_refusal whose header holds a tab",
+      "receiver": "runner",
+      "after": 9,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":5,\"kind\":\"attached_refusal\",\"re\":3,\"header\":\"v1\\tkind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305251900 nonce=n_host_attached_fetch body=caca7c084782b80a86732e6830198f45e2d5270c1095ec132673a40345f30cb4 mac=lJGO73wr3Hy8X7dn5SLY8L0kE2S23Du-AUfWSkGV4qw\",\"body\":\"\"}",
+      "reason": "invalid_field",
+      "field": "header"
+    },
+    {
+      "why": "an attached_refusal whose header is one byte over max_signed_header_bytes",
+      "receiver": "runner",
+      "after": 9,
+      "json_fill": {
+        "prefix": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":5,\"kind\":\"attached_refusal\",\"re\":3,\"header\":\"",
+        "repeat": "a",
+        "times": 2323,
+        "suffix": "\",\"body\":\"\"}"
+      },
+      "reason": "invalid_field",
+      "field": "header"
+    },
+    {
+      "why": "a seq out of order: the service's second frame numbered 0",
+      "receiver": "runner",
+      "after": 2,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":0,\"kind\":\"host_answer\",\"re\":0,\"status\":200,\"body\":\"\"}",
+      "reason": "out_of_order"
+    },
+    {
+      "why": "a frame naming an attempt the runner's channel does not carry",
+      "receiver": "runner",
+      "after": 2,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0bbb-7ccc-8ddd-eeeeeeeeeeee\",\"seq\":1,\"kind\":\"host_answer\",\"re\":0,\"status\":200,\"body\":\"\"}",
+      "reason": "unknown_attempt"
+    },
+    {
+      "why": "a host_answer naming no call still unanswered: the one call was answered",
+      "receiver": "runner",
+      "after": 2,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"host_answer\",\"re\":0,\"status\":200,\"body\":\"\"}",
+      "reason": "unknown_reference"
+    },
+    {
+      "why": "a host_answer naming a fetch, not a call",
+      "receiver": "runner",
+      "after": 3,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"host_answer\",\"re\":1,\"status\":200,\"body\":\"\"}",
+      "reason": "unknown_reference"
+    },
+    {
+      "why": "a fetch_end naming no open fetch",
+      "receiver": "runner",
+      "after": 2,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"fetch_end\",\"re\":1,\"error\":null}",
+      "reason": "unknown_reference"
+    },
+    {
+      "why": "a seq past 64 bits",
+      "receiver": "runner",
+      "after": 2,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":18446744073709551616,\"kind\":\"host_answer\",\"re\":0,\"status\":200,\"body\":\"\"}",
+      "reason": "invalid_field",
+      "field": "seq"
+    },
+    {
+      "why": "a member given twice is its first: a status above 599, then one in range",
+      "receiver": "runner",
+      "after": 2,
+      "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"host_answer\",\"re\":0,\"status\":600,\"status\":200,\"body\":\"\"}",
+      "reason": "invalid_field",
+      "field": "status"
+    }
+  ],
+  "encode_refusals": [
+    {
+      "why": "an attempt id with a space, refused before any member",
+      "after": 0,
+      "frame": {
+        "attempt": "att 1",
+        "kind": "host_call",
+        "op": "egress_pin",
+        "header": "v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249602 nonce=n_7d3e9a body=51704e302c20e3ffcb81c74410b46cd8ec696bd3147587aee582978c8a3eb3fe mac=71rsSb-SCrBx4DAcpbAUGWmPbSF5-4xwdIHJpaktXIo",
+        "body": "c0xHeXM3UzF0cmU0dWJxNzhmMHN4RzR3TjliMG42WUlrczNXVGdiLWhkWjdTZEZnTWRXRThsTHdGMmRsZ0pqOWE5NXllajhzQzdtQ0xNWU1oMjJTcDczbl9Qc2E0c0gzdEVET2dVWWIwSDhGU0dKZ0dXeVFLaEZCRWQ2MUl3X3RrQkswTmQtek1iUmpmZ1p5bWlMdWREZkRoUC1sMWJDTnBXRUlFbTlZZFIw"
+      },
+      "member": "attempt"
+    },
+    {
+      "why": "a host_call naming a call only a worker service makes",
+      "after": 0,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "host_call",
+        "op": "runner_exited",
+        "header": "v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249602 nonce=n_7d3e9a body=51704e302c20e3ffcb81c74410b46cd8ec696bd3147587aee582978c8a3eb3fe mac=71rsSb-SCrBx4DAcpbAUGWmPbSF5-4xwdIHJpaktXIo",
+        "body": "c0xHeXM3UzF0cmU0dWJxNzhmMHN4RzR3TjliMG42WUlrczNXVGdiLWhkWjdTZEZnTWRXRThsTHdGMmRsZ0pqOWE5NXllajhzQzdtQ0xNWU1oMjJTcDczbl9Qc2E0c0gzdEVET2dVWWIwSDhGU0dKZ0dXeVFLaEZCRWQ2MUl3X3RrQkswTmQtek1iUmpmZ1p5bWlMdWREZkRoUC1sMWJDTnBXRUlFbTlZZFIw"
+      },
+      "member": "op"
+    },
+    {
+      "why": "a host_call whose header holds a tab",
+      "after": 0,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "host_call",
+        "op": "egress_pin",
+        "header": "v1\tkind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249602 nonce=n_7d3e9a body=8d89a63e64585e5309ba47870f778758ae2fb697687b36d428426f7ffa26f036 mac=HtAhqtNiO2AXVsvDcnh3uIRwzDlOVhVW0lEniSmt1Yg",
+        "body": "c0xHeXM3UzF0cmU0dWJxNzhmMHN4RzR3TjliMG42WUlrczNXVGdiLWhkWjdTZEZnTWRXRThsTHdGMmRsZ0pqOWE5NXllajhzQzdtQ0xNWU1oMjJTcDczbl9Qc2E0c0gzdEVET2dVWWIwSDhGU0dKZ0dXeVFLaEZCRWQ2MUl3X3RrQkswTmQtek1iUmpmZ1p5bWlMdWREZkRoUC1sMWJDTnBXRUlFbTlZZFIw"
+      },
+      "member": "header"
+    },
+    {
+      "why": "a host_call whose header is one byte over max_signed_header_bytes",
+      "after": 0,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "host_call",
+        "op": "egress_pin",
+        "header": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "body": "c0xHeXM3UzF0cmU0dWJxNzhmMHN4RzR3TjliMG42WUlrczNXVGdiLWhkWjdTZEZnTWRXRThsTHdGMmRsZ0pqOWE5NXllajhzQzdtQ0xNWU1oMjJTcDczbl9Qc2E0c0gzdEVET2dVWWIwSDhGU0dKZ0dXeVFLaEZCRWQ2MUl3X3RrQkswTmQtek1iUmpmZ1p5bWlMdWREZkRoUC1sMWJDTnBXRUlFbTlZZFIw"
+      },
+      "member": "header"
+    },
+    {
+      "why": "a pinned fetch whose pin has a space",
+      "after": 2,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "fetch",
+        "pin": "pin 1",
+        "method": "GET",
+        "path": "/v1/items?page=2",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "member": "pin"
+    },
+    {
+      "why": "a pinned fetch whose pin is 129 characters",
+      "after": 2,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "fetch",
+        "pin": "ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+        "method": "GET",
+        "path": "/v1/items?page=2",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "member": "pin"
+    },
+    {
+      "why": "a pinned fetch of a method no fetch names",
+      "after": 2,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "fetch",
+        "pin": "pin_2mT0c1Fh",
+        "method": "TRACE",
+        "path": "/v1/items?page=2",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "member": "method"
+    },
+    {
+      "why": "a pinned fetch of a method in lowercase",
+      "after": 2,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "fetch",
+        "pin": "pin_2mT0c1Fh",
+        "method": "get",
+        "path": "/v1/items?page=2",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "member": "method"
+    },
+    {
+      "why": "the method checked before the path",
+      "after": 2,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "fetch",
+        "pin": "pin_2mT0c1Fh",
+        "method": "TRACE",
+        "path": "v1",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "member": "method"
+    },
+    {
+      "why": "a pinned fetch whose path does not start with a slash",
+      "after": 2,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "fetch",
+        "pin": "pin_2mT0c1Fh",
+        "method": "GET",
+        "path": "v1/items",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "member": "path"
+    },
+    {
+      "why": "a pinned fetch whose path has a space",
+      "after": 2,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "fetch",
+        "pin": "pin_2mT0c1Fh",
+        "method": "GET",
+        "path": "/v1/a b",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "member": "path"
+    },
+    {
+      "why": "a pinned fetch whose path is one byte over max_path_bytes",
+      "after": 2,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "fetch",
+        "pin": "pin_2mT0c1Fh",
+        "method": "GET",
+        "path": "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "member": "path"
+    },
+    {
+      "why": "a fetch's header name with a space",
+      "after": 2,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "fetch",
+        "pin": "pin_2mT0c1Fh",
+        "method": "GET",
+        "path": "/v1/items?page=2",
+        "headers": [
+          [
+            "content type",
+            "text/plain"
+          ]
+        ],
+        "body": ""
+      },
+      "member": "headers"
+    },
+    {
+      "why": "a fetch's header value with a line feed",
+      "after": 2,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "fetch",
+        "pin": "pin_2mT0c1Fh",
+        "method": "GET",
+        "path": "/v1/items?page=2",
+        "headers": [
+          [
+            "x-note",
+            "a\nb"
+          ]
+        ],
+        "body": ""
+      },
+      "member": "headers"
+    },
+    {
+      "why": "a fetch with one header more than max_headers",
+      "after": 2,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "fetch",
+        "pin": "pin_2mT0c1Fh",
+        "method": "GET",
+        "path": "/v1/items?page=2",
+        "headers": [
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            "a",
+            "b"
+          ]
+        ],
+        "body": ""
+      },
+      "member": "headers"
+    },
+    {
+      "why": "an attached fetch whose call id is 21 characters",
+      "after": 8,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "fetch",
+        "call_id": "AAECAwQFBgcICQoLDA0OD",
+        "ask_no": 2,
+        "connection": "api_key",
+        "purpose": "fetch",
+        "method": "GET",
+        "url": "https://api.example.com/v1/items?page=2",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "member": "call_id"
+    },
+    {
+      "why": "an attached fetch whose number is 0",
+      "after": 8,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "fetch",
+        "call_id": "AAECAwQFBgcICQoLDA0ODw",
+        "ask_no": 0,
+        "connection": "api_key",
+        "purpose": "fetch",
+        "method": "GET",
+        "url": "https://api.example.com/v1/items?page=2",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "member": "ask_no"
+    },
+    {
+      "why": "an attached fetch whose number is one past 2^53 - 1",
+      "after": 8,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "fetch",
+        "call_id": "AAECAwQFBgcICQoLDA0ODw",
+        "ask_no": 9007199254740992,
+        "connection": "api_key",
+        "purpose": "fetch",
+        "method": "GET",
+        "url": "https://api.example.com/v1/items?page=2",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "member": "ask_no"
+    },
+    {
+      "why": "an attached fetch whose call id spells its bytes another way",
+      "after": 8,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "fetch",
+        "call_id": "AAECAwQFBgcICQoLDA0ODx",
+        "ask_no": 2,
+        "connection": "api_key",
+        "purpose": "fetch",
+        "method": "GET",
+        "url": "https://api.example.com/v1/items?page=2",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "member": "call_id"
+    },
+    {
+      "why": "an attached fetch whose connection is no need name",
+      "after": 8,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "fetch",
+        "call_id": "AAECAwQFBgcICQoLDA0ODw",
+        "ask_no": 2,
+        "connection": "API",
+        "purpose": "fetch",
+        "method": "GET",
+        "url": "https://api.example.com/v1/items?page=2",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "member": "connection"
+    },
+    {
+      "why": "an attached fetch of a purpose no fetch names",
+      "after": 8,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "fetch",
+        "call_id": "AAECAwQFBgcICQoLDA0ODw",
+        "ask_no": 2,
+        "connection": "api_key",
+        "purpose": "upload",
+        "method": "GET",
+        "url": "https://api.example.com/v1/items?page=2",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "member": "purpose"
+    },
+    {
+      "why": "an attached fetch of another scheme",
+      "after": 8,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "fetch",
+        "call_id": "AAECAwQFBgcICQoLDA0ODw",
+        "ask_no": 2,
+        "connection": "api_key",
+        "purpose": "fetch",
+        "method": "GET",
+        "url": "ftp://api.example.com/x",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "member": "url"
+    },
+    {
+      "why": "an attached fetch whose URL carries user information",
+      "after": 8,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "fetch",
+        "call_id": "AAECAwQFBgcICQoLDA0ODw",
+        "ask_no": 2,
+        "connection": "api_key",
+        "purpose": "fetch",
+        "method": "GET",
+        "url": "https://u@api.example.com/x",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "member": "url"
+    },
+    {
+      "why": "an attached fetch whose URL names no host",
+      "after": 8,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "fetch",
+        "call_id": "AAECAwQFBgcICQoLDA0ODw",
+        "ask_no": 2,
+        "connection": "api_key",
+        "purpose": "fetch",
+        "method": "GET",
+        "url": "https:///x",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "member": "url"
+    },
+    {
+      "why": "an attached fetch whose URL names an empty bracketed host",
+      "after": 8,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "fetch",
+        "call_id": "AAECAwQFBgcICQoLDA0ODw",
+        "ask_no": 2,
+        "connection": "api_key",
+        "purpose": "fetch",
+        "method": "GET",
+        "url": "https://[/x",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "member": "url"
+    },
+    {
+      "why": "an attached fetch whose URL has a space",
+      "after": 8,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "fetch",
+        "call_id": "AAECAwQFBgcICQoLDA0ODw",
+        "ask_no": 2,
+        "connection": "api_key",
+        "purpose": "fetch",
+        "method": "GET",
+        "url": "https://api.example.com/a b",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "member": "url"
+    },
+    {
+      "why": "an attached fetch whose URL is one byte over max_url_bytes",
+      "after": 8,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "fetch",
+        "call_id": "AAECAwQFBgcICQoLDA0ODw",
+        "ask_no": 2,
+        "connection": "api_key",
+        "purpose": "fetch",
+        "method": "GET",
+        "url": "https://api.example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "member": "url"
+    },
+    {
+      "why": "a credit of no bytes",
+      "after": 5,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "credit",
+        "re": 1,
+        "bytes": 0
+      },
+      "member": "bytes"
+    },
+    {
+      "why": "a credit of one byte more than max_body_bytes",
+      "after": 5,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "credit",
+        "re": 1,
+        "bytes": 5242881
+      },
+      "member": "bytes"
+    },
+    {
+      "why": "a credit for no open fetch, refused by the channel's state",
+      "after": 5,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "credit",
+        "re": 7,
+        "bytes": 1024
+      },
+      "reason": "unknown_reference"
+    },
+    {
+      "why": "a frame for an attempt the channel does not carry",
+      "after": 5,
+      "frame": {
+        "attempt": "att_01a09fee-0bbb-7ccc-8ddd-eeeeeeeeeeee",
+        "kind": "credit",
+        "re": 1,
+        "bytes": 1024
+      },
+      "reason": "unknown_attempt"
+    },
+    {
+      "why": "a close whose reason is no code",
+      "after": 16,
+      "frame": {
+        "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
+        "kind": "close",
+        "reason": "Done"
+      },
+      "member": "reason"
+    }
+  ],
+  "call_checks": {
+    "max_request_size": 64,
+    "cases": [
+      {
+        "why": "a call signed and sealed under the attempt's keys over its own fields, as a runner makes one, is posted to CYFR as it came and its answer handed to the runner",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "reason": null
+      },
+      {
+        "why": "a push_deltas whose event is max_request_size bytes is posted",
+        "relay": true,
+        "op": "push_deltas",
+        "args": {
+          "deltas": [
+            {
+              "event": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+            }
+          ]
+        },
+        "reason": null
+      },
+      {
+        "why": "a push_deltas whose event is no text is posted: the relay measures text events alone, and the rest of a delta is CYFR's to read",
+        "relay": true,
+        "op": "push_deltas",
+        "args": {
+          "deltas": [
+            {
+              "event": 1
+            },
+            {
+              "seq": 2
+            }
+          ]
+        },
+        "reason": null
+      },
+      {
+        "why": "a push_deltas whose deltas is no list is posted: the relay measures a list's events alone",
+        "relay": true,
+        "op": "push_deltas",
+        "args": {
+          "deltas": "none"
+        },
+        "reason": null
+      },
+      {
+        "why": "a header 20,000 ms behind the relay's clock, within the window, is posted",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "ts_ms": -20000,
+        "reason": null
+      },
+      {
+        "why": "a body whose op is given twice is read as its first, the frame's, and posted",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "plaintext": "{\"v\":4,\"op\":\"renew\",\"op\":\"attach\",\"args\":{\"attempts\":[]}}",
+        "reason": null
+      },
+      {
+        "why": "a call sent again under its own header and body, at the next seq, is posted again: the relay keeps no nonces, CYFR refuses one it has seen",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "sent": 2,
+        "reason": null
+      },
+      {
+        "why": "the 64th call unanswered is posted: max_calls are carried",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "unanswered": 63,
+        "reason": null
+      },
+      {
+        "why": "a runner's own take_rate closes the channel: the rate is the service's to take",
+        "relay": true,
+        "op": "take_rate",
+        "args": {
+          "bucket": "http:r:local.vector:0.1.0"
+        },
+        "reason": "take_rate"
+      },
+      {
+        "why": "a take_rate with max_calls unanswered is take_rate, decided first",
+        "relay": true,
+        "op": "take_rate",
+        "args": {
+          "bucket": "http:r:local.vector:0.1.0"
+        },
+        "unanswered": 64,
+        "reason": "take_rate"
+      },
+      {
+        "why": "a call with max_calls unanswered closes the channel",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "unanswered": 64,
+        "reason": "too_many_calls"
+      },
+      {
+        "why": "a call whose header is at another version, with max_calls unanswered, is too_many_calls, decided before its header",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "unanswered": 64,
+        "header": "v2 kind=call",
+        "reason": "too_many_calls"
+      },
+      {
+        "why": "a header at another version",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "header": "v2 kind=call",
+        "reason": "unknown_version"
+      },
+      {
+        "why": "a header without its fields",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "header": "v1 kind=call",
+        "reason": "malformed"
+      },
+      {
+        "why": "a header 60,000 ms behind the relay's clock",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "ts_ms": -60000,
+        "reason": "outside_window"
+      },
+      {
+        "why": "a header 60,000 ms ahead of the relay's clock",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "ts_ms": 60000,
+        "reason": "outside_window"
+      },
+      {
+        "why": "a header signed under a key not the attempt's call key",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "call_key": "other",
+        "reason": "bad_mac"
+      },
+      {
+        "why": "a header outside the window and signed under another key is outside_window, the window checked before the MAC",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "ts_ms": -60000,
+        "call_key": "other",
+        "reason": "outside_window"
+      },
+      {
+        "why": "a header signed under another key and naming another boot is bad_mac, the header verified first",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "call_key": "other",
+        "fields": {
+          "boot": "boot_elsewhere"
+        },
+        "reason": "bad_mac"
+      },
+      {
+        "why": "a header naming another athanor",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "fields": {
+          "athanor_id": "ath_elsewhere"
+        },
+        "reason": "attempt_mismatch"
+      },
+      {
+        "why": "a header naming another execution",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "fields": {
+          "execution_id": "exec_elsewhere"
+        },
+        "reason": "attempt_mismatch"
+      },
+      {
+        "why": "a header naming another attempt than the frame's",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "fields": {
+          "attempt": "att_elsewhere"
+        },
+        "reason": "attempt_mismatch"
+      },
+      {
+        "why": "a header naming another fence",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "fields": {
+          "fence": 3
+        },
+        "reason": "attempt_mismatch"
+      },
+      {
+        "why": "a header naming another generation",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "fields": {
+          "generation": 2
+        },
+        "reason": "attempt_mismatch"
+      },
+      {
+        "why": "a header naming another service",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "fields": {
+          "service": "wrk_elsewhere"
+        },
+        "reason": "attempt_mismatch"
+      },
+      {
+        "why": "a header naming another fence and another runner is attempt_mismatch, the attempt compared first",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "fields": {
+          "fence": 3,
+          "runner": "runner_elsewhere"
+        },
+        "reason": "attempt_mismatch"
+      },
+      {
+        "why": "a header naming another runner than the service's",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "fields": {
+          "runner": "runner_elsewhere"
+        },
+        "reason": "runner_mismatch"
+      },
+      {
+        "why": "a header naming another runner and another boot is runner_mismatch",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "fields": {
+          "runner": "runner_elsewhere",
+          "boot": "boot_elsewhere"
+        },
+        "reason": "runner_mismatch"
+      },
+      {
+        "why": "a header naming another boot than the assignment's",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "fields": {
+          "boot": "boot_elsewhere"
+        },
+        "reason": "boot_mismatch"
+      },
+      {
+        "why": "a header naming another boot and another member is boot_mismatch",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "fields": {
+          "boot": "boot_elsewhere",
+          "member": "cyfr@elsewhere#boot_elsewhere"
+        },
+        "reason": "boot_mismatch"
+      },
+      {
+        "why": "a header naming another member than the assignment's",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "fields": {
+          "member": "cyfr@elsewhere#boot_elsewhere"
+        },
+        "reason": "member_mismatch"
+      },
+      {
+        "why": "a header naming another member and another body is member_mismatch, the body checked after the header's fields",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "fields": {
+          "member": "cyfr@elsewhere#boot_elsewhere"
+        },
+        "body_hash": "other",
+        "reason": "member_mismatch"
+      },
+      {
+        "why": "a body the header does not name: the header names another sealing of it",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "body_hash": "other",
+        "reason": "bad_mac"
+      },
+      {
+        "why": "a body the header does not name, sealed under another key, is bad_mac, its hash checked before it is opened",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "body_hash": "other",
+        "seal_key": "other",
+        "reason": "bad_mac"
+      },
+      {
+        "why": "a body sealed under a key not the attempt's seal key",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "seal_key": "other",
+        "reason": "malformed_call"
+      },
+      {
+        "why": "a body sealed over other fields than the header's",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "seal_fields": {
+          "nonce": "n_elsewhere"
+        },
+        "reason": "malformed_call"
+      },
+      {
+        "why": "a body that is not JSON",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "plaintext": "not json",
+        "reason": "malformed_call"
+      },
+      {
+        "why": "a body at another wire version",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "plaintext": "{\"v\":2,\"op\":\"renew\",\"args\":{\"attempts\":[]}}",
+        "reason": "malformed_call"
+      },
+      {
+        "why": "a body with a member more than v, op and args",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "plaintext": "{\"v\":4,\"op\":\"renew\",\"args\":{\"attempts\":[]},\"more\":1}",
+        "reason": "malformed_call"
+      },
+      {
+        "why": "a body whose args are no object",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "plaintext": "{\"v\":4,\"op\":\"renew\",\"args\":[]}",
+        "reason": "malformed_call"
+      },
+      {
+        "why": "a body naming no operation of the host API",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "plaintext": "{\"v\":4,\"op\":\"no_such_op\",\"args\":{}}",
+        "reason": "malformed_call"
+      },
+      {
+        "why": "a body that is another operation than the frame's",
+        "relay": true,
+        "op": "renew",
+        "args": {
+          "attempts": []
+        },
+        "frame_op": "attach",
+        "reason": "malformed_call"
+      },
+      {
+        "why": "a push_deltas whose event is one byte past max_request_size",
+        "relay": true,
+        "op": "push_deltas",
+        "args": {
+          "deltas": [
+            {
+              "event": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+            }
+          ]
+        },
+        "reason": "request_too_large"
+      },
+      {
+        "why": "a push_deltas whose second event is one byte past max_request_size",
+        "relay": true,
+        "op": "push_deltas",
+        "args": {
+          "deltas": [
+            {
+              "event": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+            },
+            {
+              "event": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+            }
+          ]
+        },
+        "reason": "request_too_large"
+      }
+    ]
+  },
+  "counted": {
+    "answer_room": 12239056,
+    "bodies": [
+      {
+        "bytes": 0,
+        "frames": 1,
+        "held": 0
+      },
+      {
+        "bytes": 1,
+        "frames": 1,
+        "held": 1029
+      },
+      {
+        "bytes": 2,
+        "frames": 1,
+        "held": 1030
+      },
+      {
+        "bytes": 3,
+        "frames": 1,
+        "held": 1031
+      },
+      {
+        "bytes": 4,
+        "frames": 1,
+        "held": 1036
+      },
+      {
+        "bytes": 5,
+        "frames": 3,
+        "held": 3085
+      },
+      {
+        "bytes": 262144,
+        "frames": 1,
+        "held": 612696
+      },
+      {
+        "bytes": 262145,
+        "frames": 2,
+        "held": 613721
+      },
+      {
+        "bytes": 5242880,
+        "frames": 1,
+        "held": 12234412
+      },
+      {
+        "bytes": 5242880,
+        "frames": 20,
+        "held": 12253868
+      }
+    ],
+    "chunk_bytes": 262144,
+    "envelope_bytes": 1024,
+    "pieces": [
+      {
+        "bytes": 0,
+        "held": 0
+      },
+      {
+        "bytes": 1,
+        "held": 1029
+      },
+      {
+        "bytes": 262143,
+        "held": 612691
+      },
+      {
+        "bytes": 262144,
+        "held": 612696
+      },
+      {
+        "bytes": 262145,
+        "held": 613721
+      },
+      {
+        "bytes": 524288,
+        "held": 1225388
+      },
+      {
+        "bytes": 524289,
+        "held": 1226413
+      },
+      {
+        "bytes": 5242880,
+        "held": 12253868
+      }
+    ],
+    "read_ahead_bytes": 262144,
+    "read_ahead_room": 612696,
+    "refusals": [
+      {
+        "bytes": 0,
+        "held": 4644
+      },
+      {
+        "bytes": 1,
+        "held": 5673
+      },
+      {
+        "bytes": 1024,
+        "held": 8060
+      },
+      {
+        "bytes": 5242880,
+        "held": 12239056
+      }
+    ],
+    "heads": [
+      {
+        "headers": [],
+        "held": 1024
+      },
+      {
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "held": 1116
+      },
+      {
+        "headers": [
+          [
+            "content-type",
+            "text/plain; charset=utf-8"
+          ],
+          [
+            "content-length",
+            "12"
+          ],
+          [
+            "x-request-id",
+            "req_01a09fee"
+          ]
+        ],
+        "held": 1279
+      },
+      {
+        "headers": [
+          [
+            "set-cookie",
+            "a=1"
+          ],
+          [
+            "set-cookie",
+            "b=2"
+          ]
+        ],
+        "held": 1118
+      },
+      {
+        "headers": [
+          [
+            "x-note",
+            "café — 😀"
+          ]
+        ],
+        "held": 1092
+      },
+      {
+        "headers": [
+          [
+            "x-large",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ]
+        ],
+        "held": 25629
+      }
+    ]
+  }
+}

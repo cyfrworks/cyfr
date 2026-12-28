@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from apps/cyfr/assets/account by `mix esbuild account`.
+// Built from web/account/src by web/account/build.mjs.
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
@@ -8,7 +8,7 @@
       __defProp(target, name, { get: all[name], enumerable: true });
   };
 
-  // account/base64url.js
+  // base64url.js
   function b64url(bytes2) {
     const view = bytes2 instanceof ArrayBuffer ? new Uint8Array(bytes2) : new Uint8Array(bytes2.buffer, bytes2.byteOffset, bytes2.byteLength);
     let binary2 = "";
@@ -24,7 +24,7 @@
     return bytes2;
   }
 
-  // account/encoding.js
+  // encoding.js
   var Refusal = class extends Error {
     constructor(reason, detail = {}) {
       super(detail.field ? `${reason}: ${detail.field}` : reason);
@@ -140,7 +140,7 @@
     return { origin, host };
   }
 
-  // account/webauthn.js
+  // webauthn.js
   var FIXED_BYTES = 37;
   var USER_PRESENT = 1;
   var USER_VERIFIED = 4;
@@ -203,7 +203,7 @@
     return { value: padded, next: at + 2 + size };
   }
 
-  // account/identity.js
+  // identity.js
   var PROTOCOL = "cyfr-identity/v2";
   var MAX_ENTRY_BYTES = 16384;
   var MAX_RECOVERY = 8;
@@ -442,7 +442,7 @@
     }
   }
 
-  // account/ceremony.js
+  // ceremony.js
   var ES256 = -7;
   var LIMIT_MS = 2 * 60 * 1e3;
   var P256_SPKI = [
@@ -563,7 +563,7 @@
     };
   }
 
-  // account/pages/add.js
+  // pages/add.js
   var add_exports = {};
   __export(add_exports, {
     adding: () => adding,
@@ -572,7 +572,7 @@
     signInWithPasskey: () => signInWithPasskey
   });
 
-  // account/app_sign_in.js
+  // app_sign_in.js
   var APP = "CYFR-App/1";
   var APP_TITLE = "Sign in to CYFR";
   function readAppSignIn(params, userAgent) {
@@ -587,7 +587,7 @@
   var doneFragment = ({ attempt: attempt2 }, { identifier: identifier2, kid: kid2 }) => `done=${identifier2}&kid=${kid2}&attempt=${attempt2}`;
   var noneFragment = ({ attempt: attempt2 }) => `none&attempt=${attempt2}`;
 
-  // account/registry.js
+  // registry.js
   var PROTOCOL2 = "cyfr-registry-request/v2";
   var HANDLE_PROTOCOL = "cyfr-handle/v1";
   var MAX_BYTES = 16384;
@@ -735,7 +735,7 @@
     }
   }
 
-  // account/network.js
+  // network.js
   var MAX_PAGES = 64;
   var ANSWER_MS = 15 * 1e3;
   var Unreachable = class extends Error {
@@ -864,7 +864,7 @@
     };
   }
 
-  // account/view.js
+  // view.js
   var WORDS = {
     unreachable: "CYFR could not be reached. Check your connection and try again.",
     expired: "This request has expired. Start again at your CYFR.",
@@ -991,7 +991,7 @@
     }
   }
 
-  // js/local_time.js
+  // local_time.js
   var FORM = { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" };
   function shownTime(at, locale = void 0, seconds = false) {
     const date = at instanceof Date ? at : new Date(at);
@@ -999,7 +999,7 @@
     return date.toLocaleString(locale, seconds ? { ...FORM, second: "2-digit" } : FORM);
   }
 
-  // ../../sanctum/priv/passkey_makers.json
+  // passkey_makers.json
   var passkey_makers_default = {
     "fbfc3007-154e-4ecc-8c0b-6e020557d7bd": "Apple Passwords",
     "dd4ec289-e01d-41c9-bb89-70fa845d4bf2": "Apple Passwords",
@@ -1044,7 +1044,7 @@
     "42b4fb4a-2866-43b2-9bf7-6c6669c2e5d3": "Google Titan Security Key"
   };
 
-  // account/pages/common.js
+  // pages/common.js
   async function here(env2) {
     const config = await readConfig(env2.origin, env2.fetch);
     if (new URL(config.directory).origin !== env2.origin) refuse("bad_config");
@@ -1117,7 +1117,7 @@
     return `${what}${current2 ? " (the passkey in use)" : ""}, added ${shownTime(at, locale)}`;
   }
 
-  // account/pages/add.js
+  // pages/add.js
   async function readDevice(params) {
     const pub = unb64(params.get("key"), 32);
     if (!pub || params.get("alg") !== "ed25519" || params.get("kind") !== "device") refuse("bad_link");
@@ -1208,7 +1208,7 @@
     retry.addEventListener("click", () => attempt(doc, retry, "sending-error", send));
   }
 
-  // account/pages/devices.js
+  // pages/devices.js
   var devices_exports = {};
   __export(devices_exports, {
     addition: () => addition,
@@ -1289,14 +1289,14 @@
     );
   }
 
-  // account/pages/new.js
+  // pages/new.js
   var new_exports = {};
   __export(new_exports, {
     Creation: () => Creation,
     run: () => run4
   });
 
-  // account/attempts.js
+  // attempts.js
   var PREFIX = "cyfr-account-attempt:";
   var LIFETIME_MS2 = 24 * 60 * 60 * 1e3;
   function attempts(storage2, now) {
@@ -1341,7 +1341,7 @@
     };
   }
 
-  // account/recovery_code.js
+  // recovery_code.js
   var PROTOCOL3 = "cyfr-recovery-code/v1";
   var PREFIX2 = "CYFR";
   var ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -1418,7 +1418,7 @@
     return Array.from(bytes2, (byte) => byte.toString(16).padStart(2, "0")).join("");
   }
 
-  // account/recovery.js
+  // recovery.js
   var SECRET_BYTES2 = 32;
   async function recoveryKey(secret) {
     const key = await ed25519Key(secret);
@@ -1436,7 +1436,7 @@
     return { identifier: read2.identifier, key: await recoveryKey(fromB64url(read2.secret)) };
   }
 
-  // account/pages/sign.js
+  // pages/sign.js
   var sign_exports = {};
   __export(sign_exports, {
     describe: () => describe,
@@ -1448,7 +1448,7 @@
     sign: () => sign
   });
 
-  // account/sign_in.js
+  // sign_in.js
   var PROTOCOL4 = "cyfr-sign-in/v1";
   var CHALLENGE_BYTES = 32;
   var MAX_FRAGMENT_BYTES = 32768;
@@ -1538,7 +1538,7 @@
     }
   }
 
-  // account/pages/sign.js
+  // pages/sign.js
   var OPERATIONS = {
     "handle.claim": ({ handle }, at) => `Claim the name @${handle} at ${at}`,
     "policy.accept": ({ policy_version }, at) => `Accept the terms (version ${policy_version}) at ${at}`,
@@ -1626,7 +1626,7 @@
     button.addEventListener("click", () => attempt(doc, button, "ask-error", () => goBack(request, env2, () => sign(request, env2))));
   }
 
-  // account/markdown.js
+  // markdown.js
   var HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
   var QUOTE = /^ {0,3}> ?/;
   var ITEM = /^ {0,3}(?:[-*+]|(\d{1,9})[.)])[ \t]+(.*)$/;
@@ -1723,7 +1723,7 @@
     return made;
   }
 
-  // account/pages/new.js
+  // pages/new.js
   var STEPS = ["register", "append", "name", "done"];
   var TERMS = { box: "terms", link: "policy-link", version: "policy-version" };
   var TERMS_AGAIN = { box: "terms-again", link: "policy-again-link", version: "policy-again-version" };
@@ -1994,7 +1994,7 @@
     go.addEventListener("click", () => attempt(doc, go, "return-error", () => goBack(request, env2, () => sign(request, env2))));
   }
 
-  // account/pages/recover.js
+  // pages/recover.js
   var recover_exports = {};
   __export(recover_exports, {
     Recovery: () => Recovery,
@@ -2177,7 +2177,7 @@
     retry.addEventListener("click", () => act(retry, () => recovery2.submit()));
   }
 
-  // account/main.js
+  // main.js
   var PAGES = { new: new_exports, sign: sign_exports, add: add_exports, recover: recover_exports, devices: devices_exports };
   function storage() {
     try {

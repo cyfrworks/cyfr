@@ -4,7 +4,7 @@
 //! The shipped model reagents, `r:local.openai` and `r:local.openrouter`
 //! (one crate, two builds), on the real binary and a scripted service end
 //! (`support`), under their manifests' limits: every call Aqua makes of a
-//! brain (`tests/fixtures/model_chat.json`'s `calls`, a function of
+//! brain (`contracts/vectors/model_chat.json`'s `calls`, a function of
 //! `model:chat/chat@1.0.0` and its args) crosses the runner's JSON
 //! boundary into the build's export, and the function's result crosses
 //! back as the run's output. Each answer is compared whole, with every

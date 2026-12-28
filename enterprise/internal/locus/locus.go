@@ -39,7 +39,7 @@ import (
 
 const (
 	// service is what the runtime calls itself to its home, and roleKey what
-	// its key is derived by, as tests/fixtures/worker_auth.json has it.
+	// its key is derived by, as contracts/vectors/worker_auth.json has it.
 	service = "wrk_locus"
 	roleKey = "cyfr-locus/v1/runtime"
 	// The ports the home is called back at, and its Locus is asked at.

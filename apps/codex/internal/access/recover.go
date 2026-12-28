@@ -129,7 +129,7 @@ func (e *Engine) recoverSwitch(ctx context.Context, j *journal) (Receipt, error)
 	if names, err := e.everyAccessService(ctx); err == nil {
 		services = union(services, names)
 	}
-	j.Services = union(services, []string{cyfrService})
+	j.Services = union(services, []string{CyfrService})
 	if s := e.stopAndVerify(ctx, j.Services); !s.ok {
 		return e.uncertain(j, s)
 	}

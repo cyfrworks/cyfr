@@ -155,7 +155,7 @@ test("a page that opening anew did not change says which is the older of it and 
     for (const after of ["2.0.1", "2.0.1-zz", "2.10.0", "10.0.0"]) await says("2.0.0", after, pages);
     // What a release is and how two order is the release's own rule, which has one list for all who hold it.
     const versions = (
-      JSON.parse(readFileSync(new URL("../../../../tests/fixtures/release_manifest.json", import.meta.url), "utf8")) as {
+      JSON.parse(readFileSync(new URL("../../../../contracts/vectors/release_manifest.json", import.meta.url), "utf8")) as {
         versions: { ascending: string[]; refused: string[] };
       }
     ).versions;

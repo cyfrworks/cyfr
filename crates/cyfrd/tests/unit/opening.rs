@@ -403,17 +403,14 @@ fn a_bar_that_says_anything_keeps_the_home_shut() {
 /// path.
 pub(crate) fn releases(at: &std::path::Path, more: &[(&str, &str)]) -> PathBuf {
     let from = compendium::testkit::seed_folder();
-    let parts = [("aqua-v2", "aqua"), ("entries", "entries")];
-    let mut folders = parts
-        .map(|(from, to)| (PathBuf::from(from), PathBuf::from(to)))
-        .to_vec();
-    while let Some((there, folder)) = folders.pop() {
+    let mut folders = ["aqua", "entries"].map(PathBuf::from).to_vec();
+    while let Some(folder) = folders.pop() {
         std::fs::create_dir_all(at.join(&folder)).unwrap();
-        for item in std::fs::read_dir(from.join(&there)).unwrap() {
+        for item in std::fs::read_dir(from.join(&folder)).unwrap() {
             let item = item.unwrap();
             let path = folder.join(item.file_name());
             if item.file_type().unwrap().is_dir() {
-                folders.push((there.join(item.file_name()), path));
+                folders.push(path);
             } else {
                 std::fs::copy(item.path(), at.join(path)).unwrap();
             }

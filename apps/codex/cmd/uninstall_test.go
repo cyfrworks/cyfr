@@ -77,13 +77,11 @@ func (d *uninstallDocker) Run(ctx context.Context, c access.Call) (access.Result
 }
 
 // uninstallScenario is two identical CYFR folders, each holding everything
-// an install makes, a person's own files and links beside them, record
-// files of an older shape, data in each place it may be kept, a leftover
+// an install makes, a person's own files and links beside them, a leftover
 // materialized compose file and an open Serve configuration: cyfr down runs
 // in one (down) and cyfr uninstall in the other (dir), each through the
-// real engine over a docker of its own in this process. A home holds the
-// program's settings; this program sits at a path of the
-// test's with its link onto PATH. root is the commands sudo was handed.
+// real engine over a docker of its own in this process. This
+// program sits at a path of the test's with its link onto PATH. root is the commands sudo was handed.
 type uninstallScenario struct {
 	t                        *testing.T
 	dir, down, home, outside string
@@ -125,9 +123,8 @@ func newUninstallScenario(t *testing.T) *uninstallScenario {
 	s.write(filepath.Join(s.outside, "target.txt"), "outside")
 	s.fill(s.dir)
 	s.fill(s.down)
-	s.write(filepath.Join(s.home, ".cyfr", "config.json"), "{}")
 	s.write(filepath.Join(s.home, ".cyfr", "version-check.json"), "{}")
-	s.write(filepath.Join(s.home, ".cyfr", "other.json"), "not a settings file")
+	s.write(filepath.Join(s.home, ".cyfr", "other.json"), "not cyfr's")
 	s.write(s.self, "program")
 	if err := os.MkdirAll(filepath.Dir(s.link), 0755); err != nil {
 		t.Fatal(err)
@@ -204,20 +201,16 @@ func (s *uninstallScenario) fill(dir string) {
 		aGuide:                              "# guide\n",
 		"LICENSE":                           "",
 		"LICENSES/Apache-2.0.txt":           "",
-		"FAIR_SOURCE.md":                    "",
 		"wit/cyfr/a.wit":                    "package cyfr:a;\n",
 		"wit/cyfr/mine.wit":                 "package mine:own;\n",
 		".gitignore":                        projectGitignore + "# the person's own line\n",
-		".cyfr/files.json":                  `{"files": ["data/cyfr.db", "../outside.txt"]}`,
-		".cyfr/files":                       "data/cyfr.db\nbackups/x/db\n",
-		".cyfr/store/cyfr.db":               "a database kept under .cyfr",
+		".cyfr/access/journal.json":         "{}",
 		".cyfr/compose.resolved.orphan.yml": "services: {}\n",
 		".cyfr/tailscale-serve/serve.json":  `{"TCP":{"443":{"HTTPS":true}},"Web":{"cyfr:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:4000"}}}}}`,
-		"aqua/aqua.md":                      "# soul\n",
-		"aqua/crew/mine.md":                 "# the person's own crew member\n",
-		"data/cyfr.db":                      "db",
+		"notes/mine.md":                     "# the person's own notes\n",
+		"data/home/home.db":                 "db",
+		"data/teller/keyring.json":          "{}",
 		"backups/x/db":                      "db",
-		"store/cyfr.db":                     "the person's own data root",
 		"personal-document.txt":             "not CYFR's",
 	} {
 		s.write(filepath.Join(dir, name), data)
@@ -226,7 +219,7 @@ func (s *uninstallScenario) fill(dir string) {
 		"a-link-to-a-file":   filepath.Join(s.outside, "target.txt"),
 		"a-link-to-a-folder": s.outside,
 		"a-dangling-link":    filepath.Join(s.outside, "gone"),
-		"aqua/scrolls":       s.outside,
+		"notes/shared":       s.outside,
 	} {
 		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
 			s.t.Fatal(err)
@@ -373,7 +366,7 @@ func TestUninstallStopsAsDownDoesAndRemovesNothingElseFromTheFolder(t *testing.T
 			root := []string{shellQuote([]string{"rm", "-f", "--", s.link})}
 			switch place {
 			case "at the user folder", "at the user folder through a link":
-				s.both(".cyfr/config.json", "{}")
+				s.both(".cyfr/other.json", "{}")
 				s.both(".cyfr/version-check.json", "{}")
 				home = s.dir
 				if place == "at the user folder through a link" {
@@ -383,7 +376,7 @@ func TestUninstallStopsAsDownDoesAndRemovesNothingElseFromTheFolder(t *testing.T
 					}
 				}
 			case "with ~/.cyfr a link into the folder's data":
-				s.both("data/config.json", "{}")
+				s.both("data/other.json", "{}")
 				s.both("data/version-check.json", "{}")
 				home = t.TempDir()
 				if err := os.Symlink(filepath.Join(s.dir, "data"), filepath.Join(home, ".cyfr")); err != nil {
@@ -457,11 +450,11 @@ func TestUninstallStopsAsDownDoesAndRemovesNothingElseFromTheFolder(t *testing.T
 			} else if place == "with the program a link in the folder to one outside it" {
 				want += "  " + stays[0] + ", which resolve into that folder\n"
 			}
-			if !exists(filepath.Join(home, ".cyfr", "config.json")) {
-				t.Errorf("the settings file in %s is gone", home)
+			if !exists(filepath.Join(home, ".cyfr", "other.json")) {
+				t.Errorf("the other file in %s is gone", home)
 			}
 			if home == s.home {
-				want += "  this program's settings, in " + s.home + "/.cyfr, which this command removes:\n    rm -rf -- '" + s.home + "/.cyfr'\n"
+				want += "  this program's files, in " + s.home + "/.cyfr, which this command removes:\n    rm -rf -- '" + s.home + "/.cyfr'\n"
 			}
 			want += "  the stack's volumes, which this command removes:\n    docker volume rm 'cyfr_homes' 'cyfr_tailscale'\n"
 			if !strings.HasSuffix(out, want) {
@@ -502,7 +495,7 @@ func (s *uninstallScenario) nothingRemoved(before map[string]string) {
 	if got := listing(s.t, s.dir); !maps.Equal(got, before) {
 		s.t.Errorf("the folder changed:\nbefore %v\nafter  %v", before, got)
 	}
-	for _, path := range []string{s.self, s.link, filepath.Join(s.home, ".cyfr", "config.json")} {
+	for _, path := range []string{s.self, s.link, filepath.Join(s.home, ".cyfr", "other.json")} {
 		if !exists(path) {
 			s.t.Errorf("%s is gone", path)
 		}
@@ -518,8 +511,8 @@ func TestUninstallSaysWhatIsGoneWhenAStepFails(t *testing.T) {
 	if err == nil || err.Error() != want {
 		t.Fatalf("a refused link removal answered %v, want %q", err, want)
 	}
-	if !exists(s.self) || !exists(filepath.Join(s.home, ".cyfr", "config.json")) {
-		t.Error("the program or its settings went after the failure")
+	if !exists(s.self) || !exists(filepath.Join(s.home, ".cyfr", "other.json")) {
+		t.Error("the program or its files went after the failure")
 	}
 }
 
@@ -849,8 +842,7 @@ func TestUninstallLeavesAPackagesProgramToThePackage(t *testing.T) {
 
 // This account's keys, the box's screen's and the CYFR app's, with the CYFRs
 // each connects to, are outside the project folder: the uninstall leaves
-// them and names them, with the settings beside them in ~/.cyfr and the one
-// command that removes them.
+// them and names them, with the one command that removes them.
 func TestUninstallLeavesAndNamesTheDeviceKey(t *testing.T) {
 	for _, where := range []string{"device", filepath.Join("app", "accounts", "per_0")} {
 		t.Run(where, func(t *testing.T) {
@@ -863,10 +855,10 @@ func TestUninstallLeavesAndNamesTheDeviceKey(t *testing.T) {
 				t.Fatal(err)
 			}
 			own := filepath.Join(s.home, ".cyfr")
-			if line := "  this program's settings and this account's device key, in " + own + "\n"; !strings.Contains(plan, "It leaves, as they are:\n") || !strings.Contains(plan, line) {
+			if line := "  this account's device key, in " + own + "\n"; !strings.Contains(plan, "It leaves, as they are:\n") || !strings.Contains(plan, line) {
 				t.Errorf("the plan does not leave %q:\n%s", line, plan)
 			}
-			if line := "  this program's settings and this account's device key, in " + own + ", which this command removes:\n    rm -rf -- '" + own + "'\n"; !strings.Contains(out, line) {
+			if line := "  this account's device key, in " + own + ", which this command removes:\n    rm -rf -- '" + own + "'\n"; !strings.Contains(out, line) {
 				t.Errorf("the uninstall did not name the device key with its removal:\n%s", out)
 			}
 			if _, err := os.Stat(key); err != nil {
@@ -1087,14 +1079,12 @@ func TestUninstallRemovesWhatHoldsNothingOfThePersonsAndNamesTheRest(t *testing.
 			s := newUninstallScenario(t)
 			machine.system = func() string { return "linux" }
 			own := filepath.Join(s.home, ".cyfr")
-			for _, name := range []string{"config.json", "other.json"} {
-				if err := os.Remove(filepath.Join(own, name)); err != nil {
-					t.Fatal(err)
-				}
+			if err := os.Remove(filepath.Join(own, "other.json")); err != nil {
+				t.Fatal(err)
 			}
 			cache := filepath.Join(own, "version-check.json")
 			said := "this program's folder for this account, " + own
-			target := filepath.Join(s.outside, "cyfr-settings")
+			target := filepath.Join(s.outside, "cyfr-files")
 			if kind == "a link" {
 				if err := os.Rename(own, target); err != nil {
 					t.Fatal(err)
@@ -1237,14 +1227,6 @@ func TestUninstallWithNoCYFRAsksToo(t *testing.T) {
 	askInput = noInput{t}
 	if out, err := runCommand(t, t.Context(), "uninstall"); err != nil || !strings.Contains(out, "cyfr uninstall finds nothing here to remove.\n") || !strings.Contains(out, "'brew uninstall --cask cyfr'") {
 		t.Errorf("cyfr uninstall of Homebrew's program answered %v\n%s", err, out)
-	}
-}
-
-// What the uninstall says it leaves is what a first run lays down: guides where
-// the release has them alone.
-func TestUninstallNamesTheFilesThereAre(t *testing.T) {
-	if got, want := strings.Contains(uninstallCmd.Long, "the guides"), len(scaffold.Guides) > 0; got != want {
-		t.Errorf("cyfr uninstall --help names the guides: %v, and the release lays them down: %v", got, want)
 	}
 }
 

@@ -1,0 +1,303 @@
+# CYFR Verification
+
+This document defines how CYFR proves correctness: what each verification layer enforces, how fast each feedback loop must run, which CI lane executes it, and what gates a merge or release.
+
+> **Related:** [ARCHITECTURE.md](ARCHITECTURE.md) (system invariants) · [SECURITY.md](SECURITY.md) (security rules and threat matrix) · [README.md](README.md) (overview, principles, and glossary) · [prism.md](modules/prism.md) and [canvas.md](modules/canvas.md) (client and canvas proofs)
+
+## 1. Principles
+
+1. **Speed is a numerical requirement.** Missing any budget in §2 is a defect with an owner—fix it by improving the boundary or test structure, never by tolerating slower runs.
+2. **Enforce every rule at the cheapest capable layer.** Prefer compiler types over unit tests, pure rule tests over crate tests, crate tests over multi-process tests, and process tests over full-stack suites.
+3. **Assert only observable behavior** on state the test itself created.
+4. **Gate pre-merge runs on what changed.** Proofs unaffected by a pull request skip pre-merge execution and still run post-merge.
+5. **Run full suites on GitHub, not locally.** Developer machines and the shared host run only the targeted checks needed for the current edit.
+6. **Never pass silently on empty input.** Every static scan and sandbox test includes a planted control case that must fail.
+7. **Flaky tests are broken tests.** Fix the root cause or remove the test; never retry a flake to green.
+8. **Code is the primary context.** Prose docs state ownership, boundaries, and invariants; the code itself is the primary context engineers and agents read for subtle details—so it must stay pristine: one canonical pattern per concept, zero legacy shims or dead paths, invariants encoded in Rust witness types and concise `//!` module headers rather than buried in external prose, and each module's permanent spec kept as `architecture/modules/<name>.md`.
+
+## 2. Speed budgets
+
+Every loop has a hard upper bound measured as defined below:
+
+| Feedback loop | Budget | Measurement |
+|---|---|---|
+| Pure business rule | **< 1 s** | `cargo test -p <crate> --lib` (execution time only) |
+| Vertical module edit cycle | **< 10 s** | One-line edit followed by that crate's tests (warm cache) |
+| Subsystem check | **< 60 s** | Crate plus direct dependents, or a conformance run |
+| Client trusted path | **< 60 s per engine** | `tests/trusted-path-proof/run.sh` on one engine (§4.6) |
+| Local handoff | **< 3 min** | `scripts/stage.sh handoff` on changed paths |
+| Fast pre-merge CI gate | **< 5 min** | `fast-product.yml` from push to result |
+| Try-out CYFR deployment | Minutes after merge | Merge commit to running try-out home |
+
+- **Ongoing enforcement:** Both CI lanes record job durations. The post-merge workflow compares the rolling 20-merge median against each budget and files an issue automatically if any median exceeds its target.
+
+### 2.1 What keeps Rust inside the budget
+
+These structural rules exist specifically to hit the speed budgets above:
+
+| Rule | Purpose |
+|---|---|
+| Generated operation types live inside their owning crate | Adding an Aqua or Memory operation does not recompile `prima` ([contracts.md](modules/contracts.md) §4.2) |
+| `emissary` never depends on `aqua-core`, `aqua`, `aqua-memory`, or `canvas`; `aqua` and `aqua-memory` never depend on each other; `aqua` and `cyfrd` alone name `canvas`; handlers erase behind the dispatch roster | An edit in `aqua` or `aqua-memory` rebuilds only its own crate and relinks `cyfrd`; an edit in `canvas` rebuilds only Aqua's shell and `cyfrd` |
+| Avoid public generic functions callers must instantiate (except a narrow set in `arca`) | Prevents repeated monomorphization across downstream crates |
+| `crates/aqua-core` is a standalone crate depending on `prima` alone | Pure rule tests (`cargo test -p aqua-core`) run in under 1 s without SQLite, Tokio, or sockets, and edits in `aqua` or `aqua-memory` never recompile it |
+| Pin heavy third-party crates to a single owner (`rusqlite` in `arca`, `hyper` server in `emissary`, `rustls` in `teller` and the pinned HTTP client) | Prevents cold builds of one crate from pulling unrelated dependency trees |
+| `apps/prism/` is its own Cargo workspace with its own lockfile, joined to the home's by the one edge `prism-host` → `prima` | Tauri's dependency tree, mobile targets, and platform code never enter `cyfrd`'s lockfile or layer check ([prism.md](modules/prism.md) §2) |
+| Keep proc macros out of `prima` and `arca` (aside from `serde`) | Avoids macro compile overhead in the lowest crates |
+| Use a fast linker and disable dependency debuginfo in dev builds | Minimizes `cyfrd` incremental relink cost |
+| Consolidate each crate's integration tests into one binary | Avoids paying link overhead once per test file |
+
+## 3. The layers of proof
+
+Proof responsibility climbs from zero-cost compile checks to live human walkthroughs:
+
+| Layer | Enforces | Runtime | Environment required |
+|---|---|---|---|
+| **0 — Compiler** | Layer boundaries, witness types, exhaustive matching, `#![forbid(unsafe_code)]` | Every build | None |
+| **1 — Rules** | Pure logic: state machines, matching, ceilings, budgets, information flow | Milliseconds | None |
+| **2 — Crate** | Module behavior behind its facade using upstream `testkit` doubles | Seconds | Temp directory |
+| **3 — Contracts** | Cross-language wire vectors; single operation tested across all callers | < 1 min | In-process home |
+| **4 — Processes** | Real `cyfrd` + `cyfr-teller` killed at every write point; memory and log scanning | ~1 min | Both binaries |
+| **5 — Stack** | Shipped container images, Locus roles, three browsers, the CLI, and the packaged Prism app on its native engines | Minutes–1 hr | GitHub Actions; reference devices before a release (§8.1) |
+| **6 — People** | Independent stranger walk by someone unfamiliar with the implementation | One session | Human tester |
+
+Most product and security rules belong in Layers 0 and 1. If a new rule can only be tested at Layer 4 or above, revisit where the decision lives.
+
+## 4. What each kind of check is
+
+### 4.1 Rules
+
+Table-driven pure functions—`(state, event) -> (state, decisions)`, `(caller, operation) -> admitted | refused`, `(read_scopes, thread, seats) -> unprivileged readers`—where each new rule adds one table row. Rule suites have no wall clock, no SQLite, and no async runtime, enforced by crate manifests.
+
+### 4.2 Compile-fail
+
+Each crate owning witness types includes `trybuild` compile-fail tests verifying both build failure and expected diagnostics:
+
+| Crate | Must fail to compile |
+|---|---|
+| `prima` | Printing, cloning, serializing, or comparing (`==`) `Secret<T>`; passing `AthanorId` where `SharedThreadId` is required |
+| `arca` | Constructing `WriteTx` outside Arca; leaking `AthanorTx` past its closure; reusing `SeatCheck` in another transaction; executing another domain's statement; opening `SecurityTx` without `SecurityCap` |
+| `sanctum` | Invoking a handler with raw arguments; reusing `Allowed`; minting `AthanorGrant` from a domain; settling a card without `Gate` |
+| `teller` | Constructing a response from plaintext secret material |
+| `canvas` | Calling `apply` or `act` without `Admitted<Op>`; opening a shared canvas with an `AthanorTx`; calling `commit_shared` with a `Cleared` from another transaction, or with none; building a `Checked`, a `Passage`, an `Opened`, or a `ByHand` outside its module; handing raw operations to either `commit` function ([canvas.md](modules/canvas.md) §5.1) |
+| `opus`, `aqua`, `aqua-memory`, `compendium`, `emissary` | Performing an effect without `Admitted<Op>`; touching a shared thread without `SeatCheck`; constructing any witness directly |
+
+Compile-fail tests are consolidated into one test target per crate and execute whenever that crate or any dependency below it changes.
+
+### 4.3 Properties and crashes
+
+- **Property tests (`proptest`):** Parsers never panic; canonical JSON round-trips cleanly; no lease event ordering produces two simultaneous writers; no sequence grants another user access to an athanor; `read_scopes` is monotonic; no chunk boundary splits a masked secret without masking it; revocations never expand rights; a canvas batch applied and undone returns the same document; any interleaving, repetition, and delay of canvas read pages and change items ends at the home's document; no sequence takes a scope off a canvas node that is still there; the asset inspector never panics or allocates past its bounds ([canvas.md](modules/canvas.md) §6).
+- **Crash simulation:** A child process is killed at every write point across home open, close, runs, turns, builds, and vault updates. Reopening the home must leave every effect cleanly committed, rolled back, or surfaced as `uncertain`. Write points are counted so adding a new one without a crash test fails CI.
+- **Deterministic time:** Clocks are passed explicitly. Tests never sleep; waiting tests block on bounded signals.
+
+### 4.4 Conformance
+
+One generated suite runs every catalog example across all callers ([contracts.md](modules/contracts.md) §4.5), paired with the **authority plane** driven by `contracts/authority.json`. Two exhaustive matrices guarantee zero coverage gaps:
+
+- **`callers × operations`:** Owner, another user, seated member, unseated member, administrator, each standing kind, reagent run, and Aqua turn.
+- **`cards × verdicts × surfaces`:** All four system card kinds—`Line`, `Ask`, `FreshConfirmation`, and `RestoreChecklist`, with `secret` lines and `once_only` lines each separated from other lines—crossed against every verdict and every surface (Prism's system surface, on each of its two hosts; chat channel with and without `allow_once`; and API key). Every listed triple must settle; every unlisted triple must be rejected. A `once_only` `Line` is exercised as its own row: `allow_once` settles from Prism alone, `allow_always` is rejected from every surface and leaves no standing answer, and a chat channel settles only `deny`, with `allow_once` enabled for it or not.
+
+### 4.5 Vectors
+
+Every wire format shared across languages is pinned by a single vector file under `contracts/vectors/` tested by every implementation ([contracts.md](modules/contracts.md) §4.4). Editing any vector triggers all readers across Rust (the home's workspace and `apps/prism/`), Go, and TypeScript before merge.
+
+### 4.6 Real-stack proofs
+
+Real-stack proofs assert observable behavior against the shipped `cyfrd`, `cyfr-teller`, `cyfr-hostd`, `cyfr-link`, and Locus container images, the headless `cyfr` CLI, and the packaged Prism app. Proof families cover:
+
+- **Identity, consent, sharing, and files:** `identity-proof`, `handle-proof` (host nightly), `join-proof`, `pairing-proof`, `approval-proof`, `share-proof`, `file-offer-proof`.
+- **Locus, stack, and hosting:** `locus-runtime-image`, `locus-backends-image`, `builder-image`, `compose-proof`, `link-proof`, `tailnet-real`, `proxy-hsts`, `release-boot` (incl. `enterprise.sh` and `enterprise-image.sh`), `multi-home-smoke` (two homes under one `cyfr-hostd`), headless clean-Ubuntu server install/setup (`install-screen-proof` server half), `update-proof`.
+- **Client and canvas:** `trusted-path-proof`, `engine-proof`, `prism-app-proof`, and, on the shipped images through the `tests/browser/` harness, `approval-proof`, `markdown-proof`, `canvas-proof`, and `multi-home-smoke`.
+- **Control-plane isolation and multi-surface security:**
+
+| Proof | Proves |
+|---|---|
+| `teller-proof` | With `cyfr-teller` under its own OS user ID, zero plaintext secrets appear in `cyfrd`'s memory or logs across intake, attach, and disclosure (reagent probes provisioned via real `entry.pull` + `entry.activate`) |
+| `shared-thread-proof` | Administrators cannot read athanors; only seated members access shared threads; revoking a seat immediately ends streams, Aqua publication, and shared-derived memory recall; `aloud` cards re-prompt on join and not on leave |
+| `chat-proof` | Pairing, channel ceilings, and revocation verified against Telegram, Discord, WhatsApp, and real TLS Slack Socket Mode stand-ins |
+| `card-proof` | Backend system-card verification across `/api/v2/call/system.settle`, `/sync`, and chat bridges: live `Line` (ordinary, secret, once-only), `Ask`, `FreshConfirmation`, and `RestoreChecklist` (which never reaches suspended chat channels after declared restore) |
+| `canvas-proof` | Two seated people and an Aqua on one canvas, with a generated model, a pick, and a seat removed mid-run ([canvas.md](modules/canvas.md) §6) |
+| `trusted-path-proof` | With a hostile application bundle and a hostile canvas payload planted against a stub home, and a positive control that the real surface settles: no command settles, seals, or signs, and a dead or foreign token is dropped; nothing draws over, scripts, or sends input to the system surface, and assistive focus cannot enter the application while it is open; a press begun before arming, a held key, a repeating key, and a press spanning a transition each settle nothing; a card settled elsewhere, withdrawn, or expired closes with its reason, and the next card starts guarded; no window, navigation, pointer lock, or element fullscreen opens; the emitted content policies and each engine-egress row equal [prism.md](modules/prism.md) §5.3 and §5.4 |
+| `engine-proof` | The renderer holds on each engine: a 200,000-triangle `.glb` beside a 500-node board, forced context loss, keyboard and inset changes, and touch gestures |
+| `prism-app-proof` | On the packaged program: the application-command and channel-transport inventories of [prism.md](modules/prism.md) §5.2, with a large binary delivery, the bootstrap, and teardown; locking or suspending the device stops every signature and renewal and lets the session lapse, with Windows driven through its session-change notifications; sign-in and a provider grant through the real account pages, each from an existing process, from a cold start, and cancelled; two homes, with their names on every presentation, where a hostile bundle shown one home reaches nothing of the other and, after a switch, the earlier generation's WebView, data store, and web content process are gone (on Android, the process itself); the time a switch takes, recorded; an update; and nothing the application wrote is readable after a restart, an account change, or the removal of a home, with what Android leaves on disk between a process death and the next start recorded |
+
+The client proofs run on each engine Prism ships on ([prism.md](modules/prism.md) §6.2):
+
+| Engine | Driver | Runs |
+|---|---|---|
+| WebKitGTK (X11 and Wayland) | `tauri-driver` over WebKitWebDriver | Every change to `apps/prism/` or `web/prism/` |
+| WebView2 | `tauri-driver` over Edge WebDriver | The same |
+| `WKWebView`, macOS | XCUITest | The same |
+| `WKWebView`, iOS simulator; Android emulator | XCUITest; UI Automator | After merge |
+| iOS and Android hardware (biometrics, key-store level, real context loss, memory pressure, process death) | By hand, recorded | Before a release (§8.1) |
+| Chromium, Firefox, WebKit browsers | Playwright | Every change to `web/prism/` |
+
+Transfer, standby-hub, and rollback-witness proofs join the fortress lane alongside those capabilities *(Not built yet)*.
+
+### 4.7 Preparing a home, and proving the shipped one
+
+**CYFR's shipped binaries have no backdoor, feature flag, or command for injecting state.** Proof setup and execution use separate binaries that never run concurrently:
+
+```text
+ cyfr-fixture ──writes──► a home's folder ──opened by──► the shipped cyfrd and teller ◄──public API── the proof
+ (never shipped)                                         (the images that will be released)
+```
+
+- **`cyfr-fixture` (`crates/cyfr-fixture`):** A workspace-only tool linking the same crates as `cyfrd` (permitted by name in `workspace-check`, forbidden as a dependency of any shipped crate; [ARCHITECTURE.md](ARCHITECTURE.md) §2.2). It initializes an empty home folder through the exact same Gate and facades as `cyfrd`, closes cleanly, and exits—never writing rows a facade would reject.
+- **Zero fixture secrets:** Teller initializes its own folder when booted; proofs inject credentials afterward through the sealed public intake API just like real users.
+- **Real sign-in:** `tests/lib/accounts.mjs` registers test users on the account stand-in and passes their keys to `cyfr-fixture` (which stays strictly offline on the home folder) and the proof; the proof signs in via `POST /auth/sign-in` on every run.
+- **Public API only once booted:** After `cyfrd` starts, proofs interact exclusively through public endpoints (including second-user actions and card approvals).
+- **No clock manipulation:** Time-dependent proofs use real short configuration intervals (such as short key-freshness windows).
+- **Compile-time `testkit` exclusion:** Release builds fail if any `testkit` feature is enabled, and the release check scans every shipped binary for testkit markers.
+
+## 5. The structure checks
+
+Fast static checks bundled in `workspace-check` (alongside `contracts-gen`) enforce invariants the Rust compiler cannot. They run in both CI lanes in under 5 seconds total:
+
+| Check | Fails when |
+|---|---|
+| Dependency graph | Any Cargo edge violates [ARCHITECTURE.md](ARCHITECTURE.md) §2.2, references a *never shipped* crate, or duplicates an exclusive crate dependency |
+| Prism workspace | `apps/prism/` has any edge into the home's workspace but `prism-host` → `prima`; its lint table or `rust-version` differs from the home workspace's; its `Cargo.lock` is not committed or a build of it runs without `--locked`; or its `deny.toml` admits a source other than crates.io, a git source, a license outside the home workspace's list, or an open advisory ([prism.md](modules/prism.md) §2) |
+| Unsafe code | Any control-plane crate, `canvas`, or `prism-host` omits `#![forbid(unsafe_code)]` |
+| SQL statements | `arca::testkit::check::<D>()` fails for any domain `D` |
+| Outbox coverage | Any outbox record lacks a consumer or any consumer names an unemitted record against the closed composition set ([arca.md](modules/arca.md) §4.4) |
+| Route admission | Any route omits an `AdmissionEntry` (and is not a door), or `contracts/admission.json`, `prima::AdmissionEntry`, Emissary's route table, and Architecture §5.3 diverge |
+| Task spawning | Any task spawns outside `Scope` |
+| Secret exposure | `expose_secret` or `AcceptedIngress::seal` appears outside its allowlisted files |
+| Generated drift | Working tree differs from `contracts-gen write` |
+| Test artifacts | `testkit` is reachable from release builds, or `cyfr-fixture` appears in any image or release archive |
+| User vocabulary | Prohibited internal terms appear in user-facing text (`scripts/ci/vocabulary.sh`) |
+| License separation | Any Apache-licensed component depends on `enterprise/` (`scripts/ci/license-boundary.py`) |
+| Documentation links | Any broken relative link or section reference across official docs |
+
+Every check carries a planted violation test proving it actually fails on bad input, and errors out if zero files were scanned. Allowlists are widened only by explicit decision.
+
+## 6. The two lanes
+
+### 6.1 Which lane
+
+Pre-merge CI routes every PR to either the fast lane or the fortress lane based on changed paths:
+
+| Lane | Workflow | Covered paths | Target time |
+|---|---|---|---|
+| **Fast** | `fast-product.yml` | `crates/aqua-core`, `crates/aqua`, `crates/aqua-memory`, `crates/canvas`, `crates/bridges`, `web/prism/app`, `seed/`, the Aqua, Memory, and `canvas` catalog families and all fragments generated from them, wording, and docs | < 5 min |
+| **Fortress** | `kernel-fortress.yml` | All other `contracts/`, `wit/`, `crates/{prima,arca,sanctum,teller,compendium,opus,emissary,cyfrd}`, `apps/prism`, `web/prism/kernel`, `enterprise/`, `docker-compose.yml`, `Dockerfile`, `apps/locus`, `apps/codex`, and workflows | Path-gated proofs |
+
+A PR touching both sets runs both lanes. Any unrecognized path defaults to the fortress lane. `crates/canvas` and the `canvas` family are in the fast lane under the same escalations as Aqua (§6.3).
+
+**Classifying generated fragments by owning family.** Editing an Aqua or `canvas` catalog family regenerates fragments inside fortress directories (`crates/cyfrd/src/gen/roster/`, `web/prism/kernel/src/gen/allow/`, and `apps/prism/host/src/gen/`). A dedicated lane classifier program handles this safely rather than relying on fragile path globs:
+
+1. **Identify generated files.** A file counts as generated only if it matches one of the six per-family generator output patterns, or is the catalog digest constant ([contracts.md](modules/contracts.md) §4.2):
+
+   | Output | Path pattern |
+   |---|---|
+   | Rust types | `crates/*/src/gen/<family>.rs` |
+   | Dispatch roster | `crates/cyfrd/src/gen/roster/<family>.rs` |
+   | Prism client | `web/prism/app/src/gen/<family>.ts` |
+   | Browser host lists | `web/prism/kernel/src/gen/allow/<family>.ts` |
+   | Native host lists | `apps/prism/host/src/gen/<family>.rs` |
+   | Conformance examples | `contracts/generated/conformance/<family>.json` |
+
+   Generated fragments inherit their family owner's lane. Both hosts' fragments hold what that family adds to the `kernel_only` and `door: http` lists. The catalog digest is one constant over every family, written into `cyfrd`, `apps/prism/host/src/gen/`, `web/prism/kernel/src/gen/`, and `web/prism/app/src/gen/`; it takes the lane of the family whose change moved it. Because every output derives its index at build time (each Rust crate's `build.rs` sorts `src/gen/*.rs` into `OUT_DIR`, included by a static `src/gen.rs`), there are no checked-in module index files to classify.
+2. **Verify generator fidelity.** Run `contracts-gen check` first; any hand-edited fragment inside a fortress directory fails immediately rather than sneaking through as generated output.
+3. **Check authority impact.** Run `contracts-gen diff main`; if any authority field changed, any operation crossed the `kernel_only` boundary, or any operation gained or lost `door: http`, escalate to the fortress lane regardless of family.
+
+This keeps Aqua and Canvas edits fast without opening any bypass into either host's lists. The classifier itself is tested on five cases: an Aqua family spanning all six outputs, a hand-edited fragment, a modified authority field, a new family, and an unknown path.
+
+### 6.2 What each runs
+
+**Fast lane:** Formatting and lints on modified crates, `workspace-check`, Layers 0–2 for modified crates, conformance for modified catalog families, `seed-guard`, and a single live smoke test booting `cyfrd` to run one Aqua turn against a scripted model. A change to `web/prism/app` also runs the application's tests, its build checks (bundle budgets, the build inventory, and the network and storage scans), the renderer goldens, and the client proofs on every engine that §4.6 runs on every change ([prism.md](modules/prism.md) §6.1).
+
+**Why Fast is safe:** Nothing in fast-lane paths can mint authority. A bug in Aqua can generate poor assistant replies, and a bug in Canvas or the application can draw the wrong thing, but none can bypass Gate admission, reach another athanor, access an unseated thread, read secrets, or reach an unapproved host through the home—all enforced by fortress-protected crates and, on the device, by Prism's trusted hosts. **One exception is documented and no lane closes it:** where an engine leaves peer connections outside content policy, a compromised application package can send out what its session reads ([SECURITY.md](SECURITY.md) §1.3 item 13). The build's network scan is defense in depth there, not a boundary.
+
+**Fortress lane:** Everything in Fast, plus full Layer 3, Layer 4, and path-gated stack suites:
+
+| Changed area | Additional suites triggered |
+|---|---|
+| `prima`, `contracts/`, `wit/` | All vector readers (Rust, Go, TypeScript); Locus runner and keeper suites; the `apps/prism/` workspace's tests |
+| `arca` | Statement checks across all domains; crash suites; S3 checks against MinIO |
+| `sanctum` | Full authority plane; `card-proof`; approval, identity, share, and pairing proofs |
+| `teller` | Secret canary; two-user `teller-proof`; short fuzz run |
+| `compendium` | Builder image suite; reagent pull/activation proofs |
+| `opus` | All three Locus image suites |
+| `emissary` | Cross-caller conformance; route, chat, and link proofs |
+| `cyfrd` | `release-boot`, `compose-proof`, `slice` |
+| `apps/prism/`, `web/prism/kernel` | Host and kernel suites, with `host_bridge.json` and `system_port.json` replayed through both hosts and compared; `cargo build --locked` in `apps/prism/`, failing on a command registered but not declared; the client proofs on every engine that §4.6 runs on every change; `approval-proof`, `markdown-proof`, `canvas-proof`, and `multi-home-smoke` |
+| `crates/canvas` or the `canvas` family, once escalated (§6.3) | `canvas-proof`, `shared-thread-proof` |
+| `apps/locus` | Keeper and runner suites, image and VM suites, arm64 build |
+| `apps/codex` | CLI and `cyfr-link` suites (`compose-proof`, `link-proof`, `update-proof`) |
+| `docker-compose.yml`, `Dockerfile` | `compose-proof`, `teller-proof` |
+| `enterprise/` | Race-enabled Go suite; `release-boot` enterprise script |
+
+### 6.3 When a fast change is not fast
+
+Three conditions escalate any PR to the fortress lane regardless of path:
+
+1. Any catalog authority field changed ([contracts.md](modules/contracts.md) §3.2), detected by `contracts-gen diff`.
+2. Any new crate dependency, or any new use of `expose_secret`, `SeatCheck`, or card kinds.
+3. A manual fortress label added by the author (escalation only; no label can downgrade a fortress PR to fast).
+
+The first two are what escalate a change to `crates/canvas` or the `canvas` family: a changed authority field, or a new use of `SeatCheck` ([canvas.md](modules/canvas.md) §2).
+
+### 6.4 After merge
+
+Every merge to `main` runs `full.yml`, whatever changed: every suite of `suites.yml` on amd64, those that have an arm64 half on arm64 too, and Prism, the account pages, the scripts and the wording:
+
+- **Failure response.** When post-merge checks fail, CI marks `main` red and notifies the author. A person takes a red merge back, on a pull request like any other; CI reverts nothing by itself.
+- **Try-out CYFR deployment.** On green, and where the repository has the settings of a try-out host, `full.yml` calls `tryout.yml`. While `main` has not moved on, it builds the image `cyfr-tryout:<commit>`, tests it with `scripts/stack-smoke.sh`, and has `scripts/tryout.sh` send that same image to the try-out home over SSH. The home runs it only once the image there has the ID of the one that was tested. It goes to no registry.
+- **Strictly separate from releases.** `cyfr` installs and updates only images signed by `release.yml` for a release tag; try-out builds are unsigned and can never be mistaken for releases.
+- **Fuzzers.** `fuzz.yml` runs them once a week.
+- **Nightly runs.** Each night the host runs the `nightly` rows of `scripts/stages.tsv` on `main`'s head: the janitor, `install-server-proof`, `handle-proof`, and `update-proof`.
+
+### 6.5 Merging
+
+A PR merges once its required CI lanes are green and code review passes on that exact commit. Changes touching identity, tenancy, authority, credentials, or isolation require two review rounds; all others require one. Reviews run concurrently with CI.
+
+## 7. On this machine
+
+Because this host is shared, never run the full suite locally:
+
+| Command | When to run | Coverage |
+|---|---|---|
+| `cargo test -p <crate> --lib`, `npm test --prefix <part>` | While editing | Pure rule tests |
+| `scripts/stage.sh save` | After edits | Format, lints, and tests for changed files |
+| `scripts/stage.sh handoff` | Before marking ready | `workspace-check`, changed crates, direct dependents, and affected conformance families |
+
+- Both staging commands read entries from `scripts/stages.tsv` and queue heavy builds on the shared host slices.
+- Keep one `target/` directory per worktree. Shared build caches are performance aids only and never authoritative—GitHub always compiles fresh.
+- Wait on long commands using `scripts/await-task.sh`.
+- Benchmark budgets reproducibly with `scripts/measure/`.
+
+## 8. Before a release
+
+Every CYFR release requires all six gates:
+
+1. Full post-merge run is green on the exact release commit.
+2. Every real-stack proof passes against the exact candidate images (seeded by `cyfr-fixture`, served by the release images).
+3. The native platform gate (§8.1) holds for every platform the release ships the native client on.
+4. A stranger walk sized to user-visible changes completes with all discovered defects fixed (`.claude/skills/stranger-walk/SKILL.md`).
+5. The release verification check passes: zero `testkit` markers in binaries, zero `cyfr-fixture` in images, all images signed and digest-pinned, migration digests recorded, a schema fixture archived for the next release, `release.json` verified directly by `cyfr` (exact four fields and five images), and the browser kernel's digest and every desktop artifact's digest listed in the signed `checksums.txt`.
+6. Explicit user approval to tag and release.
+
+### 8.1 The native platform gate
+
+A platform ships the native client only while all five rows below hold for it ([prism.md](modules/prism.md) §6.4). Each row is measured on the packaged, signed program, never a development build, and a simulator or emulator closes none of them.
+
+**Reference devices** (**Default**): two Linux machines in three configurations—one on integrated graphics (Intel N100 class, 8 GB, Mesa) under X11 and again under Wayland, and one on NVIDIA's proprietary driver under Wayland; macOS on an 8 GB Apple-silicon laptop; Windows on integrated graphics (Iris Xe class, 8 GB); an iPhone with 4 GB and Face ID; an Android 12 phone with 6 GB and a class-3 fingerprint sensor.
+
+**Evidence kept with the release for every row:** the package's digest, the device model, the operating system and engine versions, the renderer string the engine reports, the frame-time trace, the time a switch of home took, and a screen recording of each biometric and return-link step.
+
+| # | Row | Passes when |
+|---|---|---|
+| 1 | **Linux WebKitGTK, 200,000 triangles** | After 10 s of warm-up, a scripted 60 s orbit of the 200,000-triangle scene holds a median of 50 frames per second with the 95th-percentile frame under 33 ms in all three Linux configurations, with a hardware renderer reported; first frame within 2 s of the bytes; a pick resolves within 50 ms. |
+| 2 | **Handheld context loss, memory, and presence** | On both phones: after 60 s in the background under memory pressure the viewport returns within 2 s with no black frame; after 20 forced losses the ledger and the JavaScript heap are within 10 % of their values after the first, and resident memory has grown by no more than 50 MB; a `FreshConfirmation` signs with Face ID on the iPhone and with a fingerprint on the Android phone; a cancelled prompt settles nothing on either; locking either phone stops its signatures; Android reports a hardware-backed key. |
+| 3 | **The pick-to-edit loop** | Aqua writes a parametric part; a reagent emits its `.glb`; a person presses a face; Aqua receives the part and surface and changes the parameter; a second seated member sees the new part within 1 s of its commit, measured over 20 runs; removing the first member's seat mid-run stops the write; a pick made before the part was made again resolves as `remade`, never keeping the face. |
+| 4 | **Input methods and accessibility** | The text and keyboard criteria of [prism.md](modules/prism.md) §6.3 hold on all five native engines, and VoiceOver, TalkBack, NVDA, and Orca each complete row 3 without a pointer. |
+| 5 | **Trusted path and returns** | `tests/trusted-path-proof` and `tests/prism-app-proof` pass on macOS, Windows, Linux (X11 and Wayland), iOS, and Android, and the trusted-path proof on the three browsers. |
+
+## 9. When a test fails
+
+1. Verify whether the test expectation itself is right; if not, explain why and fix the test.
+2. If the test is right, fix the defect in the owning module.
+3. Never widen an allowlist, extend a timeout, or add a retry to paper over a failure.
+4. Pair every fix with a regression test at the lowest layer that fails without the fix.

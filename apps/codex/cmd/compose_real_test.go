@@ -24,6 +24,7 @@ import (
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/release"
+	"github.com/cyfr/codex/internal/repotest"
 	"github.com/cyfr/codex/internal/version"
 	"gopkg.in/yaml.v3"
 )
@@ -61,10 +62,7 @@ func TestComposeTestsAreTheOnesCIRequires(t *testing.T) {
 	slices.Sort(calling)
 	calling = slices.Compact(calling)
 
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", "codex-ci.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := repotest.File(t, ".github/workflows/codex-ci.yml")
 	var workflow struct {
 		Jobs map[string]struct {
 			Steps []struct {
@@ -124,8 +122,9 @@ func TestRestoreProcessHelper(t *testing.T) {
 }
 
 // A legitimate snapshot can hold a compose file that gives CYFR no bar
-// (barless), which the update's own file does only after the snapshot. Kill restore at its read of the
-// snapshot's configuration, before it can validate and reject that config.
+// (barless), which the update's own file does only after the snapshot. Kill
+// restore at its read of the snapshot's configuration, before it can validate
+// and reject that config.
 // The compose file in place must still carry the durable bar to boot: the
 // snapshot's, which does not, is staged beside it and never in place.
 func TestRestoreKilledAtItsConfigurationReadLeavesComposeBarred(t *testing.T) {

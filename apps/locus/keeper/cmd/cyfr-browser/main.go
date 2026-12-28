@@ -19,7 +19,7 @@
 // tests pass.
 //
 // The framing and its messages are defined in
-// tests/fixtures/browser_frames.json (its "comment"). The driver puts its
+// contracts/vectors/browser_frames.json (its "comment"). The driver puts its
 // terminal in raw mode, so frames pass both ways byte for byte, and writes
 // nothing to its output but frames. It says `hello` once Chrome answers,
 // or `hello` with an error and exits 1 when the screen or Chrome cannot

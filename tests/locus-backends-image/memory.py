@@ -3,12 +3,12 @@
 # Copyright 2026 CYFR Works Inc.
 """Every program's process in the backends image is held to its memory bound, alone.
 
-Run as docker-compose.yml's locus-backends service, driven only by requests
+Run as docker-compose.yml's locus service, driven only by requests
 signed as CYFR signs them (harness.py). The keeper bounds every session at
-half of the pool's work, never under a session's least bound
-(Prima.LocusPool); the suite makes the work twice that least on this machine
-(`WORK`, through the reserve compose reads), so a session's bound is its
-least, and no setting names a bound:
+half of the pool's work, never under a session's least bound; the suite
+makes the work twice that least on this machine (`WORK`, through the reserve
+compose reads), so a session's bound is its least, and no setting names a
+bound:
 
 - Every session's process runs in a cgroup of its own whose memory.max is
   that bound, inside the pool's rest.
@@ -29,7 +29,7 @@ athanor then waits the room's wait and is refused `capacity` with `held`:
 its own athanor's holder by its row, the other's only in `others_bytes`,
 no name of it anywhere in the answer. Once the first athanor's holder is
 released, its next start is served. Meanwhile the backends role's report
-on the pool wire (Prima.LocusPool) holds a program's or a terminal's
+on the pool wire holds a program's or a terminal's
 counters alone, each once: each holder under its athanor and row, holding
 what it holds, its time measured; a request signed with the runtime's or
 the builds' pool key, derived from the same key, is refused.
@@ -40,8 +40,8 @@ And the service's own memory has a bound, in a service started afresh:
   the group it runs in (the keeper's, `keeper`) peaks at its idle figure.
   Then all but one write 8 MiB of lines each that nobody reads, while one
   is read as it comes. The group's peak stays within its idle peak and the
-  allowance `allowance/1` computes from the figures the Go role has, as
-  harness.py reads them (`Prima.LocusRoles`, `Prima.LocusBackends`): what
+  allowance `allowance()` computes from the figures the Go role has, as
+  harness.py reads them: what
   its counts let it hold and the one keeper frame each session's spawn is
   read by at a time, which Go's collector may let grow to GO_HEAP_GROWTH
   times before it collects, that much again of freed heap not yet given
@@ -87,10 +87,10 @@ BOUND = imagesuite.cap_bytes("program", WORK)
 HOG, SIBLING = owner_of("hog"), owner_of("sibling")
 
 MIB = 1024 * 1024
-# The backends role's own memory and the figures every role shares
-# (Prima.LocusRoles): what the service keeps unread over every session and
+# The backends role's own memory and the figures every role shares, by the
+# role table: what the service keeps unread over every session and
 # answers at once, and what each spawn holds beside them; and the most one
-# session keeps unread (Prima.LocusBackends.max_buffer_bytes/0).
+# session keeps unread, by the wire's bounds.
 MEMORY, SHARED = ROLE["memory"], RELEASE["memory"]
 UNREAD_BOUND = MEMORY["unread"]
 ANSWERING_BOUND = MEMORY["answering"]
@@ -116,7 +116,7 @@ FLOOD_TEXT = 992
 FLOOD_LINES = 8192
 LINE_CHARGE = FLOOD_TEXT + 32
 # The most sessions the service runs at once: its pool's uids. An owner
-# holds at most 16 (Prima.LocusBackends.max_sessions/0), so two hold them.
+# holds at most 16 (the wire's max_sessions), so two hold them.
 SESSIONS = POOL_LAST - POOL_FIRST + 1
 FLOODED = [owner_of("flood-a"), owner_of("flood-b")]
 ROUND = 64
@@ -139,7 +139,7 @@ def held(spawns):
 def allowance(spawns):
     """What the flood may raise the service's group by, over its idle peak, with `spawns` sessions open.
 
-    What the role holds (`held/1`), which its heap may grow to
+    What the role holds (`held()`), which its heap may grow to
     GO_HEAP_GROWTH times before a collection; as much again of freed heap,
     the lines the flood drops and answers, not yet given back by Go's
     scavenger; the kernel's queue of each spawn's relay; and BACKENDS_SLACK,

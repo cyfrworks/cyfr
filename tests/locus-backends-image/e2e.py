@@ -21,43 +21,31 @@ MCP client speaking JSON-RPC over a session's lines as CYFR's does:
   initializes the program afresh under a new process.
 - A released owner runs nothing, and an open for it is `unknown_owner`.
 
-Then driven by `cyfr` itself: docker-compose.yml's cyfr service, from the
-app image (CYFR_IMAGE, `cyfr:push` as the workflow builds it), beside the
-same locus service, both with every setting compose gives them.
-A person signed in on the server (tests/release-boot/fixture.exs) has a
-canary credential, a random token, in the vault under a name this suite
-owns, seeded by the release's fixture (`vault`), defines an mcp program
-whose probe program reads it from the vault, under the confirmation of its
-whole definition the person's own device gives (the fixture's `confirmed`),
-and calls the program's tools as the console calls them (`/mcp`
-dispatches declared tools only); cyfr's MCP client drives the program over
-the session routes:
+Then driven by CYFR itself: docker-compose.yml's cyfrd and teller, from the
+home's image (CYFR_IMAGE), beside the same locus service, each with every
+setting compose gives it. The home is set up through its own routes
+(e2e.mjs) by a person whose account a directory stand-in on this machine
+holds (tests/registry-stand-in), so nothing of the run reaches cyfr.run.
+They keep a canary credential, a random token, in the vault under a name
+this suite owns, define a program whose probe reads it from there and a
+server of tools at that program, each under the confirmation their passkey
+gives, and call the program's tools:
 
-- entering a credential is a sensitive change: `vault.create` on the
-  console, typing the canary, answers the consent signal
-  `confirmation_required` and enters nothing; the scans below cover what
-  it typed;
-- the person's own MCP client reads the program's definition over `/mcp`
-  under the API key they made (the fixture's `key`), and it carries no
-  canary;
-- the probe's environment holds the canary; every answer the person sees
-  carries it masked;
-- a session cyfr opened that no line used within the idle period
-  (CYFR_LOCUS_BACKENDS_IDLE_MS, set short here) is ended, its process gone,
-  and the person's next call is answered all the same: cyfr opens the
-  session again and initializes the program afresh under a new process;
-- after that round trip the canary appears in no call row
-  (`call_logs`), no decision row (`decision_logs`, `policy_logs`) and
-  neither container's log;
-- the controller (`cyfr`) is killed while the service holds its owner: a
-  session message signed under that owner is still served until the
-  owner's lease runs out, and within the lease
-  (CYFR_LOCUS_BACKENDS_LEASE_MS, set short here) the service releases it —
-  no process of its program is left — and serves nothing under it again: an
-  open is refused `lapsed`, or `unknown_owner` once the service has
-  forgotten the owner, and still refused a lease later.
+- putting a credential in the vault without a confirmation is refused
+  `confirmation_required`, the canary in no part of the refusal;
+- the program's tools are listed, and the probe's environment holds the
+  canary; every answer the person sees carries it masked, a tool's error and
+  a command's output among them, and a literal variable is not masked;
+- after that round trip the canary is in no table of the home's file, where
+  the program's own name is found, and in no log of Locus's, cyfrd's or the
+  teller's;
+- the controller (cyfrd) is killed while the service holds its owner: a
+  session message signed under that owner is still served until the owner's
+  lease runs out (LEASE_MS), and then the service releases it, no process of
+  its program left, and serves nothing under it again: an open is refused
+  `lapsed`, or `unknown_owner` once the service has forgotten the owner.
 
-Prerequisites: harness.py's, and the app image. Usage: tests/locus-backends-image/e2e.py IMAGE
+Prerequisites: harness.py's, node, and the home's image. Usage: tests/locus-backends-image/e2e.py IMAGE
 """
 
 import base64
@@ -81,7 +69,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
-    ENDPOINT_ADDRESS, HERE, HOST_API_ADDRESS, MCP_VERSION, POOL_FIRST, POOL_LAST, PORT, PROBE, ROOT, ROUTES,
+    ENDPOINT_ADDRESS, HERE, HOST_API_ADDRESS, POOL_FIRST, POOL_LAST, PORT, PROBE, ROOT, ROUTES,
     RUNTIME_PORT, SERVICE, STATUSES, VERSION, Controller, Stack, eventually, expect, backend_environ, owner_of,
     post, probe, require_docker, run, wire_json,
 )
@@ -92,19 +80,12 @@ LITERAL = "debug-literal-kept"
 IDLE_MS = 3_000
 OWNER = owner_of("e2e")
 
-# The idle period cyfr asks the service for: short, so an idle session
-# ends within the suite's patience (V1).
-CYFR_IDLE_MS = 4_000
-
-# The app image the second half runs, as the workflow's job builds it.
-CYFR_IMAGE = os.environ.get("CYFR_IMAGE") or (os.environ.get("CYFRD_IMAGE", "cyfrd:ci") if imagesuite.is_v2() else "cyfr:push")
-# The lease cyfr asks for each owner (V1), and V2's fixed 30 s lease
-# (crates/opus/src/programs/environment.rs LEASE_MS).
-LEASE_MS = 6_000
-V2_LEASE_MS = 30_000
+# The home's image, which the second half runs.
+CYFR_IMAGE = os.environ.get("CYFR_IMAGE", "cyfr:ci")
+# The lease cyfrd asks for each owner (crates/opus/src/programs/environment.rs).
+LEASE_MS = 30_000
 CYFR_PORT = 4000
-FIXTURE = os.path.join(ROOT, "tests", "release-boot", "fixture.exs")
-V2_HELPER = os.path.join(HERE, "e2e_v2.mjs")
+HELPER = os.path.join(HERE, "e2e.mjs")
 STANDIN = os.path.join(ROOT, "tests", "registry-stand-in", "standin.py")
 
 
@@ -215,338 +196,15 @@ def scripted_controller(image):
         stack.down()
 
 
-# ————— cyfr as the controller —————
+# ————— cyfrd as the controller —————
 
-# Layered over docker-compose.yml and compose.backends.yml: the cyfr
-# service keeps every setting compose gives it but its image, a loopback
-# port of the system's choosing, a volume of this run's own for its data
-# (so nothing lands in the checkout) and the backends lease this suite
-# waits out. Written here, beside the project's .env, per run.
-CYFR_OVERRIDE = f"""
-services:
-  cyfr:
-    image: ${{CYFR_IMAGE:?set CYFR_IMAGE}}
-    container_name: !reset null
-    pull_policy: never
-    ports: !override
-      - "127.0.0.1::{CYFR_PORT}"
-    volumes: !override
-      - cyfr-data:/app/data
-    environment:
-      - CYFR_LOCUS_BACKENDS_LEASE_MS={LEASE_MS}
-      - CYFR_LOCUS_BACKENDS_IDLE_MS={CYFR_IDLE_MS}
-volumes:
-  cyfr-data: {{}}
-"""
-
-
-class CyfrStack(Stack):
-    """Locus serving its backends role as the Stack runs it, and cyfr beside it as its controller."""
-
-    def __init__(self, image, cyfr_image):
-        super().__init__("locus-backends-cyfr", image)
-        self.cyfr_image = cyfr_image
-        self.override = os.path.join(self.project_dir, "compose.cyfr.yml")
-        with open(self.override, "w", encoding="utf-8") as handle:
-            handle.write(CYFR_OVERRIDE)
-        # The deployment file `cyfr up` writes, minted for this run: cyfr
-        # reads it (env_file), and compose hands the backends key to
-        # Locus from it as well as from the Stack's environment.
-        # A registry, its OCI host and a directory at an address this
-        # deployment's egress refuses (loopback, which no private egress
-        # target lists), so nothing of the run reaches cyfr.run: the
-        # fixture's people are cached here alone and have no name
-        # (tests/release-boot/fixture.exs `person`).
-        with open(os.path.join(self.project_dir, ".env"), "w", encoding="utf-8") as handle:
-            handle.write("\n".join([
-                "CYFR_BROWSER=none",
-                # The tunnel key's public half the first run mints, which names
-                # cyfr's private address; any 32 bytes are an X25519 key.
-                f"CYFR_LINK_PUBLIC={secrets.token_hex(32)}",
-                f"CYFR_SECRET_KEY_BASE={secrets.token_urlsafe(48)}",
-                # The keyring the first run mints: one key of 32 random bytes.
-                "CYFR_CRYPTO_KEYRING=" + json.dumps(
-                    {"primary": "k1", "keys": {"k1": base64.b64encode(secrets.token_bytes(32)).decode()}},
-                    separators=(",", ":"),
-                ),
-                # The CYFR's id the first run mints: 10 random bytes in
-                # lowercase base32, which the server's boot requires.
-                "CYFR_INSTANCE_ID=" + base64.b32encode(secrets.token_bytes(10)).decode().lower(),
-                f"CYFR_LOCUS_BACKENDS_KEY={self.key.hex()}",
-                f"CYFR_LOCUS_RUNTIME_ROOT={secrets.token_hex(32)}",
-                "CYFR_LOCUS_BUILDS_KEY=",
-                "CYFR_CORS_ALLOWED_ORIGINS=",
-                "CYFR_REGISTRY_URL=127.0.0.1:9",
-                "CYFR_OCI_REGISTRY_URL=127.0.0.1:9",
-                "CYFR_DIRECTORY_URL=http://127.0.0.1:9",
-                "",
-            ]))
-        self.cyfr = None
-        self.cyfr_base = None
-
-    def env(self, **extra):
-        return super().env(CYFR_IMAGE=self.cyfr_image, **extra)
-
-    def compose(self, *args, check=True, env=None):
-        files = [os.path.join(ROOT, "docker-compose.yml"), os.path.join(HERE, "compose.backends.yml"),
-                 self.override]
-        return run(
-            "docker", "compose", "--project-name", self.project, "--project-directory", self.project_dir,
-            *[arg for file in files for arg in ("-f", file)], *args,
-            env=env or self.env(), check=check,
-        )
-
-    def up_both(self):
-        self.up()
-        self.compose("up", "--detach", "--no-build", "--no-deps", "cyfr")
-        self.cyfr = self.compose("ps", "--quiet", "cyfr").stdout.strip()
-        expect(self.cyfr, "compose started the cyfr container")
-        address = self.compose("port", "cyfr", str(CYFR_PORT)).stdout.strip().splitlines()[0]
-        self.cyfr_base = f"http://{address}"
-        eventually(lambda: http_status(self.cyfr_base + "/api/health/ready") == 200,
-                   "cyfr to answer /api/health/ready", timeout_s=180)
-
-    def cyfr_logs(self):
-        return imagesuite.read_output(self.compose("logs", "--no-color", "cyfr", check=False), "the cyfr app's log")
-
-    def rpc(self, expression):
-        """Evaluates `expression` in the running cyfr release (`bin/cyfr rpc`) and answers its output."""
-        result = run("docker", "exec", "-u", "app", self.cyfr, "/app/bin/cyfr", "rpc", expression, check=False)
-        expect(result.returncode == 0, "the release answers an rpc", result.stdout + result.stderr)
-        return result.stdout
-
-    def fixture(self, *args):
-        """One command of tests/release-boot/fixture.exs, evaluated inside cyfr: its JSON answer."""
-        quoted = ", ".join(json.dumps(arg) for arg in args)
-        out = self.rpc(f'{{answer, _}} = Code.eval_file("/tmp/fixture.exs"); IO.puts(answer.([{quoted}]))')
-        line = [x for x in out.splitlines() if x.startswith("FIXTURE=")]
-        expect(line, f"the fixture answers {args[0]}", out)
-        return json.loads(line[-1][len("FIXTURE="):])
-
-    def down(self):
-        if os.environ.get("CI"):
-            print(self._scrub(self.cyfr_logs()))
-        super().down()
-
-
-def http_status(url, host=None):
-    try:
-        headers = {"host": host} if host else {}
-        req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=3) as response:
-            return response.status
-    except urllib.error.HTTPError as error:
-        return error.code
-    except OSError:
-        return None
-
-
-class Person:
-    """A person's MCP client, as the CLI speaks /mcp: stateless, their API key as its bearer, the routing headers."""
-
-    def __init__(self, base, key):
-        self.base, self.key, self.id = base, key, 0
-
-    def call(self, tool, arguments):
-        self.id += 1
-        body = json.dumps({
-            "jsonrpc": "2.0", "id": self.id, "method": "tools/call",
-            "params": {"name": tool, "arguments": arguments, "_meta": {
-                "io.modelcontextprotocol/protocolVersion": MCP_VERSION,
-                "io.modelcontextprotocol/clientInfo": {"name": "locus-backends-e2e", "version": "0"},
-                "io.modelcontextprotocol/clientCapabilities": {},
-            }},
-        }).encode()
-        request = urllib.request.Request(self.base + "/mcp", data=body, method="POST", headers={
-            "authorization": f"Bearer {self.key}", "content-type": "application/json",
-            "accept": "application/json, text/event-stream", "mcp-protocol-version": MCP_VERSION,
-            "mcp-method": "tools/call", "mcp-name": tool,
-        })
-        try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                return response.status, json.loads(response.read())
-        except urllib.error.HTTPError as error:
-            return error.code, json.loads(error.read() or b"null")
-
-    def tool(self, tool, arguments):
-        """A tool's answer, parsed; the suite fails on a refusal."""
-        status, answer = self.call(tool, arguments)
-        result = (answer or {}).get("result") if isinstance(answer, dict) else None
-        if status != 200 or not result or result.get("isError"):
-            sys.exit(f"FAIL: {tool} {arguments.get('action', '')}: {status} {json.dumps(answer)[:3000]}")
-        text = result["content"][0]["text"]
-        try:
-            return json.loads(text)
-        except ValueError:
-            return text
-
-
-def cyfr_controller(image):
-    canary = f"canary-{secrets.token_hex(24)}"
-    entry = f"e2e-canary-{secrets.token_hex(4)}"
-    stack = CyfrStack(image, CYFR_IMAGE)
-    stack.redact_in_logs(canary)
-    try:
-        stack.up_both()
-        run("docker", "cp", FIXTURE, f"{stack.cyfr}:/tmp/fixture.exs")
-        signed_in = stack.fixture("person", "locus-backends-e2e")
-        expect(signed_in["athanor_id"], "a person is signed in on cyfr, in an athanor of their own", signed_in)
-        made = stack.fixture("key", signed_in["token"], "locus-backends-e2e")
-        expect(str(made.get("key", "")).startswith("cyfr_"), "the person makes an API key for their MCP client",
-               {"name": made.get("name")})
-        person = Person(stack.cyfr_base, made["key"])
-
-        # A proxied tool is `<row>:<tool>`, which the console calls for
-        # the person through the gate (/mcp dispatches declared tools only);
-        # the server opted into that plane with `console`.
-        def console(tool, arguments):
-            return stack.fixture("console", signed_in["token"], tool, json.dumps(arguments))
-
-        # Entering a credential needs a fresh confirmation, which the
-        # console's call alone cannot give: the request is held as a pending
-        # confirmation and answered with the consent signal. It types the
-        # canary itself, so the scans below (the call-log and decision
-        # rows, and both containers' logs) also show that a typed credential
-        # held for confirmation is kept nowhere.
-        held = console("vault.create", {"name": entry, "kind": "api_key",
-                                 "fields": {"api_key": canary}, "destination": {"hosts": ["fixture.test"]}})
-        expect("confirmation_required" in str(held.get("error", "")) and "vault.create" in str(held.get("error", ""))
-               and canary not in json.dumps(held),
-               "vault.create on the console alone is held for the person's confirmation", held)
-        seeded = stack.fixture("vault", signed_in["token"], entry, "api_key", canary)
-        expect(seeded.get("name") == entry, "the release's fixture seeds the canary's entry", seeded)
-        # Adding a program asks the confirmation of its whole definition
-        # (`program_definition`), which the person's own device gives.
-        created = stack.fixture("confirmed", signed_in["token"], "programs.create", json.dumps({
-            "name": "e2e-probe", "config": {
-                "talk": "mcp",
-                "console": True,
-                "command": "node /probe/probe-backend.mjs",
-                "env": {"PROBE_SECRET": f"vault:{entry}", "LOG_LEVEL": LITERAL},
-            }}))
-        print(f"created: {json.dumps(created)[:400]}", flush=True)
-        expect("ok" in created, "the person adds the program under their device's confirmation", created)
-
-        echoed = console("e2e-probe:echo_env", {"name": "PROBE_SECRET", "stderr": True})
-        expect("ok" in echoed and canary not in text_of(echoed) and "[REDACTED]" in text_of(echoed),
-               "the person sees the canary masked in the tool's answer", echoed)
-
-        # The program runs on the service in the session cyfr opened.
-        # A space's processes are its waiter, its init and the program, which
-        # its command line names.
-        def programs():
-            return [p for p in stack.pool_processes() if p["cmd"].strip() == PROBE]
-        processes = eventually(programs, "cyfr's session to run its program", timeout_s=60)
-        environ = backend_environ(stack, processes[0]["pid"], processes[0]["uids"][0])
-        expect(f"PROBE_SECRET={canary}" in environ,
-               "the canary reaches the program's environment from the vault, through cyfr's seal")
-
-        # Idle: the session cyfr opened ends when no line uses it, and the
-        # person's next call wakes it: cyfr opens it again and initializes
-        # the program afresh.
-        eventually(lambda: not stack.pool_processes(), "cyfr's session to end idle",
-                   timeout_s=CYFR_IDLE_MS / 1000 + 20)
-        woken = console("e2e-probe:whoami", {})
-        expect("ok" in woken and canary not in text_of(woken), "the next call through cyfr is answered after the idle "
-               "end", woken)
-        # No process of the pool ran once the session ended idle, so the
-        # program that runs now is a new process.
-        eventually(programs, "cyfr woke the program under a new process", timeout_s=60)
-        failed = console("e2e-probe:fail", {"name": "PROBE_SECRET"})
-        expect("[REDACTED]" in text_of(failed) and canary not in text_of(failed),
-               "a tool's error through cyfr carries the masked value and no canary", failed)
-        ran = console("e2e-probe:run", {"argv": ["/bin/sh", "-c", 'echo "$PROBE_SECRET"; echo "$PROBE_SECRET" >&2']})
-        expect("ok" in ran and canary not in text_of(ran), "a command's output through cyfr carries no canary", ran)
-        # And the person's own client over /mcp: the program's definition, read back.
-        got = person.tool("programs", {"action": "get", "name": "e2e-probe"})
-        expect(canary not in text_of(got), "the program's definition over /mcp carries no canary", got)
-
-        time.sleep(1)
-        rows = stack.rpc(
-            '[instance] = Cyfr.Instances.open_instances(); '
-            'Arca.Instance.bind(instance, fn -> '
-            'for t <- ~w(call_logs decision_logs policy_logs) do '
-            '%{rows: rows} = Arca.Repo.query!("SELECT * FROM #{t}"); '
-            'IO.puts("TABLE #{t} #{length(rows)} " <> inspect(rows, limit: :infinity, printable_limit: :infinity)) '
-            'end '
-            'end)')
-        counts = {line.split()[1]: int(line.split()[2]) for line in rows.splitlines() if line.startswith("TABLE ")}
-        expect(counts.get("call_logs", 0) > 0 and counts.get("decision_logs", 0) > 0,
-               "the round trip wrote call and decision rows", counts)
-        expect(canary not in rows, "the canary is in no call row and no decision row", counts)
-        expect(canary not in stack.logs(), "the canary is not in Locus's log")
-        expect(canary not in stack.cyfr_logs(), "the canary is not in cyfr's log")
-
-        # The owner as the service holds it (its athanor named under its
-        # CYFR, as cyfr sends it, at the boot's generation, which the box
-        # holds every owner at), read before the controller dies.
-        server = json.loads([x for x in stack.rpc(
-            '[instance] = Cyfr.Instances.open_instances(); '
-            '%{rows: [[id, athanor, epoch]]} = Arca.Instance.bind(instance, fn -> Arca.Repo.query!('
-            '"SELECT id, athanor_id, epoch FROM programs WHERE name = \'e2e-probe\'") end); '
-            'g = Cyfr.HostState.generation(); '
-            'IO.puts("OWNER=" <> Jason.encode!(%{server: id, athanor: Prima.Instance.Wire.encode(instance, athanor), '
-            'e: epoch, g: g}))'
-        ).splitlines() if x.startswith("OWNER=")][-1][len("OWNER="):])
-        owner = {"athanor": server["athanor"], "server": server["server"], "e": server["e"]}
-        _status, _health, boot = post(stack.base + ROUTES["health"], {"content-type": "application/json"},
-                                      wire_json({"version": VERSION}))
-        controller = Controller(stack.base, stack.key, generation=server["g"])
-        controller.boot = boot
-
-        # A row is one program, which cyfr names `program` on the wire
-        # (`Opus.Programs.Definition.program_name/0`).
-        def served():
-            return controller.open(owner, "program", key=f"e2e-{secrets.token_hex(4)}")
-
-        status, answer = served()
-        expect(status == 200 and answer["resumed"] is False,
-               "an open signed under cyfr's owner is served while cyfr holds it", answer)
-
-        # The controller dies with its owner held.
-        killed_at = time.monotonic()
-        run("docker", "kill", stack.cyfr)
-        status, answer = served()
-        expect(status == 200, "the dead controller's owner is still served inside its lease", answer)
-
-        # Released is the service's word, never an emptied pool: the open just
-        # served ends at cyfr's idle period (CYFR_IDLE_MS), which can come
-        # before the lease runs out. The test's controller asks the status
-        # above every sequence the dead controller used.
-        controller.seq = 10**12
-
-        def released():
-            report = controller.report(owner)
-            return report is None or report["state"] == "draining"
-
-        eventually(released, "the service to release the dead controller's owner",
-                   timeout_s=LEASE_MS / 1000 + 10)
-        released_after = time.monotonic() - killed_at
-        eventually(lambda: not stack.pool_processes(), "no process of the released owner left", timeout_s=10)
-        # The lease runs from the last renewal, before the kill; the
-        # service's sweep ticks every second and retires the backend after.
-        expect(released_after <= LEASE_MS / 1000 + 3,
-               f"the owner is released once its lease runs out ({released_after:.1f}s after the kill, lease "
-               f"{LEASE_MS / 1000:.0f}s, bound {LEASE_MS / 1000 + 3:.0f}s)")
-        # Refused as the lease's lapse, or once the service has forgotten
-        # the owner, as an owner it does not know: either way, not served.
-        status, answer = served()
-        expect(isinstance(answer, dict) and answer.get("error") in ("lapsed", "unknown_owner")
-               and status == STATUSES[answer["error"]] and answer == {"version": VERSION, "error": answer["error"]},
-               "nothing is served under the dead controller's owner once released", answer)
-        time.sleep(LEASE_MS / 1000)
-        status, answer = served()
-        expect(isinstance(answer, dict) and answer.get("error") in ("lapsed", "unknown_owner")
-               and status == STATUSES[answer["error"]] and answer == {"version": VERSION, "error": answer["error"]},
-               "nor a lease later", answer)
-        expect(canary not in stack.logs(), "the canary is not in Locus's log after the release")
-    finally:
-        stack.down()
-
-
-# ————— cyfrd (V2) as the controller —————
-
-V2_CYFRD_OVERRIDE = f"""
+# Layered over docker-compose.yml and compose.backends.yml: cyfrd and the
+# teller keep every setting compose gives them, and cyfrd also answers on a
+# loopback port of the system's choosing, stays down once it is killed and
+# finds the directory stand-in, on this machine, by its name. The stand-in
+# for CYFR has cyfrd's addresses, so it never starts beside it. Written here,
+# into the project's directory, per run.
+CYFRD_OVERRIDE = f"""
 services:
   cyfrd:
     pull_policy: never
@@ -560,6 +218,18 @@ services:
   cyfr-stand-in:
     profiles: ["never"]
 """
+
+
+def http_status(url, host=None):
+    try:
+        headers = {"host": host} if host else {}
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=3) as response:
+            return response.status
+    except urllib.error.HTTPError as error:
+        return error.code
+    except OSError:
+        return None
 
 
 def pick_port(bind_addr):
@@ -615,7 +285,7 @@ def start_loopback_relay(target_host, target_port):
 
 
 class CyfrdStack(Stack):
-    """V2 deploy/v2/docker-compose.yml running teller, locus-guard, locus and cyfrd beside a local directory stand-in."""
+    """docker-compose.yml running teller, locus-guard, locus and cyfrd beside a local directory stand-in."""
 
     def __init__(self, image, cyfrd_image):
         super().__init__("locus-backends-cyfrd", image)
@@ -631,9 +301,9 @@ class CyfrdStack(Stack):
         self.cyfrd_port = None
         self.override = os.path.join(self.project_dir, "compose.cyfrd.yml")
         with open(self.override, "w", encoding="utf-8") as handle:
-            handle.write(V2_CYFRD_OVERRIDE)
+            handle.write(CYFRD_OVERRIDE)
 
-        # Prepare data/{home,teller,run} with V2's exact uids and modes using the Locus image.
+        # Make data/{home,teller,run} with their owners and modes (scripts/prepare-home.sh), by the Locus image.
         self.data_dir = os.path.join(self.project_dir, "data")
         os.makedirs(self.data_dir, mode=0o755)
         self.runtime_secret = secrets.token_bytes(32)
@@ -650,14 +320,14 @@ class CyfrdStack(Stack):
                     "hosts": ["localhost", "127.0.0.1"],
                 },
             },
-            "trusted_proxies": [f"{imagesuite.v2_net()}.129"],
+            "trusted_proxies": [f"{imagesuite.network()}.129"],
             "prism": "/usr/share/cyfr/prism",
             "seed": "/usr/share/cyfr/seed",
             SERVICE: {
                 "worker": f"http://{SERVICE}:{RUNTIME_PORT}",
                 "service": "wrk_locus",
-                "host_api": f"http://{HOST_API_ADDRESS}:4300",
-                "host_bind": f"{HOST_API_ADDRESS}:4300",
+                "host_api": f"http://{HOST_API_ADDRESS}:{imagesuite.HOST_API_PORT}",
+                "host_bind": f"{HOST_API_ADDRESS}:{imagesuite.HOST_API_PORT}",
                 "secret": self.runtime_secret.hex(),
                 "backends": {
                     "url": f"http://{SERVICE}:{PORT}",
@@ -681,13 +351,13 @@ class CyfrdStack(Stack):
              "chmod 0711 /data\n"],
             input=json.dumps(home_desc), text=True, capture_output=True, check=False,
         )
-        expect(prep.returncode == 0, "prepared V2 data folders for cyfrd and teller", prep.stdout + prep.stderr)
+        expect(prep.returncode == 0, "the data folders of cyfrd and the teller are made", prep.stdout + prep.stderr)
 
     def env(self, **extra):
         return super().env(CYFRD_IMAGE=self.cyfrd_image, GATEWAY=self.gateway, **extra)
 
     def compose(self, *args, check=True, env=None):
-        files = [self.base_compose(), os.path.join(HERE, "compose.backends.yml"), self.override]
+        files = [self.base_compose, os.path.join(HERE, "compose.backends.yml"), self.override]
         return run(
             "docker", "compose", "--project-name", self.project, "--project-directory", self.project_dir,
             *[arg for file in files for arg in ("-f", file)], *args,
@@ -789,7 +459,7 @@ class CyfrdStack(Stack):
                 f"chown -R {os.getuid()}:{os.getgid()} /work/data && rm -rf /work/data",
                 check=False,
             )
-            expect(reclaim.returncode == 0, "reclaimed V2 data directory after compose down",
+            expect(reclaim.returncode == 0, "the data folder is taken back after compose down",
                    reclaim.stdout + reclaim.stderr)
 
     def down(self):
@@ -816,12 +486,12 @@ class CyfrdStack(Stack):
         super().down()
 
 
-def run_v2_helper(payload, masked=()):
+def run_helper(payload, masked=()):
     done = subprocess.run(
-        ["node", V2_HELPER],
+        ["node", HELPER],
         input=json.dumps(payload), text=True, capture_output=True, check=False, timeout=120,
     )
-    expect(done.returncode == 0, f"V2 helper ({payload['action']}) succeeded",
+    expect(done.returncode == 0, f"the person's half ({payload['action']}) succeeded",
            redact_diagnostics(done.stdout + done.stderr, *masked))
     return json.loads(done.stdout)
 
@@ -837,7 +507,7 @@ def cyfrd_controller(image):
         accounts_file = os.path.join(stack.project_dir, "accounts.json")
         origin = f"http://localhost:{stack.cyfrd_port}"
 
-        setup = run_v2_helper({
+        setup = run_helper({
             "action": "setup",
             "origin": origin,
             "at": stack.cyfrd_base,
@@ -868,7 +538,7 @@ def cyfrd_controller(image):
         expect(f"PROBE_SECRET={canary}" in environ,
                "the canary reaches the program's environment from the vault, through teller's seal")
 
-        calls = run_v2_helper({
+        calls = run_helper({
             "action": "calls",
             "origin": origin,
             "at": stack.cyfrd_base,
@@ -910,7 +580,7 @@ def cyfrd_controller(image):
         expect(status == 200 and answer["resumed"] is False,
                "an open signed under cyfrd's owner is served while cyfrd holds it", answer)
 
-        # The controller dies with its owner held; wait out V2's real 30 s lease
+        # The controller dies with its owner held; wait out its lease of 30 s
         # (cyfrd renews every LEASE_MS / 3 = 10 s, so at least ~20 s remain at kill).
         killed_at = time.monotonic()
         run("docker", "kill", stack.cyfrd)
@@ -924,11 +594,11 @@ def cyfrd_controller(image):
             return report is None or report["state"] == "draining"
 
         eventually(released, "the service to release the dead controller's owner",
-                   timeout_s=V2_LEASE_MS / 1000 + 15)
+                   timeout_s=LEASE_MS / 1000 + 15)
         released_after = time.monotonic() - killed_at
         eventually(lambda: not stack.pool_processes(), "no process of the released owner left", timeout_s=15)
-        min_lease_s = V2_LEASE_MS / 1000 / 2
-        max_lease_s = V2_LEASE_MS / 1000 + 5
+        min_lease_s = LEASE_MS / 1000 / 2
+        max_lease_s = LEASE_MS / 1000 + 5
         expect(min_lease_s <= released_after <= max_lease_s,
                f"the owner stays held through its lease and releases once the 30s lease runs out "
                f"({released_after:.1f}s after kill, expected [{min_lease_s:.0f}s, {max_lease_s:.0f}s])")
@@ -947,12 +617,9 @@ def main():
     require_docker()
     image = run("docker", "image", "inspect", "--format", "{{.Id}}", CYFR_IMAGE, check=False)
     if image.returncode != 0:
-        sys.exit(f"FAIL: the app image {CYFR_IMAGE} is not on this host (build it, or set CYFR_IMAGE)")
+        sys.exit(f"FAIL: the home's image {CYFR_IMAGE} is not on this host (build it, or set CYFR_IMAGE)")
     scripted_controller(sys.argv[1])
-    if imagesuite.is_v2():
-        cyfrd_controller(sys.argv[1])
-    else:
-        cyfr_controller(sys.argv[1])
+    cyfrd_controller(sys.argv[1])
 
 
 if __name__ == "__main__":

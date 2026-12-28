@@ -3,27 +3,25 @@
 # Copyright 2026 CYFR Works Inc.
 """The builds role's service sits outside the pool's work, and its own memory is bounded by its count.
 
-Every build runs in a cgroup of its own, bounded at a build's bound, which
-the keeper sets on every build (Prima.LocusPool; tests/builder-image/memory.py
-proves that bound), inside the builds role's group in the pool's work,
-`work/rest/builds`, under rest's bound, which the keeper writes from the
-machine's memory (Prima.LocusPool). What is not a build runs in the role's
-leaf, `service/builds`, outside work: the role's process, cyfr-locus's own
-`role builds`, and its builds' relays. No memory bound holds that leaf; what bounds it is
-what the service counts.
+Every build runs in a cgroup of its own, bounded at a build's bound, which the
+keeper sets on every build (tests/builder-image/memory.py proves that bound),
+inside the builds role's group in the pool's work, `work/rest/builds`, under
+rest's bound, which the keeper writes from the machine's memory. What is not a
+build runs in the role's leaf, `service/builds`, outside work: the role's
+process, cyfr-locus's own `role builds`, and its builds' relays. No memory
+bound holds that leaf; what bounds it is what the service counts.
 
 The service, cyfr-locus's own `role builds`, never holds a build's output
 whole: it reads the build's archive a relay frame at a time and hands each
-piece on as an output line before it takes the next, and what it holds of
-a build's output is asked of its count, whose bound is the role table's
-`answering` (`Prima.LocusRoles`, as stack.py reads it). So the largest
-result the wire allows (`Prima.BuilderProtocol.max_output_bytes/0`) raises
-the service's memory by no more than its allowance, `allowance/0`, made of
-the figures the Go role has: what its count lets it hold and the one
-keeper frame it reads at a time, which Go's collector may let grow to
-GO_HEAP_GROWTH times before it collects, a count's worth of freed heap not
-yet given back, the kernel's queues of the build's relay and of the
-answer's connection, and BUILDS_SLACK, measured.
+piece on as an output line before it takes the next, and what it holds of a
+build's output is asked of its count, whose bound is the role table's
+`answering`, as stack.py reads it. So the largest result the wire allows
+(locus_builds.json's `max_output_bytes`) raises the service's memory by no
+more than its allowance, `allowance()`, made of the figures the Go role has:
+what its count lets it hold and the one keeper frame it reads at a time, which
+Go's collector may let grow to GO_HEAP_GROWTH times before it collects, a
+count's worth of freed heap not yet given back, the kernel's queues of the
+build's relay and of the answer's connection, and BUILDS_SLACK, measured.
 This measures it, in one container, the kernel's own high-water marks read
 after each step:
 
@@ -37,7 +35,7 @@ every build answered its result intact, one largest result raised the
 `service/builds` leaf's peak over idle by no more than its allowance, each
 build's group stayed within its bound while coming close to it, and the
 kernel killed nothing for rest's bound. The concurrency is the setting
-given here, or its default in tests/fixtures/locus_settings.json, which
+given here, or its default in contracts/vectors/locus_settings.json, which
 the role reads, and the bound is the one the keeper sets on every build,
 so the shipped defaults are what is judged;
 settings named after the image are judged in their place, the service's
@@ -68,8 +66,8 @@ MIB = 1 << 20
 LARGEST = WIRE["bounds"]["max_output_bytes"] - 4096
 # How close to its bound a holding build must have come for the pair to count.
 CLOSE = 0.85
-# The builds role's own memory and the figures every role shares
-# (Prima.LocusRoles).
+# The builds role's own memory and the figures every role shares, by the role
+# table.
 MEMORY, SHARED = ROLE["memory"], RELEASE["memory"]
 # The role sets no GOGC and no memory limit, so under Go's default its heap
 # may grow to twice what is live before a collection.
@@ -83,7 +81,7 @@ GO_HEAP_GROWTH = 2
 # result whole rose 143.7 to 150.3 MB in three rounds, five times the line.
 # The readings are in the pull request that set it.
 BUILDS_SLACK = 0
-with open(os.path.join(ROOT, "tests", "fixtures", "locus_settings.json"), encoding="utf-8") as _settings:
+with open(os.path.join(ROOT, "contracts", "vectors", "locus_settings.json"), encoding="utf-8") as _settings:
     BUILDS_SETTINGS = json.load(_settings)["builds"]["variables"]
 # The settings docker-compose.yml interpolates, which the service never sees.
 COMPOSE_SETTINGS = {"LOCUS_BUILDS_CPU_LIMIT"}

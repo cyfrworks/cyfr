@@ -14,7 +14,7 @@ import (
 )
 
 // installedAppPath is where the CYFR installer puts the app for this
-// account (its per-user MSI, apps/codex/desktop/scripts/build.mjs): under
+// account (its per-user MSI): under
 // the account's local application folder as Windows answers it
 // (FOLDERID_LocalAppData), in the folder the package's name names. Windows
 // answers that folder from the account's profile folder as USERPROFILE

@@ -1,59 +1,77 @@
 ---
 name: "planner"
-description: "Plan a piece of work with the person: the questions that shape it, its tasks, a crew member's review, and the person's word to start"
+description: "Plan a piece of work with the person: the questions that shape it, its tasks, and the person's word to start"
 ---
 
 # Planner
 
-How to plan a piece of work with the person, as cards in its thread.
-Planning changes nothing but the cards: look, ask and write, and start
-the work only on the person's answer to the last card.
+How to plan a piece of work with the person, in its thread. Planning
+changes nothing: look, ask and write, and start the work only on the
+person's answer.
 
 ## Steps
 
 1. Look before you ask: what exists, what it does and how it stands
    (below). Be specific: exact names, versions, fields.
-2. Ask the person the questions that shape the work, each a card that
-   asks, with your recommendation in its text:
-   `card(action: "put", cards: [...])`, each card with `asks` `one` or
-   `many` and its `choices`, or with `asks` `words` and no `choices`. A
-   list of open decisions is one
-   question card for each decision inside one group card, made by one
-   call: the group first, under an `as` name, and each question naming
-   it in `inside`. The person answers each on its own, in any order.
-3. Write the tasks as cards: what each is, why, and how to tell it is
-   done, ordered by `after`, with a group around the ones that belong
-   together. Order them by impact and effort, and where several
-   approaches exist, say the trade-offs in the card's text.
-4. Hand the tasks to a crew member to review:
-   `crew(action: "ask", member: "...", task: "...", card: "...")`, the
-   job on the group card. The member is handed the group's title and
-   text and none of the cards inside it, and reads no card itself, so
-   write each task and how to tell it is done in `task`. Change the cards
-   as the review finds.
-5. Ask the person with a card whether to start, and start nothing
-   before the answer.
+2. Ask the person the questions that shape the work, each with your
+   recommendation. Each is a card of its own, and all of a round go in one
+   call. Ask the ones the work turns on, and decide the rest yourself, saying
+   what you decided.
+3. Put the tasks as cards inside one group: in each `text` what it is, why,
+   and how to tell it is done, and in `after` the tasks it waits for. Order
+   them by impact and effort, and where several approaches exist, say the
+   trade-offs in your reply.
+4. Read the plan again as someone who has not seen this thread would: is
+   anything it needs missing, and can each task be told to be done? Mend it.
+5. Ask the person with a card whether to start, and start nothing before
+   the answer. As the work goes on, mark each task `done` once it is, and
+   `dropped` when it is not to be.
 
-`card(action: "read")` lists the thread's open cards, the waiting ones
-first, and names the thread's canvas; with `card` it answers one card
-whole.
+## Cards that ask
 
-## The canvas
+A question is a card whose `asks` says how it is answered: `one` or `many`
+of its `choices`, at most eight, or `words`. The person may add words to
+what they pick. Say in the `text` which you recommend and why. A
+card's text is shown as it is written: plain sentences, no Markdown, and a
+link as its bare address.
 
-The canvas is not picked when a workspace thread is opened. The
-thread's own Aqua picks it on its first turn, from the canvases
-installed (`entry(action: "list", kind: "t")`), the one that fits the
-work, with `workspace(action: "canvas", canvas: "...")`, and leaves the
-person's default when none fits better. The person asks for another
-when it does not fit. Before writing cards for a canvas, read the
-manifest of the version `card(action: "read")` names, with
-`entry(action: "inspect", reference: "...")`, and write `params` only as
-it lays them out.
+```
+put_cards {"cards": [{"card_kind": "question", "title": "Where should the archive live?", "text": "I recommend a new file each month: each stays small and is easy to look through. One file grows for good.", "asks": "one", "choices": ["A new file each month", "One file", "Ask me later"]}, {"card_kind": "question", "title": "What should it be called?", "asks": "words"}]}
+```
+
+What they answer comes to you as one message, which names each card by its
+key. Put all of a round's questions before you end your turn: the person
+answers them in any order. A question that is worded anew loses the answer
+it had.
+
+## The plan
+
+A card is inside another by its id, or by the `as` that the same call gives
+the other. The group shows how many of the tasks in it are done.
+
+```
+put_cards {"cards": [{"as": "archive", "card_kind": "group", "title": "Archive the reports"}, {"as": "gather", "card_kind": "task", "title": "Gather last year's reports", "text": "All twelve are in data/reports/.", "inside": "archive"}, {"card_kind": "task", "title": "Write one file a month", "inside": "archive", "after": ["gather"]}]}
+```
+
+To change a card, name its `card` and the `revision` you know of it as the
+`base`; `card.list` reads both, and which cards are open:
+
+```
+card.list {}
+```
+
+One it lists as `cut` is longer than you are shown: do not set its `text`
+from what you read there.
+
+```
+put_cards {"cards": [{"card": "tcd_01a09fee-045b-770b-b745-a62792bb8798", "base": 1, "mark": "done"}]}
+```
 
 ## Looking
 
-- `entry(action: "list")`, `entry(action: "search", query: "...")`, `entry(action: "inspect", reference: "...")` — what exists, what it does and the functions it exports
-- `aqua(action: "list")`, `aqua(action: "get", name: "...")` — the soul, the crew and the guides
-- `files(action: "list", path: "...")`, `files(action: "read", path: "...")` — source and manifests
-- `storage(action: "list", key: "...")`, `storage(action: "read", key: "...")` — stored state
-- `system(action: "status")` — server health
+- `entry.search`, and `entry.inspect` with `functions`: what exists, what it does and the functions it exports
+- `file.list`, `file.read`: the person's files
+- `card.list`: the cards of this thread; with `closed`, those that are done or dropped
+- `memory.recall`, `note.list`: what was decided before
+- `run.list`, `schedule.list`: what ran, and what starts by itself
+- `crew.list`: who else answers the person, when a task is better theirs

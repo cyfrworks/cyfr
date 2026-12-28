@@ -15,7 +15,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
 )
 
-// hostSections are the sections of tests/fixtures/host_api.json this test reads.
+// hostSections are the sections of contracts/vectors/host_api.json this test reads.
 type hostSections struct {
 	DomainCases       json.RawMessage `json:"domain_cases"`
 	DomainBytes       json.RawMessage `json:"domain_bytes"`
@@ -44,7 +44,7 @@ func hostVectors(t *testing.T) hostSections {
 	return s
 }
 
-// relaySections are the sections of tests/fixtures/runner_relay.json this test reads.
+// relaySections are the sections of contracts/vectors/runner_relay.json this test reads.
 type relaySections struct {
 	Methods []string `json:"methods"`
 }

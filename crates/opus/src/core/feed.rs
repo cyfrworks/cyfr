@@ -3,7 +3,7 @@
 
 //! What a feed is bound to: one reagent's function with fixed arguments, how
 //! often it runs, the shape its results hold to, and what a page may offer
-//! beside them. `tests/fixtures/feed.json` holds what is one.
+//! beside them. `contracts/vectors/feed.json` holds what is one.
 
 use prima::EntryRef;
 use prima::entry::EntryKind;

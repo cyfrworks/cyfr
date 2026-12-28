@@ -5,7 +5,7 @@
 //! shape is JSON itself, an object of its `type`, that type's own members
 //! and `nullable`.
 //!
-//! `tests/fixtures/canvas_shape.json` holds what reads, and what is a value
+//! `contracts/vectors/canvas_shape.json` holds what reads, and what is a value
 //! of what.
 
 use std::collections::{BTreeMap, BTreeSet};

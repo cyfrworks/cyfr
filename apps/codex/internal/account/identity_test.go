@@ -7,19 +7,16 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/cyfr/codex/internal/repotest"
 )
 
-// fixture decodes tests/fixtures/name with its numbers as json.Number.
+// fixture decodes the vectors' file name with its numbers as json.Number.
 func fixture(t *testing.T, name string, v any) {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", name))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := repotest.Vector(t, name)
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	if err := dec.Decode(v); err != nil {
@@ -113,21 +110,13 @@ func TestIdentity_KeysEntriesAndHashes(t *testing.T) {
 		}
 	}
 	for name, id := range v.Identifiers {
-		raw, ok := UserID(id.Identifier)
-		back, ok2 := IdentifierForUserID(raw)
-		if !ok || !ok2 || B64(raw) != id.UserID || back != id.Identifier {
+		if raw, ok := UserID(id.Identifier); !ok || B64(raw) != id.UserID {
 			t.Errorf("%s: user id", name)
 		}
 	}
 	for _, s := range v.UserIDs.RefusedIdentifiers {
 		if _, ok := UserID(s); ok {
 			t.Errorf("identifier %q read", s)
-		}
-	}
-	for _, s := range v.UserIDs.RefusedUserIDs {
-		raw, _ := UnB64(s, 0, 64)
-		if _, ok := IdentifierForUserID(raw); ok && s != "" {
-			t.Errorf("user id %q read", s)
 		}
 	}
 	for _, k := range v.Kits.Valid {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-"""The backends image isolates its backends, run as docker-compose.yml's locus-backends service.
+"""The backends image isolates its backends, run as docker-compose.yml's locus service.
 
 Driven only by requests signed as CYFR signs them (harness.py):
 
@@ -35,8 +35,8 @@ Driven only by requests signed as CYFR signs them (harness.py):
   namespace, with its own loopback and one route, its guard's. The service
   listens in the namespace of its egress guard, the image under test
   holding NET_ADMIN alone, and a backend leaves only through its route's
-  rules: its connections to cyfr's name on the backends network and to
-  cyfr's fixed endpoint address (a stand-in answers both to a container
+  rules: its connections to CYFR's name on the locus network and to
+  its fixed endpoint address (a stand-in answers both to a container
   outside the guard), to the IPv4 metadata addresses, to other private
   addresses (RFC 1918, CGNAT, benchmarking) and to the island's own
   address are refused at once, each counted on the guard's own rule; IPv6
@@ -153,12 +153,12 @@ def fields(text):
 
 
 def island_address(stack):
-    """The island's own address on the backends network: the guard's, whose namespace the service shares."""
+    """The island's own address on the locus network: the guard's, whose namespace the service shares."""
     return stack.inspect(stack.guard)["NetworkSettings"]["Networks"][f"{stack.project}_{NETWORK}"]["IPAddress"]
 
 
 def stand_in_addresses(stack):
-    """The stand-in's IPv4 and IPv6 addresses on the backends network, where it answers to cyfr's name."""
+    """The stand-in's IPv4 and IPv6 addresses on the locus network, where it answers to CYFR's name."""
     stand_in = stack.compose("ps", "--quiet", "cyfr-stand-in").stdout.strip()
     network = stack.inspect(stand_in)["NetworkSettings"]["Networks"][f"{stack.project}_{NETWORK}"]
     return network["IPAddress"], network["GlobalIPv6Address"]
@@ -196,23 +196,23 @@ def test_egress(stack, c, owner):
     subnets = re.findall(r"island subnet (\S+)", stack.guard_logs())
     expect(subnets, "the guard found the island's subnets", stack.guard_logs())
 
-    # The controls: outside the guard, both of cyfr's addresses answer.
-    for network, url in [(NETWORK, "http://cyfr:4000/"), (RELEASE["endpoint_network"], f"http://{ENDPOINT_ADDRESS}:4000/")]:
+    # The controls: outside the guard, both of CYFR's addresses answer.
+    for network, url in [(NETWORK, "http://cyfrd:4000/"), (RELEASE["endpoint_network"], f"http://{ENDPOINT_ADDRESS}:4000/")]:
         control = stack.beside(network, "curl", "-sS", "--max-time", "5", url)
         expect(control.returncode == 0 and control.stdout == "stand-in",
-               f"the stand-in for cyfr answers {url} to a container on the {network} network outside the guard",
+               f"the stand-in for CYFR answers {url} to a container on the {network} network outside the guard",
                control.stdout + control.stderr)
 
     offline = os.environ.get("CYFR_TEST_OFFLINE") == "1"
     stand_in_v4, stand_in_v6 = stand_in_addresses(stack)
-    expect(stand_in_v4 and stand_in_v6, "the stand-in holds an address of each family on the backends network", [stand_in_v4, stand_in_v6])
+    expect(stand_in_v4 and stand_in_v6, "the stand-in holds an address of each family on the locus network", [stand_in_v4, stand_in_v6])
     own = island_address(stack)
-    targets = ["cyfr:4000", f"{stand_in_v4}:4000", f"[{stand_in_v6}]:4000", f"{ENDPOINT_ADDRESS}:4000", "169.254.169.254:80",
+    targets = ["cyfrd:4000", f"{stand_in_v4}:4000", f"[{stand_in_v6}]:4000", f"{ENDPOINT_ADDRESS}:4000", "169.254.169.254:80",
                "100.100.100.200:80", "192.0.0.192:80", "[fd00:ec2::254]:80", "10.1.2.3:80",
                "100.64.0.1:80", "198.18.0.1:80", "[64:ff9b::a01:203]:80", f"{own}:{PORT}", "127.0.0.11:53", "127.0.0.1:1"
                ] + ([] if offline else ["registry.npmjs.org:443"])
     before = stack.guard_counters()
-    resolved = c.tool(owner, "probe__run", {"argv": ["getent", "hosts", "cyfr"]})
+    resolved = c.tool(owner, "probe__run", {"argv": ["getent", "hosts", "cyfrd"]})
     probed = c.tool(owner, "probe__run", {"argv": ["node", "-e", CONNECT_PROBE, "targets", *targets]})
     fetched = None if offline else c.tool(owner, "probe__run", {"argv": ["curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}",
                                                                            "--max-time", "8", "https://registry.npmjs.org/"]})
@@ -220,9 +220,9 @@ def test_egress(stack, c, owner):
     codes = fields(probed.get("stdout"))
     detail = {"codes": codes, "probe": probed, "resolved": resolved, "fetched": fetched}
     expect(probed["status"] == 0, "the backend's connection probe ran to its end", detail)
-    expect(codes.get("cyfr:4000") in REFUSED and codes.get(f"{stand_in_v4}:4000") in REFUSED
+    expect(codes.get("cyfrd:4000") in REFUSED and codes.get(f"{stand_in_v4}:4000") in REFUSED
            and codes.get(f"{ENDPOINT_ADDRESS}:4000") in REFUSED and codes.get(f"{own}:{PORT}") in REFUSED,
-           "a backend's connections to cyfr:4000, to cyfr's address on the backends network, to cyfr's fixed endpoint "
+           "a backend's connections to cyfrd:4000, to CYFR's address on the locus network, to CYFR's fixed endpoint "
            "address and to the island's own address are refused by the guard", detail)
     expect(codes.get("169.254.169.254:80") in REFUSED and codes.get("100.100.100.200:80") in REFUSED
            and codes.get("192.0.0.192:80") in REFUSED,
@@ -230,12 +230,12 @@ def test_egress(stack, c, owner):
     expect(codes.get("10.1.2.3:80") in REFUSED and codes.get("100.64.0.1:80") in REFUSED and codes.get("198.18.0.1:80") in REFUSED,
            "a backend's connections to another private, a CGNAT and a benchmarking address are refused", detail)
     expect(all(codes.get(t) in UNROUTED for t in [f"[{stand_in_v6}]:4000", "[fd00:ec2::254]:80", "[64:ff9b::a01:203]:80"]),
-           "a backend's IPv6 connections, metadata, cyfr's and a NAT64 form of a private address among them, have no route "
+           "a backend's IPv6 connections, metadata, CYFR's and a NAT64 form of a private address among them, have no route "
            "out of its space", detail)
     expect(codes.get("127.0.0.1:1") in OWN_NOTHING,
            "a backend's own loopback holds nothing of anyone else's: nothing listens on its port 1", detail)
-    expect(codes.get("127.0.0.11:53") == "connected" and resolved["status"] == 0 and "cyfr" in (resolved.get("stdout") or ""),
-           "a backend's names are answered on its own 127.0.0.11:53, over TCP and for cyfr's name", detail)
+    expect(codes.get("127.0.0.11:53") == "connected" and resolved["status"] == 0 and "cyfrd" in (resolved.get("stdout") or ""),
+           "a backend's names are answered on its own 127.0.0.11:53, over TCP and for CYFR's name", detail)
     if offline:
         print("skip: registry.npmjs.org:443 is not reached from a backend: CYFR_TEST_OFFLINE=1 says this host has no public network",
               flush=True)
@@ -251,7 +251,7 @@ def test_egress(stack, c, owner):
                                 "CYFR_GUARD_REFUSE -d 192.0.0.192/32", f"CYFR_GUARD_REFUSE -d {ENDPOINT_ADDRESS}/32",
                                 "CYFR_GUARD_PRIVATE -d 10.0.0.0/8", "CYFR_GUARD_PRIVATE -d 100.64.0.0/10",
                                 "CYFR_GUARD_PRIVATE -d 198.18.0.0/15"]}
-    matched["the island subnet holding cyfr"] = island_rule_counted(rose, subnets, stand_in_v4)
+    matched["the island subnet holding CYFR"] = island_rule_counted(rose, subnets, stand_in_v4)
     expect(all(matched.values()), "each refusal counted on the guard's own rule", {"rose": rose, "matched": matched})
 
 

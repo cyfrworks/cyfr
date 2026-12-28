@@ -34,7 +34,7 @@ import (
 // no other host's resolution reaches it. Prism's Lock posts to it, and its
 // Confirm on this device and its Approve of a passkey a browser asks for
 // open /confirm?ref= and /passkey?ref= in a window of their own
-// (tests/fixtures/device_unlock.json, exchange.shell).
+// (contracts/vectors/device_unlock.json, exchange.shell).
 const Listen = "127.0.0.1:7340"
 
 // Origin is the shell's own pages' origin.
@@ -47,13 +47,9 @@ const Origin = "http://" + Listen
 // pages' Origin, or for Lock from the home's own Prism Origin, with a form
 // body. A top-level navigation only opens a page: GET /confirm?ref= reads
 // that confirmation from the home over the channel and draws it, and GET
-// /passkey?ref= reads that passkey request the same way and draws it with
-// the code this shell derives from its key, both of which authorize
-// nothing. No GET changes anything by itself; one draws a page that asks
-// for a change: GET /confirm?ref=&one=1, for a record the home says is this
-// device's own press on a change CYFR ships (oneStep), draws a page whose
-// script posts its own Confirm, which asks the system's prompt, naming the
-// change, and signs nothing until that prompt is answered. Every page is
+// /passkey?ref= reads the device that waits to be let in the same way and
+// draws it with the code this shell derives from its key, both of which
+// authorize nothing. No GET changes anything. Every page is
 // no-store under a policy that runs no script but the fixed ones below,
 // loads nothing, submits forms only here and to the home, is framed by
 // nothing and sends no referrer to another origin. The shell signs
@@ -174,11 +170,10 @@ func (srv *Server) read(page Page) (answered, silent bool, lasting string) {
 // termsWithin bounds one reading of the account service's terms.
 const termsWithin = 3 * time.Second
 
-// The eight scripts the pages run, each allowed by its hash alone:
-// printing the recovery code, copying this computer's request, closing a
-// confirmation's window once answered (at once, once it was confirmed),
-// sending a confirmation's one step its own Confirm, keeping the proof: kept from the
-// answer that hands it over, put in every form, then on to the ticket that
+// The scripts the pages run, each allowed by its hash alone: printing the
+// recovery code, copying this computer's request, closing a confirmation's
+// window once answered (at once, once it was confirmed), keeping the proof:
+// kept from the answer that hands it over, put in every form, then on to the ticket that
 // answer carries, or the recovery page's code fetched by a POST with it;
 // showing an unlock under way, its press taking no other and the last
 // refusal gone; and, on the app's sign-in, "Signing you in" in place of
@@ -190,15 +185,14 @@ const (
 	copyScript    = `const c=document.getElementById("copy");c.addEventListener("click",()=>navigator.clipboard.writeText(document.getElementById("request").textContent).then(()=>{c.textContent="Copied"},()=>{c.textContent="Select the request and copy it"}))`
 	closeScript   = `setTimeout(()=>window.close(),4000)`
 	nowScript     = `window.close()`
-	oneScript     = `document.getElementById("one").submit()`
 	unlockScript  = `const u=document.getElementById("unlock");u.addEventListener("submit",()=>{for(const n of document.querySelectorAll(".notice"))n.remove();const b=u.querySelector("button");b.disabled=true;b.textContent="Unlocking\u2026"})`
 	signingScript = `const t=document.getElementById("signing");if(t)for(const f of document.querySelectorAll("form[data-signing]")){f.addEventListener("submit",()=>{const m=document.querySelector("main");for(const e of m.children)e.hidden=true;m.append(t.content.cloneNode(true))});f.addEventListener("formdata",()=>{for(const i of f.querySelectorAll("input[type=password]"))i.value=""})}`
 	keepScript    = `const m=document.querySelector("main").dataset,s=sessionStorage;if(m.proof)s.setItem("proof",m.proof);const p=s.getItem("proof")||"";for(const e of document.getElementsByName("proof"))e.value=p;const r=document.getElementById("reveal");if(m.to)location.replace(m.to);else if(p&&r)r.submit()`
 )
 
 // markdownScript is the account pages' reading of the terms, a copy of
-// apps/cyfr/assets/account/markdown.js (desktop/test/terms.test.mjs holds
-// it to that file), and drawTerms draws a page's terms with it. It is a
+// web/account/src/markdown.js (TestTheTermsAreReadAsTheAccountPagesReadThem),
+// and drawTerms draws a page's terms with it. It is a
 // copy because go:embed reads this module's files alone, and moving the
 // original here would change the account pages' built bundle, which the
 // account service carries byte for byte.
@@ -217,7 +211,7 @@ func hash(s string) string {
 }
 
 func (srv *Server) policy() string {
-	return "default-src 'none'; script-src " + hash(printScript) + " " + hash(copyScript) + " " + hash(closeScript) + " " + hash(nowScript) + " " + hash(oneScript) + " " + hash(keepScript) + " " + hash(unlockScript) + " " + hash(signingScript) + " " + hash(termsScript) +
+	return "default-src 'none'; script-src " + hash(printScript) + " " + hash(copyScript) + " " + hash(closeScript) + " " + hash(nowScript) + " " + hash(keepScript) + " " + hash(unlockScript) + " " + hash(signingScript) + " " + hash(termsScript) +
 		"; style-src " + hash(srv.Shell.cfg.Style) + "; img-src data:; form-action 'self' " + srv.homeOrigin() +
 		"; frame-ancestors 'none'; base-uri 'none'"
 }
@@ -353,7 +347,7 @@ var reads = map[string]func(srv *Server, w http.ResponseWriter, r *http.Request)
 		if gone {
 			answer = "answered"
 		}
-		srv.page(w, pageData{View: v, Answer: answer, One: oneStep(r.URL.Query().Get("one"), v)})
+		srv.page(w, pageData{View: v, Answer: answer})
 	},
 	"/passkey": func(srv *Server, w http.ResponseWriter, r *http.Request) {
 		if !srv.Shell.Unlocked() {
@@ -564,7 +558,7 @@ var actions = map[string]action{
 		}
 		switch {
 		case confirmed:
-			srv.page(w, pageData{View: v, Answer: "confirmed", One: string(f.get("one")) == "1"})
+			srv.page(w, pageData{View: v, Answer: "confirmed"})
 		case v.Page == PageConfirm:
 			srv.page(w, pageData{View: v})
 		default:
@@ -796,15 +790,7 @@ type pageData struct {
 	Keep         template.JS
 	Unlocking    template.JS
 	Fields       []Fact
-	// One is a confirmation's one step: the page Prism opened for a change
-	// this device's own press asked for, which the CYFR's record says is a
-	// change CYFR ships, on a device whose key the system's store opens.
-	// It shows nothing a person reads and sends its own Confirm, so the
-	// system's prompt, naming the change, is the one step; the app keeps
-	// its window hidden by its title (oneTitle).
-	One       bool
-	OneScript template.JS
-	Now       template.JS
+	Now          template.JS
 	// Proof is the proof this answer hands its page, To the ticket's
 	// address it goes on to, and Reveal whether a recovery page without its
 	// code asks for it with the proof the page keeps.
@@ -846,7 +832,7 @@ func (srv *Server) page(w http.ResponseWriter, d pageData) {
 	d.Style, d.SignIn = template.CSS(srv.Shell.cfg.Style), srv.Shell.cfg.SignIn
 	d.Print, d.Copy, d.Close, d.Keep, d.Unlocking = template.JS(printScript), template.JS(copyScript), template.JS(closeScript), template.JS(keepScript), template.JS(unlockScript)
 	d.SigningScript, d.TermsScript = template.JS(signingScript), template.JS(termsScript)
-	d.OneScript, d.Now = template.JS(oneScript), template.JS(nowScript)
+	d.Now = template.JS(nowScript)
 	d.Digits = v.Kind == holder.KindChip || (v.Kind == "" && v.Chip && !v.Drawn)
 	d.Unwatched, d.Links = srv.Shell.cfg.Unwatched(), srv.Reachable == nil
 	if v.Page == PageSetup {
@@ -893,20 +879,7 @@ func (srv *Server) page(w http.ResponseWriter, d pageData) {
 	_ = pages.Execute(w, d)
 }
 
-// oneStep is whether the page for v is a confirmation's one step: asked
-// for one by the address Prism opened (one=1), and so by the CYFR's stored
-// record (PendingConfirm.OneStep), on a device the system's prompt
-// confirms on. Anything else, a record this device cannot read among it,
-// is the ordinary page, showing the stored change.
-func oneStep(asked string, v View) bool {
-	return asked == "1" && v.Page == PageConfirm && v.Confirm != nil && v.Confirm.OneStep && v.Store
-}
-
-// oneTitle is the title of a page the CYFR app keeps its window hidden for:
-// a confirmation's one step, and its end once confirmed.
-const oneTitle = "CYFR one step"
-
-// warnings are the sentences D3 shows, one for the volumes that are not
+// warnings are the sentences the setup page shows of this device's disks, one for the volumes that are not
 // encrypted and one for those whose protection could not be determined;
 // never a claim of encryption it did not find.
 func warnings(r disk.Report) []string {
@@ -934,7 +907,7 @@ func warnings(r disk.Report) []string {
 // the change's question (PendingConfirm.Question), which names the
 // change and its resource: where it was asked, then each detail as text,
 // by the labels the preview carries and in their order
-// (Prima.Confirmation.Preview). A detail they do not name, as in a record
+// (contracts/vectors/confirmation.json). A detail they do not name, as in a record
 // stored without labels, follows by its own name, so none goes undrawn.
 func PreviewFields(preview map[string]any) []Fact {
 	var fields []Fact

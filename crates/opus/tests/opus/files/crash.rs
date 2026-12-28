@@ -2,9 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What an acceptance comes to when the home's process ends at any of its
-//! writes. V1's "a crash at each step" sets the rows as each crash would
-//! leave them; here a process is started that accepts an offer, and ends
-//! itself with a kill at one `Point`.
+//! writes. The rows are not set as a crash would leave them: a process is
+//! started that accepts an offer, and ends itself with a kill at one `Point`.
 //!
 //! The home is opened again after it, and whatever it had come to is gone on
 //! with.
@@ -229,7 +228,7 @@ fn an_acceptance_is_finished_from_wherever_its_process_ended() {
     }
 }
 
-/// V1: "under a stale owner the acceptance is refused :not_owner, nothing
+/// "under a stale owner the acceptance is refused :not_owner, nothing
 /// copied".
 #[tokio::test]
 async fn a_home_that_is_another_process_s_by_now_accepts_nothing() {

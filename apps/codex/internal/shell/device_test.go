@@ -12,7 +12,7 @@ import (
 	"github.com/cyfr/codex/internal/account"
 )
 
-// A device's first connection as tests/fixtures/device.json pins it: each
+// A device's first connection as contracts/vectors/device.json pins it: each
 // hello is composed to its message, the answer to the sign-in request is
 // device_1's signature reproduced byte for byte, and the admission is read
 // as a client and certificate for that key and account at that CYFR, and

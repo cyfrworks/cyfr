@@ -8,8 +8,8 @@
 // alone. The CLI holds that id in memory to repeat the change and never shows
 // it. Everything the person reads names the record by its public ref, a
 // one-way function of the id, so this is the one place the CLI derives it.
-// Prima.Confirmation.ref/1 is its Elixir twin; tests/fixtures/confirmation.json
-// carries the vector both sides reproduce.
+// crates/prima derives it too; contracts/vectors/confirmation.json carries the
+// vector both sides reproduce.
 package confirmation
 
 import (

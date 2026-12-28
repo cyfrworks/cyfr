@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The V2 side of test_seams.exs: a release of `cyfrd` and `cyfr-teller` holds
-# nothing a proof or a test would come in by.
+# A release of `cyfrd` and `cyfr-teller` holds nothing a proof or a test would
+# come in by.
 #
-#   python3 -I tests/release-boot/test_seams.py REL       release-v2.sh's folder
-#   python3 -I tests/release-boot/test_seams.py --image IMAGE     Dockerfile.cyfrd's
+#   python3 -I tests/release-boot/test_seams.py REL       release.sh's folder
+#   python3 -I tests/release-boot/test_seams.py --image IMAGE     Dockerfile's
 #
 # A test double is compiled in or it is not: no setting reaches one at run
 # time, so what is read is the release itself.
@@ -14,7 +14,7 @@
 #   - It is made of the files it is known to be made of, and no others: two
 #     programs, Prism as its manifest lists it with the licence of the font it
 #     bundles (OFL.txt), that licence and the seed byte for byte as the tree
-#     has them and, in an image, what Dockerfile.cyfrd writes of users and
+#     has them and, in an image, what Dockerfile writes of users and
 #     licences, and the link service with those it trusts for its relays. So
 #     cyfr-fixture is in none, under any name.
 #   - Neither program has a function of a `testkit` or `testing` module of any
@@ -90,21 +90,15 @@ def of_a_program(name, data, words):
     return found
 
 
-# Where a release has each part of the tree's seed. What else is there is not
-# this release's.
-SEED = {"seed/entries/": "seed/entries/", "seed/aqua-v2/": "seed/aqua/"}
+# What of the tree's seed a release has, each where the tree has it.
+SEED = ("seed/entries/", "seed/aqua/")
 
 
 def seed():
     """Each file of the seed as a release has it, and the tree's that it is."""
     tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--cached", "--others", "--exclude-standard", *SEED],
                              check=True, capture_output=True, text=True).stdout.split("\0")
-    files = {}
-    for name in filter(None, tracked):
-        folder = next(it for it in SEED if name.startswith(it))
-        if (ROOT / name).is_file():
-            files[SEED[folder] + name.removeprefix(folder)] = ROOT / name
-    return files
+    return {name: ROOT / name for name in tracked if name and (ROOT / name).is_file()}
 
 
 # What Prism has beside what its manifest lists, which is what it serves, and

@@ -49,8 +49,8 @@ static FIXTURES: LazyLock<Fixtures> = LazyLock::new(|| {
         )
         .expect(name)
     };
-    let text = std::fs::read_to_string(format!("{dir}/../../../tests/fixtures/json_form.json"))
-        .expect("tests/fixtures/json_form.json");
+    let text = std::fs::read_to_string(format!("{dir}/../../../contracts/vectors/json_form.json"))
+        .expect("contracts/vectors/json_form.json");
     Fixtures {
         types: load("types"),
         files: load("files"),

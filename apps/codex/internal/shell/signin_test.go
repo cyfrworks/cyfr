@@ -118,9 +118,11 @@ func aCode(t *testing.T) (code, identifier string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if identifier, err = account.Identifier(genesis); err != nil {
+	st, err := account.Walk([]any{genesis})
+	if err != nil {
 		t.Fatal(err)
 	}
+	identifier = st.Identifier
 	if code, err = account.EncodeRecoveryCode(identifier, secret); err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +135,7 @@ func aCode(t *testing.T) (code, identifier string) {
 // and an approval on a phone where it does not, and the recovery code
 // beside either. Where keys are kept under a PIN or a passphrase, that page
 // asks the new one first. Update CYFR is no page's: the app's foot under
-// them holds it (desktop/assets/rail.js).
+// them holds it (internal/desktop/assets/rail.js).
 func TestSignIn_OffersWhatThisComputerCanDo(t *testing.T) {
 	kept := func(c *Config) { c.SignIn.Kept = func() bool { return true } }
 	for _, c := range []struct {
@@ -848,21 +850,20 @@ func TestHeld_APasskeyIsApprovedByTheSystemsPrompt(t *testing.T) {
 	if _, err := app.shell.Open(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	key := newPasskey(t)
 	home.mu.Lock()
-	home.waiting[waitingRef] = waitingPasskey(waitingRef, key)
+	home.waiting[waitingRef] = waitingDevice(waitingRef)
 	home.mu.Unlock()
 	if page := at(app, "/passkey?ref="+waitingRef); strings.Contains(page, `name="secret"`) {
 		t.Fatalf("the passkey's page asks for a PIN:\n%s", page)
 	}
-	decide := url.Values{"ref": {waitingRef}, "key": {approvalDigest(waitingRef, key)}, "decision": {"approve"}}
+	decide := url.Values{"ref": {waitingRef}, "key": {approvalDigest(waitingRef)}, "decision": {"approve"}}
 	app.post("/passkey/decide", decide)
-	if approved(t, home, "ada", key) {
+	if letIn(home) {
 		t.Fatal("refused at the prompt, the passkey was added")
 	}
 	answer = nil
 	app.post("/passkey/decide", decide)
-	if listed := approved(t, home, "ada", key); !listed || len(asked) != 2 || asked[1] != approvalReason(waitingRef, key) {
+	if listed := letIn(home); !listed || len(asked) != 2 || asked[1] != approvalReason {
 		t.Fatalf("approved at the prompt, listed %v, asked %q", listed, asked)
 	}
 }
@@ -888,7 +889,6 @@ func (a anActionsTime) Err() error {
 // is said in words, and the same button asks again: the change and the passkey
 // shown have not waited too long for that.
 func TestHeld_APromptLeftStandingIsSaidAndAsksAgain(t *testing.T) {
-	key := newPasskey(t)
 	for _, c := range []struct {
 		page, button string
 		decide       url.Values
@@ -896,8 +896,8 @@ func TestHeld_APromptLeftStandingIsSaidAndAsksAgain(t *testing.T) {
 	}{
 		{"/confirm", "Confirm</button>", url.Values{"ref": {confirmRef}, "decision": {"confirm"}},
 			func(home *fakeHome) bool { return home.heard(callConfirm) }},
-		{"/passkey", approveButton, url.Values{"ref": {waitingRef}, "key": {approvalDigest(waitingRef, key)}, "decision": {"approve"}},
-			func(home *fakeHome) bool { return approved(t, home, "ada", key) }},
+		{"/passkey", approveButton, url.Values{"ref": {waitingRef}, "key": {approvalDigest(waitingRef)}, "decision": {"approve"}},
+			func(home *fakeHome) bool { return letIn(home) }},
 	} {
 		within := anActionsTime{t.Context(), make(chan struct{})}
 		left := true
@@ -919,7 +919,7 @@ func TestHeld_APromptLeftStandingIsSaidAndAsksAgain(t *testing.T) {
 		}
 		home.mu.Lock()
 		home.pending[confirmRef] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github"}}
-		home.waiting[waitingRef] = waitingPasskey(waitingRef, key)
+		home.waiting[waitingRef] = waitingDevice(waitingRef)
 		home.mu.Unlock()
 		at(app, c.page+"?ref="+c.decide.Get("ref"))
 		if c.page == "/confirm" {
@@ -944,10 +944,9 @@ func TestHeld_APromptLeftStandingIsSaidAndAsksAgain(t *testing.T) {
 // A window closed at the system's prompt leaves no words for the next one,
 // which shows what it was asked for and asks again.
 func TestHeld_AWindowClosedAtThePromptLeavesNoWords(t *testing.T) {
-	key := newPasskey(t)
 	for page, decide := range map[string]url.Values{
 		"/confirm": {"ref": {confirmRef}, "decision": {"confirm"}},
-		"/passkey": {"ref": {waitingRef}, "key": {approvalDigest(waitingRef, key)}, "decision": {"approve"}},
+		"/passkey": {"ref": {waitingRef}, "key": {approvalDigest(waitingRef)}, "decision": {"approve"}},
 	} {
 		window, closes := context.WithCancel(t.Context())
 		home, app, _ := appAt(t, func(c *Config) {
@@ -958,7 +957,7 @@ func TestHeld_AWindowClosedAtThePromptLeavesNoWords(t *testing.T) {
 		}
 		home.mu.Lock()
 		home.pending[confirmRef] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github"}}
-		home.waiting[waitingRef] = waitingPasskey(waitingRef, key)
+		home.waiting[waitingRef] = waitingDevice(waitingRef)
 		home.mu.Unlock()
 		at(app, page+"?ref="+decide.Get("ref"))
 		if page == "/confirm" {
@@ -1002,26 +1001,4 @@ func TestStyle_IsTheOneGiven(t *testing.T) {
 	if b.srv.homeOrigin() != "" || strings.Contains(w.Header().Get("Content-Security-Policy"), "://") {
 		t.Fatalf("a sign-in names an origin of a CYFR's: %s", w.Header().Get("Content-Security-Policy"))
 	}
-}
-
-// A confirmation's one step is asked for by the address the vector gives
-// and shown under the title it gives (tests/fixtures/device_unlock.json,
-// exchange.shell.confirm.one_step); what a CYFR makes of it is
-// oneStepConfirms.
-func TestHeld_AChangeCYFRShipsIsConfirmedByTheSystemsPromptAlone(t *testing.T) {
-	var v struct {
-		Exchange struct {
-			Shell struct {
-				Confirm struct {
-					OneStep struct{ Query, Value, Title string } `json:"one_step"`
-				} `json:"confirm"`
-			} `json:"shell"`
-		} `json:"exchange"`
-	}
-	fixture(t, "device_unlock.json", &v)
-	one := v.Exchange.Shell.Confirm.OneStep
-	if one.Title != oneTitle || one.Query != "one" || one.Value != "1" {
-		t.Fatalf("the vector's one step is %+v", one)
-	}
-	oneStepConfirms(t, one)
 }

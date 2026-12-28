@@ -55,7 +55,7 @@ const (
 //	CYFR_GUARD_CONTROL_PLANE     cyfr's fixed address on the default network
 //	CYFR_PRIVATE_EGRESS_TARGETS  the private hosts, addresses or CIDRs the
 //	                             deployment's own outbound calls may reach,
-//	                             comma-separated (configuration-guide.md)
+//	                             comma-separated (.env.example)
 //	CYFR_GUARD_CONTROL           the control's socket, on a volume the
 //	                             island's service mounts read-only
 //	CYFR_GUARD_HOST_API          optional: core's host API as

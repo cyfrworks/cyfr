@@ -6,7 +6,7 @@
 // waits for each and what it may do when an answer is lost, the status a
 // worker service answers, and the words it holds for its keeper's
 // refusals. Prima's module is the one definition and
-// tests/fixtures/worker_api.json holds this package to it.
+// contracts/vectors/worker_api.json holds this package to it.
 package workerapi
 
 import (

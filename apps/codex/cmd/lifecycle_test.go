@@ -6,7 +6,6 @@ package cmd
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -22,6 +21,7 @@ import (
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/release"
+	"github.com/cyfr/codex/internal/repotest"
 	"github.com/cyfr/codex/internal/scaffold"
 	"github.com/sigstore/sigstore-go/pkg/root"
 )
@@ -77,8 +77,8 @@ func TestGenerateHexKey(t *testing.T) {
 	}
 }
 
-// workerAuthVectors is the part of tests/fixtures/worker_auth.json, the
-// vector file of Prima.WorkerAuth, that the CLI's derivation consumes.
+// workerAuthVectors is the part of contracts/vectors/worker_auth.json that
+// the CLI's derivation consumes.
 type workerAuthVectors struct {
 	RootHex  string `json:"root_hex"`
 	Service  string `json:"service"`
@@ -91,14 +91,11 @@ type workerAuthVectors struct {
 	} `json:"keys"`
 }
 
-// The service key init writes is Prima.WorkerAuth.worker_key/2's: the value
-// the vector file records for its root and service, and the root is read
-// as the platform reads CYFR_LOCUS_RUNTIME_ROOT.
+// The service key a first run writes is the value the vector file records for
+// its root and service, and the root is read as CYFR reads
+// CYFR_LOCUS_RUNTIME_ROOT.
 func TestWorkerKeyReproducesTheVectorFile(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "tests", "fixtures", "worker_auth.json"))
-	if err != nil {
-		t.Fatalf("read the vector file: %v", err)
-	}
+	raw := repotest.Vector(t, "worker_auth.json")
 	var v workerAuthVectors
 	if err := json.Unmarshal(raw, &v); err != nil {
 		t.Fatal(err)
@@ -127,12 +124,7 @@ func TestWorkerKeyReproducesTheVectorFile(t *testing.T) {
 	}
 }
 
-// packageDir is the package's own directory, the working directory tests
-// start in, from which the repository's files are found whatever
-// directory a test has moved into.
-var packageDir, _ = os.Getwd()
-
-// The shipped template documents every setting init writes: the local
+// The shipped template documents every setting the first run writes: the local
 // head's keys assigned once each, no key of another kind's head
 // assigned. Each key stackKeys writes is assigned there once, empty, so
 // the editor writes every one on its own line.
@@ -188,7 +180,7 @@ func (f *envFile) value(key string) (value string, assigned bool) {
 }
 
 // withStackKeys is text with the stack keys it lacks (stackKeys) written
-// through the engine's editor, as init writes an existing .env.
+// through the engine's editor, as the first run writes an existing .env.
 func withStackKeys(text string) (string, []envChange, error) {
 	add, changes, err := stackKeys(envValuesOf(text), false)
 	if err != nil {
@@ -198,11 +190,11 @@ func withStackKeys(text string) (string, []envChange, error) {
 	return string(out), changes, err
 }
 
-// newEnvFromTemplate is the .env init writes from the shipped template: the
+// newEnvFromTemplate is the .env the first run writes from the shipped template: the
 // keys minted, then the local head written.
 func newEnvFromTemplate(t *testing.T) (string, []envChange) {
 	t.Helper()
-	text, changes, _, err := newEnv(writeTemp(t, ".env.example", readShippedTemplate(t)), noDevices(), false)
+	text, changes, _, err := newEnv(writeTemp(t, ".env.example", readShippedTemplate(t)), noDevices())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,8 +213,7 @@ func writeTemp(t *testing.T, name, text string) string {
 }
 
 // A new CYFR given a public address is answered at that address: the .env
-// for a public name names the https origin the name implies, the one
-// Sanctum.origin/0 and every policy derived from it read. Through init
+// for a public name names the https origin the name implies. Through the first run
 // itself, then the access engine's switch of the stopped stack.
 func TestANewCYFRWritesThePublicURLItsAddressImplies(t *testing.T) {
 	newInitProject(t)
@@ -238,62 +229,6 @@ func TestANewCYFRWritesThePublicURLItsAddressImplies(t *testing.T) {
 	}
 	if url, assigned := parseEnvFile(string(got)).value("CYFR_PUBLIC_URL"); !assigned || url != "https://cyfr.example.com" {
 		t.Errorf("init for cyfr.example.com writes CYFR_PUBLIC_URL %q (assigned: %v), want https://cyfr.example.com", url, assigned)
-	}
-}
-
-// assertKeyring checks the keyring a new .env holds, as cyfr reads
-// CYFR_CRYPTO_KEYRING: JSON naming its primary label and one key of 32
-// bytes, base64, under it, and answers the key.
-func assertKeyring(t *testing.T, text string) []byte {
-	t.Helper()
-	f := parseEnvFile(text)
-	raw, _ := f.value(keyringVar)
-	var ring struct {
-		Primary string            `json:"primary"`
-		Keys    map[string]string `json:"keys"`
-	}
-	if err := json.Unmarshal([]byte(raw), &ring); err != nil || ring.Primary == "" || len(ring.Keys) != 1 {
-		t.Fatalf("%s does not read as a keyring of one key (%v)", keyringVar, err)
-	}
-	key, err := base64.StdEncoding.DecodeString(ring.Keys[ring.Primary])
-	if err != nil || len(key) != 32 {
-		t.Fatalf("%s's primary %q is not 32 bytes of base64 (%d bytes, %v)", keyringVar, ring.Primary, len(key), err)
-	}
-	if secret, _ := f.value(secretKeyBaseVar); strings.Contains(raw, secret) {
-		t.Errorf("%s holds %s", keyringVar, secretKeyBaseVar)
-	}
-	return key
-}
-
-// assertStackPairs checks what init promises of a .env: every key well
-// formed, the service key the one the root derives for serviceID, and the
-// builds URL and key set together.
-func assertStackPairs(t *testing.T, text, serviceID string) {
-	t.Helper()
-	f := parseEnvFile(text)
-	hexKey := regexp.MustCompile(`^[0-9A-Fa-f]{64}$`)
-	for _, key := range []string{backendsKeyVar, workerRootVar, serviceKeyVar} {
-		if v, _ := f.value(key); !hexKey.MatchString(v) {
-			t.Errorf("%s is %q, not 64 hexadecimal digits", key, v)
-		}
-	}
-	if v, _ := f.value(secretKeyBaseVar); len(v) < 64 {
-		t.Errorf("%s is %q", secretKeyBaseVar, v)
-	}
-	rootText, _ := f.value(workerRootVar)
-	serviceKey, _ := f.value(serviceKeyVar)
-	if root, ok := decodeHexKey(rootText); !ok || serviceKey != hex.EncodeToString(workerKey(root, serviceID)) {
-		t.Errorf("%s does not derive from %s for %s", serviceKeyVar, workerRootVar, serviceID)
-	}
-	// Unassigned, the application's configured list stands, which a
-	// deployment's own configuration may set; a wildcard here would open the
-	// door a release with sign-in configured refuses to boot behind.
-	cors, assigned := f.value(corsOriginsVar)
-	if !assigned {
-		t.Errorf("%s is not assigned, so the wildcard default stands", corsOriginsVar)
-	}
-	if strings.Contains(cors, "*") {
-		t.Errorf("%s is %q", corsOriginsVar, cors)
 	}
 }
 
@@ -363,25 +298,45 @@ func TestImagesFromCompose(t *testing.T) {
 	}
 }
 
-// The shipped compose file: the cyfr-locus image is pulled once, for
-// locus and locus-guard, which always start.
-func TestShippedComposePullsTheLocusImageOnce(t *testing.T) {
+// Locus's image is pulled once for locus and locus-guard, which run it both:
+// always in a release's stack, and in the repository's own file, which names
+// it by a variable, only where the profile that starts them is.
+func TestTheStackPullsTheLocusImageOnce(t *testing.T) {
 	const image = "ghcr.io/cyfrworks/cyfr-locus:latest"
-	compose := filepath.Join("..", "..", "..", "docker-compose.yml")
-	n := 0
-	for _, img := range imagesFromCompose(compose, nil) {
-		if img == image {
-			n++
-		}
+	released := filepath.Join(t.TempDir(), "docker-compose.yml")
+	if err := os.WriteFile(released, repotest.Stack(t), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	if n != 1 {
-		t.Errorf("the Locus image is pulled %d times, want once for locus and locus-guard", n)
+	checkout := repotest.Path("docker-compose.yml")
+	for _, c := range []struct {
+		name, file, image string
+		profiles          []string
+		want              int
+	}{
+		{"a release's", released, image, nil, 1},
+		{"a release's, at a domain", released, image, []string{"domain"}, 1},
+		{"the repository's", checkout, "${CYFR_LOCUS_IMAGE:-" + image + "}", nil, 0},
+		{"the repository's with Locus", checkout, "${CYFR_LOCUS_IMAGE:-" + image + "}", []string{"locus"}, 1},
+	} {
+		images := imagesFromCompose(c.file, c.profiles)
+		n := 0
+		for _, img := range images {
+			if strings.Contains(img, "cyfr-locus") {
+				n++
+				if img != c.image {
+					t.Errorf("%s stack runs Locus as %s, want %s", c.name, img, c.image)
+				}
+			}
+		}
+		if n != c.want || len(images) == 0 {
+			t.Errorf("%s stack pulls %v, Locus's image %d times, want %d", c.name, images, n, c.want)
+		}
 	}
 }
 
 // `cyfr up --force` lays the tarball's deploy files down again, the
 // seccomp profiles among them as `cyfr update` refreshes them, so a forced
-// init never keeps a profile older than the images it pulls; a dev
+// start never keeps a profile older than the images it pulls; a dev
 // build, whose tarball is a no-op, removes none.
 func TestForceRefetchesTheSeccompProfiles(t *testing.T) {
 	got := forceRefetched(true)
@@ -434,12 +389,9 @@ func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { retur
 // The first run stops on a scaffold its release's signed checksums.txt does
 // not name, rather than warn and go on to an unpinned warm pull: the real
 // download path, under the vector file's test trust root, answers a
-// verification failure, and init reads it as one.
+// verification failure, and the first run reads it as one.
 func TestInitRefusesAlteredScaffold(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "tests", "fixtures", "release_manifest.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := repotest.Vector(t, "release_manifest.json")
 	var fixture struct {
 		Signature struct {
 			TrustedRoot json.RawMessage `json:"trusted_root"`

@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The key of Debian's archive as both images' upgrade layer reads it
-# (APT_REFRESH in Dockerfile and Dockerfile.locus):
+# The key of Debian's archive as the Locus image's upgrade layer reads it
+# (APT_REFRESH in Dockerfile.locus):
 #   scripts/apt-key.sh                 read the archive, print its key
 #   scripts/apt-key.sh --of FILE...    print the key of saved InRelease files
 #   scripts/apt-key.sh --update KEY    inside the build: apt-get update, and
 #                                      hold apt's lists to KEY
 #
-# The images build on debian:trixie-slim, whose sources are the suites
+# The image builds on debian:trixie-slim, whose sources are the suites
 # trixie and trixie-updates of deb.debian.org/debian and trixie-security
 # of deb.debian.org/debian-security. The key is the SHA-256 of, for each
 # of those suites in that order, its codename and a newline, then the
@@ -38,10 +38,10 @@
 # the key of the lists apt fetched (APT_KEY_LISTS, by default
 # /var/lib/apt/lists) with KEY, up to three times with APT_KEY_WAIT
 # seconds between, as an edge that served an old copy catches up, and
-# fails naming both keys when they never agree. KEY is what the
-# Dockerfiles can pass: 64 lowercase hexadecimal digits, compared; or one
-# of the two plain cache busters, 0 (the ARG's default, which a dev build
-# leaves) and a date YYYY-MM-DD (scripts/image.sh's local build), for which
+# fails naming both keys when they never agree. KEY is what
+# Dockerfile.locus can pass: 64 lowercase hexadecimal digits, compared; or
+# one of the two plain cache busters, 0 (the ARG's default, which a build
+# that is given no key has) and a date YYYY-MM-DD (scripts/image.sh's local build), for which
 # apt-get update runs once, unchecked. Any other value fails, naming it.
 #
 # Exits 0; 1 when apt's lists never match KEY; 64 on usage; 65 for files

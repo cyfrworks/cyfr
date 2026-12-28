@@ -390,7 +390,7 @@ type relayStreamVector struct {
 
 func relayStreamVectors(t *testing.T) map[string]relayStreamVector {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "tests", "fixtures", "keeper_protocol.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "contracts", "vectors", "keeper_protocol.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -23,7 +23,7 @@ var httpClient = &http.Client{Timeout: 10 * time.Second}
 // MAJOR.MINOR.PATCH, optionally with a pre-release (0.6.0-alpha.1,
 // 1.0.0-rc.2), in ASCII, without a prefix, leading zeros or build
 // metadata. A tag names the URLs and file names `cyfr update` reads.
-// tests/fixtures/release_manifest.json's versions hold this rule,
+// contracts/vectors/release_manifest.json's versions hold this rule,
 // tests/ci-release-graph.py's SEMVER and the release workflow's version
 // step to one list.
 var versionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$`)
@@ -49,7 +49,7 @@ var apiURL = "https://api.github.com/repos/cyfrworks/cyfr/releases"
 
 // The listing is read from page 1, perPage releases a page, until a page
 // holds fewer: a release past the first page still counts. A full page
-// maxPages refuses (ErrIncomplete) rather than miss a release past it. tests/fixtures/release_manifest.json's selection rows are
+// maxPages refuses (ErrIncomplete) rather than miss a release past it. contracts/vectors/release_manifest.json's selection rows are
 // pages of this size.
 const (
 	perPage  = 100
@@ -69,8 +69,8 @@ type listedRelease struct {
 // GitHub marks as such or whose tag carries a pre-release; drafts and tags
 // outside the release-version grammar are skipped, and newest is the
 // greatest by Compare, whatever order or page the API lists them in. None
-// left is ErrNoRelease. tests/fixtures/release_manifest.json's selection holds the
-// rule, which scripts/install.sh and Cyfr.ReleaseChannel keep too.
+// left is ErrNoRelease. contracts/vectors/release_manifest.json's selection holds the
+// rule, which scripts/install.sh keeps too.
 func Latest(ctx context.Context) (string, error) {
 	var releases []listedRelease
 	for page := 1; ; page++ {

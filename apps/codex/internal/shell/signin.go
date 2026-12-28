@@ -22,8 +22,8 @@ import (
 // one signed in and locked (Leave), by the same steps a box's screen takes;
 // what follows is the app's (desktop.Service), which takes the key as it
 // opens. The update's control is on the app's foot under these pages, as
-// under every page of the app's with no CYFR in its list (desktop/assets/
-// rail.js).
+// under every page of the app's with no CYFR in its list
+// (internal/desktop/assets/rail.js).
 // Config.Record is the key being made, or the locked account's.
 type SignIn struct {
 	// Mark is the app's mark, an image's data address, over the pages.
@@ -87,7 +87,7 @@ const (
 // offer is the key a way in offers to: the account a recovery code names, or
 // the destination of a way that cannot say which (toPhone, toPasskeyPage),
 // to the page that holds its proof alone, and the one owner of C1
-// (tests/fixtures/app_sign_in.json): one attempt, one key, one account. Where
+// (contracts/vectors/app_sign_in.json): one attempt, one key, one account. Where
 // the system's key store keeps keys it is drawn now, for this offer alone,
 // and is the caller's. Anywhere else it is the one made a moment ago under
 // the PIN or the passphrase typed, which the shell holds (held): offered, it

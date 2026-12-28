@@ -2,11 +2,10 @@
 // Copyright 2026 CYFR Works Inc.
 
 // Package account is the command line's side of a person's account: the
-// identity log (cyfr-identity/v2, Prima.Identity), the recovery code
-// (Prima.RecoveryCode), sign-in requests and a device's answers
-// (Prima.SignIn), registry requests (Prima.RegistryRequest) and the
-// directory's and the registry's HTTP. Each shape is held to its vector
-// file under tests/fixtures, as Prima holds it.
+// identity log (cyfr-identity/v2), the recovery code, sign-in requests and a
+// device's answers, registry requests and the directory's and the registry's
+// HTTP. Each shape is held to its file under contracts/vectors, as every other
+// side holds its own.
 package account
 
 import (
@@ -28,15 +27,14 @@ const maxSafe = 1<<53 - 1
 
 var integer = regexp.MustCompile(`^-?(0|[1-9][0-9]*)$`)
 
-// JCSError is a value outside JCS's domain, as Prima.JCS refuses it: a
+// JCSError is a value outside JCS's domain: a
 // float, a null, an integer out of range or a type JSON has not. Field is
 // the top-level key whose value holds it, "" for the value itself.
 type JCSError struct{ Field string }
 
 func (e *JCSError) Error() string { return "not canonical JSON at " + strconv.Quote(e.Field) }
 
-// JCS is the RFC 8785 encoding of a decoded JSON value over Prima.JCS's
-// domain: strings, integers of at most 2^53-1 (json.Number, int, int64 or
+// JCS is the RFC 8785 encoding of a decoded JSON value over CYFR's domain: strings, integers of at most 2^53-1 (json.Number, int, int64 or
 // an integral float64), booleans, arrays and string-keyed objects. Keys
 // sort by UTF-16 code units and strings are escaped as ECMAScript's
 // JSON.stringify escapes them, with no whitespace. A null or a fraction is

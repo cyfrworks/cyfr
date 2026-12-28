@@ -12,12 +12,10 @@
 # entry declares one feature per provider and its tests read the shared
 # vector model_chat.json, by the path from the crate that its shipped source
 # names: tests/fixtures of the tree the crate is in. So the crates are tested
-# in a copy, whose tests/fixtures has the vector from contracts/vectors, or
-# from tests/fixtures where it is not there; nothing is written under seed/.
-# test.yml's static job, the suite `seed` (scripts/v2/seed.sh) and handoff's
-# reagents row (scripts/stages.tsv) run this. The copy and the one cargo target
-# directory every build goes into are in a folder the script makes under TMPDIR
-# and removes at exit.
+# in a copy, whose tests/fixtures has contracts/vectors/model_chat.json;
+# nothing is written under seed/. scripts/seed.sh runs this. The copy and the
+# one cargo target directory every build goes into are in a folder the script
+# makes under TMPDIR and removes at exit.
 #
 # It stops at the first build that fails, with cargo's status, naming the
 # crate and its feature. Exit 0 every build passed, 1 when no crate
@@ -42,12 +40,8 @@ for manifest in "${manifests[@]}"; do
   entry=$(dirname "$(dirname "$manifest")")
   mkdir -p "$tree/$(dirname "$entry")" && cp -R "$entry" "$tree/$entry" || exit 1
 done
-for shared in rust-toolchain.toml contracts/vectors/model_chat.json tests/fixtures/model_chat.json; do
-  [ -f "$shared" ] || continue
-  as=$tree/$shared
-  [ "${shared##*/}" != model_chat.json ] || as=$tree/tests/fixtures/model_chat.json
-  if [ ! -e "$as" ]; then mkdir -p "${as%/*}" && cp "$shared" "$as" || exit 1; fi
-done
+mkdir -p "$tree/tests/fixtures"
+cp rust-toolchain.toml "$tree/" && cp contracts/vectors/model_chat.json "$tree/tests/fixtures/" || exit 1
 for manifest in "${manifests[@]}"; do
   src=$(dirname "$manifest")
   # Each name in the [features] table, or one plain build when it has none.

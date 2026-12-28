@@ -271,7 +271,7 @@ mod tests {
     /// Every reader of a reference reaches the same verdict on each of these.
     #[test]
     fn an_entrys_reference_is_the_carried_vectors() {
-        let vectors = include_str!("../../../tests/fixtures/entry_refs.json");
+        let vectors = include_str!("../../../contracts/vectors/entry_refs.json");
         let vectors: Value = serde_json::from_str(vectors).unwrap();
         let cases = vectors["cases"].as_array().unwrap();
         for case in cases {

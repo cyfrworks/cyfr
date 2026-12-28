@@ -17,7 +17,7 @@ import (
 
 var domainTarget = Target{Browser: BrowserDomain, Domain: "home.example.com"}
 
-// unhealthyWhen makes cyfr's health fail while .env holds line.
+// unhealthyWhen makes CYFR's health fail while .env holds line.
 func unhealthyWhen(h *testHome, line string) {
 	h.fake.hook = func(_ context.Context, c *fakeCall) *fakeAnswer {
 		h.fake.mu.Lock()
@@ -128,8 +128,8 @@ func TestRecoveryOfAnEnvEditedMidSwitch(t *testing.T) {
 	}{
 		{"started", edited, true, func(s string) string { return strings.Replace(s, "CYFR_PORT=4000", "CYFR_PORT=4100", 1) }, false, baseStack},
 		{"not_running", edited, false, func(s string) string { return strings.Replace(s, "CYFR_PORT=4000", "CYFR_PORT=4100", 1) }, false, nil},
-		{"failed", edited, true, func(s string) string { return strings.Replace(s, "CYFR_PORT=4000", "CYFR_PORT=4100", 1) }, true, slices.DeleteFunc(slices.Clone(baseStack), func(s string) bool { return s == cyfrService })},
-		{"incoherent", "", true, func(s string) string { return strings.Replace(s, "CYFR_BROWSER=none", "CYFR_BROWSER=sideways", 1) }, false, slices.DeleteFunc(slices.Clone(baseStack), func(s string) bool { return s == cyfrService })},
+		{"failed", edited, true, func(s string) string { return strings.Replace(s, "CYFR_PORT=4000", "CYFR_PORT=4100", 1) }, true, slices.DeleteFunc(slices.Clone(baseStack), func(s string) bool { return s == CyfrService })},
+		{"incoherent", "", true, func(s string) string { return strings.Replace(s, "CYFR_BROWSER=none", "CYFR_BROWSER=sideways", 1) }, false, slices.DeleteFunc(slices.Clone(baseStack), func(s string) bool { return s == CyfrService })},
 	} {
 		t.Run(c.then, func(t *testing.T) {
 			h := newHome(t)
@@ -199,7 +199,7 @@ func TestLateDaemonCompletionConverges(t *testing.T) {
 		// second.
 		if !landed && removed && reads == 1 && c.Args[0] == "ps" && strings.Contains(c.String(), labelProject) {
 			landed = true
-			h.fake.st.Containers[cyfrName] = &fakeContainer{Name: cyfrName, Service: cyfrService, State: "running", Health: "healthy"}
+			h.fake.st.Containers[cyfrName] = &fakeContainer{Name: cyfrName, Service: CyfrService, State: "running", Health: "healthy"}
 		}
 		return nil
 	}
@@ -363,7 +363,7 @@ func TestRecoveryKeepsAnIncoherentEdit(t *testing.T) {
 			if h.env() != edit {
 				t.Errorf("recovery rewrote the edited .env:\n%s", h.env())
 			}
-			if slices.Contains(h.fake.runningServices(), cyfrService) {
+			if slices.Contains(h.fake.runningServices(), CyfrService) {
 				t.Error("cyfr runs on an incoherent .env")
 			}
 		})
@@ -389,7 +389,7 @@ func TestRecoveryResolvesAHeadCorrectedAfterAcceptance(t *testing.T) {
 		{"corrected, accepted", "journal:switch:accepted", true, true, "started", baseStack},
 		{"corrected, stopped", "journal:switch:stopped", true, true, "started", baseStack},
 		{"corrected, not running", "journal:switch:accepted", false, true, "not_running", nil},
-		{"still incoherent", "journal:switch:accepted", true, false, "", slices.DeleteFunc(slices.Clone(baseStack), func(s string) bool { return s == cyfrService })},
+		{"still incoherent", "journal:switch:accepted", true, false, "", slices.DeleteFunc(slices.Clone(baseStack), func(s string) bool { return s == CyfrService })},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHome(t)
@@ -487,7 +487,7 @@ func TestRecoveryConvergesUnderAComposeSettingInEnv(t *testing.T) {
 			if reads < 4 {
 				t.Errorf("the stop was not verified by two reads: %d", reads)
 			}
-			if running := h.fake.runningServices(); slices.Contains(running, cyfrService) || slices.Contains(running, "caddy") {
+			if running := h.fake.runningServices(); slices.Contains(running, CyfrService) || slices.Contains(running, "caddy") {
 				t.Errorf("running %v", running)
 			}
 			if j, _ := e.readJournal(); j == nil {

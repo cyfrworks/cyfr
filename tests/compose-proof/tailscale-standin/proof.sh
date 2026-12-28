@@ -38,22 +38,22 @@
 #              image checks, naming the check
 #
 # Usage: tests/compose-proof/tailscale-standin/proof.sh
-# Needs a non-root host user, go, docker with a daemon it can reach, and
-# python3; without one it names it and exits 77, which is neither a pass
-# nor a failure. Every container, network, volume and image is named for
-# this run and removed when it ends, however it ends.
+# Needs go, docker with a daemon it can reach, and python3; without one it
+# names it and exits 77, which is neither a pass nor a failure. Every
+# container, network, volume and image is named for this run and removed when
+# it ends, however it ends.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 RUN="${PROOF_RUN_PREFIX:-}cyfr-standin-proof-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 IMAGE="${PROOF_RUN_PREFIX:-}cyfr-tailscale-standin:$RUN"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-standin-proof-XXXXXX")"
-# The port the echo answers as cyfr on, as the engine's configuration
-# names cyfr's proxy listener port.
+# The port the echo answers as cyfr on.
 UPSTREAM_PORT=4123
 NAME=cyfr.proof.ts.net
-# The engine's serve configuration for a node, here on the echo's port;
-# ${TS_CERT_DOMAIN} is containerboot's to replace.
+# The engine's serve configuration for a node, forwarding to the echo's port
+# where the engine's forwards to the edge's socket (standin_test.go serves
+# that one); ${TS_CERT_DOMAIN} is containerboot's to replace.
 # shellcheck disable=SC2016
 CONFIG='{"TCP":{"443":{"HTTPS":true}},"Web":{"${TS_CERT_DOMAIN}:443":{"Handlers":{"/":{"Proxy":"http://cyfr:'"$UPSTREAM_PORT"'"}}}}}'
 JOIN_ENV=(-e TS_USERSPACE=true -e TS_STATE_DIR=/var/lib/tailscale -e TS_AUTH_ONCE=true
@@ -64,7 +64,6 @@ missing() {
   echo "the stand-in's proof did not run (exit 77); this is not a pass" >&2
   exit 77
 }
-[ "$(id -u)" != 0 ] || missing "a non-root host user, whose private bind mounts the stand-in reads"
 command -v go >/dev/null 2>&1 || missing "go (the stand-in is built from its module)"
 command -v python3 >/dev/null 2>&1 || missing "python3"
 command -v docker >/dev/null 2>&1 || missing "docker"

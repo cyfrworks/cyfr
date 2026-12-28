@@ -17,6 +17,12 @@ import (
 // mechanism goes, in plain words: CYFR and Aqua, never home, hub, cell,
 // node, door or glass. A refusal over a security condition keeps its fix.
 
+// groupCommandOrder defines the display order within each help group.
+// Every registered command must appear in its group.
+var groupCommandOrder = map[string][]string{
+	"server": {"setup", "up", "setup-link", "access", "down", "update", "backup", "restore", "uninstall", "apparmor-profile"},
+}
+
 // customUsage renders the help output with commands ordered by workflow
 // within each group, rather than Cobra's default alphabetical sorting.
 // Only applies custom group rendering to the root command; subcommands
@@ -53,13 +59,6 @@ func customUsage(cmd *cobra.Command) error {
 		}
 		ordered := orderCommands(cmds, g.ID)
 		fmt.Fprintf(out, "%s\n", g.Title)
-		words := groupWords(g.ID)
-		for _, word := range words {
-			fmt.Fprintf(out, "  %s\n", word)
-		}
-		if len(words) > 0 {
-			fmt.Fprintln(out)
-		}
 		for _, c := range ordered {
 			fmt.Fprintf(out, "  %-*s%s\n", nameWidth(ordered), c.Name(), c.Short)
 		}

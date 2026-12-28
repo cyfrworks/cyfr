@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # The one pin of wac-cli, the tool a reagent's build composes the libraries
-# it embeds with (Prima.Manifest.Embeds), and the one installer every site
+# it embeds with, and the one installer every site
 # runs: the Locus image, CI and a checkout's own _tools.
 #
 #   scripts/wac.sh install DIR   install DIR/wac: upstream's prebuilt

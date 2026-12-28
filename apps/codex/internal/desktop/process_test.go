@@ -13,11 +13,12 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cyfr/codex/internal/repotest"
 )
 
 type processVectors struct {
@@ -41,10 +42,7 @@ type processVectors struct {
 
 func readProcessVectors(t *testing.T) processVectors {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "desktop-process.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := repotest.Vector(t, "desktop-process.json")
 	var v processVectors
 	if err := json.Unmarshal(raw, &v); err != nil {
 		t.Fatal(err)

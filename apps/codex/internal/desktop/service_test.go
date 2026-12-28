@@ -1975,8 +1975,8 @@ func (d *settingUp) step(s string) {
 // The service's end ends the chooser's unbounded wait for a setup's next
 // step, and an ended service offers no setup's state.
 // A setup in flight is a person's run: the service's end does not stop
-// it; cyfr's exit after it ends the run's stdin, which part B's work
-// stops at, never killed (tests/setup-proof/app.sh, its quit row).
+// it; cyfr's exit after it ends the run's stdin, which setup's work
+// stops at, never killed.
 func TestTheServicesEndEndsTheChoosersWaitsAndLeavesASetupRunning(t *testing.T) {
 	a := newApp(t, t.TempDir(), nil)
 	a.Folder = "/home/ada/cyfr"

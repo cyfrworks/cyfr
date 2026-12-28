@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/cyfr/codex/internal/config"
 	"github.com/cyfr/codex/internal/release"
 	"github.com/cyfr/codex/internal/version"
 	"github.com/spf13/cobra"
@@ -83,17 +82,27 @@ func cachedLatest() string {
 
 // versionCheckPath returns ~/.cyfr/version-check.json.
 func versionCheckPath() (string, error) {
-	dir, err := config.DefaultConfigDir()
+	dir, err := accountFolder()
 	if err != nil {
 		return "", err
 	}
 	return filepath.Join(dir, "version-check.json"), nil
 }
 
+// accountFolder is cyfr's own folder for this account, ~/.cyfr, which also
+// holds this account's device key (shell.DeviceFolder, shell.AppFolder).
+func accountFolder() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".cyfr"), nil
+}
+
 // writeVersionCache persists the lookup result, ignoring errors — a missing or
-// unwritable cache only means the next invocation checks again. Write-then-
-// rename like internal/config's SaveTo: a crash mid-write must not leave a
-// truncated file that every later invocation fails to parse.
+// unwritable cache only means the next invocation checks again. It is written,
+// then renamed: a crash mid-write must not leave a truncated file that every
+// later invocation fails to parse.
 func writeVersionCache(path string, vc versionCheck) {
 	data, err := json.Marshal(vc)
 	if err != nil {

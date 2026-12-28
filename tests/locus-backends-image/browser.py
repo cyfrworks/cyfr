@@ -8,7 +8,7 @@ signed as CYFR signs them (harness.py). The browser is a kept program whose
 command is cyfr-browser, opened as a terminal session in its kept home, as
 the person's browser row is; this suite stands in for its one host,
 Opus.Browser, speaking the driver's framing from its vector file,
-tests/fixtures/browser_frames.json, whose cases it reproduces before any
+contracts/vectors/browser_frames.json, whose cases it reproduces before any
 container starts:
 
 - The first exchange: the driver says hello once Chrome answers; a put of
@@ -90,10 +90,8 @@ container starts:
   way; a window the driver did not put, of the page's own origin, opened
   by the person's click, makes no call; a link between two pages of one
   put keeps the put, and a link away from it ends it; a window with no put
-  is told the page at such an address is not loaded; a plain page with no head tag, handed
-  as the host hands it (the vector file's plain_entry), has window.cyfr
-  and loads a file named relative to its <base>; a put past its bound in
-  bytes or files is refused; and over the session nothing left the box, no
+  is told the page at such an address is not loaded; a put past its bound
+  in bytes or files is refused; and over the session nothing left the box, no
   file the driver answered reached Chrome's network stack, and Chrome
   never asked a resolver for the reserved name.
 - What a site reads to tell a browser's kind, in a first window and a
@@ -214,7 +212,7 @@ from harness import (  # noqa: E402
 )
 import imagesuite  # noqa: E402
 
-with open(os.path.join(ROOT, "tests", "fixtures", "browser_frames.json"), encoding="utf-8") as _frames:
+with open(os.path.join(ROOT, "contracts", "vectors", "browser_frames.json"), encoding="utf-8") as _frames:
     FRAMES = json.load(_frames)
 
 START = FRAMES["start"].encode()
@@ -361,7 +359,7 @@ def check_frames():
         if taken != case["frames"] or reader.buf != case["rest"].encode():
             wrong[f"decode: {case['name']}"] = {"taken": taken, "rest": reader.buf.decode()}
     if wrong:
-        sys.exit("FAIL: browser.py does not frame as tests/fixtures/browser_frames.json says\n"
+        sys.exit("FAIL: browser.py does not frame as contracts/vectors/browser_frames.json says\n"
                  + json.dumps(wrong, indent=2))
 
 
@@ -2384,19 +2382,6 @@ def pages(stack, c, uid):
 
     done("thr_one", "thr_startup")
 
-    # A plain page with no head tag, as the host hands it: its entry after Compendium.plain_entry/1 and
-    # tincture_head_tags/3, the SDK's source in its script, has window.cyfr and loads a file named relative to its
-    # <base>.
-    plain = FRAMES["plain_entry"]
-    with open(os.path.join(ROOT, "apps", "cyfr", "priv", "static", "sdk", "cyfr.js"), "rb") as sdk:
-        entry = plain["entry"].encode().replace(b"{sdk}", sdk.read())
-    expect(plain["href"] == root_of("plain") + "/", "the plain entry's base names the put's root", plain["href"])
-    ok(p.put(next(ids), "thr_plain", [("index.html", "text/html", entry), ("pic.png", "image/png", PIXEL_PNG)],
-             root_of("plain")), "a plain page with no head tag is put with the SDK and a <base>")
-    seen_plain = titled(p, "thr_plain", "object ", ids, seen, 30)
-    expect(seen_plain == "1", "a plain page with no head tag has window.cyfr and loads a file named relative to its "
-           "<base>", seen_plain)
-
     # A site in another window: a window the driver did not put, of the page's own origin, opened by the person's click.
     ok(p.put_html(next(ids), "thr_popup", POPUP_PAGE, "popup"), "a page that opens a window on a click is put")
     s = pressed(p, next(ids), "thr_popup")
@@ -2405,7 +2390,7 @@ def pages(stack, c, uid):
     expect(opened == "rejected TypeError" and "popup" not in [json.loads(m["text"]).get("from") for m in seen],
            "a call from a window the driver did not put, of the reserved origin, is not passed up", [opened, seen])
 
-    done("thr_plain", "thr_popup")
+    done("thr_popup")
 
     # A put of two pages: a link between them keeps the put, whose files the second page loads; a link away from it
     # ends the put, and the window is then answered nothing for it.

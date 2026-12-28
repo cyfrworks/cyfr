@@ -93,13 +93,11 @@ func ArchiveName(version, goos, goarch string) string {
 	return fmt.Sprintf("cyfr_%s_%s_%s.%s", version, goos, goarch, ext)
 }
 
-// packageFormats are the CYFR app's installers by system, as
-// desktop/scripts/build.mjs makes them: a DEB for Linux, a DMG for macOS
+// packageFormats are the CYFR app's installers by system: a DEB for Linux, a DMG for macOS
 // and an MSI for Windows.
 var packageFormats = map[string]string{"linux": "deb", "darwin": "dmg", "windows": "msi"}
 
-// PackageName is the CYFR app's installer the release ships for a system
-// and an architecture, as desktop/scripts/build.mjs names it
+// PackageName is the CYFR app's installer for a system and an architecture
 // (cyfr-desktop_VERSION_OS_ARCH.EXT). A system with no installer has a
 // name no release ships, so asking for it is refused as a missing entry.
 func PackageName(version, goos, goarch string) string {

@@ -388,7 +388,7 @@ func (s *Service) underway(from *shell.Shell) bool {
 }
 
 // openFragment is what the account service's page is opened with in the
-// app's window (tests/fixtures/app_sign_in.json, opens): the attempt, the
+// app's window (contracts/vectors/app_sign_in.json, opens): the attempt, the
 // key pub offered, and the kids of the keys known here.
 func openFragment(attempt string, pub []byte, known []string) string {
 	return "app=1&attempt=" + attempt + "&key=" + account.B64(pub) + "&alg=ed25519&kind=device&code=" +

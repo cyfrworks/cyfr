@@ -38,7 +38,7 @@ type heldRow struct {
 	Held  int `json:"held"`
 }
 
-// relayVectors is tests/fixtures/runner_relay.json, the vectors of
+// relayVectors is contracts/vectors/runner_relay.json, the vectors of
 // Prima.RunnerRelay, but its call_checks, which the service's relay
 // plays.
 type relayVectors struct {

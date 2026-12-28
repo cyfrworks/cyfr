@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
-	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/setup"
 	"github.com/spf13/cobra"
 )
@@ -91,7 +90,7 @@ func TestAccessPublicSaysADomainThatDoesNotResolve(t *testing.T) {
 }
 
 // newAccessProject makes the working directory a project whose .env is the
-// shipped template written for a server with no browser address, as init
+// shipped template written for a server with no browser address, as the first run
 // writes it.
 func newAccessProject(t *testing.T) *fakeStack {
 	t.Helper()
@@ -175,7 +174,7 @@ func TestAccessListsNoConsequenceWhenNoOneIsSetUp(t *testing.T) {
 		"Make this change? (yes/no) [no]: " +
 		"Done. CYFR is reached by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine.\n" +
 		addressShown(t, "https://cyfr.example.com") +
-		neverStarted(t, "https://cyfr.example.com")
+		"Next: cyfr up, which prints the link that sets up its first person.\n"
 	if out.String() != want {
 		t.Errorf("cyfr access printed:\n%s\nwant:\n%s", out.String(), want)
 	}
@@ -318,7 +317,7 @@ func TestAccessRefusalsAreTheirSentences(t *testing.T) {
 		want    string
 	}{
 		{"a rolled-back switch", func(s *fakeStack) { s.switchReceipt = &rolled }, access.BrowserDomain, accessOptions{domain: "cyfr.example.com"}, access.Refuse(rolled.Code, rolled.Payload).Message()},
-		{"no change", nil, access.BrowserNone, accessOptions{}, "CYFR is already reached that way, at " + privateStart},
+		{"no change", nil, access.BrowserNone, accessOptions{}, "CYFR is already reached that way, at " + testPrivateAt},
 		{"an option of another kind", nil, access.BrowserNone, accessOptions{domain: "cyfr.example.com"}, access.Refuse("access_option_outside_browser", map[string]string{"option": "--domain", "browser": "none"}).Message()},
 		{"a publication for a domain", nil, access.BrowserDomain, accessOptions{domain: "cyfr.example.com", publish: access.DefaultPublish}, access.Refuse("access_option_outside_browser", map[string]string{"option": "--publish", "browser": "domain"}).Message()},
 		{"proxy with no stated trust", nil, access.BrowserProxy, accessOptions{domain: "cyfr.example.com"}, access.Refuse("access_proxy_trust_missing", nil).Message()},
@@ -742,33 +741,12 @@ func TestAccessPreviewShowsEveryChangedField(t *testing.T) {
 	}
 }
 
-// On a hosting machine proxy has no browser address of the machine's
-// own: the preview, and the sentence a change ends on, say each CYFR is
-// reached at its own address through the person's proxy, which forwards
-// to the published listener, and no line reads as an empty address.
-func TestAccessPreviewOfAHostingMachinesProxy(t *testing.T) {
-	local := access.Head{Browser: access.BrowserNone, Host: "localhost", Port: 4000, Profiles: []string{}}
-	hosted := access.Head{Browser: access.BrowserProxy, Host: "localhost", Port: 4000, Publish: access.DefaultPublish, Profiles: []string{}}
-	reached := "by whoever your own proxy lets through, who still has to sign in, at each CYFR's own address, through your proxy, which forwards to http://127.0.0.1:4001"
-	var out bytes.Buffer
-	printPreview(&out, access.Preview{Old: local, New: hosted, OldWords: access.Describe(local, ""), NewWords: access.Describe(hosted, ""), TrustHeld: "1 proxy"}, false)
-	if first, _, _ := strings.Cut(out.String(), "\n"); first != "CYFR will be reached "+reached+"." {
-		t.Errorf("the preview of a hosting machine's proxy begins\n%s\nwant\nCYFR will be reached %s.", first, reached)
-	}
-	if got := switchedSentence(context.Background(), hosted, access.Describe(hosted, "")); got != "Done. CYFR is reached "+reached+"." {
-		t.Errorf("the change ends on %q", got)
-	}
-	out.Reset()
-	printAddress(&out, access.Describe(hosted, ""))
-	for _, text := range []string{out.String(), access.Describe(hosted, "").Shared()} {
-		if text != "" {
-			t.Errorf("a hosting machine prints an address of its own: %q", text)
-		}
-	}
-	// An ordinary proxy reads as before, at its browser address.
+// A proxy's change says the address the person's own proxy serves and where it
+// forwards to.
+func TestAProxyIsReachedAtItsBrowserAddress(t *testing.T) {
 	proxy := access.Head{Browser: access.BrowserProxy, Host: "cyfr.example.com", PublicURL: "https://cyfr.example.com", Port: 4000, Publish: access.DefaultPublish, Profiles: []string{}}
 	if got := reachedBy(proxy, access.Describe(proxy, testPrivate)); got != "by whoever your own proxy lets through, who still has to sign in, at https://cyfr.example.com, through your proxy, which forwards to http://127.0.0.1:4001" {
-		t.Errorf("an ordinary proxy is reached %q", got)
+		t.Errorf("a proxy is reached %q", got)
 	}
 }
 
@@ -952,7 +930,7 @@ func TestReadAuthKey(t *testing.T) {
 	}
 }
 
-// `cyfr access browser tailnet` opens the join's approval link as init does: on a
+// `cyfr access browser tailnet` opens the join's approval link as the first run does: on a
 // machine with a display, once it has printed it, unless --no-open; the
 // join still waits and the change follows it.
 func TestAccessOpensTheJoinLinkOnADisplay(t *testing.T) {
@@ -1013,36 +991,26 @@ func TestNoOpenIsAnAccessFlag(t *testing.T) {
 	}
 }
 
-// With no terminal to confirm on and no --yes, the preview takes no lock,
-// so it cannot read cyfr's log: the consequence list stays, as whenever
-// the read cannot tell, unless CYFR never booted in this directory.
+// With no terminal to confirm on and no --yes, the preview lists what an
+// address change breaks, unless CYFR never booted in this directory: of any
+// other CYFR nobody is told whether anyone is set up on it.
 func TestAccessPreviewWithoutATerminalKeepsTheListUnlessNeverBooted(t *testing.T) {
-	const startedAt = "2026-10-28T00:01:02.123456789Z"
-	const notSetUp = "[Cyfr] Not set up: no one is set up on this CYFR yet.\n"
 	lead := "CYFR will be reached from this computer at " + testPrivate + ".\n  Ports opened on this machine: 80 and 443 → none\n"
 	list := "The address changes, so:\n  1. Every browser signs in again.\n" + access.AccountsUnchanged + "\n"
-	for _, c := range []struct {
-		name, log string
-		booted    bool
-		want      string
+	for name, c := range map[string]struct {
+		booted bool
+		want   string
 	}{
-		{"no one set up, which cannot be told without the lock", "booting\n" + notSetUp, true, lead + list},
-		{"set up at the boot", "booting\n", true, lead + list},
-		{"never booted", "", false, lead},
+		"booted":       {true, lead + list},
+		"never booted": {false, lead},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
 			s.edit(".env", scenarioEnv)
 			if !c.booted {
-				if err := os.Remove(databaseAt); err != nil {
-					t.Fatal(err)
-				}
+				s.fresh()
 			}
 			s.engine.addressChanges = []string{"Every browser signs in again."}
-			s.answer("ps.out", "c0ffee\n")
-			s.answer("inspect.out", startedAt+"\n")
-			s.answer("logs.out", c.log)
-			s.answer("logs.exit", "0")
 			askTerminal = func() bool { return false }
 			var out bytes.Buffer
 			err := runAccess(context.Background(), access.BrowserNone, accessOptions{}, false, &out)
@@ -1072,19 +1040,14 @@ func addressShown(t *testing.T, browser string) string {
 }
 
 // projectPrivate is the private address of the CYFR in the working
-// directory: the one its .env's tunnel key names on its port.
+// directory, on its .env's port.
 func projectPrivate(t *testing.T) string {
 	t.Helper()
-	values := envAssignments(".env")
-	port, err := strconv.Atoi(cmp.Or(values["CYFR_PORT"], "4000"))
+	port, err := strconv.Atoi(cmp.Or(envAssignments(".env")["CYFR_PORT"], "4000"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	private, err := homeAddress(values[link.PublicVar], port)
-	if err != nil {
-		t.Fatalf("the project has no private address: %v", err)
-	}
-	return private
+	return homeAddress(port)
 }
 
 // `cyfr access browser proxy` refuses a .env that states no trust in the

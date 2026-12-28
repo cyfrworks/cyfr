@@ -7,9 +7,9 @@ name: Locus image on arm64
 # changes what the image carries: Dockerfile.locus and the archive key's
 # guard its upgrade layer runs (scripts/apt-key.sh), the keeper and the
 # drivers it builds (apps/locus/keeper), the browser suite that proves
-# them and this build's own definition. test.yml builds and proves the image on amd64 in every
-# run, and release.yml again on both architectures before it publishes;
-# this job publishes nothing and writes no cache.
+# them and this build's own definition. suites.yml builds and proves the
+# image on amd64, and release.yml again on both architectures before it
+# publishes; this job publishes nothing and writes no cache.
 
 on:
   pull_request:

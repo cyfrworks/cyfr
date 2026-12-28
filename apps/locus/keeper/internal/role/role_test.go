@@ -65,7 +65,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-var fixtures = filepath.Join("..", "..", "..", "..", "..", "tests", "fixtures")
+var fixtures = filepath.Join("..", "..", "..", "..", "..", "contracts", "vectors")
 
 type settingsVectors struct {
 	Variables []struct {

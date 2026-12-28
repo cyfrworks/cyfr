@@ -2,8 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 import assert from "node:assert/strict";
-import { model } from "../../scripts/v2/slice-proof/model.mjs";
-import { asked } from "../../scripts/v2/slice-proof/asked.mjs";
+import { model } from "../../tests/slice-proof/model.mjs";
+import { asked } from "../../tests/slice-proof/asked.mjs";
 import { proof, refused, login, asChannel, confirmed, authority, destination, settle, token, until } from "../teller-proof/home.mjs";
 import { channels, pair } from "./bridges.mjs";
 

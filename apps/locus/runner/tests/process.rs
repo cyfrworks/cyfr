@@ -993,7 +993,7 @@ fn a_reagents_text_output_is_recorded_as_its_string_whatever_json_it_spells() {
     // nested_output answers its input's length in nested arrays, and
     // big_integer its input's length in nines: text spelling JSON nested
     // past the depth a guest's output is read to, and an integer past the
-    // characters CYFR reads one to (`tests/fixtures/wire_json.json`). Each
+    // characters CYFR reads one to (`contracts/vectors/wire_json.json`). Each
     // is a reagent's `string`, written as one JSON string and recorded
     // whole, its text read for neither. A typed result nests no deeper
     // than the component model's types (100 levels), far under the bound,
@@ -1645,7 +1645,7 @@ fn a_reagent_is_refused_for_a_feature_for_invalid_bytes_or_by_the_engines_compil
 #[test]
 fn a_reagent_using_threads_is_refused_in_prima_s_sentence() {
     // An atomic instruction and a shared memory, each the threads feature
-    // (`tests/fixtures/reagent_features.json`), refused as Prima refuses
+    // (`contracts/vectors/reagent_features.json`), refused as Prima refuses
     // it at admission.
     let v = support::fixture("reagent_features.json");
     let mut refused = Vec::new();

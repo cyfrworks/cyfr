@@ -8,7 +8,7 @@
 // "args": {...}}, written in that order (RequestBody) and read whatever
 // the order (ReadRequestBody); an answer is {"v": 4, "ok": value} or
 // {"v": 4, "error": <name>, ...} (Ok, Error, ReadAnswer). Prima's module is
-// the one definition and tests/fixtures/worker_api.json holds this
+// the one definition and contracts/vectors/worker_api.json holds this
 // package to it.
 package workerwire
 

@@ -113,7 +113,7 @@ class Teardown(unittest.TestCase):
         paths = json.loads(process.stdout.readline())
         for path in paths.values():
             self.assertTrue(os.path.isdir(path), path)
-        self.assertTrue(os.path.isfile(os.path.join(paths["project"], ".env")))
+        self.assertTrue(os.path.isfile(os.path.join(paths["project"], "docker-compose.yml")))
         return process, paths, calls
 
     def setUp(self):
@@ -215,7 +215,7 @@ class FailedDown(unittest.TestCase):
     def test_a_failed_down_stays_registered_with_its_directory(self):
         # In process: a down whose compose exits 1 every time keeps the
         # stack for the exit hook to retry, with the project directory
-        # whose .env compose reads.
+        # whose docker-compose.yml compose reads.
         sys.path.insert(0, TESTS)
         self.addCleanup(sys.path.remove, TESTS)
         import imagesuite
@@ -237,7 +237,7 @@ class FailedDown(unittest.TestCase):
             stack.down()
         self.assertIn("failed 3 times", str(raised.exception))
         self.assertIn(stack, imagesuite._stacks)
-        self.assertTrue(os.path.isfile(os.path.join(stack.project_dir, ".env")))
+        self.assertTrue(os.path.isfile(os.path.join(stack.project_dir, "docker-compose.yml")))
 
 
 class NamespacePrerequisite(unittest.TestCase):
@@ -665,7 +665,7 @@ class SelfRoles(unittest.TestCase):
         self.assertFalse(imagesuite.self_role("/usr/local/bin/cyfr-locus role builds", "runtime"))
         self.assertFalse(imagesuite.self_role("/usr/local/bin/cyfr-locus role runtime", "builds"))
         self.assertFalse(imagesuite.self_role("/usr/local/bin/cyfr-locus serve --self-role builds", "builds"))
-        self.assertFalse(imagesuite.self_role("/app/erts-15.2/bin/beam.smp -- -root /app role builds", "builds"))
+        self.assertFalse(imagesuite.self_role("/usr/local/bin/node service.js role builds", "builds"))
 
 # A suite's one-off containers as its functions start them, each call to
 # `run` recorded instead of made: the first `docker run` ends the call.
@@ -843,7 +843,7 @@ class PoolBounds(unittest.TestCase):
 
 
 class PoolWire(unittest.TestCase):
-    """The pool wire's signer is Prima.LocusPool's: each service's pool key and header, from one key, are the vector's,
+    """The pool wire's signer is the wire's own: each service's pool key and header, from one key, are the vector's,
     and a service's route is asked in its own route, header and body."""
 
     def test_each_services_key_and_header_are_the_vectors(self):
@@ -900,75 +900,77 @@ class PoolWire(unittest.TestCase):
         self.assertNotEqual(header.split("mac=")[1], other.split("mac=")[1])
 
 
-class V2Compose(unittest.TestCase):
-    """V2 stack selection and deploy/v2/docker-compose.yml materialization under RELEASE_BOOT_STACK=v2."""
+class TheStack(unittest.TestCase):
+    """The stack a suite runs is docker-compose.yml's, laid down in the project's own directory, at its fixed addresses."""
 
-    def test_v2_release_and_compose_materialization(self):
-        with open(os.path.join(TESTS, "fixtures", "locus_roles.json"), encoding="utf-8") as handle:
+    def release(self, **environment):
+        with open(os.path.join(TESTS, "..", "contracts", "vectors", "locus_roles.json"), encoding="utf-8") as handle:
             table = json.load(handle)
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("RELEASE_BOOT_STACK", None)
-            os.environ.pop("CYFR_NET", None)
-            self.assertFalse(imagesuite.is_v2())
-            v1 = imagesuite.release_of(table["release"])
-            self.assertEqual(v1["host_api_port"], 4000)
-            self.assertTrue(imagesuite.compose_source().endswith(os.sep + "docker-compose.yml"))
-            self.assertNotIn("deploy", imagesuite.compose_source())
-        with mock.patch.dict(os.environ, {"RELEASE_BOOT_STACK": "v1"}, clear=False):
-            self.assertFalse(imagesuite.is_v2())
-        for bad in ("V2", "v3", "bogus"):
-            with mock.patch.dict(os.environ, {"RELEASE_BOOT_STACK": bad}, clear=False):
-                with self.assertRaises(SystemExit):
-                    imagesuite.is_v2()
-        with mock.patch.dict(os.environ, {"RELEASE_BOOT_STACK": "v2"}, clear=False):
-            os.environ.pop("CYFR_NET", None)
-            self.assertTrue(imagesuite.is_v2())
-            v2 = imagesuite.release_of(table["release"])
-            self.assertEqual(v2["endpoint_address"], "172.16.241.130")
-            self.assertEqual(v2["host_api_address"], "172.16.241.2")
-            self.assertEqual(v2["host_api_port"], 4300)
-            self.assertEqual(v2["subnet"], "172.16.241.0/25")
-            self.assertTrue(imagesuite.compose_source().endswith(os.path.join("deploy", "v2", "docker-compose.yml")))
-            scratch = tempfile.mkdtemp(prefix="imagesuite-test-v2-")
-            self.addCleanup(shutil.rmtree, scratch, True)
-            dest = imagesuite.materialize_v2_compose(scratch)
-            with open(dest, encoding="utf-8") as handle:
-                text = handle.read()
-            self.assertNotIn("name: cyfr-v2\n", text)
-            self.assertNotIn('    profiles: ["locus"]\n', text)
-            self.assertNotIn("../../apps/locus/keeper/seccomp/", text)
-            self.assertIn("seccomp=./container.seccomp.json", text)
-            self.assertIn("seccomp=./keeper.seccomp.json", text)
-        with mock.patch.dict(os.environ, {"RELEASE_BOOT_STACK": "v2", "CYFR_NET": "172.16.242"}, clear=False):
-            custom = imagesuite.release_of(table["release"])
-            self.assertEqual(custom["endpoint_address"], "172.16.242.130")
-            self.assertEqual(custom["host_api_address"], "172.16.242.2")
-            self.assertEqual(custom["host_api_port"], 4300)
-            self.assertEqual(custom["subnet"], "172.16.242.0/25")
+        with mock.patch.dict(os.environ, environment, clear=False):
+            if "CYFR_NET" not in environment:
+                os.environ.pop("CYFR_NET", None)
+            return imagesuite.release_of(table["release"])
 
-    def test_runtime_and_roles_overlays_clear_unused_guard_host_api(self):
-        with open(os.path.join(os.path.dirname(TESTS), "deploy", "v2", "docker-compose.yml"), encoding="utf-8") as handle:
+    def test_the_release_has_the_stacks_addresses(self):
+        for net, environment in (("172.16.241", {}), ("172.16.241", {"CYFR_NET": ""}), ("172.16.242", {"CYFR_NET": "172.16.242"})):
+            with self.subTest(environment=environment):
+                release = self.release(**environment)
+                self.assertEqual(release["endpoint_address"], f"{net}.130")
+                self.assertEqual(release["host_api_address"], f"{net}.2")
+                self.assertEqual(release["host_api_port"], 4300)
+                self.assertEqual(release["subnet"], f"{net}.0/25")
+        # They are the ones docker-compose.yml gives cyfrd and names to the guard.
+        with open(imagesuite.COMPOSE_FILE, encoding="utf-8") as handle:
+            shipped = handle.read()
+        for line in ("        ipv4_address: ${CYFR_NET:-172.16.241}.130\n", "        ipv4_address: ${CYFR_NET:-172.16.241}.2\n",
+                     "        - subnet: ${CYFR_NET:-172.16.241}.0/25\n",
+                     "      - CYFR_GUARD_HOST_API=${CYFR_NET:-172.16.241}.2:4300\n"):
+            self.assertEqual(shipped.count(line), 1, line)
+
+    def test_the_projects_file_is_docker_compose_yml_in_a_folder_of_its_own(self):
+        scratch = tempfile.mkdtemp(prefix="imagesuite-test-stack-")
+        self.addCleanup(shutil.rmtree, scratch, True)
+        dest = imagesuite.materialize_compose(scratch)
+        self.assertEqual(dest, os.path.join(scratch, "docker-compose.yml"))
+        with open(dest, encoding="utf-8") as handle:
+            text = handle.read()
+        with open(imagesuite.COMPOSE_FILE, encoding="utf-8") as handle:
+            shipped = handle.read()
+        # The four things a checkout has and a folder of its own does not are in the shipped file, and none of them
+        # in the project's.
+        for gone in ("name: cyfr-checkout\n", '    profiles: ["locus"]\n', "./apps/locus/keeper/seccomp/", "${CYFRD_IMAGE:?"):
+            self.assertIn(gone, shipped)
+            self.assertNotIn(gone, text)
+        self.assertNotRegex(text, r"(?m)^name:")
+        self.assertIn("seccomp=./container.seccomp.json", text)
+        self.assertIn("seccomp=./keeper.seccomp.json", text)
+        self.assertIn("image: ${CYFRD_IMAGE:-cyfr:unused}\n", text)
+        # Every other line is the shipped file's.
+        changed = set(text.splitlines()) - set(shipped.splitlines())
+        self.assertEqual(sorted(line.strip() for line in changed),
+                         ["- seccomp=./container.seccomp.json", "- seccomp=./keeper.seccomp.json", "image: ${CYFRD_IMAGE:-cyfr:unused}"])
+
+    def test_where_cyfr_does_not_run_the_host_api_is_the_suites_and_the_guard_is_named_none(self):
+        with open(imagesuite.COMPOSE_FILE, encoding="utf-8") as handle:
             shipped = handle.read()
         self.assertIn("LOCUS_RUNTIME_HOST_API_URL=http://${CYFR_NET:-172.16.241}.2:4300", shipped)
-        self.assertIn("CYFR_GUARD_HOST_API=${CYFR_NET:-172.16.241}.2:4300", shipped)
         for rel in (
-            os.path.join("locus-runtime-image", "compose.runtime.v2.yml"),
-            os.path.join("locus-backends-image", "compose.roles.v2.yml"),
+            os.path.join("locus-runtime-image", "compose.runtime.yml"),
+            os.path.join("locus-backends-image", "compose.roles.yml"),
         ):
             with open(os.path.join(TESTS, rel), encoding="utf-8") as handle:
                 text = handle.read()
             self.assertIn("LOCUS_RUNTIME_HOST_API_URL=${LOCUS_RUNTIME_HOST_API_URL:?set LOCUS_RUNTIME_HOST_API_URL}", text)
-            self.assertIn("- CYFR_GUARD_HOST_API=", text)
-        with open(os.path.join(TESTS, "builder-image", "compose.builds.v2.yml"), encoding="utf-8") as handle:
-            builds_v2 = handle.read()
-        self.assertIn("CYFR_HOST_API_PORT=${CYFR_HOST_API_PORT:-4000}", builds_v2)
-        for rel, forbidden in (
-            (os.path.join("locus-runtime-image", "compose.runtime.yml"), "- CYFR_GUARD_HOST_API="),
-            (os.path.join("locus-backends-image", "compose.roles.yml"), "- CYFR_GUARD_HOST_API="),
-            (os.path.join("builder-image", "compose.builds.yml"), "- CYFR_HOST_API_PORT="),
-        ):
-            with open(os.path.join(TESTS, rel), encoding="utf-8") as handle:
-                self.assertNotIn(forbidden, handle.read())
+            self.assertIn("      - CYFR_GUARD_HOST_API=\n", text)
+        # The builder's guard keeps the address, where the stand-in answers as the host API.
+        with open(os.path.join(TESTS, "builder-image", "compose.builds.yml"), encoding="utf-8") as handle:
+            builds = handle.read()
+        self.assertNotIn("CYFR_GUARD_HOST_API=", builds)
+        self.assertIn("[4000, ${HOST_API_PORT:?set HOST_API_PORT}]", builds)
+
+
+class Redaction(unittest.TestCase):
+    """What a teardown prints under CI carries no registered value and no credential's shape."""
 
     def test_ci_teardown_log_dump_scrubs_registered_secrets(self):
         import io

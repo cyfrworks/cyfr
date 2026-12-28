@@ -1,193 +1,135 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// The join proof, run in the official Playwright image by run.sh against
-// `cyfr` releases behind the harness's HTTPS front (README.md): the
-// directory dir.test, which serves the account pages, and h.test, the
-// CYFR people join. Chromium alone, since a passkey is made and used by
-// its virtual authenticator (../browser/account.mjs). Each step is one row
-// of the record; the proof fails when a row
-// does not hold, and stops at the first row a later one rests on.
+// The join proof, run in the Playwright image by run.sh, whose steps
+// README.md says:
 //
-// H's part of a step (its setup token, the people it holds) is run.sh's,
-// asked for through OUT_DIR (`ask-N.json`, answered `answer-N.json`). The
-// ask that carries the setup token is deleted once read.
+//   node proof.mjs OUT_DIR PAGES
 //
-// Usage: node proof.mjs HOMES_FILE OUT_DIR
+// Each person is a browser with passkeys of their own. The account's pages are
+// driven as they are (../browser/account.mjs), and the home is asked at its
+// doors, as its own page asks (../lib/home.mjs).
 
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import {
-  confirmInTab, continueToCyfr, createAccount, landing, passkeys, POPUPS_BLOCKED, readLog, usePasskey,
-} from "../browser/account.mjs";
-import { ask as askRunSh, launchBrowser, readHomes, redact as redactKnown, routedNamed, startProxy } from "../browser/lib.mjs";
+import assert from "node:assert/strict";
 
-const [homesFile, outDir] = process.argv.slice(2);
-if (!homesFile || !outDir) {
-  console.error("usage: node proof.mjs HOMES_FILE OUT_DIR");
-  process.exit(64);
-}
-mkdirSync(outDir, { recursive: true });
+import { Home } from "../lib/home.mjs";
+import { confirmHere, continueToCyfr, createAccount, join, passkeys, readLog, sessionCookie, setUp } from "../browser/account.mjs";
+import { ask as asks, homeOf, launchBrowser, readHomes, redact, routedNamed, startProxy } from "../browser/lib.mjs";
 
-const { homes, routed } = readHomes(homesFile);
-const homeNamed = (name) => homes.find((home) => home.name === name) || (() => { throw new Error(`no home ${name}`); })();
-const DIR = routedNamed(routed, "dir");
-const H = homeNamed("h");
-const layer = "#system-layer-dialog";
-const rows = [];
-const record = {};
-// Every recovery code, its secret, the setup token and each invitation's
-// code, so no record is shown to hold one.
+const [outDir, pages] = process.argv.slice(2);
+const { homes, routed } = readHomes();
+const [H, DIR] = [homeOf(homes, "h.test"), { ...routedNamed(routed, "directory"), origin: pages }];
+/** Every recovery code, its secret, the setup token, each invitation's code and each session's cookie. */
 const secrets = [];
+const ask = (request, options) => asks(request, { outDir, timeoutMs: 60_000, refuseError: true, ...options });
+const step = (what) => console.log(`ok  ${what}`);
 
-function row(step, held, what, detail) {
-  rows.push({ step, held: !!held, what, detail });
-  console.log(`${held ? "held  " : "FAILED"} ${step}: ${what} — ${redact(JSON.stringify(detail)).slice(0, 2000)}`);
-  return !!held;
+const client = new Home({ origin: H.origin, port: H.port });
+async function sessionOf(page) {
+  const cookie = await sessionCookie(page, H);
+  assert.ok(cookie, "the browser holds no session's cookie");
+  secrets.push(cookie);
+  return client.session(cookie);
 }
+const invitations = async (session) => (await session.call("door.list", { show: "invitations" })).invitations.invitations.map(({ label }) => label);
+const people = async (session) => (await session.call("door.list", { show: "people" })).people.people.map(({ account, administrator }) => [account, administrator]);
 
-const redact = (text) => redactKnown(text, secrets);
-
-const ask = (request, options) => askRunSh(request, { outDir, timeoutMs: 300_000, refuseError: true, ...options });
-
-const atH = async (identifier) => (await ask({ op: "people" })).people.find((p) => p.identifier === identifier) || null;
-
-// An invitation the operator makes on H's People page, in Settings: the link it shows
-// once, its code joined to the secrets.
-async function invite(page, segment) {
-  await page.goto(`${H.origin}/a/${encodeURIComponent(segment)}/settings/people`);
-  await page.waitForSelector(".phx-connected", { timeout: 60_000 });
-  await page.locator('[data-test="invitation-create"]').click();
-  const link = (await page.locator('[data-test="invitation-link"]').textContent({ timeout: 30_000 })).trim();
-  secrets.push(new URL(link).hash.slice(1));
-  return link;
+/**
+ * Has somebody who has no account come in at `home` by the `code` of an
+ * invitation: the home's request goes to the page where an account is made,
+ * which signs it once there is one and sends the browser back with the answer.
+ * That page of the home's is not its client's here: the answer is taken out of
+ * its address and posted as a client there posts it.
+ */
+async function joinsAnew(page, keys, home, code, name) {
+  const { read } = await client.post("/auth/invite", {});
+  const isReturn = (url) => url.origin === home.origin && url.pathname === "/login";
+  await page.route(isReturn, (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: "<!doctype html><title>back</title>" }));
+  await page.goto(`${DIR.origin}/account/new#request=${read.request}`);
+  const made = await createAccount(page, keys, { name, secrets });
+  assert.deepEqual([made.section, made.error], ["done-return", null]);
+  const { label, left, error } = await continueToCyfr(page, keys, home);
+  assert.equal(left, true, error);
+  const answered = await page.evaluate(async (code) => {
+    const answer = await fetch("/auth/invite", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ signed: location.hash.slice(1), code }) });
+    return { status: answer.status, said: await answer.json() };
+  }, code);
+  await page.unroute(isReturn);
+  assert.equal(answered.status, 200, answered.said.reason);
+  return { identifier: made.code.identifier, label };
 }
-
-// The invitation page at `link`, once it has read the code: what it says.
-async function openInvitation(page, link) {
-  await page.goto(link);
-  await page.waitForSelector('[data-test="invite-create"], [data-test="invite-refused"], [data-test="invite-error"]',
-    { timeout: 60_000 });
-  return {
-    refused: (await page.locator('[data-test="invite-refused"]').count()) > 0,
-    from: (await page.locator('[data-test="invite-from"]').textContent().catch(() => null))?.trim() ?? null,
-    text: await page.locator("body").innerText(),
-  };
-}
-
-// ---------------------------------------------------------------------------
-// The steps
-// ---------------------------------------------------------------------------
 
 async function main(browser) {
-  const opKeys = passkeys();
-  const personKeys = passkeys();
-  const op = await (await browser.newContext()).newPage();
-  const person = await (await browser.newContext()).newPage();
+  const [operatorKeys, newcomerKeys, strangerKeys] = [passkeys(), passkeys(), passkeys()];
+  const opens = async () => (await browser.newContext()).newPage();
+  const [operator, newcomer, stranger] = [await opens(), await opens(), await opens()];
 
   // operator
-  const opAccount = await createAccount(op, opKeys, { directory: DIR, name: "join-op", secrets });
+  const theirs = await createAccount(operator, operatorKeys, { directory: DIR, name: "join-op", secrets });
+  assert.deepEqual([theirs.section, theirs.error], ["done", null]);
   const { token } = await ask({ op: "setup_token" }, { secret: true });
   secrets.push(token);
-  await op.goto(`${H.origin}/setup#${token}`);
-  await op.locator('[data-test="setup-sign-in"]').click({ timeout: 60_000 });
-  const opAsked = await usePasskey(op, opKeys);
-  const opLanded = opAsked.returned ? await landing(op, H) : { landed: false };
-  const operator = await atH(opAccount.code?.identifier);
-  record.operator = { account: opAccount.section, asked: opAsked, landed: opLanded, at_h: operator };
-  if (!row("operator", opAccount.section === "done" && opLanded.landed && operator?.admission === "setup",
-    "H's operator makes their account at the pages and sets H up by signing in with it", record.operator)) return;
+  const came = await setUp(operator, operatorKeys, H, token);
+  assert.equal(came.landed, true, came.error);
+  const administers = await sessionOf(operator);
+  assert.deepEqual(await people(administers), [[theirs.code.identifier, true]]);
+  step("operator: whoever runs the home sets it up by signing in with their own account, and administers it");
 
-  // invited: a newcomer with no account yet opens the operator's link,
-  // gets their @name through H's request, and H admits them under
-  // the invitation.
-  const link = await invite(op, operator.segment);
-  const opened = await openInvitation(person, link);
-  await person.locator('[data-test="invite-create"]').click();
-  const made = await createAccount(person, personKeys, { name: "join-b", secrets });
-  const returned = made.section === "done-return" ? await continueToCyfr(person, personKeys, H) : { left: false };
-  const personLanded = returned.left ? await landing(person, H) : { landed: false };
-  const identifier = made.code?.identifier;
-  const joined = await atH(identifier);
-  const personLog = identifier ? await readLog(DIR, identifier) : null;
-  record.invited = {
-    opened: { refused: opened.refused, from: opened.from, shows_code: secrets.some((s) => opened.text.includes(s)) },
-    made: made.section, returned, landed: personLanded, at_h: joined, log: personLog,
-  };
-  if (!row("invited",
-    !opened.refused && !record.invited.opened.shows_code && made.section === "done-return" &&
-      returned.label === "Open your CYFR" && personLanded.landed && joined?.admission === "invitation" &&
-      joined.sessions.length === 1 && personLog?.kinds.join() === "genesis,add_key",
-    "an invitation link, opened by a newcomer, sends them to the account pages with H's request: they get their @name there, " +
-      "the page signs H's request with the new passkey, and H admits the account under the invitation and signs them in",
-    record.invited)) return;
+  // invited
+  const { invited } = await administers.call("invitation.create", { label: "a newcomer" });
+  secrets.push(invited.code);
+  assert.deepEqual(await invitations(administers), ["a newcomer"]);
+  const joined = await joinsAnew(newcomer, newcomerKeys, H, invited.code, "join-b");
+  assert.equal(joined.label, "Open your CYFR");
+  const log = await readLog(DIR, joined.identifier);
+  assert.deepEqual([log.status, log.kinds], [200, ["genesis", "add_key"]]);
+  const session = await sessionOf(newcomer);
+  const { athanor } = await session.call("athanor.get", {});
+  assert.deepEqual([athanor.administrator, athanor.state], [false, "live"]);
+  assert.deepEqual((await session.call("session.list", {})).listed.sessions.map((one) => [one.address, one.here]), [[H.origin, true]]);
+  const everyone = await people(administers);
+  assert.deepEqual(everyone.toSorted(), [[theirs.code.identifier, true], [joined.identifier, false]].toSorted());
+  step("invited: somebody with no account makes one at the account's pages, for the home's own request, and is let in under the invitation");
 
   // spent
-  const again = await openInvitation(await (await browser.newContext()).newPage(), link);
-  record.spent = { refused: again.refused };
-  if (!row("spent", again.refused, "the invitation link a second time says it can no longer be used", record.spent)) return;
+  assert.deepEqual(await invitations(administers), []);
+  const third = await createAccount(stranger, strangerKeys, { directory: DIR, name: "join-c", secrets });
+  assert.equal(third.section, "done", third.error);
+  const spent = await join(stranger, strangerKeys, H, invited.code);
+  assert.deepEqual([spent.landed, spent.reason], [false, "not_admitted"]);
+  assert.equal((await people(administers)).length, 2);
+  // It was refused for that alone.
+  const { invited: another } = await administers.call("invitation.create", { label: "somebody else" });
+  secrets.push(another.code);
+  assert.equal((await join(stranger, strangerKeys, H, another.code)).landed, true);
+  step("spent: an invitation lets one account in, and the next that brings it is let in by one of its own alone");
 
-  // confirm: an API key the person asks for at H waits on a fresh
-  // confirmation, given with their passkey at the sign page in a new tab.
-  await person.goto(`${H.origin}/a/${encodeURIComponent(joined.segment)}/api-keys`);
-  await person.waitForSelector(".phx-connected", { timeout: 60_000 });
-  await person.locator('[data-test="api-key-new"]').click();
-  await person.locator('#api-key-form input[name="name"]').fill("join-proof");
-  await person.locator('#api-key-form button[type="submit"]').click();
-  // The passkey is the card's right button, in the footer after its own record's panel.
-  const own = `${layer} [data-test="confirmation"][data-own="true"] ~ div [data-test="confirm-passkey"]`;
-  await person.waitForSelector(own, { timeout: 30_000 });
-  const confirmed = await confirmInTab(person, personKeys, H, () => person.locator(own).click());
-  const shown = await person.waitForSelector('#api-key-made [data-test="shown-secret"]',
-    { timeout: 30_000 }).then(() => true).catch(() => false);
-  record.confirm = { confirmed, key_shown: shown };
-  if (!row("confirm",
-    confirmed.what === "Make the API key join-proof" && confirmed.confirmed && confirmed.by === "closed" && shown,
-    "an API key the person asks for at H waits on a fresh confirmation; the sign page names it (\"Make the API key join-proof\"), the passkey " +
-      "signs it, the confirmation's tab closes itself, and the waiting page makes the key",
-    record.confirm)) return;
+  // confirm
+  const chats = async () => (await session.call("channel.list", {})).channels.channels.map(({ label }) => label);
+  const change = ["channel.create", { label: "join-proof" }];
+  const unsigned = await confirmHere(await opens(), passkeys(), H, session, ...change);
+  assert.deepEqual([unsigned.confirmed, await chats()], [false, []]);
+  const done = await confirmHere(newcomer, newcomerKeys, H, session, ...change);
+  assert.equal(done.confirmed, true, `it was not signed for: ${done.error}`);
+  assert.ok(done.what, "it is made and nobody signed");
+  secrets.push(done.answer.created.token);
+  assert.deepEqual(await chats(), ["join-proof"]);
+  step(`confirm: a change they ask for waits on their passkey, which the account's page asks for as "${done.what}", and is then made once`);
 }
 
-// ---------------------------------------------------------------------------
-
-let proxy;
-try {
-  proxy = await startProxy({ homes, routed });
-} catch (error) {
-  console.error(`FAIL: ${error.message.split("\n")[0]}`);
-  process.exit(1);
-}
-const browser = await launchBrowser("chromium", proxy, POPUPS_BLOCKED);
-const version = browser.version();
-console.log(`== chromium ${version}`);
-let failure = null;
+const proxy = await startProxy({ homes, routed });
+const browser = await launchBrowser("chromium", proxy);
 try {
   await main(browser);
-} catch (error) {
-  failure = redact(error.stack || String(error));
-  console.error(`FAIL: ${failure}`);
-  for (const context of browser.contexts()) {
-    for (const page of context.pages()) {
-      const text = await page.locator("body").innerText({ timeout: 2_000 }).catch(() => "unread");
-      console.error(`  at ${page.url().replace(/#.*/, "#…")}: ${JSON.stringify(redact(text).slice(0, 3000))}`);
-    }
+} catch (failed) {
+  console.error(redact(failed.stack ?? String(failed), secrets));
+  for (const page of browser.contexts().flatMap((context) => context.pages())) {
+    const text = await page.locator("body").innerText({ timeout: 2_000 }).catch(() => "unread");
+    console.error(`  at ${page.url().replace(/#.*/, "#…")}: ${JSON.stringify(redact(text, secrets).slice(0, 2_000))}`);
   }
+  process.exitCode = 1;
 } finally {
   await browser.close();
   proxy.close();
 }
-
-const STEPS = ["operator", "invited", "spent", "confirm"];
-const outcome = (step) => {
-  const found = rows.find((r) => r.step === step);
-  return found ? (found.held ? "held" : "FAILED") : "not reached";
-};
-writeFileSync(join(outDir, "join-proof.json"), redact(JSON.stringify({ chromium: version, rows, record, failure }, null, 2)));
-const table = [`| step | chromium ${version} |`, "|---|---|", ...STEPS.map((step) => `| ${step} | ${outcome(step)} |`)];
-writeFileSync(join(outDir, "join-proof.md"), table.join("\n") + "\n");
-console.log(table.join("\n"));
-if (failure || STEPS.some((step) => outcome(step) !== "held")) {
-  console.error("FAIL: a step of the join proof did not hold");
-  process.exit(1);
-}
-console.log("ok: every step held");
+process.exit();

@@ -7,6 +7,7 @@ import (
 	"archive/tar"
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -97,7 +98,7 @@ func keptIn(config composeConfig) (kept *keptHomes, problem string) {
 		declared := mounts[i]
 		resolved := config.resolve([]composeMount{declared})
 		if (declared.Type != "volume" && declared.Type != "bind") || len(resolved) != 1 || resolved[0].Type == "tmpfs" {
-			return nil, fmt.Sprintf("the Locus service %s keeps the folders programs keep on a %s mount at %s, which no snapshot can hold", name, cmpString(declared.Type, "nameless"), keptRoot)
+			return nil, fmt.Sprintf("the Locus service %s keeps the folders programs keep on a %s mount at %s, which no snapshot can hold", name, cmp.Or(declared.Type, "nameless"), keptRoot)
 		}
 		kept = &keptHomes{mount: resolved[0]}
 		if declared.Type == "volume" {
@@ -284,9 +285,9 @@ func (u *updater) keptOwner(ctx context.Context, folder string) string {
 }
 
 // athanorID is an athanor's id as every Locus wire gives it and the keeper
-// records it: 1 to 256 printable ASCII bytes, no space. The keeper's
-// protocol and Prima.RunnerControl hold the same grammar; the three are
-// held to tests/fixtures/keeper_protocol.json's athanor_ids.
+// records it: 1 to 256 printable ASCII bytes, no space. The keeper
+// and the runner hold the same grammar, each to
+// contracts/vectors/keeper_protocol.json's athanor_ids.
 var athanorID = regexp.MustCompile(`^[\x21-\x7E]{1,256}$`)
 
 // keptRecordMax is the most a disk's record may be: the keeper reads no
@@ -304,7 +305,7 @@ func (r *restorer) makeKeptSource() error {
 	if k == nil || k.mount.Type != "bind" {
 		return nil
 	}
-	made, err := makeAbsent(k.mount.Source, false)
+	made, err := makeAbsent(k.mount.Source)
 	r.made = append(r.made, made...)
 	if err != nil {
 		return fmt.Errorf("cyfr restore could not make %s, the folder the folders programs keep are mounted from, which is not there (%v)", k.mount.Source, err)
@@ -347,15 +348,12 @@ func (r *restorer) writeHomes() error {
 }
 
 // checkRoom refuses, before anything stops, a snapshot the disk that holds
-// backups/ has not the room for: every part it reads through the stack,
-// the folders programs keep, the storage root, the SQLite database with
-// its WAL and, on S3 storage, the host's state and a hosting machine's
-// CYFRs (a hosting machine has no database of its own), each as many
-// bytes as it takes on its own disk (du), and a twentieth more for the archives' own
-// records and the few kilobytes of the parts written from the host's own
-// files (the scaffold, the keyring, .env and the compose file). A part
-// that is not there measures nothing: du names it and still prints its
-// total.
+// backups/ has not the room for: what it reads through the stack, the
+// folders programs keep and data/ with the home's database in it, each as
+// many bytes as it takes on its own disk (du), and a twentieth more for the
+// archives' own records and the few kilobytes of the parts written from the
+// host's own files (the scaffold, .env and the compose file). A part that is
+// not there measures nothing: du names it and still prints its total.
 func (u *updater) checkRoom() error {
 	c := u.config
 	type need struct {
@@ -364,11 +362,11 @@ func (u *updater) checkRoom() error {
 	}
 	var needs []need
 	measured := true
-	measure := func(what string, kept bool, paths ...string) {
+	measure := func(what string, kept bool, path string) {
 		if !measured {
 			return
 		}
-		bytes, err := u.duThroughStack(kept, paths...)
+		bytes, err := u.duThroughStack(kept, path)
 		if err != nil {
 			measured = false
 			fmt.Fprintf(u.out, "cyfr %s could not measure the room the snapshot needs (%v), so it goes on without that check.\n", u.command, err)
@@ -381,18 +379,7 @@ func (u *updater) checkRoom() error {
 	if c.kept != nil && u.keptPresent {
 		measure("the folders programs keep", true, keptRoot)
 	}
-	if c.storage == "local" {
-		measure("the storage root", false, c.dataPath)
-	}
-	if !c.enterprise && (c.storage != "local" || !underPath(c.dbReal, c.dataPath)) {
-		measure("the database", false, c.dbReal, c.dbReal+"-wal")
-	}
-	if c.hostState != "" {
-		measure("the host's state", false, c.hostState)
-	}
-	if c.cyfrs != "" {
-		measure("the CYFRs", false, c.cyfrs)
-	}
+	measure("the storage root", false, c.dataPath)
 	if !measured {
 		return nil
 	}
@@ -420,13 +407,13 @@ func (u *updater) checkRoom() error {
 		sizeWords(total), strings.Join(parts, ", "), sizeWords(free), u.unchanged(nothingWasStopped), sizeWords(total-free), u.command)
 }
 
-// duThroughStack answers how many bytes the container paths take on
-// their disks, each entry counted once (du -s -c), read through the stack:
-// the folders programs keep with kept, the cyfr service's mounts without.
+// duThroughStack answers how many bytes the container path path takes on
+// its disk, each entry counted once (du -s -c), read through the stack:
+// the folders programs keep with kept, CYFR's own folders without.
 // du prints its total also when an entry vanished under it, which a
 // running program's files do, and exits non-zero then: a total printed is
 // the answer, whatever the exit.
-func (u *updater) duThroughStack(kept bool, paths ...string) (uint64, error) {
+func (u *updater) duThroughStack(kept bool, path string) (uint64, error) {
 	var last string
 	var lines bytes.Buffer
 	err := u.runStack(u.ctx, stackCall{kept: kept, stderr: &lines, mayFail: true, consume: func(r io.Reader) error {
@@ -435,7 +422,7 @@ func (u *updater) duThroughStack(kept bool, paths ...string) (uint64, error) {
 			last = scan.Text()
 		}
 		return scan.Err()
-	}}, "du", append([]string{"-s", "-c", "-B1", "--"}, paths...)...)
+	}}, "du", "-s", "-c", "-B1", "--", path)
 	field, label, _ := strings.Cut(last, "\t")
 	if total, perr := strconv.ParseUint(field, 10, 64); perr == nil && label == "total" {
 		return total, nil

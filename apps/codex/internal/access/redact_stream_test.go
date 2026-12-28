@@ -6,6 +6,7 @@ package access
 import (
 	"bytes"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -24,7 +25,7 @@ func TestRedactedStreamReadsAsTheWholeTextWhereverItsWritesSplitIt(t *testing.T)
 	check := func(values []string, text string, everyPair bool) {
 		t.Helper()
 		r := NewRedactor(dir)
-		r.Hold(values...)
+		r.r = r.r.with(&redactor{secrets: slices.Clone(values)})
 		longest := 0
 		for _, v := range values {
 			longest = max(longest, len(v))

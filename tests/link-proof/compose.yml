@@ -1,41 +1,33 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The link proof's overlay (tests/link-proof/run.sh), which the run copies
-# into its project directory as docker-compose.override.yml beside the
-# shipped docker-compose.yml. cyfr and link keep every setting the shipped
-# file gives them, the link's network, user, seccomp profile, read-only
-# root, socket volume and state volume among them. This adds only:
+# The link proof's overlay (tests/link-proof/run.sh), the project's
+# docker-compose.override.yml, over a copy of docker-compose.yml as a release
+# lays it down. cyfrd, teller and link keep every setting docker-compose.yml
+# gives them (user, seccomp profile, read-only root, socket volumes, state
+# volume and link network). This adds:
 #
-#   - the app image built from the tree for both, named by a variable of
-#     the run's environment, and the project's names in place of the
-#     shipped container names;
-#   - a loopback port Docker picks for cyfr's loopback listener, so a run
-#     meets no deployed stack;
-#   - tailcat.dev, stood in for from outside the product: the service
-#     standin (`link-proof relay`, the proof's own program) on the link's
-#     own network, which answers there as tailcat.dev and as the relay its
-#     map names, under an authority it makes at its start; the link trusts
-#     that authority alone, through SSL_CERT_FILE and SSL_CERT_DIR, which
-#     Go reads for its roots in place of the system's, and is given no
-#     setting of its own;
-#   - the link's network made internal, so it has no route out: were the
-#     stand-in's name not answered on it, nothing would reach the real
-#     tailcat.dev or Tailscale's relays, and the stand-in's relay and STUN
-#     are on that network;
-#   - Locus and its guard under a profile nothing selects: the proof is of
-#     cyfr and its link, and starts no Locus.
+#   - the image built from Dockerfile for cyfrd, teller and link;
+#   - extra_hosts so cyfrd reaches the run's local directory stand-in at
+#     dir.test without touching cyfr.run;
+#   - standin (`link-proof relay`) on the internal link network answering as
+#     tailcat.dev and relay.link-proof.test under its own CA, which link trusts
+#     alone through SSL_CERT_FILE and SSL_CERT_DIR;
+#   - an idle helper container in place of Locus and its guard carrying GNU
+#     tar/sync/stat so `cyfr up`, `cyfr backup` and `cyfr restore` manage
+#     data/ without needing the full Locus image or AppArmor profile.
 services:
-  cyfr:
+  cyfrd:
     image: ${PROOF_APP_IMAGE:?set PROOF_APP_IMAGE}
     pull_policy: never
-    container_name: !reset null
-    ports: !override
-      - "127.0.0.1::${CYFR_PORT:-4000}"
+    extra_hosts:
+      - "dir.test:${PROOF_GATEWAY:?set PROOF_GATEWAY}"
+  teller:
+    image: ${PROOF_APP_IMAGE:?set PROOF_APP_IMAGE}
+    pull_policy: never
   link:
     image: ${PROOF_APP_IMAGE:?set PROOF_APP_IMAGE}
     pull_policy: never
-    container_name: !reset null
     environment:
       - SSL_CERT_FILE=/run/link-proof/ca.pem
       - SSL_CERT_DIR=/run/link-proof
@@ -45,6 +37,7 @@ services:
     profiles: ["link"]
     image: ${PROOF_APP_IMAGE:?set PROOF_APP_IMAGE}
     pull_policy: never
+    user: "0:0"
     entrypoint:
       - /link-proof
       - relay
@@ -64,10 +57,29 @@ services:
         aliases:
           - tailcat.dev
           - relay.link-proof.test
-  locus:
-    profiles: ["proof-never"]
   locus-guard:
-    profiles: ["proof-never"]
+    image: ${PROOF_LOCUS_IMAGE:?set PROOF_LOCUS_IMAGE}
+    pull_policy: never
+    entrypoint: ["sh", "-c", "trap 'exit 0' TERM INT; while :; do sleep 1; done"]
+    cap_add: !override []
+    devices: !override []
+    sysctls: !override {}
+    security_opt: !override
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "true"]
+      interval: 1s
+      timeout: 1s
+      start_period: 0s
+      retries: 3
+  locus:
+    image: ${PROOF_LOCUS_IMAGE:?set PROOF_LOCUS_IMAGE}
+    pull_policy: never
+    entrypoint: ["sh", "-c", "trap 'exit 0' TERM INT; while :; do sleep 1; done"]
+    cap_add: !override []
+    devices: !override []
+    security_opt: !override
+      - no-new-privileges:true
 networks:
   link:
     internal: true

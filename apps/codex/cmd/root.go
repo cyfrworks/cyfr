@@ -4,8 +4,6 @@
 package cmd
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -26,8 +24,16 @@ var flagNoInteractive bool
 
 var rootCmd = &cobra.Command{
 	Use:   "cyfr",
-	Short: rootShort,
-	Long:  rootLong,
+	Short: "CYFR on this computer: set it up, start it, reach it, and keep it",
+	Long: `cyfr sets a CYFR up on this computer and looks after it: it starts and stops
+it, updates it, takes a snapshot of it and puts one back, and says how it is
+reached. What a person does in their CYFR they do in the CYFR app or a browser.
+
+Exit status: 0 on success; 1 on a failure; 3 when cyfr up, update,
+restore or access started CYFR on this machine only, because
+the tailnet machine is not ready to serve it (not the one .env names, not
+joined, or HTTPS off; the message says what to do);
+130 when interrupted at a prompt.`,
 	// Commands report failures by returning an error (Execute prints it as
 	// "Error: …" on stderr); a failure is not a usage mistake, so no help
 	// text dump rides along. Errors are printed by Execute rather than by
@@ -36,9 +42,7 @@ var rootCmd = &cobra.Command{
 	SilenceErrors: true,
 	// wordRefused names the command a word that is none was meant for.
 	DisableSuggestions: true,
-	// A command that acts on CYFR's folder enters it first (enterFolder),
-	// and one a hosting machine has no use for is refused there
-	// (refuseOnHosting).
+	// A command that acts on CYFR's folder enters it first (enterFolder).
 	// A command that starts the stack as .env stands refuses a .env naming
 	// a device this machine does not have (refuseDevices), before Docker is
 	// asked anything; a command that reaches Docker, in a terminal older
@@ -47,9 +51,6 @@ var rootCmd = &cobra.Command{
 	// is this one's.
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		if err := enterFolder(cmd, args); err != nil {
-			return err
-		}
-		if err := refuseOnHosting(cmd); err != nil {
 			return err
 		}
 		if !needsDocker(cmd) {
@@ -75,6 +76,7 @@ var rootCmd = &cobra.Command{
 }
 
 func init() {
+	rootCmd.AddGroup(&cobra.Group{ID: "server", Title: "Server:"})
 	rootCmd.PersistentFlags().BoolVar(&flagNoInteractive, "no-interactive", false, "Disable interactive prompts")
 
 	rootCmd.Version = version.Version
@@ -117,7 +119,8 @@ func ExitStatus(err error) int {
 // says what was left as it was.
 type interruption struct{ err error }
 
-func (i interruption) Error() string   { return i.err.Error() }
+func (i interruption) Error() string { return i.err.Error() }
+
 func (i interruption) Unwrap() []error { return []error{i.err, prompt.ErrAborted} }
 
 // errQuestionInterrupted is a question interrupted before its command
@@ -175,14 +178,11 @@ func Execute(ctx context.Context) error {
 		fmt.Fprintln(os.Stderr, i)
 	}
 	if err != nil && !errors.Is(err, prompt.ErrAborted) && !errors.As(err, new(handedOver)) {
-		err = sayFailure(err)
+		sayError(err)
 	}
 	return err
 }
 
-// clientAt is the client for the home at address, holding the API key
-// --token names, else CYFR_TOKEN. Nothing stored sends a credential, and
-// the command line signs no one in: a person acts on the screen.
 // personAtTerminal is the one rule for whether a call that destroys, and an
 // update, is asked about: standard input is a terminal and nothing said
 // otherwise (--no-interactive, CYFR_NO_INTERACTIVE). Output piped elsewhere
@@ -195,22 +195,6 @@ var personAtTerminal = func() bool {
 
 // sayError prints err as the command's final line.
 func sayError(err error) { fmt.Fprintln(os.Stderr, "Error:", err) }
-
-// str is value as text, "" for none.
-func str(value any) string {
-	if value == nil {
-		return ""
-	}
-	return fmt.Sprintf("%v", value)
-}
-
-// The terminal a wait for a fresh confirmation talks to: whether there is
-// one to wait on (--no-interactive and CYFR_NO_INTERACTIVE say there is
-// not), and the lines read from it. Tests stand in for both.
-var (
-	confirmationTerminal = func() bool { return prompt.IsInteractive(flagNoInteractive) }
-	confirmationInput    = stdinLines
-)
 
 // localTime is an instant as the person at the terminal reads it, in its
 // own zone, named by its UTC offset (GMT+8, GMT-6, GMT+5:30, GMT), never by
@@ -232,32 +216,6 @@ func localTime(t time.Time) string {
 	}
 	return t.Format("2006-01-02 15:04:05 ") + zone
 }
-
-// stdinLines is the person's lines on standard input, each its own byte
-// slice that its reader may erase, read by one reader for the whole
-// process: a read cannot be cancelled, so a second reader would race the
-// first for the next line. The channel closes at end of input.
-var stdinLines = sync.OnceValue(func() <-chan []byte {
-	lines := make(chan []byte)
-	go func() {
-		defer close(lines)
-		r := bufio.NewReaderSize(os.Stdin, 64<<10)
-		for {
-			line, err := r.ReadSlice('\n')
-			if len(line) > 0 || err == nil {
-				// A copy of the line alone, so the reader's buffer keeps
-				// no secret once it is read.
-				out := bytes.Clone(bytes.TrimRight(line, "\r\n"))
-				clear(line)
-				lines <- out
-			}
-			if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
-				return
-			}
-		}
-	}()
-	return lines
-})
 
 // refuseUnknown makes each command under c that only groups others refuse
 // an argument naming none of them, as the root does, rather than print its

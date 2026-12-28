@@ -29,6 +29,7 @@ import (
 	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/account/accounttest"
 	"github.com/cyfr/codex/internal/holder"
+	"github.com/cyfr/codex/internal/repotest"
 	"github.com/cyfr/codex/internal/shell"
 )
 
@@ -106,10 +107,7 @@ func newPerson(t *testing.T, accounts *accounttest.Service, name string) person 
 // add puts pub on p's account.
 func (p person) add(t *testing.T, accounts *accounttest.Service, pub []byte) {
 	t.Helper()
-	if err := account.Approve(t.Context(), account.Directory{URL: accounts.URL()}, p.identifier, p.key.Public().(ed25519.PublicKey),
-		func(m []byte) []byte { return ed25519.Sign(p.key, m) }, account.DeviceKey(pub), time.Now().UnixMilli()); err != nil {
-		t.Fatal(err)
-	}
+	accounts.AddKey(t, p.identifier, p.key, account.DeviceKey(pub))
 }
 
 // remove takes the key pub off p's account, as Remove on another device does.
@@ -324,10 +322,7 @@ func TestARecoveryCodeBreaksOnlyBetweenItsGroups(t *testing.T) {
 // What the account service's page is opened with and what it ends at are the
 // contract's, which its own tests read too.
 func TestThePasskeysPageContract(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "app_sign_in.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := repotest.Vector(t, "app_sign_in.json")
 	var v struct {
 		Opens []struct {
 			Name, Attempt, Key, Fragment string

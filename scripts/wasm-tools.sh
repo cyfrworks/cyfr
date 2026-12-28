@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # The one pin of wasm-tools, the validator every reagent passes before it
-# is stored or compiled (`Prima.ReagentFeatures`), and the one installer
+# is stored or compiled (contracts/vectors/reagent_features.json), and the one installer
 # every site runs: both images, CI and a checkout's own `_tools`.
 #
 #   scripts/wasm-tools.sh install DIR   install DIR/wasm-tools: the pinned

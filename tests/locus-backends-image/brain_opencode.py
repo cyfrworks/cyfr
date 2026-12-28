@@ -3,15 +3,15 @@
 # Copyright 2026 CYFR Works Inc.
 """OpenCode's brain driver runs beside its program in a kept folder of the backends image.
 
-Driven only by requests signed as CYFR signs them (harness.py), as the
-holder (`Opus.Brain`) drives it: an owner whose brain row is
+Driven only by requests signed as CYFR signs them (harness.py), as CYFR
+drives a brain: an owner whose brain row is
 `cyfr-opencode` (the image's cyfr-acp, under OpenCode's name) followed by
 the program's command, kept. The program is fake-opencode.mjs, a stand-in
 for `opencode acp` speaking the lines OpenCode 2.4.1 writes, which keeps its sessions and its sign-in in one store of its own in the
 folder, as OpenCode keeps them in its database, and starts the image's
 `cyfr-stub --socket` for CYFR's tools as OpenCode starts a stdio server.
 Every line the driver writes is read against the wire's vectors
-(tests/fixtures/brain_wire.json): its message is one of the events, with
+(contracts/vectors/brain_wire.json): its message is one of the events, with
 exactly its members.
 
 - A run session's first line is the driver's `hello`; `models` with no
@@ -78,7 +78,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from acp_questions import questions  # noqa: E402
 from harness import ROOT, Stack, ending, eventually, expect, owner_of, probe, require_docker  # noqa: E402
 
-with open(os.path.join(ROOT, "tests", "fixtures", "brain_wire.json"), encoding="utf-8") as _vectors:
+with open(os.path.join(ROOT, "contracts", "vectors", "brain_wire.json"), encoding="utf-8") as _vectors:
     VECTORS = json.load(_vectors)
 EVENTS = VECTORS["events"]
 

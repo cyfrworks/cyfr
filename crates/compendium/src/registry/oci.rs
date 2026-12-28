@@ -3,7 +3,7 @@
 
 //! How an entry is kept in an OCI registry: its repository, its image
 //! manifest and the media type of each part
-//! (`tests/fixtures/registry_wire.json`, `oci`).
+//! (`contracts/vectors/registry_wire.json`, `oci`).
 
 use prima::digest::Digest;
 use prima::entry::EntryKind;

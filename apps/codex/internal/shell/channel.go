@@ -20,7 +20,7 @@ import (
 	"github.com/cyfr/codex/internal/refusal"
 )
 
-// The device channel's message protocol (tests/fixtures/device.json) and
+// The device channel's message protocol (contracts/vectors/device.json) and
 // the certificates a CYFR issues its devices (device_cert.json).
 const (
 	DeviceProtocol      = "cyfr-device/v1"
@@ -53,8 +53,7 @@ func durationVar(d time.Duration) *duration {
 	return v
 }
 
-func (d *duration) Get() time.Duration  { return time.Duration(d.Load()) }
-func (d *duration) Set(v time.Duration) { d.Store(int64(v)) }
+func (d *duration) Get() time.Duration { return time.Duration(d.Load()) }
 
 // The reasons a channel ends, each a sentence the lock page can show.
 var (
@@ -164,7 +163,7 @@ func (d Dialer) Open(ctx context.Context, device Device, key Signer, report func
 	return c, err
 }
 
-// Hello is a device's first connection to a CYFR (Prima.Device's hello):
+// Hello is a device's first connection to a CYFR:
 // the key it holds (its public half), the account whose log lists it, the
 // holder that keeps it, the name the CYFR lists it by and, for a new
 // person, the capability that admits them ({"setup": token}).
@@ -209,8 +208,7 @@ func (d Dialer) open(ctx context.Context, device Device, key Signer, report func
 	defer cancel()
 	conn, resp, err := websocket.Dial(dialCtx, d.url(), &websocket.DialOptions{HTTPClient: d.Client})
 	if err != nil && resp != nil && resp.StatusCode == http.StatusTooManyRequests {
-		// A computer joining a CYFR past one of its bounds on joining
-		// (CyfrWeb.Ingress): a pause, told in the CYFR's own words, too
+		// A computer joining a CYFR past one of its bounds on joining: a pause, told in the CYFR's own words, too
 		// many joining at once or this computer asking too often.
 		return nil, refusal.Of(resp, "rate_limited", refusal.Busy)
 	}
@@ -421,7 +419,7 @@ func (e *RefusingError) Error() string {
 }
 
 // closeReason maps the home's close code, and for a try-again close its
-// reason (Prima.Device.close_code/1, device.json's close_codes), to why
+// reason (device.json's close_codes), to why
 // the channel ended.
 func closeReason(err error) error {
 	var closed websocket.CloseError

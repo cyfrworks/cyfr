@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-"""A person's machine boots from the image's programs, as the keeper makes them (plan V1).
+"""A person's machine boots from the image's programs, as the keeper makes them.
 
 Each run is `cyfr-locus guest-check` in a container with docker-compose.yml's
 locus configuration (copied from the running service, as
@@ -48,9 +48,9 @@ else beyond its role's own confinement, on a kept-homes volume and a
   from order 0 and from the kernel's own order: the processor time of
   each, and what the VMM held at the session's release, are printed.
 
-Then a person's sessions run in their own VM (plan V2), each case on a
+Then a person's sessions run in their own VM, each case on a
 stack of its own: docker-compose.yml's locus service, as harness.py runs
-it, given the two devices as cyfr writes them to .env on a machine that
+it, given the two devices as `cyfr` writes them to .env on a machine that
 has them (CYFR_LOCUS_KVM, CYFR_LOCUS_TUN): /dev/kvm and /dev/net/tun for
 the locus container and /dev/net/tun for the guard; without them the same
 file gives /dev/null at those paths, as on a machine with none. Its pool's
@@ -94,14 +94,14 @@ which hold nothing of the container's /probe mount.
 - Scratch sessions in a VM: a person whose programs are all scratch has no
   disk until their first session makes its record and image and boots
   their VM in it, the image's allocated size printed. That session is
-  refused the Locus container's own address, cyfr's host API and
+  refused the Locus container's own address, CYFR's host API and
   endpoint, the VM's names address off its port 53 and the VM's gateway.
   Beside a person's kept session a scratch one runs in the same VM. A
   scratch session released leaves the next of the person's nothing: no
   marker in the first's home, its own or /tmp, no process of the first's
   uid, and none of the first's home's bytes on the guest's filesystem of
   scratch homes.
-- The ledger (plan native-locus section 23), on the pool report: while a
+- The ledger, on the pool report: while a
   person's first session starts, `used` holds at least a session's
   allowance and the VM's own; past the allowance's time it is the VMM's
   group's reading, and the counters' bytes, the session's by its subject
@@ -413,7 +413,7 @@ def keeper_killed(stack, image, kept, guest, project):
         run("docker", "rm", "--force", container, check=False)
 
 
-# ————— a person's sessions in their VM (plan V2) —————
+# ————— a person's sessions in their VM —————
 
 SESSION_ALLOWANCE = imagesuite.ALLOWANCE_BYTES["session"]
 MIB = 1 << 20
@@ -482,7 +482,7 @@ def vm_probe(name="probe", **program):
 
 
 def wall_stack(name, image):
-    """A stack of its own that gives the wall: given the two devices, as cyfr writes them where the machine has them."""
+    """A stack of its own that gives the wall: given the two devices, as `cyfr` writes them where the machine has them."""
     return Stack(f"locus-backends-vm-{name}", image, devices=True)
 
 
@@ -972,11 +972,11 @@ def scratch_in_vm(image):
             # The Locus container's address on the locus network, its guard's, whose namespace it shares, at the
             # backends role's port, which the guard forwards to the role's listener: the wire that starts every session.
             f"{own}:{PORT}": "the Locus container's own address",
-            # cyfr's address on the locus network, at its host API, the one port of cyfr's the guard opens to a route
+            # CYFR's address on the locus network, at its host API, the one port of CYFR's the guard opens to a route
             # (the runtime role's).
-            host_api: "cyfr's host API",
-            # cyfr's fixed endpoint address, the control plane's, which the guard refuses every route.
-            f"{ENDPOINT_ADDRESS}:4000": "cyfr's endpoint",
+            host_api: "CYFR's host API",
+            # CYFR's fixed endpoint address, the control plane's, which the guard refuses every route.
+            f"{ENDPOINT_ADDRESS}:4000": "CYFR's endpoint",
             # The address the guard's name sockets answer the VM at, on the bridge in the VMM's own namespace on the
             # host, off the one port they serve.
             "169.254.0.53:80": "the VM's names address off its port 53",
@@ -1413,7 +1413,7 @@ def two_write_at_once(image):
         stack.down()
 
 
-# The rig's pool, an 8 GiB machine's work (plan native-locus section 22), where the kernel ended people's VMs
+# The rig's pool, an 8 GiB machine's work, where the kernel ended people's VMs
 # (2026-12-02), and what each person's program holds of its own there.
 RIG_WORK = 4832 * MIB
 PROGRAM_HOLDS = 200 * MIB
@@ -1528,9 +1528,9 @@ def vmm_killed(image):
         told = [{k: v for k, v in a.items() if k != "lines"} for a in answers]
         print(f"the sessions' last answers: {told}", flush=True)
         # The VMM's end is each session's `exited` with signal SIGKILL and, its group's counters showing no OOM kill,
-        # memory null (serve's machineEnded and followGuest). The backends role takes it as an end by a signal
-        # (Prima.LocusBackends' text, "Session messages"): a recv answers `running: false` with no `exit_code`, which only an
-        # exit of the process's own accord with a status carries, and no `ended_by`, which only a memory cause does.
+        # memory null (serve's machineEnded and followGuest). The backends role takes it as an end by a signal: a recv
+        # answers `running: false` with no `exit_code`, which only an exit of the process's own accord with a status
+        # carries, and no `ended_by`, which only a memory cause does.
         expect(all(not a["running"] and "exit_code" not in a and "ended_by" not in a for a in answers),
                "both sessions end with their VMM, each told it ended by a signal, with no exit status and no memory "
                "cause", told)
@@ -1538,8 +1538,8 @@ def vmm_killed(image):
                    "the VM to be released, its VMM and its group gone")
         program = c.program(owner)
         print(f"the program's status after the VMM's kill: {program}", flush=True)
-        # Each session's end counts as a crash of its key, whose error is the program's (Prima.LocusBackends' text,
-        # "Crashes"): the end by SIGKILL spelled as the role spells an exit with no status.
+        # Each session's end counts as a crash of its key, whose error is the program's: the end by SIGKILL spelled as
+        # the role spells an exit with no status.
         expect(program["error"] == "exited code=null signal=SIGKILL" and program["restarts"] == 2
                and program["sessions"] == 0 and program["status"] == "idle",
                "the program's status names the sessions' end by SIGKILL, counts both, and runs no session, no key "
@@ -1690,7 +1690,7 @@ def guard_lost_at_start(image):
         # the role's: 503 guard_unavailable where the session's widening of the VM's route or the start's last check
         # met the guard's loss (serve's joinMachine, startInMachine), 503 unavailable where the start's link to the
         # guest met the VM's end (serve's machineLink, guestLost), each the role's refusal by its code
-        # (the keeper_refusals and statuses of tests/fixtures/locus_backends.json).
+        # (the keeper_refusals and statuses of contracts/vectors/locus_backends.json).
         refusals = [(503, {"error": code, "version": VERSION}) for code in ("guard_unavailable", "unavailable")]
         expect((isinstance(result.get("error"), OSError) and not isinstance(result.get("error"), TimeoutError))
                or result.get("open") in refusals,
@@ -2035,8 +2035,8 @@ CASES = (disk_and_boot, boot_identity, routes_and_names, shared_in_vm, packs_in_
          cache_given_back, memory_follows_need, two_write_at_once, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start,
          keeper_lost, keeper_stopped, measurements)
 NAMED = {case.__name__: case for case in (*CASES, replay)}
-# The cases of CASES a job of their own runs by name, beside the default run, which leaves them out: test.yml's
-# locus-machine-image runs each case of CASES in one of its jobs (tests/ci-guards-test.sh holds it).
+# The cases of CASES the default run leaves out, which a step of their own runs by name: suites.yml's job
+# backends-machine runs each case of CASES in one of its steps (tests/ci-guards-test.sh holds it).
 APART = (measurements,)
 
 

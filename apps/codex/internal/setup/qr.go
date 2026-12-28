@@ -3,9 +3,8 @@
 
 // Package setup holds the QR code the device's pages draw a recovery code
 // or an add-device address with (QRSVG, internal/shell) and, in
-// assets/logo.png, the CYFR app's icon (apps/codex/desktop/scripts/
-// build.mjs), made from Prism's logo (TestLogoIsTheShippedLogoScaled),
-// which the app's Connect page shows too (Logo).
+// assets/logo.png, the CYFR app's icon, made from CYFR's logo
+// (TestLogoIsTheShippedLogoScaled), which the app's Connect page shows too (Logo).
 package setup
 
 import (

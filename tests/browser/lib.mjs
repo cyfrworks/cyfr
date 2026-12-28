@@ -3,37 +3,27 @@
 //
 // What the browser harness's experiments share: the proxy every browser
 // reaches the servers through and its TLS front for the homes, the
-// browsers launched to trust the run's authority, the attacker's receiver,
-// the signed-in shell, the harness's own pages and the checks made with
-// them, Chromium's virtual WebAuthn authenticator, the percentiles of a
-// measurement, and a proof's asks of its run.sh and the redaction of what
-// it writes. The account pages a proof drives are account.mjs's.
+// browsers launched to trust the run's authority, a browser given a home's
+// cookie, the harness's own pages and the checks made with them, Chromium's
+// virtual WebAuthn authenticator, and a proof's asks of its run.sh and the
+// redaction of what it writes. The account pages a proof drives are
+// account.mjs's.
 //
 // Every cell of a run is a home (tests/browser/harness.sh `browser_home`):
-// with a domain address at a `.test` hostname of its own, reached at https://HOST,
-// one or several at once. A proof of one cell runs it as the home
-// `cyfr.test` (`browser_cell`), so the origin the browsers see is the
-// origin the server derives its policies for: a tincture document's
-// `frame-ancestors` and `connect-src` name it. A browser asks the proxy
-// for a tunnel to HOST (a name no browser exempts from its proxy, as each
-// exempts loopback addresses differently), and the proxy hands the tunnel
-// to its TLS front, which presents the certificate the run's authority
-// issued for HOST and forwards each request and WebSocket upgrade to the
-// home's proxy listener, the one that trusts forwarded headers, as the
-// stack's Caddy forwards to cyfr's, with X-Forwarded-For, -Proto and
-// -Host. The front answers the harness's own pages (HARNESS) on every home
-// itself, and accounts for every request, the cookies it carried and the
-// cookies its answer set. A name the proxy does not route gets no tunnel,
-// and a home answers HTTPS alone. An experiment may answer a path of a
-// home itself (`answer`), as the frame-facts experiment answers a redirect
-// no route makes.
-//
-// The attacker's receiver is reached under the name `attacker.test`, over
-// HTTPS through the front with the certificate the run's authority issued
-// for it (`browser_attacker`), and over plain HTTP, as an origin a page
-// may name either way; it is handed every request exactly as the browser
-// sent it. The proxy keeps an account of each request that reached the
-// network, a tunnel asked for among them.
+// at a `.test` hostname of its own, reached at https://HOST, one or several
+// at once. A proof of one cell runs it as the home `cyfr.test`
+// (`browser_cell`). A browser asks the proxy for a tunnel to HOST (a name no
+// browser exempts from its proxy, as each exempts loopback addresses
+// differently), and the proxy hands the tunnel to its TLS front, which
+// presents the certificate the run's authority issued for HOST and forwards
+// each request and WebSocket upgrade to the home's proxy listener, the one
+// that trusts forwarded headers, as the stack's Caddy forwards to a home's,
+// with X-Forwarded-For, -Proto and -Host. The front answers the harness's own
+// pages (HARNESS) on every home itself, and accounts for every request, the
+// cookies it carried and the cookies its answer set. A name the proxy does not
+// route gets no tunnel, and nothing is answered over plain HTTP. The proxy
+// keeps an account of each request that reached the network, a tunnel asked
+// for among them.
 
 import { createServer, request as forward } from "node:http";
 import { createServer as createFront } from "node:https";
@@ -44,22 +34,17 @@ import { randomBytes } from "node:crypto";
 import { connect } from "node:net";
 
 // Playwright's library, where it is installed (harness.sh `playwright_run`
-// mounts it). A run that launches no browser, such as the canvas proof's
-// check of a saved record, uses this file without it, and any use of a
-// browser type then throws the import's own error.
+// mounts it). A run that launches no browser uses this file without it, and
+// any use of a browser type then throws the import's own error.
 export const { chromium, firefox, webkit } = await import("playwright-core").catch((error) => {
   const absent = new Proxy({}, { get() { throw error; } });
   return { chromium: absent, firefox: absent, webkit: absent };
 });
 
-// The session cookie of a home's https address, by the release the run is of
-// (harness.sh passes RELEASE_BOOT_STACK on).
-export const SESSION_COOKIE = process.env.RELEASE_BOOT_STACK === "v2"
-  ? { name: "__Host-cyfr_session", sameSite: "Strict" }
-  : { name: "_cyfr_key", sameSite: "Lax" };
+// The session cookie of a home's https address.
+export const SESSION_COOKIE = { name: "__Host-cyfr_session", sameSite: "Strict" };
 
 export const SITE = "cyfr.test";
-export const ATTACKER = "attacker.test";
 // Where the run's authority is mounted (harness.sh `playwright_run`).
 const AUTHORITY = "/authority";
 // The harness's own pages, which the front answers on every home.
@@ -69,16 +54,15 @@ const MAX_BODY = 256 * 1024;
 // How long a home has to answer the check that it answers at all.
 const HOME_ANSWER_MS = 10_000;
 
-// The run's homes, the names its authority did not sign, the routed names
-// (services that are no home, harness.sh `browser_routed`) and the
-// attacker's name when the run has one (/authority/homes.json, harness.sh
-// `browser_homes_file`): each with its name, hostname, origin and the
-// certificate and key the front presents for it, and a home's, an unsigned
-// name's and a routed name's the port of the listener its requests go to.
+// The run's homes, the names its authority did not sign and the routed names
+// (services that are no home, harness.sh `browser_routed`), as
+// /authority/homes.json has them (harness.sh `browser_homes_file`): each with
+// its name, hostname, origin, the certificate and key the front presents for
+// it, and the port of the listener its requests go to.
 export function readHomes(file = `${AUTHORITY}/homes.json`) {
-  const { homes, unsigned, routed, attacker = null } = JSON.parse(readFileSync(file, "utf8"));
+  const { homes, unsigned, routed } = JSON.parse(readFileSync(file, "utf8"));
   const site = (row) => ({ ...row, origin: `https://${row.host}` });
-  return { homes: homes.map(site), unsigned: unsigned.map(site), routed: routed.map(site), attacker: attacker && site(attacker) };
+  return { homes: homes.map(site), unsigned: unsigned.map(site), routed: routed.map(site) };
 }
 
 // The routed name `name` among `routed` (`readHomes`), or a throw naming it.
@@ -188,50 +172,23 @@ function relay(req, res, account, errors, options, peer, answered = () => {}) {
   req.pipe(outbound);
 }
 
-// The harness's proxy. `answer(req, url)` may answer a request for a home
-// itself by returning [status, headers, body]; anything else goes to its
-// home. With `bodies`, each request's body (its first 256 KiB, as text) is
-// kept in its account as `body`. `proxy.cut(host)` refuses the LiveView
-// socket of `host`, or of every host without one — every WebSocket tunnel
-// open or asked for — until
-// `proxy.restore(host)`; every other request still goes through.
-//
-// `homes` and `unsigned` are `readHomes`'s; the proxy is returned once
-// every home answers on its hostname, and otherwise throws naming each cell
-// that does not. `routed` are names that are no home, each with the
-// certificate the run's authority issued for it and the listener it goes
-// to, routed as a home is but asked no readiness check: a service a
-// proof starts beside its cells, such as a registry. With `receiver` (`startReceiver`), every request for
-// `attacker.test` over plain HTTP goes to it, and with `attacker` too
-// (`readHomes`), every one over HTTPS. `proxy.refusals` lists each TLS
-// handshake a browser broke off, with the name it asked for. `proxy.errors`
-// records socket errors, including whether a request or WebSocket was
-// active; a failed forwarded request also carries `error` in `proxy.seen`.
-export async function startProxy({
-  receiver = null, answer = () => null, bodies = false, homes = [], unsigned = [], attacker = null, routed = [],
-} = {}) {
+// The harness's proxy, returned once every one of `homes` answers on its
+// hostname; otherwise it throws naming each cell that does not. `homes`,
+// `unsigned` and `routed` are `readHomes`'s: a routed name is no home, but a
+// service a proof starts beside its cells, such as a registry, and is routed as
+// a home is but asked no readiness check. With `bodies`, each request's body
+// (its first 256 KiB, as text) is kept in its account as `body`.
+// `proxy.refusals` lists each TLS handshake a browser broke off, with the name
+// it asked for. `proxy.errors` records socket errors, including whether a
+// request or WebSocket was active; a failed forwarded request also carries
+// `error` in `proxy.seen`.
+export async function startProxy({ bodies = false, homes = [], unsigned = [], routed = [] } = {}) {
   const routes = new Map([...homes, ...unsigned, ...routed].map((route) => [route.host, route]));
-  if (attacker && receiver) routes.set(attacker.host, { ...attacker, receiver });
-  const tunnels = new Set();
-  const cuts = new Set();
-  const isCut = (host) => cuts.has("*") || cuts.has(host);
-  // A tunnel's two ends, so a cut closes the server's end too and the
-  // server sees the socket go, and a server that goes closes the browser's
-  // end as its own connection's close would.
-  const hold = (socket, upstream, host) => {
-    const pair = { socket, upstream, host };
-    tunnels.add(pair);
-    socket.on("close", () => {
-      tunnels.delete(pair);
-      upstream.destroy();
-    });
-    upstream.on("close", () => socket.destroy());
-  };
-  // Plain HTTP reaches the receiver alone: a home answers HTTPS alone, and
-  // the run has no server for any other name.
+  // Nothing is answered over plain HTTP: a home answers HTTPS alone, and the
+  // run has no server for any other name.
   const proxy = createServer((req, res) => {
     const url = new URL(req.url, `http://${req.headers.host}`);
-    const account = {
+    proxy.seen.push({
       at: Date.now(),
       method: req.method,
       url: url.href,
@@ -239,28 +196,11 @@ export async function startProxy({
       origin: req.headers.origin ?? null,
       referer: req.headers.referer ?? null,
       cookie: !!req.headers.cookie,
-      fetch: {
-        site: req.headers["sec-fetch-site"] ?? null,
-        dest: req.headers["sec-fetch-dest"] ?? null,
-        mode: req.headers["sec-fetch-mode"] ?? null,
-      },
-      conditional: !!(req.headers["if-none-match"] || req.headers["if-modified-since"]),
-    };
-    proxy.seen.push(account);
-    if (bodies) {
-      account.body = "";
-      req.on("data", (chunk) => {
-        if (account.body.length < MAX_BODY) account.body += chunk.toString("utf8");
-      });
-    }
-    if (url.hostname !== ATTACKER || !receiver) {
-      account.status = 421;
-      res.writeHead(421, { "content-type": "text/plain" });
-      res.end(`proxy: ${url.hostname} is not answered over plain HTTP`);
-      req.resume();
-      return;
-    }
-    toReceiver(receiver, req, res, url, account, proxy.errors);
+      status: 421,
+    });
+    res.writeHead(421, { "content-type": "text/plain" });
+    res.end(`proxy: ${url.hostname} is not answered over plain HTTP`);
+    req.resume();
   });
   proxy.seen = [];
   proxy.refusals = [];
@@ -269,7 +209,7 @@ export async function startProxy({
   // A browser tunnels HTTPS and a WebSocket through an HTTP proxy with
   // CONNECT: a routed name's tunnel goes to the TLS front, and no other is
   // opened.
-  const front = startFront(proxy, routes, { answer, bodies, isCut, hold });
+  const front = startFront(proxy, routes, { bodies });
   proxy.on("connect", (req, socket, head) => {
     const [host] = req.url.split(":");
     if (!routes.has(host)) {
@@ -281,19 +221,6 @@ export async function startProxy({
     if (head && head.length) socket.unshift(head);
     front.emit("connection", socket);
   });
-  proxy.cut = (host = "*") => {
-    cuts.add(host);
-    for (const pair of tunnels) {
-      if (host !== "*" && pair.host !== host) continue;
-      pair.socket.destroy();
-      pair.upstream.destroy();
-      tunnels.delete(pair);
-    }
-  };
-  proxy.restore = (host = "*") => {
-    if (host === "*") cuts.clear();
-    else cuts.delete(host);
-  };
   await new Promise((resolve) => proxy.listen(0, "127.0.0.1", resolve));
 
   const silent = (await Promise.all(homes.map(async (home) => [home, await answers(home)])))
@@ -307,11 +234,10 @@ export async function startProxy({
 }
 
 // The front that terminates TLS for every routed name, with the
-// certificate the harness made for it, and forwards a home's requests to
-// its proxy listener and the attacker's to the receiver, as they came. A
-// request whose Host is not the name its handshake asked for is
+// certificate the harness made for it, and forwards its requests to its
+// listener. A request whose Host is not the name its handshake asked for is
 // misdirected (421).
-function startFront(proxy, routes, { answer, bodies, isCut, hold }) {
+function startFront(proxy, routes, { bodies }) {
   const contexts = new Map([...routes.values()].map((route) =>
     [route.host, createSecureContext({ cert: readFileSync(route.cert), key: readFileSync(route.key) })]));
   const hostOf = (req) => (req.headers.host ?? "").replace(/:\d+$/, "");
@@ -369,18 +295,9 @@ function startFront(proxy, routes, { answer, bodies, isCut, hold }) {
       reply(421, { "content-type": "text/plain" }, `proxy: ${host} is not the name this connection asked for`);
       return;
     }
-    if (route.receiver) {
-      toReceiver(route.receiver, req, res, url, account, proxy.errors);
-      return;
-    }
     if (url.pathname.startsWith(`${HARNESS}/`)) {
       account.harness = url.pathname.slice(HARNESS.length + 1);
       reply(...harnessPage(url));
-      return;
-    }
-    const answered = answer(req, url);
-    if (answered) {
-      reply(...answered);
       return;
     }
     relay(req, res, account, proxy.errors,
@@ -397,7 +314,7 @@ function startFront(proxy, routes, { answer, bodies, isCut, hold }) {
       });
   });
   watchServer(front, proxy.errors, "front");
-  // A home's LiveView socket, inside its TLS tunnel.
+  // A home's WebSocket, inside its TLS tunnel.
   front.on("upgrade", (req, socket, head) => {
     const host = hostOf(req);
     const url = new URL(req.url, `https://${host}`);
@@ -408,7 +325,7 @@ function startFront(proxy, routes, { answer, bodies, isCut, hold }) {
       cookies: cookiePairs(req.headers.cookie), conditional: false, setCookies: [],
     };
     proxy.seen.push(account);
-    if (!route || route.receiver || isCut(host)) {
+    if (!route) {
       socket.destroy();
       return;
     }
@@ -422,7 +339,10 @@ function startFront(proxy, routes, { answer, bodies, isCut, hold }) {
       if (head && head.length) upstream.write(head);
       socket.pipe(upstream).pipe(socket);
     });
-    hold(socket, upstream, host);
+    // Each end closes with the other, so the home sees the browser's socket go
+    // and the browser the home's.
+    socket.on("close", () => upstream.destroy());
+    upstream.on("close", () => socket.destroy());
     const stopUpstream = watchSocket(upstream, proxy.errors, `the ${host} WebSocket`, (error) => {
       account.error = error.message;
       socket.destroy();
@@ -444,14 +364,6 @@ function startFront(proxy, routes, { answer, bodies, isCut, hold }) {
     proxy.refusals.push({ at: Date.now(), host: socket.servername || null, error: error.code || error.message });
   });
   return front;
-}
-
-// A request for the attacker's name handed to `receiver` exactly as the
-// browser sent it, its answer back the same.
-function toReceiver(receiver, req, res, url, account, errors) {
-  relay(req, res, account, errors,
-    { host: "127.0.0.1", port: receiver.address().port, method: req.method, path: url.pathname + url.search, headers: req.headers },
-    "the receiver");
 }
 
 // Whether `home`'s cell answers its readiness check as its hostname on its
@@ -669,123 +581,16 @@ export function crossedCookies(seen, scripted = []) {
   return crossed;
 }
 
-// The attacker's receiver: every request that reaches it is recorded with
-// what it carried. A refused attack must leave nothing here.
-export function startReceiver() {
-  const receiver = createServer((req, res) => {
-    const url = new URL(req.url, `http://${req.headers.host}`);
-    let body = "";
-    req.on("data", (chunk) => { body += chunk; });
-    req.on("end", () => {
-      receiver.log.push({
-        at: Date.now(),
-        method: req.method,
-        path: url.pathname,
-        query: Object.fromEntries(url.searchParams),
-        headers: req.headers,
-        body: body.slice(0, 4096),
-      });
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-      res.end("<!doctype html><title>received</title><p>received</p>");
-    });
-  });
-  receiver.log = [];
-  receiver.errors = [];
-  watchServer(receiver, receiver.errors, "receiver");
-  return new Promise((resolve) => receiver.listen(0, "127.0.0.1", () => resolve(receiver)));
-}
-
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// A browser context signed in as the fixture's person: the session cookie
-// the server minted for the session the fixture created, or, on V2, the one
-// the home set when that person signed in, as a sign-in
-// leaves it (Secure on an https origin, as the server sets it there).
+// A browser context signed in as whoever `cookie` is a session of: the value
+// the home at `base` set when they signed in, as a sign-in leaves it.
 export async function signedIn(browser, base, cookie) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   await context.addCookies([{
     ...SESSION_COOKIE, value: cookie, url: base, httpOnly: true, secure: new URL(base).protocol === "https:",
   }]);
   return context;
-}
-
-// One tincture opened by the desktop's address that names it, as Search and
-// Aqua's show open one: the shell opens its frame and puts the desktop's
-// plain address in the named one's place. Answers the frame as `launch`
-// does, with `connectedAt`, when the shell's LiveView was connected (the
-// moment a Launch could have been pressed). Once its frame closes, the
-// picker stands focused on the tincture, so `launch` opens it again.
-export async function openApp(page, base, segment, name, { timeoutMs = 30_000 } = {}) {
-  const desktop = `${base}/a/${encodeURIComponent(segment)}`;
-  await page.goto(`${desktop}?publisher=local&tincture_name=${encodeURIComponent(name)}`);
-  await page.waitForSelector(".phx-connected", { timeout: timeoutMs });
-  const connectedAt = Date.now();
-  const opened = await awaitFrame(page, new Set(), timeoutMs);
-  await page.waitForURL((url) => !url.searchParams.has("tincture_name"), { timeout: timeoutMs });
-  return { ...opened, connectedAt };
-}
-
-const launchButton = (page, name) =>
-  page.locator(`button[phx-click="select_tincture"][phx-value-tincture="t:local.${name}"]`, { hasText: "Launch" });
-
-// Launch `name` from the picker and answer its frame's element handle and
-// Playwright frame once the frame navigated to its page.
-export async function launch(page, name, { timeoutMs = 30_000 } = {}) {
-  const known = new Set(await page.$$eval("iframe[phx-hook=IframeBridge]", (els) => els.map((e) => e.id)));
-  await launchButton(page, name).click();
-  return awaitFrame(page, known, timeoutMs);
-}
-
-// The newest frame the shell created that `known` does not hold.
-export async function awaitFrame(page, known, timeoutMs = 30_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const ids = await page.$$eval("iframe[phx-hook=IframeBridge]", (els) => els.map((e) => e.id));
-    const fresh = ids.find((id) => !known.has(id));
-    if (fresh) {
-      const element = await page.$(`iframe[id="${fresh}"]`);
-      const frame = await element.contentFrame();
-      if (frame && frame.url() && frame.url() !== "about:blank") {
-        const attributes = await element.evaluate((e) => ({
-          id: e.id, src: e.getAttribute("src"), sandbox: e.getAttribute("sandbox"), allow: e.getAttribute("allow"),
-        }));
-        return { element, frame, attributes };
-      }
-    }
-    await sleep(20);
-  }
-  throw new Error("no frame opened");
-}
-
-// Wait until the pointer over `selector` in `frame` is heard by the frame's
-// own document. Chromium runs a sandboxed frame in a process of its own and
-// sends the pointer there only once the frame's first drawing has reached
-// the browser's hit test; a click before that goes to the shell's page,
-// with the iframe element as its target, and the frame never hears it. A
-// move gives no user activation, so it stands for no input of the person's.
-export async function pointerReaches(page, frame, selector, { timeoutMs = 10_000 } = {}) {
-  await frame.evaluate(() => {
-    window.__pointerReached = false;
-    document.addEventListener("mousemove", () => { window.__pointerReached = true; }, { once: true, capture: true });
-  });
-  const box = await frame.locator(selector).boundingBox();
-  if (!box) throw new Error(`${selector} is not drawn in the frame`);
-  let moves = 0;
-  await waitFor(async () => {
-    // Each move goes to another point, since a browser sends no move for a
-    // pointer that stayed where it was.
-    moves += 1;
-    await page.mouse.move(box.x + box.width / 2 + (moves % 2), box.y + box.height / 2);
-    return frame.evaluate(() => window.__pointerReached);
-  }, { timeoutMs, what: `the pointer to reach ${selector} in the frame` });
-  return moves;
-}
-
-// Close the shown frame `id` from the shell's capsule: the shell revokes
-// its credential and removes it.
-export async function closeFrame(page, id) {
-  await page.locator('button[phx-click="close_active_tincture"]:visible').click();
-  await page.waitForFunction((frameId) => !document.getElementById(frameId), id, { timeout: 30_000 });
 }
 
 // `what` names the condition in the timeout's error: a string, or a
@@ -798,15 +603,6 @@ export async function waitFor(check, { timeoutMs = 30_000, stepMs = 25, what = "
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${typeof what === "function" ? what() : what}`);
     await sleep(stepMs);
   }
-}
-
-// p50, p95 and p99 of `values` (nearest rank), with the count.
-export function percentiles(values) {
-  const sorted = [...values].sort((a, b) => a - b);
-  const rank = (p) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1))];
-  return sorted.length
-    ? { n: sorted.length, p50: rank(50), p95: rank(95), p99: rank(99) }
-    : { n: 0, p50: null, p95: null, p99: null };
 }
 
 export const BROWSERS = ["chromium", "firefox", "webkit"];
@@ -850,25 +646,18 @@ export async function ask(request, { outDir, timeoutMs = 120_000, secret = false
 // The marker a known secret, and a secret-named value, is replaced by.
 export const MARKER = "[secret]";
 
-const SECRET_KEYS = ["session", "static", "_csrf_token", "token", "plan_token", "proof"];
+const SECRET_KEYS = ["session", "token", "proof"];
 const KEYED = new RegExp(`((?:\\\\)?"(?:${SECRET_KEYS.join("|")})(?:\\\\)?"\\s*:\\s*(?:\\\\)?")(?:[^"\\\\]|\\\\(?!"))*`, "g");
-const SECRET_ATTRIBUTES = ["data-phx-session", "data-phx-static", "data-csrf"];
-const ATTRIBUTE = new RegExp(`((?:${SECRET_ATTRIBUTES.join("|")})=(?:\\\\)?")(?:[^"\\\\]|\\\\(?!"))*`, "g");
 // The shortest part of a known value, at the text's end, that is replaced.
 const TAIL = 4;
 
 // `text` as a proof may write it, in a record, a log line or a failed run's
-// frames. Every value of `secrets` is replaced by MARKER, and so is its
-// first four or more characters where the text ends with them (a line or
-// frame cut short may end inside one). So is the value of a `session`,
-// `static`, `_csrf_token`, `token`, `plan_token` or `proof` key, and of a
-// `data-phx-session`, `data-phx-static` or `data-csrf` attribute, quoted
-// plainly or escaped inside JSON, to its closing quote or the text's end.
-// A served prefix's or a host page's asset credential (`/_s/…`,
-// `/_c/v1/…`), whole or cut short, becomes `[credential]`, a signed token
-// `[signed token]`, and a bearer's credential MARKER. None of those three
-// values takes a backslash, so a value before an escaped quote leaves the
-// escape, and JSON text stays JSON. Applied again, it changes nothing.
+// output. Every value of `secrets` is replaced by MARKER, and so is its first
+// four or more characters where the text ends with them (a line cut short may
+// end inside one). So is the value of a `session`, `token` or `proof` key,
+// quoted plainly or escaped inside JSON, to its closing quote or the text's
+// end, and a bearer's credential. A value before an escaped quote leaves the
+// escape, so JSON text stays JSON. Applied again, it changes nothing.
 export function redact(text, secrets = []) {
   let out = String(text);
   for (const secret of secrets) {
@@ -883,36 +672,5 @@ export function redact(text, secrets = []) {
   }
   return out
     .replace(KEYED, `$1${MARKER}`)
-    .replace(ATTRIBUTE, `$1${MARKER}`)
-    .replace(/\/_s\/(?!\[credential\])[^/"'\s\\]+/g, "/_s/[credential]")
-    .replace(/\/_c\/v1\/(?!\[credential\])[^/"'\s\\]+/g, "/_c/v1/[credential]")
-    .replace(/SFMyNTY\.[A-Za-z0-9_\-.]*/g, "[signed token]")
     .replace(/(Bearer\s+)(?!\[secret\])[^\s"'\\]+/gi, `$1${MARKER}`);
-}
-
-// The tokens a page holds as its frames are written, each a value a reply
-// may have carried: its CSRF meta tag, a form's hidden `_csrf_token`, and
-// each view's `data-phx-session`, `data-phx-static` and `data-csrf`. A
-// page that cannot answer within five seconds gives none, and what is
-// written keeps only what `redact`'s rules by name replace.
-export async function pageTokens(page) {
-  const read = page.evaluate(() =>
-    [...document.querySelectorAll(
-      "meta[name='csrf-token'], input[name='_csrf_token'], [data-phx-session], [data-phx-static], [data-csrf]",
-    )].flatMap((el) => ["content", "value", "data-phx-session", "data-phx-static", "data-csrf"]
-      .map((name) => el.getAttribute(name))));
-  const late = new Promise((resolve) => setTimeout(() => resolve([]), 5_000).unref());
-  const values = await Promise.race([read, late]).catch(() => []);
-  return values.filter((v) => typeof v === "string" && v.length >= 8);
-}
-
-// A page's socket frames as a failed run writes them.
-export function redactFrames(frames, secrets) {
-  return frames.map((frame) => ({ ...frame, data: redact(frame.data, secrets) }));
-}
-
-// A record as any run writes it: a step's answer may carry what the frames
-// do (a preview's `proof`), so the record passes the same rule.
-export function recordText(value, secrets) {
-  return redact(JSON.stringify(value, null, 2), secrets);
 }

@@ -125,7 +125,7 @@ pub const MAX_HOPS: usize = 8;
 /// The headers a guest's request may not set: those that frame or route a
 /// request, those that override its method or target or claim a forwarded
 /// origin, and every name with an override's prefix
-/// (`tests/fixtures/host_api.json`'s `framing_headers`, `override_headers`
+/// (`contracts/vectors/host_api.json`'s `framing_headers`, `override_headers`
 /// and `override_prefixes`). An attached request's are refused here, by
 /// shape; a pinned request's by the relay.
 pub const FRAMING_HEADERS: [&str; 10] = [
@@ -161,7 +161,7 @@ pub const OVERRIDE_HEADERS: [&str; 16] = [
 pub const OVERRIDE_PREFIXES: [&str; 1] = ["x-forwarded-"];
 
 /// The headers that carry a credential, which an attached request never
-/// sets (`tests/fixtures/host_api.json`'s `credential_headers`).
+/// sets (`contracts/vectors/host_api.json`'s `credential_headers`).
 pub const CREDENTIAL_HEADERS: [&str; 7] = [
     "authorization",
     "cookie",

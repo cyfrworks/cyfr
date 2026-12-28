@@ -1,320 +1,245 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// The identity proof, run in the official Playwright image by run.sh
-// against a `cyfr` release behind the harness's HTTPS front (README.md):
-// a.test, a CYFR that reads its people's accounts at the account service
-// dir.test, the cyfr.run stand-in, which serves the account pages and is
-// routed by the harness's proxy as a home is. Chromium alone, since a passkey is made and
-// used by its virtual authenticator (../browser/account.mjs). The person
-// holds three browsers' passkeys over the run, each its own context: the
-// laptop's, the phone's and a new device's after the account is replaced.
-// Each step is one row of the record; the proof fails when a row does not
-// hold, and stops at the first row a later one rests on.
+// The identity proof, run in the Playwright image by run.sh, whose
+// steps README.md says:
 //
-// The servers' part of a step (A's setup token, what A holds, the account
-// service down on purpose, the account closed for good) is run.sh's,
-// asked for through OUT_DIR (`ask-N.json`, answered `answer-N.json`). The
-// ask that carries the setup token is deleted once read.
+//   node proof.mjs OUT_DIR PAGES POLL_MS FRESHNESS_MS
 //
-// Usage: node proof.mjs HOMES_FILE OUT_DIR
+// The person has three browsers, each with passkeys of its own: the laptop's,
+// the phone's and a new device's. The account's pages are driven as a person
+// drives them (../browser/account.mjs), and the home is asked what it holds by
+// the session each browser was given (../lib/home.mjs). That a session ended is
+// heard on a socket it has open, so nothing asks again and again.
 
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import {
-  createAccount, devicesPage, landing, passkeys, readLog, recoveryPage, refusedPasskey, signIn, usePasskey,
-} from "../browser/account.mjs";
-import {
-  ask as askRunSh, askHome, launchBrowser, readHomes, redact as redactKnown, routedNamed, sleep, startProxy,
-} from "../browser/lib.mjs";
+import assert from "node:assert/strict";
 
-const [homesFile, outDir] = process.argv.slice(2);
-if (!homesFile || !outDir) {
-  console.error("usage: node proof.mjs HOMES_FILE OUT_DIR");
-  process.exit(64);
-}
-mkdirSync(outDir, { recursive: true });
+import { Home } from "../lib/home.mjs";
+import { closeAccount, createAccount, devicesPage, passkeys, readLog, recoveryPage, refusedPasskey, sessionCookie, setUp, signIn, usePasskey, whileUnreachable } from "../browser/account.mjs";
+import { ask as asks, askHome, homeOf, launchBrowser, readHomes, redact, routedNamed, sleep, startProxy } from "../browser/lib.mjs";
 
-const { homes, routed } = readHomes(homesFile);
-const homeNamed = (name) => homes.find((home) => home.name === name) || (() => { throw new Error(`no home ${name}`); })();
-const DIR = routedNamed(routed, "dir");
-const A = homeNamed("a");
+const [outDir, pages, ...times] = process.argv.slice(2);
+const [POLL_MS, FRESHNESS_MS] = times.map(Number);
+/** What reading one account's log and telling whoever it ends may take, on a machine that has other work. */
+const READ_MS = 5_000;
 const NAME = "identity-a";
-// How far past the bound an observation may fall: the browser asks A
-// every two seconds, and each ask is a page load of its own.
-const SLACK_S = 6;
-const rows = [];
-const record = {};
-// Every recovery code, its secret and the setup token, so no page,
-// address or record is shown to hold one.
+
+const { homes, routed } = readHomes();
+const [A, DIR] = [homeOf(homes, "a.test"), { ...routedNamed(routed, "directory"), origin: pages }];
+/** Every recovery code, its secret, the setup token and each session's cookie. */
 const secrets = [];
+const ask = (request, options) => asks(request, { outDir, timeoutMs: 60_000, refuseError: true, ...options });
+const step = (what) => console.log(`ok  ${what}`);
 
-function row(step, held, what, detail) {
-  rows.push({ step, held: !!held, what, detail });
-  console.log(`${held ? "held  " : "FAILED"} ${step}: ${what} — ${redact(JSON.stringify(detail)).slice(0, 2000)}`);
-  return !!held;
+/** The session the browser `page` was given, asked as the page would. */
+const client = new Home({ origin: A.origin, port: A.port });
+async function sessionOf(page) {
+  const cookie = await sessionCookie(page, A);
+  assert.ok(cookie, "the browser holds no session's cookie");
+  if (!secrets.includes(cookie)) secrets.push(cookie);
+  return client.session(cookie);
+}
+const listed = async (session) => (await session.call("session.list", {})).listed.sessions;
+/** Why `session` is not answered, or nothing. */
+const why = (session) => session.call("athanor.get", {}).then(() => undefined, (refused) => refused.rejection?.reason ?? refused.message);
+const keysOf = (log, kind) => log.keys.filter((key) => key.kind === kind).map((key) => key.kid);
+
+/** How long after `since` the socket `sync` was told its session is over, which `most` ms bound. */
+async function endsWithin(sync, since, most, what) {
+  const over = await Promise.race([sync.over, sleep(since + most - Date.now()).then(() => undefined)]);
+  assert.ok(over, `${what} goes on ${most} ms after`);
+  assert.ok(over.revoked, `${what} was told nothing of why it is over`);
+  return Date.now() - since;
 }
 
-const redact = (text) => redactKnown(text, secrets);
-
-const ask = (request, options) => askRunSh(request, { outDir, timeoutMs: 300_000, refuseError: true, ...options });
-
-// Where `page` is left at A by a page load of A's root: the path it lands
-// on, `/login` once its session no longer stands.
-async function atA(page) {
-  await page.goto(`${A.origin}/`);
-  await page.waitForLoadState("domcontentloaded");
-  return new URL(page.url()).pathname;
-}
-
-// Seconds from now until a page load of A by `page` lands on `/login`,
-// asked every two seconds, or null past `limitS`.
-async function signedOutWithin(page, limitS) {
-  const started = Date.now();
-  while (Date.now() - started <= limitS * 1000) {
-    if ((await atA(page)) === "/login") return Math.round((Date.now() - started) / 1000);
-    await sleep(2_000);
+/**
+ * How long after `since` the home first answered `session` otherwise than
+ * `from`, which must be `to` and within `most` ms. The time is the answer's own,
+ * taken before anything else is waited for.
+ */
+async function turnsWithin(session, from, to, since, most, what) {
+  for (;;) {
+    const answered = await why(session);
+    const after = Date.now() - since;
+    assert.ok(after <= most, `${what}: ${after} ms after, and ${most} is the most it may take`);
+    if (answered !== from) {
+      assert.equal(answered, to, what);
+      return after;
+    }
+    await sleep(50);
   }
-  return null;
 }
 
-// Every secret the proof handled that `page`'s storage or address, or any
-// request the proxy saw since `mark`, holds: their count.
+/** How many of the secrets the page's storage or address has, or a request the proxy saw since `mark`. */
 async function leaks(page, proxy, mark) {
-  const stored = await page.evaluate(() => {
-    const dump = (store) => {
-      const out = [];
-      for (let i = 0; i < store.length; i++) out.push(store.key(i), store.getItem(store.key(i)));
-      return out.join("\n");
-    };
-    return `${dump(localStorage)}\n${dump(sessionStorage)}\n${location.href}`;
-  });
-  const requests = proxy.seen.slice(mark).map((r) => `${r.url} ${r.referer ?? ""} ${r.body ?? ""}`).join("\n");
+  const stored = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href]));
+  const requests = proxy.seen.slice(mark).map(({ url, referer, body }) => `${url} ${referer ?? ""} ${body ?? ""}`).join("\n");
   return secrets.filter((secret) => secret && (stored.includes(secret) || requests.includes(secret))).length;
 }
 
-const person = async (identifier) => {
-  const { people } = await ask({ op: "people" });
-  return { people, of: people.find((p) => p.identifier === identifier) || null };
-};
-const sessionKids = (of) => (of ? of.sessions.map((s) => s.kid).sort() : []);
-const passkeyKids = (log) => log.keys.filter((k) => k.kind === "passkey").map((k) => k.kid);
-
-// ---------------------------------------------------------------------------
-// The steps
-// ---------------------------------------------------------------------------
+/**
+ * What a browser brings back to the home from the account's page, for a sign-in
+ * the home asked for, and has not been given yet.
+ */
+async function signsAhead(page, keys) {
+  const { read } = await client.post("/auth/sign-in", {});
+  const isReturn = (url) => url.origin === A.origin && url.pathname === "/login";
+  await page.route(isReturn, (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: "<!doctype html><title>back</title>" }));
+  await page.goto(`${pages}/account/sign#${read.request}`);
+  const { returned, error } = await usePasskey(page, keys);
+  assert.equal(returned, true, error);
+  await page.waitForURL(isReturn);
+  return new URL(page.url()).hash.slice(1);
+}
+/** Gives the home what a browser brought, and answers why it lets nobody in by it, or nothing. */
+const brings = (signed) => client.post("/auth/sign-in", { signed }).then(() => undefined, (refused) => refused.rejection?.reason ?? refused.message);
 
 async function main(browser, proxy) {
-  const bound = (await ask({ op: "bound" })).seconds;
-  const laptopKeys = passkeys();
-  const phoneKeys = passkeys();
-  const newKeys = passkeys();
-  const laptop = await (await browser.newContext()).newPage();
-  const phone = await (await browser.newContext()).newPage();
-  const fresh = await (await browser.newContext()).newPage();
+  const [laptopKeys, phoneKeys, newKeys] = [passkeys(), passkeys(), passkeys()];
+  const opens = async () => (await browser.newContext()).newPage();
+  const [laptop, phone, fresh] = [await opens(), await opens(), await opens()];
 
   // account
   const mark = proxy.seen.length;
   const made = await createAccount(laptop, laptopKeys, { directory: DIR, name: NAME, secrets });
-  const identifier = made.code?.identifier;
-  const log = identifier ? await readLog(DIR, identifier) : null;
+  assert.deepEqual([made.section, made.error], ["done", null]);
+  const { identifier } = made.code;
+  const log = await readLog(DIR, identifier);
+  assert.deepEqual([log.status, log.kinds, log.recovery], [200, ["genesis", "add_key"], 1]);
+  const [laptopKid] = keysOf(log, "passkey");
   const handle = await askHome(DIR, `/v1/handles/${NAME}`);
-  let handleBody = null;
-  try { handleBody = JSON.parse(handle.body); } catch { handleBody = null; }
-  const held = await laptopKeys.list();
-  const userHandle = held[0] ? Buffer.from(held[0].userHandle, "base64").toString("hex") : null;
-  const leaked = await leaks(laptop, proxy, mark);
-  record.account = {
-    ended: made.section, error: made.error, identifier, log, handle: { status: handle.status, body: handleBody },
-    credentials: held.map((c) => ({ rp: c.rpId, resident: c.isResidentCredential })), user_handle_names_account: !!identifier && userHandle === identifier.slice(4),
-    leaked,
-  };
-  if (!row("account",
-    made.section === "done" && log?.status === 200 && log.kinds.join() === "genesis,add_key" &&
-      passkeyKids(log).length === 1 && log.recovery === 1 && handle.status === 200 &&
-      handleBody?.identifier === identifier && handleBody?.directory === DIR.origin && held.length === 1 &&
-      held[0].rpId === DIR.host && record.account.user_handle_names_account && leaked === 0,
-    `@${NAME} made at ${DIR.host}'s pages: the passkey made, then the code shown and saved, the log a genesis and the passkey's add_key, ` +
-      "the name the account's, the passkey's user handle the identifier, and neither the code nor its secret in storage, an address or a request",
-    record.account)) return;
-  const p1 = passkeyKids(log)[0];
+  // The home reads the directory at the address it was told, which is where accounts say they are.
+  const { identifier: named, directory } = JSON.parse(handle.body);
+  assert.deepEqual([handle.status, named, new URL(directory).hostname], [200, identifier, DIR.host]);
+  const [credential, ...more] = await laptopKeys.list();
+  assert.deepEqual([credential.rpId, more.length], [DIR.host, 0]);
+  assert.equal(`per_${Buffer.from(credential.userHandle, "base64").toString("hex")}`, identifier);
+  assert.equal(await leaks(laptop, proxy, mark), 0, "the recovery code is somewhere it can be read again");
+  step(`account: @${NAME} is made at the account's pages, its passkey is the account's, and its recovery code is kept by nobody`);
 
   // sign_in
   const { token } = await ask({ op: "setup_token" }, { secret: true });
   secrets.push(token);
-  await laptop.goto(`${A.origin}/setup#${token}`);
-  await laptop.locator('[data-test="setup-sign-in"]').click({ timeout: 60_000 });
-  const asked = await usePasskey(laptop, laptopKeys);
-  const landed = asked.returned ? await landing(laptop, A) : { landed: false };
-  const signedIn = await person(identifier);
-  const cachedAtA = await ask({ op: "head", identifier });
-  record.sign_in = { asked, landed, people: signedIn.people, head: cachedAtA };
-  if (!row("sign_in",
-    asked.what === `Sign in to ${A.origin}` && landed.landed && signedIn.people.length === 1 &&
-      signedIn.of?.admission === "setup" && sessionKids(signedIn.of).join() === p1 && cachedAtA.head === log.head,
-    "the person sets A up by signing in with their account: the sign page names A, A admits the account under its setup token and " +
-      "binds the session to the passkey's key, and caches the account's head",
-    record.sign_in)) return;
+  const came = await setUp(laptop, laptopKeys, A, token);
+  assert.deepEqual([came.what, came.landed, came.error], [`Sign in to ${A.origin}`, true, null]);
+  const onLaptop = await sessionOf(laptop);
+  const { athanor: me } = await onLaptop.call("athanor.get", {});
+  assert.equal(me.administrator, true);
+  const { people } = (await onLaptop.call("door.list", { show: "people" })).people;
+  assert.deepEqual(people.map(({ person, account }) => [person, account]), [[me.person, identifier]]);
+  const [here, ...others] = await listed(onLaptop);
+  assert.deepEqual([here.address, here.here, others.length], [A.origin, true, 0]);
+  const again = await setUp(await opens(), laptopKeys, A, token);
+  assert.deepEqual([again.landed, again.reason], [false, "setup_closed"]);
+  step("sign_in: they set the home up by signing in with it, administer it, and the setup link is good once");
 
   // refused_passkey
-  const stranger = await (await browser.newContext()).newPage();
-  record.refused_passkey = await refusedPasskey(stranger, passkeys(), A);
-  if (!row("refused_passkey",
-    record.refused_passkey.error === "The passkey was not used. Try again." && record.refused_passkey.atOnce &&
-      record.refused_passkey.offered && record.refused_passkey.carries && record.refused_passkey.recover === "enter",
-    "a browser holding no passkey for the account signs in at A: the sign page shows the recovery code and making a passkey in " +
-      "this browser from the start (Create a passkey, which asks the account's name), the code's link carrying A's request to the " +
-      "recovery page, and once the passkey was not used says so and still offers both",
-    record.refused_passkey)) return;
+  const refused = await refusedPasskey(await opens(), passkeys(), A);
+  assert.deepEqual(refused, { error: "The passkey was not used. Try again.", atOnce: true, offered: true, carries: true, recover: "enter" });
+  step("refused_passkey: a browser with no passkey of the account's is offered its recovery code and a new passkey, for the same request");
 
   // second_code
   const first = await recoveryPage(laptop, laptopKeys, { directory: DIR, code: made.code.code, identifier });
-  const added = first.opened.section === "account" ? await first.addCode(secrets) : { code: null };
-  const afterCode = await readLog(DIR, identifier);
-  const second = await recoveryPage(phone, phoneKeys, { directory: DIR, code: added.code?.code ?? "", identifier });
-  record.second_code = {
-    opened: first.opened, added: { done: added.done, error: added.error, identifier: added.code?.identifier }, log: afterCode,
-    second_opens: second.opened,
-  };
-  if (!row("second_code",
-    added.done && added.code?.identifier === identifier && added.code.code !== made.code.code &&
-      afterCode.kinds.at(-1) === "add_recovery" && afterCode.recovery === 2 && second.opened.section === "account",
-    "the recovery page, opened with the first code, draws and shows a second code for the same account before it adds it; the second opens the page",
-    record.second_code)) return;
+  const added = await first.addCode(secrets);
+  assert.deepEqual([added.done, added.code?.identifier], [true, identifier], added.error);
+  assert.notEqual(added.code.code, made.code.code);
+  const two = await readLog(DIR, identifier);
+  assert.deepEqual([two.kinds.at(-1), two.recovery], ["add_recovery", 2]);
+  const second = await recoveryPage(phone, phoneKeys, { directory: DIR, code: added.code.code, identifier });
+  assert.equal(second.opened.section, "account");
+  step("second_code: the account has another recovery code, which opens its page as the first does");
 
-  // remove_key: a passkey added on the phone with the second code signs
-  // in at A; removed from the laptop's devices page, A retires what was
-  // bound to it at its next refresh, within the bound.
-  const addedPasskey = await second.addPasskey();
-  const withPhone = await readLog(DIR, identifier);
-  const p2 = passkeyKids(withPhone).find((kid) => kid !== p1);
-  const phoneIn = await signIn(phone, phoneKeys, A);
-  const both = await person(identifier);
+  // remove_key
+  assert.equal((await second.addPasskey()).done, true);
+  const phoneKid = keysOf(await readLog(DIR, identifier), "passkey").find((kid) => kid !== laptopKid);
+  assert.equal((await signIn(phone, phoneKeys, A)).landed, true);
+  const onPhone = await sessionOf(phone);
+  assert.equal((await onPhone.call("athanor.get", {})).athanor.person, me.person);
+  assert.equal((await listed(onLaptop)).length, 2);
+  const [phoneSync, laptopSync] = [await onPhone.sync(), await onLaptop.sync()];
   const devices = await devicesPage(laptop, laptopKeys, { directory: DIR, identifier });
-  const removed = p2 ? await devices.removeKey(p2) : { done: false };
-  const phoneOut = removed.done ? await signedOutWithin(phone, bound + SLACK_S + 30) : null;
-  const laptopAt = await atA(laptop);
-  const afterRemoval = await person(identifier);
-  const clientsOfP2 = afterRemoval.of?.clients.filter((c) => c.kid === p2) ?? [];
-  record.remove_key = {
-    added: addedPasskey, phone_signed_in: phoneIn, sessions_before: sessionKids(both.of), listed: await devices.keys(),
-    removed, phone_signed_out_after_s: phoneOut, bound, slack: SLACK_S, laptop_at: laptopAt,
-    sessions_after: sessionKids(afterRemoval.of), p2_clients: clientsOfP2,
-  };
-  if (!row("remove_key",
-    addedPasskey.done && !!p2 && phoneIn.landed && sessionKids(both.of).join() === [p1, p2].sort().join() && removed.done &&
-      phoneOut !== null && phoneOut <= bound + SLACK_S && laptopAt !== "/login" &&
-      sessionKids(afterRemoval.of).join() === p1 && clientsOfP2.every((c) => c.standing !== "active"),
-    "a passkey removed from the account at the devices page ends the session it signed in at A within A's freshness bound, " +
-      "and the laptop's passkey keeps its session",
-    record.remove_key)) return;
+  assert.equal((await devices.removeKey(phoneKid)).done, true);
+  const gone = await endsWithin(phoneSync, Date.now(), POLL_MS + READ_MS, "the phone's session");
+  assert.equal(await why(onPhone), "not_signed_in");
+  assert.deepEqual((await listed(onLaptop)).map((one) => one.here), [true]);
+  step(`remove_key: a passkey taken from the account ends what it had opened ${gone} ms after, though nobody signs in, and the other's session goes on`);
 
   // recover
   const replacing = await recoveryPage(laptop, laptopKeys, { directory: DIR, code: added.code.code, identifier });
   const replaced = await replacing.replace(secrets);
-  const afterRecover = await readLog(DIR, identifier);
-  const laptopOut = replaced.done ? await signedOutWithin(laptop, bound + SLACK_S + 30) : null;
-  const firstAgain = await recoveryPage(fresh, newKeys, { directory: DIR, code: made.code.code, identifier });
-  const third = await recoveryPage(fresh, newKeys, { directory: DIR, code: replaced.code?.code ?? "", identifier });
-  const p3Added = await third.addPasskey();
-  const withP3 = await readLog(DIR, identifier);
-  const p3 = passkeyKids(withP3)[0];
-  const oldPasskey = await signIn(laptop, laptopKeys, A);
-  const freshIn = await signIn(fresh, newKeys, A);
-  const afterSignIn = await person(identifier);
-  record.recover = {
-    replaced: { done: replaced.done, error: replaced.error, identifier: replaced.code?.identifier }, log: afterRecover,
-    laptop_signed_out_after_s: laptopOut, bound, first_code_after: firstAgain.opened, third_opens: third.opened,
-    p3_added: p3Added, old_passkey: oldPasskey, fresh_sign_in: freshIn, sessions: sessionKids(afterSignIn.of),
-    people: afterSignIn.people.length,
-  };
-  if (!row("recover",
-    replaced.done && replaced.code?.identifier === identifier && afterRecover.kinds.at(-1) === "recover" &&
-      afterRecover.keys.length === 0 && afterRecover.recovery === 1 && laptopOut !== null && laptopOut <= bound + SLACK_S &&
-      firstAgain.opened.section !== "account" && third.opened.section === "account" && p3Added.done && !!p3 &&
-      !oldPasskey.landed && freshIn.landed && sessionKids(afterSignIn.of).join() === p3 && afterSignIn.people.length === 1,
-    "replacing everything with the second code leaves the account one new code and no key: A ends the laptop's session within its bound, " +
-      "the old codes and passkey open nothing, and a passkey the new code adds signs in at A as the same person",
-    record.recover)) return;
+  assert.deepEqual([replaced.done, replaced.code?.identifier], [true, identifier], replaced.error);
+  const out = await endsWithin(laptopSync, Date.now(), POLL_MS + READ_MS, "the laptop's session");
+  const bare = await readLog(DIR, identifier);
+  assert.deepEqual([bare.kinds.at(-1), bare.keys, bare.recovery], ["recover", [], 1]);
+  const stale = await recoveryPage(fresh, newKeys, { directory: DIR, code: made.code.code, identifier });
+  assert.notEqual(stale.opened.section, "account");
+  const third = await recoveryPage(fresh, newKeys, { directory: DIR, code: replaced.code.code, identifier });
+  assert.equal((await third.addPasskey()).done, true);
+  assert.equal((await signIn(laptop, laptopKeys, A)).landed, false);
+  assert.equal((await signIn(fresh, newKeys, A)).landed, true);
+  const onFresh = await sessionOf(fresh);
+  const { athanor: still } = await onFresh.call("athanor.get", {});
+  assert.deepEqual([still.person, still.athanor, still.administrator], [me.person, me.athanor, true]);
+  assert.equal((await listed(onFresh)).length, 1);
+  step(`recover: replacing everything ends every session ${out} ms after, the codes and passkeys from before open nothing, and a new passkey is let in as the same person`);
 
-  // directory_down
-  await ask({ op: "resolve", identifier });
-  await ask({ op: "directory", mode: "down" });
-  const within = await ask({ op: "fresh", identifier, tolerate: true });
-  await sleep((bound + 3) * 1000);
-  const past = await ask({ op: "fresh", identifier, tolerate: true });
-  await ask({ op: "directory", mode: "none" });
-  record.directory_down = { within, past, bound };
-  if (!row("directory_down", within.head === withP3.head && past.refused === "identity_stale",
-    "with the directory down, A serves the head it verified within its bound and pauses the person past it",
-    record.directory_down)) return;
+  // directory_down. The account's pages are down with the directory, so what a
+  // browser brings is signed before: whether it is let in is the home's to say.
+  const [early, late] = [await signsAhead(await opens(), newKeys), await signsAhead(await opens(), newKeys)];
+  const freshSync = await onFresh.sync();
+  // The account is read as somebody signs in, and by no reading after `down`.
+  const read = Date.now();
+  assert.equal((await signIn(await opens(), newKeys, A)).landed, true);
+  const paused = await whileUnreachable(ask, async () => {
+    const down = Date.now();
+    assert.equal(await why(onFresh), undefined, "a person is paused though their account was just read");
+    assert.equal(await brings(early), undefined, "the keys that were just read are not believed");
+    const after = await turnsWithin(onFresh, undefined, "directory_unread", down, FRESHNESS_MS + POLL_MS + READ_MS, "a person whose account nobody can read is paused");
+    const believed = down + after - read;
+    assert.ok(believed >= FRESHNESS_MS, `they are paused ${believed} ms after their account was read, and it is believed for ${FRESHNESS_MS}`);
+    assert.equal(await brings(late), "directory_unread", "somebody is let in by keys that are too old to believe");
+    return after;
+  });
+  await turnsWithin(onFresh, "directory_unread", undefined, Date.now(), POLL_MS + READ_MS, "a person whose account is read again goes on");
+  assert.equal(await Promise.race([freshSync.over, sleep(0).then(() => "open")]), "open", "a pause ended their session");
+  step(`directory_down: with the directory down a home goes by the keys it read for ${FRESHNESS_MS} ms and no longer: whoever is here is paused ${paused} ms after, nobody is let in from then on, and they go on in the same session once it answers`);
 
-  // gone: the directory reachable again past the 15 seconds A leaves it
-  // unread after finding it down, and the account read live, so the
-  // session that ends below ends for the tombstone, not the outage.
-  await sleep(16_000);
-  const reread = await ask({ op: "resolve", identifier, tolerate: true });
-  const beforeTombstone = await atA(fresh);
-  const tombstoned = await ask({ op: "tombstone", identifier });
-  const goneLog = await readLog(DIR, identifier);
-  const freshOut = await signedOutWithin(fresh, bound + SLACK_S + 30);
-  const freshAtA = await ask({ op: "fresh", identifier, tolerate: true });
-  const headAtA = await ask({ op: "head", identifier });
-  const again = await signIn(fresh, newKeys, A);
-  const gonePerson = await person(identifier);
-  record.gone = {
-    reread, before_tombstone_at: beforeTombstone, tombstoned, log: { status: goneLog.status, error: goneLog.error }, signed_out_after_s: freshOut, bound,
-    fresh: freshAtA, head: headAtA, again, sessions: sessionKids(gonePerson.of), status: gonePerson.of?.status,
-  };
-  row("gone",
-    reread.head === withP3.head && beforeTombstone !== "/login" && tombstoned.result === "gone" && tombstoned.identifier === identifier && goneLog.status === 410 && goneLog.error === "gone" && freshOut !== null &&
-      freshOut <= bound + SLACK_S && freshAtA.refused === "identity_gone" && headAtA.gone === true && !again.landed &&
-      sessionKids(gonePerson.of).length === 0,
-    "the account service closes the account for good and its log answers gone: A ends its last session within the bound, marks the account gone " +
-      "and refuses its passkey's next sign-in",
-    record.gone);
+  // gone. The home hears of it by its own reading: nobody signs in until the
+  // session is over. The two sign-ins were signed while the account was open.
+  const [unheard, heard] = [await signsAhead(await opens(), newKeys), await signsAhead(await opens(), newKeys)];
+  assert.equal(await why(onFresh), undefined);
+  const closing = Date.now();
+  await closeAccount(ask, identifier);
+  const closed = await readLog(DIR, identifier);
+  assert.deepEqual([closed.status, closed.error], [410, "gone"]);
+  const over = await endsWithin(freshSync, closing, POLL_MS + READ_MS, "the session of a closed account");
+  assert.equal(await why(onFresh), "not_signed_in");
+  await whileUnreachable(ask, async () => {
+    assert.equal(await brings(unheard), "directory_unread", "somebody is let in by the keys of a closed account");
+    // Of an account that is open the home would go by them yet.
+    const since = Date.now() - closing;
+    assert.ok(since < FRESHNESS_MS, `the keys were read ${since} ms ago or more, and are too old to believe whoever's they are`);
+  });
+  assert.equal(await brings(heard), "account_unknown");
+  const last = await signIn(await opens(), newKeys, A);
+  assert.deepEqual([last.landed, last.reason], [false, "account_unknown"]);
+  assert.equal(await why(onFresh), "not_signed_in");
+  step(`gone: an account that is closed for good ends what it had opened ${over} ms after, though nobody signs in, and lets nobody in again, not by the keys the home has of it either`);
 }
 
-// ---------------------------------------------------------------------------
-
-let proxy;
-try {
-  proxy = await startProxy({ homes, routed, bodies: true });
-} catch (error) {
-  console.error(`FAIL: ${error.message.split("\n")[0]}`);
-  process.exit(1);
-}
+const proxy = await startProxy({ homes, routed, bodies: true });
 const browser = await launchBrowser("chromium", proxy);
-const version = browser.version();
-console.log(`== chromium ${version}`);
-let failure = null;
 try {
   await main(browser, proxy);
-} catch (error) {
-  failure = redact(error.stack || String(error));
-  console.error(`FAIL: ${failure}`);
-  for (const context of browser.contexts()) {
-    for (const page of context.pages()) {
-      const text = await page.locator("body").innerText({ timeout: 2_000 }).catch(() => "unread");
-      console.error(`  at ${page.url().replace(/#.*/, "#…")}: ${JSON.stringify(redact(text).slice(0, 3000))}`);
-    }
+} catch (failed) {
+  console.error(redact(failed.stack ?? String(failed), secrets));
+  for (const page of browser.contexts().flatMap((context) => context.pages())) {
+    const text = await page.locator("body").innerText({ timeout: 2_000 }).catch(() => "unread");
+    console.error(`  at ${page.url().replace(/#.*/, "#…")}: ${JSON.stringify(redact(text, secrets).slice(0, 2_000))}`);
   }
+  process.exitCode = 1;
 } finally {
   await browser.close();
   proxy.close();
 }
-
-const STEPS = ["account", "sign_in", "refused_passkey", "second_code", "remove_key", "recover", "directory_down", "gone"];
-const outcome = (step) => {
-  const found = rows.find((r) => r.step === step);
-  return found ? (found.held ? "held" : "FAILED") : "not reached";
-};
-writeFileSync(join(outDir, "identity-proof.json"), redact(JSON.stringify({ chromium: version, rows, record, failure }, null, 2)));
-const table = [`| step | chromium ${version} |`, "|---|---|", ...STEPS.map((step) => `| ${step} | ${outcome(step)} |`)];
-writeFileSync(join(outDir, "identity-proof.md"), table.join("\n") + "\n");
-console.log(table.join("\n"));
-if (failure || STEPS.some((step) => outcome(step) !== "held")) {
-  console.error("FAIL: a step of the identity proof did not hold");
-  process.exit(1);
-}
-console.log("ok: every step held");
+process.exit();

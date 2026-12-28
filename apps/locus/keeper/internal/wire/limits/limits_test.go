@@ -12,7 +12,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
 )
 
-// wireSections are the sections of tests/fixtures/authority_wire.json this test reads.
+// wireSections are the sections of contracts/vectors/authority_wire.json this test reads.
 type wireSections struct {
 	Version   json.RawMessage `json:"version"`
 	Durations json.RawMessage `json:"durations"`

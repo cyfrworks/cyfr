@@ -36,7 +36,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 )
 
-// A person's machine (plan V2). Where the keeper gives the VM wall (wall),
+// A person's machine. Where the keeper gives the VM wall (wall),
 // every disk is an image and every session of a person runs in a VM of
 // their own, a scratch one too, which boots at their first session the
 // keeper admits: the person's disk is its one writable drive, the guard's machine route its
@@ -1105,7 +1105,7 @@ func (s *server) measureInMachine(c *client, req *protocol.Request, at keptAt) {
 }
 
 // homeInMachine resets or retires a home on an image through its person's
-// VM (plan V2): the one standing, or one booted for it, held for the
+// VM: the one standing, or one booted for it, held for the
 // operation (holdMachine) and an ordinary idle VM after it. The home's
 // sessions end first, as on the host (endHomeSessions); then the guest's
 // keeper is asked, over the link of the boot it greeted, so an answer of a

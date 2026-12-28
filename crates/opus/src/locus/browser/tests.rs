@@ -23,8 +23,6 @@ fn wire() -> Vectors {
     vectors("browser_frames")
 }
 
-/// `plain_entry` is what a tincture's page is served as, which its server
-/// answers for and not Opus.
 #[test]
 fn every_section_is_read() {
     let read = [
@@ -43,7 +41,7 @@ fn every_section_is_read() {
         "messages",
         "person",
     ];
-    wire().assert_sections(&read, &["plain_entry"]);
+    wire().assert_sections(&read, &[]);
 }
 
 #[test]

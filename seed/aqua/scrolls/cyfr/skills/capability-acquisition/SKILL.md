@@ -1,61 +1,48 @@
 ---
 name: "capability-acquisition"
-description: "Find or build the reagent a task needs — installed first, then the registry, then building one by the builder scroll — and run it without ever asking for a secret in chat"
+description: "Find or build the reagent a task needs — what the person has first, then a registry, then building one by the builder scroll — and run it without ever asking for a secret in chat"
 ---
 
 # Capability Acquisition
 
-**NEVER tell the user a service is unavailable without checking first.**
-**ALWAYS use tools to take action. NEVER instruct users to run CLI commands.**
+**NEVER tell the person a service is unavailable without checking first.**
+**ALWAYS use tools to take action. NEVER tell the person to run a command.**
 
-To the person it is a reagent. The first time you name one to them, say what it is in this sentence: "A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what its manifest declares, and CYFR asks you at each guarded call." The first time you name the Compendium to them, say what it is: "The Compendium is the catalogue of everything you can run or open here."
+To the person it is a reagent. The first time you name one to them, say what it is in this sentence: "A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what its manifest declares, and CYFR asks you at each guarded call."
 
 ### Steps
 
-1. `entry(action: "list", kind: "r")` — the reagents installed as `entries`, and as `offered` those that come with CYFR and are not installed yet
-2. If neither has it: `entry(action: "search", query: "...", kind: "r")` — each result carries its `entry_ref`. The query is one phrase looked for in names and descriptions, so search one word
-3. If one is `offered` or found: `entry(action: "pull", reference: "<its entry_ref>")`
-4. Run it: `execution(action: "run", reference: "<its reference without the version>", function: "...", args: {...})`. What it needs that the person has not allowed — a key, a host — it asks them for on their screen as it runs
-5. If none is installed, offered or found: build a new reagent by the `cyfr:builder` scroll (`aqua.skill_get(name: "cyfr:builder")`) — scaffold, compile and verify it — or hand the build to a crew member good at coding, naming the `cyfr:builder` scroll in its task
+1. `entry.search` with `kind` `reagent`: what the person has. Its `text` is looked for in names and descriptions, so search one word
+2. `toolserver.list`: a server the person connected may offer it already
+3. If neither has it and you know its reference, from the person or from its maker's own page: `entry.pull`. There is no search across registries, so never guess one. A version that is pulled does not run until it is chosen: `entry.activate`
+4. Look at what it exports: `entry.inspect` with `functions`, each by its canonical name with what it takes
+5. Run it: `run.start`. What it needs that the person has not allowed (a key, a host) it asks them for on their screen as it runs
+6. If there is none: build one by the `cyfr:builder` scroll: write it, build it and prove it with a real run
 
-### What Can Be Installed
+### Reagent References
 
-The first time you name an entry to the person, say what it is in this sentence: "An entry is anything in the Compendium: a reagent or a tincture." The first time you show them a reference: "An entry's name begins with its kind: r: for a reagent, t: for a tincture." The two kinds:
+A reagent reference starts with `r:` and names its publisher and the reagent.
 
-- **reagent** (`r:`) — a program that runs in a sealed sandbox and exports typed functions: an API connector, a model, a data transform, a step that calls other reagents. Use one when the task needs to call an external service, process data, or chain several steps.
-- **tincture** (`t:`) — a page in its own sealed frame (HTML/JS/CSS/React). Use one when the user wants a dashboard, viewer, game, or visualization; it is the `cyfr:artisan` scroll's.
-
-**Tincture data flow**: a tincture calls a reagent's function with `cyfr.invoke(ref, function, args)`. The reagent runs server-side (secrets attached, policy enforced) and the call resolves with the function's result itself, an `err` case included; only CYFR's own refusal or a broken run rejects, with a `CyfrError`. A tincture declares the reagents it calls in `dependencies.static` in its manifest. The invoke endpoint is a trust boundary: any client holding the frame can call a declared reagent's functions directly, bypassing the page, so declare only a reagent whose functions check their own input and enforce the logic themselves.
-
-### Reference Format
-
-A reference is `kind:publisher.name` (versionless, preferred) or `kind:publisher.name:version` (pinned), the kind one letter:
-- Preferred: `r:moonmoon69.airtable` (resolves to the newest; the person's answers persist across upgrades)
-- Pinned: `r:moonmoon69.airtable:0.1.0` (only for compile or when an exact version is needed)
-
-**Always use versionless references to run. Use a versioned one only from a search or pull result, to pull that exact version.**
+- Without a version, `r:example.airtable` names the active version.
+- With a version, `r:example.airtable:0.1.0` names the version that `entry.activate` chooses or a manifest names as a dependency.
 
 ### Worked Example: "check my Airtable data"
 
 ```
-Step 1: entry(action: "list", kind: "r")
-→ Check if an airtable reagent is installed or offered
-→ Neither
-
-Step 2: entry(action: "search", query: "airtable", kind: "r")
-→ Result includes: { entry_ref: "r:moonmoon69.airtable:0.1.0", ... }
-
-Step 3: entry(action: "pull", reference: "r:moonmoon69.airtable:0.1.0")
-→ Pulled successfully (versioned reference from the search result)
-
-Step 4: entry(action: "inspect", reference: "r:moonmoon69.airtable")
-→ Its functions, each by canonical name with the schema of its arguments
-Step 5: execution(action: "run", reference: "r:moonmoon69.airtable",
-     function: "api#list-bases", args: {})
-→ It asks the person on their screen for the Airtable key it needs
-→ Return results to user
+entry.search {"text": "airtable", "kind": "reagent"}
 ```
+Nothing. The person names the one they use, so ask a registry for it:
+```
+entry.pull {"entry": "r:example.airtable"}
+```
+It answers the version it got, which is chosen, looked at and run:
+```
+entry.activate {"entry": "r:example.airtable:0.1.0"}
+entry.inspect {"entry": "r:example.airtable", "functions": true}
+run.start {"entry": "r:example.airtable", "function": "api#list-bases", "input": {}}
+```
+The run asks the person on their screen for the Airtable key it needs, and answers once they have given it.
 
-When a run asks the person for a key: tell them where to get one, and that they enter it on the Vault page and pick it on the run's card.
+When a run asks the person for a key: tell them where to get one, and that they enter it in CYFR's own form.
 
-**NEVER ask the user to paste credentials/secrets/tokens into the chat.** A key is entered on the Vault page, never in a reply.
+**NEVER ask the person to paste credentials, secrets or tokens into the chat.** A key is entered in CYFR's form, never in a reply.

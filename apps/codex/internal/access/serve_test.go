@@ -44,7 +44,7 @@ func TestNodeMismatchLeavesServeClosedAndCyfrRunning(t *testing.T) {
 			if got, _ := os.ReadFile(h.e.servePath()); string(got) != serveClosed {
 				t.Errorf("Serve's configuration is %s", got)
 			}
-			if !slices.Contains(h.fake.runningServices(), cyfrService) {
+			if !slices.Contains(h.fake.runningServices(), CyfrService) {
 				t.Error("cyfr does not run")
 			}
 		})
@@ -133,7 +133,7 @@ func TestRestoreOfAnotherMachinesEnv(t *testing.T) {
 	if got, _ := os.ReadFile(h.e.servePath()); string(got) != serveClosed {
 		t.Errorf("Serve's configuration is %s", got)
 	}
-	if !slices.Contains(h.fake.runningServices(), cyfrService) {
+	if !slices.Contains(h.fake.runningServices(), CyfrService) {
 		t.Error("cyfr does not run")
 	}
 
@@ -336,7 +336,7 @@ func TestRollbackToAHeadServedLocallyIsARollback(t *testing.T) {
 			if got, _ := os.ReadFile(h.e.servePath()); string(got) != serveClosed {
 				t.Errorf("Serve's configuration is %s", got)
 			}
-			if !slices.Contains(h.fake.runningServices(), cyfrService) {
+			if !slices.Contains(h.fake.runningServices(), CyfrService) {
 				t.Error("cyfr does not run")
 			}
 		})
@@ -507,7 +507,7 @@ func TestReopenRefusesAHomeThatStopsBeforeItIsAccepted(t *testing.T) {
 			t.Errorf("the refused reopen ran %s", c)
 		}
 	}
-	if slices.Contains(h.fake.runningServices(), cyfrService) {
+	if slices.Contains(h.fake.runningServices(), CyfrService) {
 		t.Error("the refused reopen started cyfr")
 	}
 	if j, _ := h.e.readJournal(); j != nil {
@@ -559,7 +559,7 @@ func TestReopenClosesServeUnlessTheHomeStillRunsAsTheHeadSays(t *testing.T) {
 			if got, _ := os.ReadFile(h.e.servePath()); string(got) != serveClosed {
 				t.Errorf("Serve's configuration is %s", got)
 			}
-			if slices.Contains(h.fake.runningServices(), cyfrService) != c.cyfr {
+			if slices.Contains(h.fake.runningServices(), CyfrService) != c.cyfr {
 				t.Errorf("running %v", h.fake.runningServices())
 			}
 			if h.env() != env {

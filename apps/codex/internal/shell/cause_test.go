@@ -67,14 +67,13 @@ func TestCause_ADeadlineAfterTheShellWasTakenIsTheActionsOwnFailure(t *testing.T
 		return func(t *testing.T, home *fakeHome, e func(*Config)) made {
 			b := newBoxAt(t, home, t.TempDir(), home.accounts.URL(), e)
 			p := setUpAndOpen(t, home, b)
-			key := newPasskey(t)
 			home.mu.Lock()
-			home.waiting[waitingRef] = waitingPasskey(waitingRef, key)
+			home.waiting[waitingRef] = waitingDevice(waitingRef)
 			home.mu.Unlock()
 			if draw {
 				b.do(http.MethodGet, "/passkey?ref="+waitingRef, "", nil)
 			}
-			return made{b, url.Values{"ref": {waitingRef}, "key": {approvalDigest(waitingRef, key)}, "decision": {"approve"}, "secret": {p}}}
+			return made{b, url.Values{"ref": {waitingRef}, "key": {approvalDigest(waitingRef)}, "decision": {"approve"}, "secret": {p}}}
 		}
 	}
 	locked := func(t *testing.T, home *fakeHome, e func(*Config)) made {
@@ -130,11 +129,11 @@ func TestCause_ADeadlineAfterTheShellWasTakenIsTheActionsOwnFailure(t *testing.T
 		{name: "drawing a confirmation", route: "GET /confirm?ref=" + confirmRef, made: confirming(false),
 			intent: callPending, code: http.StatusOK, says: []string{deadline}},
 		{name: "confirming", route: "POST /confirm/decide", made: confirming(true),
-			intent: callAsked, code: http.StatusOK, says: []string{confirmingLost(deadline)}},
+			intent: callAsked, code: http.StatusOK, says: []string{unknownConfirmation}},
 		{name: "drawing a passkey", route: "GET /passkey?ref=" + waitingRef, made: approving(false),
 			intent: "pairing.waiting", code: http.StatusOK, says: []string{`class="notice"`}},
 		{name: "approving a passkey", route: "POST /passkey/decide", made: approving(true),
-			intent: approvalIntent, request: approvalRequest, code: http.StatusOK, says: []string{`class="notice"`}},
+			intent: approvalIntent, code: http.StatusOK, says: []string{`class="notice"`}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			home := newFakeHome(t)

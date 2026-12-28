@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/cyfr/codex/internal/desktop"
+	"github.com/cyfr/codex/internal/repotest"
 	"github.com/cyfr/codex/internal/shell"
 )
 
@@ -322,13 +323,10 @@ func TestScreenApp_AHideNotConfirmedEndsTheApp(t *testing.T) {
 }
 
 // ending is the last message of the shell's run: a leave the shell's last
-// lock answers gets no left after it (tests/fixtures/desktop-process.json
+// lock answers gets no left after it (contracts/vectors/desktop-process.json
 // endings), the screen's service ended before main's messages are read.
 func TestScreenApp_NothingFollowsEnding(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "tests", "fixtures", "desktop-process.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := repotest.Vector(t, "desktop-process.json")
 	var v struct {
 		Endings []struct {
 			Name     string            `json:"name"`

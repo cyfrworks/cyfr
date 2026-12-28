@@ -1,25 +1,28 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-# The one workflow a release tag starts. It verifies the tagged commit once,
-# with every check a change to main runs, and builds beside that check: the
-# cyfr, cyfr-enterprise and cyfr-locus images, pushed by digest alone, and
-# the CYFR app's five installers (a DEB for Linux and an MSI for Windows,
-# each for amd64 and arm64, and a signed and notarised DMG for Apple silicon
-# Macs, each built, installed and smoked on a runner of its own system and
-# architecture), kept as this run's artifacts. Each job that publishes, the
-# images' merge, the CLI release with the Homebrew tap and the provenance,
-# needs all six checks itself, so a red or cancelled check publishes
-# nothing. The installers job checks the five and the Homebrew cask written
-# from the DMG together, and every job that publishes needs it: the images'
-# tags, the release and the tap move only after it.
+# The one workflow a release tag starts, and the only one that publishes.
+# Its file name is part of the identity that every `cyfr` and
+# scripts/install.sh verify a release by, so it is never another.
+#
+# It verifies the tagged commit once, with what a merge to main is held to on
+# both architectures (suites.yml, in full.yml's words) and the checks that
+# have workflows of their own, and builds beside that: the home's and the
+# Locus image (cyfr, cyfr-locus), and then the hosting machine's on the home's
+# (cyfr-enterprise), each on its architecture's own runner and pushed by
+# digest alone. Each job that publishes, the images' merge, the CLI release
+# and the provenance, needs every check itself, so a red or cancelled check
+# publishes nothing.
+#
+# A release has no desktop app and no installer of one: it is the images,
+# `cyfr` for five systems, what `cyfr up` lays down, install.sh, and
+# release.json, which names them.
 name: Release
 # A release tag is MAJOR.MINOR.PATCH, or the same with a SemVer
 # pre-release (0.6.0-alpha.1). GitHub's filter patterns admit more than
 # that; the version job is the exact check. A pre-release publishes as a
-# GitHub pre-release (.goreleaser.yml), leaves the images' :latest where
-# it was (scripts/ci/merge-image.sh) and the Homebrew tap on the release it
-# names.
+# GitHub pre-release (.goreleaser.yml) and leaves the images' :latest where
+# it was (scripts/ci/merge-image.sh).
 on:
   push:
     tags: ['[0-9]+.[0-9]+.[0-9]+', '[0-9]+.[0-9]+.[0-9]+-*']
@@ -39,14 +42,25 @@ env:
   REGISTRY: ghcr.io/cyfrworks
 
 jobs:
-  # The verification: each called workflow bounds its own jobs.
-  test:
+  # The verification: each called workflow bounds its own jobs. The suites are
+  # full.yml's, word for word and machine for machine.
+  suites:
+    name: ${{ matrix.name }}
     if: github.repository == 'cyfrworks/cyfr'
-    uses: ./.github/workflows/test.yml
-
-  dialyzer:
-    if: github.repository == 'cyfrworks/cyfr'
-    uses: ./.github/workflows/dialyzer.yml
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: amd64
+            runner: ubuntu-latest
+            suites: workspace enterprise keeper runner codex seed tooling hostd harness stack prism-rings locus slice teller shared-thread chat card consent hosting homes update link compose builder backends
+          - name: arm64
+            runner: ubuntu-24.04-arm
+            suites: workspace enterprise keeper runner codex hostd harness stack prism-rings teller shared-thread chat card
+    uses: ./.github/workflows/suites.yml
+    with:
+      suites: ${{ matrix.suites }}
+      runner: ${{ matrix.runner }}
 
   codex-ci:
     if: github.repository == 'cyfrworks/cyfr'
@@ -64,14 +78,13 @@ jobs:
     if: github.repository == 'cyfrworks/cyfr'
     uses: ./.github/workflows/security.yml
 
-  # The tag names the release the tree declares: Prima.Version.current/0
-  # reads apps/prima/mix.exs, and every mix.exs moves with it
-  # (Cyfr.VersionDriftTest). The declared version is a release version by
-  # the one rule tests/fixtures/release_manifest.json's versions hold, and
-  # the tag is exactly it, pre-release included. Every build and the CLI
-  # release need this job, so a tag that names another version builds and
-  # publishes nothing. It publishes nothing itself and runs beside the six
-  # checks.
+  # The tag names the release the tree declares, which is the version the
+  # root Cargo.toml gives every crate of the workspace. That is a release
+  # version by the one rule contracts/vectors/release_manifest.json's
+  # versions hold, and the tag is exactly it, pre-release included. Every
+  # build and the CLI release need this job, so a tag that names another
+  # version builds and publishes nothing. It publishes nothing itself and
+  # runs beside the checks.
   version:
     if: github.repository == 'cyfrworks/cyfr'
     timeout-minutes: 5
@@ -81,77 +94,60 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: The tag is the version mix.exs declares
+      - name: The tag is the version Cargo.toml declares
         run: |
           set -euo pipefail
-          # Byte by byte: under another locale [A-Za-z] can admit letters
-          # outside ASCII.
-          export LC_ALL=C
-          release='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$'
-          declared=()
-          while IFS= read -r line; do
-            if [[ "$line" =~ ^[[:space:]]*version:[[:space:]]*\"([^\"]*)\" ]]; then
-              declared+=("${BASH_REMATCH[1]}")
-            fi
-          done < apps/prima/mix.exs
-          if [ "${#declared[@]}" -ne 1 ] || ! [[ "${declared[0]}" =~ $release ]]; then
-            echo "::error::apps/prima/mix.exs declares ${#declared[@]} versions [${declared[*]}], not one release version (MAJOR.MINOR.PATCH, or with a pre-release)"
+          declared=$(scripts/release/version.sh) || {
+            echo "::error::Cargo.toml declares no release's version for the workspace"
+            exit 1
+          }
+          if [ "$GITHUB_REF_NAME" != "$declared" ]; then
+            echo "::error::the tag $GITHUB_REF_NAME is not the version $declared that Cargo.toml declares"
             exit 1
           fi
-          if [ "$GITHUB_REF_NAME" != "${declared[0]}" ]; then
-            echo "::error::the tag $GITHUB_REF_NAME is not the version ${declared[0]} that apps/prima/mix.exs declares"
-            exit 1
-          fi
-          echo "The tag $GITHUB_REF_NAME is the version apps/prima/mix.exs declares."
+          echo "The tag $GITHUB_REF_NAME is the version Cargo.toml declares."
 
       # The release's written note, which GoReleaser publishes as its notes:
       # a tag that carries none publishes nothing.
       - name: The tag carries its release note
         run: scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release-note.md"
 
-  # The app image and the Locus image, which serves the runtime, the builds
-  # and the backends roles: every deploy pulls both, and a project
-  # the first run (`cyfr up`) writes carries no sources to build them from. Beside them
-  # the enterprise image, which a hosting machine pulls in the app image's
-  # place: the same Dockerfile given the hosting application
-  # (apps/enterprise, Fair Source) as its build context `enterprise`, which
-  # the app image's build context never holds, and CYFR_RELEASE, which
-  # assembles cyfr_enterprise and labels the image with both licences.
+  # The home's image, which every CYFR runs, and the Locus image, which
+  # serves its runtime, its builds and its programs: every deploy pulls both,
+  # and a folder `cyfr up` lays down carries no sources to build them from.
   #
   # One build per image and platform. It loads the image for the scan and
   # the boot and pushes the same result by digest alone: no tag names it,
   # so a digest whose scan or boot fails, or whose run's checks go red,
   # stays where no version or `latest` reaches it, and a concurrent run
-  # cannot move what this run merges. It runs beside the six checks.
+  # cannot move what this run merges. It runs beside the checks.
   images:
     needs: [version]
     if: github.repository == 'cyfrworks/cyfr'
     # The slowest of these jobs, cyfr-locus on amd64, runs about ten minutes
-    # (cyfr about three): the bound is three times that.
+    # (cyfr about seven): the bound is three times that.
     timeout-minutes: 30
     permissions:
       contents: read
       packages: write
     strategy:
       matrix:
-        image: [cyfr, cyfr-enterprise, cyfr-locus]
-        platform: [linux/amd64, linux/arm64]
+        image: [cyfr, cyfr-locus]
+        arch: [amd64, arm64]
         include:
-          - platform: linux/amd64
+          - arch: amd64
             runner: ubuntu-latest
-          - platform: linux/arm64
+          - arch: arm64
             runner: ubuntu-24.04-arm
           - image: cyfr
             file: Dockerfile
-          - image: cyfr-enterprise
-            file: Dockerfile
-            contexts: enterprise=apps/enterprise
-            release: cyfr_enterprise
           - image: cyfr-locus
             file: Dockerfile.locus
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &image-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       # Every Locus container runs under the AppArmor profile cyfr-locus,
       # which a host loads at install (cyfr up) and this runner here.
       - name: Load the Locus containers' AppArmor profile
@@ -160,30 +156,32 @@ jobs:
       # The loaded image carries its attestation, which the runner's classic
       # image store cannot hold. The switch restarts the daemon, so it comes
       # before buildx creates its builder.
-      - name: Use the containerd image store
+      - &image-store
+        name: Use the containerd image store
         run: sudo scripts/ci/containerd-image-store.sh
 
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - &image-buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: Log in to GHCR
+      - &image-login
+        name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # APT_REFRESH is the archive's key (scripts/apt-key.sh), as every
-      # image build's is: each image's upgrade layer is built on what
+      # APT_REFRESH is the archive's key (scripts/apt-key.sh), as every build
+      # of the Locus image has it: its upgrade layer is built on what
       # Debian's archive holds, and the layer's guard holds apt's lists to
-      # it. An archive that cannot be read fails this step.
-      - name: Extract metadata
-        id: meta
-        env:
-          PLATFORM: ${{ matrix.platform }}
+      # it. An archive that cannot be read fails this step. The home's image
+      # holds no package of Debian's, and is given no key.
+      - name: The archive's key the upgrade layer is built on
+        id: apt-key
+        if: matrix.image == 'cyfr-locus'
         run: |
-          echo "arch=${PLATFORM#linux/}" >> "$GITHUB_OUTPUT"
           apt_key=$(scripts/apt-key.sh)
-          echo "apt-refresh=$apt_key" >> "$GITHUB_OUTPUT"
+          echo "key=$apt_key" >> "$GITHUB_OUTPUT"
 
       # No layer cache, read or written: a published image is built from its
       # sources alone.
@@ -193,386 +191,148 @@ jobs:
         with:
           context: .
           file: ${{ matrix.file }}
-          build-contexts: ${{ matrix.contexts }}
-          platforms: ${{ matrix.platform }}
-          build-args: |
-            APT_REFRESH=${{ steps.meta.outputs.apt-refresh }}
-            ${{ matrix.release && format('CYFR_RELEASE={0}', matrix.release) || '' }}
+          platforms: linux/${{ matrix.arch }}
+          build-args: ${{ matrix.image == 'cyfr-locus' && format('APT_REFRESH={0}', steps.apt-key.outputs.key) || '' }}
           # The action drops its max-mode default when an output loads the
           # image; the published attestation keeps the build's config,
           # builder id and sources.
           provenance: mode=max
           outputs: |
-            type=docker,name=cyfr-scan/${{ matrix.image }}:${{ steps.meta.outputs.arch }}
+            type=docker,name=cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}
             type=image,name=${{ env.REGISTRY }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
 
-      # A fixable HIGH or CRITICAL finding fails the release. The findings
-      # .trivyignore.yaml lists are npm's bundled dependencies, which the
-      # Locus image runs for tincture builds and for the stdio backends it
-      # serves. The scan reads the loaded image alone: a name missing from
-      # the daemon fails instead of being fetched from a registry.
-      - name: Scan the image
+      # A fixable HIGH or CRITICAL finding fails the release. What
+      # .trivyignore.yaml lists it says why of. The scan reads the loaded
+      # image alone: a name missing from the daemon fails instead of being
+      # fetched from a registry.
+      - &image-scan
+        name: Scan the image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_IMAGE_SRC: docker
         with:
           version: v0.77.0
-          image-ref: cyfr-scan/${{ matrix.image }}:${{ steps.meta.outputs.arch }}
+          image-ref: cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}
           format: table
           exit-code: '1'
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           trivyignores: .trivyignore.yaml
 
-      - name: The scanned image is the pushed one
+      - &image-pushed
+        name: The scanned image is the pushed one
         env:
-          SCANNED: cyfr-scan/${{ matrix.image }}:${{ steps.meta.outputs.arch }}
+          SCANNED: cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}
           PUSHED: ${{ env.REGISTRY }}/${{ matrix.image }}
           DIGEST: ${{ steps.build.outputs.digest }}
-          ARCH: ${{ steps.meta.outputs.arch }}
+          ARCH: ${{ matrix.arch }}
         run: |
           scripts/ci/scanned-is-pushed.sh "$SCANNED" "$PUSHED" "$DIGEST"
           mkdir -p digest
           echo "$DIGEST" > "digest/$ARCH"
 
       # On the platform's own runner, so the arm64 image is started on
-      # arm64: a digest whose image does not start and answer its health
-      # probe is never uploaded, so no merge reaches it.
-      - name: The image boots
+      # arm64: a digest whose image does not start and answer is never
+      # uploaded, so no merge reaches it.
+      - &image-boots
+        name: The image boots
         env:
           IMAGE: ${{ matrix.image }}
-          LOADED: cyfr-scan/${{ matrix.image }}:${{ steps.meta.outputs.arch }}
+          LOADED: cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}
         run: scripts/ci/image-boots.sh "$IMAGE" "$LOADED"
 
       # Aqua's browser on arm64: the image's Chromium is built for arm64 and
       # starts with no public host, a person's tools never run in CYFR's
       # place, and at the browser's first start its page shows on a person's
-      # screen and a public page loads. The pull request's image suite proves
-      # the rest on amd64.
+      # screen and a public page loads. The suites prove the rest on amd64.
       - name: Aqua's browser is in the image and loads a page
-        if: matrix.image == 'cyfr-locus' && matrix.platform == 'linux/arm64'
+        if: matrix.image == 'cyfr-locus' && matrix.arch == 'arm64'
         env:
-          LOADED: cyfr-scan/${{ matrix.image }}:${{ steps.meta.outputs.arch }}
+          LOADED: cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}
         run: python3 tests/locus-backends-image/browser.py --first-start "$LOADED"
 
-      - name: Upload the digest
+      - &image-digest
+        name: Upload the digest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: digest-${{ matrix.image }}-${{ steps.meta.outputs.arch }}
-          path: digest/${{ steps.meta.outputs.arch }}
+          name: digest-${{ matrix.image }}-${{ matrix.arch }}
+          path: digest/${{ matrix.arch }}
           if-no-files-found: error
           retention-days: 1
 
-  # The CYFR app's Linux package, built on each architecture's own runner
-  # around a cyfr that GoReleaser builds as it builds the archives' (the
-  # same ldflags and binary check), installed there as a person installs
-  # it, smoked and read as built for its architecture, beside the six
-  # checks. The installers' check needs it, and the merge and the CLI
-  # release need that check, so no version and no :latest moves without
-  # both packages. No cache, read or written: a published package is built
-  # from its sources and their pins.
-  linux-package:
-    needs: [version]
+  # The hosting machine's image, which such a machine pulls in the home's
+  # place: the home's image of the same architecture, by the digest this run
+  # pushed, given the program that runs many homes (enterprise/, Fair Source)
+  # and both licences. That folder is its build context `hosting`, which no
+  # build of the home's image is given. In all else it is built, scanned,
+  # started and pushed as the two before it are.
+  hosting:
+    needs: [version, images]
     if: github.repository == 'cyfrworks/cyfr'
-    # Codex CI's job for the same package is bounded at 30.
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    strategy:
-      matrix:
-        include:
-          - {arch: amd64, runner: ubuntu-24.04}
-          - {arch: arm64, runner: ubuntu-24.04-arm}
-    env:
-      ARCH: ${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
-    steps:
-      # GoReleaser reads the version from the tag, which needs the history.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: apps/codex/go.mod
-          cache: false
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          package-manager-cache: false
-
-      # GoReleaser copies the binary only into a folder that exists.
-      - name: Make the folder cyfr is built into
-        run: mkdir -p "$RUNNER_TEMP/cyfr"
-
-      - name: Build cyfr as the release builds it
-        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          version: 'v2.20.4'
-          args: build --single-target --clean --output ${{ runner.temp }}/cyfr/cyfr
-          workdir: apps/codex
-
-      # The package guard (scripts/check-package.mjs) runs inside the build.
-      - name: Build the package
-        run: |
-          set -euo pipefail
-          cd apps/codex/desktop
-          npm ci --ignore-scripts --no-audit --no-fund
-          node scripts/build.mjs --cyfr "$RUNNER_TEMP/cyfr/cyfr" --version "$GITHUB_REF_NAME" --arch "$ARCH" --out "$RUNNER_TEMP/package"
-
-      - name: Install and smoke the package
-        run: bash tests/desktop-proof/native/linux.sh "$RUNNER_TEMP/package/cyfr-desktop_${GITHUB_REF_NAME}_linux_${ARCH}.deb"
-
-      - name: The installed cyfr is the tag's
-        run: bash tests/desktop-proof/native/installed-version.sh /usr/bin/cyfr "$GITHUB_REF_NAME"
-
-      # Read from each file's header: an amd64 app passes a smoke on arm64
-      # under emulation.
-      - name: The installed app is built for its architecture
-        run: bash tests/desktop-proof/native/installed-machine.sh "$ARCH" /opt/cyfr/CYFR /usr/bin/cyfr
-
-      - name: Upload the package
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: cyfr-desktop-linux-${{ matrix.arch }}
-          path: ${{ runner.temp }}/package/cyfr-desktop_${{ github.ref_name }}_linux_${{ matrix.arch }}.deb
-          if-no-files-found: error
-          retention-days: 1
-
-  # The CYFR app's Mac package, Apple silicon's, signed, notarised,
-  # stapled, checked, installed and smoked on an Apple silicon runner,
-  # with the installed cyfr the tag's
-  # (desktop-mac.yml). The repository's Apple inputs reach this job alone,
-  # each by its name, and in it the one step that signs. It runs beside
-  # the six checks, so the Apple inputs are read and Apple notarises before
-  # they pass; scripts/release.sh tags only a commit whose own run was
-  # green. Waiting for the checks is the six added to this needs line and
-  # to this job's line in tests/ci-release-graph.py's BUILD_NEEDS.
-  mac-package:
-    needs: [version]
-    if: github.repository == 'cyfrworks/cyfr'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/desktop-mac.yml
-    with:
-      version: ${{ github.ref_name }}
-    secrets:
-      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-      APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
-
-  # cyfr for the Windows packages, built by GoReleaser as the release
-  # builds the archives', on Linux: GoReleaser runs each build's post hook,
-  # the bash binary check, which Windows cannot start ("not a valid Win32
-  # application", measured on windows-11-arm), and the check reads a
-  # binary of any target without running it. It runs beside the six checks.
-  windows-cyfr:
-    needs: [version]
-    if: github.repository == 'cyfrworks/cyfr'
+    # It compiles one Go program on an image that is there.
     timeout-minutes: 15
     permissions:
       contents: read
+      packages: write
     strategy:
       matrix:
+        image: [cyfr-enterprise]
         arch: [amd64, arm64]
-    env:
-      GOOS: windows
-      GOARCH: ${{ matrix.arch }}
-    runs-on: ubuntu-latest
-    steps:
-      # GoReleaser reads the version from the tag, which needs the history.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: apps/codex/go.mod
-          cache: false
-
-      # GoReleaser copies the binary only into a folder that exists.
-      - name: Make the folder cyfr is built into
-        run: mkdir -p "$RUNNER_TEMP/cyfr"
-
-      # --single-target builds for GOOS and GOARCH.
-      - name: Build cyfr as the release builds it
-        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          version: 'v2.20.4'
-          args: build --single-target --clean --output ${{ runner.temp }}/cyfr/cyfr.exe
-          workdir: apps/codex
-
-      - name: Upload cyfr
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: cyfr-windows-${{ matrix.arch }}
-          path: ${{ runner.temp }}/cyfr/cyfr.exe
-          if-no-files-found: error
-          retention-days: 1
-
-  # The CYFR app's Windows package, an MSI for the person alone, unsigned
-  # until there is a Windows identity (build.mjs names where it would sign),
-  # built on each architecture's own runner around that cyfr, installed
-  # there as a person installs it with its cyfr on PATH, smoked, the
-  # installed cyfr the tag's, removed with its cyfr off PATH again
-  # (tests/desktop-proof/native/windows.ps1), and uploaded, beside the six
-  # checks. No cache, read or written.
-  windows-package:
-    needs: [windows-cyfr, version]
-    if: github.repository == 'cyfrworks/cyfr'
-    # Codex CI's job for the same package is bounded at 30.
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    strategy:
-      matrix:
         include:
-          - {arch: amd64, runner: windows-latest}
-          - {arch: arm64, runner: windows-11-arm}
-    env:
-      ARCH: ${{ matrix.arch }}
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    defaults:
-      run:
-        shell: bash
     steps:
-      # The smoke runs under Git Bash, which reads a script with rewritten
-      # line ends as other commands.
-      - name: Keep line ends as committed
-        run: git config --global core.autocrlf false
+      - *image-checkout
+      - *image-store
+      - *image-buildx
+      - *image-login
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          package-manager-cache: false
-
-      - name: Download cyfr
+      # By exact name: cyfr is a prefix of cyfr-locus.
+      - name: Download the home's digest
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: cyfr-windows-${{ matrix.arch }}
-          path: ${{ runner.temp }}/cyfr
+          name: digest-cyfr-${{ matrix.arch }}
+          path: home
 
-      # The package guard (scripts/check-package.mjs) runs inside the build.
-      - name: Build the package
+      - name: Read the home's digest
+        id: home
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
-          set -euo pipefail
-          cd apps/codex/desktop
-          npm ci --ignore-scripts --no-audit --no-fund
-          node scripts/build.mjs --cyfr "$RUNNER_TEMP/cyfr/cyfr.exe" --version "$GITHUB_REF_NAME" --arch "$ARCH" --out "$RUNNER_TEMP/package"
+          digest=$(cat "home/$ARCH")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
-      - name: Install the package
-        shell: pwsh
-        run: pwsh -NoProfile -File tests/desktop-proof/native/windows.ps1 install "$env:RUNNER_TEMP/package/cyfr-desktop_$($env:GITHUB_REF_NAME)_windows_$($env:ARCH).msi"
-
-      - name: Smoke the installed app
-        run: bash tests/desktop-proof/native/smoke.sh "$APP"
-
-      - name: The installed cyfr is the tag's
-        run: bash tests/desktop-proof/native/installed-version.sh "$CYFR" "$GITHUB_REF_NAME"
-
-      - name: The installed app is built for its architecture
-        run: bash tests/desktop-proof/native/installed-machine.sh "$ARCH" "$APP" "$CYFR"
-
-      - name: Remove the package
-        shell: pwsh
-        run: pwsh -NoProfile -File tests/desktop-proof/native/windows.ps1 remove "$env:RUNNER_TEMP/package/cyfr-desktop_$($env:GITHUB_REF_NAME)_windows_$($env:ARCH).msi"
-
-      - name: Upload the package
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      # No layer cache, read or written, as for the two before it.
+      - name: Build
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          name: cyfr-desktop-windows-${{ matrix.arch }}
-          path: ${{ runner.temp }}/package/cyfr-desktop_${{ github.ref_name }}_windows_${{ matrix.arch }}.msi
-          if-no-files-found: error
-          retention-days: 1
+          context: .
+          file: scripts/release/enterprise.Dockerfile
+          build-contexts: hosting=enterprise
+          platforms: linux/${{ matrix.arch }}
+          build-args: |
+            CYFR=${{ env.REGISTRY }}/cyfr@${{ steps.home.outputs.digest }}
+            VERSION=${{ github.ref_name }}
+          provenance: mode=max
+          outputs: |
+            type=docker,name=cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}
+            type=image,name=${{ env.REGISTRY }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
 
-  # The one check before anything is published: the five installers, each
-  # by exact name from its package job, in one folder, the Homebrew cask
-  # written from the DMG's own bytes, and the folder holding exactly the
-  # five at the tag's version, each its own bytes, and the cask exactly the
-  # text this release must publish for that DMG (tests/ci-release-graph.py
-  # --installers). The merge of the images and the CLI release both need
-  # it, and what they publish is the folder it checked, handed on as one
-  # artifact, never fetched from the package jobs again. It publishes
-  # nothing and runs beside the six checks.
-  installers:
-    needs: [version, linux-package, mac-package, windows-package]
-    if: github.repository == 'cyfrworks/cyfr'
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Download the amd64 Linux package
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: cyfr-desktop-linux-amd64
-          path: ${{ runner.temp }}/checked/packages
-
-      - name: Download the arm64 Linux package
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: cyfr-desktop-linux-arm64
-          path: ${{ runner.temp }}/checked/packages
-
-      - name: Download the arm64 Mac package
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: cyfr-desktop-darwin-arm64
-          path: ${{ runner.temp }}/checked/packages
-
-      - name: Download the amd64 Windows package
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: cyfr-desktop-windows-amd64
-          path: ${{ runner.temp }}/checked/packages
-
-      - name: Download the arm64 Windows package
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: cyfr-desktop-windows-arm64
-          path: ${{ runner.temp }}/checked/packages
-
-      # The cask installs CYFR.app from the DMG on an Apple silicon Mac and
-      # links its cyfr, the DMG named by the sha256 of its own bytes.
-      - name: Write the Homebrew cask
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/checked/cask"
-          bash scripts/ci/homebrew-cask.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/checked/packages" 'https://github.com/cyfrworks/cyfr/releases/download/#{version}' > "$RUNNER_TEMP/checked/cask/cyfr.rb"
-
-      - name: The installers are the five and the cask names the DMG
-        run: python3 -I tests/ci-release-graph.py --installers "$RUNNER_TEMP/checked/packages" --version "$GITHUB_REF_NAME" --cask "$RUNNER_TEMP/checked/cask/cyfr.rb"
-
-      - name: Hand on what was checked
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: checked-installers
-          path: ${{ runner.temp }}/checked
-          if-no-files-found: error
-          retention-days: 1
+      - *image-scan
+      - *image-pushed
+      - *image-boots
+      - *image-digest
 
   # Each image's multi-arch manifest, made from this run's scanned digests
   # alone, and attested by the digest of the manifest the version tag names.
   # A release that is not a pre-release also moves :latest to it. The first
-  # job that publishes: it needs the six checks itself.
+  # job that publishes: it needs every check itself.
   merge:
-    needs: [images, installers, test, dialyzer, codex-ci, keeper-ci, license-lint, security]
+    needs: [images, hosting, suites, codex-ci, keeper-ci, license-lint, security]
     if: github.repository == 'cyfrworks/cyfr'
     timeout-minutes: 5
     permissions:
@@ -623,7 +383,7 @@ jobs:
           push-to-registry: true
 
       # The digest merge-image.sh verified and printed, for release.json and
-      # the scaffold's compose: the release job reads it from this artifact
+      # the scaffold's stack: the release job reads it from this artifact
       # alone, never from a tag another run can move.
       - name: Record the merged digest
         env:
@@ -642,17 +402,16 @@ jobs:
 
   # The CLI's release and its provenance, and the release's signed manifest:
   # release.json names the three merged images, the Caddy and Tailscale images
-  # the compose pins (third-party images this workflow does not build) and
+  # the stack pins (third-party images this workflow does not build) and
   # the scaffold, each by digest, and is signed keyless under this
   # workflow's identity at the tag. The order avoids a digest cycle: the
-  # images' digests go into the scaffold's compose, the scaffold is built
+  # images' digests go into the scaffold's stack, the scaffold is packed
   # and hashed, and only then is the manifest written, checked and signed.
   release:
-    needs: [version, merge, installers, test, dialyzer, codex-ci, keeper-ci, license-lint, security]
+    needs: [version, merge, suites, codex-ci, keeper-ci, license-lint, security]
     if: github.repository == 'cyfrworks/cyfr'
-    # It downloads the five installers, near a gigabyte, and GoReleaser
-    # uploads them with the archives.
-    timeout-minutes: 25
+    # It pulls two images and compiles cyfr for five systems.
+    timeout-minutes: 20
     permissions:
       contents: write
       id-token: write
@@ -670,9 +429,9 @@ jobs:
           go-version-file: apps/codex/go.mod
           cache-dependency-path: apps/codex/go.sum
 
-      # The cosign scripts/cosign.sh pins, named since the installer's own
-      # default is older. Since v3.1.5 cosign reads the log entry back when
-      # Rekor answers 409 to the retry of a write whose answer was lost.
+      # The cosign is named, since the installer's own default is older. Since
+      # v3.1.5 cosign reads the log entry back when Rekor answers 409 to the
+      # retry of a write whose answer was lost.
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: 'v3.1.7'
@@ -698,30 +457,21 @@ jobs:
           name: merged-cyfr-locus
           path: ${{ runner.temp }}/merged/cyfr-locus
 
-      # The installers and the cask the installers job checked, as it
-      # handed them on: GoReleaser sums and attaches that folder's five, and
-      # the tap's step pushes that cask.
-      - name: Download what was checked
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: checked-installers
-          path: ${{ runner.temp }}/checked
-
-      # The scaffold's compose names each image as <version>@<digest>; the
-      # script refuses a malformed digest and an image line left unpinned.
-      - name: Create scaffold tarball
+      # What `cyfr up` lays down, whose stack names each image as
+      # <version>@<digest>; the script refuses a malformed digest and an
+      # image line left unpinned.
+      - name: Pack the scaffold
         run: |
           set -euo pipefail
           cyfr=$(cat "$RUNNER_TEMP/merged/cyfr/digest")
           locus=$(cat "$RUNNER_TEMP/merged/cyfr-locus/digest")
-          bash scripts/scaffold-tarball.sh apps/codex/cyfr-scaffold.tar.gz "$GITHUB_REF_NAME" "$cyfr" "$locus"
+          scripts/release/scaffold.sh apps/codex/cyfr-scaffold.tar.gz "$GITHUB_REF_NAME" "$cyfr" "$locus"
 
       # Written once, outside the checkout: the bytes signed below are the
       # bytes released, and GoReleaser finds the tree as the tag left it.
-      # The schema fingerprint is the release's own cyfr image's answer, by
-      # the merged digest, so Arca's one definition of it is the one read;
-      # the enterprise image, the same release's, must answer the same, or
-      # nothing is written.
+      # The schema fingerprint is what the release's own home image answers,
+      # by the merged digest, and the hosting machine's image has to answer
+      # the same and be of the same version, or nothing is written.
       - name: Write the release manifest
         run: |
           set -euo pipefail
@@ -729,31 +479,13 @@ jobs:
           cyfr=$(cat "$RUNNER_TEMP/merged/cyfr/digest")
           enterprise=$(cat "$RUNNER_TEMP/merged/cyfr-enterprise/digest")
           locus=$(cat "$RUNNER_TEMP/merged/cyfr-locus/digest")
-          schema=$(docker run --rm -e CYFR_BROWSER=none -e "CYFR_SECRET_KEY_BASE=$(openssl rand -hex 48)" -e "CYFR_CRYPTO_KEYRING={\"primary\":\"k1\",\"keys\":{\"k1\":\"$(openssl rand -base64 32)\"}}" -e "CYFR_LINK_PUBLIC=$(openssl rand -hex 32)" "ghcr.io/cyfrworks/cyfr@$cyfr" bin/cyfr eval 'IO.puts("CYFR_SCHEMA=" <> Arca.SchemaFingerprint.current())' | sed -n 's/^CYFR_SCHEMA=//p')
-          hosted=$(CYFR_SECRET_KEY_BASE=$(openssl rand -hex 48) docker run --rm -e CYFR_BROWSER=none -e CYFR_SECRET_KEY_BASE "ghcr.io/cyfrworks/cyfr-enterprise@$enterprise" bin/cyfr eval 'IO.puts("CYFR_SCHEMA=" <> Arca.SchemaFingerprint.current())' | sed -n 's/^CYFR_SCHEMA=//p')
-          if [ -z "$schema" ] || [ "$hosted" != "$schema" ]; then
-            echo "::error::the enterprise image's schema fingerprint '$hosted' is not the cyfr image's '$schema'"
-            exit 1
-          fi
-          caddy=$(sed -nE 's/^[[:space:]]*image:[[:space:]]*caddy:[^@[:space:]]*@(sha256:[0-9a-f]{64})[[:space:]]*$/\1/p' docker-compose.yml)
-          tailscale=$(sed -nE 's/^[[:space:]]*image:[[:space:]]*tailscale\/tailscale:[^@[:space:]]*@(sha256:[0-9a-f]{64})[[:space:]]*$/\1/p' docker-compose.yml)
-          scaffold=$(sha256sum apps/codex/cyfr-scaffold.tar.gz | cut -d' ' -f1)
-          jq -n \
-            --arg version "$GITHUB_REF_NAME" \
-            --arg cyfr "$cyfr" \
-            --arg enterprise "$enterprise" \
-            --arg locus "$locus" \
-            --arg caddy "$caddy" \
-            --arg tailscale "$tailscale" \
-            --arg scaffold "sha256:$scaffold" \
-            --arg schema "$schema" \
-            '{version: $version, images: {cyfr: $cyfr, cyfr_enterprise: $enterprise, cyfr_locus: $locus, caddy: $caddy, tailscale: $tailscale}, scaffold: $scaffold, schema_fingerprint: $schema}' \
-            > "$RUNNER_TEMP/release/release.json"
+          schema=$(scripts/release/schema.sh "$GITHUB_REF_NAME" "$REGISTRY/cyfr@$cyfr" "$REGISTRY/cyfr-enterprise@$enterprise")
+          scripts/release/manifest.sh apps/codex/cyfr-scaffold.tar.gz "$GITHUB_REF_NAME" "$cyfr" "$enterprise" "$locus" "$schema" > "$RUNNER_TEMP/release/release.json"
 
-      # The manifest's shape (tests/fixtures/release_manifest.json's rules),
+      # The manifest's shape (contracts/vectors/release_manifest.json's rules),
       # its version against the tag, its scaffold digest against the file,
-      # its Caddy and Tailscale digests against the compose, and the
-      # scaffold's compose against its image digests.
+      # its Caddy and Tailscale digests against docker-compose.yml, and the
+      # scaffold's stack against its image digests.
       - name: Validate the release manifest
         run: python3 -I tests/ci-release-graph.py --manifest "$RUNNER_TEMP/release/release.json" --version "$GITHUB_REF_NAME" --scaffold apps/codex/cyfr-scaffold.tar.gz
 
@@ -780,8 +512,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Where .goreleaser.yml's release finds release.json and its bundle.
           RELEASE_MANIFEST_DIR: ${{ runner.temp }}/release
-          # Where it finds the CYFR app's five installers, to sum and attach.
-          RELEASE_PACKAGES_DIR: ${{ runner.temp }}/checked/packages
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -797,115 +527,9 @@ jobs:
           checksum_file=$(echo "$ARTIFACTS" | jq -r '.[] | select(.type=="Checksum") | .path')
           echo "hashes=$(cat "apps/codex/$checksum_file" | base64 -w0)" >> "$GITHUB_OUTPUT"
 
-      # Push the checked cask to the tap as a separate, non-fatal step,
-      # after the release it names is published, so a flaky tap push (e.g. a
-      # transient GitHub 500) can never fail the release or skip the
-      # attestation/SLSA steps above. Plain git is used instead of the
-      # contents REST API, and continue-on-error keeps the job green. A
-      # pre-release never reaches the tap: brew installs the release it
-      # names. The tap only moves forward: a cask of a newer release, read
-      # at the clone and again after each retry's fetch, is never replaced,
-      # and that is no failure of this release. The token reaches git only
-      # through a credential helper that reads it from this step's
-      # environment, so no URL, command line or file in the clone holds it.
-      - name: Publish Homebrew cask to tap
-        continue-on-error: true
-        env:
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          # The version job admitted the tag, so a hyphen is its pre-release.
-          case "$TAG" in
-            *-*)
-              echo "::notice::${TAG} is a pre-release; the Homebrew tap keeps the release it names."
-              exit 0
-              ;;
-          esac
-          # The cask the release checked before it published.
-          CASK_SRC="$RUNNER_TEMP/checked/cask/cyfr.rb"
-          if [ ! -s "$CASK_SRC" ]; then
-            echo "::error::No cask at $CASK_SRC; the tap is not updated."
-            exit 1
-          fi
-
-          # x-access-token works for classic + fine-grained PATs over https.
-          tap_git() {
-            git -c credential.helper= \
-              -c 'credential.helper=!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$HOMEBREW_TAP_TOKEN"; }; f' \
-              "$@"
-          }
-          workdir="$(mktemp -d)"
-          tap_git clone --depth 1 https://github.com/cyfrworks/homebrew-cyfr.git "$workdir"
-          git -C "$workdir" config user.name  "github-actions[bot]"
-          git -C "$workdir" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          # 0 when the tap's cask names a release newer than this one; the
-          # tap holds releases alone, which sort -V orders. Only an absent
-          # cask allows the first write: one that is there and whose version
-          # cannot be read ends the step, and the tap is left as it is.
-          newer_in_tap() {
-            tap_cask="$workdir/Casks/cyfr.rb"
-            [ -e "$tap_cask" ] || return 1
-            held=$(sed -nE 's/^[[:space:]]*version "([^"]+)"[[:space:]]*$/\1/p' "$tap_cask" | head -n 1) || held=""
-            if [ -z "$held" ]; then
-              echo "::error::The Homebrew tap's ${tap_cask#"$workdir"/} is there and names no version this step can read; the tap is left as it is."
-              exit 1
-            fi
-            [ "$held" != "$TAG" ] && [ "$(printf '%s\n%s\n' "$held" "$TAG" | sort -V | tail -n 1)" = "$held" ]
-          }
-          keep_newer() {
-            echo "::notice::The Homebrew tap names ${held}, newer than ${TAG}; it is left as it is."
-            exit 0
-          }
-
-          # Install the cask, staged before the check for changes so a new
-          # file is included.
-          stage() {
-            mkdir -p "$workdir/Casks"
-            cp "$CASK_SRC" "$workdir/Casks/cyfr.rb"
-            git -C "$workdir" add -A
-          }
-
-          if newer_in_tap; then keep_newer; fi
-          stage
-          if git -C "$workdir" diff --cached --quiet; then
-            echo "Tap already up to date for ${TAG}; nothing to commit."
-            exit 0
-          fi
-          git -C "$workdir" commit -m "Cask update for cyfr version ${TAG}"
-
-          n=0
-          until [ "$n" -ge 3 ]; do
-            if tap_git -C "$workdir" push origin HEAD:main; then
-              echo "Pushed cask ${TAG} to tap."
-              exit 0
-            fi
-            n=$((n+1))   # assignment form — safe under `set -e` (unlike bare ((n++)))
-            echo "::warning::tap push attempt $n failed; re-syncing and retrying..."
-            tap_git -C "$workdir" fetch origin main
-            git -C "$workdir" reset --hard origin/main
-            if newer_in_tap; then keep_newer; fi
-            stage
-            if git -C "$workdir" diff --cached --quiet; then
-              echo "Tap up to date after sync; done."
-              exit 0
-            fi
-            git -C "$workdir" commit -m "Cask update for cyfr version ${TAG}"
-            sleep $((5 * n))
-          done
-
-          echo "::error::Failed to push Homebrew cask after retries — fix-forward the tap manually."
-          {
-            echo "### ⚠️ Homebrew tap NOT updated for ${TAG}"
-            echo "The release published fine, but \`Casks/cyfr.rb\` in cyfrworks/homebrew-cyfr was not updated."
-            echo "Fix-forward manually: clone the tap, copy the generated cask to Casks/cyfr.rb, commit and push."
-          } >> "$GITHUB_STEP_SUMMARY"
-          exit 1   # red (visible) but continue-on-error keeps the job green so provenance runs
-
   provenance:
     if: github.repository == 'cyfrworks/cyfr'
-    needs: [release, test, dialyzer, codex-ci, keeper-ci, license-lint, security]
+    needs: [release, suites, codex-ci, keeper-ci, license-lint, security]
     permissions:
       actions: read
       id-token: write

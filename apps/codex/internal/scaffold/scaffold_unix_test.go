@@ -21,15 +21,15 @@ func TestWriteKeepsTheTreeReadableUnderAnyUmask(t *testing.T) {
 	saved := syscall.Umask(0o077)
 	t.Cleanup(func() { syscall.Umask(saved) })
 	r := &Release{entries: []entry{
-		{name: "aqua", dir: true},
-		{name: "aqua/crew", dir: true},
-		{name: "aqua/crew/shipped.md", mode: 0o644, data: []byte("a crew member")},
-		{name: "aqua/scrolls/cyfr/skills/shipped/SKILL.md", mode: 0o644, data: []byte("a scroll, its parents absent from the tarball")},
+		{name: "wit", dir: true},
+		{name: "wit/cyfr", dir: true},
+		{name: "wit/cyfr/shipped.wit", mode: 0o644, data: []byte("a definition")},
+		{name: "wit/cyfr/oauth/token/shipped.wit", mode: 0o644, data: []byte("a definition, its parents absent from the tarball")},
 	}}
 	if err := r.Write(false); err != nil {
 		t.Fatal(err)
 	}
-	if err := filepath.WalkDir("aqua", func(path string, d fs.DirEntry, err error) error {
+	if err := filepath.WalkDir("wit", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}

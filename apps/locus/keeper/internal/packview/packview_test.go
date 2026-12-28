@@ -1013,7 +1013,7 @@ func TestAnEmptySetIsAGenerationThatHoldsNoPack(t *testing.T) {
 
 // The bounds are the shared vectors' pack_bounds, which the store holds too.
 func TestTheBoundsAreTheSharedOnes(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "tests", "fixtures", "keeper_protocol.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "contracts", "vectors", "keeper_protocol.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1038,7 +1038,7 @@ func TestTheBoundsAreTheSharedOnes(t *testing.T) {
 // start's wait: an abandoned put is dropped, and the waiting start puts,
 // before that start stops holding again.
 func TestAnAbandonedPutEndsInsideAWaitingStartsWait(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "tests", "fixtures", "keeper_protocol.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "contracts", "vectors", "keeper_protocol.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1113,7 +1113,7 @@ func TestAManifestsSizesAreCheckedBeforeTheyAreAdded(t *testing.T) {
 // manifest's line, each with a size of MaxFileBytes's digits, is within
 // the manifest's bound: the largest manifest the store makes puts.
 func TestTheStoresArchiveAtTheLongestNamesExtracts(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "tests", "fixtures", "keeper_protocol.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "contracts", "vectors", "keeper_protocol.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1162,7 +1162,7 @@ func TestTheStoresArchiveAtTheLongestNamesExtracts(t *testing.T) {
 // A path's bound is the store's, on the path inside its pack, read from
 // the shared vectors' edge.
 func TestAPathsBoundIsTheStores(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "tests", "fixtures", "keeper_protocol.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "contracts", "vectors", "keeper_protocol.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

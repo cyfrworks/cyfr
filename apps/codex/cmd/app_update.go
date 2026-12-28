@@ -363,15 +363,11 @@ func boundedRoot(within time.Duration, commands []string) string {
 		"--", "/bin/sh", "-c", strings.Join(commands, " && ")})
 }
 
-// appQuitNone and appQuitAsked are the statuses the installed app started
-// with --quit ends with (desktop/src/app.js): none of its kind ran for
-// this account, so it took their place and ended at once; or one ran,
-// which it asked to end. Any other status, or no status within its bound,
-// is not an answer.
-const (
-	appQuitNone  = 0
-	appQuitAsked = 3
-)
+// appQuitAsked is the status the installed app started with --quit ends with
+// where one of its kind ran for this account, which it asked to end; with
+// none it took their place and ended at once, with 0. Any other status, or no
+// status within its bound, is not an answer.
+const appQuitAsked = 3
 
 // askAppToQuit ends the CYFR app this account runs: the installed app is
 // started with --quit, which asks a running one to end and says so, again

@@ -22,6 +22,79 @@ for step in sys.argv[1:]:
 print(value if isinstance(value, str) else json.dumps(value))' "${@:2}"
 }
 
+# What the run prints of a log, from stdin: with no setup link's token, and
+# with none of the words of the file `$1`, one a line, where there is one.
+without_secrets() {
+  python3 -I -c '
+import os, re, sys
+text = sys.stdin.read()
+words = open(sys.argv[1]).read().split() if os.path.exists(sys.argv[1]) else []
+for word in words:
+    text = text.replace(word, "[redacted]")
+sys.stdout.write(re.sub("setup#[0-9a-f]{64}", "setup#[redacted]", text))' "$1"
+}
+
+# The token of the one setup link the log `$1` tells.
+setup_token() {
+  local links
+  links="$(grep -oE 'https?://[^[:space:]]+/setup#[0-9a-f]{64}' "$1" | sort -u)"
+  [ "$(grep -c . <<<"$links")" = 1 ] || { echo "the first run tells $(grep -c . <<<"$links") setup links, not one"; return 1; }
+  printf '%s\n' "${links##*#}"
+}
+
+# ---------------------------------------------------------------------------
+# A network of the run's own
+# ---------------------------------------------------------------------------
+
+# The one the shipped stack is on, which fixes its two subnets.
+SHIPPED_NET=172.16.241
+
+# The first three numbers of a network that overlaps none of `$1`, one
+# `NAME CIDR...` a line, as Docker has them: of 172.16.20 to 172.16.219, from
+# a random one on.
+free_net() {
+  python3 -I - "$1" <<'PY'
+import ipaddress, random, sys
+held = []
+for word in sys.argv[1].split():
+    try:
+        held.append(ipaddress.ip_network(word, strict=False))
+    except ValueError:
+        pass
+first = random.randrange(200)
+for at in range(200):
+    net = f"172.16.{20 + (first + at) % 200}"
+    own = ipaddress.ip_network(f"{net}.0/24")
+    if not any(it.version == 4 and it.overlaps(own) for it in held):
+        print(net)
+        sys.exit(0)
+print("every network the run could have is held")
+sys.exit(1)
+PY
+}
+
+# The scaffold `$1` on the network `$2` in place of the shipped one, and
+# otherwise as it was packed.
+on_net() {
+  python3 -I - "$1" "$SHIPPED_NET" "$2" <<'PY'
+import io, sys, tarfile
+path, shipped, net = sys.argv[1:]
+with tarfile.open(path) as packed:
+    held = [(it, packed.extractfile(it).read() if it.isfile() else None) for it in packed]
+moved = 0
+with tarfile.open(path, "w:gz") as packed:
+    for it, data in held:
+        if it.name == "docker-compose.yml":
+            moved = data.count(shipped.encode())
+            data = data.replace(shipped.encode(), net.encode())
+            it.size = len(data)
+        packed.addfile(it, None if data is None else io.BytesIO(data))
+if not moved:
+    print(f"the scaffold's stack is not on {shipped}")
+    sys.exit(1)
+PY
+}
+
 # ---------------------------------------------------------------------------
 # The stack's fixed names and subnets
 # ---------------------------------------------------------------------------
@@ -84,6 +157,57 @@ all_running() {
   done <<<"$1"
 }
 
+# None of the project's containers was started again by Docker: `$1` has each
+# as `SERVICE COUNT SECONDS`, how often it was and for how long it is there.
+# The teller alone ends by itself, with what it held in memory, once it was
+# asked for nothing for a minute (docker-compose.yml), so it may have been
+# once a minute.
+none_restarted() {
+  local service count seconds most
+  while read -r service count seconds; do
+    [ -n "$service" ] || continue
+    most=0
+    [ "$service" != teller ] || most=$((seconds / 60))
+    [ "$count" -le "$most" ] || { echo "$service was started again $count times in ${seconds}s"; return 1; }
+  done <<<"$1"
+}
+
+# Every service (`$1`, `SERVICE IMAGE` a line, as its container has it) runs
+# one of the release's images `$2...`, each by its digest, and each of those
+# is run.
+on_release() {
+  local service image known run=" "
+  local containers="$1"
+  shift
+  while read -r service image; do
+    [ -n "$service" ] || continue
+    for known in "$@"; do [ "$known" != "$image" ] || continue 2; done
+    echo "$service runs $image, which is none of the release's"
+    return 1
+  done <<<"$containers"
+  run=" $(tr '\n' ' ' <<<"$containers") "
+  for known in "$@"; do
+    [[ $run == *" $known "* ]] || { echo "nothing runs $known"; return 1; }
+  done
+}
+
+# The project holds no `$1` (networks, volumes) but those the file declares:
+# `$2` has the declared ones and `$3` the project's, one a line.
+none_left() {
+  local left
+  left="$(comm -13 <(grep . <<<"$2" | sort -u) <(grep . <<<"$3" | sort -u))"
+  [ -z "$left" ] || { echo "the project still has the $1 $(tr '\n' ' ' <<<"$left")which the file does not declare"; return 1; }
+}
+
+# The log `$1` says that CYFR was updated to release `$2`, once, and of
+# nothing that it failed.
+updated() {
+  local failed
+  [ "$(grep -cxF "Updated to release $2." "$1")" = 1 ] || { echo "the update does not say once that it updated to release $2"; return 1; }
+  failed="$(grep -iE 'FATAL|(^|[^a-z])(error|failed|refused|could not|cannot be)([^a-z]|$)|^(cyfrd|cyfr-teller|cyfr-link): ' "$1" | head -n 3)"
+  [ -z "$failed" ] || { echo "the update tells of a failure: $failed"; return 1; }
+}
+
 # What the update says it removed, the names of the sentence starting
 # `$1` in the log `$2`, is exactly what `$3` (before) held and `$4`
 # (after) does not, as sorted names one a line; `$5` names the kind.
@@ -97,19 +221,6 @@ removed_as_said() {
 # ---------------------------------------------------------------------------
 # The report's .env advice
 # ---------------------------------------------------------------------------
-
-# The value the egress setting `$1` (a comma list) must hold once the
-# update's advice is followed: each item naming a service of `$2` (the
-# services the update retires, one a line) replaced by `$3`, the host the
-# new release ships for the setting, the rest kept in its place.
-expected_egress() {
-  local item out=()
-  IFS=',' read -r -a items <<<"$1"
-  for item in "${items[@]}"; do
-    if grep -qxF -- "$item" <<<"$2"; then out+=("$3"); else out+=("$item"); fi
-  done
-  (IFS=','; printf '%s\n' "${out[*]}")
-}
 
 # The advice the log `$1` gives for .env lines, one `LINE KEY HOST PUT` a
 # line, each in the one form a person can follow: the host named, what
@@ -147,9 +258,43 @@ print("\n".join(sorted({b + " " + a for b, a in zip(before, after) if b != a})))
   fi
 }
 
+# Every setting of the file `$2`, a .env as its person left it, stands in the
+# file `$1`, its last assignment as Compose reads it, but those named after.
+settings_stand() {
+  python3 -I - "$@" <<'PY'
+import re, sys
+def read(path):
+    return dict(line.rstrip("\n").split("=", 1) for line in open(path) if re.match(r"[A-Za-z_][A-Za-z0-9_]*=", line))
+now, left, but = read(sys.argv[1]), read(sys.argv[2]), sys.argv[3:]
+other = sorted(name for name in left if name not in but and now.get(name) != left[name])
+if other:
+    print(f".env no longer has what its person left in {', '.join(other)}")
+    sys.exit(1)
+PY
+}
+
 # ---------------------------------------------------------------------------
 # The person's things
 # ---------------------------------------------------------------------------
+
+# What a person had, as the home answered it before the update (`$1`, JSON),
+# is what it answers after it (`$2`), whole. Names what differs.
+as_before() {
+  python3 -I - "$1" "$2" <<'PY'
+import json, sys
+try:
+    before, after = (json.loads(it) for it in sys.argv[1:])
+except ValueError:
+    sys.exit(print("the home did not answer what the person has") or 1)
+if not isinstance(before, dict) or not before:
+    sys.exit(print("nothing was read before the update") or 1)
+missing = object()
+other = [name for name in sorted({*before, *after}) if before.get(name, missing) != after.get(name, missing)]
+for name in other[:1]:
+    print(f"their {name} was {json.dumps(before.get(name))[:300]} and is {json.dumps(after.get(name))[:300]}")
+sys.exit(1 if other else 0)
+PY
+}
 
 # The program's answer `$1` (its uid, home, the owners of its home and of
 # the marker as the filesystem gives them, and the marker's bytes) holds
@@ -164,60 +309,9 @@ kept_home() {
   done
 }
 
-# A failed kept_home: the failure's words `$1` printed first, as fail
-# prints them, then what the teardown would remove, read for a reader and
-# printed (kept_home_seen), then the exit, 1. Nothing in the reading can
-# end the shell, and each Docker read is bounded by KEPT_HOME_READ_WAIT
-# seconds, so neither a refused nor a stalled read hides or holds up the
-# red. `$2` is the program's home, `$3` the compose project, `$4` cyfr's
-# container.
-KEPT_HOME_READ_WAIT=${KEPT_HOME_READ_WAIT:-20}
-kept_home_red() {
-  echo "::error::$1" >&2
-  (set +e; kept_home_seen "$2" "$3" "$4") || true
-  exit 1
-}
-
-# What a failed kept_home leaves to read: the home `$1` and its marker as
-# the Locus container of project `$2` holds them (inode, size, owner, birth
-# and change times, the listings from the home up to the kept homes' root,
-# where a person's VM's disk is an image), and the lines of Locus's and of
-# cyfr's (container `$3`) logs that name the program, its home or a cell's
-# owner.
-kept_home_seen() {
-  local home="$1" project="$2" cyfr="$3" locus names="kept|owner|Opus.Programs"
-  local bounded=(timeout -k 2 "$KEPT_HOME_READ_WAIT")
-  [ -z "$home" ] || names="$names|${home##*/}"
-  locus="$("${bounded[@]}" docker ps -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=locus" 2>/dev/null | head -n 1)"
-  echo "----- the kept home $home in Locus's container, read at $(date -u +%FT%T.%NZ) -----" >&2
-  if [ -n "$locus" ]; then
-    # shellcheck disable=SC2016 # the container's shell expands $1.
-    "${bounded[@]}" docker exec -u 0 "$locus" sh -c 'for f in "$1" "$1/mark"; do stat -c "%n inode=%i size=%s uid=%u mode=%a born=%w modified=%y changed=%z" "$f"; done
-      for d in "$1" "${1%/*}" "${1%/*/*}" "${1%/*/*/*}"; do echo "-- $d"; ls -la --time-style=full-iso "$d"; done' sh "$home" >&2
-    echo "----- Locus's lines naming the program, its home or a cell's owner -----" >&2
-    "${bounded[@]}" docker logs "$locus" 2>&1 | grep -E "$names" | tail -n 80 | cut -c1-400 >&2
-  else
-    echo "----- no Locus container of project $project was found -----" >&2
-  fi
-  echo "----- cyfr's lines naming the program or a cell's owner -----" >&2
-  [ -z "$cyfr" ] || "${bounded[@]}" docker logs "$cyfr" 2>&1 | grep -E "$names" | tail -n 80 | cut -c1-400 >&2
-}
-
-# The fixture's read of the thread under the person's session (`$1`,
-# session_thread_read) is that person's (`$2`) and reads exactly the one
-# message `$3`.
-thread_as_said() {
-  [ "$(jget "$1" user_id)" = "$2" ] || { echo "the person's session opens as '$(jget "$1" user_id)', not $2: $1"; return 1; }
-  [ "$(jget "$1" contents)" = "$(python3 -I -c 'import json, sys; print(json.dumps([sys.argv[1]]))' "$3")" ] ||
-    { echo "under the person's session their thread reads $(jget "$1" contents), not exactly [\"$3\"]"; return 1; }
-}
-
-# The build after the update (`$2`, its status `$3`) is another than the
-# one before it (`$1`), and compiled.
-another_build() {
-  [ -n "$2" ] && [ "$2" != null ] && [ "$2" != "$1" ] || { echo "the build after the update is '$2', not a build of its own (the first was $1)"; return 1; }
-  [ "$3" = compiled ] || { echo "the build $2 after the update reads '$3', not compiled"; return 1; }
-}
+# ---------------------------------------------------------------------------
+# The update's snapshot
+# ---------------------------------------------------------------------------
 
 # The snapshot folder `$1` holds every part its manifest lists, each there
 # and not empty: a file of some bytes, a folder holding something.
@@ -232,6 +326,70 @@ snapshot_parts() {
     fi
   done
 }
+
+# The parts of a snapshot of a home whose link is off and whose .env names a
+# file of certificates, as snapshot.json names them: one whose link runs has its
+# relay region beside them.
+SNAPSHOT_PARTS='home teller certificate-roots homes scaffold .env compose'
+
+# The snapshot folder `$1` is whole: complete, taken by the update of a home
+# of release `$2`, with each part, and each file without which the home would
+# not open; nobody else may read any of it; the teller's keys are those whose
+# digest is `$3`; .env, the compose file and the file of certificates are the
+# files `$4`, `$5` and `$6`, as they were before; the description is of the home
+# .env names; the folders programs keep are an archive that holds something; and
+# the database is whole and has the person `$7`. The database is read as a copy
+# in the folder `$8`, so that a snapshot is left as it was taken.
+snapshot_whole() {
+  local at="$1" manifest file open said
+  [ -f "$at/snapshot.json" ] || { echo "the snapshot $at has no snapshot.json"; return 1; }
+  manifest="$(cat "$at/snapshot.json")"
+  [ "$(jget "$manifest" complete)" = true ] || { echo "the snapshot does not say that it is complete"; return 1; }
+  [ "$(jget "$manifest" taken_by)" = update ] || { echo "the snapshot was taken by $(jget "$manifest" taken_by), not by the update"; return 1; }
+  [ "$(jget "$manifest" version)" = "$2" ] || { echo "the snapshot is of release $(jget "$manifest" version), not of $2"; return 1; }
+  said="$(python3 -I -c 'import json, sys; print(*json.loads(sys.argv[1])["parts"])' "$manifest")"
+  [ "$said" = "$SNAPSHOT_PARTS" ] || { echo "the snapshot holds $said, not $SNAPSHOT_PARTS"; return 1; }
+  snapshot_parts "$at" || return 1
+  for file in home/home.db home/home.json teller/keyring.json teller/floor teller/policy.json; do
+    [ -f "$at/$file" ] && [ -s "$at/$file" ] || { echo "the snapshot lacks $file"; return 1; }
+  done
+  open="$(find "$at" \( ! -user "$(id -u)" -o ! -type l -perm /077 \) -print | head -n 3 | tr '\n' ' ')"
+  [ -z "$open" ] || { echo "the snapshot is open to others: $open"; return 1; }
+  [ "$(sha256sum <"$at/teller/keyring.json" | cut -d ' ' -f 1)" = "$3" ] || { echo "the snapshot has another keyring than the home had"; return 1; }
+  cmp -s "$at/.env" "$4" || { echo "the snapshot's .env is not the one the home had"; return 1; }
+  cmp -s "$at/compose" "$5" || { echo "the snapshot's compose file is not the one the home had"; return 1; }
+  cmp -s "$at/certificate-roots" "$6" || { echo "the snapshot's certificates are not the ones the home had"; return 1; }
+  [ "$(jget "$(cat "$at/home/home.json")" home_id)" = "$(sed -n 's/^CYFR_INSTANCE_ID=//p' "$4" | tail -n 1)" ] || { echo "the snapshot's home is not the one its .env names"; return 1; }
+  mkdir -p "$8"
+  cp "$at"/home/home.db* "$8/"
+  python3 -I - "$at/homes" "$8/home.db" "$7" <<'PY'
+import sqlite3, sys, tarfile
+homes, database, person = sys.argv[1:]
+def fails(why):
+    print(why)
+    sys.exit(1)
+try:
+    with tarfile.open(homes) as kept:
+        if not any(it.isfile() and it.size for it in kept):
+            fails("the snapshot's folders programs keep hold no file")
+except tarfile.TarError:
+    fails("the snapshot's folders programs keep are no archive")
+try:
+    db = sqlite3.connect(database)
+    whole = db.execute("PRAGMA integrity_check").fetchone()[0]
+    people = db.execute("SELECT count(*) FROM sanctum_people WHERE person_id = ?", (person,)).fetchone()[0]
+except sqlite3.Error as why:
+    fails(f"the snapshot's database does not read ({why})")
+if whole != "ok":
+    fails(f"the snapshot's database is not whole: {whole}")
+if people != 1:
+    fails(f"the snapshot's database has the person {people} times")
+PY
+}
+
+# ---------------------------------------------------------------------------
+# A start of the command line's
+# ---------------------------------------------------------------------------
 
 # A start, the command line's run `cli $@`, that fails is looked at once
 # more: a holder of a name or subnet the stack fixes there now
@@ -302,7 +460,7 @@ tags_gone() {
 }
 
 # The folder `$1` given back to this user through a container of the image
-# `$2` (data/ is the server's), then removed.
+# `$2` (data/ is the home's programs'), then removed.
 folder_gone() {
   [ -d "$1" ] || return 0
   if [ -e "$1/data" ]; then
@@ -315,8 +473,9 @@ folder_gone() {
 # The run's teardown, in the order of what depends on what: the project
 # (`$1`, when set), then the release tags (`$5...`), then the run's
 # worktree `$4` (of the checkout ROOT), and only once all of those are
-# known gone, the run folder `$2`, given back through the app image `$3`. A step that fails keeps the
-# folder, which names the run for the next run's sweep, and says so.
+# known gone, the run folder `$2`, given back through the image `$3`. A step
+# that fails keeps the folder, which names the run for the next run's sweep, and
+# says so.
 # Answers 1 when anything is left.
 teardown() {
   local project="$1" folder="$2" image="$3" tree="$4" failed=""

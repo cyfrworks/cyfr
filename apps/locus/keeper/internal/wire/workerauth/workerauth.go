@@ -5,7 +5,7 @@
 // how CYFR and a worker service authenticate each other and how an
 // attempt's host calls are signed and sealed, spelled with package
 // macenvelope. Prima's module is the one definition and
-// tests/fixtures/worker_auth.json holds this package to it.
+// contracts/vectors/worker_auth.json holds this package to it.
 //
 // A worker service is given its worker key (CYFR derives it from the root
 // over the service's id) and derives from it the two keys it holds:

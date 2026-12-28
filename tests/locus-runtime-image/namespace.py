@@ -206,7 +206,7 @@ def userns_refusal(limit, restrict, options):
 
 
 class IsolatedStack(Stack):
-    """The shipped locus-runtime service, under the keeper's seccomp profile compose names."""
+    """The shipped locus service, under the keeper's seccomp profile compose names."""
 
     def as_uid(self, uid, script):
         """`script` run in the container as `uid`, which may read that uid's /proc entries in the container's own user namespace."""
@@ -373,7 +373,7 @@ def test_connect(image):
     # which is not the container's: exit 42 for all of it.
     command = ('n=0; for t in 127.0.0.1:9 "$TARGET:9"; do '
                'curl -sv --max-time 3 "http://$t/" 2>&1 | grep -q "Network is unreachable" && n=$((n+1)); done; '
-               'start=$(date +%s%N); getent hosts cyfr >/dev/null 2>&1 && exit 3; '
+               'start=$(date +%s%N); getent hosts cyfrd >/dev/null 2>&1 && exit 3; '
                '[ $(( ($(date +%s%N) - start) / 1000000 )) -lt 1000 ] || exit 4; '
                'i=$(readlink /proc/self/ns/ipc) && [ -n "$i" ] && [ "$i" != "$IPC" ] || exit 5; '
                '[ $n -eq 2 ] && exit 42; exit $n')
@@ -937,7 +937,7 @@ def judge_work(served, calls, attempt):
 
 
 def relay_frame(frame):
-    """One relay frame (Prima.RunnerRelay): its length, then its JSON object, members in the order given."""
+    """One relay frame, as the runner writes one: its length, then its JSON object, members in the order given."""
     body = json.dumps(frame, separators=(",", ":")).encode()
     return struct.pack(">I", len(body)) + body
 
@@ -953,7 +953,7 @@ def relay_frames(buffer):
 
 
 def control_assign(assignment, input_, keys):
-    """A control `assign` line (Prima.RunnerControl): the assignment token, the input text's bytes and the opened keys."""
+    """A control channel's `assign` line: the assignment token, the input text's bytes and the opened keys."""
     return (json.dumps({"v": 1, "type": "assign", "assignment": assignment, "input": base64.b64encode(input_.encode()).decode(),
                         "keys": keys}, separators=(",", ":")) + "\n").encode()
 

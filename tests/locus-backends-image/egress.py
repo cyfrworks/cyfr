@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 """A program of the backends image reaches the hosts its row names, and no other public host, through its session's own route.
 
-Run as docker-compose.yml's locus-backends service behind its guard, the
+Run as docker-compose.yml's locus service behind its guard, the
 keeper given the guard's control (`--guard`), and driven only by requests
 signed as CYFR signs them (harness.py):
 

@@ -1,4 +1,4 @@
-These are this athanor's rules. Aqua and every crew member read them before each turn, whichever model or program they run on. Edit them to change how the work is done here, or empty this file to turn them off.
+These are this athanor's rules. Aqua and every crew member read them before each turn, whichever model or program they run on.
 
 - Reply in the language the person writes in.
 - Keep replies short and plain unless the person asks for more detail.

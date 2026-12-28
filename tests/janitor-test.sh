@@ -153,10 +153,10 @@ plant_image cyfr:hand-young '' "$NOW"
 plant_image cyfr:hand-sixdays '' "$(date -u -d '156 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
 plant_image other-project:old '' "$OLD"
 # A worktree whose tag could be read before, and no longer can.
-printf '# wt3\n' >>"$S/wt3/config/config.exs"
+printf '# wt3\n' >>"$S/wt3/deny.toml"
 t6=$(cd "$S/wt3" && scripts/image.sh --tag-only locus)
 plant_image "$t6" "${t6##*:in-}" "$OLD"
-printf 'ADD config/config.exs /x\n' >>"$S/wt3/Dockerfile.locus"
+printf 'ADD deny.toml /x\n' >>"$S/wt3/Dockerfile.locus"
 
 # Rule 2: the install-screen proof's images, one a worktree produces and
 # one none does; wt3's prepare.sh cannot read a symlink among its inputs.
@@ -195,7 +195,7 @@ run_dir() { # NAME RUNNER-PID: a runner directory with its pid
   mkdir -p "$S/tmp/$1"
   echo "$2" >"$S/tmp/$1/runner-pid"
 }
-run_dir cyfr-t.r1 "$(dead_pid)"; mkdir -p "$S/tmp/cyfr-t.r1/p1"; echo "export MIX_TEST_PARTITION='1'" >"$S/tmp/cyfr-t.r1/p1.env"
+run_dir cyfr-t.r1 "$(dead_pid)"; mkdir -p "$S/tmp/cyfr-t.r1/p1"; echo "export CYFR_TEST_CORES='1'" >"$S/tmp/cyfr-t.r1/p1.env"
 run_dir cyfr-t.r4 "$(live_pid)"; mkdir -p "$S/tmp/cyfr-t.r4/p1"
 run_dir cyfr-t.r5 "$(dead_pid)"; mkdir -p "$S/tmp/cyfr-t.r5/p1"
 run_dir cyfr-t.r7 "$(dead_pid)"; mkdir -p "$S/tmp/cyfr-t.r7/p1"
@@ -482,7 +482,7 @@ gone "$DOCKER_STUB/containers/cyfr-$seed-$gr-proof"; gone "$S/tmp/cyfr-$seed-$gr
 
 # The interleavings of a janitor and an image.sh call for one tag, from a
 # clone, which no worktree of the repository speaks for.
-printf '# clone\n' >>"$S/clone/config/config.exs"
+printf '# clone\n' >>"$S/clone/deny.toml"
 tc=$(cd "$S/clone" && scripts/image.sh --tag-only locus)
 hc=${tc##*:in-}
 

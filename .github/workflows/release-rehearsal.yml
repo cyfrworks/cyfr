@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+name: Release rehearsal
+
+# Makes a release of this tree and takes it nowhere: its images, what `cyfr`
+# lays down in a folder, its release.json, and `cyfr` for every system one is
+# for. Then it sets a CYFR up from them, and does with it all that a person
+# does by `cyfr`.
+#
+# It is no release and can be taken for none. Nothing leaves the runner: it
+# may write nothing here, has no secret, logs in to no registry, keeps no
+# artifact and answers to no tag, and what it packs is signed by nobody, so
+# there is nothing that a `cyfr` would take. release.yml alone publishes.
+
+on:
+  push:
+    branches: [main]
+    # What a release is made by and of, and what `cyfr` does to a home. Its
+    # pages and its device shell have suites of their own (codex-ci.yml,
+    # suites.yml), and so has each crate: of those, what `cyfr` asks a home
+    # and tells it is here.
+    paths: &paths
+      - '.github/workflows/release-rehearsal.yml'
+      - 'scripts/release/**'
+      - 'docker-compose.yml'
+      - 'Caddyfile'
+      - '.env.example'
+      - '.env.locus.example'
+      - 'Dockerfile'
+      - 'Dockerfile.dockerignore'
+      - 'apps/codex/go.*'
+      - 'apps/codex/cmd/**.go'
+      - '!apps/codex/cmd/**_test.go'
+      - 'apps/codex/internal/access/**.go'
+      - 'apps/codex/internal/apparmor/**.go'
+      - 'apps/codex/internal/link/**.go'
+      - 'apps/codex/internal/release/**.go'
+      - 'apps/codex/internal/scaffold/**.go'
+      - '!apps/codex/internal/**_test.go'
+      - 'crates/cyfrd/src/admin.rs'
+      - 'crates/cyfrd/src/description.rs'
+      - 'crates/teller/src/floor.rs'
+      - 'crates/teller/src/keyring.rs'
+      - 'contracts/vectors/host_control.json'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-rehearsal-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rehearse:
+    name: Make a release and run it
+    runs-on: ubuntu-latest
+    # Two images are compiled and one is read from the layer cache.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the Locus containers' AppArmor profile
+        run: scripts/ci/apparmor-profile.sh
+
+      # Docker names a local image by its digest there alone. It restarts the
+      # daemon, so it comes before anything is built.
+      - name: Set Docker's image store
+        run: sudo scripts/ci/containerd-image-store.sh
+
+      - name: Compile the home's image
+        uses: ./.github/actions/image-build
+        with:
+          image: cyfr
+          write: 'false'
+
+      - name: Compile the Locus image
+        uses: ./.github/actions/image-build
+        with:
+          image: locus
+          write: 'false'
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: apps/codex/go.sum
+
+      - name: Test that a release is made of them
+        run: |
+          set -euo pipefail
+          scripts/release/rehearse.sh --image cyfr:ci --locus cyfr-locus:ci --output "$RUNNER_TEMP/release"
+          cat "$RUNNER_TEMP/release/release.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Test a CYFR that is set up from a release
+        run: scripts/release/smoke.sh --image cyfr:ci --locus cyfr-locus:ci

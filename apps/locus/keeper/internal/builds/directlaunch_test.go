@@ -394,8 +394,7 @@ func nestedDigests(t *testing.T, wasm []byte) []string {
 // lock, with indicators and stats, each its bytes and its WIT. Its
 // reagent.wasm nests each library's bytes as a component at its top
 // level, and its WIT folder is its own world, cyfr:host's and each
-// library's where the build laid it, the libraries' bytes among no output
-// (builder_test.exs).
+// library's where the build laid it, the libraries' bytes among no output.
 func TestAReagentThatEmbedsLibrariesBuildsWithCargoAndWac(t *testing.T) {
 	if !availableHere("rust") {
 		t.Skip("the rust toolchain is not here: cargo and rustc with the wasm32-wasip2 target")

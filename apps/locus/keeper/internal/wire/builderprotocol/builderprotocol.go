@@ -6,7 +6,7 @@
 // builds role: the request key and the header's check, the request and
 // the health request read, every answer line written, and the refusals
 // with their statuses and sentences. Prima's module is the one
-// definition; tests/fixtures/locus_builds.json holds this package to it.
+// definition; contracts/vectors/locus_builds.json holds this package to it.
 // Signing a request is CYFR's and reading the answer's lines is the
 // client's: neither is here.
 //

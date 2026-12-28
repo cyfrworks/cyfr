@@ -1,0 +1,89 @@
+{
+  "comment": "The wires that programs outside of this workspace are held to as well as it: Locus, `cyfr`, the account pages and the account service, each of which reads the file where it is. contracts/gen (tests/contracts/wires.rs) holds this list to the folder and to the sources. files are each file by its name without .json, with the parts of the workspace that read it: no part that does not, and none that does is left out, so that whoever moves a file knows everyone who has to follow. awaited_by are the parts that are to be held to a group's files and may begin to read one. A part that has begun is passed while it is only here, and is written beside the file by whoever next changes this list: from then on it is missed when it is gone. Nothing here depends on the hosting daemon, and what it reads is its own to say. beside is every other file of the folder: the vectors that say themselves what they pin and who reads them, and this list.",
+  "groups": [
+    {"pins": "What the control plane and Locus say to each other", "awaited_by": ["crates/opus", "crates/prima"], "files": {
+      "authority_wire": ["crates/compendium", "crates/opus", "crates/prima"],
+      "guest_error": ["crates/opus", "crates/prima"],
+      "host_api": ["crates/opus", "crates/prima"],
+      "instance_wire": ["crates/prima"],
+      "keeper_protocol": ["crates/opus", "crates/prima"],
+      "locus_pool": ["crates/opus", "crates/prima"],
+      "locus_roles": [],
+      "locus_settings": [],
+      "locus_test_control": [],
+      "runner_control": ["crates/opus"],
+      "runner_relay": [],
+      "wire_json": ["crates/prima"],
+      "worker_api": ["crates/prima"],
+      "worker_auth": ["crates/prima"]
+    }},
+    {"pins": "Builds, programs and their drivers", "awaited_by": ["crates/opus", "crates/prima"], "files": {
+      "brain_wire": ["crates/opus"],
+      "browser_frames": ["crates/opus"],
+      "locus_backends": ["crates/opus", "crates/prima", "crates/teller"],
+      "locus_builds": ["crates/compendium", "crates/opus"],
+      "program_logins": ["crates/opus"]
+    }},
+    {"pins": "Entries, reagents and pages", "awaited_by": ["crates/aqua", "crates/aqua-core", "crates/compendium", "crates/prima"], "files": {
+      "canvas_shape": ["crates/compendium", "crates/opus"],
+      "cards_stream": ["crates/aqua"],
+      "entry_refs": ["contracts/gen", "crates/prima"],
+      "feed": ["crates/opus"],
+      "json_form": ["crates/compendium", "crates/prima"],
+      "model_chat": ["crates/aqua-core", "crates/prima"],
+      "prose_links": ["crates/aqua-core"],
+      "reagent_features": ["crates/compendium"],
+      "tincture_wire": ["crates/opus"]
+    }},
+    {"pins": "Identity and devices", "awaited_by": ["crates/prima", "crates/sanctum", "web/prism/kernel"], "files": {
+      "addresses": [],
+      "app_sign_in": ["crates/sanctum"],
+      "confirm_words": [],
+      "confirmation": ["crates/prima"],
+      "confirmation_pending": [],
+      "device": ["crates/emissary", "crates/prima"],
+      "device_cert": ["crates/prima"],
+      "device_unlock": ["crates/emissary", "crates/prima", "crates/sanctum"],
+      "directory_wire": ["crates/sanctum", "tests/slice-proof"],
+      "identity": ["crates/prima", "crates/sanctum"],
+      "invitation_qr": [],
+      "login_directory": ["crates/emissary", "crates/prima", "web/prism/kernel"],
+      "recovery_code": ["crates/sanctum"],
+      "registry_wire": ["crates/compendium"],
+      "sign_in": ["crates/prima"]
+    }},
+    {"pins": "The machine and the link", "awaited_by": ["crates/cyfrd", "crates/prima"], "files": {
+      "access": ["scripts/ci"],
+      "desktop-process": [],
+      "link": ["crates/emissary", "crates/prima"],
+      "link_code": [],
+      "release_manifest": ["scripts/release", "web/prism/kernel"],
+      "restore_barrier": ["crates/cyfrd"]
+    }},
+    {"pins": "What a tool server speaks", "awaited_by": ["crates/opus"], "files": {
+      "mcp_wire": ["crates/opus"]
+    }}
+  ],
+  "beside": [
+    "canvas_layout.json",
+    "canvas_ops.json",
+    "canvas_pointing.json",
+    "canvas_scene.json",
+    "catalog_digest.json",
+    "egress_blocks.json",
+    "frame_policy.json",
+    "host_bridge.json",
+    "host_control.json",
+    "native_sign_in.json",
+    "oauth_return.json",
+    "reagent_functions.json",
+    "rejection.json",
+    "sync_wire.json",
+    "system_cards.json",
+    "system_port.json",
+    "teller_intake.json",
+    "teller_wire.json",
+    "transport_security.json",
+    "wires.json"
+  ]
+}

@@ -13,8 +13,8 @@ sets on each kind of spawn (`cap_bytes`), the settings that size the
 pool's work on this machine (`work_settings`), the pool wire a service
 reports its role's use on (`pool_reports`, `pool_refuses_others`), and the part of a
 compose stack that does not depend on the service (`Stack`: its project
-name, its project directory holding the seccomp profiles docker-compose.yml
-names, and `down`). What differs between them (compose files, services,
+name, its project directory holding docker-compose.yml and the seccomp
+profiles it names, and `down`). What differs between them (compose files, services,
 their logs) stays in each harness's own subclass.
 
 Importing this module calls no Docker and binds nothing: CI's static job
@@ -50,8 +50,8 @@ _ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(_ROOT, "apps", "codex", "internal", "apparmor", "name")) as _name:
     APPARMOR = _name.read().strip()
 
-# The seccomp profiles docker-compose.yml names beside it, each by the name a
-# scaffolded project holds it under, at the path this tree tracks it: the
+# The seccomp profiles docker-compose.yml names, each by the name a folder of
+# its own holds it under beside that file, at the path this tree tracks it: the
 # keeper's, which Locus runs under, and the container profile, which its
 # guard and every other service run under.
 SECCOMP_PROFILES = {
@@ -59,85 +59,53 @@ SECCOMP_PROFILES = {
     "container.seccomp.json": os.path.join(_ROOT, "apps", "locus", "keeper", "seccomp", "container.json"),
 }
 
-# The fixed network addresses and host API port of deploy/v2/docker-compose.yml,
-# used when RELEASE_BOOT_STACK=v2 drives the image suites against V2's compose
-# stack while tests/fixtures/locus_roles.json stays V1's.
-V2_RELEASE = {
-    "endpoint_address": "172.16.241.130",
-    "host_api_address": "172.16.241.2",
-    "host_api_port": 4300,
-    "subnet": "172.16.241.0/25",
-}
+# The stack the suites run, and the port in it of the home's host API, which
+# the runtime calls back.
+COMPOSE_FILE = os.path.join(_ROOT, "docker-compose.yml")
+HOST_API_PORT = 4300
 
 
-def is_v2():
-    """Whether the suite is driving the V2 compose stack (RELEASE_BOOT_STACK=v2).
-    Fails closed on any value other than unset, 'v1', or 'v2'."""
-    value = os.environ.get("RELEASE_BOOT_STACK", "")
-    if value in ("", "v1"):
-        return False
-    if value == "v2":
-        return True
-    sys.exit(f"FAIL: RELEASE_BOOT_STACK must be unset, 'v1', or 'v2' (got {value!r})")
-
-
-def v2_net():
-    """The /24 prefix (default 172.16.241) for deploy/v2/docker-compose.yml."""
+def network():
+    """The first three bytes of the stack's networks, docker-compose.yml's CYFR_NET."""
     return os.environ.get("CYFR_NET") or "172.16.241"
 
 
 def release_of(release):
-    """The release settings for the active stack: the roles table's release section on V1,
-    and deploy/v2/docker-compose.yml's fixed addresses and host API port on V2."""
-    release = dict(release)
-    if is_v2():
-        net = v2_net()
-        release.update({
-            "endpoint_address": f"{net}.130",
-            "host_api_address": f"{net}.2",
-            "host_api_port": 4300,
-            "subnet": f"{net}.0/25",
-        })
-    else:
-        release.setdefault("host_api_port", 4000)
-    return release
+    """The role table's `release`, with the addresses docker-compose.yml fixes on its networks and the host API's port."""
+    net = network()
+    return {
+        **release,
+        "endpoint_address": f"{net}.130",
+        "host_api_address": f"{net}.2",
+        "host_api_port": HOST_API_PORT,
+        "subnet": f"{net}.0/25",
+    }
 
 
-def compose_source():
-    """The shipped compose file for the active stack."""
-    return os.path.join(_ROOT, "deploy", "v2", "docker-compose.yml") if is_v2() else os.path.join(_ROOT, "docker-compose.yml")
-
-
-def materialize_v2_compose(project_dir):
-    """Writes a copy of deploy/v2/docker-compose.yml into `project_dir` with
-    the scaffolded seccomp paths and without the dev-only project name or
-    locus profile gate, matching scripts/v2/release/scaffold.sh."""
-    source = os.path.join(_ROOT, "deploy", "v2", "docker-compose.yml")
+def materialize_compose(project_dir):
+    """Writes docker-compose.yml into `project_dir` as scripts/release/scaffold.sh lays it down in a folder of its own:
+    with the seccomp profiles beside it, without a checkout's project name, and with Locus in no profile. CYFR's
+    own image, which Compose asks for whatever it starts, is CYFRD_IMAGE, or a name no image has for a suite that
+    starts Locus alone. Answers the file's path."""
     dest = os.path.join(project_dir, "docker-compose.yml")
-    with open(source, encoding="utf-8") as handle:
-        lines = []
-        for line in handle:
-            if line == "name: cyfr-v2\n":
+    with open(COMPOSE_FILE, encoding="utf-8") as source, open(dest, "w", encoding="utf-8") as copy:
+        for line in source:
+            if line in ("name: cyfr-checkout\n", '    profiles: ["locus"]\n'):
                 continue
-            if line == '    profiles: ["locus"]\n':
-                continue
-            line = line.replace("seccomp=../../apps/locus/keeper/seccomp/container.json", "seccomp=./container.seccomp.json")
-            line = line.replace("seccomp=../../apps/locus/keeper/seccomp/keeper.json", "seccomp=./keeper.seccomp.json")
-            line = line.replace("${CYFRD_IMAGE:?names the image, which docker build -f Dockerfile.cyfrd makes}", "${CYFRD_IMAGE:-cyfrd:unused}")
-            lines.append(line)
-    with open(dest, "w", encoding="utf-8") as handle:
-        handle.writelines(lines)
+            line = line.replace("seccomp=./apps/locus/keeper/seccomp/container.json", "seccomp=./container.seccomp.json")
+            line = line.replace("seccomp=./apps/locus/keeper/seccomp/keeper.json", "seccomp=./keeper.seccomp.json")
+            line = line.replace("${CYFRD_IMAGE:?names the image, which docker build -f Dockerfile makes}", "${CYFRD_IMAGE:-cyfr:unused}")
+            copy.write(line)
     return dest
 
 
-# The pool's fixed numbers (Prima.LocusPool), from their vector file: each
-# place's kind and its class, a build's memory bound, a runner's and a
-# session's least bound, how many fresh runners the warm floor keeps, each
-# class's allowance, a person's VM's own, which the start that boots it holds
-# beside its session's, and how long a start waits for room before it is
-# refused. The keeper sets every spawn's bound by its kind, and no client
-# names one.
-with open(os.path.join(_ROOT, "tests", "fixtures", "locus_pool.json")) as _pool:
+# The pool's fixed numbers, from their vector file: each place's kind and its
+# class, a build's memory bound, a runner's and a session's least bound, how
+# many fresh runners the warm floor keeps, each class's allowance, a person's
+# VM's own, which the start that boots it holds beside its session's, and how
+# long a start waits for room before it is refused. The keeper sets every
+# spawn's bound by its kind, and no client names one.
+with open(os.path.join(_ROOT, "contracts", "vectors", "locus_pool.json")) as _pool:
     _POOL = json.load(_pool)
 KINDS = _POOL["kinds"]
 BUILD_CAP_BYTES = _POOL["cap_bytes"]["build"]
@@ -148,21 +116,21 @@ MACHINE_BYTES = _POOL["machine_bytes"]
 ROOM_WAIT_MS = _POOL["room_wait_ms"]
 ALLOWANCE_MS = _POOL["allowance_ms"]
 
-# The pool wire (Prima.LocusPool, "The pool wire"), from the same file: the
+# The pool wire, from the same file: the
 # route each service serves its role's report on, the header its requests
 # are signed in, and each place's kind by the role whose places they are.
 POOL_WIRE = _POOL["wire"]
 # The kinds of each role's counters: its places' kinds, and the backends role's a person's computer too, the VM its
-# sessions run in (Prima.LocusPool.counter_kinds/0).
+# sessions run in (the file's counter_kinds).
 ROLE_KINDS = {"runtime": {"warm", "run"}, "builds": {"build"}, "backends": {"program", "terminal", "computer"}}
-# A report's wall values (Prima.LocusPool.t:wall/0): the keeper's own decision at its start.
+# A report's wall values: the keeper's own decision at its start.
 POOL_WALLS = ("given", "no_room", "lacking")
 
 
 def pool_key(service, given):
-    """The pool key of `service` (runtime, builds or backends) from the key it is given, as Prima.LocusPool.pool_key/2
-    derives it: the HMAC-SHA256 over its pool label of the key the service holds, which for the builds service is the
-    request key of the key it was given (the label `cyfr-locus/v1/builds` first)."""
+    """The pool key of `service` (runtime, builds or backends) from the key it is given, as CYFR derives
+    it (crates/opus/src/locus/pool.rs): the HMAC-SHA256 over its pool label of the key the service holds, which for
+    the builds service is the request key of the key it was given (the label `cyfr-locus/v1/builds` first)."""
     held = hmac.new(given, b"cyfr-locus/v1/builds", hashlib.sha256).digest() if service == "builds" else given
     return hmac.new(held, f"cyfr-locus/v1/{service}/pool".encode(), hashlib.sha256).digest()
 
@@ -515,10 +483,9 @@ class Stack:
     """A compose project of the suite's own: its name, its project directory and its teardown.
 
     The project is named from `PROOF_RUN_PREFIX` and `project`; its
-    directory is a new temporary directory holding an empty `.env`, which
-    the stack's definition names, and the seccomp profiles under the names
-    docker-compose.yml reads them by from the project directory, as a
-    scaffolded project holds them. A subclass gives `compose` and `logs`.
+    directory is a new temporary directory holding docker-compose.yml
+    (`materialize_compose`) and beside it the seccomp profiles by the names
+    it reads them by there. A subclass gives `compose` and `logs`.
     """
 
     def __init__(self, project):
@@ -526,15 +493,10 @@ class Stack:
         self.project_dir = tempfile.mkdtemp(prefix=f"{self.project}-")
         self._masked = []
         _stacks.append(self)
-        open(os.path.join(self.project_dir, ".env"), "w").close()
         for name, path in SECCOMP_PROFILES.items():
             shutil.copyfile(path, os.path.join(self.project_dir, name))
-        self._base_compose = materialize_v2_compose(self.project_dir) if is_v2() else os.path.join(_ROOT, "docker-compose.yml")
-
-    def base_compose(self):
-        """The base compose file for this stack: root docker-compose.yml on V1,
-        and the project's materialized deploy/v2/docker-compose.yml on V2."""
-        return self._base_compose
+        # The project's own docker-compose.yml, which each suite's overlays are layered over.
+        self.base_compose = materialize_compose(self.project_dir)
 
     def compose(self, *args, check=True):
         raise NotImplementedError
@@ -558,7 +520,7 @@ class Stack:
 
         `docker compose down` runs up to DOWN_ATTEMPTS times until it
         succeeds. The directory goes only after compose has succeeded, since
-        compose reads the project's .env from it; until then the stack stays
+        compose reads the project's docker-compose.yml from it; until then the stack stays
         registered, so a down that fails or that a signal interrupts is run
         again at exit. A teardown that fails every attempt says so on stderr
         and fails the run: by SystemExit when nothing else is failing it,

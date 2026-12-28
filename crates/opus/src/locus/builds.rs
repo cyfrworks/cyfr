@@ -3,7 +3,7 @@
 
 //! The builds role, as a home speaks to it: a build order, the lines it is
 //! answered in, and what the role says it builds with
-//! (`tests/fixtures/locus_builds.json`).
+//! (`contracts/vectors/locus_builds.json`).
 //!
 //! An order is one signed request. Its answer comes as the build goes: what
 //! the build says, its files a piece at a time, and last of all a result

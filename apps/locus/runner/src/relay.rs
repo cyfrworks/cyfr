@@ -25,7 +25,7 @@
 //! is read. `encode` refuses a frame the same way before it numbers it or
 //! records anything: its attempt, then each member in the kind's order,
 //! then what the channel's state takes. JSON is read as `crate::wire::parse`
-//! reads it. `tests/fixtures/runner_relay.json` holds every frame and
+//! reads it. `contracts/vectors/runner_relay.json` holds every frame and
 //! refusal.
 
 use std::collections::{BTreeMap, BTreeSet};

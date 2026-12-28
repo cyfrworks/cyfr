@@ -36,8 +36,8 @@ const (
 
 // The repositories the manifest's five digests are for, as a compose
 // image line names them once normalized (docker.io/library/ for an
-// official image). RepoCyfrEnterprise is the enterprise image, which a
-// hosting machine runs in RepoCyfr's place (EnterpriseVar). Caddy and
+// official image). RepoCyfrEnterprise is the enterprise image, which a machine
+// that hosts many CYFRs runs cyfr-hostd from, and no stack of cyfr's. Caddy and
 // Tailscale are third-party images the release does not build: their
 // digests are the ones docker-compose.yml pins.
 const (
@@ -75,7 +75,7 @@ type Manifest struct {
 	Images   Images `json:"images"`
 	Scaffold string `json:"scaffold"`
 	// SchemaFingerprint is the schema fingerprint of the release's Arca
-	// (Arca.SchemaFingerprint.current/0), read from the release's own cyfr
+	// (cyfrd admin schema), read from the release's own cyfr
 	// image when the manifest is written: the release runs only on a
 	// database built from that schema.
 	SchemaFingerprint string `json:"schema_fingerprint"`

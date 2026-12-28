@@ -20,5 +20,5 @@ streams:
     kernel_only: false
 
 $defs:
-  # A run, as tests/fixtures/tincture_wire.json has one.
+  # A run, as contracts/vectors/tincture_wire.json has one.
   Drawn: { x-document: { maxBytes: 8192 } }

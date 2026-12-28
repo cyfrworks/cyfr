@@ -19,7 +19,7 @@ import { channel, newDevice, readCard } from "../browser/device.mjs";
 import { Home, Refused, canonical, passkeySigns, sealed, virtualCredential } from "./home.mjs";
 
 const vectors = (path) => JSON.parse(readFileSync(new URL(`../../${path}`, import.meta.url), "utf8"));
-const wire = vectors("tests/fixtures/directory_wire.json");
+const wire = vectors("contracts/vectors/directory_wire.json");
 const passkey = wire.keys["alice-passkey"];
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest();
 const account = {

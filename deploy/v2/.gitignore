@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 CYFR Works Inc.
-#
-# A home's own: its folders, its settings and its Locus's, and what Tailscale
-# serves of it.
-/data/
-/.cyfr/
-/.env
-/.env.locus

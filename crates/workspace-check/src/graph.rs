@@ -540,10 +540,10 @@ mod tests {
             with("renamed", &[("emissary", renamed)]),
             ["emissary may not depend on aqua"]
         );
-        let outside = "[build-dependencies]\nprima2 = { path = '../../apps/prima' }";
+        let outside = "[build-dependencies]\nprima2 = { path = '../../apps/other' }";
         assert_eq!(
             with("outside", &[("arca", outside)]),
-            ["arca depends on apps/prima, which is no crate of the workspace"]
+            ["arca depends on apps/other, which is no crate of the workspace"]
         );
         let registry = "[build-dependencies]\nmine = { package = 'prima', version = '1' }";
         assert_eq!(

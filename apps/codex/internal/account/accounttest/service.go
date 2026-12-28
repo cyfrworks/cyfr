@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cyfr/codex/internal/account"
 )
@@ -137,6 +138,18 @@ func (s *Service) Append(t *testing.T, identifier string, entry map[string]any) 
 		t.Fatalf("the entry does not extend the log: %v", err)
 	}
 	s.logs[identifier] = append(s.logs[identifier], v)
+}
+
+// AddKey puts key on identifier's account, signed by device, a device the
+// account lists, as another device of the person's does.
+func (s *Service) AddKey(t *testing.T, identifier string, device ed25519.PrivateKey, key account.Key) {
+	t.Helper()
+	entry, err := account.SignedBy(account.Next(s.State(t, identifier), "add_key", map[string]any{"key": key.Map()},
+		time.Now().UnixMilli(), account.Kid(device.Public().(ed25519.PublicKey))), func(m []byte) []byte { return ed25519.Sign(device, m) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Append(t, identifier, entry)
 }
 
 // State is identifier's log walked.

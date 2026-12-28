@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-"""A runner holds a reagent at the platform's ceiling beside its run's host budget, and cannot take more memory than its bound, run as docker-compose.yml's locus-runtime service.
+"""A runner holds a reagent at the platform's ceiling beside its run's host budget, and cannot take more memory than its bound, run as docker-compose.yml's locus service.
 
 cyfr-locus bounds every runner by its kind, at half of the pool's work and
-never under a runner's least bound (Prima.LocusPool), and the service names
+never under a runner's least bound, and the service names
 no bound: cyfr-locus gives the runner a cgroup v2 group of its own at that
 bound, with no swap and the group killed whole, charged for the runner's
 process, every guest's linear memory, the pages of its home and the kernel
@@ -16,9 +16,9 @@ runner starts.
 - `bound`: in a service whose pool's work is twice a runner's least
   (`WORK`, through the reserve compose reads), every runner runs in such a
   group, bounded at the least.
-  - The least holds what it is sized for (Prima.LocusPool's least).
+  - The least holds what it is sized for.
     The test reagent (tests/wasm/probe) fills its linear memory to the
-    platform's ceiling (`Prima.Limits.Ceiling`'s `max_memory_bytes`, which
+    platform's ceiling (authority_wire.json's `max_memory_bytes`, which
     its node consents), every page touched and one page more refused, and
     then makes the two storage reads its run's posts' share admits at
     once, each answered together with the most a host answer carries. Its
@@ -50,12 +50,11 @@ runner starts.
     completes; the runtime role is not touched; and when the uid is next
     given to a runner, that runner has a home and a group of its own,
     which the ended one left nothing in.
-- `pool`: the service serves the runtime role's report on the pool wire
-  (Prima.LocusPool) under the pool key derived from its own key: every
-  counter of a runtime alone is a runner's (warm or run), each once, and
-  the warm floor's runner, read each second, is counted with time
-  measured; a request signed with the builds' or the backends' pool key,
-  derived from the same key, is refused.
+- `pool`: the service serves the runtime role's report on the pool wire under
+  the pool key derived from its own key: every counter of a runtime alone is a
+  runner's (warm or run), each once, and the warm floor's runner, read each
+  second, is counted with time measured; a request signed with the builds' or
+  the backends' pool key, derived from the same key, is refused.
 - `unavailable`: under the shipped service without `writable-cgroups=true`,
   cyfr-locus refuses its boot, saying it can make no cgroup group for a
   role, no runner process ever starts, and the container restart-loops.
@@ -107,7 +106,7 @@ PROBE_REF = "r:local.probe:0.1.0"
 
 
 def call(function, args):
-    """The call document of the probe's `function` with `args` (Prima.Call)."""
+    """The call document of the probe's `function` with `args`."""
     return {"function": f"test:probe/api@0.1.0#{function}", "args": args}
 
 
@@ -116,10 +115,10 @@ def emit(kind):
     return {"emit": json.dumps({"type": kind})}
 
 
-with open(os.path.join(ROOT, "tests", "fixtures", "authority_wire.json")) as _authority:
-    # The platform's ceiling on a node's memory (Prima.Limits.Ceiling).
+with open(os.path.join(ROOT, "contracts", "vectors", "authority_wire.json")) as _authority:
+    # The platform's ceiling on a node's memory.
     CEILING_BYTES = json.load(_authority)["ceiling"]["max_memory_bytes"]
-with open(os.path.join(ROOT, "tests", "fixtures", "host_api.json")) as _host:
+with open(os.path.join(ROOT, "contracts", "vectors", "host_api.json")) as _host:
     # The most bytes a host call's answer carries: its sealed text.
     MAX_ANSWER_BYTES = json.load(_host)["max_answer_bytes"]
 # What the probe at the ceiling leaves its allocator for the two answers'
@@ -344,7 +343,7 @@ def fill_all():
 
 # The shipped reagents, each under its name at its versions.
 SEED = os.path.join(ROOT, "seed", "entries", "local", "r")
-CHAT_FIXTURE = os.path.join(ROOT, "apps", "cyfr", "test", "support", "test_wasm", "chat_fixture", "chat_fixture.wasm")
+CHAT_FIXTURE = os.path.join(ROOT, "tests", "wasm", "chat_fixture", "chat_fixture.wasm")
 CHAT_FIXTURE_REF = "r:local.chat-fixture:0.1.0"
 # The interface the model reagents export: theirs, which the chat fixture
 # exports too.
@@ -1111,8 +1110,8 @@ def fixture_request():
 
 
 def bound_authority(ref, tasks, memory_bytes=64 * MIB):
-    """An authority bound to `ref` whose node allows `tasks` concurrent children and `memory_bytes` of linear memory
-    (`Prima.Authority` on the wire)."""
+    """An authority bound to `ref` whose node allows `tasks` concurrent children and `memory_bytes` of linear memory,
+    as an assignment carries it."""
     name = ref.rsplit(":", 1)[0]
     return {
         "activation": {}, "budget": {"id": "bgt_AAAAAAAAAAHKmY6r"}, "chain": [], "cursor": {"bound": name}, "depth": 0,

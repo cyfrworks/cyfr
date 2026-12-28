@@ -6,13 +6,14 @@
 These suites run the Locus image (`Dockerfile.locus`) as
 `docker-compose.yml`'s `locus` service behind its guard, holding the
 runtime's key alone, layered with `compose.runtime.yml` for the image
-under test, a loopback port and the pool settings a case chooses, against a scripted
-control plane on this machine. They read what only the image shows: the
-runners' processes, uids, homes, memory groups and memory, and the
-container's CPU and log. The `locus-runtime-image` job of
-`.github/workflows/test.yml` runs `runners.py` (which runs `memory.py`'s
-cases), `namespace.py`, `canary_test.py` and `canary.py`, each as a step of
-its own; `memory.py --measure` stays a manual measurement.
+under test, a loopback port and the pool settings a case chooses,
+against a scripted control plane on this machine. They read what only
+the image shows: the runners' processes, uids, homes, memory groups and
+memory, and the container's CPU and log. The `locus` job of
+`.github/workflows/suites.yml` runs `runners.py` (which runs
+`memory.py`'s cases), `namespace.py` and `canary.py`, each as a step of
+its own, and `.github/workflows/full.yml` runs `canary_test.py`, which
+needs no image; `memory.py --measure` stays a manual measurement.
 
 | Suite | What it shows |
 |---|---|
@@ -21,15 +22,15 @@ its own; `memory.py --measure` stays a manual measurement.
 | `namespace.py` | each runner in a user and network namespace of its own, with no route out; it fails before its first step where `user.max_user_namespaces` is 0, or where `kernel.apparmor_restrict_unprivileged_userns` is 1 and `docker info` lists no `name=apparmor` security option |
 | `canary.py` | the credential canary: a credential CYFR attaches to a guest's request reaches neither the runner nor the worker service |
 
-The suites share `stack.py` (the service under compose, and the
-observer that reads inside the container), `control_plane.py` (CYFR's host
-API as the tests script it) and `worker_auth.py` (`Prima.WorkerAuth`, held
-to `tests/fixtures/`' vectors); `stack.py` builds on `tests/imagesuite.py`,
-which the builder and backends image suites share too, and which
-`tests/imagesuite_test.py` checks without Docker. The guests are the
-runner's own test reagents under `tests/wasm/`: the probe
-(`tests/wasm/probe/`), whose calls hold memory, fetch, read the vault and
-run children, and `echo` and `spin`.
+The suites share `stack.py` (the service under compose, and the observer
+that reads inside the container), `control_plane.py` (CYFR's host API as
+the tests script it) and `worker_auth.py` (the worker wire's keys,
+headers and seals, held to the vectors of `contracts/vectors/`);
+`stack.py` builds on `tests/imagesuite.py`, which the builder and
+backends image suites share too, and which `tests/imagesuite_test.py`
+checks without Docker. The guests are the runner's own test reagents
+under `tests/wasm/`: the probe (`tests/wasm/probe/`), whose calls hold
+memory, fetch, read the vault and run children, and `echo` and `spin`.
 
 ## Running
 

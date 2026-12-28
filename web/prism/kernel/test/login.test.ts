@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 // The kernel document as `/login` serves it, against the carried vector the
-// CYFR app's reader is held to (tests/fixtures/login_directory.json): the
+// CYFR app's reader is held to (contracts/vectors/login_directory.json): the
 // account directory is named once, on the page's root, before any script.
 
 import assert from "node:assert/strict";
@@ -11,7 +11,7 @@ import { test } from "node:test";
 
 import { pagesOf } from "../src/confirm.ts";
 
-const vector = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/login_directory.json", import.meta.url), "utf8"));
+const vector = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/login_directory.json", import.meta.url), "utf8"));
 const page = readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
 const NAME: string = vector.attribute;
 /** A home at its own address, as any but one tried on a single machine is. */

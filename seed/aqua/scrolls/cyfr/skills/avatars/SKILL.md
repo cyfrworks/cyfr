@@ -1,32 +1,26 @@
 ---
 name: "avatars"
-description: "Draw a hat, eyes, gear, clothes or a whole character for the crew's avatars, when a person asks for a part of their own"
+description: "Draw a hat, eyes, gear, clothes or a whole character in the style of CYFR's avatar parts, as an SVG file the person keeps"
 ---
 
 # Avatars
 
-Each crew member wears an avatar put together from parts: a character, its
-eyes, and what it wears. The parts beside this scroll ship with CYFR. A part
-a person asks for is one SVG file beside a scroll of their own.
+CYFR's avatars are put together from parts: a character, its eyes, and what
+it wears. The parts that ship are beside this scroll, one SVG file each, in a
+folder for each slot. This scroll is for drawing another in their style.
 
-## Adding a part
+No screen here shows an avatar or lets one be chosen. Say so before you draw
+one, so that the person knows it is a picture to keep.
 
-1. The person's own parts stand beside the scroll `mine:avatars`. Look for
-   it with `aqua.skill_list`. When it is not there, make it first:
-   `aqua.skill_create(name: "mine:avatars", description: "My avatar parts",
-   content: "The avatar parts I added.")`.
-2. Write the part with `aqua.skill_file`: `name: "mine:avatars"`,
-   `path: "skills/avatars/<slot>/<name>.svg"`, `content` the SVG. The name is
-   lower-case letters, digits and `-`, and is what the person reads: `red-cap`
-   shows as "Red cap".
-3. A refusal says what the file holds that a part may not. Change that and
-   write it again.
-4. Tell the person it is ready to choose: Aqua's page, Edit on a crew
-   member, Avatar. Choosing it is theirs.
+## Drawing a part
 
-To change a part, write the same path again. Read one that ships as an
-example with `aqua.skill_get(name: "cyfr:avatars",
-path: "skills/avatars/hat/scholar-beret.svg")`.
+1. Read one that ships in the same slot, such as `hat/scholar-beret.svg`
+   beside this file, for how it is built.
+2. Draw it as one SVG, by what is below.
+3. Keep it among the person's files with `file.write`, at
+   `data/avatars/<slot>/<name>.svg`. The name is lower-case letters, digits
+   and `-`: `red-cap`.
+4. Tell the person where it is.
 
 ## The slots
 
@@ -78,9 +72,7 @@ with fills, strokes, opacity and transforms. No gradient, picture, text, link,
 script, `use`, `style` element, dashed line, mask or filter. At most 8 KB and
 200 shapes.
 
-## A set of its own
+## The set
 
-A pack whose `skills/avatars/` holds a `set.json` is a set apart, with its own
-slots, colours and character, instead of adding to CYFR's. The first of its
-`arcane` swatches is what lights a face until the person chooses. Copy this
-scroll into a new pack to begin from what ships.
+`set.json` beside this file is the set the parts are of: its slots with the
+place of each, its colours, and its swatches.

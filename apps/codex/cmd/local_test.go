@@ -44,9 +44,7 @@ var (
 )
 
 const (
-	logNotSetUp = "[Cyfr] Not set up: no one is set up on this CYFR yet.\n"
-	logSetUp    = "[Cyfr] Set up: this CYFR has its first person.\n"
-	startedAt   = "2026-10-28T00:01:02.123456789Z"
+	startedAt = "2026-10-28T00:01:02.123456789Z"
 )
 
 // localApp is the service of the CYFR app (desktop-serve) or of a box's
@@ -557,7 +555,6 @@ func newLocalStack(t *testing.T) localStack {
 	workHere(t)
 	s.answer("context.out", "unix:///var/run/docker.sock\n")
 	s.answer("cyfrps.out", "")
-	s.answer("logs.out", "booting\n"+logNotSetUp)
 	handedSetup(t)
 	return localStack{s, after, accounttest.NewTLS(t)}
 }
@@ -578,7 +575,7 @@ func (s localStack) envReached(browser string, port int) string {
 	home := testPrivateAt + strconv.Itoa(port)
 	text := "CYFR_BROWSER=" + browser + "\nCYFR_HOST=" + host + "\nCYFR_PUBLIC_URL=https://" + host + "\n" + more +
 		"CYFR_PORT=" + strconv.Itoa(port) + "\n" + testLinkLine +
-		"CYFR_DIRECTORY_URL=" + s.accounts.URL() + "\n" + localKeys()
+		"CYFR_DIRECTORY_URL=" + s.accounts.URL() + "\n"
 	if err := os.WriteFile(filepath.Join(s.project, ".env"), []byte(text), 0o600); err != nil {
 		s.t.Fatal(err)
 	}
@@ -625,7 +622,7 @@ func onlyOnThisComputer(t *testing.T, at string, proxy *url.URL) (dialled, proxi
 func (s localStack) env(port int, extra ...string) {
 	s.t.Helper()
 	text := "CYFR_BROWSER=none\nCYFR_PORT=" + strconv.Itoa(port) + "\n" + testLinkLine +
-		"CYFR_DIRECTORY_URL=" + s.accounts.URL() + "\n" + localKeys() + strings.Join(extra, "")
+		"CYFR_DIRECTORY_URL=" + s.accounts.URL() + "\n" + strings.Join(extra, "")
 	if err := os.WriteFile(filepath.Join(s.project, ".env"), []byte(text), 0o600); err != nil {
 		s.t.Fatal(err)
 	}
@@ -854,7 +851,7 @@ func TestTheSetupTokenIsOnlyForTheAddressRead(t *testing.T) {
 	s := newLocalStack(t)
 	s.env(4100)
 	s.runs("c0ffee", s.project, nil, 4100, 4200)
-	l, err := readLocal(shell.NewWork(t.Context()), s.project, "the test")
+	l, err := readLocal(shell.NewWork(t.Context()), s.project)
 	if err != nil || l.Shell.Address != testPrivateAt+"4100" {
 		t.Fatalf("read %+v, %v", l.Shell.Address, err)
 	}
@@ -967,7 +964,7 @@ func TestAFirstPersonIsAdmittedAtABoxInTailnetAccess(t *testing.T) {
 	here := "127.0.0.1:" + strconv.Itoa(cyfr.port)
 	onlyOnThisComputer(t, here, nil)
 
-	local, err := readLocal(shell.NewWork(t.Context()), s.project, "screen")
+	local, err := readLocal(shell.NewWork(t.Context()), s.project)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1036,7 +1033,7 @@ func TestTheFoldersClientReachesThatCYFRAlone(t *testing.T) {
 	s.env(cyfr.port)
 	s.runs("c0ffee", s.project, nil, cyfr.port)
 	dialled := standInDial(t, "", nil, nil)
-	l, err := readLocal(shell.NewWork(t.Context()), s.project, "the test")
+	l, err := readLocal(shell.NewWork(t.Context()), s.project)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1075,7 +1072,7 @@ func TestAFoldersOwnAddressTakesNoProxy(t *testing.T) {
 			s.runs("c0ffee", s.project, nil, cyfr.port)
 			here := "127.0.0.1:" + strconv.Itoa(cyfr.port)
 			dialled, proxied := onlyOnThisComputer(t, here, &url.URL{Scheme: "http", Host: "proxy.example:3128"})
-			l, err := readLocal(shell.NewWork(t.Context()), s.project, "the test")
+			l, err := readLocal(shell.NewWork(t.Context()), s.project)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1107,7 +1104,7 @@ func TestNoAnswerSaysNoMoreThanThat(t *testing.T) {
 	port := silent.Addr().(*net.TCPAddr).Port
 	s.env(port)
 	s.runs("c0ffee", s.project, nil, port)
-	local, err := readLocal(shell.NewWork(t.Context()), s.project, "screen")
+	local, err := readLocal(shell.NewWork(t.Context()), s.project)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1124,7 +1121,7 @@ func TestNoAnswerSaysNoMoreThanThat(t *testing.T) {
 func TestAFolderThatCannotBeOpenedBlamesNoDocker(t *testing.T) {
 	s := newLocalStack(t)
 	s.env(4321)
-	local, err := readLocal(shell.NewWork(t.Context()), s.project, "screen")
+	local, err := readLocal(shell.NewWork(t.Context()), s.project)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1332,14 +1329,14 @@ func TestALockWaitsForNoWorkStarting(t *testing.T) {
 	t.Cleanup(letGo)
 	normal := startWork
 	startWork = func(ctx context.Context, args []string) (workBegin, error) {
-		if args[0] == tokenWork {
+		if args[0] == workLook {
 			close(started)
 			<-release
 			return nil, errors.New("the test's launcher let go")
 		}
 		return normal(ctx, args)
 	}
-	l, err := readLocal(shell.NewWork(t.Context()), s.project, "screen")
+	l, err := readLocal(shell.NewWork(t.Context()), s.project)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1412,7 +1409,7 @@ func TestAReadingOfAFolderSaysToLogInAgain(t *testing.T) {
 			}
 			machine.refusal = refusedWith(c.refused)
 			sgProgram = filepath.Join(t.TempDir(), "no-sg")
-			l, err := readLocal(shell.NewWork(t.Context()), s.project, "screen")
+			l, err := readLocal(shell.NewWork(t.Context()), s.project)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1426,5 +1423,77 @@ func TestAReadingOfAFolderSaysToLogInAgain(t *testing.T) {
 				t.Fatalf("with no daemon, the folder's reading said %#v", err)
 			}
 		})
+	}
+}
+
+// Two homes have one address on this computer, and are told apart by their
+// ids: a folder whose .env names another home than the one opened, whether or
+// not anything else of it changed, is sent nothing, and so is a container that
+// was started for another home than the one .env names.
+func TestAnotherHomeAtTheSameAddressIsNotTheOneOpened(t *testing.T) {
+	const other = "anotheranotheran"
+	for name, c := range map[string]struct {
+		swap  func(s localStack, port int)
+		moved bool
+		says  string
+	}{
+		"its settings name another": {func(s localStack, port int) {
+			env := strings.Replace(read(s.t, filepath.Join(s.project, ".env")), testHomeLine, "CYFR_INSTANCE_ID="+other+"\n", 1)
+			s.edit(".env", env)
+			s.runs("c0ffee", s.project, func(c map[string]any) { c["home"] = other }, port)
+		}, true, "changed after it was opened here, so nothing was sent to it"},
+		"what runs is of another": {func(s localStack, port int) {
+			s.runs("dec0de", s.project, func(c map[string]any) { c["home"] = other }, port)
+		}, false, "was started for another CYFR than the one .env in"},
+		"what runs says of none": {func(s localStack, port int) {
+			s.runs("dec0de", s.project, func(c map[string]any) { delete(c, "home") }, port)
+		}, false, "was started for another CYFR than the one .env in"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newLocalStack(t)
+			cyfr := newListening(t, http.NotFoundHandler())
+			s.env(cyfr.port)
+			s.runs("c0ffee", s.project, nil, cyfr.port)
+			first, err := readFolder(s.project)
+			if err != nil {
+				t.Fatal(err)
+			}
+			l, err := readLocal(shell.NewWork(t.Context()), s.project)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := l.Answers(t.Context()); err != nil {
+				t.Fatalf("the home opened answers %v", err)
+			}
+			c.swap(s, cyfr.port)
+			conns, _ := cyfr.reached()
+			err = l.Answers(t.Context())
+			if err == nil || !strings.Contains(err.Error(), c.says) {
+				t.Errorf("another home was asked: %v", err)
+			}
+			if token, _ := l.Shell.SetupToken(t.Context()); token != "" {
+				t.Error("another home is offered this one's setup token")
+			}
+			if now, _ := cyfr.reached(); now != conns {
+				t.Errorf("it got %d connections", now-conns)
+			}
+			next, err := readFolder(s.project)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if moved := first != next; moved != c.moved || first.Address != next.Address {
+				t.Errorf("the folder reads as %+v and then as %+v", first, next)
+			}
+		})
+	}
+}
+
+// A folder whose .env names no home is none this computer opens.
+func TestAFolderThatNamesNoHomeIsNotOpened(t *testing.T) {
+	s := newLocalStack(t)
+	s.env(4000)
+	s.edit(".env", strings.Replace(read(t, ".env"), testHomeLine, "", 1))
+	if _, err := readFolder(s.project); err == nil || !strings.Contains(err.Error(), "its .env names no CYFR (CYFR_INSTANCE_ID)") {
+		t.Fatalf("the folder reads with %v", err)
 	}
 }

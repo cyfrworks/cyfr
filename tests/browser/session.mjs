@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// A person's browser at a V2 home, signed in as they sign in: the home's own
+// A person's browser at a home, signed in as they sign in: the home's own
 // door, the account's sign page at the directory, their passkey, and back
-// (account.mjs). It is the V2 side of session.exs, which minted a session's
-// cookie inside the release; the only cookie here is the one the home set.
+// (account.mjs). The only cookie here is the one the home set.
 //
-// Run by harness-v2.sh `browser_sign_in` in Playwright's image, as Chromium,
+// Run by harness.sh `browser_sign_in` in Playwright's image, as Chromium,
 // which alone has an authenticator to give a passkey to:
 //
 //   node session.mjs HOST SIGN-IN.json COOKIE

@@ -12,11 +12,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// composeReads is what real compose gives the cyfr service of a project
+// composeReads is what real compose gives CYFR's own service of a project
 // whose only file is compose.yml, `env_file: .env`, with env as the .env:
 // the environment `docker compose config` shows, its doubled `$`
 // undone, or false when compose refuses to read it.
@@ -160,11 +161,7 @@ func TestEditEnvWritesALiteralDollarAndQuoteComposeReadsBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := parseConfig(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.ReplaceAll(cyfrEnv(cfg)["CUSTOM"], "$$", "$"); got != value {
+	if got := strings.ReplaceAll(cyfrEnv(t, data)["CUSTOM"], "$$", "$"); got != value {
 		t.Fatalf("EditEnv changed semantic value in actual Compose: got %q, want %q; dotenv %q", got, value, env)
 	}
 }
@@ -232,3 +229,9 @@ func TestInterpolationReadsTheKelvinSignAsComposeDoes(t *testing.T) {
 		}
 	}
 }
+
+// writtenKeys are the names the engine and the CLI write to .env beside the
+// head's: every setting there is, and those of Locus's own a first run mints.
+var writtenKeys = slices.DeleteFunc(append(slices.Clone(settings), "LOCUS_RUNTIME_KEY", serviceIDVar), func(name string) bool {
+	return slices.Contains(headKeys(), name)
+})

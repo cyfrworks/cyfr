@@ -3,10 +3,9 @@
 
 //go:build releaseproof
 
-// The Compose proof's update cases (tests/compose-proof/run.sh), the
-// update proofs (tests/update-proof/run.sh,
-// tests/desktop-proof/native/update.sh) and the install proof
-// (tests/install-screen-proof) build cyfr with this tag: a candidate has
+// The Compose proof's update cases (tests/compose-proof), the update proof
+// (tests/update-proof) and the install proof (tests/install-screen-proof)
+// build cyfr with this tag: a candidate has
 // no release on GitHub, so `cyfr update` reads each release's manifest,
 // scaffold and app installer, and the first run (`cyfr up`) its release's scaffold, from
 // a folder fixed at the build, never from the network. The release refuses every binary built

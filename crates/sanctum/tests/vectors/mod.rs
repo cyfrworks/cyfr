@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The carried vectors of what one end of a sign-in alone reads, and of the
+//! The vectors of what one end of a sign-in alone reads, and of the
 //! catalog's own form of a device's unlock: every section and every case, or
 //! the reason a home reads none.
 

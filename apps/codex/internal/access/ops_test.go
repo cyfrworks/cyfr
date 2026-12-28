@@ -138,7 +138,7 @@ func TestStopUnderAnIncoherentEnvStopsEveryAccessService(t *testing.T) {
 	if rc, err := h.e.Stop(bg, "update", false); err != nil || rc.Outcome != "ok" {
 		t.Fatalf("stop answered %+v, %v", rc, err)
 	}
-	if running := h.fake.runningServices(); slices.Contains(running, "caddy") || slices.Contains(running, cyfrService) {
+	if running := h.fake.runningServices(); slices.Contains(running, "caddy") || slices.Contains(running, CyfrService) {
 		t.Errorf("running %v after the stop", running)
 	}
 }

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The canonical Cargo.toml of a reagent (Prima.CargoToml), with which
+# The canonical Cargo.toml of a reagent (apps/locus/keeper/internal/builds), with which
 # build.sh builds the probe.
 [package]
 name = "cyfr-component"

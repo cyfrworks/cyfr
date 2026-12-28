@@ -31,7 +31,7 @@ func TestDeriveVectors(t *testing.T) {
 			continue
 		}
 		if stated, _ := statedTrust(target); (target.Hops != "" || target.CIDRs != "") && checkTrust(stated) != nil {
-			// A trust this build's CYFR cannot hold to is refused.
+			// A trust CYFR cannot hold to is refused.
 			if err == nil || err.Error() != checkTrust(stated).Error() {
 				t.Errorf("%s: %v, want the trust refused", v.Name, err)
 			}
@@ -45,7 +45,7 @@ func TestDeriveVectors(t *testing.T) {
 			t.Errorf("%s: head\n got %+v\nwant %+v", v.Name, d.Head, *v.Head)
 		}
 		if string(d.Head.Canonical()) != v.Canonical || d.Head.Digest() != v.Digest {
-			t.Errorf("%s: canonical or digest differs from Elixir's", v.Name)
+			t.Errorf("%s: canonical or digest differs from the vector's", v.Name)
 		}
 		if !reflect.DeepEqual(d.Assignments, v.Assignments) {
 			t.Errorf("%s: assignments %v, want %v", v.Name, d.Assignments, v.Assignments)

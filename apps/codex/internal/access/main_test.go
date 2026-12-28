@@ -15,6 +15,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/cyfr/codex/internal/repotest"
 )
 
 // The test binary's other roles, chosen before the tests run: the
@@ -51,26 +53,17 @@ type testHome struct {
 	unlock func()
 }
 
-func repoFile(t testing.TB, name string) []byte {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return data
-}
-
 func newHome(t *testing.T) *testHome {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "home")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(dir, "docker-compose.yml"), shippedStack(t))
+	writeFile(t, filepath.Join(dir, "docker-compose.yml"), repotest.Stack(t))
 	writeFile(t, filepath.Join(dir, ".env"), shippedEnv(t))
 	// The container profile the scaffold lays down beside the compose file,
 	// which the tailnet join's container runs under.
-	writeFile(t, filepath.Join(dir, "container.seccomp.json"), repoFile(t, "apps/locus/keeper/seccomp/container.json"))
+	writeFile(t, filepath.Join(dir, "container.seccomp.json"), repotest.File(t, "apps/locus/keeper/seccomp/container.json"))
 	clock := newFakeClock()
 	h := &testHome{t: t, dir: dir, clock: clock, fake: newFakeDocker(dir, clock)}
 	h.open()
