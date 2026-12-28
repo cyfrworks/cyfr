@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// An account's log in the browser, `cyfr-identity/v2`: Prima.Identity's
-// composition, hashing and walk, held to tests/fixtures/identity.json. The
+// An account's log in the browser, `cyfr-identity/v2`: its
+// composition, hashing and walk, held as Prima's are to contracts/vectors/identity.json. The
 // pages compose and sign the entries they append, and walk the log they
 // read to the state they act on (the head and seq a next entry names, the
 // keys and recovery set it may name), so they never act on a log that
 // does not verify from its genesis. Which signer each kind takes, and
-// every refusal, are the Elixir module's.
+// every refusal, are Prima's (crates/prima/src/identity).
 
 import {
   Refusal,
@@ -259,7 +259,7 @@ async function applied(map, state) {
   }
 }
 
-// Read a signed entry's map in Prima.Identity.Entry's order: size,
+// Read a signed entry's map in Prima's order: size,
 // protocol, kind, exact fields, then each field. Resolves to the map and
 // its decoded signature (the Ed25519 bytes, or an assertion's bytes).
 async function read(map) {

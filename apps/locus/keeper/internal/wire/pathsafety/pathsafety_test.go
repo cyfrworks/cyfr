@@ -34,7 +34,7 @@ func refusalOf(c pathCase) Refusal {
 }
 
 // Every path is safe or refused as Prima.PathSafety refuses it, by
-// tests/fixtures/locus_builds.json.
+// contracts/vectors/locus_builds.json.
 func TestEveryPathIsRefusedAsPrimaRefusesIt(t *testing.T) {
 	for _, c := range paths(t) {
 		if got, want := RelativePath(c.Path), refusalOf(c); got != want {

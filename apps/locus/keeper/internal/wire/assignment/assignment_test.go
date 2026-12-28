@@ -14,7 +14,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
 )
 
-// authSections are the sections of tests/fixtures/worker_auth.json this test reads.
+// authSections are the sections of contracts/vectors/worker_auth.json this test reads.
 type authSections struct {
 	Assignment struct {
 		Token string `json:"token"`

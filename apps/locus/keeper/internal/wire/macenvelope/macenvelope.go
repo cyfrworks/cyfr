@@ -5,7 +5,7 @@
 // parties sharing a 32-byte root secret use to sign messages and seal
 // values to each other, which package workerauth and the pool wire
 // (package locuspool) are built on. Prima's module is the one definition;
-// the vector files under tests/fixtures hold this package to it.
+// the vector files under contracts/vectors hold this package to it.
 //
 //   - A key is HMAC-SHA256 of the root over a label (Derive); a key
 //     derived over field values too is CYFR's, which holds the root.
@@ -110,7 +110,7 @@ func (Key) MarshalJSON() ([]byte, error) { return nil, errUnwritten }
 // answers it; the zero Key appends nothing. It is the one way a key's bytes
 // leave this package: a worker service writes an attempt's opened keys so
 // into the assign that hands its runner the attempt
-// (tests/fixtures/runner_control.json).
+// (contracts/vectors/runner_control.json).
 func (k Key) AppendHex(dst []byte) []byte {
 	if k.Zero() {
 		return dst

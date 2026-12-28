@@ -6,7 +6,7 @@
 // URL read as Elixir's URI.parse/1 reads it, the egress domain match,
 // the header rules a request is held to, the Host header a pinned request
 // carries, and the args of an attached request it posts for its runner.
-// Prima's modules are the one definition; tests/fixtures/host_api.json
+// Prima's modules are the one definition; contracts/vectors/host_api.json
 // and runner_relay.json hold this package to them.
 package network
 

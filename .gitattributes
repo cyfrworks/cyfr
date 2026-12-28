@@ -1,3 +1,3 @@
 # A seed tincture's dist/ is its shipped build output: generated, excluded
 # from language stats and from whitespace checks.
-seed/components/tinctures/**/dist/** linguist-generated=true -whitespace
+seed/entries/local/t/**/dist/** linguist-generated=true -whitespace

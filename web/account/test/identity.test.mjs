@@ -5,7 +5,7 @@ import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {describe, test} from "node:test"
 
-import {b64, fromHex, isDirectoryUrl, isHome, unb64} from "../../account/encoding.js"
+import {b64, fromHex, isDirectoryUrl, isHome, unb64} from "../src/encoding.js"
 import {
   ed25519Key,
   hash,
@@ -16,10 +16,10 @@ import {
   signWith,
   userId,
   walk
-} from "../../account/identity.js"
-import {verifyAssertion} from "../../account/webauthn.js"
+} from "../src/identity.js"
+import {verifyAssertion} from "../src/webauthn.js"
 
-const vectors = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/identity.json", import.meta.url), "utf8"))
+const vectors = JSON.parse(readFileSync(new URL("../../../contracts/vectors/identity.json", import.meta.url), "utf8"))
 
 describe("identity.json", () => {
   test("derives each Ed25519 key from its seed and each kid from its public key", async () => {
@@ -122,7 +122,7 @@ describe("identity.json", () => {
 })
 
 describe("addresses.json", () => {
-  const addresses = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/addresses.json", import.meta.url), "utf8")).addresses
+  const addresses = JSON.parse(readFileSync(new URL("../../../contracts/vectors/addresses.json", import.meta.url), "utf8")).addresses
 
   test("an address has the one grammar every side reads", () => {
     assert.ok(addresses.length > 0)

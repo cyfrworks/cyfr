@@ -877,7 +877,7 @@ func TestTheListIsWhatAnOperatorMaySee(t *testing.T) {
 	})
 }
 
-// barrier is tests/fixtures/restore_barrier.json, which every side that
+// barrier is contracts/vectors/restore_barrier.json, which every side that
 // spells any of a restore is held to.
 type barrier struct {
 	Name           string `json:"name"`
@@ -894,7 +894,7 @@ type barrier struct {
 }
 
 func TestADeclaredRestoreIsReadAndWrittenAsItIsPinned(t *testing.T) {
-	text, err := os.ReadFile(filepath.Join("..", "..", "..", "tests", "fixtures", "restore_barrier.json"))
+	text, err := os.ReadFile(filepath.Join("..", "..", "..", "contracts", "vectors", "restore_barrier.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -150,10 +150,10 @@ printf '%s\n' "$line" > "$HOME/typed"
 `
 
 // programLogins are what the five programs' own logins write
-// (tests/fixtures/program_logins.json).
+// (contracts/vectors/program_logins.json).
 func programLogins(t *testing.T) map[string]string {
 	t.Helper()
-	raw, err := os.ReadFile("../../../../../tests/fixtures/program_logins.json")
+	raw, err := os.ReadFile("../../../../../contracts/vectors/program_logins.json")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,7 +14,7 @@
 // (program). On a terminal it runs that command in its place, so the person
 // signs in to Claude Code on the same row. Otherwise its one host, Opus.Brain,
 // speaks the brain wire to it over the `run` session's standard input and
-// output (tests/fixtures/brain_wire.json, its "comment"; internal/brainwire
+// output (contracts/vectors/brain_wire.json, its "comment"; internal/brainwire
 // serves it, as it does for every brain driver).
 //
 // Its sessions are Anthropic's TypeScript Agent SDK's, whose calls a bridge

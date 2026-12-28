@@ -30,8 +30,8 @@ mod pressed;
 mod program;
 #[path = "aqua/seed.rs"]
 mod seed;
-#[path = "aqua/seed_v2.rs"]
-mod seed_v2;
+#[path = "aqua/told.rs"]
+mod told;
 #[path = "aqua/turns.rs"]
 mod turns;
 #[path = "aqua/waiting.rs"]

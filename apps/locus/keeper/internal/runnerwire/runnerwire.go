@@ -8,7 +8,7 @@
 // (Channel) carries length-prefixed JSON frames on its descriptor 4,
 // numbered in each direction, and keeps one side's view of the calls
 // unanswered, the fetches open and each fetch's credit. Prima's modules
-// are the one definition, and tests/fixtures/runner_control.json and
+// are the one definition, and contracts/vectors/runner_control.json and
 // runner_relay.json hold this package to them.
 //
 // Every refusal is a *Refusal: its reason as the vectors spell it and,

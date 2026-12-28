@@ -214,7 +214,6 @@ fn the_release_s_soul_rules_and_every_scroll_file_are_read() {
     assert_eq!(
         scrolls,
         [
-            "artisan",
             "avatars",
             "browser",
             "builder",

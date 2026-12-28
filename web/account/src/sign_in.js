@@ -2,8 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 // The request a CYFR sends to /account/sign and the answer the page sends
-// back, `cyfr-sign-in/v1`, Prima.SignIn's in the browser, held to
-// tests/fixtures/sign_in.json. The page reads the request out of its
+// back, `cyfr-sign-in/v1`, in the browser, held to
+// contracts/vectors/sign_in.json. The page reads the request out of its
 // fragment, refuses one that is malformed or past its expiry, signs its
 // digest with the passkey the person picks, and puts the answer in the
 // fragment of the request's `return`. A browser holding no passkey of the
@@ -27,7 +27,7 @@ const OPTIONAL = {sign_in: [], confirm: ["record", "title"], registry: []}
 const MAX_TITLE_BYTES = 255
 
 /**
- * Read a request from its JSON map in Prima.SignIn.decode's order.
+ * Read a request from its JSON map in Prima's order (crates/prima/src/identity/sign_in.rs).
  * Resolves nothing: returns the map, or throws its `Refusal`.
  */
 export function readRequest(map) {
@@ -82,7 +82,7 @@ export async function named(request) {
   return {what: [request.title, ...named].join(" "), facts}
 }
 
-// A preview's facts (Prima.Confirmation.Preview): where the change was asked
+// A preview's facts (crates/prima/src/confirm.rs): where the change was asked
 // (the athanor's name isolated, so no character of it reorders the address
 // after it), then each detail by the labels the preview carries and in their order, or
 // by its own name in a record stored without labels. Null for a preview

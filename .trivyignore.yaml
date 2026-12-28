@@ -9,8 +9,9 @@
 # owner, without a date, without paths or past its date. An owner lifts the
 # entry or renews it with a new date and the reason it still holds.
 #
-# vulnerabilities: read by every image scan, the three in
-# .github/workflows/test.yml, which run on every push, and the one in
+# vulnerabilities: read by every image scan, those of
+# .github/workflows/suites.yml, which run for each change of what an image is
+# built from and on every push to main, and the one in
 # .github/workflows/release.yml, which runs before an image is published.
 # Every other fixable HIGH or CRITICAL still fails those jobs.
 #
@@ -43,17 +44,6 @@
 # runs the package itself) that is the reach the code has too. The
 # entries below accept that reach for an archive whose code does not
 # run, until the image's npm bundles a tar that carries the fixes.
-#
-# Several live in the cosign binary the server image carries to verify a
-# component's signature (scripts/cosign.sh installs the release binary by
-# its published checksum). cosign v3.1.7, the newest v3 release on 2026-12-21,
-# is built with Go 1.27.3, and no v3 release is built with Go 1.27.5 yet,
-# which carries the fixes. Building cosign in the image would ship a binary
-# that is no longer the one sigstore published and signed. The server runs
-# cosign only to verify, each run a process of its own under a deadline that
-# serves nothing, and a verification that does not answer refuses the
-# component. The server is exposed to two, in its reading of a host name and
-# its decoding of JSON: their entries say how far.
 #
 # misconfigurations: read by the repository's misconfiguration scan in
 # .github/workflows/security.yml, which fails on every other HIGH or
@@ -242,97 +232,17 @@ vulnerabilities:
       - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
     statement: npm's bundled tar; no npm release bundles tar 7.5.24.
 
-  # Go 1.27.3's standard library inside cosign v3.1.7: an HTTP/1 server
-  # that exceeds a MaxBytesReader limit can be made to hold its connection,
-  # fixed at Go 1.27.4 and 1.26.11. cosign runs here as a client that
-  # verifies a signature and serves no HTTP. Lift by moving
-  # scripts/cosign.sh to the first cosign release built with Go 1.27.4 or
-  # later.
-  - id: CVE-2026-97054
-    # owner: @moonmoon69
-    expired_at: 2027-01-15
-    paths:
-      - "usr/local/bin/cosign"
-    statement: the release cosign binary's Go standard library; no cosign release is built with the fix.
-
-  # Go 1.27.3's standard library inside cosign v3.1.7, whose
-  # golang.org/x/net 0.64.0 carries the fix: a host name of any length
-  # converted to ASCII costs processor time. The server is exposed: cosign
-  # verify follows the redirects of the registry a pull names, which can
-  # name such a host. Each verification is a process of its own that
-  # Compendium.Cosign ends at 30 seconds. Lift by moving scripts/cosign.sh
-  # to the first v3 cosign release built with Go 1.27.5 or later, as the
-  # four after it. The user accepted the five on 2026-12-16, a new cosign
-  # release looked for every week.
-  - id: CVE-2026-97044
-    # owner: @moonmoon69
-    expired_at: 2027-01-15
-    paths:
-      - "usr/local/bin/cosign"
-    statement: the release cosign binary's Go standard library; no cosign v3 release is built with the fix; the exposure is accepted.
-
-  # The same binary: an HTTP server or a reverse proxy given very many
-  # trailers (97047), and a server's reading of a form or a multipart body
-  # (97048, 97049). cosign verify serves no HTTP, forwards nothing and reads
-  # no form.
-  - id: CVE-2026-97047
-    # owner: @moonmoon69
-    expired_at: 2027-01-15
-    paths:
-      - "usr/local/bin/cosign"
-    statement: the release cosign binary's Go standard library; no cosign v3 release is built with the fix.
-  - id: CVE-2026-97048
-    # owner: @moonmoon69
-    expired_at: 2027-01-15
-    paths:
-      - "usr/local/bin/cosign"
-    statement: the release cosign binary's Go standard library; no cosign v3 release is built with the fix.
-  - id: CVE-2026-97049
-    # owner: @moonmoon69
-    expired_at: 2027-01-15
-    paths:
-      - "usr/local/bin/cosign"
-    statement: the release cosign binary's Go standard library; no cosign v3 release is built with the fix.
-
-  # The same binary: a client behind an https:// proxy that asks a host
-  # first without and then with TLS sends the second request to that proxy
-  # readable. It takes an operator who sets such a proxy for the server, and
-  # what that proxy could read is a pull's public manifest and signature.
-  - id: CVE-2026-97053
-    # owner: @moonmoon69
-    expired_at: 2027-01-15
-    paths:
-      - "usr/local/bin/cosign"
-    statement: the release cosign binary's Go standard library; no cosign v3 release is built with the fix.
-
-  # The same binary's encoding/json: crafted JSON makes its decoder build very
-  # many error values, so it takes memory and processor time out of proportion
-  # to what was sent (GO-2026-7038). The server is exposed: cosign verify
-  # decodes JSON from the registry a pull names. Each verification is a process
-  # of its own that Compendium.Cosign ends at 30 seconds, which bounds the time
-  # and not the memory. It goes with the five before it, under the user's word
-  # on cosign of 2026-12-16.
-  - id: CVE-2026-97050
-    # owner: @moonmoon69
-    expired_at: 2027-01-15
-    paths:
-      - "usr/local/bin/cosign"
-    statement: the release cosign binary's Go standard library; no cosign v3 release is built with the fix; the exposure is accepted.
-
 misconfigurations:
-  # No USER line: both images start as root on purpose. The server's
-  # entrypoint re-chowns bind-mounted data and then drops to `app` with
-  # setpriv (docker-entrypoint.sh). cyfr-locus stays root holding only
-  # SETUID, SETGID and KILL to give every build, backend and runner a pooled
-  # uid of its own (Dockerfile.locus). A USER line would break both. Review
-  # by the date; lift if either image stops needing root at start.
+  # No USER line: the image starts as root on purpose. cyfr-locus stays root
+  # holding only SETUID, SETGID and KILL to give every build, backend and
+  # runner a pooled uid of its own. A USER line would break it. Review by the
+  # date; lift if it stops needing root at start.
   - id: DS-0002
     # owner: @moonmoon69
     expired_at: 2027-04-15
     paths:
-      - "Dockerfile"
       - "Dockerfile.locus"
-    statement: the image starts as root to drop privileges itself; see the comment above.
+    statement: cyfr-locus gives each spawn a uid of its own; see the comment above.
 
   # USER 0:0: the hosting machine's image starts cyfr-hostd as root on
   # purpose. It starts each home's cyfrd and cyfr-teller under OS users of
@@ -343,17 +253,15 @@ misconfigurations:
     # owner: @moonmoon69
     expired_at: 2027-04-15
     paths:
-      - "scripts/v2/release/enterprise.Dockerfile"
+      - "scripts/release/enterprise.Dockerfile"
     statement: cyfr-hostd starts each home's cyfrd and cyfr-teller under per-home OS users; see the comment above.
 
-  # apt-get install without --no-install-recommends, in the builder and
-  # runner stages of both images. Lift by adding the flag to those
-  # `apt-get install` lines and checking that the images still build and
-  # pass their suites.
+  # apt-get install without --no-install-recommends, in stages of the image.
+  # Lift by adding the flag to those `apt-get install` lines and checking that
+  # the image still builds and passes its suites.
   - id: DS-0029
     # owner: @moonmoon69
     expired_at: 2027-01-15
     paths:
-      - "Dockerfile"
       - "Dockerfile.locus"
     statement: recommended packages are still installed; lift by adding --no-install-recommends.

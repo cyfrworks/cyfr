@@ -9,13 +9,13 @@
 //! members in that order. An answer is `{"v": 4, "ok": value}` and
 //! nothing else, or `{"v": 4, "error": <name>, ...}` with a string name
 //! and no `ok`; anything else, at another version included, is no answer
-//! (`read_answer`). `tests/fixtures/host_api.json` holds both.
+//! (`read_answer`). `contracts/vectors/host_api.json` holds both.
 //!
 //! JSON a peer sends is read as Prima's reader reads it (`parse`): a
 //! member given twice is its first, an integer of at most
 //! `MAX_INTEGER_CHARS` characters is an integer and kept whole, and a
 //! longer integer or a number past a double's range is no JSON
-//! (`tests/fixtures/wire_json.json`). A guest's JSON bound for CYFR (its
+//! (`contracts/vectors/wire_json.json`). A guest's JSON bound for CYFR (its
 //! output, its requests) is read so too, so the runner refuses before it
 //! sends what CYFR's reader would refuse. What is read is held as `Json`,
 //! whose strings are cleared when it is dropped and whose `Debug` prints
@@ -62,7 +62,7 @@ pub const VERSION: u64 = 4;
 pub const MAX_INTEGER: u64 = 9_007_199_254_740_991;
 
 /// The most characters an integer is read with, its sign among them, as
-/// Prima's reader reads one (`tests/fixtures/wire_json.json`'s
+/// Prima's reader reads one (`contracts/vectors/wire_json.json`'s
 /// `max_integer_chars`).
 pub const MAX_INTEGER_CHARS: usize = 1024;
 

@@ -8,7 +8,7 @@
 //! finds the export (`find`), builds the arguments as Wasmtime values
 //! (`arguments`) and, after the call, writes the result back as JSON text
 //! (`result`). The JSON form of every WIT type, both ways, and the path of
-//! every refusal are `tests/fixtures/json_form.json`'s; its `comment` says
+//! every refusal are `contracts/vectors/json_form.json`'s; its `comment` says
 //! how to read it.
 //!
 //! The arguments are read straight from the call's bytes: a seed driven by
@@ -67,7 +67,7 @@ use wasmtime::component::types::{ComponentFunc, ComponentItem, Flags, OptionType
 use wasmtime::component::{Component, ComponentExportIndex, Val};
 
 /// Standard base64 as the JSON form reads a `list<u8>`
-/// (`tests/fixtures/json_form.json`): its padding required and bits past
+/// (`contracts/vectors/json_form.json`): its padding required and bits past
 /// the last byte refused, so only each byte string's canonical spelling
 /// reads. The control and relay wires' reader ignores those bits, as
 /// Prima's decoder of theirs does (`crate::wire::BASE64`).

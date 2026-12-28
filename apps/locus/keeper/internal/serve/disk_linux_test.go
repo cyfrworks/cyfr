@@ -101,7 +101,7 @@ func (k *keeper) keptState(t *testing.T) keptState {
 // readVectors reads the keeper protocol's vectors into v.
 func readVectors(t *testing.T, v any) {
 	t.Helper()
-	data, err := os.ReadFile("../../../../../tests/fixtures/keeper_protocol.json")
+	data, err := os.ReadFile("../../../../../contracts/vectors/keeper_protocol.json")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,7 +11,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
 )
 
-// hostSections are the sections of tests/fixtures/host_api.json this test reads.
+// hostSections are the sections of contracts/vectors/host_api.json this test reads.
 type hostSections struct {
 	FrameCases struct {
 		MaxFrameBytes int `json:"max_frame_bytes"`

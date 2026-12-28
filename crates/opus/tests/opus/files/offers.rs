@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Offering files, and taking them. The cases of
-//! `apps/arca/test/arca/file_offers_test.exs` that V2 has are named beside
-//! what holds them here.
+//! Offering files, and taking them. What each test holds is said in quotes
+//! above it.
 
 use arca::Lane;
 use arca::testkit;
@@ -13,7 +12,7 @@ use super::*;
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
 
-/// V1: "copies each file into the sender's snapshot, under the sender's cap,
+/// "copies each file into the sender's snapshot, under the sender's cap,
 /// until it ends", "an offer's files land together in one folder the offer
 /// names".
 #[tokio::test]
@@ -77,7 +76,7 @@ async fn a_file_reaches_another_by_an_offer_they_accept_and_as_it_was_offered() 
     assert_eq!(home.opus.next_wake().await, Ok(None));
 }
 
-/// V1: "an offer to a person the sender shares no athanor with is refused",
+/// "an offer to a person the sender shares no athanor with is refused",
 /// "an offer to an id no person of this CYFR holds", "an offer to a person
 /// the sender shares only an active shared thread with", "an offer from an
 /// athanor archived since" and "a path outside data/, a file over max_write
@@ -163,7 +162,7 @@ async fn two_who_offer_the_same_bytes_each_pay_and_one_who_takes_them_back_is_pa
     assert_eq!(landed, BTreeMap::from([expected]));
 }
 
-/// V1: "usage at 60 of 100 and a 20-byte file: custody to 80, publication to
+/// "usage at 60 of 100 and a 20-byte file: custody to 80, publication to
 /// 100, release to 80" and "usage at 70 of 100 and a 20-byte file is refused
 /// at acceptance; nothing is copied". The copy and the file are there at
 /// once for a while, and both are asked for before the first.
@@ -202,7 +201,7 @@ async fn there_has_to_be_room_for_a_file_twice_before_it_is_accepted() {
     assert_eq!(home.used(home.sender).await, 20);
 }
 
-/// V1: "another person, an ended offer and a folder outside data/ are
+/// "another person, an ended offer and a folder outside data/ are
 /// refused, nothing staged", "a withdrawal after acceptance is refused and
 /// the copy stands" and "only the sender withdraws and only the recipient
 /// declines".
@@ -282,7 +281,7 @@ async fn an_offer_is_ended_by_whoever_may_and_once() {
     );
 }
 
-/// V1: "an offer past its expiry is not accepted" and "an expired offer's
+/// "an offer past its expiry is not accepted" and "an expired offer's
 /// snapshot is released once", which is its retention's case too.
 #[tokio::test]
 async fn an_offer_whose_time_came_has_ended_before_anything_ends_it() {
@@ -338,7 +337,7 @@ async fn an_offer_asked_for_twice_under_its_key_is_one() {
     assert_eq!(seen[0]["offer"], theirs["offered"]["offer"]);
 }
 
-/// V1: "a long filename is accepted and published" and "a long filename in a
+/// "a long filename is accepted and published" and "a long filename in a
 /// long folder completes at the path it records".
 #[tokio::test]
 async fn a_long_name_lands_and_one_that_would_be_too_long_is_refused_before_it_is_taken() {

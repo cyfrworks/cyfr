@@ -373,7 +373,7 @@ fn sentence(error: &Error) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// The JSON form (tests/fixtures/json_form.json): the script's answer and
+// The JSON form (contracts/vectors/json_form.json): the script's answer and
 // decline are read in it, and the request and CYFR's errors written in it.
 // ---------------------------------------------------------------------------
 

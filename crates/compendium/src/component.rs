@@ -92,7 +92,7 @@ const TOO_LARGE: Refusal = Refusal::new(
 
 /// The features no reagent may use, by wasmparser's names: each one its
 /// defaults admit and the runner's engine does not turn on
-/// (`tests/fixtures/reagent_features.json`).
+/// (`contracts/vectors/reagent_features.json`).
 const REFUSED: [(&str, WasmFeatures); 13] = [
     ("cm-async-stackful", WasmFeatures::CM_ASYNC_STACKFUL),
     (

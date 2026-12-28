@@ -24,7 +24,7 @@ import (
 
 const vectorFile = "locus_builds.json"
 
-// vectors is the part of tests/fixtures/locus_builds.json the builds
+// vectors is the part of contracts/vectors/locus_builds.json the builds
 // service's side reads. listener, counted and invalid_lines are read by
 // the listener's and the client's tests, and log's cases by the log's.
 type vectors struct {

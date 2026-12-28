@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 // The encodings every shape the account pages read or write shares, the
-// browser's copy of Prima.Identity.Encoding: JCS bytes, unpadded base64url
+// browser's copy of Prima's (crates/prima): JCS bytes, unpadded base64url
 // in its one spelling, digests, identifiers, origins and directory URLs,
 // and exact field sets. A refusal is thrown as a `Refusal` carrying the
 // reason and, where the shape names one, the field; each reader catches

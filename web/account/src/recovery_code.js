@@ -5,10 +5,8 @@
 // Crockford base32 symbols in 14 groups of 8, spelling the 32-byte digest
 // of their identifier, their 32-byte recovery secret and a 6-byte check,
 // the first 6 bytes of SHA-256 over "cyfr-recovery-code/v1", a zero byte,
-// the digest and the secret. The encoder and reader beside
-// Prima.RecoveryCode, held to the same tests/fixtures/recovery_code.json;
-// the reading steps are the module documentation's there. The page that
-// draws a secret composes its code here; nothing else ever does.
+// the digest and the secret. The encoder and reader,
+// held to contracts/vectors/recovery_code.json. The page that draws a secret composes its code here; nothing else ever does.
 
 import {b64url} from "./base64url.js"
 

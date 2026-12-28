@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from apps/cyfr/assets/account by `mix esbuild account`.
+// Built from web/account/src by web/account/build.mjs.
 (() => {
-  // account/sw.js
+  // sw.js
   var CACHE = "cyfr-account-v1";
   var FILES = ["new", "sign", "add", "recover", "devices", "account.js", "account.css"];
   var NETWORK_MS = 3e3;

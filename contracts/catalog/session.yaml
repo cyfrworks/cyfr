@@ -66,7 +66,7 @@ operations:
       required: [proof]
       properties:
         # The lock the device signed when it unlocked the session, as
-        # `cyfr-device-proof/v1` writes one (tests/fixtures/device_unlock.json).
+        # `cyfr-device-proof/v1` writes one (contracts/vectors/device_unlock.json).
         proof: { x-document: { maxBytes: 4096 } }
     answers:
       locked: { type: object, additionalProperties: false, properties: {} }
@@ -77,7 +77,7 @@ operations:
   # is given a challenge, which names the session to be. With the proof of
   # that challenge it is given a ticket, which its browser posts once for the
   # session's cookie. Both are `cyfr-device-proof/v1`'s
-  # (tests/fixtures/device_unlock.json).
+  # (contracts/vectors/device_unlock.json).
   session.unlock:
     summary: Open a session in the browser beside a device of yours.
     effect: write

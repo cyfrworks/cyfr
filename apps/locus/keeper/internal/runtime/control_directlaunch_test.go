@@ -24,7 +24,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
-// controlVector is tests/fixtures/locus_test_control.json, the control's
+// controlVector is contracts/vectors/locus_test_control.json, the control's
 // one definition.
 type controlVector struct {
 	Prefix  string   `json:"prefix"`

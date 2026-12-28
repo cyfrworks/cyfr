@@ -4,7 +4,7 @@
 ;; A reagent whose `compute` answers its input's length in nines: for an
 ;; input of N bytes, the JSON integer of N digits 99…9. It lets a test hand
 ;; the engine a guest output whose integer is exactly as long as CYFR's
-;; reader reads one (`tests/fixtures/wire_json.json`'s `max_integer_chars`),
+;; reader reads one (`contracts/vectors/wire_json.json`'s `max_integer_chars`),
 ;; and one character longer. A component text, built by `build.sh`
 ;; (README.md).
 (component

@@ -5,12 +5,9 @@
 // service worker, five pages and a stylesheet, which an account service serves
 // at /account/*. A home serves none of them.
 //
-// There is one source of them, apps/cyfr/assets/account, and `mix esbuild
-// account` builds the same bytes of it into apps/cyfr/priv/static/account.
-//
 //   node build.mjs           writes dist/
-//   node build.mjs --check   writes nothing, and fails where dist/ or that
-//                            other build is not what the source builds to
+//   node build.mjs --check   writes nothing, and fails where dist/ is not what
+//                            src/ builds to
 
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -19,23 +16,22 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
-const ASSETS = at("../../apps/cyfr/assets");
+const SRC = at("src");
 const DIST = at("dist");
-const OTHER = at("../../apps/cyfr/priv/static/account");
 
 const BANNER = `// SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from apps/cyfr/assets/account by \`mix esbuild account\`.`;
+// Built from web/account/src by web/account/build.mjs.`;
 
 /** What the source builds to: each file's bytes, by its name. */
 const built = async () => {
   const { outputFiles } = await build({
-    absWorkingDir: ASSETS,
+    absWorkingDir: SRC,
     entryPoints: [
-      { in: "account/main.js", out: "account" },
-      { in: "account/sw.js", out: "sw" },
-      ...["new", "sign", "add", "recover", "devices"].map((page) => `account/${page}.html`),
-      "account/account.css",
+      { in: "main.js", out: "account" },
+      { in: "sw.js", out: "sw" },
+      ...["new", "sign", "add", "recover", "devices"].map((page) => `${page}.html`),
+      "account.css",
     ],
     bundle: true,
     format: "iife",
@@ -49,22 +45,22 @@ const built = async () => {
   return new Map(outputFiles.map(({ path, contents }) => [basename(path), Buffer.from(contents)]));
 };
 
-/** What of `folder` is not `files`: one that differs, is not there, or is no file of the build. */
-const astray = async (folder, files) => {
-  const held = await readdir(folder).catch(() => []);
+/** What of dist/ is not `files`: one that differs, is not there, or is no file of the build. */
+const astray = async (files) => {
+  const held = await readdir(DIST).catch(() => []);
   const differs = async (name) => {
     if (!files.has(name) || !held.includes(name)) return true;
-    return !files.get(name).equals(await readFile(join(folder, name)));
+    return !files.get(name).equals(await readFile(join(DIST, name)));
   };
   const names = [...new Set([...held, ...files.keys()])].sort();
   const found = await Promise.all(names.map(differs));
-  return names.filter((_, nth) => found[nth]).map((name) => join(folder, name));
+  return names.filter((_, nth) => found[nth]).map((name) => join(DIST, name));
 };
 
 const files = await built();
 if (process.argv.includes("--check")) {
-  const wrong = [...(await astray(DIST, files)), ...(await astray(OTHER, files))];
-  for (const path of wrong) console.error(`not what apps/cyfr/assets/account builds to: ${path}`);
+  const wrong = await astray(files);
+  for (const path of wrong) console.error(`not what web/account/src builds to: ${path}`);
   if (wrong.length > 0) process.exitCode = 1;
 } else {
   await rm(DIST, { recursive: true, force: true });

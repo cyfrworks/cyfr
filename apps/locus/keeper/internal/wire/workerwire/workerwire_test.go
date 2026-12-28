@@ -16,7 +16,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerapi"
 )
 
-// vectors is the part of tests/fixtures/worker_api.json that holds
+// vectors is the part of contracts/vectors/worker_api.json that holds
 // Prima.WorkerWire at a function's boundary.
 type vectors struct {
 	Version           int               `json:"version"`

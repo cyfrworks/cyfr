@@ -14,11 +14,11 @@ it returns. `wit/deps/cyfr-host/host.wit` is a copy of the repository's
 `wit/host.wit`. Each `.wat` says what it does. The validator's own
 defaults leave the features of `stackful_lift`, `async_cancel`,
 `error_context`, `thread_index` and `legacy_try` off, so the check answers
-each of them as invalid WebAssembly rather than as a refused feature's
-(`tests/fixtures/reagent_features.json`, which `Prima.ReagentFeaturesTest`
-plays). The tests that run them are the runner crate's
-(`apps/locus/runner/tests/`); `Cyfr.MemoryBoundTest` and
-`Compendium.ReagentFeaturesAdmissionTest` in CYFR's.
+each of them as invalid WebAssembly rather than as a refused feature's.
+`contracts/vectors/reagent_features.json` says what each is answered, and is
+held to by both who check: the runner as it compiles a reagent, and
+Compendium as it takes one in (`crates/compendium/src/component.rs`). The
+tests that run them are the runner crate's (`apps/locus/runner/tests/`).
 
 | Guest | World | Does |
 |---|---|---|
@@ -89,25 +89,25 @@ async_lift.wat             sha256:fb518c1e50f5cc2506b9f10e2496943aea37b3b5d0d382
 async_lift.wasm            sha256:c056a72598e8b9d4fc57a4684dcf2098b91b9e254e84cabf3e0baceea1fe804b
 sync_lift.wat              sha256:ad4fab183de63c9ed57b4018d80ba4bbd5451bc71b95d678145bbca6c39685dd
 sync_lift.wasm             sha256:1078f2b6a75782798348f38c5fd0ae97085c9e131c8d2aee83878db56591644f
-gc_alloc.wat               sha256:6380152385bf815e4abb2c677d754854e5d009ed7e8e6109b99030fa18fa2593
+gc_alloc.wat               sha256:ea7806b12b74bce14df26e34fe0f12f6e109ebea6e8c1e1be20c00d48b39b83f
 gc_alloc.wasm              sha256:e88335c74501986a4405b1465a067eb115e0f01717256344d3c2d7c4ced79723
-exception_throw.wat        sha256:1be9350015431cd907a981042f747c6461f3891155945227a98e9d483481a7b4
+exception_throw.wat        sha256:77e9123840a6186b0ec19a0eafc883461194bf240861f6379100f12186edd1d9
 exception_throw.wasm       sha256:8186f376f7b325121c1d1024579483defabde69e0d4e0b6e25370918c1618c4f
-externref_table.wat        sha256:1cae60016f2bc7730e5919b9552340e0847015c32768a5e7e2531dfe60d86738
+externref_table.wat        sha256:41861147b60bb0c3ddc6f96b21f90a1e5f533979aa366ac15a129fcb118f4b59
 externref_table.wasm       sha256:722fa71163008aefce436afdc4eb641a0821e6aa058c1c77e6804733219f3acd
-wide_arithmetic.wat        sha256:4a6c705672af9fa326905a562aca11955c99f03a0d1864d4cb3a39d52c5ff8f2
+wide_arithmetic.wat        sha256:d0d7948b2ca12d7a85c55b5c163a25a14925be799f22c81b66ff262dcc4d9aa3
 wide_arithmetic.wasm       sha256:6062a48809e9fedf2bfd4b8ba5192642a92e1df4e2e594a3b7a523507e2008db
 socket_probe.wat           sha256:f78dd21a4978b48031fd52a1fd5cc7b9618b55d7f2a6c09224d0bae689d1818b
 socket_probe.wasm          sha256:66ddcf8e6155e9153f85a40939fa431752e6280007ed78008b41c2f76c116c9d
-stackful_lift.wat          sha256:dea4769eb66ba0f4e2ba101ffc645790b4a531f4739df99969e63f837482225c
+stackful_lift.wat          sha256:4f40e1b6b018ae5d8e405f36e756d71b039f984a9d151248dc3819453e6c3f64
 stackful_lift.wasm         sha256:8101b9bbf622410f8a4f7f92c7efb1aeeb09c1a8c9d22145def6f12eca2bc070
-async_cancel.wat           sha256:96367b2478cbc202a80d639bf8a4766811502bfe9f99a145a53c7d467eea002c
+async_cancel.wat           sha256:94684c2d2843c798a3c8e59f141ae32451432a0b6cc9cabc9d36cf1754a7e495
 async_cancel.wasm          sha256:e6b589b8b7f3245b133e2ee9b7ac42ea7f8987e62d36225e4a9b891ba30858b9
-error_context.wat          sha256:54d6c05ad87d5229af40fd9812d39a2f2379a27eb2283d128c6d59a54a95981a
+error_context.wat          sha256:0aaec74718cda3020048e5d743fcac06f8e083aa231f43efc66fb418529bdb29
 error_context.wasm         sha256:7a7f2d9bcefc3ac45a901af43f9f92ca7ac0beff77dc12dcf2c21912b1c5933c
-thread_index.wat           sha256:c06fc398f77c86ca237a985315ff720d240e1baac705354e7ba1f570d14301ac
+thread_index.wat           sha256:fe99b387fe125f62302037fb7bbd15cccd42fa93c70064ff313babc1600611ed
 thread_index.wasm          sha256:524b8dc9e076c0a9d0acd41b956c88bdad1ed7df52de7ff0a9ebda1c454fc278
-legacy_try.wat             sha256:27063c5e8a109debce82ce8749296e399804c8c3d37d8ea3c3276f1b2dcabb67
+legacy_try.wat             sha256:fffd5773280a6ca8e9458a612ae63c8448b2761b20b48712b163555d07575987
 legacy_try.wasm            sha256:c603bd4a93426385e687291854a0a02a28bd868c4b11a5a36be0d96e922a899a
 nested_output.wat          sha256:cc3806f2e6823774853cfe9af61f88619d6ced44b14d005604eb23b123120e08
 nested_output.wasm         sha256:48993f6dedd8bf1f74eb381a085df6bccc3e3ab506f37651aaaa37aac9af48c8
@@ -123,11 +123,11 @@ many_instances.wat         sha256:2e85d1c396d8db279732f00843d1eaa078a7ac6c078ab6
 many_instances.wasm        sha256:86ed174c42b25b56ed98a0523b237237eb5c02754eed84d07790ade8647f910c
 memory_twice.wat           sha256:a085aaa5823e0528878943e9d9183321aa7cc1cc3351e7b4ef8e43c94358157d
 memory_twice.wasm          sha256:2ab2c7a0a6545378c8e590a7cfdf598941b67323a1e5893c5f9cdce294a682b1
-atomic_fence.wat           sha256:4b2df4f86094961b151c6a17f480374c2de4a842ef2b1b8d42231341f8b4269c
+atomic_fence.wat           sha256:1bea67bd0f3f4d760520ba74d809ed71f5133740891746558205f21761fd9527
 atomic_fence.wasm          sha256:753ac92b9663f77d0991af4b47428f6336250d542ff2964e721d1efd286a429d
-shared_memory.wat          sha256:e2de42c8f4c5381cc94f3889f65e409da8d93e8d3436811c38fc0a3965e97fc1
+shared_memory.wat          sha256:66ce0b0529eb7d5bb970b90b5303e8279db3565257024dc7ca73c47a7080dfde
 shared_memory.wasm         sha256:e8dd3dff9f00d7f96904737b8846fe4010a2cd792d602362e8820b9993825a86
-big_integer.wat            sha256:0cd20e8085d0214bb7e36a42957afa20ceee4b66d87019057063e1eb06fa0e83
+big_integer.wat            sha256:9dfa0db1e51f55466055c64dc5a5f1b12747a4273e90b5cfc6d8b0c6fab7931a
 big_integer.wasm           sha256:2f373e1c5403333f509f6f0f3f626242366efbc489f88bd7199b21ee93ed0011
 unused_module.wat          sha256:4fd2c995c129069925a9fef48adc00ee1ece5c1f530b60185d5d3ef8c71a723e
 unused_module.wasm         sha256:d648171ed35d6b3430659d0a5f1ba89903926059e85939928fa9c47e0f99d192

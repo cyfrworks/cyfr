@@ -1,5 +1,5 @@
 {
-  "comment": "Prima.Instance.Wire's vectors (apps/prima/lib/prima/instance/wire.ex): the ids the BEAM sends Locus, each naming its CYFR. encode and encode_home decode back to their instance and local id and are taken by every Locus reader (the keeper's athanor check and home.ValidID, the runner's assignment id check); over_bound and home_over_bound are refused by every reader; decode_refused and decode_home_refused are refused by Prima alone, since Locus learns of no CYFR. assignments: one_cyfr's ids decode to one CYFR; two_cyfrs names two and is refused by Prima, while Locus takes each id as text.",
+  "comment": "The vectors of an instance's wire (crates/prima): the ids a home sends Locus, each naming its CYFR. encode and encode_home decode back to their instance and local id and are taken by every Locus reader (the keeper's athanor check and home.ValidID, the runner's assignment id check); over_bound and home_over_bound are refused by every reader; decode_refused and decode_home_refused are refused by Prima alone, since Locus learns of no CYFR. assignments: one_cyfr's ids decode to one CYFR; two_cyfrs names two and is refused by Prima, while Locus takes each id as text.",
   "instances": [
     "abcdefghijklmnop",
     "qrstuvwxyz234567"

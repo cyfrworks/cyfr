@@ -4,12 +4,10 @@
 //! What `contracts/` holds, held to itself: the catalog's examples through
 //! every surface of a home, who may call each by the tables of authority,
 //! the frames of `/sync`, what is generated in each language, and the
-//! vectors carried from where they are.
+//! vectors with who reads each.
 
 #[path = "contracts/authority.rs"]
 mod authority;
-#[path = "contracts/carried.rs"]
-mod carried;
 #[path = "contracts/conformance.rs"]
 mod conformance;
 #[path = "contracts/digest.rs"]
@@ -26,3 +24,5 @@ mod suite;
 mod support;
 #[path = "contracts/sync_wire.rs"]
 mod sync_wire;
+#[path = "contracts/wires.rs"]
+mod wires;

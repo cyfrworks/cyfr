@@ -111,7 +111,7 @@ type vector struct {
 
 func loadWireVectors(t *testing.T) wireVectors {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "tests", "fixtures", "brain_wire.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "contracts", "vectors", "brain_wire.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

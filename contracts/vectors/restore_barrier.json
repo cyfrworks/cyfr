@@ -1,8 +1,7 @@
 {
   "barred_exit": 78,
-  "comment": "The restore's bar and its declaration, one definition for every side that spells them. `cyfr restore` (apps/codex/cmd/restore.go) sets `name` in the project's .env, which the cyfr service takes as its environment (env_file), from before the first part of a snapshot lands until the restore is declared, and sets it empty in the one-off container of each offline eval it runs; docker-entrypoint.sh refuses to run anything while it is non-empty, exiting `barred_exit`; the server's settings roster declares it as a name the CLI and the entrypoint own (Cyfr.Platform.Settings.Roster.foreign/0), so a boot whose environment carries it empty is not refused. `declare_expr` is the `bin/cyfr eval` expression that declares the restore in every CYFR the machine holds (Cyfr.Release.mark_restore/0), which prints, in the order it marks them, one line `declared_prefix<CYFR id>:<restore id>` right after each mark, each id matching `id_pattern` and the CYFR ids distinct, then one line `count_prefix<n>`, n the number of those lines (0 for a machine that holds none). Other lines may lie among them. `outputs` are eval outputs as `cyfr restore` reads them: each `accepted` one declares `declared` ([CYFR id, restore id] pairs, in order); each `refused` one is an undeclared restore, which keeps the bar. apps/codex/cmd/restore_test.go, apps/cyfr/test/cyfr/release_test.exs, apps/cyfr/test/cyfr/platform_settings_roster_test.exs, tests/compose-proof/run.sh --case restore (on the built image) and tests/pairing-proof/run.sh each hold their side to this file.",
+  "comment": "The restore's bar and its declaration, one definition for every side that spells them. `cyfr restore` (apps/codex/cmd/restore.go) sets `name` in the project's .env, which docker-compose.yml gives the cyfrd service, from before the first part of a snapshot lands until the restore is declared, and sets it empty in the one-off container it declares it in; `cyfrd serve` opens no home while it is not empty and exits `barred_exit`. `cyfrd admin restore-declare` declares the restore in the home there, and `cyfr-hostd node unbar` in each home it is given: what either prints is, in the order they are declared, one line `declared_prefix<CYFR id>:<restore id>` right after each, each id matching `id_pattern` and the CYFR ids distinct, then one line `count_prefix<n>`, n the number of those lines (0 where there is none). Other lines may lie among them. `outputs` are outputs as they are read: each `accepted` one declares `declared` ([CYFR id, restore id] pairs, in order); each `refused` one is an undeclared restore, which keeps the bar. crates/cyfrd, apps/codex, enterprise and tests/compose-proof/run.sh --case restore (on the built image) each hold their side to this file.",
   "count_prefix": "CYFR_RESTORE_DECLARED=",
-  "declare_expr": "Cyfr.Release.mark_restore()",
   "declared_prefix": "CYFR_RESTORE_ID=",
   "id_pattern": "^[A-Za-z0-9_-]+$",
   "name": "CYFR_RESTORE_INCOMPLETE",
@@ -16,7 +15,7 @@
           ]
         ],
         "output": "CYFR_RESTORE_ID=scenarioscenario:rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9e\nCYFR_RESTORE_DECLARED=1\n",
-        "why": "one CYFR, the ordinary release's"
+        "why": "one CYFR"
       },
       {
         "declared": [
@@ -50,7 +49,7 @@
     ],
     "refused": [
       {
-        "output": "** (UndefinedFunctionError) function Cyfr.Release.mark_restore/0 is undefined\n",
+        "output": "cyfrd: admin has no command restore-declared\n",
         "why": "no line at all"
       },
       {

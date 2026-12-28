@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Makes a new home for docker-compose.yml beside this script:
-#   deploy/v2/prepare.sh --image IMAGE [--host NAME] [--directory URL]
+# Makes a new home for the docker-compose.yml of this checkout:
+#   scripts/prepare-home.sh --image IMAGE [--host NAME] [--directory URL]
 #
-# IMAGE is what Dockerfile.cyfrd built, NAME what a browser calls the home
+# IMAGE is what Dockerfile built, NAME what a browser calls the home
 # by (home.localhost), and URL the account directory's address
-# (https://cyfr.run). It writes, beside this script:
+# (https://cyfr.run). It writes, beside that file:
 #
 #   data/home     user 10001's, 0700, with the home's description, 0400
 #   data/teller   user 10002's, 0700
@@ -42,14 +42,14 @@ done
 net=${CYFR_NET:-172.16.241}
 [[ $net =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || refuse 64 "CYFR_NET is three numbers of an address"
 
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 for made in data .cyfr .env; do
   [ ! -e "$here/$made" ] || refuse 1 "$here/$made is there: a home that was made is not made again"
 done
-apparmor=$(cat "$here/../../apps/codex/internal/apparmor/name")
+apparmor=$(cat "$here/apps/codex/internal/apparmor/name")
 
 umask 077
-# The description on stdout, and the settings beside this script.
+# The description on stdout, and the settings in .env.
 make() {
   python3 -I - "$here/.env" "$image" "$host" "$directory" "$net" "$apparmor" <<'PY'
 import base64, hashlib, hmac, json, os, secrets, sys

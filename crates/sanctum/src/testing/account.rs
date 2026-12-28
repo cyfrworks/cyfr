@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! An account and its directory, standing in for the real ones: the log is
-//! the carried vectors' own, and every answer is signed with their keys.
+//! the vectors' own, and every answer is signed with their keys.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};

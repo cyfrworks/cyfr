@@ -48,7 +48,7 @@ use crate::tables::{
 use crate::version::{Content, Embedded, Provenance, Version, page_files, wit_files};
 use crate::{Core, Put, lock};
 
-/// The most of a build's outputs (`tests/fixtures/locus_builds.json`).
+/// The most of a build's outputs (`contracts/vectors/locus_builds.json`).
 const OUTPUT_BOUNDS: Bounds = Bounds {
     files: 500,
     file_bytes: 64 * 1024 * 1024,

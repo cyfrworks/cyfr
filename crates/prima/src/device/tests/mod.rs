@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The carried vectors of a person's devices and the directory their home
+//! The vectors of a person's devices and the directory their home
 //! names, each read whole: every section and every case, or the reason none
 //! is read here.
 

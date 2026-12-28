@@ -5,7 +5,7 @@
 // host calls it makes and reads what CYFR answers: each callback's route,
 // retry class and timeout, the bounds of a body and an answer, and what a
 // call's caller makes of each try's answer (the rule
-// tests/fixtures/host_api.json's answer_outcomes hold). Prima's module is
+// contracts/vectors/host_api.json's answer_outcomes hold). Prima's module is
 // the one definition of the wire, and host_api.json holds this package to
 // it.
 package hostapi

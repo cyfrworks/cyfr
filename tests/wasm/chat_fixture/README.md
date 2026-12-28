@@ -7,16 +7,16 @@ A reagent exporting `model:chat/chat@1.0.0`, the model reagents' own
 interface (`wit/chat.wit`, a copy of the openai entry's), whose `chat`
 plays the script its request carries and reports what it was given, so a
 test drives everything a model reagent can emit and answer through the
-real engine, the wire and a turn. It holds no test logic: the events, the
+real engine and the wire. It holds no test logic: the events, the
 answer, a decline, a trap, a wait and the one request a step may make are
 all the script's. Nothing is dialled but that request. It is test support
-and never seed media. `Cyfr.Test.ChatFixture` lays it as `r:local.openai`
-at a test version, since Aqua's brains are a fixed list of names, with an
-`api_key` need whose field is `FIXTURE_API_KEY`, in one of two modes the
-test names: `disclosed`, where the need declares no attach rule and the
-fixture reads the key bound to it, or `attach`, where the need attaches
-the key as `x-api-key` to a loopback upstream the helper owns, and the
-fixture never reads it.
+and never seed media. The runtime image's memory suite runs it as
+`r:local.chat-fixture` (`tests/locus-runtime-image/memory.py`), for a run
+that streams a thousand events and then answers 600 KB.
+
+It has one key, `FIXTURE_API_KEY`, of a need called `api_key`. A step that
+makes a request names the need and never reads the key (attach mode, below).
+Every other step reads it, so a run that plays one has to be given it.
 
 `describe` answers what it can do, and a 1,000,000-token window for any
 model named; `models` lists `chat-fixture`. Neither reads a key.
@@ -114,31 +114,27 @@ its answer's one text block instead, and emits nothing more.
 
 The binary is checked in; rebuild whenever `src/lib.rs`, `Cargo.toml`,
 `Cargo.lock` or `wit/` changes, and record the digests the build prints
-below: the contract test holds
-`src/lib.rs`, `Cargo.lock` and `chat_fixture.wasm` to them, so a source
-change without a rebuild fails.
+below. `scripts/check-test-wasm.sh` holds the binary to its source, so a
+source change without a rebuild fails.
 
 ```sh
-apps/cyfr/test/support/test_wasm/chat_fixture/build.sh          # build and write
-apps/cyfr/test/support/test_wasm/chat_fixture/build.sh --check  # build and compare
+tests/wasm/chat_fixture/build.sh          # build and write
+tests/wasm/chat_fixture/build.sh --check  # build and compare
 ```
 
-`build.sh` lays the crate out in a scratch directory with its own
-`Cargo.toml` (the canonical template, `Prima.CargoToml`, and `serde_json`,
-which reads the script and writes the report) and the fixture's `wit/`,
-builds it `--locked` to `Cargo.lock` with `cargo build --release --target
-wasm32-wasip2`, and remaps the scratch directory and the Cargo home out of
-the paths rustc embeds, so the bytes carry nothing of where they were
-built. `build.sh` runs `apps/cyfr/test/support/test_wasm/build-fixture.sh`,
-the one pin of the toolchain (rustc and its `wasm32-wasip2` target), which
-refuses a missing or other one by name.
+`build.sh` runs `tests/wasm/build-fixture.sh`. That lays the crate out in a
+scratch directory, builds it `--locked` to `Cargo.lock` with `cargo build
+--release --target wasm32-wasip2`, and remaps the scratch directory and the
+Cargo home out of the paths rustc embeds, so the bytes carry nothing of
+where they were built. It has the one pin of the toolchain (rustc and its
+`wasm32-wasip2` target), and refuses a missing or other one by name.
 
 It reads crates.io for the crates `Cargo.lock` names.
 
 ## Digests
 
 ```
-src/lib.rs        sha256:86d93dba57175c3459e9b4fef49907a06416c1496fdb1c05b86e6eb200f20ace
+src/lib.rs        sha256:3f17429ca7662664fb6cd67f250a5568e6064bcc8afbb0baffce78f9b92d1c3b
 Cargo.lock        sha256:faa4d4ddcdfedbdb1d5e8445213c3e22e0219499e120dc7f67569a80afedc63b
 chat_fixture.wasm sha256:681f2fc138e4ee150b11c757cd6eb38da2b10733d615acfe5a40a988c0042d53
 ```

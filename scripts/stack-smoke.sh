@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Starts deploy/v2 as it is deployed and proves that its two programs are two
+# Starts the stack as it is deployed and proves that its two programs are two
 # users of this machine's kernel, neither of whom has what is the other's:
-#   scripts/v2/stack-smoke.sh [--image IMAGE] [--locus IMAGE] [--browsers]
+#   scripts/stack-smoke.sh [--image IMAGE] [--locus IMAGE] [--browsers]
 #
-# IMAGE is Dockerfile.cyfrd's, which is built here and removed after when
-# none is given. With --locus the carried Locus of that image and its guard
+# IMAGE is Dockerfile's, which is built here and removed after when
+# none is given. With --locus the Locus of that image and its guard
 # are started too, and the home is reached from where the runtime calls it.
 # That needs the AppArmor profile loaded (scripts/ci/apparmor-profile.sh).
 # With --browsers the home is met in Chromium, Firefox and WebKit, as the
@@ -15,7 +15,7 @@
 #
 # It takes about 75 seconds of a built image: 60 of them the teller is idle,
 # which is how long it waits before it ends, and that it is there again, cold,
-# is what is proved last. The stack is a copy of what deploy/v2/files lists,
+# is what is proved last. The stack is a copy of what scripts/stack-files lists,
 # with a name, a network and ports of its own. It, its volumes, its folders,
 # the image it built and each it had to fetch are removed however it ends. An
 # image that was there stays.
@@ -36,8 +36,8 @@ while [ "$#" -gt 0 ]; do
   shift 2
 done
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
-name=cyfr-v2-smoke-$$
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+name=cyfr-stack-smoke-$$
 tools=busybox:1.37-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
 tree=$(mktemp -d "${TMPDIR:-/tmp}/$name.XXXXXX")
 built='' fetched=()
@@ -47,19 +47,19 @@ borrow() {
   fetched+=("$1")
   docker pull --quiet "$1" >/dev/null
 }
-compose() { docker compose --project-name "$name" --project-directory "$tree/deploy/v2" "$@"; }
+compose() { docker compose --project-name "$name" --project-directory "$tree" "$@"; }
 cleanup() {
   status=$?
   trap - EXIT
-  if [ "$status" != 0 ] && [ -e "$tree/deploy/v2/.env" ]; then
+  if [ "$status" != 0 ] && [ -e "$tree/.env" ]; then
     compose ps --all >&2 || true
     compose logs --tail 20 --no-color >&2 || true
   fi
-  if [ -e "$tree/deploy/v2/.env" ]; then
+  if [ -e "$tree/.env" ]; then
     compose --profile '*' down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1 || true
   fi
   # What the home's users made is theirs to remove, or root's.
-  docker run --rm --network none --volume "$tree:/tree" "$tools" rm -rf /tree/deploy >/dev/null 2>&1 || true
+  docker run --rm --network none --volume "$tree:/tree" "$tools" rm -rf /tree/data >/dev/null 2>&1 || true
   rm -rf "$tree"
   # One that another container has by now is refused, and stays.
   for made in $built "${fetched[@]}"; do docker image rm "$made" >/dev/null 2>&1 || true; done
@@ -85,14 +85,14 @@ until_so() {
 borrow "$tools"
 if [ -z "$image" ]; then
   built=$name image=$name
-  docker build --quiet --tag "$image" --file "$root/Dockerfile.cyfrd" "$root" >/dev/null
+  docker build --quiet --tag "$image" --file "$root/Dockerfile" "$root" >/dev/null
   ok 'the image is built'
 fi
 while IFS= read -r file; do
   case $file in '' | '#'*) continue ;; esac
   mkdir -p "$tree/$(dirname "$file")"
   cp -p "$root/$file" "$tree/$file"
-done <"$root/deploy/v2/files"
+done <"$root/scripts/stack-files"
 
 # --- it starts -------------------------------------------------------------
 
@@ -100,7 +100,7 @@ done <"$root/deploy/v2/files"
 host=home.localhost
 # One of 254 networks nobody else is likely on.
 export CYFR_NET=172.16.$((RANDOM % 200 + 20))
-"$tree/deploy/v2/prepare.sh" --image "$image" --host "$host" >/dev/null
+"$tree/scripts/prepare-home.sh" --image "$image" --host "$host" >/dev/null
 export CYFR_HTTP_PORT=127.0.0.1:0 CYFR_HTTPS_PORT=127.0.0.1:0
 borrow "$(compose --profile domain config --images caddy | grep '^caddy')"
 compose --profile domain up --detach --quiet-pull cyfrd teller caddy >"$tree/up.log" 2>&1 || { cat "$tree/up.log" >&2; fail 'the stack does not start'; }
@@ -148,9 +148,9 @@ mounts() { of "$1" '{{range .Mounts}}{{.Destination}} {{end}}' | tr ' ' '\n' | s
 # are. That each reads its own is the control.
 as() { # UID SCRIPT
   docker run --rm --network none --user "$1:10001" --cap-drop ALL --security-opt no-new-privileges \
-    --volume "$tree/deploy/v2/data:/data" "$tools" sh -c "$2" 2>&1
+    --volume "$tree/data:/data" "$tools" sh -c "$2" 2>&1
 }
-stands=$(docker run --rm --network none --volume "$tree/deploy/v2/data:/data:ro" "$tools" stat -c '%a %u:%g %n' /data /data/home /data/teller /data/run /data/run/teller.sock)
+stands=$(docker run --rm --network none --volume "$tree/data:/data:ro" "$tools" stat -c '%a %u:%g %n' /data /data/home /data/teller /data/run /data/run/teller.sock)
 [ "$stands" = "711 0:0 /data
 700 10001:10001 /data/home
 700 10002:10001 /data/teller
@@ -164,7 +164,7 @@ as 10002 'cat /data/teller/keyring.json >/dev/null && ls /data/home; cat /data/h
 ok "neither opens the other's folder, and the home cannot take the teller's socket away"
 
 got=0
-docker run --rm --network none --user 10001:10001 --cap-drop ALL --entrypoint /usr/local/bin/cyfr-teller --volume "$tree/deploy/v2/data:/srv/cyfr" \
+docker run --rm --network none --user 10001:10001 --cap-drop ALL --entrypoint /usr/local/bin/cyfr-teller --volume "$tree/data:/srv/cyfr" \
   "$image" --dir /srv/cyfr/teller --socket /run/cyfr/teller.sock --home-uid 10001 >"$tree/same" 2>&1 || got=$?
 [ "$got" = 78 ] || fail "a teller that is the home's user ended with $got: $(cat "$tree/same")"
 ok "a teller that is the home's own user is refused, exit 78"
@@ -179,7 +179,7 @@ if $browsers; then
   [ -n "$playwright" ] || fail "tests/browser/harness.sh names no Playwright image"
   borrow "$playwright"
   mkdir "$tree/browsers"
-  cp "$root/tests/browser/package.json" "$root/tests/browser/package-lock.json" "$root/scripts/v2/browsers.mjs" "$tree/browsers/"
+  cp "$root/tests/browser/package.json" "$root/tests/browser/package-lock.json" "$root/scripts/browsers.mjs" "$tree/browsers/"
   in_playwright() { docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp --env npm_config_update_notifier=false --volume "$tree/browsers:/browsers" --workdir /browsers "$@"; }
   in_playwright "$playwright" npm ci --ignore-scripts --no-audit --no-fund --loglevel=error >/dev/null
   front=$(docker inspect --format "{{(index .NetworkSettings.Networks \"${name}_edge\").IPAddress}}" "${id[caddy]}")
@@ -192,7 +192,7 @@ fi
 
 if [ -n "$locus" ]; then
   export CYFR_LOCUS_IMAGE=$locus
-  compose --profile locus up --detach --wait --wait-timeout 120 locus-guard locus >"$tree/up.log" 2>&1 || { cat "$tree/up.log" >&2; fail 'the carried Locus does not start'; }
+  compose --profile locus up --detach --wait --wait-timeout 120 locus-guard locus >"$tree/up.log" 2>&1 || { cat "$tree/up.log" >&2; fail 'Locus does not start'; }
   id[locus]=$(container locus)
   # From the space a process of Locus's is in, found by its command. Its
   # user would not do: the relay of each runner is the runtime's user too, and

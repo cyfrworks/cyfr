@@ -15,7 +15,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
 )
 
-// wireSections are the sections of tests/fixtures/authority_wire.json this test reads.
+// wireSections are the sections of contracts/vectors/authority_wire.json this test reads.
 type wireSections struct {
 	Version int             `json:"version"`
 	Read    json.RawMessage `json:"read"`
@@ -30,7 +30,7 @@ func wireVectors(t *testing.T) wireSections {
 	return s
 }
 
-// hostSections are the sections of tests/fixtures/host_api.json this test reads.
+// hostSections are the sections of contracts/vectors/host_api.json this test reads.
 type hostSections struct {
 	EdgeChecks    json.RawMessage `json:"edge_checks"`
 	RequestSizes  json.RawMessage `json:"request_sizes"`

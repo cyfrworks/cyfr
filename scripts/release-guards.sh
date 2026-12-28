@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # Prove that no crate builds for a release with its test doubles:
-#   scripts/v2/release-guards.sh
+#   scripts/release-guards.sh
 #
 # Each crate of the workspace that has a `testkit` feature is checked in the
 # release profile with it, and has to be refused by its own compile_error!. A
@@ -20,7 +20,7 @@
 # when no crate has the feature.
 set -euo pipefail
 
-cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # `<package> <has testkit>` a line.
 crates=$(cargo metadata --locked --no-deps --format-version 1 | python3 -I -c '
 import json, sys

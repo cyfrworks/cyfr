@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import {describe, test} from "node:test"
 
-import {markdown} from "../../account/markdown.js"
+import {markdown} from "../src/markdown.js"
 
 // A document whose nodes record their tag, attributes and children, and
 // `html` writing them out with their text escaped, as a browser would show

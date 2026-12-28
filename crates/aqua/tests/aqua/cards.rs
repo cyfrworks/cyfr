@@ -3,7 +3,7 @@
 
 //! Thread cards: what a turn puts in a thread, what whoever reads it does
 //! with them, and what a canvas is told of all that
-//! (`tests/fixtures/cards_stream.json`).
+//! (`contracts/vectors/cards_stream.json`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -808,7 +808,7 @@ async fn again(home: &Home, changes: &mut Changes, thread: impl Into<Named>) -> 
 
 /// The names of the members of each kind of item, as the canvas reads them.
 fn shapes() -> BTreeMap<(String, bool), BTreeSet<String>> {
-    let fixture = include_str!("../../../../tests/fixtures/cards_stream.json");
+    let fixture = include_str!("../../../../contracts/vectors/cards_stream.json");
     let fixture: Value = serde_json::from_str(fixture).unwrap();
     let mut shapes = BTreeMap::new();
     for binding in fixture["bindings"].as_object().unwrap().values() {

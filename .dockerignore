@@ -1,50 +1,32 @@
+# What Dockerfile.locus and scripts/release/enterprise.Dockerfile are given of the
+# checkout: all of it but what no image takes in. The home's image is given what
+# Dockerfile.dockerignore lets through.
 **/_build/
-deps/
+**/target/
 .git/
 **/*.db
 **/*.db-shm
 **/*.db-wal
 data/
-# The hosting application, source available (FSL-1.1-Apache-2.0): the
-# public images are built from the core alone, and Mix skips the absent
-# umbrella app.
-apps/enterprise/
 apps/codex/cyfr
 apps/codex/dist/
 **/cover/
-**/.elixir_ls/
 **/node_modules/
 **/*.tsbuildinfo
-# What `mix assets.deploy` writes, which the image build makes itself: the
-# bundles, the digested copies and their gzip companions, and the manifest.
-apps/*/priv/static/assets/
-apps/*/priv/static/cache_manifest.json
-apps/cyfr/priv/static/**/*.gz
-apps/cyfr/priv/static/**/*-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f].*
 .github/
+# But for the archive key's guard the upgrade layer mounts, the pinned wac's
+# installer, and the retry it fetches through.
 scripts/
-# The app image's pinned wasm-tools installer and its prebuilt binary
-# fetch, the archive key's guard both upgrade layers mount, the app image's
-# pinned cosign installer and the Locus image's pinned wac installer, and
-# the retry the two installers fetch through
-!scripts/wasm-tools.sh
-!scripts/fetch-prebuilt-binaries.sh
 !scripts/apt-key.sh
-!scripts/cosign.sh
 !scripts/wac.sh
 !scripts/ci/retry.sh
 _tools/
 Dockerfile*
 docker-compose*.yml
 *.md
-!reagent-guide.md
-!tincture-guide.md
-!integration-guide.md
 !FAIR_SOURCE.md
-.formatter.exs
+architecture/
 **/tmp/
 .env
 .env.*
-seed/entries/**/target/
-aqua/
-apps/*/test/
+seed/

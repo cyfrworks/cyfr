@@ -6,10 +6,7 @@
 # src/lib.rs, Cargo.lock and wit/ (the fixture's own WIT folder, with its
 # copy of CYFR's under wit/deps/cyfr-host/, which a test publishes beside
 # the binary): the crate is laid out in a scratch directory with OUT_DIR's
-# own Cargo.toml, or, as the builder does for a crate that carries none,
-# the canonical one (`Prima.CargoToml`, written by Prima alone, which
-# compiles without the rest of the umbrella), built with plain Cargo
-# `--locked`, and the scratch directory, the Cargo home and the sysroot's
+# own Cargo.toml, built with plain Cargo `--locked`, and the scratch directory, the Cargo home and the sysroot's
 # rust-src are remapped out of the paths rustc embeds, so the bytes carry
 # nothing of where they were built.
 #
@@ -21,10 +18,9 @@
 #   build-fixture.sh NAME OUT_DIR --check    build and compare with the
 #                                            checked-in binary
 #
-# Requires the toolchain below, the one pin of it, and mix for a fixture
-# without a Cargo.toml, and refuses a missing or other one by name. Exit 0 built or identical; 1 the
-# binary differs; 2 usage; 69 the toolchain is missing or not the pinned
-# one.
+# Requires the toolchain below, the one pin of it, and refuses a missing or
+# other one by name. Exit 0 built or identical; 1 the binary differs; 2 usage;
+# 69 the toolchain is missing or not the pinned one.
 set -euo pipefail
 
 rustc_version=1.100.1
@@ -53,7 +49,6 @@ cargo_home="$(cd "${CARGO_HOME:-$HOME/.cargo}" 2>/dev/null && pwd -P)" ||
   refuse "a Cargo home at ${CARGO_HOME:-$HOME/.cargo}"
 
 out="$(cd "$2" && pwd -P)"
-root="$(cd "$(dirname "$0")/../../../../.." && pwd -P)"
 # The trap is in place before the scratch directory exists, so no exit
 # after mktemp leaves it behind.
 work=""
@@ -68,13 +63,7 @@ cp "$out/src/lib.rs" "$work/src/lib.rs"
 cp "$out/Cargo.lock" "$work/Cargo.lock"
 cp -R "$out/wit" "$work/wit"
 
-if [ -f "$out/Cargo.toml" ]; then
-  cp "$out/Cargo.toml" "$work/Cargo.toml"
-else
-  command -v mix >/dev/null || refuse "mix, with which Prima writes the canonical Cargo.toml"
-  (cd "$root/apps/prima" && CARGO_TOML="$work/Cargo.toml" MIX_ENV=test mix run --no-start -e \
-    "File.write!(System.fetch_env!(\"CARGO_TOML\"), Prima.CargoToml.template())" >&2)
-fi
+cp "$out/Cargo.toml" "$work/Cargo.toml"
 
 # With the rust-src component installed, rustc names std's sources by
 # their path inside the sysroot, which is where rustup put it, in place of

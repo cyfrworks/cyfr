@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # Hold Prism's rings apart in Chromium, Firefox and WebKit, side by side:
-#   scripts/v2/rings.sh
+#   scripts/rings.sh
 #
 # web/prism/test/isolation.mjs plants every way out a lower ring must not
 # have and says what each engine is held to. The three are those of
@@ -15,10 +15,10 @@
 # Exit 0 when all three held, 1 with what each that did not said.
 set -euo pipefail
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 image=$(sed -n 's/^PLAYWRIGHT_IMAGE="\(.*\)"$/\1/p' "$root/tests/browser/harness.sh")
 [ -n "$image" ] || { echo 'tests/browser/harness.sh names no Playwright image' >&2; exit 1; }
-name=cyfr-v2-rings-$$ fetched=false
+name=cyfr-rings-$$ fetched=false
 engines=(chromium firefox webkit)
 made=$(mktemp -d "${TMPDIR:-/tmp}/$name.XXXXXX")
 cleanup() {

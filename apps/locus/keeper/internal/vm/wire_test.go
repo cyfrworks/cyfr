@@ -138,7 +138,7 @@ func TestAnUndecodableHelloCarriesNoLongLiteral(t *testing.T) {
 // MachineUIDs's own words promise: a machine's uid shared with a runner or
 // a program would let a retirement of one end the other. The roles' ranges
 // are the image's (Prima.LocusRoles, held to this package's reader by
-// tests/fixtures/locus_roles.json).
+// contracts/vectors/locus_roles.json).
 func TestNoRolesPooledOrKeptUidIsAMachines(t *testing.T) {
 	for _, r := range []locusroles.Role{locusroles.Runtime, locusroles.Builds, locusroles.Backends} {
 		ranges := [][2]int{{r.FirstUID, r.LastUID}}

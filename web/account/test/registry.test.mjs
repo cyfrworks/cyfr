@@ -5,11 +5,11 @@ import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {describe, test} from "node:test"
 
-import {unb64} from "../../account/encoding.js"
-import {ed25519Key} from "../../account/identity.js"
-import {REFUSALS, compose, handleAnswer, readToSign, refusal, signWith} from "../../account/registry.js"
+import {unb64} from "../src/encoding.js"
+import {ed25519Key} from "../src/identity.js"
+import {REFUSALS, compose, handleAnswer, readToSign, refusal, signWith} from "../src/registry.js"
 
-const vectors = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/registry_wire.json", import.meta.url), "utf8"))
+const vectors = JSON.parse(readFileSync(new URL("../../../contracts/vectors/registry_wire.json", import.meta.url), "utf8"))
 
 describe("registry_wire.json", () => {
   test("signs each request an account's birth sends with its recovery key, byte for byte", async () => {

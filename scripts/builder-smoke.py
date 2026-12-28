@@ -5,15 +5,15 @@
 
 Starts the image with the locus service's own settings and the builds key
 alone (docker-compose.yml, layered with tests/builder-image/compose.builds.yml
-for the image and a loopback port), then drives the build wire (`Prima.BuilderProtocol`, signed by
-tests/builder-image/stack.py) through a reagent's life: a Rust build
-of a crate with its own WIT and the image's cyfr:host that streams its
-progress, answers reagent.wasm with the WIT it was built against and
-resolves its Cargo.lock, a dependency added
-without re-resolving (refused by `--locked`), a re-resolve, a locked
-rebuild, a compiler error that reports its diagnostics, and a tincture
-build from its lockfile through npm and Vite; no process of a build uid may be left running
-and no build home may remain. A request at another protocol version is
+for the image and a loopback port), then drives the build wire, signed by
+tests/builder-image/stack.py, through a reagent's life: a Rust build of a
+crate with its own WIT and the image's cyfr:host that streams its progress,
+answers reagent.wasm with the WIT it was built against and resolves its
+Cargo.lock, a dependency added without re-resolving (refused by
+`--locked`), a re-resolve, a locked rebuild, a compiler error that reports
+its diagnostics, and a tincture build from its lockfile through npm and
+Vite; no process of a build uid may be left running and no build home may
+remain. A request at another protocol version is
 refused naming both ends' versions and one signed with another key is
 refused as unauthorized, with nothing started for either. Then,
 with a 15 s build deadline, a build that outlives it, having started a

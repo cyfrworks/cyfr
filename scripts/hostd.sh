@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # Check the hosting daemon's stand-in, which the scorecard's homes are
-# opened and weighed by: scripts/v2/hostd.sh
+# opened and weighed by: scripts/hostd.sh
 #
 # Exit 0 when it is formatted, vetted and its tests pass with the race
 # detector on, which needs cgo and a C compiler.

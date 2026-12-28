@@ -762,7 +762,7 @@ async fn a_browser_that_came_by_tls_is_kept_to_it() {
 fn the_shipped_proxy_says_the_same() {
     let vectors = prima::testkit::own_vectors("transport_security");
     let value = vectors.section("value").as_str().unwrap();
-    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/v2/Caddyfile");
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Caddyfile");
     let file = std::fs::read_to_string(file).unwrap();
     let says = |line: String| file.lines().filter(|it| it.trim() == line).count();
     let set = format!("header @hsts Strict-Transport-Security \"{value}\"");

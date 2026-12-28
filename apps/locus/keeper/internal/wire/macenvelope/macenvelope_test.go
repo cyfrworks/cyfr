@@ -20,7 +20,7 @@ type base64Case struct {
 }
 
 // Every base64 text reads as Elixir's Base reads it, by
-// tests/fixtures/wire_json.json, which Prima's test holds Base to.
+// contracts/vectors/wire_json.json, which Prima's test holds Base to.
 func TestEveryBase64TextReadsAsPrimasDecoderReadsIt(t *testing.T) {
 	var v struct {
 		Base64URL []base64Case `json:"base64url"`

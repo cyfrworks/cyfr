@@ -898,7 +898,7 @@ async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
 }
 
 /// How an attempt closes, as its outcome says it
-/// (`tests/fixtures/host_api.json`, `outcome_cases`).
+/// (`contracts/vectors/host_api.json`, `outcome_cases`).
 #[derive(Debug)]
 pub enum End {
     /// The reagent's function returned: its result's JSON form.

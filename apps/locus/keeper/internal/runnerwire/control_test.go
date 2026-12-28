@@ -29,7 +29,7 @@ func load(t *testing.T, file string, v any) {
 	wiretest.Load(t, file, v)
 }
 
-// controlVectors is tests/fixtures/runner_control.json, the vectors of
+// controlVectors is contracts/vectors/runner_control.json, the vectors of
 // Prima.RunnerControl, but its environment, which another package reads.
 type controlVectors struct {
 	Version       int             `json:"version"`

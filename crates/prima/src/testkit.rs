@@ -3,9 +3,9 @@
 
 //! Reading the contracts every implementation is held to, for tests.
 //!
-//! The carried vector files are read where every other reader of them does:
-//! the one path is `CARRIED_VECTORS`. A wire this workspace alone speaks has
-//! its file in `contracts/vectors`.
+//! Every vector file is in `contracts/vectors`, where each reader in any
+//! language reads it. Those that programs outside of this workspace are held
+//! to as well are listed in its `wires.json`.
 
 pub mod chat;
 
@@ -15,9 +15,6 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize as _;
 use serde_json::Value;
 use serde_json::value::RawValue;
-
-/// Where the carried vector files are, from the workspace's root.
-pub const CARRIED_VECTORS: &str = "tests/fixtures";
 
 /// The contracts written for this workspace, from its root.
 pub const CONTRACTS: &str = "contracts";
@@ -76,18 +73,20 @@ pub struct Vectors {
     sections: BTreeMap<String, Box<RawValue>>,
 }
 
-/// The carried file `<name>.json`.
+/// The file `<name>.json` of a wire that `wires.json` lists.
 pub fn vectors(name: &str) -> Vectors {
-    vectors_in(at_root(CARRIED_VECTORS), name)
+    vectors_of(name)
 }
 
-/// This workspace's own file `<name>.json`.
+/// The file `<name>.json` of a wire this workspace alone speaks.
 pub fn own_vectors(name: &str) -> Vectors {
-    vectors_in(at_root(CONTRACTS).join("vectors"), name)
+    vectors_of(name)
 }
 
-fn vectors_in(folder: PathBuf, name: &str) -> Vectors {
-    let path = folder.join(format!("{name}.json"));
+fn vectors_of(name: &str) -> Vectors {
+    let path = at_root(CONTRACTS)
+        .join("vectors")
+        .join(format!("{name}.json"));
     let sections = serde_json::from_str(&text_of(&path))
         .unwrap_or_else(|why| panic!("{}: {why}", path.display()));
     Vectors {

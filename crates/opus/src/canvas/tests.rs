@@ -193,7 +193,7 @@ async fn a_schedule_and_what_comes_of_it_are_told_as_they_change() {
     assert!(now["revision"].as_u64() > stands["revision"].as_u64());
     let started = change(&mut streams.runs).await;
     // As the canvas has it (`stream_events`), and by whom it was started.
-    let wire = include_str!("../../../../tests/fixtures/tincture_wire.json");
+    let wire = include_str!("../../../../contracts/vectors/tincture_wire.json");
     let wire: Json = serde_json::from_str(wire).unwrap();
     for held in wire["stream_events"]["runs.changes"].as_array().unwrap() {
         assert_eq!(names(&started), names(&held["event"]));

@@ -4,7 +4,7 @@
 // Package limits is Prima.Limits in Go, as a worker service reads it: the
 // six limits of one node of an attempt's authority, and the duration
 // grammar they are written in. Prima's module is the one definition, and
-// tests/fixtures/authority_wire.json holds this package to it.
+// contracts/vectors/authority_wire.json holds this package to it.
 package limits
 
 import (

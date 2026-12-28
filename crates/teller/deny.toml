@@ -10,7 +10,7 @@
 #   cargo deny --manifest-path crates/teller/Cargo.toml --locked check
 #
 # A crate under an advisory, of a licence not listed, from a source other
-# than crates.io or at two versions is refused with it. v2-suites.yml runs
+# than crates.io or at two versions is refused with it. suites.yml runs
 # all but the advisories, which change without this repository changing.
 
 [graph]

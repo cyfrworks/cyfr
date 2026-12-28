@@ -14,7 +14,7 @@ publish.workspace = true
 workspace = true
 
 [features]
-# The path of the carried vector files and a reader of them, for tests.
+# A reader of the vector files, for tests.
 testkit = ["serde_json/unbounded_depth"]
 
 [dependencies]

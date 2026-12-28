@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! `seed/aqua-v2`: what this release tells a person's Aqua, held to what a
+//! `seed/aqua`: what this release tells a person's Aqua, held to what a
 //! turn of theirs can do. Every tool it names is an operation of the catalog
 //! that a turn may call, or one a turn does itself, and every call it shows
 //! is one that operation takes.
@@ -48,7 +48,7 @@ fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
 }
 
 /// What `seed/<of>` tells in words, by its files.
-fn told(of: &str) -> BTreeMap<String, String> {
+fn words(of: &str) -> BTreeMap<String, String> {
     let files = files(&root().join("seed").join(of));
     let texts = files.into_iter().filter(|(path, _)| path.ends_with(".md"));
     texts
@@ -56,16 +56,15 @@ fn told(of: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// A seed folder whose `aqua` is `seed/aqua-v2`, as a release lays it out.
+/// A seed folder whose `aqua` is `seed/aqua`, as a release lays it out.
 struct Release(PathBuf);
 
 impl Release {
     fn new() -> Self {
         static MADE: AtomicU64 = AtomicU64::new(0);
         let (process, made) = (std::process::id(), MADE.fetch_add(1, Ordering::Relaxed));
-        let release =
-            Self(std::env::temp_dir().join(format!("cyfr-aqua-v2-seed-{process}-{made}")));
-        for (path, bytes) in files(&root().join("seed/aqua-v2")) {
+        let release = Self(std::env::temp_dir().join(format!("cyfr-aqua-seed-{process}-{made}")));
+        for (path, bytes) in files(&root().join("seed/aqua")) {
             let file = release.0.join("aqua").join(path);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, bytes).unwrap();
@@ -271,7 +270,7 @@ fn tools() -> BTreeMap<String, Takes> {
 #[test]
 fn every_tool_it_names_is_one_a_turn_has() {
     let tools = tools();
-    let told = told("aqua-v2");
+    let told = words("aqua");
     assert_eq!(told.len(), 11, "{:?}", told.keys());
     for (path, text) in &told {
         assert_eq!(unknown(text, &tools), BTreeSet::new(), "{path}");
@@ -302,7 +301,7 @@ fn named(text: &str, tools: &BTreeMap<String, Takes>) -> BTreeSet<String> {
 #[tokio::test]
 async fn an_aqua_nobody_changed_is_offered_every_operation_it_is_told_of() {
     let of_turns = of_turns();
-    let told = told("aqua-v2");
+    let told = words("aqua");
     let told: BTreeSet<_> = told.values().flat_map(|it| named(it, &of_turns)).collect();
     let home = home(Scripted::default());
     let who = home.sanctum.store().read(|tx| {
@@ -321,28 +320,21 @@ async fn an_aqua_nobody_changed_is_offered_every_operation_it_is_told_of() {
     assert!(may_use.len() <= most, "{} of {most}", may_use.len());
 }
 
-/// The control: what the release before names is found, a name at a time.
+/// The control: a name that is no tool's is found, a name at a time.
 #[test]
 fn a_tool_there_is_not_is_found_wherever_it_is_named() {
     let tools = tools();
-    let mut before = BTreeSet::new();
-    for text in told("aqua").values() {
-        before.append(&mut unknown(text, &tools));
-    }
-    for gone in [
-        "aqua.skill_create",
-        "browser.open",
-        "crew.ask",
-        "workspace.open",
-        "entry(action:",
-        "http.get",
-    ] {
-        assert!(before.contains(gone), "{gone}: {before:?}");
-    }
-    let soul = &told("aqua-v2")["aqua.md"];
+    let soul = &words("aqua")["aqua.md"];
     for (planted, found) in [
         ("Use `aqua.skill_create`.", "aqua.skill_create"),
         ("Then crew.ask, and wait.", "crew.ask"),
+        ("  - browser.open", "browser.open"),
+        (
+            "It opens with `workspace.open(title, ask)`.",
+            "workspace.open",
+        ),
+        ("| a page | http.get |", "http.get"),
+        ("`entry(action: \"list\")`", "entry(action:"),
         ("Search with `native_search`.", "native_search"),
         ("`card(action: \"put\")`", "card(action:"),
         // An operation there is, which no turn may call.
@@ -361,7 +353,7 @@ fn a_tool_there_is_not_is_found_wherever_it_is_named() {
 fn every_call_it_shows_is_one_its_tool_takes() {
     let tools = tools();
     let mut shown = 0;
-    for (path, text) in told("aqua-v2") {
+    for (path, text) in words("aqua") {
         for (name, args) in calls(&text, &tools) {
             shown += 1;
             let (takes, args) = (&tools[&name], args.as_object().unwrap());
@@ -481,7 +473,7 @@ fn a_call_there_is_not_is_found_however_it_is_written() {
     let has = shipped_functions("r:local.github-actions").unwrap();
     assert!(has.contains("api#look") && !has.contains("api#read"));
     assert_eq!(shipped_functions("r:local.my-thing"), None);
-    let soul = functions(&told("aqua-v2")["aqua.md"]);
+    let soul = functions(&words("aqua")["aqua.md"]);
     let look = ("r:local.github-actions".to_owned(), "api#look".to_owned());
     assert!(soul.contains(&look), "{soul:?}");
 }
@@ -501,8 +493,7 @@ async fn it_is_read_whole_seeded_and_found_by_a_program_of_the_athanor() {
     let shipped = Shipped::read(&release.0).unwrap();
     assert!(shipped.soul().starts_with("# Aqua\n"));
     let held: Vec<_> = shipped.files().keys().cloned().collect();
-    let mut expected = files(&root().join("seed/aqua/scrolls"));
-    assert!(expected.remove("cyfr/skills/artisan/SKILL.md").is_some());
+    let expected = files(&root().join("seed/aqua/scrolls"));
     assert_eq!(held, expected.into_keys().collect::<Vec<_>>());
     assert_eq!(
         held.iter()

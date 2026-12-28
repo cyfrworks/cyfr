@@ -10,8 +10,8 @@
 # Locus's builder builds a tincture, by the builder's own build script and
 # notices script, the files it reads
 # (apps/locus/keeper/internal/builds/scripts): the version's
-# sources (every file outside dist/ and node_modules/, as Compendium.Builds
-# sends them) go to the script as a tar on its standard input, it installs
+# sources (every file outside dist/ and node_modules/, as a build is
+# sent them) go to the script as a tar on its standard input, it installs
 # exactly what the version's lockfile pins (npm ci), runs npm run build,
 # writes the runtime packages' notices into dist/, and answers dist/ as a
 # tar. It runs from a temporary copy with this host's Node, which must be

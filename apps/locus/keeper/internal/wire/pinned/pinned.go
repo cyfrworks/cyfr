@@ -4,7 +4,7 @@
 // Package pinned is Prima.PinnedTarget in Go: the address CYFR validated
 // for one outbound request of a guest, as egress_pin answers it, and the
 // args that ask for one. Prima's module is the one definition, and
-// tests/fixtures/host_api.json holds this package to it.
+// contracts/vectors/host_api.json holds this package to it.
 package pinned
 
 import (

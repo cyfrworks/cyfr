@@ -203,7 +203,7 @@ func TestAHomeWhoseIslandIsNotThereOpensWithout(t *testing.T) {
 // The key of the service is what the home takes it for, by the fixture that
 // both are held to.
 func TestTheKeyIsWhatTheHomeDerives(t *testing.T) {
-	text, err := os.ReadFile("../../../tests/fixtures/worker_auth.json")
+	text, err := os.ReadFile("../../../contracts/vectors/worker_auth.json")
 	if err != nil {
 		t.Fatal(err)
 	}

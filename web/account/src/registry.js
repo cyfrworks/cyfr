@@ -2,9 +2,9 @@
 // Copyright 2026 CYFR Works Inc.
 
 // The registry's side of the account pages, held to
-// tests/fixtures/registry_wire.json: the signed request that carries an
-// operation (`cyfr-registry-request/v2`, Prima.RegistryRequest), the
-// answer for one handle (`cyfr-handle/v1`, Prima.HandleAnswer) and the
+// contracts/vectors/registry_wire.json: the signed request that carries an
+// operation (`cyfr-registry-request/v2`), the
+// answer for one handle (`cyfr-handle/v1`) and the
 // error envelope a refusal comes in. At an account's birth the page signs
 // `policy.accept` and `handle.claim` with the recovery key; a CYFR hands a
 // passkey a request to sign (`readToSign`) through /account/sign.

@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! The links of a text, as a page draws each where it stands
-//! (`tests/fixtures/prose_links.json`): the one reader of them here.
+//! (`contracts/vectors/prose_links.json`): the one reader of them here.
 //!
 //! A word is a run of the text between Unicode's white space. It loses the
 //! punctuation that opens it, is cut at its first backslash, and loses the
@@ -52,7 +52,9 @@ mod tests {
 
     #[test]
     fn every_text_has_the_links_a_page_finds_in_it() {
-        let read = read_carried(include_bytes!("../../../tests/fixtures/prose_links.json"));
+        let read = read_carried(include_bytes!(
+            "../../../contracts/vectors/prose_links.json"
+        ));
         let read = read.unwrap();
         let texts = read.get("texts").and_then(Value::as_list).unwrap();
         assert!(!texts.is_empty());

@@ -4,7 +4,7 @@
 #
 # Build the components the runner's JSON boundary is tested through
 # (apps/locus/runner/tests/boundary.rs) from the JSON form's vector file,
-# tests/fixtures/json_form.json, with _tools/wasm-tools at the version
+# contracts/vectors/json_form.json, with _tools/wasm-tools at the version
 # scripts/wasm-tools.sh pins:
 #
 #   types.wit/.wasm    one root function per `types` case: t<N>(v: T) -> T,
@@ -30,7 +30,7 @@ case "$#:${1:-}" in
 esac
 here=$(cd "$(dirname "$0")" && pwd -P)
 root=$(cd "$here/../../.." && pwd -P)
-vector=$root/tests/fixtures/json_form.json
+vector=$root/contracts/vectors/json_form.json
 wasm_tools=$root/_tools/wasm-tools
 pinned=$("$root/scripts/wasm-tools.sh" version)
 case "$("$wasm_tools" --version 2>/dev/null)" in

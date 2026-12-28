@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The link (`tests/fixtures/link.json`): the keys a home and the link
+//! The link (`contracts/vectors/link.json`): the keys a home and the link
 //! service know each other and each installation by, what they say over
 //! `cyfr-link-control/v1`, what an installation shows to be let in by, and
 //! the private name a home's tunnel key gives it.

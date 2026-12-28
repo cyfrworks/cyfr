@@ -4,7 +4,7 @@
 // Package locusroles is the rows of Prima.LocusRoles in Go for the roles
 // Go serves, the runtime, builds and backends: the facts of each, which the
 // core, the image and the keeper's flags agree on. Prima's module is the
-// one definition, and tests/fixtures/locus_roles.json holds this package to
+// one definition, and contracts/vectors/locus_roles.json holds this package to
 // each row, every member of it. The release's facts are the compose file's
 // and the image's: no Go role reads them.
 package locusroles

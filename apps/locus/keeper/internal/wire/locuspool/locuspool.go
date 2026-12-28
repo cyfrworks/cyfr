@@ -5,7 +5,7 @@
 // services serve it: the route each service answers its role's report on,
 // CYFR's signed request, the report the role's keeper gives, and the
 // answer written for CYFR. Prima's module is the one definition, and
-// tests/fixtures/locus_pool.json's wire holds this package to it.
+// contracts/vectors/locus_pool.json's wire holds this package to it.
 //
 // A request is POST Route, its body {"v": 2, "after": rev} within
 // MaxRequestBytes, signed in macenvelope.AuthHeader as Prima.MacEnvelope

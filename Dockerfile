@@ -3,15 +3,15 @@
 #
 # One home's image: `cyfrd` and `cyfr-teller`, Prism as it is built, the seed
 # as it is shipped, and `cyfr-link`, which carries the CYFR app's requests to
-# a home from any network. deploy/v2/docker-compose.yml runs it as many times
+# a home from any network. docker-compose.yml runs it as many times
 # as there are programs, each under a user of its own.
 #
 # The programs are static, so nothing else is in it: no shell, no package
 # and no library. It is run with a read-only root. What a home writes is in
-# the three folders mounted into it (deploy/v2/prepare.sh makes them), and
+# the three folders mounted into it (scripts/prepare-home.sh makes them), and
 # those here are only where they go.
 #
-# Dockerfile.cyfrd.dockerignore names all the build is given.
+# Dockerfile.dockerignore names all the build is given.
 
 # The Rust release is rust-toolchain.toml's, which `workspace-check deps`
 # holds this line to.
@@ -91,7 +91,7 @@ COPY --from=link /out/ /usr/local/bin/
 COPY --from=link /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=prism /src/dist/ /usr/share/cyfr/prism/
 COPY seed/entries/ /usr/share/cyfr/seed/entries/
-COPY seed/aqua-v2/ /usr/share/cyfr/seed/aqua/
+COPY seed/aqua/ /usr/share/cyfr/seed/aqua/
 ENV PATH=/usr/local/bin
 USER 10001:10001
 STOPSIGNAL SIGTERM

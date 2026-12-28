@@ -8,7 +8,7 @@
 // refuses what Prima refuses in those parts and reads nothing else of the
 // authority: the rest is CYFR's, which made and signed the assignment and
 // verifies it when the runner attaches, and the policy's grammar keeps one
-// definition, Prima's. tests/fixtures/authority_wire.json holds what both
+// definition, Prima's. contracts/vectors/authority_wire.json holds what both
 // sides read alike, and marks the cases whose refusal lies in a part the
 // service carries unread.
 package authority

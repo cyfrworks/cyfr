@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! The runner's wires held to the vector files Prima's own tests read
-//! (`tests/fixtures`): each bound the crate holds is the vector's, and
+//! (`contracts/vectors`): each bound the crate holds is the vector's, and
 //! every case of each section the crate reads runs through the crate's
 //! public entry points.
 //!
@@ -42,7 +42,7 @@ use cyfr_runner::wire;
 
 fn fixture(name: &str) -> Value {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../tests/fixtures")
+        .join("../../../contracts/vectors")
         .join(name);
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
@@ -1240,7 +1240,7 @@ fn host_urls_read_as_prima_reads_them() {
         host_urls: Value,
     }
     let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../tests/fixtures/worker_api.json");
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../contracts/vectors/worker_api.json");
     let text = std::fs::read_to_string(&path).expect("worker_api.json");
     let read = serde_json::from_str::<Sections>(&text).expect("worker_api.json's host_urls");
     // Indexed as every other section is read here.
@@ -2334,7 +2334,7 @@ fn every_document_reads_as_prima_reads_it() {
     let v = {
         use serde::Deserialize as _;
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../tests/fixtures/wire_json.json");
+            .join("../../../contracts/vectors/wire_json.json");
         let text = std::fs::read(&path).expect("the vector file");
         let mut reader = serde_json::Deserializer::from_slice(&text);
         reader.disable_recursion_limit();

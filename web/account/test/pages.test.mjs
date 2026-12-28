@@ -5,21 +5,21 @@ import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {describe, test} from "node:test"
 
-import {doneFragment, noneFragment, readAppSignIn} from "../../account/app_sign_in.js"
-import {passkeys} from "../../account/ceremony.js"
-import {Refusal, b64, concat, digestOf, jcs, sha256, unb64, utf8} from "../../account/encoding.js"
-import {extend, keyOf, userId, walk} from "../../account/identity.js"
-import {ANSWER_MS, Unreachable} from "../../account/network.js"
-import {adding, readDevice, run as addRun} from "../../account/pages/add.js"
-import {here, listing, namedByPasskey} from "../../account/pages/common.js"
-import {removal, run as devicesRun} from "../../account/pages/devices.js"
-import {Creation, run as createdRun} from "../../account/pages/new.js"
-import {Recovery, run as recoveryRun} from "../../account/pages/recover.js"
-import {describe as describeRequest, offer, readSigned, run as run_sign, sign} from "../../account/pages/sign.js"
-import {digest, fragment, named, parseFragment} from "../../account/sign_in.js"
-import {words} from "../../account/view.js"
+import {doneFragment, noneFragment, readAppSignIn} from "../src/app_sign_in.js"
+import {passkeys} from "../src/ceremony.js"
+import {Refusal, b64, concat, digestOf, jcs, sha256, unb64, utf8} from "../src/encoding.js"
+import {extend, keyOf, userId, walk} from "../src/identity.js"
+import {ANSWER_MS, Unreachable} from "../src/network.js"
+import {adding, readDevice, run as addRun} from "../src/pages/add.js"
+import {here, listing, namedByPasskey} from "../src/pages/common.js"
+import {removal, run as devicesRun} from "../src/pages/devices.js"
+import {Creation, run as createdRun} from "../src/pages/new.js"
+import {Recovery, run as recoveryRun} from "../src/pages/recover.js"
+import {describe as describeRequest, offer, readSigned, run as run_sign, sign} from "../src/pages/sign.js"
+import {digest, fragment, named, parseFragment} from "../src/sign_in.js"
+import {words} from "../src/view.js"
 
-const read = (name) => JSON.parse(readFileSync(new URL(`../../../../../tests/fixtures/${name}`, import.meta.url), "utf8"))
+const read = (name) => JSON.parse(readFileSync(new URL(`../../../contracts/vectors/${name}`, import.meta.url), "utf8"))
 const signIn = read("sign_in.json")
 const identity = read("identity.json")
 const appSignIn = read("app_sign_in.json")
@@ -290,9 +290,9 @@ describe("/account/sign", () => {
     assert.throws(() => readSigned("A".repeat(signIn.max_fragment_bytes + 1), now), {reason: "too_large"})
   })
 
-  const words = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/confirm_words.json", import.meta.url), "utf8"))
+  const words = JSON.parse(readFileSync(new URL("../../../contracts/vectors/confirm_words.json", import.meta.url), "utf8"))
 
-  // tests/fixtures/confirm_words.json: the change a confirm request names,
+  // contracts/vectors/confirm_words.json: the change a confirm request names,
   // once its record is found to be the one it signs; a request carrying
   // none says what every version says; a record that is not is refused,
   // and nothing is signed.
@@ -336,7 +336,7 @@ describe("/account/sign", () => {
     const doc = documentFor("sign")
     await run_sign(doc, {location: {hash: `#${fragment(c.request)}`}, now: () => c.request.expires_at - 1})
     assert.equal(doc.getElementById("what-facts").children.length, 0)
-    const read = (name) => readFileSync(new URL(`../../account/${name}`, import.meta.url), "utf8")
+    const read = (name) => readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8")
     for (const page of ["sign", "recover"]) assert.doesNotMatch(read(`${page}.html`), /<dl class="facts"[^>]*>[^<]/, `${page}: white space is content`)
     assert.match(read("account.css"), /\.facts:empty \{\s*display: none;/)
   })
@@ -583,7 +583,7 @@ describe("/account/add and /account/devices", () => {
     const load = async () => {
       doc = Object.assign(documentFor("add"), {body: {dataset: {page: "add"}, hidden: false}})
       globalThis.document = doc
-      await import(`../../account/main.js?load=${++loads}`)
+      await import(`../src/main.js?load=${++loads}`)
       await new Promise((resolve) => setTimeout(resolve, 20)) // sleep-ok: the page's read of its configuration
     }
     const location = {origin: ORIGIN, hostname: RP_ID, hash: link(first), reload: () => (location.reloading = load())}
@@ -984,7 +984,7 @@ describe("/account/devices adds a passkey", () => {
 
   test("neither page that adds a passkey to an account asks for its name, nor promises one on this device", () => {
     for (const page of ["devices", "recover"]) {
-      const html = readFileSync(new URL(`../../account/${page}.html`, import.meta.url), "utf8")
+      const html = readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8")
       assert.doesNotMatch(html, /<input/, page)
       assert.doesNotMatch(html, /on this device or another/, page)
     }
@@ -1155,7 +1155,7 @@ function documentFor(page) {
       return this.handlers.click(event)
     }
   }
-  const html = readFileSync(new URL(`../../account/${page}.html`, import.meta.url), "utf8")
+  const html = readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8")
   // An element starts hidden as its tag says, as a browser draws it, and
   // one holding text alone starts with that text.
   const elements = new Map(
@@ -1439,7 +1439,7 @@ async function recovering(name = "sign_in", {wrap = (env) => env, prepare = () =
 // its facts, as the sign page's, and a record that is not the one the
 // request signs opens nothing.
 test("the recovery page draws the change a confirmation signs with its facts, and refuses a record that is not it", async () => {
-  const words = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/confirm_words.json", import.meta.url), "utf8"))
+  const words = JSON.parse(readFileSync(new URL("../../../contracts/vectors/confirm_words.json", import.meta.url), "utf8"))
   for (const c of words.cases) {
     if (c.refused) {
       const doc = documentFor("recover")
@@ -1474,7 +1474,7 @@ test("the sign page names who asks and gets the answer, beside what is asked, wh
 })
 
 test("an address a page names wraps, so its end, which tells a stranger's, is never off a narrow screen", () => {
-  const read = (name) => readFileSync(new URL(`../../account/${name}`, import.meta.url), "utf8")
+  const read = (name) => readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8")
   assert.match(read("account.css"), /\.account \{\s*overflow-wrap: anywhere;/)
   for (const [page, ids] of [["sign", ["what", "what-by"]], ["recover", ["make-what", "make-what-by", "added-what", "added-what-by"]]]) {
     for (const id of ids) assert.match(read(`${page}.html`), new RegExp(`<\\w+ class="account" id="${id}">`), id)
@@ -1500,7 +1500,7 @@ test("the service worker keeps each page under its address alone, whatever its f
     return (await answer)?.body
   }
   try {
-    await import("../../account/sw.js")
+    await import("../src/sw.js")
     const pages = ["new", "sign", "add", "recover", "devices"]
     for (const page of pages) {
       globalThis.fetch = async () => ({ok: true, redirected: false, body: page, clone: () => ({body: page})})
@@ -1794,7 +1794,7 @@ describe("the CYFR app's sign-in, app_sign_in.json", () => {
     globalThis.document = doc
     globalThis.window = {location, history, localStorage: memoryStorage(), fetch: net.fetch, addEventListener: () => {}}
     try {
-      await import("../../account/main.js?app")
+      await import("../src/main.js?app")
       const by = Date.now() + 5000
       while (replaced.length === 0 && Date.now() < by) await settled()
       assert.deepEqual(replaced, [`#${doneFragment(open, {identifier, kid: open.kid})}`])
@@ -1825,7 +1825,7 @@ describe("the CYFR app's sign-in, app_sign_in.json", () => {
   })
 
   test("the page has nothing to press but Back", () => {
-    const html = readFileSync(new URL("../../account/add.html", import.meta.url), "utf8")
+    const html = readFileSync(new URL("../src/add.html", import.meta.url), "utf8")
     const app = html.match(/<section id="app" hidden>[\s\S]*?<\/section>/)[0]
     assert.equal([...app.matchAll(/<button\b/g)].length, 0)
     assert.deepEqual([...app.matchAll(/<a\b[^>]*>([^<]*)<\/a>/g)].map(([tag, text]) => [tag.match(/id="([^"]+)"/)[1], text]), [["app-back", "Back"]])
@@ -2206,13 +2206,13 @@ describe("ways on", () => {
   })
 
   test("the finished and recovery-code pages link on, and promise no code that cannot be had", () => {
-    const html = (page) => readFileSync(new URL(`../../account/${page}.html`, import.meta.url), "utf8")
+    const html = (page) => readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8")
     assert.match(html("new").match(/<section id="done"[\s\S]*?<\/section>/)[0], /<a href="devices">/)
     for (const page of ["new", "recover"]) assert.doesNotMatch(html(page), /nobody can make you another/i)
   })
 
   test("the new page asks what to call the person, the field read by that question, and asks nobody to make an account", () => {
-    const page = readFileSync(new URL("../../account/new.html", import.meta.url), "utf8")
+    const page = readFileSync(new URL("../src/new.html", import.meta.url), "utf8")
     assert.match(page, /<title>Get your @name<\/title>/)
     const choose = page.match(/<section id="choose" hidden>[\s\S]*?<\/section>/)[0]
     assert.match(choose, /<h1 id="name-title">What should we call you\?<\/h1>/)
@@ -2227,7 +2227,7 @@ describe("ways on", () => {
   // refused it by the browser: the recovery code waits for no refusal.
   test("each page that asks a passkey shows the recovery code under its button from the start, once, and nothing hides it", () => {
     for (const page of ["sign", "devices", "add"]) {
-      const ask = readFileSync(new URL(`../../account/${page}.html`, import.meta.url), "utf8").match(/<section id="ask" hidden>([\s\S]*?)<\/section>/)[1]
+      const ask = readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8").match(/<section id="ask" hidden>([\s\S]*?)<\/section>/)[1]
       assert.equal(ask.match(/recovery code/g).length, 1, page)
       const before = ask.slice(0, ask.search(/<p>(?:No passkey on this device\? )?<a href="recover"[^>]*>Use your recovery code<\/a>(?: instead)?\.<\/p>/))
       assert.match(ask.slice(0, ask.indexOf('<a href="recover"')), /No passkey on this device\?/, page)
@@ -2237,21 +2237,21 @@ describe("ways on", () => {
   })
 
   // The device's own page asks the name and has the button (shell/pages.go,
-  // enroll); a CYFR keeps the keys it read for identity_freshness_seconds.
+  // enroll); a CYFR asks an account's log again at least this often (Freshness).
   test("the add page ends on what is left to do at the device, by its button's own words, and the devices page says how long a removed key may last", () => {
     const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8")
-    const added = read("../../account/add.html").match(/<section id="added" hidden>([\s\S]*?)<\/section>/)[1]
-    const [, button] = read("../../../../codex/internal/shell/pages.go").match(/action="\/enroll"[^>]*>.*Your @name.*<button>([^<]+)<\/button><\/form>/)
+    const added = read("../src/add.html").match(/<section id="added" hidden>([\s\S]*?)<\/section>/)[1]
+    const [, button] = read("../../../apps/codex/internal/shell/pages.go").match(/action="\/enroll"[^>]*>.*Your @name.*<button>([^<]+)<\/button><\/form>/)
     assert.ok(added.includes(`On your device, type your @name and press <b>${button}</b>.`), added)
-    const bound = read("../../../lib/cyfr/platform/settings/roster.ex").match(/:identity_freshness_seconds,\s+:duration_s,\s+([\d_]+),/)[1]
-    assert.equal(Number(bound), 5 * 60, "the five minutes the devices page names")
-    assert.match(read("../../account/devices.html").match(/<section id="list" hidden>[\s\S]*?<\/section>/)[0], /can still open a CYFR for a while, usually up to five minutes\./)
+    const bound = read("../../../crates/sanctum/src/people.rs").match(/POLL_MS: RangeInclusive<u64> = [\d_]+\.\.=(\d+) \* 60 \* 1_000;/)[1]
+    assert.equal(Number(bound), 5, "the five minutes the devices page names")
+    assert.match(read("../src/devices.html").match(/<section id="list" hidden>[\s\S]*?<\/section>/)[0], /can still open a CYFR for a while, usually up to five minutes\./)
   })
 
   // One thought: the passkey, then for one with none here a passkey created
   // here and approved elsewhere, or the recovery code.
   test("the sign page offers a passkey approved elsewhere after its passkey and before the recovery code, once, under the line saying who it is for", () => {
-    const sign = readFileSync(new URL("../../account/sign.html", import.meta.url), "utf8")
+    const sign = readFileSync(new URL("../src/sign.html", import.meta.url), "utf8")
     const at = (text) => sign.indexOf(text)
     assert.ok(at('id="use-passkey"') < at("<p>No passkey on this device?</p>"))
     assert.ok(at("<p>No passkey on this device?</p>") < at('<div id="offer-way" hidden>'))

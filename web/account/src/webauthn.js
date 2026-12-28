@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// A passkey's signature, Prima.Identity.WebAuthn's check in the browser:
+// A passkey's signature, Prima's check in the browser
+// (crates/prima/src/identity/web_authn.rs):
 // the raw bytes a WebAuthn assertion returned, verified over an expected
 // challenge at the directory's origin and host. The steps and their
-// refusals are the Elixir module's, in its order: client data (type,
+// refusals are Prima's, in its order: client data (type,
 // challenge, origin, crossOrigin), authenticator data (size, rpIdHash,
 // user presence, user verification), then the DER ECDSA P-256 signature
 // over `authenticator_data ‖ SHA-256(client_data)`.

@@ -21,7 +21,7 @@
 //! object is named by its path (`keys.attempt.fence`). JSON is read as
 //! `crate::wire::parse` reads it, and the line's strings, the token and the
 //! keys' hex among them, are cleared once it is read.
-//! `tests/fixtures/runner_control.json` holds every frame and refusal.
+//! `contracts/vectors/runner_control.json` holds every frame and refusal.
 //!
 //! The runner's two ends of the channel (`Lines`, `Writer`) read and write
 //! its lines over the stream they are given, beside these codecs, which do

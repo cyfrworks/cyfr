@@ -5,14 +5,14 @@ import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {describe, test} from "node:test"
 
-import {b64, directoryOrigin, unb64} from "../../account/encoding.js"
-import {decodeKey, identifierForUserId, keyOf, userId, walk} from "../../account/identity.js"
-import {shortCode} from "../../account/pages/common.js"
-import {sent} from "../../account/registry.js"
-import {answer, digest, fragment, newPasskey, parseFragment, readRequest} from "../../account/sign_in.js"
-import {verifyAssertion} from "../../account/webauthn.js"
+import {b64, directoryOrigin, unb64} from "../src/encoding.js"
+import {decodeKey, identifierForUserId, keyOf, userId, walk} from "../src/identity.js"
+import {shortCode} from "../src/pages/common.js"
+import {sent} from "../src/registry.js"
+import {answer, digest, fragment, newPasskey, parseFragment, readRequest} from "../src/sign_in.js"
+import {verifyAssertion} from "../src/webauthn.js"
 
-const vectors = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/sign_in.json", import.meta.url), "utf8"))
+const vectors = JSON.parse(readFileSync(new URL("../../../contracts/vectors/sign_in.json", import.meta.url), "utf8"))
 
 const refusalOf = (fn) => {
   try {

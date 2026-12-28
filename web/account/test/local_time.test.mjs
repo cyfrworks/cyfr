@@ -4,8 +4,8 @@
 import assert from "node:assert/strict"
 import {describe, test} from "node:test"
 
-import {shownTime} from "../../js/local_time.js"
-import {keyLabel} from "../../account/pages/common.js"
+import {shownTime} from "../src/local_time.js"
+import {keyLabel} from "../src/pages/common.js"
 
 // The browser's zone, as Node reads it from TZ, set for one call and put back.
 function inZone(zone, run) {

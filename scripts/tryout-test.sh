@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# scripts/v2/tryout.sh against a home in a folder of this machine: `ssh` and
+# scripts/tryout.sh against a home in a folder of this machine: `ssh` and
 # `docker` are stand-ins, the first of which runs here what it is told to run
 # there and the second notes what it is asked.
 set -euo pipefail
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
-S=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-v2-tryout-test.XXXXXX")
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+S=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-tryout-test.XXXXXX")
 S=$(cd "$S" && pwd -P)
 trap 'rm -rf "$S"' EXIT
 case_name=
@@ -29,7 +29,7 @@ case $* in
   'save --output '*) cp "$ARCHIVE" "$3" ;;
   load*) gzip -dc >"$LOADED" && [ -z "${NO_ROOM:-}" ] ;;
   'image inspect'*) echo "${THERE:-$BY_CONFIG}" ;;
-  'image ls'*) printf 'cyfr-v2-tryout:%s\n' "$OLD" "$NEW" ;;
+  'image ls'*) printf 'cyfr-tryout:%s\n' "$OLD" "$NEW" ;;
   *' ps --quiet cyfrd') echo cyfrd-id ;;
   inspect*) echo "${RUNS:-true 0} ${RUNS_IMAGE:-${THERE:-$BY_CONFIG}}" ;;
 esac
@@ -39,7 +39,7 @@ STUB
 export MODES=$S/modes
 cat >"$S/bin/sed" <<'STUB'
 #!/usr/bin/env bash
-[ ! -e deploy/v2/.env.next ] || stat -c %a deploy/v2/.env.next >>"$MODES"
+[ ! -e .env.next ] || stat -c %a .env.next >>"$MODES"
 PATH=${PATH#"${0%/*}":} exec sed "$@"
 STUB
 printf '#!/bin/sh\n' >"$S/bin/sleep"
@@ -53,7 +53,7 @@ export TRYOUT_HOST=cyfr@tryout.invalid TRYOUT_KEY TRYOUT_HOST_KEYS TRYOUT_FOLDER
 OLD=$(printf '0%.0s' {1..40}) NEW=$(printf 'a%.0s' {1..40})
 BY_CONFIG=sha256:$(printf 'c%.0s' {1..64}) BY_MANIFEST=sha256:$(printf 'd%.0s' {1..64}) LAYER=sha256:$(printf 'e%.0s' {1..64})
 export OLD NEW BY_CONFIG ARCHIVE=$S/archive LOADED=$S/loaded
-old=cyfr-v2-tryout:$OLD new=cyfr-v2-tryout:$NEW
+old=cyfr-tryout:$OLD new=cyfr-tryout:$NEW
 # archive TAG: an image as Docker saves one, whose id is one of the two.
 archive() {
   mkdir -p "$S/image"
@@ -64,51 +64,51 @@ archive() {
 archive "$new" manifest.json index.json
 home() {
   rm -rf "${S:?}/home"
-  mkdir -p "$S/home/deploy/v2/data/home"
-  touch "$S/home/cyfr-v2-tryout"
-  echo mine >"$S/home/deploy/v2/data/home/home.json"
-  printf 'CYFRD_IMAGE=%s\nCYFR_HOST=home.example\nLOCUS_RUNTIME_KEY=k|&\n' "$old" >"$S/home/deploy/v2/.env"
+  mkdir -p "$S/home/data/home"
+  touch "$S/home/cyfr-tryout"
+  echo mine >"$S/home/data/home/home.json"
+  printf 'CYFRD_IMAGE=%s\nCYFR_HOST=home.example\nLOCUS_RUNTIME_KEY=k|&\n' "$old" >"$S/home/.env"
 }
 # deploys WANT [ARGS...]: a run of it, which exits WANT.
 deploys() {
   local want=$1 got=0
   shift
   : >"$CALLS"
-  PATH="$S/bin:$PATH" "$root/scripts/v2/tryout.sh" "$@" >"$S/out" 2>&1 || got=$?
+  PATH="$S/bin:$PATH" "$root/scripts/tryout.sh" "$@" >"$S/out" 2>&1 || got=$?
   [ "$got" = "$want" ] || fail "exit $got, not $want: $(cat "$S/out")"
 }
-untouched() { [ "$(sed -n 's/^CYFRD_IMAGE=//p' "$S/home/deploy/v2/.env")" = "$old" ] && [ ! -e "$S/home/docker-compose.yml" ]; }
+untouched() { [ "$(sed -n 's/^CYFRD_IMAGE=//p' "$S/home/.env")" = "$old" ] && [ ! -e "$S/home/docker-compose.yml" ]; }
 
 begin 'a try-out home gets the files, the image and nothing else'
 home
 # Whatever the account there lets others read, and whatever a run that was
 # cut short left behind.
 umask 022
-echo left >"$S/home/deploy/v2/.env.next"
-chmod 644 "$S/home/deploy/v2/.env.next"
+echo left >"$S/home/.env.next"
+chmod 644 "$S/home/.env.next"
 : >"$MODES"
 deploys 0 "$new"
 [ "$(cat "$MODES")" = 600 ] || fail "others could read its next settings as they were written: $(cat "$MODES")"
-[ ! -e "$S/home/deploy/v2/.env.next" ] || fail 'its next settings were left behind'
-[ "$(cat "$S/home/deploy/v2/.env")" = "CYFRD_IMAGE=$new
+[ ! -e "$S/home/.env.next" ] || fail 'its next settings were left behind'
+[ "$(cat "$S/home/.env")" = "CYFRD_IMAGE=$new
 CYFR_HOST=home.example
-LOCUS_RUNTIME_KEY=k|&" ] || fail "its settings: $(cat "$S/home/deploy/v2/.env")"
-[ "$(stat -c %a "$S/home/deploy/v2/.env")" = 600 ] || fail 'others can read its settings'
-[ "$(cat "$S/home/deploy/v2/data/home/home.json")" = mine ] || fail 'its description was changed'
+LOCUS_RUNTIME_KEY=k|&" ] || fail "its settings: $(cat "$S/home/.env")"
+[ "$(stat -c %a "$S/home/.env")" = 600 ] || fail 'others can read its settings'
+[ "$(cat "$S/home/data/home/home.json")" = mine ] || fail 'its description was changed'
 while IFS= read -r file; do
   case $file in '' | '#'*) continue ;; esac
   cmp -s "$root/$file" "$S/home/$file" || fail "$file was not sent"
-done <"$root/deploy/v2/files"
+done <"$root/scripts/stack-files"
 cmp -s "$ARCHIVE" "$LOADED" || fail 'what was loaded there is not what was saved here'
 if grep -E 'docker (pull|push|login)|ghcr\.io' "$CALLS"; then fail 'a registry was asked'; fi
 grep -qx "docker image rm $old" "$CALLS" || fail "the image before it is still there: $(cat "$CALLS")"
-grep -q '^docker compose --project-directory deploy/v2 up --detach' "$CALLS" || fail "$(cat "$CALLS")"
+grep -q '^docker compose up --detach' "$CALLS" || fail "$(cat "$CALLS")"
 [ "$(grep -c '^ssh ' "$CALLS")" = "$(grep -c -- "-o StrictHostKeyChecking=yes -o UserKnownHostsFile=[^ ]*/hosts -- cyfr@tryout.invalid" "$CALLS")" ] ||
   fail "a host nobody vouched for: $(cat "$CALLS")"
 
 begin 'an installation that is no try-out home is left as it is'
 home
-rm "$S/home/cyfr-v2-tryout"
+rm "$S/home/cyfr-tryout"
 deploys 1 "$new"
 untouched && ! grep -q '^docker' "$CALLS" || fail "$(cat "$CALLS")"
 
@@ -143,7 +143,7 @@ RUNS_IMAGE=$LAYER deploys 1 "$new"
 
 begin 'a release, a tag, and a place that is none are refused before anything is asked'
 home
-for image in "ghcr.io/cyfrworks/cyfr:$NEW" "ghcr.io/cyfrworks/$new" cyfr-v2-tryout:latest cyfr-v2-tryout cyfrd:ci "$BY_CONFIG" "$new;id" ''; do
+for image in "ghcr.io/cyfrworks/cyfr:$NEW" "ghcr.io/cyfrworks/$new" cyfr-tryout:latest cyfr-tryout cyfrd:ci "$BY_CONFIG" "$new;id" ''; do
   deploys 64 "$image"
   [ ! -s "$CALLS" ] || fail "$image: $(cat "$CALLS")"
 done
@@ -187,10 +187,10 @@ keys 0 "@revoked tryout.invalid $other" "# said" "tryout.invalid,other.invalid $
 keys 0 "$(printf 'tryout.invalid %s\n' "$one" >"$S/hashed" && ssh-keygen -q -H -f "$S/hashed" >/dev/null 2>&1 && cat "$S/hashed")"
 
 begin 'the workflow asks for its settings before it builds, proves what it sends, and may write no package'
-workflow=$root/.github/workflows/v2-tryout.yml
-order=$(grep -oE 'tryout\.sh --check|image-build|docker tag cyfrd:ci "\$IMAGE"|stack-smoke\.sh --image "\$IMAGE"|tryout\.sh "\$IMAGE"' "$workflow" | paste -sd ,)
-[ "$order" = 'tryout.sh --check,image-build,docker tag cyfrd:ci "$IMAGE",stack-smoke.sh --image "$IMAGE",tryout.sh "$IMAGE"' ] || fail "$order"
+workflow=$root/.github/workflows/tryout.yml
+order=$(grep -oE 'tryout\.sh --check|image-build|docker tag cyfr:ci "\$IMAGE"|stack-smoke\.sh --image "\$IMAGE"|tryout\.sh "\$IMAGE"' "$workflow" | paste -sd ,)
+[ "$order" = 'tryout.sh --check,image-build,docker tag cyfr:ci "$IMAGE",stack-smoke.sh --image "$IMAGE",tryout.sh "$IMAGE"' ] || fail "$order"
 if grep -nE 'packages:|docker (login|push)|ghcr\.io' "$workflow"; then fail 'it can publish'; fi
-if grep -nE 'packages: *write|write-all' "$root"/.github/workflows/v2-*.yml; then fail 'a workflow of V2 may write a package'; fi
+if grep -nE 'packages: *write|write-all' "$root"/.github/workflows/{full,suites,tryout}.yml; then fail 'a workflow that makes or takes this image may write a package'; fi
 
 echo 'every case passed'

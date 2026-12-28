@@ -4,7 +4,7 @@
 #
 # Build probe.wasm, the runner's test reagent, from src/lib.rs,
 # Cargo.toml, Cargo.lock and wit/, with
-# apps/cyfr/test/support/test_wasm/build-fixture.sh (which says how).
+# tests/wasm/build-fixture.sh (which says how).
 #
 # Usage, from anywhere in the repository:
 #   build.sh            build, write probe.wasm, print its digests
@@ -19,4 +19,4 @@ case "$#:${1:-}" in
     ;;
 esac
 here="$(dirname "$0")"
-exec "$here/../../../apps/cyfr/test/support/test_wasm/build-fixture.sh" probe "$here" "$@"
+exec "$here/../build-fixture.sh" probe "$here" "$@"

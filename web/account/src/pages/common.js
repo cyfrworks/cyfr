@@ -11,8 +11,8 @@ import {attach, challenge, next, passkeyAdded, userId} from "../identity.js"
 import {directory, readConfig, registry} from "../network.js"
 import {only} from "../view.js"
 import {verifyAssertion} from "../webauthn.js"
-import {shownTime} from "../../js/local_time.js"
-import MAKERS from "../../../../sanctum/priv/passkey_makers.json" with {type: "json"}
+import {shownTime} from "../local_time.js"
+import MAKERS from "../passkey_makers.json" with {type: "json"}
 
 /**
  * This page's configuration, directory and registry. A configuration

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! A device's own channel (`tests/fixtures/device.json`): how one is let
+//! A device's own channel (`contracts/vectors/device.json`): how one is let
 //! in, what it asks as its person, how it unlocks the browser beside it,
 //! and how its channel ends.
 
@@ -204,7 +204,7 @@ impl Device {
 }
 
 /// Where a device's browser is unlocked, as every device's shell reads it
-/// (`tests/fixtures/device_unlock.json`).
+/// (`contracts/vectors/device_unlock.json`).
 fn unlock_at() -> &'static Value {
     &vectors("device_unlock").section("exchange")["http"]["unlock_complete"]
 }
@@ -254,7 +254,7 @@ async fn a_first_device_sets_the_home_up_and_unlocks_the_browser_beside_it() {
     let lands = house.asks(Ingress::Loopback, lands).await;
     assert_eq!((lands.status, lands.header("allow")), (405, Some("POST")));
     // The page a device reads its CYFR's directory from names it where the
-    // device looks (`tests/fixtures/login_directory.json`).
+    // device looks (`contracts/vectors/login_directory.json`).
     let directory = vectors("login_directory");
     let login = Ask::get(text(directory.section("path")));
     let login = house.asks(Ingress::Loopback, login).await;

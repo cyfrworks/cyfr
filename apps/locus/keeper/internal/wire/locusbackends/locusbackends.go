@@ -8,7 +8,7 @@
 // written, the refusals with their statuses, lifetimes, masking, and the
 // pure rules a session is held to (its buffer, its stderr tail, its spawn
 // and the keeper's refusals of it). Prima's module is the one definition;
-// tests/fixtures/locus_backends.json holds this package to it. Signing a
+// contracts/vectors/locus_backends.json holds this package to it. Signing a
 // message and reading an answer are CYFR's: neither is here.
 //
 // The service key is held for the role's life, as Keys, and never shown:

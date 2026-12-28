@@ -4,7 +4,7 @@
 //! The type of a value a canvas reads, as its manifest declares one: an
 //! object of its `type`, that type's own members and `nullable`.
 //!
-//! `tests/fixtures/canvas_shape.json` holds what reads and what does not.
+//! `contracts/vectors/canvas_shape.json` holds what reads and what does not.
 
 use prima::json::{Members, Value};
 

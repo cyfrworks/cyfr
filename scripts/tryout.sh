@@ -3,10 +3,10 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # Has the try-out home run an image that main made:
-#   scripts/v2/tryout.sh IMAGE
-#   scripts/v2/tryout.sh --check
+#   scripts/tryout.sh IMAGE
+#   scripts/tryout.sh --check
 #
-# IMAGE is this machine's own, cyfr-v2-tryout by the commit it is of, and no
+# IMAGE is this machine's own, cyfr-tryout by the commit it is of, and no
 # other: a release's image has another name, is signed and is `cyfr update`'s
 # to install. It goes to the home's machine by the same SSH as the rest, and
 # to no registry, and is run there only as the image it was here, by its id.
@@ -23,9 +23,9 @@
 # so that no image is built for a home that cannot be reached. The
 # key is in a file of this script's own for as long as it runs.
 #
-# A person makes the folder a try-out home once: the files deploy/v2/files
-# lists, deploy/v2/prepare.sh run there, and an empty file
-# `cyfr-v2-tryout` in it. A folder without that file is refused before
+# A person makes the folder a try-out home once: the files scripts/stack-files
+# lists, scripts/prepare-home.sh run there, and an empty file
+# `cyfr-tryout` in it. A folder without that file is refused before
 # anything is written, so no other installation is ever what this changes.
 # It then sends the files as this checkout has them, names the image in the
 # home's own .env and starts what that file's COMPOSE_PROFILES asks for. The
@@ -39,7 +39,7 @@ set -euo pipefail
 refuse() { echo "$1" >&2; exit 64; }
 [ "$#" = 1 ] || refuse "usage: $0 IMAGE | --check"
 image=$1
-[ "$image" = --check ] || [[ $image =~ ^cyfr-v2-tryout:[0-9a-f]{40}$ ]] || refuse "$image is no try-out image by its commit"
+[ "$image" = --check ] || [[ $image =~ ^cyfr-tryout:[0-9a-f]{40}$ ]] || refuse "$image is no try-out image by its commit"
 [[ ${TRYOUT_HOST:-} =~ ^[a-z_][a-z0-9_-]*@[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || refuse 'TRYOUT_HOST is no user@host'
 [[ ${TRYOUT_FOLDER:-} =~ ^(/[A-Za-z0-9._-]+)+$ && ! $TRYOUT_FOLDER =~ (^|/)\.\.?(/|$) ]] || refuse 'TRYOUT_FOLDER is no path from the root'
 keys=$(mktemp -d)
@@ -68,9 +68,9 @@ if [ "$image" = --check ]; then
   exit 0
 fi
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
-mapfile -t files < <(grep -v '^#' "$root/deploy/v2/files" | sed '/^$/d')
-[ "${#files[@]}" -gt 0 ] || refuse 'deploy/v2/files lists nothing'
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+mapfile -t files < <(grep -v '^#' "$root/scripts/stack-files" | sed '/^$/d')
+[ "${#files[@]}" -gt 0 ] || refuse 'scripts/stack-files lists nothing'
 
 there() {
   ssh -i "$keys/key" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 \
@@ -78,7 +78,7 @@ there() {
 }
 # Everything put into a command below is held to a pattern above, none of
 # which has a character a shell reads.
-is_home="cd $TRYOUT_FOLDER && [ -f cyfr-v2-tryout ] && [ -f deploy/v2/.env ] && [ -d deploy/v2/data ]"
+is_home="cd $TRYOUT_FOLDER && [ -f cyfr-tryout ] && [ -f .env ] && [ -d data ]"
 there "$is_home" || { echo "$TRYOUT_FOLDER on $TRYOUT_HOST is no try-out home, or does not answer" >&2; exit 1; }
 
 # The image is there, and is this one, before anything of the home is
@@ -109,18 +109,18 @@ tar --create --directory "$root" --owner 0 --group 0 -- "${files[@]}" |
 # is its owner's alone from the moment it is there, and one left from a run
 # that was cut short is not written into.
 there "$is_home && set -e
-  rm -f deploy/v2/.env.next
-  (umask 077 && sed 's|^CYFRD_IMAGE=.*|CYFRD_IMAGE=$image|' deploy/v2/.env >deploy/v2/.env.next)
-  grep -qx 'CYFRD_IMAGE=$image' deploy/v2/.env.next
-  mv deploy/v2/.env.next deploy/v2/.env
-  docker compose --project-directory deploy/v2 up --detach --quiet-pull --remove-orphans
+  rm -f .env.next
+  (umask 077 && sed 's|^CYFRD_IMAGE=.*|CYFRD_IMAGE=$image|' .env >.env.next)
+  grep -qx 'CYFRD_IMAGE=$image' .env.next
+  mv .env.next .env
+  docker compose up --detach --quiet-pull --remove-orphans
   sleep 10
-  id=\$(docker compose --project-directory deploy/v2 ps --quiet cyfrd)
+  id=\$(docker compose ps --quiet cyfrd)
   [ \"\$(docker inspect --format '{{.State.Running}} {{.RestartCount}} {{.Image}}' \$id)\" = 'true 0 $id' ] || {
-    docker compose --project-directory deploy/v2 ps --all >&2
+    docker compose ps --all >&2
     exit 1
   }"
 # Those before it are nobody's any more.
-there "docker image ls --format '{{.Repository}}:{{.Tag}}' --filter 'reference=cyfr-v2-tryout:*' | grep -vx '$image' | xargs -r docker image rm >/dev/null" ||
+there "docker image ls --format '{{.Repository}}:{{.Tag}}' --filter 'reference=cyfr-tryout:*' | grep -vx '$image' | xargs -r docker image rm >/dev/null" ||
   echo 'an earlier try-out image was not removed' >&2
 echo "the try-out home runs $image, $id"

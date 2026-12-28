@@ -5,7 +5,7 @@
 //! for each try under its attempt's keys, posted through the relay
 //! (`Post`), and its answer opened and read as the call's.
 //!
-//! What a call makes of what reaches it (`tests/fixtures/host_api.json`'s
+//! What a call makes of what reaches it (`contracts/vectors/host_api.json`'s
 //! `answer_outcomes`): a try that meets no answer within the callback's
 //! timeout, a `200` that does not open or reads as no answer, or any other
 //! status is lost, and is asked once more unless the callback's class is

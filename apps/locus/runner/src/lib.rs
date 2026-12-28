@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! The WASM runner: its wires, each the runner's reading of a contract
-//! Prima defines and held to its vector file under `tests/fixtures` by
+//! Prima defines and held to its vector file under `contracts/vectors` by
 //! `tests/vectors.rs` (the control channel, `control`; the relay, `relay`;
 //! the host calls made over it, `host`, `wire` and `auth`; the assignment a
 //! runner is handed, `assignment`; the authority it carries, `authority`),

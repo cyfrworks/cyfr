@@ -19,7 +19,7 @@
 // CYFR's own rules for them are CYFR's at attach. So a start whose actor,
 // or an unread part of whose authority, Prima would refuse is accepted
 // here and refused when its runner attaches, where Prima's service answers
-// it malformed at once. tests/fixtures/worker_auth.json's assignment_reads
+// it malformed at once. contracts/vectors/worker_auth.json's assignment_reads
 // and assignment_service_reads hold both.
 package assignment
 

@@ -3,7 +3,7 @@
 
 //! `runs.changes`, `schedules.changes` and `schedule_runs.changes`: what a
 //! canvas draws of a person's runs and of their schedules
-//! (`tests/fixtures/tincture_wire.json`). Why something failed is told as its
+//! (`contracts/vectors/tincture_wire.json`). Why something failed is told as its
 //! class and its cause, and never in words: those may be a reagent's own.
 
 use arca::{EitherRead, ReadTx, Record, Row, ScopedRead, StoreError, Value};

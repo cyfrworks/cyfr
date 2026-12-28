@@ -21,8 +21,8 @@
 //!
 //! Every field value is 1 to 256 bytes of printable ASCII without spaces,
 //! and every integer 0 to 2^53 − 1 in decimal, so no canonical string or
-//! label splits two ways. `tests/fixtures/worker_auth.json` and
-//! `tests/fixtures/host_api.json` hold every header and sealed value.
+//! label splits two ways. `contracts/vectors/worker_auth.json` and
+//! `contracts/vectors/host_api.json` hold every header and sealed value.
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};

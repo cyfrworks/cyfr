@@ -18,7 +18,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
-// hostSections are the sections of tests/fixtures/host_api.json this test reads.
+// hostSections are the sections of contracts/vectors/host_api.json this test reads.
 type hostSections struct {
 	Version         int               `json:"version"`
 	Routes          map[string]string `json:"routes"`

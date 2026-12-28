@@ -13,7 +13,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/vm"
 )
 
-// A person's VM's lifetime (plan V2). It boots at the first session of
+// A person's VM's lifetime. It boots at the first session of
 // theirs the keeper admits and outlives their last: a program that waited
 // its time out ends, and a VM that ended with its last session would boot at
 // every later turn. It ends once no session has been at work in it for

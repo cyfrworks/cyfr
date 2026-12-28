@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! The ids CYFR sends name their CYFR (`Prima.Instance.Wire`,
-//! `tests/fixtures/instance_wire.json`): to the runner they stay opaque
+//! `contracts/vectors/instance_wire.json`): to the runner they stay opaque
 //! text. Every encoding is an id the assignment takes, an assignment
 //! carrying them reads with each as sent (one naming two CYFRs too: that
 //! refusal is CYFR's own), and one past the wire's bound is refused.
@@ -16,7 +16,7 @@ use cyfr_runner::wire;
 
 fn fixture(name: &str) -> Value {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../tests/fixtures")
+        .join("../../../contracts/vectors")
         .join(name);
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("{}: {error}", path.display()));

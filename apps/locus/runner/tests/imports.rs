@@ -1067,7 +1067,7 @@ fn unanswered(why: &str) -> Value {
 
 #[test]
 fn the_question_cases_are_answered_to_the_guest_as_the_vector_says() {
-    // `tests/fixtures/host_api.json`'s question_cases, in the order one
+    // `contracts/vectors/host_api.json`'s question_cases, in the order one
     // attempt asks, each answered as the vector answers it: every ask and
     // wait the runner sends is the case's body, and the guest is answered
     // as each case's answer says. A case's keyed replay and a changed

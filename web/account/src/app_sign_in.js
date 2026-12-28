@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 // The CYFR app's sign-in on the account pages, held to
-// tests/fixtures/app_sign_in.json: what /account/add reads when the app
+// contracts/vectors/app_sign_in.json: what /account/add reads when the app
 // shows it in its own window, and the address it ends at, which the app
 // reads. The app's page says it is the app's by its user agent: in any
 // browser `app=1` means nothing, so a link sent to someone never adds a

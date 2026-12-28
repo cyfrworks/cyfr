@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-# The canonical template (Prima.CargoToml) and serde_json, which reads and
+# The canonical template (apps/locus/keeper/internal/builds) and serde_json, which reads and
 # writes the JSON this guest is given and reports.
 [package]
 name = "step-stub"

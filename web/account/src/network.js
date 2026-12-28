@@ -3,7 +3,7 @@
 
 // What the pages ask of the network: the directory's one dynamic answer
 // (`/account/config.json`), its log reads and signed writes
-// (`cyfr-directory/v2`, tests/fixtures/directory_wire.json), and the
+// (`cyfr-directory/v2`, contracts/vectors/directory_wire.json), and the
 // registry's handle reads and signed operations. Nothing here carries a
 // cookie, a referrer or a secret: every write is self-authenticating.
 //

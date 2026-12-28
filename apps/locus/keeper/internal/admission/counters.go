@@ -11,7 +11,7 @@ import (
 )
 
 // The counters' numbers, each Prima.LocusPool's (its counters), which
-// tests/fixtures/locus_pool.json carries to this package's test.
+// contracts/vectors/locus_pool.json carries to this package's test.
 const (
 	// MaxCounters is the most counters the keeper holds at once.
 	MaxCounters = 16384

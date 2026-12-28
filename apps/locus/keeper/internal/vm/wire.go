@@ -91,8 +91,7 @@ const (
 	GuestRoleKey = "LOCUS_BACKENDS_KEY"
 	// GuestPool is the role's one pool, which the host names in each
 	// spawn. It is a relay pool, so a space in it has no route at all: the
-	// routed sessions of a person, and the host's guard of their machine,
-	// are V2's.
+	// routed sessions of a person are the host's guard's of their machine.
 	GuestPool = "backends"
 	// GuestPoolSpec is that pool on the guest keeper's command line: the
 	// backend uids the image already defines.

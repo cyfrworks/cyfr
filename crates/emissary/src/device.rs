@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! A device's own channel, `/device/websocket`: one `cyfr-device/v1` message
-//! to a text frame (`tests/fixtures/device.json`), and nothing else.
+//! to a text frame (`contracts/vectors/device.json`), and nothing else.
 //!
 //! The channel reads no cookie and lets nobody in by itself. A device the
 //! home has no certificate of says hello, signs the home's sign-in request

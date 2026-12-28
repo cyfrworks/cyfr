@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Check what is shipped as seed: scripts/v2/seed.sh
+# Check what is shipped as seed: scripts/seed.sh
 #
 #   clean      seed/ is copied whole, so it is folders and files and nothing
 #              else, on the disk and as git has it, with tracked files where
@@ -27,7 +27,7 @@
 set -uo pipefail
 shopt -s nullglob
 
-cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
 # is_tracked PATH: a file is there, and git has a file by that name: neither a
 # folder, which it knows by what is tracked in it, nor a link, which a checkout
@@ -59,7 +59,7 @@ canvases() { scripts/check-seed-canvas.sh; }
 
 clean() {
   local folder left held
-  for folder in seed/entries seed/aqua seed/aqua-v2; do
+  for folder in seed/entries seed/aqua; do
     { [ -d "$folder" ] && [ ! -L "$folder" ] && [ -n "$(git ls-files -- "$folder/" | head -n 1)" ]; } ||
       { echo "$folder is no folder with a tracked file"; return 1; }
   done
@@ -102,7 +102,7 @@ tracked() {
   return "$bad"
 }
 
-said=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-v2-seed.XXXXXX") || exit 1
+said=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-seed.XXXXXX") || exit 1
 trap 'rm -rf "$said"' EXIT
 clean >"$said/clean" 2>&1 || {
   echo 'clean: failed, and the others are not run'

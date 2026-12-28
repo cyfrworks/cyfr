@@ -5,11 +5,11 @@ import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {describe, test} from "node:test"
 
-import {fromB64url} from "../../account/base64url.js"
+import {fromB64url} from "../src/base64url.js"
 
-import {decodeRecoveryCode, encodeRecoveryCode} from "../../account/recovery_code.js"
+import {decodeRecoveryCode, encodeRecoveryCode} from "../src/recovery_code.js"
 
-const vectors = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/recovery_code.json", import.meta.url), "utf8"))
+const vectors = JSON.parse(readFileSync(new URL("../../../contracts/vectors/recovery_code.json", import.meta.url), "utf8"))
 
 describe("encodeRecoveryCode", () => {
   test("composes each valid code from its identifier and secret", async () => {

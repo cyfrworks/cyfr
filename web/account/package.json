@@ -9,7 +9,7 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node build.mjs --check && node --test \"../../apps/cyfr/assets/test/account/*.test.mjs\""
+    "test": "node build.mjs --check && node --test \"test/*.test.mjs\""
   },
   "devDependencies": {
     "esbuild": "0.28.2"

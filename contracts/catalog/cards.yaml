@@ -32,5 +32,5 @@ streams:
     kernel_only: false
 
 $defs:
-  # A card or a thread, as tests/fixtures/cards_stream.json has each.
+  # A card or a thread, as contracts/vectors/cards_stream.json has each.
   Drawn: { x-document: { maxBytes: 65536 } }
