@@ -37,6 +37,7 @@ class Release(unittest.TestCase):
             (prism / name).parent.mkdir(parents=True, exist_ok=True)
             (prism / name).write_text("")
         (prism / "manifest.json").write_text(MANIFEST)
+        shutil.copyfile(seams.ROOT / "web/prism/app/static/OFL.txt", prism / "OFL.txt")
         for tree, release in seams.SEED.items():
             shutil.copytree(seams.ROOT / tree, self.rel / "share/cyfr" / release,
                             ignore=shutil.ignore_patterns("node_modules", "target"))
@@ -66,6 +67,24 @@ class Release(unittest.TestCase):
         (self.rel / "bin/cyfr-fixture").write_text("")
         (self.rel / "share/cyfr/prism/_app/cc/probe.js").write_text("")
         self.refused("it has bin/cyfr-fixture", "it has share/cyfr/prism/_app/cc/probe.js")
+
+    def test_the_fonts_licence_is_missed_beside_prism(self):
+        (self.rel / "share/cyfr/prism/OFL.txt").unlink()
+        self.refused("it has no share/cyfr/prism/OFL.txt")
+
+    def test_the_fonts_licence_is_the_trees_to_the_byte(self):
+        with open(self.rel / "share/cyfr/prism/OFL.txt", "ab") as file:
+            file.write(b"\n")
+        self.refused("its prism/OFL.txt is not the tree's web/prism/app/static/OFL.txt")
+
+    def test_no_other_file_beside_prisms_manifest_is_a_releases(self):
+        prism = self.rel / "share/cyfr/prism"
+        for name in ("extra.txt", "LICENSE.txt", "_app/cc/OFL.txt"):
+            (prism / name).write_bytes((prism / "OFL.txt").read_bytes())
+        self.refused(*(f"it has share/cyfr/prism/{name}" for name in ("extra.txt", "LICENSE.txt", "_app/cc/OFL.txt")))
+
+    def test_an_image_has_the_fonts_licence_at_its_own_place(self):
+        self.assertIn("usr/share/cyfr/prism/OFL.txt", seams.shipped("usr/share/cyfr", MANIFEST))
 
     def test_what_is_told_of_aqua_is_this_release_s_and_no_other(self):
         soul = self.rel / "share/cyfr/seed/aqua/aqua.md"

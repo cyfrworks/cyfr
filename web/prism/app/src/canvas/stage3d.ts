@@ -7,12 +7,16 @@
 // is looked at alone. It is loaded when the first scene comes into view, and
 // compiles no shader but its own.
 
+import basis from "three/examples/jsm/libs/basis/basis_transcoder.wasm";
 import { PerspectiveCamera, Raycaster, RepeatWrapping, SRGBColorSpace, Vector2, Vector3, WebGLRenderer } from "three";
 
-import type { Drawable, Extensions } from "./extensions.ts";
-import { type Model, buildModel, decode, textureOf } from "./gltf3d.ts";
-import type { Inspected, Picture } from "./glb.ts";
+import type { Extensions } from "./extensions.ts";
+import { type Drawable, type Model, buildModel, decode, textureOf } from "./gltf3d.ts";
+import { type Inspected, type Picture, isSrgb } from "./glb.ts";
+import type { BlockBytes } from "./ktx2.ts";
 import { type BuiltScene, type SceneInput, buildScene, castRay } from "./scene3d.ts";
+import { Laid } from "./laid3d.ts";
+import { Transcoder } from "./transcoder.ts";
 import type { NodeId, Point } from "./types.ts";
 import type { Look, Met, Region, Seen } from "./viewport3d.ts";
 
@@ -22,6 +26,7 @@ export class Stage {
   readonly #ray = new Raycaster();
   readonly #scenes = new Map<NodeId, BuiltScene>();
   readonly #extensions: Extensions;
+  readonly #transcoder: Transcoder;
   #height = 0;
 
   constructor(canvas: HTMLCanvasElement, extensions: Extensions = {}) {
@@ -29,6 +34,12 @@ export class Stage {
     this.#renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "high-performance" });
     this.#renderer.outputColorSpace = SRGBColorSpace;
     this.#renderer.autoClear = false;
+    this.#transcoder = new Transcoder(this.#renderer.getContext() as WebGL2RenderingContext, basis);
+  }
+
+  /** What this device's own texture format takes for a block. */
+  get block(): BlockBytes {
+    return this.#transcoder.block;
   }
 
   resize(width: number, height: number, ratio: number): void {
@@ -37,34 +48,24 @@ export class Stage {
     this.#renderer.setSize(width, height, false);
   }
 
-  /** A picture as something to put on the graphics card: decoded by the engine, or, of a KTX2 texture, by what a host's build gives for it. */
-  #decode(read: Picture): Promise<Drawable | undefined> {
-    return read.media === "ktx2" ? (this.#extensions.transcode?.(read) ?? Promise.resolve(undefined)) : decode(read);
+  /** A picture as something to put on the graphics card: decoded by the engine, or, of a KTX2 texture, transcoded. */
+  #decode(read: Picture, signal: AbortSignal): Promise<Drawable> {
+    return read.media === "ktx2" ? this.#transcoder.transcode(read, signal) : decode(read);
   }
 
   /** Makes a model file ready to draw. */
-  model(file: Inspected): Promise<Model> {
-    return buildModel(file, (read) => this.#decode(read));
+  model(file: Inspected, signal: AbortSignal): Promise<Model> {
+    return buildModel(file, (read) => this.#decode(read, signal));
   }
 
-  /** A picture asset as a texture of a solid's or a block's material, at the size this screen holds it. */
-  async picture(read: Picture): Promise<{ dispose(): void }> {
-    const source = await this.#decode(read);
-    if (!source) throw new Error("not decoded");
+  /** A picture asset for the materials of one scene, at the size this screen holds it. */
+  async picture(read: Picture, signal: AbortSignal): Promise<Laid> {
+    const source = await this.#decode(read, signal);
     const made = textureOf(source);
-    made.colorSpace = SRGBColorSpace;
-    // What the engine decoded has its first row at the top, and a shape made here counts its rows from the bottom.
+    if (isSrgb(read)) made.colorSpace = SRGBColorSpace;
     made.flipY = false;
     made.wrapT = RepeatWrapping;
-    made.repeat.y = -1;
-    made.offset.y = 1;
-    made.needsUpdate = true;
-    const dispose = made.dispose.bind(made);
-    made.dispose = () => {
-      dispose();
-      (source as Partial<ImageBitmap>).close?.();
-    };
-    return made;
+    return new Laid(made, () => (source as Partial<ImageBitmap>).close?.());
   }
 
   /** Makes a scene anew from the document, and answers what of it is said beside the drawing. */
@@ -141,6 +142,7 @@ export class Stage {
 
   dispose(): void {
     for (const scene of [...this.#scenes.keys()]) this.drop(scene);
+    this.#transcoder.dispose();
     this.#renderer.dispose();
   }
 }
