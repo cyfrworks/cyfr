@@ -20,7 +20,8 @@ use prima::secret::Secret;
 use prima::task::{BoxFuture, Exit};
 use prima::teller::{Answer, Envelope};
 use prima::{
-    Class, EntryId, GateRejection, Generation, Ingress, Refusal, StandingId, ThreadId, ThreadRef,
+    Class, EntryId, GateRejection, Generation, Ingress, Refusal, ScopeId, ScopeSet, SharedThreadId,
+    StandingId, ThreadId, ThreadRef,
 };
 use sanctum::ops::{
     ChannelHandlers, ChannelPair, SystemCards, SystemHandlers, SystemSettle, VaultHandlers,
@@ -34,6 +35,7 @@ use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
+use super::aloud::drew_on;
 use super::turns::{
     Home, Meanwhile, ended, held_up, home_of, in_a_word, lines, reads_a_page, says, until_it_waits,
     waiting,
@@ -206,6 +208,64 @@ pub(crate) async fn say(home: &Home, caller: &Caller, body: &str) -> ThreadId {
 
 async fn read(home: &Home, caller: &Caller, thread: ThreadId) -> Vec<(u64, String)> {
     waiting(&mut home.events(caller, thread, None).await.unwrap()).await
+}
+
+/// What is asked from a chat waits behind a turn its person's page began, and
+/// the chat is paused or revoked meanwhile. The page is answered, what the chat
+/// asked begins nothing and is told nothing, of its thread or beside a shared
+/// one, and what the page asks next is answered as ever.
+#[tokio::test]
+async fn what_an_ended_chat_asked_holds_up_nothing_that_was_asked_elsewhere() {
+    const THERE: &str = "The harbour opens at seven.";
+    for (for_good, beside) in [(true, true), (true, false), (false, true), (false, false)] {
+        let script = Scripted::default()
+            .then(Ok(RunState::Running))
+            .then(ended(&says("Two.")));
+        let (home, teller) = live(script);
+        let (me, _) = signs_in(&home, &alice()).await;
+        let shared = SharedThreadId::mint(1, testing::numbered(7));
+        testing::sits(&home.sanctum, shared, &[me.person().unwrap()]).await;
+        let there = json!({ "body": THERE, "thread": shared });
+        home.send(&me, "there", there).await.unwrap();
+        let (channel, chat) = chat(&home, &teller, &me).await;
+        let thread = say(&home, &me, "Hi").await;
+        let mut carried = home.carried().unwrap();
+        assert_eq!(until_it_waits(&mut carried).await, None);
+        if beside {
+            let aside = json!({ "body": "Ho", "thread": shared, "aside": true });
+            home.send(&chat, "aside", aside).await.unwrap();
+        } else {
+            say(&home, &chat, "Ho").await;
+        }
+        testing::stop(&home.sanctum, channel, for_good).await;
+        answers(&home, &says("Hello."), carried).await;
+        home.carry().await;
+        let on = format!("for good: {for_good}, beside: {beside}");
+        let expected = [
+            (1, "person: Hi"),
+            (3, "person: Ho"),
+            (4, "aqua: Hello."),
+            (5, "Answered"),
+            (7, "Stopped"),
+        ];
+        assert_eq!(read(&home, &me, thread).await, lines(expected), "{on}");
+        assert_eq!(home.runs.started().len(), 1, "{on}");
+        let own = testing::athanor_kept(&home.sanctum, me.person().unwrap()).await;
+        let own = ScopeSet::from_iter([ScopeId::Athanor(own)]);
+        assert_eq!(drew_on(&home, &me, thread).await, own, "{on}");
+
+        say(&home, &me, "Still there?").await;
+        home.carry().await;
+        let after = read(&home, &me, thread).await.split_off(expected.len());
+        let after: Vec<_> = after.into_iter().map(|(_, said)| said).collect();
+        assert_eq!(
+            after,
+            ["person: Still there?", "aqua: Two.", "Answered"],
+            "{on}"
+        );
+        let told = prima::json::write(&home.runs.started()[1].input);
+        assert!(!told.contains(THERE), "{on}: {told}");
+    }
 }
 
 /// The brain of the first turn answers so, and that turn is carried on.

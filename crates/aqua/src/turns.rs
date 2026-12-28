@@ -514,12 +514,12 @@ impl Turns<'_, '_, '_> {
         };
         self.add(&turn)?;
         if let Some(beside) = question.beside
-            && !self.hears(&mut turn, beside)?
+            && let Some(why) = self.hears(&mut turn, beside)?
         {
-            // They sit there no more, and nothing is asked beside a thread
-            // its asker does not read: it ends unanswered, and what was
-            // said after it is next.
-            return self.ends(turn, StopReason::SeatLost);
+            // Nothing is asked beside a thread its asker does not read, or by
+            // a chat that acts no more: it ends unanswered, and what was said
+            // after it is next. What was done before it stands.
+            return self.ends(turn, why);
         }
         let held = self.hand.take(Doing::Carrying(turn.id));
         let carrying = self.carrying(&turn);
@@ -570,12 +570,17 @@ impl Turns<'_, '_, '_> {
     }
 
     /// Tells `turn` what was last said in the shared thread it was asked
-    /// beside, and answers whether its person sits there now. It has read
-    /// that thread then, and all that was drawn on by what was said there.
+    /// beside, or answers why it is told nothing: its person sits there no
+    /// more, or what asked for them has ended. Once told, it has read that
+    /// thread, and all that was drawn on by what was said there.
     ///
     /// Each message is a line of JSON, so that nothing said there reads as
     /// another's line.
-    fn hears(&self, turn: &mut TurnRow, beside: SharedThreadId) -> Result<bool, Refusal> {
+    fn hears(
+        &self,
+        turn: &mut TurnRow,
+        beside: SharedThreadId,
+    ) -> Result<Option<StopReason>, Refusal> {
         let claim = Execution::Turn {
             turn: turn.id,
             fence: turn.fence,
@@ -585,8 +590,13 @@ impl Turns<'_, '_, '_> {
             .seat_execution(self.tx, turn.person, claim, turn.standing, beside);
         let seat = match seat {
             Ok(seat) => seat,
-            Err(why) if why.class == Class::NotFound => return Ok(false),
-            Err(why) => return Err(why),
+            Err(why) => {
+                return match why.class {
+                    Class::NotFound => Ok(Some(StopReason::SeatLost)),
+                    Class::Unauthenticated => Ok(Some(StopReason::StandingEnded)),
+                    _ => Err(why),
+                };
+            }
         };
         let rows = self.tx.shared(&seat);
         let mut said = messages::latest(&rows, ThreadRef::Shared(beside), BESIDE)?;
@@ -613,7 +623,7 @@ impl Turns<'_, '_, '_> {
             note.push_str(&line.to_string());
         }
         turn.state.transcript.0.push(Message::Note { body: note });
-        Ok(true)
+        Ok(None)
     }
 
     /// Carries on the turn that ended at a card its person has settled
