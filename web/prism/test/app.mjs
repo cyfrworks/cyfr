@@ -8,14 +8,13 @@
 //   node build.mjs && node test/app.mjs
 
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { stubHome } from "../kernel/test/stub-home.ts";
-import { GlbFile, SQUARE, facts, painted, uastcBlock } from "../app/test/canvas.ts";
+import { GlbFile, SQUARE, facts, painted } from "../app/test/canvas.ts";
 import { FILES, ME } from "../kernel/test/stub-roster.ts";
 import { browser, click, proof, until } from "./browser.mjs";
 import { APP, GUARD_MS, person, say } from "./person.mjs";
@@ -35,23 +34,6 @@ const DEVICES = [
   ["BC3", S3TC, [0x8c4f], 0x83f3],
   ["plain pixels", [], []],
 ];
-/** The orange of the shared files. */
-const ORANGE = [0xd9, 0x77, 0x57, 255];
-/**
- * A shared file with each block of UASTC as an encoder writes it. The shared
- * ones hold their colour and leave out the ETC1 block that belongs beside
- * it: what reads only that, as ETC2 does, has black of them.
- */
-function whole(bytes) {
-  const block = Buffer.from(uastcBlock(ORANGE));
-  // The colour and what comes before it are the first 37 bits, and the rest is nothing.
-  const bare = Buffer.from(block);
-  bare[4] &= 0x1f;
-  bare.fill(0, 5);
-  const made = Buffer.from(bytes);
-  for (let at = made.indexOf(bare); at !== -1; at = made.indexOf(bare, at + 16)) block.copy(made, at);
-  return made;
-}
 let passed = 0;
 const step = (what) => console.log(`ok  ${++passed}  ${what}`);
 
@@ -203,11 +185,8 @@ await proof(async (keep) => {
   const { files } = JSON.parse(await readFile(join(FIXTURES, "index.json"), "utf8"));
   const shared = await Promise.all(["orange.png", "textured.glb", "uastc.ktx2", "uastc_zstd.ktx2", "basis.ktx2"].map(async (file) => {
     const { asset } = files.find((entry) => entry.file === file);
-    const bytes = await readFile(join(FIXTURES, file));
-    assert.equal(`sha256:${createHash("sha256").update(bytes).digest("hex")}`, asset.blob);
-    const made = whole(bytes);
-    assert.equal(made.equals(bytes), !/uastc|textured/.test(file), file);
-    return { ...asset, blob: home.storeAsset(made) };
+    assert.equal(home.storeAsset(await readFile(join(FIXTURES, file))), asset.blob);
+    return asset;
   }));
   // Red above and blue below; one grey as sRGB and as linear light; and a white that is whole and one that is half there.
   const flag = painted(16, 16, (_, row) => (row < 2 ? [230, 20, 20, 255] : [20, 20, 230, 255]));

@@ -94,10 +94,17 @@ test("a block of one colour becomes that colour in ETC2 as well: an encoder writ
     const add = ETC1_ADDS[how >> 5]?.[[2, 3, 1, 0][((high & 1) << 1) | (low & 1)] ?? 0] ?? 0;
     return [r, g, b].map((base) => Math.min(255, Math.max(0, ((base >> 3) << 3) + (base >> 5) + add)));
   };
-  const [whole, bare] = await answers([painted(8, 8, () => [0xd9, 0x77, 0x57, 255]), file("uastc.ktx2")].map((bytes) => ({ file: bytes, format: 1, from: 0 })));
-  const near = colour(whole?.levels?.[0]?.data as Uint8Array);
-  assert.ok(near.every((is, nth) => Math.abs(is - (ORANGE[nth] as number)) <= 4), `${near}`);
-  assert.ok(colour(bare?.levels?.[0]?.data as Uint8Array).every((is) => is < 10));
+  // The shared file's blocks are the ones an encoder writes. In the last, all that follows the colour is left out.
+  const [shared, bare] = [file("uastc.ktx2"), painted(4, 4, () => [0xd9, 0x77, 0x57, 255])];
+  assert.deepEqual(shared.slice(-16), bare.slice(-16));
+  bare.fill(0, bare.length - 11);
+  bare[bare.length - 12] = (bare.at(-12) as number) & 0x1f;
+  const [whole, one, black] = await answers([shared, file("uastc_zstd.ktx2"), bare].map((bytes) => ({ file: bytes, format: 1, from: 0 })));
+  for (const made of [whole, one]) {
+    const near = colour(made?.levels?.[0]?.data as Uint8Array);
+    assert.ok(near.every((is, nth) => Math.abs(is - (ORANGE[nth] as number)) <= 2), `${near}`);
+  }
+  assert.ok(colour(black?.levels?.[0]?.data as Uint8Array).every((is) => is < 10));
 });
 
 test("the largest texture there is fits: the module is given the memory it asks for", async () => {
