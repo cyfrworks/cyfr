@@ -188,8 +188,8 @@ func TestEveryHomeIsBarredAndDeclaredByItsOwnWord(t *testing.T) {
 	t.Parallel()
 	n := start(t, 3, nil)
 	n.ask(n.Homes[0].Host, "/")
-	if err := n.Bar(t.Context()); err != nil {
-		t.Fatal(err)
+	if held, err := n.Bar(t.Context()); err != nil || len(held) != 3 {
+		t.Fatalf("%v are held, %v", held, err)
 	}
 	for _, home := range n.Homes {
 		n.refused(home)
@@ -220,7 +220,18 @@ func TestEveryHomeIsBarredAndDeclaredByItsOwnWord(t *testing.T) {
 		}
 	}
 	n.refused(third)
+	// A link made before the restore has run would be taken away by it: the
+	// home opens once first, and has not been asked for by anybody yet.
+	if rows := n.Rows(); !rows[n.Homes[0].ID].Declared || !rows[n.Homes[1].ID].Declared || rows[third.ID].Declared {
+		t.Errorf("of which a restore is declared is written down as %+v", rows)
+	}
+	if link, err := n.SetupLink(t.Context(), n.Homes[1].ID); err != nil || !strings.HasPrefix(link, "https://"+n.Homes[1].Host+"/") {
+		t.Errorf("%q, %v", link, err)
+	}
 	n.ask(n.Homes[0].Host, "/")
+	if rows := n.Rows(); rows[n.Homes[0].ID].Declared || rows[n.Homes[1].ID].Declared {
+		t.Errorf("homes that have opened since are written down as %+v", rows)
+	}
 	n.Halt()
 	parts, err := n.Again(func(c *homes.Config) { c.Alone = true }).Parts(t.Context())
 	if err != nil || len(parts) != 3 {
@@ -239,9 +250,6 @@ func TestAHomeThatIsRemovedLeavesNothing(t *testing.T) {
 	n := start(t, 2, nil)
 	home := n.Homes[0]
 	n.ask(home.Host, "/")
-	if err := n.Remove(t.Context(), home.ID); err == nil {
-		t.Error("it was removed while it was open")
-	}
 	if err := n.close(home); err != nil {
 		t.Error(err)
 	}
@@ -249,8 +257,13 @@ func TestAHomeThatIsRemovedLeavesNothing(t *testing.T) {
 	if err != nil || len(listed) != 2 || listed[0].Host != home.Host || listed[0].Bytes <= listed[1].Bytes {
 		t.Errorf("%+v, %v", listed, err)
 	}
+	// One that is open is closed for it, and its processes are gone with it.
+	open := n.ask(home.Host, "/")
 	if err := n.Remove(t.Context(), home.ID); err != nil {
 		t.Error(err)
+	}
+	if !hosttest.Gone(open.PID) {
+		t.Error("it was removed, and its process is there still")
 	}
 	if _, there := n.Rows()[home.ID]; there {
 		t.Error("it has a row")

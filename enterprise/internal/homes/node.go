@@ -33,6 +33,9 @@ type Rows interface {
 	Due(id string, at sql.Null[int64]) error
 	Settle(id string, island int64) error
 	Move(id string, to store.State) error
+	// Declared is of a home whose restore is declared, which is closed by
+	// that, and Opened of one that is open, and has run it if there was one.
+	Declared(id string) error
 	Opened(id, activation string) error
 	Closed(id string, said store.Said) error
 	Release(id string) error
@@ -127,8 +130,13 @@ const (
 	Quiet       = 10 * time.Minute
 )
 
-// ErrUnknown is of a hostname that no home of this node has.
-var ErrUnknown = errors.New("no home has this name")
+// ErrUnknown is of a hostname that no home of this node has, and ErrNoID of
+// an id that none has. ErrNameTaken is of a hostname that one has already.
+var (
+	ErrUnknown   = errors.New("no home has this name")
+	ErrNoID      = errors.New("no home has this id")
+	ErrNameTaken = errors.New("another home has this name")
+)
 
 // Refused is why a home of this node cannot be reached now, and when it is
 // worth asking again.
@@ -255,7 +263,8 @@ func (h *Home) recover(ctx context.Context) error {
 
 func (n *Node) add(row store.Home) *Home {
 	home := &Home{
-		node: n, row: row, state: row.State, reported: row.Reported, due: row.NextWake, leased: leaseOf(row.Leased, time.Now()),
+		node: n, row: row, state: row.State, reported: row.Reported, declared: row.Declared, due: row.NextWake,
+		leased: leaseOf(row.Leased, time.Now()),
 	}
 	n.all[row.ID] = home
 	n.given[row.UIDCyfrd], n.given[row.UIDTeller] = true, true
@@ -302,8 +311,8 @@ var errRestoring = errors.New("a restore is under way on this machine (" + Resto
 // and is nobody else's, its users among it. What is not made whole is taken
 // away again, now or by Remove.
 func (n *Node) Create(ctx context.Context, host string) (string, error) {
-	if !IsName(host) {
-		return "", fmt.Errorf("%q is not the name of a host, in lower case and with no port", host)
+	if err := NewName(host); err != nil {
+		return "", err
 	}
 	if n.Barred {
 		return "", errRestoring
@@ -388,7 +397,7 @@ func (n *Node) gives(host string) (row store.Home, err error) {
 	taken := map[int64]bool{}
 	for _, home := range n.all {
 		if home.row.Host == host {
-			return row, fmt.Errorf("%s: %w", host, store.ErrTaken)
+			return row, fmt.Errorf("%s: %w", host, ErrNameTaken)
 		}
 		if home.row.Island.Valid {
 			taken[home.row.Island.V] = true
@@ -459,8 +468,47 @@ func (n *Node) home(id string) (*Home, error) {
 	if home := n.all[id]; home != nil {
 		return home, nil
 	}
-	return nil, ErrUnknown
+	return nil, ErrNoID
 }
+
+// Found is a home by both it is known by: its id, and its hostname.
+type Found struct{ ID, Host string }
+
+// Find is the home that an operator names, by its id or by its hostname. A
+// hostname has a dot in it or is no id, so the text is one of the two. It is
+// ErrNoID or ErrUnknown where no home has it.
+func (n *Node) Find(named string) (Found, error) {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	home, none := n.all[named], ErrNoID
+	if !IsID(named) {
+		home, none = n.byHost[named], ErrUnknown
+	}
+	if home == nil {
+		return Found{}, none
+	}
+	return Found{home.row.ID, home.row.Host}, nil
+}
+
+// States is how many homes there are in each state, and how many of those
+// that are closed stay shut until their operator opens them.
+func (n *Node) States() (in map[store.State]int, reported int) {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	in = map[store.State]int{}
+	for _, home := range n.all {
+		listed := home.listed()
+		in[listed.State]++
+		if listed.Reported {
+			reported++
+		}
+	}
+	return in, reported
+}
+
+// Serves is whether the node opens homes for whoever asks: one that is no
+// operator's command by itself, and has not begun to stop.
+func (n *Node) Serves() bool { return !n.Alone && !n.stops() }
 
 // Open opens the home for an operator, whatever it ended with before, and
 // answers once it is open.

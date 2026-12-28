@@ -178,7 +178,7 @@ func TestARealHomeHasARealLocus(t *testing.T) {
 	root := daemons(t)
 	d := real(t, root, "--locus", image, "--locus-profiles", locustest.Profiles(t), "--locus-memory", "2048", "--locus-processors", "1")
 	id := makes(t, root, "home.example")
-	defer func() { does(t, root, "home", "remove", id) }()
+	defer func() { does(t, root, "home", "remove", id, "--yes") }()
 	began := time.Now()
 	if !d.reaches("home.example") {
 		t.Fatalf("it does not open; the daemon wrote down\n%s", d.ends(d.terminate))
