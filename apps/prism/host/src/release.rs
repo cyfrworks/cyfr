@@ -145,8 +145,12 @@ fn read_basic_string(line: &str, start: usize) -> Option<(String, usize)> {
                         at += 1;
                         '\t'
                     }
-                    b'u' | b'U' => {
-                        let digits = if bytes[at] == b'u' { 4 } else { 8 };
+                    b'x' | b'u' | b'U' => {
+                        let digits = match bytes[at] {
+                            b'x' => 2,
+                            b'u' => 4,
+                            _ => 8,
+                        };
                         at += 1;
                         let hex = line.get(at..at + digits)?;
                         if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -292,8 +296,15 @@ pub fn declared(cargo_toml: &str) -> Option<Version> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if let Some(matched) = parse_table_header(line) {
-            in_workspace_package = matched;
+        if line.starts_with('[') {
+            if let Some(matched) = parse_table_header(line) {
+                in_workspace_package = matched;
+                continue;
+            }
+            // At top-level depth 0, any unrecognized `[` line exits `[workspace.package]`
+            // and still scans for multiline strings or brackets.
+            in_workspace_package = false;
+            scan = scan_line(line, scan);
             continue;
         }
         if in_workspace_package
@@ -373,6 +384,20 @@ edition = \"2024\"
 version = \"9.9.9\"
 ";
         assert_eq!(declared(quoted_hash_table), None);
+        // TOML 1.1 `\xHH` escapes work in quoted headers and version values.
+        let hex_escaped_table = "\
+[workspace.package]
+edition = \"2024\"
+[workspace.metadata.\"one\\x23two\"]
+version = \"9.9.9\"
+";
+        assert_eq!(declared(hex_escaped_table), None);
+        assert_eq!(
+            declared("[workspace.package]\nversion = \"\\x30.6.0-alpha.25\"\n")
+                .map(|it| it.to_string())
+                .as_deref(),
+            Some("0.6.0-alpha.25")
+        );
         // Basic-string escapes in quoted table keys are decoded per TOML.
         let escaped_headers = "\
 [\"wo\\rkspace\".package]
