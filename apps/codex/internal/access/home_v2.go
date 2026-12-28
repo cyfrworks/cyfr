@@ -681,11 +681,11 @@ func SaysUnread(said string) bool {
 	return strings.HasSuffix(strings.TrimRight(said, " \r\n"), UnreadWords)
 }
 
-// lastFault is what the container name of cyfrd ended with in its run since
-// began, as its log has it, without the program's name; "" where the log says
-// nothing of that run.
-func (e *Engine) lastFault(ctx context.Context, name, began string) string {
-	res, err := e.docker.Run(ctx, Call{Args: []string{"logs", "--since", began, "--tail", "20", name}, Deadline: probeDeadline})
+// lastFault is what the container name of cyfrd ended with in its run from began
+// to ended, as its log has it, without the program's name; "" where the log says
+// nothing of that run. A run that Docker has begun since is another.
+func (e *Engine) lastFault(ctx context.Context, name, began, ended string) string {
+	res, err := e.docker.Run(ctx, Call{Args: []string{"logs", "--since", began, "--until", ended, "--tail", "20", name}, Deadline: probeDeadline})
 	if err != nil {
 		return ""
 	}
@@ -750,7 +750,7 @@ func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
 				}
 				said := ""
 				if st.ExitCode == exitFaulted {
-					said = e.lastFault(ctx, name, st.StartedAt)
+					said = e.lastFault(ctx, name, st.StartedAt, st.FinishedAt)
 				}
 				if said == "" || said != fault.said {
 					fault.times = 0

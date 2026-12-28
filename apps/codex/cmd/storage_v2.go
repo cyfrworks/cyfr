@@ -158,9 +158,9 @@ func checkParts(s *snapshotFiles, values map[string]string) error {
 	s.roots = rootsFile(values)
 	switch {
 	case s.roots != "" && !s.parts[rootsPart]:
-		return fmt.Errorf("its .env names a file of certificates (%s=%s), and snapshot.json does not list the part %s that holds it", access.RootsVar, values[access.RootsVar], rootsPart)
+		return fmt.Errorf("its .env names a file of certificates (%s), and snapshot.json does not list the part %s that holds it", access.RootsVar, rootsPart)
 	case s.roots != "" && s.rootsHere() != "" && ownPlace(s.rootsHere()):
-		return fmt.Errorf("its .env names a file of certificates (%s=%s) that is a place of CYFR's own in its folder", access.RootsVar, values[access.RootsVar])
+		return fmt.Errorf("its .env names a file of certificates (%s) that is a place of CYFR's own in its folder", access.RootsVar)
 	case s.roots == "" && s.parts[rootsPart]:
 		return fmt.Errorf("snapshot.json lists the part %s, and its .env names no file of certificates (%s)", rootsPart, access.RootsVar)
 	}
@@ -213,8 +213,9 @@ func checkContents(s *snapshotFiles) error {
 
 // placed is where the put-back writes: the home's folders, always at their
 // places under data/. aside is where the home's own folder goes, unchanged,
-// where its database is damaged (refuseLiveHome), as a container has it.
-type placed struct{ aside string }
+// where its database is damaged (refuseLiveHome), as a container has it, and
+// damage what cyfrd says of it then.
+type placed struct{ aside, damage string }
 
 // placeSteps are the steps that settle where the put-back writes, once the
 // snapshot's compose file is in place.
@@ -282,8 +283,8 @@ func (r *restorer) checkLayout() error {
 
 // placeRestoredDatabase makes the place the put-back writes through the stack
 // ready: the snapshot's image on this machine, and data/ and the folder the
-// folders programs keep are mounted from, made where they are not there. It reads whether there is a database whose holder has to be
-// asked for, and whether the folders programs keep are there.
+// folders programs keep are mounted from, made where they are not there. It reads whether there is a database, an empty file
+// among them, whose holder has to be asked for, and whether the folders programs keep are there.
 func (r *restorer) placeRestoredDatabase() error {
 	if err := r.haveImage(); err != nil {
 		return err
@@ -308,7 +309,7 @@ func (r *restorer) placeRestoredDatabase() error {
 	if err != nil {
 		return fmt.Errorf("cyfr restore could not read what is in data/ through the stack: %v", err)
 	}
-	r.sqliteLive = db != nil && db.size > 0
+	r.sqliteLive = db != nil
 	return nil
 }
 

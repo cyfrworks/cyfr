@@ -228,24 +228,133 @@ func TestARestoreOverAnotherSchemasDatabase(t *testing.T) {
 	}
 }
 
-// A home that this very restore left half written, cut short, may be refused for
-// what is missing of it. It is put back whole, and what was there is kept.
-func TestARestoreCutShortGoesOnOverAHalfWrittenHome(t *testing.T) {
+// A restore's own bar says that no server has begun since, and of the home no more:
+// one that another process has, a read of who has it that fails for a reason of
+// its own or does not answer, and a refusal that is none of a half-written home's
+// stop the restore that goes on as they stop any other.
+func TestARestoresOwnBarGivesWayToNothingElse(t *testing.T) {
+	const held = "cyfrd: another process holds this home\n"
+	unanswered := func(status, err, out string) func(r *restoreScenario) {
+		return func(r *restoreScenario) {
+			r.answer("eval.exit", status)
+			r.answer("eval.err", err)
+			r.answer("eval.out", out)
+		}
+	}
+	checked := func(status, err string, then func(r *restoreScenario)) func(r *restoreScenario) {
+		return func(r *restoreScenario) {
+			r.answer("check.exit", status)
+			r.answer("check.err", err)
+			if then != nil {
+				then(r)
+			}
+		}
+	}
+	unread := "cyfrd: " + unreadSaid + "\n"
+	for name, c := range map[string]struct {
+		set  func(r *restoreScenario)
+		says string
+	}{
+		"another process has it":                      {checked("75", held, nil), "Another process still has CYFR's database"},
+		"another process took it since":               {unanswered("75", held, ""), "another process holds this home"},
+		"it took a damaged one since":                 {checked("70", unread, unanswered("75", held, "")), "another process holds this home"},
+		"the read of who has it fails":                {checked("70", unread, unanswered("1", "", "")), "The offline roster read failed"},
+		"the read of who has it says what is unknown": {checked("70", unread, unanswered("0", "", "CYFR_LIVE_SLOTS={}\n")), "The offline roster read did not answer"},
+		"a damaged one, its holders fail otherwise":   {checked("70", unread, unanswered("70", "cyfrd: the transaction failed\n", "")), "the transaction failed"},
+		"a whole home, its holders damaged":           {unanswered("70", unread, ""), unreadSaid},
+		"a refusal that says nothing":                 {checked("78", "", nil), "cyfrd ended with status 78: it said nothing"},
+		"a refusal of its own":                        {checked("78", "cyfrd: the description: folder is another home's than home_id\n", nil), "another home's than home_id"},
+		"half a refusal's words":                      {checked("1", "cyfrd: "+noHome+"\n", nil), "cyfrd ended with status 1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+			r.edit(".env", string(r.live)+restoreBarrier+"="+r.dir+"\n")
+			c.set(r)
+			was := treeOf(t, filepath.Join(r.project, "data"))
+			askWith(t, false, strings.NewReader(""))
+			forced(t)
+			out, err := r.restore(true)
+			if err == nil || !strings.Contains(err.Error(), c.says) {
+				t.Fatalf("cyfr restore answered %v, want it to say %q\n%s", err, c.says, out)
+			}
+			r.stoppedUndeclared()
+			if !maps.Equal(was, treeOf(t, filepath.Join(r.project, "data"))) {
+				t.Error("the refused restore wrote into data/")
+			}
+		})
+	}
+}
+
+// A database that is an empty file is there: who has its home is asked, and the
+// home is kept, with what else is in it. One that is held is refused.
+func TestARestoreOverAnEmptyDatabaseKeepsTheHome(t *testing.T) {
 	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
-	r.edit("data/home/blobs/ab/x", "half")
-	r.edit(".env", string(r.live)+restoreBarrier+"="+r.dir+"\n")
-	r.answer("check.err", "cyfrd: the description: folder is another user's, or is not shut to every other\n")
-	r.answer("check.exit", "78")
+	r.edit(databaseAt, "")
+	r.edit("data/home/blobs/cd/y", "since")
+	was := treeOf(t, filepath.Join(r.project, "data"))
+	r.answer("check.err", "cyfrd: another process holds this home\n")
+	r.answer("check.exit", "75")
 	askWith(t, false, strings.NewReader(""))
+	if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "Another process still has CYFR's database") || !maps.Equal(was, treeOf(t, filepath.Join(r.project, "data"))) {
+		t.Fatalf("cyfr restore over a held home answered %v\n%s", err, out)
+	}
+	// Who has it is written nowhere in it, so a person says that nobody has.
+	r.answer("check.err", "cyfrd: "+noHome+"\n")
+	r.answer("check.exit", "78")
+	r.answer("eval.db", "none")
+	r.answer("eval.out", "")
+	r.answer("eval.err", "cyfrd: the transaction failed\n")
+	r.answer("eval.exit", "70")
+	if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "run it again with --force") || !maps.Equal(was, treeOf(t, filepath.Join(r.project, "data"))) {
+		t.Fatalf("cyfr restore with nobody to ask answered %v\n%s", err, out)
+	}
+	forced(t)
 	out, err := r.restore(true)
 	if err != nil {
-		t.Fatalf("cyfr restore answered %v\n%s", err, out)
+		t.Fatalf("cyfr restore --force answered %v\n%s", err, out)
+	}
+	if asides := r.asides(); len(asides) != 1 || read(t, filepath.Join(asides[0], "blobs/cd/y")) != "since" || read(t, filepath.Join(asides[0], "home.db")) != "" {
+		t.Errorf("the home that was there is not kept: %v", asides)
 	}
 	if got := folderOf(t, filepath.Join(r.project, "data", "home")); !maps.Equal(got, homeFiles) {
 		t.Errorf("the home holds %q, want %q", got, homeFiles)
 	}
-	if asides := r.asides(); len(asides) != 1 || read(t, filepath.Join(asides[0], "blobs/ab/x")) != "half" {
-		t.Errorf("what was there is not kept: %v", asides)
+}
+
+// A home that this very restore left half written, cut short, may be refused for
+// what is missing of it. It is put back whole, and what was there is kept.
+func TestARestoreCutShortGoesOnOverAHalfWrittenHome(t *testing.T) {
+	for _, said := range []string{
+		"the description at /srv/cyfr/home/home.json cannot be read",
+		"the description: folder is another user's, or is not shut to every other",
+		"the machine does not let this user write the home's files",
+		noHome,
+	} {
+		t.Run(said, func(t *testing.T) {
+			r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+			r.edit("data/home/blobs/ab/x", "half")
+			r.edit(".env", string(r.live)+restoreBarrier+"="+r.dir+"\n")
+			r.answer("check.err", "cyfrd: "+said+"\n")
+			r.answer("check.exit", "78")
+			r.answer("eval.out", "")
+			r.answer("eval.err", "cyfrd: "+said+"\n")
+			r.answer("eval.exit", "78")
+			if said == noHome {
+				r.answer("eval.err", "cyfrd: the transaction failed\n")
+				r.answer("eval.exit", "70")
+			}
+			askWith(t, false, strings.NewReader(""))
+			out, err := r.restore(true)
+			if err != nil {
+				t.Fatalf("cyfr restore answered %v\n%s", err, out)
+			}
+			if got := folderOf(t, filepath.Join(r.project, "data", "home")); !maps.Equal(got, homeFiles) {
+				t.Errorf("the home holds %q, want %q", got, homeFiles)
+			}
+			if asides := r.asides(); len(asides) != 1 || read(t, filepath.Join(asides[0], "blobs/ab/x")) != "half" {
+				t.Errorf("what was there is not kept: %v", asides)
+			}
+		})
 	}
 }
 

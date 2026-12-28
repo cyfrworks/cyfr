@@ -372,7 +372,7 @@ func refuseOtherBar(snap *snapshotFiles) error {
 	if !barred || sameFolder(barredBy, snap.dir) {
 		return nil
 	}
-	return fmt.Errorf("A cyfr restore of %s was cut short (%s is set in .env), and may have left CYFR half written, so no other snapshot is put back over it. Nothing was changed. Run 'cyfr restore %s' again, which puts every part of that snapshot back", barredBy, restoreBarrier, barredBy)
+	return access.NewRedactor(".").Err(fmt.Errorf("A cyfr restore of %s was cut short (%s is set in .env), and may have left CYFR half written, so no other snapshot is put back over it. Nothing was changed. Run 'cyfr restore %s' again, which puts every part of that snapshot back", barredBy, restoreBarrier, barredBy))
 }
 
 // runRestore is `cyfr restore <snapshot>` in the working directory. ctx is
@@ -1056,7 +1056,7 @@ func (r *restorer) stagedComposeArgs(args ...string) ([]string, error) {
 
 // putBackHeld writes the held configuration files back, each with the
 // permissions it had, and the one of certificates as it was put there, through
-// an os.Root of the project.
+// an os.Root of the project and no link (plainPlace).
 func (r *restorer) putBackHeld() error {
 	var errs []error
 	for _, f := range r.replaces() {
@@ -1064,11 +1064,13 @@ func (r *restorer) putBackHeld() error {
 		switch {
 		case !held:
 		case f == r.snap.rootsHere():
-			put := func() error { return putProjectFile(f, data, r.heldMode[f]) }
-			if data == nil {
-				put = func() error { return removeProjectFile(f) }
+			err := plainPlace(f)
+			if err == nil && data == nil {
+				err = removeProjectFile(f)
+			} else if err == nil {
+				err = putProjectFile(f, data, r.heldMode[f])
 			}
-			if err := put(); err != nil {
+			if err != nil {
 				errs = append(errs, err)
 			} else if fileExists(filepath.Dir(f)) {
 				errs = append(errs, access.SyncDir(filepath.Dir(f)))
@@ -1172,12 +1174,12 @@ func firstUnwritable(dirs []string) error {
 // is live or the window closes; on a hosting machine, every CYFR's file
 // it holds, each holder named by its CYFR. Any live holder refuses,
 // whatever its release: the restore replaces the bytes it writes. A SQLite
-// database that does not exist, or is an empty file, holds no slot; a
+// database that does not exist holds no slot (sqliteLive); a
 // hosting machine's are always read, a CYFR whose file is missing or whose
 // secrets do not read refusing as the release says. A read that does not
-// answer when this restore found its own bar up, this snapshot's, is one
-// the same restore cut short may have left half written, which the bar
-// has kept every server off, and is put back; another's bar is refused
+// answer as one the same restore cut short left half written does, under its
+// own bar, which has kept every server off, is put back (unansweredHolders);
+// any other read that fails refuses, and another's bar is refused
 // before anything stops (refuseOtherBar).
 func (r *restorer) refuseLiveMembers() error {
 	c := r.config
@@ -1191,9 +1193,8 @@ func (r *restorer) refuseLiveMembers() error {
 		what, its, it, back, database = "This machine's CYFRs' databases do", "their", "them", "they are", "a CYFR's database"
 	}
 	_, live, err := r.waitLiveSlots()
-	if err != nil && r.barredBy != "" {
-		// This restore cut short may have left the file it wrote in place
-		// half written, and its bar has kept every server off it since.
+	if err != nil && r.unansweredHolders(err) {
+		// Its bar has kept every server off it since.
 		fmt.Fprintf(r.out, "%s not answer for %s live slots (%v), and the bar this restore left in .env when it was cut short has kept every server off %s since; %s put back whole.\n", what, its, err, it, back)
 		return nil
 	}

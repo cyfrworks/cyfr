@@ -733,6 +733,40 @@ func TestAWriteThatTakesItsInputIsNotStalled(t *testing.T) {
 	}
 }
 
+// Under this restore's own bar, too, a read of who holds the database that fails
+// for a reason of its own, or answers what is no answer, refuses: only a database
+// left half written is put back unanswered.
+func TestAnUnknownFailureRefusesUnderTheRestoresOwnBar(t *testing.T) {
+	for name, answer := range map[string]string{
+		"a release that raises": "** (DBConnection.ConnectionError) connection not available\n",
+		"no answer":             "CYFR_LIVE_SLOTS={}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+			env, err := withBarrier(r.live, r.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.edit(".env", string(env))
+			r.edit("data/cyfr.db", migratedDatabase)
+			r.answer("eval.out", answer)
+			if strings.HasPrefix(answer, "**") {
+				r.answer("eval.exit", "1")
+			}
+			before := read(t, filepath.Join(r.project, "docker-compose.yml"))
+			out, err := r.restore(true)
+			if err == nil || !strings.Contains(err.Error(), "The offline roster read ") {
+				t.Fatalf("restore answered %v\n%s", err, out)
+			}
+			r.stoppedUndeclared()
+			r.configAsBefore(before, string(env))
+			if got := read(t, filepath.Join(r.project, "data", "cyfr.db")); got != migratedDatabase {
+				t.Errorf("the database was written: %q", got)
+			}
+		})
+	}
+}
+
 // The names the database's write stages its files at are the database's
 // files wherever they are named: the backup's read leaves them out, a
 // snapshot whose storage holds one is refused, and the clear removes one

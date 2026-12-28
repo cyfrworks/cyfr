@@ -236,6 +236,9 @@ func TestSettingsNoHomeIsDescribedBy(t *testing.T) {
 		"a range of private hosts":       {map[string]string{privateVar: "10.0.0.0/8"}, "lists a range of addresses"},
 		"authorities that are not there": {map[string]string{RootsVar: "nowhere.pem"}, "nowhere.pem: no such file"},
 		"a domain's port that is none":   {map[string]string{HTTPSPortVar: "a-key-on-the-wrong-line"}, "CYFR_HTTPS_PORT in .env is no port"},
+		"an address half in brackets":    {map[string]string{HTTPPortVar: "[::1:8080"}, "CYFR_HTTP_PORT in .env is no port"},
+		"an address closed alone":        {map[string]string{HTTPPortVar: "127.0.0.1]:80"}, "CYFR_HTTP_PORT in .env is no port"},
+		"an address in two brackets":     {map[string]string{HTTPSPortVar: "[[::1]]:8443"}, "CYFR_HTTPS_PORT in .env is no port"},
 		"two proxies":                    {proxy(map[string]string{"CYFR_TRUSTED_PROXY_HOPS": "2"}), "CYFR believes the one proxy that calls it"},
 		"proxies by their addresses":     {proxy(map[string]string{"CYFR_TRUSTED_PROXY_HOPS": "", "CYFR_TRUSTED_PROXY_CIDRS": "10.0.0.0/8"}), "CYFR believes the one proxy that calls it"},
 	} {
@@ -492,9 +495,9 @@ func TestAHomeThatEndsAlikeEachTimeIsNotWaitedFor(t *testing.T) {
 					}
 					return &fakeAnswer{Stdout: fmt.Sprintf(`{"Status":"restarting","ExitCode":%d,"StartedAt":"run-%d","FinishedAt":"end-%d"}`, status, (looks-1)/c.looks, (looks-1)/c.looks)}
 				case "logs":
-					// Each run is read by its own beginning.
+					// Each run is read from its own beginning to its own end.
 					start := (looks - 1) / c.looks
-					if want := []string{"logs", "--since", fmt.Sprintf("run-%d", start), "--tail", "20", cyfrName}; !slices.Equal(call.Args, want) {
+					if want := []string{"logs", "--since", fmt.Sprintf("run-%d", start), "--until", fmt.Sprintf("end-%d", start), "--tail", "20", cyfrName}; !slices.Equal(call.Args, want) {
 						t.Errorf("the log is read by %q, want %q", call.Args, want)
 					}
 					said := said(start)
@@ -520,6 +523,38 @@ func TestAHomeThatEndsAlikeEachTimeIsNotWaitedFor(t *testing.T) {
 			}
 		})
 	}
+}
+
+// What a run that Docker began meanwhile says is no part of the one that ended:
+// two starts that ended with one fault, and a third that ended otherwise while
+// the fourth has said it by the time the log is read, are not three alike.
+func TestAFaultIsReadFromItsOwnRun(t *testing.T) {
+	h := newHome(t)
+	looks := 0
+	h.fake.hook = func(_ context.Context, call *fakeCall) *fakeAnswer {
+		switch {
+		case looks > 3:
+		case call.Args[0] == "inspect":
+			if looks++; looks > 3 {
+				return nil
+			}
+			return &fakeAnswer{Stdout: fmt.Sprintf(`{"Status":"restarting","ExitCode":70,"StartedAt":"2026-12-28T00:00:%d1Z","FinishedAt":"2026-12-28T00:00:%d2Z"}`, looks, looks)}
+		case call.Args[0] == "logs":
+			lines := map[string]string{"2026-12-28T00:00:115Z": UnreadWords, "2026-12-28T00:00:215Z": UnreadWords, "2026-12-28T00:00:315Z": "the disk is full", "2026-12-28T00:00:415Z": UnreadWords}
+			at := func(flag string) string { return call.Args[slices.Index(call.Args, flag)+1] }
+			said := ""
+			for _, when := range slices.Sorted(maps.Keys(lines)) {
+				if when >= at("--since") && when <= at("--until") {
+					said += "cyfrd: " + lines[when] + "\n"
+				}
+			}
+			return &fakeAnswer{Stderr: said}
+		case call.Args[0] == "stop" && slices.Contains(call.Args, cyfrName):
+			t.Error("CYFR was stopped")
+		}
+		return nil
+	}
+	h.start()
 }
 
 // A home that could not be stopped is not said to be: what stops it is.

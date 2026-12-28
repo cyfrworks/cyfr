@@ -204,7 +204,8 @@ func TestCertificatesTakeNoPlaceOfCYFRsOwn(t *testing.T) {
 	r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.writeRoots("roots.pem", theirRoots()) })
 	before := treeOf(t, r.project)
 	for _, name := range []string{".", ".env", "./.ENV", "own/../.env", filepath.Join(r.project, ".env"), "docker-compose.yml", "compose.override.yaml", stagedCompose, "keeper.seccomp.json", "container.seccomp.json",
-		"Caddyfile", "wit", "wit/host.wit", ".cyfr/lock", "data/home/home.db", "Data/roots.pem", "backups/roots.pem", "backups"} {
+		"Caddyfile", "wit", "wit/host.wit", ".cyfr/lock", "data/home/home.db", "Data/roots.pem", "backups/roots.pem", "backups",
+		stagedCompose + "/roots.pem", "compose.override.yml/roots.pem", ".env/roots.pem", ".ENV/deep/roots.pem", "caddyfile/roots.pem", "keeper.seccomp.json/roots.pem", nginxSiteFile + "/roots.pem"} {
 		r.tamper(name, theirRoots())
 		tampered := treeOf(t, r.project)
 		out, err := r.restore(true)
@@ -324,6 +325,23 @@ func TestTheRollbackOfTheCertificatesStaysInTheFolder(t *testing.T) {
 			t.Fatalf("the rollback wrote %q outside of the folder", got)
 		}
 	}
+	// A link to another folder of CYFR's own folder leads it nowhere either.
+	if err := os.Remove("certs"); err != nil {
+		t.Fatal(err)
+	}
+	r.edit("theirs/roots.pem", "theirs")
+	if err := os.Symlink("theirs", "certs"); err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range [][]byte{[]byte("anything"), nil} {
+		held.held["certs/roots.pem"] = data
+		if err := held.putBackHeld(); err == nil {
+			t.Error("the rollback went through a link in the folder")
+		}
+		if got := read(t, "theirs/roots.pem"); got != "theirs" {
+			t.Fatalf("the rollback left %q where the link leads", got)
+		}
+	}
 	if err := os.Remove("certs"); err != nil {
 		t.Fatal(err)
 	}
@@ -387,4 +405,43 @@ func TestOnlyWholeCertificatesAreTakenOrPutBack(t *testing.T) {
 	if err := usableRoots([]byte("# two of them\n" + whole + "\n" + sinceRoots())); err != nil {
 		t.Errorf("two whole certificates are refused: %v", err)
 	}
+}
+
+// A value that names no file, a key on the wrong line among them, is said in no
+// refusal, of the project's .env or of a snapshot's.
+func TestNoRefusalSaysAValueThatNamesNoFile(t *testing.T) {
+	const secret = "c2VjcmV0LWtleQ+/s3cr3t=="
+	r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.writeRoots("roots.pem", theirRoots()) })
+	said := map[string]func() (string, error){
+		"cyfr backup": func() (string, error) {
+			r.edit(".env", scenarioEnv+access.RootsVar+"="+secret+"\n")
+			return r.backup()
+		},
+		"a restore, the file in the way": func() (string, error) {
+			r.edit(".env", string(r.live))
+			r.tamper(secret, theirRoots())
+			r.edit("c2VjcmV0LWtleQ+", "a file where a folder is to be")
+			return r.restore(true)
+		},
+		"a restore of an outside file": func() (string, error) {
+			r.edit(".env", string(r.live))
+			r.tamper("/nowhere/"+secret, theirRoots())
+			return r.restore(true)
+		},
+		"another snapshot's bar": func() (string, error) {
+			r.edit(".env", string(r.live)+restoreBarrier+"="+secret+"\n")
+			return r.restore(true)
+		},
+		"cyfr up under a bar": func() (string, error) {
+			r.edit(".env", string(r.live)+restoreBarrier+"="+secret+"\n")
+			return "", refuseUndeclaredRestore()
+		},
+	}
+	for name, run := range said {
+		out, err := run()
+		if err == nil || strings.Contains(out+err.Error(), secret) || strings.Contains(out+err.Error(), "s3cr3t") || !strings.Contains(err.Error(), "<redacted>") {
+			t.Errorf("%s answered %v\n%s", name, err, out)
+		}
+	}
+	r.nothingStopped()
 }

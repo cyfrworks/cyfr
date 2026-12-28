@@ -17,6 +17,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -721,6 +722,8 @@ func (r *restorer) checkDeclared() error { return nil }
 
 func (s *snapshotFiles) rootsHere() string { return "" }
 
+func plainPlace(string) error { return nil }
+
 func refuseMissingRoots(*snapshotFiles) error { return nil }
 
 func putMissingRoots(*snapshotFiles, io.Writer) error { return nil }
@@ -730,6 +733,17 @@ func putRoots(*snapshotFiles) error { return nil }
 func databaseReads(context.Context, stackEngine) reading { return readsWell }
 
 func unreadIn(error) bool { return false }
+
+// halfWritten is what a release says of a database that a restore cut short left
+// half written, in SQLite's own words.
+var halfWritten = regexp.MustCompile(`file is not a database|database disk image is malformed`)
+
+// unansweredHolders is whether err, of a read of who holds the database, is of
+// one this restore cut short may have left half written: any other read that
+// failed is a refusal, under the restore's own bar too.
+func (r *restorer) unansweredHolders(err error) bool {
+	return r.barredBy != "" && halfWritten.MatchString(err.Error())
+}
 
 func (r *restorer) saySetAside() {}
 

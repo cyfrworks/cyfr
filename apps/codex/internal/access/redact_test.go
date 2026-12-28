@@ -78,9 +78,9 @@ func TestPathsAndPortsAreSaid(t *testing.T) {
 // the wrong line is said nowhere, nor in what a domain is served on.
 func TestWhatIsNoPathOrPortIsRedacted(t *testing.T) {
 	for key, values := range map[string][]string{
-		"CYFR_CERTIFICATE_ROOTS":  {"c2VjcmV0LWtleQ==", "s3cr3t-value", "abc/def+ghi=", "https://user:secret@host/roots.pem", "'/etc/roots.pem\nsecret'", "/etc/$$ecret"},
+		"CYFR_CERTIFICATE_ROOTS":  {"c2VjcmV0LWtleQ==", "s3cr3t-value", "abc/def+ghi=", "https://user:secret@host/roots.pem", "'/etc/roots.pem\nsecret'", "/etc/$$ecret", `C:\keys\s3cr3t=`, `own\s3cr3t.pem`},
 		"CYFR_RESTORE_INCOMPLETE": {"relative-value", "backups/one", "roots.pem"},
-		"CYFR_HTTP_PORT":          {"s3cr3t-value", "70000", "00080", "host-name:8080", "8080-8090", "8080/udp", "-8080", "12345678"},
+		"CYFR_HTTP_PORT":          {"s3cr3t-value", "70000", "00080", "host-name:8080", "8080-8090", "8080/udp", "-8080", "12345678", "[::1:8080", "127.0.0.1]:80", "[[::1]]:8443", "[127.0.0.1]:8080", "::1:8080", "[fe80::1%eth0]:8080", "127.0.0.1:0"},
 		"CYFR_HTTPS_PORT":         {"s3cr3t-value"},
 		"CYFR_LOCUS_KVM":          {"/dev/sda1", "s3cr3t-value"},
 		"CYFR_LOCUS_TUN":          {"/dev/kvm"},
@@ -100,10 +100,11 @@ func TestWhatIsNoPathOrPortIsRedacted(t *testing.T) {
 		}
 	}
 	for key, values := range map[string][]string{
-		"CYFR_CERTIFICATE_ROOTS": {"roots.pem", "./own/My roots.crt", "/etc/ssl/certs/ca-certificates.crt", "/srv/roots"},
-		"CYFR_HTTP_PORT":         {"8080", "127.0.0.1:8080", "[::1]:8080", "65535"},
-		"CYFR_LOCUS_KVM":         {"/dev/kvm"},
-		"CYFR_LOCUS_TUN":         {"/dev/net/tun"},
+		"CYFR_CERTIFICATE_ROOTS":  {"roots.pem", "./own/My roots.crt", "/etc/ssl/certs/ca-certificates.crt", "/srv/roots", `C:\cyfr\own\roots`, "D:/cyfr/roots.pem"},
+		"CYFR_RESTORE_INCOMPLETE": {"/home/me/cyfr/backups/20261227T225658Z", `C:\Users\me\cyfr\backups\20261227T225658Z`},
+		"CYFR_HTTP_PORT":          {"8080", "127.0.0.1:8080", "[::1]:8080", "65535"},
+		"CYFR_LOCUS_KVM":          {"/dev/kvm"},
+		"CYFR_LOCUS_TUN":          {"/dev/net/tun"},
 	} {
 		for _, value := range values {
 			if got := redactorFor([]byte(key+"="+value+"\n"), nil).text("x " + value + " y"); got != "x "+value+" y" {

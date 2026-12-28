@@ -86,13 +86,19 @@ var engineWords = slices.Concat([]string{cyfrService, serveService, BrowserNone,
 // a port that is taken, names it. Any other value there is anyone's guess, a key
 // on the wrong line among them, and is redacted as every setting's is.
 var plainSettings = map[string]func(value string) bool{
-	"CYFR_CERTIFICATE_ROOTS":  func(v string) bool { return plainPath(v) && (filepath.IsAbs(v) || certificatesName.MatchString(v)) },
-	"CYFR_RESTORE_INCOMPLETE": func(v string) bool { return plainPath(v) && filepath.IsAbs(v) },
+	"CYFR_CERTIFICATE_ROOTS": func(v string) bool {
+		return plainPath(v) && (fromRoot.MatchString(v) || certificatesName.MatchString(v))
+	},
+	"CYFR_RESTORE_INCOMPLETE": func(v string) bool { return plainPath(v) && fromRoot.MatchString(v) },
 	HTTPPortVar:               func(v string) bool { return portOf(v) != "" },
 	HTTPSPortVar:              func(v string) bool { return portOf(v) != "" },
 	KVMSetting:                func(v string) bool { return v == "/dev/kvm" },
 	TunSetting:                func(v string) bool { return v == "/dev/net/tun" },
 }
+
+// fromRoot is the beginning of a path from the root of a disk, as either kind of
+// system writes one: what is said of a .env is the same wherever it is read.
+var fromRoot = regexp.MustCompile(`^(/|[A-Za-z]:[/\\])`)
 
 // certificatesName is the end of a file of certificates' name.
 var certificatesName = regexp.MustCompile(`(?i)\.(pem|crt|cer|cert)$`)
@@ -102,9 +108,12 @@ var certificatesName = regexp.MustCompile(`(?i)\.(pem|crt|cer|cert)$`)
 // and a few signs, with none that a key's text or an address with a password
 // has beside them.
 func plainPath(v string) bool {
-	rest := v[len(filepath.VolumeName(v)):]
-	return rest != "" && !strings.ContainsFunc(rest, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune(" ._-~,()/"+string(filepath.Separator), r)
+	signs := " ._-~,()/"
+	if disk := fromRoot.FindString(v); disk != "" && disk != "/" {
+		v, signs = v[len(disk):], signs+`\`
+	}
+	return v != "" && !strings.ContainsFunc(v, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune(signs, r)
 	})
 }
 

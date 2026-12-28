@@ -444,7 +444,7 @@ func plural(names []string, one, many string) string {
 // has not been declared.
 func refuseUndeclaredRestore() error {
 	if snapshot, barred := restoreBarred(".env"); barred {
-		return fmt.Errorf("A cyfr restore of %s has not been declared (%s is set in .env), so the stack must not start: the restored database would keep every credential the backup carried. Run 'cyfr restore %s' again, which puts every part back from the start and declares it", snapshot, restoreBarrier, snapshot)
+		return access.NewRedactor(".").Err(fmt.Errorf("A cyfr restore of %s has not been declared (%s is set in .env), so the stack must not start: the restored database would keep every credential the backup carried. Run 'cyfr restore %s' again, which puts every part back from the start and declares it", snapshot, restoreBarrier, snapshot))
 	}
 	return nil
 }

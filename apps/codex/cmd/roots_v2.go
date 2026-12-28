@@ -13,6 +13,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -78,13 +79,21 @@ var (
 	ownFiles  = slices.Concat(restoreFiles, access.ComposeMainFiles, access.ComposeOverrideFiles, []string{stagedCompose, "Caddyfile", ".env.example", ".gitignore", nginxSiteFile})
 )
 
-// ownPlace is whether here, a path in CYFR's folder, is the folder itself or a
-// place of CYFR's own in it, which a restore of certificates would write over.
-// Names are held alike whatever their case, as a disk may hold them.
+// ownPlace is whether here, a path in CYFR's folder, is the folder itself, or a
+// place of CYFR's own in it or below one, which a restore of certificates would
+// write over or make a folder of. Names are held alike whatever their case, as a
+// disk may hold them.
 func ownPlace(here string) bool {
 	name := strings.ToLower(filepath.ToSlash(here))
-	first, _, _ := strings.Cut(name, "/")
-	return name == "." || slices.Contains(ownPlaces, first) || slices.ContainsFunc(ownFiles, func(own string) bool { return strings.EqualFold(own, name) }) || scaffold.IsManaged(name) || scaffold.HoldsManaged(name)
+	if name == "." || scaffold.HoldsManaged(name) {
+		return true
+	}
+	for at := name; at != "."; at = path.Dir(at) {
+		if slices.Contains(ownPlaces, at) || scaffold.IsManaged(at) || slices.ContainsFunc(ownFiles, func(own string) bool { return strings.EqualFold(own, at) }) {
+			return true
+		}
+	}
+	return false
 }
 
 // plainPlace is why here, a path in CYFR's folder, is no place of a file of
@@ -172,7 +181,7 @@ func (u *updater) rootsReady() error {
 	}
 	if name := rootsFile(values); name != "" {
 		if _, err := theRoots(name); err != nil {
-			return fmt.Errorf("The certificates %s names in .env cannot be a part of a snapshot (%v), so cyfr %s cannot take one; %s", access.RootsVar, err, u.command, u.unchanged(nothingWasChanged))
+			return fmt.Errorf("The certificates %s names in .env cannot be a part of a snapshot (%v), so cyfr %s cannot take one; %s", access.RootsVar, u.redactor().Err(err), u.command, u.unchanged(nothingWasChanged))
 		}
 	}
 	return nil
@@ -199,12 +208,18 @@ func readRoots(dir string) (bool, error) {
 	return true, nil
 }
 
-// refuseMissingRoots refuses, before anything stops, a snapshot whose file of
+// refuseMissingRoots is missingRoots, said with nothing in it of a value in the
+// snapshot's .env that names no file.
+func refuseMissingRoots(snap *snapshotFiles) error {
+	return access.NewRedactor(snap.dir).Err(missingRoots(snap))
+}
+
+// missingRoots refuses, before anything stops, a snapshot whose file of
 // certificates could not be where its .env names it: one outside of CYFR's
 // folder that is not there, or is none, since a restore writes nothing outside,
 // or one in it that is no plain file there (plainPlace), or that this account
 // may not write.
-func refuseMissingRoots(snap *snapshotFiles) error {
+func missingRoots(snap *snapshotFiles) error {
 	if outside := snap.rootsOutside(); outside != "" {
 		if _, err := theRoots(outside); err != nil {
 			return fmt.Errorf("%s cannot be restored yet: its .env names the certificates in %s (%s), outside CYFR's folder, and they do not read there (%v). Nothing was changed. Put the snapshot's copy there first:\n  %s", snap.dir, outside, access.RootsVar, err, shellQuote([]string{"cp", snap.path(rootsPart), outside}))
@@ -238,9 +253,9 @@ func putMissingRoots(snap *snapshotFiles, out io.Writer) error {
 		return nil
 	}
 	if err := putRoots(snap); err != nil {
-		return fmt.Errorf("%v; nothing else was changed", err)
+		return access.NewRedactor(".").Err(fmt.Errorf("%v; nothing else was changed", err))
 	}
-	fmt.Fprintf(out, "Put %s back, the certificates %s names, which were not there.\n", here, access.RootsVar)
+	fmt.Fprint(out, access.NewRedactor(".").Text(fmt.Sprintf("Put %s back, the certificates %s names, which were not there.\n", here, access.RootsVar)))
 	return nil
 }
 

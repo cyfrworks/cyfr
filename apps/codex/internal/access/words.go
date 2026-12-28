@@ -33,11 +33,12 @@ const (
 )
 
 // portOf is the port that value, a setting of one, names, alone or after an
-// address of this machine; "" where it names none.
+// address of this machine as an address and its port are written together
+// ([::1]:8080); "" where it names none.
 func portOf(value string) string {
 	port := value
 	if i := strings.LastIndex(value, ":"); i >= 0 {
-		if _, err := netip.ParseAddr(strings.Trim(value[:i], "[]")); err != nil {
+		if at, err := netip.ParseAddrPort(value); err != nil || at.Addr().Zone() != "" {
 			return ""
 		}
 		port = value[i+1:]
