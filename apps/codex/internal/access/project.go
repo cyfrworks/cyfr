@@ -37,7 +37,7 @@ func projectName(dir string) string {
 // at most one override file read after it.
 var (
 	ComposeMainFiles     = []string{"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"}
-	composeOverrideFiles = []string{"compose.override.yml", "compose.override.yaml", "docker-compose.override.yml", "docker-compose.override.yaml"}
+	ComposeOverrideFiles = []string{"compose.override.yml", "compose.override.yaml", "docker-compose.override.yml", "docker-compose.override.yaml"}
 )
 
 // HasComposeFile reports whether dir holds a main compose file by any of
@@ -84,7 +84,7 @@ func defaultFileSet(dir string) ([]string, error) {
 		}
 		return found
 	}
-	mains, overrides := present(ComposeMainFiles), present(composeOverrideFiles)
+	mains, overrides := present(ComposeMainFiles), present(ComposeOverrideFiles)
 	switch {
 	case len(mains) == 0:
 		return nil, fmt.Errorf("access: %s holds no compose file (%s), so the stack cannot be started from it", dir, strings.Join(ComposeMainFiles, ", "))

@@ -594,6 +594,6 @@ ok "a run begun now does what they allowed for good before it, unasked, their re
 
 snapshots="$(find "$WORK/backups" -mindepth 1 -maxdepth 1 -type d)"
 [ "$(grep -c . <<<"$snapshots")" = 1 ] || fail "the update left $(grep -c . <<<"$snapshots") snapshots, not one"
-why="$(snapshot_whole "$snapshots" "$old_says" "$KEYS" "$PROOF/env-before" "$PROOF/compose-before" "$WHO" "$PROOF/snapshot-database")" || fail "$why"
-ok "the update's snapshot is whole, nobody else's to read, with the keys and the settings the home had"
+why="$(snapshot_whole "$snapshots" "$old_says" "$KEYS" "$PROOF/env-before" "$PROOF/compose-before" "$PROOF/directory/authority.pem" "$WHO" "$PROOF/snapshot-database")" || fail "$why"
+ok "the update's snapshot is whole, nobody else's to read, with the keys, the certificates and the settings the home had"
 step "what a person had on ${OLD_REF:0:12} is there after cyfr update to this tree"

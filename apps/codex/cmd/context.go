@@ -45,6 +45,7 @@ var contextListCmd = &cobra.Command{
 	Short:   "Show all contexts",
 	Long:    "Show all configured server contexts. The active context is marked with an asterisk (*).",
 	Example: "  cyfr context list",
+	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg, err := config.Load()
 		if err != nil {

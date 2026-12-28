@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/spf13/cobra"
@@ -119,16 +120,34 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 		}
 	}
 	if minted != nil {
+		if strings.Contains(minted.Error(), restoreAwaited) {
+			minted = errors.New("CYFR takes in the snapshot that was put back when it next starts, and that takes away every setup link made before. Run `cyfr up`, then `cyfr setup-link` again")
+		}
 		return errors.Join(fmt.Errorf("No link was made: %w", minted), started)
 	}
 	setupMinted = token
 	link, _ := setupLink(address, nil)
-	fmt.Fprintln(out, "Open "+hyperlink(out, link)+where+" to administer this CYFR.")
+	if address == words.Private && machine.remote() {
+		fmt.Fprintln(out, tunnelled(address))
+		where = " in a browser there"
+		if running {
+			fmt.Fprint(out, "Then open ")
+		} else {
+			fmt.Fprint(out, "Open ")
+		}
+	} else {
+		fmt.Fprint(out, "Open ")
+	}
+	fmt.Fprintln(out, hyperlink(out, link)+where+" to administer this CYFR.")
 	if !running {
 		fmt.Fprintln(out, "It opens once CYFR runs: cyfr up.")
 	}
 	return started
 }
+
+// restoreAwaited is how cyfrd's refusal of a setup link begins between a
+// declared restore and the next start, which takes the restore in.
+const restoreAwaited = "a restore of this home is declared"
 
 // stopCyfrd stops CYFR's own container, and leaves the rest of the stack as
 // it runs.

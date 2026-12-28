@@ -157,10 +157,15 @@ func (st envState) words() string {
 // name no private address when .env holds no key that reads, nor on a
 // hosting machine, which has none of its own.
 func (st envState) describe(h Head) Words {
-	if st.hosting || st.linkErr != nil {
-		return Describe(h, "")
+	private := ""
+	if !st.hosting && st.linkErr == nil {
+		private = privateAddress(st.link, h.Port)
 	}
-	return Describe(h, privateAddress(st.link, h.Port))
+	w := Describe(h, private)
+	if h.Browser == BrowserDomain && st.env != nil {
+		w = w.on(st.env.values())
+	}
+	return w
 }
 
 // shared is the address a server with head h gives out (Head.shared):
@@ -334,7 +339,16 @@ func (e *Engine) derive(ctx context.Context, st envState, t Target, joinID strin
 			return Derivation{}, err
 		}
 	}
-	return Derive(t, st.cur, join)
+	d, err := Derive(t, st.cur, join)
+	if err == nil && d.Head.Browser == BrowserNone {
+		// With no proxy in front of CYFR there is none to trust, and the next
+		// one is trusted as it is stated then.
+		d.Trust = map[string]string{}
+		for _, key := range trustKeys {
+			d.Trust[key] = ""
+		}
+	}
+	return d, err
 }
 
 // machine is this home's tailnet machine, nil when it has none: the one
@@ -505,7 +519,7 @@ func (e *Engine) startTarget(ctx context.Context, j *journal) (Receipt, error) {
 	if !j.Running {
 		return e.finishAnswer(j, done)
 	}
-	s := e.startHead(ctx, *j.NewHead, j, false, HealthDeadline)
+	s := e.startHead(ctx, ctx, *j.NewHead, j, false, HealthDeadline)
 	switch {
 	case s.ok && j.Reopen && !e.servesHead(ctx, s.content):
 		// A reopen is done only while the home runs with Serve as the
@@ -557,7 +571,7 @@ func (e *Engine) rollback(ctx context.Context, j *journal, why string, content [
 		return e.finishAnswer(j, e.failed(j, map[string]string{"new": newWords, "env": st.words()}))
 	}
 	oldWords := wordsText(e.describe(*j.OldHead))
-	s := e.startHead(ctx, *j.OldHead, j, false, HealthDeadline)
+	s := e.startHead(ctx, ctx, *j.OldHead, j, false, HealthDeadline)
 	switch {
 	case s.ok:
 		return e.finishAnswer(j, e.completed(j, "rolled_back", Refuse("access_rolled_back", map[string]string{"new": newWords, "old": oldWords, "reason": why}), j.OldHead))

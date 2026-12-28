@@ -175,17 +175,27 @@ func TestSwitchToProxyWritesTheStatedTrust(t *testing.T) {
 	if env := h.env(); !strings.Contains(env, "\nCYFR_TRUSTED_PROXY_CIDRS=172.16.230.1,10.0.0.0/8\n") {
 		t.Fatalf(".env is\n%s", env)
 	}
-	// A switch away keeps the trust keys; a later proxy that states none
-	// shows the trust it takes from .env, whoever left it there.
+	// A switch to a domain keeps the trust, which none of it shows.
+	domain := Target{Browser: BrowserDomain, Domain: "cyfr.example.com"}
+	if p := h.preview(domain, ""); p.Trust != [2]string{} || p.TrustHeld != "" {
+		t.Fatalf("a domain's preview shows the trust %q, %q", p.Trust, p.TrustHeld)
+	}
+	// With no address there is no proxy to trust: the trust goes with it, the
+	// preview says so, and the next proxy has to state its own.
+	if p := h.preview(Target{Browser: BrowserNone}, ""); p.Trust != [2]string{"172.16.230.1,10.0.0.0/8", "none stated"} {
+		t.Fatalf("the preview of no address shows the trust %q", p.Trust)
+	}
 	if rc, err := h.e.Switch(bg, h.request(id(4), Target{Browser: BrowserNone}, "")); err != nil || rc.Outcome != "ok" {
 		t.Fatalf("switch to none answered %+v, %v", rc, err)
 	}
-	if p := h.preview(unstated, ""); p.TrustHeld != "172.16.230.1,10.0.0.0/8" {
-		t.Fatalf("after none, the preview of a proxy that states no trust shows %q and %q", p.Trust, p.TrustHeld)
+	if env := h.env(); strings.Contains(env, "\nCYFR_TRUSTED_PROXY_") {
+		t.Fatalf("with no address .env still trusts a proxy:\n%s", env)
 	}
-	// Other kinds show no trust.
-	if p := h.preview(Target{Browser: BrowserDomain, Domain: "cyfr.example.com"}, ""); p.Trust != [2]string{} || p.TrustHeld != "" {
-		t.Fatalf("a domain's preview shows the trust %q, %q", p.Trust, p.TrustHeld)
+	if _, err := h.e.Preview(bg, unstated, ""); refusalCode(err) != "access_proxy_trust_missing" {
+		t.Fatalf("after none, a proxy that states no trust answered %v", err)
+	}
+	if p := h.preview(hops, ""); p.Trust != [2]string{"none stated", "1 proxy"} {
+		t.Fatalf("after none, the preview of a proxy shows the trust %q", p.Trust)
 	}
 }
 

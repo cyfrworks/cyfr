@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -61,7 +62,7 @@ func TestRestoreAtATerminalReplacesOnlyOnTheNameTyped(t *testing.T) {
 		for _, want := range []string{
 			"This puts back the snapshot of release 0.8.0 taken at ", "(" + r.dir + ").\n",
 			"It replaces everything this CYFR holds now: work made since that snapshot is gone.\n",
-			"To keep what it holds now, stop here and run cyfr backup first.\n",
+			"To keep what it holds now, stop here and run cyfr backup first.",
 			"  Type " + r.folderName() + ", the name of CYFR's folder, to go on: ",
 		} {
 			if !strings.Contains(out, want) {
@@ -116,32 +117,72 @@ func TestRestoreWithNoTerminalIsUnasked(t *testing.T) {
 	}
 }
 
-// While .env names an unfinished restore, this snapshot's or another's, the
-// restore asks like any other, though CYFR runs and the line was written by
-// hand. It says that it goes on with its own, and never to run the backup
-// that is refused until a restore is declared.
+// While .env names this snapshot's unfinished restore, the restore asks like any
+// other, though CYFR runs and the line was written by hand. It says that it goes
+// on with it, and never to run the backup that is refused until a restore is
+// declared.
 func TestRestoreUnderAnUnfinishedOneAsksToo(t *testing.T) {
-	for _, own := range []bool{true, false} {
+	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+	r.engine.status.Containers = []access.Container{{Service: access.CyfrService, Name: "cyfr", State: "running"}}
+	r.edit(databaseAt, migratedDatabase)
+	r.edit(".env", string(r.live)+"\n"+restoreBarrier+"="+r.dir+"\n")
+	askedOf(t, true, strings.NewReader("no\n"))
+	out, err := r.restore(true)
+	if err == nil || asks(out) != 1 || read(t, databaseAt) != migratedDatabase {
+		t.Errorf("the restore answered %v, asked %d times:\n%s", err, asks(out), out)
+	}
+	if !strings.HasPrefix(out, "A restore of this snapshot was cut off half way. This one goes on with it: it puts every part back from the start.\n") {
+		t.Errorf("the restore said:\n%s", out)
+	}
+	if strings.Contains(out, "cyfr backup") {
+		t.Errorf("the restore names a backup that is refused:\n%s", out)
+	}
+}
+
+// Under the bar of another snapshot's restore that was cut short nothing else is
+// put back, though nobody holds the database and it reads: the restore is
+// refused with nothing asked, stopped or written, and so is one whose bar went
+// up only once it had asked.
+func TestAnotherSnapshotsBarRefusesTheRestore(t *testing.T) {
+	const other = "/elsewhere/backups/20200101T000000Z"
+	const want = "A cyfr restore of " + other + " was cut short (CYFR_RESTORE_INCOMPLETE is set in .env), and may have left CYFR half written, so no other snapshot is put back over it. Nothing was changed. Run 'cyfr restore " + other + "' again, which puts every part of that snapshot back"
+	for _, late := range []bool{false, true} {
 		r := newRestoreScenario(t, shippedCompose(t), nil, nil)
-		r.engine.status.Containers = []access.Container{{Service: access.CyfrService, Name: "cyfr", State: "running"}}
 		r.edit(databaseAt, migratedDatabase)
-		bar := r.dir
-		if !own {
-			bar = filepath.Join(r.project, "backups", "20200101T000000Z")
+		barred := string(r.live) + "\n" + restoreBarrier + "=" + other + "\n"
+		var answers io.Reader = noInput{t}
+		if late {
+			answers = &onRead{Reader: strings.NewReader(r.folderName() + "\n"), then: func() { r.edit(".env", barred) }}
+		} else {
+			r.edit(".env", barred)
 		}
-		r.edit(".env", string(r.live)+"\n"+restoreBarrier+"="+bar+"\n")
-		askedOf(t, true, strings.NewReader("no\n"))
+		askedOf(t, true, answers)
+		before := treeOf(t, filepath.Join(r.project, "data"))
 		out, err := r.restore(true)
-		if err == nil || asks(out) != 1 || read(t, databaseAt) != migratedDatabase {
-			t.Errorf("its own %t: the restore answered %v, asked %d times:\n%s", own, err, asks(out), out)
+		if err == nil || err.Error() != want {
+			t.Fatalf("late %t: the restore answered %v, want %q\n%s", late, err, want, out)
 		}
-		if strings.HasPrefix(out, "A restore of this snapshot was cut off half way. This one goes on with it: it puts every part back from the start.\n") != own {
-			t.Errorf("its own %t: the restore said:\n%s", own, out)
+		if calls := r.dockerLog(); calls != nil {
+			t.Errorf("late %t: docker ran:\n%s", late, strings.Join(calls, "\n"))
 		}
-		if strings.Contains(out, "cyfr backup") {
-			t.Errorf("its own %t: the restore names a backup that is refused:\n%s", own, out)
+		if slices.Contains(r.log(), "ENGINE resume") || read(t, ".env") != barred || !maps.Equal(before, treeOf(t, filepath.Join(r.project, "data"))) {
+			t.Errorf("late %t: the refused restore changed something", late)
 		}
 	}
+}
+
+// onRead is an input that calls then before its first read.
+type onRead struct {
+	io.Reader
+	then func()
+}
+
+func (o *onRead) Read(p []byte) (int, error) {
+	if o.then != nil {
+		o.then()
+		o.then = nil
+	}
+	return o.Reader.Read(p)
 }
 
 // What needs no person is refused before the question: another command

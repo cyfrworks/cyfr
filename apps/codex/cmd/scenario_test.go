@@ -148,6 +148,7 @@ case "$1" in
   image)
     # An image named in image.absent is not on this machine.
     if [ -f "$d/image.absent" ] && grep -qxF -- "${@: -1}" "$d/image.absent"; then exit 1; fi ;;
+  logs) answer container-logs ;;
   exec) answer schema ;;
   pull)
     if [ -f "$d/pull.fail" ] && [[ "$2" == *"$(cat "$d/pull.fail")"* ]]; then exit 1; fi
@@ -785,7 +786,9 @@ func (r *restoreScenario) configAsBefore(compose, env string) {
 }
 
 // restoreFakeDocker is fakeDocker with the two offline evals told apart:
-// the declaration answers from mark.*, the live read as fakeDocker's eval
+// the declaration answers from mark.*, the check of the home from check.*, once
+// check.held says no more that another process has it, a
+// container's own log from container-logs.*, the live read as fakeDocker's eval
 // once it has opened the database (eval.db names its host path): one
 // that is there and is not a SQLite file fails it;
 // an image's inspection answers from image.*; <key>.kill kills the calling process with SIGKILL, as a
@@ -891,12 +894,20 @@ if [ "$1" = compose ]; then
           fi
           answer link-write ;;
       esac
-      case "$*" in *mark_restore* | *" admin restore-declare "*) answer mark ;; esac
+      case "$*" in *mark_restore* | *" admin restore-declare "*) answer mark ;; *" admin check "*)
+        n="$(cat "$d/check.held" 2>/dev/null || echo 0)"
+        if [ "$n" -gt 0 ]; then
+          echo $((n - 1)) > "$d/check.held"
+          echo "cyfrd: another process holds this home" >&2
+          exit 75
+        fi
+        answer check ;;
+      esac
       # The live read opens the database, as the release does: a file that
       # is not one, an empty one among them, does not answer.
       db="$(cat "$d/eval.db")"
       if [ -f "$db" ] && [ "$(head -c 15 "$db" 2>/dev/null)" != "SQLite format 3" ]; then
-        echo "** (Exqlite.Error) file is not a database: $db"
+        echo "** (RuntimeError) the database could not be read: binary/22 bytes Nothing was changed."
         exit 1
       fi
       n="$(cat "$d/eval.live" 2>/dev/null || echo 0)"
@@ -930,6 +941,7 @@ case "$1" in
   volume) answer volume ;;
   image) answer image ;;
   pull) answer pull ;;
+  logs) answer container-logs ;;
 esac
 exit 0
 `

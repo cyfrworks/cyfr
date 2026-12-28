@@ -50,6 +50,7 @@ func askWayIn(ctx context.Context, out io.Writer, stay, stayed string, pull bool
 		said string
 		run  func() error
 	}
+	http, https := domainPorts()
 	ways := []way{
 		{stay, func() error {
 			if stayed != "" {
@@ -58,7 +59,7 @@ func askWayIn(ctx context.Context, out io.Writer, stay, stayed string, pull bool
 			return nil
 		}},
 		{"Tailscale, for your own devices", func() error { return browser(access.BrowserTailnet, accessOptions{}) }},
-		{"A domain, for anyone who signs in, on this machine's ports 80 and 443", func() error {
+		{"A domain, for anyone who signs in, on this machine's ports " + http + " and " + https, func() error {
 			domain, err := askDomain(ctx, in, out, "Your domain, such as cyfr.example.com", access.PublicDomain)
 			if err != nil || domain == "" {
 				return err
@@ -133,15 +134,23 @@ func askDomain(ctx context.Context, in *bufio.Reader, out io.Writer, question st
 	}
 }
 
-// takenPorts says which of the ports a domain is served on, 80 and 443,
+// domainPorts are the ports of this machine a domain of the CYFR in the
+// working directory is served on, as .env names them (access.DomainPorts).
+func domainPorts() (http, https string) {
+	values, _ := access.ReadEnvValues(".env")
+	return access.DomainPorts(values)
+}
+
+// takenPorts says which of the ports a domain is served on (domainPorts)
 // another program than CYFR's own Caddy answers at on this machine; ""
 // for none. A program on an outside address alone is not seen: the start
 // then fails in Docker's words, and the change is rolled back.
 func takenPorts(ctx context.Context) string {
 	var taken []string
-	for _, port := range []int{80, 443} {
-		if machine.portTaken(port) {
-			taken = append(taken, strconv.Itoa(port))
+	http, https := domainPorts()
+	for _, port := range []string{http, https} {
+		if n, err := strconv.Atoi(port); err == nil && machine.portTaken(n) {
+			taken = append(taken, port)
 		}
 	}
 	if len(taken) == 0 {
@@ -165,7 +174,8 @@ func offerProxy(ctx context.Context, in *bufio.Reader, out io.Writer, o accessOp
 		return interruption{errWayInterrupted}
 	}
 	if a = strings.ToLower(a); a != "yes" && a != "y" {
-		fmt.Fprintf(out, "Nothing changed. Free ports 80 and 443, then run `%s` again.\n", o.again)
+		http, https := domainPorts()
+		fmt.Fprintf(out, "Nothing changed. Free ports %s and %s, then run `%s` again.\n", http, https, o.again)
 		return nil
 	}
 	return runAccess(ctx, access.BrowserProxy, accessOptions{domain: o.domain, proxyHops: "1", pull: o.pull, again: o.again}, false, out)
@@ -227,6 +237,23 @@ func sayNginxSite(out io.Writer, h access.Head) {
 		return
 	}
 	fmt.Fprintf(out, "It is in %s too. cyfr changes nothing of nginx: copy it into nginx's own folder, then reload nginx.\n", path)
+}
+
+// dropNginxSite is what becomes of the site a proxy's change left in CYFR's
+// folder, once no proxy serves CYFR at the head old any more: removed where
+// it is as cyfr wrote it, and otherwise left and named, being the person's.
+// nginx's own copy is theirs either way.
+func dropNginxSite(out io.Writer, old access.Head) {
+	held, err := os.ReadFile(nginxSiteFile)
+	if err != nil {
+		return
+	}
+	const own = "The copy nginx reads, in its own folder, is yours to remove."
+	if string(held) == nginxSiteNote+nginxSite(old) && os.Remove(nginxSiteFile) == nil {
+		fmt.Fprintln(out, "Removed "+nginxSiteFile+", nginx's site for the address CYFR had. "+own)
+		return
+	}
+	fmt.Fprintln(out, nginxSiteFile+", nginx's site for the address CYFR had, is still in CYFR's folder: remove it once you need nothing of it. "+own)
 }
 
 // askProxyCheck asks whether to check that the person's proxy brings

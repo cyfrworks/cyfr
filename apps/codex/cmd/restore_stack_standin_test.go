@@ -30,7 +30,7 @@ import (
 // of the archive on stdin (an existing directory kept, any other entry
 // replaced, a name that is absolute or climbs refused, as GNU tar refuses
 // it), dd of=FILE of stdin in place, sync -- on its operands, and
-// mv -f -T -- A B (a rename, never over a mount's target); the clear's
+// mv -f -T -- A B and mv -T -- A B (a rename, never over a mount's target); the clear's
 // list is kept, appended, in
 // clear.list. The scenario's write.kill, "N K", ends the N-th write
 // (counted in write.count) as a killed container does, with status 137,
@@ -177,11 +177,12 @@ func standInStackWrite(ctx context.Context, c access.Call, v containerView, prog
 				break
 			}
 		}
-	case program == "mv" && len(args) == 5 && slices.Equal(args[:3], []string{"-f", "-T", "--"}):
+	case program == "mv" && (len(args) == 5 && slices.Equal(args[:3], []string{"-f", "-T", "--"}) || len(args) == 4 && slices.Equal(args[:2], []string{"-T", "--"})):
 		if err = spend(); err == nil {
+			names := args[len(args)-2:]
 			var from, to string
-			if from, err = v.writable(args[3], true); err == nil {
-				if to, err = v.writable(args[4], true); err == nil {
+			if from, err = v.writable(names[0], true); err == nil {
+				if to, err = v.writable(names[1], true); err == nil {
 					err = os.Rename(from, to)
 				}
 			}

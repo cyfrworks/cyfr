@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"strings"
 	"time"
 )
 
@@ -35,14 +37,16 @@ func (e *Engine) doStart(ctx context.Context, cause string, health time.Duration
 		return Receipt{}, err
 	}
 	defer e.dropFiles(nil, false)
-	s := e.startHead(context.WithoutCancel(ctx), h, nil, true, health)
+	s := e.startHead(context.WithoutCancel(ctx), ctx, h, nil, true, health)
 	r.FinalHead = &h
 	r.At = e.now()
 	switch {
 	case s.ok:
+		e.forgetFailedHolds()
 		r.Outcome = "ok"
 		return r, nil
 	case s.local != nil:
+		e.forgetFailedHolds()
 		r.Outcome = "started_local"
 		r.Code, r.Payload = s.local.Code, s.local.Payload
 		return r, s.local
@@ -51,6 +55,9 @@ func (e *Engine) doStart(ctx context.Context, cause string, health time.Duration
 		return r, s.refused
 	}
 	r.Outcome = "failed"
+	if s.unwaited {
+		return r, ErrWaitStopped
+	}
 	return r, errors.New("cyfr " + cause + ": the stack did not start: " + s.why)
 }
 
@@ -114,6 +121,27 @@ func (e *Engine) closeHold() error {
 		return err
 	}
 	return e.removeDurable(e.path(journalFile))
+}
+
+// forgetFailedHolds removes the receipt of each start that a hold owed and
+// that failed, once CYFR runs or what it was to start is no more: what status
+// says last is then true. One that cannot be removed costs that sentence
+// alone.
+func (e *Engine) forgetFailedHolds() {
+	entries, _ := os.ReadDir(e.path(receiptsDir))
+	removed := false
+	for _, entry := range entries {
+		id, isReceipt := strings.CutSuffix(entry.Name(), ".json")
+		if !isReceipt || strings.HasPrefix(id, ".") {
+			continue
+		}
+		if r, ok, err := e.readReceipt(id); err == nil && ok && r.Op == holdOp && r.Outcome == "failed" {
+			removed = os.Remove(e.receiptPath(id)) == nil || removed
+		}
+	}
+	if removed {
+		SyncDir(e.path(receiptsDir))
+	}
 }
 
 func (e *Engine) doStop(ctx context.Context, cause string, all bool) (Receipt, error) {

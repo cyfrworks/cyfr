@@ -177,18 +177,19 @@ PY
 # The update's snapshot
 # ---------------------------------------------------------------------------
 
-# The parts of a snapshot of a home whose link is off, as snapshot.json names
-# them: one whose link runs has its relay region beside them.
-SNAPSHOT_PARTS='home teller homes scaffold .env compose'
+# The parts of a snapshot of a home whose link is off and whose .env names a
+# file of certificates, as snapshot.json names them: one whose link runs has its
+# relay region beside them.
+SNAPSHOT_PARTS='home teller certificate-roots homes scaffold .env compose'
 
 # The snapshot folder `$1` is whole: complete, taken by the update of a home
 # of release `$2`, with each part, and each file without which the home would
 # not open; nobody else may read any of it; the teller's keys are those whose
-# digest is `$3`; .env and the compose file are the files `$4` and `$5`, as they were before; the description
-# is of the home .env names; the folders programs keep are an archive that
-# holds something; and the database is whole and has the person `$6`. The
-# database is read as a copy in the folder `$7`, so that a snapshot is left as
-# it was taken.
+# digest is `$3`; .env, the compose file and the file of certificates are the
+# files `$4`, `$5` and `$6`, as they were before; the description is of the home
+# .env names; the folders programs keep are an archive that holds something; and
+# the database is whole and has the person `$7`. The database is read as a copy
+# in the folder `$8`, so that a snapshot is left as it was taken.
 snapshot_whole() {
   local at="$1" manifest file open said
   [ -f "$at/snapshot.json" ] || { echo "the snapshot $at has no snapshot.json"; return 1; }
@@ -207,10 +208,11 @@ snapshot_whole() {
   [ "$(sha256sum <"$at/teller/keyring.json" | cut -d ' ' -f 1)" = "$3" ] || { echo "the snapshot has another keyring than the home had"; return 1; }
   cmp -s "$at/.env" "$4" || { echo "the snapshot's .env is not the one the home had"; return 1; }
   cmp -s "$at/compose" "$5" || { echo "the snapshot's compose file is not the one the home had"; return 1; }
+  cmp -s "$at/certificate-roots" "$6" || { echo "the snapshot's certificates are not the ones the home had"; return 1; }
   [ "$(jget "$(cat "$at/home/home.json")" home_id)" = "$(sed -n 's/^CYFR_INSTANCE_ID=//p' "$4" | tail -n 1)" ] || { echo "the snapshot's home is not the one its .env names"; return 1; }
-  mkdir -p "$7"
-  cp "$at"/home/home.db* "$7/"
-  python3 -I - "$at/homes" "$7/home.db" "$6" <<'PY'
+  mkdir -p "$8"
+  cp "$at"/home/home.db* "$8/"
+  python3 -I - "$at/homes" "$8/home.db" "$7" <<'PY'
 import sqlite3, sys, tarfile
 homes, database, person = sys.argv[1:]
 def fails(why):

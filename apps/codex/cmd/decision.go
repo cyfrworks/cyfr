@@ -53,6 +53,7 @@ var decisionListCmd = &cobra.Command{
 	Example: `  cyfr decision list
   cyfr decision list --admission refused --refusal-class forbidden
   cyfr decision list --request req_01H...   # every call in one request's chain`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		toolArgs, err := decisionListArgs(cmd.Flags())
 		if err != nil {

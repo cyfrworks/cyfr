@@ -68,6 +68,7 @@ var updateCmd = &cobra.Command{
 	Long:        updateLong,
 	GroupID:     "server",
 	Example:     "  cyfr update\n  cyfr update --yes\n  cyfr update --version 0.6.0-alpha.1",
+	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		var o updateOptions
 		o.version, _ = cmd.Flags().GetString("version")
@@ -2380,14 +2381,17 @@ func declaredServices(data []byte) map[string]bool {
 // removeContainers removes, with the stack stopped and before anything
 // starts under the compose file to, each container of this compose
 // project, listed by its compose labels and so never another project's,
-// whose service to does not declare (declaredServices): a container that
+// whose service to does not declare (declaredServices), or is one of besides: a container that
 // shares another's network namespace is on no network of its own, so the
 // networks' removal (removeNetworks) never finds it. which names to in what
 // is said. A to that does not read removes nothing.
-func (u *updater) removeContainers(to []byte, which string) error {
+func (u *updater) removeContainers(to []byte, which string, besides ...string) error {
 	declared := declaredServices(to)
 	if declared == nil {
 		return nil
+	}
+	for _, name := range besides {
+		delete(declared, name)
 	}
 	ctx, cancel := u.detached(stopTimeout)
 	defer cancel()
@@ -2919,8 +2923,17 @@ func (u *updater) stop() error {
 			rest = append(rest, svc)
 		}
 	}
-	took, err := u.stopServices()
+	// The rest, one that Docker is starting again among it. Where nothing else
+	// ran, Docker draws every stop above once more, and it is said only where
+	// it fails.
+	var drawn bytes.Buffer
+	last := *u
+	if len(rest) == 0 {
+		last.out, last.errOut = &drawn, &drawn
+	}
+	took, err := last.stopServices()
 	if err != nil {
+		u.errOut.Write(drawn.Bytes())
 		return fmt.Errorf("docker compose stop failed (%v)", err)
 	}
 	if len(rest) > 0 {
@@ -2963,15 +2976,24 @@ func (u *updater) rereadOffline() error {
 // configured image with nothing of the stack running, until no slot is live
 // or the window closes, and answers the release the image runs and the
 // slots still live, none when the read ended with none. An error or an
-// unreadable answer is an error, never no slot.
+// unreadable answer is an error, never no slot, and once a slot was live it is
+// that alone, no failure of a kind a caller goes on from (offlineFailure): only
+// an answer with none says that who held it is gone.
 func (u *updater) waitLiveSlots() (string, []rosterSlot, error) {
 	deadline := time.Now().Add(liveSlotsWindow)
+	var held []rosterSlot
+	unanswered := func(err error) (string, []rosterSlot, error) {
+		if len(held) > 0 {
+			err = fmt.Errorf("After the stop a server was still live on the database, %s, and whether it is gone is not known: %v", slotNames(held), err)
+		}
+		return "", nil, err
+	}
 	for {
 		ctx, cancel := u.detached(composeRunTimeout)
 		output, err := u.offlineRead(ctx, liveSlotsExpr)
 		cancel()
 		if err != nil {
-			return "", nil, fmt.Errorf("The offline roster read failed (%v)", err)
+			return unanswered(fmt.Errorf("The offline roster read failed (%w)", err))
 		}
 		var answer struct {
 			Release string        `json:"release"`
@@ -2985,10 +3007,11 @@ func (u *updater) waitLiveSlots() (string, []rosterSlot, error) {
 			err = errors.New("no release or no slots")
 		}
 		if err != nil {
-			return "", nil, fmt.Errorf("The offline roster read did not answer (%v)", err)
+			return unanswered(fmt.Errorf("The offline roster read did not answer (%v)", err))
 		}
-		if len(*answer.Slots) == 0 || !time.Now().Add(liveSlotsPoll).Before(deadline) {
-			return answer.Release, *answer.Slots, nil
+		held = *answer.Slots
+		if len(held) == 0 || !time.Now().Add(liveSlotsPoll).Before(deadline) {
+			return answer.Release, held, nil
 		}
 		time.Sleep(liveSlotsPoll)
 	}
@@ -3201,9 +3224,15 @@ func readContainers(raw string) ([]stackContainer, error) {
 // head the start read is the update's from then on, so what is waited for
 // and what a failure stops is what it started. A start that leaves the
 // home on this machine alone answers startedLocally; one whose services
-// beside did not start, besideFailed.
+// beside did not start, besideFailed. A backup's wait for that health ends
+// with an interrupt, the stack started and left so (access.ErrWaitStopped):
+// any other's start is one the command goes on from.
 func (u *updater) start(cause string) error {
-	rc, err := u.engine.StartWithin(context.WithoutCancel(u.ctx), cause, startHealth)
+	ctx := context.WithoutCancel(u.ctx)
+	if u.command == "backup" {
+		ctx = u.ctx
+	}
+	rc, err := u.engine.StartWithin(ctx, cause, startHealth)
 	if rc.FinalHead != nil {
 		u.head = *rc.FinalHead
 	}

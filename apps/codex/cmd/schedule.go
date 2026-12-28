@@ -46,6 +46,7 @@ var scheduleListCmd = &cobra.Command{
 	Short: "List cron schedules, newest first, a page at a time",
 	Example: `  cyfr schedule list
   cyfr schedule list --offset 25`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
 

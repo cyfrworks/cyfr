@@ -121,8 +121,9 @@ red "a setting that is gone is red" "CYFR_LINK" settings_stand "$S/env-less" "$S
 
 # 7. The snapshot.
 echo 'services: {}' >"$S/compose"
+echo 'a certificate' >"$S/roots"
 keys=$(echo keys | sha256sum | cut -d ' ' -f 1)
-all='"home","teller","homes","scaffold",".env","compose"'
+all='"home","teller","certificate-roots","homes","scaffold",".env","compose"'
 record() { # PARTS COMPLETE TAKEN_BY
   printf '{"version":"1.0.0","parts":[%s],"complete":%s,"taken_by":"%s"}\n' "$1" "$2" "$3" >"$S/snap/snapshot.json"
 }
@@ -145,10 +146,11 @@ PY
   echo x >"$S/snap/scaffold/Caddyfile"
   cp "$S/env" "$S/snap/.env"
   cp "$S/compose" "$S/snap/compose"
+  cp "$S/roots" "$S/snap/certificate-roots"
   record "$all" true update
   chmod -R go= "$S/snap"
 }
-whole() { snapshot_whole "$S/snap" 1.0.0 "$keys" "$S/env" "$S/compose" "${1:-usr_1}" "$S/copy"; }
+whole() { snapshot_whole "$S/snap" 1.0.0 "$keys" "$S/env" "$S/compose" "$S/roots" "${1:-usr_1}" "$S/copy"; }
 writes() { echo "$2" >"$S/snap/$1"; }
 adds() { echo "$2" >>"$S/snap/$1"; }
 kept_empty() {
@@ -168,7 +170,9 @@ broken() {
 }
 broken "one that is not complete is red" "is complete" record "$all" false update
 broken "one a backup took is red" "taken by backup" record "$all" true backup
-broken "one without the teller is red" "holds home homes" record '"home","homes","scaffold",".env","compose"' true update
+broken "one without the teller is red" "holds home certificate-roots homes" record '"home","certificate-roots","homes","scaffold",".env","compose"' true update
+broken "one that does not name the certificates is red" "holds home teller homes" record '"home","teller","homes","scaffold",".env","compose"' true update
+broken "one that lost the certificates is red" "certificate-roots, which its manifest lists, is missing or empty" rm "$S/snap/certificate-roots"
 broken "one that lost its manifest is red" "no snapshot.json" rm "$S/snap/snapshot.json"
 broken "one whose folder of files is empty is red" "scaffold is an empty folder" rm "$S/snap/scaffold/Caddyfile"
 broken "one without the teller's floor is red" "lacks teller/floor" rm "$S/snap/teller/floor"
@@ -177,13 +181,14 @@ broken "one others may read is red" "open to others" chmod 0640 "$S/snap/home/ho
 broken "one with another keyring is red" "another keyring" writes teller/keyring.json other
 broken "one with another .env is red" ".env is not" adds .env X=1
 broken "one with another compose file is red" "compose file is not" adds compose x
+broken "one with other certificates is red" "certificates are not" writes certificate-roots other
 broken "one of another home is red" "not the one its .env names" writes home/home.json '{"home_id":"other"}'
 broken "one whose kept folders hold no file is red" "hold no file" kept_empty
 broken "one whose kept folders are no archive is red" "are no archive" writes homes x
 broken "one whose database is none is red" "does not read" writes home/home.db 'no database, but words that go on for longer than one has a head for: this is more than a hundred bytes of them'
 takes
 red "one without the person is red" "has the person 0 times" whole usr_2
-red "one of another release is red" "of release 1.0.0, not of 2.0.0" snapshot_whole "$S/snap" 2.0.0 "$keys" "$S/env" "$S/compose" usr_1 "$S/copy"
+red "one of another release is red" "of release 1.0.0, not of 2.0.0" snapshot_whole "$S/snap" 2.0.0 "$keys" "$S/env" "$S/compose" "$S/roots" usr_1 "$S/copy"
 
 [ "$failures" = 0 ] || { echo "$failures case(s) failed"; exit 1; }
 echo "every case held"

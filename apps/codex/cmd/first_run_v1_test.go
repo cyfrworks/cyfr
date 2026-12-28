@@ -28,7 +28,7 @@ func TestTheFirstRunWritesTheSetupTokenAndPrintsTheSetupLink(t *testing.T) {
 	if n := len(projectEnv(t).assignments(setupTokenVar)); n != 1 {
 		t.Errorf(".env assigns %s on %d lines, want one", setupTokenVar, n)
 	}
-	if !strings.Contains(out, firstSetupLine(t, projectPrivate(t))) {
+	if !strings.Contains(out, setHere(projectPrivate(t), setupTokenOf(t))) {
 		t.Errorf("the first run printed:\n%s\nwant the setup link", out)
 	}
 	if out, err := firstUp(t, false); err != nil {

@@ -139,9 +139,10 @@ func setupNotFinished(dir string) string {
 
 // folderAnnotation marks a command that acts on CYFR's folder, and each
 // command under it, with how: folderNeeded refuses where the folder holds
-// no CYFR set up (folderRefusal); folderStops is cyfr down's and cyfr
-// uninstall's, which act on a first run not finished too, so what it
-// started can be stopped and taken off; folderFirst is cyfr up, whose first run sets CYFR up
+// no CYFR set up (folderRefusal); folderStops is cyfr down's, which acts on
+// a first run not finished too, so what it started can be stopped; folderOff
+// is cyfr uninstall's, which takes that off too, and goes on without entering
+// the folder where it holds nothing (holdsNothing); folderFirst is cyfr up, whose first run sets CYFR up
 // where it holds none, entering the folder where it exists and leaving its
 // making to the first run's first write (initProject); folderMay goes on
 // where it holds none, without entering it (cyfr update, which then
@@ -150,16 +151,20 @@ const (
 	folderAnnotation = "cyfr.folder"
 	folderNeeded     = "needs"
 	folderStops      = "stops"
+	folderOff        = "off"
 	folderFirst      = "first"
 	folderMay        = "may"
 )
 
 // pathFlag marks a flag whose value is a path, and pathArgsAnnotation a
 // command whose every argument is one: a relative one names what it named
-// in the directory the person typed it in (enterFolder).
+// in the directory the person typed it in (enterFolder). A command whose
+// arguments are snapshots (snapshotArgs) takes one by its name in backups/
+// too (snapshotNamed).
 const (
 	pathFlag           = "cyfr.path"
 	pathArgsAnnotation = "cyfr.path-args"
+	snapshotArgs       = "snapshots"
 )
 
 // folderMode is how c, or the nearest command above it that says,
@@ -210,7 +215,9 @@ func enterFolder(c *cobra.Command, args []string) error {
 	case mode == folderFirst && statErr != nil:
 		return nil
 	case mode == folderFirst:
-	case mode == folderStops && state == folderUnfinished:
+	case (mode == folderStops || mode == folderOff) && state == folderUnfinished:
+	case mode == folderOff && !access.HasComposeFile(dir):
+		return nil
 	case mode == folderMay:
 		return nil
 	default:
@@ -252,8 +259,11 @@ func absolutePaths(c *cobra.Command, args []string) error {
 			}
 		}
 	})
-	if c.Annotations[pathArgsAnnotation] != "" {
+	if kind := c.Annotations[pathArgsAnnotation]; kind != "" {
 		for i := range args {
+			if kind == snapshotArgs {
+				args[i] = snapshotNamed(args[i])
+			}
 			args[i] = abs(args[i])
 		}
 	}

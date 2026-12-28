@@ -33,6 +33,7 @@ var statusCmd = &cobra.Command{
 	Example: `  cyfr status
   cyfr status --scope sanctum
   cyfr status --json`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		scope, _ := cmd.Flags().GetString("scope")
 
