@@ -889,8 +889,8 @@ An **offline generator** is one whose manifest says so, and needs no trust in wh
 | Crate | Handlers on `arca::testkit`, `sanctum::testing`, and `opus::testkit` (cases below) | under 10 s | `cargo test -p canvas` |
 | Compile-fail | The cases of §5.1 | in the crate's budget | `cargo test -p canvas --test compile_fail` |
 | Conformance | Catalog examples of the `canvas` family, in-process | under 10 s, the single-family budget of [contracts.md](contracts.md) §6 | `cargo test -p canvas --test canvas canvas::conformance` |
-| Vectors | `canvas_ops.json`, `canvas_scene.json`, `canvas_pointing.json`, `canvas_layout.json` | in the rules and crate runs | `cargo test -p canvas --lib` and `cargo test -p canvas --test canvas canvas::double` |
-| Real stack | `tests/slice-proof` (Aqua draws a canvas form, a person submits `canvas.act` in Chrome against the shipped stack, Aqua wakes with the answer, and the result persists across restart) and `tests/shared-thread-proof` (shared-thread seat and disclosure isolation); a dedicated multi-user canvas proof covering two seated people, a generated model, a pick, and mid-run seat removal is *(Not built yet)* | CI | Fortress |
+| Vectors | `canvas_ops.json`, `canvas_scene.json`, `canvas_pointing.json`, `canvas_layout.json` (all four in `--lib`; non-fixture `canvas_ops.json` cases also replayed against handlers in `canvas::double`) | in the rules and crate runs | `cargo test -p canvas --lib`; `cargo test -p canvas --test canvas canvas::double` |
+| Real stack | `tests/slice-proof` (builds `cyfrd`, `cyfr-teller`, Locus, and Prism from the checkout into `node:22-slim` containers; in Chrome, Aqua draws a canvas form, a person submits `canvas.act`, Aqua wakes with the answer, and the recorded answer persists across restart) and `tests/shared-thread-proof` (shared-thread seat and disclosure isolation on the shipped image); a dedicated multi-user canvas proof covering two seated people, a generated model, a pick, and mid-run seat removal is *(Not built yet)* | CI | Post-merge `full.yml` (and pre-merge Fortress when a suite's own paths change) |
 
 **Cases the crate suite holds**, each with a control that succeeds:
 
@@ -917,7 +917,7 @@ An **offline generator** is one whose manifest says so, and needs no trust in wh
 - No answer passes the size of §3.7, at any bound of §4.4, and every page but the last names a node.
 - A pick resolves the same before and after all history is trimmed.
 
-**Speed** (**Default**), asserted at the bounds of §4.4 by `cargo test -p canvas --test canvas canvas::bounds`:
+**Speed** (**Default**), asserted at the bounds of §4.4 by ignored optimized tests—`CARGO_PROFILE_TEST_OPT_LEVEL=3 cargo test -p canvas --test canvas bounds -- --ignored --nocapture` for the batch, read, asset-piece, and propagation budgets, and `CARGO_PROFILE_TEST_OPT_LEVEL=3 cargo test -p canvas --lib -- --ignored --nocapture a_full_file` for 20 MB model inspection:
 
 | Step | Budget |
 |---|---|

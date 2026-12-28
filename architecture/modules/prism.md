@@ -857,15 +857,17 @@ The application has no legitimate network path. What each engine lets a compromi
 | Host rules | Frame codec, lanes, credit, cursor resume; catalog agreement and its ordering; both generated lists; the presentation state machine with every transition of §4.6, a sign's pending decision consumed once and each way it is cancelled; tokens; grants with and without a covering stream; the lock watch failing closed; request numbers; link parsing; every `Page` and `Submit` with its bounds and refusals; per-kind sealing and a reseal's new key; HPKE against `teller_intake.json`; device proofs, `native_sign_in.json`, `oauth_return.json`, and both sets of pairs in `catalog_digest.json` | `cargo test -p prism-host --lib` | Under 1 s |
 | Host crate | Sign-in (done, `known`, none, cancel, expiry, each outcome of a log read, confirmation asked after both successful outcomes, a lost first return, a return that starts the app, a pending key at start, and a signed-out device with a listed key that stays signed out through each of them); homes (every home's cards arriving while another is shown, a switch that ends one realm before the next, a draft returned to its own home alone, a message under an earlier generation); unlock, lock and suspend, reconnect, mismatch, a new activation, revoke, epoch change, a grant's return (existing process, cold start, cancel, wrong session), and asset reads (HTTP only, four outstanding across threads, a wrong hash, a seat lost midway, a cached blob asked from another thread, a stream that ends under a grant) against an in-process stub home and `FakeHolder` | `cargo test -p prism-host` | Under 10 s |
 | Kernel rules | The same rules in the browser host, including that nothing is resent before agreement and that a redirect's pending call is recovered only under its session; card and page rendering for both entries (plain Node) | `npm test --prefix web/prism/kernel` | Under 1 s |
-| Bridge and port conformance | `host_bridge.json` and `system_port.json` replayed through both hosts, refusals included, compared | In the runs above | — |
+| Bridge and port conformance | `host_bridge.json` replayed through both hosts, refusals included; `system_port.json` replayed through the native host | In the runs above | — |
 | Application | Stores; the scene reducer against `canvas_scene.json` and `canvas_ops.json` (late pages, a `gone` and its revision, a reused ID, a reading that starts over, `{reread: true}`); forms that stay local until sent, and `seen` as `face`; a `changed` with each `Newer.what`, reconciled from the stream and by reading again; a shared thread's press shown with who and when, and *Ask my Aqua* sending nothing by itself; presence under a new `you`, with a first picture in several items up to `done`; `pick.geometry`; KTX2 by encoding; `Pointing`, a part not at rest, and whole and broken Sculta tags against `canvas_pointing.json`; every rectangle of `canvas_layout.json` drawn as given; preflight and the ledger; culling, level of detail, gesture and context-loss state machines, components; all against a fake bridge and no GPU | `npm test --prefix web/prism/app` | Under 10 s |
-| Build | Bundle budgets, the inventory, the network and storage scans, a command registered but not declared | `npm run build --prefix web/prism`; `cargo build --locked` in `apps/prism` | In the lane |
-| Renderer goldens | Board and viewport images in headless Chromium | `npm run goldens --prefix web/prism` | Under 60 s |
-| Trusted path | §6.2 | `tests/trusted-path-proof/run.sh` | Under 60 s per engine |
+| Build | Bundle budgets, the inventory, the network and storage scans, a command registered but not declared | `npm run build --prefix web/prism`; `cargo build --locked --workspace` in `apps/prism` | In the lane |
+| Browser proofs | Kernel sign-in and system cards, application and live 2D/3D Canvas, and ring isolation in headless Chrome against the stub home; ring isolation across Chromium, Firefox, and WebKit | `npm run proof --prefix web/prism`; `scripts/rings.sh` | Under 60 s per engine |
+| Trusted path *(Not built yet)* | §6.2 (native and browser hosts) | `tests/trusted-path-proof/run.sh` *(Not built yet)* | Under 60 s per engine |
 
 ### 6.2 Trusted-path and engine proof matrix
 
-`tests/trusted-path-proof` plants a hostile application bundle and a hostile canvas payload against a stub home, with a positive control that the real surface settles. It asserts that:
+Today, browser ring isolation runs via `scripts/rings.sh` (`web/prism/test/isolation.mjs` against a stub home in Chromium, Firefox, and WebKit) and `npm run proof --prefix web/prism` (Chrome). The native and full-engine proof suites below are *(Not built yet)*:
+
+`tests/trusted-path-proof` *(Not built yet)* plants a hostile application bundle and a hostile canvas payload against a stub home, with a positive control that the real surface settles. It asserts that:
 
 - no command settles, seals, or signs, and a dead or foreign token is dropped;
 - nothing draws over, scripts, or sends input to the system surface, and assistive focus cannot enter the application while it is open;
@@ -874,20 +876,20 @@ The application has no legitimate network path. What each engine lets a compromi
 - no window, navigation, pointer lock, or element fullscreen opens;
 - the emitted content policies equal §5.3, and each §5.4 row matches.
 
-`tests/engine-proof` drives the renderer: a 200,000-triangle `.glb` beside a 500-node board, forced context loss, keyboard and inset changes, and touch gestures.
+`tests/engine-proof` *(Not built yet)* drives the renderer: a 200,000-triangle `.glb` beside a 500-node board, forced context loss, keyboard and inset changes, and touch gestures.
 
-`tests/prism-app-proof` runs the packaged program: both inventories of §5.2, with a large binary delivery, the bootstrap, and teardown; on every platform, that locking or suspending the device stops every signature and renewal and lets the session lapse, with Windows driven through its session-change notifications; sign-in and a provider grant through the real account pages, each from an existing process, from a cold start, and cancelled; two homes, with their names on every presentation, where a hostile bundle shown one home can reach nothing of the other, and where after a switch the earlier generation's WebView, data store, and web content process are gone (on Android, the process itself); the time a switch takes, recorded; an update; and, for storage, that nothing the application wrote is readable after a restart, an account change, or the removal of a home, with what Android leaves on disk between a process death and the next start recorded.
+`tests/prism-app-proof` *(Not built yet)* runs the packaged program: both inventories of §5.2, with a large binary delivery, the bootstrap, and teardown; on every platform, that locking or suspending the device stops every signature and renewal and lets the session lapse, with Windows driven through its session-change notifications; sign-in and a provider grant through the real account pages, each from an existing process, from a cold start, and cancelled; two homes, with their names on every presentation, where a hostile bundle shown one home can reach nothing of the other, and where after a switch the earlier generation's WebView, data store, and web content process are gone (on Android, the process itself); the time a switch takes, recorded; an update; and, for storage, that nothing the application wrote is readable after a restart, an account change, or the removal of a home, with what Android leaves on disk between a process death and the next start recorded.
 
 | Engine | Driver | Runs |
 |---|---|---|
-| WebKitGTK (X11 and Wayland) | `tauri-driver` over WebKitWebDriver | Every change to `apps/prism/` or `web/prism/` |
-| WebView2 | `tauri-driver` over Edge WebDriver | The same |
-| `WKWebView`, macOS | XCUITest | The same |
-| `WKWebView`, iOS simulator; Android emulator | XCUITest; UI Automator | After merge |
-| iOS and Android hardware (biometrics, key-store level, real context loss, memory pressure, process death) | By hand, recorded | Before a release |
-| Chromium, Firefox, WebKit browsers | Playwright | Every change to `web/prism/` |
+| Chromium, Firefox, WebKit browsers | Playwright (`scripts/rings.sh` today; full `tests/trusted-path-proof` *(Not built yet)*) | Changes to `web/prism/app/`, `web/prism/kernel/{src,static,test}/` (excluding `kernel/src/gen/`), shared `web/prism/` files, or `scripts/rings.sh` |
+| WebKitGTK (X11 and Wayland) *(Not built yet)* | `tauri-driver` over WebKitWebDriver | Every change to `apps/prism/` or `web/prism/` |
+| WebView2 *(Not built yet)* | `tauri-driver` over Edge WebDriver | The same |
+| `WKWebView`, macOS *(Not built yet)* | XCUITest | The same |
+| `WKWebView`, iOS simulator; Android emulator *(Not built yet)* | XCUITest; UI Automator | After merge |
+| iOS and Android hardware (biometrics, key-store level, real context loss, memory pressure, process death) *(Not built yet)* | By hand, recorded | Before a release |
 
-Full-stack proofs on the shipped images: `tests/slice-proof` (Chrome against `cyfrd`, `cyfr-teller`, and Locus with built Prism, including chat, approvals, and a live canvas form), `tests/multi-home-smoke` (three browsers via the `tests/browser/` harness, alongside `tests/identity-proof`, `tests/join-proof`, `tests/pairing-proof`, and `tests/handle-proof`), `scripts/stack-smoke.sh --browsers`, `scripts/rings.sh` (`web/prism/test/isolation.mjs` in Chromium, Firefox, and WebKit), and the headless `/sync` proofs `tests/approval-proof`, `tests/card-proof`, and `tests/shared-thread-proof`.
+Full-stack proofs on the shipped images: `tests/multi-home-smoke` (three browsers via the `tests/browser/` harness, alongside `tests/identity-proof`, `tests/join-proof`, `tests/pairing-proof`, and `tests/handle-proof`), `scripts/stack-smoke.sh --browsers` (Chromium, Firefox, and WebKit), and the headless `/sync` proofs `tests/approval-proof`, `tests/card-proof`, and `tests/shared-thread-proof`. Separately, `tests/slice-proof` builds `cyfrd`, `cyfr-teller`, Locus, and Prism from the checkout into `node:22-slim` containers and drives them in Chrome (including chat, approvals, and a live canvas form), and `scripts/rings.sh` runs `web/prism/test/isolation.mjs` against a stub home in Chromium, Firefox, and WebKit.
 
 ### 6.3 Acceptance
 
