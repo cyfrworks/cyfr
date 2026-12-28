@@ -4,14 +4,14 @@
 #
 # Sets a CYFR up from a release, looks after it by `cyfr` alone, and proves
 # that what it holds is there after each step:
-#   scripts/v2/release/smoke.sh --locus IMAGE [--image IMAGE]
+#   scripts/release/smoke.sh --locus IMAGE [--image IMAGE]
 #
-# IMAGE is Dockerfile.cyfrd's, built here and removed after when none is
-# given, and --locus the carried Locus's. Two releases are packed of them, as
-# v2-release.yml packs one: the scaffold, and a release.json that `cyfr`'s own
-# verifier reads. Nothing signs them, so the `cyfr` used is this tree's, built
-# to read releases from a folder (cmd/release_proof.go), which no release
-# lets out. Then, as a person does it:
+# IMAGE is Dockerfile's, built here and removed after when none is given, and
+# --locus Dockerfile.locus's. Two releases are packed of them, as release.yml
+# packs one: the scaffold, and a release.json that `cyfr`'s own verifier
+# reads. Nothing signs them, so the `cyfr` used is this tree's, built to read
+# releases from a folder (cmd/release_proof.go), which no release lets out.
+# Then, as a person does it:
 #
 #   up            a first run, whose setup link is told once, and the home
 #                 answers on this machine
@@ -45,13 +45,10 @@ while [ "$#" -gt 0 ]; do
 done
 [ -n "$locus" ] || refuse "$usage"
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd -P)
-name=${PROOF_RUN_PREFIX:-}cyfr-v2-release-$$
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+name=${PROOF_RUN_PREFIX:-}cyfr-release-smoke-$$
 work=$(mktemp -d "${TMPDIR:-/tmp}/$name.XXXXXX")
 home=$work/$name
-# Versions of this run's alone: the images are named by them, so that no other
-# run's are taken for its own, and none that was here before is taken away.
-old=0.0.0-smoke.$$ new=0.0.1-smoke.$$
 tools=busybox:1.37-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
 made=() # images named or built here
 cleanup() {
@@ -93,15 +90,21 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 if [ -z "$image" ]; then
   image=$name made+=("$name")
-  docker build --quiet --tag "$image" --file "$root/Dockerfile.cyfrd" "$root" >/dev/null
+  docker build --quiet --tag "$image" --file "$root/Dockerfile" "$root" >/dev/null
   ok 'the image is built'
 fi
+said=$(docker run --rm --network none "$image" admin schema)
+schema=$(sed -n 's/^CYFR_SCHEMA=//p' <<<"$said") its=$(sed -n 's/^CYFR_RELEASE=//p' <<<"$said")
+# Versions of this run's alone: the images are named by them, so that no other
+# run's are taken for its own, and none that was here before is taken away. The
+# second is later than the one the image's programs say they are of, since no
+# home is updated to an earlier one.
+IFS=. read -r major minor patch <<<"${its%%-*}"
+old=0.0.0-smoke.$$ new=$major.$minor.$((patch + 1))-smoke.$$
 # A second image, by another digest, of the same programs.
 printf 'FROM %s\nLABEL run.cyfr.smoke=%s\n' "$image" "$new" | docker build --quiet --tag "$name-new" - >/dev/null
 made+=("$name-new")
 digest() { docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$1" | sed -n 's/^.*@//p' | head -n 1; }
-said=$(docker run --rm --network none "$image" admin schema)
-schema=$(sed -n 's/^CYFR_SCHEMA=//p' <<<"$said")
 # A port nobody has, and one of 200 networks nobody else is likely on.
 port=$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 net=172.16.$((RANDOM % 200 + 20))
@@ -117,7 +120,7 @@ for version in "$old" "$new"; do
   [ -n "$cyfr" ] && [ -n "$runs" ] || fail 'Docker names no local image by its digest: it needs the containerd image store'
   mkdir -p "$releases/$version"
   packed=$releases/$version/cyfr-scaffold.tar.gz
-  "$root/scripts/v2/release/scaffold.sh" "$packed" "$version" "$cyfr" "$runs" >/dev/null
+  "$root/scripts/release/scaffold.sh" "$packed" "$version" "$cyfr" "$runs" >/dev/null
   # On a machine others work on, this one has a port and a network of its own.
   python3 -I - "$packed" "$port" "$net" <<'PY'
 import io, sys, tarfile
@@ -138,13 +141,13 @@ with tarfile.open(path, "w:gz") as packed:
         packed.addfile(one, None if data is None else io.BytesIO(data))
 PY
   # Of the scaffold as it is served, so its digest is the one that is.
-  "$root/scripts/v2/release/manifest.sh" "$packed" "$version" "$cyfr" "$cyfr" "$runs" "$schema" >"$releases/$version/release.json"
+  "$root/scripts/release/manifest.sh" "$packed" "$version" "$cyfr" "$cyfr" "$runs" "$schema" >"$releases/$version/release.json"
   python3 -I "$root/tests/ci-release-graph.py" --manifest "$releases/$version/release.json" --version "$version" --scaffold "$packed" >"$work/said" 2>&1 ||
     fail "release $version: $(cat "$work/said")"
 done
 # A home that runs says of which release its programs are, which this run has
 # under a name of its own.
-ln -s "$old" "$releases/$(sed -n 's/^CYFR_RELEASE=//p' <<<"$said")"
+ln -s "$old" "$releases/$its"
 echo "$old" >"$releases/latest"
 ok 'two releases are packed, and release.json has the shape of any'
 
@@ -159,7 +162,7 @@ printf '%s\n' '#!/bin/sh' 'for last in "$@"; do :; done' \
 chmod +x "$work/bin/docker"
 builds=()
 for version in "$old" "$new"; do
-  (cd "$root/apps/codex" && CGO_ENABLED=0 go build -mod=readonly -tags cyfr_v2,releaseproof -o "$work/bin/cyfr-$version" \
+  (cd "$root/apps/codex" && CGO_ENABLED=0 go build -mod=readonly -tags releaseproof -o "$work/bin/cyfr-$version" \
     -ldflags "-X github.com/cyfr/codex/internal/version.Version=$version -X github.com/cyfr/codex/cmd.proofReleases=$releases" .) &
   builds+=("$!")
 done

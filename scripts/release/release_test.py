@@ -2,23 +2,19 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 """The scripts that make a release, each on files of its own and with a
-`docker` that answers from a table, and the services of deploy/v2's stack that
-the released product runs too, which are to be the same in both but for what
-is said here.
+`docker` that answers from a table.
 
-    python3 -I scripts/v2/release/release_test.py
+    python3 -I scripts/release/release_test.py
 """
 import hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile, unittest
 from pathlib import Path
 
-import yaml
-
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent.parent.parent
+ROOT = HERE.parent.parent
 CYFR, ENTERPRISE, LOCUS = ("sha256:" + letter * 64 for letter in "abc")
 SCHEMA = "5e" * 32
 # What is a release's version, for whoever makes one or reads one.
-VERSIONS = json.loads((ROOT / "tests/fixtures/release_manifest.json").read_text())["versions"]
+VERSIONS = json.loads((ROOT / "contracts/vectors/release_manifest.json").read_text())["versions"]
 
 
 def run(script, *args, **more):
@@ -27,7 +23,7 @@ def run(script, *args, **more):
 
 class Release(unittest.TestCase):
     def setUp(self):
-        self.folder = Path(tempfile.mkdtemp(prefix=os.environ.get("PROOF_RUN_PREFIX", "") + "cyfr-v2-release-test."))
+        self.folder = Path(tempfile.mkdtemp(prefix=os.environ.get("PROOF_RUN_PREFIX", "") + "cyfr-release-test."))
         self.addCleanup(shutil.rmtree, self.folder)
 
     def pack(self, *release, name="scaffold.tar.gz"):
@@ -139,7 +135,7 @@ class Release(unittest.TestCase):
         self.assertEqual(manifest["scaffold"], "sha256:" + hashlib.sha256(packed.read_bytes()).hexdigest())
         self.assertEqual({name: manifest["images"][name] for name in ("cyfr", "cyfr_enterprise", "cyfr_locus")}, {"cyfr": CYFR, "cyfr_enterprise": ENTERPRISE, "cyfr_locus": LOCUS})
         (self.folder / "release.json").write_text(said.stdout)
-        # What release.yml holds the released product's own to.
+        # What release.yml holds its own to.
         check = ["python3", "-I", ROOT / "tests/ci-release-graph.py", "--manifest", self.folder / "release.json", "--scaffold", packed, "--version"]
         self.assertEqual(subprocess.run([*check, "1.2.3"], capture_output=True).returncode, 0)
         self.assertNotEqual(subprocess.run([*check, "1.2.4"], capture_output=True).returncode, 0)
@@ -147,81 +143,6 @@ class Release(unittest.TestCase):
             with self.subTest(release):
                 said = run("manifest.sh", packed, "1.2.3", *release)
                 self.assertEqual((said.returncode, said.stdout), (1, ""))
-
-
-# What a service that both stacks run has another way in V2's, and why. What is
-# said of one another way in the two, and means the same, is no difference
-# (alike).
-ANY = {
-    "build": "V2 compiles its Locus nowhere by the stack",
-    "container_name": "two stacks run on one machine",
-}
-LOCUS_ONLY = {"profiles": "a checkout's stack may be the home alone", "environment": "its home is at an address of V2's own network"}
-BY_SOCKET = {
-    "depends_on": "it reaches its home by a socket", "networks": "it reaches its home by a socket",
-    "user": "the socket is its home's group's", "volumes": "the socket",
-}
-DIFFERS = {
-    "locus": LOCUS_ONLY,
-    "locus-guard": LOCUS_ONLY,
-    "caddy": BY_SOCKET | {"environment": "it reaches its home by a socket", "ports": "one that is tried out has others"},
-    "tailscale": BY_SOCKET | {"ports": "nothing of V1's proxy for tests"},
-    "link": {
-        "image": "it is in V2's image of a home", "command": "that image starts another program", "user": "a user of its own",
-        "healthcheck": "V2's image has none to turn off", "ipc": "as every program of V2's image",
-    },
-}
-# Of the settings that differ, the ones that do.
-ADDRESSES = {"LOCUS_RUNTIME_HOST_API_URL", "CYFR_GUARD_CONTROL_PLANE", "CYFR_GUARD_HOST_API", "CYFR_PROXY_PORT"}
-PROFILES = {"../../apps/locus/keeper/seccomp/container.json": "./container.seccomp.json", "../../apps/locus/keeper/seccomp/keeper.json": "./keeper.seccomp.json"}
-
-
-def alike(service):
-    """A service of V2's as its scaffold has it: a checkout's seccomp profiles
-    are elsewhere, and an image that .env may name is the one it is else."""
-    service = dict(service)
-    if "security_opt" in service:
-        service["security_opt"] = [f"seccomp={PROFILES[it.removeprefix('seccomp=')]}" if it.startswith("seccomp=") else it for it in service["security_opt"]]
-    if "image" in service:
-        service["image"] = re.sub(r"^\$\{CYFR_LOCUS_IMAGE:-(.*)\}$", r"\1", service["image"])
-    return service
-
-
-def services(path):
-    return yaml.safe_load((ROOT / path).read_text())["services"]
-
-
-SHIPPED = services("docker-compose.yml")
-OWN = {name: alike(service) for name, service in services("deploy/v2/docker-compose.yml").items()}
-
-
-class Carried(unittest.TestCase):
-    def test_every_service_is_compared(self):
-        both = SHIPPED.keys() & OWN.keys()
-        self.assertEqual(both, DIFFERS.keys())
-        # The home itself is V2's own, and so is its teller.
-        self.assertEqual((SHIPPED.keys() - both, OWN.keys() - both), ({"cyfr"}, {"cyfrd", "teller"}))
-
-    def test_services(self):
-        for name, differs in DIFFERS.items():
-            for key in SHIPPED[name].keys() | OWN[name].keys():
-                with self.subTest(f"{name}: {key}"):
-                    if key not in ANY | differs:
-                        self.assertEqual(SHIPPED[name].get(key), OWN[name].get(key))
-            # A difference that is none any more is not one to be let.
-            for key in differs | {key: "" for key in ANY if key in SHIPPED[name]}:
-                with self.subTest(f"{name}: {key} differs"):
-                    self.assertNotEqual(SHIPPED[name].get(key), OWN[name].get(key))
-
-    def test_what_differs_does_so_only_there(self):
-        settings = lambda service: {it for it in service.get("environment", []) if it.split("=")[0] not in ADDRESSES}
-        mounts = lambda service: {it for it in service["volumes"] if not it.startswith("edge-socket:")}
-        for name, differs in DIFFERS.items():
-            with self.subTest(name):
-                if "environment" in differs:
-                    self.assertEqual(settings(SHIPPED[name]), settings(OWN[name]))
-                if "volumes" in differs:
-                    self.assertEqual(mounts(SHIPPED[name]), mounts(OWN[name]))
 
 
 if __name__ == "__main__":

@@ -149,30 +149,30 @@ COPY apps/locus/keeper/ ./
 FROM scratch
 COPY --from=keeper /out /out
 COPY --chmod=0755 apps/locus/health.sh /usr/local/bin/locus-health
-COPY config/ config/
-COPY mix.exs mix.lock ./'
+COPY wit/ wit/
+COPY rust-toolchain.toml deny.toml ./'
   put "$repo/Dockerfile" '# syntax=docker/dockerfile:1.7-labs
 # (parser directive above must be the first line; needed for COPY --parents)
 
 FROM scratch
-COPY --parents apps/*/mix.exs ./
-COPY seed/ /app/seed/
+COPY --parents crates/*/Cargo.toml ./
+COPY seed/ /usr/share/cyfr/seed/
 COPY --link LICENSE \
-     README.md /app/'
-  put "$repo/.dockerignore" '**/_build/'
+     README.md /usr/share/doc/cyfr/'
+  put "$repo/.dockerignore" '**/target/'
   put "$repo/.gitignore" '*.log'
   put "$repo/apps/locus/keeper/go.mod" 'module keeper'
   put "$repo/apps/locus/keeper/main.go" 'package main'
   put "$repo/apps/locus/health.sh" '#!/bin/sh'
   chmod 755 "$repo/apps/locus/health.sh"
-  put "$repo/apps/locus/mix.exs" 'locus'
-  put "$repo/apps/locus/lib/locus.ex" 'defmodule Locus do end'
-  put "$repo/apps/locus/test/fixture/mix.exs" 'fixture'
-  put "$repo/apps/prima/mix.exs" 'prima'
-  put "$repo/apps/prima/lib/prima.ex" 'defmodule Prima do end'
-  put "$repo/config/config.exs" 'import Config'
-  put "$repo/mix.exs" 'umbrella'
-  put "$repo/mix.lock" '%{}'
+  put "$repo/crates/prima/Cargo.toml" 'prima'
+  put "$repo/crates/prima/src/lib.rs" '//! Prima.'
+  put "$repo/crates/prima/fuzz/Cargo.toml" 'prima-fuzz'
+  put "$repo/crates/teller/Cargo.toml" 'teller'
+  put "$repo/crates/teller/src/lib.rs" '//! The teller.'
+  put "$repo/wit/world.wit" 'package cyfr:toy;'
+  put "$repo/rust-toolchain.toml" '[toolchain]'
+  put "$repo/deny.toml" '[advisories]'
   put "$repo/seed/a.txt" 'seed'
   put "$repo/LICENSE" 'license'
   put "$repo/README.md" 'readme'

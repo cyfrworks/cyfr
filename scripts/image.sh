@@ -15,8 +15,8 @@
 # this checkout holds now: its index, its modified files and its untracked
 # files that are not ignored, recorded in a copy of the index so the real
 # one is untouched. Each COPY source resolves to a literal list of the
-# tree's files. These forms, the ones this repository's Dockerfiles use,
-# are read:
+# tree's files. These forms are read, and the ones this repository's
+# Dockerfiles use are among them:
 #   - COPY with --chmod=, --chown=, --parents and --link, several sources
 #     and one destination; a COPY --from= line reads no context and is
 #     skipped;
@@ -25,7 +25,8 @@
 #   - a source naming a file gives that file, and one naming a directory,
 #     with or without a trailing slash, every file under it;
 #   - a `*` inside a path segment matches within that segment only
-#     (apps/*/mix.exs), and a matched directory gives every file under it.
+#     (crates/*/Cargo.toml), and a matched directory gives every file under
+#     it.
 # Every other form exits 65 naming the Dockerfile's line: ADD, the JSON
 # array form, a heredoc, a parser directive other than syntax=, a `$` in
 # a source, the glob characters ?, [ and **, a flag not listed above, a
@@ -37,10 +38,10 @@
 # source) the path and a newline, then its mode, a space, its blob id and
 # a newline; then the Docker daemon's platform (os/arch) and a newline;
 # then each build argument as NAME=value and a newline, sorted by name.
-# The only argument is APT_REFRESH: the UTC date, so a local image takes
-# the archive's fixes once a day (CI passes the archive's key, which
-# scripts/apt-key.sh reads), or 0 with --undated, as a compose or dev
-# build leaves it.
+# The only argument is APT_REFRESH, which Dockerfile.locus reads: the UTC
+# date, so a local image takes the archive's fixes once a day (CI passes the
+# archive's key, which scripts/apt-key.sh reads), or 0 with --undated, as a
+# build that is given none has it.
 # .dockerignore's exclusions are not applied to the hash: a spare build is
 # the cheaper error than a hash that misses a file the build reads.
 #

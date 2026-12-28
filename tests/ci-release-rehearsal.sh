@@ -4,23 +4,23 @@
 #
 # GoReleaser's release, run on .goreleaser.yml as the tag's run runs it
 # and publishing nothing: a snapshot at a version of its own, with
-# stand-ins for the five installers in RELEASE_PACKAGES_DIR, for the
-# scaffold and for the signed manifest, and no signature made. Each check
-# prints one PASS or FAIL line, and one FAIL fails the run:
+# stand-ins for the scaffold and for the signed manifest, and no signature
+# made. Each check prints one PASS or FAIL line, and one FAIL fails the
+# run:
 #
 #   summed   checksums.txt names exactly the CLI's five archives (none for
-#            an Intel Mac), the scaffold and the five installers, each by
-#            its file's digest
-#   missing  with one installer missing, GoReleaser fails naming it, and
-#            writes no checksums.txt: the release stops before any upload
-#   nocask   GoReleaser writes no Homebrew cask (the release workflow
-#            writes it from the DMG, scripts/ci/homebrew-cask.sh)
+#            an Intel Mac) and the scaffold, each by its file's digest
+#   version  the cyfr in this machine's own archive says that it is of the
+#            release's version
+#   missing  without the scaffold, GoReleaser fails naming it, and writes no
+#            checksums.txt: the release stops before any upload
+#   nocask   GoReleaser writes nothing for Homebrew
 #
-# The attachments are the same globs as the checksums, which
-# tests/ci-release-graph.py holds; GoReleaser reads them only when it
-# publishes. Needs goreleaser (the version release.yml pins) and go on
-# PATH. It writes apps/codex/cyfr-scaffold.tar.gz and apps/codex/dist,
-# which git ignores, and removes them.
+# What a release attaches beside its archives GoReleaser reads only when it
+# publishes; tests/ci-release-graph.py holds it. Needs goreleaser (the
+# version release.yml pins) and go on PATH. It writes
+# apps/codex/cyfr-scaffold.tar.gz and apps/codex/dist, which git ignores, and
+# removes them.
 #
 # Usage: bash tests/ci-release-rehearsal.sh
 set -uo pipefail
@@ -40,62 +40,56 @@ fail() { echo "FAIL $*"; failed=1; }
 # The release's own configuration at a fixed snapshot version.
 cp "$CODEX/.goreleaser.yml" "$RUN/goreleaser.yml"
 printf '\nsnapshot:\n  version_template: "%s"\n' "$VERSION" >> "$RUN/goreleaser.yml"
-mkdir -p "$RUN/packages" "$RUN/manifest"
-installers=()
-# Linux's and Windows' for amd64 and arm64, the Mac's for Apple silicon
-# alone.
-for target in linux:deb:amd64 linux:deb:arm64 darwin:dmg:arm64 windows:msi:amd64 windows:msi:arm64; do
-  IFS=: read -r os kind arch <<< "$target"
-  name="cyfr-desktop_${VERSION}_${os}_${arch}.${kind}"
-  printf 'the %s stand-in\n' "$name" > "$RUN/packages/$name"
-  installers+=("$name")
-done
+mkdir -p "$RUN/manifest"
 printf 'the scaffold stand-in\n' > "$CODEX/cyfr-scaffold.tar.gz"
 printf '{}\n' > "$RUN/manifest/release.json"
 printf '{}\n' > "$RUN/manifest/release.json.sigstore.json"
 
 release() {
-  (cd "$CODEX" && RELEASE_PACKAGES_DIR="$1" RELEASE_MANIFEST_DIR="$RUN/manifest" GITHUB_TOKEN=unused \
+  (cd "$CODEX" && RELEASE_MANIFEST_DIR="$RUN/manifest" GITHUB_TOKEN=unused \
     goreleaser release --config "$RUN/goreleaser.yml" --snapshot --clean --skip=sign 2>&1)
 }
 
-if ! out=$(release "$RUN/packages"); then
+archives=(linux_amd64.tar.gz linux_arm64.tar.gz darwin_arm64.tar.gz windows_amd64.zip windows_arm64.zip)
+archives=("${archives[@]/#/cyfr_${VERSION}_}")
+if ! out=$(release); then
   fail "summed: GoReleaser failed: ${out: -2000}"
 else
-  want=$( {
-    for arch in amd64 arm64; do echo "cyfr_${VERSION}_linux_${arch}.tar.gz"; done
-    echo "cyfr_${VERSION}_darwin_arm64.tar.gz"
-    for arch in amd64 arm64; do echo "cyfr_${VERSION}_windows_${arch}.zip"; done
-    echo cyfr-scaffold.tar.gz
-    printf '%s\n' "${installers[@]}"
-  } | sort)
+  want=$(printf '%s\n' "${archives[@]}" cyfr-scaffold.tar.gz | sort)
   got=$(awk '{print $2}' "$CODEX/dist/checksums.txt" | sort)
   if [ "$got" != "$want" ]; then
     fail "summed: checksums.txt names [$(echo $got)], not [$(echo $want)]"
   else
     wrong=""
-    for name in "${installers[@]}"; do
-      sum=$(sha256sum "$RUN/packages/$name" | cut -d' ' -f1)
-      grep -qx "$sum  $name" "$CODEX/dist/checksums.txt" || wrong="$wrong $name"
+    for name in $want; do
+      file=$CODEX/dist/$name
+      [ "$name" != cyfr-scaffold.tar.gz ] || file=$CODEX/$name
+      grep -qx "$(sha256sum "$file" | cut -d' ' -f1)  $name" "$CODEX/dist/checksums.txt" || wrong="$wrong $name"
     done
     if [ -n "$wrong" ]; then fail "summed: checksums.txt's digests are not the files' for:$wrong"
-    else pass "summed: checksums.txt names the five archives, the scaffold and the five installers by their digests"; fi
+    else pass "summed: checksums.txt names the five archives and the scaffold by their digests"; fi
   fi
+
+  # The archive of this machine's own system, whose program runs here.
+  mkdir "$RUN/held"
+  tar -xzf "$CODEX/dist/cyfr_${VERSION}_$(go env GOHOSTOS)_$(go env GOHOSTARCH).tar.gz" -C "$RUN/held"
+  said=$("$RUN/held/cyfr" --version 2>&1 | head -n 1)
+  if [ "$said" = "cyfr version $VERSION" ]; then pass "version: the archived cyfr says it is $VERSION"
+  else fail "version: the archived cyfr says '$said', not that it is $VERSION"; fi
+
   if find "$CODEX/dist" -name '*.rb' | grep -q .; then fail "nocask: GoReleaser wrote $(find "$CODEX/dist" -name '*.rb')"
-  else pass "nocask: GoReleaser writes no Homebrew cask"; fi
+  else pass "nocask: GoReleaser writes nothing for Homebrew"; fi
 fi
 
-missing=${installers[4]}
-cp -R "$RUN/packages" "$RUN/short"
-rm "$RUN/short/$missing"
-if out=$(release "$RUN/short"); then
-  fail "missing: GoReleaser succeeded without $missing"
+rm "$CODEX/cyfr-scaffold.tar.gz"
+if out=$(release); then
+  fail "missing: GoReleaser succeeded without the scaffold"
 elif [ -e "$CODEX/dist/checksums.txt" ]; then
   fail "missing: GoReleaser failed and still wrote checksums.txt"
-elif ! grep -qF "$missing" <<<"$out"; then
-  fail "missing: GoReleaser failed without naming $missing: ${out: -1000}"
+elif ! grep -qF cyfr-scaffold.tar.gz <<<"$out"; then
+  fail "missing: GoReleaser failed without naming the scaffold: ${out: -1000}"
 else
-  pass "missing: without $missing GoReleaser fails naming it, writing no checksums.txt"
+  pass "missing: without the scaffold GoReleaser fails naming it, writing no checksums.txt"
 fi
 
 exit "$failed"

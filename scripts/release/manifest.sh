@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # Writes a release's manifest, release.json, to stdout:
-#   scripts/v2/release/manifest.sh SCAFFOLD VERSION CYFR ENTERPRISE LOCUS SCHEMA
+#   scripts/release/manifest.sh SCAFFOLD VERSION CYFR ENTERPRISE LOCUS SCHEMA
 #
 # SCAFFOLD is the file scaffold.sh packed, CYFR, ENTERPRISE and LOCUS the
 # digests of the release's three images, and SCHEMA the fingerprint both of

@@ -287,14 +287,14 @@ run_case "a missing bundle with CYFR_ALLOW_UNVERIFIED=1 installs on the checksum
     "signature is NOT verified"
 
 # resolve_version reads the releases API through a curl on PATH that prints
-# a listing, and takes from each of tests/fixtures/release_manifest.json's
+# a listing, and takes from each of contracts/vectors/release_manifest.json's
 # selection rows the release the row names, refusing a listing with none,
 # from the listing as the API answers it and minified alike. The curl
 # answers the row's page the URL asks for, an empty page past them, and
 # notes each URL, so the pages read are the rule's.
 api_bin="$fixture/api-bin"
 mkdir "$api_bin"
-python3 -I - "$REPO_ROOT/tests/fixtures/release_manifest.json" "$fixture/selection" <<'PY' || { echo "FAIL: the selection rows do not read"; exit 1; }
+python3 -I - "$REPO_ROOT/contracts/vectors/release_manifest.json" "$fixture/selection" <<'PY' || { echo "FAIL: the selection rows do not read"; exit 1; }
 import json, os, sys
 rows = json.load(open(sys.argv[1]))["selection"]
 assert rows, "no selection rows"
@@ -413,18 +413,6 @@ run_case "CYFR_VERSION names a pre-release exactly" ok \
      [ \"\$version\" = 0.6.0-alpha.1 ]" \
     "resolved 0.6.0-alpha.1"
 
-# macOS's tip offers the Homebrew cask for a bare version alone:
-# the cask installs the latest release that is not a pre-release, so a
-# pre-release is told the cask follows the first such release.
-run_case "a bare version's tip is the Homebrew cask" ok \
-    "homebrew_tip 1.2.3" \
-    "brew tap cyfrworks/cyfr && brew install --cask cyfr"
-run_case "a pre-release's tip says the cask follows the first release that is not one" ok \
-    "out=\$(homebrew_tip 0.6.0-alpha.1)
-     printf '%s\n' \"\$out\"
-     case \"\$out\" in *'brew tap'*|*--cask*) exit 1 ;; esac" \
-    "The Homebrew cask follows the first release that is not a pre-release; v0.6.0-alpha.1 is a pre-release, installed by this script alone."
-
 # check_path says nothing when cyfr is on PATH. Off PATH, with no link to
 # make, it names the whole path, and never a line to type into the shell.
 run_case "a directory on PATH needs no word" ok \
@@ -439,11 +427,10 @@ run_case "off PATH with no link, it names the path to run" ok \
     "cyfr is not on your PATH.
 Run it as /opt/cyfr-test/cyfr."
 
-# A destination that is, or links into, a cyfr an installer of its own
-# owns is refused before anything is downloaded: the app's bundle, the
-# DEB's /opt/cyfr, Homebrew's Caskroom, the MSI's resources, a package's
-# file the package records name. A file of the person's own, or none, is
-# installed over.
+# A destination that is, or links into, a cyfr inside an installed app is
+# refused before anything is downloaded, on each system and by each way an
+# app is installed there, and so is a file the package records name. A file
+# of the person's own, or none, is installed over.
 dests="$fixture/dests"
 mkdir -p "$dests/CYFR.app/Contents/Resources" "$dests/Caskroom/cyfr/1.0.0" "$dests/bin" "$dests/records"
 printf 'app' > "$dests/CYFR.app/Contents/Resources/cyfr"
@@ -460,18 +447,18 @@ printf 'owned' > "$dests/bin/owned"
 ln -s "$dests/CYFR.app/Contents/Resources" "$dests/to-resources"
 ln -s "../CYFR.app/Contents" "$dests/bin/to-contents"
 for dest in to-app to-cask to-link-to-app ../to-resources/cyfr to-contents/Resources/cyfr to-contents/Resources/absent; do
-    run_case "a link into an installer's cyfr ($dest) is refused" fail \
-        "refuse_installers_cyfr '$dests/bin/$dest'" \
-        "which its own installer updates. Run 'cyfr update' to update it, or set CYFR_INSTALL_DIR to another folder."
+    run_case "a link into an app's cyfr ($dest) is refused" fail \
+        "refuse_owned_cyfr '$dests/bin/$dest'" \
+        "inside an installed app, which this script does not change; nothing was installed. Remove that app first, or set CYFR_INSTALL_DIR to another folder."
 done
 run_case "a package's cyfr is refused" fail \
     "PATH='$dests/records:'\"\$PATH\"
-     refuse_installers_cyfr '$dests/bin/owned'" \
-    "which a package of this system's installed"
+     refuse_owned_cyfr '$dests/bin/owned'" \
+    "which a package of this system's installed, and this script does not change it; nothing was installed. Remove that package first, or set CYFR_INSTALL_DIR to another folder."
 for dest in mine to-mine absent; do
     run_case "a destination of the person's own ($dest) is installed over" ok \
         "PATH='$dests/records:'\"\$PATH\"
-         refuse_installers_cyfr '$dests/bin/$dest'"
+         refuse_owned_cyfr '$dests/bin/$dest'"
 done
 
 # A Mac is Apple silicon, asked of the processor (a shell under Rosetta

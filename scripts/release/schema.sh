@@ -4,7 +4,7 @@
 #
 # Asks each image of a release what its cyfrd was built with, and prints the
 # one fingerprint they all answer:
-#   scripts/v2/release/schema.sh VERSION IMAGE...
+#   scripts/release/schema.sh VERSION IMAGE...
 #
 # Each is asked by `cyfrd admin schema`, in a container that has no network
 # and no home. One that is of another version, or that answers another

@@ -4,9 +4,9 @@
 #
 # Makes in a folder all that a release of this tree has, and holds it to what
 # a release is held to:
-#   scripts/v2/release/rehearse.sh --image IMAGE --locus IMAGE --output FOLDER
+#   scripts/release/rehearse.sh --image IMAGE --locus IMAGE --output FOLDER
 #
-# --image is Dockerfile.cyfrd's and --locus the carried Locus's. The hosting
+# --image is Dockerfile's and --locus Dockerfile.locus's. The hosting
 # machine's image is made here on the first (enterprise.Dockerfile), and is
 # removed after. FOLDER, which is not there yet, is then given
 #
@@ -35,9 +35,9 @@ done
 [ -n "$image" ] && [ -n "$locus" ] && [ -n "$output" ] || refuse "$usage"
 [ ! -e "$output" ] || refuse "$output is there already"
 output=$(realpath -m -- "$output")
-cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
-name=${PROOF_RUN_PREFIX:-}cyfr-v2-rehearsal-$$
+name=${PROOF_RUN_PREFIX:-}cyfr-rehearsal-$$
 made=()
 cleanup() {
   status=$?
@@ -53,14 +53,14 @@ began=$EPOCHSECONDS
 ok() { printf 'ok  %3ss  %s\n' "$((EPOCHSECONDS - began))" "$*"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-version=$(scripts/v2/release/version.sh)
+version=$(scripts/release/version.sh)
 ok "this tree is release $version"
 
 # By Docker's own builder, whatever other is in use: it has the image that
 # this one is made on.
 made+=("$name:enterprise")
 docker buildx build --builder default --quiet --load --tag "$name:enterprise" --build-arg "CYFR=$image" --build-arg "VERSION=$version" \
-  --build-context hosting=enterprise --file scripts/v2/release/enterprise.Dockerfile . >/dev/null
+  --build-context hosting=enterprise --file scripts/release/enterprise.Dockerfile . >/dev/null
 # Its lines end the reader's pipe early, so what it says is read whole first.
 told=$(docker run --rm --network none "$name:enterprise" help 2>&1 || true)
 [[ $told == *'home create --address https://NAME'* ]] || fail "the hosting machine's image does not make homes: $told"
@@ -70,7 +70,7 @@ told=$(docker run --rm --network none "$name:enterprise" version 2>&1 || true)
   fail "the hosting machine's image is not labelled with both licences"
 ok "the hosting machine's image is made on the home's"
 
-schema=$(scripts/v2/release/schema.sh "$version" "$image" "$name:enterprise")
+schema=$(scripts/release/schema.sh "$version" "$image" "$name:enterprise")
 ok "both are of $version, with one schema"
 
 mkdir -p "$output"
@@ -83,8 +83,8 @@ made+=("$name/cyfr:$version" "$name/cyfr-enterprise:$version" "$name/cyfr-locus:
 cyfr=$(digest "$image" cyfr) enterprise=$(digest "$name:enterprise" cyfr-enterprise) runs=$(digest "$locus" cyfr-locus)
 [ -n "$cyfr" ] && [ -n "$enterprise" ] && [ -n "$runs" ] || fail 'Docker names no local image by its digest: it needs the containerd image store'
 packed=$output/cyfr-scaffold.tar.gz
-scripts/v2/release/scaffold.sh "$packed" "$version" "$cyfr" "$runs"
-scripts/v2/release/manifest.sh "$packed" "$version" "$cyfr" "$enterprise" "$runs" "$schema" >"$output/release.json"
+scripts/release/scaffold.sh "$packed" "$version" "$cyfr" "$runs"
+scripts/release/manifest.sh "$packed" "$version" "$cyfr" "$enterprise" "$runs" "$schema" >"$output/release.json"
 # The one check release.yml holds its own to.
 told=$(python3 -I tests/ci-release-graph.py --manifest "$output/release.json" --version "$version" --scaffold "$packed" 2>&1) ||
   fail "release.json is none that cyfr reads: $told"
@@ -92,7 +92,7 @@ ok 'what a CYFR is set up from is packed, and release.json is one that cyfr read
 
 compiled=()
 for system in linux/amd64 linux/arm64 darwin/arm64 windows/amd64 windows/arm64; do
-  (cd apps/codex && CGO_ENABLED=0 GOOS=${system%/*} GOARCH=${system#*/} go build -mod=readonly -trimpath -tags cyfr_v2 -o "$output/cyfr-${system/\//-}" \
+  (cd apps/codex && CGO_ENABLED=0 GOOS=${system%/*} GOARCH=${system#*/} go build -mod=readonly -trimpath -o "$output/cyfr-${system/\//-}" \
     -ldflags "-s -w -X github.com/cyfr/codex/internal/version.Version=$version" .) &
   compiled+=("$!")
 done

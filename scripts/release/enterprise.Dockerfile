@@ -5,9 +5,9 @@
 # A hosting machine's image: a CYFR's own, given the program that runs many of
 # them, cyfr-hostd (enterprise/, Fair Source), and both licences.
 #   docker build --build-arg CYFR=IMAGE [--build-arg VERSION=RELEASE] \
-#     --build-context hosting=enterprise --file scripts/v2/release/enterprise.Dockerfile .
+#     --build-context hosting=enterprise --file scripts/release/enterprise.Dockerfile .
 #
-# CYFR is Dockerfile.cyfrd's image, whose cyfrd and cyfr-teller each home is
+# CYFR is Dockerfile's image, whose cyfrd and cyfr-teller each home is
 # opened with, and `hosting` the program's folder, which no build of CYFR's
 # own image holds. VERSION is the release the image is of, which
 # `cyfr-hostd version` says; without it the program says it is of none.

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-name: V2 release rehearsal
+name: Release rehearsal
 
 # Makes a release of this tree and takes it nowhere: its images, what `cyfr`
 # lays down in a folder, its release.json, and `cyfr` for every system one is
@@ -18,17 +18,20 @@ on:
     branches: [main]
     # What a release is made by and of, and what `cyfr` does to a home. Its
     # pages and its device shell have suites of their own (codex-ci.yml,
-    # v2-suites.yml), and so has each crate: of those, what `cyfr` asks a home
+    # suites.yml), and so has each crate: of those, what `cyfr` asks a home
     # and tells it is here.
     paths: &paths
-      - '.github/workflows/v2-release.yml'
-      - 'scripts/v2/release/**'
-      - 'deploy/v2/**'
-      - 'Dockerfile.cyfrd'
+      - '.github/workflows/release-rehearsal.yml'
+      - 'scripts/release/**'
+      - 'docker-compose.yml'
+      - 'Caddyfile'
+      - '.env.example'
+      - '.env.locus.example'
+      - 'Dockerfile'
+      - 'Dockerfile.dockerignore'
       - 'apps/codex/go.*'
       - 'apps/codex/cmd/**.go'
       - '!apps/codex/cmd/**_test.go'
-      - '!apps/codex/cmd/**_v1.go'
       - 'apps/codex/internal/access/**.go'
       - 'apps/codex/internal/apparmor/**.go'
       - 'apps/codex/internal/link/**.go'
@@ -48,7 +51,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: v2-release-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: release-rehearsal-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -73,10 +76,10 @@ jobs:
       - name: Compile the home's image
         uses: ./.github/actions/image-build
         with:
-          image: cyfrd
+          image: cyfr
           write: 'false'
 
-      - name: Compile the carried image
+      - name: Compile the Locus image
         uses: ./.github/actions/image-build
         with:
           image: locus
@@ -91,8 +94,8 @@ jobs:
       - name: Test that a release is made of them
         run: |
           set -euo pipefail
-          scripts/v2/release/rehearse.sh --image cyfrd:ci --locus cyfr-locus:ci --output "$RUNNER_TEMP/release"
+          scripts/release/rehearse.sh --image cyfr:ci --locus cyfr-locus:ci --output "$RUNNER_TEMP/release"
           cat "$RUNNER_TEMP/release/release.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Test a CYFR that is set up from a release
-        run: scripts/v2/release/smoke.sh --image cyfrd:ci --locus cyfr-locus:ci
+        run: scripts/release/smoke.sh --image cyfr:ci --locus cyfr-locus:ci

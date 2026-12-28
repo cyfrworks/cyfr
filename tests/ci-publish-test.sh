@@ -8,12 +8,11 @@
 # scanned image is the pushed one; and scripts/ci/merge-image.sh, which
 # merges exactly the digests a run pushed and prints the manifest its
 # version tag names, and moves :latest to it only for a release that is
-# not a pre-release. The enterprise image's path beside them: the same
-# Dockerfile, CYFR_RELEASE choosing the stage that copies from its empty
-# stage `enterprise`, which a named build context replaces, pushed by
-# digest to a repository of its own and merged there, the image holding
-# the context's files and the same Dockerfile built after it, on the same
-# builder, without the context or the argument holding none.
+# not a pre-release. The hosting machine's image beside them: a Dockerfile
+# whose base is the image of the same architecture that a run pushed, by its
+# digest, and which copies from a named build context, pushed by digest to a
+# repository of its own and merged there, each image holding its base's files
+# and the context's.
 #
 # Two runs, A and B, push between each other's steps, and B's merge lands
 # inside A's. Each run's manifest must list its own images only, and each
@@ -542,32 +541,31 @@ label="the refusals left the registry's tags as they were"
 tags=$(tags_of publish)
 if [ "$tags" = "1.0.0 1.0.1 1.0.2 1.0.3 1.0.4 1.0.5-rc.1 latest " ]; then pass "$label"; else fail "$label" "tags: $tags"; fi
 
-# --- the enterprise image: a named build context in place of an empty stage ---
+# --- the hosting machine's image: made on the image a run pushed ---
 
-# As the app image's Dockerfile: an empty stage, which the enterprise
-# build's context `enterprise` replaces, copied from only in the stage
-# CYFR_RELEASE=cyfr_enterprise chooses. The ordinary build must reach no
-# copy from that stage: BuildKit keys the copy alike with the empty stage
-# and with the context, so on a builder that built the enterprise image it
-# would take that build's layer. The hosting application's files lie
-# outside the main context, as .dockerignore keeps apps/enterprise out of
-# it.
+# As scripts/release/enterprise.Dockerfile: its base is an argument, here A's
+# image of the same architecture by the digest A pushed, which no tag named
+# when it was built, and what it adds is in a build context of its own,
+# `hosting`, that no build of the base is given.
 ent_context="$scratch/ctx-ent"
 hosting="$scratch/hosting"
 mkdir -p "$ent_context" "$hosting/lib"
-printf '%s\n' 'ARG CYFR_RELEASE=cyfr' 'FROM scratch AS enterprise' 'FROM scratch AS base' 'COPY run.txt /run.txt' \
-  'FROM base AS build-cyfr' 'FROM base AS build-cyfr_enterprise' 'COPY --from=enterprise / /enterprise/' \
-  'FROM build-${CYFR_RELEASE}' > "$ent_context/Dockerfile"
-printf 'ent\n' > "$ent_context/run.txt"
+printf '%s\n' 'ARG CYFR' 'FROM ${CYFR}' 'COPY --from=hosting lib/hosting.txt /hosting.txt' > "$ent_context/Dockerfile"
 printf 'hosting\n' > "$hosting/lib/hosting.txt"
 
+# enterprise_build ARCH BASE OUTPUT...
 enterprise_build() {
-  build ent "$1" --attest=type=provenance,mode=max "--build-context=enterprise=$hosting" --build-arg=CYFR_RELEASE=cyfr_enterprise \
+  local arch=$1 base=$2
+  shift 2
+  build ent "$arch" "--build-context=hosting=$hosting" "--build-arg=CYFR=$reg/publish@$base" "$@"
+}
+enterprise_pushed() {
+  enterprise_build "$1" "$2" --attest=type=provenance,mode=max \
     "type=docker,name=cyfr-ci-publish-scan/ent:$1-$$" \
     "type=image,name=$reg/publish-enterprise,push-by-digest=true,name-canonical=true,push=true"
 }
-ent_amd64=$(enterprise_build amd64)
-ent_arm64=$(enterprise_build arm64)
+ent_amd64=$(enterprise_pushed amd64 "$a_amd64")
+ent_arm64=$(enterprise_pushed arm64 "$a_arm64")
 is_digest "$ent_amd64" "$ent_arm64" || die "an enterprise build reported no digest"
 
 label="each enterprise build's scanned image is its pushed one"
@@ -578,6 +576,12 @@ for build in "amd64 $ent_amd64" "arm64 $ent_arm64"; do
   [ "$code" = 0 ] || { ok=0; echo "  $arch: exit $code: $(cat "$scratch/err")"; }
 done
 if [ "$ok" = 1 ]; then pass "$label"; else fail "$label"; fi
+
+label="scanned-is-pushed refuses the base for the enterprise image made on it"
+run_script "$same" "cyfr-ci-publish-scan/a:amd64-$$" "$reg/publish-enterprise" "$ent_amd64"
+if [ "$code" = 1 ] && grep -qF 'is not the scanned image' "$scratch/err"; then pass "$label"; else
+  fail "$label" "exit $code" "stderr: $(tr '\n' ' ' < "$scratch/err")"
+fi
 
 label="the enterprise image's merge publishes its version in its own repository, listing its own two images"
 run_script "$merge" "$reg/publish-enterprise" 1.0.0 "$ent_amd64" "$ent_arm64"
@@ -590,16 +594,18 @@ else
   fail "$label" "exit $code" "printed '$ent_printed'" "stderr: $(tr '\n' ' ' < "$scratch/err")"
 fi
 
-label="the enterprise build holds its context's files, and the same Dockerfile built without the context holds none"
-build ent amd64 "--build-context=enterprise=$hosting" --build-arg=CYFR_RELEASE=cyfr_enterprise "type=local,dest=$scratch/ent-with" > /dev/null
-build ent amd64 "type=local,dest=$scratch/ent-without" > /dev/null
-if [ "$(cat "$scratch/ent-with/enterprise/lib/hosting.txt" 2> /dev/null)" = hosting ] &&
-  [ -f "$scratch/ent-without/run.txt" ] && [ -z "$(ls -A "$scratch/ent-without/enterprise" 2> /dev/null)" ]; then
-  pass "$label"
-else
-  fail "$label" "with: $(cd "$scratch/ent-with" 2> /dev/null && find . -type f | sort | tr '\n' ' ')" \
-    "without: $(cd "$scratch/ent-without" 2> /dev/null && find . -type f | sort | tr '\n' ' ')"
-fi
+label="the enterprise image of each architecture holds its base's file and the context's"
+ok=1
+for build in "amd64 $a_amd64" "arm64 $a_arm64"; do
+  read -r arch digest <<< "$build"
+  enterprise_build "$arch" "$digest" "type=local,dest=$scratch/ent-$arch" > /dev/null
+  held=$(cd "$scratch/ent-$arch" 2> /dev/null && find . -type f | sort | tr '\n' ' ')
+  if [ "$held" != './hosting.txt ./run.txt ' ] || [ "$(cat "$scratch/ent-$arch/run.txt")" != a ] ||
+    [ "$(cat "$scratch/ent-$arch/hosting.txt")" != hosting ]; then
+    ok=0; echo "  $arch holds: $held"
+  fi
+done
+if [ "$ok" = 1 ]; then pass "$label"; else fail "$label"; fi
 
 label="removing the registry removes its anonymous volume"
 remove_registry
