@@ -1247,8 +1247,7 @@ bind_case() {
       proxy)
         cli_ok down down
         proxy_trust_refused
-        env_set CYFR_TRUSTED_PROXY_HOPS 1
-        cli_ok access-proxy access browser proxy --domain proof-home.example --publish "$(proxy_publish)" --yes
+        cli_ok access-proxy access browser proxy --domain proof-home.example --publish "$(proxy_publish)" --proxy-hops 1 --yes
         ;;
     esac
     cli_ok "up-$kind" up

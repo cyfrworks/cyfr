@@ -68,6 +68,7 @@ var updateCmd = &cobra.Command{
 	Long:        updateLong,
 	GroupID:     "server",
 	Example:     "  cyfr update\n  cyfr update --yes\n  cyfr update --version 0.6.0-alpha.1",
+	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		var o updateOptions
 		o.version, _ = cmd.Flags().GetString("version")
@@ -2380,14 +2381,17 @@ func declaredServices(data []byte) map[string]bool {
 // removeContainers removes, with the stack stopped and before anything
 // starts under the compose file to, each container of this compose
 // project, listed by its compose labels and so never another project's,
-// whose service to does not declare (declaredServices): a container that
+// whose service to does not declare (declaredServices), or is one of besides: a container that
 // shares another's network namespace is on no network of its own, so the
 // networks' removal (removeNetworks) never finds it. which names to in what
 // is said. A to that does not read removes nothing.
-func (u *updater) removeContainers(to []byte, which string) error {
+func (u *updater) removeContainers(to []byte, which string, besides ...string) error {
 	declared := declaredServices(to)
 	if declared == nil {
 		return nil
+	}
+	for _, name := range besides {
+		delete(declared, name)
 	}
 	ctx, cancel := u.detached(stopTimeout)
 	defer cancel()
@@ -2919,8 +2923,17 @@ func (u *updater) stop() error {
 			rest = append(rest, svc)
 		}
 	}
-	took, err := u.stopServices()
+	// The rest, one that Docker is starting again among it. Where nothing else
+	// ran, Docker draws every stop above once more, and it is said only where
+	// it fails.
+	var drawn bytes.Buffer
+	last := *u
+	if len(rest) == 0 {
+		last.out, last.errOut = &drawn, &drawn
+	}
+	took, err := last.stopServices()
 	if err != nil {
+		u.errOut.Write(drawn.Bytes())
 		return fmt.Errorf("docker compose stop failed (%v)", err)
 	}
 	if len(rest) > 0 {
@@ -3201,9 +3214,15 @@ func readContainers(raw string) ([]stackContainer, error) {
 // head the start read is the update's from then on, so what is waited for
 // and what a failure stops is what it started. A start that leaves the
 // home on this machine alone answers startedLocally; one whose services
-// beside did not start, besideFailed.
+// beside did not start, besideFailed. A backup's wait for that health ends
+// with an interrupt, the stack started and left so (access.ErrWaitStopped):
+// any other's start is one the command goes on from.
 func (u *updater) start(cause string) error {
-	rc, err := u.engine.StartWithin(context.WithoutCancel(u.ctx), cause, startHealth)
+	ctx := context.WithoutCancel(u.ctx)
+	if u.command == "backup" {
+		ctx = u.ctx
+	}
+	rc, err := u.engine.StartWithin(ctx, cause, startHealth)
 	if rc.FinalHead != nil {
 		u.head = *rc.FinalHead
 	}

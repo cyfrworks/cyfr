@@ -81,6 +81,24 @@ func TestSwitchFromAnIncoherentEnvStopsEveryAccessService(t *testing.T) {
 	}
 }
 
+// An access service the head does not select goes before the start though it
+// does not run: compose is told of no such service, and would call its
+// container an orphan.
+func TestStartRemovesAStoppedAccessServiceItsHeadDoesNotSelect(t *testing.T) {
+	h := newHome(t)
+	h.fake.st.Containers["home-link-1"] = &fakeContainer{Name: "home-link-1", Service: "link", State: "exited"}
+	if rc, err := h.e.Start(bg, "up"); err != nil || rc.Outcome != "ok" {
+		t.Fatalf("start answered %+v, %v", rc, err)
+	}
+	h.assertConverged(baseStack...)
+	calls := h.fake.calls()
+	rm := slices.IndexFunc(calls, func(c fakeCall) bool { return c.Args[0] == "rm" && slices.Contains(c.Args, "home-link-1") })
+	up := slices.IndexFunc(calls, func(c fakeCall) bool { return c.Args[0] == "compose" && slices.Contains(c.Args, "up") })
+	if rm < 0 || up < rm {
+		t.Errorf("the stopped link was not removed before the start (rm %d, up %d)", rm, up)
+	}
+}
+
 // A start removes, verified, a running access service its head does not
 // select before it starts: a domain server's leftover tailscale goes.
 func TestStartRemovesAnAccessServiceItsHeadDoesNotSelect(t *testing.T) {

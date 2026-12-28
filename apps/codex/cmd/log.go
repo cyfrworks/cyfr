@@ -48,6 +48,7 @@ var logListCmd = &cobra.Command{
   cyfr log list --tool execution --status error
   cyfr log list --since 2026-03-01T00:00:00Z --limit 50
   cyfr log list --request req_01H...   # every call in one request's chain`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
 		toolArgs := ops.CallLogListArgs{}

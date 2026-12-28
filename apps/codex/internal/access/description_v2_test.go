@@ -205,7 +205,7 @@ func TestWhatTheHomeAndItsNeighboursHoldAlike(t *testing.T) {
 	if want := `{"private_hosts":["models.lan","10.0.0.7"],"certificate_roots":["a certificate\n"]}`; h.fake.st.Policy != want || !slices.Equal(d.PrivateHosts, []string{"models.lan", "10.0.0.7"}) {
 		t.Errorf("the policy is %s, and the home allows %v", h.fake.st.Policy, d.PrivateHosts)
 	}
-	h.set(map[string]string{buildsVar: "", backendsVar: "", "LOCUS_RUNTIME_SERVICE_ID": "wrk_mine", rootsVar: "", privateVar: "", directoryVar: ""})
+	h.set(map[string]string{buildsVar: "", backendsVar: "", "LOCUS_RUNTIME_SERVICE_ID": "wrk_mine", RootsVar: "", privateVar: "", directoryVar: ""})
 	h.start()
 	if d := h.described(); d.Locus.Builds != nil || d.Locus.Backends != nil || d.Locus.Service != "wrk_mine" || d.Directory != DefaultDirectory || d.PrivateHosts != nil {
 		t.Errorf("with neither key the home is %+v", d)
@@ -229,12 +229,12 @@ func TestSettingsNoHomeIsDescribedBy(t *testing.T) {
 	}{
 		"a keyring":                      {map[string]string{"CYFR_CRYPTO_KEYRING": "{}"}, "CYFR_CRYPTO_KEYRING is set in .env, and a keyring is never kept there"},
 		"what nothing reads":             {map[string]string{"CYFR_DATA_PATH": "data", "CYFR_STORAGE": "s3"}, "nothing of CYFR reads CYFR_DATA_PATH, CYFR_STORAGE, which .env sets"},
-		"no id":                          {map[string]string{InstanceVar: ""}, ".env sets no CYFR_INSTANCE_ID"},
+		"no id":                          {map[string]string{InstanceVar: ""}, "Put the line CYFR_INSTANCE_ID=<the id> back: the .env of each snapshot in backups/ has it, and data/home/home.json says it as home_id"},
 		"no root":                        {map[string]string{runtimeVar: ""}, ".env sets no CYFR_LOCUS_RUNTIME_ROOT"},
 		"a link and no secret":           {map[string]string{"CYFR_LINK": "on", "CYFR_LINK_SECRET": ""}, ".env sets no CYFR_LINK_SECRET"},
 		"a link's secret in capitals":    {map[string]string{"CYFR_LINK": "on", "CYFR_LINK_SECRET": strings.ToUpper(testSecret)}, "CYFR_LINK_SECRET in .env is not 64 lowercase hexadecimal digits"},
 		"a range of private hosts":       {map[string]string{privateVar: "10.0.0.0/8"}, "lists a range of addresses"},
-		"authorities that are not there": {map[string]string{rootsVar: "nowhere.pem"}, "CYFR_CERTIFICATE_ROOTS names a file that does not read"},
+		"authorities that are not there": {map[string]string{RootsVar: "nowhere.pem"}, "nowhere.pem: no such file"},
 		"two proxies":                    {proxy(map[string]string{"CYFR_TRUSTED_PROXY_HOPS": "2"}), "CYFR believes the one proxy that calls it"},
 		"proxies by their addresses":     {proxy(map[string]string{"CYFR_TRUSTED_PROXY_HOPS": "", "CYFR_TRUSTED_PROXY_CIDRS": "10.0.0.0/8"}), "CYFR believes the one proxy that calls it"},
 	} {
@@ -454,6 +454,100 @@ func TestWaitingForTheHomeToOpen(t *testing.T) {
 				t.Errorf("it waited %s", waited)
 			}
 		})
+	}
+}
+
+// A home that ends with the same fault each time Docker starts it opens no
+// more the fourth time, and the wait for it ends there. One whose database does
+// not read is stopped. One that ends otherwise each time, or that was looked at
+// twice after one end, is waited for.
+func TestAHomeThatEndsAlikeEachTimeIsNotWaitedFor(t *testing.T) {
+	const unread = "/home/cyfr/home.db: open read what no release wrote"
+	for _, c := range []struct {
+		name    string
+		said    func(start int) string
+		looks   int // how often each end is looked at
+		says    string
+		stopped bool
+	}{
+		{"a database that does not read", func(int) string { return unread }, 1, DatabaseUnread + " (cyfrd: " + unread + "), so it was stopped", true},
+		{"looked at five times each", func(int) string { return unread }, 5, DatabaseUnread, true},
+		{"another fault", func(int) string { return "the disk is full" }, 1, `cyfrd ends each time it is started with the same words, "the disk is full", and Docker goes on starting it`, false},
+		{"a fault that is another each time", func(start int) string { return fmt.Sprintf("fault %d", start) }, 1, "within 3m0s (it ended with status 70 and is started again)", false},
+		{"a fault that says nothing", func(int) string { return "" }, 1, "within 3m0s (it ended with status 70 and is started again)", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHome(t)
+			looks, stopped := 0, false
+			h.fake.hook = func(_ context.Context, call *fakeCall) *fakeAnswer {
+				start := looks / c.looks
+				switch call.Args[0] {
+				case "inspect":
+					looks++
+					return &fakeAnswer{Stdout: fmt.Sprintf(`{"Status":"restarting","ExitCode":70,"FinishedAt":"2026-12-28T00:00:%02dZ"}`, looks/c.looks)}
+				case "logs":
+					said := c.said(start)
+					if said == "" {
+						return &fakeAnswer{Stderr: "a line of no program's\n"}
+					}
+					return &fakeAnswer{Stderr: "cyfrd: what an earlier start said\ncyfrd: " + said + "\n"}
+				case "stop":
+					stopped = stopped || slices.Contains(call.Args, cyfrName)
+				}
+				return nil
+			}
+			before := h.clock.Now()
+			_, err := h.e.Start(bg, "up")
+			if err == nil || !strings.Contains(err.Error(), c.says) {
+				t.Fatalf("the start answered %v, want %q", err, c.says)
+			}
+			if stopped != c.stopped {
+				t.Errorf("stopped %v, want %v", stopped, c.stopped)
+			}
+			if waited := h.clock.Now().Sub(before); strings.Contains(c.says, "within") != (waited >= HealthDeadline) {
+				t.Errorf("it waited %s", waited)
+			}
+		})
+	}
+}
+
+// One end looked at again and again is one: a home that ended once, on a
+// database that did not read then, and opens on its next start is ready.
+func TestOneEndOfAHomeIsCountedOnce(t *testing.T) {
+	h := newHome(t)
+	looks := 0
+	h.fake.hook = func(_ context.Context, call *fakeCall) *fakeAnswer {
+		switch {
+		case looks > 2*sameEnds:
+		case call.Args[0] == "inspect":
+			looks++
+			return &fakeAnswer{Stdout: `{"Status":"restarting","ExitCode":70,"FinishedAt":"2026-12-28T00:00:01Z"}`}
+		case call.Args[0] == "logs":
+			return &fakeAnswer{Stderr: "cyfrd: " + UnreadWords + "\n"}
+		}
+		return nil
+	}
+	h.start()
+}
+
+// With no address there is no proxy to trust: a change to none takes the trust
+// out of .env, says so before it does, and the next proxy has to state its own.
+func TestNoAddressTrustsNoProxy(t *testing.T) {
+	h := newHome(t)
+	h.fake.startStack(t, h.head())
+	proxy := Target{Browser: BrowserProxy, Domain: "cyfr.example.com", Hops: "1"}
+	if _, err := h.e.Switch(bg, h.request(id(1), proxy, "")); err != nil || !strings.Contains(h.env(), "\nCYFR_TRUSTED_PROXY_HOPS=1\n") {
+		t.Fatalf("the switch to a proxy answered %v, and .env is\n%s", err, h.env())
+	}
+	if p := h.preview(Target{Browser: BrowserNone}, ""); p.Trust != [2]string{"1 proxy", "none stated"} {
+		t.Errorf("the preview of no address shows the trust %q", p.Trust)
+	}
+	if _, err := h.e.Switch(bg, h.request(id(2), Target{Browser: BrowserNone}, "")); err != nil || strings.Contains(h.env(), "\nCYFR_TRUSTED_PROXY_") {
+		t.Fatalf("the switch to no address answered %v, and .env is\n%s", err, h.env())
+	}
+	proxy.Hops = ""
+	if _, err := h.e.Preview(bg, proxy, ""); refusalCode(err) != "access_proxy_trust_missing" {
+		t.Errorf("a proxy that states no trust answered %v", err)
 	}
 }
 

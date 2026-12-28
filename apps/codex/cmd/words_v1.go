@@ -85,10 +85,13 @@ CYFR: first, at a terminal or with --yes, where .env names at CYFR_LOCUS_KVM or 
 The update holds the stack's lock from before its first docker call to its end, after finishing a change an interrupted command left; every docker call it makes runs under that lock. Exit status 3: the update is done and the new release started, but on this machine only, because the tailnet machine is not ready to serve it (not the one .env names, not joined, or HTTPS off); the message says what to do. An interrupt before the stop changes nothing. From the stop until the switch, the running step finishes and the update ends as that step's failure would; an update killed in that time leaves the start of the old stack to the next cyfr command that takes the lock, which says so. Once the switch begins, the switch and the start run to their end, so the stack is never left half-switched; an interrupt then is reported, not acted on.`
 )
 
-// Parts of what `cyfr access` says of itself: the form of CYFR's address on
-// this computer, what a hosting machine has of it, and whose forwarded
-// headers are trusted with proxy.
+// Parts of what `cyfr uninstall` and `cyfr access` say of themselves: the
+// files CYFR's folder keeps, the ports a domain is served on, the form of
+// CYFR's address on this computer, what a hosting machine has of it, and whose
+// forwarded headers are trusted with proxy.
 const (
+	folderKeeps      = "the compose file, the Caddyfile, .env, .gitignore, the guides, .cyfr/, data/, backups/"
+	domainPortsHelp  = "80 and 443"
 	privateForm      = "http://h-<16 letters and digits>.localhost:<CYFR_PORT>"
 	accessHosting    = " A hosting machine (CYFR_ENTERPRISE=on) has no CYFR of its own: there browser, link and screen are refused before they ask or change anything, each CYFR being reached at the address its proxy serves, and status and --resume run."
 	proxyTrustStated = "Your proxy's forwarded headers are trusted only as you state: --proxy-hops (1 for your proxy alone) or --proxy-cidrs, which the change writes to .env, or the trust .env states already; with neither the change is refused."

@@ -55,9 +55,11 @@ type fakeStack struct {
 	holdErr, releaseErr  error
 	startReceipt         access.Receipt
 	startErr             error
-	stopReceipt          access.Receipt
-	stopErr              error
-	switchErr            error
+	// startCtx is the context the last start was given.
+	startCtx    context.Context
+	stopReceipt access.Receipt
+	stopErr     error
+	switchErr   error
 	// resuming, when set, is called as recovery begins, which then ends
 	// with its ctx.
 	resuming       func()
@@ -228,6 +230,12 @@ func (e *fakeEngine) Lock(holder string) (func(), error) {
 			e.locked = false
 		})
 	}, nil
+}
+
+// ResumeOwing is Resume, but for the start of a hold, which it leaves owed.
+func (e *fakeEngine) ResumeOwing(ctx context.Context) ([]access.Receipt, error) {
+	receipts, err := e.Resume(ctx)
+	return slices.DeleteFunc(slices.Clone(receipts), func(r access.Receipt) bool { return r.Op == "hold" }), err
 }
 
 func (e *fakeEngine) Resume(ctx context.Context) ([]access.Receipt, error) {
@@ -665,13 +673,14 @@ func (e *fakeEngine) StartWithin(ctx context.Context, cause string, health time.
 	s.mu.Lock()
 	s.starts++
 	s.healths = append(s.healths, health)
+	s.startCtx = ctx
 	s.mu.Unlock()
 	if s.startErr != nil {
 		return access.Receipt{}, s.startErr
 	}
 	rc := s.startReceipt
 	if h, err := e.Head(); err == nil && os.Getenv("FAKE_DOCKER_DIR") != "" {
-		res, err := fakeRunner{}.Run(ctx, access.Call{Args: append(composePrefixArgs(e.name(), h), "up", "-d"), Stdout: io.Discard, Stderr: io.Discard})
+		res, err := fakeRunner{}.Run(context.WithoutCancel(ctx), access.Call{Args: append(composePrefixArgs(e.name(), h), "up", "-d"), Stdout: io.Discard, Stderr: io.Discard})
 		if err := callFailure(e.Redactor(), res, err); err != nil {
 			return access.Receipt{Op: "start", State: "completed", Outcome: "failed", FinalHead: &h}, fmt.Errorf("cyfr did not become healthy (docker compose up: %v)", err)
 		}

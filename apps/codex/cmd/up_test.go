@@ -896,15 +896,19 @@ func TestUpStartsOnThisMachineOnlyThroughTheRealEngine(t *testing.T) {
 // image a service builds is warned of instead, and the start goes on to
 // build it.
 func TestAStartWhosePullFailsStartsNothing(t *testing.T) {
+	const answered = "The registry answered, so this is not the network: check the image docker-compose.yml names, then "
 	for _, c := range []struct {
 		name      string
 		withLink  bool
 		buildable bool
+		said      string
 		again     string
 	}{
-		{"cyfr up", true, false, "run cyfr up again"},
-		{"the CYFR app's Set up and start", false, false, "press Set up and start again"},
-		{"an image a service builds", true, true, ""},
+		{"cyfr up", true, false, "manifest unknown", answered + "run cyfr up again"},
+		{"the CYFR app's Set up and start", false, false, "manifest unknown", answered + "press Set up and start again"},
+		{"no such image", true, false, `failed to resolve reference "ghcr.io/x": ghcr.io/x: not found`, answered + "run cyfr up again"},
+		{"no network", true, false, "Get https://ghcr.io/v2/: dial tcp: lookup ghcr.io: no such host", "Check that this computer reaches the network, then run cyfr up again"},
+		{"an image a service builds", true, true, "manifest unknown", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
@@ -916,7 +920,7 @@ func TestAStartWhosePullFailsStartsNothing(t *testing.T) {
 				image = pulledImage(t, "ghcr.io/cyfrworks/cyfr-locus:")
 			}
 			s.answer("image.absent", image+"\n")
-			s.answer("pull.err", "Error response from daemon:\n  manifest unknown\n")
+			s.answer("pull.err", "Error response from daemon:\n  "+c.said+"\n")
 			s.answer("pull.exit", "1")
 			e, err := openEngine(".")
 			if err != nil {
@@ -932,7 +936,7 @@ func TestAStartWhosePullFailsStartsNothing(t *testing.T) {
 				}
 				return
 			}
-			want := "CYFR did not start: the image " + shortDigest(image) + " could not be pulled (Error response from daemon: manifest unknown), and this computer does not have it. Check that this computer reaches the network, then " + c.again
+			want := "CYFR did not start: the image " + shortDigest(image) + " could not be pulled (Error response from daemon: " + c.said + "), and this computer does not have it. " + c.again
 			if err == nil || err.Error() != want {
 				t.Fatalf("the start answered %v, want %q:\n%s", err, want, out.String())
 			}

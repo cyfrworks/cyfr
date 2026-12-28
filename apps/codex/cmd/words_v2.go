@@ -13,7 +13,7 @@ var (
 
 	upLong = `Start CYFR from its folder, ~/cyfr or the absolute path CYFR_FOLDER names, as .env there says it is reached. Where that folder holds no CYFR yet, cyfr up sets one up first.
 
-THE FIRST RUN lays down this cyfr's release: docker-compose.yml with every image by its digest, Caddyfile, the seccomp profiles CYFR's services run under and .env.example, all verified. It writes .env, with the keys CYFR and its services know each other by, the id that names this CYFR for good and its tunnel key. It asks nothing of how CYFR is reached: from this computer, and by the CYFR app through its link. It pulls the images (--no-pull leaves that to the start), and then CYFR makes the link that sets up its first person, which is printed once CYFR runs. The link is told that once and kept nowhere; 'cyfr setup-link' makes another.
+THE FIRST RUN lays down this cyfr's release: docker-compose.yml with every image by its digest, Caddyfile, the seccomp profiles CYFR's services run under and .env.example, all verified. It writes .env, with the keys CYFR and its services know each other by, the id that names this CYFR for good and its tunnel key. It asks nothing of how CYFR is reached: from this computer, and by the CYFR app through its link. It pulls the images (--no-pull leaves that to the start), and then CYFR makes the link that sets up its first person, which is printed once CYFR runs. The link is told that once and kept nowhere; 'cyfr setup-link' makes another. It is the CYFR app's while its link is up, and otherwise one for a browser on this computer, with the ssh command that brings it to yours where you are here over SSH.
 
 One computer holds one CYFR: where Docker holds another's, the first run is refused before it writes anything, naming its folder. On Ubuntu 26.04 it offers to install Docker where it is missing, and loads the AppArmor profile Locus runs under, both through one sudo.
 
@@ -21,19 +21,21 @@ EACH START writes what CYFR is started with, from .env: its description (data/ho
 
 What runs is cyfrd, which is CYFR; teller, which alone reads its keys; locus and locus-guard, where reagents, builds and programs run; link while the link is on; and caddy for a domain or tailscale for a tailnet address. The three folders under data/ belong to those programs' own users.
 
-It takes the stack's lock, finishes a change an interrupted command left, and pulls the images this machine lacks. It is done once CYFR says it is open. --force first lays docker-compose.yml, Caddyfile and the seccomp profiles down again from this cyfr's release, and is refused for a CYFR whose database another schema built.
+It takes the stack's lock, finishes a change an interrupted command left, and pulls the images this machine lacks. It is done once CYFR says it is open. The first start then waits up to a minute for the CYFR app's link; a later one looks for it a few seconds, since it connects by itself. A start on a damaged database ends as soon as CYFR has said so again and again, naming the snapshots there are to put back. --force first lays docker-compose.yml, Caddyfile and the seccomp profiles down again from this cyfr's release, and is refused for a CYFR whose database another schema built.
 
 Exit status 3: CYFR started, but on this machine only, because the tailnet machine is not ready to serve it; the message says what to do.`
 
 	backupLong = `Take a snapshot of CYFR into backups/<UTC timestamp>/ in CYFR's folder, ~/cyfr or the absolute path CYFR_FOLDER names. 'cyfr restore' puts one back, and cyfr update takes one before it changes anything.
 
-The snapshot holds everything of CYFR: data/home (the database, the files and the description), data/teller (the keyring, its floor and its policy), the folders programs keep with their sign-ins, the relay region the link runs on, the files the release manages, .env and docker-compose.yml, then snapshot.json, written last. Whoever has it has CYFR, its keys among it: keep it as you keep the data. It stays until you remove it.
+The snapshot holds everything of CYFR: data/home (the database, the files and the description), data/teller (the keyring, its floor and its policy), the folders programs keep with their sign-ins, the relay region the link runs on, the files the release manages, the file of certificates CYFR_CERTIFICATE_ROOTS names, .env and docker-compose.yml, then snapshot.json, written last. Whoever has it has CYFR, its keys among it: keep it as you keep the data, and a copy of it off this machine too. It stays until you remove it.
 
-A running CYFR is stopped for the snapshot and started again afterwards, also when the snapshot fails; a stopped one stays stopped. It is refused before anything stops where the disk that holds backups/ has not the room for it. A backup that is killed leaves the start to the next cyfr command, which says so.`
+A running CYFR is stopped for the snapshot and started again afterwards, also when the snapshot fails; a stopped one stays stopped. It is refused before anything stops where the disk that holds backups/ has not the room for it. An interrupt while CYFR starts again ends the wait and says what still runs. A backup that is killed leaves the start to the next cyfr command, which says so.`
 
-	restoreLong = `Put back a snapshot that 'cyfr backup' or 'cyfr update' took, in CYFR's folder, ~/cyfr or the absolute path CYFR_FOLDER names. It replaces everything CYFR holds now.
+	restoreLong = `Put back a snapshot that 'cyfr backup' or 'cyfr update' took, in CYFR's folder, ~/cyfr or the absolute path CYFR_FOLDER names. It replaces everything CYFR holds now. With no snapshot named it lists the ones in backups/, newest first; one of those is named by its name alone.
 
-The snapshot is read and checked first: that it is whole, that its database is one, that its keys are beside it and that its .env names the same CYFR. At a terminal it then asks for the name of CYFR's folder. It stops CYFR, and bars it from starting (CYFR_RESTORE_INCOMPLETE in .env) before the first part lands. It puts back the release's files, data/home, data/teller, the folders programs keep and the link's relay region, each whole, through the snapshot's own images, which it pulls where they are missing. Then the restore is declared to CYFR (cyfrd admin restore-declare), the bar is taken away, and CYFR starts (--no-start leaves it stopped).
+The snapshot is read and checked first: that it is whole, that its database is one, that its keys are beside it and that its .env names the same CYFR. At a terminal it then asks for the name of CYFR's folder. It stops CYFR, and bars it from starting (CYFR_RESTORE_INCOMPLETE in .env) before the first part lands. It puts back the release's files, the file of certificates its .env names in CYFR's folder, data/home, data/teller, the folders programs keep and the link's relay region, each whole, through the snapshot's own images, which it pulls where they are missing. Then the restore is declared to CYFR (cyfrd admin restore-declare), the bar is taken away, and CYFR starts (--no-start leaves it stopped).
+
+A DAMAGED DATABASE is restored over too. It cannot say whether another server has it open, so the restore asks whether to go on without that, or takes --force for the answer; one that another process on this machine has is refused all the same. The damaged files are moved to data/home.damaged-<UTC timestamp>, and never deleted.
 
 A declared restore keeps the snapshot's people and what is theirs, and signs everyone out: every session, device, share, standing approval and paired chat it held is taken away. Someone removed since the snapshot was taken is admitted again until an administrator removes them anew, since nothing outside the snapshot says so.
 
@@ -52,10 +54,13 @@ Then it stops CYFR, reads that nobody holds the database any more (cyfrd admin h
 It holds the stack's lock throughout. Exit status 3: the update is done, but CYFR started on this machine only, because the tailnet machine is not ready to serve it.`
 )
 
-// Parts of what `cyfr access` says of itself: the form of CYFR's address on
-// this computer, what a hosting machine has of it, and whose forwarded
-// headers are believed with proxy.
+// Parts of what `cyfr uninstall` and `cyfr access` say of themselves: the
+// files CYFR's folder keeps, the ports a domain is served on, the form of
+// CYFR's address on this computer, what a hosting machine has of it, and whose
+// forwarded headers are believed with proxy.
 const (
+	folderKeeps      = "the compose file, the Caddyfile, .env, .gitignore, .cyfr/, data/, backups/"
+	domainPortsHelp  = "80 and 443, or the ones CYFR_HTTP_PORT and CYFR_HTTPS_PORT name in .env (a public certificate is issued only where the domain's own 80 and 443 reach them)"
 	privateForm      = "http://localhost:<CYFR_PORT>"
 	accessHosting    = ""
 	proxyTrustStated = "CYFR believes that proxy about who is calling, and none before it: state so with --proxy-hops 1, which the change writes to .env, or .env states it already; without it the change is refused."

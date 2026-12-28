@@ -21,6 +21,9 @@ type started struct {
 	// refused is the stack check's refusal, made before anything was
 	// written or started.
 	refused *Refusal
+	// unwaited is a start whose wait for cyfr's health was stopped, with
+	// everything started.
+	unwaited bool
 }
 
 // identityMismatch reports whether a local start found another machine
@@ -32,9 +35,10 @@ func (s started) identityMismatch() bool {
 // startHead is the start path, every start's: h materialized afresh and
 // its stack checked; Serve closed; cyfr started (with every
 // other service of h's selection when full, alone otherwise), then h's
-// access services; cyfr's health awaited within health; then, in tailnet,
-// the running machine validated against h before Serve opens.
-func (e *Engine) startHead(ctx context.Context, h Head, j *journal, full bool, health time.Duration) started {
+// access services; cyfr's health awaited within health and for as long as
+// wait goes on; then, in tailnet, the running machine validated against h
+// before Serve opens.
+func (e *Engine) startHead(ctx, wait context.Context, h Head, j *journal, full bool, health time.Duration) started {
 	e.reached("start:" + h.Browser)
 	content, err := e.materialize(ctx, h, j)
 	if err != nil {
@@ -73,8 +77,8 @@ func (e *Engine) startHead(ctx context.Context, h Head, j *journal, full bool, h
 			return started{why: why, content: content}
 		}
 	}
-	if why := e.waitHealthy(ctx, health); why != "" {
-		return started{why: why, content: content}
+	if why := e.waitHealthy(wait, health); why != "" {
+		return started{why: why, content: content, unwaited: wait.Err() != nil}
 	}
 	if h.Browser == BrowserTailnet {
 		ref, err := e.validateNode(ctx, h)
@@ -97,9 +101,10 @@ func (e *Engine) startHead(ctx context.Context, h Head, j *journal, full bool, h
 	return started{ok: true, content: content}
 }
 
-// removeUnselected stops and removes, verified, every running access
-// service h does not select, a proxy another head left: h's home is
-// reached only as h says.
+// removeUnselected stops and removes, verified, every access service h does
+// not select, a proxy another head left: h's home is reached only as h says,
+// and compose is given no container of a service that h's configuration does
+// not have, which it would name an orphan.
 func (e *Engine) removeUnselected(ctx context.Context, c config, h Head) string {
 	every, err := e.everyAccessService(ctx)
 	if err != nil {
@@ -111,7 +116,7 @@ func (e *Engine) removeUnselected(ctx context.Context, c config, h Head) string 
 	if err != nil {
 		return err.Error()
 	}
-	if !slices.ContainsFunc(cs, func(c Container) bool { return slices.Contains(unselected, c.Service) && running(c.State) }) {
+	if !slices.ContainsFunc(cs, func(c Container) bool { return slices.Contains(unselected, c.Service) }) {
 		return ""
 	}
 	if s := e.stopAndVerify(ctx, unselected); !s.ok {

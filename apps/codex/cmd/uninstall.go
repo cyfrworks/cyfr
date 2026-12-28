@@ -32,7 +32,7 @@ func init() {
 
 var uninstallCmd = &cobra.Command{
 	Use:         "uninstall",
-	Annotations: map[string]string{dockerAnnotation: "yes", folderAnnotation: folderStops},
+	Annotations: map[string]string{dockerAnnotation: "yes", folderAnnotation: folderOff},
 	Short:       "Take CYFR's stack and this program off this machine: it stops CYFR as cyfr down does and removes nothing else from your folder",
 	GroupID:     "server",
 	Long: `Take CYFR off this machine, with this program. It stops CYFR as cyfr down does and removes nothing else from your folder.
@@ -43,18 +43,31 @@ cyfr uninstall shows what it removes and what it leaves, then asks once (--yes a
 - this program, by the path it runs from, and its record of the newest release in ~/.cyfr, with ~/.cyfr itself where that record is all it holds. A Homebrew install is left to 'brew uninstall --cask cyfr', and a cyfr a package of the system's installed, the CYFR app's among them, to the system's package tool.
 The program or its link stays when CYFR's folder holds it, or holds what it resolves to.
 
+Where CYFR's folder holds no CYFR, or was never made, it says so and removes the program, its link, its record and the CYFR app alone. It stops no stack then: one set up in another folder is taken off with CYFR_FOLDER naming that folder.
+
 CYFR never asks for, reads or keeps a password. When the screen service, the app or the link is to go, an account outside the sudo and admin groups is refused before anything is shown or asked, with those commands as one sudo line for whoever administers the machine. Otherwise, after the question and before the stack stops, CYFR says whose password sudo will ask for, when it will ask, and sudo asks in its own prompt; a refused password changes nothing, and so does a sudo that needs a password with no terminal to ask at.
 
-It leaves every file in CYFR's folder as cyfr down leaves it (the compose file, the Caddyfile, .env, .gitignore, the guides, .cyfr/, data/, backups/), the stack's volumes, ~/.cyfr with this program's settings and this account's device key, the CYFR app's own data folder, and the AppArmor profile .env names, which every CYFR on the machine may share. It ends by naming each by its path, with the command that removes it.
+It leaves every file in CYFR's folder as cyfr down leaves it (` + folderKeeps + `), the stack's volumes, ~/.cyfr with this program's settings and this account's device key, the CYFR app's own data folder, and the AppArmor profile .env names, which every CYFR on the machine may share. It ends by naming each by its path, with the command that removes it.
 
 Each step is said as it is done; when one fails, the command says what is already gone and what is still here.`,
 	Example: "  cyfr uninstall\n  cyfr uninstall --yes",
+	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 		if ctx == nil {
 			ctx = context.Background()
 		}
 		yes, _ := cmd.Flags().GetBool("yes")
+		dir, err := cyfrFolder()
+		if err != nil {
+			return err
+		}
+		switch none, err := holdsNothing(dir); {
+		case err != nil:
+			return err
+		case none:
+			return uninstallAlone(ctx, dir, cmd.OutOrStdout(), yes)
+		}
 		return runUninstall(ctx, cmd.OutOrStdout(), yes)
 	},
 }
@@ -70,7 +83,10 @@ var (
 // uninstallPlan is what cyfr uninstall removes and leaves, read before
 // anything is removed.
 type uninstallPlan struct {
-	dir     string
+	dir string
+	// alone is whether dir holds no CYFR (holdsNothing), so that this program
+	// and what came with it go, and no stack is looked for.
+	alone   bool
 	project string
 	images  []string
 	screen  bool
@@ -134,11 +150,20 @@ func readUninstallPlan() (*uninstallPlan, error) {
 	if err != nil {
 		return nil, err
 	}
+	return readUninstallPlanOf(dir, false)
+}
+
+// readUninstallPlanOf is readUninstallPlan for CYFR's folder dir, which with
+// alone holds no CYFR, and may not be there.
+func readUninstallPlanOf(dir string, alone bool) (*uninstallPlan, error) {
 	realDir, err := filepath.EvalSymlinks(dir)
+	if alone && errors.Is(err, fs.ErrNotExist) {
+		realDir, err = dir, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	p := &uninstallPlan{dir: dir, project: access.ProjectName(dir), screen: screenInstalled(), cask: caskInstalled()}
+	p := &uninstallPlan{dir: dir, alone: alone, project: access.ProjectName(dir), screen: screenInstalled(), cask: caskInstalled()}
 	// removable is the one rule every removal passes: what the project
 	// folder holds, or holds the target of, stays, and is named.
 	removable := func(path string) bool {
@@ -149,7 +174,7 @@ func readUninstallPlan() (*uninstallPlan, error) {
 		return true
 	}
 	for _, name := range access.ComposeMainFiles {
-		if fileExists(name) {
+		if !alone && fileExists(name) {
 			p.images = imagesFromCompose(name, access.HeadProfiles())
 			break
 		}
@@ -341,12 +366,21 @@ func resolvesInto(realDir, path string) bool {
 
 // show says what the uninstall removes and what it leaves.
 func (p *uninstallPlan) show(out io.Writer) {
-	fmt.Fprintln(out, "cyfr uninstall removes:")
-	stack := "  the CYFR stack of " + p.dir + ": its containers and networks"
-	if len(p.images) > 0 {
-		stack += ", and the images " + strings.Join(p.images, ", ")
+	if p.alone {
+		fmt.Fprintf(out, "No CYFR is set up in the folder %s, so there is no stack to stop.\n", p.dir)
 	}
-	fmt.Fprintln(out, stack)
+	if p.removes() {
+		fmt.Fprintln(out, "cyfr uninstall removes:")
+	} else {
+		fmt.Fprintln(out, "cyfr uninstall finds nothing here to remove.")
+	}
+	if !p.alone {
+		stack := "  the CYFR stack of " + p.dir + ": its containers and networks"
+		if len(p.images) > 0 {
+			stack += ", and the images " + strings.Join(p.images, ", ")
+		}
+		fmt.Fprintln(out, stack)
+	}
 	if p.screen {
 		fmt.Fprintln(out, "  this machine's screen service, which gives the screen back to its login prompt")
 	}
@@ -380,7 +414,11 @@ func (p *uninstallPlan) show(out io.Writer) {
 		fmt.Fprintln(out, "  this program's record of the newest release, "+p.cache)
 	}
 	fmt.Fprintln(out, "It leaves, as they are:")
-	fmt.Fprintf(out, "  every file in %s, CYFR's data among them, as cyfr down leaves it\n", p.dir)
+	if p.alone {
+		fmt.Fprintf(out, "  a CYFR set up in another folder: %s=<that folder> cyfr uninstall takes it off\n", folderVar)
+	} else {
+		fmt.Fprintf(out, "  every file in %s, CYFR's data among them, as cyfr down leaves it\n", p.dir)
+	}
 	if len(p.inFolder) > 0 {
 		fmt.Fprintf(out, "  %s, which resolve into that folder\n", strings.Join(p.inFolder, ", "))
 	}
@@ -412,8 +450,35 @@ func (p *uninstallPlan) show(out io.Writer) {
 	fmt.Fprintln(out, "  Docker, and every package other software uses")
 }
 
-// runUninstall is `cyfr uninstall` in the working directory: the plan
-// shown, one question, then each removal in turn, and what is left named.
+// removes is whether the uninstall has anything to remove.
+func (p *uninstallPlan) removes() bool {
+	return !p.alone || len(p.rootCommands()) > 0 || p.bundle != "" || p.self != "" || p.cache != "" || p.ownGone != ""
+}
+
+// holdsNothing is whether CYFR's folder dir holds no CYFR and nothing Docker
+// would start: one that holds another compose file is the person's own, and
+// may be a CYFR's that lost some of its files, so no uninstall goes on there.
+func holdsNothing(dir string) (bool, error) {
+	state, err := folderHolds(dir)
+	return err == nil && state == folderNone && !access.HasComposeFile(dir), err
+}
+
+// uninstallAlone is `cyfr uninstall` where CYFR's folder dir holds nothing
+// (holdsNothing): this program and what came with it, with no stack.
+func uninstallAlone(ctx context.Context, dir string, out io.Writer, yes bool) error {
+	p, err := readUninstallPlanOf(dir, true)
+	if err != nil {
+		return fmt.Errorf("cyfr uninstall could not read what is installed here (%v); nothing was removed", err)
+	}
+	if !p.removes() {
+		p.show(out)
+		return nil
+	}
+	return p.carryOut(ctx, out, yes)
+}
+
+// runUninstall is `cyfr uninstall` in the working directory, whose CYFR it
+// takes off with this program.
 func runUninstall(ctx context.Context, out io.Writer, yes bool) error {
 	dir, _ := os.Getwd()
 	switch state, err := folderHolds(dir); {
@@ -429,6 +494,12 @@ func runUninstall(ctx context.Context, out io.Writer, yes bool) error {
 	if p.volumes, err = stackVolumes(ctx, p.project); err != nil {
 		return fmt.Errorf("cyfr uninstall could not list the stack's volumes (%v); nothing was removed", err)
 	}
+	return p.carryOut(ctx, out, yes)
+}
+
+// carryOut is the uninstall p plans: the plan shown, one question, then each
+// removal in turn, and what is left named.
+func (p *uninstallPlan) carryOut(ctx context.Context, out io.Writer, yes bool) error {
 	root := p.rootCommands()
 	if len(root) > 0 {
 		if err := mayAdminister(rootLine(root, false), out, "cyfr uninstall"); err != nil {
@@ -513,8 +584,13 @@ func linkRemoval() string { return shellQuote([]string{"rm", "-f", "--", usrLoca
 // need a new login, since this terminal's docker is refused until then.
 func (p *uninstallPlan) left(volumes []string) string {
 	var b strings.Builder
-	b.WriteString("CYFR is uninstalled. Left as they were:\n")
-	fmt.Fprintf(&b, "  every file in %s, CYFR's data among them, which this command removes:\n    %s\n", p.dir, folderRemoval(p.dir))
+	if p.alone {
+		b.WriteString("Done. Left as they were:\n")
+		fmt.Fprintf(&b, "  Docker, and a CYFR set up in another folder than %s\n", p.dir)
+	} else {
+		b.WriteString("CYFR is uninstalled. Left as they were:\n")
+		fmt.Fprintf(&b, "  every file in %s, CYFR's data among them, which this command removes:\n    %s\n", p.dir, folderRemoval(p.dir))
+	}
 	if len(p.inFolder) > 0 {
 		fmt.Fprintf(&b, "  %s, which resolve into that folder\n", strings.Join(p.inFolder, ", "))
 	}
@@ -575,7 +651,10 @@ func (r *uninstallRun) failed(step string, err error) error {
 	} else {
 		fmt.Fprintf(&b, " Already removed: %s.", strings.Join(r.gone, "; "))
 	}
-	fmt.Fprintf(&b, " Every file in %s is still here, so 'cyfr up' starts the stack again. Run 'cyfr uninstall' again to finish.", r.p.dir)
+	if !r.p.alone {
+		fmt.Fprintf(&b, " Every file in %s is still here, so 'cyfr up' starts the stack again.", r.p.dir)
+	}
+	b.WriteString(" Run 'cyfr uninstall' again to finish.")
 	return errors.New(b.String())
 }
 
@@ -584,7 +663,8 @@ func (r *uninstallRun) failed(step string, err error) error {
 // stops them, under the lock it keeps; the screen service, the app's
 // package and the link onto PATH as root; on macOS the app's bundle; the
 // networks and images; and the program. The plan holds nothing the project
-// folder holds or holds the target of.
+// folder holds or holds the target of. A plan of this program alone has no
+// stack, and asks Docker nothing.
 func (r *uninstallRun) run(ctx context.Context) error {
 	p := r.p
 	// An app left open writes its folder again once that is removed, however
@@ -594,12 +674,16 @@ func (r *uninstallRun) run(ctx context.Context) error {
 	} else if ran {
 		fmt.Fprintln(r.out, "Closed the CYFR app.")
 	}
-	e, unlock, _, err := stopStack(ctx, "uninstall", r.out)
-	if err != nil {
-		return r.failed("stopping the stack as cyfr down does", err)
+	var e stackEngine
+	if !p.alone {
+		stopped, unlock, _, err := stopStack(ctx, "uninstall", r.out)
+		if err != nil {
+			return r.failed("stopping the stack as cyfr down does", err)
+		}
+		defer unlock()
+		e = stopped
+		r.done("the stack's containers")
 	}
-	defer unlock()
-	r.done("the stack's containers")
 	if p.screen {
 		for _, c := range screenOffCommands {
 			if err := machine.apply(r.out, []string{c}); err != nil {
@@ -626,6 +710,18 @@ func (r *uninstallRun) run(ctx context.Context) error {
 		}
 		r.done("the CYFR app")
 	}
+	if !p.alone {
+		if err := r.stack(ctx, e); err != nil {
+			return err
+		}
+	}
+	return r.program()
+}
+
+// stack removes what e's stack leaves in Docker once its containers are gone:
+// its networks and images. Its volumes stay, and are listed to be named.
+func (r *uninstallRun) stack(ctx context.Context, e stackEngine) error {
+	p := r.p
 	docker := func(args ...string) (access.Result, error) {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), uninstallTimeout)
 		defer cancel()
@@ -667,10 +763,16 @@ func (r *uninstallRun) run(ctx context.Context) error {
 		}
 	}
 	r.done("the stack's images")
-	// The volumes stay; they are listed to be named at the end.
 	if r.volumes, err = listed("volume"); err != nil {
 		return r.failed("listing the stack's volumes", err)
 	}
+	return nil
+}
+
+// program removes this program, its record of the newest release, and its
+// folder for this account where that record is all it held.
+func (r *uninstallRun) program() error {
+	p := r.p
 	if p.self != "" {
 		if err := os.Remove(p.self); err != nil {
 			return r.failed("removing this program "+p.self, err)

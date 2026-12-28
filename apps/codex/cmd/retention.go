@@ -43,6 +43,7 @@ var retentionShowCmd = &cobra.Command{
 	Use:     "show",
 	Short:   "Show current retention settings",
 	Example: "  cyfr retention show",
+	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
 		result, err := client.CallTool(cmd.Context(), ops.Retention, ops.RetentionGetArgs{})
@@ -62,6 +63,7 @@ var retentionSetCmd = &cobra.Command{
   cyfr retention set --executions 200
   cyfr retention set --set call_log_days=14 --set archive_days=7
   cyfr retention set --set archive_days=0`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		values := map[string]int{}
 
@@ -95,6 +97,7 @@ var retentionCleanupCmd = &cobra.Command{
 	Long:  "Trigger a manual cleanup of data that exceeds retention limits; --type archive_days archives the threads with no activity for that many days instead.",
 	Example: `  cyfr retention cleanup --type executions
   cyfr retention cleanup --type executions --dry-run`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cleanupType, _ := cmd.Flags().GetString("type")
 		if cleanupType == "" {

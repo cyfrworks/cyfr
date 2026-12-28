@@ -715,3 +715,22 @@ func checkTaken(string, snapshotManifest) error { return nil }
 // checkDeclared is asked of a declaration that reads: it names every CYFR the
 // machine holds, none among them.
 func (r *restorer) checkDeclared() error { return nil }
+
+// This CYFR takes its certificates from no file of its own, and a restore reads
+// no damage of its database apart from who has it open.
+
+func (s *snapshotFiles) rootsHere() string { return "" }
+
+func refuseMissingRoots(*snapshotFiles) error { return nil }
+
+func putMissingRoots(*snapshotFiles, io.Writer) error { return nil }
+
+func putRoots(*snapshotFiles) error { return nil }
+
+func databaseUnread(context.Context, stackEngine) bool { return false }
+
+func unreadIn(error) bool { return false }
+
+func (r *restorer) saySetAside() {}
+
+func (r *restorer) startsAgain() string { return "Start the stack again with 'cyfr up'" }

@@ -156,8 +156,9 @@ func firstUp(t *testing.T, terminal bool, answers ...string) (string, error) {
 	return runCommand(t, t.Context(), "up", "--no-pull")
 }
 
-// firstSetupLine is the line a first start gives the setup link of the CYFR at
-// address on, with the setup token the working directory's .env holds.
+// firstSetupLine is the line a first start whose link is ready gives the setup
+// link of the CYFR at address on, with the setup token the working directory's
+// .env holds.
 func firstSetupLine(t *testing.T, address string) string {
 	t.Helper()
 	return "Open " + address + "/setup#" + setupTokenOf(t) + " to set up its first person.\n"
@@ -189,7 +190,7 @@ func TestTheFirstRunStartsOnThisComputer(t *testing.T) {
 			if accessOf(t) != access.BrowserNone || len(s.engine.joins) != 0 || len(s.engine.switches) != 0 || s.engine.starts != 1 {
 				t.Errorf("the first run joined %v, switched %v, started %d times, reached as %s", s.engine.joins, s.engine.switches, s.engine.starts, accessOf(t))
 			}
-			if !strings.Contains(out, "  Prism on this computer: "+projectPrivate(t)+"/\n"+firstSetupLine(t, projectPrivate(t))) {
+			if !strings.Contains(out, "  Prism on this computer: "+projectPrivate(t)+"/\n"+setHere(projectPrivate(t), setupTokenOf(t))) {
 				t.Errorf("the first run did not start CYFR on this computer:\n%s", out)
 			}
 		})
@@ -461,7 +462,7 @@ func TestTheFirstRunFollowsTheTemplatesPort(t *testing.T) {
 		t.Fatalf("cyfr up: %v\n%s", err, out)
 	}
 	localContextIs(t, "http://127.0.0.1:4123")
-	if !strings.HasSuffix(projectPrivate(t), ":4123") || !strings.Contains(out, "  Prism on this computer: "+projectPrivate(t)+"/\n"+firstSetupLine(t, projectPrivate(t))) {
+	if !strings.HasSuffix(projectPrivate(t), ":4123") || !strings.Contains(out, "  Prism on this computer: "+projectPrivate(t)+"/\n"+setHere(projectPrivate(t), setupTokenOf(t))) {
 		t.Errorf("the first run does not print the home's address and setup link at its port:\n%s", out)
 	}
 }
@@ -619,7 +620,7 @@ func TestAnInterruptedFirstRunEndsAndCyfrUpGoesOnFromThere(t *testing.T) {
 	if again, _ := os.ReadFile(".env"); !bytes.Equal(again, env) {
 		t.Errorf("cyfr up after the interrupt changed .env:\n%s\nwas:\n%s", again, env)
 	}
-	started := "  Prism on this computer: " + projectPrivate(t) + "/\n" + firstSetupLine(t, projectPrivate(t))
+	started := "  Prism on this computer: " + projectPrivate(t) + "/\n" + setHere(projectPrivate(t), setupTokenOf(t))
 	if !strings.Contains(out, started) || s.engine.starts != 1 {
 		t.Errorf("cyfr up after the interrupt printed (%d starts):\n%s\nwant:\n%s", s.engine.starts, out, started)
 	}

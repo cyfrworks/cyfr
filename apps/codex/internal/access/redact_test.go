@@ -64,6 +64,16 @@ func TestRedactorRedactsEveryValueButTheHeads(t *testing.T) {
 	}
 }
 
+// Where a file is and which port is opened are no secrets: a sentence about one
+// that is missing, or taken, names it.
+func TestPathsAndPortsAreSaid(t *testing.T) {
+	r := redactorFor([]byte("CYFR_CERTIFICATE_ROOTS=/etc/cyfr/authorities.pem\nCYFR_HTTP_PORT=8080\nCYFR_HTTPS_PORT=8443\nCYFR_RESTORE_INCOMPLETE=/home/me/cyfr/backups/20261227T225658Z\nCYFR_OTHER=a-secret-value\n"), nil)
+	const said = "open /etc/cyfr/authorities.pem: no such file or directory; Bind for 0.0.0.0:8443 failed: port is already allocated; 8080; cyfr restore /home/me/cyfr/backups/20261227T225658Z"
+	if got := r.text(said + " a-secret-value"); got != said+" <redacted>" {
+		t.Errorf("it is said as %q", got)
+	}
+}
+
 // A refusal keeps its code, its payload's keys and the values a variant
 // fixes, so it renders the same sentence with its slots redacted; a boot
 // refusal keeps the names and modes its sentence reads.

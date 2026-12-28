@@ -113,7 +113,7 @@ func (u *updater) fileThroughStack(base context.Context, folder, name string) (*
 }
 
 // readStorage writes the home's folders into the new snapshot directory dir,
-// and answers the parts it wrote.
+// with the file of certificates .env names, and answers the parts it wrote.
 func (u *updater) readStorage(dir string) ([]string, error) {
 	var parts []string
 	for _, f := range ownedFolders {
@@ -122,7 +122,11 @@ func (u *updater) readStorage(dir string) ([]string, error) {
 		}
 		parts = append(parts, f.part)
 	}
-	return parts, nil
+	held, err := readRoots(dir)
+	if held {
+		parts = append(parts, rootsPart)
+	}
+	return parts, err
 }
 
 // writeKeys writes no part: the teller's folder is one already.
@@ -133,21 +137,29 @@ func (u *updater) writeKeys(string) ([]string, error) { return nil, nil }
 // keys stay out of every backup, and a restored home's node is held to its
 // .env before Serve opens. The link's relay region is (linkRegionPart): it is
 // part of the link every installation saved, as the tunnel key in .env is.
-var snapshotParts = []string{homePart, tellerPart, "homes", linkRegionPart, "scaffold", ".env", "compose"}
+var snapshotParts = []string{homePart, tellerPart, "homes", linkRegionPart, rootsPart, "scaffold", ".env", "compose"}
 
 // folderParts are the parts of a snapshot that are folders.
 var folderParts = []string{homePart, tellerPart, "scaffold"}
 
-// checkParts refuses a snapshot that lacks a part: only the relay region is
-// not every home's.
-func checkParts(s *snapshotFiles, _ map[string]string) error {
+// checkParts refuses a snapshot that lacks a part: only the relay region and
+// the file of certificates are not every home's, and that file is one's whose
+// .env, of these values, names it.
+func checkParts(s *snapshotFiles, values map[string]string) error {
 	if s.manifest.StorageAdapter != "local" {
 		return fmt.Errorf("snapshot.json's storage adapter is %s, and this release keeps no home there", s.manifest.StorageAdapter)
 	}
 	for _, part := range snapshotParts {
-		if part != linkRegionPart && !s.parts[part] {
+		if part != linkRegionPart && part != rootsPart && !s.parts[part] {
 			return fmt.Errorf("snapshot.json does not list the part %s", part)
 		}
+	}
+	s.roots = rootsFile(values)
+	switch {
+	case s.roots != "" && !s.parts[rootsPart]:
+		return fmt.Errorf("its .env names a file of certificates (%s=%s), and snapshot.json does not list the part %s that holds it", access.RootsVar, values[access.RootsVar], rootsPart)
+	case s.roots == "" && s.parts[rootsPart]:
+		return fmt.Errorf("snapshot.json lists the part %s, and its .env names no file of certificates (%s)", rootsPart, access.RootsVar)
 	}
 	return nil
 }
@@ -188,13 +200,14 @@ func checkContents(s *snapshotFiles) error {
 }
 
 // placed is where the put-back writes: the home's folders, always at their
-// places under data/.
-type placed struct{}
+// places under data/. aside is where the home's own folder goes, unchanged,
+// where its database is damaged (refuseLiveHome), as a container has it.
+type placed struct{ aside string }
 
 // placeSteps are the steps that settle where the put-back writes, once the
 // snapshot's compose file is in place.
 func (r *restorer) placeSteps() []func() error {
-	return []func() error{r.checkLayout, r.placeRestoredDatabase, r.refuseLiveMembers}
+	return []func() error{r.checkLayout, r.placeRestoredDatabase, r.refuseLiveHome}
 }
 
 // readRestoredConfig reads the configuration the snapshot's compose file and
@@ -320,13 +333,18 @@ var ownedWrites = []string{"DAC_OVERRIDE", "CHOWN", "FOWNER"}
 // writeOwned puts the snapshot's part f back in place of its folder, through
 // the stack: the folder removed whole, then the archive of the part extracted
 // with its folder in it, everything its user's alone, so a database comes back
-// with the -wal and -shm the part holds and none of another file's.
+// with the -wal and -shm the part holds and none of another file's. A home
+// whose database is damaged is moved aside whole, and nothing of it removed.
 func (r *restorer) writeOwned(f owned) error {
 	free := context.WithoutCancel(r.ctx)
 	run := func(stdin io.Reader, program string, args ...string) error {
 		return r.runStack(free, stackCall{stdin: stdin, writable: []string{placeRoot}, capabilities: ownedWrites}, program, args...)
 	}
-	if err := run(nil, "rm", "-rf", "--", f.folder); err != nil {
+	clear := []string{"rm", "-rf", "--", f.folder}
+	if r.aside != "" && f.part == homePart {
+		clear = []string{"mv", "-T", "--", f.folder, r.aside}
+	}
+	if err := run(nil, clear[0], clear[1:]...); err != nil {
 		return err
 	}
 	root, err := os.OpenRoot(r.snap.path(f.part))

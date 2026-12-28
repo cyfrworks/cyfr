@@ -1016,6 +1016,14 @@ func (p pullFailed) Error() string {
 	return "the image " + shortDigest(p.image) + " could not be pulled (" + p.words + "), and this computer does not have it"
 }
 
+// refused is whether the registry answered the pull, in Docker's words: it
+// holds no such image, or gives it to nobody who asks unnamed.
+func (p pullFailed) refused() bool {
+	return slices.ContainsFunc([]string{": not found", "manifest unknown", "does not exist", "access denied", ": denied", "unauthorized"}, func(said string) bool {
+		return strings.Contains(p.words, said)
+	})
+}
+
 // pullWarned is a change of how CYFR is reached going on past a pull that
 // failed (pullFailed), warned of: the change's own start then fails, and
 // the change answers that as it answers any start that fails. Any other
@@ -1147,6 +1155,7 @@ var upCmd = &cobra.Command{
 	GroupID:     "server",
 	Long:        upLong,
 	Example:     upExample,
+	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 		if ctx == nil {
@@ -1244,8 +1253,11 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 }
 
 // upWith is cyfr up's start of the project e opened; with withLink, as
-// cyfr up has it, a start with the link on then waits for the link and
-// prints it. The CYFR app's setup prints no link and waits for none. With
+// cyfr up has it, a start with the link on then prints the link: a first
+// start waits for it, and any later one looks for it a few seconds, since it
+// connects by itself. The CYFR app's setup prints no link and waits for none.
+// A first start that printed the setup link neither through the link nor at a
+// browser address prints it as it opens on this computer (setupHere). With
 // pull, under the lock and before anything starts, it pulls the images
 // the head starts and this machine lacks (warmPull), each said, which the
 // start would otherwise pull inside compose without a word; with every one
@@ -1320,7 +1332,11 @@ func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink, pu
 			if !errors.As(err, &failed) {
 				return err
 			}
-			return fmt.Errorf("CYFR did not start: %v. Check that this computer reaches the network, then %s", failed, again)
+			check := "Check that this computer reaches the network"
+			if failed.refused() {
+				check = "The registry answered, so this is not the network: check the image docker-compose.yml names"
+			}
+			return fmt.Errorf("CYFR did not start: %v. %s, then %s", failed, check, again)
 		}
 	}
 	// A home started on this machine alone runs, and its sentence is the
@@ -1362,15 +1378,17 @@ func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink, pu
 	}
 	fmt.Fprintln(out, "CYFR is running.")
 	// The link, read under the lock from the stack this started: a link
-	// that does not get ready within linkWait is said, never a failed
-	// start, and an interrupt ends the wait at once, the stack left as
-	// started. On a first start it is the next step.
+	// that does not get ready in its time is said, never a failed start,
+	// and an interrupt ends the wait at once, the stack left as started. On
+	// a first start it is the next step.
+	given := false
 	if withLink && head.Link() {
-		token := ""
+		token, wait, waits := "", linkGrace, io.Discard
 		if firstStart {
-			token = startedToken()
+			token, wait, waits = startedToken(), linkWait, out
 		}
-		l, err := readyLink(ctx, e, head, linkWait, out)
+		l, err := readyLink(ctx, e, head, wait, waits)
+		given = err == nil && token != ""
 		release()
 		fmt.Fprintln(out)
 		if token != "" {
@@ -1392,14 +1410,27 @@ func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink, pu
 	if words.Browser != "" {
 		where = append(where, "  Prism in a browser:     "+hyperlink(out, words.Browser+"/"))
 	}
+	opens := ""
 	if firstStart {
-		if next := setupNext(out, head, words, local); next != "" {
+		here := withLink && !given
+		next := setupNext(out, head, words, local && !here)
+		if next != "" {
 			where = append(where, next)
+		}
+		switch {
+		case !here:
+		case strings.Contains(next, "/setup#"):
+			where = append(where, setupLost)
+		default:
+			opens = setupHere(out, words)
 		}
 	}
 	if len(where) > 0 {
 		fmt.Fprintln(out)
 		fmt.Fprintln(out, strings.Join(where, "\n"))
+	}
+	if opens != "" {
+		fmt.Fprintln(out, "\n"+opens)
 	}
 	// Last, on a first start that has no other way in yet, the question of
 	// one, whose command takes the lock itself.
@@ -1445,8 +1476,12 @@ func setupNext(out io.Writer, head access.Head, words access.Words, private bool
 }
 
 // withBootFatal is a failed start with the refusal a boot of the stack
-// last logged (bootFatal).
+// last logged (bootFatal), which a start that failed on a database that does
+// not read says already.
 func withBootFatal(ctx context.Context, e stackEngine, head access.Head, startErr error) error {
+	if unreadIn(startErr) {
+		return startErr
+	}
 	if fatal := bootFatal(ctx, e, head); fatal != "" {
 		return fmt.Errorf("%w\n%s", startErr, fatal)
 	}
@@ -1587,6 +1622,7 @@ var downCmd = &cobra.Command{
 	GroupID:     "server",
 	Long:        "Stop the CYFR stack and remove its containers, keeping its networks. Every service of the project, the proxy of a tailnet or domain address included, whatever .env selects now, is checked stopped before it reports. It takes the stack's lock first, so it never runs inside another cyfr command's start or change, and finishes a change an interrupted command left. The stack is CYFR's folder's, started from its compose file and named after the folder, so a folder that holds no compose file is refused: nothing of a CYFR started elsewhere is stopped from it. Where CYFR's setup is not finished, it stops what that setup started, or says that nothing of CYFR runs, and that cyfr up finishes the setup.",
 	Example:     "  cyfr down",
+	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 		if ctx == nil {

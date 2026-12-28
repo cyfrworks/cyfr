@@ -3,7 +3,10 @@
 
 package access
 
-import "strings"
+import (
+	"cmp"
+	"strings"
+)
 
 // Words are what a person reads for a head, each shown as before → after
 // when a change is previewed. None names a compose term. Private is the
@@ -14,9 +17,38 @@ import "strings"
 // email a domain's certificates are asked for under, "" with none, and
 // said only when there is one. Hosted is where a hosting
 // machine's CYFRs are reached, with proxy and no browser address of the
-// machine's own: each at its own address, "" otherwise.
+// machine's own: each at its own address, "" otherwise. Certificate is what a
+// domain's public certificate needs of the ports, "" where the ports are the
+// ones it is asked for by.
 type Words struct {
-	Who, Private, Browser, Link, CertificateEmail, Ports, Forward, Hosted string
+	Who, Private, Browser, Link, CertificateEmail, Ports, Certificate, Forward, Hosted string
+}
+
+// The settings that name the ports a domain is served on, on this machine.
+const (
+	HTTPPortVar  = "CYFR_HTTP_PORT"
+	HTTPSPortVar = "CYFR_HTTPS_PORT"
+)
+
+// DomainPorts are the ports of this machine that Caddy serves a domain on, as
+// .env's values name them: 80 and 443 where they name none. One that names an
+// address too is its port.
+func DomainPorts(values map[string]string) (http, https string) {
+	port := func(name, usual string) string {
+		value := strings.TrimSpace(values[name])
+		return cmp.Or(value[strings.LastIndex(value, ":")+1:], usual)
+	}
+	return port(HTTPPortVar, "80"), port(HTTPSPortVar, "443")
+}
+
+// on is w for a domain served on the ports .env's values name (DomainPorts).
+func (w Words) on(values map[string]string) Words {
+	http, https := DomainPorts(values)
+	w.Ports = http + " and " + https
+	if http != "80" || https != "443" {
+		w.Certificate = "A public certificate is issued only where ports 80 and 443 of the domain's address reach ports " + w.Ports + " of this machine."
+	}
+	return w
 }
 
 // Describe is the words a head reads as, on a server whose private
@@ -36,7 +68,7 @@ func Describe(h Head, private string) Words {
 		w.Who = "your devices on Tailscale, and people you share this machine with"
 	case BrowserDomain:
 		w.Who = "anyone on the internet, who still has to sign in"
-		w.Ports = "80 and 443"
+		w = w.on(nil)
 	case BrowserProxy:
 		w.Who = "whoever your own proxy lets through, who still has to sign in"
 		w.Forward = "http://" + h.Publish
@@ -81,6 +113,9 @@ func (w Words) Sentences() []string {
 		lines = append(lines, "Certificate email: "+w.CertificateEmail)
 	}
 	lines = append(lines, "Ports opened on this machine: "+w.Ports)
+	if w.Certificate != "" {
+		lines = append(lines, w.Certificate)
+	}
 	if w.Forward != "" {
 		lines = append(lines, "Your proxy sends CYFR's requests to: "+w.Forward)
 	}

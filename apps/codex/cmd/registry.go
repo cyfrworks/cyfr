@@ -48,6 +48,7 @@ It asks the registry nothing: a token held here may have been revoked
 there, and a protected registry operation reports that when it is made.
 The registry half of ` + "`cyfr whoami`" + ` — use this form when you only
 want what this CYFR holds.`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
 		result, err := client.CallTool(cmd.Context(), ops.Registry, ops.RegistryWhoamiArgs{})

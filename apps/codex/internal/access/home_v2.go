@@ -101,7 +101,7 @@ const digestLabel = "run.cyfr.started-with"
 const (
 	InstanceVar  = "CYFR_INSTANCE_ID"
 	directoryVar = "CYFR_DIRECTORY_URL"
-	rootsVar     = "CYFR_CERTIFICATE_ROOTS"
+	RootsVar     = "CYFR_CERTIFICATE_ROOTS"
 	privateVar   = "CYFR_PRIVATE_EGRESS_TARGETS"
 	runtimeVar   = "CYFR_LOCUS_RUNTIME_ROOT"
 	buildsVar    = "CYFR_LOCUS_BUILDS_KEY"
@@ -118,10 +118,10 @@ const (
 // (checkSettings), so none is taken for one that holds.
 var settings = slices.Concat(headKeys(), []string{
 	"CYFR_TRUSTED_PROXY_HOPS", "CYFR_TRUSTED_PROXY_CIDRS",
-	InstanceVar, directoryVar, rootsVar, privateVar, runtimeVar, buildsVar, backendsVar,
+	InstanceVar, directoryVar, RootsVar, privateVar, runtimeVar, buildsVar, backendsVar,
 	link.KeyVar, link.PublicVar, link.SecretVar,
 	"CYFR_LOCUS_APPARMOR", "CYFR_LOCUS_KVM", "CYFR_LOCUS_TUN",
-	"CYFR_HTTP_PORT", "CYFR_HTTPS_PORT", "CYFR_RESTORE_INCOMPLETE",
+	HTTPPortVar, HTTPSPortVar, "CYFR_RESTORE_INCOMPLETE",
 })
 
 // Settings are the CYFR_* names a .env may assign.
@@ -336,7 +336,7 @@ func (e *Engine) home(h Head, c config) (home, error) {
 	if err != nil {
 		return home{}, err
 	}
-	roots, err := e.certificateRoots(values[rootsVar])
+	roots, err := e.certificateRoots(values[RootsVar])
 	if err != nil {
 		return home{}, err
 	}
@@ -391,17 +391,26 @@ func addressesOf(c config) (addresses, error) {
 // of, PEM, beside the public ones: whoever vouches for an account service or
 // a private host of the operator's own. None for an empty name.
 func (e *Engine) certificateRoots(name string) ([]string, error) {
-	if name = strings.TrimSpace(name); name == "" {
+	name = RootsFile(e.dir, map[string]string{RootsVar: name})
+	if name == "" {
 		return nil, nil
-	}
-	if !filepath.IsAbs(name) {
-		name = filepath.Join(e.dir, filepath.FromSlash(name))
 	}
 	data, err := os.ReadFile(name)
 	if err != nil {
-		return nil, fmt.Errorf("access: %s names a file that does not read (%w)", rootsVar, err)
+		return nil, fmt.Errorf("access: %s names a file that does not read (%w)", RootsVar, err)
 	}
 	return []string{string(data)}, nil
+}
+
+// RootsFile is the file of certificate authorities that the .env values of the
+// CYFR in dir name (CYFR_CERTIFICATE_ROOTS), by its path from the root of the
+// disk: one named otherwise lies in dir. "" where they name none.
+func RootsFile(dir string, values map[string]string) string {
+	name := strings.TrimSpace(values[RootsVar])
+	if name == "" || filepath.IsAbs(name) {
+		return name
+	}
+	return filepath.Join(dir, filepath.FromSlash(name))
 }
 
 // describeHome is the description of the home .env's values name, reached as
@@ -414,9 +423,9 @@ func describeHome(values map[string]string, h Head, at addresses, roots []string
 		}
 		return set(name), nil
 	}
-	id, err := need(InstanceVar, "the id that names this CYFR for good")
-	if err != nil {
-		return Description{}, err
+	id := set(InstanceVar)
+	if id == "" {
+		return Description{}, fmt.Errorf("access: .env sets no %s, the id that names this CYFR for good, and its database opens under no other. Nothing started. Put the line %s=<the id> back: the .env of each snapshot in backups/ has it, and data/home/home.json says it as home_id", InstanceVar, InstanceVar)
 	}
 	private, err := privateHosts(set(privateVar))
 	if err != nil {
@@ -641,17 +650,65 @@ func (e *Engine) MakeSetupLink(ctx context.Context) (Result, error) {
 // `admin`, of the home of the container it runs in.
 func Ask(what string) []string { return []string{"admin", what, "--description", HomeDescription} }
 
-// exitRefused is the status cyfrd ends with when it is not to be started
-// again until somebody acts: a description, a database or a bar it refuses.
-const exitRefused = 78
+// The statuses cyfrd ends with that a wait for it reads: exitRefused when it is
+// not to be started again until somebody acts (a description, a database or a
+// bar it refuses), exitFaulted when it failed, which the next start may not.
+const (
+	exitRefused = 78
+	exitFaulted = 70
+)
+
+// sameEnds is how many starts one after another end with the same fault before
+// a wait takes the next to end with it too.
+const sameEnds = 3
+
+// UnreadWords end what cyfrd says of a database whose bytes are none a release
+// wrote.
+const UnreadWords = "read what no release wrote"
+
+// DatabaseUnread begins the reason a start fails of a CYFR whose database does
+// not read, which no other start mends.
+const DatabaseUnread = "CYFR's database, data/home/home.db, is damaged"
+
+// SaysUnread is whether said, what cyfrd ended with, is that its database's
+// bytes are none a release wrote.
+func SaysUnread(said string) bool {
+	return strings.HasSuffix(strings.TrimRight(said, " \r\n"), UnreadWords)
+}
+
+// lastFault is what the container name of cyfrd ended with last, as its log
+// has it, without the program's name; "" where the log says nothing.
+func (e *Engine) lastFault(ctx context.Context, name string) string {
+	res, err := e.docker.Run(ctx, Call{Args: []string{"logs", "--tail", "20", name}, Deadline: probeDeadline})
+	if err != nil {
+		return ""
+	}
+	said := ""
+	for line := range strings.Lines(string(res.Stdout) + "\n" + string(res.Stderr)) {
+		if why, ok := strings.CutPrefix(strings.TrimSpace(line), cyfrService+": "); ok {
+			said = why
+		}
+	}
+	return said
+}
 
 // waitHealthy waits until cyfrd says it is open (`cyfrd admin roster`),
 // within limit, answering why it did not, or "". One that ends is started
 // again by Docker, and may open the next time; one that refuses its home
-// (exitRefused) never does, so it is stopped and the wait ends.
+// (exitRefused) never does, so it is stopped and the wait ends. So does the
+// wait for one that ends with the same fault each time it is started
+// (sameEnds): it is stopped where its database does not read, and left to
+// Docker otherwise.
 func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
 	end := e.now().Add(limit)
 	last := "it was not found"
+	var fault struct {
+		at, said string
+		times    int
+	}
+	stop := func(name string) {
+		_, _ = e.docker.Run(ctx, Call{Args: []string{"stop", name}, Deadline: StopDeadline})
+	}
 	for {
 		cs, err := e.observe(ctx)
 		if err != nil {
@@ -659,8 +716,9 @@ func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
 		} else if name, ok := containerOf(cs, cyfrService); ok {
 			res, err := e.docker.Run(ctx, Call{Args: []string{"inspect", "--format", "{{json .State}}", name}, Deadline: probeDeadline})
 			var st struct {
-				Status   string
-				ExitCode int
+				Status     string
+				ExitCode   int
+				FinishedAt string
 			}
 			switch {
 			case err != nil:
@@ -668,12 +726,28 @@ func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
 			case json.Unmarshal(res.Stdout, &st) != nil:
 				last = "docker inspect answered what is not its JSON"
 			case st.Status != "running" && st.ExitCode == exitRefused:
-				_, _ = e.docker.Run(ctx, Call{Args: []string{"stop", name}, Deadline: StopDeadline})
+				stop(name)
 				return cyfrService + " refused to open this CYFR, and was stopped"
 			case st.Status == "exited" || st.Status == "dead":
 				return fmt.Sprintf("%s exited with status %d before it was open", cyfrService, st.ExitCode)
 			case st.Status != "running":
 				last = fmt.Sprintf("it ended with status %d and is started again", st.ExitCode)
+				if st.ExitCode != exitFaulted || st.FinishedAt == fault.at {
+					break
+				}
+				said := e.lastFault(ctx, name)
+				if said == "" || said != fault.said {
+					fault.times = 0
+				}
+				fault.at, fault.said = st.FinishedAt, said
+				if fault.times++; said == "" || fault.times < sameEnds {
+					break
+				}
+				if SaysUnread(said) {
+					stop(name)
+					return fmt.Sprintf("%s (%s: %s), so it was stopped", DatabaseUnread, cyfrService, said)
+				}
+				return fmt.Sprintf("%s ends each time it is started with the same words, %q, and Docker goes on starting it", cyfrService, said)
 			default:
 				state, err := e.state(ctx, name)
 				if state == "open" {

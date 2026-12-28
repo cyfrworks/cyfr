@@ -146,15 +146,14 @@ func setupLink(address string, _ map[string]string) (link string, ok bool) {
 // where its start ended with failed: the link is told once, and the start that
 // follows makes none. A CYFR that started on this machine alone is set up on
 // this machine, at the address it answers at here, and never at the tailnet's,
-// where nothing answers yet. Whoever is at another computer, or has a CYFR that
-// does not run, is told how to make another.
+// where nothing answers yet. Whoever has a CYFR that does not run is told how
+// to make another.
 func sayUnusedSetup(out io.Writer, words access.Words, failed error) {
 	if setupMinted == "" {
 		return
 	}
-	if local := (startedLocally{}); errors.As(failed, &local) && !machine.remote() {
-		link, _ := setupLink(words.Private, nil)
-		fmt.Fprintln(out, "\nOpen "+hyperlink(out, link)+" on this computer to set up its first person.")
+	if local := (startedLocally{}); errors.As(failed, &local) {
+		fmt.Fprintln(out, "\n"+setupHere(out, words))
 		return
 	}
 	fmt.Fprintln(out, "\nNo one is set up on this CYFR yet. Once it runs and you can reach it, `"+setupLinkAgain+"` makes its setup link.")

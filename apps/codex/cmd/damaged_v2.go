@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//go:build cyfr_v2
+
+package cmd
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/cyfr/codex/internal/access"
+)
+
+func init() {
+	restoreCmd.Flags().BoolVar(&restoreForce, "force", false, "Where CYFR's database is damaged, go on though it cannot be read from it whether another server has it open. No other refusal gives way to it")
+}
+
+// The statuses cyfrd ends with that a restore reads (contracts/vectors/host_control.json).
+const (
+	exitFaulted = 70
+	exitHeld    = 75
+)
+
+// checkExpr has cyfrd find a home whole, with nobody serving it: it takes the
+// home's lock before it reads anything, so it says that somebody has the home
+// whether or not the database reads.
+const checkExpr = "check"
+
+// homeCheckTimeout bounds a check of the home, which reads all of it.
+const homeCheckTimeout = time.Hour
+
+// unreadIn is whether err is of a database that does not read, as cyfrd says it
+// or a start does.
+func unreadIn(err error) bool {
+	return strings.Contains(err.Error(), access.UnreadWords) || strings.Contains(err.Error(), access.DatabaseUnread)
+}
+
+// askHome asks cyfrd what offline, in a container that ends with the call, and
+// answers the status it ended with and what it ended with last. Its error is a
+// call that did not come to an end.
+func (u *updater) askHome(ctx context.Context, what string) (status int, said string, err error) {
+	name := schemaContainerName()
+	args := []string{"run", "--rm", "--no-deps", "-T", "--name", name}
+	for _, setting := range u.offlineEnv {
+		args = append(args, "-e", setting)
+	}
+	full, err := u.composeArgs(ctx, append(args, offlineCommand(what)...)...)
+	if err != nil {
+		return 0, "", err
+	}
+	res, err := u.engine.Docker().Run(ctx, access.Call{Args: full, Deadline: callDeadline(ctx), RemoveOnEnd: name})
+	if ctx.Err() != nil {
+		return 0, "", ctx.Err()
+	}
+	if err != nil && res.ExitCode == 0 {
+		return 0, "", u.redactor().Err(err)
+	}
+	return res.ExitCode, raisedMessage(res.Stderr, res.Stdout), nil
+}
+
+// checkHome has the home that the restore replaces checked, with the stack
+// stopped, and answers what of its database does not read, "" where it is whole
+// or cyfrd says something else of it: who has it open is asked after
+// (refuseLiveMembers). A home that another process has is refused, whatever
+// else is so.
+func (r *restorer) checkHome() (damage string, err error) {
+	fmt.Fprintln(r.out, "Checking the database that is there...")
+	ctx, cancel := context.WithTimeout(r.ctx, homeCheckTimeout)
+	defer cancel()
+	for deadline := time.Now().Add(liveSlotsWindow); ; time.Sleep(liveSlotsPoll) {
+		status, said, err := r.askHome(ctx, checkExpr)
+		switch {
+		case err != nil && r.ctx.Err() != nil:
+			return "", errors.New("cyfr restore was interrupted")
+		case err != nil:
+			return "", nil
+		case status == exitFaulted && access.SaysUnread(said):
+			return said, nil
+		case status != exitHeld:
+			return "", nil
+		case !time.Now().Add(liveSlotsPoll).Before(deadline):
+			return "", fmt.Errorf("Another process still has CYFR's database %s after the stop (cyfrd: %s), and nothing is put back under it. Stop it where it runs, then run 'cyfr restore %s' again", liveSlotsWindow, said, r.snap.dir)
+		}
+	}
+}
+
+// refuseLiveHome is refuseLiveMembers for a home whose database may not read.
+// One that is damaged is set aside and not written over (writeOwned). Where it
+// does not even say who has it open, the restore goes on only for whoever takes
+// that on themselves (acceptUnread), but for one that this same restore cut
+// short may have left so, or another's, which refuseLiveMembers answers.
+func (r *restorer) refuseLiveHome() error {
+	if !r.sqliteLive {
+		return r.refuseLiveMembers()
+	}
+	damage, err := r.checkHome()
+	if err != nil {
+		return err
+	}
+	if damage == "" {
+		return r.refuseLiveMembers()
+	}
+	r.aside = access.HomeFolder + ".damaged-" + updateNow().UTC().Format("20060102T150405Z")
+	if r.barredBy != "" {
+		return r.refuseLiveMembers()
+	}
+	ctx, cancel := r.detached(composeRunTimeout)
+	defer cancel()
+	status, said, err := r.askHome(ctx, liveSlotsExpr)
+	if err != nil || status != exitFaulted || !access.SaysUnread(said) {
+		return r.refuseLiveMembers()
+	}
+	return r.acceptUnread(damage)
+}
+
+// acceptUnread has a person at a terminal, or --force, take it on themselves
+// that no other server has the home whose database is damaged as damage says.
+func (r *restorer) acceptUnread(damage string) error {
+	fmt.Fprintf(r.out, `CYFR's database, %s, is damaged (cyfrd: %s).
+It says who has it open, and that cannot be read from it now. CYFR is stopped, and no other process on this machine has it. A server on another machine that shares this folder would not be seen, and would write over what is put back.
+The damaged files are not deleted: they are moved to %s.
+`, databaseFile, damage, r.asideSaid())
+	if r.force {
+		fmt.Fprintln(r.out, "Going on, as --force says.")
+		return nil
+	}
+	if !personAtTerminal() {
+		return errors.New("Whether another server has the damaged database cannot be told, and there is no terminal to ask at. Where none has, run it again with --force")
+	}
+	typed, err := ask(r.ctx, bufio.NewReader(askInput), r.errOut, "Go on, though it cannot be told whether another server has it? (yes/no)", "no")
+	if err != nil {
+		return errors.New("cyfr restore was interrupted")
+	}
+	if typed = strings.ToLower(typed); typed != "yes" && typed != "y" {
+		return errors.New("Whether another server has the damaged database cannot be told, and the restore was not to go on without that")
+	}
+	return nil
+}
+
+// asideSaid is where the damaged home is set aside, by its path in CYFR's
+// folder.
+func (r *restorer) asideSaid() string { return "data/" + path.Base(r.aside) }
+
+// saySetAside says where the damaged files are, once the restore is through.
+func (r *restorer) saySetAside() {
+	if r.aside == "" {
+		return
+	}
+	fmt.Fprintf(r.out, "The damaged database, and all that was beside it, is in %s. Once you need it no more, remove it with:\n  %s\n", r.asideSaid(), removal(r.asideSaid(), true))
+}
+
+// startsAgain is what a person does after a restore that put nothing back.
+func (r *restorer) startsAgain() string {
+	if r.barredBy != "" {
+		return "CYFR stays barred from starting until 'cyfr restore " + r.barredBy + "' has put its snapshot back"
+	}
+	if r.aside != "" {
+		return "CYFR does not start on its damaged database: run 'cyfr restore " + r.snap.dir + "' again to put the snapshot back"
+	}
+	return "Start the stack again with 'cyfr up'"
+}
+
+// databaseUnread is whether the CYFR in the working directory is stopped, or is
+// started over and over, on a database that does not read, as its container's
+// log has it. Nothing is asked of one that runs, or that has no container.
+func databaseUnread(ctx context.Context, e stackEngine) bool {
+	st, err := e.Status(ctx)
+	if err != nil {
+		return false
+	}
+	for _, c := range st.Containers {
+		if c.Service != access.CyfrService || c.State == "running" {
+			continue
+		}
+		res, err := e.Docker().Run(ctx, access.Call{Args: []string{"logs", "--tail", "20", c.Name}, Deadline: composeRunTimeout})
+		return err == nil && access.SaysUnread(raisedMessage(res.Stderr, res.Stdout))
+	}
+	return false
+}

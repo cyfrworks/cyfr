@@ -46,6 +46,7 @@ var programsListCmd = &cobra.Command{
 	Aliases: []string{"ls"},
 	Short:   "List the programs",
 	Example: "  cyfr programs list",
+	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		result, err := newClient().CallTool(cmd.Context(), ops.Programs, ops.ProgramsListArgs{})
 		if err != nil {

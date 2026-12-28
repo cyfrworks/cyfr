@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -196,7 +197,7 @@ func runLinkShow(ctx context.Context, out io.Writer) error {
 	}
 	l, err := readyLink(ctx, e, head, 0, io.Discard)
 	if err != nil {
-		return fmt.Errorf("The link for the CYFR app is not ready yet (%v). Run `cyfr access link show` again in a minute; `cyfr up` starts CYFR if it is stopped.", err)
+		return fmt.Errorf("The link for the CYFR app is not ready yet (%v). Run `cyfr access link show` again in a minute; `cyfr up` starts CYFR if it is stopped, and `cyfr access link off` turns the link off.", err)
 	}
 	sayLink(out, l, nil, setupTokenFor(ctx, e, head))
 	return nil
@@ -328,13 +329,15 @@ func stackRuns(ctx context.Context, e stackEngine, services ...string) bool {
 	})
 }
 
-// linkWait bounds how long a start waits for the link service to serve
-// and for the server's endpoint to hold its link (readyLink), the minute
-// its line says; linkPoll is how often it looks again. Variables so a test
-// waits less.
+// linkWait bounds how long a first start and a change of the link wait for
+// the link service to serve and for the server's endpoint to hold its link
+// (readyLink), the minute its line says; linkGrace is how long any other
+// start looks for it, which one that connects as it should takes; linkPoll is
+// how often each looks again. Variables so a test waits less.
 var (
-	linkWait = time.Minute
-	linkPoll = 2 * time.Second
+	linkWait  = time.Minute
+	linkGrace = 5 * time.Second
+	linkPoll  = 2 * time.Second
 )
 
 // lasting is a reason the link is not ready that no wait mends: an answer
@@ -346,7 +349,8 @@ func (l lasting) Unwrap() error { return l.error }
 // readyLink is the link the endpoint of the CYFR at head holds
 // (endpointLink), read under e's lock, so from the stack the command
 // started. It looks again every linkPoll until wait has passed or ctx
-// ends, once with no wait, and its error says why there is no link yet.
+// ends, once with no wait, and its error says why there is no link yet, the
+// link service's own last words among it (linkSays).
 // Before it first waits it says so on out, what for and how long, and at
 // a terminal erases that line once the link is ready, when it no longer
 // says anything true; an end of ctx, as Ctrl-C ends it, ends the wait at
@@ -365,7 +369,15 @@ func readyLink(ctx context.Context, e stackEngine, head access.Head, wait time.D
 		if ctx.Err() != nil {
 			return link.Link{}, errWaitStopped
 		}
-		if errors.As(err, new(lasting)) || time.Now().Add(linkPoll).After(until) {
+		if errors.As(err, new(lasting)) {
+			return link.Link{}, err
+		}
+		if time.Now().Add(linkPoll).After(until) {
+			if st, unread := e.Status(ctx); unread == nil {
+				if said := linkSays(ctx, e, st.Containers); said != "" {
+					err = fmt.Errorf("%w; the link service last said: %s", err, said)
+				}
+			}
 			return link.Link{}, err
 		}
 		if said == "" {
@@ -384,6 +396,41 @@ func readyLink(ctx context.Context, e stackEngine, head access.Head, wait time.D
 		}
 	}
 }
+
+// linkLogLine is a line the link service logs, with what it says after its name
+// and the time.
+var linkLogLine = regexp.MustCompile(`(?m)^cyfr-link: \d{4}/\d\d/\d\d \d\d:\d\d:\d\d (.+?)\s*$`)
+
+// linkServes are what the link service says once it serves.
+var linkServes = []string{"serving tunnel port ", "the control channel is open"}
+
+// linkSays is why the link service among containers serves no link, by the
+// last line of its log, which Docker keeps through its restarts: "" for one
+// that serves, for none there, and where Docker does not say.
+func linkSays(ctx context.Context, e stackEngine, containers []access.Container) string {
+	at := slices.IndexFunc(containers, func(c access.Container) bool { return c.Service == linkService })
+	if at < 0 {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, linkLogTimeout)
+	defer cancel()
+	res, err := e.Docker().Run(ctx, access.Call{Args: []string{"logs", "--tail", "20", containers[at].Name}, Deadline: linkLogTimeout})
+	if err != nil || res.ExitCode != 0 {
+		return ""
+	}
+	lines := linkLogLine.FindAllStringSubmatch(string(res.Stdout)+"\n"+string(res.Stderr), -1)
+	if len(lines) == 0 {
+		return ""
+	}
+	last := lines[len(lines)-1][1]
+	if slices.ContainsFunc(linkServes, func(serves string) bool { return strings.HasPrefix(last, serves) }) {
+		return ""
+	}
+	return e.Redactor().Text(last)
+}
+
+// linkLogTimeout bounds the read of the link service's log.
+const linkLogTimeout = 10 * time.Second
 
 // erased is what erases line, printed last on out with its newline, from
 // out's terminal: the cursor up the rows the line took at the terminal's
@@ -468,10 +515,10 @@ func setupToken() string {
 // of a CYFR no one is set up on, its setup link, the link with
 // /setup#<token>, which is what a person scans or pastes to set it up;
 // otherwise the link. With err it says the link is not ready yet, why,
-// and where it is printed later.
+// that it connects by itself, where it is printed later and what turns it off.
 func sayLink(out io.Writer, l link.Link, err error, token string) {
 	if err != nil {
-		fmt.Fprintf(out, "The link for the CYFR app is not ready yet (%v); `cyfr access link show` prints it once it is.\n", err)
+		fmt.Fprintf(out, "The link for the CYFR app is not ready yet (%v). It goes on connecting by itself: `cyfr access link show` prints it once it is ready, and `cyfr access link off` turns it off.\n", err)
 		return
 	}
 	terminal := askTerminal()

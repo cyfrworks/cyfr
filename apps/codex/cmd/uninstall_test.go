@@ -1156,3 +1156,84 @@ func TestUninstallQuotesAPathForPowerShell(t *testing.T) {
 		}
 	}
 }
+
+// Where CYFR's folder holds no CYFR, or is not there, cyfr uninstall says so and
+// takes this program off with what came with it: Docker is asked nothing, and
+// nothing of the folder changes.
+func TestUninstallTakesTheProgramOffWithNoCYFR(t *testing.T) {
+	for name, there := range map[string]bool{"no folder": false, "a folder with nothing of CYFR's": true} {
+		t.Run(name, func(t *testing.T) {
+			s := newUninstallScenario(t)
+			folder := filepath.Join(t.TempDir(), "cyfr")
+			t.Setenv(folderVar, folder)
+			if there {
+				s.write(filepath.Join(folder, "note.txt"), "the person's")
+			}
+			openRealEngine(s.docker)
+			t.Cleanup(func() { _ = uninstallCmd.Flags().Set("yes", "false") })
+			out, err := runCommand(t, t.Context(), "uninstall", "--yes")
+			if err != nil {
+				t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
+			}
+			for _, says := range []string{
+				"No CYFR is set up in the folder " + folder + ", so there is no stack to stop.\ncyfr uninstall removes:\n  this program, " + s.self + ", and its link " + s.link + "\n",
+				"Removed the link " + s.link + ".\n", "Removed this program.\n",
+				"Done. Left as they were:\n  Docker, and a CYFR set up in another folder than " + folder + "\n",
+			} {
+				if !strings.Contains(out, says) {
+					t.Errorf("cyfr uninstall does not say %q:\n%s", says, out)
+				}
+			}
+			for _, untrue := range []string{"the stack's", "CYFR's data among them", "cyfr up"} {
+				if strings.Contains(out, untrue) {
+					t.Errorf("cyfr uninstall says %q of no CYFR:\n%s", untrue, out)
+				}
+			}
+			if exists(s.self) || exists(s.link) {
+				t.Error("the program or its link is still there")
+			}
+			if len(s.docker.calls) != 0 {
+				t.Errorf("Docker was asked %q", s.docker.calls)
+			}
+			if exists(folder) != there || there && !exists(filepath.Join(folder, "note.txt")) {
+				t.Error("the folder is not as it was")
+			}
+		})
+	}
+}
+
+// Unconfirmed, it removes nothing with no CYFR either, and a program that is not
+// cyfr's to remove leaves nothing to ask about.
+func TestUninstallWithNoCYFRAsksToo(t *testing.T) {
+	s := newUninstallScenario(t)
+	folder := filepath.Join(t.TempDir(), "cyfr")
+	t.Setenv(folderVar, folder)
+	openRealEngine(s.docker)
+	if _, err := runCommand(t, t.Context(), "uninstall"); err == nil || !strings.HasPrefix(err.Error(), "Nothing was removed: there is no terminal") {
+		t.Errorf("cyfr uninstall with nobody to ask answered %v", err)
+	}
+	askTerminal = func() bool { return true }
+	askInput = strings.NewReader("no\n")
+	if out, err := runCommand(t, t.Context(), "uninstall"); err != nil || !strings.HasSuffix(out, "Nothing was removed.\n") {
+		t.Errorf("cyfr uninstall declined answered %v\n%s", err, out)
+	}
+	if !exists(s.self) || !exists(s.link) || len(s.root) != 0 {
+		t.Error("something was removed")
+	}
+	caskInstalled = func() bool { return true }
+	if err := os.Remove(filepath.Join(s.home, ".cyfr", "version-check.json")); err != nil {
+		t.Fatal(err)
+	}
+	askInput = noInput{t}
+	if out, err := runCommand(t, t.Context(), "uninstall"); err != nil || !strings.Contains(out, "cyfr uninstall finds nothing here to remove.\n") || !strings.Contains(out, "'brew uninstall --cask cyfr'") {
+		t.Errorf("cyfr uninstall of Homebrew's program answered %v\n%s", err, out)
+	}
+}
+
+// What the uninstall says it leaves is what a first run lays down: guides where
+// the release has them alone.
+func TestUninstallNamesTheFilesThereAre(t *testing.T) {
+	if got, want := strings.Contains(uninstallCmd.Long, "the guides"), len(scaffold.Guides) > 0; got != want {
+		t.Errorf("cyfr uninstall --help names the guides: %v, and the release lays them down: %v", got, want)
+	}
+}

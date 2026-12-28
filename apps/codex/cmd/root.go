@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -35,6 +34,8 @@ var rootCmd = &cobra.Command{
 	// cobra so a prompt abort (prompt.ErrAborted) can exit 130 silently.
 	SilenceUsage:  true,
 	SilenceErrors: true,
+	// wordRefused names the command a word that is none was meant for.
+	DisableSuggestions: true,
 	// A command that acts on CYFR's folder enters it first (enterFolder),
 	// and one a hosting machine has no use for is refused there
 	// (refuseOnHosting).
@@ -78,6 +79,7 @@ func init() {
 
 	rootCmd.Version = version.Version
 	rootCmd.SetUsageFunc(customUsage)
+	rootCmd.SetFlagErrorFunc(flagRefused)
 }
 
 // The exit statuses of a cyfr process, apart from the watchdog's
@@ -167,7 +169,8 @@ func Run(ctx context.Context) int {
 // to an exit code.
 func Execute(ctx context.Context) error {
 	refuseUnknownSubcommands.Do(func() { refuseUnknown(rootCmd) })
-	err := rootCmd.ExecuteContext(ctx)
+	c, err := rootCmd.ExecuteContextC(ctx)
+	err = wordRefused(c, err)
 	if i := (interruption{}); errors.As(err, &i) {
 		fmt.Fprintln(os.Stderr, i)
 	}
@@ -190,15 +193,8 @@ var personAtTerminal = func() bool {
 		term.IsTerminal(int(os.Stdin.Fd()))
 }
 
-// sayError prints err as the command's final line, and after it the one line
-// SilenceErrors swallows beyond the error itself: cobra's help pointer after
-// an unrecognized command.
-func sayError(err error) {
-	fmt.Fprintln(os.Stderr, "Error:", err)
-	if strings.HasPrefix(err.Error(), "unknown command ") {
-		fmt.Fprintf(os.Stderr, "Run '%s --help' for usage.\n", rootCmd.CommandPath())
-	}
-}
+// sayError prints err as the command's final line.
+func sayError(err error) { fmt.Fprintln(os.Stderr, "Error:", err) }
 
 // str is value as text, "" for none.
 func str(value any) string {

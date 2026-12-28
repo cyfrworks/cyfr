@@ -25,7 +25,7 @@ const redactMin = 4
 // redactor is the engine's last pass over what leaves it: every error,
 // receipt, status and log line, and every receipt and journal it writes,
 // has each occurrence of each value .env assigns to a name that is not a
-// head key replaced by <redacted>: the value as written, quotes and all,
+// head key, nor one of plainSettings, replaced by <redacted>: the value as written, quotes and all,
 // as compose reads it, and each line of either, whatever is
 // redactMin characters or longer. A value is read leniently: a line
 // compose cannot read still gives its right-hand side and its words. The
@@ -78,6 +78,11 @@ func publishedNames(dir string) []string {
 // services, the modes, the settings the boot reads by name.
 var engineWords = slices.Concat([]string{cyfrService, serveService, BrowserNone, BrowserTailnet, BrowserDomain, BrowserProxy, "localhost", redactedText}, readKeys)
 
+// plainSettings are the settings of .env beside the head's that say where a
+// file is or which port is opened, and keep nothing secret: a sentence about
+// a file that is not there, or a port that is taken, names it.
+var plainSettings = []string{"CYFR_CERTIFICATE_ROOTS", "CYFR_RESTORE_INCOMPLETE", HTTPPortVar, HTTPSPortVar, "CYFR_LOCUS_KVM", "CYFR_LOCUS_TUN"}
+
 // redactorFor is the redactor of the .env text data, keeping names.
 func redactorFor(data []byte, names []string) *redactor {
 	r := &redactor{keep: slices.Concat(engineWords, names)}
@@ -113,6 +118,9 @@ func redactorFor(data []byte, names []string) *redactor {
 	})
 	d, _ := parseDotenv(data, composeEnv)
 	for _, st := range stmts {
+		if slices.Contains(plainSettings, st.key) {
+			continue
+		}
 		to := &r.secrets
 		if head[st.key] {
 			to = &r.keep

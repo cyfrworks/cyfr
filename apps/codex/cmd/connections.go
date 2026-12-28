@@ -43,6 +43,7 @@ var connectionsListCmd = &cobra.Command{
 	Aliases: []string{"ls"},
 	Short:   "List the connections",
 	Example: "  cyfr connections list",
+	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		result, err := newClient().CallTool(cmd.Context(), ops.Connections, ops.ConnectionsListArgs{})
 		if err != nil {
