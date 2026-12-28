@@ -22,8 +22,8 @@
 //! JSON reader needs at its deepest (`cyfr_runner::wire`), and so does each
 //! worker.
 
-// The binary uses unsafe code to adopt its descriptors and to terminate
-// the process once it has served its last message. The library forbids it.
+// The one place this crate takes up unsafe code: adopting the two
+// descriptors the keeper hands over (`adopt`). The library forbids it.
 #![deny(unsafe_code)]
 
 use std::os::fd::{FromRawFd as _, OwnedFd};
@@ -168,15 +168,12 @@ fn run(
             }
         }
     });
-    // A blocking stdin read may never finish. A background runtime
-    // shutdown detaches workers as they exit, which can race in glibc.
-    // End all threads together once the service loop has finished.
-    // SAFETY: terminal control messages have been flushed and the runner
-    // has no further cleanup that must run before the process exits.
-    #[allow(unsafe_code)]
-    unsafe {
-        libc::_exit(i32::from(status))
-    }
+    // A blocking stdin read may never finish. `shutdown_background()`
+    // calls `pthread_detach` on exiting workers, which can race on glibc
+    // 2.39 and 2.41 (BZ #19951). Forgetting the runtime skips detach and
+    // lets the process exit immediately with its status.
+    std::mem::forget(runtime);
+    status
 }
 
 fn nonblocking(stream: UnixStream) -> Option<tokio::net::UnixStream> {
