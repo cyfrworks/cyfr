@@ -211,6 +211,15 @@ export async function stack({ kept = false } = {}) {
       start("edge", `0:${cyfrd}`, [...own(3), ...low, "--network-alias", "home.test", ...given("proof", "tls"), ...volume("run-home", "/run/home")], "node", "/proof/edge.mjs", "/tls", "/run/home/http.sock"),
     ]);
 
+    /** What `works` comes to while a part stands still. */
+    const still = async (role, works) => {
+      await docker("pause", `${name}-${role}`);
+      try {
+        return await works();
+      } finally {
+        await docker("unpause", `${name}-${role}`);
+      }
+    };
     const steer = async (path, body = {}) => (await fetch(`http://${world}:8080${path}`, { method: "POST", body: JSON.stringify(body) })).json();
     const whole = {
       name,
@@ -247,16 +256,15 @@ export async function stack({ kept = false } = {}) {
       },
       /** What of `wanted` the first process of a part holds in its memory, all of it read while it stands still. */
       async memory(role, wanted) {
-        await docker("pause", `${name}-${role}`);
-        try {
-          const look = ["run", "--rm", "-i", "--pid", `container:${name}-${role}`, "--privileged", "--user", 0, ...given("proof"), IMAGE, "node", "/proof/scan.mjs", 1];
-          return JSON.parse(await text(run("docker", look, { input: written(wanted) })));
-        } finally {
-          await docker("unpause", `${name}-${role}`);
-        }
+        const look = ["run", "--rm", "-i", "--pid", `container:${name}-${role}`, "--privileged", "--user", 0, ...given("proof"), IMAGE, "node", "/proof/scan.mjs", 1];
+        return JSON.parse(await text(still(role, () => run("docker", look, { input: written(wanted) }))));
       },
-      /** Every file of the home's folder, one after another. */
-      folder: async () => (await docker("run", "--rm", ...volume("home", "/v:ro"), IMAGE, "tar", "-C", "/v", "-cf", "-", ".")).stdout,
+      /** Every file of the home's folder, one after another, all of them read while the home stands still or has ended: a log that is written to as it is read is not read whole. */
+      async folder() {
+        const reads = () => docker("run", "--rm", ...volume("home", "/v:ro"), IMAGE, "tar", "-C", "/v", "-cf", "-", ".");
+        const running = await text(docker("inspect", "-f", "{{.State.Running}}", `${name}-cyfrd`));
+        return (await (running === "true" ? still("cyfrd", reads) : reads())).stdout;
+      },
       /** Asks the home to end, and answers what it ended with. */
       async stop() {
         await docker("kill", "--signal", "TERM", `${name}-cyfrd`);
