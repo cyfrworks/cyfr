@@ -418,6 +418,179 @@ func TestAFileIsPutInItsPlaceWhole(t *testing.T) {
 	must(t, open(t, path).Add(home(1)))
 }
 
+func TestSQLiteCannotWriteToThePlaceholderBeforePublication(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hostd.db")
+	empty, err := holds(path)
+	must(t, err)
+	s := &Store{file: empty}
+	t.Cleanup(func() { lets(s.file) })
+	fresh, err := fits(empty)
+	if !fresh || err != nil {
+		t.Fatalf("empty file answered %v, %v", fresh, err)
+	}
+
+	// A separate SQLite process tries to commit after the layout check,
+	// while the placeholder is still the file at path.
+	if said, err := asAnother("write", path); err == nil || !strings.Contains(string(said), "SQLITE_BUSY") {
+		t.Fatalf("the SQLite writer was not locked out: %v, %s", err, said)
+	}
+	about, err := os.Stat(path)
+	must(t, err)
+	if about.Size() != 0 {
+		t.Fatalf("the writer left %d bytes in the placeholder", about.Size())
+	}
+	must(t, s.makes())
+	if err := isStill(empty, path); !errors.Is(err, os.ErrClosed) {
+		t.Errorf("the old descriptor remains open: %v", err)
+	}
+	must(t, lets(s.file))
+	must(t, open(t, path).Add(home(1)))
+}
+
+func TestThePlaceholderIsCheckedAgainBeforePublication(t *testing.T) {
+	for name, change := range map[string]func(*testing.T, string){
+		"bytes arrived": func(t *testing.T, path string) { writes(t, path, "what was written") },
+		"another name":  func(t *testing.T, path string) { must(t, os.Link(path, path+".link")) },
+		"a journal":     func(t *testing.T, path string) { writes(t, path+"-journal", "what was written") },
+		"another file": func(t *testing.T, path string) {
+			must(t, os.Rename(path, path+".before"))
+			writes(t, path, "")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "hostd.db")
+			empty, err := holds(path)
+			must(t, err)
+			s := &Store{file: empty}
+			defer func() { lets(s.file) }()
+			fresh, err := fits(empty)
+			if !fresh || err != nil {
+				t.Fatalf("empty file answered %v, %v", fresh, err)
+			}
+			change(t, path)
+			before := folder(t, path)
+			if err := s.makes(); err == nil {
+				t.Fatal("the changed placeholder was replaced")
+			}
+			if got := folder(t, path); !reflect.DeepEqual(got, before) {
+				t.Errorf("the refused publication changed the files: %v", slices.Sorted(maps.Keys(got)))
+			}
+		})
+	}
+}
+
+func TestASidecarLinkedToAnOpenStoreKeepsItsLock(t *testing.T) {
+	live := filepath.Join(t.TempDir(), "live.db")
+	s := open(t, live)
+	must(t, s.Add(home(1)))
+	for _, name := range beside {
+		t.Run(name, func(t *testing.T) {
+			path := left(t, func(db *sql.DB) { does(t, db, "CREATE TABLE old (value TEXT)", "PRAGMA user_version = 3") })
+			must(t, os.Link(live, path+name))
+			if refused, err := New(path); !errors.Is(err, ErrLocked) {
+				if refused != nil {
+					refused.Close()
+				}
+				t.Errorf("the sidecar was not refused as locked: %v", err)
+			}
+			if said, err := asAnother("begin", live); err == nil || !strings.Contains(string(said), "SQLITE_BUSY") {
+				t.Fatalf("the open store lost its SQLite lock: %v, %s", err, said)
+			}
+		})
+	}
+}
+
+func TestAnEmptyFileWithTwoNamesIsRefused(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hostd.db")
+	writes(t, path, "")
+	other := path + ".link"
+	must(t, os.Link(path, other))
+	if s, err := New(path); err == nil {
+		s.Close()
+		t.Fatal("the empty linked file was opened")
+	}
+	first, err := os.Stat(path)
+	must(t, err)
+	second, err := os.Stat(other)
+	must(t, err)
+	if first.Size() != 0 || !os.SameFile(first, second) {
+		t.Fatal("the two names no longer lead to the same empty file")
+	}
+}
+
+func TestANonRegularDatabaseOrSidecarIsRefusedUntouched(t *testing.T) {
+	for _, c := range []struct {
+		name, suffix string
+		existing     bool
+	}{
+		{"database", "", false},
+		{"wal of an existing database", "-wal", true},
+		{"journal of an existing database", "-journal", true},
+		{"wal without a database", "-wal", false},
+		{"journal without a database", "-journal", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var path string
+			if c.existing {
+				path = left(t, func(db *sql.DB) { does(t, db, schema) })
+			} else {
+				path = filepath.Join(t.TempDir(), "hostd.db")
+			}
+			fifo := path + c.suffix
+			must(t, syscall.Mkfifo(fifo, 0o600))
+			before, err := os.Lstat(fifo)
+			must(t, err)
+			if said, err := asAnother("open", path); err == nil || !strings.Contains(string(said), "not a regular file") {
+				t.Fatalf("the FIFO was not promptly refused: %v, %s", err, said)
+			}
+			after, err := os.Lstat(fifo)
+			must(t, err)
+			if !os.SameFile(before, after) || after.Mode()&os.ModeNamedPipe == 0 {
+				t.Fatal("the FIFO was replaced")
+			}
+			if c.suffix != "" && !c.existing {
+				if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("a database was made beside the FIFO: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestADanglingLinkWithAnOrphanedSidecarCreatesNothing(t *testing.T) {
+	for _, name := range beside {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			target := filepath.Join(dir, "target", "hostd.db")
+			must(t, os.Mkdir(filepath.Dir(target), 0o700))
+			writes(t, target+name, "part of the database")
+			path := filepath.Join(dir, "link")
+			must(t, os.Symlink("hop", path))
+			must(t, os.Symlink("target/hostd.db", filepath.Join(dir, "hop")))
+			before := folder(t, target)
+			if s, err := New(path); !errors.Is(err, errGone) {
+				if s != nil {
+					s.Close()
+				}
+				t.Errorf("the orphaned sidecar was not refused: %v", err)
+			}
+			if got := folder(t, target); !reflect.DeepEqual(got, before) {
+				t.Errorf("the target's directory changed: %v", slices.Sorted(maps.Keys(got)))
+			}
+		})
+	}
+}
+
+func TestALoopOfLinksIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "link")
+	must(t, os.Symlink("hop", path))
+	must(t, os.Symlink("link", filepath.Join(dir, "hop")))
+	if _, err := New(path); !errors.Is(err, syscall.ELOOP) {
+		t.Errorf("the symlink loop was not refused: %v", err)
+	}
+}
+
 // Another that comes while one is being opened opens nothing of it before that
 // is over: whatever it closed would take the lock from the first.
 func TestAFileIsOpenedByOneAtATime(t *testing.T) {

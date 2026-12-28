@@ -4,6 +4,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -13,15 +14,22 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The test's own program opens the file at its one argument, as a second
 // cyfr-hostd would, or begins to write in it as whoever has SQLite would.
 func TestMain(m *testing.M) {
-	if len(os.Args) == 3 && os.Args[1] == "begin" {
+	if len(os.Args) == 3 && (os.Args[1] == "begin" || os.Args[1] == "write") {
 		db, err := sql.Open("sqlite", os.Args[2]+"?_txlock=immediate")
 		if err == nil {
-			_, err = db.Begin()
+			var tx *sql.Tx
+			tx, err = db.Begin()
+			if err == nil && os.Args[1] == "write" {
+				if _, err = tx.Exec("CREATE TABLE old (value TEXT); INSERT INTO old VALUES ('kept'); PRAGMA user_version = 3"); err == nil {
+					err = tx.Commit()
+				}
+			}
 		}
 		if err != nil {
 			fmt.Println(err)
@@ -46,7 +54,9 @@ func asAnother(does, path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	another := exec.Command(program, does, path)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	another := exec.CommandContext(ctx, program, does, path)
 	// With the race detector it waits for a second before it ends, or not.
 	another.Env = append(os.Environ(), "GORACE=atexit_sleep_ms=0")
 	return another.CombinedOutput()

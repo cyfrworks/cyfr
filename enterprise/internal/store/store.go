@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"golang.org/x/sys/unix"
 	"modernc.org/sqlite" // With the driver "sqlite".
 )
 
@@ -170,8 +171,9 @@ func New(path string) (*Store, error) {
 
 // begin is called with ours.
 func begin(path string) (_ *Store, err error) {
-	if about, err := os.Stat(path); err == nil && ours.files[placeOf(about)] {
-		return nil, ErrLocked
+	path, err = destination(path)
+	if err != nil {
+		return nil, err
 	}
 	file, err := holds(path)
 	if err != nil {
@@ -194,6 +196,8 @@ func begin(path string) (_ *Store, err error) {
 		if err := s.makes(); err != nil {
 			return nil, err
 		}
+	} else if err := sqliteLock(file, unix.F_UNLCK); err != nil {
+		return nil, err
 	}
 	// It is nobody else's to read. What SQLite puts beside it has its mode.
 	if err := s.file.Chmod(0o600); err != nil {

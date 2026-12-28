@@ -39,39 +39,148 @@ func placeOf(about fs.FileInfo) place {
 	return place{is.Dev, is.Ino}
 }
 
-// ours are the files that this process has open. SQLite's lock on one is gone
-// as this process closes any descriptor of it, so it opens no other: a file is
-// looked for here first, and one is opened at a time.
+// ours are the files that this process has open. Closing another I/O
+// descriptor of one releases SQLite's lock. The process checks this list
+// first and opens one store at a time.
 var ours = struct {
 	sync.Mutex
 	files map[place]bool
 }{files: map[place]bool{}}
 
-// holds opens the file at path, made empty when there is none, and has it be
-// this process's until it is let go of (lets), or is ErrLocked. It is held
-// before SQLite has any of it: of two that SQLite has take one file at once,
-// each may be in the other's way, and neither gets it.
-func holds(path string) (*os.File, error) {
-	file, err := os.OpenFile(path, os.O_RDWR, 0)
-	if errors.Is(err, fs.ErrNotExist) {
-		if left, err := isLeft(path); err != nil {
-			return nil, err
-		} else if _, err := os.Stat(path); left && errors.Is(err, fs.ErrNotExist) {
-			return nil, errGone // And not of one that another made meanwhile.
+// destination follows links before a file or its journals are opened.
+// The final name may be absent, but its parent directory must exist.
+func destination(path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		dir, err := os.Getwd()
+		if err != nil {
+			return "", err
 		}
-		// It is nobody else's to read from its first byte.
-		file, err = os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+		path = dir + "/" + path
+	}
+	for range 40 {
+		dir, name := filepath.Split(path)
+		parent, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			return "", err
+		}
+		path = filepath.Join(parent, name)
+		target, err := os.Readlink(path)
+		switch {
+		case errors.Is(err, unix.EINVAL), errors.Is(err, fs.ErrNotExist):
+			return path, nil
+		case err != nil:
+			return "", err
+		}
+		path = target
+		if !filepath.IsAbs(target) {
+			path = parent + "/" + target
+		}
+	}
+	return "", unix.ELOOP
+}
+
+func checkFile(path string, about fs.FileInfo) error {
+	if !about.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", path)
+	}
+	if ours.files[placeOf(about)] {
+		return ErrLocked
+	}
+	return nil
+}
+
+func checkEmptyLinks(about fs.FileInfo) error {
+	if about.Size() == 0 && about.Sys().(*syscall.Stat_t).Nlink != 1 {
+		return errors.New("the empty file must have a single link")
+	}
+	return nil
+}
+
+// openRegular checks ownership before opening for I/O. An O_PATH
+// descriptor pins the inode across that check and does not release POSIX
+// locks when closed. The I/O descriptor opens that same inode.
+func openRegular(path string, flags int, check func(fs.FileInfo) error) (*os.File, error) {
+	about, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	validate := func(about fs.FileInfo) error {
+		if err := checkFile(path, about); err != nil {
+			return err
+		}
+		if check != nil {
+			return check(about)
+		}
+		return nil
+	}
+	if err := validate(about); err != nil {
+		return nil, err
+	}
+	pin, err := os.OpenFile(path, unix.O_PATH, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer pin.Close()
+	about, err = pin.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if err := validate(about); err != nil {
+		return nil, err
+	}
+	fd, err := unix.Open(fmt.Sprintf("/proc/self/fd/%d", pin.Fd()), flags|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
+	}
+	return os.NewFile(uintptr(fd), path), nil
+}
+
+// holds opens a file at its resolved path under both hostd's lock and the
+// lock that keeps SQLite writers out. A new placeholder is private from
+// its first byte.
+func holds(path string) (*os.File, error) {
+	file, err := openRegular(path, os.O_RDWR, checkEmptyLinks)
+	if errors.Is(err, fs.ErrNotExist) {
+		left, sidecarErr := isLeft(path)
+		if sidecarErr != nil {
+			return nil, sidecarErr
+		}
+		if left {
+			if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+				return nil, errGone
+			}
+			return nil, ErrLocked
+		}
+		file, err = os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL|unix.O_NONBLOCK, 0o600)
+		if errors.Is(err, fs.ErrExist) {
+			return nil, ErrLocked
+		}
 	}
 	if err != nil {
 		return nil, err
 	}
-	if err = locks(file); err == nil {
-		err = isStill(file, path)
-	}
-	if err != nil {
+	if err := locks(file); err != nil {
 		return nil, errors.Join(err, file.Close())
 	}
+	if err := isStill(file, file.Name()); err != nil {
+		return nil, errors.Join(err, lets(file))
+	}
+	if err := sqliteLock(file, unix.F_RDLCK); err != nil {
+		return nil, errors.Join(err, lets(file))
+	}
 	return file, nil
+}
+
+// sqliteLock uses the byte range SQLite reserves for locking, past the end
+// of the file. The read lock excludes writers through publication.
+func sqliteLock(file *os.File, kind int16) error {
+	const pending, bytes = 0x40000000, 512
+	lock := unix.Flock_t{Type: kind, Whence: io.SeekStart, Start: pending, Len: bytes}
+	err := unix.FcntlFlock(file.Fd(), unix.F_OFD_SETLK, &lock)
+	if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EACCES) {
+		return ErrLocked
+	}
+	return err
 }
 
 func locks(file *os.File) error {
@@ -89,7 +198,7 @@ func isStill(file *os.File, path string) error {
 	if err != nil {
 		return err
 	}
-	if is, err := os.Stat(path); err != nil || os.SameFile(was, is) {
+	if is, err := os.Lstat(path); err != nil || os.SameFile(was, is) {
 		return err
 	}
 	return ErrLocked
@@ -104,67 +213,62 @@ func lets(file *os.File) error {
 // beside are what SQLite has beside a file, with part of what is in it.
 var beside = []string{"-wal", "-journal"}
 
-// isLeft is whether anything is in either of them.
+// isLeft is whether any journal has data. Every existing sidecar must be
+// a regular file that no store in this process has open.
 func isLeft(path string) (bool, error) {
+	left := false
 	for _, one := range beside {
-		about, err := os.Stat(path + one)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		name := path + one
+		about, err := os.Stat(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
 			return false, err
 		}
-		if err == nil && about.Size() > 0 {
-			return true, nil
+		if err := checkFile(name, about); err != nil {
+			return false, err
 		}
+		left = left || about.Size() > 0
 	}
-	return false, nil
+	return left, nil
 }
 
-// fits is an error unless the file is of this layout, or is new: not a byte is
-// in it, nor in what is beside it.
-//
-// SQLite has part of a file in what is beside it, its layout too, and brings
-// that into the file as it opens or closes it, and be it to read. So it opens
-// a copy, and the file is only read.
-func fits(file *os.File) (isNew bool, err error) {
-	// What is beside it is beside the file itself, by whatever name it came.
-	path, err := filepath.EvalSymlinks(file.Name())
-	if err != nil {
-		return false, err
+func emptyAt(path string, about fs.FileInfo) error {
+	if about.Size() != 0 {
+		return ErrLocked
 	}
-	// Whoever has it by SQLite alone, as an earlier release does, writes nothing
-	// in it meanwhile, or is writing now. It is held by the bytes that SQLite
-	// holds a file by, which are past its end.
-	const pending, bytes = 0x40000000, 512
-	lock := unix.Flock_t{Type: unix.F_RDLCK, Whence: io.SeekStart, Start: pending, Len: bytes}
-	if err := unix.FcntlFlock(file.Fd(), unix.F_OFD_SETLK, &lock); errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EACCES) {
-		return false, ErrLocked
-	} else if err != nil {
-		return false, err
+	if err := checkEmptyLinks(about); err != nil {
+		return err
 	}
-	defer func() {
-		lock.Type = unix.F_UNLCK
-		err = errors.Join(err, unix.FcntlFlock(file.Fd(), unix.F_OFD_SETLK, &lock))
-	}()
+	left, err := isLeft(path)
+	if err == nil && left {
+		return errGone
+	}
+	return err
+}
 
+// fits checks the layout while the file is held against SQLite writers.
+// Opening even a read-only database can replay a journal, so SQLite reads a
+// copy of the file and its journals.
+func fits(file *os.File) (isNew bool, err error) {
+	path := file.Name()
 	about, err := file.Stat()
 	if err != nil {
 		return false, err
 	}
+	if err := checkFile(path, about); err != nil {
+		return false, err
+	}
 	if about.Size() == 0 {
-		left, err := isLeft(path)
-		if err != nil {
-			return false, err
-		}
-		if left {
-			return false, errGone
-		}
-		return true, nil
+		return true, emptyAt(path, about)
 	}
 	return false, aside(path, func(copied string) error {
 		if err := copies(file, copied); err != nil {
 			return err
 		}
 		for _, name := range beside {
-			one, err := os.Open(path + name)
+			one, err := openRegular(path+name, os.O_RDONLY, nil)
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
@@ -232,14 +336,12 @@ func shape(db *sql.DB) (made []string, err error) {
 	return made, rows.Err()
 }
 
-// makes puts a file with every table in the place of the store's, which is
-// empty, and has the store have that. It is whole before it is there, and held
-// too: whatever ends this process, an empty file is there or a whole one.
+// makes puts the whole database in the place of the empty file. Both files
+// are held through rename, so no SQLite writer can change the placeholder
+// between checking it and publishing the new database.
 func (s *Store) makes() error {
-	path, err := filepath.EvalSymlinks(s.file.Name())
-	if err != nil {
-		return err
-	}
+	empty := s.file
+	path := empty.Name()
 	return aside(path, func(made string) error {
 		db, err := opens(made, url.Values{"_pragma": {"journal_mode(WAL)", "synchronous(FULL)"}})
 		if err != nil {
@@ -256,10 +358,19 @@ func (s *Store) makes() error {
 		if err := errors.Join(file.Chmod(0o600), file.Sync(), locks(file)); err != nil {
 			return errors.Join(err, file.Close())
 		}
+		about, err := empty.Stat()
+		if err != nil {
+			return errors.Join(err, lets(file))
+		}
+		if err := emptyAt(path, about); err != nil {
+			return errors.Join(err, lets(file))
+		}
+		if err := isStill(empty, path); err != nil {
+			return errors.Join(err, lets(file))
+		}
 		if err := os.Rename(made, path); err != nil {
 			return errors.Join(err, lets(file))
 		}
-		empty := s.file
 		s.file = file
 		return lets(empty)
 	})
