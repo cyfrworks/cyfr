@@ -28,7 +28,6 @@ import {
   Matrix4,
   Mesh,
   MeshStandardMaterial,
-  NearestFilter,
   type Object3D,
   PlaneGeometry,
   PointLight,
@@ -46,8 +45,9 @@ import {
 import type { Avatar, Extensions } from "./extensions.ts";
 import type { Inspected } from "./glb.ts";
 import type { Instance, Model, PartData } from "./gltf3d.ts";
+import type { Laid } from "./laid3d.ts";
 import { type Hit, METRE } from "./pick.ts";
-import { copiesOf, voxelGrid } from "./preflight.ts";
+import { blockMaterial, copiesOf, voxelGrid } from "./preflight.ts";
 import { type Tags, surfaceAt } from "./sculta.ts";
 import type { AssetId, Blob, Hold, Kinds, Material, NodeId, NodeView, Pose, PreflightBudget, Vector } from "./types.ts";
 import { kindOf, propsOf } from "./types.ts";
@@ -66,8 +66,8 @@ export interface SceneInput {
   model(view: NodeView): { model: Model; file: Inspected; blob: Blob; tags: Tags | undefined } | undefined;
   /** Plays an avatar, where a host's build gives what does. */
   avatar?: Extensions["avatar"];
-  /** A picture asset as a texture, where it is ready. */
-  texture(asset: AssetId): Texture | undefined;
+  /** The picture assets that are ready, for the materials that name them. What an earlier making of the scene was drawn with and this one is not is let go of. */
+  pictures: ReadonlyMap<AssetId, Laid>;
 }
 
 /** A place a person can look from. */
@@ -173,15 +173,26 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
   const mixers: AnimationMixer[] = [];
   const avatars: Avatar[] = [];
   const played = new Set<NodeId>();
+  /** The textures its materials are drawn with. */
+  const worn = new Set<Texture>();
   const bookmarks: Bookmark[] = [];
   const objects = new Map<NodeId, Object3D>([[input.scene.node, scene]]);
   const drawn = new Group();
   scene.add(drawn);
 
-  function material(of: Material | undefined): MeshStandardMaterial {
+  /**
+   * A material of the document's, for a shape made here or for a part of a
+   * model.
+   *
+   * What is seen through is `opacity` alone. A solid of full opacity covers
+   * what is behind it whatever its picture's alpha says, and writes its
+   * depth, so that nothing is sorted for it. One of less is blended, by its
+   * opacity and its picture's alpha together.
+   */
+  function material(of: Material | undefined, on: "shape" | "part" = "shape"): MeshStandardMaterial {
     const tint = new Color(colour(of?.color, "gray"));
-    const map = of?.texture === undefined ? undefined : input.texture(of.texture);
-    if (map && of?.blocky) map.magFilter = map.minFilter = NearestFilter;
+    const map = of?.texture === undefined ? undefined : input.pictures.get(of.texture)?.as(of.blocky === true, on);
+    if (map) worn.add(map);
     const opacity = (of?.opacity ?? 1000) / 1000;
     // What glows gives off its own colour, whatever lights it. What does not gives off none.
     const glow = of?.glow === undefined ? new Color(0x000000) : new Color(colour(of.glow, "raised"));
@@ -247,7 +258,7 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
       for (const [nth, block] of (voxels.blocks ?? []).entries()) {
         const stand = places[nth] ?? [];
         if (stand.length === 0) continue;
-        const many = new InstancedMesh(box, material({ blocky: true, ...block.material }), stand.length);
+        const many = new InstancedMesh(box, material(blockMaterial(block.material)), stand.length);
         stand.forEach((place, index) => many.setMatrixAt(index, place));
         owned(many, { node: view.node, of: { geometry: view.geometry }, space: owner });
         made.push(many);
@@ -290,7 +301,7 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
         for (const child of instance.nodes[part.node_index]?.children ?? []) {
           if (!child.userData.part) continue;
           if (part.hidden) child.visible = false;
-          if (part.material && child instanceof Mesh) child.material = material(part.material);
+          if (part.material && child instanceof Mesh) child.material = material(part.material, "part");
         }
       }
       const avatar = input.avatar?.(ready.file, instance, { ...(model.face === undefined ? {} : { face: model.face }), ...(model.watches_you === undefined ? {} : { watches_you: model.watches_you }) });
@@ -365,6 +376,7 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
     scene.add(new HemisphereLight(0xffffff, 0x666666, 1.2), sun);
   }
   scene.updateMatrixWorld(true);
+  for (const laid of input.pictures.values()) laid.keep(worn);
   return { scene, mixers, avatars, played, bookmarks, labels, around, sky: new Color(colour(said.sky, "ground")), dispose: () => made.forEach((one) => one.dispose()) };
 }
 
