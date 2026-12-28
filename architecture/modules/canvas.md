@@ -887,10 +887,10 @@ An **offline generator** is one whose manifest says so, and needs no trust in wh
 |---|---|---|---|
 | Rules | Every kind's needs and bounds, what a batch touches, who wins, undo, layout, `face` and `source`, sources, disclosure, pointing, the asset inspector (pure) | under 1 s | `cargo test -p canvas --lib` |
 | Crate | Handlers on `arca::testkit`, `sanctum::testing`, and `opus::testkit` (cases below) | under 10 s | `cargo test -p canvas` |
-| Compile-fail | The cases of §5.1 | in the crate's budget | `cargo test -p canvas --test trybuild` |
-| Conformance | Catalog examples of the `canvas` family, in-process | under 10 s, the single-family budget of [contracts.md](contracts.md) §6 | `cargo test -p canvas --test conformance` |
-| Vectors | `canvas_ops.json`, `canvas_scene.json`, `canvas_pointing.json`, `canvas_layout.json` | in the rules run | same |
-| Real stack | `tests/canvas-proof`: two seated people and an Aqua on one canvas, a generated model, a pick, a seat removed mid-run | CI | Fortress |
+| Compile-fail | The cases of §5.1 | in the crate's budget | `cargo test -p canvas --test compile_fail` |
+| Conformance | Catalog examples of the `canvas` family, in-process | under 10 s, the single-family budget of [contracts.md](contracts.md) §6 | `cargo test -p canvas --test canvas canvas::conformance` |
+| Vectors | `canvas_ops.json`, `canvas_scene.json`, `canvas_pointing.json`, `canvas_layout.json` | in the rules and crate runs | `cargo test -p canvas --lib` and `cargo test -p canvas --test canvas canvas::double` |
+| Real stack | `tests/slice-proof` (Aqua draws a canvas form, a person submits `canvas.act` in Chrome against the shipped stack, Aqua wakes with the answer, and the result persists across restart) and `tests/shared-thread-proof` (shared-thread seat and disclosure isolation); a dedicated multi-user canvas proof covering two seated people, a generated model, a pick, and mid-run seat removal is *(Not built yet)* | CI | Fortress |
 
 **Cases the crate suite holds**, each with a control that succeeds:
 
@@ -917,7 +917,7 @@ An **offline generator** is one whose manifest says so, and needs no trust in wh
 - No answer passes the size of §3.7, at any bound of §4.4, and every page but the last names a node.
 - A pick resolves the same before and after all history is trimmed.
 
-**Speed** (**Default**), asserted at the bounds of §4.4 by `cargo test -p canvas --test bounds`:
+**Speed** (**Default**), asserted at the bounds of §4.4 by `cargo test -p canvas --test canvas canvas::bounds`:
 
 | Step | Budget |
 |---|---|

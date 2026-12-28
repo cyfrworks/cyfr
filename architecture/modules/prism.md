@@ -887,7 +887,7 @@ The application has no legitimate network path. What each engine lets a compromi
 | iOS and Android hardware (biometrics, key-store level, real context loss, memory pressure, process death) | By hand, recorded | Before a release |
 | Chromium, Firefox, WebKit browsers | Playwright | Every change to `web/prism/` |
 
-Full-stack proofs on the shipped images (`tests/browser/` harness): `tests/approval-proof`, `tests/markdown-proof`, `tests/canvas-proof`, and `tests/multi-home-smoke`.
+Full-stack proofs on the shipped images: `tests/slice-proof` (Chrome against `cyfrd`, `cyfr-teller`, and Locus with built Prism, including chat, approvals, and a live canvas form), `tests/multi-home-smoke` (three browsers via the `tests/browser/` harness, alongside `tests/identity-proof`, `tests/join-proof`, `tests/pairing-proof`, and `tests/handle-proof`), `scripts/stack-smoke.sh --browsers`, `scripts/rings.sh` (`web/prism/test/isolation.mjs` in Chromium, Firefox, and WebKit), and the headless `/sync` proofs `tests/approval-proof`, `tests/card-proof`, and `tests/shared-thread-proof`.
 
 ### 6.3 Acceptance
 
