@@ -515,10 +515,13 @@ try {
   const restoredForm = await meetingForm(question);
   assert.deepEqual(restoredForm.choices, choices);
   assert.match(restoredForm.acted, /used by 1 person/);
+  assert.equal(await page.call(APP, click, ".cv-form[data-node=meeting] button.cv-all", "All"), true);
+  await page.waitFor(APP, "Tuesday as the recorded choice", () => document.querySelector(".cv-acts li")?.textContent.endsWith("Sent: Day = Tuesday"));
+  await page.call(APP, click, ".cv-acts button", "Close");
   await page.call(APP, click, ".tabs button", "Messages");
   const { recalled } = await askFor("What do you remember of orchard", "memory-recall");
   assert.ok(recalled.memories.some(({ kind, text }) => kind === "person" && text === SAID), "what was said before the home closed is remembered");
-  step("the canvas shows who used the form, and Aqua recalls what was said before the home closed");
+  step("the canvas shows who answered Tuesday, and Aqua recalls what was said before the home closed");
 
   assert.equal(await home.stop(), 0);
   const status = (await home.log("cyfrd")).toString().split("\n").filter((line) => line.startsWith('{"t":')).map((line) => JSON.parse(line));

@@ -21,7 +21,9 @@ const TOOLS = [
   ["Draw a meeting form: ", "canvas-apply", (title) => ({
     base: 0,
     ops: [{ add: { node: "meeting", is: { form: {
-      title, fields: [{ key: "day", label: "Day", asks: "one", choices: ["Monday", "Tuesday"], needed: true }],
+      title,
+      send: "Send",
+      fields: [{ key: "day", label: "Day", asks: "one", choices: ["Monday", "Tuesday"], needed: true }],
     } } } }],
   })],
   ["Keep a note: ", "note-add", (body) => ({ body })],
