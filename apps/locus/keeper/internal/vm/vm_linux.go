@@ -46,12 +46,14 @@ var ErrNoKVM = errors.New("this container was given no " + KVM)
 // shorten.
 var stageWait = 10 * time.Second
 
+// apiWait bounds the VMM's API socket's appearing, and each request there: a
+// variable its tests shorten.
+var apiWait = 2 * time.Second
+
 // Bounds of a machine's start and end.
 const (
 	// sendWait bounds one line's write on a control connection.
 	sendWait = 10 * time.Second
-	// apiWait bounds the VMM's API socket's appearing.
-	apiWait = 2 * time.Second
 	// ReadyWait bounds a cold boot to the relay's Hello: P12's boots took
 	// 0.67 s, so this is a guest that is not coming.
 	ReadyWait = 10 * time.Second
@@ -714,9 +716,11 @@ func (m *Machine) puts(cfg Config) []put {
 	}
 	return append(ps,
 		put{"/vsock", map[string]any{"guest_cid": GuestCID, "uds_path": m.vsock()}},
-		// The balloon is there for free-page reporting alone: it is never
-		// inflated.
-		put{"/balloon", map[string]any{"amount_mib": 0, "deflate_on_oom": true, "free_page_reporting": true}},
+		// The balloon is empty until the host takes memory from a guest at
+		// rest (Inflate). The guest takes it back before it would end a
+		// process for want of it, gives the pages it frees to the host by
+		// itself, and says what its memory holds.
+		put{balloon, map[string]any{"amount_mib": 0, "deflate_on_oom": true, "free_page_reporting": true, "stats_polling_interval_s": balloonStatsSeconds}},
 		put{"/actions", map[string]any{"action_type": "InstanceStart"}})
 }
 

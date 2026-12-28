@@ -83,12 +83,66 @@ type fakeVM struct {
 	memory  net.Conn
 	holds   chan int
 	plugged int
+	// balloon is its balloon, filled and emptied as asked at once unless
+	// lazy says it is not, and says is what its guest says of its memory,
+	// new at each reading unless mute, which says again what it last did
+	// (said); by did, each ask of the two, in order.
+	balloon    vm.Balloon
+	says, said vm.GuestMemory
+	lazy, mute bool
+	apiErr     error
+	did        []string
+	// looks counts its balloon's readings, and onInflate, where set, runs
+	// before each ask of it.
+	looks     int
+	onInflate func(mib int)
+}
+
+// Inflate has the balloon hold what it is asked, from what the guest has
+// available.
+func (f *fakeVM) Inflate(mib int) error {
+	if f.onInflate != nil {
+		f.onInflate(mib)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.did = append(f.did, fmt.Sprintf("balloon %d", mib))
+	if f.apiErr != nil {
+		return f.apiErr
+	}
+	f.balloon.TargetMiB = mib
+	if !f.lazy {
+		f.holdNow()
+	}
+	return nil
+}
+
+// holdNow has the balloon hold what it was last asked; f.mu is held.
+func (f *fakeVM) holdNow() {
+	want := uint64(f.balloon.TargetMiB) << 20
+	f.says.Available += f.balloon.HeldBytes - want
+	f.says.Free += f.balloon.HeldBytes - want
+	f.balloon.HeldBytes = want
+}
+
+func (f *fakeVM) Balloon() (vm.Balloon, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.looks++
+	if !f.mute {
+		f.says.MinorFaults++
+		f.said = f.says
+	}
+	b := f.balloon
+	b.Guest = f.said
+	return b, f.apiErr
 }
 
 // Plug plugs what it is asked at once.
 func (f *fakeVM) Plug(mib int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.did = append(f.did, fmt.Sprintf("plug %d", mib))
 	if !f.g.noPlug {
 		f.plugged = mib
 	}
@@ -344,6 +398,9 @@ type fakeGuest struct {
 	noPlug bool
 	// slowPlug is how often what is plugged is read before any is there.
 	slowPlug int
+	// input, where set, is given each read of what the role sends a session,
+	// whose streams then stay open.
+	input chan []byte
 	// attached are the tokens the host presented on the attach port.
 	attached []string
 }
@@ -514,7 +571,15 @@ func (g *fakeGuest) attach(conn net.Conn) {
 	}
 	g.mu.Lock()
 	g.attached = append(g.attached, string(token))
+	input := g.input
 	g.mu.Unlock()
+	for input != nil {
+		n, err := conn.Read(buf)
+		if err != nil {
+			return
+		}
+		input <- append([]byte{}, buf[:n]...)
+	}
 	_ = frame.Write(conn, frame.StreamStdout, []byte("from the guest\n"))
 	_ = frame.Write(conn, frame.StreamStdout, nil)
 	_ = frame.Write(conn, frame.StreamStderr, nil)

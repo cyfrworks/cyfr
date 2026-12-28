@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package admission
+
+import (
+	"slices"
+	"testing"
+)
+
+// resting is a VM of athanor's read at bytes, past its start's time, whose
+// one session waits since s.
+func resting(t *testing.T, l *Ledger, athanor string, s float64, bytes uint64) (m, waits *Entry) {
+	t.Helper()
+	m = NewMachine("backends", athanor, "vm-"+athanor)
+	waits = waiting(t, l, m, athanor, "p-"+athanor, s, 100*mib)
+	l.Spawned(m, at(0))
+	l.Read(m, bytes, false, 0, at(19.9))
+	return m, waits
+}
+
+// A VM is quiet once QuietAfter has passed since its programs' last work and
+// since anything came to it, and never while something is at work in it.
+func TestAVMIsQuietOnceNothingHasComeToIt(t *testing.T) {
+	quiet := QuietAfter.Seconds()
+	l := New(4096*mib, false)
+	m, waits := resting(t, l, "ath_a", 5, 1000*mib)
+	is := func(when string, s float64, want Phase) {
+		t.Helper()
+		if got := l.Phase(m, at(s)); got != want {
+			t.Fatalf("%s the VM is in phase %d, want %d", when, got, want)
+		}
+	}
+	is("just short of the time,", 4.9+quiet, Active)
+	is("at rest for the time,", 5+quiet, Quiet)
+	l.Stir(m, at(30))
+	is("after a line to a program that waits on,", 29.9+quiet, Active)
+	is("nothing having followed it,", 30+quiet, Quiet)
+	l.Rest(waits, false, at(50))
+	is("with a program at work,", 200, Active)
+	l.Rest(waits, true, at(200))
+	is("once it waits again,", 200+quiet, Quiet)
+	l.Hold(m, at(230))
+	is("held for a folder,", 300, Active)
+	l.LetGo(m, at(300))
+	is("let go,", 300+quiet, Quiet)
+	l.Grow(m, m.Room()+64*mib, at(330))
+	is("having asked for more,", 331, Active)
+	l.Grow(m, m.Room()-64*mib, at(340))
+	is("having given some back,", 330+quiet, Quiet)
+	l.Ending(m, at(350))
+	is("ending,", 351, Awaited)
+}
+
+// Nothing a VM is asked to give back is room for anyone: only its group's
+// reading is.
+func TestWhatAVMIsAskedForIsNoRoomUntilAReadingShowsIt(t *testing.T) {
+	l := New(4096*mib, false)
+	m, _ := resting(t, l, "ath_a", 5, 1000*mib)
+	for _, lent := range []uint64{64 * mib, 512 * mib, 8192 * mib} {
+		l.Lend(m, lent)
+		if got := used(l, 21); got != 1000*mib {
+			t.Fatalf("asked for %d MiB the VM is charged %d, want its reading", lent/mib, got/mib)
+		}
+	}
+	l.Read(m, 600*mib, false, 0, at(22))
+	if got := used(l, 22); got != 600*mib {
+		t.Fatalf("read at 600 MiB it is charged %d", got/mib)
+	}
+	// A lesser reading, or none in time, frees nothing.
+	l.Read(m, 300*mib, true, 0, at(23))
+	if got := used(l, 23); got != 600*mib {
+		t.Fatalf("read in part it is charged %d", got/mib)
+	}
+}
+
+// What a VM gave back is its own again before work runs in it: charged from
+// the moment the work comes, for as long as a start's allowance and until it
+// has it all, beside what a start then takes, and no longer.
+func TestAStirredVMHoldsWhatItGaveBack(t *testing.T) {
+	l := New(4096*mib, false)
+	m, waits := resting(t, l, "ath_a", 5, 1000*mib)
+	l.Lend(m, 512*mib)
+	l.Read(m, 500*mib, false, 0, at(21))
+	is := func(when string, s float64, want uint64) {
+		t.Helper()
+		if got := used(l, s); got != want {
+			t.Fatalf("%s the VM is charged %d MiB, want %d", when, got/mib, want/mib)
+		}
+	}
+	l.Rest(waits, false, at(22))
+	is("at work again", 22, 1012*mib)
+	if got := l.SlowAt(); got < 1012*mib {
+		t.Fatalf("the pool is slowed at %d MiB, under what the VM may take at once", got/mib)
+	}
+	l.Read(m, 700*mib, false, 0, at(23))
+	is("having taken some of it again", 23, 1012*mib)
+	second := inVM(m, "p2")
+	if ev := l.Place(second, at(24)); !slices.Equal(ev.Admitted, []*Entry{second}) {
+		t.Fatalf("a second session: %+v", ev)
+	}
+	is("with a start beside it", 24, 1396*mib)
+	l.Spawned(second, at(24))
+	l.Read(m, 700*mib, false, 0, at(32))
+	is("not yet given all of it", 32.5, 1396*mib)
+	l.Lend(m, 0)
+	is("past the time and given it", 32.5, 1084*mib)
+	l.Read(m, 700*mib, false, 0, at(35))
+	is("past the start's time too", 35, 700*mib)
+	// Quiet again, it is asked anew.
+	l.Lend(m, 64*mib)
+	l.Stir(m, at(60))
+	l.Read(m, 700*mib, false, 0, at(60))
+	is("stirred a second time", 60, 764*mib)
+}
+
+// A start in a VM that gave memory back waits for that too, before anything
+// is given back there; it is refused for it no sooner than its wait.
+func TestAStartWaitsForWhatItsVMGaveBack(t *testing.T) {
+	l := New(2048*mib, false)
+	m, _ := resting(t, l, "ath_a", 5, 1000*mib)
+	l.Lend(m, 1800*mib)
+	l.Read(m, 500*mib, false, 0, at(20))
+	other := session("ath_b", "q1")
+	spawned(t, l, other, 20, 100*mib)
+	start := inVM(m, "p2")
+	ev := l.Place(start, at(21))
+	if len(ev.Admitted) != 0 || len(ev.Refused) != 0 {
+		t.Fatalf("a start with no room for what its VM had: %+v", ev)
+	}
+	if got := l.Phase(m, at(21)); got != Awaited {
+		t.Fatalf("while its start waits the VM is in phase %d, want %d", got, Awaited)
+	}
+	if got := used(l, 21); got != 884*mib {
+		t.Fatalf("while its start waits the pool holds %d MiB", got/mib)
+	}
+	l.Lend(m, 512*mib)
+	if ev := l.Tick(at(22)); !slices.Equal(ev.Admitted, []*Entry{start}) {
+		t.Fatalf("with room for both: %+v", ev)
+	}
+	if got, want := l.Phase(m, at(22)), Active; got != want {
+		t.Fatalf("its start admitted, the VM is in phase %d, want %d", got, want)
+	}
+	if got := l.charge(m, at(22)); got != 500*mib+512*mib+384*mib {
+		t.Fatalf("its start admitted, the VM is charged %d MiB", got/mib)
+	}
+}
+
+// The pool is pressed once work has waited for room without a break, and the
+// longest at rest is the first asked.
+func TestAPressedPoolTakesFromTheLongestAtRest(t *testing.T) {
+	l := New(3000*mib, false)
+	young, _ := resting(t, l, "ath_a", 9, 1000*mib)
+	old, _ := resting(t, l, "ath_b", 5, 1000*mib)
+	_, works := resting(t, l, "ath_c", 5, 900*mib)
+	l.Rest(works, false, at(19))
+	if got := l.LongestQuiet(at(24)); !slices.Equal(got, []*Entry{old, young}) {
+		t.Fatalf("the quiet VMs are %v", got)
+	}
+	read := func(s float64) {
+		for _, m := range []*Entry{young, old, works.Machine} {
+			l.Read(m, 960*mib, false, 0, at(s))
+		}
+	}
+	read(24)
+	start := session("ath_d", "q1")
+	l.Place(start, at(24))
+	pressed := PressedAfter.Seconds()
+	if l.Pressed(at(23.9 + pressed)) {
+		t.Fatal("the pool is pressed by a start that has only just come")
+	}
+	read(24 + pressed)
+	l.Tick(at(24 + pressed))
+	if !l.Pressed(at(24 + pressed)) {
+		t.Fatal("the pool is not pressed by a start that waits")
+	}
+	l.Drop(start, at(28))
+	if l.Pressed(at(40)) {
+		t.Fatal("the pool is pressed with nothing waiting")
+	}
+}
+
+// Memory given back and taken again changes nothing of how it is counted: a
+// person's MiB-milliseconds are their readings', and the processor time the
+// VMM's.
+func TestAVMsCountersAreItsReadingsAcrossWhatItGivesBack(t *testing.T) {
+	l := New(4096*mib, false)
+	m, waits := resting(t, l, "ath_a", 5, 1000*mib)
+	total := func(s float64) (mibMs, cpu uint64) {
+		for _, c := range l.Report("backends", 0, at(s)).Counters {
+			mibMs, cpu = mibMs+c.MiBMs, cpu+c.CPUMs
+		}
+		return mibMs, cpu
+	}
+	s := 20.0
+	var wantMs, usec uint64
+	l.Read(waits, 0, false, 0, at(s))
+	l.Read(m, 1000*mib, false, usec, at(s))
+	mibMs, cpu := total(s)
+	for range 3 {
+		for _, step := range []struct{ lent, reading uint64 }{{64, 990}, {256, 700}, {512, 450}, {0, 450}, {0, 960}} {
+			if step.lent == 0 {
+				l.Stir(m, at(s))
+			}
+			l.Lend(m, step.lent*mib)
+			s++
+			usec += 1500
+			l.Read(m, step.reading*mib, false, usec, at(s))
+			wantMs += step.reading * 1000
+		}
+	}
+	gotMs, gotCPU := total(s)
+	if gotMs-mibMs != wantMs {
+		t.Fatalf("three cycles count %d MiB-ms, want their readings' %d", gotMs-mibMs, wantMs)
+	}
+	l.Drop(waits, at(s))
+	l.Drop(m, at(s))
+	if _, gotCPU = total(s); gotCPU-cpu != usec/1000 {
+		t.Fatalf("three cycles count %d ms of processor time, want %d", gotCPU-cpu, usec/1000)
+	}
+}

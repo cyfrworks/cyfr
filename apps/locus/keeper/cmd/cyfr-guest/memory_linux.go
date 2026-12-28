@@ -35,6 +35,12 @@ import (
 //
 // What it may hold and what is plugged are apart: programs size themselves
 // by the memory they see, so the host shows them more than they may touch.
+//
+// What the machine's balloon holds (vm.Machine.Inflate) is the host's, and no
+// part of what is plugged here until it is given back: the kernel still counts
+// it in MemTotal, since the balloon empties itself where a process would be
+// ended (deflate_on_oom), and taken as memory in use it would be asked for
+// again.
 const (
 	// alarmAhead is how far beyond what is held the alarm is, what a fast
 	// program takes while an ask is answered, and so where the kernel begins
@@ -76,8 +82,8 @@ type memory struct {
 	calm int
 }
 
-// held is one reading: MemTotal, MemFree, the keeper's group's own, and the
-// file cache a drop could take (droppable).
+// held is one reading: MemTotal less what the balloon holds, MemFree, the
+// keeper's group's own, and the file cache a drop could take (droppable).
 type held struct{ total, free, group, cache uint64 }
 
 func (h held) used() uint64 { return h.total - min(h.free, h.total) }
@@ -235,8 +241,28 @@ func keepMemory(listener int, ceiling, reserved uint64) error {
 		timer.Stop()
 		if tick = !time.Now().Before(next); tick {
 			next = time.Now().Add(memoryTick)
+			if err := fault(); err != nil {
+				return err
+			}
 		}
 	}
+}
+
+// fault takes one page and lets it go, which counts one minor fault. The
+// host's keeper reads that count with the rest of what the balloon's driver
+// says (vm.GuestMemory), and takes nothing more from a guest whose word stands
+// still: with this one goes a sign, each second, that the guest runs, however
+// little else happens in it.
+func fault() error {
+	page, err := unix.Mmap(-1, 0, os.Getpagesize(), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_PRIVATE|unix.MAP_ANONYMOUS)
+	if err != nil {
+		return fmt.Errorf("a page to fault: %w", err)
+	}
+	page[0] = 1
+	if err := unix.Munmap(page); err != nil {
+		return fmt.Errorf("the page faulted: %w", err)
+	}
+	return nil
 }
 
 // bound writes one of the keeper's group's bounds.
@@ -286,14 +312,6 @@ func holds() (held, error) {
 	if err != nil {
 		return held{}, err
 	}
-	info, err := meminfoOf(stat, "MemTotal", "MemFree")
-	if err != nil {
-		return held{}, err
-	}
-	cache, err := droppable(stat)
-	if err != nil {
-		return held{}, err
-	}
 	raw, err := os.ReadFile(filepath.Join(keeperGroup, "memory.current"))
 	if err != nil {
 		return held{}, err
@@ -302,7 +320,21 @@ func holds() (held, error) {
 	if err != nil {
 		return held{}, fmt.Errorf("the keeper's memory.current: %w", err)
 	}
-	return held{total: info["MemTotal"], free: info["MemFree"], group: group, cache: cache}, nil
+	return heldOf(stat, group)
+}
+
+// heldOf is a reading of stat, a /proc/meminfo, and of the group's own.
+func heldOf(stat []byte, group uint64) (held, error) {
+	info, err := meminfoOf(stat, "MemTotal", "MemFree", "Balloon")
+	if err != nil {
+		return held{}, err
+	}
+	cache, err := droppable(stat)
+	if err != nil {
+		return held{}, err
+	}
+	total := info["MemTotal"]
+	return held{total: total - min(info["Balloon"], total), free: info["MemFree"], group: group, cache: cache}, nil
 }
 
 // bootSized are what the kernel sizes once, by the memory it boots with,

@@ -220,6 +220,10 @@ func (s *server) admit(ev admission.Events) {
 		ref := e.Ref.(placeRef)
 		limits := s.limits(e.Kind)
 		ref.c.queue(protocol.NewPlaced(ref.id, limits.MemoryBytes))
+		if e.Machine != nil {
+			// A quiet VM is given its memory back while the start is on its way.
+			e.Machine.Ref.(machineRef).m.wake()
+		}
 	}
 	for _, r := range ev.Refused {
 		if vm, ok := r.Entry.Ref.(machineRef); ok {
@@ -331,6 +335,9 @@ func (s *server) handleRest(c *client, req *protocol.Request) {
 func (s *server) placeRests(c *client, req *protocol.Request) {
 	if p := c.places[req.Place]; p != nil && p.spawn != nil && req.Rests != nil {
 		s.admit(s.ledger.Rest(p.entry, *req.Rests, now()))
+		if p.machine != nil {
+			p.machine.wake()
+		}
 	}
 }
 

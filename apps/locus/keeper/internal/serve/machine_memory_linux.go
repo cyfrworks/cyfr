@@ -20,13 +20,14 @@ import (
 // themselves by the memory they see while plugged memory costs the host
 // only its map until it is touched: a VM with a session shows shownMiB,
 // and always more than it may hold; one at rest has little beside its
-// boot's.
+// boot's. A quiet one gives memory back beside (machine_balloon_linux.go).
 const (
 	// shownMiB is the least memory a session's programs see.
 	shownMiB = 4096
 	// aheadMiB is what is plugged beyond what a VM with a session may
 	// hold, so a program that takes memory does not wait for it to be
-	// plugged; restAheadMiB that of a VM at rest.
+	// plugged; restAheadMiB that of a VM at rest with no session in it, or
+	// quiet.
 	aheadMiB     = 1024
 	restAheadMiB = 512
 	// shownFor is how long after its last session's work a VM is still shown
@@ -62,12 +63,12 @@ func (m *machine) wake() {
 	}
 }
 
-// shows is the memory m is to have plugged in all, in MiB: what it may
-// hold and beyond, and shownMiB where a session is in it or just left; s.mu
-// is held.
-func (s *server) shows(m *machine) int {
+// shows is the memory m, in phase, is to have plugged in all, in MiB: what
+// it may hold and beyond, and shownMiB where a session is in it or just left,
+// unless it is quiet; s.mu is held.
+func (s *server) shows(m *machine, phase admission.Phase) int {
 	holds := guestMiB(m.entry.Room())
-	if len(m.sessions) == 0 && s.ledger.RestsFor(m.entry, now()) >= shownFor {
+	if phase == admission.Quiet || len(m.sessions) == 0 && s.ledger.RestsFor(m.entry, now()) >= shownFor {
 		return min(holds+restAheadMiB, m.ceiling)
 	}
 	return min(max(holds+aheadMiB, shownMiB), m.ceiling)
@@ -82,8 +83,10 @@ func (m *machine) plug(shown int) int {
 func guestMiB(room uint64) int { return int((room - min(room, vm.GroupSlackBytes)) >> 20) }
 
 // tendMemory answers m's guest's asks for memory by the ledger and keeps
-// plugged what it is to show, for the VM's life. A guest that stops asking
-// would hold what it no longer may, so its connection's end ends the VM.
+// plugged what it is to show, and has a quiet VM give memory back (tended),
+// for the VM's life: what is plugged and what the balloon holds change here
+// alone, one after the other. A guest that stops asking would hold what it no
+// longer may, so its connection's end ends the VM.
 func (s *server) tendMemory(m *machine) {
 	conn, err := m.vm.Dial(vm.MemoryPort, vm.ReadyWait)
 	if err != nil {
@@ -106,10 +109,10 @@ func (s *server) tendMemory(m *machine) {
 			time.Sleep(askRest) // a guest's pace, not a wait for an event
 		}
 	}()
-	answered, plugged := -1, 0
+	answered, mem := -1, tended{s: s, m: m}
 	for {
 		s.mu.Lock()
-		settled, holds, plug := m.settled, guestMiB(m.entry.Room()), m.plug(s.shows(m))
+		settled, holds := m.settled, guestMiB(m.entry.Room())
 		s.mu.Unlock()
 		if settled != answered {
 			s.heldChanged()
@@ -120,15 +123,18 @@ func (s *server) tendMemory(m *machine) {
 			}
 			answered = settled
 		}
-		if plug != plugged {
-			if err := m.vm.Plug(plug); err != nil {
-				s.memoryLost(m, err)
-				return
-			}
-			plugged = plug
+		again, err := mem.look()
+		if err != nil {
+			s.memoryLost(m, err)
+			return
+		}
+		var soon <-chan time.Time
+		if again {
+			soon = time.After(balloonPoll)
 		}
 		select {
 		case <-m.tend:
+		case <-soon:
 		case err := <-failed:
 			s.memoryLost(m, err)
 			return
