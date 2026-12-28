@@ -11,11 +11,11 @@
 # The old side is what choose-v2.sh chooses: the newest published release of
 # this stack whose schema is this tree's, or else the pinned base. Its first
 # line names it and why. Either is built here, from a worktree of its commit,
-# by that commit's own files: its image by its Dockerfile.cyfrd, its Locus by
-# its Dockerfile.locus (scripts/image.sh, which makes one image of two trees
-# whose Locus is the same), its scaffold and its release.json by its
-# scripts/v2/release, and its `cyfr`. The new side is this tree, made the same
-# way. --image and --locus are this tree's two images where they are built
+# by that commit's own files, which its own tree-layout.sh says the places of:
+# its image by its Dockerfile, its Locus by its Dockerfile.locus
+# (scripts/image.sh, which makes one image of two trees whose Locus is the
+# same), its scaffold and its release.json by its release scripts, and its
+# `cyfr`. The new side is this tree, made the same way. --image and --locus are this tree's two images where they are built
 # already; the old side has --locus too where its Locus is the same. Each
 # image is labelled with its release's version, so that no image of the one
 # release is taken for the other's. Nothing signs either release, and each
@@ -206,16 +206,17 @@ makes_release() {
 LABEL org.opencontainers.image.version=$version"
   release_build "$its_locus" <<<"FROM $locus
 LABEL org.opencontainers.image.version=$version"
+  tree_layout "$tree"
   digest="$(store_digest "$its")" || exit 1
   locus_digest="$(store_digest "$its_locus")" || exit 1
-  SIDE_SAYS="$("$tree/scripts/v2/release/version.sh")" || fail "$side's tree has no version"
-  SIDE_SCHEMA="$("$tree/scripts/v2/release/schema.sh" "$SIDE_SAYS" "$its")" || fail "$side's image does not say its schema"
+  SIDE_SAYS="$("$tree/$TREE_RELEASE/version.sh")" || fail "$side's tree has no version"
+  SIDE_SCHEMA="$("$tree/$TREE_RELEASE/schema.sh" "$SIDE_SAYS" "$its")" || fail "$side's image does not say its schema"
   mkdir -p "$folder"
-  "$tree/scripts/v2/release/scaffold.sh" "$folder/cyfr-scaffold.tar.gz" "$version" "$digest" "$locus_digest" >"$PROOF/logs/scaffold-$side.log" 2>&1 ||
+  "$tree/$TREE_RELEASE/scaffold.sh" "$folder/cyfr-scaffold.tar.gz" "$version" "$digest" "$locus_digest" >"$PROOF/logs/scaffold-$side.log" 2>&1 ||
     fail "$side's scaffold was not packed: $(tail -n 20 "$PROOF/logs/scaffold-$side.log")"
   on_net "$folder/cyfr-scaffold.tar.gz" "$NET" || fail "$side's scaffold is on no network of the run's"
   tar -xzOf "$folder/cyfr-scaffold.tar.gz" docker-compose.yml >"$PROOF/$side-compose.yml" || fail "$side's scaffold has no docker-compose.yml"
-  "$tree/scripts/v2/release/manifest.sh" "$folder/cyfr-scaffold.tar.gz" "$version" "$digest" "$NO_ENTERPRISE_IMAGE" "$locus_digest" "$SIDE_SCHEMA" \
+  "$tree/$TREE_RELEASE/manifest.sh" "$folder/cyfr-scaffold.tar.gz" "$version" "$digest" "$NO_ENTERPRISE_IMAGE" "$locus_digest" "$SIDE_SCHEMA" \
     >"$folder/release.json" || fail "$side's release.json was not written"
   release_cli "$tree/apps/codex" "$version" "$RELEASES" "$cyfr"
   SIDE_IMAGES=("$its@$digest" "$its_locus@$locus_digest")
@@ -227,7 +228,8 @@ LABEL org.opencontainers.image.version=$version"
 image_of() {
   local began=$SECONDS
   RELEASE_IMAGES+=("$RUN:$1")
-  docker build --quiet --tag "$RUN:$1" --file "$2/Dockerfile.cyfrd" "$2" >"$PROOF/logs/image-$1.log" 2>&1 ||
+  tree_layout "$2"
+  docker build --quiet --tag "$RUN:$1" --file "$2/$TREE_DOCKERFILE" "$2" >"$PROOF/logs/image-$1.log" 2>&1 ||
     fail "the image of $1's tree did not build: $(tail -n 30 "$PROOF/logs/image-$1.log")"
   ok "the image of $1's tree is built, in $((SECONDS - began))s"
 }
@@ -494,7 +496,8 @@ echo "update proof: $(sed -n 2p <<<"$choice")"
 [ "$OLD_KIND" = base ] || OLD_REF="refs/tags/$OLD_REF"
 git -C "$ROOT" worktree add -q --detach "$OLD_TREE" "$OLD_REF" || fail "no worktree of $OLD_REF"
 
-versions="$(candidate_versions "$("$ROOT/scripts/v2/release/version.sh")" "$RUN")" || exit 1
+tree_layout "$ROOT"
+versions="$(candidate_versions "$("$ROOT/$TREE_RELEASE/version.sh")" "$RUN")" || exit 1
 read -r OLD_VERSION NEW_VERSION <<<"$versions"
 
 step "two releases, $OLD_VERSION of ${OLD_REF:0:12} and $NEW_VERSION of this tree"

@@ -4,7 +4,8 @@
 # Weekly proposals for every pinned dependency: the Dockerfiles' base
 # images and compose's caddy (by digest), the workflows' and the composite
 # action's actions (by commit), the Mix and Go modules, the npm packages,
-# the runner's crates, and the Rust release rust-toolchain.toml names.
+# the crates of the workspace, of the native client and of the runner, and the
+# Rust release rust-toolchain.toml names.
 # Minor and patch updates of one ecosystem arrive as one pull request; a
 # major update arrives as a pull request of its own. Nothing here merges
 # anything: every proposal is reviewed and merged by hand.
@@ -61,10 +62,14 @@ updates:
       gomod:
         update-types: [minor, patch]
 
-  # The WASM runner's crate: its Cargo.lock pins every crate it builds
-  # with, and cargo deny (security.yml) refuses one under an advisory.
+  # Each lockfile of Rust: the workspace's, the native client's and the WASM
+  # runner's. Each pins every crate its programs are built with, and cargo deny
+  # (security.yml) refuses one under an advisory.
   - package-ecosystem: cargo
-    directory: /apps/locus/runner
+    directories:
+      - /
+      - /apps/locus/runner
+      - /apps/prism
     schedule:
       interval: weekly
     groups:
@@ -80,6 +85,8 @@ updates:
       - /apps/locus/keeper/cmd/cyfr-claude-code/sdk
       - /tests/browser
       - /tests/tincture-proof/game
+      - /web/account
+      - /web/prism
     schedule:
       interval: weekly
     groups:

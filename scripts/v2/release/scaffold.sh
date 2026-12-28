@@ -36,7 +36,7 @@ case $# in
   *) usage ;;
 esac
 [ -n "$1" ] || usage
-output=$(realpath -m -- "$1")
+output=$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1")
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-scaffold.XXXXXX")
@@ -91,9 +91,26 @@ if left:
 open(target, "w").write(text)
 PY
 
-# The same bytes of the same files, whoever packs them and when.
-mapfile -t items < <(cd "$stage" && find . -mindepth 1 -maxdepth 1 -printf '%P\n' | sort)
-tar --create --directory "$stage" --sort=name --owner 0 --group 0 --numeric-owner --mode u=rwX,go=rX \
-  --mtime '2026-01-01 00:00:00Z' --format=pax --pax-option=exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime \
-  -- "${items[@]}" | gzip --no-name --best >"$output"
-echo "packed ${#items[@]} items into $output"
+# The same bytes of the same files, whoever packs them and when, and by Python,
+# since the `tar` and `find` of macOS are told none of this.
+python3 -I - "$stage" <<'PY' | gzip -n -9 >"$output"
+import os, sys, tarfile
+from datetime import datetime, timezone
+
+stage = sys.argv[1]
+
+
+def anyones(it):
+    it.uid = it.gid = 0
+    it.uname = it.gname = ""
+    it.mode = 0o755 if it.isdir() or it.mode & 0o111 else 0o644
+    it.mtime = int(datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp())
+    return it
+
+
+with tarfile.open(fileobj=sys.stdout.buffer, mode="w|", format=tarfile.PAX_FORMAT) as archive:
+    for item in sorted(os.listdir(stage)):
+        archive.add(os.path.join(stage, item), item, filter=anyones)
+PY
+items=$(cd "$stage" && ls -A | wc -l)
+echo "packed $((items)) items into $output"

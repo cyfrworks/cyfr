@@ -43,7 +43,11 @@
 #       The command line of the tree whose apps/codex is CODEX, built with
 #       the releaseproof tag at VERSION into OUT, reading its releases from
 #       the folder RELEASES alone. Under RELEASE_BOOT_STACK=v2 it is the one
-#       that installs V2's homes, built with the cyfr_v2 tag too.
+#       that installs V2's homes, built with that tree's own tags too.
+#   tree_layout TREE
+#       Sets TREE_DOCKERFILE, TREE_RELEASE and TREE_CLI_TAGS as the checkout
+#       TREE's own tests/update-proof/tree-layout.sh has them. A commit that
+#       has no such file has what is written here.
 
 # A digest of the manifest's form that names no image, for the enterprise
 # image of a candidate whose run builds none: an ordinary machine's update
@@ -125,9 +129,22 @@ json.dump(manifest, open(os.path.join(folder, "release.json"), "w"), indent=2)
 PY
 }
 
+tree_layout() {
+  TREE_DOCKERFILE=Dockerfile.cyfrd TREE_RELEASE=scripts/v2/release TREE_CLI_TAGS=cyfr_v2
+  [ -e "$1/tests/update-proof/tree-layout.sh" ] || return 0
+  unset TREE_DOCKERFILE TREE_RELEASE TREE_CLI_TAGS
+  # shellcheck source=tests/update-proof/tree-layout.sh
+  . "$1/tests/update-proof/tree-layout.sh"
+  [ -n "${TREE_DOCKERFILE:-}" ] && [ -n "${TREE_RELEASE:-}" ] && [ -n "${TREE_CLI_TAGS+set}" ] ||
+    fail "$1/tests/update-proof/tree-layout.sh does not say where all of it is"
+}
+
 release_cli() {
   local tags=releaseproof
-  [ "${RELEASE_BOOT_STACK:-v1}" != v2 ] || tags="releaseproof cyfr_v2"
+  if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
+    tree_layout "$1/../.."
+    tags="releaseproof${TREE_CLI_TAGS:+ $TREE_CLI_TAGS}"
+  fi
   (cd "$1" && CGO_ENABLED=0 go build -mod=readonly -tags "$tags" \
     -ldflags "-X github.com/cyfr/codex/internal/version.Version=$2 -X github.com/cyfr/codex/cmd.proofReleases=$3" \
     -o "$4" .) || fail "the command line of release $2 did not build"

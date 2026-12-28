@@ -8,7 +8,7 @@ is said here.
 
     python3 -I scripts/v2/release/release_test.py
 """
-import hashlib, json, os, re, shutil, subprocess, tarfile, tempfile, unittest
+import hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile, unittest
 from pathlib import Path
 
 import yaml
@@ -106,6 +106,29 @@ class Release(unittest.TestCase):
             with self.subTest(release):
                 self.assertEqual(run("scaffold.sh", self.folder / "refused", *release).returncode, 64)
                 self.assertFalse((self.folder / "refused").exists())
+
+    def test_scaffold_of_any_system(self):
+        """A person packs one of a checkout on macOS too, whose tar, find and
+        realpath are others: the script runs with none of them, names its output
+        from where it was started, through a link, and says of each file what it
+        says anywhere."""
+        tools, there = self.folder / "tools", self.folder / "there"
+        for folder in (tools, there / "deep"):
+            folder.mkdir(parents=True)
+        for name in ("bash", "cp", "dirname", "gzip", "ls", "mktemp", "rm", "wc"):
+            (tools / name).symlink_to(shutil.which(name))
+        (tools / "python3").symlink_to(sys.executable)
+        (self.folder / "link").symlink_to(there / "deep")
+        said = run("scaffold.sh", "link/../a pack.tar.gz", cwd=self.folder, env={"PATH": str(tools), "TMPDIR": str(self.folder)})
+        self.assertEqual((said.returncode, said.stderr), (0, ""))
+        packed = there / "a pack.tar.gz"
+        self.assertEqual(said.stdout, f"packed 9 items into {packed.resolve()}\n")
+        self.assertEqual(packed.read_bytes(), self.pack().read_bytes())
+        with tarfile.open(packed) as items:
+            for it in items:
+                self.assertEqual((it.uid, it.gid, it.uname, it.gname, it.mtime), (0, 0, "", "", 1767225600), it.name)
+                self.assertEqual(it.mode, 0o755 if it.isdir() else 0o644, it.name)
+                self.assertEqual(it.pax_headers, {}, it.name)
 
     def test_manifest(self):
         packed = self.pack("1.2.3", CYFR, LOCUS)

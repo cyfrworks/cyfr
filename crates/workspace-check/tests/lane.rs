@@ -539,7 +539,7 @@ fn a_change_is_from_where_the_branch_left() {
 
 #[test]
 fn a_contract_of_the_fortress_lane_runs_every_reader_of_the_wires() {
-    const READERS: &str = "suites=codex harness keeper prism-kernel prism-native runner";
+    const READERS: &str = "suites=account codex harness keeper prism-kernel prism-native runner";
     let generator = contracts_gen().to_str().unwrap();
     let suites = |repository: &Repository, more: &[&str]| {
         let mut args = vec!["affected", "--base", "main", "--contracts-gen", generator];
@@ -573,10 +573,10 @@ fn a_contract_of_the_fortress_lane_runs_every_reader_of_the_wires() {
         // and the teller proof also exercises vault operations directly.
         let expected = match path {
             "contracts/catalog/vault.yaml" => {
-                "suites=card codex harness keeper prism-kernel prism-native runner teller"
+                "suites=account card codex harness keeper prism-kernel prism-native runner teller"
             }
             "contracts/catalog/unknown.yaml" => {
-                "suites=card codex harness keeper prism-kernel prism-native runner"
+                "suites=account card codex harness keeper prism-kernel prism-native runner"
             }
             _ => READERS,
         };
@@ -596,7 +596,7 @@ fn a_contract_of_the_fortress_lane_runs_every_reader_of_the_wires() {
     repository.generate();
     assert_eq!(
         suites(&repository, &[]),
-        "suites=card codex harness homes keeper prism-app prism-kernel prism-native prism-rings runner update"
+        "suites=account card codex harness homes keeper prism-app prism-kernel prism-native prism-rings runner update"
     );
 }
 

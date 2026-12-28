@@ -73,7 +73,9 @@
 # Named no image, that side takes the home's from RELEASE_BOOT_IMAGE and makes
 # the hosting machine's on it here, as a release does
 # (scripts/v2/release/rehearse.sh), under a name of this run's own, which it
-# removes again. An image it is given is left where it is.
+# removes again. RELEASE_BOOT_HOSTING_IMAGE is another name to make it under,
+# where a run that passes leaves it, for what is to be read of that image after.
+# An image it is given is left where it is.
 #
 # That side needs Docker Engine 28 or later on a cgroup v2 host, Node and
 # Python, and takes about a quarter of a minute.
@@ -84,7 +86,7 @@ set -euo pipefail
 # remove.
 MAKES="" MADE=""
 if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ] && [ "$#" -eq 0 ] && [ -n "${RELEASE_BOOT_IMAGE:-}" ]; then
-  MAKES="${PROOF_RUN_PREFIX:-}cyfr-hosting-image-$$:made"
+  MAKES="${RELEASE_BOOT_HOSTING_IMAGE:-${PROOF_RUN_PREFIX:-}cyfr-hosting-image-$$:made}"
   set -- "$MAKES" "$RELEASE_BOOT_IMAGE"
 fi
 if [ "$#" -ne 2 ] || [ -z "$1" ] || [ -z "$2" ]; then
@@ -111,6 +113,7 @@ if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
     [ "$code" -eq 0 ] || hosted_said
     hosted_clear || [ "$code" -ne 0 ] || code=1
     docker rm --force "$READ" >/dev/null 2>&1 || true
+    [ "$code" -ne 0 ] || [ -z "${RELEASE_BOOT_HOSTING_IMAGE:-}" ] || MADE=""
     if [ -n "$MADE" ] && docker image inspect "$MADE" >/dev/null 2>&1 && ! docker image rm "$MADE" >/dev/null; then
       echo "the hosting machine's image this run made, $MADE, could not be removed" >&2
       [ "$code" -ne 0 ] || code=1

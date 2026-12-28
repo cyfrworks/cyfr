@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # Check that every test WASM fixture is its source's build:
-#   scripts/check-test-wasm.sh [--wat-only]
+#   scripts/check-test-wasm.sh [--wat-only | --no-mix]
 #
 # Each recipe's build.sh --check builds its fixtures afresh and compares
 # them byte for byte with the checked-in binaries: Locus's math, echo and
@@ -13,7 +13,8 @@
 # them (which need _tools/wac, scripts/wac.sh). Every checked-in .wasm
 # outside seed/ is one of a recipe's, or the check fails naming it.
 # --wat-only skips building the Rust fixtures, for a host without their
-# toolchain, and names them.
+# toolchain, and names them. --no-mix skips, and names, the one whose
+# Cargo.toml is Prima's to write, which takes Elixir: nested_probe.
 #
 # Every recipe runs even after one fails. Exit 0 when every fixture
 # checked is its source's build; 1 naming each recipe a binary of which is
@@ -22,12 +23,13 @@
 # tool), whatever else failed.
 set -uo pipefail
 
-usage() { echo "usage: $0 [--wat-only]" >&2; exit 2; }
+usage() { echo "usage: $0 [--wat-only | --no-mix]" >&2; exit 2; }
 
-wat_only=false
+wat_only=false no_mix=false
 case "$#:${1:-}" in
   0:) ;;
   1:--wat-only) wat_only=true ;;
+  1:--no-mix) no_mix=true ;;
   *) usage ;;
 esac
 
@@ -37,7 +39,8 @@ cd "$root" || exit 1
 shared=tests/wasm
 cyfr=apps/cyfr/test/support/test_wasm
 wat="$shared $shared/hostile $cyfr/guests $shared/json_form"
-rust="$cyfr/chat_fixture $cyfr/step_stub $shared/probe $shared/question_probe apps/cyfr/test/integration/runtime/support/test_wasm/nested_probe $shared/embed"
+nested=apps/cyfr/test/integration/runtime/support/test_wasm/nested_probe
+rust="$cyfr/chat_fixture $cyfr/step_stub $shared/probe $shared/question_probe $nested $shared/embed"
 
 differs=()
 refused=()
@@ -99,7 +102,13 @@ for dir in $wat; do check "$dir"; done
 if [ "$wat_only" = true ]; then
   echo "check-test-wasm: the Rust fixtures are not built (--wat-only): $rust"
 else
-  for dir in $rust; do check "$dir"; done
+  for dir in $rust; do
+    if [ "$no_mix" = true ] && [ "$dir" = "$nested" ]; then
+      echo "check-test-wasm: $dir is not built (--no-mix): its Cargo.toml is Prima's to write"
+      continue
+    fi
+    check "$dir"
+  done
 fi
 
 status=0

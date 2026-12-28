@@ -12,14 +12,20 @@ name: V2 suites
 #   workspace   every crate, and a release's own build of them
 #   enterprise  the hosting daemon, with the race detector and then as root
 #   keeper      the carried keeper
-#   runner      the carried runner
+#   runner      the carried runner, the runtime role on it, the builds role with
+#               real toolchains, and the programs they are tested with
+#   seed        what is shipped as seed: its reagents' tests, and that all of it
+#               is what its source builds to
+#   tooling     what CI and the host are run with: the workflows, their guards,
+#               the queue and the janitor
 #   codex       the carried command line, as V2 builds it
 #   hostd       the stand-in for the hosting daemon, with the race detector
 #   harness     what the release proofs stand on, against stand-ins
-#   stack       a home's image, its two programs as two users, HSTS behind
-#               deploy/v2/Caddyfile, and secret custody
+#   stack       a home's image, scanned, its two programs as two users, HSTS
+#               behind deploy/v2/Caddyfile, and secret custody
 #   prism-rings   what each ring of Prism is kept from, in three browsers
-#   locus       the carried Locus image: its runtime's suite, and beside a home
+#   locus       the carried Locus image, scanned: its runtime's suite, and beside
+#               a home
 #   teller      signed reagent, custody and disclosure across a restart
 #   shared-thread  seats, approvals, publication and memory
 #   chat        four paired chat transports and their channel ceilings
@@ -27,13 +33,15 @@ name: V2 suites
 #   slice       the slice's proof: a person, a home and its Locus, whole
 #   consent     what a person lets others do, sign in as, use and have, at homes
 #               started as they are released (tests/identity-proof and beside)
-#   hosting     the hosting daemon with real homes under it, and its image
+#   hosting     the hosting daemon with real homes under it, and its image,
+#               scanned
 #   homes       two homes under one hosting daemon, kept apart, in three browsers
 #   update      a home of an older release, updated to this tree's
 #   link        the link proof: cyfr-link and tunnel admission on cyfrd
 #   compose     the Compose proof: deploy/v2/docker-compose.yml across access
 #               modes, recovery, shutdown, restore, runtime and candidate updates
-#   builder     the carried Locus image's builds role suites
+#   builder     the carried Locus image's builds role suites, and its start as a
+#               release checks it
 #   backends    the carried Locus image's backends role, drivers, VM and e2e suites
 #
 # scripts/v2/measure reads how long a run took from its steps, by the first
@@ -69,9 +77,11 @@ jobs:
     env:
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/v2/measure/linker.sh
     steps:
+      # With what the change is from, which scripts/ci/world-checks.sh reads.
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
 
       - &rust
@@ -186,8 +196,10 @@ jobs:
       - name: Test the keeper
         run: go test -count=1 ./...
 
-  runner:
-    name: Carried, the runner
+  # What each job below runs is what ships: the runner as a release builds it,
+  # and the test build of the role that starts it, built once here.
+  locus-bins:
+    name: Carried, the runner's binaries
     if: contains(format(' {0} ', inputs.suites), ' runner ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
@@ -195,8 +207,64 @@ jobs:
       - *checkout
       - *rust
 
-      # test.yml keeps this cache; it is only read here.
+      - name: Set out the release build's cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            _build/runner
+          key: ${{ runner.os }}-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}-runner-build-${{ hashFiles('rust-toolchain.toml', 'apps/locus/runner/Cargo.lock') }}
+
+      - &locus-go
+        name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/locus/keeper/go.mod
+          cache-dependency-path: apps/locus/keeper/go.sum
+
+      - name: Compile the binaries and their stamps
+        run: scripts/locus-bins.sh build
+
+      # The archive keeps the binaries' modes, which an artifact does not.
+      - name: Set the binaries in an archive
+        run: |
+          tar -cf "$RUNNER_TEMP/locus-bins.tar" _build/runner/release/cyfr-runner _build/runner/release/cyfr-runner.stamp \
+            _build/locus-bins/cyfr-locus-test _build/locus-bins/cyfr-locus-test.stamp
+
+      - name: Set the archive out for the jobs that run them
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: locus-bins-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
+          path: ${{ runner.temp }}/locus-bins.tar
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+      # A pull request's would be read by no other.
+      - name: Set aside the release build's cache
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            _build/runner
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  runner:
+    name: Carried, the runner
+    needs: locus-bins
+    if: contains(format(' {0} ', inputs.suites), ' runner ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *rust
+
       - name: Set out the runner's cache
+        id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -207,6 +275,217 @@ jobs:
 
       - name: Test the runner
         run: scripts/runner.sh check
+
+      - &locus-bins-here
+        name: Set out the runner's binaries
+        uses: ./.github/actions/locus-bins
+        with:
+          arch: ${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
+
+      # Of what ships, and not only of the test build.
+      - name: Test what the release binary imports, and that it leaves no key in memory
+        working-directory: apps/locus/runner
+        run: >-
+          CYFR_TEST_RUNNER_BINARY="$(../../../scripts/runner.sh pair)" cargo test --locked
+          --test libc_imports --test process --test invoke --
+          every_libc_import _left_in_the_runners_memory
+
+      - name: Test that a pair built from other sources is refused
+        run: bash tests/runner-pair-test.sh
+
+      - name: Set aside the runner's cache
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            _build/runner
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  # Every test program that is checked in as it was built, and the pinned tools
+  # they and each reagent are made with.
+  test-programs:
+    name: Carried, the runner's test programs
+    if: contains(format(' {0} ', inputs.suites), ' runner ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 20
+    steps:
+      - *checkout
+
+      # One release alone builds them to the byte, which their script names, and
+      # on amd64 alone, where those checked in were built: on arm64 the same
+      # release builds other bytes.
+      - name: Set up the Rust release the test programs are built with
+        if: runner.arch == 'X64'
+        run: |
+          set -euo pipefail
+          pins=apps/cyfr/test/support/test_wasm/build-fixture.sh
+          rustc="$(sed -n 's/^rustc_version=//p' "$pins")" target="$(sed -n 's/^target=//p' "$pins")"
+          [[ $rustc =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $target =~ ^wasm32-[a-z0-9]+$ ]] || { echo "::error::$pins names no one release and target" >&2; exit 1; }
+          rustup toolchain install "$rustc" --profile minimal --target "$target"
+          echo "PROGRAMS_TOOLCHAIN=$rustc" >>"$GITHUB_ENV"
+
+      - name: Set up the pinned wasm-tools and wac
+        run: |
+          scripts/wasm-tools.sh install _tools
+          scripts/wac.sh install _tools
+
+      - name: Test that each tool is installed as it is pinned, and refused as anything else
+        run: |
+          bash tests/wasm-tools-test.sh
+          bash tests/wac-test.sh
+
+      - name: Check that each test program is what its source builds to
+        if: runner.arch == 'X64'
+        run: RUSTUP_TOOLCHAIN="$PROGRAMS_TOOLCHAIN" scripts/check-test-wasm.sh --no-mix
+
+  # The runtime role with each runner started by the test build's own launcher
+  # (the build tag directlaunch, which nothing that ships has). Two legs by one
+  # pattern, so that every test runs once: those that measure under load take
+  # most of the time.
+  directlaunch:
+    name: Carried, the runtime role on the real runner (${{ matrix.of }})
+    needs: locus-bins
+    if: contains(format(' {0} ', inputs.suites), ' runner ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - of: the count under load and the pool's orders
+            tests: "-run '^(TestTheCountUnderLoad.*|TestNoOrderOfEventsBreaksThePoolsRules)$'"
+          - of: the rest
+            tests: "-skip '^(TestTheCountUnderLoad.*|TestNoOrderOfEventsBreaksThePoolsRules)$'"
+    steps:
+      - *checkout
+      - *locus-go
+      - *locus-bins-here
+
+      # -v keeps the gaps the count prints, of a test that passes too.
+      - name: Test the runtime role on the real runner
+        working-directory: apps/locus/keeper
+        run: go test -tags directlaunch -count=1 -v -timeout 25m ./internal/runtime/... ./internal/role/ ${{ matrix.tests }}
+
+  directlaunch-builds:
+    name: Carried, the builds role with real toolchains
+    if: contains(format(' {0} ', inputs.suites), ' runner ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - *checkout
+
+      # A build runs in a home of its own outside of this checkout, so it has
+      # rustup's default release: the one Dockerfile.locus installs.
+      - name: Set up the Rust release a build has
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\([0-9][0-9.]*\)"$/\1/p' rust-toolchain.toml)"
+          [ -n "$channel" ] || { echo "::error::rust-toolchain.toml names no channel" >&2; exit 1; }
+          rustup toolchain install "$channel" --profile minimal --target wasm32-wasip2
+          rustup default "$channel"
+          cd "$RUNNER_TEMP"
+          [ "$(rustc --version | cut -d' ' -f2)" = "$channel" ]
+          grep -qx wasm32-wasip2 <<<"$(rustup target list --installed)"
+
+      - name: Set up the pinned wac
+        run: |
+          set -euo pipefail
+          scripts/wac.sh install _tools
+          echo "$GITHUB_WORKSPACE/_tools" >>"$GITHUB_PATH"
+
+      - *locus-go
+
+      # Each of the four is skipped where its toolchain is not there, which
+      # here is a failure.
+      - name: Test the builds role, and that its four real builds ran
+        working-directory: apps/locus/keeper
+        run: |
+          set -o pipefail
+          go test -tags directlaunch -count=1 -v ./internal/builds/... 2>&1 | tee "$RUNNER_TEMP/builds.log"
+          for test in TestATinctureBuildsWithNpm TestAReagentBuildsWithCargo TestAReagentThatEmbedsLibrariesBuildsWithCargoAndWac TestALibrarysWITUsesOnlyWhatTheEmbeddingReagentSupplies; do
+            grep -q -- "--- PASS: $test " "$RUNNER_TEMP/builds.log" || { echo "::error::the real build $test did not run and pass" >&2; exit 1; }
+          done
+
+  seed:
+    name: What is shipped as seed
+    if: contains(format(' {0} ', inputs.suites), ' seed ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *rust
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Test the reagents, and that everything shipped is whole and what its source builds to
+        run: scripts/v2/seed.sh
+
+  # What CI is held to: what its workflows and its guards must refuse, and what
+  # a tag publishes and in which order.
+  tooling:
+    name: The tooling, CI's own
+    if: contains(format(' {0} ', inputs.suites), ' tooling ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 25
+    steps:
+      - *checkout
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: apps/codex/go.sum
+
+      # The system's, which is where Python looks under -I.
+      - name: Set up PyYAML
+        run: |
+          python3 -I -c 'import yaml' 2>/dev/null || {
+            scripts/ci/retry.sh sudo apt-get update
+            scripts/ci/retry.sh sudo apt-get install -y python3-yaml
+          }
+
+      - name: Test what a tag publishes, and after what
+        run: python3 -I tests/ci-release-graph.py
+
+      - name: Test what CI is guarded by
+        run: bash tests/ci-guards-test.sh
+
+      # The test loads each image with its attestations, as the release's build
+      # does, and only that store keeps them. It restarts the daemon.
+      - name: Set Docker's image store
+        run: sudo scripts/ci/containerd-image-store.sh
+
+      - name: Test how a release's images are published
+        run: bash tests/ci-publish-test.sh
+
+  # Some of them run a queue against real deadlines, so none has company.
+  tooling-host:
+    name: The tooling, the host's own
+    if: contains(format(' {0} ', inputs.suites), ' tooling ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 20
+    steps:
+      - *checkout
+
+      - name: Test how a command is contained
+        run: bash tests/contain-test.sh
+
+      - name: Test the host's queue
+        run: bash tests/heavy-check-test.sh
+
+      - name: Test the run names, the shared images, the archive's key, the image store and the janitor
+        run: |
+          bash tests/run-names-test.sh
+          bash tests/image-test.sh
+          bash tests/apt-key-test.sh
+          bash tests/containerd-image-store-test.sh
+          bash tests/janitor-test.sh
 
   codex:
     name: Carried, the command line
@@ -305,6 +584,26 @@ jobs:
       - name: Test HSTS and host confinement behind deploy/v2/Caddyfile
         run: RELEASE_BOOT_STACK=v2 tests/proxy-hsts/run.sh
 
+      # Last in its job, as each scan is, so that a red one hides no test. What is
+      # known changes by itself: on a pull request that changes nothing an image
+      # is built from, it is said and blocks nothing.
+      - &world
+        name: Check whether the scan blocks this run
+        id: world
+        run: scripts/ci/world-checks.sh
+
+      - name: Check the home's image for what is known to be vulnerable
+        continue-on-error: ${{ steps.world.outputs.informational == 'true' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
+          image-ref: cyfrd:ci
+          format: table
+          exit-code: '1'
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
+
   custody:
     name: A secret's custody, with two users
     if: contains(format(' {0} ', inputs.suites), ' stack ')
@@ -368,6 +667,20 @@ jobs:
 
       - name: Test a home with its Locus and its guard
         run: scripts/v2/stack-smoke.sh --image cyfrd:ci --locus cyfr-locus:ci
+
+      - *world
+
+      - name: Check the Locus image for what is known to be vulnerable
+        continue-on-error: ${{ steps.world.outputs.informational == 'true' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
+          image-ref: cyfr-locus:ci
+          format: table
+          exit-code: '1'
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
 
   link:
     name: The link proof
@@ -625,6 +938,14 @@ jobs:
         with:
           image: locus
           write: 'false'
+
+      - name: Test that a release would find it to start
+        run: scripts/ci/image-boots.sh cyfr-locus cyfr-locus:ci
+
+      - name: Test a reagent from its first build to a locked one, and a tincture
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 scripts/builder-smoke.py cyfr-locus:ci
 
       - name: Test build isolation and uid reuse
         env:
@@ -1053,6 +1374,21 @@ jobs:
         env:
           RELEASE_BOOT_STACK: v2
           RELEASE_BOOT_IMAGE: cyfrd:ci
+          RELEASE_BOOT_HOSTING_IMAGE: cyfr-enterprise:ci
+
+      - *world
+
+      - name: Check the hosting machine's image for what is known to be vulnerable
+        continue-on-error: ${{ steps.world.outputs.informational == 'true' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
+          image-ref: cyfr-enterprise:ci
+          format: table
+          exit-code: '1'
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
 
   homes:
     name: Two homes under one hosting daemon
