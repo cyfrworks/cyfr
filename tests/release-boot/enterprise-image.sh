@@ -58,7 +58,8 @@
 #               to hold and nothing more (test_seams.py), and runs `cyfrd` as
 #               the home's user.
 #   enterprise  labelled `Apache-2.0 AND FSL-1.1-Apache-2.0`, and runs
-#               `cyfr-hostd` as root.
+#               `cyfr-hostd` as root, which says which cyfr-hostd it is: of
+#               this tree's release where the image is made here.
 #   whole       every file of the ordinary image is in it as it was, and exactly
 #               these beside them: cyfr-hostd, FAIR_SOURCE.md, and what a home's
 #               Locus is confined with, each but the program the checkout's. So
@@ -139,6 +140,7 @@ if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
     MADE="$MAKES"
     step "the hosting machine's image, made on $ORDINARY as a release makes it"
     docker buildx build --builder default --quiet --load --tag "$MADE" --build-arg "CYFR=$ORDINARY" \
+      --build-arg "VERSION=$(scripts/v2/release/version.sh)" \
       --build-context hosting=enterprise --file scripts/v2/release/enterprise.Dockerfile . >/dev/null ||
       fail "the hosting machine's image was not made on $ORDINARY"
   fi
@@ -153,6 +155,10 @@ if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
   step "the hosting machine's image ($ENTERPRISE)"
   is_as "$ENTERPRISE" "$LICENCES" 'Apache-2.0 AND FSL-1.1-Apache-2.0'
   is_as "$ENTERPRISE" "$RUNS" '["/usr/local/bin/cyfr-hostd"] 0:0'
+  # Made here it is of this tree's release, and says so.
+  which="$(docker run --rm --name "$READ" --network none "$ENTERPRISE" version)" || fail "cyfr-hostd does not say which it is"
+  [[ $which == "cyfr-hostd "* ]] && { [ -z "$MADE" ] || [[ $which == "cyfr-hostd $(scripts/v2/release/version.sh) ("* ]]; } ||
+    fail "cyfr-hostd says it is '$which'"
   read_out "$ORDINARY" ordinary
   read_out "$ENTERPRISE" enterprise
   python3 -I - "$ROOT" "$WORK/ordinary.tar" "$WORK/enterprise.tar" <<'PY' || fail "the hosting machine's image is not the home's and what hosting adds"

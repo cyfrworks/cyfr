@@ -104,10 +104,32 @@ func TestWhatItIsStartedWith(t *testing.T) {
 		"a user that would be another": with("--first-user", "4294987296", "--last-user", "4295027295"),
 		"a last user past the last":    with("--last-user", "4294967294"), "one that does not fit at all": with("--last-user", "99999999999999999999"),
 		"something more": with("home"), "an option there is not": with("--home", "x"),
+		// The last that is named holds: an address that is no directory's, and
+		// one that a secret may be in.
+		"a directory by no scheme": with("--directory", "accounts.example"), "one of another": with("--directory", "ftp://accounts.example"),
+		"one with a slash at its end": with("--directory", "https://accounts.example/"), "one in capitals": with("--directory", "https://Accounts.example"),
+		"one with the scheme's own port": with("--directory", "https://accounts.example:443"),
+		"one that names a user":          with("--directory", "https://operator:directory-secret@accounts.example"),
+		"one with a query":               with("--directory", "https://accounts.example/a?key=directory-secret"),
+		"one with a fragment":            with("--directory", "https://accounts.example#directory-secret"),
+		// Each time it is named, whichever comes last: all that is typed is kept.
+		"one that names a user, and another after it": with("--directory", "https://operator:directory-secret@accounts.example", "--directory", "https://accounts.example"),
+		"one with a query, by one dash and an equals": with("-directory=https://accounts.example?key=directory-secret", "--directory", "https://accounts.example"),
+		"one that is none after one that is":          with("--directory", "https://accounts.example", "--directory", "accounts.example"),
+		"none at all, and one after it":               with("--directory", "", "--directory", "https://accounts.example"),
 	} {
 		var said strings.Builder
 		if _, err := read(args, &said); err == nil || errors.Is(err, flag.ErrHelp) || said.Len() == 0 {
 			t.Errorf("%s: %v, and it said %q", why, err, said.String())
+		}
+		// What is refused is not said again, where it was typed or by the error.
+		if _, err := read(args, &said); strings.Contains(said.String(), "directory-secret") || strings.Contains(fmt.Sprint(err), "directory-secret") {
+			t.Errorf("%s: it said %q, %v", why, said.String(), err)
+		}
+	}
+	for _, directory := range []string{"http://127.0.0.1:4000", "http://localhost:4000", "https://accounts.example:8443", "https://cyfr.run/accounts"} {
+		if o, err := read(with("--directory", directory), io.Discard); err != nil || o.host.Directory != directory {
+			t.Errorf("%s: %+v, %v", directory, o.host.Directory, err)
 		}
 	}
 }
@@ -134,6 +156,34 @@ func TestARootThatIsNotThisUsersAloneIsRefused(t *testing.T) {
 		if prepare(path) == nil {
 			t.Errorf("%s was taken", path)
 		}
+	}
+}
+
+// An address that is no directory's is refused before anything is kept of
+// what serve was started with, another after it or not: what was typed is
+// kept as it was typed, and a secret may be in it.
+func TestADirectoryThatIsNoneIsKeptNowhere(t *testing.T) {
+	root := filepath.Join(hosttest.Root(t, ""), "root")
+	for _, named := range [][]string{
+		{"--directory", "https://operator:directory-secret@accounts.example", "--directory", "https://accounts.example"},
+		{"--directory", "https://accounts.example", "--directory=https://accounts.example?key=directory-secret"},
+	} {
+		cmd := hostd(t, append([]string{"serve", "--root", root, "--listen", "127.0.0.1:0"}, named...)...)
+		// One that serves after all is ended, and has failed by then.
+		serves := time.AfterFunc(10*time.Second, func() { _ = cmd.Process.Kill() })
+		said, err := cmd.CombinedOutput()
+		serves.Stop()
+		var ended *exec.ExitError
+		if !errors.As(err, &ended) || ended.ExitCode() != operator.Misused || !strings.Contains(string(said), "--directory is the account directory's address") || strings.Contains(string(said), "directory-secret") {
+			t.Errorf("%q: %v, %s", named, err, said)
+		}
+		if _, err := os.Lstat(root); !os.IsNotExist(err) {
+			t.Errorf("%q: it made something: %v", named, err)
+		}
+	}
+	// Named twice as one, it is the last, and that is what is kept.
+	if o, err := read([]string{"--directory", "https://first.example", "--directory", "https://accounts.example"}, io.Discard); err != nil || o.host.Directory != "https://accounts.example" {
+		t.Errorf("%+v, %v", o.host.Directory, err)
 	}
 }
 
@@ -272,11 +322,21 @@ func types(t *testing.T, root string, args ...string) (out, said string, exit in
 	return stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()
 }
 
-// does is types, of a command that is done.
+// beside is what a command says beside what it prints, where it is done: the
+// line that writes it down, where no cyfr-hostd serves that would, and what
+// it tells its operator of what cannot be undone.
+var beside = []string{`"msg":"command"`, "cyfr-hostd: a barred home leaves by", "cyfr-hostd: whoever opens this link administers"}
+
+// does is types, of a command that is done, and that says nothing else.
 func does(t *testing.T, root string, args ...string) string {
 	t.Helper()
 	out, said, exit := types(t, root, args...)
-	if exit != operator.Done || said != "" {
+	for line := range strings.Lines(said) {
+		if !slices.ContainsFunc(beside, func(known string) bool { return strings.Contains(line, known) }) {
+			t.Errorf("%q said %s", args, line)
+		}
+	}
+	if exit != operator.Done {
 		t.Errorf("%q ended with %d: %s", args, exit, said)
 	}
 	return out
@@ -369,8 +429,12 @@ func TestAnOperatorManagesHomesThatAreServed(t *testing.T) {
 	if list := does(t, root, "home", "list"); !strings.Contains(list, id+"  home.example  open") {
 		t.Errorf("it lists\n%s", list)
 	}
-	if _, said, exit := types(t, root, "home", "remove", id); exit != operator.NotDone || !strings.Contains(said, "not closed") {
-		t.Errorf("one that is open is removed with %d: %s", exit, said)
+	// Nobody deletes it who does not say that it is meant.
+	if out, said, exit := types(t, root, "home", "remove", id); exit != operator.Misused || !strings.Contains(said, "--yes") || out != "" {
+		t.Errorf("it is removed with %d, %q: %s", exit, out, said)
+	}
+	if is, status := d.ask("home.example"); status != http.StatusOK || is.Home != id {
+		t.Errorf("it answered %d, %+v", status, is)
 	}
 	if _, said, exit := types(t, root, "home", "create", "--address", "https://home.example"); exit != operator.NotDone || !strings.Contains(said, "another home has") {
 		t.Errorf("another at its name is made with %d: %s", exit, said)
@@ -388,8 +452,15 @@ func TestAnOperatorManagesHomesThatAreServed(t *testing.T) {
 	if err := json.Unmarshal([]byte(does(t, root, "home", "list", "--json")), &listed); err != nil || len(listed) != 2 || !listed[1].Reported || listed[0].Reported {
 		t.Errorf("it lists %+v, %v", listed, err)
 	}
-	does(t, root, "home", "close", id)
-	does(t, root, "home", "remove", id)
+	if out := does(t, root, "home", "close", id); out != "closed "+id+" home.example\n" {
+		t.Errorf("it printed %q", out)
+	}
+	// One that is open is closed for it, and what was removed is said.
+	open, _ := d.ask("home.example")
+	if out := does(t, root, "home", "remove", id, "--yes"); out != "removed "+id+" home.example\n" {
+		t.Errorf("it printed %q", out)
+	}
+	gone(t, open.PID)
 	if _, status := d.ask("home.example"); status != http.StatusMisdirectedRequest {
 		t.Errorf("one that is removed answers %d", status)
 	}
@@ -445,7 +516,7 @@ func TestAnOperatorManagesHomesThatNobodyServes(t *testing.T) {
 			t.Errorf("it is of %+v", one)
 		}
 	}
-	does(t, root, "home", "remove", other)
+	does(t, root, "home", "remove", other, "--yes")
 	if list := does(t, root, "home", "list"); strings.Contains(list, "other.example") || !strings.Contains(list, "home.example") {
 		t.Errorf("it lists\n%s", list)
 	}
@@ -626,7 +697,7 @@ func TestWhatAHomeHadOfALocusIsKnownAfterARestore(t *testing.T) {
 	parts()
 	d = must(t, root, with[:2]...)
 	creates(t, root, "never.example")
-	does(t, root, "home", "remove", id)
+	does(t, root, "home", "remove", id, "--yes")
 	if networks, volumes := engine.Kept(); networks != 0 || volumes != 0 {
 		t.Errorf("there are %d networks and %d volumes", networks, volumes)
 	}
@@ -645,14 +716,14 @@ func TestALeaseThatMayStandOutlivesTheDaemon(t *testing.T) {
 	if _, status := d.ask("home.example"); status != http.StatusServiceUnavailable {
 		t.Errorf("it answered %d", status)
 	}
-	refuses(t, root, "lease", "home", "remove", id)
+	refuses(t, root, "lease", "home", "remove", id, "--yes")
 	d.ends(d.terminate)
-	refuses(t, root, "lease", "home", "remove", id)
+	refuses(t, root, "lease", "home", "remove", id, "--yes")
 	d = must(t, root)
-	refuses(t, root, "lease", "home", "remove", id)
+	refuses(t, root, "lease", "home", "remove", id, "--yes")
 	plant(t, row, "end rolled_back")
 	refuses(t, root, "78", "home", "open", id)
-	refuses(t, root, "lease", "home", "remove", id)
+	refuses(t, root, "lease", "home", "remove", id, "--yes")
 	d.ends(d.terminate)
 }
 
@@ -960,7 +1031,7 @@ func TestEachHomeHasALocusWhereTheNodeHasAnImage(t *testing.T) {
 	refuses(t, root, "Locus", "node", "parts")
 	refuses(t, root, "were not ended", "node", "stop")
 	engine.Fail("GET /containers/json", 0)
-	does(t, root, "home", "remove", id)
+	does(t, root, "home", "remove", id, "--yes")
 	if networks, volumes := engine.Kept(); networks != 0 || volumes != 0 || len(engine.Containers()) != 0 {
 		t.Errorf("there are %d networks and %d volumes, and %v", networks, volumes, engine.Containers())
 	}
@@ -998,7 +1069,7 @@ func TestWhatAHomeHasOfALocusIsFoundHoweverTheNodeIsStarted(t *testing.T) {
 		}
 	}
 	for _, id := range []string{never, before, id} {
-		does(t, root, "home", "remove", id)
+		does(t, root, "home", "remove", id, "--yes")
 	}
 	if networks, volumes := engine.Kept(); networks != 0 || volumes != 0 {
 		t.Errorf("there are %d networks and %d volumes", networks, volumes)
@@ -1158,12 +1229,12 @@ func TestAHomesCertificateGoesWithIt(t *testing.T) {
 		id, _ := creates(t, root, host)
 		ids, gones = append(ids, id), append(gones, keep(host))
 	}
-	does(t, root, "home", "remove", ids[0])
+	does(t, root, "home", "remove", ids[0], "--yes")
 	if !gones[0]() || gones[1]() {
 		t.Error("it was served, and its certificate is not gone alone")
 	}
 	d.ends(d.terminate)
-	does(t, root, "home", "remove", ids[1])
+	does(t, root, "home", "remove", ids[1], "--yes")
 	if !gones[1]() {
 		t.Error("it was not served, and its certificate is there still")
 	}
@@ -1171,7 +1242,7 @@ func TestAHomesCertificateGoesWithIt(t *testing.T) {
 	d = must(t, root)
 	third, _ := creates(t, root, "third.example")
 	left := keep("third.example")
-	does(t, root, "home", "remove", third)
+	does(t, root, "home", "remove", third, "--yes")
 	if !left() {
 		t.Error("it was served behind a proxy, and its certificate is there still")
 	}

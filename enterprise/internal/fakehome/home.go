@@ -40,6 +40,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -82,6 +83,9 @@ type Answer struct {
 }
 
 const (
+	// declaredFile is in the home's folder from when its restore is declared
+	// until it opens next.
+	declaredFile = "declared"
 	// drainWithin is how long what was asked has to be answered.
 	drainWithin = 10 * time.Second
 	// tellerWithin is how long its teller has to be there.
@@ -192,6 +196,10 @@ func (h *home) run() (why string, err error) {
 	}
 	defer held.Close()
 	if err := h.opens(); err != nil {
+		return "corrupt", err
+	}
+	// A restore that was declared is run by this opening.
+	if err := os.Remove(filepath.Join(h.told.Folder, declaredFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "corrupt", err
 	}
 	given := os.NewFile(uintptr(h.told.ListenerFD), "listener")

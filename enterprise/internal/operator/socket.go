@@ -94,9 +94,8 @@ func (s *Service) answer(conn net.Conn) {
 		_, _ = conn.Read(make([]byte, 1))
 		gone()
 	}()
-	answer := Run(ctx, s.Node, s.Database, c)
-	// The command, and never what it is answered.
-	s.Log.Info("command", "do", c.Do, "homes", c.Homes, "exit", answer.Exit)
+	answer, of := Run(ctx, s.Node, s.Database, c)
+	Record(s.Log, c, of, answer.Exit)
 	_ = json.NewEncoder(conn).Encode(answer)
 	if c.Do != "node stop" || c.check() != nil {
 		_ = conn.Close()
