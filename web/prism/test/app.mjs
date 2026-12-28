@@ -27,7 +27,7 @@ const step = (what) => console.log(`ok  ${++passed}  ${what}`);
 
 const isHeading = (text) => document.querySelector(".page h1")?.textContent === text;
 /** What of the page is wider than the screen that shows it. */
-const wide = () => [document.documentElement, ...document.querySelectorAll(".page, .threads, .rail")].filter((made) => made.checkVisibility() && made.scrollWidth > made.clientWidth + 1).map((made) => made.className || made.tagName);
+const wide = () => [document.documentElement, ...document.querySelectorAll(".page, .threads, .thread-groups, .rail")].filter((made) => made.checkVisibility() && made.scrollWidth > made.clientWidth + 1).map((made) => made.className || made.tagName);
 /** Every control on the page that has no name a screen reader could say, and every one a keyboard does not reach. */
 const unnamed = () =>
   [...document.querySelectorAll("button, input, select, textarea, summary")]
@@ -177,6 +177,15 @@ await proof(async (keep) => {
     }
     return false;
   });
+  const takes = () => page.call(APP, () => {
+    const { x, y, right, bottom } = document.querySelector(".cv-body").getBoundingClientRect();
+    return { left: Math.round(x - document.querySelector(".strip").getBoundingClientRect().right), rest: [y, innerWidth - right, innerHeight - bottom].map(Math.round), outline: document.querySelector(".cv-outline").checkVisibility() };
+  });
+  assert.deepEqual(await takes(), { left: 360, rest: [0, 0, 0], outline: false }, "beside the messages");
+  await press("Hide messages");
+  assert.deepEqual(await takes(), { left: 0, rest: [0, 0, 0], outline: false }, "with the messages hidden");
+  await press("Show messages");
+  step("the canvas has all the room beside the strip and the messages, edge to edge, and that of the messages while they are hidden");
   step("the thread restores its history and draws its declarative Canvas, including the PNG fetched through HostBridge");
 
   await page.waitFor(APP, "the GLB model drawn in its 3D scene", () => {
@@ -206,6 +215,43 @@ await proof(async (keep) => {
   await page.waitFor(APP, "the thread's messages in a hand", () => document.querySelector(".talk textarea")?.checkVisibility());
   await page.resize(1280, 860);
   step("the thread's canvas and messages are both reachable in a hand");
+
+  // ── the thread list and the panel's menu ───────────────
+  const LONG = "release_notes_2026_12_28_final_reviewed_v2_candidate.md";
+  const sized = async (width, height) => {
+    await page.resize(width, height);
+    await page.waitFor(APP, `a window ${width} wide`, (width) => innerWidth === width, width);
+  };
+  await sized(1280, 860);
+  const today = await page.call(APP, () => Math.round(document.querySelector(".thread-link").getBoundingClientRect().height));
+  assert.ok(today >= 32 && today <= 48, `the row of a list with one thread is ${today} pixels tall`);
+  await page.call(APP, (title) => {
+    const folded = document.querySelector(".new-thread");
+    folded.open = true;
+    folded.querySelector('input[aria-label="Title"]').value = title;
+    [...folded.querySelectorAll("button")].find((made) => made.textContent === "New thread").click();
+  }, LONG);
+  await page.waitFor(APP, "the thread of a long name", isHeading, LONG);
+  /** What of the open menu a pointer does not reach, by where each control stands. */
+  const covered = () => [...document.querySelectorAll(".manage[open] .form-panel :is(input, button)")].filter((made) => {
+    const { x, y, width, height } = made.getBoundingClientRect();
+    return !made.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }).map((made) => made.getAttribute("aria-label") ?? made.textContent);
+  await page.call(APP, () => document.querySelector('[aria-label="Keep beside the canvas"]').click());
+  for (const width of [1440, 900, 720]) {
+    await sized(width, 860);
+    await page.call(APP, () => void (document.querySelector(".manage").open = true));
+    assert.deepEqual([await page.call(APP, () => document.querySelectorAll(".manage[open] .form-panel :is(input, button)").length), await page.call(APP, covered), await page.call(APP, wide)], [3, [], []], `the menu over the canvas at ${width}`);
+  }
+  await page.call(APP, () => {
+    document.querySelector(".manage").open = false;
+    document.querySelector('[aria-label="Keep beside the canvas"]').click();
+  });
+  await sized(360, 740);
+  await press("All threads", ".drawer");
+  assert.deepEqual(await page.call(APP, wide), [], "a long name in the list in a hand");
+  await sized(1280, 860);
+  step("a list of one thread has a row of its own height, a long name keeps to the strip, and every control of the thread's menu is reached with the panel over the canvas");
 
   await page.call(KERNEL, click, "button", "Security");
   await page.waitFor(KERNEL, "the kernel's own page", () => document.querySelector("dialog.form[open] h2")?.textContent === "Security");

@@ -7,7 +7,7 @@
 // A link is a button that asks the kernel: nothing here has an address a
 // browser would follow, and an image of a page elsewhere is a link to it.
 
-import { type Child, button, el } from "./dom.ts";
+import { type Child, button, copyButton, el } from "./dom.ts";
 
 export type Inline = string | { t: "strong" | "em" | "del"; in: Inline[] } | { t: "code"; text: string } | { t: "link"; url: string; in: Inline[] } | { t: "break" };
 export type Block =
@@ -345,7 +345,7 @@ function drawBlock(block: Block, asks: Asks): HTMLElement {
       // A page has its own headings above whatever is said in it.
       return el(`h${Math.min(6, block.level + 2)}` as "h3", {}, ...words(block.in));
     case "code":
-      return el("div", { class: "code" }, el("pre", {}, el("code", {}, block.text)), button("", () => asks.copy(block.text), { class: "icon copy", "aria-label": "Copy this code", title: "Copy" }));
+      return el("div", { class: "code" }, el("pre", {}, el("code", {}, block.text)), copyButton("Copy this code", () => asks.copy(block.text)));
     case "quote":
       return el("blockquote", {}, ...block.in.map((part) => drawBlock(part, asks)));
     case "list": {

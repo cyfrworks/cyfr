@@ -10,31 +10,63 @@
 
 import { type View, button, el } from "./dom.ts";
 import type { Audience } from "./gen/share.ts";
-import { type Ground, type Listing, Page, bytes, facts, part, row, several, when } from "./parts.ts";
+import { type Ground, type Listing, Page, bytes, facts, part, pill, row, several, when } from "./parts.ts";
 import type { Section } from "./places.ts";
 import { servers } from "./servers.ts";
 
-const TITLES: Record<Section, string> = {
-  credentials: "Credentials",
-  shares: "Shares",
-  chats: "Chats",
-  devices: "Devices",
-  aqua: "Your Aqua",
-  servers: "Tool servers",
-  registries: "Registries",
-  usage: "Usage",
-  people: "People",
-  home: "This CYFR",
+const AREAS: Record<Section, [title: string, subtitle: string]> = {
+  credentials: ["Credentials", "Manage the credentials your CYFR can send and where it can send them."],
+  shares: ["Shares", "See what you share, who can use it, and what others share with you."],
+  chats: ["Chats", "Paired chats talk to your Aqua as you."],
+  devices: ["Devices", "Review paired devices, requests to join, and active sessions."],
+  aqua: ["Your Aqua", "Manage your crew and what your Aqua keeps in memory and notes."],
+  servers: ["Tool servers", "Connect the tools available to your Aqua and reagents."],
+  registries: ["Registries", "Choose where your CYFR looks for entries and their namespaces."],
+  usage: ["Usage", "Memory use over the last 30 days, measured in GB hours."],
+  people: ["People", "Manage access to this CYFR and review outstanding invitations."],
+  home: ["This CYFR", "Review your standing, shared limits, and decisions made on your behalf."],
 };
-/** What only an administrator can do anything with. */
-const ADMINISTERS: readonly Section[] = ["people"];
+const GROUPS: readonly [title: string, areas: readonly Section[]][] = [
+  ["Access", ["credentials", "shares", "chats", "devices"]],
+  ["Tools", ["aqua", "servers", "registries"]],
+  ["Home", ["usage", "people", "home"]],
+];
 
 export function settings(ground: Ground, section: Section): View {
-  const page = new Page(ground, TITLES[section]);
-  const names = (Object.keys(TITLES) as Section[]).filter((name) => !ADMINISTERS.includes(name) || ground.people.me?.administrator);
-  const sections = el("nav", { class: "sections", "aria-label": "Settings" }, ...names.map((name) => button(TITLES[name], () => ground.go({ page: "settings", section: name }), { "aria-current": name === section ? "page" : undefined })));
+  const [title, subtitle] = AREAS[section];
+  const page = new Page(ground, title, subtitle);
+  const sections = el(
+    "nav",
+    { class: "sections", id: "settings-sections", "aria-label": "Settings sections" },
+    ...GROUPS.map(([label, areas]) =>
+      el(
+        "div",
+        { class: "section-group" },
+        el("p", { class: "settings-group-name" }, label),
+        ...areas
+          .filter((name) => name !== "people" || ground.people.me?.administrator)
+          .map((name) => button(AREAS[name][0], () => ground.go({ page: "settings", section: name }), { "aria-current": name === section ? "page" : undefined })),
+      ),
+    ),
+  );
+  const toggle = button("Settings sections", () => expand(navigation.getAttribute("data-expanded") === null), {
+    class: "settings-sections-toggle",
+    "aria-controls": "settings-sections",
+    "aria-expanded": "false",
+  });
+  const navigation = el("div", { class: "settings-nav" }, el("p", { class: "settings-nav-title" }, "Settings"), toggle, sections);
+  function expand(open: boolean): void {
+    navigation.toggleAttribute("data-expanded", open);
+    toggle.setAttribute("aria-expanded", String(open));
+  }
+  navigation.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || navigation.getAttribute("data-expanded") === null) return;
+    event.preventDefault();
+    expand(false);
+    toggle.focus();
+  });
   SHOWS[section](ground, page);
-  return { element: el("div", { class: "settings" }, sections, page.element) };
+  return { element: el("div", { class: "settings" }, navigation, page.element) };
 }
 
 /** Where something remembered was learned. */
@@ -42,19 +74,25 @@ const REMEMBERED = { person: "you said it", aqua: "your Aqua kept it", turn: "fr
 /** What each chat app is called. */
 const CHATS = { telegram: "Telegram", slack: "Slack", discord: "Discord", whatsapp: "WhatsApp", external: "Another chat app" };
 const DAY_MS = 86_400_000;
+const empty = (sentence: string) => el("p", { class: "empty" }, sentence);
+const usesToday = (count: number) => `${count.toLocaleString()} ${count === 1 ? "use" : "uses"} today`;
 
 /** Has the kernel ask for something in a form of its own, and reads the page again once it is done. */
 const asks = ({ kernel }: Ground, page: Page, label: string, act: "secret_form" | "pair_form" | "share_form", then: Listing) =>
-  button(label, async () => {
-    const filled = await page.does(() => kernel.form(act));
-    if (filled?.state === "signing") page.say("Your CYFR asks you to sign for this. It is done once you do.");
-    if (filled?.state === "done") await then.again();
-  });
+  button(
+    label,
+    async () => {
+      const filled = await page.does(() => kernel.form(act));
+      if (filled?.state === "signing") page.say("Your CYFR asks you to sign for this. It is done once you do.");
+      if (filled?.state === "done") await then.again();
+    },
+    { class: "primary" },
+  );
 
 const SHOWS: Record<Section, (ground: Ground, page: Page) => void> = {
   credentials(ground, page) {
     const { kernel } = ground;
-    const details = el("div", {});
+    const details = el("div", { class: "setting-detail" });
     const list = page.list(
       async (after) => {
         const answer = await kernel.call("vault.list", after ? { after } : {});
@@ -89,34 +127,44 @@ const SHOWS: Record<Section, (ground: Ground, page: Page) => void> = {
       form.setAttribute("open", "");
       details.replaceChildren(form);
     };
-    page.add(el("p", { class: "quiet" }, "A secret is typed to your CYFR alone, and nobody can read it back: not this page, and not your Aqua."), el("div", { class: "acts" }, asks(ground, page, "Add a credential", "secret_form", list)), list.element, details);
+    page.actions(asks(ground, page, "Add a credential", "secret_form", list)).add(
+      part("Stored credentials", el("p", { class: "quiet" }, "You enter secrets in your CYFR’s secure form. Their values cannot be read back."), list.element, details),
+    );
   },
 
   shares(ground, page) {
     const { kernel, people } = ground;
     const whom = (audience: Audience) => ("person" in audience ? people.name(audience.person) : "thread" in audience ? `whoever sits in ${audience.thread}` : "everyone here");
-    const uses = el("div", { class: "rows" });
+    const uses = el("div", { class: "setting-detail" });
     const look = async (share: string) => {
       const answer = await page.does(() => kernel.call("share.list", { share }));
       if (!answer || !("uses" in answer)) return;
-      const rows = answer.uses.uses.map(({ person, count }) => row(people.name(person), `${count} today`));
-      uses.replaceChildren(el("h3", {}, "Used today by"), ...(rows.length > 0 ? rows : [el("p", { class: "quiet" }, "Nobody.")]));
+      const rows = answer.uses.uses.map(({ person, count }) => row(people.name(person), usesToday(count)));
+      uses.replaceChildren(part("Used today by", rows.length > 0 ? el("div", { class: "rows" }, ...rows) : empty("No one has used this share today.")));
     };
     const offered = el("div", { class: "rows" });
+    const noOffers = empty("Nothing has been shared with you yet.");
     const list = page.list(
       async (after) => {
         const answer = await kernel.call("share.list", after ? { after } : {});
         if (!("shares" in answer)) return { items: [] };
         const { yours, offered: others, more } = answer.shares;
-        if (after === undefined) offered.replaceChildren();
+        if (after === undefined) offered.replaceChildren(noOffers);
+        if (others.length > 0) noOffers.remove();
         offered.append(...others.map(({ subject, owner }) => row(subject, `of ${people.name(owner)}`)));
         const last = [yours.at(-1)?.share, others.at(-1)?.share].filter((share) => share !== undefined).sort().at(-1);
         return { items: yours, next: more ? last : undefined };
       },
-      ({ share, subject, audience, state, used_today }, again) => row(subject, `${whom(audience)}, ${state}, used ${used_today} times today`, button("Who used it", () => look(share)), state === "live" && page.act("share.revoke", { share }, again)),
-      "You share nothing.",
+      ({ share, subject, audience, state, used_today }, again) =>
+        row(
+          subject,
+          el("span", { class: "setting-meta" }, pill(state === "live" ? "Live" : "Revoked"), `${whom(audience)} · ${usesToday(used_today)}`),
+          button("Who used it", () => look(share)),
+          state === "live" && page.act("share.revoke", { share }, again),
+        ),
+      "You haven’t shared anything yet.",
     );
-    page.add(el("div", { class: "acts" }, asks(ground, page, "Share something", "share_form", list)), part("Yours", list.element, uses), part("Shared with you", offered));
+    page.actions(asks(ground, page, "Share something", "share_form", list)).add(part("Your shares", list.element), uses, part("Shared with you", offered));
   },
 
   chats(ground, page) {
@@ -126,11 +174,14 @@ const SHOWS: Record<Section, (ground: Ground, page: Page) => void> = {
         const { channels } = await kernel.call("channel.list", after ? { after } : {});
         return { items: channels.channels, next: channels.more ? channels.channels.at(-1)?.channel : undefined };
       },
-      ({ channel, platform, label, chat, state, reason, allow_once, made_at }, again) =>
-        row(label ?? CHATS[platform], [chat, reason ?? state, allow_once && "may allow something once", when(made_at)].filter(Boolean).join(" · "), state !== "revoked" && page.act("channel.revoke", { channel }, again)),
+      ({ channel, platform, label, chat, state, reason, allow_once, made_at }, again) => {
+        const details = [chat, reason, allow_once && "may allow something once", when(made_at)].filter(Boolean).join(" · ");
+        const status = pill(state, state === "suspended" ? "warn" : undefined);
+        return row(label ?? CHATS[platform], el("span", { class: "setting-meta" }, status, details), state !== "revoked" && page.act("channel.revoke", { channel }, again));
+      },
       "No chat reaches your Aqua.",
     );
-    page.add(el("p", { class: "quiet" }, "Whoever writes from a chat here talks to your Aqua as you."), el("div", { class: "acts" }, asks(ground, page, "Pair a chat", "pair_form", list)), list.element);
+    page.actions(asks(ground, page, "Pair a chat", "pair_form", list)).add(part("Paired chats", list.element));
   },
 
   devices(ground, page) {
@@ -139,19 +190,26 @@ const SHOWS: Record<Section, (ground: Ground, page: Page) => void> = {
     const list = page.list(
       async () => {
         const { listed } = await kernel.call("session.list", {});
-        sessions.replaceChildren(...listed.sessions.map(({ address, here, opened_at, expires_at }) => row(here ? `${address} (this one)` : address, `since ${when(opened_at)}, until ${when(expires_at)}`)));
+        const rows = listed.sessions.map(({ address, here, opened_at, expires_at }) =>
+          row(address, el("span", { class: "setting-meta" }, here && pill("This session"), `Opened ${when(opened_at)} · Expires ${when(expires_at)}`)),
+        );
+        sessions.replaceChildren(...(rows.length > 0 ? rows : [empty("No active sessions.")]));
         return { items: listed.devices };
       },
-      ({ device, name, state, at }, again) => row(name, `${state}, ${when(at)}`, state === "admitted" && page.act("pairing.remove", { device }, again)),
+      ({ device, name, state, at }, again) => row(name, el("span", { class: "setting-meta" }, pill(state === "admitted" ? "Paired" : "Removed"), when(at)), state === "admitted" && page.act("pairing.remove", { device }, again)),
       "No device of yours is paired.",
     );
-    const waiting = page.list(async () => ({ items: (await kernel.call("pairing.waiting", {})).waiting.devices }), ({ name, at }) => row(name, `asked ${when(at)}`), "None waits.");
-    page.add(part("Devices", list.element), part("Waiting to be let in", waiting.element, el("p", { class: "quiet" }, "You answer one under Security at the top of the screen.")), part("Signed in", sessions));
+    const waiting = page.list(async () => ({ items: (await kernel.call("pairing.waiting", {})).waiting.devices }), ({ name, at }) => row(name, `asked ${when(at)}`), "No devices are waiting to be paired.");
+    page.add(
+      part("Paired devices", list.element),
+      part("Pairing requests", el("p", { class: "quiet" }, "Open Security in the CYFR bar to answer a pairing request."), waiting.element),
+      part("Active sessions", sessions),
+    );
   },
 
   aqua(ground, page) {
     const { kernel } = ground;
-    const changing = el("div", {});
+    const changing = el("div", { class: "setting-detail" });
     const crew = page.list(
       async (after) => {
         const { crew } = await kernel.call("crew.list", after ? { after } : {});
@@ -173,7 +231,7 @@ const SHOWS: Record<Section, (ground: Ground, page: Page) => void> = {
           form.setAttribute("open", "");
           changing.replaceChildren(form);
         };
-        return row(name, [`thinks with ${thinks}`, retired && "retired"].filter(Boolean).join(" · "), button("Change", change));
+        return row(name, el("span", { class: "setting-meta" }, retired && pill("Retired"), thinks), button("Change", change));
       },
       "There is no crew.",
     );
@@ -184,7 +242,7 @@ const SHOWS: Record<Section, (ground: Ground, page: Page) => void> = {
         return { items: notes.notes, next: notes.next };
       },
       ({ note, body, by, at }, again) => row(body, `${by === "aqua" ? "your Aqua" : "you"}, ${when(at)}`, page.act("note.remove", { note }, again)),
-      "No notes.",
+      "No notes have been kept.",
     );
     const about = el("input", { type: "search", placeholder: "Find by what it is about", "aria-label": "Find what is remembered" });
     const memory = page.list(
@@ -196,7 +254,7 @@ const SHOWS: Record<Section, (ground: Ground, page: Page) => void> = {
       },
       ({ memory: named, text, kind, at, thread }, again) =>
         row(text, [REMEMBERED[kind], when(at), thread && "of a shared thread"].filter(Boolean).join(", "), page.act("memory.forget", { memory: named, ...(thread ? { thread } : {}) }, again)),
-      "Nothing is remembered.",
+      "Your Aqua hasn’t kept any memories here.",
     );
     about.addEventListener("change", () => void memory.again());
     page.add(part("Crew", crew.element, changing, add), part("Memory", el("div", { class: "acts" }, about), memory.element), part("Notes", notes.element, page.form("note.add", [{ name: "body", kind: "long" }], ({ body }) => ({ body }), () => notes.again())));
@@ -206,21 +264,50 @@ const SHOWS: Record<Section, (ground: Ground, page: Page) => void> = {
 
   registries(ground, page) {
     const { kernel, people } = ground;
-    const shown = el("div", {});
+    const loading = el("p", { class: "loading", role: "status" }, "Reading registries…");
+    const shown = el("div", { class: "setting-panels" }, loading);
     const typed = (lines: string) => lines.split("\n").map((line) => line.trim().split(/\s+/)).filter(([first]) => first);
     const read = async () => {
       const answer = await page.does(() => kernel.call("registry.set", {}), "Your registries could not be read.");
+      loading.remove();
       if (!answer) return;
       const { registries, namespaces, defaults } = answer.registries;
-      shown.replaceChildren(
-        part("Yours", ...registries.map(({ address, credential }) => row(address, credential ? "with a credential" : "")), ...namespaces.map(({ namespace, registry, signer }) => row(namespace, `from ${registry}${signer ? ", signed" : ""}`)), registries.length === 0 && el("p", { class: "quiet" }, "You use those everyone here does.")),
-        page.form("registry.set", [{ name: "registries", kind: "long", optional: true, label: "Registries, one to a line, each with its credential where it takes one", value: registries.map(({ address, credential }) => [address, credential].filter(Boolean).join(" ")).join("\n") }, { name: "namespaces", kind: "long", optional: true, label: "Namespaces, one to a line, each with its registry", value: namespaces.map(({ namespace, registry }) => `${namespace} ${registry}`).join("\n") }], ({ registries: lines = "", namespaces: named = "" }) => ({
+      const change = page.form(
+        "registry.set",
+        [
+          { name: "registries", kind: "long", optional: true, label: "Registries, one to a line, each with its credential where it takes one", value: registries.map(({ address, credential }) => [address, credential].filter(Boolean).join(" ")).join("\n") },
+          { name: "namespaces", kind: "long", optional: true, label: "Namespaces, one to a line, each with its registry", value: namespaces.map(({ namespace, registry }) => `${namespace} ${registry}`).join("\n") },
+        ],
+        ({ registries: lines = "", namespaces: named = "" }) => ({
           registries: typed(lines).map(([address = "", credential]) => ({ address, ...(credential ? { credential } : {}) })),
           // Whose key signs for a namespace is kept as it was: a key is not typed in a line.
           namespaces: typed(named).map(([namespace = "", registry = ""]) => ({ namespace, registry, ...signerOf(namespaces, namespace, registry) })),
-        }), read, "Change your registries"),
-        part("Everyone here", ...defaults.registries.map((address) => row(address, ""))),
-        ...(people.me?.administrator ? [page.form("registry.defaults", [{ name: "registries", kind: "long", value: defaults.registries.join("\n") }], ({ registries }) => ({ registries: several(registries) }), read)] : []),
+        }),
+        read,
+        "Change your registries",
+      );
+      const personal = registries.map(({ address, credential }) => row(address, credential ? pill("Uses a credential") : ""));
+      const mapped = namespaces.map(({ namespace, registry, signer }) =>
+        row(namespace, el("span", { class: "setting-meta" }, signer !== undefined && pill("Signed"), registry)),
+      );
+      const defaultRows = defaults.registries.map((address) => row(address, ""));
+      const defaultsForm = people.me?.administrator ? page.form(
+        "registry.defaults",
+        [{ name: "registries", kind: "long", value: defaults.registries.join("\n") }],
+        ({ registries }) => ({ registries: several(registries) }),
+        read,
+      ) : undefined;
+      shown.replaceChildren(
+        part("Your registries",
+          personal.length > 0 ? el("div", { class: "rows" }, ...personal) : empty("You use the default registries."),
+          el("h3", {}, "Namespace mappings"),
+          mapped.length > 0 ? el("div", { class: "rows" }, ...mapped) : empty("No personal namespace mappings."),
+          change,
+        ),
+        part("Default registries",
+          defaultRows.length > 0 ? el("div", { class: "rows" }, ...defaultRows) : empty("This CYFR has no default registries."),
+          defaultsForm,
+        ),
       );
     };
     page.add(shown);
@@ -230,17 +317,33 @@ const SHOWS: Record<Section, (ground: Ground, page: Page) => void> = {
   usage(ground, page) {
     const { kernel, people } = ground;
     const day = (at: number) => new Date(at * DAY_MS).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
+    const format = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
     /** Megabytes held, times the seconds they were. */
-    const held = (amount: number) => `${(amount / 1000 / 3600).toFixed(1)} GB hours`;
-    const shown = el("div", {});
+    const held = (amount: number) => `${format.format(amount / 1000 / 3600)} GB hours`;
+    const loading = el("p", { class: "loading", role: "status" }, "Reading usage…");
+    const shown = el("div", { class: "setting-panels" }, loading);
     const read = async () => {
-      const answer = await page.does(() => kernel.call("usage.read", { days: 30 }), "What you used could not be read.");
+      const answer = await page.does(() => kernel.call("usage.read", { days: 30 }), "Usage could not be read.");
+      loading.remove();
       if (!answer) return;
       const { yours, others, people: theirs = [] } = answer.usage;
-      const table = (heads: string[], rows: string[][]) => (rows.length === 0 ? el("p", { class: "quiet" }, "Nothing.") : el("div", { class: "wide" }, el("table", {}, el("thead", {}, el("tr", {}, ...heads.map((head) => el("th", {}, head)))), el("tbody", {}, ...rows.map((cells) => el("tr", {}, ...cells.map((cell) => el("td", {}, cell))))))));
+      const table = (heads: string[], rows: string[][]) => {
+        if (rows.length === 0) return empty("No memory use in this period.");
+        const columns = heads.length - 1;
+        return el(
+          "div",
+          { class: "wide" },
+          el(
+            "table",
+            { class: "usage-table" },
+            el("thead", {}, el("tr", {}, ...heads.map((head, column) => el("th", { scope: "col", class: column === columns ? "num" : undefined }, head)))),
+            el("tbody", {}, ...rows.map((cells) => el("tr", {}, ...cells.map((cell, column) => el("td", { class: column === columns ? "num" : undefined }, cell))))),
+          ),
+        );
+      };
       shown.replaceChildren(
-        part("Memory you used, day by day", table(["Day", "What", "How much"], yours.map((used) => [day(used.day), used.program ?? used.kind, held(used.amount)]))),
-        part("Everyone else", theirs.length > 0 ? table(["Day", "Who", "What", "How much"], theirs.map((used) => [day(used.day), people.name(used.person), used.kind, held(used.amount)])) : table(["Day", "How much"], others.map((used) => [day(used.day), held(used.amount)]))),
+        part("Memory you used, day by day", table(["Day", "Source", "Memory use"], yours.map((used) => [day(used.day), used.program ?? used.kind, held(used.amount)]))),
+        part("Everyone else", theirs.length > 0 ? table(["Day", "Person", "Source", "Memory use"], theirs.map((used) => [day(used.day), people.name(used.person), used.kind, held(used.amount)])) : table(["Day", "Memory use"], others.map((used) => [day(used.day), held(used.amount)]))),
       );
     };
     page.add(shown);
@@ -256,8 +359,13 @@ const SHOWS: Record<Section, (ground: Ground, page: Page) => void> = {
         return { items: answer.people.people, next: answer.people.more ? answer.people.people.at(-1)?.account : undefined };
       },
       ({ account, administrator, state, bytes: kept }, again) =>
-        row(account, [administrator && "administrator", state !== "live" && state, bytes(kept)].filter(Boolean).join(" · "), administrator ? page.act("door.demote", { account }, again) : page.act("door.promote", { account }, again), state === "live" ? page.act("door.deny", { account }, again) : page.act("athanor.erase", { account }, again)),
-      "Nobody.",
+        row(
+          account,
+          el("span", { class: "setting-meta" }, administrator && pill("Administrator"), state !== "live" && pill(state, "warn"), `${bytes(kept)} kept`),
+          administrator ? page.act("door.demote", { account }, again) : page.act("door.promote", { account }, again),
+          state === "live" ? page.act("door.deny", { account }, again) : page.act("athanor.erase", { account }, again),
+        ),
+      "No people here yet.",
     );
     const rules = page.list(
       async (after) => {
@@ -266,7 +374,7 @@ const SHOWS: Record<Section, (ground: Ground, page: Page) => void> = {
         return { items: answer.rules.rules, next: answer.rules.more ? answer.rules.rules.at(-1)?.account : undefined };
       },
       ({ account, rule }, again) => row(account, rule === "allow" ? "may come in" : "may not come in", rule === "deny" && page.act("door.allow", { account }, again)),
-      "No rules.",
+      "No access rules have been set.",
     );
     const invitations = page.list(
       async (after) => {
@@ -275,24 +383,33 @@ const SHOWS: Record<Section, (ground: Ground, page: Page) => void> = {
         return { items: answer.invitations.invitations, next: answer.invitations.more ? answer.invitations.invitations.at(-1)?.invitation : undefined };
       },
       ({ invitation, label, expires_at }, again) => row(label, `until ${when(expires_at)}`, page.act("invitation.revoke", { invitation }, again)),
-      "None waits to be used.",
+      "No invitations are waiting to be used.",
     );
-    page.add(part("In this CYFR", list.element), part("Invitations", invitations.element, el("p", { class: "quiet" }, "You invite someone under Security at the top of the screen.")), part("Who may come in", rules.element, page.form("door.allow", [{ name: "account" }], ({ account }) => ({ account }), () => rules.again())));
+    page.add(
+      part("People here", list.element),
+      part("Invitations", el("p", { class: "quiet" }, "Open Security in the CYFR bar to invite someone."), invitations.element),
+      part("Access rules", rules.element, page.form("door.allow", [{ name: "account" }], ({ account }) => ({ account }), () => rules.again())),
+    );
   },
 
   home(ground, page) {
     const { kernel, people } = ground;
     const { me } = people;
-    if (me) page.add(part("You", facts({ id_here: me.person, administrator: me.administrator ? "yes" : "no", kept: bytes(me.bytes), state: me.state })));
-    const caps = el("div", {});
+    if (me) page.add(part("Your standing", facts({ id_here: me.person, administrator: me.administrator ? "Yes" : "No", kept: bytes(me.bytes), state: me.state })));
+    const loading = el("p", { class: "loading", role: "status" }, "Reading limits…");
+    const caps = el("div", {}, loading);
     const names = { athanor_bytes: "Bytes a person may keep", pairs_per_person: "People one person may talk with alone", seats_per_thread: "People in one shared thread", shared_threads_made: "Shared threads one person may make" };
     const read = async () => {
-      const answer = await page.does(() => kernel.call("settings.get", {}), "How this CYFR is set up could not be read.");
+      const answer = await page.does(() => kernel.call("settings.get", {}), "The limits for this CYFR could not be read.");
+      loading.remove();
       if (!answer) return;
       const { caps: held, revision } = answer.settings;
-      const said = Object.entries(names).map(([name, label]) => row(label, String(held[name as keyof typeof names] ?? "no limit")));
+      const said = Object.entries(names).map(([name, label]) => {
+        const value = held[name as keyof typeof names];
+        return row(label, value === undefined ? "No limit" : value.toLocaleString());
+      });
       const change = page.form("settings.update", Object.entries(names).map(([name, label]) => ({ name, label, kind: "number" as const, optional: true, ...(held[name as keyof typeof names] === undefined ? {} : { value: held[name as keyof typeof names] as number }) })), (filled) => ({ caps: filled, revision }), read);
-      caps.replaceChildren(...said, ...(me?.administrator ? [change] : []));
+      caps.replaceChildren(el("div", { class: "rows" }, ...said), ...(me?.administrator ? [change] : []));
     };
     void read();
     const decisions = page.list(
@@ -300,10 +417,10 @@ const SHOWS: Record<Section, (ground: Ground, page: Page) => void> = {
         const { decisions } = (await kernel.call("decision.list", { limit: 50, ...(before ? { before: Number(before) } : {}) })).decisions;
         return { items: decisions, next: decisions.length === 50 ? String(decisions.at(-1)?.decision) : undefined };
       },
-      ({ operation, actor, admitted, class: why, at }) => row(operation, [actor, admitted ? "admitted" : `refused${why ? `: ${why}` : ""}`, when(at)].join(" · ")),
-      "Nothing was asked.",
+      ({ operation, actor, admitted, class: why, at }) => row(operation, el("span", { class: "setting-meta" }, pill(admitted ? "Admitted" : "Refused", admitted ? undefined : "bad"), [actor, !admitted && why, when(at)].filter(Boolean).join(" · "))),
+      "No decisions have been recorded.",
     );
-    page.add(part("The most anyone may have", caps), part("What was asked as you", decisions.element));
+    page.add(part("Limits", caps), part("Decisions", decisions.element));
   },
 };
 

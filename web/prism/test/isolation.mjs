@@ -382,9 +382,17 @@ async function hostile() {
   const drawn = await page.call(APP, () => {
     const all = [...document.querySelectorAll(".said *")];
     const may = ["OL", "LI", "P", "BR", "BUTTON", "SPAN", "DIV", "PRE", "CODE"];
-    return { ran: globalThis.ran ?? null, tags: [...new Set(all.map(({ tagName }) => tagName))].filter((tag) => !may.includes(tag)), attributes: [...new Set(all.flatMap((made) => made.getAttributeNames()))].sort() };
+    return {
+      ran: globalThis.ran ?? null,
+      tags: [...new Set(all.map(({ tagName }) => tagName))].filter((tag) => !may.includes(tag)),
+      attributes: [...new Set(all.flatMap((made) => made.getAttributeNames()))].sort(),
+      authors: all.filter((made) => made.hasAttribute("data-by")).map((made) => [made.matches(".said > li"), made.getAttribute("data-by")]),
+    };
   });
-  assert.deepEqual(drawn, { ran: null, tags: [], attributes: ["aria-label", "class", "title", "type"] });
+  assert.deepEqual(drawn, {
+    ran: null, tags: [], attributes: ["aria-label", "class", "data-by", "title", "type"],
+    authors: PAYLOADS.map(() => [true, "Your Aqua"]),
+  });
   assert.deepEqual(arrived("xss"), []);
   step(`${PAYLOADS.length} messages of markup, scripts and hostile links are drawn as their letters: nothing runs, nothing loads, and no element is there that could`);
 }

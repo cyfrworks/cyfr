@@ -50,11 +50,12 @@ struct App {
 }
 
 /// Every kind of file the application is made of, by its extension.
-const SERVED: [(&str, &str); 4] = [
+const SERVED: [(&str, &str); 5] = [
     ("css", "text/css; charset=utf-8"),
     ("html", "text/html; charset=utf-8"),
     ("js", "text/javascript; charset=utf-8"),
     ("json", "application/json"),
+    ("woff2", "font/woff2"),
 ];
 
 /// What a file of this name is served as, or none for one no page of the

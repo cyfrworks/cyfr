@@ -5,17 +5,19 @@
 // they share. There is one list and nothing to switch it by: a person has
 // one athanor, and whoever sits in a shared thread sits there as any other.
 
-import { button, el } from "./dom.ts";
+import { button, el, floating } from "./dom.ts";
 import type { Thread } from "./gen/thread.ts";
+import { type SymbolName, symbol } from "./icons.ts";
 import type { Ground } from "./parts.ts";
 import type { Place } from "./places.ts";
 import { why } from "./thread.ts";
 
 const DAY_MS = 86_400_000;
+type Shared = { title: string; seat?: string };
 const unnamed = (thread: string) => `Shared thread (…${thread.slice(-4)})`;
 
 export class Threads {
-  readonly element = el("nav", { class: "threads", "aria-label": "Threads" });
+  readonly element = el("nav", { class: "threads", id: "thread-list", "aria-label": "Threads" });
   readonly #ground: Ground;
   /** Told that today's thread is known, or that the list is another. */
   readonly #changed: () => void;
@@ -23,14 +25,24 @@ export class Threads {
   #next: string | undefined;
   #archived = false;
   /** The shared threads the person sits in, by what each is called here, and one that is open from an address. */
-  #shared = new Map<string, string>();
+  #shared = new Map<string, Shared>();
   #here: string | undefined;
+  #focused: HTMLButtonElement | undefined;
   #reading = 0;
+  readonly #groups = el("div", { class: "thread-groups" });
   readonly #trouble = el("p", { class: "trouble", role: "alert" });
 
   constructor(ground: Ground, changed: () => void) {
     this.#ground = ground;
     this.#changed = changed;
+    const put = button("Show those put away", () => {
+      this.#archived = !this.#archived;
+      put.textContent = this.#archived ? "Show those in use" : "Show those put away";
+      void this.read();
+    }, { class: "thread-history" });
+    this.element.append(
+      this.#groups, this.#trouble, this.#begin(), put,
+    );
   }
 
   /** Today's thread, once something was said in it. */
@@ -44,18 +56,19 @@ export class Threads {
   }
 
   shared(thread: string | undefined): string | undefined {
-    return thread === undefined ? undefined : this.#shared.get(thread);
+    return thread === undefined ? undefined : this.#shared.get(thread)?.title;
   }
 
   /** Every shared thread the person sits in: by its title, or one of two people by who the other is. */
-  async #sits(archived: boolean): Promise<Map<string, string>> {
+  async #sits(archived: boolean): Promise<Map<string, Shared>> {
     const { kernel, people } = this.#ground;
-    const sits = new Map<string, string>();
+    const sits = new Map<string, Shared>();
     for (let after: string | undefined, more = true; more; ) {
       const { threads: page } = await kernel.call("shared_thread.list", after ? { after } : {});
       for (const { thread, title, with: other, ...how } of page.threads) {
         if (other) people.learn(other);
-        if (how.archived === archived) sits.set(thread, title ?? (other ? people.name(other.person) : unnamed(thread)));
+        const seat = other && people.name(other.person);
+        if (how.archived === archived) sits.set(thread, { title: title ?? seat ?? unnamed(thread), ...(seat !== undefined ? { seat } : {}) });
       }
       after = page.threads.at(-1)?.thread;
       more = page.more && after !== undefined;
@@ -97,39 +110,53 @@ export class Threads {
 
   /** The thread that is open is in the list, though it was put away or is not read yet. */
   #names(): void {
-    if (this.#here?.startsWith("sth_") && !this.#shared.has(this.#here)) this.#shared.set(this.#here, unnamed(this.#here));
+    if (this.#here?.startsWith("sth_") && !this.#shared.has(this.#here)) this.#shared.set(this.#here, { title: unnamed(this.#here) });
   }
 
   /** A thread was renamed, put away or left. */
   change(thread: string, { title, gone }: { title?: string; gone?: true }): void {
     if (gone) this.#shared.delete(thread);
-    else if (title !== undefined && this.#shared.has(thread)) this.#shared.set(thread, title);
+    const shared = this.#shared.get(thread);
+    if (shared && title !== undefined) this.#shared.set(thread, { ...shared, title });
     void this.read();
+  }
+
+  focus(): void {
+    this.#focused?.focus();
   }
 
   #draw(): void {
     const { go } = this.#ground;
-    const open = (label: string, place: Place & { page: "thread" }) => button(label, () => go(place), { "aria-current": (place.thread ?? "today") === this.#here ? "page" : undefined });
+    this.#focused = undefined;
+    const open = (label: string, place: Place & { page: "thread" }, picture: SymbolName, seat?: string) => {
+      const current = (place.thread ?? "today") === this.#here;
+      const made = button(label, () => go(place), {
+        class: "thread-link",
+        title: seat && seat !== label ? `${label} · With ${seat}` : label,
+        "aria-description": seat ? `Shared with ${seat}` : undefined,
+        "aria-current": current ? "page" : undefined,
+      });
+      made.replaceChildren(symbol(picture), el("span", {}, label, seat && seat !== label && el("small", {}, `With ${seat}`)));
+      if (current || this.#focused === undefined) this.#focused = made;
+      return made;
+    };
+    const daily = open("Today", { page: "thread" }, "today");
     const today = this.today;
     const days = (thread: Thread) => (thread.day === undefined ? thread.title : new Date(thread.day * DAY_MS).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" }));
     const own = this.#own.filter(({ id }) => id !== today);
-    const group = (title: string, buttons: HTMLElement[]) => (buttons.length === 0 ? [] : [el("h2", {}, title), ...buttons]);
+    const group = (title: string, buttons: HTMLElement[]) => buttons.length > 0 && el("section", { class: "thread-group" }, el("h2", {}, title), ...buttons);
     const of = (kind: Thread["kind"]) => own.filter((thread) => thread.kind === kind);
-    const put = button(this.#archived ? "Show those in use" : "Show those put away", () => {
-      this.#archived = !this.#archived;
-      void this.read();
-    });
-    const more = this.#next === undefined ? [] : [button("Older", () => this.read(true))];
-    this.element.replaceChildren(
-      open("Today", { page: "thread" }),
-      ...group("Yours", of("workspace").map(({ id, title }) => open(title, { page: "thread", thread: id }))),
-      ...group("With your crew", of("crew").map(({ id, title, member }) => open(member ? `${title} (${member})` : title, { page: "thread", thread: id }))),
-      ...group("Shared", [...this.#shared].map(([id, title]) => open(title, { page: "thread", thread: id }))),
-      ...group("Other days", of("daily").map((thread) => open(days(thread), { page: "thread", thread: thread.id }))),
-      ...more,
-      this.#trouble,
-      put,
-      this.#begin(),
+    const more = this.#next !== undefined && button("Older", () => this.read(true), { class: "thread-history" });
+    const groups = [
+      group("Your threads", of("workspace").map(({ id, title }) => open(title, { page: "thread", thread: id }, "threads"))),
+      group("With your crew", of("crew").map(({ id, title, member }) => open(member ? `${title} (${member})` : title, { page: "thread", thread: id }, "threads"))),
+      group("Shared threads", [...this.#shared].map(([id, { title, seat }]) => open(title, { page: "thread", thread: id }, "shared", seat))),
+      group("Other days", of("daily").map((thread) => open(days(thread), { page: "thread", thread: thread.id }, "today"))),
+    ];
+    this.#groups.replaceChildren(
+      daily,
+      ...groups.filter((group) => group !== false),
+      ...(more ? [more] : []),
     );
   }
 
@@ -138,34 +165,51 @@ export class Threads {
     const { kernel, go } = this.#ground;
     const kind = el("select", { "aria-label": "What kind of thread" }, ...[["own", "For some work"], ["crew", "With one of your crew"], ["shared", "To share"], ["pair", "With one person"]].map(([value, label]) => el("option", { value }, label)));
     kind.value = "own";
-    const title = el("input", { "aria-label": "Title", placeholder: "Title", maxlength: "120" });
-    const who = el("input", { "aria-label": "With whom", placeholder: "Who", hidden: "" });
+    const title = el("input", { "aria-label": "Title", maxlength: "120" });
+    const who = el("input", { "aria-label": "With whom" });
+    const titleField = el("label", {}, el("span", {}, "Title"), title);
+    const whoField = el("label", { hidden: "" }, el("span", {}, "With whom"), who);
     kind.addEventListener("change", () => {
-      title.hidden = kind.value === "pair";
-      who.hidden = kind.value === "own" || kind.value === "shared";
+      titleField.hidden = kind.value === "pair";
+      whoField.hidden = kind.value === "own" || kind.value === "shared";
       who.placeholder = kind.value === "pair" ? "Their id here: usr_…" : "Which of your crew";
     });
+    const trouble = el("p", { class: "trouble", role: "alert" });
     const begin = button("New thread", async () => {
+      begin.disabled = true;
       const [called, whom] = [title.value.trim(), who.value.trim()];
-      this.#trouble.textContent = "";
+      trouble.textContent = "";
       try {
         if (kind.value === "shared") {
           const { created } = await kernel.call("shared_thread.create", { title: called });
-          this.#shared.set(created.thread, called);
-          return go({ page: "thread", thread: created.thread });
+          this.#shared.set(created.thread, { title: called });
+          return open(created.thread, true);
         }
         if (kind.value === "pair") {
           const { paired } = await kernel.call("shared_thread.pair", { person: whom });
-          this.#shared.set(paired.thread, this.#ground.people.name(whom));
-          return go({ page: "thread", thread: paired.thread });
+          const seat = this.#ground.people.name(whom);
+          this.#shared.set(paired.thread, { title: seat, seat });
+          return open(paired.thread);
         }
         const { created } = await kernel.call("thread.create", { title: called, ...(kind.value === "crew" ? { member: whom } : {}) });
         await this.read();
-        return go({ page: "thread", thread: created.thread });
+        return open(created.thread, true);
       } catch (error) {
-        this.#trouble.textContent = why(error, "That thread could not be begun.");
+        trouble.textContent = why(error, "That thread could not be begun.");
+      } finally {
+        begin.disabled = false;
       }
     });
-    return el("details", { class: "form" }, el("summary", {}, "Begin a thread"), kind, title, who, begin);
+    begin.classList.add("primary");
+    const folded = floating(el("details", { class: "form new-thread" },
+      el("summary", {}, symbol("plus"), "Begin a thread"),
+      el("div", { class: "form-panel", tabindex: "-1" }, el("label", {}, el("span", {}, "Thread type"), kind), titleField, whoField, trouble, begin),
+    ));
+    function open(thread: string, fresh?: true): void {
+      folded.open = false;
+      title.value = who.value = "";
+      go({ page: "thread", thread, ...(fresh && { fresh }) });
+    }
+    return folded;
   }
 }

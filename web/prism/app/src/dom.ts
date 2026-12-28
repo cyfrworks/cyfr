@@ -6,6 +6,8 @@
 // is no attribute it sets: what comes from a person, an Aqua or a stranger
 // is shown as what it says.
 
+import { type SymbolName, symbol } from "./icons.ts";
+
 export type Child = Node | string | false | undefined;
 
 /** What an attribute may not be: a handler, or an address a page follows by itself. */
@@ -28,9 +30,15 @@ export function button(label: string, run: () => unknown, attributes: Record<str
 }
 
 /** A button that is a picture: what it does is its name, and no text of the page's. */
-export function icon(name: string, picture: string, run: () => unknown): HTMLButtonElement {
-  return button("", run, { class: `icon ${picture}`, "aria-label": name, title: name });
+export function icon(name: string, picture: SymbolName, run: () => unknown): HTMLButtonElement {
+  const made = button("", run, { class: "icon", "aria-label": name, title: name });
+  made.append(symbol(picture));
+  return made;
 }
+
+/** A copy affordance whose icon is drawn by the application stylesheet. */
+export const copyButton = (name: string, run: () => unknown): HTMLButtonElement =>
+  button("", run, { class: "icon copy", "aria-label": name, title: "Copy" });
 
 /** How long a second press is waited for. */
 const SURE_MS = 4000;
@@ -51,6 +59,20 @@ export function sure(label: string, run: () => unknown): HTMLButtonElement {
     return undefined;
   });
   return made;
+}
+
+/** A fold whose panel floats over what is beside it: Escape closes it, and so does the focus going on to something else. */
+export function floating(folded: HTMLDetailsElement): HTMLDetailsElement {
+  folded.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !folded.open) return;
+    event.stopPropagation();
+    folded.open = false;
+    (folded.children[0] as HTMLElement).focus();
+  });
+  folded.addEventListener("focusout", ({ relatedTarget }) => {
+    if (relatedTarget && !folded.contains(relatedTarget as Node)) folded.open = false;
+  });
+  return folded;
 }
 
 /** What is on a screen, and what ends with it. */
