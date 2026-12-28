@@ -45,12 +45,16 @@ async function before(ctx) {
   await alice.call("channel.update", { channel: created.channel, allow_once: true });
 
   // Compare what the owner reads and the bridge offers with what a second
-  // chat may actually settle, before letting anything continue.
+  // chat may actually settle, before letting anything continue. All of it is
+  // asked for in CYFR: neither chat is told what it is about, nor allows it,
+  // though its person lets both allow once what is asked for from them.
   async function check(name, card, at) {
     assert.equal(card.kind, authority.cards.find((it) => it.card === name).kind);
     assert.deepEqual([...card.verdicts].sort(), expected(name, "kernel"));
-    const permitted = expected(name, "channel");
-    const { buttons } = await bot.button(at);
+    const permitted = expected(name, "channel").filter((it) => it !== "allow_once");
+    const { text, buttons } = await bot.button(at);
+    for (const { value } of card.facts.filter((it) => it.label !== "Asked from")) assert.ok(!text.includes(value), "a chat was told what a card is about");
+    assert.ok(!card.payload || !text.includes(card.payload), "a chat was told what a card would do");
     assert.deepEqual([...buttons.keys()].map((word) => word.toLowerCase().replaceAll(" ", "_")).sort(), permitted);
     await refused(settle(bob, card, permitted[0]), "not_found", "card_not_found");
     await refused(settle(alice, { ...card, revision: card.revision + 1 }, permitted[0]), "stale", "card_changed");
@@ -67,7 +71,7 @@ async function before(ctx) {
   assert.equal(ordinary.line, "credential");
   await check("line", ordinary, at);
   assert.equal(effects, 0);
-  const results = await Promise.allSettled([channel, sync].map((via) => settle(via, ordinary, "allow_once")));
+  const results = await Promise.allSettled([alice, sync].map((via) => settle(via, ordinary, "allow_once")));
   const done = results.filter((it) => it.status === "fulfilled");
   assert.equal(done.length, 1);
   assert.equal(done[0].value.settled.revision, ordinary.revision + 1);
