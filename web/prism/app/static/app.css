@@ -115,8 +115,9 @@ body { background: var(--surface-shell); color: var(--ink-primary); font-variant
  * rest: lines part them, and nothing stands around either. From 1280 pixels
  * the strip has each name beside its icon, and under it. In a hand, under
  * 720, its parts stand apart: the mark and the way to the threads at the
- * head, the pages at the foot. */
-body { display: grid; grid-template: "strip page" minmax(0, 1fr) / var(--strip) minmax(0, 1fr); }
+ * head, the pages at the foot. What is said of the whole has a row over the
+ * page, so it covers nothing. */
+body { display: grid; grid-template: "strip notes" auto "strip page" minmax(0, 1fr) / var(--strip) minmax(0, 1fr); }
 .strip {
   grid-area: strip;
   display: flex;
@@ -147,6 +148,8 @@ body { display: grid; grid-template: "strip page" minmax(0, 1fr) / var(--strip) 
 }
 .home-status { flex: 0 0 auto; }
 .home-status::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+/* One that is not reached yet is a ring. */
+.home-status[data-standing="connecting"]::before { border: 2px solid currentColor; background: none; }
 /* A home that is there is a dot. One that is not says so. */
 .brand .home-status:is([data-standing="live"], [data-standing="connecting"]) { gap: 0; padding: 0; background: none; font-size: 0; }
 .home-status[data-standing="live"], .pill[data-tone="good"] { background: var(--status-good-soft); color: var(--status-good); }
@@ -173,17 +176,16 @@ body { display: grid; grid-template: "strip page" minmax(0, 1fr) / var(--strip) 
 }
 .threads { display: flex; flex: 1 1 auto; flex-direction: column; gap: var(--space-1); min-height: 0; padding: var(--space-1) var(--space-2) var(--space-3); overflow: auto; overscroll-behavior: contain; }
 /* The threads scroll in what the way to begin one leaves them. */
-.thread-groups { display: grid; flex: 0 1 auto; gap: var(--space-1); min-height: 7rem; overflow: auto; overscroll-behavior: contain; }
+.thread-groups { display: grid; flex: 0 1 auto; align-content: start; gap: var(--space-1); min-height: var(--control-height); overflow: auto; overscroll-behavior: contain; }
 .threads > :not(.thread-groups) { flex: none; }
 .thread-group { display: grid; gap: 2px; padding-block-start: var(--space-3); }
 .thread-group h2 { padding-inline: var(--space-2); color: var(--ink-muted); font-size: 12px; font-weight: var(--weight-medium); }
-.thread-link > span { min-width: 0; }
+.thread-link > span { min-width: 0; overflow-wrap: anywhere; }
 .thread-link small { display: block; color: var(--ink-secondary); font-size: 12px; font-weight: var(--weight-normal); }
 .thread-history { font-size: 12px; flex: none; }
 .threads .trouble { margin: var(--space-2) 0 0; }
-/* What is said of the whole stands over the page's foot. */
-.notes { grid-area: page; z-index: 6; align-self: end; justify-self: end; display: grid; gap: var(--space-2); max-width: min(26rem, 100% - 2 * var(--space-4)); margin: var(--space-4); }
-.notes > * { box-shadow: var(--overlay-shadow); }
+.notes { grid-area: notes; min-width: 0; }
+.notes > :is(.asking, .trouble) { border-radius: 0; }
 .asking, .trouble, .feedback, .list-error:has(button:not([hidden])), .turn:not(:empty) {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
@@ -322,6 +324,8 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   .thread:has(> .panes[data-canvas-wide]) :is(.thread-head, .talk, .tools), .thread.drawn:has(> .panes[data-canvas-wide])::before { display: none; }
   .panes:not([data-pinned], [data-canvas-wide]) > .board { --covered: var(--aqua-dock); }
   .thread.drawn:has(> .panes:not([data-pinned])) :is(.thread-head, .talk, .tools), .thread.drawn:has(> .panes:not([data-pinned]))::before { z-index: 3; }
+  /* The menu of the head hangs over the messages. */
+  .thread.drawn:has(> .panes:not([data-pinned])) > .thread-head { z-index: 4; }
   .thread.drawn:has(> .panes:not([data-pinned]))::before { box-shadow: var(--overlay-shadow); }
 }
 .tabs { display: none; }
@@ -592,6 +596,7 @@ summary::-webkit-details-marker { display: none; }
 .cv-banner > * { margin-block-start: var(--space-2); }
 .cv-again { padding: 2px 10px; }
 /* A line of its own, no wider than the bar is without it. */
+.cv-readonly > .cv-bar { min-width: min(19rem, 100% - var(--covered, 0px) - 2 * var(--space-2)); }
 .cv-readonly > .cv-bar .cv-standing:not(:empty) { flex: none; order: -1; width: 0; min-width: 100%; padding: 5px 12px; border-radius: var(--radius-2xl); background: var(--status-warn-soft); color: var(--status-warn); }
 .cv-notices { grid-area: 3 / 1; margin-block: 0; padding: 0; list-style: none; }
 .cv-notices li { margin: 4px 0; padding: 6px 10px; border-radius: var(--radius-md); border: 1px solid var(--status-bad); background: var(--canvas-node-bg); }
@@ -679,7 +684,10 @@ summary::-webkit-details-marker { display: none; }
 .cv-acts { position: absolute; right: 8px; top: 8px; width: min(24rem, calc(100% - 16px)); max-height: calc(100% - 16px); overflow: auto; padding: 12px; border: 1px solid var(--border-default); border-radius: var(--radius-2xl); background: var(--surface-overlay); box-shadow: var(--overlay-shadow); }
 .cv-acts h3 { margin: 0 0 6px; }
 .cv-acts ol { margin: 0 0 8px; padding-left: 1.2rem; }
-.cv-stack { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 32px; padding: 72px 12px 12px; overflow: auto; }
+.cv-stack { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 32px; padding: 32px 12px 12px; overflow: auto; }
+/* Read as a column, the canvas begins under its bar. */
+.cv:has(> .cv-body > .cv-stack:not([hidden])) { background: var(--surface-canvas); }
+.cv:has(> .cv-body > .cv-stack:not([hidden])) > .cv-body { grid-area: 4 / 1; }
 .cv-flowing { position: relative; flex: none; }
 .cv-flowing > .cv-content { max-height: 70vh; }
 .cv-flowing:is(.cv-slider, .cv-toggle, .cv-button) > .cv-content { min-height: 40px; }
@@ -715,7 +723,7 @@ summary::-webkit-details-marker { display: none; }
   .threads, .thread-groups { scrollbar-width: none; }
   :is(.rail button, .thread-link, .thread-history, .new-thread > summary) { flex-direction: column; justify-content: center; gap: 2px; width: 100%; min-height: 46px; padding: var(--space-1) 2px; border-radius: var(--radius-md); font-size: 11px; line-height: 1.2; text-align: center; }
   :is(.rail, .threads) .glyph { width: 20px; height: 20px; }
-  .thread-link > span { display: -webkit-box; max-width: 100%; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .thread-link > span { display: -webkit-box; max-width: 100%; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: normal; text-overflow: ellipsis; }
   .thread-link small { display: none; }
   .thread-group h2 { padding-inline: 0; font-size: 11px; line-height: 1.2; text-align: center; }
   .new-thread > summary { border-color: transparent; background: transparent; color: var(--ink-secondary); }
@@ -740,8 +748,6 @@ summary::-webkit-details-marker { display: none; }
   .drawer .glyph { display: none; }
   /* It takes a press as tall as the head. */
   .drawer::before { content: ""; position: absolute; inset: -6px 0; }
-  .notes { grid-area: notes; justify-self: stretch; max-width: none; margin: 0; }
-  .notes > * { border-radius: 0; box-shadow: none; }
   .rail { grid-area: rail; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 2px var(--space-1) max(2px, env(safe-area-inset-bottom)); background: var(--surface-shell); }
   .rail button { flex-direction: column; justify-content: center; gap: 2px; min-height: 48px; padding-inline: 2px; font-size: 11px; line-height: 1.15; }
   .rail .glyph { width: 20px; height: 20px; }

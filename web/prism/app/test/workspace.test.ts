@@ -125,6 +125,7 @@ test("the declarative canvas goes read-only when the host says the home is lost 
   const banner = () => canvas.classed("cv-standing")[0]?.textContent;
   const readonly = () => canvas.classList.contains("cv-readonly");
   assert.deepEqual([status.textContent, readonly(), banner()], ["Live", false, ""]);
+  assert.equal(status.getAttribute("title"), "Live · Home");
   home("lost");
   assert.deepEqual([status.textContent, readonly(), banner()], ["Out of reach", true, "Out of reach. What you see is as it was."]);
   home("live");

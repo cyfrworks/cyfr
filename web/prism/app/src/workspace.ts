@@ -38,7 +38,7 @@ const STANDING: Record<Home["state"], string> = {
 export function workspace(transport: Transport): void {
   const asking = el("p", { class: "asking", role: "status", hidden: "" });
   const homeName = el("small", { class: "home-name" });
-  const status = el("span", { class: "home-status", role: "status", "data-standing": "connecting" }, "Connecting");
+  const status = el("span", { class: "home-status", role: "status", "data-standing": "connecting", title: "Connecting to your CYFR" }, "Connecting");
   const brand = el("header", { class: "brand" }, aquaFace(), el("div", { class: "brand-name" }, el("strong", {}, "CYFR"), homeName), status);
   let live = false;
   let threadShown: ThreadView | undefined;
@@ -50,6 +50,7 @@ export function workspace(transport: Transport): void {
       brand.setAttribute("title", home.name);
       status.textContent = STANDING[home.state];
       status.setAttribute("data-standing", home.state);
+      status.setAttribute("title", `${STANDING[home.state]} · ${home.name}`);
       threadShown?.reach(live, restarted);
       if (draft !== undefined) {
         if (threadShown) threadShown.restoreDraft(draft);
