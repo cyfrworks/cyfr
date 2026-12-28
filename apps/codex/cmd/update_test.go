@@ -1471,8 +1471,9 @@ func TestUpdateRewritesTheReleasesDefaultsInEnv(t *testing.T) {
 	if n := strings.Count(out, twice); n != 1 {
 		t.Errorf("the update reported %d times %q:\n%s", n, twice, out)
 	}
+	withoutProject := strings.ReplaceAll(out, s.project, "<project>")
 	for _, shown := range []string{"CYFR_CHANGED", "CYFR_SAME", "CYFR_COMMENTED", "CYFR_OTHER", "tok-secret-123", "4200", "locus-legacy:7", "wrk_"} {
-		if strings.Contains(out, shown) {
+		if strings.Contains(withoutProject, shown) {
 			t.Errorf("the update said %q:\n%s", shown, out)
 		}
 	}
