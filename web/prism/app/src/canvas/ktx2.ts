@@ -98,3 +98,11 @@ export type BlockBytes = 8 | 16 | 64;
 
 /** What a texture takes once it is on a graphics card, from `level` down. */
 export const ktx2Bytes = (texture: Ktx2, block: BlockBytes, level = 0): number => times(plus(...texture.blocks.slice(level)), block);
+
+/**
+ * What a block of a texture takes where it is drawn from `level` down, on a
+ * device whose own format takes `block`. A graphics card's blocks begin only
+ * at a picture whose edges are multiples of four, which a smaller level's
+ * need not be: such a one is drawn as plain pixels.
+ */
+export const blockFrom = ({ width, height }: Ktx2, level: number, block: BlockBytes): BlockBytes => ((width >> level) % 4 === 0 && (height >> level) % 4 === 0 ? block : 64);

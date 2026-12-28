@@ -7,7 +7,7 @@
 // nothing decodes a pixel or a compressed vertex.
 
 import { type Checked, checked, count, own, plus, times, unfit } from "./checked.ts";
-import { type BlockBytes, type Ktx2, isKtx2, ktx2Bytes, readKtx2 } from "./ktx2.ts";
+import { type BlockBytes, type Ktx2, blockFrom, isKtx2, ktx2Bytes, readKtx2 } from "./ktx2.ts";
 import { Corners, NOWHERE, type Placing, type Triple, after, ofMatrix, ofSteps, place, plus as moved, times as scaled } from "./place.ts";
 import { type Tags, readTags } from "./sculta.ts";
 import type { PreflightBudget, Vector } from "./types.ts";
@@ -118,7 +118,8 @@ export interface Picture {
   height: number;
   /** A power of two this screen divides its edges by as it decodes. */
   shrink: number;
-  ktx2?: Ktx2;
+  /** Of a KTX2 texture, its header, the level it is drawn from, and what a block of it takes from there down. */
+  ktx2?: Ktx2 & { from: number; block: BlockBytes };
   /** What it takes on this screen's graphics card. */
   charge: number;
 }
@@ -554,7 +555,8 @@ export function picture(bytes: Uint8Array, budget: PreflightBudget, block: Block
     // A hand draws from the first level that fits it, where the texture has one.
     const level = Math.max(0, Math.ceil(Math.log2(Math.max(ktx2.width, ktx2.height) / budget.texture_edge)));
     if (level >= ktx2.blocks.length) unfit(`Its texture is larger than ${budget.texture_edge} pixels an edge, and holds no smaller copy.`);
-    return { media: "ktx2", bytes, width: ktx2.width, height: ktx2.height, shrink: 2 ** level, ktx2, charge: ktx2Bytes(ktx2, block, level) };
+    const takes = blockFrom(ktx2, level, block);
+    return { media: "ktx2", bytes, width: ktx2.width, height: ktx2.height, shrink: 2 ** level, ktx2: { ...ktx2, from: level, block: takes }, charge: ktx2Bytes(ktx2, takes, level) };
   }
   const { media, width, height } = pictured(bytes);
   if (width < 1 || height < 1) unfit("One of its pictures has no size.");

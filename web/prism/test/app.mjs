@@ -22,6 +22,14 @@ const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
 const FIXTURES = at("../../../tests/fixtures/canvas_assets");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** What each device draws textures by: the extensions it samples a compressed one by, and the formats they are then in, UASTC's first, as the graphics card knows them in sRGB. */
+const [ASTC, ETC, BC7, BC3] = ["WEBGL_compressed_texture_astc", "WEBGL_compressed_texture_etc", "EXT_texture_compression_bptc", "WEBGL_compressed_texture_s3tc"];
+const DEVICES = [
+  ["ASTC and ETC2", [ASTC, ETC], [0x93d0, 0x9279]],
+  ["BC7", [BC7, BC3], [0x8e8d]],
+  ["BC3", [BC3], [0x8c4f]],
+  ["plain pixels", [], []],
+];
 let passed = 0;
 const step = (what) => console.log(`ok  ${++passed}  ${what}`);
 
@@ -33,6 +41,30 @@ const unnamed = () =>
   [...document.querySelectorAll("button, input, select, textarea, summary")]
     .filter((made) => made.checkVisibility() && !(made.textContent.trim() || made.getAttribute("aria-label") || made.closest("label")?.textContent.trim()) || made.tabIndex < 0)
     .map((made) => made.outerHTML.slice(0, 120));
+/** What the poster of the scene `node` shows in its middle row, at each of `places` across it: red, green and blue. Nothing until it is drawn. */
+const shows = (node, places) => {
+  const poster = document.querySelector(`[data-node="${node}"] canvas.cv-poster`);
+  if (!poster?.width || !poster.height) return undefined;
+  const context = poster.getContext("2d");
+  return places.map((place) => [...context.getImageData(Math.round(poster.width * place), Math.round(poster.height / 2), 1, 1).data.subarray(0, 3)]);
+};
+/** Loses the context of what draws 3D and has it back. From then on it keeps what is put on the graphics card in blocks, and says it samples none of `without`: what draws is begun anew, with its transcoder. */
+const again = async (without) => {
+  const context = document.querySelector("canvas.cv-gl").getContext("webgl2");
+  const loses = context.getExtension("WEBGL_lose_context");
+  const { getExtension, compressedTexSubImage2D } = WebGL2RenderingContext.prototype;
+  globalThis.blocks = [];
+  context.getExtension = (name) => (without.includes(name) ? null : getExtension.call(context, name));
+  context.compressedTexSubImage2D = (...args) => (blocks.push(args[6]), compressedTexSubImage2D.apply(context, args));
+  for (const poster of document.querySelectorAll("canvas.cv-poster")) poster.width = 0;
+  const back = new Promise((resolve) => document.querySelector("canvas.cv-gl").addEventListener("webglcontextrestored", resolve, { once: true }));
+  loses.loseContext();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  loses.restoreContext();
+  await back;
+  // A context lost this often is drawn into again only when its person asks.
+  document.querySelector(".cv-resume:not([hidden])")?.click();
+};
 const SECTIONS = ["Credentials", "Shares", "Chats", "Devices", "Your Aqua", "Tool servers", "Registries", "Usage", "People", "This CYFR"];
 
 await proof(async (keep) => {
@@ -147,7 +179,7 @@ await proof(async (keep) => {
 
   // ── the canvas, in the thread itself ────────────────────
   const { files } = JSON.parse(await readFile(join(FIXTURES, "index.json"), "utf8"));
-  const assets = await Promise.all(["orange.png", "textured.glb"].map(async (file) => {
+  const assets = await Promise.all(["orange.png", "textured.glb", "uastc.ktx2", "uastc_zstd.ktx2", "basis.ktx2"].map(async (file) => {
     const { asset } = files.find((entry) => entry.file === file);
     assert.equal(home.storeAsset(await readFile(join(FIXTURES, file))), asset.blob);
     return asset;
@@ -162,6 +194,9 @@ await proof(async (keep) => {
       node("photo", { image: { asset: "orange", says: "Orange sample" } }, { rect: { x: 24, y: 132, w: 120, h: 80 } }),
       node("scene", { scene: { sky: "#203045" } }, { rect: { x: 24, y: 230, w: 290, h: 200 } }),
       node("model", { model: { asset: "textured" } }, { inside: "scene", name: "GlTF plate" }),
+      node("textures", { scene: { sky: "#203045", opens_at: "front" } }, { rect: { x: 24, y: 450, w: 290, h: 200 } }),
+      node("front", { camera: { eye: { x: 0, y: 0, z: 5_000_000 }, looks_at: { x: 0, y: 0, z: 0 } } }, { inside: "textures" }),
+      ...["uastc", "uastc_zstd", "basis"].map((texture, nth) => node(texture, { solid: { form: "cuboid", size: { x: 1_000_000, y: 1_000_000, z: 1_000_000 }, pose: { at: { x: (nth - 1) * 1_500_000, y: 0, z: 0 } }, material: { texture } } }, { inside: "textures", order: nth })),
     ],
     assets,
   };
@@ -187,6 +222,30 @@ await proof(async (keep) => {
     const middle = context.getImageData(poster.width / 2, poster.height / 2, 1, 1).data;
     return sky[3] === 255 && middle[3] === 255 && middle.some((channel, at) => channel !== sky[at]);
   });
+  // Three boxes, each with its own texture: UASTC, UASTC under Zstandard, and ETC1S. The first two are orange and the last is grey, as the plate's is orange: a box with no texture is brighter than that grey.
+  const orange = ([r, g, b]) => r > g * 1.4 && r > b * 1.6;
+  const grey = ([r, g, b]) => Math.max(r, g, b) - Math.min(r, g, b) < 12 && r > 40 && r < 90;
+  const textured = async (how) => {
+    const seen = await until(`the textures ${how}`, async () => {
+      const [boxes, plate] = [await page.call(APP, shows, "textures", [0.2, 0.5, 0.8]), await page.call(APP, shows, "scene", [0.5])];
+      return boxes && plate && orange(boxes[0]) && orange(boxes[1]) && grey(boxes[2]) && orange(plate[0]) && { boxes, plate };
+    });
+    assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".cv-scene-note")].map((made) => made.textContent)), ["", ""], "nothing is said to be missing");
+    return seen;
+  };
+  await textured("drawn");
+  const samples = await page.call(APP, (names) => names.filter((name) => document.querySelector("canvas.cv-gl").getContext("webgl2").getExtension(name)), [ASTC, ETC, BC7, BC3]);
+  const drawn = [];
+  for (const [how, needs, formats] of DEVICES) {
+    // A browser is made to sample less than it does, and never more.
+    if (needs.some((name) => !samples.includes(name))) continue;
+    await page.call(APP, again, [ASTC, ETC, BC7, BC3].filter((name) => !needs.includes(name)));
+    await textured(`drawn by ${how}`);
+    assert.deepEqual((await page.call(APP, () => [...new Set(blocks)])).sort(), [...formats].sort(), how);
+    drawn.push(how);
+  }
+  step(`KTX2 textures of each encoding are drawn, a model's and a material's, by a device that samples: ${drawn.join("; ")}`);
+
   const portReads = () => performance.getEntriesByType("resource").filter(({ name }) => new URL(name).pathname === "/api/v2/call/canvas.asset").length;
   assert.ok((await page.call(KERNEL, portReads)) >= assets.length, "the kernel broker fetched the picture and model");
   assert.equal(await page.call(APP, portReads), 0, "the application itself made no asset request over HTTP");

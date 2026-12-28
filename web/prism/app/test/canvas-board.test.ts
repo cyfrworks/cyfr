@@ -13,7 +13,7 @@ import { test } from "node:test";
 import { type CanvasOptions, type CanvasView, canvasView } from "../src/canvas/board.ts";
 import { LOSSES, RESTORE_MS, type Region, type Seen, type Staging, dollied, panned, turned } from "../src/canvas/viewport3d.ts";
 import type { Acted, Asset, CanvasPort, Form, NodeView, Pointing } from "../src/canvas/types.ts";
-import { BLOB, FakeHome, GlbFile, SQUARE, THREAD, batch, clock, later, model, page as paged, png, settle, view } from "./canvas.ts";
+import { BLOB, FakeHome, GlbFile, SQUARE, THREAD, batch, clock, ktx2, later, model, page as paged, png, settle, view } from "./canvas.ts";
 import { refusal } from "./home.ts";
 import { Page, page } from "./page.ts";
 
@@ -23,6 +23,8 @@ const at = (x: number, y: number, w: number, h: number) => ({ rect: { x, y, w, h
 /** What draws, as far as a test needs it: it keeps what it was asked. */
 class FakeStage implements Staging {
   readonly did: [string, ...unknown[]][] = [];
+  /** What a block of a compressed texture takes on this device. */
+  block: Staging["block"] = 16;
   seen: Seen = { bookmarks: [], around: { target: { x: 0, y: 0, z: 0 }, distance: 3, azimuth: 0, polar: 1, field: 45 }, moves: false, labels: [], played: [] };
   resize(width: number, height: number, ratio: number): void {
     this.did.push(["resize", width, height, ratio]);
@@ -41,14 +43,21 @@ class FakeStage implements Staging {
   waits: Promise<unknown> | undefined;
   /** Scenes in which something plays. */
   readonly plays = new Set<string>();
-  async model(file: { geometry_bytes: number }): Promise<never> {
+  async model(file: { geometry_bytes: number }, signal: AbortSignal): Promise<never> {
     this.did.push(["model"]);
+    this.signals.push(signal);
     await this.waits;
     if (this.fails) throw new Error("no room on the graphics card");
     return { instance: () => ({}), missing: this.missing, geometry_bytes: file.geometry_bytes, dispose: () => void this.did.push(["model let go"]) } as never;
   }
-  async picture(read: { width: number; height: number; shrink: number }): Promise<{ dispose(): void }> {
+  /** What calls off each model and picture that was asked for. */
+  readonly signals: AbortSignal[] = [];
+  /** Whether the next picture fails to be made. */
+  unreadable = false;
+  async picture(read: { width: number; height: number; shrink: number }, signal: AbortSignal): Promise<{ dispose(): void }> {
     this.did.push(["picture", read.width, read.height, read.shrink]);
+    this.signals.push(signal);
+    if (this.unreadable) throw new Error("not transcoded");
     return { dispose: () => void this.did.push(["picture let go"]) };
   }
   set(scene: string, input: { nodes: readonly NodeView[]; skipped: ReadonlySet<string>; avatar?: unknown }): Seen {
@@ -93,7 +102,7 @@ interface Opened {
   node(id: string): Page;
 }
 
-async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "desk" | "hand"; answers?: Record<string, unknown>; assets?: Asset[]; files?: Record<string, ArrayBuffer>; asset?: CanvasPort["asset"]; bitmap?: CanvasOptions["bitmap"]; extensions?: CanvasOptions["extensions"]; loading?: Promise<unknown> } = {}): Promise<Opened> {
+async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "desk" | "hand"; answers?: Record<string, unknown>; assets?: Asset[]; files?: Record<string, ArrayBuffer>; asset?: CanvasPort["asset"]; bitmap?: CanvasOptions["bitmap"]; extensions?: CanvasOptions["extensions"]; block?: Staging["block"]; loading?: Promise<unknown> } = {}): Promise<Opened> {
   page();
   // A canvas here takes every call a painter makes of it, and keeps which ones were copied onto.
   const copied: Page[] = [];
@@ -111,6 +120,7 @@ async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "de
   const [asked, pointed]: [Pointing[], (Pointing | undefined)[]] = [[], []];
   const time = clock();
   const drawing = new FakeStage();
+  drawing.block = more.block ?? 16;
   let loads = 0;
   const made = canvasView({
     port: more.asset ? Object.assign(home, { asset: more.asset }) : home,
@@ -848,20 +858,61 @@ test("a ninth scene, and a file past the sixty-fourth, are placeholders that say
   assert.deepEqual([words(past.node("pic"), "cv-placeholder"), past.home.asked("asset")], [["The last one is not drawn: This canvas has more than 64 files."], []]);
 });
 
-test("a standalone compressed texture, and an avatar, are said to be drawn without what this screen has nothing for", async () => {
-  const basis: Asset = { asset: "wood_1", blob: `sha256:${"1".repeat(64)}`, media: "ktx2", size: 4000, texture_bytes: 4096, width: 64, height: 64 };
+test("a material's compressed texture is asked for, charged what this device's own format takes, and said to be missing where it cannot be read", async () => {
+  const blob = `sha256:${"1".repeat(64)}`;
+  const basis: Asset = { asset: "wood_1", blob, media: "ktx2", size: 4000, texture_bytes: 16 * 16 * 16, width: 64, height: 64 };
+  const scene = [view("yard", { scene: {} }, at(40, 40, 640, 400)), box(1)];
+  const files = { [blob]: ktx2({ width: 64, height: 64 }).buffer as ArrayBuffer };
+  const box_bytes = 12 * 96 + 64;
+  for (const block of [16, 64] as const) {
+    const { home, made, node, drawing } = await canvas(scene, { assets: [basis], files, block });
+    await settle(8);
+    assert.deepEqual([home.asked("asset"), drawing.did.filter(([what]) => what === "picture"), words(node("yard"), "cv-scene-note")], [[{ blob }], [["picture", 64, 64, 1]], [""]]);
+    assert.equal(made.viewports.ledger.total, 16 * 16 * block + box_bytes);
+  }
+
+  const opened = await canvas([], { assets: [basis], files });
+  opened.drawing.unreadable = true;
+  opened.home.says("canvas.changes", batch(5, scene.map((node) => ({ ...node, changed: 5 })), [], [basis]));
+  await settle(8);
+  assert.deepEqual([words(opened.node("yard"), "cv-scene-note"), opened.made.viewports.ledger.total], [["A material's picture is not drawn: wood_1 could not be read."], box_bytes]);
+});
+
+test("a scene is held to this device's own format as soon as it is known: textures a home counts within a scene may be past it as plain pixels", async () => {
+  const MiB = 1024 * 1024;
+  const assets: Asset[] = [1, 2, 3, 4, 5].map((nth) => ({ asset: `wood_${nth}`, blob: `sha256:${String(nth).repeat(64)}`, media: "ktx2", size: 4000, texture_bytes: 16 * MiB, width: 4096, height: 4096 }));
+  const nodes = [view("yard", { scene: {} }, at(40, 40, 640, 400)), ...[1, 2, 3, 4, 5].map(box)];
+  const { home, node, drawing } = await canvas(nodes, { assets, block: 64 });
+  await settle(8);
+  assert.deepEqual([words(node("yard"), "cv-scene-note"), home.asked("asset"), drawing.count("set")], [["This scene is not drawn: Its pictures take more memory than this screen gives one scene."], [], 0]);
+});
+
+test("what a scene is having made is called off when the scene is made anew, and when it leaves the view", async () => {
+  const opened = await canvas([], { assets: [model()], files: { [BLOB]: plate() } });
+  const waits = later<unknown>();
+  opened.drawing.waits = waits.promise;
+  opened.home.says("canvas.changes", batch(5, yard().map((node) => ({ ...node, changed: 5 })), [], [model()]));
+  await settle(8);
+  assert.deepEqual(opened.drawing.signals.map(({ aborted }) => aborted), [false]);
+  opened.home.says("canvas.changes", batch(6, [box(1)]));
+  await settle(8);
+  assert.deepEqual(opened.drawing.signals.map(({ aborted }) => aborted), [true, false]);
+  opened.made.viewports.hide("yard");
+  assert.deepEqual(opened.drawing.signals.map(({ aborted }) => aborted), [true, true]);
+  waits.resolve(undefined);
+  await settle(8);
+  assert.deepEqual([opened.drawing.count("model let go"), opened.drawing.count("set"), opened.made.viewports.ledger.total], [2, 0, 0]);
+});
+
+test("an avatar is said to stand at rest where nothing plays it", async () => {
   const avatar = new GlbFile();
   avatar.mesh(SQUARE.positions, SQUARE.indices, { name: "body" });
   avatar.json.extensionsUsed = ["VRMC_vrm", "VRMC_springBone"];
   avatar.json.extensions = { VRMC_vrm: { humanoid: { humanBones: { hips: { node: 0 } } } } };
-  const nodes = [view("yard", { scene: {} }, at(40, 40, 640, 400)), view("mika", { model: { asset: "bracket_r4", face: "happy", watches_you: true } }, { inside: "yard", name: "Mika" }), box(1)];
-  const { home, node } = await canvas(nodes, { assets: [basis, model({ media: "vrm" })], files: { [BLOB]: avatar.done().buffer as ArrayBuffer } });
+  const nodes = [view("yard", { scene: {} }, at(40, 40, 640, 400)), view("mika", { model: { asset: "bracket_r4", face: "happy", watches_you: true } }, { inside: "yard", name: "Mika" })];
+  const { node } = await canvas(nodes, { assets: [model({ media: "vrm" })], files: { [BLOB]: avatar.done().buffer as ArrayBuffer } });
   await settle(8);
-  const says = words(node("yard"), "cv-scene-note")[0] ?? "";
-  assert.match(says, /A material's picture is not drawn: wood_1 is a compressed texture, which this screen cannot draw\./);
-  assert.match(says, /Mika stands at rest: its faces, its gaze and its springs are not drawn on this screen\./);
-  // The texture nothing here can draw is not asked for.
-  assert.deepEqual(home.asked("asset"), [{ blob: BLOB }]);
+  assert.deepEqual(words(node("yard"), "cv-scene-note"), ["Mika stands at rest: its faces, its gaze and its springs are not drawn on this screen."]);
 });
 
 test("a stage that is made again is given its size before it draws, and each scene keeps a picture of itself whatever the others do", async () => {

@@ -16,6 +16,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   ClampToEdgeWrapping,
+  type CompressedPixelFormat,
   CompressedTexture,
   Color,
   DoubleSide,
@@ -42,6 +43,7 @@ import {
   Points,
   PointsMaterial,
   QuaternionKeyframeTrack,
+  type RGBAFormat,
   RepeatWrapping,
   SRGBColorSpace,
   Skeleton,
@@ -50,30 +52,34 @@ import {
   VectorKeyframeTrack,
 } from "three";
 
-import type { Drawable } from "./extensions.ts";
 import { own } from "./checked.ts";
 import { ATTRIBUTES, type GltfMaterial, type GltfPrimitive, type GltfTextureInfo, type Inspected, OF_SHAPES, type Picture, elements } from "./glb.ts";
 
-/** Makes a picture of a file ready to be put on a graphics card, at the size this screen holds it. Nothing where it cannot. */
-export type Decode = (picture: Picture) => Promise<Drawable | undefined>;
+/** A texture as a graphics card holds it: a level at a time from the largest, each in the blocks of one compressed format or in plain pixels. */
+export interface Levels {
+  format: CompressedPixelFormat | typeof RGBAFormat;
+  width: number;
+  height: number;
+  levels: { data: Uint8Array<ArrayBuffer>; width: number; height: number }[];
+}
 
-/** A texture of what was decoded or transcoded: blocks go to the graphics card as they are, a level at a time. */
+/** What a texture is made of: a picture an engine decoded, or the levels a transcoder made. */
+export type Drawable = TexImageSource | Levels;
+
+/** Makes a picture of a file ready to be put on a graphics card, at the size this screen holds it. */
+export type Decode = (picture: Picture) => Promise<Drawable>;
+
+/** A texture of what was decoded or transcoded: levels go to the graphics card as they are. */
 export function textureOf(source: Drawable): Texture {
   if (!("levels" in source)) return new Texture(source as unknown as HTMLImageElement);
-  const made = new CompressedTexture(source.levels as never, source.width, source.height, source.format as never);
+  const made = new CompressedTexture(source.levels, source.width, source.height, source.format as CompressedPixelFormat);
   // Its smaller copies are the levels it came with: none is worked out.
   made.generateMipmaps = false;
   return made;
 }
 
-/**
- * A picture decoded by the engine, scaled as it is decoded where this screen
- * must. A KTX2 texture is no picture an engine decodes: it is drawn where a
- * transcoder is given in this one's place, and said to be missing where
- * none is.
- */
+/** A picture decoded by the engine, scaled as it is decoded where this screen must. A KTX2 texture is none: a transcoder makes it. */
 export const decode: Decode = async ({ media, bytes, width, height, shrink }) => {
-  if (media === "ktx2") return undefined;
   const sized: ImageBitmapOptions = shrink > 1 ? { resizeWidth: Math.ceil(width / shrink), resizeHeight: Math.ceil(height / shrink), resizeQuality: "high" } : {};
   return createImageBitmap(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: `image/${media}` }), sized);
 };
@@ -135,7 +141,7 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
   const sources = await Promise.all(
     file.pictures.map(async (picture) => {
       const made = await decodes(picture).catch(() => undefined);
-      if (!made) missing.push(picture.media === "ktx2" ? "A compressed texture of it is not drawn on this screen." : "A picture of it could not be read.");
+      if (!made) missing.push(picture.media === "ktx2" ? "A compressed texture of it could not be read." : "A picture of it could not be read.");
       return made;
     }),
   );

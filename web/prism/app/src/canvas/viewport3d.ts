@@ -61,10 +61,13 @@ export type Met = { node: NodeId; hit: Hit } | undefined;
 
 /** What draws. It is loaded on first use. */
 export interface Staging {
+  /** What this device's own texture format takes for a block. */
+  readonly block: BlockBytes;
   resize(width: number, height: number, ratio: number): void;
-  model(file: Inspected): Promise<Model>;
+  /** Makes a model file ready to draw, unless `signal` calls it off first. */
+  model(file: Inspected, signal: AbortSignal): Promise<Model>;
   /** A picture asset as a texture of a material. What it answers lets go of the texture and of what it was decoded to. */
-  picture(read: Picture): Promise<{ dispose(): void }>;
+  picture(read: Picture, signal: AbortSignal): Promise<{ dispose(): void }>;
   set(scene: NodeId, input: SceneInput): Seen;
   drop(scene: NodeId): void;
   frame(shown: readonly Region[], seconds: number): Map<NodeId, (Point | undefined)[]>;
@@ -82,8 +85,6 @@ export interface Viewing {
   /** A press in a scene met something of `node`, at the revision that was on the screen when it was made. */
   picked(scene: NodeId, node: NodeId, pick: Pick, revision: number): void;
   clock?: Clock;
-  /** What this device's own texture format takes for a block. */
-  block?: BlockBytes;
   /** What a host's build adds to what is drawn. */
   extensions?: Extensions;
   load?: (canvas: HTMLCanvasElement, extensions: Extensions) => Promise<Staging>;
@@ -483,7 +484,6 @@ export class Viewports {
       }
     };
     const budget = budgetOf(this.#to.posture());
-    const block = this.#to.block ?? 16;
     const extensions = this.#to.extensions ?? {};
     const nodes = [...store.outline(scene)].map((line) => line.view);
     shown.members = new Set(nodes.map(({ node }) => node));
@@ -501,7 +501,9 @@ export class Viewports {
     const past = canvas.scenes.get(scene);
     if (past !== undefined) return refuse(past);
     const assetOf = (id: AssetId | undefined) => (id === undefined ? undefined : (canvas.assets.get(id) ?? store.asset(id)));
-    const fit = preflightScene(nodes, assetOf, budget, block);
+    // Until something draws, what a block takes here is what a home counts.
+    const counted = this.#stage?.block ?? 16;
+    let fit = preflightScene(nodes, assetOf, budget, counted);
     if (fit.refused !== undefined) return refuse(fit.refused);
     const stage = await this.#load();
     if (stale()) return;
@@ -509,6 +511,11 @@ export class Viewports {
     if (store.away) {
       shown.retry = true;
       return;
+    }
+    const { block } = stage;
+    if (block !== counted) {
+      fit = preflightScene(nodes, assetOf, budget, block);
+      if (fit.refused !== undefined) return refuse(fit.refused);
     }
     const skipped = new Map(fit.placeholders);
     const blobOf = (node: NodeId) => {
@@ -551,15 +558,10 @@ export class Viewports {
       }
     }
     const pictures = new Map<AssetId, Picture>();
-    const untranscoded: AssetId[] = [];
     const interrupted: string[] = [];
     for (const id of fit.textures.keys()) {
       const asset = store.asset(id);
       if (shown.textures.has(id) || shown.refused.has(id) || !asset) continue;
-      if (asset.media === "ktx2" && !extensions.transcode) {
-        untranscoded.push(id);
-        continue;
-      }
       try {
         const { bytes } = await readAsset(asset.blob);
         if (stale()) return;
@@ -623,13 +625,13 @@ export class Viewports {
     };
     for (const [blob, file] of files) {
       const users = models.filter((node) => blobOf(node.node) === blob && !skipped.has(node.node));
-      const came = await made(`model:${blob}`, file.upload_bytes + file.texture_bytes, () => stage.model(file), (model) => void shown.models.set(blob, { model, file }));
+      const came = await made(`model:${blob}`, file.upload_bytes + file.texture_bytes, () => stage.model(file, calls.signal), (model) => void shown.models.set(blob, { model, file }));
       // What was kept is the scene's, and whatever ended the making since has let go of it with the scene.
       if (came === "stale" || stale()) return;
       if (came !== "kept") for (const node of users) skipped.set(node.node, came === "full" ? "There is no room left for it on this screen." : "It could not be made ready to draw.");
     }
     for (const [id, read] of pictures) {
-      const came = await made(`texture:${id}`, read.charge, () => stage.picture(read), (texture) => void shown.textures.set(id, texture));
+      const came = await made(`texture:${id}`, read.charge, () => stage.picture(read, calls.signal), (texture) => void shown.textures.set(id, texture));
       if (came === "stale" || stale()) return;
       if (came !== "kept") shown.refused.set(id, came === "full" ? "there is no room left for it on this screen." : `${id} could not be read.`);
     }
@@ -660,7 +662,7 @@ export class Viewports {
     shown.poster.hidden = true;
 
     // What is said beside the scene is said of what it holds now, each time it is made: what it draws without stays said.
-    const notes = [...fit.notes, ...untranscoded.map((id) => `A material's picture is not drawn: ${id} is a compressed texture, which this screen cannot draw.`), ...[...shown.refused.values(), ...interrupted].map((why) => `A material's picture is not drawn: ${why}`)];
+    const notes = [...fit.notes, ...[...shown.refused.values(), ...interrupted].map((why) => `A material's picture is not drawn: ${why}`)];
     for (const node of drawn) {
       const ready = shown.models.get(blobOf(node.node) as Blob);
       if (!ready || skipped.has(node.node)) continue;

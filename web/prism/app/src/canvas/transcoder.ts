@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// KTX2 textures as this device's graphics card holds them. Which format each
+// encoding becomes is read once from what the context can sample; where it
+// samples none, a texture becomes plain pixels. The work is done in a worker
+// that is started for the first texture, one at a time in the order they are
+// asked for. What is called off stops at once, its worker with it.
+
+import { RGBAFormat, RGBA_ASTC_4x4_Format, RGBA_BPTC_Format, RGBA_ETC2_EAC_Format, RGBA_S3TC_DXT5_Format } from "three";
+
+import { type Answer, type Ask, type Begin, work } from "./basis.worker.ts";
+import type { Levels } from "./gltf3d.ts";
+import type { Picture } from "./glb.ts";
+import type { BlockBytes, Ktx2Encoding } from "./ktx2.ts";
+
+interface Format {
+  /** The extensions it is sampled by, in linear light and as sRGB. */
+  needs: string[];
+  /** Its number to three, and to the Basis transcoder. */
+  three: Levels["format"];
+  basis: number;
+}
+
+// Each holds alpha and takes 16 bytes a block, which is what a home counts.
+const ASTC: Format = { needs: ["WEBGL_compressed_texture_astc"], three: RGBA_ASTC_4x4_Format, basis: 10 };
+const BC7: Format = { needs: ["EXT_texture_compression_bptc"], three: RGBA_BPTC_Format, basis: 6 };
+const ETC2: Format = { needs: ["WEBGL_compressed_texture_etc"], three: RGBA_ETC2_EAC_Format, basis: 1 };
+const BC3: Format = { needs: ["WEBGL_compressed_texture_s3tc", "WEBGL_compressed_texture_s3tc_srgb"], three: RGBA_S3TC_DXT5_Format, basis: 3 };
+const PLAIN: Format = { needs: [], three: RGBAFormat, basis: 13 };
+
+/** The formats each encoding may become, the one that keeps most of it first: UASTC is a part of ASTC, and ETC1S of ETC2. */
+const UASTC = [ASTC, BC7, ETC2, BC3, PLAIN];
+const BECOMES: Record<Ktx2Encoding, Format[]> = { etc1s: [ETC2, BC7, ASTC, BC3, PLAIN], uastc: UASTC, uastc_zstd: UASTC };
+
+/** One texture that was asked for. The first of them is the one being worked on. */
+interface Job {
+  ask: () => Ask;
+  format: Levels["format"];
+  settle(made: Levels | undefined): void;
+}
+
+export class Transcoder {
+  /** What a block takes in the format this device picked. */
+  readonly block: BlockBytes;
+  readonly #formats: Record<Ktx2Encoding, Format>;
+  readonly #basis: Uint8Array;
+  readonly #source = URL.createObjectURL(new Blob([`(${work})()`], { type: "text/javascript" }));
+  #jobs: Job[] = [];
+  #worker: Worker | undefined;
+  #ended = false;
+
+  /** `basis` is the Basis transcoder's module. */
+  constructor(context: Pick<WebGL2RenderingContext, "getExtension">, basis: Uint8Array) {
+    const samples = (format: Format) => format.needs.every((name) => context.getExtension(name) !== null);
+    const picked = (encoding: Ktx2Encoding) => BECOMES[encoding].find(samples) as Format;
+    this.#formats = { etc1s: picked("etc1s"), uastc: picked("uastc"), uastc_zstd: picked("uastc_zstd") };
+    this.block = this.#formats.uastc === PLAIN ? 64 : 16;
+    this.#basis = basis;
+  }
+
+  /** A KTX2 texture whose header was held to its rule, from the level this screen draws first. Rejects where it cannot be made, or `signal` calls it off. */
+  transcode({ bytes, ktx2 }: Picture, signal: AbortSignal): Promise<Levels> {
+    return new Promise((done, failed) => {
+      if (this.#ended || signal.aborted || !ktx2) return failed(new Error("not transcoded"));
+      const { three: format, basis } = ktx2.block === 64 ? PLAIN : this.#formats[ktx2.encoding];
+      const off = () => this.#callOff(job);
+      const job: Job = {
+        ask: () => ({ file: bytes.slice(), format: basis, from: ktx2.from }),
+        format,
+        settle: (made) => {
+          signal.removeEventListener("abort", off);
+          if (made) done(made);
+          else failed(new Error("not transcoded"));
+        },
+      };
+      signal.addEventListener("abort", off);
+      if (this.#jobs.push(job) === 1) this.#next();
+    });
+  }
+
+  dispose(): void {
+    this.#ended = true;
+    this.#stop();
+    for (const job of this.#jobs.splice(0)) job.settle(undefined);
+    URL.revokeObjectURL(this.#source);
+  }
+
+  #callOff(job: Job): void {
+    const at = this.#jobs.indexOf(job);
+    this.#jobs.splice(at, 1);
+    job.settle(undefined);
+    if (at !== 0) return;
+    this.#stop();
+    this.#next();
+  }
+
+  #next(): void {
+    const job = this.#jobs[0];
+    if (!job) return;
+    try {
+      this.#worker ??= this.#start();
+      const ask = job.ask();
+      this.#worker.postMessage(ask, [ask.file.buffer]);
+    } catch {
+      this.#answered({});
+    }
+  }
+
+  #start(): Worker {
+    const worker = new Worker(this.#source);
+    // One that was stopped may have answered already: what it says is of nothing that is waited for.
+    const answered = (answer: Answer) => worker === this.#worker && this.#answered(answer);
+    worker.onmessage = ({ data }: MessageEvent<Answer>) => void answered(data);
+    worker.onerror = () => void answered({});
+    worker.postMessage({ basis: this.#basis } satisfies Begin);
+    return worker;
+  }
+
+  #answered({ levels }: Answer): void {
+    const job = this.#jobs.shift();
+    const [largest] = levels ?? [];
+    // A module that failed is not asked again: the next texture begins with a new one.
+    if (!largest) this.#stop();
+    job?.settle(levels && largest && { format: job.format, width: largest.width, height: largest.height, levels });
+    this.#next();
+  }
+
+  #stop(): void {
+    this.#worker?.terminate();
+    this.#worker = undefined;
+  }
+}
