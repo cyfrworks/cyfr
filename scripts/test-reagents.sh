@@ -10,10 +10,14 @@
 # declares none, with the toolchain cargo picks there (rust-toolchain.toml);
 # the shipped binaries are not rebuilt. The model crate under openai's
 # entry declares one feature per provider and its tests read the shared
-# vector tests/fixtures/model_chat.json. test.yml's static job and
-# handoff's reagents row (scripts/stages.tsv) run this. Every build goes
-# into one cargo target directory the script makes under TMPDIR and
-# removes at exit.
+# vector model_chat.json, by the path from the crate that its shipped source
+# names: tests/fixtures of the tree the crate is in. So the crates are tested
+# in a copy, whose tests/fixtures has the vector from contracts/vectors, or
+# from tests/fixtures where it is not there; nothing is written under seed/.
+# test.yml's static job, the suite `seed` (scripts/v2/seed.sh) and handoff's
+# reagents row (scripts/stages.tsv) run this. The copy and the one cargo target
+# directory every build goes into are in a folder the script makes under TMPDIR
+# and removes at exit.
 #
 # It stops at the first build that fails, with cargo's status, naming the
 # crate and its feature. Exit 0 every build passed, 1 when no crate
@@ -31,8 +35,19 @@ if [ "${#manifests[@]}" -eq 0 ]; then
   echo "test-reagents: no reagent crate matched, so nothing would be tested" >&2
   exit 1
 fi
-target=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-reagents.XXXXXX") || exit 1
-trap 'rm -rf "$target"' EXIT
+made=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-reagents.XXXXXX") || exit 1
+trap 'rm -rf "$made"' EXIT
+target=$made/target tree=$made/tree
+for manifest in "${manifests[@]}"; do
+  entry=$(dirname "$(dirname "$manifest")")
+  mkdir -p "$tree/$(dirname "$entry")" && cp -R "$entry" "$tree/$entry" || exit 1
+done
+for shared in rust-toolchain.toml contracts/vectors/model_chat.json tests/fixtures/model_chat.json; do
+  [ -f "$shared" ] || continue
+  as=$tree/$shared
+  [ "${shared##*/}" != model_chat.json ] || as=$tree/tests/fixtures/model_chat.json
+  if [ ! -e "$as" ]; then mkdir -p "${as%/*}" && cp "$shared" "$as" || exit 1; fi
+done
 for manifest in "${manifests[@]}"; do
   src=$(dirname "$manifest")
   # Each name in the [features] table, or one plain build when it has none.
@@ -41,7 +56,7 @@ for manifest in "${manifests[@]}"; do
   for feature in "${builds[@]}"; do
     echo "test-reagents: $src${feature:+ with $feature}"
     status=0
-    (cd "$src" && cargo test --lib --locked --quiet ${feature:+--features "$feature"} --target-dir "$target") || status=$?
+    (cd "$tree/$src" && cargo test --lib --locked --quiet ${feature:+--features "$feature"} --target-dir "$target") || status=$?
     if [ "$status" -ne 0 ]; then
       echo "test-reagents: $src${feature:+ with $feature} failed" >&2
       exit "$status"
