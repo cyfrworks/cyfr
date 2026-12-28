@@ -112,6 +112,8 @@ type fakeHome struct {
 	refuseProofs bool
 	// answering runs as an intent's answer is to be sent, holding nothing.
 	answering func(op string, args map[string]any)
+	// dropAnswer drops the reply to an intent after taking the intent.
+	dropAnswer func(op string) bool
 	// standing is how many channels stand: a session lives only on one.
 	standing int
 	// down drops every request but the channel's unanswered, as a CYFR
@@ -380,12 +382,16 @@ func (h *fakeHome) channel(w http.ResponseWriter, r *http.Request) {
 				end(code)
 				return
 			}
-			result, refusal := h.intent(stringOf(m, "operation"), m["args"].(map[string]any), binding)
+			op, args := stringOf(m, "operation"), m["args"].(map[string]any)
+			result, refusal := h.intent(op, args, binding)
 			h.mu.Lock()
-			answering := h.answering
+			answering, dropAnswer := h.answering, h.dropAnswer
 			h.mu.Unlock()
 			if answering != nil {
-				answering(stringOf(m, "operation"), m["args"].(map[string]any))
+				answering(op, args)
+			}
+			if dropAnswer != nil && dropAnswer(op) {
+				continue
 			}
 			answer := map[string]any{"type": "answer", "id": m["id"]}
 			if refusal != nil {
