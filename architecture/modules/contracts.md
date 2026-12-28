@@ -267,7 +267,7 @@ All cross-language wire vectors live in `contracts/vectors/`, covering the ident
 | `sync_wire.json` | `/sync` frames, lanes, credit, cursors, gaps, revocation, liveness, and `ready` with `catalog` and `release` | Rust (Emissary, `prism-host`), TypeScript (the browser kernel) |
 | `catalog_digest.json` | A base catalog, its projection, and its digest, with the edits that keep the digest and the edits that change it (§4.2) | Rust (the generator, `cyfrd`, `prism-host`), TypeScript (the browser kernel) |
 | `host_bridge.json` | The `HostBridge` between the application and its host: envelopes, messages, answers, limits, and each refusal with its `prima::Refusal` class ([prism.md](prism.md) §3.1) | Rust (`prism-host`), TypeScript (the browser kernel, the application) |
-| `system_port.json` | The system port between the native host and the system document ([prism.md](prism.md) §3.2) | Rust (`prism-host`, the `prism` shell), TypeScript (the kernel's system document) |
+| `system_port.json` | The system port between the native host and the system document ([prism.md](prism.md) §3.2) | Rust (`prism-host`); TypeScript native system document *(Not built yet)* |
 | `native_sign_in.json` | `cyfr-native-sign-in/v1` between the native host and the account pages ([prism.md](prism.md) §4.2) | Rust (`prism-host`), TypeScript (`web/account/`) |
 | `oauth_return.json` | The return of a provider grant: the prefixed `state`, the callback page, and the posted `{state, code}` ([prism.md](prism.md) §4.8) | Rust (Emissary, Sanctum, `prism-host`), TypeScript (the browser kernel) |
 | `canvas_scene.json` | One page with a node of every kind and its assets; change items, late pages, and what the reader has after each; presence | Rust (`canvas`), TypeScript (the application) |

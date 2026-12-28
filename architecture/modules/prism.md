@@ -779,7 +779,7 @@ No capability includes `core:default`. The updater, opener, dialog, deep-link, a
 
 **3. The framework's channel transport is a second inventory, pinned apart.** `bridge_listen` and `system_listen` each hand the host a Tauri `ipc::Channel`. Tauri delivers a small channel message by running it into the WebView, and a large one—every asset—by having the WebView fetch it through an internal transport command of its own, which Tauri dispatches outside the permission tables. That command is not an application command and no capability grants it. It is held to this:
 
-- It is exactly the one transport command of the Tauri version in `Cargo.lock`. An upgrade that adds, renames, or widens it fails the packaged proof until this section is changed.
+- It is exactly the one transport command of the Tauri version in `Cargo.lock`. `apps/prism/host/tests/shell_boundary.rs` pins the Tauri version in `Cargo.toml` and `Cargo.lock` to `TRANSPORT`, and `tests/prism-app-proof` *(Not built yet)* checks the transport command in the packaged program.
 - It returns only a payload the host queued for a channel, once, by a per-WebView sequential identifier issued by Tauri 2.13.1 for that payload. It takes no argument that names a command, a home, a file, or a token.
 - A payload queued for one WebView's channel is never fetched by the other. A WebView's queued payloads are discarded when its document is torn down.
 
@@ -800,7 +800,7 @@ No capability includes `core:default`. The updater, opener, dialog, deep-link, a
 
 **On a handheld** the system WebView is not Tauri's. `prism-platform` creates it with one script message handler and no Tauri IPC, and the main WebView has no handler of that name. The handler's first message is the registration; every later one needs a token.
 
-**Proved on the package.** `tests/prism-app-proof` inspects both inventories in the built, signed program:
+**Package verification *(Not built yet)*.** `tests/prism-app-proof` *(Not built yet)* inspects both inventories in the built, signed program:
 
 - **Application commands.** It reads the resolved permissions and compares them with the table. It then calls, from each WebView, every registered command, every `core:` command, and every command of every linked plugin, and requires exactly the table's set to answer.
 - **Channel transport.** It delivers a 20 MB asset to the application and checks it arrives whole. It names the transport command the package contains and requires it to be the pinned one. From each WebView it tries to fetch a payload queued for the other, a payload already fetched, and a payload of a torn-down document, and requires each to fail.
@@ -823,11 +823,11 @@ No capability includes `core:default`. The updater, opener, dialog, deep-link, a
 
 **What the build pins.** Which WebAssembly and which workers ship is a property of the build, not of the browser. `app/inventory.json` lists the Basis transcoder WebAssembly module (including Zstandard unpacking) and each worker source, each by SHA-256. The build fails when the bundle contains a module or a worker source outside the inventory, or when a listed digest changes without the inventory changing.
 
-Emissary serves the two browser policies verbatim, pinned by `frame_policy.json` ([emissary.md](emissary.md) §4.5); the proofs of §6.2 read the policies the shipped image actually emits. `/_app/` allows uncredentialed cross-origin reads for module loads and neither reads nor sets a cookie. A request that browser fetch metadata marks as a frame navigation to any other route is refused `403` before a session is read.
+Emissary serves the two browser policies verbatim, pinned by `frame_policy.json` ([emissary.md](emissary.md) §4.5): `crates/emissary/tests/emissary/http.rs` verifies Emissary's emitted headers against `frame_policy.json`, `web/prism/test/isolation.mjs` (`scripts/rings.sh`) verifies the exact policies against its stub home, and `scripts/stack-smoke.sh --browsers` verifies that the Compose-started `cyfr` image emits a `Content-Security-Policy` header matching `/script-src/` and blocks script injection. `/_app/` allows uncredentialed cross-origin reads for module loads and neither reads nor sets a cookie. A request that browser fetch metadata marks as a frame navigation to any other route is refused `403` before a session is read.
 
 ### 5.4 Engine egress
 
-The application has no legitimate network path. What each engine lets a compromised package attempt regardless is recorded by `tests/trusted-path-proof`:
+The application has no legitimate network path. `web/prism/test/isolation.mjs` (`scripts/rings.sh`) checks the first two rows in Chromium, Firefox, and WebKit; full per-engine egress recording (including native WebViews and peer-connection probes) belongs to `tests/trusted-path-proof` *(Not built yet)*:
 
 | Channel | Chromium, WebView2, Android WebView | Firefox | WebKit, `WKWebView`, WebKitGTK |
 |---|---|---|---|
@@ -857,15 +857,17 @@ The application has no legitimate network path. What each engine lets a compromi
 | Host rules | Frame codec, lanes, credit, cursor resume; catalog agreement and its ordering; both generated lists; the presentation state machine with every transition of §4.6, a sign's pending decision consumed once and each way it is cancelled; tokens; grants with and without a covering stream; the lock watch failing closed; request numbers; link parsing; every `Page` and `Submit` with its bounds and refusals; per-kind sealing and a reseal's new key; HPKE against `teller_intake.json`; device proofs, `native_sign_in.json`, `oauth_return.json`, and both sets of pairs in `catalog_digest.json` | `cargo test -p prism-host --lib` | Under 1 s |
 | Host crate | Sign-in (done, `known`, none, cancel, expiry, each outcome of a log read, confirmation asked after both successful outcomes, a lost first return, a return that starts the app, a pending key at start, and a signed-out device with a listed key that stays signed out through each of them); homes (every home's cards arriving while another is shown, a switch that ends one realm before the next, a draft returned to its own home alone, a message under an earlier generation); unlock, lock and suspend, reconnect, mismatch, a new activation, revoke, epoch change, a grant's return (existing process, cold start, cancel, wrong session), and asset reads (HTTP only, four outstanding across threads, a wrong hash, a seat lost midway, a cached blob asked from another thread, a stream that ends under a grant) against an in-process stub home and `FakeHolder` | `cargo test -p prism-host` | Under 10 s |
 | Kernel rules | The same rules in the browser host, including that nothing is resent before agreement and that a redirect's pending call is recovered only under its session; card and page rendering for both entries (plain Node) | `npm test --prefix web/prism/kernel` | Under 1 s |
-| Bridge and port conformance | `host_bridge.json` and `system_port.json` replayed through both hosts, refusals included, compared | In the runs above | — |
+| Bridge and port conformance | `host_bridge.json` replayed through both hosts, refusals included; `system_port.json` replayed through the native host | In the runs above | — |
 | Application | Stores; the scene reducer against `canvas_scene.json` and `canvas_ops.json` (late pages, a `gone` and its revision, a reused ID, a reading that starts over, `{reread: true}`); forms that stay local until sent, and `seen` as `face`; a `changed` with each `Newer.what`, reconciled from the stream and by reading again; a shared thread's press shown with who and when, and *Ask my Aqua* sending nothing by itself; presence under a new `you`, with a first picture in several items up to `done`; `pick.geometry`; KTX2 by encoding; `Pointing`, a part not at rest, and whole and broken Sculta tags against `canvas_pointing.json`; every rectangle of `canvas_layout.json` drawn as given; preflight and the ledger; culling, level of detail, gesture and context-loss state machines, components; all against a fake bridge and no GPU | `npm test --prefix web/prism/app` | Under 10 s |
-| Build | Bundle budgets, the inventory, the network and storage scans, a command registered but not declared | `npm run build --prefix web/prism`; `cargo build --locked` in `apps/prism` | In the lane |
-| Renderer goldens | Board and viewport images in headless Chromium | `npm run goldens --prefix web/prism` | Under 60 s |
-| Trusted path | §6.2 | `tests/trusted-path-proof/run.sh` | Under 60 s per engine |
+| Build | Bundle budgets, the inventory, the network scan, a command registered but not declared | `npm run build --prefix web/prism`; `cargo build --locked --workspace` in `apps/prism` | In the lane |
+| Browser proofs | Kernel sign-in and system cards, application and live 2D/3D Canvas, storage isolation, and ring isolation in headless Chrome against the stub home; ring isolation across Chromium, Firefox, and WebKit | `npm run proof --prefix web/prism`; `scripts/rings.sh` | ~1 min (`npm run proof`); under 60 s per engine (`scripts/rings.sh`) |
+| Trusted path *(Not built yet)* | §6.2 (native and browser hosts) | `tests/trusted-path-proof/run.sh` *(Not built yet)* | Under 60 s per engine |
 
 ### 6.2 Trusted-path and engine proof matrix
 
-`tests/trusted-path-proof` plants a hostile application bundle and a hostile canvas payload against a stub home, with a positive control that the real surface settles. It asserts that:
+Browser ring isolation runs via `scripts/rings.sh` (`web/prism/test/isolation.mjs` against a stub home in Chromium, Firefox, and WebKit) and `npm run proof --prefix web/prism` (Chrome). The native and full-engine proof suites below are *(Not built yet)*:
+
+`tests/trusted-path-proof` *(Not built yet)* plants a hostile application bundle and a hostile canvas payload against a stub home, with a positive control that the real surface settles. It asserts that:
 
 - no command settles, seals, or signs, and a dead or foreign token is dropped;
 - nothing draws over, scripts, or sends input to the system surface, and assistive focus cannot enter the application while it is open;
@@ -874,20 +876,20 @@ The application has no legitimate network path. What each engine lets a compromi
 - no window, navigation, pointer lock, or element fullscreen opens;
 - the emitted content policies equal §5.3, and each §5.4 row matches.
 
-`tests/engine-proof` drives the renderer: a 200,000-triangle `.glb` beside a 500-node board, forced context loss, keyboard and inset changes, and touch gestures.
+`tests/engine-proof` *(Not built yet)* drives the renderer: a 200,000-triangle `.glb` beside a 500-node board, forced context loss, keyboard and inset changes, and touch gestures.
 
-`tests/prism-app-proof` runs the packaged program: both inventories of §5.2, with a large binary delivery, the bootstrap, and teardown; on every platform, that locking or suspending the device stops every signature and renewal and lets the session lapse, with Windows driven through its session-change notifications; sign-in and a provider grant through the real account pages, each from an existing process, from a cold start, and cancelled; two homes, with their names on every presentation, where a hostile bundle shown one home can reach nothing of the other, and where after a switch the earlier generation's WebView, data store, and web content process are gone (on Android, the process itself); the time a switch takes, recorded; an update; and, for storage, that nothing the application wrote is readable after a restart, an account change, or the removal of a home, with what Android leaves on disk between a process death and the next start recorded.
+`tests/prism-app-proof` *(Not built yet)* runs the packaged program: both inventories of §5.2, with a large binary delivery, the bootstrap, and teardown; on every platform, that locking or suspending the device stops every signature and renewal and lets the session lapse, with Windows driven through its session-change notifications; sign-in and a provider grant through the real account pages, each from an existing process, from a cold start, and cancelled; two homes, with their names on every presentation, where a hostile bundle shown one home can reach nothing of the other, and where after a switch the earlier generation's WebView, data store, and web content process are gone (on Android, the process itself); the time a switch takes, recorded; an update; and, for storage, that nothing the application wrote is readable after a restart, an account change, or the removal of a home, with what Android leaves on disk between a process death and the next start recorded.
 
 | Engine | Driver | Runs |
 |---|---|---|
-| WebKitGTK (X11 and Wayland) | `tauri-driver` over WebKitWebDriver | Every change to `apps/prism/` or `web/prism/` |
-| WebView2 | `tauri-driver` over Edge WebDriver | The same |
-| `WKWebView`, macOS | XCUITest | The same |
-| `WKWebView`, iOS simulator; Android emulator | XCUITest; UI Automator | After merge |
-| iOS and Android hardware (biometrics, key-store level, real context loss, memory pressure, process death) | By hand, recorded | Before a release |
-| Chromium, Firefox, WebKit browsers | Playwright | Every change to `web/prism/` |
+| Chromium, Firefox, WebKit browsers | Chrome DevTools (Chromium) and Playwright (Firefox, WebKit) via `scripts/rings.sh`; full `tests/trusted-path-proof` *(Not built yet)* | Changes to `web/prism/app/`, `web/prism/kernel/{src,static,test}/` (excluding `kernel/src/gen/`), shared `web/prism/` files, or `scripts/rings.sh` |
+| WebKitGTK (X11 and Wayland) *(Not built yet)* | `tauri-driver` over WebKitWebDriver | Every change to `apps/prism/` or `web/prism/` |
+| WebView2 *(Not built yet)* | `tauri-driver` over Edge WebDriver | The same |
+| `WKWebView`, macOS *(Not built yet)* | XCUITest | The same |
+| `WKWebView`, iOS simulator; Android emulator *(Not built yet)* | XCUITest; UI Automator | After merge |
+| iOS and Android hardware (biometrics, key-store level, real context loss, memory pressure, process death) *(Not built yet)* | By hand, recorded | Before a release |
 
-Full-stack proofs on the shipped images (`tests/browser/` harness): `tests/approval-proof`, `tests/markdown-proof`, `tests/canvas-proof`, and `tests/multi-home-smoke`.
+Full-stack proofs on the real stack: `scripts/stack-smoke.sh --browsers` starts the built `cyfr` container image via Compose and connects Chromium, Firefox, and WebKit to it. In CI (`suites.yml`), `tests/multi-home-smoke` (three browsers via the `tests/browser/` harness; `cyfr-hostd` built from `enterprise/` unless `HOSTED_IMAGE` is set), the `tests/browser/` consent proofs (`tests/identity-proof`, `tests/join-proof`, `tests/pairing-proof`), and the headless consent proofs (`tests/approval-proof`, `tests/share-proof`, `tests/file-offer-proof`) unpack `cyfrd`, `cyfr-teller`, Prism, and seed from `cyfr:ci` (`RELEASE_BOOT_IMAGE`); `tests/handle-proof` runs via `tests/browser/` on the host nightly against Cargo-built release binaries. `tests/shared-thread-proof` and `tests/card-proof` build release binaries from the checkout (`tests/release-boot/release.sh`) into headless test cells, and `tests/slice-proof` builds `cyfrd`, `cyfr-teller`, Locus, and Prism on the host, mounts them into `node:22-slim` containers, and drives them in Chrome (including chat, approvals, and a live canvas form). Against a stub home, `scripts/rings.sh` runs `web/prism/test/isolation.mjs` in Chromium (DevTools), Firefox, and WebKit (Playwright).
 
 ### 6.3 Acceptance
 
@@ -914,7 +916,7 @@ A platform ships the native client only while all five rows hold for it. Each ro
 | 2 | **Handheld context loss, memory, and presence** | On both phones: after 60 s in the background under memory pressure the viewport returns within 2 s with no black frame; after 20 forced losses the ledger and the JavaScript heap are within 10 % of their values after the first, and resident memory has grown by no more than 50 MB; a `FreshConfirmation` signs with Face ID on the iPhone and with a fingerprint on the Android phone; a cancelled prompt settles nothing on either; locking either phone stops its signatures; Android reports a hardware-backed key. |
 | 3 | **The pick-to-edit loop** | Aqua writes a parametric part; a reagent emits its `.glb`; a person presses a face; Aqua receives the part and surface and changes the parameter; a second seated member sees the new part within 1 s of its commit, measured over 20 runs; removing the first member's seat mid-run stops the write; a pick made before the part was made again resolves as `remade`, never keeping the face. |
 | 4 | **Input methods and accessibility** | §6.3's text and keyboard rows hold on all five native engines, and VoiceOver, TalkBack, NVDA, and Orca each complete row 3 without a pointer. |
-| 5 | **Trusted path and returns** | `tests/trusted-path-proof` and `tests/prism-app-proof` pass on macOS, Windows, Linux (X11 and Wayland), iOS, and Android, and the trusted-path proof on the three browsers. |
+| 5 | **Trusted path and returns** | `tests/trusted-path-proof` *(Not built yet)* and `tests/prism-app-proof` *(Not built yet)* pass on macOS, Windows, Linux (X11 and Wayland), iOS, and Android, and the trusted-path proof on the three browsers. |
 
 ## 7. Test doubles and integration contracts
 
