@@ -13,7 +13,7 @@ import { type Ground, type Listing, Missing, Page, facts, part, pill, row, sever
 const json = { kind: "json", value: "{}" } as const;
 const metadata = (...parts: Child[]) => el("span", { class: "metadata numeric" }, ...parts.map((one) => typeof one === "string" ? el("span", {}, one) : one));
 const statePill = (state: string) => pill(
-  state.charAt(0).toUpperCase() + state.slice(1),
+  state,
   state === "failed" ? "bad" : ["parked", "lapsed", "uncertain"].includes(state) ? "warn" : state === "running" ? "good" : undefined,
 );
 /** A cron line says a clock's time, and this is how far this screen's clock is from UTC. */
@@ -267,7 +267,7 @@ function programs(ground: Ground, page: Page, ends: (() => void)[]): HTMLElement
     form.setAttribute("open", "");
     return form;
   };
-  const add = page.form("program.create", [{ name: "program", like: "claude" }, { name: "way", kind: "choice", options: ways }, ...fields()], (filled) => ({ ...given(filled), program: filled.program, way: filled.way as ProgramCreateArgs["way"] }), ({ created }) => (page.say((created.warnings ?? []).join(" ")), list.again()));
+  const add = page.form("program.create", [{ name: "program", like: "claude" }, { name: "way", kind: "choice", options: ways }, ...fields()], (filled) => ({ ...given(filled), program: filled.program, way: filled.way as ProgramCreateArgs["way"] }), ({ created }) => (page.feedback((created.warnings ?? []).join(" ")), list.again()));
 
   async function open(program: string): Promise<void> {
     const answer = await page.does(() => kernel.call("program.session", { program, act: { open: { columns, rows } } }));

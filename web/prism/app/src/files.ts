@@ -179,6 +179,6 @@ function offers(ground: Ground, page: Page, at: string): HTMLElement {
     el("p", { class: "quiet" }, "Look up the files offered in a shared thread."),
     el("div", { class: "acts filter-bar" }, thread, look),
     shown,
-    page.form("file.offer", [{ name: "thread", like: "sth_…" }, { name: "to", like: "usr_…" }, { name: "files", value: at }], ({ thread, to, files }) => ({ thread, to, files: several(files) }), () => page.say("Offered."), "Offer files to someone"),
+    page.form("file.offer", [{ name: "thread", like: "sth_…" }, { name: "to", like: "usr_…" }, { name: "files", value: at }], ({ thread, to, files }) => ({ thread, to, files: several(files) }), () => page.feedback("Offered."), "Offer files to someone"),
   );
 }

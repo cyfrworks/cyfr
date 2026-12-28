@@ -94,7 +94,7 @@ export function entry(ground: Ground, named: string): View {
         el("code", { title: digest }, `${digest.slice(0, 19)}…`),
       ),
       version !== active && page.act("entry.activate", { entry: at(entry, version) }, read),
-      page.act("entry.publish", { entry: at(entry, version) }, () => page.say("Published.")),
+      page.act("entry.publish", { entry: at(entry, version) }, () => page.feedback("Published.")),
     ));
     const parts = [
       part(
@@ -170,7 +170,9 @@ export function entry(ground: Ground, named: string): View {
     const write = page.form("source.write", [{ name: "path", like: "src/lib.rs" }, { name: "content", kind: "long" }], ({ path, content }) => ({ entry, path, at: revision, content: { text: content } }), read, "New file");
     const check = button("Check this source", async () => {
       const answer = await page.does(() => kernel.call("build.validate", { entry }));
-      if (answer) page.say("valid" in answer ? `It can be built, with ${answer.valid.toolchain}.` : answer.invalid.message);
+      if (!answer) return;
+      if ("valid" in answer) page.feedback(`It can be built, with ${answer.valid.toolchain}.`);
+      else page.say(answer.invalid.message);
     });
     const compile = page.form("build.compile", [{ name: "version", label: "As version", like: "0.1.0" }, { name: "libraries", optional: true, like: "r:local.http:2.0.4" }], ({ version, libraries }) => ({ entry: at(entry, version), ...(libraries ? { libraries: several(libraries) } : {}) }), read);
     return part("Source", list, next, open, write, el("div", { class: "acts" }, check), compile);

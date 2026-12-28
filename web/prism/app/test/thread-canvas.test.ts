@@ -61,16 +61,27 @@ test("a shared thread draws its canvas beside what is said, and asking one's own
   assert.equal(board.classed("cv-content").some((content) => /Drawn by|Seen by/.test(content.textContent)), false);
 
   const aside = made.tagged("input").find((input) => input.getAttribute("type") === "checkbox" && input.parentElement?.classList.contains("aside")) as Page;
+  const placeholder = () => made.tagged("textarea")[0]?.getAttribute("placeholder");
+  assert.equal(placeholder(), "Say something to everyone here");
+  assert.match(aside.parentElement?.textContent ?? "", /Ask my Aqua alone/);
+  aside.checked = true;
+  aside.dispatch("change");
+  assert.equal(placeholder(), "Ask your Aqua privately");
+  aside.checked = false;
+  aside.dispatch("change");
+  assert.equal(placeholder(), "Say something to everyone here");
   const points = made.classed("pointing")[0] as Page;
   assert.deepEqual([aside.checked, points.hidden], [false, true]);
   board.button("Ask my Aqua").click();
   // Nothing is sent by it: the words are the person's to write.
   assert.deepEqual([aside.checked, points.hidden, kernel.asked("message.send"), kernel.asked("canvas.act")], [true, false, [], []]);
   assert.match(points.textContent, /^Pointing · 1 Canvas item/);
+  assert.equal(placeholder(), "Ask your Aqua privately");
   await says(made, "Should I approve this?");
   assert.deepEqual(kernel.asked("message.send"), [{ body: "Should I approve this?", thread: SHARED, aside: true, pointing: { revision: 3, nodes: ["approve"] } }]);
   // What is said next is said to everyone again.
   assert.equal(aside.checked, false);
+  assert.equal(placeholder(), "Say something to everyone here");
 });
 
 test("in a person's own thread nothing offers to ask an Aqua, and what is picked out goes with the next words unless its person leaves it out", async () => {
@@ -250,4 +261,19 @@ test("what the home takes out of what was picked while words are on their way is
   assert.equal(points.hidden, true);
   await says(made, "And then.");
   assert.deepEqual(kernel.asked("message.send")[1], { body: "And then.", thread: THREAD });
+});
+
+test("opening a shared thread out of reach does not ask for seats until it reconnects", async () => {
+  const { ground: on, kernel } = await ground([]);
+  const view = threadView(on, { title: "Plans", known() {}, changed() {} }, SHARED, false);
+  const made = await shown(view);
+  assert.deepEqual(kernel.asked("shared_thread.people"), []);
+  assert.deepEqual(made.classed("trouble").map((alert) => alert.textContent).filter(Boolean), []);
+  view.reach(true, false);
+  await shown(view);
+  assert.deepEqual(kernel.asked("shared_thread.people"), [{ thread: SHARED }]);
+  view.reach(false, false);
+  view.reach(true, false);
+  await shown(view);
+  assert.equal(kernel.asked("shared_thread.people").length, 2);
 });

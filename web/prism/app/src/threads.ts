@@ -41,7 +41,6 @@ export class Threads {
       void this.read();
     }, { class: "thread-history" });
     this.element.append(
-      el("div", { class: "thread-list-head" }, el("h2", {}, "Threads")),
       this.#groups, this.#trouble, this.#begin(), put,
     );
   }
@@ -149,7 +148,7 @@ export class Threads {
     const of = (kind: Thread["kind"]) => own.filter((thread) => thread.kind === kind);
     const more = this.#next !== undefined && button("Older", () => this.read(true), { class: "thread-history" });
     const groups = [
-      group("Workspace threads", of("workspace").map(({ id, title }) => open(title, { page: "thread", thread: id }, "threads"))),
+      group("Your threads", of("workspace").map(({ id, title }) => open(title, { page: "thread", thread: id }, "threads"))),
       group("With your crew", of("crew").map(({ id, title, member }) => open(member ? `${title} (${member})` : title, { page: "thread", thread: id }, "threads"))),
       group("Shared threads", [...this.#shared].map(([id, { title, seat }]) => open(title, { page: "thread", thread: id }, "shared", seat))),
       group("Other days", of("daily").map((thread) => open(days(thread), { page: "thread", thread: thread.id }, "today"))),
@@ -184,7 +183,7 @@ export class Threads {
         if (kind.value === "shared") {
           const { created } = await kernel.call("shared_thread.create", { title: called });
           this.#shared.set(created.thread, { title: called });
-          return open(created.thread);
+          return open(created.thread, true);
         }
         if (kind.value === "pair") {
           const { paired } = await kernel.call("shared_thread.pair", { person: whom });
@@ -194,7 +193,7 @@ export class Threads {
         }
         const { created } = await kernel.call("thread.create", { title: called, ...(kind.value === "crew" ? { member: whom } : {}) });
         await this.read();
-        return open(created.thread);
+        return open(created.thread, true);
       } catch (error) {
         trouble.textContent = why(error, "That thread could not be begun.");
       } finally {
@@ -206,10 +205,10 @@ export class Threads {
       el("summary", {}, symbol("plus"), "Begin a thread"),
       el("div", { class: "form-panel" }, el("label", {}, el("span", {}, "Thread type"), kind), titleField, whoField, trouble, begin),
     );
-    function open(thread: string): void {
+    function open(thread: string, fresh?: true): void {
       folded.open = false;
       title.value = who.value = "";
-      go({ page: "thread", thread });
+      go({ page: "thread", thread, ...(fresh && { fresh }) });
     }
     return folded;
   }

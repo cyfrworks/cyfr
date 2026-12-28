@@ -43,6 +43,7 @@ async function shown(view: View): Promise<Page> {
   for (let turn = 0; turn < 5; turn++) await settle();
   return view.element as unknown as Page;
 }
+const threadTrouble = (on: Page) => on.classed("talk")[0]?.classed("trouble")[0]?.textContent ?? "";
 const form = (on: Page, title: string) => on.tagged("details").find((made) => made.tagged("summary")[0]?.textContent === title) as Page;
 /** Fills a form in by its labels, and sends it. */
 async function fill(on: Page, title: string, values: Record<string, string | boolean>): Promise<void> {
@@ -157,6 +158,7 @@ test("only an administrator is shown the people of a CYFR and what changes its l
   const { ground: on } = await ground();
   assert.ok((await shown(settings(on, "home"))).button("Change settings"));
   assert.ok((await shown(settings(on, "home"))).button("People"));
+  assert.ok((await shown(settings(on, "people"))).tagged("h2").some((heading) => heading.textContent === "People here"));
   (on.people.me as Json).administrator = false;
   const made = await shown(settings(on, "home"));
   assert.throws(() => made.button("Change settings"));
@@ -272,7 +274,7 @@ test("a thread is said in, its cards named, its text copied by the kernel, and w
   body.value = "again";
   made.button("Send").click();
   await settle();
-  assert.deepEqual([body.value, made.classed("trouble")[0]?.textContent], ["again", "Wait a moment."]);
+  assert.deepEqual([body.value, threadTrouble(made)], ["again", "Wait a moment."]);
 
   // Whoever sits here is equal, and each may rename it or leave.
   const manage = made.classed("manage")[0] as Page & { open: boolean };
@@ -301,11 +303,10 @@ test("what is attached is read here, no more and no larger than a message carrie
     made.button("Attach files").click();
     for (let turn = 0; turn < 5; turn++) await settle();
   };
-  const trouble = () => (made.classed("trouble")[0] as Page).textContent;
   await pick(new File([new Uint8Array(344_065)], "big.bin"));
-  assert.match(trouble(), /big\.bin is over 344\.1 kB/);
+  assert.match(threadTrouble(made), /big\.bin is over 344\.1 kB/);
   await pick(new File(["a"], "a"), new File(["b"], "b"), new File(["c"], "c"));
-  assert.match(trouble(), /2 files at most/);
+  assert.match(threadTrouble(made), /2 files at most/);
   await pick(new File([Buffer.from("hi")], "cat.png", { type: "image/png" }), new File(["x"], "x.svg", { type: "image/svg+xml" }));
   assert.deepEqual(kernel.picks, Array.from({ length: 3 }, () => ({ accept: [], many: true })));
   made.button("Take x.svg off").click();
@@ -346,7 +347,7 @@ test("a file of a message's is shown once it is asked for, as a picture or as it
   assert.deepEqual([figure(0).tagged("img").map(({ src }) => src), drawn.map(({ type }) => type)], [["blob:null/1"], ["image/png"]]);
   assert.deepEqual([figure(1).tagged("pre")[0]?.children, made.tagged("script")], [["<script>alert(1)</script>"], []]);
   assert.match(figure(2).textContent, /no text and no picture/);
-  assert.equal((made.classed("trouble")[0] as Page).textContent, "There is no such file there.");
+  assert.equal(threadTrouble(made), "There is no such file there.");
   // What was not read can be asked for again. What is shown is saved all the same, by its place and never its bytes.
   assert.deepEqual(figure(3).tagged("button").map(({ textContent, disabled }) => [textContent, disabled]), [["Save", false], ["Show", false]]);
   await press(1, "Save");
@@ -384,4 +385,128 @@ test("a chat is listed by the name of its app, whichever it is, and one of the p
   const { ground: on } = await ground({ "channel.list": { channels: { channels, more: false } } });
   const made = await shown(settings(on, "chats"));
   assert.deepEqual(made.classed("row").map((row) => row.tagged("strong")[0]?.textContent), ["Telegram", "Slack", "Discord", "WhatsApp", "Matrix"]);
+  assert.deepEqual(made.classed("pill").map((label) => label.textContent), Array(5).fill("Active"));
+});
+
+test("a list refusal stays with that list, and Retry reads it again", async () => {
+  let available = false;
+  const { ground: on, kernel } = await ground({
+    "entry.search": (args: Json) => available ? reads("entry.search", args) : refusal("unavailable", "Entries could not be read."),
+  });
+  const made = await shown(entries(on));
+  const installed = made.classed("part").find((section) => section.tagged("h2")[0]?.textContent === "Installed entries");
+  const toolchains = made.classed("part").find((section) => section.tagged("h2")[0]?.textContent === "Toolchains");
+  assert.ok(installed && toolchains);
+  const error = installed.classed("list-error")[0] as Page;
+  const message = error.tagged("span")[0] as Page;
+  const retry = error.button("Retry");
+  assert.deepEqual([message.getAttribute("role"), message.textContent, retry.hidden], ["status", "Entries could not be read.", false]);
+  assert.deepEqual(made.classed("trouble").map((alert) => alert.textContent).filter(Boolean), []);
+  assert.equal(toolchains.classed("row")[0]?.tagged("strong")[0]?.textContent, "rust");
+  assert.equal(toolchains.button("Retry").hidden, true);
+
+  available = true;
+  retry.click();
+  await settle();
+  assert.deepEqual(kernel.asked("entry.search"), [{}, {}]);
+  assert.deepEqual([message.textContent, retry.hidden, installed.classed("row").length], ["", true, 2]);
+});
+
+test("a form announces its own error and Cancel or Escape returns focus to its summary", async () => {
+  const { ground: on, kernel } = await ground();
+  const title = "Get an entry from a registry";
+  const made = await shown(entries(on));
+  const folded = form(made, title);
+  const summary = folded.tagged("summary")[0] as Page;
+  const field = folded.tagged("input")[0] as Page;
+  const error = folded.classed("trouble")[0] as Page;
+
+  folded.setAttribute("open", "");
+  field.focus();
+  folded.button(title).click();
+  await settle();
+  assert.deepEqual(kernel.asked("entry.pull"), []);
+  assert.deepEqual([error.getAttribute("role"), error.textContent, folded.getAttribute("open")], ["alert", "Entry is missing, or cannot be read.", ""]);
+  assert.ok(made.classed("trouble").filter((alert) => alert !== error).every((alert) => alert.textContent === ""));
+
+  folded.button("Cancel").click();
+  assert.deepEqual([folded.getAttribute("open"), error.textContent, document.activeElement], [null, "", summary]);
+
+  folded.setAttribute("open", "");
+  field.focus();
+  let stopped = false;
+  folded.dispatch("keydown", { key: "Escape", stopPropagation: () => void (stopped = true) });
+  assert.deepEqual([folded.getAttribute("open"), stopped, document.activeElement], [null, true, summary]);
+});
+
+const details: [string, string, (on: Ground) => View, string][] = [
+  ["entry", "entry.inspect", (on) => entry(on, "t:local.weather-lookup"), "Active version"],
+  ["run", "run.get", (on) => run(on, "run_01a09fee-045b-770b-b745-a62792bb8798"), "r:local.http:2.0.4"],
+  ["file", "file.read", (on) => files(on, "data/notes.md"), "See the docs"],
+];
+for (const [name, op, open, recovered] of details) {
+  test(`Try again recovers the ${name} detail after a refused read`, async () => {
+    let available = false;
+    const { ground: on, kernel } = await ground({
+      [op]: (args: Json) => available ? reads(op, args) : refusal("unavailable", "The read was refused."),
+    });
+    const view = open(on);
+    const made = await shown(view);
+    assert.equal(made.classed("trouble")[0]?.textContent, "The read was refused.");
+    assert.equal(made.textContent.includes(recovered), false);
+
+    available = true;
+    made.button("Try again").click();
+    await settle();
+    const asked = kernel.asked(op);
+    assert.equal(asked.length, 2);
+    assert.deepEqual(asked[0], asked[1]);
+    assert.equal(made.classed("trouble")[0]?.textContent, "");
+    assert.ok(made.textContent.includes(recovered));
+    assert.throws(() => made.button("Try again"));
+    view.end?.();
+  });
+}
+
+test("the Settings sections toggle controls its panel and returns focus after Escape", async () => {
+  const { ground: on, gone } = await ground();
+  const made = await shown(settings({ ...on, posture: () => "hand" }, "credentials"));
+  const navigation = made.classed("settings-nav")[0] as Page;
+  const sections = navigation.classed("sections")[0] as Page;
+  const toggle = navigation.button("Settings sections");
+  assert.deepEqual([toggle.getAttribute("aria-controls"), toggle.getAttribute("aria-expanded"), navigation.getAttribute("data-expanded")], [
+    sections.getAttribute("id"), "false", null,
+  ]);
+
+  toggle.click();
+  assert.deepEqual([toggle.getAttribute("aria-expanded"), navigation.getAttribute("data-expanded")], ["true", ""]);
+  sections.button("Devices").click();
+  assert.deepEqual(gone, [{ page: "settings", section: "devices" }]);
+  toggle.click();
+  assert.deepEqual([toggle.getAttribute("aria-expanded"), navigation.getAttribute("data-expanded")], ["false", null]);
+
+  toggle.click();
+  sections.button("Devices").focus();
+  navigation.dispatch("keydown", { key: "Escape" });
+  assert.deepEqual([toggle.getAttribute("aria-expanded"), navigation.getAttribute("data-expanded"), document.activeElement], ["false", null, toggle]);
+});
+
+test("publishing an entry and offering files are acknowledged in the quiet status area", async () => {
+  const { ground: on, kernel } = await ground({
+    "entry.publish": {},
+    "file.offer": {},
+  });
+  const published = await shown(entry(on, "t:local.weather-lookup"));
+  published.button("Publish this").click();
+  await settle();
+
+  const offered = await shown(files(on));
+  await fill(offered, "Offer files to someone", { In: SHARED, To: OTHER_PERSON, Files: "data/notes.md" });
+  assert.deepEqual(kernel.asked("entry.publish"), [{ entry: "t:local.weather-lookup:0.5.0" }]);
+  assert.deepEqual(kernel.asked("file.offer"), [{ thread: SHARED, to: OTHER_PERSON, files: ["data/notes.md"] }]);
+  for (const [made, words] of [[published, "Published."], [offered, "Offered."]] as const) {
+    const feedback = made.classed("feedback")[0];
+    assert.deepEqual([feedback?.getAttribute("role"), feedback?.textContent], ["status", words]);
+    assert.ok(made.classed("trouble").every((alert) => alert.textContent === ""));
+  }
 });

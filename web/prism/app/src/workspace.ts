@@ -57,9 +57,8 @@ export function workspace(transport: Transport): void {
     },
     sysState(isOpen, waiting) {
       asking.hidden = !isOpen;
-      const more = waiting - 1;
-      const notice = "Your CYFR is waiting for your answer.";
-      asking.textContent = more > 0 ? `${notice} ${more} more ${more === 1 ? "card" : "cards"} waiting.` : notice;
+      const notice = waiting === 0 ? "A CYFR panel is open." : "Your CYFR is asking you something.";
+      asking.textContent = waiting > 1 ? `${notice} ${waiting} cards waiting.` : notice;
     },
   });
   const drafts = new Draft(kernel);
@@ -119,7 +118,7 @@ export function workspace(transport: Transport): void {
   function view(place: Place): View {
     switch (place.page) {
       case "thread":
-        return (threadShown = thread(place.thread ?? threads.today));
+        return (threadShown = thread(place.thread ?? threads.today, place.fresh));
       case "entries":
         return place.entry ? entry(ground, place.entry) : entries(ground);
       case "automation":
@@ -131,12 +130,13 @@ export function workspace(transport: Transport): void {
     }
   }
 
-  function thread(named: string | undefined): ThreadView {
+  function thread(named: string | undefined, fresh?: true): ThreadView {
     const [of, title] = [threads.listed(named), threads.shared(named)];
     const made = threadView(
       ground,
       {
         ...(of ? { listed: of } : {}),
+        ...(fresh && { fresh }),
         ...(title === undefined ? {} : { title }),
         known: () => void threads.read(),
         changed(change) {
@@ -178,7 +178,6 @@ export function workspace(transport: Transport): void {
     listed.setAttribute("aria-expanded", String(open));
     outside.hidden = !open;
     main.inert = open;
-    rail.inert = open;
     if (open && focus) threads.focus();
     else if (wasOpen && focus) listed.focus();
   }

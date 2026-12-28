@@ -386,7 +386,7 @@ const SHOWS: Record<Section, (ground: Ground, page: Page) => void> = {
       "No invitations are waiting to be used.",
     );
     page.add(
-      part("Members", list.element),
+      part("People here", list.element),
       part("Invitations", el("p", { class: "quiet" }, "Open Security in the CYFR bar to invite someone."), invitations.element),
       part("Access rules", rules.element, page.form("door.allow", [{ name: "account" }], ({ account }) => ({ account }), () => rules.again())),
     );

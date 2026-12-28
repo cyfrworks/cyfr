@@ -59,6 +59,7 @@ export class Page implements View {
   readonly #actions = el("div", { class: "page-actions", hidden: "" });
   readonly #body = el("div", { class: "body" });
   readonly #trouble = el("p", { class: "trouble", role: "alert" });
+  readonly #feedback = el("p", { class: "feedback", role: "status" });
 
   constructor(ground: Ground, title: string, sentence = "") {
     this.ground = ground;
@@ -68,6 +69,7 @@ export class Page implements View {
         this.#actions,
       ),
       this.#trouble,
+      this.#feedback,
       this.#body,
     );
   }
@@ -84,11 +86,19 @@ export class Page implements View {
   }
 
   say(sentence: string): void {
+    this.#feedback.textContent = "";
     this.#trouble.textContent = sentence;
+  }
+
+  /** Acknowledges an action in the page's quiet status area. */
+  feedback(sentence: string): void {
+    this.#trouble.textContent = "";
+    this.#feedback.textContent = sentence;
   }
 
   /** Does something, and says why where it was not done. Resolves to what came of it, or nothing. */
   async does<Made>(run: () => Promise<Made>, otherwise = "That could not be done.", say = (sentence: string) => this.say(sentence)): Promise<Made | undefined> {
+    this.#feedback.textContent = "";
     say("");
     try {
       return await run();
@@ -219,9 +229,9 @@ export function row(what: Child, stands: Child, ...acts: Child[]): HTMLElement {
   );
 }
 
-/** A compact label for metadata or a state. */
+/** A compact label for metadata or a state, in sentence case. */
 export const pill = (label: string, tone?: "good" | "warn" | "bad"): HTMLElement =>
-  el("span", { class: "pill", "data-tone": tone }, label);
+  el("span", { class: "pill", "data-tone": tone }, label.charAt(0).toUpperCase() + label.slice(1));
 
 /** A part of a page under its own heading. */
 export const part = (title: string, ...parts: Child[]): HTMLElement => el("section", { class: "part" }, el("h2", {}, title), ...parts);

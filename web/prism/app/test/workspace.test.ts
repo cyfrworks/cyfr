@@ -83,8 +83,8 @@ test("it opens on today's thread, which it finds in the list and reads from the 
   const list = body.classed("threads")[0] as Page;
   assert.deepEqual(list.tagged("button").slice(0, 3).map(({ textContent }) => textContent), ["Today", "Move the blog", "Words (Ada)"]);
   // One athanor and no roles: there is nothing to switch and nobody above another.
-  assert.ok(list.tagged("h2").some(({ textContent }) => textContent === "Workspace threads"));
-  assert.doesNotMatch(body.textContent, /switch|role|owner|member/i);
+  assert.ok(list.tagged("h2").some(({ textContent }) => textContent === "Your threads"));
+  assert.doesNotMatch(body.textContent, /switch|workspace|role|owner|member/i);
 });
 
 test("each page is a press away, and what one read is read no more once another is shown", async () => {
@@ -106,10 +106,12 @@ test("that a card is open is said, with how many wait, and nothing of what it sa
   const { body, tells } = await opened();
   const asking = body.classed("asking")[0] as Page;
   assert.equal(asking.hidden, true);
+  tells({ t: "sys_state", open: true, waiting: 0 });
+  assert.deepEqual([asking.hidden, asking.textContent], [false, "A CYFR panel is open."]);
   tells({ t: "sys_state", open: true, waiting: 1, title: "Send your key?" });
-  assert.deepEqual([asking.hidden, asking.textContent], [false, "Your CYFR is waiting for your answer."]);
+  assert.deepEqual([asking.hidden, asking.textContent], [false, "Your CYFR is asking you something."]);
   tells({ t: "sys_state", open: true, waiting: 2, title: "Send your key?" });
-  assert.deepEqual([asking.hidden, asking.textContent], [false, "Your CYFR is waiting for your answer. 1 more card waiting."]);
+  assert.deepEqual([asking.hidden, asking.textContent], [false, "Your CYFR is asking you something. 2 cards waiting."]);
   tells({ t: "sys_state", open: false, waiting: 0 });
   assert.equal(asking.hidden, true);
 });
@@ -270,13 +272,33 @@ test("a person's own threads are listed though those they share cannot be read",
 });
 
 test("the drawer and canvas pane are local and send no frame or layout messages", async () => {
-  const { body, press, posted, listeners } = await opened(400);
+  const { body, press, posted, listeners, heading } = await opened(400);
   const list = body.classed("threads")[0] as Page;
-  const panes = body.classed("panes")[0] as Page;
+  const main = body.classed("page")[0];
+  assert.ok(main);
+  const rail = body.classed("rail")[0] as Page;
+  const drawer = body.button("All threads");
   await press("All threads");
   assert.equal(list.classList.contains("open"), true);
+  assert.equal(drawer.getAttribute("aria-expanded"), "true");
+  assert.equal(main.inert, true);
+  assert.equal(rail.inert, false);
+  assert.equal(document.activeElement, list.button("Today"));
   listeners.get("keydown")?.({ key: "Escape" });
   assert.equal(list.classList.contains("open"), false);
+  assert.equal(drawer.getAttribute("aria-expanded"), "false");
+  assert.equal(main.inert, false);
+  assert.equal(document.activeElement, drawer);
+  await press("All threads");
+  (body.classed("drawer-shade")[0] as Page).click();
+  assert.equal(document.activeElement, drawer);
+  await press("All threads");
+  await press("Entries", rail);
+  assert.equal(heading(), "Entries");
+  assert.equal(list.classList.contains("open"), false);
+  assert.equal(document.activeElement, main);
+  await press("Threads", rail);
+  const panes = body.classed("panes")[0] as Page;
   await press("On the canvas");
   assert.equal(panes.getAttribute("data-shows"), "board");
   await press("Messages");
@@ -310,4 +332,35 @@ test("a home that lists no threads leaves today's to be said in, and says what i
   (body.tagged("textarea")[0] as Page).value = "hello";
   await press("Send");
   assert.deepEqual([asked("message.send"), reading().find(({ stream }) => stream === "thread.events")?.args], [[{ body: "hello" }], { thread: THREAD }]);
+});
+
+test("an unread thread makes no claim about history, and a newly created thread is known empty while live", async () => {
+  const listRead = later<unknown>();
+  const { body, home, turns, press, reading, says } = await opened(400, { "thread.list": listRead.promise });
+  const empty = () => body.classed("message-empty").find((status) => status.textContent.startsWith("No messages yet"));
+  assert.equal(empty()?.hidden, true);
+  assert.match(body.classed("message-empty").at(-1)?.textContent ?? "", /Messages appear here/);
+  home("lost");
+  assert.equal(empty()?.hidden, true);
+  assert.match(body.classed("message-empty").at(-1)?.textContent ?? "", /out of reach/);
+  home("live");
+  listRead.resolve({ threads: { threads: [{ id: THREAD, kind: "daily", day, title: "", archived: false, at: 1 }] } });
+  await turns();
+  assert.equal(empty()?.hidden, true);
+
+  const list = body.classed("threads")[0] as Page;
+  const [kind] = list.tagged("select") as [Page];
+  kind.value = "shared";
+  (list.tagged("input")[0] as Page).value = "Plans";
+  await press("New thread", list);
+  assert.equal(empty()?.hidden, false);
+  home("lost");
+  assert.equal(empty()?.hidden, true);
+  home("live");
+  assert.equal(empty()?.hidden, false);
+  const stream = reading().findLast(({ stream }) => stream === "thread.events");
+  says({ t: "ev", id: stream?.id, seq: "1", data: { message: { id: "m1", body: "Hello", author: { person: "peer" } } } });
+  await turns();
+  assert.equal(empty()?.hidden, true);
+  assert.match(body.classed("said")[0]?.textContent ?? "", /Hello/);
 });

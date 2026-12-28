@@ -16,6 +16,7 @@ export class Page {
   parentElement: Page | undefined;
   value = "";
   disabled = false;
+  inert = false;
   checked = false;
   files: File[] = [];
   src = "";
@@ -61,6 +62,13 @@ export class Page {
     },
     contains: (name: string) => (this.getAttribute("class") ?? "").split(" ").includes(name),
   };
+
+  get open(): boolean {
+    return this.attributes.has("open");
+  }
+  set open(on: boolean) {
+    this.toggleAttribute("open", on);
+  }
 
   get hidden(): boolean {
     return this.attributes.has("hidden");
@@ -132,7 +140,9 @@ export class Page {
   click(): void {
     if (!this.disabled) this.dispatch("click");
   }
-  focus(): void {}
+  focus(): void {
+    Object.assign(document, { activeElement: this });
+  }
   scrollIntoView(): void {}
   setPointerCapture(): void {}
   getBoundingClientRect(): object {
@@ -143,7 +153,7 @@ export class Page {
 /** Makes `document` one of these, and resolves to its body. */
 export function page(): Page {
   const body = new Page("body");
-  Object.assign(globalThis, { document: { body, createElement: (tag: string) => new Page(tag), createElementNS: (_ns: string, tag: string) => new Page(tag) } });
+  Object.assign(globalThis, { document: { body, activeElement: body, createElement: (tag: string) => new Page(tag), createElementNS: (_ns: string, tag: string) => new Page(tag) } });
   return body;
 }
 
