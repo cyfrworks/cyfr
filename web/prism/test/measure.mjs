@@ -40,7 +40,7 @@ for (let run = 0; run < RUNS; run++) cold.push(await timed(() => promisify(execF
 // built, and the stub home drops its sockets as the development loop does.
 const source = at("../app/src/thread-view.ts");
 const original = await readFile(source, "utf8");
-const home = await stubHome({ dist: at("../dist"), tincture: at("../../../seed/entries/local/t/weather-lookup/0.5.0") });
+const home = await stubHome({ dist: at("../dist") });
 const page = await browser();
 const edits = [];
 try {
@@ -72,7 +72,8 @@ try {
 
 const { gzip_bytes: bytes, source_lines: lines } = manifest.kernel;
 console.log(`kernel bundle, gzipped:        ${bytes} bytes (${(bytes / 1000).toFixed(2)} kB) of ${KERNEL_GZIP_BYTES}, from ${lines} lines`);
-console.log(`sdk bundle, gzipped:           ${manifest.sdk.gzip_bytes} bytes`);
+console.log(`application at start, gzipped: ${manifest.app.gzip_bytes} bytes`);
+console.log(`application lazy, gzipped:     ${manifest.app.waiting_gzip_bytes} bytes`);
 console.log(`rebuild, in process:           ${ms(median(warm))} (median of ${RUNS}; ${ms(Math.min(...warm))} to ${ms(Math.max(...warm))})`);
 console.log(`rebuild, a new process:        ${ms(median(cold))} (median of ${RUNS}; ${ms(Math.min(...cold))} to ${ms(Math.max(...cold))})`);
 console.log(`edit to reloaded screen:       ${ms(median(edits))} (median of ${EDITS}; ${ms(Math.min(...edits))} to ${ms(Math.max(...edits))})`);

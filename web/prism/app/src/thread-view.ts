@@ -35,9 +35,10 @@ export interface Kept {
 /** A thread's view. Today's is shown before it is known which thread it is, and is told once it is. */
 export interface ThreadView extends View {
   adopt(thread: string): void;
+  reach(live: boolean): void;
 }
 
-export function threadView(ground: Ground, kept: Kept, named?: string): ThreadView {
+export function threadView(ground: Ground, kept: Kept, named?: string, live = true): ThreadView {
   const { kernel, people } = ground;
   const said = el("ol", { class: "said", "aria-label": "Messages", "aria-live": "polite" });
   const turn = el("p", { class: "turn", role: "status" });
@@ -102,6 +103,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
     canvas = canvasView({
       port: canvasPort(kernel),
       thread: of,
+      live,
       shared: isShared(of),
       name: (person) => people.name(person),
       asks: ground.asks,
@@ -237,12 +239,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
 
   const title = named === undefined || kept.listed?.kind === "daily" ? undefined : (kept.listed?.title ?? kept.title ?? "Shared thread");
   const heading = title === undefined ? el("h1", {}, "Today") : el("h1", {}, title);
-  /** The thread as the tincture its layout names draws it. */
-  const tincture = button("Canvas", () => (known ? ground.go({ page: "canvas", thread: known }) : void (trouble.textContent = "Say something first: a canvas draws what is in a thread.")));
   const element = el(
     "section",
     { class: "thread" },
-    el("header", {}, heading, tabs, tincture, title !== undefined && manage(ground, kept, named as string, title, (sentence) => void (trouble.textContent = sentence))),
+    el("header", {}, heading, tabs, title !== undefined && manage(ground, kept, named as string, title, (sentence) => void (trouble.textContent = sentence))),
     panes,
   );
   talk.append(said, turn, trouble, points, chosen, el("div", { class: "composer" }, files, icon("Attach files", "attach", () => files.click()), body, send, stop), ...(isShared(named) ? [el("label", { class: "aside" }, aside, " To your Aqua alone")] : []));
@@ -251,6 +251,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
   return {
     element,
     adopt: (of) => thread.adopt(of),
+    reach(reached) {
+      live = reached;
+      canvas?.reach(live);
+    },
     end() {
       over = true;
       thread.end();

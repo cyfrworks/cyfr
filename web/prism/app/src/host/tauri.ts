@@ -15,8 +15,13 @@ export interface Native {
 
 /** A native host: one command to post with, and one channel to hear on. */
 export function nativeTransport(native: Native): Transport {
+  // A command is admitted asynchronously. Wait for admission before sending
+  // the next message so the host sees request numbers in the order assigned.
+  let sent = Promise.resolve();
   return {
-    post: (message) => void native.invoke("bridge_post", { message }).catch(() => {}),
+    post: (message) => {
+      sent = sent.then(() => native.invoke("bridge_post", { message: JSON.stringify(message) })).then(() => {}, () => {});
+    },
     listen: (heard) => {
       const channel = new native.Channel();
       channel.onmessage = (message) => heard(message instanceof ArrayBuffer ? carried(new Uint8Array(message)) : ArrayBuffer.isView(message) ? carried(new Uint8Array(message.buffer, message.byteOffset, message.byteLength)) : message);

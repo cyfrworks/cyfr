@@ -5,7 +5,7 @@
 // as a test says, keeps the streams that are read, and holds what was asked
 // of it.
 
-import type { Follower, FrameBinding, Kernel, Placing, Saved, Subject } from "../src/kernel.ts";
+import type { Follower, Kernel, Saved } from "../src/kernel.ts";
 import { Refused } from "../src/kernel.ts";
 
 type Json = Record<string, any>;
@@ -15,7 +15,6 @@ export const refusal = (reason: string, message: string, cls = "conflict") => ne
 export class FakeKernel {
   readonly calls: [op: string, args: Json][] = [];
   readonly hosted: [act: string, arg?: string][] = [];
-  readonly frames: [what: string, ...with_: unknown[]][] = [];
   readonly reading = new Map<string, Follower<any>>();
   /** Whoever reads a stream without following it, by the stream's name. */
   readonly heard = new Map<string, { item(item: unknown, seq: string): void }>();
@@ -23,7 +22,6 @@ export class FakeKernel {
   answers: Record<string, unknown>;
   /** What a link, a copy and a form come to. */
   comes: Json = { state: "done" };
-  #frame = 0;
 
   constructor(answers: Record<string, unknown> = {}) {
     this.answers = answers;
@@ -93,17 +91,5 @@ export class FakeKernel {
   async form(act: string): Promise<Json> {
     this.hosted.push([act]);
     return this.comes;
-  }
-
-  async openFrame(entry: string, binding: FrameBinding, subject?: Subject): Promise<Json> {
-    this.frames.push(["open", entry, binding, ...(subject ? [subject] : [])]);
-    if (this.answers["frame.open"] instanceof Error) throw this.answers["frame.open"];
-    return { frame_id: `frm_${++this.#frame}`, entry, title: `Title of ${entry}` };
-  }
-  closeFrame(frame: string): void {
-    this.frames.push(["close", frame]);
-  }
-  placeFrame(frame: string, placing: Placing): void {
-    this.frames.push(["place", frame, placing]);
   }
 }

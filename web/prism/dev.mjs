@@ -4,8 +4,8 @@
 // Prism's development loop: the stub home on a fixed address, rebuilt into
 // on every save. An open page's socket is dropped at each build, and the
 // kernel that connects again loads the application the new build names, so
-// an edit to the application or the SDK is on the screen by itself. An
-// edit to the kernel is one reload of the page away.
+// an edit to the application shows by itself. An edit to the kernel takes
+// one page reload.
 //
 //   node dev.mjs [port]
 
@@ -19,7 +19,7 @@ const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 const port = Number(process.argv[2] ?? 4780);
 
 await build();
-const home = await stubHome({ dist: at("dist"), tincture: at("../../seed/entries/local/t/weather-lookup/0.5.0"), port, accountPort: port + 1 });
+const home = await stubHome({ dist: at("dist"), port, accountPort: port + 1 });
 console.log(`Prism on the stub home: ${home.origin}/`);
 
 let building = false;
@@ -43,7 +43,7 @@ async function rebuild() {
 }
 
 let timer;
-for (const directory of ["kernel/src", "kernel/static", "app/src", "app/static", "sdk/src"]) {
+for (const directory of ["kernel/src", "kernel/static", "app/src", "app/static"]) {
   watch(at(directory), { recursive: true }, () => {
     clearTimeout(timer);
     timer = setTimeout(rebuild, 20);

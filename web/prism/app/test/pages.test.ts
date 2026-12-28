@@ -16,7 +16,7 @@ import { entries, entry } from "../src/entries.ts";
 import { files } from "../src/files.ts";
 import type { Ground } from "../src/parts.ts";
 import { People } from "../src/people.ts";
-import { type Place, SECTIONS, asked } from "../src/places.ts";
+import { type Place, SECTIONS } from "../src/places.ts";
 import { settings } from "../src/settings.ts";
 import { ME, OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, refusal } from "./home.ts";
@@ -36,9 +36,8 @@ async function ground(with_: Record<string, unknown> = {}) {
   await people.read();
   kernel.calls.length = 0;
   const gone: Place[] = [];
-  const opened: string[] = [];
-  const made: Ground = { kernel: kernel.as, people, asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), posture: () => "desk", open: (tincture) => void opened.push(tincture) };
-  return { ground: made, kernel, gone, opened };
+  const made: Ground = { kernel: kernel.as, people, asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), posture: () => "desk" };
+  return { ground: made, kernel, gone };
 }
 async function shown(view: View): Promise<Page> {
   for (let turn = 0; turn < 5; turn++) await settle();
@@ -383,13 +382,4 @@ test("a chat is listed by the name of its app, whichever it is, and one of the p
   const { ground: on } = await ground({ "channel.list": { channels: { channels, more: false } } });
   const made = await shown(settings(on, "chats"));
   assert.deepEqual(made.classed("row").map((row) => row.tagged("strong")[0]?.textContent), ["Telegram", "Slack", "Discord", "WhatsApp", "Matrix"]);
-});
-
-test("a tincture that asks for a page by name is taken to one there is", () => {
-  assert.deepEqual(asked("executions", "run_1"), { page: "automation", run: "run_1" });
-  assert.deepEqual(asked("aqua"), { page: "settings", section: "aqua" });
-  assert.deepEqual(asked("aqua", THREAD), { page: "thread", thread: THREAD });
-  assert.deepEqual(asked("vault"), { page: "settings", section: "credentials" });
-  assert.deepEqual(asked("entries", "t:local.a"), { page: "entries", entry: "t:local.a" });
-  for (const name of ["nothing", "constructor", "__proto__"]) assert.deepEqual(asked(name), { page: "settings", section: "credentials" }, name);
 });

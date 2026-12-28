@@ -9,7 +9,7 @@
 // canvas opens as one column of its nodes, with the board one tap away.
 
 import { type View, button, el } from "../dom.ts";
-import type { Posture } from "../kernel.ts";
+import type { Posture } from "../layout.ts";
 import type { Asks } from "../markdown.ts";
 import { when } from "../parts.ts";
 import { Camera, Gestures, LEGIBLE, type Size, type Under, holds, meets } from "./camera.ts";
@@ -31,6 +31,7 @@ import { type Staging, Viewports } from "./viewport3d.ts";
 export interface CanvasOptions {
   port: CanvasPort;
   thread: string;
+  live?: boolean;
   /** Whether others are seated in this thread. */
   shared: boolean;
   /** What a person is called. */
@@ -811,6 +812,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     camera,
     pointing: () => (selected.length === 0 ? undefined : pointing(picked?.revision ?? store.revision, selected, { ...(picked?.pick ? { pick: picked.pick } : {}), ...(picked?.row === undefined ? {} : { row: picked.row }) })),
     reach(live) {
+      if (store.away === !live) return;
       store.away = !live;
       // A session that begins is a reading that begins: the document, and who is here.
       if (live && store.standing === "over") store.open();
@@ -847,8 +849,9 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => view.resize());
   observer?.observe(body);
 
+  store.away = options.live === false;
   store.watch(told);
   store.open();
-  presence.open();
+  if (!store.away) presence.open();
   return view;
 }
