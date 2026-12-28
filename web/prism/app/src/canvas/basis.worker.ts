@@ -14,11 +14,6 @@
 // other names: they are the `wasmImports` and `wasmExports` of its
 // `basis_transcoder.js`.
 
-/** The module itself, sent once before anything is asked. */
-export interface Begin {
-  basis: Uint8Array;
-}
-
 /** One texture to transcode: its file, the module's number for the format, and the first level that is wanted. */
 export interface Ask {
   file: Uint8Array;
@@ -37,7 +32,7 @@ export interface Answer {
   levels?: Level[];
 }
 
-export function work(): void {
+export function work(encoded: string): void {
   type Call = (...args: number[]) => number;
   /** How a type crosses: out of the module, and into it. */
   interface Wire {
@@ -183,12 +178,12 @@ export function work(): void {
       else self.reportError(why);
     }
   };
-  let begun: ReturnType<typeof begin>;
-  self.addEventListener("message", async ({ data }: MessageEvent<Begin | Ask>) => {
-    if ("basis" in data) {
-      begun = begin(data.basis as Uint8Array<ArrayBuffer>);
-      return;
-    }
+  const raw = atob(encoded);
+  const basis = new Uint8Array(raw.length);
+  for (let at = 0; at < raw.length; at++) basis[at] = raw.charCodeAt(at);
+  const begun = begin(basis);
+  begun.catch(() => {});
+  self.addEventListener("message", async ({ data }: MessageEvent<Ask>) => {
     let answer: Answer = {};
     try {
       answer = { levels: (await begun)(data) };

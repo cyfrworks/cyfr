@@ -14,7 +14,7 @@ import { createContext, runInContext } from "node:vm";
 
 import { RGBAFormat, RGBA_ASTC_4x4_Format, RGBA_BPTC_Format, RGBA_ETC2_EAC_Format, RGBA_S3TC_DXT5_Format } from "three";
 
-import { type Answer, type Ask, type Begin, work } from "../src/canvas/basis.worker.ts";
+import { type Answer, type Ask, work } from "../src/canvas/basis.worker.ts";
 import { inspectGlb, picture } from "../src/canvas/glb.ts";
 import { DESK, HAND } from "../src/canvas/preflight.ts";
 import { Transcoder } from "../src/canvas/transcoder.ts";
@@ -22,6 +22,7 @@ import { ETC1_ADDS, ktx2, painted, settle } from "./canvas.ts";
 
 const file = (name: string) => new Uint8Array(readFileSync(new URL(`../../../../tests/fixtures/canvas_assets/${name}`, import.meta.url)));
 const BASIS = new Uint8Array(readFileSync(new URL("../../node_modules/three/examples/jsm/libs/basis/basis_transcoder.wasm", import.meta.url)));
+const BASIS_BASE64 = Buffer.from(BASIS).toString("base64");
 const PLAIN = 13;
 const [ORANGE, GREY] = [[0xd9, 0x77, 0x57, 255], [124, 124, 124, 255]];
 
@@ -41,10 +42,10 @@ interface Realm {
 /** It hears only what it listens for: a property that is set on it is nothing to the engine, as `onmessageerror` is in Chrome. */
 function running(realm: Realm) {
   const self = Object.assign(new EventTarget(), realm);
-  const within = createContext({ self, TextDecoder }, { codeGeneration: { strings: false, wasm: true } });
-  runInContext(`(${work})()`, within);
+  const within = createContext({ self, TextDecoder, atob }, { codeGeneration: { strings: false, wasm: true } });
+  runInContext(`(${work})(${JSON.stringify(BASIS_BASE64)})`, within);
   return {
-    tell: (data: Begin | Ask) => void self.dispatchEvent(new MessageEvent("message", { data: structuredClone(data) })),
+    tell: (data: Ask) => void self.dispatchEvent(new MessageEvent("message", { data: structuredClone(data) })),
     /** Something that was sent to it does not arrive. */
     loses: () => void self.dispatchEvent(new MessageEvent("messageerror")),
   };
@@ -58,7 +59,6 @@ async function answers(asks: Ask[]): Promise<Answer[]> {
     came.push(answer);
     more();
   });
-  tell({ basis: BASIS });
   for (const ask of asks) {
     const next = new Promise<void>((resolve) => (more = resolve));
     tell(ask);
@@ -172,7 +172,6 @@ test("a worker that is sent what does not arrive says so, and so does one whose 
   };
   loses();
   assert.deepEqual([said, aloud.length], [[{}], 0]);
-  tell({ basis: BASIS });
   const asked = { file: file("basis.ktx2"), format: PLAIN, from: 0 };
   refuses = (answer) => answer.levels !== undefined;
   await says(asked);
@@ -184,21 +183,19 @@ test("a worker that is sent what does not arrive says so, and so does one whose 
 });
 
 /** Workers as a page starts them, each kept, and each run by a realm of its own unless a test answers for it. */
-function workers(t: TestContext, runs = true, refuses: (data: Begin | Ask) => boolean = () => false) {
+function workers(t: TestContext, runs = true, refuses: (data: Ask) => boolean = () => false) {
   const made: FakeWorker[] = [];
   class FakeWorker extends EventTarget {
     ended = false;
     readonly asked: Ask[] = [];
-    readonly begun: Begin[] = [];
     readonly #tell = realm((data) => this.says(data));
     constructor() {
       super();
       made.push(this);
     }
-    postMessage(data: Begin | Ask): void {
+    postMessage(data: Ask): void {
       if (refuses(data)) throw new Error("not sent");
-      if ("basis" in data) this.begun.push(data);
-      else this.asked.push(data);
+      this.asked.push(data);
       if (runs) this.#tell(data);
     }
     terminate(): void {
@@ -279,13 +276,13 @@ test("one worker is started for the first texture and takes them in turn; a text
   const read = picture(file("basis.ktx2"), DESK, 64);
   const [first, second, third, fourth] = [1, 2, 3, 4].map(() => transcoder.transcode(read, goes()));
   const level = { data: new Uint8Array(64), width: 4, height: 4 };
-  assert.deepEqual([made.length, made[0]?.begun.length, made[0]?.asked.length], [1, 1, 1]);
+  assert.deepEqual([made.length, made[0]?.asked.length], [1, 1]);
   made[0]?.says({ levels: [level] });
   assert.deepEqual(await first, { format: RGBAFormat, width: 4, height: 4, levels: [level] });
   assert.deepEqual([made.length, made[0]?.asked.length], [1, 2]);
   made[0]?.says({});
   await assert.rejects(second as Promise<unknown>);
-  assert.deepEqual([made.length, made[0]?.ended, made[1]?.begun.length, made[1]?.asked.length], [2, true, 1, 1]);
+  assert.deepEqual([made.length, made[0]?.ended, made[1]?.asked.length], [2, true, 1]);
   // So does a worker that ends by itself.
   made[1]?.fails("error");
   await assert.rejects(third as Promise<unknown>);
@@ -363,15 +360,13 @@ test("one signal that calls off several textures starts no worker for any of the
   transcoder.dispose();
 });
 
-test("a worker that cannot be sent its module, or a texture, is ended", SETTLES, async (t) => {
-  for (const refuses of [(data: Begin | Ask) => "basis" in data, (data: Begin | Ask) => "file" in data]) {
-    const made = workers(t, false, refuses);
-    const transcoder = new Transcoder(samples(), BASIS);
-    const read = picture(file("basis.ktx2"), DESK, 64);
-    for (const one of await Promise.allSettled([transcoder.transcode(read, goes()), transcoder.transcode(read, goes())])) assert.equal(one.status, "rejected");
-    assert.deepEqual(made.map(({ ended }) => ended), [true, true]);
-    transcoder.dispose();
-  }
+test("a worker that cannot be sent a texture is ended", SETTLES, async (t) => {
+  const made = workers(t, false, (data: Ask) => "file" in data);
+  const transcoder = new Transcoder(samples(), BASIS);
+  const read = picture(file("basis.ktx2"), DESK, 64);
+  for (const one of await Promise.allSettled([transcoder.transcode(read, goes()), transcoder.transcode(read, goes())])) assert.equal(one.status, "rejected");
+  assert.deepEqual(made.map(({ ended }) => ended), [true, true]);
+  transcoder.dispose();
 });
 
 test("where no worker can be started, every texture is answered: it could not be made", async (t) => {

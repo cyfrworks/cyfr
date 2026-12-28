@@ -9,7 +9,7 @@
 
 import { RGBAFormat, RGBA_ASTC_4x4_Format, RGBA_BPTC_Format, RGBA_ETC2_EAC_Format, RGBA_S3TC_DXT5_Format } from "three";
 
-import { type Answer, type Ask, type Begin, work } from "./basis.worker.ts";
+import { type Answer, type Ask, work } from "./basis.worker.ts";
 import type { Levels } from "./gltf3d.ts";
 import type { Picture } from "./glb.ts";
 import type { BlockBytes, Ktx2Encoding } from "./ktx2.ts";
@@ -41,12 +41,19 @@ interface Job {
   settle(made: Levels | undefined): void;
 }
 
+/** Encodes binary bytes as base64 in chunks so large modules stay under argument limits. */
+function encode(bytes: Uint8Array): string {
+  let text = "";
+  for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(text);
+}
+
 export class Transcoder {
   /** What a block takes in the format this device picked. */
   readonly block: BlockBytes;
   readonly #formats: Record<Ktx2Encoding, Format>;
   readonly #basis: Uint8Array;
-  readonly #source = URL.createObjectURL(new Blob([`(${work})()`], { type: "text/javascript" }));
+  #source: string | undefined;
   #jobs: Job[] = [];
   #worker: Worker | undefined;
   #ended = false;
@@ -85,7 +92,10 @@ export class Transcoder {
     this.#ended = true;
     this.#stop();
     for (const job of this.#jobs.splice(0)) job.settle(undefined);
-    URL.revokeObjectURL(this.#source);
+    if (this.#source) {
+      URL.revokeObjectURL(this.#source);
+      this.#source = undefined;
+    }
   }
 
   #callOff(job: Job): void {
@@ -112,14 +122,15 @@ export class Transcoder {
   }
 
   #start(): Worker {
+    // Embed the pinned module in the worker script at creation so no message can supply executable code.
+    const source = (this.#source ??= URL.createObjectURL(new Blob([`(${work})(${JSON.stringify(encode(this.#basis))})`], { type: "text/javascript" })));
     // It is held from the moment there is one, so that whatever fails next ends it.
-    const worker = (this.#worker = new Worker(this.#source));
+    const worker = (this.#worker = new Worker(source));
     // One that was stopped may have answered already: what it says is of nothing that is waited for.
     const answered = (answer: Answer) => worker === this.#worker && this.#answered(answer);
     // They are listened for: not every engine has a property for each, and one that is set where there is none hears nothing.
     worker.addEventListener("message", ({ data }: MessageEvent<Answer>) => void answered(data));
     for (const fails of ["error", "messageerror"]) worker.addEventListener(fails, () => void answered({}));
-    worker.postMessage({ basis: this.#basis } satisfies Begin);
     return worker;
   }
 
