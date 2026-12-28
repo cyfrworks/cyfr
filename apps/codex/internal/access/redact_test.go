@@ -154,8 +154,17 @@ func TestAPathIsRedactedInEitherSystemsForm(t *testing.T) {
 			"open /from-the-shell/roots.pem: no such file": "open /<redacted>: no such file",
 		},
 		`CYFR_CERTIFICATE_ROOTS=own\s3cr3t=` + "\n": {"open /home/own/s3cr3t=: no": "open /home/<redacted>: no", `open C:\home\own\s3cr3t=: no`: `open C:\home\<redacted>: no`},
-		"FOLDER='keys/one\nkeys/two'\n":             {`keys\one and keys\two`: "<redacted> and <redacted>"},
-		"FOLDER=./data\n":                           {`.\data and data\home`: `<redacted> and data\home`},
+		// Where \ is a letter of a name, a path is shortened at its / alone.
+		`CYFR_CERTIFICATE_ROOTS=./own\s3cr3t/x/../key=` + "\n": {
+			`open /home/own\s3cr3t/key=: no`:   "open /home/<redacted>: no",
+			`open C:\home\own\s3cr3t\key=: no`: `open C:\home\<redacted>: no`,
+		},
+		`CYFR_CERTIFICATE_ROOTS=../own\..\s3cr3t/./key=` + "\n": {
+			`open /own\..\s3cr3t/key=: no`: "open /<redacted>: no",
+			`open C:\s3cr3t\key=: no`:      `open C:\<redacted>: no`,
+		},
+		"FOLDER='keys/one\nkeys/two'\n": {`keys\one and keys\two`: "<redacted> and <redacted>"},
+		"FOLDER=./data\n":               {`.\data and data\home`: `<redacted> and data\home`},
 	} {
 		r := redactorFor([]byte(env), nil)
 		for text, want := range said {
@@ -169,9 +178,12 @@ func TestAPathIsRedactedInEitherSystemsForm(t *testing.T) {
 			}
 		}
 	}
-	held := redactorFor(nil, nil).holding([]string{"a/key"})
-	if got := held.text(`x a\key y`); got != "x <redacted> y" {
-		t.Errorf("a value a command holds is said as %q", got)
+	// One a command holds is so at any length.
+	held := redactorFor(nil, nil).holding([]string{"a/key", "b/c", `d\e`})
+	for _, text := range []string{"a/key", `a\key`, "b/c", `b\c`, "d/e", `d\e`} {
+		if got := held.text("x " + text + " y"); got != "x <redacted> y" {
+			t.Errorf("%q, which a command holds, is said as %q", text, got)
+		}
 	}
 }
 

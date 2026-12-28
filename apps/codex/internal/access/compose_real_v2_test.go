@@ -9,12 +9,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -107,6 +105,10 @@ func removePlaced(t *testing.T, dir string) {
 // where it is none (refusedSettings).
 var unplanted = []string{link.PublicVar, HTTPPortVar, HTTPSPortVar, RootsVar}
 
+// leastPlanted is how many settings of .env.example a secret is planted in, at
+// the least.
+const leastPlanted = 15
+
 // refusedSettings are lines of .env that hold text where no home can be
 // described by it, by what is wrong: each is refused before compose is asked
 // or by what the home is described by, and says none of it.
@@ -135,16 +137,11 @@ const servingNetworks = 3
 // free on this machine.
 func servingStack(t *testing.T) (compose, env, port string) {
 	t.Helper()
-	free, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer free.Close()
-	port = strconv.Itoa(free.Addr().(*net.TCPAddr).Port)
+	port = freePort(t)
 	serves := opens("mkdir -p /tmp/www; echo ready > /tmp/www/index.html; exec httpd -f -p "+port+" -h /tmp/www") +
 		"    volumes:\n      - ./data/home:" + HomeFolder + "\n"
 	return standIn(serves, "  proxy:\n    image: busybox:latest\n    init: true\n    command: [\"sleep\", \"600\"]\n    profiles: [\"domain\"]\n    networks: [edge]\n"),
-		strings.Replace(standInEnv, "CYFR_PORT=4000\n", "CYFR_PORT="+port+"\n", 1), port
+		standInAt(t, port), port
 }
 
 // startedAtDomain holds what the container of cyfrd was started with to a

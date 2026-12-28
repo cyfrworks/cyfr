@@ -8,16 +8,22 @@ import (
 	"net/netip"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
-// refuses is which of the table's rows refuse ip, in the order the guard
-// installs their rules: a metadata row before a private one, nil for none.
+// refuses is which of the rows of ip's own family refuse it, in the order the
+// guard installs their rules: a metadata row before a private one, nil for
+// none. iptables is given the IPv4 rows alone, and ip6tables the others.
 func refuses(ip netip.Addr) (class *string, rows []string) {
+	metadata, private := metadataV6, privateV6
+	if ip.Is4() {
+		metadata, private = metadataV4, privateV4
+	}
 	for _, held := range []struct {
 		class string
 		rows  []string
-	}{{"metadata", slices.Concat(metadataV4, metadataV6)}, {"private", slices.Concat(privateV4, privateV6)}} {
+	}{{"metadata", metadata}, {"private", private}} {
 		for _, row := range held.rows {
 			if inRow(ip, row) {
 				rows = append(rows, row)
@@ -28,6 +34,26 @@ func refuses(ip netip.Addr) (class *string, rows []string) {
 		}
 	}
 	return class, rows
+}
+
+// Each row is of the family its list is for, in its address and in its mask.
+func TestEachRowOfTheTableIsOfItsListsFamily(t *testing.T) {
+	for name, list := range map[string]struct {
+		rows []string
+		is4  bool
+	}{"metadataV4": {metadataV4, true}, "privateV4": {privateV4, true}, "metadataV6": {metadataV6, false}, "privateV6": {privateV6, false}} {
+		if len(list.rows) == 0 {
+			t.Errorf("%s has no row", name)
+		}
+		for _, row := range list.rows {
+			text, suffix, _ := strings.Cut(row, "/")
+			if ip, err := netip.ParseAddr(text); err != nil || ip.Is4() != list.is4 {
+				t.Errorf("the row %s of %s is of another family (%v)", row, name, err)
+			} else if !inRow(ip, row) {
+				t.Errorf("the row %s of %s holds not even its own address: its length or its mask %s is of another family", row, name, suffix)
+			}
+		}
+	}
 }
 
 // The table is the one Prima's judgment of an address is held to beside it

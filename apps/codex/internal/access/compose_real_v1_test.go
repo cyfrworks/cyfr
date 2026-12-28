@@ -46,6 +46,10 @@ func removePlaced(*testing.T, string) {}
 // before the head, and the tunnel key's public half.
 var unplanted = []string{link.PublicVar, release.EnterpriseVar}
 
+// leastPlanted is how many settings of .env.example a secret is planted in, at
+// the least.
+const leastPlanted = 20
+
 // refusedSettings are lines of .env this build refuses before it asks
 // compose, by the setting's name: none.
 func refusedSettings(string) map[string]string { return nil }

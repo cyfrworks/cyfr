@@ -170,7 +170,7 @@ func redactorFor(data []byte, names []string) *redactor {
 			if plainSettings[st.key] != nil {
 				// A path or a port is read without the space around it, and a
 				// path is said as it lies in CYFR's folder.
-				add(to, strings.TrimSpace(v), withinFolder(strings.TrimSpace(v)))
+				add(to, append(withinFolder(strings.TrimSpace(v)), strings.TrimSpace(v))...)
 			}
 		}
 	}
@@ -194,27 +194,31 @@ func redactable(v string) []string {
 		if runes(piece) < redactMin || strings.TrimSpace(piece) == "" {
 			continue
 		}
-		out = append(out, piece)
-		for _, other := range []string{slashed(piece), strings.ReplaceAll(piece, "/", `\`)} {
-			if other != piece {
-				out = append(out, other)
-			}
-		}
+		out = append(out, separated(piece)...)
 	}
 	return out
+}
+
+// separated is v, and v with each kind of separator of paths in the place of
+// the other's.
+func separated(v string) []string {
+	return []string{v, slashed(v), strings.ReplaceAll(v, "/", `\`)}
 }
 
 // slashed is v with / for each separator of paths, whichever system's.
 func slashed(v string) string { return strings.ReplaceAll(v, `\`, "/") }
 
 // withinFolder is the path v as the end of the one it is joined to: its
-// shortest form, without what leads out of the folder it is joined to.
-func withinFolder(v string) string {
-	short := path.Clean(slashed(v))
-	for strings.HasPrefix(short, "../") {
-		short = short[len("../"):]
+// shortest form, without what leads out of the folder it is joined to. There
+// are two, since \ is a separator on Windows and a letter of a name elsewhere.
+func withinFolder(v string) []string {
+	forms := []string{path.Clean(v), path.Clean(slashed(v))}
+	for i := range forms {
+		for strings.HasPrefix(forms[i], "../") {
+			forms[i] = forms[i][len("../"):]
+		}
 	}
-	return short
+	return forms
 }
 
 // evaluated is the value compose gives the statement's name in d when d
@@ -243,7 +247,7 @@ func (r *redactor) holding(values []string) *redactor {
 		if v == "" {
 			continue
 		}
-		out.secrets = append(out.secrets, v)
+		out.secrets = append(out.secrets, separated(v)...)
 		out.secrets = append(out.secrets, redactable(v)...)
 	}
 	slices.SortFunc(out.secrets, func(a, b string) int { return len(b) - len(a) })

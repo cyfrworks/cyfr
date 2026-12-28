@@ -281,7 +281,7 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 			plant(m[1], "sec-"+tok, tok)
 		}
 	}
-	if len(secrets) < 15 {
+	if len(secrets) < leastPlanted {
 		t.Fatalf(".env.example names only %v", secrets)
 	}
 	fileTok, imageTok, cpuTok, quotedTok, firstTok, secondTok, dbTok := token(), token(), token(), token(), token(), token(), token()
@@ -294,17 +294,16 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 	plant("DATABASE_URL", "postgres://alice:"+dbTok+"@db/cyfr", dbTok)
 	insideTok := token()
 	tokens = append(tokens, insideTok)
-	env, err := EditEnv([]byte(standInEnv), secrets, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	held, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer held.Close()
 	port := held.Addr().(*net.TCPAddr).Port
+	env, err := EditEnv([]byte(standInAt(t, freePort(t))), secrets, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	compose := standIn(givenEnv+standInReady, fmt.Sprintf(`  proxy:
     image: busybox:latest
     init: true

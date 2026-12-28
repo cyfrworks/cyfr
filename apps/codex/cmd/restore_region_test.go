@@ -200,7 +200,8 @@ func TestTheRegionsScriptRemovesItsFileWhenItFails(t *testing.T) {
 	if err := os.WriteFile(region, []byte("3\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(bin, "mv"), []byte("#!/bin/sh\ncat '"+folder+"/.region-restore' >'"+bin+"/reached'\nexit 1\n"), 0755); err != nil {
+	// Asked what it is, it says as macOS's does; only a rename leaves a trace.
+	if err := os.WriteFile(filepath.Join(bin, "mv"), []byte("#!/bin/sh\n[ \"$1\" = --version ] && exit 64\ncat '"+folder+"/.region-restore' >'"+bin+"/reached'\nexit 1\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))

@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -203,6 +204,28 @@ func TestRealComposeProvenanceReadsNamesNotValues(t *testing.T) {
 			}
 		})
 	}
+}
+
+// freePort is a port that is free on this machine's loopback: two runs of these
+// tests on one machine start nothing at the same one.
+func freePort(t *testing.T) string {
+	t.Helper()
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer free.Close()
+	return strconv.Itoa(free.Addr().(*net.TCPAddr).Port)
+}
+
+// standInAt is standInEnv with CYFR at port: for a stand-in that is started.
+func standInAt(t *testing.T, port string) string {
+	t.Helper()
+	const at = "CYFR_PORT=4000\n"
+	if strings.Count(standInEnv, at) != 1 {
+		t.Fatalf("the stand-in's .env has no one line %q", at)
+	}
+	return strings.Replace(standInEnv, at, "CYFR_PORT="+port+"\n", 1)
 }
 
 // boxProject is a project directory named uniquely, so its compose

@@ -26,11 +26,11 @@ import (
 // containerPrograms are, for a script that runs in a container and here in the
 // host's own shell, the programs that differ: whose a file is made is the
 // container's root's to say, and mv -T, by which nothing is moved into a folder
-// or through a link at the name, is GNU's, which macOS's mv does not have.
+// or through a link at the name, is GNU's, which macOS's mv does not have. Any
+// other mv is the host's own.
 const containerPrograms = `chown() { :; }
 mv() {
-  if command mv --version >/dev/null 2>&1; then command mv "$@"; return; fi
-  if [ "$#" != 4 ] || [ "$1 $2" != "-f -T" ]; then return 64; fi
+  if [ "$1 $2" != "-f -T" ] || command mv --version >/dev/null 2>&1; then command mv "$@"; return; fi
   if [ -L "$4" ]; then rm -f "$4"; elif [ -d "$4" ]; then return 1; fi
   command mv -f "$3" "$4"
 }
