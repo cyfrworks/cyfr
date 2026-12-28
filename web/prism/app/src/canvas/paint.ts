@@ -8,7 +8,7 @@
 // over every layer, on a canvas of their own.
 
 import { type Camera, LEGIBLE, type Size, meets } from "./camera.ts";
-import { type Palette, isLight } from "./colours.ts";
+import type { Palette } from "./colours.ts";
 import type { CanvasStore } from "./store.ts";
 import type { Here, Hold, Kinds, NodeId, NodeView, Point, Placed } from "./types.ts";
 import { kindOf, propsOf } from "./types.ts";
@@ -180,16 +180,121 @@ export function paintOver(ink: Ink, painted: Painted): void {
   others(ink, painted);
 }
 
-function grid(ink: Ink, { camera, size, palette }: Painted): void {
-  let step = GRID;
-  while (step * camera.zoom < 16) step *= 4;
+/** The board's ruling, as the theme has it. Coarser as it is seen from further off, so that it never crowds. */
+function grid(ink: Ink, painted: Painted): void {
+  const { camera, size, palette } = painted;
+  let step = palette.grid === "dots" ? GRID : GRID * 4;
+  while (step * camera.zoom < (palette.grid === "dots" ? 16 : 48)) step *= 4;
   const seen = camera.seen(size);
-  ink.fillStyle = palette.theme("line");
-  for (let x = Math.ceil(seen.x / step) * step; x < seen.x + seen.w; x += step) {
-    for (let y = Math.ceil(seen.y / step) * step; y < seen.y + seen.h; y += step) {
-      const at = camera.toScreen({ x, y }, size);
-      ink.fillRect(at.x - 0.75, at.y - 0.75, 1.5, 1.5);
+  const [left, top, right, bottom] = [Math.floor(seen.x / step), Math.floor(seen.y / step), Math.ceil((seen.x + seen.w) / step), Math.ceil((seen.y + seen.h) / step)];
+  const at = (x: number, y: number) => camera.toScreen({ x: x * step, y: y * step }, size);
+  const line = (from: Point, to: Point) => {
+    // On the middle of a pixel, a line is one pixel wide.
+    ink.moveTo(Math.round(from.x) + 0.5, Math.round(from.y) + 0.5);
+    ink.lineTo(Math.round(to.x) + 0.5, Math.round(to.y) + 0.5);
+  };
+  ink.setLineDash([]);
+  ink.fillStyle = ink.strokeStyle = palette.theme("grid");
+  ink.lineWidth = 1;
+  if (palette.grid === "dots") {
+    for (let x = left; x <= right; x++) for (let y = top; y <= bottom; y++) {
+      const dot = at(x, y);
+      ink.fillRect(dot.x - 0.75, dot.y - 0.75, 1.5, 1.5);
     }
+    return;
+  }
+  ink.beginPath();
+  if (palette.grid === "chart") {
+    // Meridians and parallels, with the sixteen winds from the middle of the board under them.
+    ink.globalAlpha = 0.3;
+    const middle = at(0, 0);
+    const far = Math.hypot(size.width, size.height) + Math.hypot(middle.x, middle.y);
+    for (let wind = 0; wind < 16; wind++) {
+      if (wind % 4 === 0) continue;
+      const turn = (wind * Math.PI) / 8;
+      ink.moveTo(middle.x, middle.y);
+      ink.lineTo(middle.x + far * Math.cos(turn), middle.y + far * Math.sin(turn));
+    }
+    ink.stroke();
+    ink.globalAlpha = 0.5;
+    ink.beginPath();
+    for (let x = left; x <= right; x++) line({ ...at(x, 0), y: 0 }, { ...at(x, 0), y: size.height });
+    for (let y = top; y <= bottom; y++) line({ ...at(0, y), x: 0 }, { ...at(0, y), x: size.width });
+    ink.stroke();
+    ink.globalAlpha = 1;
+    // A cross where they meet, and a fourth of the way between.
+    for (let x = left; x <= right; x++) for (let y = top; y <= bottom; y++) {
+      const mark = at(x, y);
+      ink.fillRect(mark.x - 3, mark.y, 7, 1);
+      ink.fillRect(mark.x, mark.y - 3, 1, 7);
+      for (let part = 1; part < 4; part++) {
+        ink.fillRect(mark.x + (part * step * camera.zoom) / 4, mark.y - 1, 1, 3);
+        ink.fillRect(mark.x - 1, mark.y + (part * step * camera.zoom) / 4, 3, 1);
+      }
+    }
+    return;
+  }
+  // Mats and paving are both laid in courses, each half a length on from the one above. A mat is two by one, bound along its long sides.
+  const long = 2;
+  for (let y = top; y <= bottom; y++) {
+    line({ ...at(0, y), x: 0 }, { ...at(0, y), x: size.width });
+    if (palette.grid === "mats") {
+      const bound = at(0, y).y + 4;
+      line({ x: 0, y: bound }, { x: size.width, y: bound });
+    }
+    const shift = Math.abs(y) % 2;
+    for (let x = Math.floor(left / long) * long + shift; x <= right; x += long) line(at(x, y), at(x, y + 1));
+  }
+  ink.stroke();
+  if (palette.grid !== "paving") return;
+  for (let y = top; y <= bottom; y++) for (let x = Math.floor(left / long) * long + (Math.abs(y) % 2); x <= right; x += long) {
+    const joint = at(x, y);
+    ink.fillRect(joint.x - 1, joint.y - 1, 3, 3);
+  }
+}
+
+/** The plate of a card, framed as the theme frames one. */
+function plate(ink: Ink, { palette }: Painted, { x, y, w, h }: Placed): void {
+  const { frame } = palette;
+  const round = frame === "plain" ? 10 : frame === "double" ? 4 : 2;
+  ink.fillStyle = palette.theme("raised");
+  ink.strokeStyle = palette.theme("line");
+  ink.beginPath();
+  ink.roundRect(x, y, w, h, round);
+  ink.fill();
+  ink.stroke();
+  if (frame === "plain" || w < 48 || h < 48) return;
+  if (frame === "double") {
+    ink.globalAlpha = 0.6;
+    ink.beginPath();
+    for (const across of [y + 5, y + h - 5]) {
+      ink.moveTo(x, across);
+      ink.lineTo(x + w, across);
+    }
+    for (const down of [x + 5, x + w - 5]) {
+      ink.moveTo(down, y);
+      ink.lineTo(down, y + h);
+    }
+    ink.stroke();
+    ink.globalAlpha = 1;
+    ink.fillStyle = palette.theme("line");
+    for (const cx of [x + 5, x + w - 5]) for (const cy of [y + 5, y + h - 5]) {
+      ink.beginPath();
+      ink.arc(cx, cy, 2.2, 0, Math.PI * 2);
+      ink.fill();
+    }
+  } else if (frame === "scroll") {
+    // The rods a scroll is wound on stand out a little on either side.
+    ink.fillStyle = palette.theme("green");
+    for (const rod of [y - 2, y + h - 3]) {
+      ink.beginPath();
+      ink.roundRect(x - 5, rod, w + 10, 5, 2.5);
+      ink.fill();
+    }
+  } else {
+    ink.globalAlpha = 0.45;
+    ink.strokeRect(x + 5, y + 5, w - 10, h - 10);
+    ink.globalAlpha = 1;
   }
 }
 
@@ -237,16 +342,11 @@ function one(ink: Ink, painted: Painted, view: NodeView, rect: Placed): void {
   switch (kindOf(view)) {
     case "card": {
       const card = propsOf(view, "card") ?? {};
-      ink.fillStyle = palette.theme("raised");
-      ink.strokeStyle = palette.theme("line");
-      ink.beginPath();
-      ink.roundRect(rect.x, rect.y, rect.w, rect.h, 10);
-      ink.fill();
-      ink.stroke();
+      plate(ink, painted, rect);
       if (card.tone && card.tone !== "plain") {
         ink.fillStyle = palette.tone(card.tone);
         ink.beginPath();
-        ink.roundRect(rect.x, rect.y, 4, rect.h, [10, 0, 0, 10]);
+        ink.roundRect(rect.x, rect.y, 4, rect.h, palette.frame === "plain" ? [10, 0, 0, 10] : 0);
         ink.fill();
       }
       return;
@@ -274,7 +374,7 @@ function one(ink: Ink, painted: Painted, view: NodeView, rect: Placed): void {
       ink.lineWidth = shape.width ?? 2;
       if (shape.dashed) ink.setLineDash([8, 6]);
       ink.stroke();
-      if (shape.text) words(ink, shape.text, rect, isLight(fill) ? "#1c1d20" : "#ecebe6");
+      if (shape.text) words(ink, shape.text, rect, palette.on(fill));
       return;
     }
     case "stroke": {
@@ -383,7 +483,7 @@ function others(ink: Ink, { camera, size, ratio, store, palette, others, name }:
     ink.beginPath();
     ink.roundRect(at.x + 12, at.y + 14, wide, 18, 6);
     ink.fill();
-    ink.fillStyle = isLight(colour) ? "#1c1d20" : "#ffffff";
+    ink.fillStyle = palette.on(colour);
     ink.textAlign = "left";
     ink.textBaseline = "middle";
     ink.fillText(called, at.x + 17, at.y + 23);

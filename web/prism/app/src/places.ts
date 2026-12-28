@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-export const SECTIONS = ["credentials", "shares", "chats", "devices", "aqua", "servers", "registries", "usage", "people", "home"] as const;
+export const SECTIONS = ["appearance", "credentials", "shares", "chats", "devices", "aqua", "servers", "registries", "usage", "people", "home"] as const;
 export type Section = (typeof SECTIONS)[number];
 
 export type Place =

@@ -7,17 +7,21 @@
 // layout or writes a measured size back. Only what is near the view is
 // mounted, and an outline of everything stays on the page. In a hand the
 // canvas opens as one column of its nodes, with the board one tap away.
+// Whoever chose to walk the canvas as a world has that on the stage instead.
 
+import type { Appearance } from "../appearance.ts";
 import { type View, button, el } from "../dom.ts";
 import type { Posture } from "../layout.ts";
 import type { Asks } from "../markdown.ts";
 import { when } from "../parts.ts";
+import { LENSES } from "../themes.ts";
 import { Camera, Gestures, LEGIBLE, type Size, type Under, holds, meets } from "./camera.ts";
 import { Palette } from "./colours.ts";
 import { checked } from "./checked.ts";
 import { type Drawing, ELEMENTS, type Mounted, called, mount, sliderFigure } from "./controls.ts";
 import type { Extensions } from "./extensions.ts";
 import { picture as readPicture } from "./glb.ts";
+import type { Spoken } from "./landmarks.ts";
 import { Outline } from "./outline.ts";
 import { connectorPath, nearPath, paint, paintOver } from "./paint.ts";
 import { POINTED, pointing } from "./pick.ts";
@@ -28,6 +32,7 @@ import { CanvasStore, type Notice, type Told, labelOf, saidOf } from "./store.ts
 import type { Acted, CanvasPort, NodeId, NodeView, Op, Part, Pick, Point, Pointing, Placed, Where } from "./types.ts";
 import { kindOf, propsOf } from "./types.ts";
 import { type Staging, Viewports } from "./viewport3d.ts";
+import { type WorldLoad, WorldView } from "./world.ts";
 
 export interface CanvasOptions {
   port: CanvasPort;
@@ -39,6 +44,12 @@ export interface CanvasOptions {
   name(person: string): string;
   asks: Asks;
   posture(): Posture;
+  /** How its person's Prism looks, and which way they walk a canvas. Without it there is the board alone. */
+  appearance?: Appearance;
+  /** The newest of what was said in the thread, oldest first. */
+  messages?(): readonly Spoken[];
+  /** Shows a message among the others. */
+  showMessage?(message: string): void;
   /** Opens the composer on a message to the person's own Aqua, aside the thread, with what they point at. Nothing is sent by it. */
   askAqua(pointing: Pointing): void;
   /**
@@ -55,6 +66,7 @@ export interface CanvasOptions {
   /** Decodes a picture of the board. The engine's own, unless a test gives another. */
   bitmap?: (picture: globalThis.Blob, sized: ImageBitmapOptions) => Promise<ImageBitmap>;
   load?: (canvas: HTMLCanvasElement, extensions: Extensions) => Promise<Staging>;
+  loadWorld?: WorldLoad;
   nextFrame?: (run: (ms: number) => void) => void;
 }
 
@@ -66,6 +78,8 @@ export interface CanvasView extends View {
   readonly camera: Camera;
   /** What goes with the person's words now, if anything is picked out. */
   pointing(): Pointing | undefined;
+  /** Something was said in the thread. */
+  spoke(): void;
   /** The home came into reach, anew or after it restarted, or went out of it. */
   reach(live: boolean, restarted?: boolean): void;
   /** The stage's size changed, or the posture did. */
@@ -131,7 +145,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
   };
   const clock = options.clock ?? CLOCK;
   const nextFrame = options.nextFrame ?? ((run: (ms: number) => void) => void globalThis.requestAnimationFrame?.(run));
-  const palette = new Palette(globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches === true);
+  const palette = new Palette();
   const camera = new Camera();
   const gestures = new Gestures();
 
@@ -146,6 +160,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const alone = el("div", { class: "cv-alone", hidden: "" });
   const acts = el("div", { class: "cv-acts", role: "dialog", "aria-label": "Everyone who used this", hidden: "" });
   const body = el("div", { class: "cv-body" }, stage, stack, alone, acts);
+  /** Which way the canvas is walked: as the board, or as a world. */
+  const lens = () => options.appearance?.get().lens ?? "studio";
   const follow = el("input", { type: "checkbox" });
   const zoomed = el("output", { class: "cv-zoom" }, "100%");
   const flip = button("Board", () => {
@@ -154,7 +170,10 @@ export function canvasView(options: CanvasOptions): CanvasView {
   });
   /** What moves the board, and is of no use while a hand reads the canvas as a column. */
   const looks = [button("−", () => zoom(1 / 1.25), { "aria-label": "Zoom out" }), zoomed, button("+", () => zoom(1.25), { "aria-label": "Zoom in" }), button("Fit", fit, { title: "See everything" }), el("label", { class: "cv-follow", title: "Lets the others here see where you look" }, follow, "Let others follow")];
-  const bar = el("header", { class: "cv-bar" }, status, ...looks, flip);
+  /** What of those a world has no use for: it has no scale, and nobody follows a walk. */
+  const flat = [zoomed, looks[4] as HTMLElement];
+  const lenses = LENSES.map(({ id, name: called, kind }) => ({ id, press: button(called.split(" ")[0] as string, () => options.appearance?.setLens(id), { title: `${called} (${kind})`, "aria-label": `${called}, ${kind}` }) }));
+  const bar = el("header", { class: "cv-bar" }, status, options.appearance && el("div", { class: "cv-lens", role: "group", "aria-label": "View" }, ...lenses.map(({ press }) => press)), ...looks, flip);
 
   const store = new CanvasStore(port, thread, notice);
   const presence = new Presence(
@@ -163,6 +182,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     () => {
       marks();
       repaint();
+      world.presenceChanged();
     },
     clock,
   );
@@ -251,6 +271,40 @@ export function canvasView(options: CanvasOptions): CanvasView {
     saying: (node, made) => (statuses.get(node)?.made === made ? (statuses.get(node)?.says ?? "") : ""),
   };
 
+  const world = new WorldView({
+    store,
+    presence,
+    palette,
+    posture: options.posture,
+    asks: options.asks,
+    shared,
+    name,
+    messages: () => options.messages?.() ?? [],
+    picture: (node) => {
+      const held = pictures.get(node);
+      return held?.bitmap && { of: held.of, image: held.bitmap };
+    },
+    opened: () => {
+      // Whoever looks at the board sees this screen's person at what they opened.
+      const rect = world.node === undefined ? undefined : store.place(world.node);
+      cursor = rect && { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 };
+      sync();
+      world.pickedChanged(selected);
+      tell();
+    },
+    point: (node) => choose(node),
+    askAqua: (node) => drawing.askAqua(pointing(store.revision, [node])),
+    showMessage: (message) => options.showMessage?.(message),
+    leave: (scene) => {
+      options.appearance?.setLens("studio");
+      if (scene !== undefined) drawing.inspect(scene);
+    },
+    clock,
+    nextFrame,
+    ...(options.loadWorld ? { load: options.loadWorld } : {}),
+  });
+  body.append(world.element);
+
   /** Says on each slider where someone else holds it, before they let go. */
   function marks(): void {
     for (const [node, { view: drawn, made }] of mounted) {
@@ -264,6 +318,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     store,
     choose: (node, pick) => {
       choose(node, pick);
+      if (world.isShown) return world.lookAt(node);
       const rect = store.place(node);
       if (rect && !meets(rect, camera.seen(size))) {
         camera.x = rect.x + rect.w / 2;
@@ -303,6 +358,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
   function chosen(): void {
     for (const [node, { made }] of mounted) made.element.classList.toggle("cv-picked", selected.includes(node));
     options.pointed?.(view.pointing(), "hand");
+    world.pickedChanged(selected);
     outline.draw();
     tell();
     repaint();
@@ -482,6 +538,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
         if (pictures.get(of.node) !== held) return bitmap.close();
         held.bitmap = bitmap;
         repaint();
+        world.changed();
       } catch (error) {
         if (assetInterrupted(error)) held.retry = true;
         refuse("its picture could not be read.");
@@ -534,13 +591,15 @@ export function canvasView(options: CanvasOptions): CanvasView {
   /** Mounts what is near the view and lets go of what is not, each layer in its own way. */
   function sync(): void {
     const hand = options.posture() === "hand";
-    const column = hand && listed;
-    flip.hidden = !hand;
+    const walks = lens() !== "studio";
+    const column = hand && listed && !walks;
+    flip.hidden = !hand || walks;
     flip.textContent = listed ? "Board" : "List";
-    for (const one of looks) one.hidden = column;
+    for (const one of looks) one.hidden = column || (walks && flat.includes(one));
+    for (const { id, press } of lenses) press.setAttribute("aria-pressed", String(id === lens()));
     if (inspected !== undefined && !store.view(inspected)) inspected = undefined;
-    alone.hidden = inspected === undefined;
-    stage.hidden = column || !alone.hidden;
+    alone.hidden = inspected === undefined || walks;
+    stage.hidden = column || walks || !alone.hidden;
     stack.hidden = !column || !alone.hidden;
     zoomed.textContent = `${Math.round(camera.zoom * 100)}%`;
     plane.style.transform = `translate(${size.width / 2 - camera.x * camera.zoom}px, ${size.height / 2 - camera.y * camera.zoom}px) scale(${camera.zoom})`;
@@ -548,6 +607,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const wanted = new Set<NodeId>();
     const near = camera.seen(size, NEAR);
     viewports.postured();
+    /** What is shown one under another, at the size its words need. */
+    const flows = column || walks;
     /** What is left to be seen inside a container, in its own space: a card shows no more than itself, and a group whatever the cards around it do. */
     const inner = (card: boolean, rect: Placed, seen?: Placed): Placed | undefined => {
       const moved = seen && { x: seen.x - rect.x, y: seen.y - rect.y, w: seen.w, h: seen.h };
@@ -556,33 +617,38 @@ export function canvasView(options: CanvasOptions): CanvasView {
       const [x, y] = [Math.max(0, moved.x), Math.max(0, moved.y)];
       return { x, y, w: Math.max(0, Math.min(rect.w, moved.x + moved.w) - x), h: Math.max(0, Math.min(rect.h, moved.y + moved.h) - y) };
     };
-    const walk = (container: NodeId | undefined, into: HTMLElement, origin: Point, seen?: Placed) => {
+    const walk = (container: NodeId | undefined, into: HTMLElement, origin: Point, seen?: Placed, only?: NodeId) => {
       const row: HTMLElement[] = [];
-      for (const of of store.inside(container)) {
+      for (const of of only === undefined ? store.inside(container) : [store.view(only) as NodeView]) {
         if (of.hidden) continue;
         const kind = kindOf(of);
         const rect = of.rect && { x: origin.x + of.rect.x, y: origin.y + of.rect.y, w: of.rect.w, h: of.rect.h };
-        if (kind === "image" && (column || (rect && meets(rect, near)))) picture(of);
-        // In the column every node has a line. On the board only the kinds that are elements do, and a picture that is not drawn.
-        if (!column && !ELEMENTS.includes(kind) && refusal(of) === undefined) continue;
+        if (kind === "image" && (flows || (rect && meets(rect, near)))) picture(of);
+        // In the column every node has a line, and so has what a world's card is open on. On the board only the kinds that are elements do, and a picture that is not drawn.
+        if (!flows && !ELEMENTS.includes(kind) && refusal(of) === undefined) continue;
         // A scene that fills the stage is drawn wherever the board is looked at.
-        const lone = of.node === inspected;
-        if (!column && !lone && (camera.zoom < LEGIBLE || !rect || (container === undefined && !meets(rect, near)))) continue;
+        const lone = of.node === inspected && !walks;
+        if (!flows && !lone && (camera.zoom < LEGIBLE || !rect || (container === undefined && !meets(rect, near)))) continue;
         const made = shown(of);
         wanted.add(of.node);
         if (lone) {
           viewports.show(of.node, made.body);
           continue;
         }
-        place(made, of.rect, column, seen);
+        place(made, of.rect, flows, seen);
         row.push(made.element);
-        if (kind === "scene") viewports.show(of.node, made.body);
+        if (kind === "scene") !walks && viewports.show(of.node, made.body);
         else if (kind === "card" || kind === "group") walk(of.node, made.inside, rect ?? origin, of.rect && inner(kind === "card", of.rect, seen));
       }
       if (row.length !== into.children.length || row.some((one, nth) => into.children[nth] !== one)) into.replaceChildren(...row);
     };
-    walk(undefined, column ? stack : plane, { x: 0, y: 0 });
-    const filling = inspected === undefined || wanted.has(inspected) ? undefined : store.view(inspected);
+    if (walks) {
+      // A world shows each picture on what stands for it, and the one node its card is open on as itself.
+      for (const { view: of } of store.outline()) if (kindOf(of) === "image" && !of.hidden) picture(of);
+      if (world.node !== undefined && store.view(world.node)) walk(undefined, world.slot, { x: 0, y: 0 }, undefined, world.node);
+      else world.slot.replaceChildren();
+    } else walk(undefined, column ? stack : plane, { x: 0, y: 0 });
+    const filling = walks || inspected === undefined || wanted.has(inspected) ? undefined : store.view(inspected);
     if (filling) {
       wanted.add(filling.node);
       viewports.show(filling.node, shown(filling).body);
@@ -601,7 +667,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       if (!asset || pictures.get(node)?.of !== decoding(asset.blob)) dropPicture(node);
     }
     // One scene alone fills the stage, in the same context.
-    const lone = inspected === undefined ? undefined : mounted.get(inspected)?.made;
+    const lone = walks || inspected === undefined ? undefined : mounted.get(inspected)?.made;
     if (lone && lone.element.parentElement !== alone) alone.replaceChildren(button("Back to the board", () => drawing.inspect(inspected as NodeId), { class: "cv-back" }), lone.element);
     if (lone) place(lone, undefined, true);
     marks();
@@ -627,6 +693,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       selected = selected.filter((node) => !change.remade.has(node));
       if (selected.length === 0 || change.remade.has(selected[0] as NodeId)) picked = undefined;
       options.pointed?.(view.pointing(), "home");
+      world.pickedChanged(selected);
     }
     for (const node of change.nodes) old.add(node);
     // What shows another node's properties is drawn anew with it.
@@ -640,10 +707,11 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const ended = store.standing === "over" || store.standing === "fault";
     again.hidden = !ended;
     element.classList.toggle("cv-readonly", ended || store.away);
-    if (store.standing === "live" && !fitted && size.width > 0) fit();
+    if (store.standing === "live" && !fitted && size.width > 0 && !world.isShown) fit();
     viewports.changed(change);
     outline.draw();
     sync();
+    world.changed();
   }
 
   function everything(): Placed | undefined {
@@ -654,6 +722,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
   }
 
   function fit(): void {
+    if (world.isShown) return world.fit();
     const all = everything();
     fitted = true;
     if (all) camera.fit(all, size);
@@ -662,10 +731,35 @@ export function canvasView(options: CanvasOptions): CanvasView {
   }
 
   function zoom(factor: number, at: Point = { x: size.width / 2, y: size.height / 2 }): void {
+    if (world.isShown) return world.zoom(factor);
     camera.zoomAt(factor, at, size);
     sync();
     tell();
   }
+
+  /** The theme is another, or the device went from light to dark: what is painted is painted in its colours, and what shows one is drawn anew. */
+  function recolour(): void {
+    // Until it stands on the page the page's own colours are the ones it will have.
+    if (!palette.read(element.isConnected ? element : document.documentElement)) return;
+    for (const [node, { view: drawn }] of mounted) if (["note", "chart"].includes(kindOf(drawn))) old.add(node);
+    if (viewports.loaded) viewports.changed({ nodes: new Set(), moved: new Set(), remade: new Set(), all: true });
+    sync();
+    world.changed();
+  }
+
+  /** The person walks the canvas another way. */
+  function walked(): void {
+    const now = lens();
+    if (now === shownAs) return;
+    shownAs = now;
+    // Where a pointer was on the board is nowhere in a world.
+    cursor = undefined;
+    world.show(now === "studio" ? undefined : now);
+    sync();
+    if (now === "studio") view.resize();
+    tell();
+  }
+  let shownAs = "studio";
 
   // ── a hand on the board ──────────────────────────────────────
 
@@ -848,7 +942,10 @@ export function canvasView(options: CanvasOptions): CanvasView {
       else presence.lost();
       told({ nodes: new Set(), moved: new Set(), remade: new Set(), all: false });
     },
+    spoke: () => world.changed(),
     resize() {
+      recolour();
+      if (world.isShown) return world.resize();
       const over = stage.getBoundingClientRect();
       size = { width: over.width, height: over.height };
       if (store.standing === "live" && !fitted && size.width > 0) return fit();
@@ -857,6 +954,9 @@ export function canvasView(options: CanvasOptions): CanvasView {
     end() {
       ended = true;
       observer?.disconnect();
+      unwatch?.();
+      scheme?.removeEventListener("change", recolour);
+      world.end();
       document.removeEventListener?.("visibilitychange", seen);
       store.end();
       presence.end();
@@ -875,6 +975,15 @@ export function canvasView(options: CanvasOptions): CanvasView {
   document.addEventListener?.("visibilitychange", seen);
   const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => view.resize());
   observer?.observe(body);
+
+  const unwatch = options.appearance?.subscribe(() => {
+    recolour();
+    walked();
+  });
+  const scheme = globalThis.matchMedia?.("(prefers-color-scheme: dark)");
+  scheme?.addEventListener("change", recolour);
+  palette.read(document.documentElement);
+  walked();
 
   store.away = options.live === false;
   store.watch(told);

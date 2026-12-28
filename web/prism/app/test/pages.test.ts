@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { APPEARANCE_PATH, Appearance } from "../src/appearance.ts";
 import { automation, plain, run } from "../src/automation.ts";
 import { words } from "../src/catalog.ts";
 import { threadView } from "../src/thread-view.ts";
@@ -18,6 +19,7 @@ import type { Ground } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { type Place, SECTIONS } from "../src/places.ts";
 import { settings } from "../src/settings.ts";
+import { LENSES, THEMES } from "../src/themes.ts";
 import { ME, OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { Page, page, settle } from "./page.ts";
@@ -36,7 +38,7 @@ async function ground(with_: Record<string, unknown> = {}) {
   await people.read();
   kernel.calls.length = 0;
   const gone: Place[] = [];
-  const made: Ground = { kernel: kernel.as, people, asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), posture: () => "desk" };
+  const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as, true), asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), posture: () => "desk" };
   return { ground: made, kernel, gone };
 }
 async function shown(view: View): Promise<Page> {
@@ -509,4 +511,42 @@ test("publishing an entry and offering files are acknowledged in the quiet statu
     assert.deepEqual([feedback?.getAttribute("role"), feedback?.textContent], ["status", words]);
     assert.ok(made.classed("trouble").every((alert) => alert.textContent === ""));
   }
+});
+
+test("the appearance is chosen from a card for each theme, drawn in that theme, and from one for each way to walk a thread", async () => {
+  const written: Json[] = [];
+  const { ground: on, kernel } = await ground({
+    "file.read": refusal("file_not_found", "There is no such file.", "not_found"),
+    "file.write": ({ content }: Json) => (written.push(JSON.parse(content.text)), { written: { revision: written.length, size: 1 } }),
+  });
+  const view = settings(on, "appearance");
+  const made = await shown(view);
+  const cards = made.classed("look");
+  assert.deepEqual(made.classed("look-sample").map((sample) => sample.getAttribute("data-theme")), THEMES.map(({ id }) => id));
+  assert.deepEqual(cards.map((card) => card.classed("look-name")[0]?.textContent), [...THEMES.map(({ name }) => name), ...LENSES.map(({ name, kind }) => `${name} (${kind})`)]);
+  // What a card shows of a theme is a picture of it: its name and what it is are what is read out.
+  assert.ok(made.classed("look-sample").every((sample) => sample.getAttribute("aria-hidden") === "true" && sample.tagged("button").length === 0));
+  const pressed = () => cards.filter((card) => card.getAttribute("aria-pressed") === "true").map((card) => card.classed("look-name")[0]?.textContent);
+  const kept = made.classed("look-kept")[0] as Page;
+  assert.deepEqual([pressed(), kept.textContent], [["CYFR Classic", "Studio (2D)"], ""]);
+  // One athanor and no roles, here as anywhere.
+  assert.doesNotMatch(made.textContent, /switch|workspace|role|owner|member/i);
+
+  cards[3]?.click();
+  assert.deepEqual([pressed(), (document.documentElement as unknown as Page).getAttribute("data-theme")], [["Grand Line", "Studio (2D)"], "grand-line"]);
+  await shown(view);
+  assert.equal(kept.textContent, "Saved to your CYFR");
+  cards[7]?.click();
+  await shown(view);
+  assert.deepEqual([pressed(), written], [["Grand Line", "Voxel World (3D)"], [{ version: 1, theme: "grand-line", lens: "studio" }, { version: 1, theme: "grand-line", lens: "voxel" }]]);
+  assert.ok(kernel.asked("file.write").every(({ path }) => path === APPEARANCE_PATH));
+
+  on.appearance.reach(false);
+  cards[5]?.click();
+  assert.match(kept.textContent, /^Your CYFR is out of reach\. Your choice shows here/);
+  assert.deepEqual(pressed(), ["Citadel Dusk", "Voxel World (3D)"]);
+  // A page that is looked at no more hears of nothing.
+  view.end?.();
+  on.appearance.setTheme("light");
+  assert.deepEqual(pressed(), ["Citadel Dusk", "Voxel World (3D)"]);
 });

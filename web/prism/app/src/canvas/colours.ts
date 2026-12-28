@@ -3,44 +3,93 @@
 
 // The colours a canvas is drawn in. A node's colour is `#rrggbb`, in lowercase
 // as its home holds it, or the name of a theme colour, which stays legible in
-// light and dark. Nothing else a node says is ever given to a page as a
-// colour.
+// each theme. Nothing else a node says is ever given to a page as a colour.
+// On a page the theme colours are the stylesheet's own, as they stand where
+// the canvas does, and so are the ways its grid and its cards are drawn.
 
 import { own } from "./checked.ts";
 import type { Color, Tone } from "./types.ts";
 
-/** Each theme colour, in light and in dark. */
-const THEME: Record<string, readonly [light: string, dark: string]> = {
-  ink: ["#1c1d20", "#ecebe6"],
-  quiet: ["#5d6068", "#a3a6ad"],
-  ground: ["#f6f5f1", "#17181b"],
-  raised: ["#ffffff", "#212327"],
-  line: ["#d9d7d0", "#383b41"],
-  accent: ["#1f5fd1", "#8db3ff"],
-  red: ["#c2372b", "#ff9b8f"],
-  orange: ["#b8610e", "#ffb36b"],
-  yellow: ["#f4dd7a", "#6f6222"],
-  green: ["#1f7a45", "#7fd6a0"],
-  teal: ["#11748a", "#74d2e6"],
-  blue: ["#1f5fd1", "#8db3ff"],
-  purple: ["#6c3fc4", "#c3a6ff"],
-  pink: ["#b3327f", "#ff9ed2"],
-  gray: ["#8b8d94", "#7c7f87"],
+/** Each theme colour: in light and in dark where there is no stylesheet to read, and the property a stylesheet says it by. */
+const THEME: Record<string, readonly [light: string, dark: string, property: string]> = {
+  ink: ["#1c1d20", "#ecebe6", "--ink-primary"],
+  quiet: ["#5d6068", "#a3a6ad", "--ink-secondary"],
+  ground: ["#f6f5f1", "#17181b", "--surface-canvas"],
+  raised: ["#ffffff", "#212327", "--canvas-node-bg"],
+  line: ["#d9d7d0", "#383b41", "--canvas-node-border"],
+  grid: ["#d9d7d0", "#383b41", "--canvas-grid"],
+  accent: ["#1f5fd1", "#8db3ff", "--accent"],
+  red: ["#c2372b", "#ff9b8f", "--canvas-red"],
+  orange: ["#b8610e", "#ffb36b", "--canvas-orange"],
+  yellow: ["#f4dd7a", "#6f6222", "--canvas-yellow"],
+  green: ["#1f7a45", "#7fd6a0", "--canvas-green"],
+  teal: ["#11748a", "#74d2e6", "--canvas-teal"],
+  blue: ["#1f5fd1", "#8db3ff", "--canvas-blue"],
+  purple: ["#6c3fc4", "#c3a6ff", "--canvas-purple"],
+  pink: ["#b3327f", "#ff9ed2", "--canvas-pink"],
+  gray: ["#8b8d94", "#7c7f87", "--canvas-gray"],
 };
 const TONES: Record<Tone, string> = { plain: "line", accent: "accent", good: "green", warn: "orange", bad: "red" };
 /** The colours other people's screens are marked in, by turn. */
 const PEOPLE = ["purple", "teal", "orange", "pink", "green", "blue"];
 
+/** How a theme rules its board: with dots, as a sea chart, as straw mats, or as paving. */
+export const GRIDS = ["dots", "chart", "mats", "paving"] as const;
+export type Grid = (typeof GRIDS)[number];
+/** How a theme frames a card: plainly, in a double rule, between a scroll's rods, or engraved. */
+export const FRAMES = ["plain", "double", "scroll", "engraved"] as const;
+export type Frame = (typeof FRAMES)[number];
+
+/**
+ * A colour as a stylesheet says it, as `#rrggbb`. A property that is no
+ * registered one is read as it was written, so a pair for light and dark is
+ * told apart here. Anything else than a colour of that form is none.
+ */
+export function colourIn(said: string, dark: boolean): string | undefined {
+  const pair = /^light-dark\(([^,()]+),([^,()]+)\)$/i.exec(said.trim());
+  const one = (pair ? (pair[dark ? 2 : 1] as string) : said).trim().toLowerCase();
+  if (/^#[0-9a-f]{6}$/.test(one)) return one;
+  return /^#[0-9a-f]{3}$/.test(one) ? `#${[...one.slice(1)].map((digit) => digit + digit).join("")}` : undefined;
+}
+
+/** Whether the device asks for dark. */
+const prefersDark = (): boolean => globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches === true;
+
 export class Palette {
   dark: boolean;
+  grid: Grid = "dots";
+  frame: Frame = "plain";
+  #read = new Map<string, string>();
 
-  constructor(dark: boolean) {
+  constructor(dark = prefersDark()) {
     this.dark = dark;
+  }
+
+  /** Takes the colours as they stand at `element`, or where there is no stylesheet leaves its own. Answers whether anything is another now. */
+  read(element: Element | undefined): boolean {
+    const style = element && globalThis.getComputedStyle?.(element);
+    if (!style) return false;
+    const was = this.#sum();
+    const scheme = style.getPropertyValue("color-scheme");
+    this.dark = scheme.includes("dark") && (!scheme.includes("light") || prefersDark());
+    this.#read = new Map(Object.entries(THEME).flatMap(([name, [, , property]]) => {
+      const colour = colourIn(style.getPropertyValue(property), this.dark);
+      return colour ? [[name, colour] as const] : [];
+    }));
+    const among = <Is extends string>(names: readonly Is[], property: string) => names.find((name) => name === style.getPropertyValue(property).trim()) ?? (names[0] as Is);
+    this.grid = among(GRIDS, "--canvas-grid-form");
+    this.frame = among(FRAMES, "--canvas-frame-form");
+    return this.#sum() !== was;
+  }
+
+  #sum(): string {
+    return [this.dark, this.grid, this.frame, ...this.#read.values()].join();
   }
 
   /** A theme colour, by its name. */
   theme(name: string): string {
-    return (own(THEME, name) ?? (THEME.ink as readonly [string, string]))[this.dark ? 1 : 0];
+    const known = own(THEME, name) ? name : "ink";
+    return this.#read.get(known) ?? (THEME[known] as readonly string[])[this.dark ? 1 : 0] as string;
   }
 
   /** A node's colour as a page takes one, or `otherwise` where it names none. */
@@ -51,6 +100,13 @@ export class Palette {
 
   tone(tone: Tone | undefined): string {
     return this.theme(TONES[tone ?? "plain"]);
+  }
+
+  /** The colour of words on `fill`: the theme's ink where that reads on it. */
+  on(fill: string): string {
+    const ink = this.theme("ink");
+    if (isLight(ink) !== isLight(fill)) return ink;
+    return isLight(fill) ? "#1c1d20" : "#ecebe6";
   }
 
   /** The colour one other screen is marked in. */

@@ -11,7 +11,6 @@ import { type Child, button, el } from "../dom.ts";
 import { type Asks, drawn } from "../markdown.ts";
 import { when } from "../parts.ts";
 import type { Palette } from "./colours.ts";
-import { isLight } from "./colours.ts";
 import { pointing } from "./pick.ts";
 import { type CanvasStore, type Outcome, type Seen, labelOf } from "./store.ts";
 import type { Acted, Did, FormField, KindName, Kinds, NodeId, NodeView, Param, Pointing, Revision, Unit, Value } from "./types.ts";
@@ -416,7 +415,7 @@ export function mount(view: NodeView, drawing: Drawing, placeholder?: string): M
   if (kind === "note") {
     const fill = drawing.palette.of(propsOf(view, "note")?.fill, "yellow");
     body.style.background = fill;
-    body.style.color = isLight(fill) ? "#1c1d20" : "#ecebe6";
+    body.style.color = drawing.palette.on(fill);
   }
   let composing = false;
   element.addEventListener("compositionstart", () => (composing = true));

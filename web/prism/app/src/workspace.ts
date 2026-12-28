@@ -3,6 +3,7 @@
 
 // The workspace: one home, its pages and threads, and the system's notices.
 
+import { Appearance } from "./appearance.ts";
 import { automation, run } from "./automation.ts";
 import { type ThreadView, threadView } from "./thread-view.ts";
 import type { Home, Transport } from "./bridge.ts";
@@ -51,6 +52,7 @@ export function workspace(transport: Transport): void {
       status.textContent = STANDING[home.state];
       status.setAttribute("data-standing", home.state);
       status.setAttribute("title", `${STANDING[home.state]} · ${home.name}`);
+      appearance.reach(live, restarted);
       threadShown?.reach(live, restarted);
       if (draft !== undefined) {
         if (threadShown) threadShown.restoreDraft(draft);
@@ -63,6 +65,7 @@ export function workspace(transport: Transport): void {
       asking.replaceChildren(notice, ...(waiting > 1 ? [el("span", { class: "waiting-count" }, ` ${waiting} cards waiting.`)] : []));
     },
   });
+  const appearance = new Appearance(kernel);
   const drafts = new Draft(kernel);
   const trouble = el("p", { class: "trouble", role: "alert" });
   const main = el("main", { class: "page", tabindex: "-1" });
@@ -71,6 +74,7 @@ export function workspace(transport: Transport): void {
   const ground: Ground = {
     kernel,
     people,
+    appearance,
     asks: {
       open: (url) => void kernel.openLink(url).catch(says),
       copy: (text) => void kernel.copy(text).catch(says),

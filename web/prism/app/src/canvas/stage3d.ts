@@ -16,6 +16,9 @@ import { type BuiltScene, type SceneInput, buildScene, castRay } from "./scene3d
 import type { NodeId, Point } from "./types.ts";
 import type { Look, Met, Region, Seen } from "./viewport3d.ts";
 
+/** The worlds a thread is walked in wait with the rest of what draws 3D. */
+export { mountWorld } from "./world3d.ts";
+
 export class Stage {
   readonly #renderer: WebGLRenderer;
   readonly #camera = new PerspectiveCamera();

@@ -33,7 +33,33 @@ const unnamed = () =>
   [...document.querySelectorAll("button, input, select, textarea, summary")]
     .filter((made) => made.checkVisibility() && !(made.textContent.trim() || made.getAttribute("aria-label") || made.closest("label")?.textContent.trim()) || made.tabIndex < 0)
     .map((made) => made.outerHTML.slice(0, 120));
-const SECTIONS = ["Credentials", "Shares", "Chats", "Devices", "Your Aqua", "Tool servers", "Registries", "Usage", "People", "This CYFR"];
+const SECTIONS = ["Appearance", "Credentials", "Shares", "Chats", "Devices", "Your Aqua", "Tool servers", "Registries", "Usage", "People", "This CYFR"];
+
+/** How a picture of the page looks within a rectangle: how light it is on the whole, how much bluer than red, and how many colours it has. */
+const looksOf = async (png, { x, y, width, height }) => {
+  const picture = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (unit) => unit.charCodeAt(0))], { type: "image/png" }));
+  const ink = new OffscreenCanvas(width, height).getContext("2d");
+  ink.drawImage(picture, x, y, width, height, 0, 0, width, height);
+  const { data } = ink.getImageData(0, 0, width, height);
+  const colours = new Set();
+  let [light, blue] = [0, 0];
+  for (let at = 0; at < data.length; at += 4) {
+    light += (data[at] * 299 + data[at + 1] * 587 + data[at + 2] * 114) / 1000;
+    blue += data[at + 2] - data[at];
+    colours.add((data[at] << 16) | (data[at + 1] << 8) | data[at + 2]);
+  }
+  const count = data.length / 4;
+  return { light: light / count, blue: blue / count, colours: colours.size };
+};
+/** Whether anything on the board is painted in exactly this colour. */
+const paints = (colour) => {
+  const board = document.querySelector("canvas.cv-ink");
+  if (!board?.width || !board.height) return false;
+  const { data } = board.getContext("2d").getImageData(0, 0, board.width, board.height);
+  const [red, green, blue] = [1, 3, 5].map((at) => Number.parseInt(colour.slice(at, at + 2), 16));
+  for (let at = 0; at < data.length; at += 4) if (data[at] === red && data[at + 1] === green && data[at + 2] === blue && data[at + 3] === 255) return true;
+  return false;
+};
 
 await proof(async (keep) => {
   const home = keep(await stubHome({ dist: at("../dist") }));
@@ -162,6 +188,7 @@ await proof(async (keep) => {
       node("photo", { image: { asset: "orange", says: "Orange sample" } }, { rect: { x: 24, y: 132, w: 120, h: 80 } }),
       node("scene", { scene: { sky: "#203045" } }, { rect: { x: 24, y: 230, w: 290, h: 200 } }),
       node("model", { model: { asset: "textured" } }, { inside: "scene", name: "GlTF plate" }),
+      node("book", { button: { label: "Book the rooms" } }, { rect: { x: 340, y: 24, w: 160, h: 44 }, face: `sha256:${"ab".repeat(32)}` }),
     ],
     assets,
   };
@@ -252,6 +279,111 @@ await proof(async (keep) => {
   assert.deepEqual(await page.call(APP, wide), [], "a long name in the list in a hand");
   await sized(1280, 860);
   step("a list of one thread has a row of its own height, a long name keeps to the strip, and every control of the thread's menu is reached with the panel over the canvas");
+
+  // ── how one person's Prism looks ───────────────────────
+  const PATH = "data/prism-appearance.json";
+  const written = () => home.heard.map((text) => JSON.parse(text)).filter(({ op, args }) => op === "file.write" && args.path === PATH).map(({ args }) => JSON.parse(args.content.text));
+  const chosen = () => document.documentElement.dataset.theme;
+  const picks = (name) => {
+    const card = [...document.querySelectorAll(".look")].find((made) => made.querySelector(".look-name").textContent === name);
+    card?.click();
+    return card?.getAttribute("aria-pressed");
+  };
+  const appearance = async () => {
+    await press("Settings", ".rail button");
+    await press("Appearance", ".sections button");
+    await page.waitFor(APP, "the appearance", isHeading, "Appearance");
+  };
+  const today_ = async () => {
+    await page.call(APP, () => document.querySelector(".thread-link").click());
+    await page.waitFor(APP, "today's canvas", () => document.querySelector(".cv") !== null);
+  };
+  // Each theme's own ruling of the board, which nothing else there is painted in.
+  for (const [name, id, ruling] of [["Grand Line", "grand-line", "#cdb581"], ["Hidden Leaf", "hidden-leaf", "#ddd1b2"], ["Citadel Dusk", "citadel", "#35322a"]]) {
+    await appearance();
+    assert.equal(await page.call(APP, picks, name), "true");
+    assert.equal(await page.call(APP, chosen), id);
+    await page.waitFor(APP, "that it was saved", () => document.querySelector(".look-kept").textContent === "Saved to your CYFR");
+    assert.deepEqual(written().at(-1), { version: 1, theme: id, lens: "studio" });
+    assert.deepEqual([await page.call(APP, wide), await page.call(APP, unnamed)], [[], []], name);
+    await today_();
+    await page.waitFor(APP, `the board in ${name}`, paints, ruling);
+    assert.deepEqual([await page.call(APP, wide), await page.call(APP, unnamed)], [[], []], `a thread in ${name}`);
+  }
+  await page.goto(`${home.origin}/`);
+  await page.waitFor(APP, "the theme that was kept, after a reload", () => document.documentElement.dataset.theme === "citadel");
+  await page.waitFor(APP, "the board in it", paints, "#35322a");
+  step("each theme is chosen from a picture of it, takes the whole page and the painted board, is saved in the person's own files, and is there after a reload");
+
+  // ── the thread as a world ──────────────────────────────
+  const lens = (name) => {
+    [...document.querySelectorAll(".cv-lens button")].find((made) => made.textContent === name).click();
+    return document.querySelector(".cv-world canvas") !== null;
+  };
+  const surface = () => {
+    const { x, y, width, height } = document.querySelector(".cv-world-canvas").getBoundingClientRect();
+    return { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
+  };
+  const seen = async (name) => {
+    assert.equal(await page.call(APP, lens, name), true);
+    // Each drawing surface is kept, to ask of it later whether it was let go of.
+    await page.call(APP, () => void (globalThis.surfaces ??= []).push(document.querySelector(".cv-world-canvas")));
+    await page.waitFor(APP, `the ${name} world drawn`, () => document.querySelector(".cv-world-note").textContent === "" && document.querySelector(".cv-world-failed").hidden && document.querySelector(".cv-world-canvas").width > 300);
+    const from = await page.call(KERNEL, () => document.querySelector("iframe").getBoundingClientRect().y);
+    const at = await page.call(APP, surface);
+    // The world's own light, and not the page's: what floats over it is a small part of it.
+    return until(`${name} on the screen`, async () => {
+      const looks = await page.call(KERNEL, looksOf, (await page.screenshot()).toString("base64"), { ...at, y: Math.round(at.y + from) });
+      return looks.colours > 5_000 && looks;
+    });
+  };
+  const [sunlit, torchlit] = [await seen("Voxel"), await seen("Citadel")];
+  assert.ok(sunlit.light > 1.5 * torchlit.light, `sunlit ${JSON.stringify(sunlit)}, torchlit ${JSON.stringify(torchlit)}`);
+  assert.deepEqual(written().at(-1), { version: 1, theme: "citadel", lens: "citadel" });
+  assert.deepEqual([await page.call(APP, wide), await page.call(APP, unnamed)], [[], []], "a world");
+  step("the thread is walked as a sunlit village and as a torchlit hall, each drawn by WebGL in light of its own, and the view is saved");
+
+  const acts = () => home.heard.map((text) => JSON.parse(text)).filter(({ op }) => op === "canvas.act").map(({ args }) => [args.node, args.did]);
+  // By keyboard: on from landmark to landmark until the one that is wanted is named.
+  await page.call(APP, () => {
+    const ground = document.querySelector(".cv-world-ground");
+    ground.focus();
+    for (let nth = 0; nth < 20 && !document.querySelector(".cv-world > .unseen").textContent.startsWith("Book the rooms"); nth++) ground.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", cancelable: true }));
+    ground.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true }));
+  });
+  await page.waitFor(APP, "the card of the button", () => document.querySelector(".cv-world-card:not([hidden]) .cv-press")?.textContent === "Book the rooms");
+  await page.call(APP, () => document.querySelector(".cv-world-card .cv-press").click());
+  await until("the press reached the home", () => acts().length === 1);
+  assert.deepEqual(acts(), [["book", { pressed: {} }]]);
+  await press("Point in chat", ".cv-world-card button");
+  assert.match(await page.call(APP, () => document.querySelector(".composer .pointing").textContent), /^Pointing · 1 Canvas item/);
+  await press("Close", ".cv-world-card button");
+  // By pointer: the middle of the newest message's light is found by going to it, and a press there opens it.
+  const pressAt = async () => {
+    const from = await page.call(KERNEL, () => document.querySelector("iframe").getBoundingClientRect().y);
+    const { x, y, width, height } = await page.call(APP, surface);
+    for (const type of ["mousePressed", "mouseReleased"]) await page.devtools("Input.dispatchMouseEvent", { type, x: x + width / 2, y: y + from + height / 2, button: "left", clickCount: 1 });
+  };
+  await page.call(APP, () => document.querySelector(".cv-world-ground").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", cancelable: true })));
+  await sleep(1500);
+  await pressAt();
+  await page.waitFor(APP, "the card of what the pointer pressed", () => document.querySelector(".cv-world-card:not([hidden]) h3") !== null);
+  step("a control in the world's card is the node's own and acts in the home, an item is pointed at in the chat, and a press of the pointer opens what it meets");
+
+  await page.resize(360, 740);
+  await press("On the canvas", ".tabs button");
+  await page.waitFor(APP, "the ways to walk it, in a hand", () => [...document.querySelectorAll(".cv-lens button")].every((made) => made.checkVisibility() && made.getBoundingClientRect().right <= innerWidth && made.getBoundingClientRect().height >= 40));
+  assert.deepEqual(await page.call(APP, wide), []);
+  await page.resize(1280, 860);
+  assert.equal(await page.call(APP, lens, "Studio"), false, "the world's drawing surface is off the page");
+  await page.waitFor(APP, "the board again", paints, "#35322a");
+  assert.deepEqual(await page.call(APP, () => surfaces.map((canvas) => canvas.getContext("webgl2").isContextLost())), [true, true], "each world let go of its context");
+  await appearance();
+  await page.call(APP, picks, "CYFR Classic");
+  await until("the look it began with", () => written().at(-1).theme === "system" && written().at(-1).lens === "studio");
+  assert.equal(await page.call(APP, chosen), undefined);
+  await today_();
+  step("the ways to walk a thread are reached in a hand, and Studio is as it was, with no WebGL context left behind");
 
   await page.call(KERNEL, click, "button", "Security");
   await page.waitFor(KERNEL, "the kernel's own page", () => document.querySelector("dialog.form[open] h2")?.textContent === "Security");
