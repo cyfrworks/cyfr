@@ -52,11 +52,11 @@ type rootsFault struct{ at, rule string }
 
 func (f rootsFault) Error() string { return strings.TrimSpace(f.at + " " + f.rule) }
 
-// quietly is err, of the file of certificates that named, .env's value, names. Of
-// a value that is no path a person would write (access.SaysRoots) it says the rule
+// quietly is err, of the file of certificates that named, the value in the .env in
+// dir, names. Of a value that is not said as it is (access.SaysRoots) it says the rule
 // broken alone, with no path that was made of it, whole or in part.
-func quietly(named string, err error) error {
-	if err == nil || access.SaysRoots(named) {
+func quietly(dir, named string, err error) error {
+	if err == nil || access.SaysRoots(dir, named) {
 		return err
 	}
 	var fault rootsFault
@@ -78,10 +78,10 @@ func quietly(named string, err error) error {
 // rootsQuiet is err as quietly says it of the snapshot's certificates, and
 // rootsSaid place, a path made of what its .env names, as it is said: not at all
 // where that is none.
-func (s *snapshotFiles) rootsQuiet(err error) error { return quietly(s.rootsNamed, err) }
+func (s *snapshotFiles) rootsQuiet(err error) error { return quietly(s.dir, s.rootsNamed, err) }
 
 func (s *snapshotFiles) rootsSaid(place string) string {
-	if access.SaysRoots(s.rootsNamed) {
+	if access.SaysRoots(s.dir, s.rootsNamed) {
 		return place
 	}
 	return "the place it names"
@@ -222,7 +222,7 @@ func (u *updater) rootsReady() error {
 	}
 	if name := rootsFile(values); name != "" {
 		if _, err := theRoots(name); err != nil {
-			return fmt.Errorf("The certificates %s names in .env cannot be a part of a snapshot (%v), so cyfr %s cannot take one; %s", access.RootsVar, quietly(values[access.RootsVar], err), u.command, u.unchanged(nothingWasChanged))
+			return u.redactor().Err(fmt.Errorf("The certificates %s names in .env cannot be a part of a snapshot (%v), so cyfr %s cannot take one; %s", access.RootsVar, quietly(".", values[access.RootsVar], err), u.command, u.unchanged(nothingWasChanged)))
 		}
 	}
 	return nil
@@ -244,20 +244,25 @@ func readRoots(dir string) (bool, error) {
 		err = writeNewFile(filepath.Join(dir, rootsPart), data)
 	}
 	if err != nil {
-		return false, fmt.Errorf("the certificates %s names could not be copied (%w)", access.RootsVar, quietly(values[access.RootsVar], err))
+		return false, fmt.Errorf("the certificates %s names could not be copied (%w)", access.RootsVar, quietly(".", values[access.RootsVar], err))
 	}
 	return true, nil
 }
 
-// refuseMissingRoots refuses, before anything stops, a snapshot whose file of
+// refuseMissingRoots is missingRoots, redacted as the snapshot's .env has it.
+func refuseMissingRoots(snap *snapshotFiles) error {
+	return access.NewRedactor(snap.dir).Err(missingRoots(snap))
+}
+
+// missingRoots refuses, before anything stops, a snapshot whose file of
 // certificates could not be where its .env names it: one outside of CYFR's
 // folder that is not there, or is none, since a restore writes nothing outside,
 // or one in it that is no plain file there (plainPlace), or that this account
 // may not write.
-func refuseMissingRoots(snap *snapshotFiles) error {
+func missingRoots(snap *snapshotFiles) error {
 	if outside := snap.rootsOutside(); outside != "" {
 		_, err := theRoots(outside)
-		if err != nil && !access.SaysRoots(snap.rootsNamed) {
+		if err != nil && !access.SaysRoots(snap.dir, snap.rootsNamed) {
 			return fmt.Errorf("%s cannot be restored yet: its .env names the certificates in a file outside CYFR's folder (%s), and they do not read there (%v). Nothing was changed. Put the snapshot's copy there first, %s", snap.dir, access.RootsVar, snap.rootsQuiet(err), snap.path(rootsPart))
 		}
 		if err != nil {
@@ -292,9 +297,9 @@ func putMissingRoots(snap *snapshotFiles, out io.Writer) error {
 		return nil
 	}
 	if err := putRoots(snap); err != nil {
-		return fmt.Errorf("%v; nothing else was changed", err)
+		return access.NewRedactor(snap.dir).Err(fmt.Errorf("%v; nothing else was changed", err))
 	}
-	if access.SaysRoots(snap.rootsNamed) {
+	if access.SaysRoots(snap.dir, snap.rootsNamed) {
 		fmt.Fprintf(out, "Put %s back, the certificates %s names, which were not there.\n", here, access.RootsVar)
 	} else {
 		fmt.Fprintf(out, "Put the certificates %s names back, which were not there.\n", access.RootsVar)
@@ -317,7 +322,7 @@ func putRoots(snap *snapshotFiles) error {
 		err = putProjectFile(here, data, 0o600)
 	}
 	if err == nil {
-		err = access.SyncDir(filepath.Dir(here))
+		err = syncDir(filepath.Dir(here))
 	}
 	if err != nil {
 		return fmt.Errorf("put the certificates %s names in %s: %w", access.RootsVar, snap.rootsSaid(here), snap.rootsQuiet(err))

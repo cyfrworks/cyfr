@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -477,6 +478,50 @@ func TestNothingSaysAValueThatNamesNoFile(t *testing.T) {
 			r.nothingStopped()
 		})
 	}
+	// scenarioKeys has the key, which .env puts into the path.
+	t.Run("another setting in the path", func(t *testing.T) {
+		const named, key = "certs/${CYFR_LOCUS_RUNTIME_ROOT}/roots.pem", "0707070707070707"
+		for command, run := range map[string]func(r *restoreScenario) (string, error){
+			"backup":  func(r *restoreScenario) (string, error) { return backup(r, named) },
+			"restore": func(r *restoreScenario) (string, error) {
+				env := filepath.Join(r.dir, ".env")
+				raw := strings.Replace(read(t, env), access.RootsVar+"=roots.pem", access.RootsVar+"="+named, 1)
+				if err := os.WriteFile(env, []byte(raw), 0o600); err != nil || !strings.Contains(raw, named) {
+					t.Fatalf("the snapshot's .env names no other setting (%v)", err)
+				}
+				return r.restore(true)
+			},
+		} {
+			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.writeRoots("roots.pem", theirRoots()) })
+			r.edit("certs/"+strings.Repeat("07", 32), "a file where a folder is to be")
+			out, err := run(r)
+			if err == nil || !strings.Contains(err.Error(), "what it names is not a folder") || strings.Contains(out+err.Error(), key) {
+				t.Errorf("cyfr %s answered %v\n%s", command, err, out)
+			}
+			r.nothingStopped()
+		}
+	})
+	t.Run("a disk that fails the rollback", func(t *testing.T) {
+		r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.writeRoots("roots.pem", theirRoots()) })
+		r.tamper(secret, theirRoots())
+		snap, err := readSnapshot(r.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.edit(secret, "the restore's")
+		t.Cleanup(func() { syncDir = access.SyncDir })
+		syncDir = func(dir string) error { return &fs.PathError{Op: "sync", Path: dir, Err: syscall.EIO} }
+		for _, data := range [][]byte{[]byte("x"), nil} {
+			held := &restorer{updater: updater{engine: &fakeEngine{s: r.engine, dir: r.project}}, snap: snap,
+				held: map[string][]byte{snap.rootsHere(): data}, heldMode: map[string]os.FileMode{snap.rootsHere(): 0o600}}
+			if err := held.putBackHeld(); err == nil || err.Error() != syscall.EIO.Error() {
+				t.Errorf("the rollback answered %v, want the fault alone", err)
+			}
+		}
+		if err := putRoots(snap); err == nil || !strings.Contains(err.Error(), syscall.EIO.Error()) || strings.Contains(err.Error(), first) {
+			t.Errorf("the write answered %v", err)
+		}
+	})
 	t.Run("a restore that puts it back", func(t *testing.T) {
 		r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.writeRoots("roots.pem", theirRoots()) })
 		r.edit(".env", string(r.live))

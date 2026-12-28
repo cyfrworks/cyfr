@@ -402,7 +402,7 @@ func (e *Engine) certificateRoots(named string) ([]string, error) {
 		return nil, nil
 	}
 	data, err := os.ReadFile(name)
-	if at := (*fs.PathError)(nil); errors.As(err, &at) && !SaysRoots(named) {
+	if at := (*fs.PathError)(nil); errors.As(err, &at) && !SaysRoots(e.dir, named) {
 		err = at.Err
 	}
 	if err != nil {
@@ -411,10 +411,14 @@ func (e *Engine) certificateRoots(named string) ([]string, error) {
 	return []string{string(data)}, nil
 }
 
-// SaysRoots is whether named, a value of CYFR_CERTIFICATE_ROOTS, is a path that is
-// said as it is (plainSettings). Of any other neither it nor a path made of it is:
-// a part of one, or one made shorter, is no value the redactor knows.
-func SaysRoots(named string) bool { return plainSettings[RootsVar](strings.TrimSpace(named)) }
+// SaysRoots is whether named, the value of CYFR_CERTIFICATE_ROOTS in the .env in
+// dir, is a path that is said as it is (plainSettings), with no other value of that
+// .env in it. Of any other neither it nor a path made of it is: a part of one, or
+// one made shorter, is no value the redactor knows.
+func SaysRoots(dir, named string) bool {
+	named = strings.TrimSpace(named)
+	return plainSettings[RootsVar](named) && NewRedactor(dir).Text(named) == named
+}
 
 // RootsFile is the file of certificate authorities that the .env values of the
 // CYFR in dir name (CYFR_CERTIFICATE_ROOTS), by its path from the root of the
@@ -676,18 +680,33 @@ const (
 // a wait takes the next to end with it too.
 const sameEnds = 3
 
-// UnreadWords end what cyfrd says of a database whose bytes are none a release
-// wrote.
-const UnreadWords = "read what no release wrote"
+// unreadSteps are the steps cyfrd names where the bytes of a home's database are
+// none a release wrote: what it does as it opens, checks or asks one, and the
+// table it read (crates/arca/src/open.rs, aside.rs and schema.rs).
+var unreadSteps = []string{
+	"open", "begin", "commit", "integrity_check", "foreign_key_check", "quick_check", "sqlite_schema", "views",
+	"blobs", "leases", "migrations", "outbox", "server_meta", "storage_reserve",
+}
+
+// unreadWords are how cyfrd says so, and unreadWhole such a sentence alone.
+var (
+	unreadWords = `(` + strings.Join(unreadSteps, "|") + `) read what no release wrote`
+	unreadIn    = regexp.MustCompile(`(^|[^\w./-])` + unreadWords + `($|\W)`)
+	unreadWhole = regexp.MustCompile(`^` + unreadWords + `$`)
+)
 
 // DatabaseUnread begins the reason a start fails of a CYFR whose database does
 // not read, which no other start mends.
 const DatabaseUnread = "CYFR's database, data/home/home.db, is damaged"
 
 // SaysUnread is whether said, what cyfrd ended with, is that its database's
-// bytes are none a release wrote.
-func SaysUnread(said string) bool {
-	return strings.HasSuffix(strings.TrimRight(said, " \r\n"), UnreadWords)
+// bytes are none a release wrote: that sentence, whole, and nothing beside it.
+func SaysUnread(said string) bool { return unreadWhole.MatchString(said) }
+
+// TellsUnread is whether text, a reason with cyfrd's words somewhere in it, tells
+// of such a database, for what is advised of it alone.
+func TellsUnread(text string) bool {
+	return unreadIn.MatchString(text) || strings.Contains(text, DatabaseUnread)
 }
 
 // lastFault is what the container name of cyfrd ended with in its run from began

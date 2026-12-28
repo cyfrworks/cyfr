@@ -859,6 +859,10 @@ func withBarrier(env []byte, snapshot string) ([]byte, error) {
 	return out, engineFailure(err)
 }
 
+// syncDir makes a write or a removal in a folder durable (access.SyncDir). Tests
+// stand in for a disk that fails it.
+var syncDir = access.SyncDir
+
 // writeDurable writes data over the file at name as writeFileAtomic does,
 // then syncs the directory (access.SyncDir, which Windows needs no handle
 // for), so the rename survives a crash.
@@ -1078,7 +1082,7 @@ func (r *restorer) putBackHeld() error {
 			if err != nil {
 				errs = append(errs, r.snap.rootsQuiet(err))
 			} else if fileExists(filepath.Dir(f)) {
-				errs = append(errs, access.SyncDir(filepath.Dir(f)))
+				errs = append(errs, r.snap.rootsQuiet(syncDir(filepath.Dir(f))))
 			}
 		case data == nil:
 			if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {

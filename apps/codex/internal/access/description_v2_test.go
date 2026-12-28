@@ -462,12 +462,64 @@ func TestWaitingForTheHomeToOpen(t *testing.T) {
 	}
 }
 
+// unread is what cyfrd says of a database whose first bytes are none of SQLite's.
+const unread = "open read what no release wrote"
+
+// Every step at which cyfrd may find a database unread is one that is read here,
+// by its own source, so that none it says is taken for a fault of another kind.
+func TestEveryStepCyfrdNamesIsRead(t *testing.T) {
+	arca := func(name string) string { return string(repoFile(t, "crates/arca/src/"+name)) }
+	if !strings.Contains(arca("error.rs"), `Self::Corrupt { statement } => write!(f, "{statement} read what no release wrote")`) {
+		t.Error("cyfrd says it otherwise now")
+	}
+	named := map[string]bool{}
+	for _, name := range []string{"open.rs", "aside.rs"} {
+		source, _, _ := strings.Cut(arca(name), "\nmod tests {")
+		for _, found := range regexp.MustCompile(`(?:stopped|corrupt)\("(\w+)"\)|statement: "(\w+)"`).FindAllStringSubmatch(source, -1) {
+			named[found[1]+found[2]] = true
+		}
+	}
+	_, tables, _ := strings.Cut(arca("schema.rs"), "const ARCA_TABLES: &[&str] = &[")
+	tables, _, _ = strings.Cut(tables, "];")
+	for _, found := range regexp.MustCompile(`"(\w+)"`).FindAllStringSubmatch(tables, -1) {
+		named[found[1]] = true
+	}
+	if len(named) < 10 || !named["integrity_check"] || !named["outbox"] {
+		t.Fatalf("the steps read of the source are %v", named)
+	}
+	for step := range named {
+		if !SaysUnread(step + " read what no release wrote") {
+			t.Errorf("cyfrd may name %q, which is not read", step)
+		}
+	}
+	for _, step := range unreadSteps {
+		if !named[step] {
+			t.Errorf("cyfrd names no %q", step)
+		}
+	}
+}
+
+// What is near such a sentence is none: a part of it, another's word that ends as
+// one of its, and one with anything before or after it.
+func TestOnlyAWholeSentenceSaysUnread(t *testing.T) {
+	for _, said := range []string{"read what no release wrote", "misread what no release wrote", "reopen read what no release wrote", "step read what no release wrote",
+		unread + ")", unread + ".", unread + "\n", " " + unread, "/srv/cyfr/home/home.db: " + unread, unread + ": and more", "Open read what no release wrote", ""} {
+		if SaysUnread(said) {
+			t.Errorf("%q is taken for it", said)
+		}
+	}
+	for text, tells := range map[string]bool{"(cyfrd: " + unread + "), so": true, "status 70: " + unread + ").": true, DatabaseUnread + ".": true, "misread what no release wrote": false, "reopen read what no release wrote": false, "read what no release wrote": false} {
+		if TellsUnread(text) != tells {
+			t.Errorf("%q tells of it: %v, want %v", text, !tells, tells)
+		}
+	}
+}
+
 // A home that ends with the same fault each time Docker starts it opens no
 // more the fourth time, and the wait for it ends there. One whose database does
 // not read is stopped. One that ends otherwise each time, or that was looked at
 // twice after one end, is waited for.
 func TestAHomeThatEndsAlikeEachTimeIsNotWaitedFor(t *testing.T) {
-	const unread = "/home/cyfr/home.db: open read what no release wrote"
 	for _, c := range []struct {
 		name    string
 		said    func(start int) string
@@ -541,7 +593,7 @@ func TestAFaultIsReadFromItsOwnRun(t *testing.T) {
 			}
 			return &fakeAnswer{Stdout: fmt.Sprintf(`{"Status":"restarting","ExitCode":70,"StartedAt":"2026-12-28T00:00:%d1Z","FinishedAt":"2026-12-28T00:00:%d2Z"}`, looks, looks)}
 		case call.Args[0] == "logs":
-			lines := map[string]string{"2026-12-28T00:00:115Z": UnreadWords, "2026-12-28T00:00:215Z": UnreadWords, "2026-12-28T00:00:315Z": "the disk is full", "2026-12-28T00:00:415Z": UnreadWords}
+			lines := map[string]string{"2026-12-28T00:00:115Z": unread, "2026-12-28T00:00:215Z": unread, "2026-12-28T00:00:315Z": "the disk is full", "2026-12-28T00:00:415Z": unread}
 			at := func(flag string) string { return call.Args[slices.Index(call.Args, flag)+1] }
 			said := ""
 			for _, when := range slices.Sorted(maps.Keys(lines)) {
@@ -564,7 +616,7 @@ func TestAStopThatFailsIsSaid(t *testing.T) {
 		exit int
 		says string
 	}{
-		"a damaged database": {70, DatabaseUnread + " (cyfrd: " + UnreadWords + "), and could not be stopped (docker stop failed"},
+		"a damaged database": {70, DatabaseUnread + " (cyfrd: " + unread + "), and could not be stopped (docker stop failed"},
 		"a home refused":     {78, "cyfrd refused to open this CYFR, and could not be stopped (docker stop failed"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -576,7 +628,7 @@ func TestAStopThatFailsIsSaid(t *testing.T) {
 					looks++
 					return &fakeAnswer{Stdout: fmt.Sprintf(`{"Status":"restarting","ExitCode":%d,"FinishedAt":"end-%d"}`, c.exit, looks)}
 				case "logs":
-					return &fakeAnswer{Stderr: "cyfrd: " + UnreadWords + "\n"}
+					return &fakeAnswer{Stderr: "cyfrd: " + unread + "\n"}
 				case "stop":
 					return &fakeAnswer{Stderr: "permission denied\n", Code: 1}
 				}
@@ -602,7 +654,7 @@ func TestOneEndOfAHomeIsCountedOnce(t *testing.T) {
 			looks++
 			return &fakeAnswer{Stdout: `{"Status":"restarting","ExitCode":70,"FinishedAt":"2026-12-28T00:00:01Z"}`}
 		case call.Args[0] == "logs":
-			return &fakeAnswer{Stderr: "cyfrd: " + UnreadWords + "\n"}
+			return &fakeAnswer{Stderr: "cyfrd: " + unread + "\n"}
 		}
 		return nil
 	}

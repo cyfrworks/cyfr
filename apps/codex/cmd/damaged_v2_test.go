@@ -22,7 +22,7 @@ import (
 
 const (
 	// unreadSaid is how cyfrd ends on a database that does not read.
-	unreadSaid = "/srv/cyfr/home/home.db: open read what no release wrote"
+	unreadSaid = "open read what no release wrote"
 	testCheck  = "admin check --description /srv/cyfr/home/home.json"
 )
 
@@ -105,6 +105,24 @@ func TestARestoreOverADamagedDatabaseSetsItAside(t *testing.T) {
 	}
 }
 
+// A database that opens and is damaged further in is one as well: cyfrd names the
+// step that found it. Where it still says that nobody has it, no word is asked.
+func TestARestoreOverADatabaseDamagedFurtherIn(t *testing.T) {
+	for _, step := range []string{"integrity_check", "leases", "server_meta", "migrations"} {
+		r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+		r.damage()
+		r.answer("check.err", "cyfrd: "+step+" read what no release wrote\n")
+		r.answer("eval.err", "")
+		r.answer("eval.exit", "0")
+		r.answer("eval.out", `CYFR_LIVE_SLOTS={"release":"0.8.0","slots":[]}`+"\n")
+		askWith(t, false, strings.NewReader(""))
+		out, err := r.restore(true)
+		if err != nil || len(r.asides()) != 1 || read(t, databaseAt) != sqliteBytes {
+			t.Errorf("%s: cyfr restore answered %v, and set aside %v\n%s", step, err, r.asides(), out)
+		}
+	}
+}
+
 // Without that, a damaged database is left where it is, with the snapshot and
 // .env as they were, and no advice to start CYFR on it.
 func TestARestoreOverADamagedDatabaseWaitsForAWord(t *testing.T) {
@@ -170,6 +188,22 @@ func TestForceGivesWayToNothingElse(t *testing.T) {
 			r.answer("check.err", "cyfrd: the description: folder is another user's, or is not shut to every other\n")
 			r.answer("check.exit", "78")
 		}, "cyfrd ended with status 78: the description: folder is another user's"},
+		"another schema's words, and more": {func(r *restoreScenario) {
+			r.answer("check.err", "cyfrd: this release does not know sanctum's migration 0042 unrecognized diagnostic)\n")
+			r.answer("check.exit", "78")
+		}, "cyfrd ended with status 78: this release does not know sanctum's migration 0042 unrecognized diagnostic)"},
+		"another schema's words, cut short": {func(r *restoreScenario) {
+			r.answer("check.err", "cyfrd: the home had another sanctum migration 0041\n")
+			r.answer("check.exit", "78")
+		}, "cyfrd ended with status 78"},
+		"a damaged database's words, cut short": {func(r *restoreScenario) {
+			r.answer("check.err", "cyfrd: read what no release wrote\n")
+			r.answer("check.exit", "70")
+		}, "cyfrd ended with status 70: read what no release wrote"},
+		"words that end as a damaged one's": {func(r *restoreScenario) {
+			r.answer("check.err", "cyfrd: misread what no release wrote\n")
+			r.answer("check.exit", "70")
+		}, "cyfrd ended with status 70: misread what no release wrote"},
 		"cyfrd ends as nothing here knows": {func(r *restoreScenario) { r.answer("check.exit", "137") },
 			"cyfrd ended with status 137: it said nothing"},
 		"its holders do not read, and it does": {func(r *restoreScenario) {
@@ -215,7 +249,7 @@ func TestARestoreCutShortGoesOnOverADamagedDatabase(t *testing.T) {
 // The home a restore of another schema's database replaces is one as any other:
 // a release that failed after it had changed it is restored over with no word.
 func TestARestoreOverAnotherSchemasDatabase(t *testing.T) {
-	for _, said := range []string{"this release does not know sanctum's migration 0042_more", "the home had another sanctum migration 0041_same than this release has"} {
+	for _, said := range []string{"this release does not know sanctum's migration 0042", "the home had another sanctum migration 0041 than this release has"} {
 		r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 		r.edit(databaseAt, migratedDatabase)
 		r.answer("check.err", "cyfrd: "+said+"\n")

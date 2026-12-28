@@ -41,9 +41,7 @@ const homeCheckTimeout = time.Hour
 
 // unreadIn is whether err is of a database that does not read, as cyfrd says it
 // or a start does.
-func unreadIn(err error) bool {
-	return strings.Contains(err.Error(), access.UnreadWords) || strings.Contains(err.Error(), access.DatabaseUnread)
-}
+func unreadIn(err error) bool { return access.TellsUnread(err.Error()) }
 
 // askHome asks cyfrd what offline, in a container that ends with the call, and
 // answers the status it ended with and what it ended with last. Its error is a
@@ -71,7 +69,7 @@ func (u *updater) askHome(ctx context.Context, what string) (status int, said st
 // otherSchema is how cyfrd refuses a database that a release of another schema
 // had last, which it says once it has found the home nobody's else: one that a
 // restore after an update that failed replaces.
-var otherSchema = regexp.MustCompile(`^this release does not know .+'s migration |^the home had another .+ migration .+ than this release has$`)
+var otherSchema = regexp.MustCompile(`^(this release does not know [a-z_]+'s migration \d{4,}|the home had another [a-z_]+ migration \d{4,} than this release has)$`)
 
 // noHome is how cyfrd refuses a database that holds nothing, an empty file among
 // them, and leftHalf how it refuses a home whose files are not all there, or not

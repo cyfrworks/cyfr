@@ -114,6 +114,25 @@ func TestWhatIsNoPathOrPortIsRedacted(t *testing.T) {
 	}
 }
 
+// A path that another setting is put into ($) says that setting: it is redacted,
+// whether .env has it or the shell cyfr runs in.
+func TestAPathMadeOfAnotherSettingIsRedacted(t *testing.T) {
+	t.Setenv("ACCESS_REDACT_FROM_ENV", "from-the-shell")
+	for _, env := range []string{
+		"KEY=a-runtime-key\nCYFR_CERTIFICATE_ROOTS=certs/${KEY}/roots.pem\n",
+		"CYFR_CERTIFICATE_ROOTS=certs/${ACCESS_REDACT_FROM_ENV}/roots.pem\n",
+		"CYFR_CERTIFICATE_ROOTS=certs/$ACCESS_REDACT_FROM_ENV/roots.pem\n",
+	} {
+		read, err := EnvValues([]byte(env))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if named := read["CYFR_CERTIFICATE_ROOTS"]; !strings.HasSuffix(named, "/roots.pem") || redactorFor([]byte(env), nil).text(named) != redactedText {
+			t.Errorf("%q is said as %q", named, redactorFor([]byte(env), nil).text(named))
+		}
+	}
+}
+
 // A refusal keeps its code, its payload's keys and the values a variant
 // fixes, so it renders the same sentence with its slots redacted; a boot
 // refusal keeps the names and modes its sentence reads.

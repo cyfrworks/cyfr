@@ -84,7 +84,8 @@ var engineWords = slices.Concat([]string{cyfrService, serveService, BrowserNone,
 // file is or which port is opened, each with whether a value is one: such a
 // value keeps nothing secret, and a sentence about a file that is not there, or
 // a port that is taken, names it. Any other value there is anyone's guess, a key
-// on the wrong line among them, and is redacted as every setting's is.
+// on the wrong line or one that another setting puts in it ($) among them, and is
+// redacted as every setting's is.
 var plainSettings = map[string]func(value string) bool{
 	"CYFR_CERTIFICATE_ROOTS": func(v string) bool {
 		return plainPath(v) && (fromRoot.MatchString(v) || certificatesName.MatchString(v))
@@ -153,7 +154,7 @@ func redactorFor(data []byte, names []string) *redactor {
 	d, _ := parseDotenv(data, composeEnv)
 	for _, st := range stmts {
 		if plain := plainSettings[st.key]; plain != nil {
-			if v, ok := st.evaluated(d); ok && (strings.TrimSpace(v) == "" || plain(strings.TrimSpace(v))) {
+			if v, ok := st.evaluated(d); ok && !strings.Contains(st.raw, "$") && (strings.TrimSpace(v) == "" || plain(strings.TrimSpace(v))) {
 				continue
 			}
 		}
