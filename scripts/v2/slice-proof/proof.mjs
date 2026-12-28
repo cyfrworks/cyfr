@@ -202,6 +202,34 @@ async function askFor(text, tool) {
   return JSON.parse(came.output);
 }
 
+/** Clicks an application button with the user activation that lets it move focus. */
+async function clickAppButton(selector, label) {
+  const button = await page.call(APP, (selector, label) => {
+    const found = [...document.querySelectorAll(selector)].find((made) => made.textContent.trim() === label);
+    if (!found) return null;
+    const { left, top, width, height } = found.getBoundingClientRect();
+    const x = left + width / 2;
+    const y = top + height / 2;
+    const visible = width > 0 && height > 0 && found.checkVisibility({ opacityProperty: true }) && found.contains(document.elementFromPoint(x, y));
+    return { x, y, visible };
+  }, selector, label);
+  assert.ok(button, `the ${label} button is present`);
+  assert.ok(button.visible, `the ${label} button is visible`);
+
+  const point = await page.call(KERNEL, ({ x, y }) => {
+    const frame = document.querySelector('iframe[src^="/_app/"]');
+    if (!frame) return null;
+    const { left, top } = frame.getBoundingClientRect();
+    const at = { x: left + frame.clientLeft + x, y: top + frame.clientTop + y };
+    return document.elementFromPoint(at.x, at.y) === frame ? at : null;
+  }, button);
+  assert.ok(point, `the ${label} button is visible through the Prism frame`);
+
+  const input = { ...point, button: "left", clickCount: 1 };
+  await page.devtools("Input.dispatchMouseEvent", { type: "mousePressed", ...input });
+  await page.devtools("Input.dispatchMouseEvent", { type: "mouseReleased", ...input });
+}
+
 /** Opens the thread's canvas and reads the form and who used it last. */
 async function meetingForm(title) {
   await page.call(APP, click, ".tabs button", "On the canvas");
@@ -390,10 +418,10 @@ try {
   assert.deepEqual(needs.map(([tool]) => [tool, offered[tool]?.required]), needs);
   const { added } = await askFor(`Keep a note: ${NOTE}`, "note-add");
   assert.equal(typeof added.note, "string");
-  await page.call(APP, click, ".rail button", "Settings");
-  await page.call(APP, click, ".sections button", "Your Aqua");
+  await clickAppButton(".rail button", "Settings");
+  await clickAppButton(".sections button", "Your Aqua");
   await page.waitFor(APP, "the note among the person's own", (note) => [...document.querySelectorAll(".row")].some((row) => row.textContent.includes(note) && row.textContent.includes("your Aqua")), NOTE);
-  await page.call(APP, click, ".rail button", "Threads");
+  await clickAppButton(".rail button", "Threads");
   assert.deepEqual(outcome(await ended(await ask(SAID))), answered(`You said: ${SAID}`));
   step("the model is told what each tool takes, by a schema it calls it by; it keeps a note, which is among its person's own");
 
