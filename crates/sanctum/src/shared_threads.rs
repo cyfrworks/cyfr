@@ -232,6 +232,16 @@ impl SharedThreads {
         judge.how(&rows, seat.thread(), seat.person())
     }
 
+    /// Whether whoever has `seat` has their Aqua hear what is said there by
+    /// itself. What they ask it beside the thread it is told all the same.
+    pub fn aqua_listens<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        seat: &SeatCheck<'x>,
+    ) -> Result<bool, Refusal> {
+        Ok(self.sitting(tx, seat)?.aqua_listens)
+    }
+
     /// What `person`, who sits in `thread`, knows it by: its title, or of two
     /// people's the other one.
     pub fn title<'x>(
@@ -488,7 +498,9 @@ fn give(
     rows.add_seat(&SeatRow {
         thread: row.id,
         person,
-        aqua_listens: true,
+        // What others say there is told to nobody's Aqua, and to whatever it
+        // thinks with, before its person says so.
+        aqua_listens: false,
         archived: false,
         seated_at: tx.now().0,
         since: row.rev,

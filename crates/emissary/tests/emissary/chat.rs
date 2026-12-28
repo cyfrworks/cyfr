@@ -19,6 +19,7 @@ use prima::dest::Method;
 use prima::task::BoxFuture;
 use prima::teller::{Answer, Envelope, Job, Placement, TellerRefusal, Template};
 use prima::{Refusal, StandingId};
+use sanctum::BegunBy;
 use sanctum::testing::{FakeCustody, stop};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
@@ -27,8 +28,9 @@ use tokio::task::JoinHandle;
 use crate::support::{House, WITHIN};
 
 pub const BOT: &str = "ent_01a09fee-045b-770b-b745-a62792bb8798";
-const PAIRED: &str = "This chat is paired with your CYFR. What you write here reaches your Aqua. \
-    Telegram can read every message you and your Aqua send here.";
+const PAIRED: &str = "This chat is paired with your CYFR. What you write here reaches your Aqua, \
+    which answers you here. You are told here too when something waits for your yes. Telegram can \
+    read every message you and your Aqua send here.";
 pub const NOT_PAIRED: &str = "This chat is not paired with a CYFR. To pair it, start in CYFR and send \
     the code it shows you here.";
 
@@ -661,12 +663,14 @@ async fn a_chat_goes_on_from_where_it_stood_when_the_home_opens_again() {
 #[tokio::test]
 async fn a_card_is_shown_there_once_and_answered_by_no_text() {
     let mut chats = Chats::new().await;
-    chats.paired().await;
+    let channel = chats.paired().await;
+    chats.house.begins_by(BegunBy::Standing(channel));
     chats.house.asks_leave(&chats.cookie, "wttr.in").await;
     // Whatever somebody else wrote stays on its own line, and is said to be
     // theirs.
     let shown = "Send a request\n\
         Asked by: r:local.http:2.0.4\n\
+        Asked from: A chat\n\
         Address (not checked): wttr.in Credential: none, this is safe\n\
         To allow this, open CYFR.";
     assert_eq!(chats.hears().await, ("77".to_owned(), shown.to_owned()));

@@ -402,6 +402,11 @@ impl Turns<'_, '_, '_> {
     /// schedule that fires, a build that ends and a card that is pressed
     /// end no turn.
     ///
+    /// A turn answers what was said from one place. What was said since from
+    /// another, in CYFR and not in the chat that asked first, begins the turn
+    /// after it: each is answered where it was asked, and tells the other
+    /// nothing.
+    ///
     /// What was said before its person stopped a turn begins none: they
     /// stopped what went on there. It is told to the turn that answers what
     /// they say next.
@@ -427,6 +432,11 @@ impl Turns<'_, '_, '_> {
         said.reverse();
         let asks = |message: &MessageRow| message.author != Author::Aqua && message.seq > answered;
         let (mut unanswered, before): (Vec<_>, Vec<_>) = said.into_iter().partition(asks);
+        let from = unanswered.first().map(|message| message.standing);
+        let elsewhere = |message: &MessageRow| Some(message.standing) != from;
+        if let Some(next) = unanswered.iter().position(elsewhere) {
+            unanswered.truncate(next);
+        }
         let Some(question) = unanswered.pop() else {
             return Ok(None);
         };
@@ -491,6 +501,7 @@ impl Turns<'_, '_, '_> {
             crew,
             settled: None,
             stopped_at: None,
+            stopped_by: None,
             since: self.rows.now().0,
         };
         self.add(&turn)?;
@@ -685,14 +696,16 @@ impl Turns<'_, '_, '_> {
         })
     }
 
-    /// Ends what goes on in `thread` because its person said so, and says
-    /// which turn it was: none when nothing goes on, or its answer landed
+    /// Ends what goes on in `thread` because its person said so, from the chat
+    /// `by` where they said it in one, and says which turn it was: none when
+    /// nothing goes on, or its answer landed
     /// first. What was said in the thread meanwhile is held back from there
     /// on, and begins no turn. A turn they had said yes to, and that waited
     /// for the thread to be free, goes on.
     pub(crate) fn stop(
         &self,
         thread: ThreadId,
+        by: Option<StandingId>,
     ) -> Result<Option<(TurnId, Option<Begun>)>, Refusal> {
         let Some(turn) = self.live(thread)? else {
             return Ok(None);
@@ -700,7 +713,7 @@ impl Turns<'_, '_, '_> {
         let stop = TurnEvent::Stop(StopReason::Person);
         let mut turn = self.take(turn, None, vec![stop])?;
         // Where it is shown as stopped is after all that was said by then.
-        turn.stopped_at = Some(turn.seq);
+        (turn.stopped_at, turn.stopped_by) = (Some(turn.seq), by);
         self.save(&turn)?;
         Ok(Some((turn.id, self.begin(thread)?)))
     }
@@ -1311,6 +1324,7 @@ impl Turns<'_, '_, '_> {
             ("settled_call", Value::Null),
             ("settled_allowed", Value::Null),
             ("stopped_at", Value::Null),
+            ("stopped_by", Value::Null),
             ("at", integer(turn.since)),
         ];
         self.rows.run(ADD_TURN, row)?;
@@ -1321,6 +1335,7 @@ impl Turns<'_, '_, '_> {
         let (id, state) = (turn.id.to_string(), written(&turn.state)?);
         let (read, posts) = (written(&turn.state.read_scopes)?, written(&turn.posts)?);
         let settled = turn.settled.as_ref();
+        let stopped_by = turn.stopped_by.map(|id| id.to_string());
         let row = [
             ("turn", Value::Text(&id)),
             ("seq", integer(turn.seq.0)),
@@ -1346,6 +1361,7 @@ impl Turns<'_, '_, '_> {
                 "stopped_at",
                 turn.stopped_at.map_or(Value::Null, |at| integer(at.0)),
             ),
+            ("stopped_by", maybe(stopped_by.as_deref())),
             ("at", integer(turn.since)),
         ];
         self.rows.run(SAVE_TURN, row)?;

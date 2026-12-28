@@ -46,10 +46,11 @@ use sanctum::testing::{
     self, Account, AllowGate, Directory, FakeCustody, LiveGate, Parts, Rights, alice, bob,
 };
 use sanctum::{
-    Admitted, Attach, Caller, Dispatch, EntryFacts, Event, Execution, ExecutionFences, FRAMES,
-    Foundation, FrameBinding, FrameFacts, Freshness, Gate, Handlers, NewFrame, Outcome, Paired,
-    Place, RawCall, RawSubject, Repeat, RunClaim, Sanctum, Session, SessionToken, SignInAnswer,
-    Source, Subscribe, Subscription, ToolFacts, ToolProxy, TurnClaim, Writer, Written,
+    Admitted, Attach, BegunBy, Caller, Dispatch, EntryFacts, Event, Execution, ExecutionFences,
+    FRAMES, Foundation, FrameBinding, FrameFacts, Freshness, Gate, Handlers, NewFrame, Outcome,
+    Paired, Place, RawCall, RawSubject, Repeat, RunClaim, Sanctum, Session, SessionToken,
+    SignInAnswer, Source, Subscribe, Subscription, ToolFacts, ToolProxy, TurnClaim, Writer,
+    Written,
 };
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -361,6 +362,8 @@ struct Open {
     turns: Arc<Mutex<BTreeSet<(TurnId, u64)>>>,
     /// Where each turn of a test that says so may act.
     places: Arc<Mutex<BTreeMap<TurnId, Place>>>,
+    /// What began whatever asks from here on, where a test says.
+    begun_by: Arc<Mutex<Option<BegunBy>>>,
 }
 
 impl ExecutionFences for Open {
@@ -385,6 +388,14 @@ impl ExecutionFences for Open {
             Execution::Turn { turn, .. } => self.places.lock().unwrap().get(&turn).copied(),
         };
         Ok(place.filter(|_| self.holds(rows, execution) == Ok(true)))
+    }
+
+    fn begun_by(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        _execution: Execution,
+    ) -> Result<Option<BegunBy>, Refusal> {
+        Ok(*self.begun_by.lock().unwrap())
     }
 }
 
@@ -831,6 +842,11 @@ impl Home {
     /// What is decided of `line`, in a transaction of its own.
     /// Asks about `line`, for the attempt or the step that asks it: its
     /// owner holds that open from here on, as it does while one is at work.
+    /// Whatever asks from here on was begun by `by`, or by nobody knows what.
+    fn begins_by(&self, by: impl Into<Option<BegunBy>>) {
+        *self.open.begun_by.lock().unwrap() = by.into();
+    }
+
     async fn checks(&self, line: Line) -> Checked {
         let fence = line.fence.get();
         match line.by {
@@ -1443,8 +1459,14 @@ async fn a_credential_is_stored_once_its_person_signed_for_it() {
         .iter()
         .map(|fact| (fact.label.as_str(), fact.value.as_str()))
         .collect();
-    assert!(facts.contains(&("Name", "OpenAI")), "{facts:?}");
-    assert!(facts.contains(&("On", KEY)), "{facts:?}");
+    // It is known by its name before its id, and the digest nobody reads is
+    // the last of it.
+    let at = |label| facts.iter().position(|fact| fact.0 == label);
+    let on = format!("OpenAI ({KEY})");
+    assert_eq!(facts[at("Name").unwrap()].1, "OpenAI");
+    assert_eq!(facts[at("On").unwrap()].1, on);
+    assert!(at("Name") < at("On"), "{facts:?}");
+    assert_eq!(at("Bound as"), Some(facts.len() - 1), "{facts:?}");
     let request = testing::request(raised.signing.as_deref().unwrap());
     assert_eq!(request.audience.as_str(), ORIGIN);
     assert_eq!(request.return_to.as_str(), "https://home.example/login");

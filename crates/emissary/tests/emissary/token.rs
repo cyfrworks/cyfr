@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use prima::testkit::contracts_json;
 use prima::{CardId, Ingress, OpName, RestoreId, StandingId};
+use sanctum::BegunBy;
 use sanctum::cards::{LineKind, StorageAction};
 use sanctum::testing::{archive, beneath, deny, follow_all, suspend_all};
 use serde_json::{Value, json};
@@ -186,6 +187,7 @@ async fn whether_a_chat_may_allow_something_once_is_its_persons_to_say() {
     let house = House::new();
     let cookie = house.alice().await;
     let (channel, token) = house.chat(&cookie).await;
+    house.begins_by(BegunBy::Standing(channel));
     let mut kernel = carries(&house, &token).await;
     let mut allows = async |allow_once: bool, host: &str| {
         let args = json!({ "channel": channel, "allow_once": allow_once });
@@ -216,6 +218,7 @@ async fn what_is_asked_each_time_is_allowed_by_no_chat_and_denied_by_any() {
     let may = json!({ "channel": channel, "allow_once": true });
     let kept = house.calls(&cookie, "channel.update", &may).await;
     assert_eq!(kept.json()["updated"]["allow_once"], true);
+    house.begins_by(BegunBy::Standing(channel));
     let mut chat = carries(&house, &token).await;
     let mut person = Kernel::ready(&house, &cookie).await;
     let operation = |name: &'static str, on: &str| LineKind::Operation {

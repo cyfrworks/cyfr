@@ -100,8 +100,8 @@ pub use people::{
     ATHANOR_MADE, AthanorMade, Challenge, Freshness, NewSession, People, SessionToken, SignInAnswer,
 };
 pub use ports::{
-    ACCOUNT_UNKNOWN, Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts,
-    Handlers, Logged, Place, Ports, Subscribe, ToolFacts, ToolProxy,
+    ACCOUNT_UNKNOWN, BegunBy, Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences,
+    FrameFacts, Handlers, Logged, Place, Ports, Subscribe, ToolFacts, ToolProxy,
 };
 pub use prima::GateRejection;
 pub use prima::flow::Widening;

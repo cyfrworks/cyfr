@@ -20,7 +20,7 @@ use serde_json::value::RawValue;
 use tokio::time::{Duration, timeout};
 
 use crate::authority::{self, Card};
-use crate::cards::{Also, Arguments, preview, unshowable};
+use crate::cards::{Also, Arguments, Called, preview, unshowable};
 use crate::deck::{
     self, CARD_SETTLED, CARDS, CardSettled, Drawn, NO_SESSION, SIGN_MS, Shown, ShownFact, Signing,
 };
@@ -105,6 +105,7 @@ struct Asked<'a> {
     athanor: &'a AthanorRow,
     whose: Found,
     args: &'a RawValue,
+    called: &'a Called,
     drawn: Drawn,
 }
 
@@ -241,9 +242,11 @@ fn ask(
     let athanor = rows.athanor(frame.athanor)?.ok_or(NO_FRAME)?;
     // Whoever is asked still stands, as the frame's person does.
     let whose = core.judge.whose(&rows, athanor.person, None)?;
+    let called = &crate::handlers::called(&rows, frame.athanor, decl, shown)?;
     let asked = Asked {
         decl,
         whose,
+        called,
         frame: &frame,
         session: &held,
         athanor: &athanor,
@@ -312,7 +315,14 @@ impl Asked<'_> {
             return Err(too_long());
         }
         let name = self.athanor.name.clone();
-        let shown = preview(self.home()?, name, self.decl, asked, Vec::new());
+        let shown = preview(
+            self.home()?,
+            name,
+            self.decl,
+            asked,
+            self.called,
+            Vec::new(),
+        );
         let shown = shown.map_err(|why| unshowable(&why))?;
         let app = self.app();
         let mut facts = vec![ShownFact {
@@ -356,8 +366,8 @@ impl Asked<'_> {
         let mut also = vec![self.app()];
         also.extend(crate::handlers::shown_too(core, &self.whose, decl, asked)?);
         let name = self.athanor.name.clone();
-        let preview =
-            preview(home.clone(), name, decl, asked, also).map_err(|why| unshowable(&why))?;
+        let preview = preview(home.clone(), name, decl, asked, self.called, also)
+            .map_err(|why| unshowable(&why))?;
         let mut row = self.row(CardKind::Fresh, decl.name.to_string(), String::new(), now);
         let signing = Signing {
             card: row.id,

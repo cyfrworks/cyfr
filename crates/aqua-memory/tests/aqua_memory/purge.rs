@@ -89,9 +89,11 @@ impl Rows {
                     meaning,
                     limit: 50,
                 };
-                let worded = Memory::recall(&tx.athanor(own), seated, &query("milk", None))?;
+                let worded =
+                    Memory::recall(&tx.athanor(own), seated, |_| true, &query("milk", None))?;
                 let meaning = Meaning::new("words-alike", &[1.0]);
-                let meant = Memory::recall(&tx.athanor(own), seated, &query("", meaning))?;
+                let meant =
+                    Memory::recall(&tx.athanor(own), seated, |_| true, &query("", meaning))?;
                 assert_eq!(worded.len(), meant.len());
                 Ok::<_, Refusal>(worded.len())
             };

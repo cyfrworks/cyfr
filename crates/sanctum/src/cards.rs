@@ -504,6 +504,10 @@ impl<'a> Arguments<'a> {
     }
 }
 
+/// What the things a call names by their id are called to their person, by the
+/// argument each is named in.
+pub(crate) type Called = BTreeMap<&'static str, String>;
+
 /// Something a card shows of a change that no argument of the call spells:
 /// what its owner makes of them.
 pub(crate) struct Also {
@@ -515,19 +519,28 @@ pub(crate) struct Also {
 /// What its person is shown of a call of `decl` before they sign for it: the
 /// resource it is on, every argument the catalog gives a label, and what its
 /// owner shows `also`, with nothing left out and nothing said of the others.
-/// An argument that holds others is shown as each of them.
+/// An argument that holds others is shown as each of them, and the id of what
+/// is `called` something after its name.
 pub(crate) fn preview(
     home: Home,
     athanor: String,
     decl: &OpDecl,
     asked: Arguments<'_>,
+    called: &Called,
     also: Vec<Also>,
 ) -> Result<Preview, Unconfirmable> {
     let mut details = BTreeMap::new();
     let mut labels = Vec::new();
+    let named = |arg: &str| {
+        let (value, name) = (asked.get(arg)?, called.get(arg));
+        Some(match name {
+            Some(name) => Value::Text(format!("{name} ({})", said(value)?)),
+            None => value.clone(),
+        })
+    };
     for (name, label) in decl.labels {
-        if let Some(value) = asked.get(name) {
-            show(name, label, value, &mut details, &mut labels);
+        if let Some(value) = named(name) {
+            show(name, label, &value, &mut details, &mut labels);
         }
     }
     for Also { name, label, value } in also {
@@ -539,7 +552,10 @@ pub(crate) fn preview(
         home,
         athanor,
         operation: decl.name.clone(),
-        resource: resource.and_then(|of| asked.get(of.arg)).and_then(said),
+        resource: resource
+            .and_then(|of| named(of.arg))
+            .as_ref()
+            .and_then(said),
         details,
         labels,
         known: false,

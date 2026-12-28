@@ -5,6 +5,10 @@
 
 #[path = "canvases.rs"]
 mod canvases;
+#[path = "whom.rs"]
+mod whom;
+#[path = "world.rs"]
+mod world;
 
 use std::collections::BTreeSet;
 

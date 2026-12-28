@@ -13,9 +13,10 @@ use prima::chat::{Need, Platform};
 use prima::digest::Digest;
 use prima::task::{BoxFuture, Tasks};
 use prima::{
-    Catalog, Class, EntryRef, OpName, Reason, Refusal, ScopeSet, Seq, SharedThreadId, StreamName,
-    ThreadId, ThreadRef,
+    Catalog, Class, EntryRef, OpName, Reason, Refusal, ScopeSet, Seq, SharedThreadId, StandingId,
+    StreamName, ThreadId, ThreadRef,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::custody::Custody;
 use crate::gate::{Caller, Execution, Outcome, RawCall, RawSubject, Subscription};
@@ -77,6 +78,35 @@ pub trait ExecutionFences: Send + Sync {
         _execution: Execution,
     ) -> Result<Option<Place>, Refusal> {
         Ok(None)
+    }
+
+    /// What began `execution`, while `rows` hold it open as `holds` says.
+    /// None for one they do not, and of an owner that does not say: no chat
+    /// is told more of it than that it waits.
+    fn begun_by(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        _execution: Execution,
+    ) -> Result<Option<BegunBy>, Refusal> {
+        Ok(None)
+    }
+}
+
+/// What an attempt of a run or a turn was begun by, and with it whatever that
+/// began in turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BegunBy {
+    /// Its person, in CYFR itself.
+    Person,
+    /// What acts for them when they are not there: a chat they wrote in, a
+    /// schedule, a webhook or a feed.
+    Standing(StandingId),
+}
+
+impl From<Option<StandingId>> for BegunBy {
+    fn from(standing: Option<StandingId>) -> Self {
+        standing.map_or(Self::Person, Self::Standing)
     }
 }
 

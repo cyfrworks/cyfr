@@ -13,8 +13,9 @@ use prima::task::BoxFuture;
 use prima::teller::{Binding, CredentialKind, Held, OauthBinding, Sealed, TellerRefusal};
 use prima::{AthanorId, Class, EntryId, HomeId, OpDecl, Operation, Reason, Refusal, Stage, json};
 
-use crate::cards::{Also, Arguments};
+use crate::cards::{Also, Arguments, Called};
 use crate::custody::refusal;
+use crate::deck::inert;
 use crate::gate::Found;
 use crate::grants::{self, CLIENT_UNSAID};
 use crate::ops::vault::{Entry, EntryKind, EntryState as State, Listed};
@@ -23,7 +24,7 @@ use crate::ops::{
     VaultListAnswer, VaultPut, VaultPutAnswer, VaultPutArgs, VaultRevoke, VaultRevokeAnswer,
     VaultUpdate, VaultUpdateAnswer,
 };
-use crate::rows::{EntryRow, EntryState};
+use crate::rows::{EntryRow, EntryState, Kept};
 use crate::tables::{Rows, RowsMut};
 use crate::vault::{self, NO_ENTRY, VAULT};
 use crate::{Admitted, Core, Repeat, Sanctum, ops, shares};
@@ -216,6 +217,38 @@ async fn narrowed(
     Ok(Some(Held { binding, envelope }))
 }
 
+/// What a call of `decl` names by the id of a credential, each called as its
+/// person calls it: by the name this very call gives it, or the one it has in
+/// `athanor`'s vault.
+pub(crate) fn called(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Kept<Called> {
+    let text = |arg: &str| asked.get(arg).and_then(json::Value::as_text);
+    let on = decl.resource.as_ref().map(|of| of.arg);
+    let mut called = Called::new();
+    for arg in decl.labels.iter().map(|(arg, _)| *arg).chain(on) {
+        let Some(id) = text(arg).and_then(|id| EntryId::parse(id).ok()) else {
+            continue;
+        };
+        let given = text("name").filter(|_| on == Some(arg));
+        let name = match given {
+            Some(given) => Some(given.to_owned()),
+            None => {
+                let held = rows.entry(id)?.filter(|row| row.athanor == athanor);
+                held.map(|row| row.name)
+            }
+        };
+        called.extend(name.map(|name| (arg, inert(&name))));
+    }
+    Ok(called)
+}
+
+/// What a confirmation calls the digest of what a secret is bound to.
+pub(crate) const BINDING: &str = "binding";
+
 /// What a confirmation of `decl` shows beside the arguments it labels: for
 /// a credential, the digest of what its secret is bound to, so that what
 /// its person signs, what they saw and what is kept are one.
@@ -236,7 +269,7 @@ pub(crate) fn shown_too(
     let bound = bound.map_err(|why| why.at(Stage::Fresh))?;
     let digest = bound.digest().map_err(|_| unread())?;
     Ok(vec![Also {
-        name: "binding",
+        name: BINDING,
         label: "Bound as",
         value: digest.to_string(),
     }])

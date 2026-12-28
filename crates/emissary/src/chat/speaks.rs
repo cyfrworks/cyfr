@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What a chat is told: what its person's Aqua says, and which cards wait.
+//! What a chat is told: what its person's Aqua answers it, and which cards
+//! wait. What the Aqua says to anything its person asked elsewhere is in no
+//! stream a chat reads: whoever owns the thread leaves it out.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -37,7 +39,7 @@ enum Author {
 }
 
 /// What a chat is told of `item`: what the Aqua said, and that it was
-/// stopped or could not. What its person wrote they know.
+/// stopped or could not. What its person wrote there they know.
 fn told(item: &RawValue) -> Option<String> {
     match read(item)? {
         Happened::Message {

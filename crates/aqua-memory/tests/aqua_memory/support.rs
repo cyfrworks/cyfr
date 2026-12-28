@@ -18,13 +18,15 @@ use arca::{Lane, StoreError, WriteTx};
 use opus::{Origin, RunEnd, RunState, RunView};
 use prima::task::BoxFuture;
 use prima::{
-    AthanorId, Catalog, Class, EntryRef, GateRejection, MessageId, Operation, PersonId, Refusal,
-    Revision, RunId, ScopeId, ScopeSet, SharedThreadId, ThreadId, ThreadRef, TurnId,
+    AthanorId, Catalog, Class, EntryRef, GateRejection, Generation, MessageId, Operation, PersonId,
+    Refusal, Revision, RunId, ScopeId, ScopeSet, SharedThreadId, ThreadId, ThreadRef, TurnId,
 };
 use sanctum::testing::{
     AllowGate, Fences, Inline, Parts, Rights, athanor_of, numbered, people, person, resident,
 };
-use sanctum::{Admitted, Answered, Caller, RawCall, Sanctum, unrepeatable};
+use sanctum::{
+    Admitted, Answered, Caller, Execution, Place, RawCall, Sanctum, TurnClaim, unrepeatable,
+};
 use serde::de::DeserializeOwned;
 use serde_json::json;
 use serde_json::value::to_raw_value;
@@ -51,8 +53,13 @@ impl Home {
             ..parts()
         };
         let sanctum = Arc::new(gate.sanctum(parts));
+        // Whoever sits in a thread has their Aqua listen there, until a test
+        // has them say otherwise.
         for person in people().seated {
             resident(&sanctum, person).await;
+            for thread in [studio(), pair()] {
+                rights.listens(person, thread, true);
+            }
         }
         Self {
             sanctum,
@@ -119,6 +126,18 @@ impl Home {
         let answered = gate.answer::<O>(caller, raw, first, unrepeatable::<O>);
         let Answered { answer, read } = answered.await?;
         Ok((serde_json::from_str(answer.get()).unwrap(), read))
+    }
+
+    /// A step of a turn of `me`'s, asked beside `beside` or beside no thread.
+    pub(crate) fn turn(&self, turn: TurnId, beside: Option<SharedThreadId>) -> Caller {
+        let fence = Generation::FIRST;
+        let step = Execution::Turn { turn, fence };
+        self.fences.open(me(), step);
+        let ThreadRef::Own(thread) = daily() else {
+            unreachable!("a day's thread is one's own")
+        };
+        self.fences.acts_at(me(), step, Place::new(thread, beside));
+        Caller::Turn(TurnClaim::new(turn, fence, me(), None))
     }
 
     /// What `caller` recalls, and everything it was read from.

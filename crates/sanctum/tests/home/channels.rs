@@ -67,15 +67,18 @@ impl Home {
     /// Alice, with every credential any platform takes.
     async fn with_every_token(&self) -> Caller {
         let me = self.alice().await;
-        for (entry, kind) in [
-            (BOT, CredentialKind::Chat),
-            (OPENER, CredentialKind::Chat),
-            (SIGNER, CredentialKind::Signing),
+        for (entry, name, kind) in [
+            (BOT, "telegram-studio", CredentialKind::Chat),
+            (OPENER, "slack-app", CredentialKind::Chat),
+            (SIGNER, "meta-secret", CredentialKind::Signing),
         ] {
             let sealed = if entry == OPENER {
-                opener(entry, going_to("slack.com", "POST", "/api"))
+                VaultEntry {
+                    name: name.to_owned(),
+                    ..opener(entry, going_to("slack.com", "POST", "/api"))
+                }
             } else {
-                lendable(entry, entry, 1)
+                lendable(name, entry, 1)
             };
             testing::store(&self.sanctum, person_of(&me), kind, sealed).await;
         }
@@ -566,30 +569,41 @@ async fn a_chat_app_the_home_has_no_bridge_to_is_paired_with_nobody() {
     }
 }
 
-/// What its person signs names the app, the bot and what goes with it.
+/// What its person signs names the app, the bot and what goes with it: each
+/// credential by the name they gave it with its id after, and the bot once.
 #[tokio::test]
 async fn a_pairing_is_signed_for_with_everything_it_uses_shown() {
     let home = home();
     let me = home.with_every_token().await;
     for (platform, beside) in [
         (Platform::Telegram, None),
-        (Platform::Slack, Some(("Connects with", OPENER))),
+        (
+            Platform::Slack,
+            Some(("Connects with", format!("slack-app ({OPENER})"))),
+        ),
         (Platform::Discord, None),
-        (Platform::WhatsApp, Some(("Signed with", SIGNER))),
+        (
+            Platform::WhatsApp,
+            Some(("Signed with", format!("meta-secret ({SIGNER})"))),
+        ),
     ] {
         let card = asked(home.pair(&me, raw(pairing(platform))).await);
         let shown = home.card(&me, card).await;
         let sentence = shown.sentence.unwrap();
         let reads = format!("{} can read every message", platform.name());
         assert!(sentence.contains(&reads), "{sentence}");
-        let facts = shown.facts.iter();
-        let facts: BTreeMap<_, _> = facts.map(|it| (&*it.label, &*it.value)).collect();
-        assert_eq!((facts["Bot"], facts["Chat app"]), (BOT, platform.word()));
-        for label in ["Connects with", "Signed with"] {
-            let named = beside.filter(|(it, _)| *it == label);
-            let named = named.map(|(_, entry)| entry);
-            assert_eq!(facts.get(label).copied(), named, "{platform:?}");
-        }
+        let bot = format!("telegram-studio ({BOT})");
+        let mut expected = vec![("Bot", &*bot), ("Chat app", platform.word())];
+        expected.extend(beside.as_ref().map(|(label, named)| (*label, &**named)));
+        expected.sort_unstable();
+        // Nothing else: what the change is on is the bot, which is said.
+        let mut facts: Vec<_> = shown
+            .facts
+            .iter()
+            .map(|it| (&*it.label, &*it.value))
+            .collect();
+        facts.sort_unstable();
+        assert_eq!(facts, expected, "{platform:?}");
     }
 }
 

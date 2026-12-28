@@ -234,12 +234,14 @@ impl Bot {
         }
     }
 
-    /// Tells a chat that it is paired, and who else reads what is said there.
+    /// Tells a chat that it is paired, what is said there from now on, and who
+    /// else reads it.
     fn greets(&self, paired: &Paired) {
         let app = self.voice.bridge.platform().name();
         let said = format!(
-            "This chat is paired with your CYFR. What you write here reaches your Aqua. {app} \
-             can read every message you and your Aqua send here."
+            "This chat is paired with your CYFR. What you write here reaches your Aqua, which \
+             answers you here. You are told here too when something waits for your yes. {app} can \
+             read every message you and your Aqua send here."
         );
         self.voice(paired.channel)
             .replies(paired.chat.clone(), said);

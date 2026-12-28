@@ -7,7 +7,8 @@
 use std::time::Duration;
 
 use prima::chat::{BridgeError, ChatVerdict, Outbound, Press};
-use prima::{CardId, OpName, RestoreId};
+use prima::{CardId, OpName, RestoreId, StandingId};
+use sanctum::BegunBy;
 use sanctum::cards::{LineKind, StorageAction};
 use sanctum::testing::beneath;
 use serde_json::json;
@@ -35,7 +36,7 @@ fn said(body: &str) -> (String, String) {
 
 impl Chats {
     /// Has Alice's chat allow once, or not any more.
-    async fn may_allow(&self, channel: prima::StandingId, may: bool) {
+    async fn may_allow(&self, channel: StandingId, may: bool) {
         let args = json!({ "channel": channel, "allow_once": may });
         let updated = self.house.calls(&self.cookie, "channel.update", &args);
         assert_eq!(updated.await.status, 200);
@@ -75,6 +76,44 @@ async fn a_card_is_denied_by_its_button() {
     assert!(late != "Denied." && !late.is_empty(), "{late}");
 }
 
+/// What waits and was asked for in CYFR, by a schedule or in another chat is
+/// said to wait, and may be denied from here: and nothing is said of what it
+/// is, which may be what its person wrote there. Nor is it allowed from here,
+/// though the chat allows once what it asked for itself.
+#[tokio::test]
+async fn a_card_of_what_was_asked_elsewhere_says_nothing_of_what_it_is() {
+    const PRIVATE: &str = "maple-95.example";
+    let mut chats = Chats::new().await;
+    let channel = chats.paired().await;
+    chats.may_allow(channel, true).await;
+    let own = BegunBy::Standing(channel);
+    let another = BegunBy::Standing(StandingId::mint(1, [9; 10]));
+    for (begun_by, from) in [
+        (BegunBy::Person, "Asked from: CYFR\n"),
+        (another, ""),
+        (own, "Asked from: A chat\n"),
+    ] {
+        chats.house.begins_by(begun_by);
+        let card = chats.house.asks_leave(&chats.cookie, PRIVATE).await;
+        let shown = chats.is_sent().await;
+        assert_eq!(shown.link, Some(format!("{ORIGIN}/#{card}")));
+        if begun_by == own {
+            assert!(shown.body.contains(PRIVATE) && shown.body.contains(from));
+            assert_eq!(offers(&shown), [ChatVerdict::Deny, ChatVerdict::AllowOnce]);
+        } else {
+            let body = format!("Send a request\n{from}To allow this, open CYFR.");
+            assert_eq!(shown.body, body, "{begun_by:?}");
+            assert_eq!(offers(&shown), [ChatVerdict::Deny]);
+            let press = forged(&shown, ChatVerdict::AllowOnce);
+            assert_eq!(chats.presses("77", press).await, Ok(()));
+            assert_ne!(chats.hears().await, said("Allowed once."));
+        }
+        let press = shown.buttons[0].press;
+        assert_eq!(chats.presses("77", press).await, Ok(()));
+        assert_eq!(chats.hears().await, said("Denied."));
+    }
+}
+
 /// A platform that delivers a press twice has it answered once.
 #[tokio::test]
 async fn a_press_that_comes_twice_is_one_answer() {
@@ -98,6 +137,7 @@ async fn a_press_that_comes_twice_is_one_answer() {
 async fn a_chat_allows_once_only_where_its_person_lets_it() {
     let mut chats = Chats::new().await;
     let channel = chats.paired().await;
+    chats.house.begins_by(BegunBy::Standing(channel));
     let first = chats.house.asks_leave(&chats.cookie, "one.example").await;
     let shown = chats.is_sent().await;
     let press = forged(&shown, ChatVerdict::AllowOnce);
@@ -207,6 +247,7 @@ async fn a_button_works_in_the_chat_it_was_shown_in_alone() {
     assert_eq!(chats.writes("78", &code).await, Ok(()));
     assert_eq!(chats.hears().await.0, "78");
     chats.may_allow(first, true).await;
+    chats.house.begins_by(BegunBy::Standing(first));
     let card = chats.house.asks_leave(&chats.cookie, "wttr.in").await;
     let (one, other) = (chats.is_sent().await, chats.is_sent().await);
     let (hers, beside) = if one.chat == "77" {
@@ -329,7 +370,8 @@ async fn a_restore_silences_every_chat_at_once() {
 #[tokio::test]
 async fn what_a_platform_takes_later_is_said_once_its_person_writes() {
     let mut chats = Chats::new().await;
-    chats.paired().await;
+    let channel = chats.paired().await;
+    chats.house.begins_by(BegunBy::Standing(channel));
     assert_eq!(chats.writes("77", "Hi").await, Ok(()));
     let thread = chats.house.thread.clone();
     thread.aqua_says("Hello.");

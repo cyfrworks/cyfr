@@ -4,7 +4,8 @@
 //! A card of Sanctum's as a chat is shown it.
 //!
 //! Sanctum words it, says which verdicts may be given from this very chat
-//! and where its person gives any other. Nothing of that is decided here.
+//! and where its person gives any other, and leaves out what the chat is not
+//! to be told. Nothing of that is decided here.
 
 use prima::chat::{Button, ChatVerdict, Outbound, Press};
 use prima::{CardId, StandingId};

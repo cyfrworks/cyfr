@@ -10,7 +10,7 @@ use arca::{AthanorGrant, AthanorRead, BlobRef, ReadTx};
 use prima::task::BoxFuture;
 use prima::teller::{RequestHead, SendLimits};
 use prima::{Generation, Refusal, RunId, ScopeSet};
-use sanctum::{Attached, ToolFacts, ToolProxy};
+use sanctum::{Attached, BegunBy, ToolFacts, ToolProxy};
 
 pub use crate::builds::BuildClient;
 
@@ -120,6 +120,21 @@ impl Fences {
         }
         let run = crate::rows::run(rows, run)?;
         Ok(run.map(|run| run.read_scopes))
+    }
+
+    /// What began `run`, or whatever asked for it, while `attempt` is the one
+    /// it has open. None for what goes on as an attempt and is no run.
+    pub fn begun_by(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        run: RunId,
+        attempt: Generation,
+    ) -> Result<Option<BegunBy>, Refusal> {
+        if !crate::rows::holds(rows, run, attempt)? {
+            return Ok(None);
+        }
+        let run = crate::rows::run(rows, run)?;
+        Ok(run.map(|run| run.standing.into()))
     }
 }
 

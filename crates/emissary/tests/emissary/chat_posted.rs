@@ -7,6 +7,7 @@
 use prima::chat::{BridgeError, Platform};
 use prima::teller::{Job, MacScheme};
 use prima::{Ingress, StandingId};
+use sanctum::BegunBy;
 use sanctum::testing::{bob, stop};
 use serde_json::json;
 
@@ -351,6 +352,7 @@ async fn a_card_that_did_not_go_out_is_shown_by_the_next_round() {
         assert_eq!(chats.posts(channel, "77 m2 Hi").await.status, 200);
         chats.house.thread.aqua_says("One.");
         assert_eq!(chats.hears().await.1, "One.");
+        chats.house.begins_by(BegunBy::Standing(channel));
         chats.house.asks_leave(&chats.cookie, "out.example").await;
         assert!(chats.hears().await.1.contains("out.example"));
 

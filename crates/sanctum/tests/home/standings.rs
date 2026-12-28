@@ -798,6 +798,7 @@ async fn a_card_is_answered_from_a_chat_as_its_person_had_it() {
         (paired, &by_bridge, &by_token),
         (connected, &by_token, &by_bridge),
     ] {
+        home.begins_by(BegunBy::Standing(channel));
         let card = line().await;
         assert_eq!(offered(chat, card).await, [Verdict::Deny]);
         for verdict in ["allow_once", "allow_always"] {
