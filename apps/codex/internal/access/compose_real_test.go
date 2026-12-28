@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//go:build unix && !cyfr_v2
+//go:build unix
 
 package access
 
@@ -14,14 +14,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
-
-	"gopkg.in/yaml.v3"
 )
 
 // requireCompose skips t, naming why, where `docker compose version`
@@ -36,13 +33,14 @@ func requireCompose(t *testing.T) {
 }
 
 // realHome is a home with the shipped compose file and .env.example's
-// .env, its engine on the real docker.
+// .env, as a first run of this build writes them, its engine on the real
+// docker.
 func realHome(t *testing.T) (*Engine, string) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "home")
 	os.Mkdir(dir, 0o755)
-	writeFile(t, filepath.Join(dir, "docker-compose.yml"), repoFile(t, "docker-compose.yml"))
-	writeFile(t, filepath.Join(dir, ".env"), withLink(repoFile(t, ".env.example")))
+	writeFile(t, filepath.Join(dir, "docker-compose.yml"), shippedStack(t))
+	writeFile(t, filepath.Join(dir, ".env"), shippedEnv(t))
 	e, err := Open(dir, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -50,8 +48,8 @@ func realHome(t *testing.T) (*Engine, string) {
 	return e, dir
 }
 
-// The positive case against real compose: access settings reaching cyfr only
-// through env_file: .env pass, sources and effective values alike.
+// The positive case against real compose: access settings .env alone assigns
+// pass, sources and effective values alike.
 func TestRealComposeCheckStackAcceptsAccessKeysThroughEnvFile(t *testing.T) {
 	requireCompose(t)
 	e, _ := realHome(t)
@@ -60,10 +58,10 @@ func TestRealComposeCheckStackAcceptsAccessKeysThroughEnvFile(t *testing.T) {
 	}
 }
 
-// The negative case: an override that sets CYFR_HOST in cyfr's
-// environment, to the very value .env holds, is refused naming the
-// override. Compose's flattened configuration is the same with and
-// without it, so only the sources show it.
+// The negative case: an override that sets CYFR_HOST in the environment of
+// CYFR's service, to the very value .env holds, is refused naming the
+// override. The effective values are accepted with and without it, so only
+// the sources show it.
 func TestRealComposeCheckStackRefusesAnOverrideSettingAHeadKey(t *testing.T) {
 	requireCompose(t)
 	e, dir := realHome(t)
@@ -75,14 +73,18 @@ func TestRealComposeCheckStackRefusesAnOverrideSettingAHeadKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(dir, "docker-compose.override.yml"), []byte("services:\n  cyfr:\n    environment:\n      - CYFR_HOST=localhost\n"))
+	writeFile(t, filepath.Join(dir, "docker-compose.override.yml"), []byte("services:\n  "+cyfrService+":\n    environment:\n      - CYFR_HOST=localhost\n"))
 	with, err := e.flatten(bg, h)
 	if err != nil {
 		t.Fatal(err)
 	}
 	a, _ := parseConfig(without)
 	b, _ := parseConfig(with)
-	if ea, eb := cyfrEnv(a), cyfrEnv(b); ea["CYFR_HOST"] != "localhost" || eb["CYFR_HOST"] != "localhost" {
+	alone := ""
+	if readsEnvFile {
+		alone = "localhost"
+	}
+	if ea, eb := cyfrEnv(a), cyfrEnv(b); ea["CYFR_HOST"] != alone || eb["CYFR_HOST"] != "localhost" {
 		t.Fatalf("compose flattens CYFR_HOST as %q and %q", ea["CYFR_HOST"], eb["CYFR_HOST"])
 	}
 	if err := e.checkEffective(h, with); err != nil {
@@ -90,7 +92,7 @@ func TestRealComposeCheckStackRefusesAnOverrideSettingAHeadKey(t *testing.T) {
 	}
 	err = e.CheckStack(bg)
 	var r *Refusal
-	if !asRefusal(err, &r) || r.Code != "compose_override_refused" || r.Message() != overrideSets("docker-compose.override.yml", "cyfr", "CYFR_HOST") {
+	if !asRefusal(err, &r) || r.Code != "compose_override_refused" || r.Message() != overrideSets("docker-compose.override.yml", cyfrService, "CYFR_HOST") {
 		t.Fatalf("CheckStack answered %v", err)
 	}
 }
@@ -108,8 +110,8 @@ func TestRealComposeProvenanceReadsNamesNotValues(t *testing.T) {
 	home := func(t *testing.T, env, override string) *Engine {
 		t.Helper()
 		dir := t.TempDir()
-		writeFile(t, filepath.Join(dir, ".env"), []byte("CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n"+linkLine+env))
-		writeFile(t, filepath.Join(dir, "compose.yml"), []byte("services:\n  cyfr:\n    image: busybox:latest\n    env_file: .env\n"))
+		writeFile(t, filepath.Join(dir, ".env"), []byte(standInEnv+env))
+		writeFile(t, filepath.Join(dir, "compose.yml"), []byte(standIn(givenEnv)))
 		writeFile(t, filepath.Join(dir, "compose.override.yml"), []byte(override))
 		e, err := Open(dir, nil)
 		if err != nil {
@@ -139,9 +141,9 @@ func TestRealComposeProvenanceReadsNamesNotValues(t *testing.T) {
 	// boundary the code and the payload's keys are the same.
 	refused := func(t *testing.T, e *Engine, key string) {
 		t.Helper()
-		want := map[string]string{"file": "compose.override.yml", "service": "cyfr", "key": key, "why": "interpolated"}
+		want := map[string]string{"file": "compose.override.yml", "service": cyfrService, "key": key, "why": "interpolated"}
 		var r *Refusal
-		if err := e.checkStack(bg); !asRefusal(err, &r) || r.Code != "compose_override_refused" || !mapsEqual(r.Payload, want) || r.Message() != overrideNames("compose.override.yml", "cyfr", key) {
+		if err := e.checkStack(bg); !asRefusal(err, &r) || r.Code != "compose_override_refused" || !mapsEqual(r.Payload, want) || r.Message() != overrideNames("compose.override.yml", cyfrService, key) {
 			t.Fatalf("the stack's check answered %v, want compose_override_refused %v", err, want)
 		}
 		var past *Refusal
@@ -151,7 +153,7 @@ func TestRealComposeProvenanceReadsNamesNotValues(t *testing.T) {
 	}
 
 	t.Run("nested interpolation", func(t *testing.T) {
-		e := home(t, "PART=HOST\nHOSTKEY=CYFR_${PART}\n", "services:\n  cyfr:\n    environment:\n      - ${HOSTKEY}=localhost\n")
+		e := home(t, "PART=HOST\nHOSTKEY=CYFR_${PART}\n", "services:\n  "+cyfrService+":\n    environment:\n      - ${HOSTKEY}=localhost\n")
 		env, err := flattened(t, e)
 		if err != nil || env["HOSTKEY"] != "CYFR_HOST" || env["CYFR_HOST"] != "localhost" {
 			t.Fatalf("compose resolves HOSTKEY=%q, CYFR_HOST=%q: %v", env["HOSTKEY"], env["CYFR_HOST"], err)
@@ -159,7 +161,7 @@ func TestRealComposeProvenanceReadsNamesNotValues(t *testing.T) {
 		refused(t, e, "${HOSTKEY}")
 	})
 	t.Run("literal mapping key", func(t *testing.T) {
-		e := home(t, "HOSTKEY=CYFR_HOST\n", "services:\n  cyfr:\n    environment:\n      ${HOSTKEY}: localhost\n")
+		e := home(t, "HOSTKEY=CYFR_HOST\n", "services:\n  "+cyfrService+":\n    environment:\n      ${HOSTKEY}: localhost\n")
 		// compose keeps the name as written, writing its `$` as `$$`.
 		env, err := flattened(t, e)
 		if err != nil || env["$${HOSTKEY}"] != "localhost" {
@@ -168,7 +170,7 @@ func TestRealComposeProvenanceReadsNamesNotValues(t *testing.T) {
 		refused(t, e, "${HOSTKEY}")
 	})
 	t.Run("dotenv escape", func(t *testing.T) {
-		e := home(t, "HOSTKEY=\"CYFR_\\u0048OST\"\n", "services:\n  cyfr:\n    environment:\n      - ${HOSTKEY}=localhost\n")
+		e := home(t, "HOSTKEY=\"CYFR_\\u0048OST\"\n", "services:\n  "+cyfrService+":\n    environment:\n      - ${HOSTKEY}=localhost\n")
 		if _, err := flattened(t, e); err != nil {
 			t.Fatalf("compose refuses the stack: %v", err)
 		}
@@ -177,7 +179,7 @@ func TestRealComposeProvenanceReadsNamesNotValues(t *testing.T) {
 	t.Run("unset value", func(t *testing.T) {
 		t.Setenv("ACCESS_PROVENANCE_UNSET", "")
 		os.Unsetenv("ACCESS_PROVENANCE_UNSET")
-		e := home(t, "", "services:\n  cyfr:\n    environment:\n      - SOME_SETTING=${ACCESS_PROVENANCE_UNSET}\n")
+		e := home(t, "", "services:\n  "+cyfrService+":\n    environment:\n      - SOME_SETTING=${ACCESS_PROVENANCE_UNSET}\n")
 		if env, err := flattened(t, e); err != nil || env["SOME_SETTING"] != "" {
 			t.Fatalf("compose flattens SOME_SETTING=%q: %v", env["SOME_SETTING"], err)
 		}
@@ -186,8 +188,8 @@ func TestRealComposeProvenanceReadsNamesNotValues(t *testing.T) {
 		}
 	})
 	for name, override := range map[string]string{
-		"numeric service":         "services:\n  123:\n    image: busybox:latest\n  cyfr:\n    environment:\n      CYFR_HOST: localhost\n",
-		"numeric environment key": "services:\n  cyfr:\n    environment:\n      123: value\n      CYFR_HOST: localhost\n",
+		"numeric service":         "services:\n  123:\n    image: busybox:latest\n  " + cyfrService + ":\n    environment:\n      CYFR_HOST: localhost\n",
+		"numeric environment key": "services:\n  " + cyfrService + ":\n    environment:\n      123: value\n      CYFR_HOST: localhost\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := home(t, "", override)
@@ -197,7 +199,7 @@ func TestRealComposeProvenanceReadsNamesNotValues(t *testing.T) {
 				}
 			}
 			if err := e.CheckStack(bg); err == nil {
-				t.Fatal("CheckStack passes a stack that assigns CYFR_HOST in cyfr's environment")
+				t.Fatal("CheckStack passes a stack that assigns CYFR_HOST in the environment of CYFR's service")
 			}
 		})
 	}
@@ -214,6 +216,14 @@ func boxProject(t *testing.T, compose, env string) (string, string) {
 	os.Mkdir(dir, 0o755)
 	writeFile(t, filepath.Join(dir, "compose.yml"), []byte(compose))
 	writeFile(t, filepath.Join(dir, ".env"), []byte(env))
+	removeAfter(t, dir, name)
+	return dir, name
+}
+
+// removeAfter removes, when t ends, what the compose project name of the
+// folder dir left: its containers, its networks, and what a start placed in
+// the folder for CYFR.
+func removeAfter(t *testing.T, dir, name string) {
 	t.Cleanup(func() {
 		out, _ := exec.Command("docker", "ps", "-aq", "--filter", "label=com.docker.compose.project="+name).Output()
 		if ids := strings.Fields(string(out)); len(ids) > 0 {
@@ -223,129 +233,16 @@ func boxProject(t *testing.T, compose, env string) (string, string) {
 		if ids := strings.Fields(string(out)); len(ids) > 0 {
 			exec.Command("docker", append([]string{"network", "rm"}, ids...)...).Run()
 		}
+		removePlaced(t, dir)
 	})
-	return dir, name
 }
 
-// The proxy trust is .env's alone: with .env stating no hops and the
-// command run under an exported CYFR_TRUSTED_PROXY_CIDRS, the real compose
-// configuration cyfr would start with trusts no hop and no listed proxy.
-func TestRealComposeProxyTrustIsEnvsAlone(t *testing.T) {
-	requireCompose(t)
-	e, dir := realHome(t)
-	env := strings.Replace(strings.Replace(string(withLink(repoFile(t, ".env.example"))), "CYFR_BROWSER=none\n", "CYFR_BROWSER=proxy\n", 1), "CYFR_HOST=localhost\n", "CYFR_HOST=cyfr.example.com\n", 1)
-	env += "CYFR_PUBLIC_URL=https://cyfr.example.com\nCYFR_PROXY_PUBLISH=127.0.0.2:4101\nCYFR_TRUSTED_PROXY_HOPS=0\n"
-	writeFile(t, filepath.Join(dir, ".env"), []byte(env))
-	sys := e.docker.(*systemDocker)
-	sys.watchdog, sys.environ = []string{exeOrSkip(t), "-access.watchdog"}, func() []string {
-		return append(childEnv(), "CYFR_TRUSTED_PROXY_CIDRS=10.0.0.0/8")
-	}
-	unlock, err := e.Lock("test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer unlock()
-	h, err := e.Head()
-	if err != nil {
-		t.Fatal(err)
-	}
-	content, err := e.flatten(bg, h)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, err := parseConfig(content)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := ResolveBoot(BootInput{Process: cyfrEnv(c), Release: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := (Trust{Kind: "hops", Hops: 0}); !reflect.DeepEqual(b.Trust, want) {
-		t.Errorf("cyfr would start trusting %+v, not .env's %+v", b.Trust, want)
-	}
-	if err := e.checkEffective(h, content); err != nil {
-		t.Errorf("the configuration is refused: %v", err)
-	}
-}
-
-// With proxy, real compose flattens the shipped compose file with the
-// overlay read from standard input: cyfr publishes the proxy listener's
-// port at the head's loopback address alone, beside the loopback
-// listener's own publication, binds the listener at the loopback
-// listener's address, leaves its trust to .env, and the configuration
-// boots as the head.
-func TestRealComposeProxyOverlay(t *testing.T) {
-	requireCompose(t)
-	e, dir := realHome(t)
-	env := strings.Replace(strings.Replace(string(withLink(repoFile(t, ".env.example"))), "CYFR_BROWSER=none\n", "CYFR_BROWSER=proxy\n", 1), "CYFR_HOST=localhost\n", "CYFR_HOST=cyfr.example.com\n", 1)
-	env += "CYFR_PUBLIC_URL=https://cyfr.example.com\nCYFR_PROXY_PUBLISH=127.0.0.2:4101\nCYFR_TRUSTED_PROXY_HOPS=1\n"
-	writeFile(t, filepath.Join(dir, ".env"), []byte(env))
-	sys := e.docker.(*systemDocker)
-	sys.watchdog, sys.environ = []string{exeOrSkip(t), "-access.watchdog"}, func() []string { return childEnv() }
-	unlock, err := e.Lock("test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer unlock()
-	h, err := e.Head()
-	if err != nil || h.Browser != BrowserProxy || h.Publish != "127.0.0.2:4101" {
-		t.Fatalf("the proxy .env holds %+v (%v)", h, err)
-	}
-	content, err := e.flatten(bg, h)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var flat struct {
-		Services map[string]struct {
-			Ports []struct {
-				HostIP    string `yaml:"host_ip"`
-				Target    int    `yaml:"target"`
-				Published string `yaml:"published"`
-				Protocol  string `yaml:"protocol"`
-			} `yaml:"ports"`
-			Environment map[string]string `yaml:"environment"`
-		} `yaml:"services"`
-	}
-	if err := yaml.Unmarshal(content, &flat); err != nil {
-		t.Fatal(err)
-	}
-	cyfr, ok := flat.Services[cyfrService]
-	if !ok {
-		t.Fatalf("the configuration has no cyfr:\n%s", content)
-	}
-	if _, ok := flat.Services["caddy"]; ok {
-		t.Error("the proxy configuration runs caddy")
-	}
-	var proxy, loopback int
-	for _, p := range cyfr.Ports {
-		switch p.Target {
-		case 4001:
-			proxy++
-			if p.HostIP != "127.0.0.2" || p.Published != "4101" || p.Protocol != "tcp" {
-				t.Errorf("the proxy listener is published as %+v", p)
-			}
-		case 4000:
-			loopback++
-			if p.HostIP != "127.0.0.1" || p.Published != "4000" {
-				t.Errorf("the loopback listener is published as %+v", p)
-			}
-		default:
-			t.Errorf("cyfr publishes %+v", p)
-		}
-	}
-	if proxy != 1 || loopback != 1 {
-		t.Errorf("cyfr publishes the proxy listener %d times and the loopback listener %d times:\n%v", proxy, loopback, cyfr.Ports)
-	}
-	if bind := cyfr.Environment["CYFR_BIND_ADDRESS"]; bind == "" || cyfr.Environment["CYFR_PROXY_BIND_ADDRESS"] != bind {
-		t.Errorf("the proxy listener binds %q, the loopback listener %q", cyfr.Environment["CYFR_PROXY_BIND_ADDRESS"], bind)
-	}
-	if cidrs := cyfr.Environment["CYFR_TRUSTED_PROXY_CIDRS"]; cidrs != "" {
-		t.Errorf("the proxy listener trusts the stack's CIDRs %q", cidrs)
-	}
-	if err := e.checkEffective(h, content); err != nil {
-		t.Errorf("the proxy configuration does not boot as its head: %v", err)
-	}
+// proxiedEnv is .env.example's .env reached through the person's own proxy at
+// cyfr.example.com, of which hops are trusted.
+func proxiedEnv(t *testing.T, hops int) []byte {
+	t.Helper()
+	env := strings.Replace(strings.Replace(string(shippedEnv(t)), "CYFR_BROWSER=none\n", "CYFR_BROWSER=proxy\n", 1), "CYFR_HOST=localhost\n", "CYFR_HOST=cyfr.example.com\n", 1)
+	return []byte(env + "CYFR_PUBLIC_URL=https://cyfr.example.com\nCYFR_PROXY_PUBLISH=127.0.0.2:4101\nCYFR_TRUSTED_PROXY_HOPS=" + strconv.Itoa(hops) + "\n")
 }
 
 // Compose merges the files' published ports into one entry per host
@@ -355,10 +252,8 @@ func TestRealComposeProxyOverlay(t *testing.T) {
 func TestRealComposeRepeatedBindingIsOneEntry(t *testing.T) {
 	requireCompose(t)
 	e, dir := realHome(t)
-	env := strings.Replace(strings.Replace(string(withLink(repoFile(t, ".env.example"))), "CYFR_BROWSER=none\n", "CYFR_BROWSER=proxy\n", 1), "CYFR_HOST=localhost\n", "CYFR_HOST=cyfr.example.com\n", 1)
-	env += "CYFR_PUBLIC_URL=https://cyfr.example.com\nCYFR_PROXY_PUBLISH=127.0.0.2:4101\nCYFR_TRUSTED_PROXY_HOPS=1\n"
-	writeFile(t, filepath.Join(dir, ".env"), []byte(env))
-	writeFile(t, filepath.Join(dir, "docker-compose.override.yml"), []byte("services:\n  cyfr:\n    ports:\n      - \"127.0.0.1:${CYFR_PORT:-4000}:${CYFR_PORT:-4000}\"\n"))
+	writeFile(t, filepath.Join(dir, ".env"), proxiedEnv(t, 1))
+	writeFile(t, filepath.Join(dir, "docker-compose.override.yml"), []byte("services:\n  "+cyfrService+":\n    ports:\n      - \"127.0.0.1:${CYFR_PORT:-4000}:${CYFR_PORT:-4000}\"\n"))
 	sys := e.docker.(*systemDocker)
 	sys.watchdog, sys.environ = []string{exeOrSkip(t), "-access.watchdog"}, func() []string { return childEnv() }
 	unlock, err := e.Lock("test")
@@ -380,7 +275,7 @@ func TestRealComposeRepeatedBindingIsOneEntry(t *testing.T) {
 	}
 	var loopback int
 	for _, p := range c.Services[cyfrService].Ports {
-		if p.Target == 4000 {
+		if p.Target == 4000 && p.HostIP == "127.0.0.1" {
 			loopback++
 		}
 	}
@@ -401,9 +296,9 @@ func TestRealComposeSelectsTheStacksOwnProfiles(t *testing.T) {
 	requireCompose(t)
 	dir := filepath.Join(t.TempDir(), "home")
 	os.Mkdir(dir, 0o755)
-	writeFile(t, filepath.Join(dir, "compose.yml"), []byte("services:\n  cyfr:\n    image: busybox:latest\n    env_file: .env\n"+
-		"  builds:\n    image: busybox:latest\n    profiles: [\"builds\"]\n  proxy:\n    image: busybox:latest\n    profiles: [\"domain\"]\n"))
-	writeFile(t, filepath.Join(dir, ".env"), []byte("CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n"+linkLine))
+	writeFile(t, filepath.Join(dir, "compose.yml"), []byte(standIn(givenEnv,
+		"  builds:\n    image: busybox:latest\n    profiles: [\"builds\"]\n", "  proxy:\n    image: busybox:latest\n    profiles: [\"domain\"]\n")))
+	writeFile(t, filepath.Join(dir, ".env"), []byte(standInEnv))
 	e, err := Open(dir, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -433,7 +328,7 @@ func TestRealComposeSelectsTheStacksOwnProfiles(t *testing.T) {
 	cmd.Dir, cmd.Env = dir, childEnv()
 	out, err := cmd.Output()
 	services := strings.Fields(string(out))
-	if slices.Sort(services); err != nil || !slices.Equal(services, []string{"builds", "cyfr"}) {
+	if slices.Sort(services); err != nil || !slices.Equal(services, besideStandIn("builds")) {
 		t.Fatalf("the configuration under the stack's own profile runs %v (%v)", services, err)
 	}
 	other := h
@@ -475,40 +370,14 @@ func TestRealComposeCallHoldsTheLock(t *testing.T) {
 
 // A stack shaped like the product's, on busybox: the one start path runs
 // real compose on the materialized file, its explicit selection and
-// cyfr's Docker health; a switch then starts the domain profile's proxy;
+// CYFR's own word that it is ready; a switch then starts the domain profile's proxy;
 // a full stop removes every project container, including an orphan, and
 // keeps the networks unchanged; a start serves the published port again.
 func TestRealComposeRunsTheMaterializedConfiguration(t *testing.T) {
 	requireCompose(t)
 	requireDocker(t)
-	compose := `services:
-  cyfr:
-    image: busybox:latest
-    init: true
-    command: ["sh", "-c", "mkdir -p /tmp/www; printf 'ready\\n' > /tmp/www/index.html; exec httpd -f -p 4000 -h /tmp/www"]
-    ports:
-      - "127.0.0.1::4000"
-    networks: [default, edge]
-    env_file:
-      - .env
-    environment:
-      - CYFR_BIND_ADDRESS=172.16.230.2
-      - CYFR_LOCAL_INGRESS_ASSERTED=true
-    healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4000/"]
-      interval: 1s
-      start_period: 1s
-  proxy:
-    image: busybox:latest
-    init: true
-    command: ["sleep", "600"]
-    profiles: ["domain"]
-    networks: [edge]
-networks:
-  default: {}
-  edge: {}
-`
-	dir, name := boxProject(t, compose, "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n"+linkLine)
+	compose, env, port := servingStack(t)
+	dir, name := boxProject(t, compose, env)
 	e, err := Open(dir, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -537,7 +406,7 @@ networks:
 		slices.Sort(out)
 		return out
 	}
-	if got := services(); !slices.Equal(got, []string{"cyfr"}) {
+	if got := services(); !slices.Equal(got, besideStandIn()) {
 		t.Errorf("running %v", got)
 	}
 	p, err := e.Preview(bg, Target{Browser: BrowserDomain, Domain: "home.example.com"}, "")
@@ -547,13 +416,11 @@ networks:
 	if rc, err := e.Switch(bg, SwitchRequest{ID: id(1), Target: Target{Browser: BrowserDomain, Domain: "home.example.com"}, OldDigest: p.OldDigest, NewDigest: p.NewDigest}); err != nil || rc.Outcome != "ok" {
 		t.Fatalf("switch answered %+v, %v", rc, err)
 	}
-	if got := services(); !slices.Equal(got, []string{"cyfr", "proxy"}) {
+	if got := services(); !slices.Equal(got, besideStandIn("proxy")) {
 		t.Errorf("running %v after the switch", got)
 	}
-	out, _ := exec.Command("docker", "inspect", "--format", `{{range .Config.Env}}{{println .}}{{end}}`, name+"-cyfr-1").Output()
-	if !strings.Contains(string(out), "CYFR_BROWSER=domain\n") || !strings.Contains(string(out), "CYFR_HOST=home.example.com\n") {
-		t.Errorf("cyfr started with\n%s", out)
-	}
+	container := name + "-" + cyfrService + "-1"
+	startedAtDomain(t, container)
 	networks := func() []string {
 		t.Helper()
 		out, err := exec.Command("docker", "network", "ls", "--no-trunc", "--filter", "label=com.docker.compose.project="+name, "--format", "{{.Name}} {{.ID}}").CombinedOutput()
@@ -565,12 +432,12 @@ networks:
 		return rows
 	}
 	before := networks()
-	if len(before) != 2 {
-		t.Fatalf("project networks are %v, want two", before)
+	if len(before) != servingNetworks {
+		t.Fatalf("project networks are %v, want %d", before, servingNetworks)
 	}
 	published := func() {
 		t.Helper()
-		out, err := exec.Command("docker", "port", name+"-cyfr-1", "4000/tcp").CombinedOutput()
+		out, err := exec.Command("docker", "port", container, port+"/tcp").CombinedOutput()
 		if err != nil {
 			t.Fatalf("read published port: %v\n%s", err, out)
 		}
@@ -622,7 +489,7 @@ func TestRealComposeDiagnosticsCarryNoEnvValue(t *testing.T) {
 		"unterminated quote": {env: "DATABASE_URL=\"postgres://alice:" + secret + "@localhost/db\n", says: "Line {line} of `.env` does not read as Docker Compose reads it"},
 		"no separator":       {env: "DATABASE_URL postgres://alice:" + secret + "@localhost/db\n", says: "Line {line} of `.env` does not read as Docker Compose reads it"},
 		"bad name":           {env: "BROKEN! " + secret + " =value\n", says: "Line {line} of `.env` does not read as Docker Compose reads it"},
-		"conversion":         {env: "CYFR_LIMIT=" + secret + "\n", override: "services:\n  cyfr:\n    deploy:\n      resources:\n        limits:\n          cpus: ${CYFR_LIMIT}\n", says: "it refused the value of services[cyfr].deploy.resources.limits.cpus"},
+		"conversion":         {env: "PROCESSORS=" + secret + "\n", override: "services:\n  " + cyfrService + ":\n    deploy:\n      resources:\n        limits:\n          cpus: ${PROCESSORS}\n", says: "it refused the value of services[" + cyfrService + "].deploy.resources.limits.cpus"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, dir := realHome(t)
