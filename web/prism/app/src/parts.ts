@@ -28,7 +28,12 @@ export interface Ground {
 /** What an operation does that is not undone: it is asked for twice. */
 const ENDS = /\.(?:delete|remove|revoke|deny|demote|erase|decline|withdraw|forget)$/;
 
-type Value = string | number | boolean | undefined | unknown;
+const failure = (error: unknown, otherwise: string): string =>
+  error instanceof Refused && error.refusal.class === "confirmation_required"
+    ? "Your CYFR asks you to sign for this. It is done once you do."
+    : why(error, otherwise);
+
+type Value = unknown;
 export interface Field {
   /** The argument it fills in, whose word is the catalog's unless `label` says another. */
   name: string;
@@ -51,16 +56,30 @@ export interface Listing {
 export class Page implements View {
   readonly element: HTMLElement;
   readonly ground: Ground;
+  readonly #actions = el("div", { class: "page-actions", hidden: "" });
   readonly #body = el("div", { class: "body" });
   readonly #trouble = el("p", { class: "trouble", role: "alert" });
 
   constructor(ground: Ground, title: string, sentence = "") {
     this.ground = ground;
-    this.element = el("section", { class: "sheet" }, el("h1", {}, title), sentence !== "" && el("p", { class: "quiet" }, sentence), this.#trouble, this.#body);
+    this.element = el("section", { class: "sheet" },
+      el("header", { class: "page-head" },
+        el("div", { class: "page-title" }, el("h1", {}, title), sentence !== "" && el("p", { class: "quiet" }, sentence)),
+        this.#actions,
+      ),
+      this.#trouble,
+      this.#body,
+    );
   }
 
   add(...parts: Child[]): this {
     this.#body.append(...parts.filter((part) => part !== undefined && part !== false));
+    return this;
+  }
+
+  actions(...parts: Child[]): this {
+    this.#actions.append(...parts.filter((part) => part !== undefined && part !== false));
+    this.#actions.hidden = this.#actions.children.length === 0;
     return this;
   }
 
@@ -69,13 +88,12 @@ export class Page implements View {
   }
 
   /** Does something, and says why where it was not done. Resolves to what came of it, or nothing. */
-  async does<Made>(run: () => Promise<Made>, otherwise = "That could not be done."): Promise<Made | undefined> {
-    this.say("");
+  async does<Made>(run: () => Promise<Made>, otherwise = "That could not be done.", say = (sentence: string) => this.say(sentence)): Promise<Made | undefined> {
+    say("");
     try {
       return await run();
     } catch (error) {
-      const signs = error instanceof Refused && error.refusal.class === "confirmation_required";
-      this.say(signs ? "Your CYFR asks you to sign for this. It is done once you do." : why(error, otherwise));
+      say(failure(error, otherwise));
       return undefined;
     }
   }
@@ -96,6 +114,7 @@ export class Page implements View {
   form<Name extends Operation>(op: Name, fields: Field[], args: (filled: Filled) => Args<Name>, then: (answer: any) => unknown = () => {}, title = words(op).title): HTMLElement {
     const { sentence, labels } = words(op);
     const made = fields.map((field) => ({ field, ...control(field) }));
+    const trouble = el("p", { class: "trouble", role: "alert" });
     const run = async () => {
       send.disabled = true;
       const filled: Filled = {};
@@ -106,47 +125,82 @@ export class Page implements View {
           if (value !== undefined) filled[field.name] = value;
         }
         return this.ground.kernel.call(op, args(filled));
-      });
+      }, undefined, (sentence) => void (trouble.textContent = sentence));
       send.disabled = false;
       if (answer === undefined) return;
-      folded.removeAttribute("open");
+      close();
       for (const { clear } of made) clear();
       then(answer);
     };
     const send = button(title, run, { class: "send" });
+    const summary = el("summary", {}, title);
+    const close = () => {
+      trouble.textContent = "";
+      folded.open = false;
+      summary.focus();
+    };
     const folded = el(
       "details",
       { class: "form" },
-      el("summary", {}, title),
-      sentence !== undefined && el("p", { class: "quiet" }, sentence),
-      // No form element: a sandboxed page submits none.
-      ...made.map(({ field, element }) => el("label", {}, el("span", {}, field.label ?? labels[field.name] ?? field.name), element)),
-      send,
+      summary,
+      el("div", { class: "form-panel" },
+        sentence !== undefined && el("p", { class: "quiet" }, sentence),
+        // No form element: a sandboxed page submits none.
+        ...made.map(({ field, element }) => el("label", {}, el("span", {}, field.label ?? labels[field.name] ?? field.name), element)),
+        trouble,
+        el("div", { class: "form-actions" }, button("Cancel", close), send),
+      ),
     );
+    folded.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !folded.open) return;
+      event.stopPropagation();
+      close();
+    });
     return folded;
   }
 
   /** A list whose rows may ask for it to be read again. `load` reads a piece at a time, each from the `next` of the one before. */
   list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined }>, row: (item: Item, again: () => unknown) => HTMLElement, none: string): Listing {
-    const rows = el("div", { class: "rows" });
-    const more = button("More", () => read(from));
+    const empty = (sentence: string, state = "empty") => el("p", { class: state, role: "status" }, sentence);
+    const rows = el("div", { class: "rows" }, empty("Loading…", "loading"));
+    const more = button("More", () => read(from), { class: "more" });
+    const retry = button("Retry", () => read(from), { class: "retry", hidden: "" });
     more.hidden = true;
     let from: string | undefined;
     /** Which reading is the last one that was asked for: an older one's answer is dropped. */
     let reading = 0;
     const read = async (next?: string) => {
       const mine = ++reading;
-      const page = await this.does(() => load(next), "That could not be read.");
-      if (mine !== reading) return;
-      if (!page) return void (next === undefined && rows.replaceChildren(el("p", { class: "quiet" }, "This could not be read.")));
-      if (next === undefined) rows.replaceChildren();
-      rows.append(...page.items.map((item) => row(item, read)));
-      if (rows.children.length === 0) rows.append(el("p", { class: "quiet" }, none));
-      from = page.next;
-      more.hidden = from === undefined;
+      message.textContent = "";
+      more.disabled = retry.disabled = true;
+      rows.setAttribute("aria-busy", "true");
+      try {
+        const page = await load(next);
+        if (mine !== reading) return;
+        if (next === undefined) rows.replaceChildren();
+        rows.append(...page.items.map((item) => row(item, () => read())));
+        if (rows.children.length === 0) rows.append(empty(none));
+        from = page.next;
+        retry.hidden = true;
+        more.hidden = from === undefined;
+      } catch (error) {
+        if (mine !== reading) return;
+        from = next;
+        retry.hidden = false;
+        message.textContent = failure(error, "This list could not be read.");
+        more.hidden = true;
+        if (next === undefined) rows.replaceChildren();
+      } finally {
+        if (mine === reading) {
+          rows.setAttribute("aria-busy", "false");
+          more.disabled = retry.disabled = false;
+        }
+      }
     };
+    const message = el("span", { role: "status" });
+    const actions = el("div", { class: "list-actions" }, el("div", { class: "list-error" }, message, retry), more);
     void read();
-    return { element: el("div", {}, rows, more), again: () => read() };
+    return { element: el("div", { class: "listing" }, rows, actions), again: () => read() };
   }
 }
 
@@ -159,8 +213,15 @@ export class Missing extends Refused {
 
 /** One thing in a list: what it is, how it stands, and what can be done with it. */
 export function row(what: Child, stands: Child, ...acts: Child[]): HTMLElement {
-  return el("div", { class: "row" }, el("div", { class: "what" }, el("strong", {}, what), el("span", { class: "quiet" }, stands)), el("div", { class: "acts" }, ...acts));
+  return el("div", { class: "row" },
+    el("div", { class: "what" }, el("strong", {}, what), !!stands && el("span", { class: "quiet row-meta" }, stands)),
+    acts.some((act) => act !== undefined && act !== false) && el("div", { class: "acts" }, ...acts),
+  );
 }
+
+/** A compact label for metadata or a state. */
+export const pill = (label: string, tone?: "good" | "warn" | "bad"): HTMLElement =>
+  el("span", { class: "pill", "data-tone": tone }, label);
 
 /** A part of a page under its own heading. */
 export const part = (title: string, ...parts: Child[]): HTMLElement => el("section", { class: "part" }, el("h2", {}, title), ...parts);

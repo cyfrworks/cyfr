@@ -143,7 +143,7 @@ export class Page {
 /** Makes `document` one of these, and resolves to its body. */
 export function page(): Page {
   const body = new Page("body");
-  Object.assign(globalThis, { document: { body, createElement: (tag: string) => new Page(tag) } });
+  Object.assign(globalThis, { document: { body, createElement: (tag: string) => new Page(tag), createElementNS: (_ns: string, tag: string) => new Page(tag) } });
   return body;
 }
 

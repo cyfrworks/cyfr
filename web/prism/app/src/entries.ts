@@ -6,7 +6,7 @@
 
 import type { EntryInspectAnswer } from "./gen/entry.ts";
 import { type View, button, el } from "./dom.ts";
-import { type Ground, Page, bytes, facts, part, row, several, when } from "./parts.ts";
+import { type Ground, Page, bytes, facts, part, pill, row, several, when } from "./parts.ts";
 
 type Inspected = Extract<EntryInspectAnswer, { entry: unknown }>["entry"];
 const isTincture = (entry: string) => entry.startsWith("t:");
@@ -14,9 +14,9 @@ const at = (entry: string, version: string) => `${entry.split(":").slice(0, 2).j
 
 export function entries(ground: Ground): View {
   const { kernel, go } = ground;
-  const page = new Page(ground, "Entries", "The reagents and tinctures you have.");
-  const text = el("input", { type: "search", placeholder: "Find", "aria-label": "Find an entry" });
-  const kind = el("select", { "aria-label": "Which kind" }, ...[["", "All"], ["tincture", "Tinctures"], ["reagent", "Reagents"]].map(([value, label]) => el("option", { value }, label)));
+  const page = new Page(ground, "Entries", "Find reagents and tinctures and choose the versions you use.");
+  const text = el("input", { type: "search", placeholder: "Find an entry", "aria-label": "Find an entry" });
+  const kind = el("select", { "aria-label": "Entry kind" }, ...[["", "All kinds"], ["tincture", "Tinctures"], ["reagent", "Reagents"]].map(([value, label]) => el("option", { value }, label)));
   const found = page.list(
     async (after) => {
       const { entries } = await kernel.call("entry.search", {
@@ -27,8 +27,17 @@ export function entries(ground: Ground): View {
       return { items: entries.entries, next: entries.more ? entries.entries.at(-1)?.entry : undefined };
     },
     ({ entry, description, active, origin }) =>
-      row(entry, [active ?? "no version in use", origin, description].filter(Boolean).join(" · "), button("Details", () => go({ page: "entries", entry }))),
-    "Nothing found.",
+      row(
+        el("span", { class: "mono" }, entry),
+        el("span", { class: "metadata" },
+          pill(isTincture(entry) ? "Tincture" : "Reagent"),
+          el("span", { class: "numeric" }, active ?? "No active version"),
+          el("span", {}, origin),
+          description && el("span", { class: "metadata-detail" }, description),
+        ),
+        button("Details", () => go({ page: "entries", entry })),
+      ),
+    "No entries match this view.",
   );
   let waits: ReturnType<typeof setTimeout> | undefined;
   text.addEventListener("input", () => {
@@ -38,14 +47,19 @@ export function entries(ground: Ground): View {
   kind.addEventListener("change", () => void found.again());
   const toolchains = page.list(
     async () => ({ items: (await kernel.call("build.toolchains", {})).toolchains.toolchains }),
-    ({ name, digest }) => row(name, digest),
-    "This CYFR builds nothing.",
+    ({ name, digest }) => row(name, el("code", { title: digest }, `${digest.slice(0, 19)}…`)),
+    "This CYFR has no build toolchains.",
   );
+  const pull = page.form("entry.pull", [{ name: "entry", like: "Entry reference and version" }, { name: "registry", optional: true, like: "https://registry.example" }], ({ entry, registry }) => ({ entry, ...(registry ? { registry } : {}) }), () => found.again(), "Get an entry from a registry");
+  pull.classList.add("primary");
+  page.actions(pull);
   page.add(
-    el("div", { class: "acts" }, text, kind),
-    found.element,
-    page.form("entry.pull", [{ name: "entry", like: "t:example.com.name:1.0.0" }, { name: "registry", optional: true, like: "https://registry.example" }], ({ entry, registry }) => ({ entry, ...(registry ? { registry } : {}) }), () => found.again(), "Get an entry from a registry"),
-    part("Toolchains", toolchains.element),
+    el(
+      "div",
+      { class: "page-columns" },
+      part("Installed entries", el("div", { class: "acts filter-bar", role: "group", "aria-label": "Filter entries" }, text, kind), found.element),
+      part("Toolchains", toolchains.element),
+    ),
   );
   return { element: page.element, end: () => clearTimeout(waits) };
 }
@@ -53,21 +67,42 @@ export function entries(ground: Ground): View {
 export function entry(ground: Ground, named: string): View {
   const { kernel, go } = ground;
   const page = new Page(ground, named);
-  const about = el("div", {}, el("p", { class: "quiet" }, "Reading…"));
-  page.add(button("All entries", () => go({ page: "entries" })), about);
+  const about = el("div", { class: "detail-content" }, el("p", { class: "quiet", role: "status" }, "Reading the entry…"));
+  page.actions(button("All entries", () => go({ page: "entries" }), { class: "back-link" }));
+  page.add(about);
 
+  let shown = false;
   const read = async () => {
-    const answer = await page.does(() => kernel.call("entry.inspect", { entry: named }), "That could not be read.");
-    if (answer && "entry" in answer) about.replaceChildren(...drawn(answer.entry));
+    const answer = await page.does(() => kernel.call("entry.inspect", { entry: named }), "This entry could not be read.");
+    if (answer && "entry" in answer) {
+      about.replaceChildren(...drawn(answer.entry));
+      shown = true;
+    } else if (!shown) {
+      about.replaceChildren(button("Try again", read));
+    }
   };
   const input = (fields: object) => fields as Record<string, unknown>;
 
   function drawn({ entry, active, offered, follows, origin, build, described, source, versions, changes }: Inspected): HTMLElement[] {
     const using = active ? at(entry, active) : undefined;
+    const stored = versions.map(({ version, digest, origin, stored_at }) => row(
+      version,
+      el("span", { class: "metadata" },
+        version === active && pill("In use"),
+        el("span", {}, origin),
+        el("span", { class: "numeric" }, when(stored_at)),
+        el("code", { title: digest }, `${digest.slice(0, 19)}…`),
+      ),
+      version !== active && page.act("entry.activate", { entry: at(entry, version) }, read),
+      page.act("entry.publish", { entry: at(entry, version) }, () => page.say("Published.")),
+    ));
     const parts = [
-      facts({ in_use: active ?? "none", newer: offered, follows, origin }),
-      el("div", { class: "acts" }, offered !== undefined && page.act("entry.activate", { entry: at(entry, offered) }, read, `Use ${offered}`), page.act("entry.remove", { entry }, () => go({ page: "entries" }))),
-      part("Versions", ...versions.map(({ version, digest, origin, stored_at }) => row(version, `${origin}, ${when(stored_at)}, ${digest.slice(0, 19)}…`, version !== active && page.act("entry.activate", { entry: at(entry, version) }, read), page.act("entry.publish", { entry: at(entry, version) }, () => page.say("Published."))))),
+      part(
+        "Active version",
+        facts({ version: active ?? "—", newer: offered, follows, origin }),
+        offered !== undefined && page.act("entry.activate", { entry: at(entry, offered) }, read, `Use ${offered}`),
+      ),
+      part("Versions", el("div", { class: "rows" }, ...stored, stored.length === 0 && el("p", { class: "quiet" }, "No versions are stored."))),
     ];
     if (described) parts.push(part("What it says of itself", facts(described.manifest)));
     if (changes) parts.push(part("Changed defaults", facts(changes)));
@@ -84,6 +119,7 @@ export function entry(ground: Ground, named: string): View {
     parts.push(page.form("entry.fork", [{ name: "into", like: `${entry[0]}:local.mine` }], ({ into }) => ({ entry: using ?? entry, into }), ({ forked }) => go({ page: "entries", entry: forked.entry })));
     if (build) parts.push(part("Last build", row(build.entry, [build.state, build.reason].filter(Boolean).join(": "), button("Log", () => log(build.build))), logged));
     if (source) parts.push(sources(entry, source));
+    parts.push(part("Remove entry", el("p", { class: "quiet" }, "Removes every stored version of this entry."), page.act("entry.remove", { entry }, () => go({ page: "entries" }))));
     return parts;
   }
 

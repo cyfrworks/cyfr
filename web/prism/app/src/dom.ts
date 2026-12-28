@@ -6,6 +6,8 @@
 // is no attribute it sets: what comes from a person, an Aqua or a stranger
 // is shown as what it says.
 
+import { type SymbolName, symbol } from "./icons.ts";
+
 export type Child = Node | string | false | undefined;
 
 /** What an attribute may not be: a handler, or an address a page follows by itself. */
@@ -28,9 +30,15 @@ export function button(label: string, run: () => unknown, attributes: Record<str
 }
 
 /** A button that is a picture: what it does is its name, and no text of the page's. */
-export function icon(name: string, picture: string, run: () => unknown): HTMLButtonElement {
-  return button("", run, { class: `icon ${picture}`, "aria-label": name, title: name });
+export function icon(name: string, picture: SymbolName, run: () => unknown): HTMLButtonElement {
+  const made = button("", run, { class: "icon", "aria-label": name, title: name });
+  made.append(symbol(picture));
+  return made;
 }
+
+/** A copy affordance whose icon is drawn by the application stylesheet. */
+export const copyButton = (name: string, run: () => unknown): HTMLButtonElement =>
+  button("", run, { class: "icon copy", "aria-label": name, title: "Copy" });
 
 /** How long a second press is waited for. */
 const SURE_MS = 4000;

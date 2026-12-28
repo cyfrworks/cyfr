@@ -83,7 +83,8 @@ test("it opens on today's thread, which it finds in the list and reads from the 
   const list = body.classed("threads")[0] as Page;
   assert.deepEqual(list.tagged("button").slice(0, 3).map(({ textContent }) => textContent), ["Today", "Move the blog", "Words (Ada)"]);
   // One athanor and no roles: there is nothing to switch and nobody above another.
-  assert.doesNotMatch(body.textContent, /switch|workspace|role|owner|member/i);
+  assert.ok(list.tagged("h2").some(({ textContent }) => textContent === "Workspace threads"));
+  assert.doesNotMatch(body.textContent, /switch|role|owner|member/i);
 });
 
 test("each page is a press away, and what one read is read no more once another is shown", async () => {
@@ -114,11 +115,13 @@ test("that a card is open is said, with how many wait, and nothing of what it sa
 test("the declarative canvas goes read-only when the host says the home is lost and recovers when it is live", async () => {
   const { body, home, says, reading, turns, asked } = await opened();
   const canvas = body.classed("cv")[0] as Page;
+  const status = body.classed("home-status")[0] as Page;
+  assert.equal(body.classed("home-name")[0]?.textContent, "Home");
   const banner = () => canvas.classed("cv-standing")[0]?.textContent;
   const readonly = () => canvas.classList.contains("cv-readonly");
-  assert.deepEqual([readonly(), banner()], [false, ""]);
+  assert.deepEqual([status.textContent, readonly(), banner()], ["Live", false, ""]);
   home("lost");
-  assert.deepEqual([readonly(), banner()], [true, "Out of reach. What you see is as it was."]);
+  assert.deepEqual([status.textContent, readonly(), banner()], ["Out of reach", true, "Out of reach. What you see is as it was."]);
   home("live");
   assert.deepEqual([readonly(), banner(), asked("canvas.read").length], [false, "", 1]);
 
@@ -126,6 +129,7 @@ test("the declarative canvas goes read-only when the host says the home is lost 
   says({ t: "end", id: changes?.id, reason: "session" });
   assert.equal(readonly(), true);
   home("locked");
+  assert.equal(status.textContent, "Locked");
   home("live");
   await turns();
   assert.deepEqual([readonly(), banner(), asked("canvas.read").length], [false, "", 2]);

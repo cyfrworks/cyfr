@@ -5,13 +5,17 @@
 // starts them and when, what is kept fresh for their pages, and the
 // programs they added.
 
-import { type View, button, el } from "./dom.ts";
+import { type Child, type View, button, el } from "./dom.ts";
 import { fromBase64, toBase64 } from "./blobs.ts";
 import type { Program, ProgramCreateArgs } from "./gen/program.ts";
-import { type Ground, type Listing, Missing, Page, facts, part, row, several, when } from "./parts.ts";
+import { type Ground, type Listing, Missing, Page, facts, part, pill, row, several, when } from "./parts.ts";
 
 const json = { kind: "json", value: "{}" } as const;
-const between = (parts: (string | undefined | false)[]) => parts.filter(Boolean).join(" · ");
+const metadata = (...parts: Child[]) => el("span", { class: "metadata numeric" }, ...parts.map((one) => typeof one === "string" ? el("span", {}, one) : one));
+const statePill = (state: string) => pill(
+  state.charAt(0).toUpperCase() + state.slice(1),
+  state === "failed" ? "bad" : ["parked", "lapsed", "uncertain"].includes(state) ? "warn" : state === "running" ? "good" : undefined,
+);
 /** A cron line says a clock's time, and this is how far this screen's clock is from UTC. */
 const zone = () => -new Date().getTimezoneOffset();
 /** A time as a person typed it, by this screen's clock. */
@@ -23,18 +27,22 @@ function time(typed = ""): number {
 
 export function automation(ground: Ground): View {
   const { kernel, go } = ground;
-  const page = new Page(ground, "Automation", "What runs for you, and what starts it.");
+  const page = new Page(ground, "Automation", "See what ran and manage what starts it.");
   const ends: (() => void)[] = [];
 
-  const entry = el("input", { type: "search", placeholder: "Of one reagent", "aria-label": "Runs of one reagent" });
+  const entry = el("input", { type: "search", placeholder: "Filter by reagent", "aria-label": "Filter runs by reagent" });
   const going = el("input", { type: "checkbox" });
   const runs = page.list(
     async (before) => {
       const { runs } = await kernel.call("run.list", { ...(before ? { before } : {}), ...(entry.value.trim() ? { entry: entry.value.trim() } : {}), ...(going.checked ? { open: true } : {}) });
       return { items: runs.runs, next: runs.next };
     },
-    ({ run, entry, function: called, state, origin, started_at, reason }) => row(`${entry} ${called}`, between([state, reason, origin, when(started_at)]), button("Details", () => go({ page: "automation", run }))),
-    "Nothing has run.",
+    ({ run, entry, function: called, state, origin, started_at, reason }) => row(
+      el("span", { class: "mono" }, `${entry} ${called}`),
+      metadata(statePill(state), origin, when(started_at), reason && el("span", { class: "metadata-detail" }, reason)),
+      button("Details", () => go({ page: "automation", run })),
+    ),
+    "No runs match this view.",
   );
   entry.addEventListener("change", () => void runs.again());
   going.addEventListener("change", () => void runs.again());
@@ -58,7 +66,7 @@ export function automation(ground: Ground): View {
     ({ schedule, title, state, starts: what, when: at, next, last }, again) =>
       row(
         title,
-        between([state, starts(what), "at" in at ? "once" : at.cron.expression, next !== undefined && `next ${when(next)}`, last && `last ${when(last.at)}`]),
+        metadata(statePill(state), starts(what), "at" in at ? "Once" : el("code", {}, at.cron.expression), next !== undefined && `Next ${when(next)}`, last && `Last ${when(last.at)}`),
         last?.run !== undefined && button("Last run", () => go({ page: "automation", run: last.run as string })),
         page.act("schedule.delete", { schedule }, again),
       ),
@@ -77,18 +85,27 @@ export function automation(ground: Ground): View {
       const { feeds } = await kernel.call("feed.list", after ? { after } : {});
       return { items: feeds.feeds, next: feeds.next };
     },
-    ({ name, label, state, entry, function: called, every_minutes, last }, again) => row(label, between([name, state, `${entry} ${called}`, `every ${every_minutes} min`, last && `last ${when(last.at)}`]), page.act("feed.delete", { name }, again)),
-    "Nothing is kept fresh.",
+    ({ name, label, state, entry, function: called, every_minutes, last }, again) => row(
+      label,
+      metadata(statePill(state), label !== name && name, el("code", {}, `${entry} ${called}`), `Every ${every_minutes} min`, last && `Last ${when(last.at)}`),
+      page.act("feed.delete", { name }, again),
+    ),
+    "There are no feeds.",
   );
-  const values = el("div", { class: "rows" });
+  const values = el("div", { class: "feed-values rows", hidden: "" });
   const held = new Map<string, HTMLElement>();
   ends.push(
     kernel.follow("feed.values", {}, {
       item({ name, label, at, result }) {
         held.set(name, row(label, when(at), el("code", {}, JSON.stringify(result.value ?? result))));
         values.replaceChildren(...held.values());
+        values.hidden = false;
       },
-      reread: () => held.clear(),
+      reread() {
+        held.clear();
+        values.replaceChildren();
+        values.hidden = true;
+      },
       end() {},
     }),
   );
@@ -105,8 +122,13 @@ export function automation(ground: Ground): View {
       const { webhooks } = await kernel.call("webhook.list", after ? { after } : {});
       return { items: webhooks.webhooks, next: webhooks.next };
     },
-    ({ webhook, title, state, path, starts: what, last }, again) => row(title, between([state, starts(what), path, last && `last ${when(last.at)}`]), button("Copy its path", () => ground.asks.copy(path)), page.act("webhook.delete", { webhook }, again)),
-    "Nothing reaches this CYFR from outside.",
+    ({ webhook, title, state, path, starts: what, last }, again) => row(
+      title,
+      metadata(statePill(state), starts(what), el("code", {}, path), last && `Last ${when(last.at)}`),
+      button("Copy its path", () => ground.asks.copy(path)),
+      page.act("webhook.delete", { webhook }, again),
+    ),
+    "There are no webhooks.",
   );
   const webhook = page.form(
     "webhook.create",
@@ -116,12 +138,18 @@ export function automation(ground: Ground): View {
     "New webhook",
   );
 
+  schedule.classList.add("primary");
+  page.actions(schedule);
   page.add(
-    part("Runs", el("div", { class: "acts" }, entry, el("label", { class: "inline" }, going, " Still going"), button("Read again", () => runs.again())), runs.element),
-    part("Schedules", schedules.element, schedule),
-    part("Feeds", feeds.element, values, feed),
-    part("Webhooks", webhooks.element, webhook),
-    programs(ground, page, ends),
+    part("Runs", el("div", { class: "acts filter-bar", role: "group", "aria-label": "Filter runs" }, entry, el("label", { class: "inline" }, going, "Active only"), button("Refresh runs", () => runs.again())), runs.element),
+    el(
+      "div",
+      { class: "page-columns split-even" },
+      part("Schedules", schedules.element),
+      part("Feeds", feeds.element, values, feed),
+      part("Webhooks", webhooks.element, webhook),
+      programs(ground, page, ends),
+    ),
   );
   return {
     element: page.element,
@@ -136,43 +164,59 @@ const OVER = ["completed", "failed", "stopped", "lapsed", "uncertain"];
 /** One run: how it stands, what it said as it went, and what it returned. */
 export function run(ground: Ground, named: string): View {
   const { kernel, go } = ground;
-  const page = new Page(ground, "Run");
-  const about = el("div", {});
+  const page = new Page(ground, "Run", named);
+  const about = el("div", { class: "detail-content" }, el("p", { class: "quiet", role: "status" }, "Reading the run…"));
   const output = el("pre", { hidden: "" });
+  const emptyOutput = el("p", { class: "quiet", hidden: "" }, "No output has been returned.");
   const said = el("ol", { class: "events" });
+  const emptyEvents = el("p", { class: "quiet" }, "No events shown yet.");
+  let shown = false;
+  let reading = 0;
   const read = async () => {
-    output.replaceChildren();
+    const current = ++reading;
     for (let from: number | undefined = 0; from !== undefined; ) {
       const start: number = from;
       const answer = await page.does(() => kernel.call("run.get", { run: named, ...(start > 0 ? { from: start } : {}) }), "That run could not be read.");
-      if (!answer) return;
+      if (current !== reading) return;
+      if (!answer) {
+        if (!shown) about.replaceChildren(button("Try again", read));
+        return;
+      }
       const { run, output: text, next, uncertain } = answer.run;
       if (start === 0) {
+        output.replaceChildren();
         const { entry, function: called, state, reason, origin, started_at, ended_at, parent } = run;
         about.replaceChildren(
           facts({ reagent: entry, function: called, state, why: reason, started_by: origin, started: when(started_at), ended: ended_at && when(ended_at) }),
           el("div", { class: "acts" }, !OVER.includes(state) && page.act("run.stop", { run: named }, read), parent !== undefined && button("What started it", () => go({ page: "automation", run: parent }))),
           ...(uncertain.length > 0 ? [part("May or may not have been done", ...uncertain.map(({ op, key }) => row(op, key)))] : []),
         );
+        shown = true;
       }
       output.append(text ?? "");
       output.hidden = output.textContent === "";
+      emptyOutput.hidden = !output.hidden;
       from = next;
     }
   };
   const end = kernel.follow("run.events", { run: named }, {
     item(event) {
+      emptyEvents.hidden = true;
       if ("said" in event) return said.append(el("li", {}, JSON.stringify(event.said)));
       said.append(el("li", {}, event.state.state));
       if (OVER.includes(event.state.state)) void read();
       return undefined;
     },
-    reread: () => said.replaceChildren(),
+    reread() {
+      said.replaceChildren();
+      emptyEvents.hidden = false;
+    },
     end() {},
   });
-  page.add(button("All of it", () => go({ page: "automation" })), about, part("What it said", said), part("What it returned", output));
+  page.actions(button("All of it", () => go({ page: "automation" }), { class: "back-link" }));
+  page.add(about, part("Events", emptyEvents, said), part("Output", emptyOutput, output));
   void read();
-  return { element: page.element, end };
+  return { element: page.element, end() { reading++; end(); } };
 }
 
 /** The programs a person added, and the terminal of each. */
@@ -188,14 +232,14 @@ function programs(ground: Ground, page: Page, ends: (() => void)[]): HTMLElement
       const { program: name, command, way, sessions, ended } = program;
       return row(
         name,
-        between([ways.find(([of]) => of === way)?.[1], command, `${sessions.length} open`, ended[0] && `last ended: ${ended[0].reason}`]),
+        metadata(ways.find(([of]) => of === way)?.[1], el("code", {}, command), `${sessions.length} open`, ended[0] && `Last ended: ${ended[0].reason}`),
         way === "terminal" && button("Open a terminal", () => open(name)),
         ...sessions.map(({ session }) => button(`Watch ${session}`, () => watch(name, session))),
         button("Change", () => changing.replaceChildren(change(program))),
         page.act("program.delete", { program: name }, again),
       );
     },
-    "You added none.",
+    "You have no programs.",
   );
   const [columns, rows] = [100, 30];
   const fields = (program?: Program) => [
@@ -203,7 +247,7 @@ function programs(ground: Ground, page: Page, ends: (() => void)[]): HTMLElement
     // What each was given is not said back: a program changed here is given them anew.
     { name: "environment", kind: "long" as const, optional: true, label: program?.environment.length ? `Environment (now ${program.environment.join(", ")}; written anew)` : "Environment", like: "NAME=value, or NAME=ent_… for a credential" },
     { name: "kept", kind: "number" as const, label: "Megabytes of a folder it keeps, or 0", value: program && "kept" in program.folder ? program.folder.kept.megabytes : 0 },
-    { name: "hosts", optional: true, ...(program ? { value: program.hosts.join(", ") } : {}), like: "api.example.com" },
+    { name: "hosts", optional: true, ...(program ? { value: program.hosts.join(", ") } : {}), like: "Hostnames separated by commas" },
   ];
   const given = ({ command, environment = "", kept, hosts = "" }: Record<string, any>) => ({
     command,

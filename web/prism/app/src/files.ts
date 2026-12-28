@@ -8,7 +8,7 @@ import { Pictures, fromBase64, joined, pictureType, textOf, toBase64 } from "./b
 import { type View, button, el } from "./dom.ts";
 import type { FileOffersAnswer } from "./gen/file.ts";
 import { drawn } from "./markdown.ts";
-import { type Ground, Page, bytes, part, row, several, when } from "./parts.ts";
+import { type Ground, Page, bytes, part, pill, row, several, when } from "./parts.ts";
 
 /** Where a person's files begin. */
 export const ROOT = "data/";
@@ -26,17 +26,23 @@ export function files(ground: Ground, at = ROOT): View {
 
 function folder(ground: Ground, at: string): View {
   const { kernel, go } = ground;
-  const page = new Page(ground, "Files", at);
+  const page = new Page(ground, "Files", "Browse your files and offer copies in shared threads.");
   const list = page.list(
     async (after) => {
       const { files } = await kernel.call("file.list", { folder: at, ...(after ? { after } : {}) });
       return { items: files.files, next: files.next };
     },
     (listed, again) => {
-      if ("folder" in listed) return row(`${listed.folder}/`, "folder", button("Open", () => go({ page: "files", path: `${at}${listed.folder}/` })), page.act("file.delete", { path: `${at}${listed.folder}/` }, again));
+      if ("folder" in listed) return row(`${listed.folder}/`, pill("Folder"), button("Open", () => go({ page: "files", path: `${at}${listed.folder}/` })), page.act("file.delete", { path: `${at}${listed.folder}/` }, again));
       const { name, size, revision, written_at } = listed.file;
       const path = `${at}${name}`;
-      return row(name, `${bytes(size)}, ${when(written_at)}`, button("Show", () => go({ page: "files", path })), button("Download", () => page.does(() => kernel.download({ kind: "file", path }))), page.act("file.delete", { path, seen: revision }, again));
+      return row(
+        name,
+        el("span", { class: "metadata numeric" }, el("span", {}, bytes(size)), el("span", {}, when(written_at))),
+        button("Show", () => go({ page: "files", path })),
+        button("Download", () => page.does(() => kernel.download({ kind: "file", path }))),
+        page.act("file.delete", { path, seen: revision }, again),
+      );
     },
     "This folder is empty.",
   );
@@ -48,13 +54,28 @@ function folder(ground: Ground, at: string): View {
     for (const one of chosen ?? []) if (!(await page.does(() => write(ground, `${at}${one.name}`, one.bytes)))) break;
     put.disabled = false;
     if (!over && chosen?.length) void list.again();
-  });
+  }, { class: "primary" });
+  page.actions(put);
   page.add(
-    el("div", { class: "acts" }, at !== ROOT && button("Up", () => go({ page: "files", path: parentOf(at) })), put),
-    list.element,
-    page.form("file.write", [{ name: "path", label: "Called", like: "notes.md" }, { name: "content", kind: "long" }], ({ path, content }) => ({ path: `${at}${path}`, content: { text: content } }), () => list.again(), "New text file"),
-    page.form("file.move", [{ name: "path", value: at }, { name: "to", value: at }], ({ path, to }) => ({ path, to }), () => list.again(), "Move or rename"),
-    offers(ground, page, at),
+    el(
+      "div",
+      { class: "page-columns" },
+      part(
+        "Current folder",
+        el("div", { class: "acts filter-bar", role: "group", "aria-label": "Folder path" },
+          at !== ROOT && button("Up", () => go({ page: "files", path: parentOf(at) }), { class: "back-link" }),
+          el("code", {}, at),
+        ),
+        list.element,
+        el(
+          "div",
+          { class: "part-actions" },
+          page.form("file.write", [{ name: "path", label: "Called", like: "notes.md" }, { name: "content", kind: "long" }], ({ path, content }) => ({ path: `${at}${path}`, content: { text: content } }), () => list.again(), "New text file"),
+          page.form("file.move", [{ name: "path", value: at }, { name: "to", value: at }], ({ path, to }) => ({ path, to }), () => list.again(), "Move or rename"),
+        ),
+      ),
+      offers(ground, page, at),
+    ),
   );
   return { element: page.element, end: () => void (over = true) };
 }
@@ -77,15 +98,17 @@ function file(ground: Ground, path: string): View {
   const { kernel, go } = ground;
   const page = new Page(ground, nameOf(path), path);
   const pictures = new Pictures();
-  const shown = el("div", { class: "file" }, el("p", { class: "quiet" }, "Reading…"));
+  const shown = el("div", { class: "file file-preview" });
   let over = false;
   const read = async () => {
+    shown.replaceChildren(el("p", { class: "quiet", role: "status" }, "Reading the file…"));
     const parts: Uint8Array<ArrayBuffer>[] = [];
     let first: number | undefined;
     for (let from: number | undefined = 0; from !== undefined; ) {
       const start: number = from;
       const answer = await page.does(() => kernel.call("file.read", { path, ...(start > 0 ? { from: start } : {}) }), "That file could not be read.");
-      if (over || !answer) return shown.replaceChildren();
+      if (over) return;
+      if (!answer) return shown.replaceChildren(button("Try again", read));
       const { content, next, revision, size } = answer.piece;
       if (size > SHOWN) return shown.replaceChildren(el("p", {}, `It is ${bytes(size)}: download it to look at it.`));
       if (revision !== (first ??= revision)) return shown.replaceChildren(el("p", {}, "It changed while it was read. Open it again."));
@@ -102,7 +125,11 @@ function file(ground: Ground, path: string): View {
     if (/\.(?:md|markdown)$/i.test(path)) return [el("div", { class: "markdown" }, ...drawn(text, ground.asks))];
     return [el("pre", {}, text)];
   }
-  page.add(el("div", { class: "acts" }, button("Its folder", () => go({ page: "files", path: parentOf(path) })), button("Download", () => page.does(() => kernel.download({ kind: "file", path })))), shown);
+  page.actions(
+    button("Its folder", () => go({ page: "files", path: parentOf(path) }), { class: "back-link" }),
+    button("Download", () => page.does(() => kernel.download({ kind: "file", path })), { class: "primary" }),
+  );
+  page.add(shown);
   void read();
   return {
     element: page.element,
@@ -122,26 +149,35 @@ function offers(ground: Ground, page: Page, at: string): HTMLElement {
   const shown = el("div", { class: "rows" });
   const read = async () => {
     const found: Offers = [];
+    const of = { thread: thread.value.trim() };
+    look.disabled = true;
+    shown.replaceChildren(el("p", { class: "quiet", role: "status" }, "Reading the offers…"));
     for (let before: string | undefined, more = true; more; more = before !== undefined) {
-      const answer = await page.does(() => kernel.call("file.offers", { thread: thread.value.trim(), ...(before ? { before } : {}) }));
-      if (!answer) return;
+      const answer = await page.does(() => kernel.call("file.offers", { ...of, ...(before ? { before } : {}) }));
+      if (!answer) {
+        look.disabled = false;
+        return shown.replaceChildren();
+      }
       found.push(...answer.offers.offers);
       before = answer.offers.next;
     }
-    const of = { thread: thread.value.trim() };
+    look.disabled = false;
     shown.replaceChildren(
       ...found.map(({ offer, files, from, to, state, expires_at }) => {
         const open = state === "offered";
         const mine = from === people.me?.person;
         const what = files.map(({ name, size }) => `${name} (${bytes(size)})`).join(", ");
-        return row(what, `${people.name(from)} to ${people.name(to)}, ${state}${open ? ` until ${when(expires_at)}` : ""}`, open && !mine && page.act("file.accept", { ...of, offer, folder: at }, read), open && !mine && page.act("file.decline", { ...of, offer }, read), open && mine && page.act("file.withdraw", { ...of, offer }, read));
+        const context = el("span", { class: "metadata" }, pill(state), el("span", {}, `${people.name(from)} to ${people.name(to)}`), open && el("span", { class: "numeric" }, `Until ${when(expires_at)}`));
+        return row(what, context, open && !mine && page.act("file.accept", { ...of, offer, folder: at }, read), open && !mine && page.act("file.decline", { ...of, offer }, read), open && mine && page.act("file.withdraw", { ...of, offer }, read));
       }),
-      ...(found.length === 0 ? [el("p", { class: "quiet" }, "None is offered there.")] : []),
+      ...(found.length === 0 ? [el("p", { class: "quiet", role: "status" }, "No files are offered in this thread.")] : []),
     );
   };
+  const look = button("Look", read);
   return part(
     "Offered files",
-    el("div", { class: "acts" }, thread, button("Look", read)),
+    el("p", { class: "quiet" }, "Look up the files offered in a shared thread."),
+    el("div", { class: "acts filter-bar" }, thread, look),
     shown,
     page.form("file.offer", [{ name: "thread", like: "sth_…" }, { name: "to", like: "usr_…" }, { name: "files", value: at }], ({ thread, to, files }) => ({ thread, to, files: several(files) }), () => page.say("Offered."), "Offer files to someone"),
   );

@@ -66,7 +66,7 @@ test("a shared thread draws its canvas beside what is said, and asking one's own
   board.button("Ask my Aqua").click();
   // Nothing is sent by it: the words are the person's to write.
   assert.deepEqual([aside.checked, points.hidden, kernel.asked("message.send"), kernel.asked("canvas.act")], [true, false, [], []]);
-  assert.match(points.textContent, /^Goes with what you picked out on the canvas: 1 thing\./);
+  assert.match(points.textContent, /^Pointing · 1 Canvas item/);
   await says(made, "Should I approve this?");
   assert.deepEqual(kernel.asked("message.send"), [{ body: "Should I approve this?", thread: SHARED, aside: true, pointing: { revision: 3, nodes: ["approve"] } }]);
   // What is said next is said to everyone again.
@@ -213,14 +213,14 @@ test("what leaves the canvas takes away from what goes with the next words, and 
     const pick = (node: string, shiftKey: boolean) => (board.classed("cv-stage")[0] as Page).dispatch("pointerdown", { target: board.all.find((one) => one.getAttribute("data-node") === node)?.classed("cv-content")[0], shiftKey, pointerId: 1, pointerType: "mouse", button: 0, clientX: 0, clientY: 0 });
     pick("a", false);
     pick("b", true);
-    assert.match(points.textContent, /2 things/);
+    assert.match(points.textContent, /2 Canvas items/);
     if (how === "left out") points.button("Leave it out").click();
     if (how === "sent") await says(made, "About these two.");
     kernel.calls.length = 0;
     // One of the two is removed by somebody else.
     kernel.tells("canvas.changes", gone("a", 4));
     await settle();
-    if (how === "kept") assert.match(points.textContent, /1 thing\./);
+    if (how === "kept") assert.match(points.textContent, /1 Canvas item/);
     else assert.equal(points.hidden, true);
     await says(made, "And then.");
     assert.deepEqual(kernel.asked("message.send"), [how === "kept" ? { body: "And then.", thread: THREAD, pointing: { revision: 3, nodes: ["b"] } } : { body: "And then.", thread: THREAD }], how);
@@ -243,7 +243,7 @@ test("what the home takes out of what was picked while words are on their way is
   // Before the words are answered, one of the two is removed by somebody else: what goes with words is the other alone.
   kernel.tells("canvas.changes", { batch: { revision: 4, by: approve.by, at: 1, nodes: [], gone: [{ node: "a", at: 4 }], assets: [] } });
   await settle();
-  assert.match(points.textContent, /1 thing\./);
+  assert.match(points.textContent, /1 Canvas item/);
   // The answer comes: what was sent with those words goes with no later ones.
   waits[0]?.();
   for (let turn = 0; turn < 6; turn++) await settle();

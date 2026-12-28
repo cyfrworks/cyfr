@@ -10,7 +10,8 @@
 import { Pictures, fromBase64, isPicture, textOf, toBase64 } from "./blobs.ts";
 import { type CanvasView, canvasView } from "./canvas/board.ts";
 import { canvasPort } from "./canvas/port.ts";
-import { type View, button, el, icon, sure } from "./dom.ts";
+import { type View, button, copyButton, el, icon, sure } from "./dom.ts";
+import { symbol } from "./icons.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
 import type { Attached, PlacedCard, Thread as Listed } from "./gen/thread.ts";
 import { drawn } from "./markdown.ts";
@@ -37,11 +38,15 @@ export interface ThreadView extends View {
   adopt(thread: string): void;
   reach(live: boolean, restarted: boolean): void;
   restoreDraft(draft: string): void;
+  rename(title: string): void;
 }
 
 export function threadView(ground: Ground, kept: Kept, named?: string, live = true, drafts = new Draft(ground.kernel)): ThreadView {
   const { kernel, people } = ground;
   const said = el("ol", { class: "said", "aria-label": "Messages", "aria-live": "polite" });
+  const blank = el("div", { class: "message-empty" }, symbol("threads"), el("strong", {}, "No messages yet"),
+    el("p", {}, isShared(named) ? "Send the first message to everyone here." : "Send a message to start working with your Aqua."),
+  );
   const turn = el("p", { class: "turn", role: "status" });
   const trouble = el("p", { class: "trouble", role: "alert" });
   const body = el("textarea", { rows: "2", placeholder: "Say something to your Aqua", "aria-label": "Message" });
@@ -74,8 +79,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   let withWhat = 0;
   let composing = 0;
   const points = el("p", { class: "pointing quiet", role: "status", hidden: "" });
-  const talk = el("div", { class: "talk" });
-  const board = el("div", { class: "board", hidden: "" });
+  const talk = el("section", { class: "talk", "aria-label": "Messages" });
+  const canvasRoom = el("div", { class: "canvas-room" });
+  const board = el("section", { class: "board", "aria-label": "Thread canvas", hidden: "" },
+    el("h2", { class: "pane-title" }, symbol("canvas"), "Canvas"), canvasRoom,
+  );
   /** In a hand one of the two is shown at a time, and these choose which. On a desk both stand side by side. */
   const tabs = el("div", { class: "tabs", role: "group", "aria-label": "What is shown", hidden: "" }, button("Messages", () => shows("talk")), button("On the canvas", () => shows("board")));
   const panes = el("div", { class: "panes", "data-shows": "talk" }, talk, board);
@@ -97,7 +105,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     [pointed, left] = [to, false];
     const many = to?.nodes.length ?? 0;
     points.hidden = many === 0;
-    points.replaceChildren(...(many === 0 ? [] : [`Goes with what you picked out on the canvas: ${many === 1 ? "1 thing" : `${many} things`}. `, button("Leave it out", () => (withWhat++, (left = true), void (points.hidden = true)))]));
+    points.replaceChildren(...(many === 0 ? [] : [
+      symbol("canvas"), el("span", {}, el("strong", {}, "Pointing"), ` · ${many === 1 ? "1 Canvas item" : `${many} Canvas items`}`),
+      button("Leave it out", () => (withWhat++, (left = true), void (points.hidden = true)), { "aria-label": "Leave the Canvas selection out" }),
+    ]));
   }
 
   /** Draws the canvas of the thread this is, over the application's one way out: read, followed and written as the home has it. */
@@ -120,7 +131,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
         body.focus();
       },
     });
-    board.replaceChildren(canvas.element);
+    canvasRoom.replaceChildren(canvas.element);
     [board.hidden, tabs.hidden] = [false, false];
     element.classList.add("drawn");
   }
@@ -135,7 +146,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const now = new Map(state.items.map((item) => [item.place, shown.get(item.place)?.item === item ? (shown.get(item.place) as { item: Item; element: HTMLElement }) : { item, element: drawItem(item) }]));
     const isNew = now.size !== shown.size || [...now].some(([place, held]) => shown.get(place) !== held);
     shown = now;
-    if (isNew) said.replaceChildren(...[...now.values()].map(({ element }) => element));
+    if (isNew) {
+      blank.hidden = now.size > 0;
+      said.replaceChildren(...[...now.values()].map(({ element }) => element));
+    }
     if (isNew && follows) said.lastElementChild?.scrollIntoView({ block: "end" });
     const does = thread.working ? "Your Aqua is working…" : state.turn?.state === "failed" ? "Your Aqua could not answer." : "";
     turn.textContent = [state.elsewhere, does].filter(Boolean).join(" ");
@@ -148,14 +162,15 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   function drawSaid(message: Said): HTMLElement {
     const { id, mine, author, at, attachments = [] } = message;
-    const cls = mine ? "mine" : author && "home" in author ? "home" : "theirs";
-    const by = isShared(known) && !mine ? el("span", { class: "by" }, people.by(author)) : undefined;
+    const cls = mine ? "mine" : author && "home" in author ? "home" : author && "person" in author ? "peer" : "theirs";
+    const who = mine ? "You" : people.by(author);
+    const by = isShared(known) && !mine ? el("span", { class: "by" }, who) : undefined;
     const here = sentHere.get(id) ?? [];
     const with_ = attachments.map((file, nth) => drawFile(file, id, nth, here[nth]?.base64));
     // What a person wrote is shown as they wrote it. What an Aqua wrote is Markdown.
     const what = mine || !author || "person" in author ? [message.body] : drawn(message.body, ground.asks);
-    const attributes = { class: cls, title: [people.by(author), when(at)].filter(Boolean).join(", ") };
-    return el("li", attributes, by, ...what, ...with_, icon("Copy", "copy", () => ground.asks.copy(message.body)));
+    const attributes = { class: cls, "aria-label": by ? undefined : who, title: [who, when(at)].filter(Boolean).join(", ") };
+    return el("li", attributes, by, ...what, ...with_, copyButton("Copy", () => ground.asks.copy(message.body)));
   }
 
   /** One file of a message's: what it is, itself once its person asks to see it, and the way to save it. */
@@ -246,20 +261,41 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     attach([...attached, ...read]);
   }
 
+  const shared = isShared(named);
   const title = named === undefined || kept.listed?.kind === "daily" ? undefined : (kept.listed?.title ?? kept.title ?? "Shared thread");
-  const heading = title === undefined ? el("h1", {}, "Today") : el("h1", {}, title);
+  const heading = el("h1", {}, title ?? "Today");
+  const presence = el("div", { class: "seated", hidden: "" });
+  const scope = shared ? "Shared thread" : kept.listed?.kind === "crew" ? kept.listed.member : "Private thread";
   const element = el(
     "section",
     { class: "thread" },
-    el("header", {}, heading, tabs, title !== undefined && manage(ground, kept, named as string, title, (sentence) => void (trouble.textContent = sentence))),
+    el("header", { class: "thread-head" },
+      el("div", { class: "thread-title" }, heading, scope && el("p", { class: "quiet" }, scope)),
+      el("div", { class: "thread-tools" }, presence, title !== undefined && manage(ground, kept, named as string, title, presence, (sentence) => void (trouble.textContent = sentence))),
+    ),
+    tabs,
     panes,
   );
-  talk.append(said, turn, trouble, points, chosen, el("div", { class: "composer" }, files, body, send, stop), ...(isShared(named) ? [el("label", { class: "aside" }, aside, " To your Aqua alone")] : []));
+  talk.append(
+    el("h2", { class: "pane-title" }, symbol("threads"), "Messages"),
+    el("div", { class: "message-log" }, said, blank),
+    turn,
+    trouble,
+    el("div", { class: "composer" },
+      points, chosen, body,
+      el("div", { class: "compose-actions" },
+        files,
+        shared && el("label", { class: "aside" }, aside, " Ask my Aqua"),
+        el("div", { class: "compose-send" }, stop, send),
+      ),
+    ),
+  );
   shows("talk");
   if (known) draws(known);
   return {
     element,
     adopt: (of) => thread.adopt(of),
+    rename: (title) => void (heading.textContent = title),
     reach(reached, restarted) {
       live = reached;
       canvas?.reach(live, restarted);
@@ -280,7 +316,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 }
 
 /** How a thread is kept: its name, whether it is put away, and who sits in it. */
-function manage(ground: Ground, kept: Kept, thread: string, title: string, say: (sentence: string) => void): HTMLElement {
+function manage(ground: Ground, kept: Kept, thread: string, title: string, presence: HTMLElement, say: (sentence: string) => void): HTMLElement {
   const { kernel, people } = ground;
   const shared = isShared(thread);
   const does = async (run: () => Promise<unknown>, then: () => void) => {
@@ -298,18 +334,26 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, say: 
   const archived = kept.listed?.archived === true;
   const putAway = button(archived ? "Bring back" : "Put away", () => does(() => update({ archived: !archived }), () => kept.changed({ gone: true })));
   const seats = el("div", { class: "rows" });
+  let reading = 0;
   const read = () =>
     does(async () => {
+      const mine = ++reading;
       const seated: string[] = [];
       for (let more = true; more; ) {
         const after = seated.at(-1);
         const { people: page } = await kernel.call("shared_thread.people", { thread, ...(after ? { after } : {}) });
+        if (mine !== reading) return;
         for (const one of page.people) {
           people.learn(one);
           seated.push(one.person);
         }
         more = page.more && page.people.length > 0;
       }
+      const names = seated.map((person) => people.name(person));
+      const label = names.length === 1 ? "1 person seated" : `${names.length} people seated`;
+      presence.replaceChildren(symbol("shared"), el("span", {}, label));
+      presence.hidden = false;
+      presence.setAttribute("title", names.join(", "));
       seats.replaceChildren(
         ...seated.map((person) => {
           const isMe = person === people.me?.person;
@@ -324,11 +368,22 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, say: 
   const folded = el(
     "details",
     { class: "manage" },
-    el("summary", {}, shared ? "People and settings" : "Settings"),
-    el("div", { class: "acts" }, name, rename, putAway),
-    ...(shared ? [el("p", { class: "quiet" }, "Everyone seated here is equal: anyone may rename it, seat someone or take a seat away."), seats, el("div", { class: "acts" }, person, add), el("div", { class: "acts" }, listens(true), listens(false))] : []),
+    el("summary", {}, shared ? "People and settings" : "Thread settings"),
+    el("div", { class: "form-panel" },
+      el("label", {}, el("span", {}, "Thread title"), name),
+      el("div", { class: "acts" }, rename, putAway),
+      ...(shared ? [
+        el("p", { class: "quiet" }, "Anyone seated here can rename the thread, add someone, or remove a seat."),
+        seats,
+        el("label", {}, el("span", {}, "Person ID"), person),
+        el("div", { class: "acts" }, add),
+        el("div", { class: "acts" }, listens(true), listens(false)),
+      ] : []),
+    ),
   );
-  // Who sits here is read once somebody looks.
-  if (shared) folded.addEventListener("toggle", () => folded.open && void read());
+  if (shared) {
+    void read();
+    folded.addEventListener("toggle", () => folded.open && void read());
+  }
   return folded;
 }
