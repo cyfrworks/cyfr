@@ -26,7 +26,7 @@ mod threads;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use arca::{Lane, ScopedRead};
+use arca::{Head, Lane, ScopedRead};
 use prima::confirm::Detail;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::digest::Digest;
@@ -141,6 +141,25 @@ async fn arguments_are_held_to_their_schema_before_anyone_decides() {
     }
 }
 
+/// What is past a bound is said by its member, and never by its value.
+#[tokio::test]
+async fn an_argument_past_its_bounds_is_refused_by_its_name() {
+    let sanctum = AllowGate::default().sanctum(Parts::default());
+    let me = testing::person(people().seated[0]);
+    let long = put(&"canary".repeat(100));
+    let why = sanctum.gate().admit::<VaultPut>(&me, raw(long)).await;
+    let why = why.map(drop).unwrap_err().refusal().clone();
+    assert_eq!(
+        (why.class, why.reason.as_str(), why.stage),
+        (
+            Class::InvalidArgument,
+            "argument_out_of_bounds",
+            Stage::Shaped
+        )
+    );
+    assert_eq!(why.message, "name is outside what it may be.");
+}
+
 #[tokio::test]
 async fn an_operation_is_not_there_on_another_plane() {
     let turn = TurnId::mint(1, [1; 10]);
@@ -198,7 +217,7 @@ async fn a_type_that_calls_itself_an_operation_is_none() {
 }
 
 #[tokio::test]
-async fn a_frame_is_opened_in_the_session_the_call_came_in() {
+async fn a_call_holds_the_session_it_came_in() {
     let me = people().seated[0];
     let (caller, sign_out) = testing::signed_in(me);
     let session = caller.session().unwrap().clone();
@@ -997,14 +1016,10 @@ async fn a_scripted_card_is_settled_on_cue() {
     let sanctum =
         testing::lines([LineAnswer::Ask(card), LineAnswer::Allow]).sanctum(Parts::default());
     let person = people().seated[0];
-    assert_eq!(testing::react(&sanctum).await, Ok(arca::Delivery::Idle));
+    let owed = sanctum.store().signal(Head::of(sanctum::CARD_SETTLED));
+    let before = *owed.borrow();
     testing::settle(&sanctum, person, card, true).await;
-    let passed = testing::react(&sanctum).await;
-    assert!(
-        matches!(passed, Ok(arca::Delivery::Passed(_))),
-        "{passed:?}"
-    );
-    assert_eq!(testing::react(&sanctum).await, Ok(arca::Delivery::Idle));
+    assert_eq!(*owed.borrow(), before + 1);
 }
 
 /// Sharing with everyone says so on the card its person signs, as sharing
@@ -1043,7 +1058,7 @@ async fn a_share_says_who_it_is_with_on_its_card() {
     ];
     let share = "shr_01a09fee-045b-770b-b745-a62792bb8798";
     for (audience, name, label, value) in audiences {
-        let created = json!({ "subject": "t:local.weather-lookup", "audience": audience });
+        let created = json!({ "subject": "r:local.weather-lookup", "audience": audience });
         let card = asked(
             sanctum
                 .gate()
@@ -1057,7 +1072,7 @@ async fn a_share_says_who_it_is_with_on_its_card() {
                 .admit::<ShareAudience>(&caller, raw(changed))
                 .await,
         );
-        for (card, resource) in [(card, "t:local.weather-lookup"), (other, share)] {
+        for (card, resource) in [(card, "r:local.weather-lookup"), (other, share)] {
             let shown = signatures.preview(card).unwrap();
             assert_eq!(shown.resource.as_deref(), Some(resource));
             let said = shown.details.get(name);

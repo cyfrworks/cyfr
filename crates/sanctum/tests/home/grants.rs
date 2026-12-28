@@ -346,11 +346,6 @@ async fn a_grant_is_spent_once_by_its_own_person_and_in_its_time() {
     for caller in [&other, &run, &Caller::Anonymous(Ingress::Loopback)] {
         assert_eq!(home.back(caller, &state).await, refused());
     }
-    // A frame of theirs is not themselves.
-    let (opened, session) = frame(&home, &me).await.unwrap();
-    let frames = home.sanctum.frames();
-    let framed = frames.caller(&session, opened).await.unwrap();
-    assert_eq!(home.back(&framed, &state).await, refused());
     assert_eq!(home.back(&me, "another state").await, refused());
     assert_eq!(home.back(&me, "").await, refused());
     // It is still its person's to spend, in another session of theirs too.

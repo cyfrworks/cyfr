@@ -75,21 +75,6 @@ person has:
 - `run.start` of each function the page calls, with what the page would pass, answers what the page expects;
 - ask the person to open it and say what they see, and fix from there.
 
-## A page a thread opens in
-
-A tincture whose manifest carries the `tincture.canvas` block is a page the
-person's layout can open their threads in. The layout says which: `daily`
-and `workspace` each name one without its version, and follow whichever
-version is chosen after it. Change it only when the person asks:
-
-```
-layout.put {"at": 0, "document": {"version": 4, "daily": "t:local.runs", "workspace": "t:local.canvas", "postures": {}}}
-```
-
-`at` is the layout's revision, 0 where the person never arranged it. When it
-answers `changed`, it holds the layout as it stands and its revision: change
-only the key you mean in that, and put it again at that revision.
-
 ## The page
 
 - Its origin is no one's: no cookies, no `localStorage` or `sessionStorage`, no `window.top`, no popups, no navigation away.

@@ -6,20 +6,19 @@
 
 use prima::chat::Platform;
 use prima::identity::State;
+use prima::json;
 use prima::link::PeerKey;
 use prima::teller::OauthBinding;
-use prima::{FrameId, json};
 
 use super::*;
 use crate::authority::StandingKind;
-use crate::frames::FrameBinding;
 use crate::ops::system::Verdict;
 use crate::rows::{
     AnswerRow, AskedGrant, AthanorRow, Audience, Bridged, CardEvent, CardKind, CardRow, CardState,
     Carried, ChannelRow, DeviceRow, DeviceState, DisclosureRow, Door, DoorRow, EntryRow,
-    EntryState, FrameRow, Kept, LinkPeerRow, PendingCode, PendingGrant, PersonRow, RateRow,
-    SeatRow, SessionRow, SettingsRow, SetupRow, ShareRow, ShareUse, SharedThreadRow, StandingRow,
-    Subject, ThreadKind, ThreadState,
+    EntryState, Kept, LinkPeerRow, PendingCode, PendingGrant, PersonRow, RateRow, SeatRow,
+    SessionRow, SettingsRow, SetupRow, ShareRow, ShareUse, SharedThreadRow, StandingRow, Subject,
+    ThreadKind, ThreadState,
 };
 use crate::tables::RowsMut;
 
@@ -142,8 +141,6 @@ fn new_card(at: u8, athanor: AthanorId, state: CardState) -> CardRow {
         line: Some("http:example.com".to_owned()),
         entry: None,
         shown: r#"{"title":"Send a request","facts":[]}"#.to_owned(),
-        stored_call: None,
-        frame: None,
         thread: None,
         audience_rev: None,
         revision: 0,
@@ -396,7 +393,7 @@ fn things(
     let shared = [
         (Subject::Entry(key.id), Audience::Person(filled.other), true),
         (
-            Subject::Tincture(entry("t:local.weather-lookup:0.5.0")),
+            Subject::Reagent(entry("r:local.weather:1.0.0")),
             Audience::Everyone,
             true,
         ),
@@ -488,35 +485,7 @@ fn things(
         })?;
     }
     for (at, person, ended) in [(1, me, false), (2, me, true), (3, filled.other, false)] {
-        let session = session(at, person, ended);
-        rows.add_session(&session)?;
-        rows.add_frame(&FrameRow {
-            id: FrameId::mint(2, [at; 10]),
-            person,
-            athanor: if person == me { mine } else { others },
-            session: session.id,
-            entry: entry("t:local.weather-lookup:0.5.0"),
-            manifest: digest("a manifest"),
-            binding: FrameBinding::Shared(filled.thread),
-            share: None,
-            expires_at: 1 << 50,
-            open: !ended,
-        })?;
-    }
-    // Each of the two visits an app the other shares.
-    for (at, person, athanor, session) in [(4, me, others, 1), (5, filled.other, mine, 3)] {
-        rows.add_frame(&FrameRow {
-            id: FrameId::mint(2, [at; 10]),
-            person,
-            athanor,
-            session: SessionId::mint(2, [session; 10]),
-            entry: entry("t:local.weather-lookup:0.5.0"),
-            manifest: digest("a manifest"),
-            binding: FrameBinding::Tincture,
-            share: Some(ShareId::mint(2, [2; 10])),
-            expires_at: 1 << 50,
-            open: true,
-        })?;
+        rows.add_session(&session(at, person, ended))?;
     }
     rows.put_rate(&RateRow {
         caller: "somebody".to_owned(),
@@ -530,8 +499,8 @@ fn things(
     })
 }
 
-/// A card in each state there is, one that a frame's call was approved on
-/// and one that was allowed for good, and one of the other's that waits.
+/// A card in each state there is, one that was signed and one that was
+/// allowed for good, and one of the other's that waits.
 fn cards(rows: &RowsMut<'_, '_>, own: AthanorId, others: AthanorId) -> Kept<()> {
     let mut cards = [
         (1, own, CardState::Open),
@@ -545,13 +514,10 @@ fn cards(rows: &RowsMut<'_, '_>, own: AthanorId, others: AthanorId) -> Kept<()> 
         (9, own, CardState::Settled),
     ]
     .map(|(at, athanor, state)| new_card(at, athanor, state));
-    let [.., approved, always] = &mut cards;
-    approved.kind = CardKind::FrameRequest;
-    approved.verdict = Some(Verdict::Approve);
-    (approved.line, approved.number) = (None, None);
-    approved.frame = Some(FrameId::mint(2, [1; 10]));
-    let call = r#"{"app":"t:local.weather-lookup:0.5.0","operation":"run.start","args":{}}"#;
-    approved.stored_call = Some(call.to_owned());
+    let [.., signed, always] = &mut cards;
+    signed.kind = CardKind::Fresh;
+    signed.verdict = Some(Verdict::Sign);
+    (signed.line, signed.number) = (None, None);
     always.verdict = Some(Verdict::AllowAlways);
     for mut card in cards {
         card.seq = rows.next_card_seq()?;

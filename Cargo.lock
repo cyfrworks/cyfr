@@ -719,7 +719,6 @@ name = "emissary"
 version = "0.0.0"
 dependencies = [
  "arca",
- "compendium",
  "emissary",
  "getrandom 0.4.4",
  "hyper",

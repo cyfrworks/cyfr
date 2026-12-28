@@ -2,8 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! The frames of `/sync`, as `sync_wire.json` pins them: JSON text, each an
-//! object whose `t` says what it is. A native client opens no tincture, so
-//! it writes no `frame`, and passes over one a home sends it.
+//! object whose `t` says what it is.
 
 use prima::digest::Digest;
 use prima::json::{self, Value};
@@ -196,7 +195,7 @@ mod tests {
     }
 
     /// Each frame the vectors have a kernel write, written here from what
-    /// they say it reads, to the byte. `frame`s are a tincture's.
+    /// they say it reads, to the byte.
     #[test]
     fn sync_wire_kernel() {
         let vectors = own_vectors("sync_wire");
@@ -205,7 +204,6 @@ mod tests {
             integer(&vectors.section("limits")["frame_bytes"]),
             MAX_FRAME_BYTES as u64
         );
-        let mut skipped = 0;
         for case in vectors.cases("kernel") {
             let (frame, reads) = (text(&case["frame"]), &case["reads"]);
             let id = || integer(&reads["id"]);
@@ -242,15 +240,10 @@ mod tests {
                 }
                 .write(),
                 "pong" => ToHome::Pong {}.write(),
-                "frame" => {
-                    skipped += 1;
-                    continue;
-                }
                 other => panic!("{other}"),
             };
             assert_eq!(written, frame, "{}", case["why"]);
         }
-        assert_eq!(skipped, 2);
     }
 
     #[test]
@@ -259,10 +252,6 @@ mod tests {
         for case in vectors.cases("home") {
             let (why, reads) = (&case["why"], &case["reads"]);
             let read = FromHome::read(text(&case["frame"]));
-            if reads.get("frame_id").is_some() {
-                assert_eq!(read, None, "{why}");
-                continue;
-            }
             match read.unwrap_or_else(|| panic!("{why}")) {
                 FromHome::Ready(ready) => {
                     assert_eq!(ready.activation.to_string(), text(&reads["activation"]));

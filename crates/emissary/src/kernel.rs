@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! One kernel's socket, from its hello to its end: the calls it makes, the
-//! streams it reads and what its open frames say. Whoever carries a chat by
-//! the token it calls with has one like it, in which no frame was opened.
+//! One kernel's socket, from its hello to its end: the calls it makes and the
+//! streams it reads. Whoever carries a chat by the token it calls with has one
+//! like it.
 //!
 //! Everything a call or a stream does is a task of its own, which finds the
 //! socket's outbox closed once the socket is gone. A call is made all the
@@ -17,22 +17,21 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use arca::{Store, WallTime};
-use compendium::ops::{FrameOpen, FrameOpenAnswer};
 use hyper::body::Bytes;
 use prima::op::Lane;
 use prima::task::{Canceller, Token};
 use prima::{Class, Operation as _, Reason, Refusal, Seq, Stage, StreamName};
 use sanctum::ops::SessionEnd;
-use sanctum::{Caller, Event, Outcome, RawSubject, Session, Subscription, Tracked};
+use sanctum::{Caller, Event, RawSubject, Session, Subscription, Tracked};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, BufReader};
 use tokio::sync::{Semaphore, watch};
 use tokio::time::{sleep, timeout};
 
+use crate::Home;
 use crate::asking::{Asking, Holder};
 use crate::outbox::{Outbox, Saying};
 use crate::socket::{self, Broken, Closing, Incoming, Reader};
 use crate::sync::{self, Call, ENDED, GAP, Hello, REVOKED, Ready, Ret, Said, Sub};
-use crate::{Home, router};
 
 /// How long a socket may be open before its kernel says hello.
 pub(crate) const HELLO_WITHIN: Duration = Duration::from_secs(10);
@@ -47,7 +46,6 @@ const WRITE_WITHIN: Duration = Duration::from_secs(20);
 pub(crate) const MAX_STREAMS: usize = 64;
 pub(crate) const MAX_SOCKETS: usize = 8;
 pub(crate) const MAX_CALLS: usize = 64;
-pub(crate) const MAX_INVOKES: usize = 16;
 /// The most items a stream may be asked for ahead.
 pub(crate) const MAX_CREDIT: u32 = 1_024;
 
@@ -103,15 +101,6 @@ pub(crate) struct Socket {
     /// Held by a call of the socket's that ends its own session, until it
     /// is answered.
     leaves: Arc<Semaphore>,
-    /// What its frames wait for: what they invoked, and what they asked
-    /// their person for.
-    pub(crate) places: router::Places,
-    /// What its frames tell the ones beside them, and how often.
-    pub(crate) telling: router::Telling,
-    /// The streams its frames read.
-    pub(crate) reading: router::Reading,
-    /// The frames its kernel shows.
-    pub(crate) carried: router::Carried,
     /// How many pings there has been no word since.
     unanswered: AtomicU32,
 }
@@ -189,10 +178,6 @@ pub(crate) async fn carry<S>(
         streams: Mutex::default(),
         calls: Arc::new(Semaphore::new(MAX_CALLS)),
         leaves: Arc::new(Semaphore::new(1)),
-        places: router::Places::default(),
-        telling: router::Telling::default(),
-        reading: router::Reading::default(),
-        carried: router::Carried::default(),
         unanswered: AtomicU32::new(0),
     });
     // Whichever ends first, the last thing said is written, and nothing after
@@ -303,10 +288,6 @@ impl Socket {
         self.out.say(Lane::System, ready.write());
         let ends = self.clone().ends(caller.session().cloned(), let_go);
         self.home.tasks.effect("sync.session", Box::pin(ends));
-        if let Some(session) = caller.session().cloned() {
-            let watches = router::watches(self.clone(), session);
-            self.home.tasks.effect("sync.frames", Box::pin(watches));
-        }
 
         loop {
             let said = match reader.next().await {
@@ -379,7 +360,6 @@ impl Socket {
                     open.credits.add(credit.n);
                 }
             }
-            Some(Said::Frame(framed)) => router::heard(self, caller, &framed),
             Some(Said::Pong) => {}
         }
         Ok(())
@@ -388,7 +368,7 @@ impl Socket {
     fn calls(self: &Arc<Self>, caller: &Caller, call: Call) {
         let id = call.id;
         let answers = |outcome| self.out.say(Lane::System, Ret::of(id, outcome).write());
-        let Some((name, raw)) = call.into_raw(None) else {
+        let Some((name, raw)) = call.into_raw() else {
             return answers(Err(NOT_OFFERED.into()));
         };
         if !self.home.is_called_by_a_socket(&name) {
@@ -400,15 +380,11 @@ impl Socket {
         let (socket, caller) = (self.clone(), caller.clone());
         let work = async move {
             let gate = socket.home.sanctum.gate();
-            let opens = name == FrameOpen::NAME;
             let leaving = match name == SessionEnd::NAME {
                 true => socket.leaves.clone().acquire_owned().await.ok(),
                 false => None,
             };
             let outcome = gate.dispatch(&caller, name, raw).await;
-            if opens {
-                socket.shows(&caller, &outcome);
-            }
             socket.out.say(Lane::System, Ret::of(id, outcome).write());
             // A socket that closes writes nothing that still waits.
             if leaving.is_some() {
@@ -417,19 +393,6 @@ impl Socket {
             drop((one, leaving));
         };
         self.home.tasks.effect("sync.call", Box::pin(work));
-    }
-
-    /// Takes into account the frame a call of this socket's session opened:
-    /// what another frame tells the ones beside it reaches it from then on.
-    fn shows(&self, caller: &Caller, outcome: &Outcome) {
-        let (Some(session), Ok(answered)) = (caller.session(), outcome) else {
-            return;
-        };
-        let opened = serde_json::from_str(answered.answer.get());
-        if let Ok(FrameOpenAnswer::Opened { frame, .. }) = opened {
-            self.carried.insert(frame);
-            router::shown(&self.home, frame, session.id());
-        }
     }
 
     fn reads(self: &Arc<Self>, caller: &Caller, sub: Sub) -> Result<(), Closing> {

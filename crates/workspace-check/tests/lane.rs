@@ -23,7 +23,6 @@ operations:
     caller: any
     scope: athanor
     kernel_only: false
-    requestable: false
     replay: keyed
     reduces_authority: false
     recorded: true

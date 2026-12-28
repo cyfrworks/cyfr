@@ -16,7 +16,7 @@ use aqua::consumers::AthanorSeeder;
 use aqua::ports::Packs;
 use aqua::seed::{Seeder, Shipped};
 use arca::Lane;
-use compendium::{Layout, Manifest};
+use compendium::Manifest;
 use opus::PackSource as _;
 use opus::testkit::Scripted;
 use prima::EntryRef;
@@ -190,7 +190,7 @@ const MEMBERS: [&str; 12] = [
     "window.top",
 ];
 /// Words in code that have an underscore and are the name of no tool: a
-/// manifest's limits, a layout's version and a crate.
+/// manifest's limits and a crate's function.
 const WORDS: [&str; 5] = [
     "max_memory_bytes",
     "max_request_size",
@@ -412,9 +412,6 @@ fn every_call_it_shows_is_one_its_tool_takes() {
                 if argument == "entry" || argument == "into" {
                     EntryRef::parse(value.as_str().unwrap()).expect(&why);
                 }
-            }
-            if name == "layout.put" {
-                Layout::read(args["document"].to_string().as_bytes()).expect(&why);
             }
             // A manifest that is written is one that can be built.
             if args

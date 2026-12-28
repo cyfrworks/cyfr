@@ -24,27 +24,23 @@ use crate::activation::Active;
 use crate::bundle::Files;
 use crate::component::{MAX_REAGENT_BYTES, WIT_BOUNDS};
 use crate::entries::Entries;
-use crate::manifest::{MANIFEST, MAX_MANIFEST_BYTES, Manifest, is_page_path};
+use crate::manifest::{MANIFEST, MAX_MANIFEST_BYTES, Manifest};
 use crate::rows::{self, Activated, Digests};
 use crate::sources;
 use crate::tables::{CompendiumTables, SHIPPED as SHIPPED_AS};
-use crate::tincture::rules::content_type;
-use crate::version::{Content, Origin, Provenance, TINCTURE_BOUNDS, Version, VersionId};
+use crate::version::{
+    Content, Origin, Provenance, TINCTURE_BOUNDS, Version, VersionId, is_page_file,
+};
 use crate::{Core, Put, lock};
 
-/// The seed entries this release loads into an athanor: each the seed folder
-/// holds.
-pub const SHIPPED: [&str; 10] = [
+/// The seed entries this release loads into an athanor: every reagent the
+/// seed folder holds.
+pub const SHIPPED: [&str; 5] = [
     "r:local.files:1.0.3",
     "r:local.github-actions:1.1.0",
     "r:local.http:2.0.4",
     "r:local.openai:2.0.3",
     "r:local.openrouter:2.0.4",
-    "t:local.canvas:0.15.6",
-    "t:local.kanban:1.4.1",
-    "t:local.overview:2.0.2",
-    "t:local.village:1.4.1",
-    "t:local.weather-lookup:0.5.0",
 ];
 
 const MAX_DEPTH: usize = 8;
@@ -109,8 +105,7 @@ impl Shipped {
                 }
             }
             EntryKind::Tincture => {
-                let is_served = |path: &str| is_page_path(path) && content_type(path).is_some();
-                below(&folder, TINCTURE_BOUNDS, &is_served, &mut files)?;
+                below(&folder, TINCTURE_BOUNDS, &is_page_file, &mut files)?;
                 Content::Tincture(files)
             }
         };

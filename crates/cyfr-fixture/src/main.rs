@@ -35,7 +35,6 @@
 //!   allowed      whom the door lets in, who have not come yet
 //!   shared_threads   each { title, by, with }
 //!   pairs        each two names, the first of whom opened the thread
-//!   entries      each { person, entry, from }: a tincture's source folder
 //! ```
 #![forbid(unsafe_code)]
 

@@ -710,7 +710,7 @@ fn what_the_gate_does_not_read_is_no_call_on_any_surface() {
                 "thread.stop",
                 format!(r#"{{"thread":"thr_{}"}}"#, ID.replace("-770b", "-470b")),
             ),
-            ("frame.open", r#"{"entry":"t:local.Weather"}"#.to_owned()),
+            ("entry.inspect", r#"{"entry":"r:local.Weather"}"#.to_owned()),
             (
                 "run.start",
                 r#"{"entry":"r:local.http","function":"f","input":{"a":[{"b":1,"b":2}]}}"#

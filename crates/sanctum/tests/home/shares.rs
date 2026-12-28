@@ -56,9 +56,9 @@ impl Three {
         }
     }
 
-    /// The tincture, shared with `audience`.
+    /// A reagent, shared with `audience`.
     async fn with(&self, audience: Value) -> ShareId {
-        self.home.lends(self.owner, TINCTURE, audience).await
+        self.home.lends(self.owner, WEATHER, audience).await
     }
 }
 
@@ -209,7 +209,7 @@ async fn a_share_is_signed_for_and_made_once() {
     assert_eq!(home.share_list(&me, json!({})).await, none);
     answer(home.signs(&me, &alice(), card).await);
     // Another share stands beside it, which is not the one that is told of.
-    let beside = home.lends(owner, TINCTURE, EVERYONE()).await;
+    let beside = home.lends(owner, WEATHER, EVERYONE()).await;
     let signed = || RawCall {
         idem: Some("share-1".to_owned()),
         ..with(card, args.clone())
@@ -232,7 +232,7 @@ async fn a_share_is_signed_for_and_made_once() {
     };
     let expected = json!({ "shares": {
         "yours": [
-            mine(beside, TINCTURE, EVERYONE(), json!({})),
+            mine(beside, WEATHER, EVERYONE(), json!({})),
             mine(share, KEY, args["audience"].clone(), args["caps"].clone()),
         ],
         "offered": [],
@@ -308,12 +308,10 @@ async fn every_share_that_opens_nothing_is_refused_alike() {
     };
     testing::store(&home.sanctum, owner, CredentialKind::ApiKey, suspended).await;
     let with_bob = || json!({ "person": bob });
-    let revoked = home.lends(owner, TINCTURE, with_bob()).await;
-    let of_another = home
-        .lends(owner, TINCTURE, json!({ "person": third }))
-        .await;
+    let revoked = home.lends(owner, WEATHER, with_bob()).await;
+    let of_another = home.lends(owner, WEATHER, json!({ "person": third })).await;
     let waits = home.lends(owner, KEY, with_bob()).await;
-    let stands = home.lends(owner, TINCTURE, with_bob()).await;
+    let stands = home.lends(owner, WEATHER, with_bob()).await;
     answer(home.unshare(&me, revoked).await);
     let nothing = home.nothing(bob).await;
     for share in [revoked, of_another, waits] {
@@ -342,7 +340,7 @@ async fn a_share_is_changed_and_ended_by_its_owner() {
     let (home, me, bob) = owned().await;
     let (owner, third) = (person_of(&me), PersonId::mint(1, [3; 10]));
     testing::resident(&home.sanctum, third).await;
-    let share = home.lends(owner, TINCTURE, json!({ "person": bob })).await;
+    let share = home.lends(owner, WEATHER, json!({ "person": bob })).await;
     let args = json!({ "share": share, "audience": { "person": third } });
     let card = asked(home.audience_call(&me, raw(args.clone())).await);
     assert!(home.enters(bob, share).await.is_ok());
@@ -374,7 +372,7 @@ async fn a_share_is_changed_and_ended_by_its_owner() {
 #[tokio::test]
 async fn a_depleted_home_still_ends_a_share() {
     let (home, me, bob) = owned().await;
-    let share = home.lends(person_of(&me), TINCTURE, EVERYONE()).await;
+    let share = home.lends(person_of(&me), WEATHER, EVERYONE()).await;
     home.depletes();
     answer(home.unshare(&me, share).await);
     let nothing = home.nothing(bob).await;
@@ -393,7 +391,7 @@ async fn a_share_is_capped_by_the_caps_it_has() {
     let (home, me, bob) = owned().await;
     let owner = person_of(&me);
     // None is no cap.
-    let free = home.lends(owner, TINCTURE, EVERYONE()).await;
+    let free = home.lends(owner, WEATHER, EVERYONE()).await;
     for _ in 0..20 {
         assert_eq!(home.uses(bob, free).await, Ok(()));
     }
@@ -401,7 +399,7 @@ async fn a_share_is_capped_by_the_caps_it_has() {
     assert_eq!(home.used(&me, free).await, used);
     // Nothing is used under one of zero.
     for caps in [json!({ "each_person": 0 }), json!({ "everyone": 0 })] {
-        let share = home.lends_capped(owner, TINCTURE, EVERYONE(), caps).await;
+        let share = home.lends_capped(owner, WEATHER, EVERYONE(), caps).await;
         used_up(home.uses(bob, share).await);
         assert_eq!(home.used(&me, share).await, json!([]));
     }
@@ -415,7 +413,7 @@ async fn each_person_uses_a_share_as_often_a_day_as_its_cap() {
     let (owner, third) = (person_of(&me), PersonId::mint(1, [3; 10]));
     testing::resident(&home.sanctum, third).await;
     let caps = json!({ "each_person": 2 });
-    let share = home.lends_capped(owner, TINCTURE, EVERYONE(), caps).await;
+    let share = home.lends_capped(owner, WEATHER, EVERYONE(), caps).await;
     for _ in 0..2 {
         assert_eq!(home.uses(bob, share).await, Ok(()));
     }
@@ -442,7 +440,7 @@ async fn everyone_together_uses_a_share_as_often_a_day_as_its_cap() {
     let (owner, third) = (person_of(&me), PersonId::mint(1, [3; 10]));
     testing::resident(&home.sanctum, third).await;
     let caps = json!({ "each_person": 2, "everyone": 3 });
-    let share = home.lends_capped(owner, TINCTURE, EVERYONE(), caps).await;
+    let share = home.lends_capped(owner, WEATHER, EVERYONE(), caps).await;
     for person in [bob, third, bob] {
         assert_eq!(home.uses(person, share).await, Ok(()));
     }
@@ -462,7 +460,7 @@ async fn a_use_is_counted_by_the_commit_it_is_of() {
     let three = Three::new().await;
     let (home, bob) = (&three.home, three.bob);
     let caps = json!({ "everyone": 1 });
-    let share = home.lends_capped(three.owner, TINCTURE, EVERYONE(), caps);
+    let share = home.lends_capped(three.owner, WEATHER, EVERYONE(), caps);
     let (share, shares) = (share.await, home.sanctum.shares());
     let failed = home.sanctum.store().write(Lane::Normal, move |tx| {
         let used = shares.enter(tx, bob, share)?;
@@ -482,10 +480,10 @@ async fn a_share_ends_with_what_it_is_of() {
     let (home, me, bob) = owned().await;
     let owner = person_of(&me);
     let mut made = Vec::new();
-    for subject in [TINCTURE, "t:local.weather-lookup", REAGENT] {
+    for subject in [WEATHER, "r:local.weather-lookup", REAGENT] {
         made.push(home.lends(owner, subject, EVERYONE()).await);
     }
-    let theirs = home.lends(bob, TINCTURE, EVERYONE()).await;
+    let theirs = home.lends(bob, WEATHER, EVERYONE()).await;
     let live = async || {
         let mut live = Vec::new();
         for share in &made {
@@ -506,8 +504,8 @@ async fn a_share_ends_with_what_it_is_of() {
     assert!(removes("anything").await.is_err());
     assert_eq!(live().await, [true, true, true]);
     for (subject, left) in [
-        (TINCTURE, [false, true, true]),
-        ("t:local.weather-lookup", [false, false, true]),
+        (WEATHER, [false, true, true]),
+        ("r:local.weather-lookup", [false, false, true]),
         ("r:local.http", [false, false, false]),
     ] {
         assert_eq!(removes(subject).await, Ok(()));
@@ -531,7 +529,7 @@ async fn a_share_opens_neither_its_owners_vault_nor_their_shares() {
         let used = shares.enter(tx, bob, share)?;
         let grant = used.grant();
         Ok::<_, Refusal>((
-            shares.revoke_of(tx, grant, TINCTURE).is_err(),
+            shares.revoke_of(tx, grant, WEATHER).is_err(),
             vault.revoke(tx, grant, entry).is_err(),
             vault.entry(tx, grant, entry)?,
             vault.entries(tx, grant)?,

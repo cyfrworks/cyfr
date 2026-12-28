@@ -55,7 +55,7 @@ const TABLE: &[Row] = &[
     row("aqua-core", "crates/aqua-core", &["prima"]),
     row("aqua", "crates/aqua", &["aqua-core", "canvas", "opus", "compendium", "sanctum", "arca", "prima"]),
     row("aqua-memory", "crates/aqua-memory", &["aqua-core", "opus", "sanctum", "arca", "prima"]),
-    row("emissary", "crates/emissary", &["opus", "compendium", "sanctum", "arca", "prima"]),
+    row("emissary", "crates/emissary", &["opus", "sanctum", "arca", "prima"]),
     row(BRIDGE, BRIDGES, &["prima"]),
     row("cyfrd", "crates/cyfrd", ALL_OF_CYFRD),
     row("teller", "crates/teller", &["prima"]),

@@ -119,8 +119,6 @@ frames! {
         /// The card its person signed.
         confirmation: String,
     }
-    /// A message of an open tincture's frame, or one to it.
-    Framed "frame" { frame_id: String, msg: Box<RawValue>, }
     /// What whoever connects is told first. All of the last are said to one that
     /// has a session, and none of them to whoever carries a chat.
     Ready "ready" {
@@ -161,7 +159,6 @@ pub enum FromKernel {
     Unsub(Unsub),
     Credit(Credit),
     Call(Call),
-    Frame(Framed),
     Pong(Pong),
 }
 
@@ -172,7 +169,6 @@ pub enum FromHome {
     Ev(Ev),
     End(End),
     Ret(Ret),
-    Frame(Framed),
     Revoke(Revoke),
     Ping(Ping),
 }
@@ -206,7 +202,6 @@ impl FromKernel {
             "unsub" => Self::Unsub(read(text)?),
             "credit" => Self::Credit(read(text)?),
             "call" => Self::Call(read(text)?),
-            "frame" => Self::Frame(read(text)?),
             "pong" => Self::Pong(read(text)?),
             _ => return None,
         };
@@ -216,7 +211,6 @@ impl FromKernel {
                 .confirmation
                 .as_ref()
                 .is_none_or(|it| is_id("card", it)),
-            Self::Frame(framed) => is_id("frm", &framed.frame_id),
             Self::Sub(_) | Self::Unsub(_) | Self::Credit(_) | Self::Pong(_) => true,
         };
         is_one.then_some(frame)
@@ -229,7 +223,6 @@ impl FromKernel {
             Self::Unsub(frame) => written(frame),
             Self::Credit(frame) => written(frame),
             Self::Call(frame) => written(frame),
-            Self::Frame(frame) => written(frame),
             Self::Pong(frame) => written(frame),
         }
     }
@@ -243,7 +236,6 @@ impl FromHome {
             "ev" => Self::Ev(read(text)?),
             "end" => Self::End(read(text)?),
             "ret" => Self::Ret(read(text)?),
-            "frame" => Self::Frame(read(text)?),
             "revoke" => Self::Revoke(read(text)?),
             "ping" => Self::Ping(read(text)?),
             _ => return None,
@@ -264,7 +256,6 @@ impl FromHome {
                 (None, Some(refusal)) => refusal.is_one(),
                 _ => false,
             },
-            Self::Frame(framed) => is_id("frm", &framed.frame_id),
             Self::Ev(_) | Self::End(_) | Self::Revoke(_) | Self::Ping(_) => true,
         };
         is_one.then_some(frame)
@@ -276,7 +267,6 @@ impl FromHome {
             Self::Ev(frame) => written(frame),
             Self::End(frame) => written(frame),
             Self::Ret(frame) => written(frame),
-            Self::Frame(frame) => written(frame),
             Self::Revoke(frame) => written(frame),
             Self::Ping(frame) => written(frame),
         }

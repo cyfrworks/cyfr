@@ -330,8 +330,8 @@ pub(crate) enum Acted {
 pub(crate) struct Done {
     /// Each, in the order of its act.
     pub(crate) cards: Vec<(ThreadCardId, u64)>,
-    /// What an Aqua is told of it. None where only what a page keeps on the
-    /// cards changed.
+    /// What an Aqua is told of it. None where only the `params` of the cards
+    /// changed.
     pub(crate) said: Option<String>,
     /// All the cards were written from.
     pub(crate) read: ScopeSet,
@@ -578,8 +578,7 @@ fn edited(
     Ok(())
 }
 
-/// What a page keeps on a card, as its text. Nothing is what an empty object
-/// says.
+/// A card's `params` as their text. Nothing is what an empty object says.
 fn kept(params: &Json) -> Option<String> {
     let is_empty = params.as_object().is_some_and(json::Members::is_empty);
     (!is_empty).then(|| json::write(params))

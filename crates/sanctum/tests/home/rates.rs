@@ -587,9 +587,6 @@ async fn so_many_codes_are_written_to_a_bot_by_one_writer_in_a_minute() {
 async fn a_caller_calls_so_often_and_each_effect_is_counted_by_itself() {
     let home = home_in_a_file();
     let me = home.alice().await;
-    let (frame_id, session) = frame(&home, &me).await.unwrap();
-    let framed = home.sanctum.frames().caller(&session, frame_id).await;
-    let framed = framed.unwrap();
     let person = person_of(&me);
     let chat = testing::chat_of(&home.sanctum, person).await;
     let other = testing::by_device(testing::neighbour(&home.sanctum, 1).await);
@@ -617,9 +614,7 @@ async fn a_caller_calls_so_often_and_each_effect_is_counted_by_itself() {
 
     // Nobody else is refused, and nothing of another effect.
     let gate = home.sanctum.gate();
-    let invoke = raw(json!({ "entry": REAGENT }));
-    drop(gate.admit::<Invoke>(&me, invoke.clone()).await.unwrap());
-    drop(gate.admit::<Invoke>(&framed, invoke).await.unwrap());
+    drop(gate.admit::<Start>(&me, raw(json!({}))).await.unwrap());
     answer(home.probe(&other, raw(json!({}))).await);
     let nowhere = CardId::mint(1, [3; 10]);
     let settle = json!({ "card": nowhere, "revision": 0, "verdict": "deny" });
@@ -639,7 +634,6 @@ async fn a_caller_calls_so_often_and_each_effect_is_counted_by_itself() {
         write(person_of(&other).to_string(), 1),
         write(chat.to_string(), 1),
         execute(person.to_string(), 1),
-        execute(frame_id.to_string(), 1),
     ];
     counted.sort();
     assert_eq!(home.rates(), counted);

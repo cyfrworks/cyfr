@@ -763,7 +763,6 @@ fn connected(
             ingress,
             session: None,
             device: Some(connection),
-            frame: None,
         },
         certificate: is_new.then(|| Box::new(certificate)),
         standing,

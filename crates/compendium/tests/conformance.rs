@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Compendium's six families, held to their catalog files at the Gate: every
+//! Compendium's four families, held to their catalog files at the Gate: every
 //! generated example is read or refused as it says, for a caller on every
 //! plane its operation is offered on; and every operation is let through or
 //! refused for every kind of caller as `contracts/authority.json` and its
@@ -13,27 +13,24 @@ use std::sync::Arc;
 use arca::AthanorRead;
 use compendium::ops::{
     BuildCompile, BuildToolchains, BuildValidate, EntryActivate, EntryFork, EntryInspect,
-    EntryPublish, EntryPull, EntryRemove, EntrySearch, FrameOpen, FramePage, FramePrefs, FramePut,
-    FrameState, LayoutChanges, LayoutPut, RegistryDefaults, RegistrySet, SourceWrite,
+    EntryPublish, EntryPull, EntryRemove, EntrySearch, RegistryDefaults, RegistrySet, SourceWrite,
 };
 use compendium::ports::Facts;
 use prima::op::{CallerClass, Effect, ScopeClass, TurnApproval};
 use prima::testkit::contracts_json;
 use prima::{
     Catalog, Class, GateRejection, Generation, Ingress, OpDecl, Operation, PersonId, Plane,
-    Refusal, RunId, Stage, Stream, TurnId,
+    Refusal, RunId, Stage, TurnId,
 };
 use sanctum::authority::{CallerKind, StandingKind, tables};
 use sanctum::testing::{AllowGate, Directory, LiveGate, Parts, alice, people, person, signs_in};
-use sanctum::{
-    Caller, Execution, ExecutionFences, RawCall, RawSubject, RunClaim, Sanctum, TurnClaim,
-};
+use sanctum::{Caller, Execution, ExecutionFences, RawCall, RunClaim, Sanctum, TurnClaim};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use serde_json::value::{RawValue, to_raw_value};
 
-const FAMILIES: [&str; 6] = ["build", "entry", "frame", "layout", "registry", "source"];
+const FAMILIES: [&str; 4] = ["build", "entry", "registry", "source"];
 
 /// `value` with each `{"$repeat": [what, times]}` written out.
 fn spelled(value: &Value) -> Value {
@@ -59,11 +56,11 @@ fn raw(value: &Value) -> Arc<RawValue> {
     to_raw_value(&spelled(value)).unwrap().into()
 }
 
-/// The examples of `name`, an operation or a stream of its family's file.
-fn examples(name: &str, kind: &str) -> &'static Value {
+/// The examples of the operation `name`, of its family's file.
+fn examples(name: &str) -> &'static Value {
     let family = name.split_once('.').unwrap().0;
     let file = contracts_json(&format!("generated/conformance/{family}.json"));
-    let found = &file[kind][name];
+    let found = &file["operations"][name];
     assert!(found.is_object(), "{name} has no examples");
     found
 }
@@ -82,9 +79,6 @@ fn held(name: &str, case: &Value, read: Result<(), GateRejection>) {
     let why = &case["why"];
     match (case["expect"].as_str().unwrap(), read) {
         ("accepted", Ok(())) => {}
-        // Read, and refused its place: nobody of a test's home sits in the
-        // shared thread an example names.
-        ("accepted", Err(no)) if (no.class(), no.stage()) == (Class::NotFound, Stage::Where) => {}
         ("refused", Err(no)) => {
             let met = (no.class(), no.stage());
             assert_eq!(
@@ -97,19 +91,13 @@ fn held(name: &str, case: &Value, read: Result<(), GateRejection>) {
     }
 }
 
-/// What each kind of caller is told of an operation or a stream that reads.
-fn expected(
-    kind: CallerKind,
-    planes: &[Plane],
-    class: CallerClass,
-    scope: ScopeClass,
-) -> Option<(Class, Stage)> {
+/// What each kind of caller is told of an operation that reads.
+fn expected(kind: CallerKind, planes: &[Plane], class: CallerClass) -> Option<(Class, Stage)> {
     let plane = tables().plane(kind).unwrap();
     if !planes.contains(&plane) {
         Some((Class::NotFound, Stage::Known))
     } else if tables().admits(kind, class) {
-        // Nobody sits in the shared thread an example names.
-        (scope == ScopeClass::Shared).then_some((Class::NotFound, Stage::Where))
+        None
     } else if kind == CallerKind::Anonymous {
         Some((Class::Unauthenticated, Stage::Who))
     } else {
@@ -188,7 +176,7 @@ impl Homes {
 
     async fn operation<O: Operation<Answer: DeserializeOwned + Serialize>>(&mut self) {
         let (name, decl) = (O::NAME.to_string(), O::DECL);
-        let examples = examples(&name, "operations");
+        let examples = examples(&name);
         let calls = examples["calls"].as_array().unwrap();
         let offered = self.open_callers.iter();
         for caller in offered.filter(|it| decl.planes.contains(&it.plane())) {
@@ -207,42 +195,16 @@ impl Homes {
             let refused = admitted.err().map(|why| (why.class(), why.stage()));
             assert_eq!(
                 refused,
-                expected(*kind, decl.planes, decl.caller, decl.scope),
+                expected(*kind, decl.planes, decl.caller),
                 "{name}: {kind:?}"
             );
         }
         self.made.insert(name, calls.len());
     }
-
-    async fn stream<S: Stream<Item: DeserializeOwned + Serialize>>(&mut self) {
-        let (name, decl) = (S::NAME.to_string(), S::DECL);
-        let examples = examples(&name, "streams");
-        let subjects = examples["subjects"].as_array().unwrap();
-        let offered = self.open_callers.iter();
-        for caller in offered.filter(|it| decl.planes.contains(&it.plane())) {
-            for case in subjects {
-                let subject = RawSubject(raw(&case["args"]));
-                let opened = self.open.gate().open::<S>(caller, subject).await;
-                held(&name, case, opened.map(drop).map_err(GateRejection::from));
-            }
-        }
-        written::<S::Item>(&name, &examples["items"]);
-        for (kind, caller) in &self.live_callers {
-            let subject = RawSubject(raw(&subjects[0]["args"]));
-            let opened = self.live.gate().open::<S>(caller, subject).await;
-            let refused = opened.err().map(|why| (why.class, why.stage));
-            assert_eq!(
-                refused,
-                expected(*kind, decl.planes, decl.caller, decl.scope),
-                "{name}: {kind:?}"
-            );
-        }
-        self.made.insert(name, subjects.len());
-    }
 }
 
 #[tokio::test]
-async fn every_example_of_the_six_families_is_met_as_it_says_by_every_caller() {
+async fn every_example_of_the_four_families_is_met_as_it_says_by_every_caller() {
     let mut homes = Homes::new().await;
     homes.operation::<EntryActivate>().await;
     homes.operation::<EntryFork>().await;
@@ -257,13 +219,6 @@ async fn every_example_of_the_six_families_is_met_as_it_says_by_every_caller() {
     homes.operation::<SourceWrite>().await;
     homes.operation::<RegistryDefaults>().await;
     homes.operation::<RegistrySet>().await;
-    homes.operation::<LayoutPut>().await;
-    homes.operation::<FrameOpen>().await;
-    homes.operation::<FramePrefs>().await;
-    homes.operation::<FramePut>().await;
-    homes.operation::<FramePage>().await;
-    homes.stream::<LayoutChanges>().await;
-    homes.stream::<FrameState>().await;
 
     // And there is no other.
     let catalog = compendium::ops::declare(Catalog::default());
@@ -288,10 +243,10 @@ async fn every_example_of_the_six_families_is_met_as_it_says_by_every_caller() {
 /// they are, what a turn's person is asked about first, and what reaches out
 /// of the home.
 #[test]
-fn the_six_families_keep_to_their_ceiling_and_to_what_a_turns_person_is_asked() {
+fn the_four_families_keep_to_their_ceiling_and_to_what_a_turns_person_is_asked() {
     let catalog = compendium::ops::declare(Catalog::default());
     let operations: Vec<_> = catalog.operations().collect();
-    assert_eq!(operations.len(), 18);
+    assert_eq!(operations.len(), 13);
     let named = |picked: &dyn Fn(&OpDecl) -> bool| -> BTreeSet<String> {
         let picked = operations.iter().filter(|decl| picked(decl));
         picked.map(|decl| decl.name.to_string()).collect()
@@ -311,7 +266,7 @@ fn the_six_families_keep_to_their_ceiling_and_to_what_a_turns_person_is_asked() 
             .any(|held| held == &name || held == family);
         assert_eq!(at_home, name == "registry.defaults", "{name}");
         assert_eq!(decl.scope == ScopeClass::Home, at_home, "{name}");
-        assert!(!decl.kernel_only && !decl.requestable, "{name}");
+        assert!(!decl.kernel_only, "{name}");
         assert!(decl.fresh.is_none(), "{name}");
         // Each is a person's own call or their turn's: no chat calls one,
         // and no run is offered any.
@@ -340,7 +295,6 @@ fn the_six_families_keep_to_their_ceiling_and_to_what_a_turns_person_is_asked() 
         named(&asks(TurnApproval::OnceOnly)),
         these(&["entry.publish", "entry.remove"])
     );
-    // Beside what reads, how its person's own screen is arranged.
     assert_eq!(
         named(&asks(TurnApproval::None)),
         these(&[
@@ -348,7 +302,6 @@ fn the_six_families_keep_to_their_ceiling_and_to_what_a_turns_person_is_asked() 
             "build.validate",
             "entry.inspect",
             "entry.search",
-            "layout.put",
         ])
     );
     assert_eq!(

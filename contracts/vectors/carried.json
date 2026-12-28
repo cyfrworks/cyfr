@@ -31,11 +31,11 @@
       "entry_refs": ["contracts/gen", "crates/prima"],
       "feed": ["crates/opus"],
       "json_form": ["crates/compendium", "crates/prima"],
-      "layout": ["crates/compendium", "web/prism/app"],
+      "layout": ["web/prism/app"],
       "model_chat": ["crates/aqua-core", "crates/prima"],
       "prose_links": ["crates/aqua-core", "web/prism/sdk"],
       "reagent_features": ["crates/compendium"],
-      "tincture_wire": ["crates/opus", "web/prism/kernel", "web/prism/sdk", "web/prism/test"]
+      "tincture_wire": ["crates/opus", "web/prism/sdk", "web/prism/test"]
     }},
     {"pins": "Identity and devices", "awaited_by": ["crates/prima", "crates/sanctum", "web/prism/kernel"], "files": {
       "addresses": [],

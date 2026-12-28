@@ -2,8 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! A home's own Gate, deciding by its own rows: who signed in, what they
-//! confirmed, which cards they answered, the chat they paired and the frame
-//! they opened.
+//! confirmed, which cards they answered and the chat they paired.
 
 #![expect(
     clippy::disallowed_methods,
@@ -19,7 +18,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::task::{Context, Poll, Waker};
 
 use arca::testkit::{Clock, opening_in};
-use arca::{AthanorRead, Delivery, DomainSpec, Head, Lane, ScopedRead, SharedTx};
+use arca::{AthanorRead, Delivery, DomainSpec, Head, Lane, ScopedRead};
 use prima::chat::Platform;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::digest::Digest;
@@ -32,9 +31,9 @@ use prima::teller::{
     Answer, Envelope, IntakeKey, Job, Placement, RequestHead, SendLimits, Template, VERSION,
 };
 use prima::{
-    Actor, CardId, Catalog, Class, EntryId, EntryRef, FrameId, GateRejection, Generation, Ingress,
-    OpDecl, OpName, Operation, PersonId, Plane, Refusal, RunId, ScopeId, SharedThreadId, Stage,
-    StandingId, Stream, ThreadRef, TurnId,
+    Actor, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress, OpDecl,
+    OpName, Operation, PersonId, Plane, Refusal, RunId, ScopeId, SharedThreadId, Stage, StandingId,
+    Stream, ThreadRef, TurnId,
 };
 use sanctum::cards::{Checked, Fact, Line, LineKind, To};
 use sanctum::ops::system::{Card, CardKind, CardState, Verdict};
@@ -46,10 +45,10 @@ use sanctum::testing::{
     self, Account, AllowGate, Directory, FakeCustody, LiveGate, Parts, Rights, alice, bob,
 };
 use sanctum::{
-    Admitted, Attach, Caller, Dispatch, EntryFacts, Event, Execution, ExecutionFences, FRAMES,
-    Foundation, FrameBinding, FrameFacts, Freshness, Gate, Handlers, NewFrame, Outcome, Paired,
-    Place, RawCall, RawSubject, Repeat, RunClaim, Sanctum, Session, SessionToken, SignInAnswer,
-    Source, Subscribe, Subscription, ToolFacts, ToolProxy, TurnClaim, Writer, Written,
+    Admitted, Attach, Caller, Dispatch, EntryFacts, Event, Execution, ExecutionFences, Foundation,
+    Freshness, Gate, Handlers, Outcome, Paired, Place, RawCall, RawSubject, Repeat, RunClaim,
+    Sanctum, Session, SessionToken, SignInAnswer, Source, Subscribe, Subscription, ToolFacts,
+    ToolProxy, TurnClaim, Writer, Written,
 };
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -73,14 +72,14 @@ mod consumers;
 mod door;
 #[path = "home/flow.rs"]
 mod flow;
-#[path = "home/frames.rs"]
-mod frames;
 #[path = "home/grants_of.rs"]
 mod grants_of;
 #[path = "home/heard.rs"]
 mod heard;
 #[path = "home/kept.rs"]
 mod kept;
+#[path = "home/older.rs"]
+mod older;
 #[path = "home/places.rs"]
 mod places;
 #[path = "home/rates.rs"]
@@ -104,15 +103,13 @@ mod vault;
 const ORIGIN: &str = "https://home.example";
 const KEY: &str = "ent_01a09fee-045b-770b-b745-a62792bb8798";
 const BOT: &str = "ent_01a09fee-045b-770b-b745-a62792bb8799";
-const TINCTURE: &str = "t:local.weather-lookup:0.5.0";
+const WEATHER: &str = "r:local.weather-lookup:0.5.0";
 const REAGENT: &str = "r:local.http:2.0.4";
 /// What a test's teller seals a secret into.
 const SEALED: &str = "sealed-by-the-teller";
 
 const MINUTE_MS: u64 = 60_000;
 
-/// A run of an entry, as a frame's invoke is.
-struct Invoke;
 /// Something anyone may ask for, from any plane.
 struct Probe;
 /// A run of a reagent, by the name and on the planes Opus declares it.
@@ -123,29 +120,17 @@ struct Remove;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct InvokeArgs {
-    #[allow(dead_code, reason = "the Gate reads it from the call as it came")]
-    entry: String,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
 struct ProbeArgs {
     #[serde(default)]
     #[allow(dead_code, reason = "it only makes one call another")]
     said: String,
 }
 
-macro_rules! unbounded {
-    ($($args:ty),+) => {$(
-        impl Bounded for $args {
-            fn check(&self) -> Result<(), OutOfBounds> {
-                Ok(())
-            }
-        }
-    )+};
+impl Bounded for ProbeArgs {
+    fn check(&self) -> Result<(), OutOfBounds> {
+        Ok(())
+    }
 }
-unbounded!(InvokeArgs, ProbeArgs);
 
 const fn declared(
     name: OpName,
@@ -163,7 +148,6 @@ const fn declared(
         scope: ScopeClass::Athanor,
         kernel_only: false,
         door: Door::Sync,
-        requestable: false,
         fresh: None,
         replay: Replay::Keyed,
         reduces_authority: Reduces::No,
@@ -174,25 +158,6 @@ const fn declared(
         args_schema: None,
         title: "Act",
         sentence: None,
-    }
-}
-
-impl Operation for Invoke {
-    const NAME: OpName = OpName::declared("test.invoke");
-    const DECL: &'static OpDecl = &declared(
-        Self::NAME,
-        Effect::Execute,
-        &[Plane::External],
-        Some(Resource {
-            arg: "entry",
-            kind: "entry",
-        }),
-    );
-    type Args = InvokeArgs;
-    type Answer = ();
-
-    fn thread(_args: &InvokeArgs) -> Option<ThreadRef> {
-        None
     }
 }
 
@@ -276,51 +241,24 @@ impl Handlers for ByName {
     }
 }
 
-/// The one tincture of the test's home, and the one reagent it may invoke.
-struct Tinctures;
+/// The two reagents of the test's home.
+struct Reagents;
 
 fn manifest() -> Digest {
-    Digest::of(b"the tincture's manifest")
+    Digest::of(b"a reagent's manifest")
 }
 
-fn page_manifest() -> Digest {
-    Digest::of(b"the thread's own page's manifest")
-}
-
-impl EntryFacts for Tinctures {
+impl EntryFacts for Reagents {
     fn manifest(
         &self,
         _rows: &AthanorRead<'_, '_>,
         entry: &EntryRef,
     ) -> Result<Option<Digest>, Refusal> {
-        let held = [TINCTURE, REAGENT].map(|held| EntryRef::parse(held).unwrap());
+        let held = [WEATHER, REAGENT].map(|held| EntryRef::parse(held).unwrap());
         let held = held
             .iter()
             .any(|held| held == entry || held.unversioned() == *entry);
         Ok(held.then(manifest))
-    }
-
-    fn frame(
-        &self,
-        _rows: &AthanorRead<'_, '_>,
-        entry: &EntryRef,
-    ) -> Result<Option<FrameFacts>, Refusal> {
-        let facts = FrameFacts {
-            manifest: manifest(),
-            invokes: vec![EntryRef::parse(REAGENT).unwrap()],
-            requests: Vec::new(),
-        };
-        Ok((entry.to_string() == TINCTURE).then_some(facts))
-    }
-
-    /// The page every shared thread has is a version of its own, which no
-    /// athanor has.
-    fn page(&self, _rows: &SharedTx<'_, '_>) -> Result<Option<FrameFacts>, Refusal> {
-        Ok(Some(FrameFacts {
-            manifest: page_manifest(),
-            invokes: vec![EntryRef::parse(REAGENT).unwrap()],
-            requests: Vec::new(),
-        }))
     }
 }
 
@@ -463,7 +401,6 @@ fn home_of_parts(
     let parts = Parts {
         clock: clock.clone(),
         catalog: catalog
-            .with::<Invoke>()
             .with::<Probe>()
             .with::<Start>()
             .with::<Remove>()
@@ -480,7 +417,7 @@ fn home_of_parts(
         directory: directory.clone(),
         // What the teller is asked of is what the home's own rows keep.
         custody: teller.unkept(),
-        entries: Arc::new(Tinctures),
+        entries: Arc::new(Reagents),
         fences: Arc::new(open.clone()),
         tools: Arc::new(served.clone()),
         ..Parts::default()
@@ -1084,16 +1021,13 @@ async fn a_session_whose_row_says_it_ended_opens_nothing_though_nobody_was_told(
 #[tokio::test]
 async fn a_session_that_anyone_finds_past_its_time_is_over_though_the_clock_be_set_back() {
     const LASTS: u64 = 14 * 24 * 60 * MINUTE_MS;
-    const WAYS: [&str; 9] = [
+    const WAYS: [&str; 6] = [
         "nobody",
         "a lookup",
         "a call",
         "an entry",
         "a reading",
         "an item",
-        "a frame",
-        "a frame's caller",
-        "a frame's call",
     ];
     // Nobody signs in after the first, so no session is ever forgotten.
     for way in WAYS {
@@ -1101,7 +1035,6 @@ async fn a_session_that_anyone_finds_past_its_time_is_over_though_the_clock_be_s
         let (me, token) = home.signs_in(&alice()).await.unwrap();
         let own = me.session().unwrap().clone();
         let (people, gate) = (home.sanctum.people(), home.sanctum.gate());
-        let (frame_id, _) = frame(&home, &me).await.unwrap();
         let admitted = gate.admit::<Probe>(&me, raw(json!({}))).await.unwrap();
         let admitted = Arc::new(admitted);
         let subject = RawSubject(serde_json::value::to_raw_value(&json!({})).unwrap().into());
@@ -1110,15 +1043,6 @@ async fn a_session_that_anyone_finds_past_its_time_is_over_though_the_clock_be_s
         let mut stream = Subscription::new(SystemCards::DECL, items, opened.ends().clone());
         let store = home.sanctum.store();
         let look = || people.session(&token, ORIGIN, Ingress::Loopback);
-        let shows = async || {
-            let frames = home.sanctum.frames();
-            let shown = store.read(move |tx| frames.enter(tx, frame_id).map(drop));
-            shown.await.is_ok()
-        };
-        let by_frame = || RawCall {
-            frame: Some(frame_id),
-            ..raw(json!({ "entry": REAGENT }))
-        };
 
         home.clock.advance_ms(LASTS);
         let let_in = match way {
@@ -1130,13 +1054,7 @@ async fn a_session_that_anyone_finds_past_its_time_is_over_though_the_clock_be_s
                 let read = opened.clone();
                 store.read(move |tx| read.read(tx).map(drop)).await.is_ok()
             }
-            "an item" => !matches!(ready(stream.items.next()), Some(None)),
-            "a frame" => shows().await,
-            "a frame's caller" => {
-                let frames = home.sanctum.frames();
-                frames.caller(&own, frame_id).await.is_ok()
-            }
-            _ => gate.admit::<Invoke>(&me, by_frame()).await.is_ok(),
+            _ => !matches!(ready(stream.items.next()), Some(None)),
         };
         assert!(!let_in, "{way}");
         home.clock.set_back_ms(LASTS);
@@ -1149,9 +1067,6 @@ async fn a_session_that_anyone_finds_past_its_time_is_over_though_the_clock_be_s
         let called = home.probe(&me, raw(json!({}))).await;
         assert_eq!(called.is_ok(), goes_on, "{way}");
         assert_eq!(enters(&home, &admitted).await.is_ok(), goes_on, "{way}");
-        assert_eq!(shows().await, goes_on, "{way}");
-        let invoked = gate.admit::<Invoke>(&me, by_frame()).await;
-        assert_eq!(invoked.is_ok(), goes_on, "{way}");
         assert_eq!(ready(stream.items.next()).is_none(), goes_on, "{way}");
     }
 }
@@ -2242,173 +2157,6 @@ async fn a_paired_chat_is_held_to_its_ceiling() {
     );
 }
 
-/// Opens the test's tincture in `caller`'s session.
-async fn frame(home: &Home, caller: &Caller) -> Result<(FrameId, Session), Refusal> {
-    let call = home
-        .sanctum
-        .gate()
-        .admit::<Probe>(caller, raw(json!({})))
-        .await;
-    let call = call.map_err(|why| why.refusal().clone())?;
-    let session = call.session().unwrap().clone();
-    let (frames, held) = (home.sanctum.frames(), session.clone());
-    let opened = home.sanctum.store().write(Lane::Normal, move |tx| {
-        let grant = call.enter(tx)?;
-        let new = NewFrame {
-            entry: EntryRef::parse(TINCTURE).unwrap(),
-            manifest: manifest(),
-            binding: FrameBinding::Tincture,
-        };
-        frames.open(tx, &grant, &held, new)
-    });
-    Ok((opened.await?, session))
-}
-
-#[tokio::test]
-async fn a_frame_is_judged_by_its_own_row() {
-    let home = home();
-    let (me, token) = home.signs_in(&alice()).await.unwrap();
-    let (frame_id, session) = frame(&home, &me).await.unwrap();
-    let frames = home.sanctum.frames();
-    let framed = frames.caller(&session, frame_id).await.unwrap();
-    assert_eq!(framed.person(), me.person());
-
-    let gate = home.sanctum.gate();
-    let invoke = |caller: &Caller, entry: &str, frame: Option<FrameId>| {
-        let call = RawCall {
-            frame,
-            ..raw(json!({ "entry": entry }))
-        };
-        let (gate, caller) = (gate.clone(), caller.clone());
-        async move {
-            let admitted = gate.admit::<Invoke>(&caller, call).await;
-            admitted.map(drop).map_err(|why| {
-                let why = why.refusal();
-                (why.class, why.reason.as_str().to_owned(), why.stage)
-            })
-        }
-    };
-    // What its release declares, at that version or at whichever is active.
-    assert_eq!(invoke(&framed, REAGENT, None).await, Ok(()));
-    assert_eq!(
-        invoke(&framed, "r:local.http", Some(frame_id)).await,
-        Ok(())
-    );
-    let undeclared = Err(at(Class::Forbidden, "undeclared", Stage::May));
-    for entry in ["r:local.other:1.0.0", "r:local.http:9.9.9"] {
-        assert_eq!(invoke(&framed, entry, None).await, undeclared, "{entry}");
-    }
-    let not_theirs = at(Class::Forbidden, "not_a_frames_to_ask", Stage::May);
-    assert_eq!(
-        invoke(&framed, "not an entry", None).await,
-        Err(not_theirs.clone())
-    );
-    // Its person asks for what they like. Their frame does not, whether the
-    // caller or the call says it is one.
-    assert_eq!(invoke(&me, "r:local.other:1.0.0", None).await, Ok(()));
-    assert_eq!(
-        invoke(&me, "r:local.other:1.0.0", Some(frame_id)).await,
-        undeclared
-    );
-    assert_eq!(why(home.probe(&framed, raw(json!({}))).await), not_theirs);
-    let put = home
-        .put(&framed, raw(a_key("OpenAI", "api_key", KEY, 1)))
-        .await;
-    assert_eq!(why(put), not_theirs);
-    let cards = RawSubject(serde_json::value::to_raw_value(&json!({})).unwrap().into());
-    let read = gate.open::<SystemCards>(&framed, cards).await.map(drop);
-    assert_eq!(read.unwrap_err().reason.as_str(), "not_a_frames_to_ask");
-
-    // A frame is of the session that opened it, and of no other.
-    let no_frame = Err(at(Class::NotFound, "frame_not_found", Stage::May));
-    let (elsewhere, _) = home.signs_in(&alice()).await.unwrap();
-    let other = elsewhere.session().unwrap().clone();
-    assert!(frames.caller(&other, frame_id).await.is_err());
-    assert_eq!(invoke(&elsewhere, REAGENT, Some(frame_id)).await, no_frame);
-    assert_eq!(
-        invoke(&framed, REAGENT, Some(FrameId::mint(1, [1; 10]))).await,
-        no_frame
-    );
-
-    // What entering it finds is of the transaction that read it, and says
-    // there what the frame is.
-    let entered = |frame| {
-        let frames = home.sanctum.frames();
-        home.sanctum.store().read(move |tx| {
-            let context = frames.enter(tx, frame)?;
-            let whose = (context.person(), context.session(), context.frame());
-            let shows = (context.entry().to_string(), context.manifest());
-            Ok::<_, Refusal>((whose, shows, context.binding()))
-        })
-    };
-    let (whose, shows, binding) = entered(frame_id).await.unwrap();
-    assert_eq!(whose, (person_of(&me), session.id(), frame_id));
-    assert_eq!(shows, (TINCTURE.to_owned(), manifest()));
-    assert_eq!(binding, FrameBinding::Tincture);
-
-    // What it started is read from its person's rows, for its own session.
-    let rows_of = |session: &Session, frame| {
-        let (frames, session) = (home.sanctum.frames(), session.clone());
-        let read = home.sanctum.store().read(move |tx| {
-            let rows = frames.read(tx, &session, frame)?;
-            Ok::<_, Refusal>(rows.scope())
-        });
-        async move { read.await.map_err(|why| why.class) }
-    };
-    let own = rows_of(&session, frame_id).await;
-    assert!(matches!(own, Ok(prima::ScopeId::Athanor(_))));
-    let never = FrameId::mint(1, [1; 10]);
-    for (session, frame) in [(&other, frame_id), (&session, never)] {
-        assert_eq!(rows_of(session, frame).await, Err(Class::NotFound));
-    }
-
-    // Whoever waits for what a frame asked is told once it is closed, and by
-    // no close that did not happen.
-    let mut closed = home.sanctum.store().signal(FRAMES);
-    closed.borrow_and_update();
-    let closes = |session: &Session, frame| {
-        let (frames, session) = (home.sanctum.frames(), session.clone());
-        let revoke = move |tx: &arca::WriteTx<'_>| frames.revoke(tx, &session, frame);
-        home.sanctum.store().write(Lane::Normal, revoke)
-    };
-    let (second, _) = frame(&home, &me).await.unwrap();
-    assert!(closes(&other, second).await.is_err());
-    assert!(!closed.has_changed().unwrap());
-    closes(&session, second).await.unwrap();
-    assert!(closed.has_changed().unwrap());
-    assert_eq!(rows_of(&session, second).await, Err(Class::NotFound));
-    assert!(rows_of(&session, frame_id).await.is_ok());
-
-    // A tincture that is not here, or not the version shown, opens nothing.
-    let call = gate.admit::<Probe>(&me, raw(json!({}))).await.unwrap();
-    let (frames_too, held) = (home.sanctum.frames(), session.clone());
-    let unknown = home.sanctum.store().write(Lane::Normal, move |tx| {
-        let grant = call.enter(tx)?;
-        let new = NewFrame {
-            entry: EntryRef::parse(TINCTURE).unwrap(),
-            manifest: Digest::of(b"another manifest"),
-            binding: FrameBinding::Tincture,
-        };
-        frames_too.open(tx, &grant, &held, new)
-    });
-    assert_eq!(unknown.await.unwrap_err().class, Class::NotFound);
-
-    // The session ends, and its frames with it.
-    home.sanctum
-        .people()
-        .sign_out(&token, ORIGIN)
-        .await
-        .unwrap();
-    assert!(entered(frame_id).await.is_err());
-    assert!(rows_of(&session, frame_id).await.is_err());
-    assert!(frames.caller(&session, frame_id).await.is_err());
-    assert!(invoke(&framed, REAGENT, None).await.is_err());
-    assert_eq!(
-        frame(&home, &me).await.map(drop).unwrap_err().class,
-        Class::Unauthenticated
-    );
-}
-
 #[tokio::test]
 async fn a_call_whose_right_ended_as_it_ran_frees_its_key() {
     let home = home();
@@ -3336,36 +3084,9 @@ async fn a_read_that_is_not_recorded_waits_for_no_writer() {
     busy.await.unwrap();
 }
 
-#[tokio::test]
-async fn sanctums_own_consumer_passes_each_record_it_is_owed() {
-    let inline = Arc::new(testing::Inline::default());
-    let home = home();
-    let me = home.alice().await;
-    assert_eq!(testing::react(&home.sanctum).await, Ok(Delivery::Idle));
-    let (run, person) = (RunId::mint(1, [1; 10]), person_of(&me));
-    let card = asked_card(home.checks(http(run, person, 1, "the reagent")).await);
-    answer(home.says(&me, card, "deny").await);
-    assert_eq!(home.owed(), 1);
-    assert!(matches!(
-        testing::react(&home.sanctum).await,
-        Ok(Delivery::Passed(_))
-    ));
-    assert_eq!(testing::react(&home.sanctum).await, Ok(Delivery::Idle));
-
-    // A home that starts hands its consumer to whoever runs its tasks.
-    let sanctum = LiveGate.sanctum(Parts {
-        tasks: inline.clone(),
-        ..Parts::default()
-    });
-    assert!(inline.take("sanctum.frame_call").is_none());
-    sanctum.start();
-    assert!(inline.take("sanctum.frame_call").is_some());
-}
-
-/// While storage is depleted a card is denied or cancelled, and nothing
-/// that would take more on settles: what waits offers no more, and an
-/// approval that is sent all the same is refused as anything is that needs
-/// room.
+/// While storage is depleted a card is denied or cancelled, and nothing that
+/// would take more on settles: what waits offers no more, and an approval that
+/// is sent all the same is refused as anything is that needs room.
 #[tokio::test]
 async fn a_depleted_home_takes_a_denial_and_a_cancellation_and_no_approval() {
     let home = home();

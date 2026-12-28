@@ -35,7 +35,6 @@ use crate::channels;
 use crate::custody::Reader;
 use crate::entropy;
 use crate::flow;
-use crate::frame_requests;
 use crate::gate::{Admission, Basis, Execution, Found};
 use crate::grants;
 use crate::ops::SystemBroaden;
@@ -264,7 +263,6 @@ fn answered_as(catalog: &Catalog, row: &CardRow) -> authority::Card {
     match row.kind {
         CardKind::Line => asked_on(catalog, row.line.as_deref().unwrap_or_default()),
         CardKind::Ask => authority::Card::Ask,
-        CardKind::FrameRequest => authority::Card::FrameRequest,
         CardKind::Fresh => authority::Card::FreshConfirmation,
         CardKind::RestoreChecklist => authority::Card::RestoreChecklist,
     }
@@ -422,7 +420,7 @@ pub(crate) fn close(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
         allowed: answered
             && matches!(
                 row.verdict,
-                Some(Verdict::AllowOnce | Verdict::AllowAlways | Verdict::Approve | Verdict::Sign)
+                Some(Verdict::AllowOnce | Verdict::AllowAlways | Verdict::Sign)
             ),
     };
     let record = OutboxRecord {
@@ -573,7 +571,7 @@ pub(crate) fn item(
     let mut payload = None;
     let (kind, title, sentence, facts, signing) = match row.kind {
         // Each keeps its words and its facts in the same shape.
-        CardKind::Line | CardKind::Ask | CardKind::FrameRequest | CardKind::RestoreChecklist => {
+        CardKind::Line | CardKind::Ask | CardKind::RestoreChecklist => {
             let shown = shown_of(row)?;
             let facts = shown.facts.into_iter().map(|fact| system::Fact {
                 label: fact.label,
@@ -589,7 +587,6 @@ pub(crate) fn item(
             let sentence = sentence_of_line(catalog, row).map(str::to_owned);
             let kind = match row.kind {
                 CardKind::Ask => system::CardKind::Ask,
-                CardKind::FrameRequest => system::CardKind::FrameRequest,
                 CardKind::RestoreChecklist => system::CardKind::RestoreChecklist,
                 CardKind::Line | CardKind::Fresh => system::CardKind::Line,
             };
@@ -619,25 +616,13 @@ pub(crate) fn item(
         None
     };
     let of_line = row.line.as_deref().filter(|_| row.kind == CardKind::Line);
-    // A frame's request names its app and what it asks for, and says what
-    // it would send for as long as it waits to be allowed.
-    let asked = frame_requests::Kept::of(row)?;
-    let (mut app, mut operation) = (None, None);
-    if let Some(asked) = asked {
-        if waiting && row.kind == CardKind::FrameRequest {
-            payload = Some(asked.args.get().to_owned());
-        }
-        (app, operation) = (Some(asked.app.to_string()), Some(asked.operation));
-    }
     Ok(system::Card {
-        app,
         card: row.id,
         deadline: row.deadline,
         facts,
         kind,
         line: of_line.and_then(line_of),
         link,
-        operation,
         payload,
         revision: row.revision,
         sentence,
@@ -662,7 +647,6 @@ fn sentence_of_line(catalog: &Catalog, row: &CardRow) -> Option<&'static str> {
         authority::Card::LineSecret => Some("The code that asks reads the secret itself."),
         authority::Card::Line
         | authority::Card::LineOnce
-        | authority::Card::FrameRequest
         | authority::Card::FreshConfirmation
         | authority::Card::RestoreChecklist => None,
     }
@@ -869,8 +853,6 @@ pub(crate) fn fresh(
         line: None,
         entry: None,
         shown: signing.kept()?,
-        stored_call: None,
-        frame: None,
         thread: None,
         audience_rev: None,
         revision: 0,
@@ -1980,8 +1962,6 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
         line: Some(best.line),
         entry: best.offer.map(|offer| offer.entry.id),
         shown,
-        stored_call: None,
-        frame: None,
         thread,
         audience_rev,
         revision: 0,
@@ -2007,7 +1987,6 @@ const fn verdict_word(verdict: Verdict) -> &'static str {
         Verdict::Deny => "deny",
         Verdict::AllowOnce => "allow_once",
         Verdict::AllowAlways => "allow_always",
-        Verdict::Approve => "approve",
         Verdict::Cancel => "cancel",
         Verdict::Sign => "sign",
         Verdict::Dismiss => "dismiss",
@@ -2113,7 +2092,7 @@ pub(crate) fn settle(
                 rows.put_answer(answer)?;
             }
         }
-        Verdict::Deny | Verdict::Approve | Verdict::Cancel | Verdict::Dismiss => {}
+        Verdict::Deny | Verdict::Cancel | Verdict::Dismiss => {}
     }
     close(&rows, &mut row)?;
     Ok(Ok(row.revision))
@@ -2128,7 +2107,7 @@ pub(crate) fn leave(core: &Core, tx: &WriteTx<'_>, id: CardId) -> Result<(), Ref
     let left = |row: &CardRow| {
         let asked = match row.kind {
             CardKind::Line | CardKind::Ask => true,
-            CardKind::FrameRequest | CardKind::Fresh | CardKind::RestoreChecklist => false,
+            CardKind::Fresh | CardKind::RestoreChecklist => false,
         };
         asked && row.state == CardState::Open
     };

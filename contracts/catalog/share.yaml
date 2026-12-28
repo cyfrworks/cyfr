@@ -16,7 +16,6 @@ operations:
     scope: athanor
     fresh: credential_sharing
     kernel_only: true
-    requestable: false
     replay: keyed
     reduces_authority: false
     recorded: true
@@ -49,7 +48,6 @@ operations:
     scope: athanor
     fresh: credential_sharing
     kernel_only: true
-    requestable: false
     replay: keyed
     reduces_authority: false
     recorded: true
@@ -80,7 +78,6 @@ operations:
     caller: person
     scope: athanor
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: true
     recorded: true
@@ -110,7 +107,6 @@ operations:
     caller: person
     scope: athanor
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: false
     recorded: false

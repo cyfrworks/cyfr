@@ -99,8 +99,6 @@ pub enum AdmissionEntry {
     DeviceUnlock,
     /// A device's certificate and proof, or a first device's hello.
     DeviceChannel,
-    /// One open frame's files, by its id in the path.
-    FrameAssets,
     /// A one-use state that names one pending grant.
     OAuthCallback,
     /// A shared secret's signature over a delivery's raw body.
@@ -120,14 +118,13 @@ pub enum AdmissionEntry {
 }
 
 impl AdmissionEntry {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 14] = [
         Self::ShellAssets,
         Self::SignIn,
         Self::Setup,
         Self::Invite,
         Self::DeviceUnlock,
         Self::DeviceChannel,
-        Self::FrameAssets,
         Self::OAuthCallback,
         Self::WebhookSignature,
         Self::ChatSignature,
@@ -146,7 +143,6 @@ impl AdmissionEntry {
             Self::Invite => "Invite",
             Self::DeviceUnlock => "DeviceUnlock",
             Self::DeviceChannel => "DeviceChannel",
-            Self::FrameAssets => "FrameAssets",
             Self::OAuthCallback => "OAuthCallback",
             Self::WebhookSignature => "WebhookSignature",
             Self::ChatSignature => "ChatSignature",
@@ -172,11 +168,7 @@ impl AdmissionEntry {
             | Self::ChatSignature
             | Self::LinkAdmit
             | Self::HostApi => Some(OriginRule::Machine),
-            Self::ShellAssets
-            | Self::FrameAssets
-            | Self::ChannelPairing
-            | Self::Health
-            | Self::Telemetry => None,
+            Self::ShellAssets | Self::ChannelPairing | Self::Health | Self::Telemetry => None,
         }
     }
 }

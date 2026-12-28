@@ -19,7 +19,6 @@ pub mod io;
 mod kernel;
 mod link;
 mod outbox;
-mod router;
 pub mod routes;
 mod serve;
 mod shell;
@@ -33,19 +32,16 @@ pub mod testkit;
 
 use std::collections::BTreeMap;
 use std::pin::pin;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use arca::WallTime;
-use compendium::Compendium;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use opus::Opus;
 use prima::chat::ChatBridge;
 use prima::op::Door;
 use prima::task::{Canceller, Tasks, Token};
-use prima::{AcceptedIngress, FrameId, OpName, SessionId};
+use prima::{AcceptedIngress, OpName};
 use sanctum::Sanctum;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::watch;
@@ -84,7 +80,6 @@ pub struct Release {
 struct Home {
     release: Release,
     sanctum: Arc<Sanctum>,
-    compendium: Arc<Compendium>,
     opus: Arc<Opus>,
     site: Site,
     tasks: Arc<dyn Tasks>,
@@ -94,11 +89,6 @@ struct Home {
     open: watch::Sender<usize>,
     /// The sockets each session has, and each chat.
     sockets: Mutex<BTreeMap<Holder, Vec<Weak<kernel::Socket>>>>,
-    /// The frames this opening knows to be shown, each with the session it
-    /// was opened in: whom a frame's word to the ones beside it may reach.
-    shown: Mutex<BTreeMap<FrameId, SessionId>>,
-    /// What the last tell of a frame's was told at.
-    told: AtomicU64,
     /// How much was asked, and how long it took.
     counts: telemetry::Counts,
 }
@@ -134,17 +124,6 @@ impl Home {
     fn sockets(&self) -> MutexGuard<'_, BTreeMap<Holder, Vec<Weak<kernel::Socket>>>> {
         self.sockets.lock().unwrap_or_else(PoisonError::into_inner)
     }
-
-    fn shown(&self) -> MutexGuard<'_, BTreeMap<FrameId, SessionId>> {
-        self.shown.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// The revision of one more tell at `now`: the time, in microseconds,
-    /// and more than any before it.
-    fn tells(&self, now: WallTime) -> u64 {
-        let next = |last: u64| last.saturating_add(1).max(now.0.saturating_mul(1_000));
-        next(self.told.update(Ordering::Relaxed, Ordering::Relaxed, next))
-    }
 }
 
 pub struct Emissary {
@@ -155,7 +134,6 @@ pub struct Emissary {
 impl Emissary {
     pub fn new(
         sanctum: Arc<Sanctum>,
-        compendium: Arc<Compendium>,
         opus: Arc<Opus>,
         bridges: Vec<Box<dyn ChatBridge>>,
         tasks: Arc<dyn Tasks>,
@@ -165,15 +143,12 @@ impl Emissary {
         let home = Arc::new(Home {
             release,
             sanctum,
-            compendium,
             opus,
             site,
             tasks,
             closing: Token::new(),
             open: watch::Sender::new(0),
             sockets: Mutex::default(),
-            shown: Mutex::default(),
-            told: AtomicU64::new(0),
             counts: telemetry::Counts::default(),
         });
         let chat = Arc::new(chat::Gateway::new(home.clone(), bridges));

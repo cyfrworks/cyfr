@@ -14,10 +14,8 @@ use sanctum::testing::{archive, beneath, deny, follow_all, suspend_all};
 use serde_json::{Value, json};
 
 use crate::support::{
-    Ask, BUILT, Heard, House, Kernel, OPERATIONS, ORIGIN, Reply, STREAMS, THREAD, WITHIN,
+    Ask, BUILT, Heard, House, Kernel, OPERATIONS, ORIGIN, Reply, STREAMS, THREAD, WITHIN, of_asset,
 };
-
-const HTTP: &str = "r:local.http:2.0.4";
 
 fn why(reply: &Reply) -> (u16, String) {
     (reply.status, reply.why().1)
@@ -95,9 +93,7 @@ async fn a_chat_reaches_its_persons_aqua_by_its_token_and_nothing_else() {
     // two it calls into.
     let refused = "caller_not_allowed";
     let answered = [
-        "card.act",
         "channel.create",
-        "frame.open",
         "invitation.create",
         "run.start",
         "vault.put",
@@ -110,10 +106,14 @@ async fn a_chat_reaches_its_persons_aqua_by_its_token_and_nothing_else() {
         let ret = kernel.calls(1, name, args).await;
         assert_eq!(ret["refusal"]["reason"], refused, "{name}");
     }
+    // What HTTP's door alone takes, by that door.
+    let asset = does("canvas.asset", of_asset()).await;
+    assert_eq!(why(&asset), (403, refused.to_owned()));
     let family = |name: &str| name.split('.').next().unwrap().to_owned();
     let known = house.sanctum.gate().catalog().operations();
     let known: BTreeSet<_> = known.map(|decl| family(decl.name.as_str())).collect();
-    let asked = asked.into_iter().chain(["message.send", "thread.stop"]);
+    let asked = asked.into_iter();
+    let asked = asked.chain(["canvas.asset", "message.send", "thread.stop"]);
     assert_eq!(asked.map(family).collect::<BTreeSet<_>>(), known);
     assert!(house.runs.started().is_empty());
 }
@@ -147,38 +147,6 @@ async fn a_chat_reads_its_thread_and_its_cards_and_no_other_stream() {
     // And calls over the same socket.
     let sent = kernel.calls(3, "message.send", json!({ "body": "Hi" }));
     assert_eq!(sent.await["ok"]["sent"]["seq"], 2);
-}
-
-/// Whoever carries a chat has opened no frame. Its person has one open, and
-/// it is as little the chat's as one that never was.
-#[tokio::test]
-async fn a_chat_carries_no_frame() {
-    let house = House::new();
-    let cookie = house.alice().await;
-    let (_, token) = house.chat(&cookie).await;
-    let open = json!({ "entry": crate::support::WEATHER });
-    let opened = house.calls(&cookie, "frame.open", &open).await.json();
-    let frame = opened["opened"]["frame"].as_str().unwrap();
-    let mut kernel = carries(&house, &token).await;
-    for frame in [frame, "frm_01a09fee-045b-770b-b745-a62792bb8798"] {
-        let says = |msg: Value| json!({ "t": "frame", "frame_id": frame, "msg": msg });
-        let asks = says(json!({
-            "t": "invoke", "id": 7, "ref": HTTP, "fn": "api#fetch", "args": {},
-        }));
-        kernel.says(&asks).await;
-        let refused = says(json!({ "t": "result", "id": 7, "refusal": {
-            "class": "not_found", "reason": "frame_not_found",
-            "message": "There is no such frame.", "stage": "surface",
-        } }));
-        assert_eq!(kernel.hears().await, refused);
-        kernel.says(&says(json!({ "t": "close" }))).await;
-    }
-    kernel.hears_nothing().await;
-    assert!(house.runs.started().is_empty());
-    // It is as open as it was.
-    let page = opened["opened"]["path"].as_str().unwrap();
-    let served = house.asks(Ingress::Loopback, Ask::get(page)).await;
-    assert_eq!(served.status, 200);
 }
 
 #[tokio::test]
@@ -218,9 +186,9 @@ async fn what_is_asked_each_time_is_allowed_by_no_chat_and_denied_by_any() {
     assert_eq!(kept.json()["updated"]["allow_once"], true);
     let mut chat = carries(&house, &token).await;
     let mut person = Kernel::ready(&house, &cookie).await;
-    let operation = |name: &'static str, on: &str| LineKind::Operation {
+    let operation = |name: &'static str| LineKind::Operation {
         operation: OpName::declared(name),
-        on: on.to_owned(),
+        on: "std_01a09fee-07cc-791f-a598-e7f90608c9e2".to_owned(),
         entry: None,
         registry: None,
     };
@@ -231,12 +199,9 @@ async fn what_is_asked_each_time_is_allowed_by_no_chat_and_denied_by_any() {
             action: StorageAction::Delete,
             declared: "data/notes/".to_owned(),
         },
-        operation("entry.remove", "r:local.weather"),
-        operation("entry.publish", "r:local.weather"),
-        operation(
-            "schedule.delete",
-            "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
-        ),
+        operation("feed.delete"),
+        operation("schedule.delete"),
+        operation("webhook.delete"),
     ] {
         let asked = format!("{kind:?}");
         let card = house.turn_asks(&cookie, kind).await;

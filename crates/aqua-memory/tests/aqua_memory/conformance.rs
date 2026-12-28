@@ -230,7 +230,7 @@ fn a_turn_recalls_and_only_a_person_forgets() {
             ScopeClass::Thread
         };
         assert_eq!(decl.scope, scope, "{name}");
-        assert!(!decl.kernel_only && !decl.requestable, "{name}");
+        assert!(!decl.kernel_only, "{name}");
         for standing in StandingKind::ALL {
             assert!(!tables().may_call(standing, decl), "{name}");
         }

@@ -750,7 +750,6 @@ async fn removing_a_device_ends_all_it_had_and_letting_it_back_in_gives_none_of_
     let let_in = home.lets_device_in(&me, &alice).await;
     let (device, certificate) = (device_of(&let_in), certificate_of(&let_in));
     let unlocked = home.unlocks(&device, &alice).await;
-    let (opened, in_session) = frame(&home, &unlocked.caller).await.unwrap();
     let gate = home.sanctum.gate();
     let subject = || RawSubject(serde_json::value::to_raw_value(&json!({})).unwrap().into());
     let stream = gate.open::<SystemCards>(&device, subject()).await.unwrap();
@@ -773,8 +772,6 @@ async fn removing_a_device_ends_all_it_had_and_letting_it_back_in_gives_none_of_
     );
     assert!(!home.acts(&device).await && !home.acts(&unlocked.caller).await);
     assert!(home.finds(&unlocked.token).await.is_err());
-    let frames = home.sanctum.frames();
-    assert!(frames.caller(&in_session, opened).await.is_err());
     assert!(home.redeems_ticket(&ticket, ORIGIN).await.is_err());
     not_let_in(&why_not(
         home.sanctum.devices().refresh(&let_in.caller).await,
@@ -1257,8 +1254,7 @@ async fn a_person_sees_their_own_sessions_and_ends_the_one_they_are_in() {
     let here = by_device["sessions"].as_array().unwrap().iter();
     assert!(here.clone().count() == 3 && here.clone().all(|it| it["here"] == false));
 
-    // Signing out ends that session, with its frames, and no other.
-    let (opened, in_session) = frame(&home, &me).await.unwrap();
+    // Signing out ends that session, and no other.
     let ends = async |caller: &Caller| {
         let args = raw(json!({}));
         call!(home, caller, SessionEnd, SessionHandlers::end, args)
@@ -1266,8 +1262,6 @@ async fn a_person_sees_their_own_sessions_and_ends_the_one_they_are_in() {
     assert_eq!(answer(ends(&me).await), json!({ "ended": {} }));
     assert!(me.session().unwrap().revoked().is_cancelled());
     assert!(home.finds(&token).await.is_err() && !home.acts(&me).await);
-    let frames = home.sanctum.frames();
-    assert!(frames.caller(&in_session, opened).await.is_err());
     assert_eq!(why(ends(&me).await).0, Class::Unauthenticated);
     assert!(home.acts(&other).await && home.acts(&unlocked.caller).await);
     let left = home.listed(&other).await;

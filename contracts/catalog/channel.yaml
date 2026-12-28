@@ -13,7 +13,6 @@ operations:
     scope: athanor
     fresh: channel_pairing
     kernel_only: true
-    requestable: false
     replay: never
     reduces_authority: false
     recorded: true
@@ -63,7 +62,6 @@ operations:
     scope: athanor
     fresh: channel_pairing
     kernel_only: true
-    requestable: false
     replay: never
     reduces_authority: false
     recorded: true
@@ -94,7 +92,6 @@ operations:
     caller: person
     scope: athanor
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
@@ -131,7 +128,6 @@ operations:
     caller: person
     scope: athanor
     kernel_only: true
-    requestable: false
     replay: safe
     reduces_authority: by_arguments
     recorded: true
@@ -167,7 +163,6 @@ operations:
     caller: person
     scope: athanor
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: true
     recorded: true

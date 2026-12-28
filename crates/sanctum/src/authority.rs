@@ -85,18 +85,16 @@ pub enum Card {
     LineOnce,
     LineSecret,
     Ask,
-    FrameRequest,
     FreshConfirmation,
     RestoreChecklist,
 }
 
 impl Card {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::Line,
         Self::LineOnce,
         Self::LineSecret,
         Self::Ask,
-        Self::FrameRequest,
         Self::FreshConfirmation,
         Self::RestoreChecklist,
     ];
@@ -215,15 +213,6 @@ pub struct Settlement {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct FrameRequests {
-    #[serde(rename = "needs")]
-    _needs: Vec<String>,
-    with_fresh: Card,
-    without_fresh: Card,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Machines {
     standing: StandingMachine,
     share: MachineRow,
@@ -270,7 +259,6 @@ pub struct Tables {
     ceilings: Vec<CeilingRow>,
     lines: Vec<LineRow>,
     settlements: Vec<Settlement>,
-    frame_requests: FrameRequests,
     machines: Machines,
     // What these say of an operation, a scope or a card its declaration in
     // the catalog says too, and nothing is decided by them here:
@@ -472,16 +460,6 @@ impl Tables {
         let listed = listed.filter(|it| it.card == card && it.surface == surface);
         let legal = listed.filter(|it| self.settles(card, surface, it.verdict, now));
         legal.map(|it| it.verdict).collect()
-    }
-
-    /// The card a frame's request is asked on: one that is signed for is
-    /// asked on a confirmation, and never on both.
-    pub fn frame_request(&self, signed_for: bool) -> Card {
-        if signed_for {
-            self.frame_requests.with_fresh
-        } else {
-            self.frame_requests.without_fresh
-        }
     }
 
     fn machine(&self, of: Machine) -> (&[String], &[Move]) {

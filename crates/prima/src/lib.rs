@@ -48,8 +48,8 @@ pub mod testkit;
 pub use actor::Actor;
 pub use entry::EntryRef;
 pub use id::{
-    Activation, AthanorId, CardId, EntryId, FrameId, Generation, HomeId, InvalidId, MessageId,
-    OfferId, PersonId, RestoreId, Revision, RunId, ScopeId, ScopeSet, Seq, SessionId, ShareId,
+    Activation, AthanorId, CardId, EntryId, Generation, HomeId, InvalidId, MessageId, OfferId,
+    PersonId, RestoreId, Revision, RunId, ScopeId, ScopeSet, Seq, SessionId, ShareId,
     SharedThreadId, StandingId, ThreadCardId, ThreadId, ThreadRef, TurnId,
 };
 pub use ingress::{AcceptedIngress, AdmissionEntry, Ingress, OriginRule, Peer};

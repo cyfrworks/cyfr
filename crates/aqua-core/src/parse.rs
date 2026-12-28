@@ -5,22 +5,20 @@
 //! read here, and what does not read is refused: nothing of it is believed
 //! before.
 
-use prima::json::{self, Document, Members, Value};
+use prima::json::{self, Members, Value};
 use prima::model::Tool;
-use prima::{Class, OpName, Reason, Refusal, Revision};
+use prima::{Class, OpName, Reason, Refusal};
 
 use crate::cards::{
     self, Asks, CardEdit, CardLink, CardOf, Inside, MAX_AFTER, MAX_CARDS, MAX_CHOICE_CHARS,
     MAX_CHOICES, MAX_KIND_CHARS, MAX_TITLE_CHARS, Mark,
 };
-use crate::turn::{MAX_MESSAGE_CHARS, NewMessage, StateKey, ToolCall};
+use crate::turn::{MAX_MESSAGE_CHARS, NewMessage, ToolCall};
 
 /// Says a line in the shared thread the turn was asked beside.
 pub const SAY_ALOUD: &str = "say_aloud";
 /// Puts cards in the turn's own thread, or beside, or changes them there.
 pub const PUT_CARDS: &str = "put_cards";
-/// Writes one key of the state of the thread's page, its own or beside.
-pub const WRITE_FRAME_STATE: &str = "write_frame_state";
 
 /// Reads a thread's canvas, and draws on it. Both are operations of the
 /// catalog that name the thread, which a brain does not: it says `beside` or
@@ -36,10 +34,6 @@ const BESIDE_FORM: &str = r#"{"type":"boolean","description":"true: in the share
 /// The most bytes a call's name, and the arguments of a call, may be.
 pub const MAX_CALL_ID_BYTES: usize = 256;
 pub const MAX_ARGS_BYTES: usize = 262_144;
-/// The most bytes one value of a page's state is.
-pub const MAX_STATE_BYTES: usize = 3_072;
-
-const MAX_KEY_BYTES: usize = 128;
 
 const NO_SUCH_TOOL: Refusal = Refusal::new(
     Class::NotFound,
@@ -80,12 +74,6 @@ pub enum Parsed {
         beside: bool,
         cards: Vec<CardEdit>,
     },
-    Write {
-        beside: bool,
-        key: StateKey,
-        value: Document,
-        at_revision: Revision,
-    },
 }
 
 /// Reads `call`. It answers for every text a brain could write: one that is
@@ -105,7 +93,6 @@ pub fn parse(call: &ToolCall) -> Result<Parsed, Refusal> {
     match call.operation.as_str() {
         SAY_ALOUD => say(args),
         PUT_CARDS => put(args),
-        WRITE_FRAME_STATE => write(args),
         CANVAS_READ | CANVAS_APPLY => canvas(args),
         name => OpName::parse(name)
             .map(|_| Parsed::Operation)
@@ -167,16 +154,6 @@ pub fn form(operation: &str, schema: &str, beside: bool) -> Option<String> {
         schema.insert("required".to_owned(), Value::List(needs));
     }
     Some(json::write(&Value::Object(schema)))
-}
-
-/// A value of the arguments as a document of its own, of at most `most`
-/// bytes.
-fn document(value: &Value, most: usize) -> Result<Document, Refusal> {
-    let read = Document::parse(&json::write(value)).map_err(|_| MALFORMED)?;
-    if read.bytes() > most {
-        return Err(TOO_LONG);
-    }
-    Ok(read)
 }
 
 /// A short name of lower-case letters, digits, `_` and `-`.
@@ -360,22 +337,6 @@ fn link(value: &Value) -> Option<CardLink> {
     id.or_else(|| own_name(value).map(CardLink::New))
 }
 
-fn write(args: &Members) -> Result<Parsed, Refusal> {
-    closed(args, &["key", "value", "at_revision", BESIDE])?;
-    let key = text(args, "key")?;
-    let plain = |b: u8| b.is_ascii_alphanumeric() || b"_.:/-".contains(&b);
-    if !(1..=MAX_KEY_BYTES).contains(&key.len()) || !key.bytes().all(plain) {
-        return Err(MALFORMED);
-    }
-    let at = args.get("at_revision").and_then(Value::as_integer);
-    Ok(Parsed::Write {
-        beside: beside(args)?,
-        key: StateKey(key.to_owned()),
-        value: document(args.get("value").ok_or(MALFORMED)?, MAX_STATE_BYTES)?,
-        at_revision: Revision(at.ok_or(MALFORMED)?),
-    })
-}
-
 /// What a turn does itself, as a brain is told it: with `beside`, what
 /// reaches the shared thread it was asked beside as well.
 pub fn tools(beside: bool) -> Vec<Tool> {
@@ -390,26 +351,15 @@ pub fn tools(beside: bool) -> Vec<Tool> {
         String::new()
     };
     let put = format!(
-        r#"{{"type":"object","additionalProperties":false,"required":["cards"],"properties":{{"cards":{{"type":"array","minItems":1,"maxItems":20,"items":{{"type":"object","additionalProperties":false,"properties":{{"card":{{"type":"string","description":"The id of the card to change. Left out, a new one is put, which needs card_kind and title"}},"base":{{"type":"integer","description":"The revision of the card as you read it, with card"}},"as":{{"type":"string","description":"What the rest of this call names the new card by, in inside and after: a short name like move-1"}},"card_kind":{{"type":"string","description":"task, question, note, group, or a short name of your own"}},"title":{{"type":"string","description":"One line of at most 120 characters"}},"text":{{"type":"string","description":"Plain text of at most 4096 characters, shown as it is written: no Markdown, and each link as its bare address. An empty one clears it"}},"mark":{{"type":"string","enum":["open","done","dropped"]}},"asks":{{"type":"string","enum":["none","one","many","words"],"description":"How it is answered: by one of its choices, by several, or in words"}},"choices":{{"type":"array","maxItems":8,"items":{{"type":"string"}},"description":"What may be picked, with asks one or many"}},"inside":{{"type":"string","description":"The card it is inside: an id, or an as of this call; an empty one takes it out"}},"after":{{"type":"array","maxItems":16,"items":{{"type":"string"}},"description":"The cards it comes after, each an id or an as of this call"}},"params":{{"description":"Any JSON but null that this thread's page keeps on the card"}}}}}}}}{there}}}}}"#
+        r#"{{"type":"object","additionalProperties":false,"required":["cards"],"properties":{{"cards":{{"type":"array","minItems":1,"maxItems":20,"items":{{"type":"object","additionalProperties":false,"properties":{{"card":{{"type":"string","description":"The id of the card to change. Left out, a new one is put, which needs card_kind and title"}},"base":{{"type":"integer","description":"The revision of the card as you read it, with card"}},"as":{{"type":"string","description":"What the rest of this call names the new card by, in inside and after: a short name like move-1"}},"card_kind":{{"type":"string","description":"task, question, note, group, or a short name of your own"}},"title":{{"type":"string","description":"One line of at most 120 characters"}},"text":{{"type":"string","description":"Plain text of at most 4096 characters, shown as it is written: no Markdown, and each link as its bare address. An empty one clears it"}},"mark":{{"type":"string","enum":["open","done","dropped"]}},"asks":{{"type":"string","enum":["none","one","many","words"],"description":"How it is answered: by one of its choices, by several, or in words"}},"choices":{{"type":"array","maxItems":8,"items":{{"type":"string"}},"description":"What may be picked, with asks one or many"}},"inside":{{"type":"string","description":"The card it is inside: an id, or an as of this call; an empty one takes it out"}},"after":{{"type":"array","maxItems":16,"items":{{"type":"string"}},"description":"The cards it comes after, each an id or an as of this call"}},"params":{{"description":"Any JSON but null, kept on the card as it is"}}}}}}}}{there}}}}}"#
     );
-    let write = format!(
-        r#"{{"type":"object","additionalProperties":false,"required":["key","value","at_revision"],"properties":{{"key":{{"type":"string"}},"value":{{"description":"Any JSON value; null removes the key"}},"at_revision":{{"type":"integer","description":"The revision of the key as you read it, or 0 for one that is new"}}{there}}}}}"#
-    );
-    let mut tools = vec![
-        tool(
-            PUT_CARDS,
-            "Put cards in this thread, or change ones that are there: all of them, or none. A \
-             card carries no permission of its own. What you leave out of a card stays as it is. \
-             stale answers which one is another than you read, at its revision now.",
-            &put,
-        ),
-        tool(
-            WRITE_FRAME_STATE,
-            "Write one key of the state of this thread's page. A conflict answers what stands \
-             there now.",
-            &write,
-        ),
-    ];
+    let mut tools = vec![tool(
+        PUT_CARDS,
+        "Put cards in this thread, or change ones that are there: all of them, or none. A card \
+         carries no permission of its own. What you leave out of a card stays as it is. stale \
+         answers which one is another than you read, at its revision now.",
+        &put,
+    )];
     if beside {
         tools.push(tool(
             SAY_ALOUD,
@@ -424,6 +374,8 @@ pub fn tools(beside: bool) -> Vec<Tool> {
 
 #[cfg(test)]
 mod tests {
+    use prima::json::Document;
+
     use super::*;
     use crate::turn::CallId;
 
@@ -468,20 +420,6 @@ mod tests {
         );
         assert_eq!((&known.inside, &known.title), (&Inside::Clear, &None));
         assert!(matches!(known.of, CardOf::Known { base: 3, .. }));
-        let written = r#"{"key":"board/1","value":[1,2],"at_revision":3}"#;
-        let Parsed::Write {
-            beside,
-            key,
-            at_revision,
-            ..
-        } = parse(&call(WRITE_FRAME_STATE, written)).unwrap()
-        else {
-            panic!("a write")
-        };
-        assert_eq!(
-            (beside, key.0.as_str(), at_revision),
-            (false, "board/1", Revision(3))
-        );
     }
 
     #[test]
@@ -498,16 +436,6 @@ mod tests {
             (SAY_ALOUD, r#"{"body":" "}"#),
             (SAY_ALOUD, r#"{"body":"a","thread":"x"}"#),
             (SAY_ALOUD, &long),
-            (
-                WRITE_FRAME_STATE,
-                r#"{"key":"a b","value":1,"at_revision":0}"#,
-            ),
-            (WRITE_FRAME_STATE, r#"{"key":"a","value":1}"#),
-            (WRITE_FRAME_STATE, r#"{"key":"a","at_revision":0}"#),
-            (
-                WRITE_FRAME_STATE,
-                r#"{"key":"a","value":1,"at_revision":-1}"#,
-            ),
         ];
         for (operation, args) in cases {
             assert!(parse(&call(operation, args)).is_err(), "{operation} {args}");
@@ -580,7 +508,7 @@ mod tests {
     fn every_tool_a_turn_does_itself_is_told_with_a_schema_that_reads() {
         for beside in [false, true] {
             let tools = tools(beside);
-            assert_eq!(tools.len(), if beside { 3 } else { 2 });
+            assert_eq!(tools.len(), if beside { 2 } else { 1 });
             for tool in tools {
                 let schema = Document::parse(&tool.parameters).unwrap();
                 assert!(schema.value().get("properties").is_some(), "{}", tool.name);

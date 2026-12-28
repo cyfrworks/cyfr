@@ -21,8 +21,8 @@ use opus::Received;
 use prima::link::PeerKey;
 use prima::op::IdempotencyKey;
 use prima::{
-    AdmissionEntry, CardId, Class, FrameId, GateRejection, Ingress, OpName, Operation as _,
-    OriginRule, Peer, Reason, Refusal, Stage,
+    AdmissionEntry, CardId, Class, GateRejection, Ingress, OpName, Operation as _, OriginRule,
+    Peer, Reason, Refusal, Stage,
 };
 use sanctum::ops::SessionEnd;
 use sanctum::{Caller, Client, RawCall, Tracked};
@@ -90,7 +90,6 @@ pub(crate) const fn surface(class: Class, reason: &'static str, message: &'stati
 
 const SEC_FETCH_DEST: HeaderName = HeaderName::from_static("sec-fetch-dest");
 const OPENER_POLICY: HeaderName = HeaderName::from_static("cross-origin-opener-policy");
-const CONNECTION_ALLOWLIST: HeaderName = HeaderName::from_static("connection-allowlist");
 const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
 const CONFIRMATION: HeaderName = HeaderName::from_static("cyfr-confirmation");
 
@@ -112,13 +111,15 @@ const KERNEL_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 's
     base-uri 'none'; require-trusted-types-for 'script'";
 
 /// What the application's files are held to. Below a sandbox `'self'` is
-/// nowhere, so its own folder is spelled out.
+/// nowhere, so its own folder is spelled out. It may compile WebAssembly and
+/// start a worker from a blob of its own, which this holds too: neither
+/// connects anywhere.
 fn app_policy(address: &str, hash: &str) -> String {
     let own = format!("{address}/_app/{hash}/");
     format!(
-        "sandbox allow-scripts; default-src 'none'; script-src {own}; style-src {own}; \
-         font-src {own}; img-src blob: data:; connect-src 'none'; frame-src 'none'; \
-         form-action 'none'; base-uri 'none'"
+        "sandbox allow-scripts; default-src 'none'; script-src {own} 'wasm-unsafe-eval'; \
+         style-src {own}; font-src {own}; img-src blob: data:; worker-src blob:; \
+         connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"
     )
 }
 
@@ -341,15 +342,14 @@ async fn route<C: AsyncConn>(
     match (entry, route.verb) {
         (AdmissionEntry::ShellAssets, _) => shell(home, &reached, request.uri().path(), &rest),
         // The page that posts what its address carried, the same for all.
-        (AdmissionEntry::DeviceUnlock | AdmissionEntry::OAuthCallback, Verb::Get) => {
+        (AdmissionEntry::OAuthCallback, Verb::Get) => {
             shell(home, &reached, request.uri().path(), &[])
         }
-        (AdmissionEntry::FrameAssets, _) => frame(home, &reached, &rest).await,
         (AdmissionEntry::SignIn | AdmissionEntry::Setup | AdmissionEntry::Invite, _) => {
             let origin = origin.ok_or(ANOTHER_ORIGIN)?;
             auth::door(home, arrived, origin, entry, request).await
         }
-        (AdmissionEntry::DeviceUnlock, Verb::Post) => {
+        (AdmissionEntry::DeviceUnlock, _) => {
             let origin = origin.ok_or(ANOTHER_ORIGIN)?;
             auth::unlock(home, arrived, origin, request).await
         }
@@ -483,53 +483,18 @@ fn shell(
         [hash, below] => {
             let file = shell.app_file(hash, below).ok_or(NO_ROUTE)?;
             let file = answer(StatusCode::OK, file.content_type, file.bytes.clone());
-            let file = with(for_anyone(file), CACHE_CONTROL, FOR_GOOD);
+            // Its page has no origin, and reads its own modules all the same.
+            // A browser sends no cookie for them.
+            let file = with(file, ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+            let file = with(file, CACHE_CONTROL, FOR_GOOD);
             Ok(under(file, &app_policy(&reached.address(), hash)))
         }
         _ => {
             let script = shell.script(path).ok_or(NO_ROUTE)?;
             let script = answer(StatusCode::OK, SCRIPT, script);
-            Ok(with(for_anyone(script), CACHE_CONTROL, FOR_GOOD))
+            Ok(with(script, CACHE_CONTROL, FOR_GOOD))
         }
     }
-}
-
-/// `answer` for a page of any origin to read, a frame's own being none. A
-/// browser sends no cookie for it.
-fn for_anyone(answer: Answer) -> Answer {
-    with(answer, ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-}
-
-/// One file of an open frame, by the frame's id alone. No cookie is read
-/// here or set, and a frame that ended, one that never was and a file it
-/// does not have are answered alike.
-async fn frame(home: &Home, reached: &Reached, rest: &[&str]) -> Result<Answer, GateRejection> {
-    let [id, path] = rest else {
-        return Err(NO_ROUTE.into());
-    };
-    let shell = home.site.shell.as_ref().ok_or(NO_ROUTE)?;
-    let id = FrameId::parse(id).map_err(|_| NO_ROUTE)?;
-    let file = match home.compendium.frames().file(id, path).await {
-        Ok(file) => file,
-        Err(why) if why.class == Class::NotFound => return Err(NO_ROUTE.into()),
-        Err(why) => return Err(why.into()),
-    };
-    let policy = file.policy;
-    let bytes = if policy.page() == *path {
-        shell.with_sdk(&file.bytes)
-    } else {
-        file.bytes
-    };
-    let served = answer(StatusCode::OK, file.content_type, bytes);
-    let served = with(
-        for_anyone(served),
-        CONNECTION_ALLOWLIST,
-        "(response-origin)",
-    );
-    // The frame ends, and with it whatever this path is.
-    let served = with(served, CACHE_CONTROL, "no-store");
-    let policy = policy.content_security_policy(&reached.address(), id, shell.sdk());
-    Ok(under(served, &policy))
 }
 
 #[derive(Serialize)]

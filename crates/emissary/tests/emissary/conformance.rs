@@ -15,12 +15,11 @@ use crate::support::{Ask, Heard, House, Kernel, OPERATIONS, ORIGIN, THREAD, WITH
 
 /// What a test's home answers itself, in the order it is asked. A session
 /// that is locked or ended is asked for nothing after, so those come last.
-const ANSWERED: [&str; 16] = [
+const ANSWERED: [&str; 15] = [
     "channel.create",
     "channel.pair",
     "channel.revoke",
     "channel.update",
-    "frame.open",
     "invitation.create",
     "message.send",
     "pairing.settle",

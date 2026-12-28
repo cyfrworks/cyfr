@@ -15,7 +15,6 @@ operations:
     caller: person
     scope: thread
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
@@ -118,7 +117,6 @@ operations:
     caller: person
     scope: thread
     kernel_only: false
-    requestable: false
     replay: keyed
     reduces_authority: false
     recorded: true
@@ -190,7 +188,6 @@ operations:
     scope: thread
     kernel_only: false
     door: http
-    requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
@@ -230,7 +227,6 @@ operations:
     caller: person
     scope: thread
     kernel_only: false
-    requestable: false
     replay: keyed
     reduces_authority: false
     recorded: true
@@ -274,7 +270,6 @@ operations:
     caller: person
     scope: thread
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: false
     recorded: false

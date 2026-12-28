@@ -13,7 +13,6 @@ operations:
     caller: person
     scope: athanor
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
@@ -44,7 +43,6 @@ operations:
     scope: home
     fresh: disk_removal
     kernel_only: false
-    requestable: false
     replay: keyed
     reduces_authority: true
     recorded: true

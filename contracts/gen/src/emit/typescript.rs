@@ -32,7 +32,7 @@ fn turns(family: &Family) -> BTreeMap<&str, Value> {
         .collect()
 }
 
-/// Whether the kernel sends a frame's own call of it.
+/// Whether the kernel sends the application's own call of it.
 fn is_forwarded(kernel_only: bool, planes: &[String]) -> bool {
     !kernel_only && planes.iter().any(|plane| plane == "external")
 }
@@ -56,12 +56,6 @@ pub fn allow(family: &Family) -> String {
         .filter(|op| is_forwarded(op.kernel_only, &op.planes) && op.is_http_alone())
         .map(|op| &*op.name)
         .collect();
-    let requestable: Vec<&str> = family
-        .operations
-        .iter()
-        .filter(|op| op.requestable)
-        .map(|op| &*op.name)
-        .collect();
     // What a family has none of it says nothing of: the kernel is weighed.
     let list = |name: &str, says: String, names: &[&str]| match names {
         [] => String::new(),
@@ -71,18 +65,16 @@ pub fn allow(family: &Family) -> String {
         ),
     };
     let forwarded = format!(
-        "What the kernel forwards for a frame, of `{}`.",
+        "What the kernel forwards for the application, of `{}`.",
         family.name
     );
     let by_http =
         "Those of them that the home takes at HTTP's door alone: none goes over the socket.";
-    let read = "The streams a frame may read.";
-    let asked = "What a tincture's app may ask to have done as its person, on a card.";
+    let read = "The streams the application may read.";
     let lists = [
         list("operations", forwarded, &operations),
         list("http", by_http.to_owned(), &http),
         list("streams", read.to_owned(), &streams),
-        list("requestable", asked.to_owned(), &requestable),
     ]
     .concat();
     let header = super::family_header(family);

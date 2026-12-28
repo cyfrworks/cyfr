@@ -327,22 +327,23 @@ async fn whoever_left_only_narrows_who_reads_and_she_is_not_asked_again() {
 }
 
 #[tokio::test]
-async fn cards_and_a_page_s_state_beside_are_held_as_words_are() {
-    let card = json!({ "beside": true, "cards": [
-        { "card_kind": "note", "title": "Tea at four", "text": "Bring a cup." },
-    ] });
-    let state = json!({ "key": "board", "value": { "n": 1 }, "at_revision": 0, "beside": true });
+async fn cards_beside_are_held_as_words_are_each_by_itself() {
+    let puts = |kind: &str, title: &str| {
+        let card = json!({ "card_kind": kind, "title": title, "text": "Bring a cup." });
+        let cards = json!({ "beside": true, "cards": [card] });
+        calls("put_cards", &cards.to_string())
+    };
     let script = Scripted::default()
-        .then(ended(&calls("put_cards", &card.to_string())))
-        .then(ended(&calls("write_frame_state", &state.to_string())))
+        .then(ended(&puts("note", "Tea at four")))
+        .then(ended(&puts("task", "Wash up")))
         .then(ended(&says("Done.")));
     let seated = seated(script).await;
     let own = seated.asks("Put a card there").await;
     assert_eq!(seated.read().await, Vec::<String>::new());
     seated.answers("allow_once").await;
     seated.home.carry().await;
-    // The card is there, and the write of the page's state is asked about
-    // by itself: it is other words.
+    // The card is there, and the next one is asked about by itself: it is
+    // other words.
     assert_eq!(seated.read().await, ["card: note: Tea at four"]);
     // It is the thread's from then on, as what is said there is.
     let (thread, bob) = (seated.thread, seated.bob.person().unwrap());
@@ -355,7 +356,8 @@ async fn cards_and_a_page_s_state_beside_are_held_as_words_are() {
     assert_eq!(seated.own(own).await.last().unwrap(), "Waiting");
     seated.answers("allow_once").await;
     seated.home.carry().await;
-    assert!(seated.told().contains("written"), "{}", seated.told());
+    let both = ["card: note: Tea at four", "card: task: Wash up"];
+    assert_eq!(seated.read().await, both);
     assert_eq!(seated.own(own).await.last().unwrap(), "Answered");
 }
 
@@ -503,28 +505,36 @@ async fn nothing_said_beside_reads_as_another_s_line() {
     assert!(told.contains(&format!(r#"\"by\":\"{bob}\""#)), "{told}");
 }
 
-/// What her turn writes of a page's state beside the thread is the thread's
-/// too. Whoever is told what stands there has read the thread, and nothing
-/// her turn drew on.
+/// What her turn puts in the thread beside is the thread's too. Whoever is
+/// told where a card there stands has read the thread, and nothing her turn
+/// drew on.
 #[tokio::test]
-async fn what_stands_in_a_shared_page_s_state_is_read_as_the_threads() {
-    let writes = |n: u64| {
-        let state =
-            json!({ "key": "board", "value": { "n": n }, "at_revision": 0, "beside": true });
-        calls("write_frame_state", &state.to_string())
+async fn where_a_card_beside_stands_is_read_as_the_threads() {
+    let puts = |card: Value| {
+        let cards = json!({ "beside": true, "cards": [card] });
+        calls("put_cards", &cards.to_string())
     };
     let script = Scripted::default()
-        .then(ended(&writes(1)))
-        .then(ended(&says("Done.")))
-        .then(ended(&writes(2)))
-        .then(ended(&says("Seen.")));
+        .then(ended(&puts(json!({ "card_kind": "note", "title": "One" }))))
+        .then(ended(&says("Done.")));
     let seated = seated(script).await;
     seated.asks("Put it there").await;
     seated.answers("allow_once").await;
     seated.home.carry().await;
-    assert!(seated.told().contains("written"), "{}", seated.told());
+    let there = ThreadRef::Shared(seated.thread);
+    let events = seated.home.events(&seated.bob, there, None).await;
+    let ThreadEvent::Card(card) = events.unwrap().next().await.unwrap().data else {
+        panic!("her card is all there is")
+    };
 
-    // He writes the key as it was before she did, and is told what stands.
+    // He changes it as it was not, and is told where it stands.
+    let changes = json!({ "card": card.id, "base": 7, "title": "Two" });
+    let script = seated.home.runs.clone();
+    drop(
+        script
+            .then(ended(&puts(changes)))
+            .then(ended(&says("Seen."))),
+    );
     let aside = json!({ "body": "Change it", "thread": seated.thread, "aside": true });
     let sent = seated.home.send(&seated.bob, "b1", aside).await.unwrap();
     let MessageSendAnswer::Sent {
@@ -535,11 +545,15 @@ async fn what_stands_in_a_shared_page_s_state_is_read_as_the_threads() {
         panic!("it is said to his own Aqua")
     };
     seated.home.carry().await;
-    if seated.card_of(&seated.bob).await.is_some() {
-        seated.answers_as(&seated.bob, "allow_once").await;
-        seated.home.carry().await;
-    }
-    assert!(seated.told().contains("conflict"), "{}", seated.told());
+    seated.answers_as(&seated.bob, "allow_once").await;
+    seated.home.carry().await;
+    let stands = json!({ "stale": { "at": 0, "card": card.id, "revision": 1 } });
+    let stands = json!(stands.to_string()).to_string();
+    assert!(
+        seated.told().contains(stands.trim_matches('"')),
+        "{}",
+        seated.told()
+    );
     let bob = seated.bob.person().unwrap();
     let own = testing::athanor_kept(&seated.home.sanctum, bob).await;
     let drawn = seated.drew_on(&seated.bob, his).await;

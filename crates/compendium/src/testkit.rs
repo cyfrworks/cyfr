@@ -1,31 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Compendium for another crate's tests: the entries CYFR ships, held by
-//! every athanor there is, and builds that answer at once.
+//! Compendium for another crate's tests: the entries of the seed folder, held
+//! by every athanor there is, and builds that answer at once.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use arca::{AthanorRead, AthanorTx, Lane};
+use arca::{AthanorRead, Lane};
 use prima::digest::Digest;
 use prima::entry::{EntryKind, compare_versions};
-use prima::json::Value;
 use prima::task::BoxFuture;
-use prima::{AthanorId, EntryRef, PersonId, Refusal, Revision, ScopeSet, ThreadId};
+use prima::{AthanorId, EntryRef, Refusal};
 use sanctum::testing::NoQuota;
-use sanctum::{EntryFacts, FrameFacts, Sanctum};
+use sanctum::{EntryFacts, Sanctum};
 
 use crate::bundle::Files;
 use crate::manifest::{MANIFEST, Manifest};
-use crate::ports::{OwnThreads, ThreadFacts, ThreadKind, frame_facts};
 use crate::rows::Held;
 use crate::seed::FETCHED;
-use crate::version::{Provenance, served};
+use crate::version::{Provenance, page_files};
 use crate::{
-    Binding, BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Compendium, Core, FramePolicy,
-    Frames, Output, Shipped, StateKey, StateWrite, Toolchain, VersionId, bundle,
+    BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Compendium, Core, Output, Shipped,
+    Toolchain, VersionId, bundle,
 };
 
 /// One version a shelf has, and its bytes.
@@ -71,7 +69,7 @@ pub fn seed_entries() -> Vec<EntryRef> {
 }
 
 /// A version of the seed folder as it is listed: its manifest is read whole,
-/// and its bytes are the shipped ones. That they are a component the runner
+/// and its bytes are the folder's. That they are a component the runner
 /// admits is `Shipped::read`'s to find.
 fn listed(entry: &EntryRef) -> Listed {
     let folder = seed_folder()
@@ -83,7 +81,7 @@ fn listed(entry: &EntryRef) -> Listed {
     let manifest = Manifest::read(entry, &manifest).expect("its manifest reads");
     let bytes = match entry.kind {
         EntryKind::Reagent => std::fs::read(folder.join("reagent.wasm")).expect("it is built"),
-        EntryKind::Tincture => bundle::write(&served(below(folder))),
+        EntryKind::Tincture => bundle::write(&page_files(below(folder))),
     };
     list(manifest, bytes)
 }
@@ -183,7 +181,6 @@ impl Shelf {
             blobs,
             shipped: Vec::new(),
             names: Arc::new(crate::registry::SystemNames),
-            threads: std::sync::OnceLock::new(),
             building: std::sync::Mutex::default(),
             listed: Some(self),
         })
@@ -195,68 +192,7 @@ impl Shelf {
     }
 }
 
-/// Has everyone have whichever thread is asked for, but one.
-pub struct EveryThread {
-    /// The one nobody has.
-    pub but: Option<ThreadId>,
-    /// The one that is with somebody of their crew.
-    pub crews: Option<ThreadId>,
-}
-
-impl OwnThreads for EveryThread {
-    fn thread(
-        &self,
-        _rows: &AthanorRead<'_, '_>,
-        thread: ThreadId,
-    ) -> Result<Option<ThreadFacts>, Refusal> {
-        Ok((self.but != Some(thread)).then(|| ThreadFacts {
-            kind: if self.crews == Some(thread) {
-                ThreadKind::Crew
-            } else {
-                ThreadKind::Workspace
-            },
-            title: "Move the blog".to_owned(),
-        }))
-    }
-}
-
-/// Keeps `value` under `key` for the pages of `thread`, which is `person`'s
-/// own, and says it to their Aqua, as a press in one of them does.
-pub fn sends(
-    frames: &Frames,
-    tx: &AthanorTx<'_, '_>,
-    (thread, person): (ThreadId, PersonId),
-    (key, value): (&str, &Value),
-    drew_on: &ScopeSet,
-) -> Result<Revision, Refusal> {
-    let (binding, key) = (Binding::Thread(thread), StateKey::parse(key)?);
-    let at = frames.state(tx, &binding, Revision(0))?;
-    let at = at.iter().find(|it| it.key == key).map(|it| it.revision);
-    let at = at.unwrap_or_default();
-    match frames.write_own(tx, &binding, drew_on, &key, value, at)? {
-        StateWrite::Written { revision } => {
-            frames.sends(tx, (thread, person), &key, revision)?;
-            Ok(revision)
-        }
-        other => panic!("{other:?}"),
-    }
-}
-
-/// The rules of a frame of the tincture `entry`, whose manifest is
-/// `manifest`.
-pub fn policy(entry: &str, manifest: &str) -> FramePolicy {
-    let entry = EntryRef::parse(entry).expect("an entry");
-    let manifest = Manifest::read(&entry, manifest.as_bytes()).expect("a manifest");
-    FramePolicy::of(&manifest).expect("a tincture")
-}
-
-/// What the Gate is told of the shipped tincture `entry`.
-pub fn frame_facts_of(entry: &EntryRef) -> Option<FrameFacts> {
-    let held = Shelf::default().held(entry)?;
-    frame_facts(&held.manifest)
-}
-
-/// What the Gate is told of every entry CYFR ships.
+/// What the Gate is told of every entry in the seed folder.
 pub fn facts() -> Facts {
     Shelf::default().facts()
 }
@@ -270,18 +206,6 @@ impl EntryFacts for Facts {
         entry: &EntryRef,
     ) -> Result<Option<Digest>, Refusal> {
         Ok(self.0.held(entry).map(|held| held.manifest.digest))
-    }
-
-    fn frame(
-        &self,
-        _rows: &AthanorRead<'_, '_>,
-        entry: &EntryRef,
-    ) -> Result<Option<FrameFacts>, Refusal> {
-        Ok(self
-            .0
-            .held(entry)
-            .as_ref()
-            .and_then(|held| frame_facts(&held.manifest)))
     }
 }
 

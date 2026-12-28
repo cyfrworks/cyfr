@@ -4,7 +4,8 @@
 //! What Sanctum does about the records it is owed.
 
 use arca::{
-    Domain, Migration, OutboxRecord, RecordKind, SearchIndex, Statement, Statements, Table,
+    Domain, Migration, OutboxRecord, RecordKind, ScopedTx, SearchIndex, Statement, Statements,
+    Table,
 };
 use prima::teller::SessionOwner;
 use prima::{Generation, Revision};
@@ -15,7 +16,6 @@ use sanctum::{
 };
 use serde::Serialize;
 
-use super::frames::{ARGS, Apps, Pin, apps_of, owes};
 use super::*;
 
 /// Whoever owns entries, runs and turns: it keeps nothing, and owes the
@@ -42,7 +42,7 @@ const OTHERS: DomainSpec = DomainSpec::of::<Others>().emitting(&[
     TURN_ENDED,
 ]);
 
-/// The one tincture and whichever manifest is its active version's.
+/// The one reagent and whichever manifest is its active version's.
 struct Active(Mutex<Option<Digest>>);
 
 impl EntryFacts for Active {
@@ -53,43 +53,21 @@ impl EntryFacts for Active {
     ) -> Result<Option<Digest>, Refusal> {
         Ok(*self.0.lock().unwrap())
     }
-
-    fn frame(
-        &self,
-        _rows: &AthanorRead<'_, '_>,
-        _entry: &EntryRef,
-    ) -> Result<Option<FrameFacts>, Refusal> {
-        let active = *self.0.lock().unwrap();
-        Ok(active.map(|manifest| FrameFacts {
-            manifest,
-            invokes: Vec::new(),
-            requests: vec![Pin::NAME],
-        }))
-    }
-
-    /// The thread's page was just copied from the active version.
-    fn page(&self, _rows: &SharedTx<'_, '_>) -> Result<Option<FrameFacts>, Refusal> {
-        let active = *self.0.lock().unwrap();
-        Ok(active.map(|manifest| FrameFacts {
-            manifest,
-            invokes: Vec::new(),
-            requests: Vec::new(),
-        }))
-    }
 }
 
 /// A home that hears what others owe.
-fn hearing() -> (Apps, Arc<Active>) {
+fn hearing() -> (Home, Arc<Active>) {
     let active = Arc::new(Active(Mutex::new(Some(manifest()))));
     let entries = active.clone();
-    let apps = apps_of(|parts| {
-        let parts = Parts { entries, ..parts };
-        LiveGate.sanctum(parts.with_domains(&[OTHERS]))
+    let directory = Directory::holding(&[&alice(), &bob()]);
+    let home = home_of_parts(None, directory, |parts| {
+        Parts { entries, ..parts }.with_domains(&[OTHERS])
     });
-    (apps, active)
+    (home, active)
 }
 
-/// Owes the `nth` record of `kind`, which says `said`.
+/// Has a commit of `me` owe the `nth` record of `kind`, which says `said`, in
+/// their own athanor.
 async fn owed(home: &Home, me: &Caller, nth: u64, kind: RecordKind, said: impl Serialize) {
     let record = OutboxRecord {
         kind,
@@ -97,7 +75,13 @@ async fn owed(home: &Home, me: &Caller, nth: u64, kind: RecordKind, said: impl S
         source_revision: Revision(nth),
         payload: serde_json::to_value(said).unwrap(),
     };
-    owes(home, me, record).await;
+    let gate = home.sanctum.gate();
+    let call = gate.admit::<Probe>(me, raw(json!({}))).await.unwrap();
+    let owed = home.sanctum.store().write(Lane::Normal, move |tx| {
+        let athanor = tx.athanor(&call.enter(tx)?);
+        athanor.emit(record).map_err(Refusal::from)
+    });
+    owed.await.unwrap();
 }
 
 /// Hands each consumer all it is owed.
@@ -128,11 +112,11 @@ async fn allowed(home: &Home, line: Line) -> bool {
 
 #[tokio::test]
 async fn code_that_is_no_longer_active_keeps_no_answer_and_asks_nothing() {
-    let entry = EntryRef::parse(TINCTURE).unwrap();
+    let entry = EntryRef::parse(WEATHER).unwrap();
     let other = Digest::of(b"another entry's manifest");
     let next = Digest::of(b"the next version's");
-    let (apps, active) = hearing();
-    let home = &apps.home;
+    let (home, active) = hearing();
+    let home = &home;
     let me = home.alice().await;
     let (mut number, mut nth) = (0, 0);
     // The version there is is replaced, and the next one is removed.
@@ -163,13 +147,6 @@ async fn code_that_is_no_longer_active_keeps_no_answer_and_asks_nothing() {
                 }
             }
         }
-        let frame = apps.showing(&me, now).await;
-        // A shared thread's page is that thread's, whatever becomes of what
-        // it was copied from.
-        let thread = SharedThreadId::mint(nth, [9; 10]);
-        testing::seat(&home.sanctum, thread, person_of(&me)).await;
-        let of_thread = apps.at_page(&me, thread, now).await;
-        of_old.insert(apps.asks(&me, frame, Pin::NAME, ARGS).await.unwrap());
         of_other.extend(before);
         let all: BTreeSet<_> = of_old.union(&of_other).copied().collect();
         assert_eq!(waiting(home, &me).await, all);
@@ -186,7 +163,6 @@ async fn code_that_is_no_longer_active_keeps_no_answer_and_asks_nothing() {
         assert_eq!(waiting(home, &me).await, all);
         number += 1;
         assert!(allowed(home, of_code(&me, number, "always.example", now)).await);
-        assert!(apps.enters(frame).await.is_ok());
 
         nth += 1;
         if removed {
@@ -202,8 +178,6 @@ async fn code_that_is_no_longer_active_keeps_no_answer_and_asks_nothing() {
         }
         heard(home).await;
         assert_eq!(waiting(home, &me).await, of_other, "removed: {removed}");
-        assert!(apps.enters(frame).await.is_err());
-        assert!(apps.enters(of_thread).await.is_ok());
         // It asks anew, and nobody else does.
         number += 2;
         let anew = of_code(&me, number - 1, "always.example", now);
@@ -215,13 +189,12 @@ async fn code_that_is_no_longer_active_keeps_no_answer_and_asks_nothing() {
 
 #[tokio::test]
 async fn an_entry_of_an_archived_athanor_is_cleaned_up_all_the_same() {
-    let (apps, _) = hearing();
-    let home = &apps.home;
+    let home = &hearing().0;
     let me = home.alice().await;
     let card = home.checks(of_code(&me, 1, "open.example", manifest()));
     asked_card(card.await);
     let gone = EntryRemoved {
-        entry: EntryRef::parse(TINCTURE).unwrap(),
+        entry: EntryRef::parse(WEATHER).unwrap(),
         manifests: vec![manifest()],
     };
     owed(home, &me, 1, ENTRY_REMOVED, &gone).await;
@@ -233,8 +206,7 @@ async fn an_entry_of_an_archived_athanor_is_cleaned_up_all_the_same() {
 
 #[tokio::test]
 async fn work_that_ended_asks_nothing_more_but_what_was_left_for_its_person() {
-    let (apps, _) = hearing();
-    let home = &apps.home;
+    let home = &hearing().0;
     let me = home.alice().await;
     let (run, other) = (RunId::mint(1, [1; 10]), RunId::mint(1, [2; 10]));
     let turn = TurnId::mint(1, [1; 10]);
@@ -285,8 +257,7 @@ async fn work_that_ended_asks_nothing_more_but_what_was_left_for_its_person() {
 
 #[tokio::test]
 async fn a_replaced_credential_goes_with_the_last_that_read_it() {
-    let (apps, _) = hearing();
-    let home = &apps.home;
+    let home = &hearing().0;
     let me = home.alice().await;
     let person = person_of(&me);
     let entry = EntryId::parse(KEY).unwrap();
@@ -353,4 +324,45 @@ async fn a_replaced_credential_goes_with_the_last_that_read_it() {
     heard(home).await;
     let (still, readers) = sealed(&home.sanctum, person).await;
     assert_eq!((still, readers.len()), (vec![(entry, 4)], 2));
+}
+
+/// Each consumer passes what it is owed once, and is owed nothing before it
+/// and after. A home that starts hands every one it declares to whoever runs
+/// its tasks.
+#[tokio::test]
+async fn sanctums_own_consumers_pass_each_record_they_are_owed() {
+    let (home, _) = hearing();
+    let me = home.alice().await;
+    let sanctum = &home.sanctum;
+    assert_eq!(entry_changed(sanctum).await, Ok(Delivery::Idle));
+    assert_eq!(work_ended(sanctum).await, Ok(Delivery::Idle));
+    let gone = EntryRemoved {
+        entry: EntryRef::parse(WEATHER).unwrap(),
+        manifests: vec![manifest()],
+    };
+    owed(&home, &me, 1, ENTRY_REMOVED, &gone).await;
+    let passed = entry_changed(sanctum).await;
+    assert!(matches!(passed, Ok(Delivery::Passed(_))), "{passed:?}");
+    assert_eq!(entry_changed(sanctum).await, Ok(Delivery::Idle));
+    let run = RunId::mint(1, [1; 10]);
+    owed(&home, &me, 1, RUN_ENDED, RunEnded { run }).await;
+    let passed = work_ended(sanctum).await;
+    assert!(matches!(passed, Ok(Delivery::Passed(_))), "{passed:?}");
+    assert_eq!(work_ended(sanctum).await, Ok(Delivery::Idle));
+
+    let inline = Arc::new(testing::Inline::default());
+    let sanctum = LiveGate.sanctum(Parts {
+        tasks: inline.clone(),
+        ..Parts::default()
+    });
+    let own = sanctum::DOMAIN.consumers.iter().map(|it| it.name);
+    let own: Vec<_> = own.collect();
+    assert!(own.contains(&"sanctum.entry") && own.contains(&"sanctum.run"));
+    for name in &own {
+        assert!(inline.take(name).is_none(), "{name}");
+    }
+    sanctum.start();
+    for name in &own {
+        assert!(inline.take(name).is_some(), "{name}");
+    }
 }

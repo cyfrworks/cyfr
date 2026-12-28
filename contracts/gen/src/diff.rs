@@ -26,11 +26,10 @@ const STREAM_FIELDS: [&str; 1] = ["lane"];
 
 /// Those an operation alone has: what it does, what it takes and what is
 /// kept of it. Each is with what a catalog that leaves it out means.
-fn operation_fields() -> [(&'static str, Value); 9] {
+fn operation_fields() -> [(&'static str, Value); 8] {
     [
         ("door", json!("sync")),
         ("turn_approval", Value::Null),
-        ("requestable", json!(false)),
         ("fresh", Value::Null),
         ("reduces_authority", json!(false)),
         ("effect", Value::Null),
@@ -459,10 +458,7 @@ $defs:
 
     #[test]
     fn a_default_that_is_spelled_out_is_no_change() {
-        let spelled = THREAD.replace(
-            "caller: any",
-            "caller: any\n    requestable: false\n    recorded: true",
-        );
+        let spelled = THREAD.replace("caller: any", "caller: any\n    recorded: true");
         assert_eq!(
             report(&of(THREAD, TABLE), &of(&spelled, TABLE)),
             "no operation, stream, admission entry or door changed\n"
@@ -600,7 +596,7 @@ $defs:
             added.contains(&"authority  added    table fresh".to_owned()),
             "{added:?}"
         );
-        assert_eq!(added.len(), 15);
+        assert_eq!(added.len(), 14);
         let removed = since(&then, &none);
         assert!(removed.contains(&"authority  removed  table settlements".to_owned()));
     }

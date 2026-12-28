@@ -18,7 +18,6 @@ pub enum Verdict {
     Deny,
     AllowOnce,
     AllowAlways,
-    Approve,
     Cancel,
     Sign,
     Dismiss,
@@ -30,7 +29,6 @@ impl Verdict {
             "deny" => Self::Deny,
             "allow_once" => Self::AllowOnce,
             "allow_always" => Self::AllowAlways,
-            "approve" => Self::Approve,
             "cancel" => Self::Cancel,
             "sign" => Self::Sign,
             "dismiss" => Self::Dismiss,
@@ -43,8 +41,6 @@ impl Verdict {
 pub enum Kind {
     Line,
     Ask,
-    /// A tincture's. This client opens none, and shows no card of one.
-    FrameRequest,
     FreshConfirmation,
     RestoreChecklist,
 }
@@ -79,16 +75,8 @@ pub struct Card {
 const REQUIRED: [&str; 7] = [
     "card", "revision", "kind", "state", "title", "facts", "verdicts",
 ];
-const OPTIONAL: [&str; 9] = [
-    "sentence",
-    "deadline",
-    "verdict",
-    "signing",
-    "link",
-    "line",
-    "app",
-    "operation",
-    "payload",
+const OPTIONAL: [&str; 7] = [
+    "sentence", "deadline", "verdict", "signing", "link", "line", "payload",
 ];
 
 const LINES: [&str; 8] = [
@@ -103,7 +91,7 @@ const LINES: [&str; 8] = [
 ];
 
 const MAX_FACTS: usize = 32;
-const MAX_VERDICTS: usize = 7;
+const MAX_VERDICTS: usize = 6;
 
 fn verdict(value: &Value) -> Option<Verdict> {
     Verdict::parse(value.as_text()?)
@@ -136,8 +124,6 @@ impl Card {
         fields.may("deadline", Value::as_integer)?;
         fields.may("link", some(512))?;
         fields.may("line", |it| LINES.contains(&it.as_text()?).then_some(()))?;
-        fields.may("app", some(200))?;
-        fields.may("operation", some(64))?;
         fields.may("payload", some(4_096))?;
         Ok(Self {
             id: fields.need("card", |it| CardId::parse(it.as_text()?).ok())?,
@@ -146,7 +132,6 @@ impl Card {
                 Some(match it.as_text()? {
                     "line" => Kind::Line,
                     "ask" => Kind::Ask,
-                    "frame_request" => Kind::FrameRequest,
                     "fresh_confirmation" => Kind::FreshConfirmation,
                     "restore_checklist" => Kind::RestoreChecklist,
                     _ => return None,
@@ -180,11 +165,6 @@ impl Card {
         matches!(self.state, CardState::Open | CardState::Left)
     }
 
-    /// Whether this client shows a card of its kind.
-    pub fn is_shown(&self) -> bool {
-        self.kind != Kind::FrameRequest
-    }
-
     pub(crate) fn whole(&self) -> &Raw {
         &self.whole
     }
@@ -211,7 +191,6 @@ mod tests {
             assert_eq!(whole, case["card"]);
             let verdicts = serde_json::to_value(&card.verdicts).unwrap();
             assert_eq!(verdicts, case["card"]["verdicts"], "{}", case["why"]);
-            assert_eq!(card.is_shown(), case["card"]["kind"] != "frame_request");
             let waits = matches!(case["card"]["state"].as_str(), Some("open" | "left"));
             assert_eq!(card.waits(), waits);
         }

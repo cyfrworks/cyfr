@@ -200,8 +200,12 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
     let builds = Arc::new(BuildClient::new(locus.clone(), sanctum.store().home()));
     let (shipped, of_aqua) = prepared.seed.unzip();
     let shipped = shipped.unwrap_or_default();
-    let compendium = Compendium::new(sanctum.clone(), builds, quota.clone(), shipped);
-    let compendium = Arc::new(compendium.drawing(Arc::new(aqua::ports::Threads)));
+    let compendium = Arc::new(Compendium::new(
+        sanctum.clone(),
+        builds,
+        quota.clone(),
+        shipped,
+    ));
     let packs = Arc::new(aqua::ports::Packs);
     let opus = Arc::new(Opus::new(
         sanctum.clone(),
@@ -218,13 +222,7 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
         Arc::new(aqua::ports::Threads),
         quota.clone(),
     ));
-    let aqua = Aqua::new(
-        sanctum.clone(),
-        compendium.clone(),
-        opus.clone(),
-        canvas.clone(),
-        quota,
-    );
+    let aqua = Aqua::new(sanctum.clone(), opus.clone(), canvas.clone(), quota);
     let aqua = Arc::new(aqua.shipping(of_aqua));
     let capture = Arc::new(CaptureBridge);
     let aqua_memory = Arc::new(AquaMemory::new(sanctum.clone(), opus.clone(), capture));
@@ -247,7 +245,6 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
     });
     let emissary = Arc::new(Emissary::new(
         sanctum.clone(),
-        compendium.clone(),
         opus.clone(),
         prepared.bridges,
         tasks,

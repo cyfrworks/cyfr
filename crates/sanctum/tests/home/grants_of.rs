@@ -758,7 +758,7 @@ async fn what_was_given_is_held_to_its_definition_its_place_and_its_person() {
 
     // Whoever visits him by a share is not him.
     let everyone = json!({ "everyone": {} });
-    let share: ShareId = two.home.lends(him, TINCTURE, everyone).await;
+    let share: ShareId = two.home.lends(him, WEATHER, everyone).await;
     let sanctum = two.home.sanctum.clone();
     let session = two.session();
     let visited = two.home.sanctum.store().write(Lane::Normal, move |tx| {

@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::cards::{Withdrawal, sessions_of};
 use crate::rows::{CardRow, CardState};
 use crate::tables::{RowsMut, SanctumTables};
-use crate::{Core, Entered, Reactions, Sanctum, deck, frames, vault};
+use crate::{Core, Entered, Reactions, Sanctum, deck, vault};
 
 /// Owed when another version of an entry becomes the active one of an
 /// athanor.
@@ -99,7 +99,7 @@ fn athanor_of(record: &Delivered<'_>) -> Option<AthanorId> {
 
 /// Withdraws what waits for an answer to code that is no longer active, and
 /// drops every answer for good that was given to it: it asks again, as the
-/// code it is then. A frame that shows it ends.
+/// code it is then.
 pub(crate) struct EntryChanges(Arc<Core>);
 
 impl EntryChanges {
@@ -145,20 +145,17 @@ impl Consumer for EntryChanges {
         let Some(athanor) = athanor_of(record) else {
             return Ok(Reaction::Done);
         };
-        let (entry, over) = if record.is(ENTRY_ACTIVATED) {
+        let over = if record.is(ENTRY_ACTIVATED) {
             let EntryActivated {
                 entry, replaced, ..
             } = record.read()?;
-            let over = self.over(tx, record, &entry, replaced)?;
-            (entry, over)
+            self.over(tx, record, &entry, replaced)?
         } else {
             let EntryRemoved { entry, manifests } = record.read()?;
-            let over = self.over(tx, record, &entry, manifests)?;
-            (entry, over)
+            self.over(tx, record, &entry, manifests)?
         };
         let rows = self.0.rows_mut(tx);
         let asked = |row: &CardRow| row.manifest.is_some_and(|it| over.contains(&it));
-        frames::end_of_manifests(&rows, athanor, &entry, &over)?;
         for mut row in rows.cards_waiting(athanor)?.into_iter().filter(asked) {
             row.state = CardState::Withdrawn;
             deck::close(&rows, &mut row)?;

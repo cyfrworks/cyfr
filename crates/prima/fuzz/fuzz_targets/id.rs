@@ -7,7 +7,7 @@
 
 use libfuzzer_sys::fuzz_target;
 use prima::{
-    Activation, AthanorId, CardId, EntryId, FrameId, HomeId, MessageId, OfferId, PersonId,
+    Activation, AthanorId, CardId, EntryId, HomeId, MessageId, OfferId, PersonId,
     RestoreId, RunId, ScopeId, SessionId, ShareId, SharedThreadId, StandingId, ThreadId, ThreadRef,
     TurnId,
 };
@@ -41,7 +41,6 @@ fuzz_target!(|bytes: &[u8]| {
         EntryId,
         CardId,
         StandingId,
-        FrameId,
         SessionId,
         Activation,
         RestoreId,

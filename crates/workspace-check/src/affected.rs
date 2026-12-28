@@ -189,7 +189,6 @@ const SUITES: [(&str, bool, &[&str]); 25] = [
             "crates/sanctum/src/deck",
             "crates/sanctum/src/restore.rs",
             "crates/sanctum/src/standings.rs",
-            "crates/emissary/src/router.rs",
             "crates/emissary/src/chat/",
             "crates/bridges/telegram/",
             "contracts/catalog/",
@@ -747,7 +746,7 @@ mod tests {
             ("contracts/generated/conformance/message.json", ""),
             ("crates/primary/src/lib.rs", ""),
             (
-                "web/prism/kernel/src/frames.ts",
+                "web/prism/kernel/src/shell.ts",
                 "homes prism-kernel prism-rings update",
             ),
             (

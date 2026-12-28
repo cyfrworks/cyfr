@@ -37,7 +37,6 @@ const fn of_a_canvas(name: &'static str, effect: Effect, replay: Replay) -> OpDe
         scope: ScopeClass::Thread,
         kernel_only: false,
         door: Door::Sync,
-        requestable: false,
         fresh: None,
         replay,
         reduces_authority: Reduces::No,

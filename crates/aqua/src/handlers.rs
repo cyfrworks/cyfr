@@ -10,8 +10,8 @@ use arca::{Lane, ScopedRead, StoreError, Tx as _, WriteTx};
 use prima::json::Document;
 use prima::op::Projected;
 use prima::task::BoxFuture;
-use prima::{Actor, Class, FrameId, Reason, Refusal, ScopeId, ScopeSet, Seq, ThreadRef};
-use sanctum::{Admitted, CallKey, Event, Execution, FrameBinding, Grant, Repeat, Session, Source};
+use prima::{Actor, Class, Reason, Refusal, ScopeId, ScopeSet, Seq, ThreadRef};
+use sanctum::{Admitted, CallKey, Event, Execution, Grant, Repeat, Source};
 
 use crate::cards::{Acted, Cards, NO_CARD, Reach};
 use crate::crew::Crew;
@@ -60,11 +60,6 @@ const NO_NOTE: Refusal = Refusal::new(
     "A note is named by its number.",
 );
 
-const NO_FRAME: Refusal = Refusal::new(
-    Class::NotFound,
-    Reason::new("frame_not_found"),
-    "There is no such frame.",
-);
 const NO_THREAD_NAMED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("thread_unnamed"),
@@ -642,36 +637,11 @@ fn holds_link(
     Ok(CardOpenLinkAnswer::Refused { reason })
 }
 
-/// Fails unless `frame`, which asks for the acts of `call`, is one its person
-/// has open in the session it came in and draws the thread they are in, as
-/// `tx` has it: a page that is over does nothing, whoever still sits there.
-fn draws(
-    engine: &Engine,
-    tx: &WriteTx<'_>,
-    call: &Admitted<CardAct>,
-    frame: FrameId,
-) -> Result<(), Refusal> {
-    let open = engine.sanctum.frames().enter(tx, frame)?;
-    let thread = match open.binding() {
-        FrameBinding::Thread(thread) => Some(ThreadRef::Own(thread)),
-        FrameBinding::Shared(thread) => Some(ThreadRef::Shared(thread)),
-        FrameBinding::Tincture => None,
-    };
-    let is_its = open.person() == call.person()
-        && open.share().is_none()
-        && call.session().map(Session::id) == Some(open.session())
-        && thread == Some(call.args().thread);
-    if is_its { Ok(()) } else { Err(NO_FRAME) }
-}
-
 impl CardHandlers for Aqua {
     fn act(&self, call: Admitted<CardAct>) -> BoxFuture<'_, Result<CardActAnswer, Refusal>> {
         let engine = self.engine.clone();
         Box::pin(self.engine.store().write(Lane::Normal, move |tx| {
             let args = call.args();
-            if let Some(frame) = args.frame {
-                draws(&engine, tx, &call, frame)?;
-            }
             let acted = match args.thread {
                 at @ ThreadRef::Shared(thread) => {
                     let rows = tx.shared(&call.seat(tx, thread)?);
@@ -814,9 +784,9 @@ mod tests {
         let sanctum = AllowGate::default().sanctum(parts.with_domains(&domains));
         let sanctum = Arc::new(sanctum);
         let shelf = Arc::new(Shelf::default().compendium(sanctum.clone()));
-        let opus = Arc::new(Scripted::default().opus(sanctum.clone(), shelf.clone()));
+        let opus = Arc::new(Scripted::default().opus(sanctum.clone(), shelf));
         let canvas = crate::testkit::canvas(&sanctum);
-        let aqua = Aqua::new(sanctum.clone(), shelf, opus, canvas, Arc::new(NoQuota));
+        let aqua = Aqua::new(sanctum.clone(), opus, canvas, Arc::new(NoQuota));
         (sanctum, Arc::new(aqua))
     }
 

@@ -26,8 +26,6 @@ mod conformance;
 mod device;
 #[path = "emissary/doors.rs"]
 mod doors;
-#[path = "emissary/frames.rs"]
-mod frames;
 #[path = "emissary/http.rs"]
 mod http;
 #[path = "emissary/support.rs"]
