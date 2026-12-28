@@ -1,4 +1,8 @@
 {
-  "wasm": [],
-  "workers": []
+  "wasm": [
+    { "path": "node_modules/three/examples/jsm/libs/basis/basis_transcoder.wasm", "sha256": "6cf17dc889352c42e9acf8897107978d127005fe3386c36a0e3845e27967630a", "by": ["app/src/canvas/basis.worker.ts"] }
+  ],
+  "workers": [
+    { "path": "app/src/canvas/basis.worker.ts", "sha256": "4363949bb2a9c5e165a320eb51701f7d036f5782d62256f81cd2026fc14af5a1", "by": ["app/src/canvas/transcoder.ts"] }
+  ]
 }

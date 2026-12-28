@@ -16,6 +16,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   ClampToEdgeWrapping,
+  type CompressedPixelFormat,
   CompressedTexture,
   Color,
   DoubleSide,
@@ -29,6 +30,7 @@ import {
   LineSegments,
   LinearFilter,
   LinearMipmapLinearFilter,
+  LinearMipmapNearestFilter,
   type Material,
   Matrix4,
   Mesh,
@@ -37,11 +39,14 @@ import {
   MeshStandardMaterial,
   MirroredRepeatWrapping,
   NearestFilter,
+  NearestMipmapLinearFilter,
+  NearestMipmapNearestFilter,
   NumberKeyframeTrack,
   type Object3D,
   Points,
   PointsMaterial,
   QuaternionKeyframeTrack,
+  type RGBAFormat,
   RepeatWrapping,
   SRGBColorSpace,
   Skeleton,
@@ -50,30 +55,42 @@ import {
   VectorKeyframeTrack,
 } from "three";
 
-import type { Drawable } from "./extensions.ts";
 import { own } from "./checked.ts";
-import { ATTRIBUTES, type GltfMaterial, type GltfPrimitive, type GltfTextureInfo, type Inspected, OF_SHAPES, type Picture, elements } from "./glb.ts";
+import { ATTRIBUTES, type GltfMaterial, type GltfPrimitive, type GltfTextureInfo, type Inspected, OF_SHAPES, type Picture, elements, isSrgb, pictureOf, samplerOf } from "./glb.ts";
 
-/** Makes a picture of a file ready to be put on a graphics card, at the size this screen holds it. Nothing where it cannot. */
-export type Decode = (picture: Picture) => Promise<Drawable | undefined>;
+/** A texture as a graphics card holds it: a level at a time from the largest, each in the blocks of one compressed format or in plain pixels. */
+export interface Levels {
+  format: CompressedPixelFormat | typeof RGBAFormat;
+  width: number;
+  height: number;
+  levels: { data: Uint8Array<ArrayBuffer>; width: number; height: number }[];
+}
 
-/** A texture of what was decoded or transcoded: blocks go to the graphics card as they are, a level at a time. */
+/** What a texture is made of: a picture an engine decoded, or the levels a transcoder made. */
+export type Drawable = TexImageSource | Levels;
+
+/** Makes a picture of a file ready to be put on a graphics card, at the size this screen holds it. */
+export type Decode = (picture: Picture) => Promise<Drawable>;
+
+/** A texture of what was decoded or transcoded: levels go to the graphics card as they are. */
 export function textureOf(source: Drawable): Texture {
   if (!("levels" in source)) return new Texture(source as unknown as HTMLImageElement);
-  const made = new CompressedTexture(source.levels as never, source.width, source.height, source.format as never);
+  const made = new CompressedTexture(source.levels, source.width, source.height, source.format as CompressedPixelFormat);
   // Its smaller copies are the levels it came with: none is worked out.
   made.generateMipmaps = false;
   return made;
 }
 
-/**
- * A picture decoded by the engine, scaled as it is decoded where this screen
- * must. A KTX2 texture is no picture an engine decodes: it is drawn where a
- * transcoder is given in this one's place, and said to be missing where
- * none is.
- */
+/** A texture of its own over the picture another one shows, which goes to the graphics card once for all that are read alike. */
+export function another(shown: Texture, change: (made: Texture) => void): Texture {
+  const made = shown.clone();
+  change(made);
+  made.needsUpdate = true;
+  return made;
+}
+
+/** A picture decoded by the engine, scaled as it is decoded where this screen must. A KTX2 texture is none: a transcoder makes it. */
 export const decode: Decode = async ({ media, bytes, width, height, shrink }) => {
-  if (media === "ktx2") return undefined;
   const sized: ImageBitmapOptions = shrink > 1 ? { resizeWidth: Math.ceil(width / shrink), resizeHeight: Math.ceil(height / shrink), resizeQuality: "high" } : {};
   return createImageBitmap(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: `image/${media}` }), sized);
 };
@@ -107,10 +124,13 @@ export interface Model {
   missing: string[];
   /** The bytes of the buffers that were made of its geometry: what its file's header says a screen makes (`Inspected.upload_bytes`). */
   geometry_bytes: number;
+  /** What its pictures take there: of those that could be read, what its file's header says (`Inspected.texture_upload_bytes`). */
+  texture_bytes: number;
   dispose(): void;
 }
 
-const WRAP: Record<number, typeof RepeatWrapping | typeof ClampToEdgeWrapping | typeof MirroredRepeatWrapping> = { 10497: RepeatWrapping, 33071: ClampToEdgeWrapping, 33648: MirroredRepeatWrapping };
+const WRAP = { 10497: RepeatWrapping, 33071: ClampToEdgeWrapping, 33648: MirroredRepeatWrapping } as const;
+const FILTER = { 9728: NearestFilter, 9729: LinearFilter, 9984: NearestMipmapNearestFilter, 9985: LinearMipmapNearestFilter, 9986: NearestMipmapLinearFilter, 9987: LinearMipmapLinearFilter } as const;
 const PATHS: Record<string, string> = { translation: "position", rotation: "quaternion", scale: "scale", weights: "morphTargetInfluences" };
 
 type Extended = Record<string, Record<string, unknown> | undefined>;
@@ -135,24 +155,29 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
   const sources = await Promise.all(
     file.pictures.map(async (picture) => {
       const made = await decodes(picture).catch(() => undefined);
-      if (!made) missing.push(picture.media === "ktx2" ? "A compressed texture of it is not drawn on this screen." : "A picture of it could not be read.");
+      if (!made) missing.push(picture.media === "ktx2" ? "A compressed texture of it could not be read." : "A picture of it could not be read.");
       return made;
     }),
   );
-  const textures = (json.textures ?? []).map((texture) => {
-    const basis = (texture.extensions as Extended | undefined)?.KHR_texture_basisu?.source;
-    const source = sources[typeof basis === "number" ? basis : (texture.source ?? -1)];
-    if (!source) return undefined;
-    const sampler = json.samplers?.[texture.sampler ?? -1] ?? {};
-    const made = textureOf(source);
-    made.flipY = false;
-    made.wrapS = WRAP[sampler.wrapS ?? 10497] ?? RepeatWrapping;
-    made.wrapT = WRAP[sampler.wrapT ?? 10497] ?? RepeatWrapping;
-    made.magFilter = sampler.magFilter === 9728 ? NearestFilter : LinearFilter;
-    made.minFilter = sampler.minFilter === 9728 ? NearestFilter : sampler.minFilter === 9729 ? LinearFilter : LinearMipmapLinearFilter;
-    made.needsUpdate = true;
-    disposed.push(made);
+  // One for each picture, whatever its textures are: what they share is put on the graphics card once for each way it is read.
+  const shown = sources.map((source) => {
+    const made = source && textureOf(source);
+    if (made) made.flipY = false;
     return made;
+  });
+  const textures = (json.textures ?? []).map((texture) => {
+    const nth = pictureOf(texture);
+    const source = shown[nth];
+    if (!source) return undefined;
+    const sampler = samplerOf(json, texture);
+    const made = another(source, (made) => {
+      made.wrapS = WRAP[sampler.wrapS];
+      made.wrapT = WRAP[sampler.wrapT];
+      made.magFilter = FILTER[sampler.magFilter];
+      made.minFilter = FILTER[sampler.minFilter];
+    });
+    disposed.push(made);
+    return { made, srgb: isSrgb(file.pictures[nth] as Picture) };
   });
 
   /** A texture where a material names one, laid as the material says. */
@@ -160,14 +185,15 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
     const shared = info ? textures[info.index] : undefined;
     if (!info || !shared) return null;
     const moved = (info.extensions as Extended | undefined)?.KHR_texture_transform;
-    if (!moved && (info.texCoord ?? 0) === 0 && !colour) return shared;
-    const made = shared.clone();
-    made.channel = number(moved?.texCoord, info.texCoord ?? 0);
-    if (colour) made.colorSpace = SRGBColorSpace;
-    if (Array.isArray(moved?.offset)) made.offset.fromArray(moved.offset as number[]);
-    if (typeof moved?.rotation === "number") made.rotation = moved.rotation;
-    if (Array.isArray(moved?.scale)) made.repeat.fromArray(moved.scale as number[]);
-    made.needsUpdate = true;
+    if (!moved && (info.texCoord ?? 0) === 0 && !colour) return shared.made;
+    const made = another(shared.made, (made) => {
+      made.channel = number(moved?.texCoord, info.texCoord ?? 0);
+      // A colour that says it is linear is drawn as it is.
+      if (colour && shared.srgb) made.colorSpace = SRGBColorSpace;
+      if (Array.isArray(moved?.offset)) made.offset.fromArray(moved.offset as number[]);
+      if (typeof moved?.rotation === "number") made.rotation = moved.rotation;
+      if (Array.isArray(moved?.scale)) made.repeat.fromArray(moved.scale as number[]);
+    });
     disposed.push(made);
     return made;
   }
@@ -373,6 +399,7 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
     instance,
     missing: [...new Set(missing)],
     geometry_bytes,
+    texture_bytes: file.pictures.reduce((sum, { charge, uploads }, nth) => (sources[nth] ? sum + charge * uploads : sum), 0),
     dispose: () => {
       for (const one of disposed) one.dispose();
       for (const source of sources) (source as Partial<ImageBitmap> | undefined)?.close?.();

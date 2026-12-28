@@ -26,8 +26,8 @@ const within = (node: string, is: NodeView["is"], more: Partial<NodeView> = {}) 
 async function scene(nodes: NodeView[], file?: Uint8Array, whole = true) {
   const read = file ? inspectGlb(file, DESK, 16) : undefined;
   if (read && "refused" in read) throw new Error(read.refused);
-  const model = read ? await buildModel(read.ok, async () => undefined) : undefined;
-  const built = buildScene({ scene: SCENE, nodes, skipped: new Set(), budget: DESK, colour: (colour) => (colour?.startsWith("#") ? colour : "#888888"), model: () => (model && read ? { model, file: read.ok, blob: BLOB, tags: whole ? read.ok.tags : undefined } : undefined), texture: () => undefined });
+  const model = read ? await buildModel(read.ok) : undefined;
+  const built = buildScene({ scene: SCENE, nodes, skipped: new Set(), budget: DESK, colour: (colour) => (colour?.startsWith("#") ? colour : "#888888"), model: () => (model && read ? { model, file: read.ok, blob: BLOB, tags: whole ? read.ok.tags : undefined } : undefined), pictures: new Map() });
   /** What a ray from `from`, looking down -Z, picks. */
   const pick = (from: [number, number, number]): { node: string; pick: Pick } | undefined => {
     const met = castRay(built, new Raycaster(new Vector3(...from), new Vector3(0, 0, -1)), () => whole);
@@ -147,7 +147,7 @@ test("which way a face looks is told by the inverse transpose of what moves its 
 async function ready(bytes: Uint8Array) {
   const read = inspectGlb(bytes, DESK, 16);
   if ("refused" in read) throw new Error(read.refused);
-  const model = await buildModel(read.ok, async () => undefined);
+  const model = await buildModel(read.ok);
   const geometries: BufferGeometry[] = [];
   model.instance().root.traverse((object) => object instanceof Mesh && geometries.push(object.geometry));
   return { made: model.geometry_bytes, charged: read.ok.upload_bytes, counted: read.ok.geometry_bytes, geometries };
@@ -231,7 +231,7 @@ test("an avatar is played by what a host's build gives for it, with the face and
   file.json.extensionsUsed = ["VRMC_vrm"];
   const read = inspectGlb(file.done(), DESK, 16);
   assert.ok("ok" in read);
-  const model = await buildModel(read.ok, async () => undefined);
+  const model = await buildModel(read.ok);
   const did: unknown[] = [];
   const nodes = [within("mika", { model: { asset: "bracket_r4", face: "happy", watches_you: true } }), within("kiko", { model: { asset: "bracket_r4" } })];
   const built = buildScene({
@@ -241,7 +241,7 @@ test("an avatar is played by what a host's build gives for it, with the face and
     budget: DESK,
     colour: () => "#888888",
     model: () => ({ model, file: read.ok, blob: BLOB, tags: undefined }),
-    texture: () => undefined,
+    pictures: new Map(),
     // It plays the one that asks for a face, and leaves the other as its file has it.
     avatar: (of, instance, asked) => (asked.face === undefined ? undefined : { update: (seconds) => void did.push(["update", seconds]), dispose: () => void did.push(["let go", of === read.ok, instance.nodes.length, asked]) }),
   });
