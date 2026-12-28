@@ -97,7 +97,7 @@ uuid = { version = "1.30.0", default-features = false, features = ["std"] }
 wasmparser = { version = "=0.263.0", default-features = false, features = ["component-model", "features", "std", "validate"] }
 webpki-roots = "1.0.12"
 wit-component = { version = "=0.263.0", default-features = false }
-wit-parser = { version = "=0.263.0", default-features = false, features = ["decoding", "std"] }
+wit-parser = { version = "=0.264.0", default-features = false, features = ["decoding", "std"] }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
 
 # Line numbers in a backtrace for this workspace, and nothing for what it
