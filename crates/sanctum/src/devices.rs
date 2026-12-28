@@ -1167,9 +1167,8 @@ impl Devices {
         stands.await
     }
 
-    /// Begins the session a device unlocked, for the browser at `origin`
-    /// that posts its `ticket`. A ticket is good once, at the address the
-    /// device reached the home at.
+    /// Redeems a device's one-use ticket for a browser session. The browser
+    /// must post it at the origin where the device requested it.
     pub async fn redeem(
         &self,
         ticket: &Secret<String>,

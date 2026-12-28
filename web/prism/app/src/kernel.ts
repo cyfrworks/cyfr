@@ -38,6 +38,14 @@ export type FileOf = { thread: string; message: string; index: number };
 /** What a person saves: a file of their own, or one of a message's. */
 export type Saved = { kind: "file"; path: string } | ({ kind: "attachment" } & FileOf);
 
+/** What the host hands over from a file its person picked. */
+export interface PickedFile {
+  name: string;
+  media: string;
+  size: number;
+  bytes: ArrayBuffer;
+}
+
 /** How one of the kernel's own forms ended. */
 export interface Filled {
   state: "done" | "signing" | "closed";
@@ -79,7 +87,13 @@ export class Kernel {
 
   constructor(transport: Transport, told: Told = {}) {
     this.#told = told;
-    this.#bridge = new HostBridge(transport, { home: (home, more) => told.home?.(home, more), heard: (message) => this.#heard(message) });
+    this.#bridge = new HostBridge(transport, {
+      home: (home, more) => told.home?.(home, more),
+      heard: (message) => this.#heard(message),
+      closed: (refusal) => {
+        for (const id of [...this.#asked.keys(), ...this.#streams.keys()]) this.#heard({ t: "ret", id, refusal });
+      },
+    });
   }
 
   /** Calls an operation. Rejects with `Refused` when it was not done. */
@@ -148,6 +162,17 @@ export class Kernel {
     return "copied" in ((await this.#ask({ t: "host", act: "copy", arg: text })) as object);
   }
 
+  /** Asks the host to pick local files. A cancelled picker gives no files. */
+  async pick(arg: { accept: string[]; many: boolean }): Promise<PickedFile[]> {
+    const answer = (await this.#ask({ t: "host", act: "pick", arg })) as { picked?: PickedFile[] };
+    return answer.picked ?? [];
+  }
+
+  /** Hands the host the unsent composer text. */
+  draft(text: string): boolean {
+    return this.#bridge.draft(text);
+  }
+
   /** Asks to save a file, which its person allows in the kernel's bar. The kernel reads it of the home itself. Resolves to whether they did. */
   async download(file: Saved): Promise<boolean> {
     return "saved" in ((await this.#ask({ t: "host", act: "download", arg: file })) as object);
@@ -160,16 +185,22 @@ export class Kernel {
       case "ret": {
         const asked = this.#asked.get(id);
         this.#asked.delete(id);
-        if ("refusal" in data) asked?.reject(new Refused(data.refusal));
-        else asked?.resolve(data.ok);
+        if ("refusal" in data) {
+          asked?.reject(new Refused(data.refusal));
+          const stream = this.#streams.get(id);
+          this.#streams.delete(id);
+          stream?.on.end(data.refusal.reason);
+        } else asked?.resolve(data.ok);
         return;
       }
       case "ev": {
         const stream = this.#streams.get(id);
         if (!stream) return;
         if (--stream.unspent <= CREDIT / 2) {
-          this.#bridge.post({ t: "credit", id, n: CREDIT - stream.unspent });
+          const n = CREDIT - stream.unspent;
           stream.unspent = CREDIT;
+          this.#bridge.post({ t: "credit", id, n });
+          if (!this.#streams.has(id)) return;
         }
         stream.on.item(data.data, data.seq);
         return;

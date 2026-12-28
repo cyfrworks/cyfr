@@ -43,6 +43,17 @@ test("the control: the source as it is builds, to what is served, and so does an
   assert.notEqual(app.hash, served.app.hash);
 });
 
+test("the application has exactly the two pinned runtime packages", async () => {
+  const { dependencies } = JSON.parse(await readFile(at("../package.json"), "utf8"));
+  assert.deepEqual(dependencies, { "@tauri-apps/api": "2.13.0", three: "0.188.0" });
+});
+
+test("only the application's native adapter imports Tauri", async () => {
+  await assert.rejects(planted("app/src/main.ts", 'import { invoke } from "@tauri-apps/api/core"; (globalThis as any).shown = invoke;'), /app\/src\/main\.ts imports @tauri-apps\/api\/core/);
+  await assert.rejects(planted("app/src/canvas/stage3d.ts", 'import type { Channel } from "@tauri-apps/api/core";'), /app\/src\/canvas\/stage3d\.ts imports @tauri-apps\/api\/core/);
+  await assert.rejects(planted("app/src/main.ts", 'void import(`@tauri-apps/api/core`);'), /app\/src\/main\.ts imports @tauri-apps\/api\/core/);
+});
+
 const files = { kernel: "kernel/src/dom.ts", app: "app/src/kernel.ts" } as const;
 const imports: [ring: keyof typeof files, code: string, says: RegExp][] = [
   ["kernel", 'import { quiet } from "quiet-dep"; (globalThis as any).a = quiet;', /kernel\/ bundles node_modules\/quiet-dep/],

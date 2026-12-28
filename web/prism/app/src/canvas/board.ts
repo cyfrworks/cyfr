@@ -9,6 +9,7 @@
 // canvas opens as one column of its nodes, with the board one tap away.
 
 import { type View, button, el } from "../dom.ts";
+import { Refused } from "../kernel.ts";
 import type { Posture } from "../layout.ts";
 import type { Asks } from "../markdown.ts";
 import { when } from "../parts.ts";
@@ -66,7 +67,7 @@ export interface CanvasView extends View {
   /** What goes with the person's words now, if anything is picked out. */
   pointing(): Pointing | undefined;
   /** The home came into reach, anew or after it restarted, or went out of it. */
-  reach(live: boolean): void;
+  reach(live: boolean, restarted?: boolean): void;
   /** The stage's size changed, or the posture did. */
   resize(): void;
 }
@@ -105,20 +106,26 @@ export function canvasView(options: CanvasOptions): CanvasView {
   /** Nobody looks at it any more: nothing is read for it, and nothing that comes for it is drawn. */
   let ended = false;
   /**
-   * One read of the canvas is on its way at a time, whoever asks: its pages,
+   * One read of this generation is on its way at a time: its pages,
    * a model's parts and what people did with a control wait for one another
    * in the order they were asked. `still` is asked as a read's turn comes:
    * one that nobody waits for by then is not made, and comes to nothing.
    */
   let reads: Promise<unknown> = Promise.resolve();
+  let reading = -1;
   function queued<Is>(run: () => Promise<Is>, still?: () => boolean): Promise<Is | undefined> {
-    const turn = () => (still && !still() ? Promise.resolve(undefined) : run());
+    const generation = store.reading;
+    if (reading !== generation) {
+      reading = generation;
+      reads = Promise.resolve();
+    }
+    const turn = () => (!ended && generation === store.reading && (!still || still()) ? run() : undefined);
     const next = reads.then(turn, turn);
     reads = next.catch(() => {});
     return next;
   }
   const port: CanvasPort = {
-    call: (op, args) => (op === "canvas.read" ? (queued(() => (ended ? Promise.reject(new Error("over")) : options.port.call(op, args))) as never) : options.port.call(op, args)),
+    call: (op, args) => (op === "canvas.read" ? (queued(() => options.port.call(op, args)) as never) : options.port.call(op, args)),
     sub: (stream, subject, on, cursor) => options.port.sub(stream, subject, on, cursor),
     asset: (of, blob, called) => options.port.asset(of, blob, called),
   };
@@ -179,7 +186,14 @@ export function canvasView(options: CanvasOptions): CanvasView {
   /** Nodes whose drawing waits for an input method to finish. */
   const waiting = new Set<NodeId>();
   /** The picture of each image node: what was decoded of it, or why nothing was. */
-  const pictures = new Map<NodeId, { of: string; bitmap?: ImageBitmap; why?: string }>();
+  interface Picture {
+    of: string;
+    bitmap?: ImageBitmap;
+    why?: string;
+    pending?: AbortController;
+    retry?: true;
+  }
+  const pictures = new Map<NodeId, Picture>();
   /** Which decoding of which file a picture is: a file decoded for a desk is not the one a hand holds. */
   const decoding = (blob: string) => `${blob}@${options.posture()}`;
   /** What was last done with each control, as its home told it: for which node of the name and which revision, and the act once it is read. */
@@ -429,6 +443,14 @@ export function canvasView(options: CanvasOptions): CanvasView {
     return held?.of === decoding(asset.blob) ? held.why : undefined;
   }
 
+  function dropPicture(node: NodeId): void {
+    const held = pictures.get(node);
+    pictures.delete(node);
+    held?.pending?.abort();
+    held?.bitmap?.close();
+    if (held?.bitmap && !ended) repaint();
+  }
+
   /** Asks for the pictures of the image nodes that are near, once each: held to its own first bytes, and decoded at the size this screen holds it. */
   function picture(of: NodeView): void {
     const asset = store.asset(propsOf(of, "image")?.asset);
@@ -436,11 +458,10 @@ export function canvasView(options: CanvasOptions): CanvasView {
     // What is held is kept only while it is this file's, decoded for this way of holding the screen, and the canvas still has room for the file.
     if (asset && was?.of === decoding(asset.blob) && refusal(of) === was.why) return;
     // What was decoded of another file, or for another way of holding the screen, is let go of before anything stands in its place.
-    was?.bitmap?.close();
-    pictures.delete(of.node);
-    if (was?.bitmap) repaint();
-    if (!asset || refusal(of) !== undefined) return;
-    const held: { of: string; bitmap?: ImageBitmap; why?: string } = { of: decoding(asset.blob) };
+    dropPicture(of.node);
+    if (store.away || !asset || refusal(of) !== undefined) return;
+    const pending = new AbortController();
+    const held: Picture = { of: decoding(asset.blob), pending };
     pictures.set(of.node, held);
     /** Nothing is drawn of it, and why is said in its place. */
     const refuse = (why: string) => {
@@ -451,7 +472,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
     };
     void (async () => {
       try {
-        const { bytes } = await port.asset(thread, asset.blob);
+        const { bytes } = await port.asset(thread, asset.blob, pending.signal);
+        if (pending.signal.aborted) return;
         const read = checked(() => readPicture(new Uint8Array(bytes), budgetOf(options.posture()), 16));
         if ("refused" in read) return refuse(read.refused);
         const { media, width, height, shrink } = read.ok;
@@ -460,8 +482,11 @@ export function canvasView(options: CanvasOptions): CanvasView {
         if (pictures.get(of.node) !== held) return bitmap.close();
         held.bitmap = bitmap;
         repaint();
-      } catch {
+      } catch (error) {
+        if ((error instanceof Refused && ["not_granted", "uncertain", "aborted", "interrupted", "offline", "disconnect", "disconnected", "epoch_over"].includes(error.refusal.reason)) || (error instanceof Error && error.name === "AbortError")) held.retry = true;
         refuse("its picture could not be read.");
+      } finally {
+        delete held.pending;
       }
     })();
   }
@@ -571,9 +596,9 @@ export function canvasView(options: CanvasOptions): CanvasView {
     }
     for (const node of [...lastActs.keys()]) if (!store.view(node)) lastActs.delete(node);
     for (const node of [...pictures.keys()]) {
-      if (store.view(node)) continue;
-      pictures.get(node)?.bitmap?.close();
-      pictures.delete(node);
+      const view = store.view(node);
+      const asset = view && store.asset(propsOf(view, "image")?.asset);
+      if (!asset || pictures.get(node)?.of !== decoding(asset.blob)) dropPicture(node);
     }
     // One scene alone fills the stage, in the same context.
     const lone = inspected === undefined ? undefined : mounted.get(inspected)?.made;
@@ -586,6 +611,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
 
   function told(change: Told): void {
     whole = undefined;
+    for (const node of change.all ? pictures.keys() : change.remade) dropPicture(node);
     for (const node of change.remade) statuses.delete(node);
     // What a hand holds of a node that is another by now, or gone, it holds no more.
     for (const held of [dragging, pressed?.from]) for (const [node, { made }] of held ?? []) if (change.all || store.view(node)?.made !== made) held?.delete(node);
@@ -811,11 +837,12 @@ export function canvasView(options: CanvasOptions): CanvasView {
     viewports,
     camera,
     pointing: () => (selected.length === 0 ? undefined : pointing(picked?.revision ?? store.revision, selected, { ...(picked?.pick ? { pick: picked.pick } : {}), ...(picked?.row === undefined ? {} : { row: picked.row }) })),
-    reach(live) {
-      if (store.away === !live) return;
-      store.away = !live;
-      // A session that begins is a reading that begins: the document, and who is here.
-      if (live && store.standing === "over") store.open();
+    reach(live, restarted = false) {
+      if (!restarted && store.away === !live) return;
+      for (const [node, held] of pictures) {
+        if ((live && held.retry) || (!live && held.pending)) dropPicture(node);
+      }
+      store.reach(live, restarted);
       if (live) presence.open();
       else presence.lost();
       told({ nodes: new Set(), moved: new Set(), remade: new Set(), all: false });
@@ -833,8 +860,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       store.end();
       presence.end();
       viewports.end();
-      for (const { bitmap } of pictures.values()) bitmap?.close();
-      pictures.clear();
+      for (const node of pictures.keys()) dropPicture(node);
     },
   };
 

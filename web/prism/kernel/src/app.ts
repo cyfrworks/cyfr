@@ -18,7 +18,6 @@ import { type Outcome, type Seq, type Sync, unreadable } from "./sync.ts";
 import { type Fault, type FromHost, LIMITS, type Saved, type ToApp, type ToHost, count, fault, isObject, isWithinAPick, readToHost } from "./wire/port.ts";
 import { type Rejection, refused } from "./wire/rejection.ts";
 
-/** What a bridge stands between. */
 export interface Between {
   sync: Sync;
   /** Makes the application's calls as it makes the kernel's own: one the home answers once is sent once, and one answered with a card is held until the card is over. */
@@ -34,7 +33,7 @@ export interface Between {
   draft(draft: string): void;
 }
 
-/** What is open under a number of the application's: a call, a stream by the socket's number for it, or an `asset` or a `host`, which can be called off. */
+/** Requests hold cancellation and streams hold their socket number. */
 type Request = { is: "call" | "waits"; off: AbortController };
 type Open = Request | { is: "stream"; held: number | undefined };
 /** The most of each that is open at once. */
@@ -49,11 +48,8 @@ export class Bridge {
   readonly #on: Between;
   readonly #open = new Map<number, Open>();
   #epoch = 0;
-  /** Why nothing is taken now, where nothing is. */
   #shut: Fault | undefined = "epoch_over";
-  /** The number of the last request there was in this epoch. */
   #last = -1;
-  /** The shared threads its person sits in, as far as the pages of their list were read. */
   #listed: unknown[] = [];
 
   constructor(between: Between) {
@@ -71,7 +67,6 @@ export class Bridge {
     this.#shut = undefined;
   }
 
-  /** Takes nothing more, for `why`. */
   shut(why: Fault): void {
     this.#shut = why;
   }
@@ -90,11 +85,15 @@ export class Bridge {
     }
   }
 
-  /** One message of the application's. One that is not taken is answered by nothing, since it brought no number: this says why. */
+  /** Takes a message, or refuses it under its unused request number, if any. */
   heard(data: unknown): Fault | undefined {
-    if (this.#shut) return this.#shut;
-    const message = readToHost(data, this.#epoch);
-    if (typeof message === "string") return message;
+    const message = this.#shut ?? readToHost(data, this.#epoch);
+    if (typeof message === "string") {
+      const { epoch, msg } = (data ?? {}) as { epoch?: number; msg?: { id?: unknown } };
+      const id = msg?.id;
+      if (epoch === this.#epoch && count(id) && id && id > this.#last) this.#tell({ t: "ret", id, refusal: fault(message) });
+      return message;
+    }
     switch (message.t) {
       case "draft":
         return void this.#on.draft(message.draft);
@@ -103,16 +102,14 @@ export class Bridge {
       case "cancel":
         return void this.#of(message);
     }
-    // Two asks are never under one number: the answer to one would be taken for the other's.
     if (message.id <= this.#last) return "number_reused";
     this.#last = message.id;
     const is = message.t === "op" ? "call" : message.t === "sub" ? "stream" : "waits";
     const busy = [...this.#open.values()].filter((open) => open.is === is).length >= MOST[is];
     if (message.t === "sub") return void this.#sub(message, busy);
-    const off = new AbortController();
-    const open: Request = { is: message.t === "op" ? "call" : "waits", off };
+    const open: Request = { is: is as Request["is"], off: new AbortController() };
     this.#open.set(message.id, open);
-    const reply: Promise<Reply> = busy ? Promise.resolve({ refusal: fault("busy") }) : message.t === "op" ? this.#call(message, open) : this.#does(message, off.signal);
+    const reply: Promise<Reply> = busy ? Promise.resolve({ refusal: fault("busy") }) : message.t === "op" ? this.#call(message, open) : this.#does(message, open.off.signal);
     void reply.then((came) => this.#ret(message.id, open, came));
     return undefined;
   }
@@ -171,24 +168,24 @@ export class Bridge {
   }
 
   async #call({ id, op, args, idem }: ToHost & { t: "op" }, open: Request): Promise<Outcome> {
-    // The broker alone reads an asset, over the door it is read at.
     if (may("http", op)) return { refusal: fault("use_asset") };
     if (!may("operations", op)) return { refusal: fault("kernel_only") };
     const { calls, assets } = this.#on;
     const outcome = await calls.held(op, args, idem, open.off.signal);
-    if (this.#open.get(id) !== open) return outcome;
-    if ("ok" in outcome) this.#seats(op, args, outcome.ok);
-    else if (typeof args.thread === "string" && (outcome.refusal.class === "forbidden" || outcome.refusal.class === "not_found")) assets.ended(args.thread);
+    if (this.#open.get(id) === open) {
+      if ("ok" in outcome) this.#seats(op, args, outcome.ok);
+      else if (typeof args.thread === "string" && ["forbidden", "not_found"].includes(outcome.refusal.class)) assets.ended(args.thread);
+    }
     return outcome;
   }
 
   /** What an answer says of the shared threads its person sits in: one they were taken out of, or that is not in their list once all of it was read, is given out nothing of. */
   #seats(op: string, { thread, after }: Record<string, unknown>, ok: unknown): void {
     if (op === "shared_thread.remove") return this.#on.assets.ended(String(thread));
-    const page = op === "shared_thread.list" && isObject(ok) && isObject(ok.threads) ? ok.threads : {};
-    // A page is of the reading whose last page it goes on from.
-    if (!Array.isArray(page.threads) || (after !== undefined && after !== this.#listed.at(-1))) return;
-    this.#listed = [...(after === undefined ? [] : this.#listed), ...page.threads.filter(isObject).map((listed) => listed.thread)];
+    const page = isObject(ok) && ok.threads;
+    if (op !== "shared_thread.list" || !isObject(page) || !Array.isArray(page.threads) || (after !== undefined && after !== this.#listed.at(-1))) return;
+    if (after === undefined) this.#listed.length = 0;
+    this.#listed.push(...page.threads.filter(isObject).map((listed) => listed.thread));
     if (page.more === false) this.#on.assets.seated(new Set(this.#listed));
   }
 
@@ -197,7 +194,8 @@ export class Bridge {
     const { forms, bar } = this.#on;
     if (forms.asked()) return fault("card_open");
     if (forms.dialog.open) return fault("form_open");
-    return bar.asks ? fault("question_open") : undefined;
+    if (bar.asks) return fault("question_open");
+    return undefined;
   }
 
   /** What the application asked of the kernel itself: an asset, or something of the browser by its person's click, or one of the kernel's own forms, of which it learns the end and never what was typed. */
@@ -205,7 +203,6 @@ export class Bridge {
     if (message.t === "asset") {
       const came: Asset | Fault = await this.#on.assets.ask(message.thread, message.blob, called);
       if (typeof came === "string") return { refusal: fault(came) };
-      // What is handed over is gone from here: the application is given a copy.
       const bytes = came.bytes.slice().buffer;
       return { ok: { media: came.media, size: bytes.byteLength, bytes }, bytes: [bytes] };
     }
@@ -216,22 +213,23 @@ export class Bridge {
       case "download":
         return this.#download(message.arg, called);
       case "open_link":
-        return (await new Promise<boolean>((resolve) => called.addEventListener("abort", bar.link(message.arg, resolve)))) ? { ok: { opened: {} } } : cancelled;
+        return (await new Promise<boolean>((done) => called.addEventListener("abort", bar.link(message.arg, done)))) ? { ok: { opened: {} } } : cancelled;
       case "copy": {
         // How much there is stands before it: what is past the box it is shown in is not copied unseen.
         const lines = message.arg.split(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/).length;
         const long = lines > 1 ? `${lines} lines` : message.arg.length > 120 ? `${message.arg.length} characters` : "";
         const box = el("q", {}, message.arg);
         const asked = this.#asks([long ? `Copy all of it, ${long}? Scroll to read it. ` : "Copy ", box], "Copy", called);
-        // Letters may be so wide that few of them are more than the box shows.
         if (!long && box.scrollHeight > box.clientHeight) box.before("all of it? Scroll to read it. ");
         if (!(await asked)) return cancelled;
         return host.copy(message.arg).then(() => ({ ok: { copied: {} } }), () => ({ refusal: refused("unavailable", "not_copied", "This browser did not let that be copied.") }));
       }
       case "pick":
         return this.#pick(message.arg, called);
+      case "security":
+        return { ok: await showOwn(calls, forms, () => !this.#busy(), called) };
       default:
-        return { ok: await { secret_form: () => forms.secret(called), pair_form: () => forms.pair(called), share_form: () => forms.share(called), security: () => showOwn(calls, forms, () => !this.#busy(), called), homes: () => forms.home(called) }[message.act]() };
+        return { ok: await forms[({ secret_form: "secret", pair_form: "pair", share_form: "share", homes: "home" } as const)[message.act]](called) };
     }
   }
 
@@ -239,10 +237,9 @@ export class Bridge {
   async #pick({ accept, many }: { accept: string[]; many: boolean }, called: AbortSignal): Promise<Reply> {
     if (!(await this.#asks([many ? "Choose files from this device?" : "Choose a file from this device?"], "Choose", called))) return cancelled;
     const input = el("input", { type: "file", accept: accept.join(","), hidden: "", ...(many ? { multiple: "" } : {}) });
-    // Some browsers say nothing of one that is on no page.
     document.body.append(input);
     const files = await new Promise<File[]>((resolve) => {
-      for (const type of ["change", "cancel"]) input.addEventListener(type, () => resolve([...(input.files ?? [])]));
+      input.onchange = input.oncancel = () => resolve(Array.from(input.files ?? []));
       input.click();
     });
     input.remove();
@@ -261,35 +258,34 @@ export class Bridge {
     let name = "";
     const pieces: (string | Uint8Array<ArrayBuffer>)[] = [];
     let first: unknown;
-    for (let from: unknown = 0; from !== undefined; ) {
-      const outcome = await this.#on.sync.call(kind === "file" ? "file.read" : "message.attachment", from === 0 ? of : { ...of, from }, crypto.randomUUID());
+    const fromFile = kind === "file";
+    for (let from: number | undefined = 0; from !== undefined; ) {
+      const outcome = await this.#on.sync.call(fromFile ? "file.read" : "message.attachment", from === 0 ? of : { ...of, from }, crypto.randomUUID());
       if ("refusal" in outcome || called.aborted) return outcome;
-      const piece: Record<string, unknown> = isObject(outcome.ok) && isObject(outcome.ok.piece) ? outcome.ok.piece : {};
-      // What is attached to a message never changes: it is of no revision, and its piece holds its bytes itself.
-      const { content = piece, revision = kind === "file" ? undefined : 0, next, size } = piece;
-      const { text, base64 } = isObject(content) ? content : {};
-      const bytes = typeof base64 === "string" ? fromBase64(base64) : text;
-      if ((kind === "attachment" && typeof piece.name !== "string") || (typeof bytes !== "string" && !(bytes instanceof Uint8Array)) || !count(size) || !count(revision) || !(next === undefined || (count(next) && next > Number(from) && next <= size))) return { refusal: unreadable() };
-      // This page holds all of it until it is saved.
+      const piece = isObject(outcome.ok) && isObject(outcome.ok.piece) ? outcome.ok.piece : {};
+      const { content = piece, revision = fromFile ? undefined : 0, next, size } = piece;
+      if (!isObject(content)) return { refusal: unreadable() };
+      const bytes = typeof content.base64 === "string" ? fromBase64(content.base64) : content.text;
+      if ((!fromFile && typeof piece.name !== "string") || !(typeof bytes === "string" || bytes instanceof Uint8Array) || !count(size) || !count(revision) || (next !== undefined && (!count(next) || next <= from || next > size))) return { refusal: unreadable() };
       if (size > LIMITS.download_bytes) return { refusal: refused("invalid_argument", "too_large", "That file is over 64 MB, more than this page saves.") };
       // Its own name, with nothing in it that a screen or a disk reads as more than letters.
       name ||= String("path" in of ? of.path : piece.name).replace(/^.*\//s, "").replace(/[\p{C}\\/:*?"<>|]|^[. ]+|[. ]+$/gu, "_") || "file";
-      // A card or a form may have come while it was read.
-      const refusal = from === 0 ? this.#busy() : undefined;
-      if (refusal) return { refusal };
-      if (from === 0 && !(await this.#asks(["Save ", el("strong", {}, name), `, ${Math.ceil(size / 1000)} kB?`], "Save", called))) return cancelled;
+      if (from === 0) {
+        const refusal = this.#busy();
+        if (refusal) return { refusal };
+        if (!(await this.#asks(["Save ", el("strong", {}, name), `, ${Math.ceil(size / 1000)} kB?`], "Save", called))) return cancelled;
+      }
       if (revision !== (first ??= revision)) return { refusal: refused("conflict", "file_changed", "That file changed while it was read. Try again.") };
       pieces.push(bytes as string);
       from = next;
     }
-    // Bytes of no type: a browser saves them, and shows them as no page of the home's.
     this.#on.host.save(name, new Blob(pieces, { type: "application/octet-stream" }));
     return { ok: { saved: {} } };
   }
 
   /** Asks its person `question` in the bar, and resolves within the click that answers it. Called off, it is taken back. */
   #asks(question: (Node | string)[], yes: string, called: AbortSignal): Promise<boolean> {
-    return new Promise((resolve) => called.addEventListener("abort", this.#on.bar.ask(question, el("button", { type: "button", class: "approve" }, yes), resolve)));
+    return new Promise((done) => called.addEventListener("abort", this.#on.bar.ask(question, el("button", { type: "button", class: "approve" }, yes), done)));
   }
 }
 
@@ -298,12 +294,11 @@ export function mount(stage: HTMLElement, app: string, heard: (data: unknown) =>
   const frame = el("iframe", { sandbox: "allow-scripts", allow: "", referrerpolicy: "no-referrer", title: "CYFR", src: `/_app/${app}/index.html` });
   const { port1: port, port2: theirs } = new MessageChannel();
   port.onmessage = (event) => heard(event.data);
-  // An opaque origin has no name to post to. The port goes to the first page the frame loads.
+  // The opaque frame receives its port once.
   frame.addEventListener("load", () => frame.contentWindow?.postMessage({ cyfr: "port" }, "*", [theirs]), { once: true });
   stage.prepend(frame);
   return {
     tell: (message, bytes = []) => port.postMessage(message, bytes),
-    // Its port first, then its page.
     unmount() {
       port.close();
       frame.remove();

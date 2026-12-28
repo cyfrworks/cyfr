@@ -172,8 +172,8 @@ $defs:
     maxLength: 40
     x-rust: prima::SharedThreadId
     examples: [sth_01a09fee-045b-770b-b745-a62792bb8798]
-  # One thing of the owner's, in one line: a vault entry by its id, or a
-  # tincture or a reagent by its reference.
+  # One thing of the owner's, in one line: a vault entry by its id or a
+  # reagent by its reference.
   Subject: { type: string, minLength: 5, maxLength: 200 }
   # One person, those seated in one shared thread as they are at each use, or
   # everyone this CYFR lets in.

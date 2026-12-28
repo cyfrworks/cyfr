@@ -200,6 +200,14 @@ pub enum DeviceVerdict {
 }
 
 impl DeviceVerdict {
+    /// What the home catalog calls this decision.
+    pub fn catalog_verdict(&self) -> &'static str {
+        match self {
+            Self::Approve => "admit",
+            Self::Deny => "refuse",
+        }
+    }
+
     fn parse(text: &str) -> Option<Self> {
         match text {
             "approve" => Some(Self::Approve),

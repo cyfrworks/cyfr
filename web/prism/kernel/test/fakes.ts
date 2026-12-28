@@ -225,6 +225,8 @@ export class FakeElement {
     const listeners = this.#listeners.get(type) ?? [];
     this.#listeners.set(type, listeners.filter(({ once }) => !once));
     for (const { run } of listeners) run(event);
+    const handler = (this as unknown as Record<string, unknown>)[`on${type}`];
+    if (typeof handler === "function") handler.call(this, event);
     return event;
   }
 

@@ -216,10 +216,11 @@ test("files are read, put here in pieces and downloaded by the kernel, and a pic
   made.button("Download").click();
   await settle();
   assert.deepEqual(kernel.hosted, [["download", "data/notes.md"]]);
-  const picker = made.tagged("input").find((input) => input.getAttribute("type") === "file") as Page;
-  picker.files = [new File([new Uint8Array(400_000).fill(7)], "big.bin")];
-  picker.dispatch("change");
+  assert.ok(made.tagged("input").every((input) => input.getAttribute("type") !== "file"));
+  kernel.picked = [{ name: "big.bin", media: "", size: 400_000, bytes: new Uint8Array(400_000).fill(7).buffer }];
+  made.button("Put files here").click();
   for (let turn = 0; turn < 20; turn++) await settle();
+  assert.deepEqual(kernel.picks, [{ accept: [], many: true }]);
   assert.deepEqual(kernel.asked("file.write").map(({ path, behind, seen, content }) => [path, behind, seen, Buffer.from(content.base64, "base64").length]), [["data/big.bin", undefined, undefined, 180_000], ["data/big.bin", 180_000, 9, 180_000], ["data/big.bin", 360_000, 9, 40_000]]);
 
   const [held, revoked]: [Blob[], string[]] = [[], []];
@@ -294,10 +295,10 @@ test("what is attached is read here, no more and no larger than a message carrie
   t.mock.method(URL, "revokeObjectURL", () => {});
   const { ground: on, kernel } = await ground({ "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } });
   const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
-  const picker = made.tagged("input").find((input) => input.getAttribute("type") === "file") as Page;
+  assert.ok(made.tagged("input").every((input) => input.getAttribute("type") !== "file"));
   const pick = async (...files: File[]) => {
-    picker.files = files;
-    picker.dispatch("change");
+    kernel.picked = await Promise.all(files.map(async (file) => ({ name: file.name, media: file.type, size: file.size, bytes: await file.arrayBuffer() })));
+    made.button("Attach files").click();
     for (let turn = 0; turn < 5; turn++) await settle();
   };
   const trouble = () => (made.classed("trouble")[0] as Page).textContent;
@@ -306,6 +307,7 @@ test("what is attached is read here, no more and no larger than a message carrie
   await pick(new File(["a"], "a"), new File(["b"], "b"), new File(["c"], "c"));
   assert.match(trouble(), /2 files at most/);
   await pick(new File([Buffer.from("hi")], "cat.png", { type: "image/png" }), new File(["x"], "x.svg", { type: "image/svg+xml" }));
+  assert.deepEqual(kernel.picks, Array.from({ length: 3 }, () => ({ accept: [], many: true })));
   made.button("Take x.svg off").click();
   made.button("Send").click();
   await settle();

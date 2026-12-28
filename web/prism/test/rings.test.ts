@@ -416,6 +416,18 @@ test("the two documents carry the policies the vector pins", async () => {
   }));
 });
 
+test("a numbered browser envelope refusal settles calls and streams over the port", { timeout: 3000 }, async () => {
+  const { app, homes, end } = rings();
+  try {
+    await until(() => homes.at(-1)?.state === "live");
+    await assert.rejects(app.asset("invalid-thread", "invalid-hash"), (error) => error instanceof Refused && error.refusal.reason === "malformed");
+    const reason = await new Promise((resolve) => app.sub("thread.events", { thread: "thr_01a09fee-045b-770b-b745-a62792bb8798" }, { item: () => assert.fail("refused stream"), end: resolve }, "invalid-cursor"));
+    assert.equal(reason, "malformed");
+  } finally {
+    end();
+  }
+});
+
 test("the browser's HostBridge answers canvas assets with transferred bytes while the kernel reads them over HTTP", async () => {
   const { app, homes, assetReads, transferred, end } = rings();
   const before = home.heard.length;

@@ -17,7 +17,7 @@ const home = (more: Partial<Home> = {}): Home => ({ origin: "https://home.exampl
 function bridged() {
   const posted: any[] = [];
   let hear: (message: unknown) => void = () => {};
-  const transport: Transport = { post: (message) => void posted.push(message), listen: (heard) => (hear = heard) };
+  const transport: Transport = { post: (message) => void posted.push(message), listen: (heard) => { hear = heard; } };
   const homes: [Home, object][] = [];
   const states: [boolean, number][] = [];
   const kernel = new Kernel(transport, { home: (told, more) => void homes.push([told, more]), sysState: (open, waiting) => void states.push([open, waiting]) });
@@ -34,6 +34,27 @@ test("every message names the epoch of this realm's one home, and what is posted
   const { epoch, msg } = posted.at(-1) as unknown as { epoch: number; msg: { t: string; id: number; op: string } };
   assert.deepEqual([epoch, msg.t, msg.op], [3, "op", "thread.list"]);
   host({ epoch: 3, msg: { t: "ret", id: msg.id, ok: { threads: { threads: [] } } } });
+  assert.deepEqual(await asked, { threads: { threads: [] } });
+});
+
+test("startup requests wait for a live home and cancelled requests never leave the queue", async () => {
+  const { kernel, posted, host } = bridged();
+  const asked = kernel.call("thread.list", {});
+  const off = new AbortController();
+  const asset = assert.rejects(kernel.asset("thr_1", "blob", off.signal), { name: "Refused" });
+  host({ t: "home", home: home({ state: "lost", epoch: 0 }) });
+  off.abort();
+  await asset;
+  const stop = kernel.sub("thread.events", { thread: "thr_1" } as never, { item() {}, end() {} });
+  stop();
+  host({ t: "home", home: home({ state: "locked", epoch: 0 }) });
+  assert.equal(posted.length, 0);
+  host({ t: "home", home: home() });
+  assert.equal(posted.length, 1);
+  const [message] = posted;
+  assert.ok(message);
+  assert.equal(message.epoch, 3);
+  host({ epoch: 3, msg: { t: "ret", id: message.msg.id, ok: { threads: { threads: [] } } } });
   assert.deepEqual(await asked, { threads: { threads: [] } });
 });
 
@@ -70,7 +91,7 @@ test("a home that restarted is told as such, its draft comes with the first word
 
 test("a draft is handed to the host as it is, the newest replacing the one before, and one over 64 KiB is not handed over", () => {
   const posted: unknown[] = [];
-  const bridge = new HostBridge({ post: (message) => void posted.push(message), listen: (hear) => hear({ t: "home", home: home() }) }, { home() {}, heard() {} });
+  const bridge = new HostBridge({ post: (message) => void posted.push(message), listen: (hear) => hear({ t: "home", home: home() }) }, { home() {}, heard() {}, closed: () => assert.fail("bridge closed") });
   assert.equal(bridge.draft("half a sentence"), true);
   assert.deepEqual(posted.at(-1), { epoch: 3, msg: { t: "draft", draft: "half a sentence" } });
   assert.equal(bridge.draft("é".repeat(DRAFT_BYTES / 2)), true);
@@ -154,7 +175,7 @@ test("a native answer that carries bytes is one binary message, with the bytes p
 test("what was asked before the host named an epoch goes out first, in the order it was asked, so every number rises", () => {
   const posted: { msg: { id: number; op?: string } }[] = [];
   let hear: (message: unknown) => void = () => {};
-  const transport: Transport = { post: (message) => void posted.push(message as never), listen: (heard) => (hear = heard) };
+  const transport: Transport = { post: (message) => void posted.push(message as never), listen: (heard) => { hear = heard; } };
   // Hearing of its home, the application asks for something at once.
   const kernel = new Kernel(transport, { home: () => void kernel.call("athanor.get", {}).catch(() => {}) });
   void kernel.call("thread.list", {}).catch(() => {});
@@ -203,6 +224,40 @@ test("a browser MessagePort delivers asset bytes in the numbered HostBridge answ
     port1.close();
     port2.close();
   }
+});
+
+test("a rejected native post settles its caller and the next request still goes out", { timeout: 1000 }, async () => {
+  let receive: (message: unknown) => void = () => {};
+  const seen: number[] = [];
+  const kernel = new Kernel(nativeTransport({
+    Channel: class { onmessage = (_message: unknown) => {}; },
+    async invoke(command, args) {
+      if (command === "bridge_listen") {
+        receive = (args.channel as { onmessage(message: unknown): void }).onmessage;
+        return;
+      }
+      const { epoch, msg: { id } } = JSON.parse(args.message as string);
+      seen.push(id);
+      if (id === 1) throw new Error("rejected command");
+      receive({ epoch, msg: { t: "ret", id, ok: { threads: { threads: [] } } } });
+    },
+  }));
+  receive({ t: "home", home: home() });
+  const first = assert.rejects(kernel.call("thread.list", {}), (error) => error instanceof Refused && error.refusal.reason === "uncertain");
+  const second = kernel.call("thread.list", {});
+  await first;
+  assert.deepEqual(await second, { threads: { threads: [] } });
+  assert.deepEqual(seen, [1, 2]);
+});
+
+test("a rejected native listener ends queued requests and later requests", { timeout: 1000 }, async () => {
+  const kernel = new Kernel(nativeTransport({
+    Channel: class { onmessage = (_message: unknown) => {}; },
+    async invoke() { throw new Error("window closed"); },
+  }));
+  const closed = (error: unknown) => error instanceof Refused && error.refusal.reason === "bridge_closed";
+  await assert.rejects(kernel.call("thread.list", {}), closed);
+  await assert.rejects(kernel.call("thread.list", {}), closed);
 });
 
 test("the native bridge posts in request order and delivers a binary answer to Kernel", async () => {

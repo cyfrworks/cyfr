@@ -52,6 +52,7 @@ const SUITES: [(&str, bool, &[&str]); 24] = [
         "prism-rings",
         false,
         &[
+            "web/prism/app/",
             "web/prism/kernel/src/",
             "web/prism/kernel/static/",
             "web/prism/kernel/test/",
@@ -658,7 +659,6 @@ mod tests {
             ("tests/teller-proof/proof.mjs", "teller"),
             ("tests/shared-thread-proof/run.sh", "shared-thread"),
             ("tests/chat-proof/proof.mjs", "chat"),
-            ("tests/card-proof/frame.mjs", "card"),
             (
                 "tests/teller-proof/cell.sh",
                 "card chat shared-thread teller",
@@ -973,7 +973,7 @@ mod tests {
             ("tests/builder-image/stack.py", "builder"),
             ("tests/locus-backends-image/e2e.py", "backends"),
             ("tests/locus-runtime-image/stack.py", "locus"),
-            ("web/prism/app/src/gen/thread.ts", "prism-app"),
+            ("web/prism/app/src/gen/thread.ts", "prism-app prism-rings"),
             (
                 "web/prism/package.json",
                 "prism-app prism-kernel prism-rings",

@@ -203,7 +203,15 @@ export class CanvasStore {
     this.standing = "reading";
     this.trouble = undefined;
     this.#say({ ...quiet(), all: true });
-    void this.#pages(reading);
+    if (!this.away) void this.#pages(reading);
+  }
+
+  /** A disconnected first page cannot establish a cursor, and a new activation always reads from the start. */
+  reach(live: boolean, restarted: boolean): void {
+    const wasAway = this.away;
+    this.away = !live;
+    if (restarted || (live && wasAway && (this.standing === "reading" || this.standing === "over"))) this.open();
+    else if (!live && !wasAway && this.standing === "reading") this.#halt();
   }
 
   /** Nobody looks at it any more. */

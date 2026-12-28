@@ -40,29 +40,28 @@ function folder(ground: Ground, at: string): View {
     },
     "This folder is empty.",
   );
-  const picked = el("input", { type: "file", multiple: "", hidden: "", "aria-label": "Files to put here" });
-  const put = button("Put files here", () => picked.click());
-  picked.addEventListener("change", async () => {
-    const chosen = [...(picked.files ?? [])];
-    picked.value = "";
+  let over = false;
+  const put = button("Put files here", async () => {
     put.disabled = true;
-    for (const one of chosen) if (!(await page.does(() => write(ground, `${at}${one.name}`, one)))) break;
+    const chosen = await page.does(() => kernel.pick({ accept: [], many: true }), "Files could not be picked.");
+    if (over) return;
+    for (const one of chosen ?? []) if (!(await page.does(() => write(ground, `${at}${one.name}`, one.bytes)))) break;
     put.disabled = false;
-    void list.again();
+    if (!over && chosen?.length) void list.again();
   });
   page.add(
-    el("div", { class: "acts" }, at !== ROOT && button("Up", () => go({ page: "files", path: parentOf(at) })), put, picked),
+    el("div", { class: "acts" }, at !== ROOT && button("Up", () => go({ page: "files", path: parentOf(at) })), put),
     list.element,
     page.form("file.write", [{ name: "path", label: "Called", like: "notes.md" }, { name: "content", kind: "long" }], ({ path, content }) => ({ path: `${at}${path}`, content: { text: content } }), () => list.again(), "New text file"),
     page.form("file.move", [{ name: "path", value: at }, { name: "to", value: at }], ({ path, to }) => ({ path, to }), () => list.again(), "Move or rename"),
     offers(ground, page, at),
   );
-  return { element: page.element };
+  return { element: page.element, end: () => void (over = true) };
 }
 
 /** Writes `from` at `path`, a piece behind the other. Resolves to true once all of it is written. */
-async function write({ kernel }: Ground, path: string, from: Blob): Promise<true> {
-  const content = new Uint8Array(await from.arrayBuffer());
+async function write({ kernel }: Ground, path: string, from: ArrayBuffer): Promise<true> {
+  const content = new Uint8Array(from);
   let seen: number | undefined;
   for (let behind = 0; behind === 0 || behind < content.length; behind += PIECE) {
     const piece = { base64: toBase64(content.subarray(behind, behind + PIECE)) };

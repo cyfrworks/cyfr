@@ -120,8 +120,11 @@ const makers = (root, found) => ({
 const inventoried = (file) => (file.endsWith(".wasm") ? "wasm" : /\.worker\.[cm]?[jt]s$/.test(file) ? "workers" : undefined);
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
+const TAURI_ADAPTER = "app/src/host/tauri.ts";
+const TAURI_API = /^@tauri-apps\/api(?:\/|$)/;
+
 /** An import as it is written: at the start of a line, for its types alone or not, or in the midst of one. */
-const IMPORTED = /(?:^\s*(?:import|export)\b(?:[^"'`;]*?\bfrom)?\s*|\bimport\s*\(\s*)["']([^"'\n]+)["']/gm;
+const IMPORTED = /(?:^\s*(?:import|export)\b(?:[^"'`;]*?\bfrom)?\s*|\bimport\s*\(\s*)["'\x60]([^"'\x60\n]+)["'\x60]/gm;
 
 /** The release all of it is of: the one the home's own programs are built as. */
 const RELEASE = /^\[workspace\.package\]\n(?:(?!\[).*\n)*?version = "([^"\n]+)"$/m.exec(await readFile(new URL("../../Cargo.toml", import.meta.url), "utf8"))?.[1];
@@ -143,10 +146,21 @@ async function strays(root, ring, metafile) {
     .map((file) => (file.startsWith("gathered:") ? relative(root, file.slice("gathered:".length)) : file))
     .filter((file) => !mayHold(file))
     .map((file) => `${ring}/ bundles ${file}`);
-  for (const { path, text } of await sources(root, `${ring}/src/`)) {
+  if (isApp) {
+    for (const [from, { imports }] of Object.entries(metafile.inputs)) {
+      if (!from.startsWith("app/src/") || from === TAURI_ADAPTER) continue;
+      for (const { original, path } of imports) {
+        if (TAURI_API.test(original ?? "") || path.startsWith("node_modules/@tauri-apps/api/")) wrong.push(`${from} imports ${original ?? path}`);
+      }
+    }
+  }
+  const language = isApp ? /\.[cm]?[jt]sx?$/ : /\.ts$/;
+  for (const { path, text } of await sources(root, `${ring}/src/`, language)) {
+    const from = relative(root, path);
     for (const [, named] of text.matchAll(IMPORTED)) {
       const file = named.startsWith(".") ? relative(root, resolve(dirname(path), named)) : undefined;
-      if (file === undefined ? !isApp && !named.startsWith("gathered:") : !file.startsWith(`${ring}/src/`)) wrong.push(`${relative(root, path)} imports ${named}`);
+      const tauri = TAURI_API.test(named) && from !== TAURI_ADAPTER;
+      if (tauri || (file === undefined ? !isApp && !named.startsWith("gathered:") : !file.startsWith(`${ring}/src/`))) wrong.push(`${from} imports ${named}`);
     }
   }
   return wrong;
@@ -216,8 +230,8 @@ async function application(root) {
 }
 
 /** Every TypeScript file under `directory`. */
-async function sources(root, directory) {
-  const found = (await readdir(join(root, directory), { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile() && entry.name.endsWith(".ts"));
+async function sources(root, directory, language = /\.ts$/) {
+  const found = (await readdir(join(root, directory), { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile() && language.test(entry.name));
   return Promise.all(found.map(async ({ parentPath, name }) => ({ path: join(parentPath, name), text: await readFile(join(parentPath, name), "utf8") })));
 }
 

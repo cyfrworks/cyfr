@@ -235,7 +235,7 @@ test("what is no address of a page, no path and no text is refused before anyone
   ];
   for (const [id, [act, arg]] of none.entries()) assert.equal(says({ t: "host", id, act, arg }), "malformed", act);
   await settle();
-  assert.deepEqual(rets(told), []);
+  assert.deepEqual(rets(told), none.slice(1).map((_, at) => [at + 1, "malformed"]));
   assert.deepEqual([bar.hidden, sent(), copied], [true, [], []]);
 });
 

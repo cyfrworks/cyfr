@@ -30,11 +30,15 @@ export function workspace(transport: Transport): void {
   const asking = el("p", { class: "asking", role: "status", hidden: "" });
   let live = false;
   let threadShown: ThreadView | undefined;
+  let keptDraft: string | undefined;
   const kernel = new Kernel(transport, {
-    home(home, { restarted }) {
+    home(home, { draft, restarted }) {
       live = home.state === "live";
-      if (restarted && live) threadShown?.reach(false);
-      threadShown?.reach(live);
+      threadShown?.reach(live, restarted);
+      if (draft !== undefined) {
+        if (threadShown) threadShown.restoreDraft(draft);
+        else keptDraft = draft;
+      }
     },
     sysState(isOpen, waiting) {
       asking.hidden = !isOpen;
@@ -110,6 +114,10 @@ export function workspace(transport: Transport): void {
       named,
       live,
     );
+    if (keptDraft !== undefined) {
+      made.restoreDraft(keptDraft);
+      keptDraft = undefined;
+    }
     if (named === undefined) today = made;
     const tools = el(
       "nav",

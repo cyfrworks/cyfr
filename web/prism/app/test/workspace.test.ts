@@ -22,24 +22,28 @@ const SHARED = THREAD.replace("thr_", "sth_");
 const day = Math.floor(Date.now() / 86_400_000);
 
 /** The workspace in a window `width` wide, over a kernel that answers as the stub's roster does. */
-async function opened(width = 1200, answers: Record<string, unknown> = {}) {
+async function opened(width = 1200, answers: Record<string, unknown> = {}, draft?: string) {
   const body = page();
   const listeners = new Map<string, (event: Json) => void>();
   Object.assign(globalThis, { innerWidth: width, ResizeObserver: class { observe() {} disconnect() {} }, addEventListener: (type: string, run: (event: Json) => void) => void listeners.set(type, run) });
   const posted: Json[] = [];
   const threads = [{ id: THREAD, kind: "daily", day, title: "", archived: false, at: 1 }, { id: THREAD.replace("8798", "8799"), kind: "workspace", title: "Move the blog", archived: false, at: 1 }, { id: THREAD.replace("8798", "8797"), kind: "crew", member: "Ada", title: "Words", archived: false, at: 1 }];
+  let epoch = 1;
   const port = {
     onmessage: null as ((event: MessageEvent) => void) | null,
     start() {},
-    postMessage({ epoch, msg }: Json) {
-      assert.equal(epoch, 1);
+    postMessage({ epoch: sentUnder, msg }: Json) {
+      assert.equal(sentUnder, epoch);
       posted.push(msg);
       queueMicrotask(() => answer(msg));
     },
   };
   const tells = (data: Json) => port.onmessage?.({ data } as MessageEvent);
-  const says = (msg: Json) => tells({ epoch: 1, msg });
-  const home = (state: Home["state"]) => tells({ t: "home", home: { origin: "https://home.example", name: "Home", epoch: 1, activation: "act_1", state } });
+  const says = (msg: Json) => tells({ epoch, msg });
+  const home = (state: Home["state"], more: { epoch?: number; draft?: string } = {}) => {
+    epoch = more.epoch ?? epoch;
+    tells({ t: "home", home: { origin: "https://home.example", name: "Home", epoch, activation: "act_1", state }, draft: more.draft });
+  };
   const defaults: Record<string, unknown> = {
     "thread.list": { threads: { threads } },
     "shared_thread.create": { created: { thread: SHARED } },
@@ -53,7 +57,7 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}) {
     says(held ? { t: "ret", id, ok: held } : { t: "ret", id, refusal: { class: "not_found", reason: "x", message: `No ${op}.`, stage: "known" } });
   }
   workspace(portTransport(port));
-  home("live");
+  home("live", draft === undefined ? {} : { draft });
   const turns = async () => {
     for (let turn = 0; turn < 8; turn++) await settle();
   };
@@ -121,6 +125,50 @@ test("the declarative canvas goes read-only when the host says the home is lost 
   home("live");
   await turns();
   assert.deepEqual([readonly(), banner(), asked("canvas.read").length], [false, "", 2]);
+});
+
+test("thread.events is subscribed again when a session reconnects", async () => {
+  const { body, home, reading, says, turns } = await opened();
+  const stream = () => reading().filter(({ stream }) => stream === "thread.events").at(-1)?.id;
+  const first = stream();
+  const message = (id: number | undefined, body: string) => says({ t: "ev", id, seq: "1", data: { message: { at: 1, author: { aqua: "per_1" }, body, id: "m1" } } });
+  message(first, "earlier answer");
+  assert.match(body.textContent, /earlier answer/);
+  says({ t: "end", id: first, reason: "session" });
+  home("lost");
+  home("live", { epoch: 2 });
+  await turns();
+  assert.notEqual(stream(), first);
+  message(stream(), "answer after reconnect");
+  assert.match(body.textContent, /answer after reconnect/);
+  assert.doesNotMatch(body.textContent, /earlier answer/);
+});
+
+test("the files page and composer both ask the host to pick local files", async () => {
+  const { body, posted, press } = await opened();
+  await press("Attach files");
+  await press("Files");
+  await press("Put files here");
+  assert.equal(body.tagged("input").some((input) => input.getAttribute("type") === "file"), false);
+  assert.deepEqual(posted.filter(({ act }) => act === "pick").map(({ t, arg }) => ({ t, arg })), [
+    { t: "host", arg: { accept: [], many: true } },
+    { t: "host", arg: { accept: [], many: true } },
+  ]);
+});
+
+test("the composer restores the host draft, writes edits and clears a sent draft", async () => {
+  const answers = { "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } };
+  const { body, home, posted, press, asked } = await opened(1200, answers, "from the host");
+  const composer = body.classed("composer")[0]?.tagged("textarea")[0] as Page;
+  assert.equal(composer.value, "from the host");
+  composer.value = "a longer draft";
+  composer.dispatch("input");
+  const drafts = () => posted.filter(({ t }) => t === "draft").map(({ draft }) => draft);
+  assert.deepEqual(drafts(), ["a longer draft"]);
+  home("live", { draft: "an old draft" });
+  assert.equal(composer.value, "a longer draft");
+  await press("Send");
+  assert.deepEqual([composer.value, drafts(), asked("message.send")], ["", ["a longer draft", ""], [{ thread: THREAD, body: "a longer draft" }]]);
 });
 
 test("a shared thread that is begun here stands in the one list, beside a person's own", async () => {

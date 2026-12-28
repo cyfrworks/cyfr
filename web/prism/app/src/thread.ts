@@ -75,18 +75,32 @@ export class Thread {
   /** Who this page's person is, where it is known: in a shared thread others say things too. */
   me: string | undefined;
   #stop: (() => void) | undefined;
+  #live: boolean;
   /** Nobody looks at it any more: what was on its way changes nothing and reads nothing. */
   #ended = false;
   readonly #kernel: Pick<Kernel, "call" | "follow">;
   readonly #changed: (state: State) => void;
 
   /** Follows `thread`, or today's once something is said in it. */
-  constructor(kernel: Pick<Kernel, "call" | "follow">, changed: (state: State) => void, thread?: string, me?: string) {
+  constructor(kernel: Pick<Kernel, "call" | "follow">, changed: (state: State) => void, thread?: string, me?: string, live = true) {
     this.state = { items: [], sending: false, ...(thread ? { thread } : {}) };
     this.me = me;
     this.#kernel = kernel;
     this.#changed = changed;
-    if (thread) this.#follow(thread);
+    this.#live = live;
+    this.#follow();
+  }
+
+  /** Reads again when a new session starts, or when a lost reading can resume. */
+  reach(live: boolean, restarted: boolean): void {
+    if (!restarted && live === this.#live) return;
+    this.#live = live;
+    if (restarted) {
+      this.#stop?.();
+      this.#stop = undefined;
+      this.#set({ items: [], turn: undefined, trouble: undefined });
+    }
+    this.#follow();
   }
 
   get working(): boolean {
@@ -97,7 +111,7 @@ export class Thread {
   adopt(thread: string): void {
     if (this.state.thread || this.#ended) return;
     this.#set({ thread });
-    this.#follow(thread);
+    this.#follow();
   }
 
   /** Says `body` here, with what its person picked out on the thread's canvas, and resolves to the message it became, or nothing where it was not said. */
@@ -122,7 +136,7 @@ export class Thread {
       const attached = attachments.map(({ name, media_type, base64 }) => ({ name, media_type, size: sizeOf(base64) }));
       this.#hear({ place: sent.seq, said: { id: sent.message, mine: true, body, ...(attached.length > 0 ? { attachments: attached } : {}) } });
       this.#set({ sending: false, thread: sent.thread });
-      if (!this.#stop) this.#follow(sent.thread);
+      this.#follow();
       return sent.message;
     } catch (error) {
       this.#set({ sending: false, trouble: why(error, "That could not be sent.") });
@@ -152,7 +166,9 @@ export class Thread {
     }
   }
 
-  #follow(thread: string): void {
+  #follow(): void {
+    const { thread } = this.state;
+    if (!this.#live || !thread || this.#stop || this.#ended) return;
     this.#stop = this.#kernel.follow(
       "thread.events",
       { thread },
@@ -161,6 +177,7 @@ export class Thread {
         reread: () => this.#set({ items: [], turn: undefined }),
         end: (reason) => {
           this.#stop = undefined;
+          if (reason === "session" || reason === "session_changed") return this.#set({ items: [], turn: undefined, trouble: undefined });
           this.#set({ trouble: reason === "revoked" ? "You are in this thread no more." : "This thread cannot be read any further. Open it again." });
         },
       },

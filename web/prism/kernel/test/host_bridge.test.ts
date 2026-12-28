@@ -33,7 +33,7 @@ test("a host counts and refuses as the vector says, and knows of no reason but t
   for (const { why, sizes, handed_over } of vector.picks) assert.equal(isWithinAPick(sizes), handed_over, why);
 });
 
-test("a message is taken whole or is none, and one that is none brings no number", () => {
+test("a malformed message never claims its number, even where the port can answer it", () => {
   for (const { why, msg } of vector.taken) assert.deepEqual(readToHost(enveloped(msg), 1), msg, why);
   const [first] = vector.taken;
   for (const { why, msg } of vector.malformed) {
@@ -41,7 +41,9 @@ test("a message is taken whole or is none, and one that is none brings no number
     assert.equal(says(msg), "malformed", why);
     // The number it named is still to be brought.
     assert.equal(says(first.msg), undefined, why);
-    assert.deepEqual([told, sent().length], [[], 1], why);
+    const answerable = Number.isSafeInteger(msg?.id) && msg.id > 0;
+    const expected = answerable ? [{ t: "ret", id: msg.id, refusal: fault("malformed") }] : [];
+    assert.deepEqual([told, sent().length], [expected, 1], why);
   }
 });
 
@@ -197,7 +199,7 @@ test("each exchange goes as the vector says, whatever the application, its home 
       assert.equal(heard, step.refusal, at);
       const now = said.slice(read) as Json[];
       read = said.length;
-      const expected = (step.says ?? []) as Json[];
+      const expected = (step.browser_says ?? step.says ?? []) as Json[];
       assert.deepEqual(now.map((one, nth) => same(one, expected[nth] ?? { msg: {} })), expected, at);
     }
   }

@@ -117,12 +117,25 @@ test("malformed messages are refused before the bridge accepts their request num
   ]) {
     assert.equal(says(message), "malformed");
   }
-  assert.deepEqual([told, sent()], [[], []]);
+  assert.deepEqual(told.map((msg) => [msg.id, "refusal" in msg && msg.refusal.reason]), [1, 1, 1, 1, 1, 2, 3, 4, 5, 10, 11, 12, 6, 7, 8, 9, 9, 1].map((id) => [id, "malformed"]));
+  assert.deepEqual(sent(), []);
 
   // A place is the digits of a number a home counts in 64 bits, from the first to the last of them, and is carried as it is. Credit is carried as far as a stream has any.
   says({ t: "sub", id: 1, stream: "thread.events", args: { thread: "t" }, credit: 2 ** 32 - 1, cursor: "0" });
   says({ t: "sub", id: 2, stream: "thread.events", args: { thread: "t" }, credit: 0, cursor: "18446744073709551615" });
   assert.deepEqual(sent().map(({ cursor, credit }) => [cursor, credit]), [["0", CREDIT], ["18446744073709551615", 0]]);
+});
+
+test("a malformed envelope and a duplicate cannot answer an in-flight request", async () => {
+  const { says, told, sent, home, said } = bridged();
+  const call = { t: "op", id: 1, op: "message.send", args: { body: "hi" }, idem: "k1" };
+  assert.equal(says(call), undefined);
+  assert.equal(says(call), "number_reused");
+  assert.equal(says({ ...call, args: [] }), "malformed");
+  assert.deepEqual(told, []);
+  home.say({ t: "ret", id: sent().at(-1)?.id, ok: { sent: "one" } });
+  await settle();
+  assert.deepEqual(said, [{ epoch: 1, msg: { t: "ret", id: 1, ok: { sent: "one" } } }]);
 });
 
 test("a call's key is what the home takes for one, and nothing else is carried", () => {
@@ -132,7 +145,8 @@ test("a call's key is what the home takes for one, and nothing else is carried",
   for (const [id, idem] of good.entries()) assert.equal(says({ t: "op", id, op: "message.send", args: {}, idem }), undefined);
   for (const [at, idem] of none.entries()) assert.equal(says({ t: "op", id: good.length + at, op: "message.send", args: {}, idem }), "malformed");
   assert.deepEqual(sent().map(({ idem }) => idem), good);
-  assert.deepEqual(told, []);
+  assert.deepEqual(told.map(({ id }) => id), none.map((_, at) => good.length + at));
+  assert.ok(told.every((msg) => "refusal" in msg && msg.refusal.reason === "malformed"));
 });
 
 test("no form is opened over a card that waits, whoever asks", async () => {

@@ -590,13 +590,13 @@ fn a_contract_of_the_fortress_lane_runs_every_reader_of_the_wires() {
     repository.generate();
     assert_eq!(
         suites(&repository, &[]),
-        "suites=card prism-app prism-native"
+        "suites=card prism-app prism-native prism-rings"
     );
     repository.edit(catalog, "replay: keyed", "replay: never");
     repository.generate();
     assert_eq!(
         suites(&repository, &[]),
-        "suites=card codex harness homes keeper prism-app prism-kernel prism-native runner update"
+        "suites=card codex harness homes keeper prism-app prism-kernel prism-native prism-rings runner update"
     );
 }
 

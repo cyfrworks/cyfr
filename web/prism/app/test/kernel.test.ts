@@ -16,7 +16,7 @@ function ported() {
   let hear: (message: unknown) => void = () => {};
   const kernel = new Kernel({
     post: ({ msg }) => void posted.push(msg),
-    listen: (listen) => (hear = listen),
+    listen: (listen) => { hear = listen; },
   }, { sysState: (open, waiting) => void told.push({ open, waiting }) });
   hear({ t: "home", home: { origin: "https://home.example", name: "Home", epoch: 1, activation: "act_1", state: "live" } });
   const heard = (msg: Json) => hear({ epoch: 1, msg });

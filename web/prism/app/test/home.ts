@@ -5,7 +5,7 @@
 // as a test says, keeps the streams that are read, and holds what was asked
 // of it.
 
-import type { Follower, Kernel, Saved } from "../src/kernel.ts";
+import type { Follower, Kernel, PickedFile, Saved } from "../src/kernel.ts";
 import { Refused } from "../src/kernel.ts";
 
 type Json = Record<string, any>;
@@ -22,6 +22,16 @@ export class FakeKernel {
   answers: Record<string, unknown>;
   /** What a link, a copy and a form come to. */
   comes: Json = { state: "done" };
+  picked: PickedFile[] = [];
+  readonly picks: { accept: string[]; many: boolean }[] = [];
+  draft(text: string): boolean {
+    this.hosted.push(["draft", text]);
+    return true;
+  }
+  async pick(arg: { accept: string[]; many: boolean }): Promise<PickedFile[]> {
+    this.picks.push(arg);
+    return this.picked;
+  }
 
   constructor(answers: Record<string, unknown> = {}) {
     this.answers = answers;

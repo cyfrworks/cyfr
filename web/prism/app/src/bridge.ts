@@ -45,14 +45,14 @@ export const DRAFT_BYTES = 64 * 1024;
 
 /** One way to a host: what posts a message to it, and what hears each of its own. */
 export interface Transport {
-  post(message: FromApp): void;
-  listen(heard: (message: unknown) => void): void;
+  post(message: FromApp): void | Promise<void>;
+  listen(heard: (message: unknown) => void): void | Promise<void>;
 }
 
 /** A browser's host: the one port its page transferred. */
 export function portTransport(port: Pick<MessagePort, "postMessage" | "start"> & { onmessage: ((event: MessageEvent) => void) | null }): Transport {
   return {
-    post: (message) => port.postMessage(message),
+    post: (message) => { port.postMessage(message); },
     listen: (heard) => {
       port.onmessage = (event) => heard(event.data);
       port.start();
@@ -62,32 +62,66 @@ export function portTransport(port: Pick<MessagePort, "postMessage" | "start"> &
 
 /** What the bridge tells of the home, and whom it hands the rest to. */
 export interface Bridged {
-  /** The home, whenever anything of it changes. `draft` comes with the first alone. `restarted` says its activation is another than before. */
+  /** The home as it changes. The first message may carry a draft. A new session or activation sets `restarted`. */
   home(home: Home, more: { draft?: string; restarted: boolean }): void;
   /** One message of this epoch's, or of the host's own: a kernel hears it. */
   heard(message: ToApp | { t: "sys_state"; open: boolean; waiting: number }): void;
+  closed(refusal: Refusal): void;
 }
 
 const isHeld = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+const unavailable: Refusal = { class: "unavailable", reason: "bridge_closed", message: "The application's connection to its host was closed.", stage: "surface" };
+const uncertain: Refusal = { class: "uncertain", reason: "uncertain", message: "The host did not acknowledge the message.", stage: "surface" };
 
 export class HostBridge {
   /** This realm's one home, once its host has said it. */
   home: Home | undefined;
   readonly #transport: Transport;
   readonly #to: Bridged;
-  /** What was posted before the host named an epoch to post it under. */
-  #waiting: ToHost[] = [];
+  /** Startup messages, until the host announces its first live session. */
+  #waiting: ToHost[] | undefined = [];
+  #closed = false;
 
   constructor(transport: Transport, to: Bridged) {
     this.#transport = transport;
     this.#to = to;
-    transport.listen((message) => this.#hear(message));
+    const close = () => {
+      this.#closed = true;
+      this.#waiting = undefined;
+      this.#to.closed(unavailable);
+    };
+    try {
+      void transport.listen((message) => this.#hear(message))?.catch(close);
+    } catch {
+      queueMicrotask(close);
+    }
   }
 
   /** Posts one message under the epoch of this realm's home. */
   post(msg: ToHost): void {
-    if (this.home) this.#transport.post({ epoch: this.home.epoch, msg });
-    else this.#waiting.push(msg);
+    if (this.#closed) return this.#failed(msg, unavailable);
+    if (this.#waiting) {
+      if (msg.t === "cancel" || msg.t === "unsub") {
+        this.#waiting = this.#waiting.filter((waiting) => !("id" in waiting) || waiting.id !== msg.id);
+      } else {
+        if (msg.t === "draft") this.#waiting = this.#waiting.filter((waiting) => waiting.t !== "draft");
+        this.#waiting.push(msg);
+      }
+      return;
+    }
+    const home = this.home;
+    if (!home) return this.#failed(msg, unavailable);
+    const dropped = () => this.#failed(msg, uncertain);
+    try {
+      void this.#transport.post({ epoch: home.epoch, msg })?.catch(dropped);
+    } catch {
+      dropped();
+    }
+  }
+
+  #failed(msg: ToHost, refusal: Refusal): void {
+    if ("id" in msg && msg.t !== "cancel" && msg.t !== "unsub") this.#to.heard({ t: "ret", id: msg.id, refusal });
   }
 
   /** Hands the host what the person has not sent yet. The newest replaces the one before. Answers whether it was small enough to hand over. */
@@ -98,15 +132,19 @@ export class HostBridge {
   }
 
   #hear(message: unknown): void {
-    if (!isHeld(message)) return;
+    if (this.#closed || !isHeld(message)) return;
     if (message.t === "home" && isHeld(message.home)) {
       const home = message.home as unknown as Home;
-      const [first, restarted] = [this.home === undefined, this.home !== undefined && this.home.activation !== home.activation];
+      const first = this.home === undefined;
+      const restarted = this.home !== undefined && (this.home.epoch !== home.epoch || this.home.activation !== home.activation);
       // What waited under an epoch that is over was answered by the host already.
       if (this.home && this.home.epoch > home.epoch) return;
       this.home = home;
-      // What was asked before the host named an epoch goes out first, in the order it was asked: whatever hearing of the home asks comes after it.
-      for (const msg of this.#waiting.splice(0)) this.#transport.post({ epoch: home.epoch, msg });
+      if (home.state === "live" && this.#waiting) {
+        const waiting = this.#waiting;
+        this.#waiting = undefined;
+        for (const msg of waiting) this.post(msg);
+      }
       this.#to.home(home, { ...(first && typeof message.draft === "string" ? { draft: message.draft } : {}), restarted });
       return;
     }
