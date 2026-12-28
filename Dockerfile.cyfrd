@@ -64,7 +64,7 @@ RUN npm run build
 # link service's, so that the socket the one makes in the folder they share is
 # the home's to open, and the one the home makes for the other is the other's.
 # A volume that is new takes its folder's owner and mode from here.
-FROM busybox:1.37-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d AS files
+FROM busybox:1.38-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c AS files
 RUN set -eu; \
     mkdir -p /root-of/etc /root-of/run /root-of/srv /root-of/var/lib; \
     cd /root-of; \
