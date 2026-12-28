@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"slices"
@@ -76,7 +77,9 @@ type viewer struct {
 	id            int64
 	win           string
 	conn          net.Conn
-	done, wrote   chan struct{}
+	done          chan struct{}
+	readDone      chan struct{}
+	wrote         chan struct{}
 	room          chan struct{}
 	typed         chan []byte
 	sent, acked   int64
@@ -91,13 +94,18 @@ type viewer struct {
 // that same order, as it changes the last alone, and its own once nobody sees
 // it.
 type viewers struct {
-	b      *browser
-	s      *slot
-	events chan<- event
-	now    *viewer
-	// retired closes once the server has let go of the last connection.
-	retired chan struct{}
+	b       *browser
+	s       *slot
+	events  chan<- event
+	now     *viewer
+	retired *retirement
 	last    *opening
+}
+
+// A retirement finishes when the server closes the connection or its wait ends.
+type retirement struct {
+	done chan struct{}
+	err  error
 }
 
 // opening is a connection being made, waited for until it is made, ended or
@@ -167,17 +175,20 @@ func (vs *viewers) give(ctx context.Context, to size) {
 // next runs do, which makes o, beside the serve loop once the connection
 // that stood is retired and the opening before o, now given up, has finished.
 func (vs *viewers) next(o *opening, do func(context.Context)) {
-	ctx, end := context.WithCancel(context.Background())
+	ctx, end := context.WithCancelCause(context.Background())
 	before, retired := vs.last, vs.retired
 	if before != nil {
 		before.end()
 	}
-	o.end, o.done = end, make(chan struct{})
+	o.end, o.done = func() { end(context.Canceled) }, make(chan struct{})
 	vs.last = o
 	go func() {
 		defer close(o.done)
 		if retired != nil {
-			<-retired
+			<-retired.done
+			if retired.err != nil {
+				end(retired.err)
+			}
 		}
 		if before != nil {
 			<-before.done
@@ -198,11 +209,15 @@ func (vs *viewers) opened(e event) error {
 	if e.err != nil {
 		return vs.s.ready(e.id, answer(nil, e.err))
 	}
+	if !slices.Contains(vs.b.stand().Names, vs.last.win) {
+		e.conn.Close()
+		return vs.s.ready(e.id, answer(nil, errNoWindow))
+	}
 	if err := vs.s.ready(e.id, answer(struct{}{}, nil)); err != nil {
 		e.conn.Close()
 		return err
 	}
-	v := &viewer{id: e.id, win: vs.last.win, conn: e.conn, done: make(chan struct{}), wrote: make(chan struct{}),
+	v := &viewer{id: e.id, win: vs.last.win, conn: e.conn, done: make(chan struct{}), readDone: make(chan struct{}), wrote: make(chan struct{}),
 		room: make(chan struct{}, screenInFlight), typed: make(chan []byte, screenInFlight)}
 	vs.now = v
 	go v.read(vs.events)
@@ -221,6 +236,7 @@ func (vs *viewers) opening(id int64) bool {
 // read carries the screen's bytes to the serve loop, a turn at a time, as
 // the host makes room.
 func (v *viewer) read(events chan<- event) {
+	defer close(v.readDone)
 	for {
 		var turn <-chan time.Time
 		for n := range screenInFlight {
@@ -234,12 +250,12 @@ func (v *viewer) read(events chan<- event) {
 				turn = time.After(screenTurn)
 			}
 			if len(data) > 0 {
-				events <- event{kind: "drawn", id: v.id, text: data}
+				v.emit(events, event{kind: "drawn", id: v.id, text: data})
 			} else {
 				<-v.room
 			}
 			if err != nil {
-				events <- event{kind: "closed", id: v.id}
+				v.emit(events, event{kind: "closed", id: v.id})
 				return
 			}
 			if len(data) < screenPart {
@@ -266,6 +282,11 @@ func (v *viewer) part(wait bool) ([]byte, error) {
 		if err := v.conn.SetReadDeadline(until); err != nil {
 			return data[:n], err
 		}
+		select {
+		case <-v.done:
+			return data[:n], net.ErrClosed
+		default:
+		}
 		got, err := v.conn.Read(data[n:])
 		n += got
 		if errors.Is(err, os.ErrDeadlineExceeded) {
@@ -284,14 +305,26 @@ func (v *viewer) write(events chan<- event) {
 	for {
 		select {
 		case data := <-v.typed:
+			select {
+			case <-v.done:
+				return
+			default:
+			}
 			if _, err := v.conn.Write(data); err != nil {
-				events <- event{kind: "closed", id: v.id}
+				v.emit(events, event{kind: "closed", id: v.id})
 				return
 			}
-			events <- event{kind: "written", id: v.id}
+			v.emit(events, event{kind: "written", id: v.id})
 		case <-v.done:
 			return
 		}
+	}
+}
+
+func (v *viewer) emit(events chan<- event, e event) {
+	select {
+	case events <- e:
+	case <-v.done:
 	}
 }
 
@@ -305,13 +338,15 @@ func (vs *viewers) of(id int64) *viewer {
 
 // keep ends the connection unless the thread it shows is one of names, those
 // that have a window: another's would be what the person sees there next.
-func (vs *viewers) keep(names []string) error {
+func (vs *viewers) keep(names []string) *viewer {
 	if vs.now == nil || slices.Contains(names, vs.now.win) {
 		return nil
 	}
-	err := vs.end()
+	v := vs.now
+	vs.stop()
+	<-vs.retired.done
 	vs.rest()
-	return err
+	return v
 }
 
 // end ends the connection and says so.
@@ -332,33 +367,31 @@ func (vs *viewers) stop() {
 	}
 	vs.now = nil
 	close(v.done)
-	retired := make(chan struct{})
+	retired := &retirement{done: make(chan struct{})}
 	vs.retired = retired
 	go func() {
-		v.retire()
-		close(retired)
+		retired.err = v.retire()
+		close(retired.done)
 	}()
 }
 
-// retire ends the connection with everything written to it taken: it says
-// that no more comes, and waits for the server, which reads what came before
-// that, to end it, for retireWait at most.
-func (v *viewer) retire() {
+// retire drops pending writes and waits for the server to process the input it
+// already received. An unconfirmed retirement keeps the next view from opening.
+func (v *viewer) retire() error {
 	defer v.conn.Close()
-	_ = v.conn.SetWriteDeadline(time.Now())
+	_ = v.conn.SetDeadline(time.Now())
 	<-v.wrote
+	<-v.readDone
 	half, ok := v.conn.(interface{ CloseWrite() error })
-	if !ok || half.CloseWrite() != nil {
-		return
+	if !ok {
+		return nil
 	}
-	rest := make([]byte, screenPart)
-	for until := time.Now().Add(retireWait); ; {
-		_ = v.conn.SetReadDeadline(until)
-		_, err := v.conn.Read(rest)
-		if err != nil && (!errors.Is(err, os.ErrDeadlineExceeded) || time.Now().After(until)) {
-			return
-		}
+	_ = half.CloseWrite()
+	_ = v.conn.SetReadDeadline(time.Now().Add(retireWait))
+	if _, err := io.Copy(io.Discard, v.conn); err != nil {
+		return &failure{Code: "not_shown", Message: "The screen has not finished closing its earlier connection."}
 	}
+	return nil
 }
 
 // take acts on one event of a connection's; one of a connection that has

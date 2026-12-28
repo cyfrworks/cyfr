@@ -128,6 +128,8 @@ type display interface {
 	// channel says when it is done, or why it will not be: Chrome refused, no
 	// such window came, or ctx ended first.
 	bring(ctx context.Context, how placing, t tab) <-chan error
+	// show switches to the desk that holds only this thread's windows.
+	show(ctx context.Context, thread string) <-chan error
 	// resize gives the screen, and the windows that fill it, another size, in
 	// its turn among what is brought. It raises none, and leaves the keyboard
 	// and every tab where they are.
@@ -138,6 +140,7 @@ type display interface {
 
 // tab is a page of Chrome's, as Chrome knows it.
 type tab interface {
+	threadName() string
 	// activate has Chrome show it in its window.
 	activate(ctx context.Context) error
 	// stands is Chrome's number of the window it is in, and how far from the
@@ -164,6 +167,8 @@ type screen struct {
 	// numbers is the display's own number of each of Chrome's windows found so
 	// far, by Chrome's; only what has its turn touches it.
 	numbers map[int64]string
+	// Desks are private to a thread. Desk zero holds windows before they are placed.
+	desks map[string]int
 	// mu guards how many callers of opening have not said they are done, and
 	// last, which closes once the last turn was done.
 	mu       sync.Mutex
@@ -412,11 +417,36 @@ func (s *screen) bring(ctx context.Context, how placing, t tab) <-chan error {
 			return err
 		}
 		var does []string
+		if thread := t.threadName(); thread != "" {
+			does = append(does, fmt.Sprintf("WindowId %s MoveToDesk 0 %d", number, s.desk(thread)))
+		}
 		for each := range strings.SplitSeq(string(how), "\n") {
 			does = append(does, "WindowId "+number+" "+each)
 		}
 		return s.tell(ctx, does...)
 	})
+}
+
+func (s *screen) show(ctx context.Context, thread string) <-chan error {
+	return s.turn(func() error {
+		if err := context.Cause(ctx); err != nil {
+			return err
+		}
+		return s.tell(ctx, fmt.Sprintf("GotoDesk 0 %d", s.desk(thread)))
+	})
+}
+
+// desk numbers a thread's desk on the screen's turn.
+func (s *screen) desk(thread string) int {
+	if n := s.desks[thread]; n != 0 {
+		return n
+	}
+	if s.desks == nil {
+		s.desks = make(map[string]int)
+	}
+	n := len(s.desks) + 1
+	s.desks[thread] = n
+	return n
 }
 
 // numberOf is the display's number of the window t is in. Neither Chrome nor

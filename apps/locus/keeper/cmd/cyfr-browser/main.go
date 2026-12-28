@@ -490,11 +490,9 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 	// last told, before a response that comes after the change; and before it,
 	// of each window closed on purpose, that it holds no tab (tabs.go). The
 	// person is shown the screen while their thread is one of them.
-	tell := func() error {
+	tell := func(force bool) error {
 		now := b.stand()
-		if slices.Equal(now.Names, told.Names) {
-			return vs.keep(told.Names)
-		}
+		ended := vs.keep(now.Names)
 		for _, name := range told.Names {
 			if slices.Contains(now.Names, name) {
 				continue
@@ -506,11 +504,16 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 				}
 			}
 		}
-		told = now
-		if err := s.write(now); err != nil {
-			return err
+		if force || !slices.Equal(now.Names, told.Names) {
+			told = now
+			if err := s.write(now); err != nil {
+				return err
+			}
 		}
-		return vs.keep(told.Names)
+		if ended != nil {
+			return s.write(screenendMessage{T: "screenend", ID: ended.id})
+		}
+		return nil
 	}
 	// tellTabs says the tabs of each window the host was told stands, when
 	// they are not what it was last told: before what stands now is looked at,
@@ -532,7 +535,7 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 		if err := differ(); err != nil {
 			return err
 		}
-		if err := tell(); err != nil {
+		if err := tell(false); err != nil {
 			return err
 		}
 		return differ()
@@ -553,7 +556,7 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 		case pe := <-b.pages:
 			err = cl.take(pe)
 		case <-b.moved:
-			err = tell()
+			err = tell(false)
 		case now := <-b.tabs:
 			err = tellTabs(now)
 		case e := <-events:
@@ -570,14 +573,13 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 					go func(r request) { events <- event{kind: "ready", id: r.ID, text: b.do(r)} }(e.req)
 				}
 			case "ready":
-				if err = tell(); err == nil {
+				if err = tell(false); err == nil {
 					err = s.ready(e.id, e.text)
 				}
 			case "which":
 				clear(tabs)
 				b.changed()
-				told = b.stand()
-				err = s.write(told)
+				err = tell(true)
 			case "finish":
 				go func() {
 					ctx, cancel := context.WithTimeout(context.Background(), lastLook)
@@ -596,15 +598,15 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 			case "again":
 				err = s.again(e.id, int(e.seq))
 			case "opened":
-				if err = tell(); err == nil {
+				if err = tell(false); err == nil {
 					err = vs.opened(e)
 				}
 				if err == nil {
-					err = tell()
+					err = tell(false)
 				}
 				vs.rest()
 			case "drawn", "written", "closed", "screen", "screenack", "screensize", "screenend":
-				if err = tell(); err == nil {
+				if err = tell(false); err == nil {
 					err = vs.take(e)
 				}
 				vs.rest()

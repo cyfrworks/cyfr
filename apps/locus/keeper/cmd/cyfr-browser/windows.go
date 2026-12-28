@@ -227,13 +227,9 @@ func (b *browser) setUpOther(w *window, session, target string, place func(strin
 	place(target)
 }
 
-// place says, as the window o opens, where it belongs, and answers what
-// brings it there. The window manager gives a new window the front and the
-// keyboard, as any does, but while a press of Aqua's runs, or a window of its
-// own is being made, every window opens behind. One of a thread the person is
-// not shown stays there. One that opens from the window Aqua is pressing in is
-// Aqua's: it is raised, and never takes the keyboard. Any other is the
-// person's and takes both.
+// place puts a new window on its thread's desk. An opening in a thread the
+// person is watching takes the keyboard, except one from Aqua's press,
+// which comes to the front and leaves the keyboard where it is.
 func (b *browser) place(o other) func(target string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -241,8 +237,6 @@ func (b *browser) place(o other) func(target string) {
 	switch {
 	case o.name != b.shown:
 		how, done = behind, b.screen.opening()
-	case b.presses == 0:
-		return func(string) {}
 	case o.of != nil && o.of.presses > 0:
 		how, done = raised, b.screen.opening()
 	}
@@ -252,7 +246,7 @@ func (b *browser) place(o other) func(target string) {
 		defer cancel()
 		// A tab is where Chrome put it.
 		if b.alone(ctx, target) {
-			<-b.bring(ctx, target, how)
+			<-b.bring(ctx, target, o.name, how)
 		}
 	}
 }
@@ -261,12 +255,12 @@ func (b *browser) place(o other) func(target string) {
 // is being made, until what it answers is called.
 func (b *browser) pressing(w *window) func() {
 	done := b.screen.opening()
+	if w == nil {
+		return done
+	}
 	count := func(by int) {
 		b.mu.Lock()
-		b.presses += by
-		if w != nil {
-			w.presses += by
-		}
+		w.presses += by
 		b.mu.Unlock()
 	}
 	count(1)
@@ -301,15 +295,17 @@ func (b *browser) alone(ctx context.Context, target string) bool {
 }
 
 // bring brings the window or tab target to where it belongs on the screen.
-func (b *browser) bring(ctx context.Context, target string, how placing) <-chan error {
-	return b.screen.bring(ctx, how, page{b, target})
+func (b *browser) bring(ctx context.Context, target, thread string, how placing) <-chan error {
+	return b.screen.bring(ctx, how, page{b: b, target: target, thread: thread})
 }
 
 // page is a window or tab as the screen brings it.
 type page struct {
-	b      *browser
-	target string
+	b              *browser
+	target, thread string
 }
+
+func (p page) threadName() string { return p.thread }
 
 func (p page) activate(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, opWait)
@@ -339,6 +335,9 @@ func (p page) stands(ctx context.Context) (int64, int, error) {
 // loading, and connects only once all of them are where they belong: until
 // then another thread's may be what the screen shows.
 func (b *browser) watch(ctx context.Context, name string, view size) (net.Conn, error) {
+	if err := context.Cause(ctx); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, opWait)
 	defer cancel()
 	if err := b.showOnly(ctx, name, view); errors.Is(err, context.DeadlineExceeded) {
@@ -379,21 +378,21 @@ func (b *browser) showOnly(ctx context.Context, name string, view size) error {
 	}
 	sort.Slice(over, func(i, j int) bool { return b.others[over[i]].turn < b.others[over[j]].turn })
 	b.mu.Unlock()
-	brought := []<-chan error{b.screen.resize(ctx, screenFor(view)), nil}
+	brought := []<-chan error{b.screen.resize(ctx, screenFor(view)), b.screen.show(ctx, name), nil}
 	for _, target := range under {
-		brought = append(brought, b.bring(ctx, target, front))
+		brought = append(brought, b.bring(ctx, target, name, front))
 	}
-	brought[1] = b.bring(ctx, facing, front)
+	brought[2] = b.bring(ctx, facing, name, front)
 	for _, target := range over {
 		if b.alone(ctx, target) {
-			brought = append(brought, b.bring(ctx, target, front))
+			brought = append(brought, b.bring(ctx, target, name, front))
 		}
 	}
 	for i, done := range brought {
 		select {
 		case err := <-done:
 			// The rest may have closed meanwhile.
-			if i < 2 && err != nil {
+			if i < 3 && err != nil {
 				return err
 			}
 		case <-ctx.Done():

@@ -112,6 +112,12 @@ func (f *fakeScreen) resize(ctx context.Context, to size) <-chan error {
 	return done
 }
 
+func (f *fakeScreen) show(ctx context.Context, _ string) <-chan error {
+	done := make(chan error, 1)
+	done <- context.Cause(ctx)
+	return done
+}
+
 func (f *fakeScreen) dial() (net.Conn, error) {
 	if f.socket != "" {
 		return net.Dial("unix", f.socket)
@@ -568,9 +574,7 @@ func TestTheHostIsToldWhichWindowsStand(t *testing.T) {
 // A window that opens while a press of Aqua's runs in its opener is raised
 // without the keyboard when the person was shown that opener, and stays
 // behind when not; one that opens meanwhile from anywhere else comes to the
-// front with the keyboard; a tab is left where it is. Whatever opens while
-// Aqua presses nowhere, just after a press too, is the window manager's, which
-// gives it both.
+// front with the keyboard. A tab is left where it is.
 func TestWhereAWindowOpens(t *testing.T) {
 	for _, c := range []struct {
 		what, opener    string
@@ -578,8 +582,8 @@ func TestWhereAWindowOpens(t *testing.T) {
 		tab             bool
 		want            string
 	}{
-		{"nothing pressed or opened", "T1", "", "", false, ""},
-		{"the person's, just after Aqua pressed in its opener", "T1", "", "thr_01", false, ""},
+		{"nothing pressed or opened", "T1", "", "", false, "Front XC1"},
+		{"the person's, just after Aqua pressed in its opener", "T1", "", "thr_01", false, "Front XC1"},
 		{"the person's, while Aqua presses elsewhere", "", "thr_02", "", false, "Front XC1"},
 		{"a page's in the person's window, while Aqua presses elsewhere", "T1", "thr_02", "", false, "Front XC1"},
 		{"Aqua's, in the window shown", "T1", "thr_01", "", false, "Raise XC1"},
@@ -725,14 +729,14 @@ func (h *pageHost) types(id, seq int, text string) {
 func TestAViewEndsWithItsThreadsLastWindow(t *testing.T) {
 	r := newPageRig(t)
 	defer r.close()
-	r.screen.servers = make(chan net.Conn, 1)
 	r.puts("thr_01", "thr_02")
-	server := r.watch(3)
-	typed := make(chan string)
-	go func() {
-		all, _ := io.ReadAll(server)
-		typed <- string(all)
-	}()
+	l := r.server()
+	r.h.asksFor(3, "thr_01")
+	if got := r.h.response(3); got["ok"] == nil {
+		t.Fatalf("the screen answered %v", got)
+	}
+	server := must(l.Accept())
+	defer server.Close()
 	r.f.tabIn("T1", "Xm", "", "https://example.net/mine")
 	gone := func(target string) {
 		r.f.mu.Lock()
@@ -746,6 +750,17 @@ func TestAViewEndsWithItsThreadsLastWindow(t *testing.T) {
 	r.h.take(of("screenack", 3), "the acknowledgement of what was typed at the person's own tab")
 
 	gone("Xm")
+	// Hold the server's end open until it takes the queued input. The host
+	// hears that its thread is gone only after this connection is retired.
+	_ = server.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if typed, err := io.ReadAll(server); err != nil || string(typed) != "a" {
+		t.Fatalf("the old server read %q (%v)", typed, err)
+	}
+	r.h.quiet(func(m map[string]any) bool {
+		return m["t"] == "screenend" || m["t"] == "windows" && fmt.Sprint(m["names"]) == "[thr_02]"
+	}, "the host was told about the close while the old server still stood")
+	r.h.types(3, 1, "b")
+	server.Close()
 	left := r.h.take(func(m map[string]any) bool { return m["t"] == "windows" || m["t"] == "screenend" }, "the windows that stand")
 	for fmt.Sprint(left["names"]) != "[thr_02]" {
 		if left["t"] == "screenend" {
@@ -753,11 +768,8 @@ func TestAViewEndsWithItsThreadsLastWindow(t *testing.T) {
 		}
 		left = r.h.take(func(m map[string]any) bool { return m["t"] == "windows" || m["t"] == "screenend" }, "the windows that stand")
 	}
-	r.h.types(3, 1, "b")
 	r.h.take(of("screenend", 3), "the end of the view")
-	if got := <-typed; got != "a" {
-		t.Fatalf("the screen was typed %q", got)
-	}
+	r.h.quiet(of("screenack", 3), "input from the closed view was acknowledged")
 	closedWithin(t, r.f, "X"+r.f.attachToBrowser("page", ""))
 	r.h.quiet(func(m map[string]any) bool { return m["t"] == "windows" }, "a window opened after its thread's was given to a thread")
 	r.h.asksFor(4, "thr_01")
@@ -776,6 +788,7 @@ func TestAThreadsWindowsComeUpTogether(t *testing.T) {
 	r.shown("thr_01")
 	r.f.attachTargetToBrowser("Xw", "page", "")
 	ranWithin(t, r.f, "the person's window")
+	within(t, func() bool { return r.screen.done() == "Front Xw" }, "the person's window to reach its desk")
 	r.f.visits("Xw", "https://example.net/mine")
 	for id, want := range map[int]string{3: "Front T2", 4: "Front Xw, Front T1"} {
 		before := r.screen.done()
@@ -1051,10 +1064,47 @@ func (m *manager) reads() {
 			m.moved = append(m.moved, words[1])
 		case words[0] == "WindowId":
 			m.did = append(m.did, strings.Join(words[2:], " ")+" of "+words[1])
+		case words[0] == "GotoDesk":
+			m.did = append(m.did, strings.Join(words, " "))
 		case words[0] == "PipeRead":
 			_ = os.Remove(taken)
 		}
 	}
+}
+
+// FVWM can return focus only to another window on the closing one's desk.
+func TestTheScreensWindowsArePlacedOnTheirThreadsDesks(t *testing.T) {
+	m := managed(t)
+	tabs := []shownTab{
+		{m: m, window: 1, number: "0x1", thread: "thr_mine"},
+		{m: m, window: 2, number: "0x2", thread: "thr_next"},
+		{m: m, window: 3, number: "0x3", thread: "thr_mine"},
+	}
+	ctx := context.Background()
+	for _, tab := range tabs {
+		m.with(func() { m.windows[tab.number] = 0 })
+		if err := <-m.s.bring(ctx, behind, tab); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := <-m.s.show(ctx, "thr_mine"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-m.s.bring(ctx, front, tabs[2]); err != nil {
+		t.Fatal(err)
+	}
+	m.with(func() {
+		want := []string{
+			"MoveToDesk 0 1 of 0x1", "Nop of 0x1",
+			"MoveToDesk 0 2 of 0x2", "Nop of 0x2",
+			"MoveToDesk 0 1 of 0x3", "Nop of 0x3",
+			"GotoDesk 0 1",
+			"MoveToDesk 0 1 of 0x3", "Raise of 0x3", "FlipFocus NoWarp of 0x3",
+		}
+		if !slices.Equal(m.did, want) {
+			t.Fatalf("the window manager was told %q, want %q", m.did, want)
+		}
+	})
 }
 
 // with runs do while the window manager does nothing.
@@ -1079,7 +1129,10 @@ type shownTab struct {
 	window  int64
 	number  string
 	refused error
+	thread  string
 }
+
+func (s shownTab) threadName() string { return s.thread }
 
 func (s shownTab) activate(context.Context) error { return s.refused }
 
