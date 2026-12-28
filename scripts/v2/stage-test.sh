@@ -69,6 +69,11 @@ if grep -v '^#' "$root/scripts/v2/stages.tsv" | grep -E "$elixir"; then fail 'it
 # The control: the pattern finds what V1's table is full of.
 [ "$(grep -v '^#' "$root/scripts/stages.tsv" | grep -cE "$elixir")" -gt 5 ] || fail "the pattern finds none in V1's"
 
+begin "a night is the janitor and the host's three proofs, and asks of no change"
+env -u STAGE_BASE "$root/scripts/v2/stage.sh" -l "$S/plan" -n nightly >"$S/out" 2>"$S/err" || fail "$(cat "$S/out" "$S/err")"
+[ "$(sed -n 's/^would run \([a-z0-9-]*\) .*/\1/p' "$S/out" | paste -sd ' ')" = 'janitor install-server-proof handle-proof update-proof' ] || fail "$(cat "$S/out")"
+if grep -v '^would run ' "$S/out" | grep -v '^_'; then fail 'it says more than its rows'; fi
+
 begin 'a handoff of the paths it is given judges those and no other'
 # The files are this checkout's own, so its own programs say what they are,
 # and nothing differs from HEAD where it is clean.
@@ -168,6 +173,50 @@ begin 'save runs its own rows for the changed crates alone'
 stage 0 save
 [ "$(lines)" = 'tests: ok' ] || fail "$(lines)"
 
+# nightly WANT: the toy's night, on a PATH that has this machine's tools and no
+# Cargo, with no word of a base.
+mkdir "$S/unit"
+for name in /usr/bin/* /bin/*; do
+  case ${name##*/} in cargo* | rust* | contracts-gen | workspace-check) ;; *) ln -sf "$name" "$S/unit/" ;; esac
+done
+ln -sf "$(command -v bash)" "$S/unit/bash"
+ln -sf "$(command -v git)" "$S/unit/git"
+nightly() {
+  local want=$1 got=0
+  : >"$CALLS"
+  rm -rf "$S/logs"
+  env -u STAGE_BASE PATH="$S/unit" "$repo/scripts/v2/stage.sh" -l "$S/logs" nightly >"$S/out" 2>"$S/err" || got=$?
+  [ "$got" = "$want" ] || fail "exit $got, not $want: $(cat "$S/out" "$S/err")"
+}
+
+begin 'a night runs every row of a clean checkout, one after another on tickets of their own, with no Cargo and no program of its own'
+cp "$repo/scripts/v2/stages.tsv" "$S/table"
+git -C "$repo" stash -q
+rm -rf "$repo/target"
+[ -z "$(git -C "$repo" status --porcelain)" ] || fail "the toy is not clean: $(git -C "$repo" status --porcelain)"
+if PATH=$S/unit command -v cargo; then fail 'there is a Cargo on the PATH'; fi
+{
+  printf 'nightly\tone\tnight\t60\talways\techo "one begins" >>"$CALLS"; sleep 0.3; echo "one ends" >>"$CALLS"\n'
+  printf 'nightly\ttwo\tnight\t60\talways\techo "two, of ${STAGE_BASE-no base}" >>"$CALLS"; [ ! -e red ]\n'
+  printf 'nightly\tthree\t-\t60\talways\techo three >>"$CALLS"\n'
+} >>"$repo/scripts/v2/stages.tsv"
+git -C "$repo" -c user.name=test -c user.email=test@invalid commit -q -a -m night
+nightly 0
+[ "$(lines)" = 'one: ok|two: ok|three: ok' ] || fail "$(lines)"
+[ "$(paste -sd '|' "$CALLS")" = 'ticket|one begins|one ends|ticket|two, of no base|three' ] || fail "$(cat "$CALLS")"
+[ ! -e "$repo/target" ] || fail 'it built'
+if grep -v '^_' "$S/out" | grep -vE '^[a-z0-9-]+: (ok|failed [0-9]+|not run [0-9]+) [0-9]+s$'; then fail 'a line the night cannot report'; fi
+if grep -q receipt "$S/err"; then fail "a receipt of a night: $(cat "$S/err")"; fi
+
+begin 'a red row of a night fails it and stops no other'
+touch "$repo/red"
+nightly 1
+[ "$(lines)" = 'one: ok|two: failed 1|three: ok' ] || fail "$(lines)"
+rm "$repo/red"
+cp "$S/table" "$repo/scripts/v2/stages.tsv"
+git -C "$repo" -c user.name=test -c user.email=test@invalid commit -q -a -m 'no night'
+git -C "$repo" stash pop -q
+
 begin 'a stage that is stopped stops its rows'
 rm -f "$S/hangs"
 : >"$CALLS"
@@ -185,8 +234,8 @@ if kill -0 "$(cat "$S/hangs")" 2>/dev/null; then fail 'the row still runs'; fi
 
 begin 'usage, a held quarter, a missing base and a table that is not one are refused'
 stage 64
-stage 64 nightly
 stage 64 handoff --
+stage 64 nightly -- README.md
 git -C "$repo" checkout -q -- .
 stage 1 save
 grep -q 'nothing differs from' "$S/err" || fail "$(cat "$S/err")"
@@ -204,5 +253,8 @@ stage 65 handoff
 echo '# nothing' >"$repo/scripts/v2/stages.tsv"
 stage 65 handoff
 grep -q 'no row for handoff' "$S/err" || fail "$(cat "$S/err")"
+printf 'nightly\tx\t-\t60\tcrates\ttrue\n' >"$repo/scripts/v2/stages.tsv"
+stage 65 nightly
+grep -q "a night's row runs always" "$S/err" || fail "$(cat "$S/err")"
 
 echo 'every case passed'

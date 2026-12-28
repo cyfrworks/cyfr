@@ -8,9 +8,7 @@ name: V2 full
 # v2-kernel-fortress.yml) and this is where the rest of it is found out.
 #
 # What follows from it:
-#   a red merge   is taken back by itself, once the repository's variable
-#                 CYFR_V2_AUTO_REVERT is `true`, and only one that is V2's
-#                 alone (scripts/v2/revert.py says when)
+#   a red merge   is taken back by a person, on a pull request like any other
 #   a green one   is what the try-out home runs next (v2-tryout.yml)
 #   each one      has the last twenty merges' fast lane held to its budget
 #                 (scripts/v2/measure/budget-track.py)
@@ -32,8 +30,8 @@ on:
 permissions:
   contents: read
 
-# Each merge has a run of its own, which no later one ends: whether main was
-# green before a red one is asked of it.
+# Each merge has a run of its own, which no later one ends: which merge turned
+# main red is read from them.
 concurrency:
   group: v2-full-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -143,39 +141,6 @@ jobs:
         run: |
           echo "$RESULTS"
           [ "$RESULTS" = 'success success' ]
-
-  revert:
-    name: Take a red merge back
-    needs: verdict
-    # Off until a person turns it on: the released product is on this main.
-    if: ${{ !cancelled() && needs.verdict.result == 'failure' && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CYFR_V2_AUTO_REVERT == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    concurrency:
-      group: v2-revert
-      cancel-in-progress: false
-    permissions:
-      # The commit, the workflow it starts for it, and the word to the author.
-      contents: write
-      actions: write
-      pull-requests: write
-    steps:
-      # All of main's history: what came before the merge, and since.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      # Left alone is 3, and an answer like the other.
-      - name: Check whether it can be taken back, and do
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          status=0
-          said="$(python3 -I scripts/v2/revert.py --red "$GITHUB_SHA" --before "$BEFORE" --push)" || status=$?
-          printf '%s\n' "$said" | tee -a "$GITHUB_STEP_SUMMARY"
-          [ "$status" = 3 ] || exit "$status"
 
   # Any of its settings asks for it, and it refuses to begin without them all.
   tryout:

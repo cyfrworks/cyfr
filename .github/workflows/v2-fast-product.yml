@@ -177,7 +177,7 @@ jobs:
       - name: Compile what the stage chooses its rows by
         run: cargo build --locked -p contracts-gen -p workspace-check
 
-      - name: Test the stage, the measurements and what follows a merge
+      - name: Test the stage, the measurements and the release's parts
         run: scripts/v2/scripts-test.sh
 
       - *links

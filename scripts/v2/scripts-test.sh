@@ -13,7 +13,6 @@ cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 tests=(
   'bash stage-test.sh'
   'bash tryout-test.sh'
-  'python3 -I revert_test.py'
   'python3 -I measure/measure_test.py'
   'python3 -I measure/budget_track_test.py'
   'python3 -I release/release_test.py'

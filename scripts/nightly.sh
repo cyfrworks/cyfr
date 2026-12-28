@@ -26,6 +26,9 @@
 # stage's own, framed by its pid, written once the stage has ended; this
 # script's own lines go to stderr.
 #
+# A unit's PATH has no folder of Cargo's, and a proof may build with it: rustup's
+# own is put at the end of PATH, where it comes before nothing that is there.
+#
 # INT, TERM and HUP stop the stage, which is sent TERM since a background
 # command starts with INT ignored; its exit is reported, and this script
 # exits 130, 143 or 129. Otherwise it exits 0 when the stage passed and the
@@ -65,6 +68,7 @@ trap 'on_signal 130' INT
 trap 'on_signal 143' TERM
 trap 'on_signal 129' HUP
 
+export PATH="$PATH:${CARGO_HOME:-$HOME/.cargo}/bin"
 echo "nightly: logs in $logdir" >&2
 scripts/stage.sh -l "$logdir" nightly >"$logdir/stage.out" 2>"$logdir/stage.err" &
 stage_pid=$!
