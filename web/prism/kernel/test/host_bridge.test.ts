@@ -16,7 +16,7 @@ import { may } from "../src/allow.ts";
 import { GUARD_MS } from "../src/cards.ts";
 import { LIMITS, type ToHost, fault, faults, isWithinAPick, readToHost } from "../src/wire/port.ts";
 import { bridged } from "./bridged.ts";
-import { type FakeElement, type Json, settle } from "./fakes.ts";
+import { type FakeElement, type Json, settle, until } from "./fakes.ts";
 
 const vector: Json = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/host_bridge.json", import.meta.url), "utf8"));
 const enveloped = (msg: unknown, epoch = 1) => ({ epoch, msg });
@@ -141,7 +141,7 @@ test("what a request comes to is said under its number, with the bytes that are 
       assert.deepEqual(document.body.querySelectorAll("input"), []);
     } else answers(!ok.cancelled);
     // A picked file's bytes are read, and an asset's are hashed.
-    for (let tries = 0; tries < 200 && said.length === 0; tries++) await settle();
+    await until(() => said.length > 0);
     const spelled = structuredClone(said[0]) as Json;
     const bytes: ArrayBuffer[] = [];
     const written = (held: Json) => (bytes.push(held.bytes), (held.bytes = { $base64: Buffer.from(held.bytes).toString("base64") }));

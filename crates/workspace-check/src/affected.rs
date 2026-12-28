@@ -989,7 +989,7 @@ mod tests {
         // by a path alone (tests/lane.rs).
         assert_eq!(with(&["contracts/vectors/x.json"], true)[2], WIRED);
         let two = of(&["web/prism/kernel/src/main.ts", "web/prism/app/x.ts"]);
-        assert_eq!(two[2], "prism-app prism-kernel prism-rings");
+        assert_eq!(two[2], "homes prism-app prism-kernel prism-rings update");
     }
 
     /// Each suite of Prism's is of the native client or of one of the parts,

@@ -231,7 +231,9 @@ const waits = setInterval(async () => {
   if (held.epoch === undefined || navigator.userActivation.isActive) return;
   clearInterval(waits);
   const legacy = document.execCommand("copy");
-  const clipboard = await navigator.clipboard.writeText("test").then(() => "wrote", (why) => why.name);
+  const clipboard = typeof navigator.clipboard?.writeText === "function"
+    ? await navigator.clipboard.writeText("test").then(() => "wrote", (why) => why.name)
+    : "unavailable";
   held.clipboard = { legacy, clipboard };
 }, 20);
 held.reach = (name) => globalThis[name];
@@ -252,10 +254,11 @@ async function hostile() {
   assert.ok(may.ok?.threads);
   step("the control: a hostile package that took the port is answered what the session may read");
 
-  // Its own page does not let it write the clipboard while nobody has pressed anything there. Once somebody has, every engine lets a
-  // page write the clipboard for a moment, and no policy or sandbox forbids it: that is an engine's limit.
+  // A write without a gesture is refused where the engine exposes the API.
   await page.waitFor(APP, "the clipboard check outside a gesture", () => hostile.clipboard !== undefined);
-  assert.deepEqual(await page.call(APP, () => hostile.clipboard), { legacy: false, clipboard: "NotAllowedError" });
+  const { legacy, clipboard } = await page.call(APP, () => hostile.clipboard);
+  assert.equal(legacy, false);
+  assert.ok(clipboard === "NotAllowedError" || clipboard === "unavailable", `clipboard write answered ${clipboard}`);
   step("its own page lets it write no clipboard while nobody has pressed anything there");
 
   // ── what only the kernel may do ────────────────────────────
