@@ -32,8 +32,6 @@ mod entropy;
 mod events;
 mod flow;
 mod follow;
-mod frame_requests;
-mod frames;
 mod gate;
 mod grants;
 mod handlers;
@@ -86,9 +84,6 @@ pub use events::{
 };
 pub use flow::{Clearance, Cleared, Flow, Said};
 pub use follow::{Bringing, Followed, Following, Unfollowed};
-use frame_requests::FrameCalls;
-pub use frame_requests::Requested;
-pub use frames::{FRAMES, FrameBinding, FrameContext, Frames, NewFrame};
 pub use gate::{
     Admitted, Answered, CallKey, Caller, CameBy, Ends, Execution, Gate, Grant,
     IDEMPOTENCY_RETENTION_MS, Outcome, PersonCaller, RawCall, RawSubject, Repeat, RunClaim,
@@ -100,8 +95,8 @@ pub use people::{
     ATHANOR_MADE, AthanorMade, Challenge, Freshness, NewSession, People, SessionToken, SignInAnswer,
 };
 pub use ports::{
-    ACCOUNT_UNKNOWN, Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts,
-    Handlers, Logged, Place, Ports, Subscribe, ToolFacts, ToolProxy,
+    ACCOUNT_UNKNOWN, Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, Handlers,
+    Logged, Place, Ports, Subscribe, ToolFacts, ToolProxy,
 };
 pub use prima::GateRejection;
 pub use prima::flow::Widening;
@@ -127,7 +122,6 @@ pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::SanctumTable
         SEAT_CHANGED,
     ])
     .consuming(&[
-        <frame_requests::FrameCalls as arca::Consumer>::SPEC,
         <purge::Purge as arca::Consumer>::SPEC,
         <consumers::EntryChanges as arca::Consumer>::SPEC,
         <consumers::EndedWork as arca::Consumer>::SPEC,
@@ -332,10 +326,6 @@ impl Sanctum {
         Flow::new(self.core.clone())
     }
 
-    pub fn frames(&self) -> Frames {
-        Frames::new(self.core.clone())
-    }
-
     /// Gives the home a setup token in the place of any it had, and answers
     /// it, once (`Foundation::mint_setup_token`).
     #[cfg(any(test, feature = "testkit"))]
@@ -436,15 +426,11 @@ impl Sanctum {
         follow::owes(&self.core).await
     }
 
-    /// Starts Sanctum's own consumer of the records it is owed, and takes up
-    /// the calls of approved frame requests that the last opening left. What
+    /// Starts Sanctum's own consumers of the records they are owed. What
     /// nobody reads any more is looked for, and so is what the directory says
     /// of the accounts that are here. A card, a code and a session each end at
     /// their time when they are next looked at.
     pub fn start(&self) {
-        let calls = FrameCalls::of(self);
-        calls.take_up();
-        self.consumes(calls);
         self.consumes(purge::Purge {
             core: self.core.clone(),
         });

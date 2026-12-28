@@ -195,6 +195,7 @@ enum Errands {
     /// typed there.
     Intake(u64),
     Put(u64),
+    SettleDevice(u64),
     /// A call its person signed for, once its page has closed.
     Signed,
 }
@@ -921,6 +922,10 @@ impl Homes {
                     self.not_stored(page, refusal, now, acts);
                 }
             }
+            Errands::SettleDevice(page) => match answer {
+                Ok(_) => self.stored(page, FormEnd::Done, now, acts),
+                Err(why) => self.not_stored(page, why, now, acts),
+            },
             Errands::Signed => {}
         }
     }
@@ -1062,6 +1067,22 @@ impl Homes {
             (Submit::Homes(HomesAct::Remove { home }), _) => {
                 self.close_page(number, now, acts);
                 acts.extend(self.remove(&home, now));
+            }
+            (Submit::Security(SecurityAct::SettleDevice { id, verdict }), Some(home)) => {
+                let put = self.fresh(&object([
+                    ("device", id.as_str().into()),
+                    ("verdict", verdict.catalog_verdict().into()),
+                ]));
+                self.run(
+                    &home,
+                    Errands::SettleDevice(number),
+                    ("pairing.settle", put),
+                    now,
+                    acts,
+                );
+            }
+            (Submit::Security(SecurityAct::SettleDevice { .. }), None) => {
+                self.not_stored(number, Fault::EpochOver.rejection(), now, acts);
             }
             (Submit::Security(SecurityAct::SignOut), _) => {
                 self.close_page(number, now, acts);

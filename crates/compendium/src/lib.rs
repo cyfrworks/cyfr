@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What a reagent or a tincture is, which versions an athanor holds, how
-//! each was made, and what a tincture's frame may do.
+//! What an entry is, which versions an athanor holds and how each was made.
 //!
 //! Compendium parses what strangers wrote and runs none of it. It opens no
 //! connection and holds no credential: a registry is asked through
@@ -20,9 +19,7 @@ mod bundle;
 mod component;
 mod entries;
 mod events;
-mod frames;
 mod handlers;
-mod layout;
 mod manifest;
 #[expect(
     clippy::large_enum_variant,
@@ -31,30 +28,24 @@ mod manifest;
 #[path = "gen.rs"]
 pub mod ops;
 pub mod ports;
-mod prefs;
 mod purge;
 mod registry;
 mod rows;
 mod seed;
 mod shape;
 mod sources;
-mod state;
 mod tables;
 #[cfg(feature = "testkit")]
 pub mod testkit;
-pub mod tincture;
 mod version;
-mod watch;
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{BlobRef, Blobs, Charge, Quota, StagedBlob, Store};
 use prima::task::BoxFuture;
 use prima::{AthanorId, EntryRef, Refusal, RunId, ScopeId};
 use sanctum::Sanctum;
-
-use ports::OwnThreads;
 
 pub use activation::Follows;
 pub use asking::Acted;
@@ -65,26 +56,18 @@ pub use builds::{
 pub use entries::{Activation, Entries, EntryView, Forked, Runnable};
 pub use events::{
     BUILD_ENDED, BuildEnded, ENTRY_ACTIVATED, ENTRY_PUBLISHED, ENTRY_REMOVED, EntryActivated,
-    EntryRemoved, FRAME_SENT, FRAME_STATE, FrameSent, LAYOUT,
+    EntryRemoved,
 };
-pub use frames::{
-    Binding, FrameFile, Frames, Kept, OwnRead, PageCopy, PageSet, PageWriter, SeatedRead, SetsPage,
-    StagedPage, StateWrite, Writer,
-};
-pub use layout::Layout;
-pub use manifest::{Canvas, MANIFEST, MAX_MANIFEST_BYTES, Manifest, Need, Page, Storage, Window};
-pub use prefs::Schema;
+pub use manifest::{MANIFEST, MAX_MANIFEST_BYTES, Manifest, Need, Storage};
 pub use registry::{Published, Pulled, Registries, Unpublished};
 pub use seed::{Filling, SHIPPED, Seed, Shipped};
 pub use sources::{SourceWritten, Sources};
-pub use state::StateKey;
-pub use tincture::rules::{Ask, FramePolicy, SdkScript, content_type};
 pub use version::{Embedded, Origin, Provenance, VersionId};
 
 /// Compendium's tables, the records its commits owe and its own consumers,
 /// for `Store::open`.
 pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::CompendiumTables>()
-    .emitting(&[ENTRY_ACTIVATED, ENTRY_REMOVED, BUILD_ENDED, FRAME_SENT])
+    .emitting(&[ENTRY_ACTIVATED, ENTRY_REMOVED, BUILD_ENDED])
     .consuming(&[
         <seed::Fill as arca::Consumer>::SPEC,
         <purge::Purge as arca::Consumer>::SPEC,
@@ -103,8 +86,6 @@ pub(crate) struct Core {
     /// What every athanor is filled with as it is made, and follows after.
     shipped: Vec<Shipped>,
     names: Arc<dyn registry::Names>,
-    /// Who keeps people's own threads.
-    threads: OnceLock<Arc<dyn OwnThreads>>,
     /// The builds this opening is at work on.
     building: Mutex<BTreeSet<RunId>>,
     /// The entries a test lists, in place of the athanor's own rows.
@@ -191,7 +172,6 @@ impl Compendium {
             blobs,
             shipped,
             names: Arc::new(registry::SystemNames),
-            threads: OnceLock::new(),
             building: Mutex::default(),
             #[cfg(feature = "testkit")]
             listed: None,
@@ -202,14 +182,6 @@ impl Compendium {
         Self {
             core: Arc::new(core),
         }
-    }
-
-    /// The same, with `threads` saying which threads people have of their
-    /// own. Without it a frame is opened on none of them.
-    #[must_use]
-    pub fn drawing(self, threads: Arc<dyn OwnThreads>) -> Self {
-        self.core.threads.get_or_init(|| threads);
-        self
     }
 
     pub fn entries(&self) -> Entries {
@@ -223,10 +195,6 @@ impl Compendium {
     /// The source trees a person edits, which a build order is of.
     pub fn sources(&self) -> Sources {
         Sources::new(self.core.clone())
-    }
-
-    pub fn frames(&self) -> Frames {
-        Frames::new(self.core.clone())
     }
 
     pub fn registries(&self) -> Registries {

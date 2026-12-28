@@ -19,18 +19,12 @@ To the person it is a reagent. The first time you name one to them, say what it 
 5. Run it: `run.start`. What it needs that the person has not allowed (a key, a host) it asks them for on their screen as it runs
 6. If there is none: build one by the `cyfr:builder` scroll: write it, build it and prove it with a real run
 
-### What There Is
+### Reagent References
 
-The first time you name an entry to the person, say what it is in this sentence: "An entry is a reagent or a tincture." The first time you show them a reference: "An entry's name begins with its kind: r: for a reagent, t: for a tincture." The two kinds:
+A reagent reference starts with `r:` and names its publisher and the reagent.
 
-- **reagent** (`r:`) — a program that runs in a sealed sandbox and exports typed functions: an API connector, a model, a data transform, a step that calls other reagents. Use one when the task needs to call an external service, process data, or chain several steps.
-- **tincture** (`t:`) — a page in its own sealed frame (HTML, JavaScript, CSS). Use one when the person wants a dashboard, viewer, game, or visualization; it is the `cyfr:artisan` scroll's.
-
-### Reference Format
-
-A reference is `kind:publisher.name`, or `kind:publisher.name:version`, the kind one letter:
-- Without a version, `r:example.airtable`: the version the person has active. Run by this one
-- At a version, `r:example.airtable:0.1.0`: what `entry.activate` chooses and a manifest's dependencies name
+- Without a version, `r:example.airtable` names the active version.
+- With a version, `r:example.airtable:0.1.0` names the version that `entry.activate` chooses or a manifest names as a dependency.
 
 ### Worked Example: "check my Airtable data"
 

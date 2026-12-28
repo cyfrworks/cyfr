@@ -17,7 +17,6 @@ use prima::{AthanorId, Class, PersonId, Reason, Refusal, Revision, SharedThreadI
 use crate::Core;
 use crate::entropy;
 use crate::events::{self, SeatChanged};
-use crate::frames::{self, FRAMES};
 use crate::gate::{CallKey, NOWHERE};
 use crate::live::{Live, whose};
 use crate::ops::shared_thread::{Person, Sitting, SittingKind};
@@ -499,8 +498,8 @@ fn give(
     Ok(())
 }
 
-/// Takes `person`'s seat in `row`'s thread away, with the frames they have
-/// there and the streams they read it by. The last seat closes the thread.
+/// Takes `person`'s seat in `row`'s thread away, with the streams they read
+/// it by. The last seat closes the thread.
 fn take(
     core: &Core,
     tx: &WriteTx<'_>,
@@ -509,8 +508,6 @@ fn take(
 ) -> Result<Unseated, Refusal> {
     let rows = core.rows_mut(tx);
     rows.drop_seat(row.id, person)?;
-    frames::end_of_seat(&rows, row.id, person)?;
-    rows.signal(FRAMES);
     core.rights.end_seat(tx, person, row.id);
     row.rev += 1;
     let open = !rows.seats(row.id)?.is_empty();

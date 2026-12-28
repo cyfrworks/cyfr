@@ -13,7 +13,6 @@ operations:
     scope: athanor
     fresh: pairing_readmission
     kernel_only: true
-    requestable: false
     replay: keyed
     reduces_authority: false
     recorded: true
@@ -44,7 +43,6 @@ operations:
     scope: athanor
     fresh: pairing_revocation
     kernel_only: false
-    requestable: false
     replay: keyed
     reduces_authority: true
     recorded: true
@@ -78,7 +76,6 @@ operations:
     caller: person
     scope: athanor
     kernel_only: true
-    requestable: false
     replay: keyed
     reduces_authority: by_arguments
     recorded: true
@@ -114,7 +111,6 @@ operations:
     caller: person
     scope: athanor
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: false
     recorded: false

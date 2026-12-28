@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{Lane, ScopedRead, Store};
 use compendium::Compendium;
+use compendium::testkit::FakeBuilds;
 use prima::json::Value;
 use prima::{Class, EntryRef, PersonId, Reason, Refusal, RunId, ScopeId, ScopeSet};
 use sanctum::testing::{NoQuota, numbered};
@@ -29,6 +30,10 @@ use crate::{EgressPolicy, LocusClient, LocusEndpoint, Opus, PackMount, PackSourc
 pub use host::{Papers, Tools, held_to, starts, with_places};
 pub use locus::{FakeLocus, Guest};
 pub use outside::Outside;
+
+/// The domains a home is opened with for `Scripted::alone`, above Sanctum's
+/// and in order: Opus's own, and the one below it that its tables name.
+pub const DOMAINS: [arca::DomainSpec; 2] = [compendium::DOMAIN, crate::DOMAIN];
 
 /// A run a test's Opus was asked to start.
 #[derive(Debug, Clone, PartialEq)]
@@ -168,6 +173,14 @@ impl Scripted {
             run.ok_or(Repeat::<RunStart>::unanswerable())
         });
         found.await
+    }
+
+    /// The same for the tests of a crate that is to know nothing of entries:
+    /// no athanor holds any.
+    pub fn alone(&self, sanctum: Arc<Sanctum>) -> Opus {
+        let (builds, quota) = (Arc::new(FakeBuilds::default()), Arc::new(NoQuota));
+        let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
+        self.opus(sanctum, Arc::new(compendium))
     }
 
     /// An Opus whose runs go so.

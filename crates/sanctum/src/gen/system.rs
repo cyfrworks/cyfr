@@ -54,7 +54,6 @@ pub mod system {
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: true,
             door: ::prima::op::Door::Sync,
-            requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
@@ -115,7 +114,6 @@ pub mod system {
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: true,
             door: ::prima::op::Door::Sync,
-            requestable: false,
             fresh: Some(::prima::op::Fresh::QuestionAlwaysAny),
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
@@ -182,7 +180,6 @@ pub mod system {
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: true,
             door: ::prima::op::Door::Sync,
-            requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
@@ -243,7 +240,6 @@ pub mod system {
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: true,
             door: ::prima::op::Door::Sync,
-            requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
@@ -307,7 +303,6 @@ pub mod system {
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: true,
             door: ::prima::op::Door::Sync,
-            requestable: false,
             fresh: Some(::prima::op::Fresh::RestoreReenable),
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
@@ -386,7 +381,6 @@ pub mod system {
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: true,
             door: ::prima::op::Door::Sync,
-            requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::ByCard,
@@ -541,8 +535,6 @@ pub mod system {
         Line,
         #[serde(rename = "ask")]
         Ask,
-        #[serde(rename = "frame_request")]
-        FrameRequest,
         #[serde(rename = "fresh_confirmation")]
         FreshConfirmation,
         #[serde(rename = "restore_checklist")]
@@ -604,12 +596,6 @@ pub mod system {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Card {
-        #[serde(
-            default,
-            deserialize_with = "::prima::op::present",
-            skip_serializing_if = "Option::is_none"
-        )]
-        pub app: Option<String>,
         pub card: ::prima::CardId,
         #[serde(
             default,
@@ -631,12 +617,6 @@ pub mod system {
             skip_serializing_if = "Option::is_none"
         )]
         pub link: Option<String>,
-        #[serde(
-            default,
-            deserialize_with = "::prima::op::present",
-            skip_serializing_if = "Option::is_none"
-        )]
-        pub operation: Option<String>,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",
@@ -674,9 +654,6 @@ pub mod system {
     }
     impl ::prima::op::Bounded for Card {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            if let Some(value) = &self.app {
-                ::prima::op::check_text("app", value, 1, 200)?;
-            }
             ::prima::op::check_written("card", &self.card, 41, 41)?;
             if let Some(value) = &self.deadline {
                 ::prima::op::check_integer(
@@ -692,9 +669,6 @@ pub mod system {
             }
             if let Some(value) = &self.link {
                 ::prima::op::check_text("link", value, 1, 512)?;
-            }
-            if let Some(value) = &self.operation {
-                ::prima::op::check_text("operation", value, 3, 64)?;
             }
             if let Some(value) = &self.payload {
                 ::prima::op::check_text("payload", value, 1, 4096)?;
@@ -712,7 +686,7 @@ pub mod system {
                 ::prima::op::check_text("signing", value, 1, 16384)?;
             }
             ::prima::op::check_text("title", &self.title, 1, 300)?;
-            ::prima::op::check_len("verdicts", self.verdicts.len(), 0, 7)?;
+            ::prima::op::check_len("verdicts", self.verdicts.len(), 0, 6)?;
             Ok(())
         }
     }
@@ -753,8 +727,6 @@ pub mod system {
         AllowOnce,
         #[serde(rename = "allow_always")]
         AllowAlways,
-        #[serde(rename = "approve")]
-        Approve,
         #[serde(rename = "cancel")]
         Cancel,
         #[serde(rename = "sign")]

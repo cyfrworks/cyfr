@@ -170,7 +170,6 @@ enum Happens {
     Forgets { stream: String, gone: u64 },
     Revokes(String),
     Ends(Ending),
-    Tells(Vec<String>),
 }
 
 /// Who asks for the socket, where it is no session.
@@ -216,10 +215,6 @@ fn kernels(frame: &FromKernel) -> (&'static str, Value) {
             });
             ("call", said)
         }
-        FromKernel::Frame(it) => {
-            let said = json!({ "frame_id": it.frame_id, "msg": it.msg.get() });
-            ("frame", said)
-        }
         FromKernel::Pong(_) => ("pong", json!({})),
     }
 }
@@ -244,10 +239,6 @@ fn homes(frame: &FromHome) -> (&'static str, Value) {
             let ok = it.ok.as_ref().map(|ok| ok.get());
             let said = json!({ "id": it.id, "ok": ok, "refusal": it.refusal });
             ("ret", said)
-        }
-        FromHome::Frame(it) => {
-            let said = json!({ "frame_id": it.frame_id, "msg": it.msg.get() });
-            ("frame", said)
         }
         FromHome::Revoke(it) => ("revoke", json!({ "reason": it.reason })),
         FromHome::Ping(_) => ("ping", json!({})),
@@ -361,14 +352,9 @@ fn a_frame_with_that_one_thing_mended_is_read() {
         let case = vectors.home_refused.iter().find(|case| case.why == why);
         serde_json::from_str::<Value>(&case.unwrap().frame).unwrap()
     };
-    for (why, member) in [
-        ("an item that holds nothing", "data"),
-        ("a frame's message that is none", "msg"),
-    ] {
-        let mut frame = missing(why);
-        frame[member] = Value::Null;
-        assert!(FromHome::read(&frame.to_string()).is_some(), "{why}");
-    }
+    let mut frame = missing("an item that holds nothing");
+    frame["data"] = Value::Null;
+    assert!(FromHome::read(&frame.to_string()).is_some());
 }
 
 #[test]
@@ -528,7 +514,6 @@ fn every_exchange_is_what_a_home_says() {
                         Happens::Ends(Ending::Ended) => home.ends(Over::Ended),
                         Happens::Ends(Ending::Expired) => home.ends(Over::Expired),
                         Happens::Ends(Ending::Closing) => home.ends(Over::Closing),
-                        Happens::Tells(hears) => home.tells_frames(hears.clone()),
                     }
                     left = all(&mut session);
                 }
@@ -538,7 +523,7 @@ fn every_exchange_is_what_a_home_says() {
     }
     // What no exchange shows is only what takes a bound's worth of frames.
     assert_eq!(closed, BTreeSet::from([1000, 1001, 1002]));
-    assert!(vectors.exchanges.len() >= 29 && happened >= 14);
+    assert!(vectors.exchanges.len() >= 27 && happened >= 14);
 }
 
 /// The two closings that take more frames than an exchange would show.

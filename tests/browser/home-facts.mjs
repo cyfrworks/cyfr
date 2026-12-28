@@ -19,14 +19,18 @@ import { BROWSERS, SESSION_COOKIE, crossedCookies, homeOf, launchBrowser, readHo
 const WITHIN = 20_000;
 const held = JSON.parse(readFileSync(process.argv[2], "utf8"));
 const { homes, routed } = readHomes();
-const proxy = await startProxy({ homes, routed });
-
 /** `home`'s page as `context` is shown it, once it is one of the two it may be: `"application"` or `"sign-in"`. */
 async function shows(context, home) {
   const page = await context.newPage();
   page.setDefaultTimeout(WITHIN);
-  await page.goto(`${home.origin}/`);
-  const [application, button] = [page.locator("iframe.app"), page.getByRole("button", { name: "Sign in", exact: true })];
+  const open = () => page.goto(`${home.origin}/`);
+  try {
+    await open();
+  } catch (error) {
+    if (!error.message.includes("net::ERR_NETWORK_CHANGED")) throw error;
+    await open();
+  }
+  const [application, button] = [page.locator("iframe[src^='/_app/']"), page.getByRole("button", { name: "Sign in", exact: true })];
   await application.or(button).first().waitFor({ state: "visible" });
   const is = (await application.count()) > 0 ? "application" : "sign-in";
   assert.notEqual(is === "application", await button.isVisible(), "it is one of the two");
@@ -36,8 +40,10 @@ async function shows(context, home) {
 }
 
 async function meets(name) {
-  const browser = await launchBrowser(name, proxy);
+  const proxy = await startProxy({ homes, routed });
+  let browser;
   try {
+    browser = await launchBrowser(name, proxy);
     for (const home of homes) {
       const nobody = await browser.newContext();
       assert.equal(await shows(nobody, home), "sign-in", `${home.host} opens to nobody`);
@@ -59,9 +65,14 @@ async function meets(name) {
     for (const { host, cookies } of proxy.seen.slice(mark)) {
       for (const [, value] of cookies ?? []) assert.ok(held[host]?.includes(value), `a cookie of another home went to ${host}`);
     }
+    assert.deepEqual(crossedCookies(proxy.seen), [], "a cookie one home set went to another");
     return browser.version();
   } finally {
-    await browser.close();
+    try {
+      await browser?.close();
+    } finally {
+      proxy.close();
+    }
   }
 }
 
@@ -71,5 +82,4 @@ BROWSERS.forEach((name, at) => {
   const { status, value, reason } = met[at];
   console.log(status === "fulfilled" ? `${name} ${value}: let in by each home's own cookie, and by no other` : `${name}: ${reason.stack}`);
 });
-assert.deepEqual(crossedCookies(proxy.seen), [], "a cookie one home set went to another");
 process.exit(met.some(({ status }) => status !== "fulfilled") ? 1 : 0);

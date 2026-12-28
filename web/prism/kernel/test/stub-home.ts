@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// A stub home for Prism's tests and its development loop: the routes a home
-// serves the three rings by, with their headers, `/sync` with a scripted
+// A stub home for Prism's tests and its development loop: the kernel and
+// the application's routes and headers, `/sync` with a scripted
 // roster behind it, and the account's sign page on an origin of its own.
 // It holds a teller's intake key, so a secret the kernel seals is opened
 // here under the binding the call's own arguments spell, as a home's teller
@@ -26,8 +26,6 @@ type Json = Record<string, any>;
 export interface Options {
   /** Where `node build.mjs` wrote Prism. */
   dist: string;
-  /** The tincture's files: the seed's, as shipped. */
-  tincture: string;
   /** Every socket is a signed-in session's, whatever it carries. */
   signedIn?: boolean;
   port?: number;
@@ -47,8 +45,10 @@ export interface StubHome {
   opened: Opened[];
   /** Every text frame a kernel sent over `/sync`, in order. */
   heard: string[];
-  /** What each frame that is opened from here on is told as a canvas, where it is one. */
-  set canvas(told: Json | undefined);
+  /** The canvas page returned for today's thread. */
+  set canvas(page: Json | undefined);
+  /** Keeps fixture bytes and returns their blob name for the canvas page's assets. */
+  storeAsset(bytes: Uint8Array): string;
   /** Every request under `/probe/` that reached the home or the account's pages: its address, whether a session's cookie came with it, and the status it was answered. */
   probes: { url: string; cookie: boolean; status?: number }[];
   /** Has something happen in a thread, today's where none is named: said by whomever, a card placed, a turn. */
@@ -66,22 +66,15 @@ export interface StubHome {
 
 const HOME = "abcdefghijklmnop";
 const ATHANOR = "ath_01a09fee-045b-770b-b745-a62792bb8798";
-const ENTRY = "t:local.weather-lookup:0.5.0";
 const KID = "k1";
 const TYPES: Record<string, string> = {
   html: "text/html; charset=utf-8",
   js: "text/javascript; charset=utf-8",
   css: "text/css; charset=utf-8",
   json: "application/json",
+  wasm: "application/wasm",
 };
-
-// What wttr.in answers for a place, as far as the tincture reads it.
-const FORECAST = {
-  current_condition: [
-    { temp_C: "18", temp_F: "64", FeelsLikeC: "17", FeelsLikeF: "63", humidity: "60", windspeedKmph: "12", weatherDesc: [{ value: "Partly cloudy" }] },
-  ],
-  nearest_area: [{ areaName: [{ value: "Paris" }], country: [{ value: "France" }] }],
-};
+const ASSET_PIECE_BYTES = 131_072;
 
 function id(prefix: string): string {
   const bytes = randomBytes(16);
@@ -204,11 +197,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
   // The home's own state, which outlasts a socket and a page.
   const cards = new Map<string, Json>();
   const journals = new Map<string, { seq: number; data: Json }[]>();
-  const layout: { document: Json; revision: number } = { document: { version: 4, daily: "t:local.canvas", workspace: "t:local.canvas", postures: {} }, revision: 0 };
   const settled = new Map<string, (verdict: string) => void>();
   const confirmations = new Map<string, { op: string; args: string; idem: string; challenge: string; signed: boolean }>();
-  // Frames are the session's, and outlast a socket.
-  const frames = new Set<string>();
   /** The credentials it holds, as it lists them. */
   const entries = new Map<string, Json>();
   const used = new Set<string>();
@@ -217,6 +207,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
   /** The shared threads begun here, as `shared_thread.list` has them. */
   const sharedThreads: Json[] = [];
   let canvas: Json | undefined;
+  const assets = new Map<string, Buffer>();
+  let screen = 0;
   /** What each message carries, by its id. */
   const attached = new Map<string, Json[]>();
   /** The person's own threads, today's first. */
@@ -248,6 +240,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
     cards.set(card.card, card);
     publish("system.cards", ++cardSeq, card);
   }
+
+  const knows = (of: unknown) => threads.some(({ id }) => id === of) || sharedThreads.some(({ thread }) => thread === of);
 
   const journalOf = (of: string) => journals.get(of) ?? (journals.set(of, []), journals.get(of)!);
 
@@ -434,11 +428,6 @@ export async function stubHome(options: Options): Promise<StubHome> {
         return { ok: { threads: { threads: sharedThreads, more: false } } };
       case "shared_thread.update":
         return { ok: { updated: { thread: args.thread } } };
-      case "layout.put":
-        if (args.at !== layout.revision) return { ok: { changed: { ...layout } } };
-        Object.assign(layout, { document: args.document, revision: layout.revision + 1 });
-        publish("layout.changes", layout.revision, { ...layout });
-        return { ok: { written: { revision: layout.revision } } };
       case "thread.stop": {
         if (!turn) return { ok: { idle: {} } };
         const stopped = turn;
@@ -447,13 +436,9 @@ export async function stubHome(options: Options): Promise<StubHome> {
         say({ turn: { id: stopped.id, state: "stopped" } }, args.thread);
         return { ok: { stopped: { turn: stopped.id } } };
       }
-      case "frame.open": {
-        if (args.thread) return { refusal: refusal("unavailable", "no_canvas", "This CYFR draws no thread yet.", "handler") };
-        if (!ENTRY.startsWith(args.entry)) return { refusal: refusal("not_found", "no_such_entry", "There is no such tincture.", "handler") };
-        const frame = id("frm");
-        frames.add(frame);
-        return { ok: { opened: { frame, entry: ENTRY, path: `/_t/${frame}/index.html`, title: "Weather Lookup", ...(canvas ? { canvas } : {}) } } };
-      }
+      case "canvas.read":
+        if (!knows(args.thread)) return { refusal: refusal("not_found", "not_found", "There is nothing here.", "handler") };
+        return { ok: { canvas: (args.thread === thread ? canvas : undefined) ?? { revision: 0, nodes: [], assets: [] } } };
       default: {
         const ok = reads(op, args);
         return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "There is no such operation here.", "known") };
@@ -481,27 +466,6 @@ export async function stubHome(options: Options): Promise<StubHome> {
     say({ turn: { id: mine.id, state: "answered" } }, of);
   }
 
-  /** A frame's own message, judged by what its tincture declares. */
-  async function fromFrame(socket: Socket, frameId: string, msg: Json): Promise<void> {
-    if (!frames.has(frameId)) return;
-    if (msg.t === "close") return void frames.delete(frameId);
-    const reply = (rest: Json) => socket.send({ t: "frame", frame_id: frameId, msg: { t: "result", id: msg.id, ...rest } });
-    if (msg.t !== "invoke") return;
-    const declared: string[] = JSON.parse(await readFile(`${options.tincture}/cyfr-manifest.json`, "utf8")).dependencies.static;
-    if (!declared.includes(msg.ref)) {
-      return reply({ refusal: refusal("forbidden", "undeclared", "This tincture does not name that reagent.", "may") });
-    }
-    const url = new URL(String(msg.args.url));
-    const { verdict } = line(`Let Weather Lookup reach ${url.host}?`, "A tincture asks to fetch a page.", [
-      fact("Address", url.href, true),
-      fact("Asked by", ENTRY),
-    ]);
-    if ((await verdict) === "deny") return reply({ refusal: refusal("forbidden", "denied", "You said no to that.", "handler") });
-    socket.send({ t: "frame", frame_id: frameId, msg: { t: "event", id: msg.id, event: { type: "execution.started" } } });
-    const page = Buffer.from(JSON.stringify(FORECAST)).toString("base64");
-    reply({ ok: { ok: { status: 200, headers: [], body: page, truncated: false } } });
-  }
-
   // ── /sync ──────────────────────────────────────────────────
 
   function sync(socket: Socket, session: string | undefined): void {
@@ -526,14 +490,17 @@ export async function stubHome(options: Options): Promise<StubHome> {
           if (frame.stream === "system.cards") {
             readings.add(reading);
             for (const card of cards.values()) if (card.state === "open") deliver(reading, ++cardSeq, card);
-          } else if (frame.stream === "thread.events" || frame.stream === "layout.changes") {
-            const of: string | undefined = frame.args.thread;
+          } else if (["thread.events", "canvas.changes", "canvas.presence"].includes(frame.stream) && knows(frame.args.thread)) {
+            const of: string = frame.args.thread;
             reading.of = of;
             reading.credit = frame.credit ?? 0;
             readings.add(reading);
-            // Without a cursor, from the first that is kept.
-            const held = of === undefined ? [{ seq: layout.revision, data: { ...layout } }] : journalOf(of);
-            for (const { seq, data } of held) if (frame.cursor === undefined || seq > Number(frame.cursor)) deliver(reading, seq, data);
+            if (frame.stream === "thread.events") {
+              // Without a cursor, from the first that is kept.
+              for (const { seq, data } of journalOf(of)) if (frame.cursor === undefined || seq > Number(frame.cursor)) deliver(reading, seq, data);
+            } else if (frame.stream === "canvas.presence") {
+              deliver(reading, 1, { you: ++screen, done: true, here: [], left: [] });
+            }
           } else {
             socket.send({ t: "end", id: frame.id, reason: "refused" });
           }
@@ -552,8 +519,6 @@ export async function stubHome(options: Options): Promise<StubHome> {
           return;
         case "call":
           return void call(frame).then((outcome) => socket.send({ t: "ret", id: frame.id, ...outcome }));
-        case "frame":
-          return void fromFrame(socket, frame.frame_id, frame.msg);
       }
     };
   }
@@ -561,18 +526,16 @@ export async function stubHome(options: Options): Promise<StubHome> {
   function upgrade(request: IncomingMessage, stream: Duplex): void {
     probed(request, origin);
     const key = request.headers["sec-websocket-key"];
-    const cookie = /(?:^|; )cyfr_session=([^;]+)/.exec(request.headers.cookie ?? "")?.[1] ?? "";
     const here = request.headers.origin === origin || own !== undefined;
     if (new URL(request.url ?? "/", origin).pathname !== "/sync" || !key || !here) return void stream.destroy();
     const accept = createHash("sha1").update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
     stream.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
-    sync(new Socket(stream), own ?? sessions.get(cookie));
+    sync(new Socket(stream), sessionOf(request));
   }
 
   /** Every session is over. */
   function ended(): void {
     sessions.clear();
-    frames.clear();
     for (const socket of sockets) {
       socket.send({ t: "revoke", reason: "ended" });
       socket.close();
@@ -582,6 +545,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
   // ── routes ─────────────────────────────────────────────────
 
   const shared = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" };
+  const sessionOf = (request: IncomingMessage) =>
+    own ?? sessions.get(/(?:^|; )cyfr_session=([^;]+)/.exec(request.headers.cookie ?? "")?.[1] ?? "");
   const lower = "connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
   const kernelPolicy =
     "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'";
@@ -608,25 +573,15 @@ export async function stubHome(options: Options): Promise<StubHome> {
     const { pathname } = new URL(request.url ?? "/", origin);
     const framed = ["iframe", "frame"].includes(String(request.headers["sec-fetch-dest"]));
     const app = `/_app/${manifest.app.hash}/`;
-    const tincture = /^\/_t\/(frm_[0-9a-f-]{36})\/([A-Za-z0-9._-]+)$/.exec(pathname);
 
     if (request.method === "GET" && pathname.startsWith(app) && !pathname.includes("..")) {
-      const policy = `sandbox allow-scripts; default-src 'none'; script-src ${origin}${app}; style-src ${origin}${app}; font-src ${origin}${app}; img-src blob: data:; ${lower}`;
+      const policy = `sandbox allow-scripts; default-src 'none'; script-src ${origin}${app} 'wasm-unsafe-eval'; style-src ${origin}${app}; font-src ${origin}${app}; img-src blob: data:; worker-src blob:; ${lower}`;
       return file(response, `${options.dist}${pathname}`, { "content-security-policy": policy, "access-control-allow-origin": "*", "cache-control": "public, max-age=31536000, immutable" });
-    }
-    if (request.method === "GET" && tincture && frames.has(tincture[1]!)) {
-      const own = `${origin}/_t/${tincture[1]}/`;
-      const sdk = `${origin}/${manifest.sdk.script}`;
-      const policy = `sandbox allow-scripts; default-src 'none'; script-src ${own} ${sdk}; style-src ${own}; img-src ${own} data: blob:; font-src ${own}; ${lower}`;
-      const headers = { "content-security-policy": policy, "connection-allowlist": "(response-origin)", "access-control-allow-origin": "*" };
-      // The SDK runs before the page's own scripts. Nothing else of the page changes.
-      const inject = (page: string) => page.replace("<head>", `<head>\n  <script src="/${manifest.sdk.script}"></script>`);
-      return file(response, `${options.tincture}/${tincture[2]}`, headers, tincture[2] === "index.html" ? inject : undefined);
     }
     // No other route opens in a frame, before any session is read.
     if (framed) return void response.writeHead(403, shared).end();
 
-    if (request.method === "GET" && ["/", "/login", "/auth/device/complete"].includes(pathname)) {
+    if (request.method === "GET" && ["/", "/login", "/setup", "/invite", "/auth/oauth/callback"].includes(pathname)) {
       const headers = { "content-security-policy": kernelPolicy, "cross-origin-opener-policy": "same-origin", "cache-control": "no-cache" };
       return file(response, `${options.dist}/index.html`, headers, (page) => page.replace("{{account_directory}}", accounts));
     }
@@ -654,6 +609,25 @@ export async function stubHome(options: Options): Promise<StubHome> {
       if (request.headers.origin !== origin) return void response.writeHead(403, shared).end();
       response.writeHead(200, { ...shared, "content-type": TYPES.json, "set-cookie": "cyfr_session=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/" }).end('{"ended":{}}');
       return ended();
+    }
+    if (request.method === "POST" && pathname === "/api/v2/call/canvas.asset") {
+      const send = (status: number, value: Json) =>
+        void response.writeHead(status, { ...shared, "content-type": TYPES.json }).end(JSON.stringify(value));
+      if (request.headers.origin !== origin) return send(403, refusal("forbidden", "another_origin", "This request is from another origin.", "surface"));
+      if (!sessionOf(request)) return send(401, refusal("unauthenticated", "no_session", "Sign in first.", "surface"));
+      const asked = await body(request);
+      const asset = asked.thread === thread && canvas?.assets?.find((asset: Json) => asset.blob === asked.blob);
+      const bytes = asset && assets.get(asked.blob);
+      if (!bytes) return send(404, refusal("not_found", "not_found", "There is nothing here.", "handler"));
+      const from = asked.from ?? 0;
+      if (!Number.isInteger(from) || from < 0 || from >= bytes.length || from % ASSET_PIECE_BYTES !== 0) {
+        return send(400, refusal("invalid_argument", "asset_piece_unknown", "A piece begins at a multiple of 131,072 below the asset's size.", "handler"));
+      }
+      const next = from + ASSET_PIECE_BYTES;
+      return send(200, { piece: { media: asset.media, size: bytes.length, base64: bytes.subarray(from, next).toString("base64"), ...(next < bytes.length ? { next } : {}) } });
+    }
+    if (request.method === "GET" && pathname === "/auth/device/complete") {
+      return void response.writeHead(405, { ...shared, allow: "POST" }).end();
     }
     if (request.method === "POST" && pathname === "/auth/device/complete") {
       // The ticket alone in a form, from this home's own page, spent by being read.
@@ -700,8 +674,13 @@ document.getElementById("sign").onclick = () => {
     opened,
     heard,
     probes,
-    set canvas(told: Json | undefined) {
-      canvas = told;
+    set canvas(page: Json | undefined) {
+      canvas = page;
+    },
+    storeAsset(bytes) {
+      const blob = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+      assets.set(blob, Buffer.from(bytes));
+      return blob;
     },
     say: (data, of) => void say(data, of),
     raise: (card) => raise(card).verdict,

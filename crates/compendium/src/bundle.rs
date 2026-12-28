@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Files kept as one: a tincture's, a source tree's and a page's.
+//! Files kept as one: a tincture's and a source tree's.
 //!
 //! A bundle is a tar archive with one spelling: the files in the order of
 //! their paths, and nothing of who wrote them or when. So the same files are

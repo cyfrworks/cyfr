@@ -7,10 +7,8 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use serde::Deserialize;
-
 use super::sync::{
-    Call, Credit, End, Ev, Framed, FromHome, FromKernel, Hello, Ready, Ret, Revoke, Sub, VERSION,
+    Call, Credit, End, Ev, FromHome, FromKernel, Hello, Ready, Ret, Revoke, Sub, VERSION,
 };
 use super::{Caller, Made, Rejection, Seat, StubHome, not_offered, raw};
 
@@ -91,13 +89,6 @@ pub struct Session<'h> {
     is_closed: bool,
     /// Its place among the home's sockets, for as long as it is one.
     seat: Option<Seat<'h>>,
-}
-
-/// What an open tincture's frame asks.
-#[derive(Deserialize)]
-struct Asked {
-    t: String,
-    id: Option<u64>,
 }
 
 impl<'h> Session<'h> {
@@ -251,7 +242,6 @@ impl<'h> Session<'h> {
                 }
             }
             (true, Some(FromKernel::Call(call))) => self.calls(&call),
-            (true, Some(FromKernel::Frame(framed))) => self.carries(&framed),
             (true, Some(FromKernel::Pong(_))) => {}
             // Before a hello nothing else is heard, and it is said once.
             (_, Some(FromKernel::Hello(_)) | None) | (false, Some(_)) => {
@@ -344,32 +334,5 @@ impl<'h> Session<'h> {
             after,
         };
         self.streams.insert(sub.id, reading);
-    }
-
-    /// Answers what an open tincture's frame asks with what the home was
-    /// given to answer, or with a run that returned nothing. Whoever has no
-    /// session opened none.
-    fn carries(&mut self, framed: &Framed) {
-        let asked = serde_json::from_str::<Asked>(framed.msg.get()).ok();
-        let Some(Asked { id: Some(id), .. }) = asked.filter(|asked| asked.t == "invoke") else {
-            return;
-        };
-        let nothing = || vec![format!(r#"{{"t":"result","id":{id},"ok":null}}"#)];
-        let hears = if self.caller == Caller::Person {
-            self.home.frame_hears().unwrap_or_else(nothing)
-        } else {
-            let why = Rejection::new(
-                "not_found",
-                "surface",
-                "frame_not_found",
-                "There is no such frame.",
-            );
-            let why = serde_json::to_string(&why).unwrap_or_default();
-            vec![format!(r#"{{"t":"result","id":{id},"refusal":{why}}}"#)]
-        };
-        for msg in hears {
-            let framed = Framed::of(framed.frame_id.clone(), raw(&msg));
-            self.say(INTERACTIVE, &FromHome::Frame(framed));
-        }
     }
 }

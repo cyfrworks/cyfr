@@ -41,8 +41,14 @@ use tokio::time::{Instant, sleep_until, timeout};
 
 use crate::Home;
 use crate::kernel::{BUSY, NOT_OFFERED};
-use crate::router::UNREADABLE;
 use crate::socket::{self, Broken, Incoming, Reader};
+
+/// Of an answer no message of a channel's holds.
+const UNREADABLE: Refusal = Refusal::new(
+    Class::Internal,
+    Reason::new("answer_unreadable"),
+    "Something went wrong.",
+);
 
 /// How long a device that has proven nothing may take over its next step.
 const UNPROVEN_WITHIN: Duration = Duration::from_millis(PROOF_MS);

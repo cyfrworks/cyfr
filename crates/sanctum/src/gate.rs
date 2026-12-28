@@ -18,10 +18,9 @@ use prima::json;
 use prima::op::{Bounded, IdempotencyKey, Misread, Replay, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
-    Actor, AthanorId, CardId, Catalog, Class, EntryId, FrameId, GateRejection, Generation, Ingress,
-    OpDecl, OpName, Operation, PersonId, Plane, Reason, Refusal, RunId, ScopeId, ScopeSet, Seq,
-    SessionId, SharedThreadId, Stage, StandingId, Stream, StreamDecl, StreamName, ThreadRef,
-    TurnId,
+    Actor, AthanorId, CardId, Catalog, Class, EntryId, GateRejection, Generation, Ingress, OpDecl,
+    OpName, Operation, PersonId, Plane, Reason, Refusal, RunId, ScopeId, ScopeSet, Seq, SessionId,
+    SharedThreadId, Stage, StandingId, Stream, StreamDecl, StreamName, ThreadRef, TurnId,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -63,9 +62,6 @@ pub struct PersonCaller {
     pub(crate) session: Option<Session>,
     /// The device that calls over a connection of its own.
     pub(crate) device: Option<Connection>,
-    /// The frame whose message this is. Its caller is held to what that
-    /// frame may do, whatever the call says of itself.
-    pub(crate) frame: Option<FrameId>,
 }
 
 impl PersonCaller {
@@ -77,8 +73,7 @@ impl PersonCaller {
         self.ingress
     }
 
-    /// The session the call came in: what a kernel is told when it connects,
-    /// and what the frames it opens end with.
+    /// The session the call came in: what a kernel is told when it connects.
     pub fn session(&self) -> Option<&Session> {
         self.session.as_ref()
     }
@@ -86,11 +81,6 @@ impl PersonCaller {
     /// The device that calls, for one that does.
     pub fn device(&self) -> Option<&Connection> {
         self.device.as_ref()
-    }
-
-    /// The frame the caller is one of, for a frame's own message.
-    pub fn frame(&self) -> Option<FrameId> {
-        self.frame
     }
 }
 
@@ -165,12 +155,6 @@ impl Session {
     /// this.
     pub fn revoked(&self) -> &Token {
         &self.going.revoked
-    }
-
-    /// Whether it has ended, at its time or before it as far as whoever
-    /// holds it was told. Its row says so first (`Judge::stands`).
-    pub(crate) fn is_over(&self, now: WallTime) -> bool {
-        self.going.is_over(now)
     }
 }
 
@@ -369,8 +353,6 @@ pub struct RawCall {
     pub idem: Option<String>,
     /// The card whose signature the call was repeated with.
     pub confirmation: Option<CardId>,
-    /// The frame the call was made in, as the kernel says.
-    pub frame: Option<FrameId>,
 }
 
 impl RawCall {
@@ -379,7 +361,6 @@ impl RawCall {
             args,
             idem: None,
             confirmation: None,
-            frame: None,
         }
     }
 
@@ -507,10 +488,6 @@ pub(crate) struct Met {
     /// entry says is not recorded.
     pub(crate) recorded: bool,
     pub(crate) confirmation: Option<CardId>,
-    pub(crate) frame: Option<FrameId>,
-    /// What the call acts on, as its arguments name it: the argument its
-    /// declaration says is its resource. None before the arguments read.
-    pub(crate) resource: Option<String>,
     /// What the call is counted as. None for one that is not counted: a
     /// subscription, and a read that is not written down.
     pub(crate) tried: Option<Tried>,
@@ -531,7 +508,6 @@ impl Met {
         Self {
             idem: raw.idem.as_deref().and_then(IdempotencyKey::parse),
             confirmation: raw.confirmation,
-            frame: raw.frame,
             ..Self::of(caller, Named::Operation(name), &raw.args)
         }
     }
@@ -551,18 +527,9 @@ impl Met {
             once: false,
             recorded: true,
             confirmation: None,
-            frame: None,
-            resource: None,
             tried: None,
         }
     }
-}
-
-/// The text of the argument `decl` names as what a call acts on.
-fn resource(decl: &OpDecl, args: &RawValue) -> Option<String> {
-    let named = decl.resource.as_ref()?.arg;
-    let read = json::read(args.get().as_bytes()).ok()?;
-    read.get(named)?.as_text().map(str::to_owned)
 }
 
 /// What the home's rows say of a caller it let through.
@@ -1178,7 +1145,7 @@ impl Gate {
         met.once = met.idem.is_some() && O::DECL.replay != Replay::Safe;
         met.recorded = O::DECL.recorded;
         if met.recorded || met.once {
-            met.tried = Tried::call(caller, met.frame, O::DECL);
+            met.tried = Tried::call(caller, O::DECL);
         }
         let decided = self.decide::<O>(&mut met, &raw).await;
         let (args, reach, basis, actor) = self.refuse_recorded(&met, decided).await?;
@@ -1239,7 +1206,6 @@ impl Gate {
         let args = shaped(&raw.args)?;
         let reach = Reach::of(O::DECL.scope, O::thread(&args))?;
         met.reach = Some(reach);
-        met.resource = resource(O::DECL, &raw.args);
         // Every step that reads the home's rows reads one snapshot of them.
         let (core, asked, said) = (self.core.clone(), met.clone(), raw.args.clone());
         let found = self.core.store.read(move |tx| {
@@ -1532,8 +1498,7 @@ impl<O: Operation> Admitted<O> {
         self.admission.basis.found.via
     }
 
-    /// The session the call came in, for a person's who has one. A frame is
-    /// opened in it.
+    /// The session the call came in, for a person's who has one.
     pub fn session(&self) -> Option<&Session> {
         self.admission.basis.session.as_ref()
     }

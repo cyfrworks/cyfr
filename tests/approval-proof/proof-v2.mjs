@@ -50,7 +50,7 @@ try {
   const never = card.card.replace(/.$/, (last) => (Number.parseInt(last, 16) ^ 1).toString(16));
   assert.notEqual(never, card.card);
   assert.equal(await refusedFor(() => bob.answers(card, "allow_once")), await refusedFor(() => bob.answers({ ...card, card: never }, "allow_once")));
-  assert.equal(await refusedFor(() => alice.answers(card, "approve")), "verdict_not_allowed_here");
+  assert.equal(await refusedFor(() => alice.answers(card, "dismiss")), "verdict_not_allowed_here");
   assert.deepEqual(called(), []);
   step("others: nobody else here answers it, or is told that it is there, and its person answers it by what it offers alone");
 

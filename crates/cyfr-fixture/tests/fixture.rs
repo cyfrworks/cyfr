@@ -14,8 +14,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use arca::testkit::read_by_hand;
 use serde_json::{Value, json};
 
-/// The root of the checkout.
-const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 const DIRECTORY: &str = "https://dir.test";
 /// Four people's accounts there, as tests/lib/accounts.mjs makes them.
 const ACCOUNTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/accounts.json");
@@ -201,7 +199,6 @@ fn a_seeded_home_has_its_people_and_nobody_is_signed_in_to_it() {
         "vault_envelopes",
         "shares",
         "channels",
-        "frames",
     ] {
         assert_eq!(place.count(&format!("sanctum_{none}")), 0, "{none}");
     }
@@ -266,27 +263,6 @@ fn a_seeded_home_has_its_people_and_nobody_is_signed_in_to_it() {
         assert!(!is_in(key));
     }
     assert!(not_done("seed", &place.seeds(&json!({}))).contains("there is a home here already"));
-}
-
-#[test]
-fn a_seeded_tincture_is_the_one_its_person_opens() {
-    let place = Place::new();
-    place.cell(DIRECTORY);
-    let from = Path::new(ROOT).join("tests/browser/tinctures/frame-probe");
-    let entry =
-        |entry: &str| json!({ "entries": [{ "person": "alice", "entry": entry, "from": from }] });
-    let seeded = done("seed", &place.seeds(&entry("t:local.frame-probe")));
-    assert_eq!(seeded["entries"], json!(["t:local.frame-probe:1.0.0"]));
-    let athanor = seeded["people"]["alice"]["athanor"].as_str().unwrap();
-    let active = place.rows("SELECT * FROM compendium_activations");
-    assert_eq!(active.len(), 1);
-    for said in [athanor, "t:local.frame-probe", "1.0.0"] {
-        assert!(
-            active[0].iter().any(|it| it == said),
-            "{said} in {active:?}"
-        );
-    }
-    assert_eq!(place.count("sanctum_sessions"), 0);
 }
 
 #[test]

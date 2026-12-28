@@ -30,7 +30,7 @@ function declared(): { name: string; stream: boolean; kernelOnly: boolean; http:
   return names;
 }
 
-test("a lower ring may name exactly what the catalog does not keep to the kernel", () => {
+test("the application may name exactly what the catalog does not keep to the kernel", () => {
   const names = declared();
   assert.deepEqual(
     names.filter(({ kernelOnly }) => kernelOnly).map(({ name }) => name).sort(),
@@ -58,10 +58,10 @@ test("a lower ring may name exactly what the catalog does not keep to the kernel
       "vault.put",
     ],
   );
-  assert.equal(names.length, 135);
+  assert.equal(names.length, 128);
   for (const { name, stream, kernelOnly, http } of names) {
     assert.equal(stream ? may("streams", name) : may("operations", name), !kernelOnly, name);
-    // Of those a lower ring may name, the ones that no socket carries.
+    // Of those the application may name, the ones that no socket carries.
     assert.equal(may("http", name), http && !kernelOnly, name);
     // A stream is no operation, and an operation no stream.
     assert.equal(stream ? may("operations", name) : may("streams", name), false, name);
@@ -89,32 +89,12 @@ test("every family's list is gathered, and nothing is forwarded before they are"
   assert.ok(listed.every((name) => fresh.may("operations", name) || fresh.may("streams", name)));
 });
 
-test("what the home takes at HTTP's door alone is on a list of its own among those a lower ring may name", async () => {
+test("what the home takes at HTTP's door alone is on a list of its own among those the application may name", async () => {
   const fresh: typeof import("../src/allow.ts") = await import(`${new URL("../src/allow.ts", import.meta.url).href}?http`);
   fresh.gather([{ operations: ["note.piece", "note.read"], http: ["note.piece"] }]);
   const on = (kind: "operations" | "http") => ["note.read", "note.piece"].map((name) => fresh.may(kind, name));
   assert.deepEqual([on("operations"), on("http")], [[true, true], [false, true]]);
-  assert.deepEqual([fresh.may("streams", "note.piece"), fresh.may("requestable", "note.piece")], [false, false]);
-});
-
-test("an app may ask for what the catalog marks requestable, and for nothing the kernel keeps to itself", async () => {
-  const marked = readdirSync(catalog).flatMap((file) => {
-    let name = "";
-    return readFileSync(new URL(file, catalog), "utf8").split("\n").flatMap((line) => {
-      name = /^ {2}([a-z_]+\.[a-z_]+):$/.exec(line)?.[1] ?? name;
-      return /^ {4}requestable: true$/.test(line) ? [name] : [];
-    });
-  });
-  assert.deepEqual(families.flatMap((family) => family.requestable ?? []).sort(), marked.sort());
-  for (const { name, stream, kernelOnly } of declared()) {
-    assert.equal(may("requestable", name), !stream && marked.includes(name), name);
-    if (kernelOnly) assert.equal(may("requestable", name), false, name);
-  }
-  // One that is marked is let through, and by that list alone.
-  const fresh: typeof import("../src/allow.ts") = await import(`${new URL("../src/allow.ts", import.meta.url).href}?requestable`);
-  fresh.gather([{ operations: ["note.read"], streams: ["note.changes"], requestable: ["note.write"] }]);
-  assert.deepEqual(["note.write", "note.read", "note.changes"].map((name) => fresh.may("requestable", name)), [true, false, false]);
-  assert.equal(fresh.may("operations", "note.write"), false);
+  assert.equal(fresh.may("streams", "note.piece"), false);
 });
 
 test("every operation the catalog says is never replayed is sent once by the kernel", () => {
@@ -122,10 +102,10 @@ test("every operation the catalog says is never replayed is sent once by the ker
     let name: string | undefined;
     for (const line of readFileSync(new URL(file, catalog), "utf8").split("\n")) {
       name = /^ {2}([a-z_]+\.[a-z_]+):$/.exec(line)?.[1] ?? name;
-      // And no frame is forwarded one: its answer holds what is said once.
+      // And the application is forwarded none: its answer holds what is said once.
       if (name && /^ {4}replay: never$/.test(line)) assert.ok(ONCE.has(name) && !may("operations", name), name);
     }
   }
-  // A pairing's code is drawn once, whatever this checkout's catalog says of it yet.
+  // A pairing's code is drawn once.
   assert.ok(ONCE.has("channel.pair"));
 });

@@ -14,7 +14,6 @@ operations:
     caller: person
     scope: home
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: false
     recorded: true
@@ -63,7 +62,7 @@ operations:
       title: People
 
   # One commit ends everything the person had here: sessions, devices,
-  # frames, seats, cards and shares, and suspends what acted for them.
+  # seats, cards and shares, and suspends what acted for them.
   door.deny:
     summary: Let an account into this CYFR no more.
     effect: write
@@ -71,7 +70,6 @@ operations:
     caller: person
     scope: home
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: true
     recorded: true
@@ -106,7 +104,6 @@ operations:
     caller: person
     scope: home
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: false
     recorded: true
@@ -139,7 +136,6 @@ operations:
     scope: home
     fresh: platform_admin_marking
     kernel_only: false
-    requestable: false
     replay: keyed
     reduces_authority: false
     recorded: true
@@ -171,7 +167,6 @@ operations:
     caller: person
     scope: home
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: true
     recorded: true

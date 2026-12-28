@@ -1,35 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! A home as Emissary finds one: a Sanctum that decides by its own rows, the
-//! shipped entries, runs that go as a test says, and a thread with somebody
-//! else's Aqua in it. And whatever is outside, over connections in memory.
+//! A home as Emissary finds one: a Sanctum that decides by its own rows, an
+//! Opus with nothing to run, and a thread with somebody else's Aqua in it.
+//! And whatever is outside, over connections in memory.
 
-use std::path::Path;
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
+use arca::Lane;
 use arca::testkit::Clock;
-use std::net::IpAddr;
-
-use arca::{Head, Lane, ScopedTx};
-use compendium::ops::{
-    BuildToolchains, EntrySearch, FrameHandlers, FrameOpen, FramePage, FramePrefs, FramePut,
-    FrameState, LayoutChanges, LayoutPut, RegistrySet, SourceWrite,
-};
-use compendium::testkit::{EveryThread, FakeBuilds};
-use compendium::{Compendium, Shipped};
 use emissary::testkit::{Folder, prism};
 use emissary::{AsyncConn, Dials, Emissary, Release, ShellBundle, Site};
 use opus::ops::{
     FeedList, FeedValues, FileList, FileWrite, ProgramCreate, ProgramList, ProgramOutput,
-    RunEvents, RunHandlers, RunList, RunStart, RunsChanges, RunsHandlers, ScheduleList,
-    ScheduleRunsChanges, ScheduleRunsHandlers, ScheduleSet, SchedulesChanges, SchedulesHandlers,
-    ToolserverList, UsageRead, WebhookList,
+    RunEvents, RunHandlers, RunList, RunStart, ScheduleList, ScheduleSet, ToolserverList,
+    UsageRead, WebhookList,
 };
 use opus::testkit::Scripted;
-use opus::{EgressPolicy, Opus, RUN_ENDED, RunEnd};
+use opus::{EgressPolicy, Opus};
 use prima::chat::ChatBridge;
 use prima::digest::Digest;
 use prima::link::{LinkSecret, PeerKey};
@@ -50,9 +41,7 @@ use sanctum::ops::{
     SessionUnlock, SettingsGet, ShareList, SharedThreadCreate, SystemAnswers, SystemCards,
     SystemHandlers, SystemSettle, VaultHandlers, VaultIntake, VaultList, VaultPut,
 };
-use sanctum::testing::{
-    Account, Directory, FakeCustody, LiveGate, NoQuota, Parts, alice, bob, carol,
-};
+use sanctum::testing::{Account, Directory, FakeCustody, LiveGate, Parts, alice, bob, carol};
 use sanctum::{
     Addresses, Admitted, Caller, Dispatch, Event, Gate, Grant, Handlers, Items, Outcome, RawCall,
     Repeat, Sanctum, Source, Subscribe, Subscription, unrepeatable,
@@ -72,9 +61,8 @@ pub const ACCOUNTS: &str = "https://accounts.example";
 pub const THREAD: &str = "thr_01a09fee-045b-770b-b745-a62792bb8798";
 pub const TURN: &str = "turn_01a09fee-045b-770b-b745-a62792bb8798";
 pub const MESSAGE: &str = "msg_01a09fee-045b-770b-b745-a62792bb8798";
-pub const WEATHER: &str = "t:local.weather-lookup:0.5.0";
-/// The home's private name through the link, and the secret the link
-/// service opens its control channel with.
+/// The home's private name through the link, and the secret the link service
+/// opens its control channel with.
 pub const LINKED: &str = "h-xeypbemm44chehc5.localhost:4000";
 pub const LINK_SECRET: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -117,8 +105,9 @@ impl Tasks for Spawned {
 pub struct Send;
 pub struct Stop;
 pub struct Events;
-/// What HTTP's door alone takes, as `canvas.asset` is declared.
-pub struct Piece;
+/// `canvas.asset`, by the name Canvas declares it under: what HTTP's door
+/// alone takes. No type of Canvas's is here either.
+pub struct Asset;
 
 /// What the program these homes are opened by is built of.
 pub const BUILT: Release = Release {
@@ -144,9 +133,19 @@ pub struct OfThread {
     pub thread: ThreadRef,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(remote = "Self", deny_unknown_fields)]
+pub struct OfAsset {
+    pub thread: ThreadRef,
+    pub blob: Digest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<u64>,
+}
+
 // Arguments are an object, as every operation's are.
 prima::object_only!(SendArgs);
 prima::object_only!(OfThread);
+prima::object_only!(OfAsset);
 
 macro_rules! unbounded {
     ($($args:ty),+) => {$(
@@ -157,7 +156,7 @@ macro_rules! unbounded {
         }
     )+};
 }
-unbounded!(SendArgs, OfThread);
+unbounded!(SendArgs, OfThread, OfAsset);
 
 const fn declared(name: OpName, scope: ScopeClass, replay: Replay) -> OpDecl {
     OpDecl {
@@ -170,7 +169,6 @@ const fn declared(name: OpName, scope: ScopeClass, replay: Replay) -> OpDecl {
         scope,
         kernel_only: false,
         door: Door::Sync,
-        requestable: false,
         fresh: None,
         replay,
         reduces_authority: Reduces::No,
@@ -206,19 +204,30 @@ impl Operation for Stop {
     }
 }
 
-impl Operation for Piece {
-    const NAME: OpName = OpName::declared("thread.piece");
+impl Operation for Asset {
+    const NAME: OpName = OpName::declared("canvas.asset");
     const DECL: &'static OpDecl = &{
-        let mut decl = declared(Self::NAME, ScopeClass::Athanor, Replay::Safe);
+        let mut decl = declared(Self::NAME, ScopeClass::Thread, Replay::Safe);
+        decl.effect = Effect::Read;
+        decl.caller = CallerClass::Person;
         decl.door = Door::Http;
+        decl.recorded = false;
         decl
     };
-    type Args = OfThread;
+    type Args = OfAsset;
     type Answer = Value;
 
-    fn thread(_args: &OfThread) -> Option<ThreadRef> {
-        None
+    fn thread(args: &OfAsset) -> Option<ThreadRef> {
+        Some(args.thread)
     }
+}
+
+/// What is asked of an asset of the thread's canvas, and what is answered.
+pub fn of_asset() -> Value {
+    json!({ "thread": THREAD, "blob": Digest::of(b"a model") })
+}
+pub fn piece() -> Value {
+    json!({ "piece": { "media": "image/png", "size": 3, "base64": "AAAA" } })
 }
 
 impl Stream for Events {
@@ -239,108 +248,6 @@ impl Stream for Events {
 
     fn thread(subject: &OfThread) -> Option<ThreadRef> {
         Some(subject.thread)
-    }
-}
-
-/// What a page does with cards of its thread, and the link it opens of one,
-/// each as whoever owns them is asked.
-pub struct ActsOnCards;
-pub struct OpensLink;
-pub struct ReadsCards;
-
-/// What is asked of the cards of a thread, whatever that is.
-#[derive(Deserialize, Serialize)]
-#[serde(remote = "Self")]
-pub struct OnCards {
-    pub thread: ThreadRef,
-    #[serde(flatten)]
-    pub rest: serde_json::Map<String, Value>,
-}
-prima::object_only!(OnCards);
-unbounded!(OnCards);
-
-impl Operation for ActsOnCards {
-    const NAME: OpName = OpName::declared("card.act");
-    const DECL: &'static OpDecl = &OpDecl {
-        name: Self::NAME,
-        caller: CallerClass::Person,
-        replay: Replay::Safe,
-        ..*Send::DECL
-    };
-    type Args = OnCards;
-    type Answer = Value;
-
-    fn thread(args: &OnCards) -> Option<ThreadRef> {
-        Some(args.thread)
-    }
-}
-
-impl Operation for OpensLink {
-    const NAME: OpName = OpName::declared("card.open_link");
-    const DECL: &'static OpDecl = &OpDecl {
-        name: Self::NAME,
-        caller: CallerClass::Person,
-        replay: Replay::Safe,
-        ..*Send::DECL
-    };
-    type Args = OnCards;
-    type Answer = Value;
-
-    fn thread(args: &OnCards) -> Option<ThreadRef> {
-        Some(args.thread)
-    }
-}
-
-impl Stream for ReadsCards {
-    const NAME: StreamName = StreamName::declared("cards.changes");
-    const DECL: &'static StreamDecl = &StreamDecl {
-        name: Self::NAME,
-        kind: StreamKind::Projection,
-        replay_items: 0,
-        ..*Events::DECL
-    };
-    type Subject = OfThread;
-    type Item = Value;
-
-    fn thread(subject: &OfThread) -> Option<ThreadRef> {
-        Some(subject.thread)
-    }
-}
-
-/// The cards of every thread: what was asked of them, and what is answered.
-#[derive(Default)]
-pub struct Cards {
-    /// Each call and each reading, by its name and with all it said.
-    asked: Mutex<Vec<(String, Value)>>,
-    /// What the next calls are answered, in order.
-    answers: Mutex<std::collections::VecDeque<Value>>,
-    /// What every reader is told, in order.
-    told: watch::Sender<Vec<Value>>,
-}
-
-impl Cards {
-    /// What was asked since this was last looked at.
-    pub fn asked(&self) -> Vec<(String, Value)> {
-        std::mem::take(&mut self.asked.lock().unwrap())
-    }
-
-    pub fn answers(&self, next: Value) {
-        self.answers.lock().unwrap().push_back(next);
-    }
-
-    pub fn tells(&self, items: impl IntoIterator<Item = Value>) {
-        self.told.send_modify(|told| told.extend(items));
-    }
-
-    fn meets(&self, name: &str, args: &OnCards) -> Value {
-        let mut said = args.rest.clone();
-        said.insert("thread".to_owned(), json!(args.thread));
-        self.asked
-            .lock()
-            .unwrap()
-            .push((name.to_owned(), Value::Object(said)));
-        let next = self.answers.lock().unwrap().pop_front();
-        next.unwrap_or_else(|| panic!("nobody answers {name}"))
     }
 }
 
@@ -391,29 +298,6 @@ impl Thread {
     }
 }
 
-/// What `Cards::tells` told, to one reader.
-struct Drawing {
-    told: watch::Receiver<Vec<Value>>,
-    after: usize,
-    _grant: Grant<ReadsCards>,
-}
-
-impl Items<Event<Value>> for Drawing {
-    fn next(&mut self) -> BoxFuture<'_, Option<Event<Value>>> {
-        Box::pin(async move {
-            loop {
-                let next = self.told.borrow_and_update().get(self.after).cloned();
-                if let Some(data) = next {
-                    self.after += 1;
-                    let seq = Seq(self.after as u64);
-                    return Some(Event { seq, data });
-                }
-                self.told.changed().await.ok()?;
-            }
-        })
-    }
-}
-
 struct Reading {
     thread: Arc<Thread>,
     said: watch::Receiver<Vec<Value>>,
@@ -451,10 +335,8 @@ struct Roster(OnceLock<Weak<Parted>>);
 /// The parts of the home that answer calls.
 struct Parted {
     sanctum: Arc<Sanctum>,
-    compendium: Arc<Compendium>,
     opus: Arc<Opus>,
     thread: Arc<Thread>,
-    cards: Arc<Cards>,
     /// Whether what the Gate lets through to nobody's handler is refused
     /// there, where it otherwise fails the test.
     reached: AtomicBool,
@@ -507,19 +389,15 @@ macro_rules! unanswered {
 
 unanswered! {
     "athanor.get" AthanorGet,
-    "build.toolchains" BuildToolchains,
     "channel.list" ChannelList,
     "decision.list" DecisionList,
     "door.list" DoorList,
-    "entry.search" EntrySearch,
     "feed.list" FeedList,
     "file.list" FileList,
     "file.write" FileWrite,
-    "layout.put" LayoutPut,
     "pairing.waiting" PairingWaiting,
     "program.create" ProgramCreate,
     "program.list" ProgramList,
-    "registry.set" RegistrySet,
     "run.list" RunList,
     "schedule.list" ScheduleList,
     "schedule.set" ScheduleSet,
@@ -527,7 +405,6 @@ unanswered! {
     "settings.get" SettingsGet,
     "share.list" ShareList,
     "shared_thread.create" SharedThreadCreate,
-    "source.write" SourceWrite,
     "system.answers" SystemAnswers,
     "toolserver.list" ToolserverList,
     "usage.read" UsageRead,
@@ -535,8 +412,6 @@ unanswered! {
     "webhook.list" WebhookList,
     ;
     "feed.values" FeedValues,
-    "frame.state" FrameState,
-    "layout.changes" LayoutChanges,
     "program.output" ProgramOutput,
     "run.events" RunEvents,
 }
@@ -578,26 +453,6 @@ impl Handlers for Roster {
                 "channel.create" => answers!(ChannelCreate, of.sanctum, ChannelHandlers::create),
                 "channel.update" => answers!(ChannelUpdate, of.sanctum, ChannelHandlers::update),
                 "channel.revoke" => answers!(ChannelRevoke, of.sanctum, ChannelHandlers::revoke),
-                "frame.open" => answers!(FrameOpen, of.compendium, FrameHandlers::open),
-                "frame.prefs" => answers!(FramePrefs, of.compendium, FrameHandlers::prefs),
-                "frame.put" => answers!(FramePut, of.compendium, FrameHandlers::put),
-                "frame.page" => answers!(FramePage, of.compendium, FrameHandlers::page),
-                "card.act" => {
-                    let cards = of.cards.clone();
-                    let first = move |call: Admitted<ActsOnCards>| -> Answered<Value> {
-                        Box::pin(async move { Ok(cards.meets("card.act", call.args())) })
-                    };
-                    gate.answer::<ActsOnCards>(&caller, raw, first, unrepeatable)
-                        .await
-                }
-                "card.open_link" => {
-                    let cards = of.cards.clone();
-                    let first = move |call: Admitted<OpensLink>| -> Answered<Value> {
-                        Box::pin(async move { Ok(cards.meets("card.open_link", call.args())) })
-                    };
-                    gate.answer::<OpensLink>(&caller, raw, first, unrepeatable)
-                        .await
-                }
                 "invitation.create" => {
                     answers!(InvitationCreate, of.sanctum, InvitationHandlers::create)
                 }
@@ -659,11 +514,10 @@ impl Handlers for Roster {
                     };
                     gate.answer::<Stop>(&caller, raw, first, unrepeatable).await
                 }
-                "thread.piece" => {
-                    let first = |_: Admitted<Piece>| -> Answered<Value> {
-                        Box::pin(async { Ok(json!({ "piece": { "base64": "AAAA" } })) })
-                    };
-                    gate.answer::<Piece>(&caller, raw, first, unrepeatable)
+                "canvas.asset" => {
+                    let first =
+                        |_: Admitted<Asset>| -> Answered<Value> { Box::pin(async { Ok(piece()) }) };
+                    gate.answer::<Asset>(&caller, raw, first, unrepeatable)
                         .await
                 }
                 other => panic!("no test calls {other}"),
@@ -675,36 +529,7 @@ impl Handlers for Roster {
         let of = self.0.get().and_then(Weak::upgrade).unwrap();
         Box::pin(async move {
             let gate = of.sanctum.gate();
-            macro_rules! draws {
-                ($stream:ty, $by:path) => {{
-                    let grant = gate.open::<$stream>(&asked.caller, asked.subject).await?;
-                    let ends = grant.ends().clone();
-                    let items = $by(&*of.opus, grant, asked.after).await?;
-                    Ok(Subscription::new(<$stream>::DECL, items.into_json(), ends))
-                }};
-            }
             match asked.name.as_str() {
-                "runs.changes" => draws!(RunsChanges, RunsHandlers::changes),
-                "schedules.changes" => draws!(SchedulesChanges, SchedulesHandlers::changes),
-                "schedule_runs.changes" => {
-                    draws!(ScheduleRunsChanges, ScheduleRunsHandlers::changes)
-                }
-                "cards.changes" => {
-                    let grant = gate
-                        .open::<ReadsCards>(&asked.caller, asked.subject)
-                        .await?;
-                    let read = json!({ "thread": grant.subject().thread });
-                    let mut met = of.cards.asked.lock().unwrap();
-                    met.push(("cards.changes".to_owned(), read));
-                    let ends = grant.ends().clone();
-                    let items = Drawing {
-                        told: of.cards.told.subscribe(),
-                        after: 0,
-                        _grant: grant,
-                    };
-                    let items = Source::new(items).into_json();
-                    Ok(Subscription::new(ReadsCards::DECL, items, ends))
-                }
                 "system.cards" => {
                     let grant = gate
                         .open::<SystemCards>(&asked.caller, asked.subject)
@@ -851,11 +676,9 @@ pub fn unreached() -> Site {
 
 pub struct House {
     pub sanctum: Arc<Sanctum>,
-    pub compendium: Arc<Compendium>,
     pub opus: Arc<Opus>,
     pub runs: Scripted,
     pub thread: Arc<Thread>,
-    pub cards: Arc<Cards>,
     pub custody: FakeCustody,
     pub directory: Arc<Directory>,
     pub clock: Clock,
@@ -870,30 +693,26 @@ pub struct House {
 
 impl House {
     pub fn new() -> Self {
-        Self::with(Scripted::default(), FakeCustody::default(), Vec::new())
+        Self::with(FakeCustody::default(), Vec::new())
     }
 
-    /// One whose runs go as `runs` says, whose teller answers as `custody`
-    /// does, and that carries chats by `bridges`.
-    pub fn with(runs: Scripted, custody: FakeCustody, bridges: Vec<Box<dyn ChatBridge>>) -> Self {
+    /// One whose teller answers as `custody` does, and that carries chats by
+    /// `bridges`.
+    pub fn with(custody: FakeCustody, bridges: Vec<Box<dyn ChatBridge>>) -> Self {
         let (clock, roster) = (arca::testkit::clock(), Arc::new(Roster::default()));
         let effects = Spawned::default();
         let known = [&alice(), &bob_and_device(), &carol()];
         let directory = Arc::new(Directory::holding(&known));
         let catalog = sanctum::ops::declare(Catalog::default());
-        let catalog = opus::ops::declare(compendium::ops::declare(catalog));
+        let catalog = opus::ops::declare(catalog);
         let parts = Parts {
             clock: clock.clone(),
             catalog: catalog
                 .with::<Send>()
                 .with::<Stop>()
-                .with::<Piece>()
-                .with::<ActsOnCards>()
-                .with::<OpensLink>()
-                .with_stream::<ReadsCards>()
+                .with::<Asset>()
                 .with_stream::<Events>(),
             handlers: roster.clone(),
-            entries: Arc::new(compendium::ports::Facts),
             directory: directory.clone(),
             // The home's own rows say whose secret signs what.
             custody: custody.unkept(),
@@ -901,36 +720,21 @@ impl House {
             tasks: Arc::new(Spawned::default()),
             ..Parts::default()
         };
-        let domains = [compendium::DOMAIN, opus::DOMAIN, emissary::DOMAIN];
-        let sanctum = Arc::new(LiveGate.sanctum(parts.with_domains(&domains)));
-        let seed = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../seed");
-        let compendium = Compendium::new(
-            sanctum.clone(),
-            Arc::new(FakeBuilds::default()),
-            Arc::new(NoQuota),
-            Shipped::all(&seed).unwrap(),
-        );
-        // Everyone has whichever thread of their own they name.
-        let threads = EveryThread {
-            but: None,
-            crews: None,
-        };
-        let compendium = Arc::new(compendium.drawing(Arc::new(threads)));
-        compendium.start();
-        let opus = Arc::new(runs.opus(sanctum.clone(), compendium.clone()));
+        let parts = parts.with_domains(&opus::testkit::DOMAINS);
+        let parts = parts.with_domains(&[emissary::DOMAIN]);
+        let sanctum = Arc::new(LiveGate.sanctum(parts));
+        let runs = Scripted::default();
+        let opus = Arc::new(runs.alone(sanctum.clone()));
         let thread = Arc::new(Thread {
             said: watch::Sender::new(Vec::new()),
             gone: AtomicU64::new(0),
             revoked: Token::new(),
             sent: Mutex::default(),
         });
-        let cards = Arc::new(Cards::default());
         let parted = Arc::new(Parted {
             sanctum: sanctum.clone(),
-            compendium: compendium.clone(),
             opus: opus.clone(),
             thread: thread.clone(),
-            cards: cards.clone(),
             reached: AtomicBool::new(false),
         });
         roster.0.set(Arc::downgrade(&parted)).unwrap();
@@ -958,7 +762,6 @@ impl House {
         };
         let emissary = Emissary::new(
             sanctum.clone(),
-            compendium.clone(),
             opus.clone(),
             bridges,
             Arc::new(effects.clone()),
@@ -967,11 +770,9 @@ impl House {
         );
         Self {
             sanctum,
-            compendium,
             opus,
             runs,
             thread,
-            cards,
             custody,
             directory,
             clock,
@@ -1078,27 +879,13 @@ impl House {
         cookie.split(';').next().unwrap().to_owned()
     }
 
-    /// Alice's browser, with her athanor filled.
+    /// Alice's browser.
     pub async fn alice(&self) -> String {
-        let cookie = self.signs_in(&alice()).await;
-        self.filled(&cookie).await;
-        cookie
-    }
-
-    /// Waits until the athanor of whoever `cookie` is of holds what a home
-    /// ships.
-    async fn filled(&self, cookie: &str) {
-        let filled = async {
-            let args = json!({ "entry": WEATHER });
-            while self.calls(cookie, "frame.open", &args).await.status != 200 {
-                tokio::time::sleep(Duration::from_millis(2)).await;
-            }
-        };
-        timeout(WITHIN, filled).await.expect("it is filled");
+        self.signs_in(&alice()).await
     }
 
     /// The browser of `account`, let in by an invitation of whoever `cookie`
-    /// is of, with its athanor filled.
+    /// is of.
     pub async fn joins(&self, cookie: &str, account: &Account) -> String {
         let code = self.invites(cookie).await;
         self.joins_by(&code, account).await
@@ -1113,9 +900,7 @@ impl House {
         let answer = self.page(Ask::post("/auth/invite", &invited)).await;
         assert_eq!(answer.status, 200, "{answer:?}");
         let cookie = answer.header("set-cookie").unwrap();
-        let cookie = cookie.split(';').next().unwrap().to_owned();
-        self.filled(&cookie).await;
-        cookie
+        cookie.split(';').next().unwrap().to_owned()
     }
 
     /// From here on a call the Gate lets through to an operation no test
@@ -1186,19 +971,10 @@ impl House {
 
     /// Who `cookie` is of.
     pub async fn person(&self, cookie: &str) -> PersonId {
-        self.signed_in(cookie).await.person()
-    }
-
-    /// The session `cookie` is of.
-    pub async fn session(&self, cookie: &str) -> sanctum::Session {
-        self.signed_in(cookie).await.session().unwrap().clone()
-    }
-
-    async fn signed_in(&self, cookie: &str) -> sanctum::PersonCaller {
         let token = prima::Secret::new(cookie.split_once('=').unwrap().1.to_owned());
         let people = self.sanctum.people();
         let caller = people.session(&token, ORIGIN, Ingress::Loopback).await;
-        caller.unwrap()
+        caller.unwrap().person()
     }
 
     /// A run of whoever `cookie` is of asks to reach `host`, which raises the
@@ -1253,22 +1029,6 @@ impl House {
             Ok(Checked::Asked(card)) => card,
             _ => panic!("a card is raised"),
         }
-    }
-
-    /// `run` ends so, and whoever waits for it hears.
-    pub async fn ends(&self, run: RunId, end: RunEnd) {
-        self.runs.ends(run, end);
-        self.signals(RUN_ENDED).await;
-    }
-
-    pub async fn signals(&self, head: Head) {
-        let raised = self.sanctum.store().write(Lane::Normal, move |tx| {
-            let nobodys = prima::AthanorId::mint(1, [9; 10]);
-            let grant = arca::testkit::athanor(tx, nobodys);
-            tx.athanor(&grant).signal(head);
-            Ok::<_, Refusal>(())
-        });
-        raised.await.unwrap();
     }
 }
 

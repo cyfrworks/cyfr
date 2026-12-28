@@ -11,7 +11,6 @@ use prima::teller::CredentialKind;
 use prima::{AthanorId, Class, PersonId, Reason, Refusal, ShareId, SharedThreadId};
 
 use crate::Core;
-use crate::frames;
 use crate::gate::{Found, NOWHERE};
 use crate::live::{Live, whose};
 use crate::rows::{Audience, EntryRow, ShareRow, ShareUse, Subject, ThreadState};
@@ -143,10 +142,10 @@ impl Shares {
             .count(&core.rows_mut(tx), used.share, used.user, day)
     }
 
-    /// Ends every share of whatever `subject` names in the owner's athanor,
-    /// with the frames open on them, in the commit that removes it. The
-    /// reference of an entry names each of its versions, and one of a
-    /// version that version alone. Whoever entered by a share ends none.
+    /// Ends every share of whatever `subject` names in the owner's athanor, in
+    /// the commit that removes it. The reference of an entry names each of its
+    /// versions, and one of a version that version alone. Whoever entered by a
+    /// share ends none.
     pub fn revoke_of<'x>(
         &self,
         tx: &WriteTx<'x>,
@@ -163,9 +162,8 @@ impl Shares {
     }
 }
 
-/// Ends every share `athanor` made, with the frames open on them and the
-/// standing answers that name them, in the commit that has its person act
-/// no more.
+/// Ends every share `athanor` made, with the standing answers that name them,
+/// in the commit that has its person act no more.
 pub(crate) fn revoke_all(core: &Core, tx: &WriteTx<'_>, athanor: AthanorId) -> Result<(), Refusal> {
     core.judge.end_all(&core.rows_mut(tx), athanor)
 }
@@ -394,7 +392,7 @@ pub(crate) fn subject<'x>(
                 .filter(|row| row.live() && row.athanor == owner.athanor());
             may_be_shared(&entry.ok_or(NOTHING)?)?;
         }
-        Subject::Tincture(entry) | Subject::Reagent(entry) => {
+        Subject::Reagent(entry) => {
             let held = core.entries.manifest(&tx.read_athanor(owner), entry)?;
             held.ok_or(NOTHING)?;
         }
@@ -419,8 +417,7 @@ pub(crate) fn may_share_with(
     }
 }
 
-/// Shares `share` with `audience` from here on. The frames of whoever is
-/// not of it end.
+/// Shares `share` with `audience` from here on.
 pub(crate) fn share_with(
     rows: &RowsMut<'_, '_>,
     mut share: ShareRow,
@@ -428,17 +425,14 @@ pub(crate) fn share_with(
 ) -> Result<(), Refusal> {
     share.audience = audience;
     rows.set_share(&share)?;
-    frames::end_of_share(rows, share.id, |person| Ok(!has(rows, audience, person)?))?;
     rows.signal(SHARES);
     Ok(())
 }
 
-/// Ends `share` for good, with the frames open on it and every standing
-/// answer that names it.
+/// Ends `share` for good, with every standing answer that names it.
 pub(crate) fn end(rows: &RowsMut<'_, '_>, mut share: ShareRow) -> Result<(), Refusal> {
     share.live = false;
     rows.set_share(&share)?;
-    frames::end_of_share(rows, share.id, |_| Ok(true))?;
     rows.drop_answers_by_share(share.id)?;
     rows.signal(SHARES);
     Ok(())
@@ -473,16 +467,15 @@ pub(crate) fn replaced(
 #[cfg(test)]
 mod tests {
     use arca::Lane;
+    use prima::EntryId;
     use prima::digest::Digest;
-    use prima::{EntryId, EntryRef, FrameId, Ingress, SessionId};
 
     use super::*;
-    use crate::frames::FrameBinding;
-    use crate::rows::{AnswerRow, FrameRow, SessionRow};
+    use crate::rows::AnswerRow;
     use crate::testing::{self, LiveGate, Parts, athanor_of};
     use crate::{Sanctum, VaultEntry};
 
-    const TINCTURE: &str = "t:local.weather-lookup:0.5.0";
+    const REAGENT: &str = "r:local.weather:1.0.0";
 
     fn person(number: u8) -> PersonId {
         PersonId::mint(1, [number; 10])
@@ -510,44 +503,17 @@ mod tests {
         }
     }
 
-    /// A frame of `person`'s, open on `share`, and the answer they gave that
-    /// names both the share and what it is of.
-    fn visit(
+    /// The answer `person` gave that names both `share` and the credential.
+    fn answers(
         rows: &RowsMut<'_, '_>,
         number: u8,
         person: PersonId,
         share: ShareId,
     ) -> Result<(), Refusal> {
-        let digest = Digest::of(&[number]);
-        let session = SessionId::mint(1, [number; 10]);
-        rows.add_session(&SessionRow {
-            id: session,
-            token: digest,
-            person,
-            address: testing::HOME.to_owned(),
-            signer: digest,
-            ingress: Ingress::Loopback,
-            device: None,
-            opened_at: 1,
-            expires_at: 2,
-            ended: false,
-        })?;
-        rows.add_frame(&FrameRow {
-            id: FrameId::mint(1, [number; 10]),
-            person,
-            athanor: athanor_of(person),
-            session,
-            entry: EntryRef::parse(TINCTURE).unwrap(),
-            manifest: digest,
-            binding: FrameBinding::Tincture,
-            share: Some(share),
-            expires_at: 2,
-            open: true,
-        })?;
         rows.put_answer(&AnswerRow {
             id: format!("ans_{number}"),
             athanor: athanor_of(person),
-            caller: Some(digest),
+            caller: Some(Digest::of(&[number])),
             line: format!("credential:{share}"),
             kind: "credential".to_owned(),
             allow: true,
@@ -564,9 +530,9 @@ mod tests {
         Ok(())
     }
 
-    /// Three people. The first shares a credential and the tincture with
-    /// everyone, by shares 1 and 2, and the second and the third each have a
-    /// frame open on, and an answer that names, both.
+    /// Three people. The first shares a credential and a reagent with
+    /// everyone, by shares 1 and 2, and the second and the third each have an
+    /// answer that names either.
     async fn home() -> Sanctum {
         let sanctum = LiveGate.sanctum(Parts::default());
         for number in 1..=3 {
@@ -592,10 +558,10 @@ mod tests {
             let rows = core.rows_mut(tx);
             let everyone = Audience::Everyone;
             rows.add_share(&made(1, Subject::Entry(entry()), everyone))?;
-            let tincture = Subject::parse(TINCTURE).unwrap();
-            rows.add_share(&made(2, tincture, everyone))?;
+            let reagent = Subject::parse(REAGENT).unwrap();
+            rows.add_share(&made(2, reagent, everyone))?;
             for (number, person_, share_) in [(1, 2, 1), (2, 3, 1), (3, 2, 2), (4, 3, 2)] {
-                visit(&rows, number, person(person_), share(share_))?;
+                answers(&rows, number, person(person_), share(share_))?;
             }
             Ok::<_, Refusal>(())
         });
@@ -603,26 +569,22 @@ mod tests {
         sanctum
     }
 
-    /// Does `change` in a commit, and says which shares are live, and which
-    /// frames are open and which answers stand of the four.
+    /// Does `change` in a commit, and says which shares are live and which of
+    /// the four answers stand.
     async fn after(
         sanctum: &Sanctum,
         change: impl FnOnce(&Core, &WriteTx<'_>) -> Result<(), Refusal> + Send + 'static,
-    ) -> ([bool; 2], [bool; 4], [bool; 4]) {
+    ) -> ([bool; 2], [bool; 4]) {
         let core = sanctum.core.clone();
         let changed = sanctum.core.store.write(Lane::Control, move |tx| {
             change(&core, tx)?;
             let rows = core.rows(tx);
             let live = [1, 2].map(|n| rows.share(share(n)).unwrap().unwrap().live);
-            let open = [1, 2, 3, 4].map(|n| {
-                let row = rows.frame(FrameId::mint(1, [n; 10])).unwrap();
-                row.unwrap().open
-            });
             let stand = [1, 2, 3, 4].map(|n| {
                 let answer = rows.answer_named(&format!("ans_{n}"));
                 answer.unwrap().is_some()
             });
-            Ok::<_, Refusal>((live, open, stand))
+            Ok::<_, Refusal>((live, stand))
         });
         changed.await.unwrap()
     }
@@ -632,17 +594,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_share_ends_with_its_frames_and_the_answers_that_name_it() {
+    async fn a_share_ends_with_the_answers_that_name_it() {
         let sanctum = home().await;
         let nothing = after(&sanctum, |_, _| Ok(())).await;
-        assert_eq!(nothing, ([true; 2], [true; 4], [true; 4]));
+        assert_eq!(nothing, ([true; 2], [true; 4]));
         let ended = after(&sanctum, |core, tx| {
-            let subject = Subject::parse(TINCTURE).unwrap();
+            let subject = Subject::parse(REAGENT).unwrap();
             let rows = core.rows_mut(tx);
             core.judge.end_of(&rows, athanor_of(person(1)), &subject)
         });
         let left = [true, true, false, false];
-        assert_eq!(ended.await, ([true, false], left, left));
+        assert_eq!(ended.await, ([true, false], left));
     }
 
     #[tokio::test]
@@ -652,11 +614,11 @@ mod tests {
         let other = after(&sanctum, |core, tx| {
             revoke_all(core, tx, athanor_of(person(2)))
         });
-        assert_eq!(other.await, ([true; 2], [true; 4], [true; 4]));
+        assert_eq!(other.await, ([true; 2], [true; 4]));
         let all = after(&sanctum, |core, tx| {
             revoke_all(core, tx, athanor_of(person(1)))
         });
-        assert_eq!(all.await, ([false; 2], [false; 4], [false; 4]));
+        assert_eq!(all.await, ([false; 2], [false; 4]));
     }
 
     /// An answer that names the credential goes with it, by whichever share
@@ -668,21 +630,24 @@ mod tests {
             let rows = core.rows_mut(tx);
             core.judge.revoke(&rows, athanor_of(person(1)), entry())
         });
-        let frames = [false, false, true, true];
-        assert_eq!(ended.await, ([false, true], frames, [false; 4]));
+        assert_eq!(ended.await, ([false, true], [false; 4]));
     }
 
-    /// Whoever is still shared with goes on where they were.
+    /// Whoever it is not with any more enters by it no more. It goes on for
+    /// the others, and nobody's answer ends with that.
     #[tokio::test]
-    async fn a_share_with_others_ends_the_frames_of_those_it_is_not_with() {
+    async fn a_share_with_others_goes_on_for_them_alone() {
         let sanctum = home().await;
         let changed = after(&sanctum, |core, tx| {
             let rows = core.rows_mut(tx);
+            let enters = || [2, 3].map(|n| core.judge.shared(&rows, person(n), share(2)).is_ok());
+            assert_eq!(enters(), [true, true]);
             let row = rows.share(share(2))?.unwrap();
-            share_with(&rows, row, Audience::Person(person(3)))
+            share_with(&rows, row, Audience::Person(person(3)))?;
+            assert_eq!(enters(), [false, true]);
+            Ok(())
         });
-        let frames = [true, true, false, true];
-        assert_eq!(changed.await, ([true; 2], frames, [true; 4]));
+        assert_eq!(changed.await, ([true; 2], [true; 4]));
     }
 
     /// The credentials someone may use are those `enter` lets them into, each
@@ -736,19 +701,16 @@ mod tests {
         read.await.unwrap();
     }
 
-    /// Whoever watches is told that a share ended, and whoever serves a frame
-    /// that one closed.
+    /// Whoever watches is told that a share ended.
     #[tokio::test]
     async fn that_a_share_ended_is_told() {
         let sanctum = home().await;
-        let store = &sanctum.core.store;
-        let (shares, frames) = (store.signal(SHARES), store.signal(frames::FRAMES));
-        let before = (*shares.borrow(), *frames.borrow());
+        let shares = sanctum.core.store.signal(SHARES);
+        let before = *shares.borrow();
         let _ = after(&sanctum, |core, tx| {
             revoke_all(core, tx, athanor_of(person(1)))
         })
         .await;
-        let told = (*shares.borrow() > before.0, *frames.borrow() > before.1);
-        assert_eq!(told, (true, true));
+        assert!(*shares.borrow() > before);
     }
 }

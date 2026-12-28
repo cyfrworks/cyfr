@@ -3,7 +3,7 @@
 
 [package]
 name = "compendium"
-description = "Entries, their versions and builds, and what a tincture's frame may do"
+description = "Entries, their versions and builds"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

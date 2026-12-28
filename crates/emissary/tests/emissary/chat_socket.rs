@@ -4,7 +4,6 @@
 //! A socket to a chat platform: over a connection of the home's own to an
 //! address the platform made, and over the teller's where a token goes in it.
 
-use opus::testkit::Scripted;
 use prima::StandingId;
 use prima::b64;
 use prima::chat::{
@@ -112,7 +111,7 @@ impl Opens {
             })
         };
         let custody = FakeCustody::default().answers(sealed()).answers(sealed());
-        let house = House::with(Scripted::default(), script(custody), vec![Box::new(bridge)]);
+        let house = House::with(script(custody), vec![Box::new(bridge)]);
         let cookie = house.alice().await;
         for entry in [BOT, OPENER] {
             let args = json!({

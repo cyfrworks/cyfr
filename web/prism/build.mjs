@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Builds Prism's three rings into dist/, as a home serves them:
+// Builds browser Prism into dist/, as a home serves it:
 //
 //   dist/index.html             the kernel document (GET /, /login)
-//   dist/_k/<hash>.js           the kernel's script, and the SDK's
+//   dist/_k/<hash>.js           the kernel's script
 //   dist/_app/<hash>/           the application: what is read at the start,
 //                               the pieces that wait until they are asked
 //                               for, and its inventory
@@ -12,7 +12,7 @@
 //
 // The kernel document names its account directory as the one token
 // {{account_directory}}, which a home writes its own into, HTML-escaped.
-// The kernel, the SDK and the application are held to their budgets here,
+// The kernel and the application are held to their budgets here,
 // and each ring to what it may import: a build over one, or past the other,
 // fails. The application is built in pieces: what draws 3D waits in a piece
 // of its own, and no piece names a way to a network, or holds a module or
@@ -40,7 +40,6 @@ const ROOT = fileURLToPath(new URL(".", import.meta.url));
 export const KERNEL_LINES = 2600;
 const GENERATED = "kernel/src/gen/";
 export const KERNEL_GZIP_BYTES = 20_000;
-export const SDK_GZIP_BYTES = 10_000;
 /** The most the application may be, gzipped: what a page reads as it opens, and what waits until 3D is drawn. */
 export const APP_GZIP_BYTES = 300_000;
 export const APP_LAZY_GZIP_BYTES = 800_000;
@@ -121,8 +120,11 @@ const makers = (root, found) => ({
 const inventoried = (file) => (file.endsWith(".wasm") ? "wasm" : /\.worker\.[cm]?[jt]s$/.test(file) ? "workers" : undefined);
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
+const TAURI_ADAPTER = "app/src/host/tauri.ts";
+const TAURI_API = /^@tauri-apps\/api(?:\/|$)/;
+
 /** An import as it is written: at the start of a line, for its types alone or not, or in the midst of one. */
-const IMPORTED = /(?:^\s*(?:import|export)\b(?:[^"'`;]*?\bfrom)?\s*|\bimport\s*\(\s*)["']([^"'\n]+)["']/gm;
+const IMPORTED = /(?:^\s*(?:import|export)\b(?:[^"'`;]*?\bfrom)?\s*|\bimport\s*\(\s*)["'\x60]([^"'\x60\n]+)["'\x60]/gm;
 
 /** The release all of it is of: the one the home's own programs are built as. */
 const RELEASE = /^\[workspace\.package\]\n(?:(?!\[).*\n)*?version = "([^"\n]+)"$/m.exec(await readFile(new URL("../../Cargo.toml", import.meta.url), "utf8"))?.[1];
@@ -144,19 +146,30 @@ async function strays(root, ring, metafile) {
     .map((file) => (file.startsWith("gathered:") ? relative(root, file.slice("gathered:".length)) : file))
     .filter((file) => !mayHold(file))
     .map((file) => `${ring}/ bundles ${file}`);
-  for (const { path, text } of await sources(root, `${ring}/src/`)) {
+  if (isApp) {
+    for (const [from, { imports }] of Object.entries(metafile.inputs)) {
+      if (!from.startsWith("app/src/") || from === TAURI_ADAPTER) continue;
+      for (const { original, path } of imports) {
+        if (TAURI_API.test(original ?? "") || path.startsWith("node_modules/@tauri-apps/api/")) wrong.push(`${from} imports ${original ?? path}`);
+      }
+    }
+  }
+  const language = isApp ? /\.[cm]?[jt]sx?$/ : /\.ts$/;
+  for (const { path, text } of await sources(root, `${ring}/src/`, language)) {
+    const from = relative(root, path);
     for (const [, named] of text.matchAll(IMPORTED)) {
       const file = named.startsWith(".") ? relative(root, resolve(dirname(path), named)) : undefined;
-      if (file === undefined ? !isApp && !named.startsWith("gathered:") : !file.startsWith(`${ring}/src/`)) wrong.push(`${relative(root, path)} imports ${named}`);
+      const tauri = TAURI_API.test(named) && from !== TAURI_ADAPTER;
+      if (tauri || (file === undefined ? !isApp && !named.startsWith("gathered:") : !file.startsWith(`${ring}/src/`))) wrong.push(`${from} imports ${named}`);
     }
   }
   return wrong;
 }
 
-/** The kernel's script or the SDK's, from its `src/main.ts`: one file, read whole. */
-async function script(root, ring, plugins = []) {
-  const { outputFiles, metafile } = await bundle({ ...BUNDLED, absWorkingDir: root, entryPoints: [`${ring}/src/main.ts`], format: "iife", plugins, define: { CYFR_RELEASE: JSON.stringify(RELEASE) } });
-  const wrong = await strays(root, ring, metafile);
+/** The kernel's script, one file read whole. */
+async function kernelScript(root) {
+  const { outputFiles, metafile } = await bundle({ ...BUNDLED, absWorkingDir: root, entryPoints: ["kernel/src/main.ts"], format: "iife", plugins: [styleText, gathered], define: { CYFR_RELEASE: JSON.stringify(RELEASE) } });
+  const wrong = await strays(root, "kernel", metafile);
   if (wrong.length > 0) throw new Error(`out of its ring:\n${[...new Set(wrong)].join("\n")}`);
   return outputFiles[0].contents;
 }
@@ -217,17 +230,16 @@ async function application(root) {
 }
 
 /** Every TypeScript file under `directory`. */
-async function sources(root, directory) {
-  const found = (await readdir(join(root, directory), { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile() && entry.name.endsWith(".ts"));
+async function sources(root, directory, language = /\.ts$/) {
+  const found = (await readdir(join(root, directory), { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile() && language.test(entry.name));
   return Promise.all(found.map(async ({ parentPath, name }) => ({ path: join(parentPath, name), text: await readFile(join(parentPath, name), "utf8") })));
 }
 
 /** Builds everything under `root` into `out`, and resolves to the manifest it wrote. */
 export async function build(out = join(ROOT, "dist/"), root = ROOT) {
   const at = (path) => join(root, path);
-  const [kernel, sdk, app, appStyle, appPage, kernelPage, kernelSource] = await Promise.all([
-    script(root, "kernel", [styleText, gathered]),
-    script(root, "sdk"),
+  const [kernel, app, appStyle, appPage, kernelPage, kernelSource] = await Promise.all([
+    kernelScript(root),
     application(root),
     readFile(at("app/static/app.css"), "utf8").then((css) => transform(css, { loader: "css", minify: true })),
     readFile(at("app/static/index.html")),
@@ -249,13 +261,11 @@ export async function build(out = join(ROOT, "dist/"), root = ROOT) {
       gzip_bytes: gzipped(kernel),
       source_lines: kernelLines,
     },
-    sdk: { script: `_k/${hashOf(sdk)}.js`, gzip_bytes: gzipped(sdk) },
     app: { hash: appHash, root: `_app/${appHash}/`, files: appNames, first: app.first, gzip_bytes: weighs([...app.first, "app.css", "index.html"]), waiting, waiting_gzip_bytes: weighs(waiting) },
   };
   const over = [
     [manifest.kernel.gzip_bytes, KERNEL_GZIP_BYTES, "the kernel's script, gzipped bytes, which stay under it", true],
     [manifest.kernel.source_lines, KERNEL_LINES, "the kernel's source written by hand, lines"],
-    [manifest.sdk.gzip_bytes, SDK_GZIP_BYTES, "the SDK's script, gzipped bytes"],
     [manifest.app.gzip_bytes, APP_GZIP_BYTES, "what the application reads as it opens, gzipped bytes"],
     [manifest.app.waiting_gzip_bytes, APP_LAZY_GZIP_BYTES, "what of the application waits until it is asked for, gzipped bytes"],
   ].filter(([is, most, , strictly]) => (strictly ? is >= most : is > most));
@@ -269,7 +279,6 @@ export async function build(out = join(ROOT, "dist/"), root = ROOT) {
   await Promise.all([
     writeFile(`${out}/index.html`, kernelPage.replace("{{kernel_script}}", manifest.kernel.script)),
     writeFile(`${out}/${manifest.kernel.script}`, kernel),
-    writeFile(`${out}/${manifest.sdk.script}`, sdk),
     ...Object.entries(appFiles).map(([name, bytes]) => writeFile(`${out}/${manifest.app.root}${name}`, bytes)),
     writeFile(`${out}/manifest.json`, `${JSON.stringify(manifest, null, 2)}\n`),
   ]);
@@ -278,10 +287,9 @@ export async function build(out = join(ROOT, "dist/"), root = ROOT) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const started = performance.now();
-  const { kernel, sdk, app } = await build();
+  const { kernel, app } = await build();
   const kB = (bytes) => `${(bytes / 1000).toFixed(2)} kB`;
   console.log(`kernel  ${kernel.script}  ${kB(kernel.gzip_bytes)} gzip of ${kB(KERNEL_GZIP_BYTES)}, ${kernel.source_lines} lines of ${KERNEL_LINES}`);
-  console.log(`sdk     ${sdk.script}  ${kB(sdk.gzip_bytes)} gzip of ${kB(SDK_GZIP_BYTES)}`);
   console.log(`app     ${app.root}  ${kB(app.gzip_bytes)} gzip of ${kB(APP_GZIP_BYTES)} at the start, ${kB(app.waiting_gzip_bytes)} gzip of ${kB(APP_LAZY_GZIP_BYTES)} waiting in ${app.waiting.length}`);
   console.log(`built in ${Math.round(performance.now() - started)} ms`);
 }

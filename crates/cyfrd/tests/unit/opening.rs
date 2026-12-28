@@ -38,7 +38,6 @@ const HEARD: &[(&str, &[&str])] = &[
             "aqua.memory.purge",
             "aqua.purge",
             "canvas.purge",
-            "compendium.purge",
             "opus.purge",
             "sanctum.purge",
         ],
@@ -48,10 +47,7 @@ const HEARD: &[(&str, &[&str])] = &[
         &["aqua.standing", "opus.standing", "opus.trigger"],
     ),
     ("sanctum.seat.changed", &["aqua.seat", "opus.offer"]),
-    (
-        "sanctum.card.settled",
-        &["aqua.card", "opus.card", "sanctum.frame_call"],
-    ),
+    ("sanctum.card.settled", &["aqua.card", "opus.card"]),
     ("compendium.entry.activated", &["sanctum.entry"]),
     ("compendium.entry.removed", &["opus.entry", "sanctum.entry"]),
     ("compendium.build.ended", &["aqua.work"]),
@@ -66,7 +62,6 @@ const HEARD: &[(&str, &[&str])] = &[
         ],
     ),
     ("opus.session.ended", &["sanctum.run"]),
-    ("compendium.frame.sent", &["aqua.wake"]),
     ("opus.schedule.fired", &["aqua.wake"]),
     ("canvas.acted", &["aqua.wake"]),
     ("opus.webhook.received", &["aqua.wake"]),
@@ -426,8 +421,8 @@ pub(crate) fn releases(at: &std::path::Path, more: &[(&str, &str)]) -> PathBuf {
     }
     for (path, more) in more {
         let file = at.join(path);
-        let text = std::fs::read_to_string(&file).unwrap();
-        std::fs::write(file, text + more).unwrap();
+        let held = std::fs::read(&file).unwrap();
+        std::fs::write(file, [&held, more.as_bytes()].concat()).unwrap();
     }
     std::fs::canonicalize(at).unwrap()
 }
@@ -524,12 +519,13 @@ async fn a_home_opens_once_every_athanor_has_its_release_and_not_with_one_that_c
     let (opened, _) = opens(&folder, &shipped).await;
     assert_eq!((opened, written(&folder)), (Ok(()), first));
 
-    // A tincture's page, and what a reagent says of itself.
+    // What a reagent runs, with a section more that is of nobody's, and what
+    // one says of itself.
     for (version, path, more) in [
         (
-            "t:local.kanban:1.4.1",
-            "entries/local/t/kanban/1.4.1/index.html",
-            "<!-- one more -->",
+            "r:local.http:2.0.4",
+            "entries/local/r/http/2.0.4/reagent.wasm",
+            "\0\u{4}\u{3}abc",
         ),
         (
             "r:local.files:1.0.3",

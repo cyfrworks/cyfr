@@ -120,7 +120,6 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
         "sanctum_door" if row["kind"] == "invitation" => return None,
         "sanctum_answers" if row["verdict"] == "allow" => return None,
         "sanctum_sessions" => set(&mut row, "ended", "1"),
-        "sanctum_frames" => set(&mut row, "state", "ended"),
         "sanctum_devices" => {
             set(&mut row, "state", "removed");
             set(&mut row, "certificate", "NULL");
@@ -228,20 +227,13 @@ fn assert_restored(before: &Kept, now: &Kept, athanors: &[String]) {
         let now = cards.remove(&id).unwrap();
         let state = moved(Machine::Card, &card["state"], "withdraw");
         let waited = state != card["state"];
-        let allowed = card["state"] == "settled"
-            && matches!(&*card["verdict"], "allow_once" | "approve" | "sign");
+        let allowed =
+            card["state"] == "settled" && matches!(&*card["verdict"], "allow_once" | "sign");
         if waited {
             set(&mut card, "state", &state);
             withdrawn.push(id.clone());
-        } else if allowed && card["stored_call"] == "NULL" {
-            set(&mut card, "deadline", "0");
         } else if allowed {
-            // What it asked for came to nothing, and is not asked for again.
-            let state = moved(Machine::Card, "settled", "use");
-            set(&mut card, "state", &state);
-            let came_to: Value = serde_json::from_str(&now["came_to"]).unwrap();
-            assert_eq!(came_to["reason"], "right_ended");
-            set(&mut card, "came_to", &now["came_to"]);
+            set(&mut card, "deadline", "0");
         }
         if waited || allowed {
             raised(&mut card, "revision");
@@ -370,7 +362,6 @@ async fn a_restore_takes_from_every_table_what_acts_by_itself_and_leaves_the_res
         "sanctum_shares",
         "sanctum_devices",
         "sanctum_sessions",
-        "sanctum_frames",
         "sanctum_channels",
         "sanctum_vault_entries",
         "sanctum_link_peers",
@@ -444,7 +435,6 @@ async fn a_restore_that_fails_at_any_change_made_none_and_the_next_makes_all() {
         ("DELETE", "sanctum_door"),
         ("UPDATE", "sanctum_devices"),
         ("UPDATE", "sanctum_sessions"),
-        ("UPDATE", "sanctum_frames"),
         ("UPDATE", "sanctum_cards"),
         ("INSERT", "outbox"),
         ("INSERT", "sanctum_cards"),
@@ -748,7 +738,7 @@ async fn each_checklist_is_its_persons_alone_and_is_dismissed_in_the_kernel_alon
         let answered = home.says(&chat, mine.card, verdict).await;
         assert_eq!(why(answered), not_here, "{verdict}");
     }
-    for verdict in ["deny", "allow_once", "approve", "cancel"] {
+    for verdict in ["deny", "allow_once", "allow_always", "cancel"] {
         let answered = home.says(&me, mine.card, verdict).await;
         assert_eq!(why(answered), not_here, "{verdict}");
     }

@@ -120,7 +120,10 @@ fn the_fortress_selects_only_suites_it_can_run() {
         .lines()
         .find_map(|line| line.strip_prefix("suites="))
         .unwrap();
-    assert_eq!((lane.trim(), prism_suites), ("fast", "prism-app"));
+    assert_eq!(
+        (lane.trim(), prism_suites),
+        ("fast", "prism-app prism-rings")
+    );
 
     let workflow: Value = serde_yaml_ng::from_str(include_str!(
         "../../../../.github/workflows/v2-kernel-fortress.yml"
@@ -160,8 +163,12 @@ fn the_fortress_selects_only_suites_it_can_run() {
         assert!(run.status.success(), "{}", super::stderr(&run));
         std::fs::read_to_string(&output).unwrap()
     };
-    assert_eq!(selected(lane.trim(), prism_suites), "suites=\n");
-    assert_eq!(selected("fast", "prism-sdk prism-kernel"), "suites=\n");
+    assert_eq!(selected(lane.trim(), prism_suites), "suites=prism-rings\n");
+    assert_eq!(selected("fast", "prism-app prism-kernel"), "suites=\n");
+    assert_eq!(
+        selected("fast", "prism-rings prism-kernel"),
+        "suites=prism-rings\n"
+    );
     assert_eq!(selected("fast", "prism-native"), "suites=\n");
     assert_eq!(selected("fast", "keeper-extra"), "suites=\n");
     assert_eq!(selected("fast", "prism-app runner"), "suites=runner\n");

@@ -404,10 +404,10 @@ async fn one_commit_ends_the_seats_shares_cards_and_standings_of_whoever_is_remo
     testing::sits(sanctum, both, &[me, him]).await;
     testing::sits(sanctum, alone, &[him]).await;
     let pair = pairs_with(&home, &admin, him).await;
-    // A chat acts for him, he shares a tincture with everyone, and a card
+    // A chat acts for him, he shares a reagent with everyone, and a card
     // waits for him.
     let chat = testing::chat_of(sanctum, him).await;
-    let shared = json!({ "subject": "t:local.weather-lookup", "audience": { "everyone": {} } });
+    let shared = json!({ "subject": "r:local.weather-lookup", "audience": { "everyone": {} } });
     let shared: ShareCreateArgs = serde_json::from_value(shared).unwrap();
     let share = testing::lend(sanctum, him, shared).await;
     let run = RunId::mint(1, [7; 10]);
@@ -998,8 +998,8 @@ async fn all_that_is_kept_of_an_athanor_goes_with_it_and_nothing_else() {
         .into_iter()
         .map(|row| row.into_iter().collect())
         .collect();
-    assert!(referring.iter().any(|it| it["name"] == "sanctum_frames"));
-    // The one who has something of everything, and one who visited them.
+    assert!(referring.iter().any(|it| it["name"] == "sanctum_shares"));
+    // The one who has something of everything, and one who has little.
     for person in [filled.administrator, filled.other] {
         let mut expected = kept(&folder);
         let person_is = person.to_string();
@@ -1016,12 +1016,7 @@ async fn all_that_is_kept_of_an_athanor_goes_with_it_and_nothing_else() {
         while testing::erase(&home.sanctum).await.unwrap() != Delivery::Idle {}
         let now = kept(&folder);
         for (table, rows) in &mut expected {
-            let of_person = [
-                "sanctum_sessions",
-                "sanctum_devices",
-                "sanctum_frames",
-                "sanctum_link_peers",
-            ];
+            let of_person = ["sanctum_sessions", "sanctum_devices", "sanctum_link_peers"];
             let of_person = of_person.contains(&table.as_str());
             rows.retain(|row| {
                 let theirs = of_person && row["person_id"] == person_is;

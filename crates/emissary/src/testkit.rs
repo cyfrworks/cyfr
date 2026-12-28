@@ -55,7 +55,6 @@ impl ScriptedRoster {
             scope: ScopeClass::Athanor,
             kernel_only: false,
             door: Door::Sync,
-            requestable: false,
             fresh: None,
             replay: Replay::Keyed,
             reduces_authority: Reduces::No,
@@ -156,10 +155,9 @@ pub fn prism() -> Folder {
                 "document": "index.html", "account_directory": "{{account_directory}}",
                 "script": "_k/0123456789abcdef.js", "gzip_bytes": 1, "source_lines": 1
               },
-              "sdk": { "script": "_k/fedcba9876543210.js", "gzip_bytes": 1 },
               "app": {
                 "hash": "a1b2c3d4e5f60718", "root": "_app/a1b2c3d4e5f60718/",
-                "files": ["app.css", "app.js", "index.html"]
+                "files": ["app.css", "app.js", "index.html", "inventory.json"]
               }
             }"#,
         ),
@@ -170,10 +168,10 @@ pub fn prism() -> Folder {
 "#,
         ),
         ("_k/0123456789abcdef.js".to_owned(), "\"the kernel\";"),
-        ("_k/fedcba9876543210.js".to_owned(), "\"the SDK\";"),
         (format!("{app}/app.css"), "p{}"),
         (format!("{app}/app.js"), "\"the application\";"),
         (format!("{app}/index.html"), "<!doctype html><p>"),
+        (format!("{app}/inventory.json"), "{}"),
     ];
     for (name, text) in files {
         let path = folder.0.join(name);

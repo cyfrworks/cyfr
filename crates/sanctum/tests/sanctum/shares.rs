@@ -17,31 +17,25 @@ use sanctum::ops::{
     VaultHandlers, VaultPut,
 };
 use sanctum::testing::{self, AllowGate, FakeCustody, Parts, RefuseGate, Rights, people};
-use sanctum::{EntryFacts, FrameFacts, Outcome, RawCall, Sanctum, VaultEntry, unrepeatable};
+use sanctum::{EntryFacts, Outcome, RawCall, Sanctum, VaultEntry, unrepeatable};
 use serde_json::{Value, json, value::to_raw_value};
 
 const KEY: &str = "ent_01a09fee-045b-770b-b745-a62792bb8798";
 const OTHER: &str = "ent_01a09fee-045b-770b-b745-a62792bb8799";
+const REAGENT: &str = "r:local.weather-lookup";
 const TINCTURE: &str = "t:local.weather-lookup";
 
-/// Everyone has the one tincture.
-struct OneTincture;
+/// Everyone has the one reagent, and a tincture of the same name.
+struct OneOfEach;
 
-impl EntryFacts for OneTincture {
+impl EntryFacts for OneOfEach {
     fn manifest(
         &self,
         _rows: &AthanorRead<'_, '_>,
         entry: &EntryRef,
     ) -> Result<Option<Digest>, Refusal> {
-        Ok((entry.to_string() == TINCTURE).then(|| Digest::of(b"its manifest")))
-    }
-
-    fn frame(
-        &self,
-        _rows: &AthanorRead<'_, '_>,
-        _entry: &EntryRef,
-    ) -> Result<Option<FrameFacts>, Refusal> {
-        Ok(None)
+        let held = [REAGENT, TINCTURE].contains(&&*entry.to_string());
+        Ok(held.then(|| Digest::of(b"its manifest")))
     }
 }
 
@@ -58,7 +52,7 @@ impl Rows {
     async fn new() -> Self {
         let teller = FakeCustody::default();
         let sanctum = AllowGate::default().sanctum(Parts {
-            entries: Arc::new(OneTincture),
+            entries: Arc::new(OneOfEach),
             custody: teller.custody(),
             ..Parts::default()
         });
@@ -263,7 +257,8 @@ async fn a_credential_that_goes_with_no_runs_request_is_not_shared() {
 }
 
 /// Another's credential, one that never was, one that waits for its person,
-/// an entry they do not have and text that names nothing are refused alike.
+/// an entry they do not have, one that is no reagent and text that names
+/// nothing are refused alike.
 #[tokio::test]
 async fn only_what_its_owner_has_is_shared() {
     let rows = Rows::new().await;
@@ -284,16 +279,11 @@ async fn only_what_its_owner_has_is_shared() {
         refused
     );
     let never_was = EntryId::mint(1, [1; 10]).to_string();
-    for subject in [
-        &never_was,
-        "t:local.nothing",
-        "r:local.weather-lookup",
-        "anything",
-    ] {
+    for subject in [&never_was, "r:local.nothing", TINCTURE, "anything"] {
         let answered = rows.share(rows.owner, everyone(subject)).await;
         assert_eq!(refusal(answered), refused, "{subject}");
     }
-    for subject in [KEY, TINCTURE] {
+    for subject in [KEY, REAGENT] {
         answer(rows.share(rows.owner, everyone(subject)).await);
     }
     let bundle = VaultEntry {
@@ -321,10 +311,10 @@ async fn an_audience_is_someone_else_here_a_thread_its_owner_sits_in_or_everyone
     testing::seat(sanctum, closed, owner).await;
     testing::unseat(sanctum, closed, owner).await;
     testing::seat(sanctum, own, owner).await;
-    let share = rows.lends(TINCTURE, json!({ "everyone": {} })).await;
+    let share = rows.lends(REAGENT, json!({ "everyone": {} })).await;
 
     let asks = async |audience: Value| {
-        let args = json!({ "subject": TINCTURE, "audience": audience });
+        let args = json!({ "subject": REAGENT, "audience": audience });
         let made = rows.share(owner, args).await;
         let changed = rows.audience(owner, share, audience).await;
         match (made, changed) {
@@ -365,7 +355,7 @@ async fn an_audience_is_someone_else_here_a_thread_its_owner_sits_in_or_everyone
 #[tokio::test]
 async fn nobody_but_its_owner_learns_of_a_share_or_changes_it() {
     let rows = Rows::new().await;
-    let share = rows.lends(TINCTURE, json!({ "everyone": {} })).await;
+    let share = rows.lends(REAGENT, json!({ "everyone": {} })).await;
     let never_was = ShareId::mint(1, [9; 10]);
     let missing = refusal(rows.unshare(rows.other, never_was).await);
     assert_eq!(missing.class, Class::NotFound);
@@ -379,7 +369,7 @@ async fn nobody_but_its_owner_learns_of_a_share_or_changes_it() {
             assert_eq!(refusal(refused), missing);
         }
     }
-    let told = json!({ "share": share, "subject": TINCTURE, "owner": rows.owner });
+    let told = json!({ "share": share, "subject": REAGENT, "owner": rows.owner });
     assert_eq!(rows.offered(rows.other).await, [told]);
     let used = answer(rows.list(rows.owner, json!({ "share": share })).await);
     assert_eq!(used, json!({ "uses": { "share": share, "uses": [] } }));
@@ -400,8 +390,8 @@ async fn what_is_shared_with_a_thread_is_offered_to_who_sits_there() {
     let rows = Rows::new().await;
     let thread = SharedThreadId::mint(1, [1; 10]);
     testing::seat(&rows.sanctum, thread, rows.owner).await;
-    let _ = rows.lends(TINCTURE, json!({ "thread": thread })).await;
-    let _ = rows.lends(TINCTURE, json!({ "person": rows.owner })).await;
+    let _ = rows.lends(REAGENT, json!({ "thread": thread })).await;
+    let _ = rows.lends(REAGENT, json!({ "person": rows.owner })).await;
     assert!(rows.offered(rows.other).await.is_empty());
     testing::seat(&rows.sanctum, thread, rows.other).await;
     assert_eq!(rows.offered(rows.other).await.len(), 1);
@@ -421,7 +411,7 @@ async fn a_list_goes_on_where_its_last_page_ended() {
         } else {
             (rows.owner, json!({ "everyone": {} }))
         };
-        let args = json!({ "subject": TINCTURE, "audience": audience });
+        let args = json!({ "subject": REAGENT, "audience": audience });
         let args: ShareCreateArgs = serde_json::from_value(args).unwrap();
         all.push(testing::lend(&rows.sanctum, owner, args).await);
     }
@@ -532,10 +522,10 @@ async fn a_tests_gate_ends_a_share_with_what_it_is_of() {
     let rights: Rights = gate.rights.clone();
     let sanctum = Arc::new(gate.sanctum(Parts::default()));
     let [owner, other, _] = people().seated;
-    let [credential, tincture, unnamed] = [1, 2, 3].map(|n| ShareId::mint(1, [n; 10]));
+    let [credential, reagent, unnamed] = [1, 2, 3].map(|n| ShareId::mint(1, [n; 10]));
     let enters = async || {
         let mut entered = Vec::new();
-        for share in [credential, tincture, unnamed] {
+        for share in [credential, reagent, unnamed] {
             let shares = sanctum.shares();
             let used = sanctum.store().write(Lane::Normal, move |tx| {
                 let used = shares.enter(tx, other, share)?;
@@ -548,7 +538,7 @@ async fn a_tests_gate_ends_a_share_with_what_it_is_of() {
     assert_eq!(enters().await, [false, false, false]);
     rights.keep(owner, lendable());
     rights.share_of(credential, owner, KEY, [other]);
-    rights.share_of(tincture, owner, "t:local.weather-lookup:0.5.0", [other]);
+    rights.share_of(reagent, owner, "r:local.weather-lookup:0.5.0", [other]);
     rights.share(unnamed, owner, [other]);
     assert_eq!(enters().await, [true, true, true]);
 
@@ -570,13 +560,13 @@ async fn a_tests_gate_ends_a_share_with_what_it_is_of() {
         removed.await
     };
     // What another person removes is theirs.
-    assert_eq!(removes(other, TINCTURE).await, Ok((Vec::new(), None)));
+    assert_eq!(removes(other, REAGENT).await, Ok((Vec::new(), None)));
     let not_theirs = removes(other, KEY).await.unwrap_err();
     assert_eq!(not_theirs.class, Class::NotFound);
     assert_eq!(enters().await, [true, true, true]);
 
     let kept = Ok((vec![lendable()], Some(lendable())));
-    assert_eq!(removes(owner, TINCTURE).await, kept);
+    assert_eq!(removes(owner, REAGENT).await, kept);
     assert_eq!(enters().await, [true, false, true]);
     assert_eq!(removes(owner, KEY).await, Ok((Vec::new(), None)));
     assert_eq!(enters().await, [false, false, true]);

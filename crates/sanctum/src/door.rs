@@ -22,7 +22,7 @@ use crate::people::{Drawn, draw};
 use crate::purge::{self, RETENTION_MS};
 use crate::rows::{AthanorState, CardState, Door, DoorRow, PersonRow};
 use crate::tables::RowsMut;
-use crate::{Admitted, Core, Repeat, deck, entropy, frames, shared_threads, shares, standings};
+use crate::{Admitted, Core, Repeat, deck, entropy, shared_threads, shares, standings};
 
 /// How long an invitation waits for whoever it is for.
 pub(crate) const INVITATION_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
@@ -195,13 +195,12 @@ pub(crate) fn deny(
 }
 
 /// Ends, in the caller's transaction, everything `person` had in the home:
-/// their sessions with the frames opened in them, their devices, their
-/// seats, their open cards, their shares and the credentials their tool
-/// servers and programs were given, and suspends every standing of theirs.
-/// The invitations they gave that nobody has used are taken back. A
-/// pair they were of closes, and so does a group left empty.
-/// Their athanor is archived and stays as it is, unread. What they said in
-/// shared threads stays there.
+/// their sessions, their devices, their seats, their open cards, their shares
+/// and the credentials their tool servers and programs were given, and
+/// suspends every standing of theirs. The invitations they gave that nobody
+/// has used are taken back. A pair they were of closes, and so does a group
+/// left empty. Their athanor is archived and stays as it is, unread. What they
+/// said in shared threads stays there.
 pub(crate) fn depart(core: &Arc<Core>, tx: &WriteTx<'_>, id: PersonId) -> Result<(), Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     let Some(mut person) = rows.person(id)? else {
@@ -217,9 +216,7 @@ pub(crate) fn depart(core: &Arc<Core>, tx: &WriteTx<'_>, id: PersonId) -> Result
     rows.drop_link_peers_of(id)?;
     crate::people::end_sessions(core, tx, id)?;
     crate::devices::end_where(core, tx, id, |_| true)?;
-    // Their seats go before what they opened by them does.
     shared_threads::unseat_everywhere(core, tx, id)?;
-    frames::end_of_person(&rows, id)?;
     if let Some(mut athanor) = rows.athanor_of(id)? {
         for mut card in rows.cards_waiting(athanor.id)? {
             card.state = CardState::Withdrawn;

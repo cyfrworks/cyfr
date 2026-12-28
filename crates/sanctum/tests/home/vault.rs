@@ -192,7 +192,7 @@ async fn a_credential_that_ended_holds_nothing_again() {
     assert_eq!(home.known(&me, KEY).await, (vec![key.clone()], Some(key)));
     let everyone = || json!({ "everyone": {} });
     let share = home.lends(owner, KEY, everyone()).await;
-    let beside = home.lends(owner, TINCTURE, everyone()).await;
+    let beside = home.lends(owner, WEATHER, everyone()).await;
     assert!(home.enters(bob, share).await.is_ok());
     // Its person lets the reagent use it always.
     let card = asked_card(home.checks(to_send(owner, 1)).await);

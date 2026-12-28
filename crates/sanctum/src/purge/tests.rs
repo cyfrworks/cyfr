@@ -144,32 +144,10 @@ fn has(folder: &Path, person: PersonId, many: u32) {
             "athanor_id, recipient, entry_id, revision, field, at",
             format!("'{athanor}', 'r{athanor}' || i, 'e{athanor}' || i, 1, '', 0"),
         ),
-        (
-            "sanctum_frames",
-            "frame_id, person_id, athanor_id, session_id, entry, manifest, binding, expires_at,
-             state",
-            format!(
-                "'f{athanor}' || i, '{person}', '{athanor}', 's{athanor}' || i, '', '', '', 0,
-                 'ended'"
-            ),
-        ),
     ] {
         sql.push_str(&rows(table, columns, &values));
     }
     by_hand(folder, &sql);
-}
-
-/// `person` has a frame open in the athanor of `whose`.
-fn visits(folder: &Path, person: PersonId, whose: PersonId) {
-    let (theirs, athanor) = (athanor_of(person), athanor_of(whose));
-    by_hand(
-        folder,
-        &format!(
-            "INSERT INTO sanctum_frames (frame_id, person_id, athanor_id, session_id, entry,
-                 manifest, binding, expires_at, state)
-             VALUES ('v{theirs}', '{person}', '{athanor}', 's{theirs}1', '', '', '', 0, 'ended')"
-        ),
-    );
 }
 
 /// Every table that says whose athanor a row is, but for the athanors' own.
@@ -193,7 +171,7 @@ fn kept(folder: &Path, athanor: AthanorId, person: PersonId) -> Vec<(&'static st
         let of = format!("{table} WHERE athanor_id = '{athanor}'");
         kept.push((table, count(folder, &of)));
     }
-    for table in ["sanctum_frames", "sanctum_sessions", "sanctum_devices"] {
+    for table in ["sanctum_sessions", "sanctum_devices"] {
         let of = format!("{table} WHERE person_id = '{person}'");
         kept.push((table, count(folder, &of)));
     }
@@ -217,10 +195,8 @@ async fn an_erased_athanor_goes_so_many_rows_at_a_time_and_whole() {
     has(folder, gone, MANY);
     has(folder, stays, 3);
     let others = kept(folder, athanor_of(stays), stays);
-    visits(folder, gone, stays);
-    visits(folder, stays, gone);
     let all = kept(folder, athanor_of(gone), gone);
-    assert!(all.len() >= 14, "{all:?}");
+    assert!(all.len() >= 12, "{all:?}");
     for (table, count) in &all {
         assert!(*count >= u64::from(MANY), "{table} has {count}");
     }
@@ -245,7 +221,7 @@ async fn an_erased_athanor_goes_so_many_rows_at_a_time_and_whole() {
         }
         left = now;
     }
-    assert!(commits > 13 * u64::from(MANY) / BATCH);
+    assert!(commits > 12 * u64::from(MANY) / BATCH);
 
     assert_eq!(count(folder, &there), 0);
     for (table, count) in kept(folder, athanor_of(gone), gone) {
@@ -349,6 +325,25 @@ async fn the_decisions_that_were_kept_long_enough_go_so_many_at_a_time() {
     assert_eq!(count(folder, "sanctum_decisions"), 7);
 }
 
+/// Makes `folder` the home of a release that had the first `many` of these
+/// migrations, a table of frames, and none of the tables of `later`.
+async fn was(folder: &Path, parts: &Parts, many: usize, later: &[&str]) {
+    let frames = arca::Table {
+        name: "sanctum_frames",
+        scope: arca::TableScope::Security,
+    };
+    let tables = crate::DOMAIN.tables.iter().copied();
+    let tables = tables.filter(|table| !later.contains(&table.name));
+    let release = arca::DomainSpec {
+        tables: Vec::leak(tables.chain([frames]).collect()),
+        statements: &[],
+        migrations: &crate::DOMAIN.migrations[..many],
+        ..crate::DOMAIN
+    };
+    let opening = opening_in(folder, None, &[release], &parts.clock).unwrap();
+    opening.lease.release().await.unwrap();
+}
+
 /// A home that had decisions before their numbers were counted goes on after
 /// the last of them.
 #[tokio::test]
@@ -356,17 +351,7 @@ async fn the_numbers_of_decisions_go_on_from_the_last_there_was() {
     let folder = Folder::new();
     let folder = folder.0.as_path();
     let parts = Parts::default();
-    let tables = crate::DOMAIN.tables.iter().copied();
-    let tables = tables.filter(|table| table.name != "sanctum_decision_places");
-    let before = arca::DomainSpec {
-        tables: Vec::leak(tables.collect()),
-        statements: &[],
-        migrations: &crate::DOMAIN.migrations[..2],
-        ..crate::DOMAIN
-    };
-    let opening = opening_in(folder, None, &[before], &parts.clock).unwrap();
-    opening.lease.release().await.unwrap();
-    drop(opening.store);
+    was(folder, &parts, 2, &["sanctum_decision_places"]).await;
     by_hand(
         folder,
         "INSERT INTO sanctum_decisions (decision_id, person_id, named, stream, digest, bytes,
@@ -375,6 +360,64 @@ async fn the_numbers_of_decisions_go_on_from_the_last_there_was() {
     );
     let (sanctum, _lease) = sanctum_of(folder, parts);
     assert_eq!(testing::last_decision(&sanctum).await, 41);
+}
+
+/// A home that had frames keeps the cards none of them raised, with what
+/// became of each, and the shares of what may be shared.
+#[tokio::test]
+async fn a_home_that_had_frames_keeps_all_that_was_not_of_one() {
+    let folder = Folder::new();
+    let folder = folder.0.as_path();
+    let parts = Parts::default();
+    was(folder, &parts, 3, &[]).await;
+    by_hand(
+        folder,
+        "INSERT INTO sanctum_people (person_id, account, administrator, state, security_rev,
+             account_log, read_at, paused)
+         VALUES ('me', 'mine', 1, 'admitted', 1, '', 0, 0);
+         INSERT INTO sanctum_athanors (athanor_id, person_id, name, state, security_rev)
+         VALUES ('home', 'me', 'It', 'live', 1);
+         INSERT INTO sanctum_sessions (session_id, token_hash, person_id, address, signing_kid,
+             ingress, opened_at, expires_at, ended)
+         VALUES ('here', '', 'me', '', '', '', 0, 0, 0);
+         INSERT INTO sanctum_frames (frame_id, person_id, athanor_id, session_id, entry,
+             manifest, binding, expires_at, state)
+         VALUES ('frame', 'me', 'home', 'here', '', '', '', 0, 'open');
+         INSERT INTO sanctum_cards (card_id, athanor_id, kind, asker, digest, shown, stored_call,
+             frame, revision, state, seq)
+         VALUES ('line', 'home', 'line', '', '', '', NULL, NULL, 0, 'open', 1),
+             ('request', 'home', 'frame_request', '', '', '', '{}', 'frame', 0, 'open', 2),
+             ('signed', 'home', 'fresh_confirmation', '', '', '', '{}', 'frame', 0, 'open', 3);
+         INSERT INTO sanctum_card_events (seq, athanor_id, card_id, revision, state)
+         VALUES (1, 'home', 'line', 0, 'open'), (2, 'home', 'request', 0, 'open'),
+             (3, 'home', 'signed', 0, 'open');
+         INSERT INTO sanctum_shares (share_id, athanor_id, subject_kind, subject, audience_kind,
+             state, made_at)
+         VALUES ('reagent', 'home', 'reagent', '', 'everyone', 'live', 0),
+             ('tincture', 'home', 'tincture', '', 'everyone', 'live', 0);
+         INSERT INTO sanctum_share_uses (share_id, person_id, day, athanor_id, uses)
+         VALUES ('reagent', 'me', 1, 'home', 1), ('tincture', 'me', 1, 'home', 1);",
+    );
+    drop(sanctum_of(folder, parts));
+    let frames = "SELECT count(*) FROM sqlite_schema WHERE tbl_name = 'sanctum_frames'";
+    assert_eq!(asked(folder, frames), ["0"]);
+    for (table, left) in [
+        ("sanctum_cards", "line"),
+        ("sanctum_card_events", "line"),
+        ("sanctum_shares", "reagent"),
+        ("sanctum_share_uses", "reagent"),
+    ] {
+        let id = if table.contains("card") {
+            "card_id"
+        } else {
+            "share_id"
+        };
+        let ids = asked(folder, &format!("SELECT {id} FROM {table}"));
+        assert_eq!(ids, [left], "{table}");
+    }
+    let of_a_frame = "SELECT name FROM pragma_table_info('sanctum_cards')
+         WHERE name IN ('stored_call', 'came_to', 'frame')";
+    assert_eq!(asked(folder, of_a_frame), Vec::<String>::new());
 }
 
 /// However much the home has of others, a batch looks at the rows it deletes
@@ -406,7 +449,7 @@ fn what_is_erased_is_found_by_key() {
             assert!(!step.starts_with("SCAN"), "{}: {step}", statement.name);
         }
     }
-    assert!(erased.len() >= 17, "{erased:?}");
+    assert!(erased.len() >= 16, "{erased:?}");
     for table in crate::DOMAIN.tables {
         let unfound = format!(
             "SELECT f.\"table\" FROM pragma_foreign_key_list('{0}') f WHERE NOT EXISTS (

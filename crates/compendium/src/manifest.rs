@@ -17,7 +17,6 @@ use prima::locus::authority::{Egress, Limits, parse_duration};
 use prima::teller::{Placement, Template};
 use prima::{Class, EntryRef, OpName, Reason, Refusal, jcs, net};
 
-use crate::prefs::{Field, Fields, MAX_CHARS, Schema};
 use crate::shape;
 
 /// The most bytes a manifest spans.
@@ -43,13 +42,15 @@ const MAX_FUNCTION_BYTES: usize = 512;
 const MAX_CANVAS_NAMES: usize = 32;
 const MAX_FIELDS: usize = 16;
 const MAX_WINDOW: u64 = 16_384;
+/// The most characters a preference that is a text may ask for.
+const MAX_PREFERENCE_CHARS: u64 = 256;
 
 const METHODS: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 const STORAGE: [&str; 6] = ["read", "write", "append", "list", "delete", "exists"];
 /// What a canvas may do to a card of its thread.
-pub(crate) const ACTS: [&str; 4] = ["answer.words", "dismiss", "change.words", "change.params"];
+const ACTS: [&str; 4] = ["answer.words", "dismiss", "change.words", "change.params"];
 /// Where the cards an act is on are read from.
-pub(crate) const CARDS: &str = "cards.changes";
+const CARDS: &str = "cards.changes";
 
 const INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -101,38 +102,14 @@ pub struct Storage {
     pub actions: Vec<String>,
 }
 
-/// How large a tincture asks its window to be.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Window {
-    pub width: Option<u64>,
-    pub height: Option<u64>,
-    pub resizable: Option<bool>,
-}
-
-/// What makes a tincture a canvas: what it draws of its thread, and what it
-/// may do there.
+/// What of a tincture's page is held to its files. The rest its manifest
+/// says of it is read whole all the same.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Canvas {
-    /// The streams it reads.
-    pub data: Vec<String>,
-    /// What it may do to a card, of `answer.words`, `dismiss`,
-    /// `change.words` and `change.params`.
-    pub acts: Vec<String>,
-    /// What it keeps for its person, if anything.
-    pub prefs: Option<Schema>,
-}
-
-/// What a tincture's manifest says of its page.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Page {
-    /// The file a frame opens with.
-    pub entry: String,
-    pub icon: Option<String>,
-    pub tagline: Option<String>,
-    pub window: Window,
+pub(crate) struct Page {
+    /// The file it opens with.
+    pub(crate) entry: String,
     /// What makes its files, for one that is built.
-    pub tool: Option<String>,
-    pub canvas: Option<Canvas>,
+    pub(crate) tool: Option<String>,
 }
 
 /// One version's manifest, read whole.
@@ -446,12 +423,11 @@ pub(crate) fn is_page_path(path: &str) -> bool {
 fn page(value: &Value) -> Result<Page, Refusal> {
     let mut reading = Reading::of(value)?;
     let entry = text(reading.need("entry")?, 256)?;
-    let mut shown = |name| {
+    for name in ["icon", "tagline"] {
         let said = reading.may(name).map(|it| text(it, MAX_TEXT_BYTES));
-        Ok::<_, Refusal>(said.transpose()?.map(str::to_owned))
-    };
-    let (icon, tagline) = (shown("icon")?, shown("tagline")?);
-    let window = reading.may("window").map(window).transpose()?;
+        said.transpose()?;
+    }
+    reading.may("window").map(window).transpose()?;
     let tool = match reading.may("build") {
         Some(build) => {
             let mut build = Reading::of(build)?;
@@ -461,37 +437,28 @@ fn page(value: &Value) -> Result<Page, Refusal> {
         }
         None => None,
     };
-    let canvas = reading.may("canvas").map(canvas).transpose()?;
+    reading.may("canvas").map(canvas).transpose()?;
     reading.done()?;
     let known = is_page_path(entry) && tool.as_deref().is_none_or(is_word);
     let page = Page {
         entry: entry.to_owned(),
-        icon,
-        tagline,
-        window: window.unwrap_or_default(),
         tool,
-        canvas,
     };
     known.then_some(page).ok_or(INVALID)
 }
 
-fn window(value: &Value) -> Result<Window, Refusal> {
+/// How large a tincture asks its window to be.
+fn window(value: &Value) -> Result<(), Refusal> {
     let mut reading = Reading::of(value)?;
-    let mut side = |name| {
-        let size = reading.may(name).map(|size| count(size, MAX_WINDOW));
-        size.transpose()
-    };
-    let (width, height) = (side("width")?, side("height")?);
-    let resizable = reading
-        .may("resizable")
-        .map(|it| it.as_bool().ok_or(INVALID));
-    let window = Window {
-        width,
-        height,
-        resizable: resizable.transpose()?,
-    };
-    reading.done()?;
-    Ok(window)
+    for side in ["width", "height"] {
+        let size = reading.may(side).map(|size| count(size, MAX_WINDOW));
+        size.transpose()?;
+    }
+    let resizable = reading.may("resizable");
+    resizable
+        .map(|it| it.as_bool().ok_or(INVALID))
+        .transpose()?;
+    reading.done()
 }
 
 /// Two or more words with dots between: a stream's name.
@@ -499,7 +466,9 @@ fn is_stream(name: &str) -> bool {
     name.contains('.') && name.len() <= 128 && name.split('.').all(is_word)
 }
 
-fn canvas(value: &Value) -> Result<Canvas, Refusal> {
+/// What makes a tincture a canvas: the streams it draws of its thread, what
+/// it may do to a card there, and what it keeps for its person.
+fn canvas(value: &Value) -> Result<(), Refusal> {
     let mut reading = Reading::of(value)?;
     let mut list = |name| match reading.may(name) {
         Some(value) => texts(value, 128).and_then(|items| {
@@ -512,7 +481,7 @@ fn canvas(value: &Value) -> Result<Canvas, Refusal> {
     if let Some(params) = reading.may("params") {
         shape::normal(params).map_err(|_| INVALID)?;
     }
-    let prefs = reading.may("prefs").map(prefs).transpose()?;
+    reading.may("prefs").map(prefs).transpose()?;
     if let Some(chrome) = reading.may("chrome") {
         let path = text(chrome, 256)?;
         if !is_page_path(path) || !path.ends_with(".css") {
@@ -524,15 +493,13 @@ fn canvas(value: &Value) -> Result<Canvas, Refusal> {
         && acts.iter().all(|it| ACTS.contains(&&**it))
         // An act is on a card the canvas was shown.
         && (acts.is_empty() || data.iter().any(|it| it == CARDS));
-    let canvas = Canvas { data, acts, prefs };
-    known.then_some(canvas).ok_or(INVALID)
+    known.then_some(()).ok_or(INVALID)
 }
 
 /// What a canvas keeps for its person: for each widget, and for itself, the
 /// fields it has and what each may be.
-pub(crate) fn prefs(value: &Value) -> Result<Schema, Refusal> {
+fn prefs(value: &Value) -> Result<(), Refusal> {
     let mut reading = Reading::of(value)?;
-    let mut schema = Schema::default();
     if let Some(widgets) = reading.may("widgets") {
         let widgets = widgets
             .as_object()
@@ -540,48 +507,47 @@ pub(crate) fn prefs(value: &Value) -> Result<Schema, Refusal> {
         for (name, widget) in widgets.ok_or(INVALID)?.iter() {
             let fields = fields(widget)?;
             // Whether it is shown and where is every widget's.
-            if !is_need(name) || ["on", "rect"].iter().any(|it| fields.contains_key(*it)) {
+            if !is_need(name) || ["on", "rect"].iter().any(|it| fields.contains(it)) {
                 return Err(INVALID);
             }
-            schema.widgets.insert(name.to_owned(), fields);
         }
     }
     if let Some(own) = reading.may("canvas") {
-        schema.canvas = fields(own)?;
+        fields(own)?;
     }
-    reading.done()?;
-    Ok(schema)
+    reading.done()
 }
 
-/// The fields a part of a canvas's preferences has.
-fn fields(value: &Value) -> Result<Fields, Refusal> {
+/// The names of the fields a part of a canvas's preferences has.
+fn fields(value: &Value) -> Result<Vec<&str>, Refusal> {
     let mut reading = Reading::of(value)?;
     let held = reading.may("fields");
     reading.done()?;
     let Some(held) = held else {
-        return Ok(Fields::new());
+        return Ok(Vec::new());
     };
     let held = held.as_object().filter(|it| it.len() <= MAX_FIELDS);
-    let mut fields = Fields::new();
-    for (name, field) in held.ok_or(INVALID)?.iter() {
+    let held = held.ok_or(INVALID)?;
+    for (name, field) in held.iter() {
         text(&name.into(), MAX_NAME_BYTES)?;
         // A shape says each of these, and more than a preference may be.
         shape::normal(field).map_err(|_| INVALID)?;
         let mut reading = Reading::of(field)?;
-        let read = match reading.need("type")?.as_text().ok_or(INVALID)? {
-            "boolean" => Field::Boolean,
-            "integer" => Field::Integer,
+        match reading.need("type")?.as_text().ok_or(INVALID)? {
+            "boolean" | "integer" => {}
             "string" => {
-                let most = reading.may("max").map(|max| count(max, MAX_CHARS));
-                Field::Text(most.transpose()?.unwrap_or(MAX_CHARS))
+                let most = reading.may("max");
+                most.map(|max| count(max, MAX_PREFERENCE_CHARS))
+                    .transpose()?;
             }
-            "enum" => Field::Enum(texts(reading.need("values")?, MAX_TEXT_BYTES)?),
+            "enum" => {
+                texts(reading.need("values")?, MAX_TEXT_BYTES)?;
+            }
             _ => return Err(INVALID),
-        };
+        }
         reading.done()?;
-        fields.insert(name.to_owned(), read);
     }
-    Ok(fields)
+    Ok(held.names().collect())
 }
 
 impl Manifest {
@@ -598,10 +564,6 @@ impl Manifest {
     /// RFC 8785, as it is stored.
     pub fn canonical(&self) -> &str {
         &self.canonical
-    }
-
-    pub fn page(&self) -> Option<&Page> {
-        self.page.as_ref()
     }
 
     /// The manifest of a source tree, which names itself: the entry it is
@@ -915,20 +877,7 @@ mod tests {
                 "params":{"type":"object","fields":{}},
                 "prefs":{"widgets":{"runs":{"fields":{"wide":{"type":"boolean"}}}}}}"#,
         );
-        let page = whole.unwrap().page.unwrap();
-        let expected = Canvas {
-            data: vec![CARDS.to_owned()],
-            acts: vec!["dismiss".to_owned()],
-            prefs: Some(Schema {
-                widgets: [(
-                    "runs".to_owned(),
-                    [("wide".to_owned(), Field::Boolean)].into(),
-                )]
-                .into(),
-                canvas: Fields::new(),
-            }),
-        };
-        assert_eq!(page.canvas, Some(expected));
+        assert!(whole.unwrap().page.is_some());
         for wrong in [
             r#"{"acts":["dismiss"]}"#,
             r#"{"data":["cards.changes"],"acts":["erase"]}"#,

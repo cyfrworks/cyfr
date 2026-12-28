@@ -406,7 +406,7 @@ fn the_eleven_families_keep_to_their_ceiling_and_to_what_their_person_signs_for(
         let name = decl.name.to_string();
         let family = name.split_once('.').unwrap().0;
         assert!(FAMILIES.contains(&family), "{name}");
-        assert!(!decl.kernel_only && !decl.requestable, "{name}");
+        assert!(!decl.kernel_only, "{name}");
         // Each is a person's own call, and nothing that acts for them while
         // they are away makes it by name.
         assert_eq!(decl.caller, CallerClass::Person, "{name}");

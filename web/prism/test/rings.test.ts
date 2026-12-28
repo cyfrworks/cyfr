@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// The three rings together, in plain Node, against the stub home over a
-// real socket: the kernel's own classes, the application's client and the
-// SDK, each on its own side of a real MessageChannel.
+// The application's HostBridge and the kernel over a real MessageChannel,
+// with the kernel connected to the stub home over HTTP and /sync.
 //
 //   node build.mjs && node --test "test/*.test.ts"
 
@@ -13,28 +12,28 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
-import type { Drawn } from "../app/src/gen/frame.ts";
+import { type Home, portTransport } from "../app/src/bridge.ts";
 import { Kernel, Refused } from "../app/src/kernel.ts";
 import { type State, Thread } from "../app/src/thread.ts";
 import { Bar } from "../kernel/src/bar.ts";
 import { Bridge } from "../kernel/src/app.ts";
-import { Guard, SystemLayer } from "../kernel/src/cards.ts";
+import { Assets } from "../kernel/src/assets.ts";
+import { GUARD_MS, Guard, SystemLayer } from "../kernel/src/cards.ts";
 import { Confirmations, elsewhere } from "../kernel/src/confirm.ts";
 import { Forms } from "../kernel/src/forms.ts";
-import { Frames } from "../kernel/src/frames.ts";
 import { Sync } from "../kernel/src/sync.ts";
 import { type FakeElement, FakeStore, type Json, fakeDocument, until } from "../kernel/test/fakes.ts";
 import { families } from "../kernel/test/gathered.ts";
 import { type StubHome, stubHome } from "../kernel/test/stub-home.ts";
-import { CyfrError, type Thread as Told, connect } from "../sdk/src/cyfr.ts";
 
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+const { FRAME_POLICY, applicationPolicy, deploymentPath } = await import(at("./frame-policy.mjs"));
 const SECRET = "sk-test-not-a-real-key-4729";
 const TOKEN = "4729:test-not-a-real-bot-token";
 let home: StubHome;
 
 before(async () => {
-  home = await stubHome({ dist: at("../dist"), tincture: at("../../../seed/entries/local/t/weather-lookup/0.5.0"), signedIn: true });
+  home = await stubHome({ dist: at("../dist"), signedIn: true });
 });
 /** What ends each page there was. One a failed test left open would dial its home for ever. */
 const ends: (() => void)[] = [];
@@ -43,17 +42,22 @@ after(() => {
   return home.close();
 });
 
-// A canvas is told of every kind of thread the home answers it with, and of no other: the types hold the two lists to each other.
-const KINDS: Record<Told["kind"], Drawn["kind"]> & Record<Drawn["kind"], Told["kind"]> = { daily: "daily", workspace: "workspace", crew: "crew", shared: "shared" };
-
-/** A kernel document's parts over a real socket to the stub home, and an application on its port. */
+/** A kernel connected to the stub home, and an application on its port. */
 function rings(store = new FakeStore()) {
-  const document = fakeDocument();
-  const stage = document.createElement("main");
-  stage.clientWidth = 1000;
-  stage.clientHeight = 700;
+  fakeDocument();
   const left: string[] = [];
   const sys: [boolean, number][] = [];
+  const homes: Home[] = [];
+  const assetReads: { thread: string; blob: string; from?: number }[] = [];
+  const transferred: number[] = [];
+  const clock = { after: (ms: number, run: () => void) => setTimeout(run, ms), cancel: (timer: unknown) => clearTimeout(timer as NodeJS.Timeout) };
+  const { port1: kernelEnd, port2: appEnd } = new MessageChannel();
+  const assets = new Assets((body, signal) => {
+    assetReads.push(JSON.parse(body));
+    return fetch(`${home.origin}/api/v2/call/canvas.asset`, { method: "POST", headers: { origin: home.origin, "content-type": "application/json" }, body, signal }).catch(() => undefined);
+  }, clock, 64_000_000);
+  let activation = "";
+  const tellHome = (state: "live" | "lost") => kernelEnd.postMessage({ t: "home", home: { origin: home.origin, name: "Test home", epoch: 1, activation, state } });
   const sync = new Sync(
     (heard) => {
       const socket = new WebSocket(`${home.origin.replace("http", "ws")}/sync`);
@@ -62,52 +66,74 @@ function rings(store = new FakeStore()) {
       socket.onclose = heard.close;
       return socket;
     },
-    { ready() {}, revoke() {}, connected: (is) => void (is || frames.lost()), frame: (frameId, msg) => frames.deliver(frameId, msg), post: async () => undefined },
-    { after: (ms, run) => setTimeout(run, ms), cancel: (timer) => clearTimeout(timer as NodeJS.Timeout) },
+    {
+      ready(ready) {
+        activation = ready.activation;
+        tellHome("live");
+      },
+      revoke() {},
+      connected(is) {
+        assets.connected(is);
+        if (!is) tellHome("lost");
+      },
+      post: async () => undefined,
+    },
+    clock,
   );
   const confirmations = new Confirmations(sync, store, home.accounts, (url) => void left.push(url));
-  const guard = new Guard(() => performance.now());
+  let now = 0;
+  const guard = new Guard(() => now);
   const forms = new Forms(confirmations, () => layer.open, guard);
-  const { port1: kernelEnd, port2: appEnd } = new MessageChannel();
-  const frames = new Frames(stage as unknown as HTMLElement, {
-    send: (frameId, msg) => sync.frame(frameId, msg),
-    tell: (message) => kernelEnd.postMessage(message),
-    credential: async (name, app) => (layer.open || forms.dialog.open ? undefined : forms.credential(name, app)),
-  }, new Bar(guard, () => layer.open || forms.dialog.open));
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign(card) {
-      const framed = card.app !== undefined;
-      if (!framed && !confirmations.holds(card.card)) return elsewhere().message;
-      confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision, framed }, card.signing ?? "");
+      if (!confirmations.holds(card.card)) return elsewhere().message;
+      confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
       return undefined;
     },
-    state: (open, waiting) => void sys.push([open, waiting]),
+    state: (open, waiting) => kernelEnd.postMessage({ t: "sys_state", open, waiting }),
     guard,
   });
-  const bridge = new Bridge({ sync, calls: confirmations, frames, forms, host: { copy: async () => {}, save() {} }, tell: (message) => kernelEnd.postMessage(message) });
+  const bridge = new Bridge({
+    sync, calls: confirmations, forms, bar: new Bar(guard, () => layer.open || forms.dialog.open), assets, host: { copy: async () => {}, save() {} },
+    tell(message, bytes = []) {
+      kernelEnd.postMessage(message, bytes);
+      for (const buffer of bytes) transferred.push(buffer.byteLength);
+    },
+    draft() {},
+  });
+  bridge.raise(1);
+  bridge.enable();
   kernelEnd.onmessage = (event) => bridge.heard(event.data);
-  sync.sub("system.cards", {}, { ev: (_seq, card) => layer.take(card), end() {} });
+  confirmations.hearing();
+  sync.sub("system.cards", {}, {
+    ev(_seq, item) {
+      const card = layer.take(item);
+      if (card) void confirmations.heard(card);
+    },
+    end: () => confirmations.unheard(),
+  });
   sync.start();
 
-  const verbs: Json[] = [];
-  const app = new Kernel((message) => appEnd.postMessage(message), { sysState() {}, frameVerb: (verb) => void verbs.push(verb) });
-  appEnd.onmessage = (event) => app.heard(event.data);
-
+  const app = new Kernel(portTransport(appEnd), { sysState: (open, waiting) => void sys.push([open, waiting]), home: (told) => void homes.push(told) });
   const dialog = layer.dialog as unknown as FakeElement;
-  /** Waits for a card titled `title`, past its guard, and gives the answer labelled `label`. */
+  /** Waits for a card titled `title`, advances its guard, and gives the answer labelled `label`. */
   const answer = async (title: string, label: string) => {
     await until(() => dialog.open && dialog.querySelectorAll("h2")[0]?.textContent === title);
-    await new Promise((resolve) => setTimeout(resolve, 410));
-    dialog.querySelectorAll("button").find((button) => button.textContent === label)?.click();
+    now += GUARD_MS;
+    const button = dialog.querySelectorAll("button").find((button) => button.textContent === label);
+    assert.ok(button, label);
+    button.click();
   };
   const end = () => {
+    bridge.over();
     sync.stop("done");
-    frames.closeAll();
+    assets.connected(false);
     kernelEnd.close();
+    appEnd.close();
   };
   ends.push(end);
-  return { sync, confirmations, forms, frames, layer, dialog, stage, left, sys, app, appEnd, verbs, store, answer, end };
+  return { sync, confirmations, forms, dialog, left, sys, app, homes, assetReads, transferred, store, answer, end };
 }
 
 /** What the account's pages would send back for what they were handed. */
@@ -140,14 +166,13 @@ test("the kernel's lines are counted of what is written by hand, and its bytes o
 });
 
 test("the application may not reach what is the kernel's alone, over a real port", async () => {
-  const { app, appEnd, end } = rings();
+  const { app, end } = rings();
   const before = home.heard.length;
   for (const op of ["vault.intake", "vault.put", "channel.pair", "system.settle", "share.create"] as const) {
     await assert.rejects(app.call(op as never, {} as never), (why: unknown) => why instanceof Refused && why.refusal.reason === "kernel_only", op);
   }
   const ended = new Promise((resolve) => app.sub("system.cards" as never, {} as never, { item() {}, end: resolve }));
   assert.equal(await ended, "refused");
-  appEnd.postMessage({ t: "call", id: 1, op: "system.settle", args: {} });
   await app.call("thread.stop", { thread: "thr_01a09fee-045b-770b-b745-a62792bb8798" });
   const carried = home.heard.slice(before).map((text) => JSON.parse(text));
   assert.deepEqual(carried.filter(({ t }) => t === "call").map(({ op }) => op), ["thread.stop"]);
@@ -187,7 +212,7 @@ async function stored(kind: "api_key" | "chat" | "signing", named: string, host:
   return { card, asked, outcome, store: first.store };
 }
 
-test("a secret is sealed in the kernel, signed for, and stored: neither ring 2 nor the socket sees it", async () => {
+test("the kernel seals and stores a secret under a signature", async () => {
   const { card, asked, outcome, store } = await stored("api_key", "OpenAI", "api.openai.com", SECRET);
   assert.deepEqual(outcome, { ok: { stored: { entry: asked?.args.entry, revision: 1 } } });
 
@@ -286,7 +311,7 @@ test("a chat app that posts what is written to it is paired with what it signs w
 
 test("a share is made in the kernel's form, with the audience its person chose, under a signature", async () => {
   const first = rings();
-  const filled = first.app.form("share_form" as never);
+  const filled = first.app.form("share_form");
   const form = first.forms.dialog as unknown as FakeElement;
   await until(() => form.open);
   const [what, who] = form.querySelectorAll("input") as [FakeElement, FakeElement];
@@ -321,7 +346,7 @@ test("an ask and a restore's checklist come by the same stream, and are answered
     facts: [{ label: "Credential", value: "OpenAI", untrusted: false }],
     verdicts: ["dismiss"],
   });
-  await until(() => dialog.open && sys.at(-1)?.[1] === 1);
+  await until(() => dialog.open && sys.at(-1)?.[1] === 2);
   assert.deepEqual(dialog.querySelectorAll("pre")[0]?.children, [payload]);
   await answer("Send an email", "Always allow");
   assert.equal(await asked, "allow_always");
@@ -337,7 +362,6 @@ test("a device's ticket is taken once, in a form, from this home's own page and 
   const redeem = (ticket: string, headers: Record<string, string>, body = `ticket=${ticket}`) =>
     fetch(`${home.origin}/auth/device/complete`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", ...headers }, body });
   const ticket = home.ticket();
-  assert.equal((await fetch(`${home.origin}/auth/device/complete`)).headers.get("content-security-policy")?.includes("require-trusted-types-for 'script'"), true);
   // Another origin's page, a request that names no origin, and a body that is no form: none of them spends the ticket.
   assert.equal((await redeem(ticket, { origin: home.accounts })).status, 403);
   assert.equal((await redeem(ticket, {})).status, 403);
@@ -371,82 +395,73 @@ test("a message is sent, its turn streams, and the line card it raises is settle
   end();
 });
 
-test("the seed tincture's call runs through its port, the kernel and the home's frame path", async () => {
-  const { app, frames, stage, verbs, dialog, answer, end } = rings();
-  const opened = await app.openFrame("t:local.weather-lookup", "tincture");
-  assert.deepEqual([opened.entry, opened.title], ["t:local.weather-lookup:0.5.0", "Weather Lookup"]);
-  const frame = stage.elements[0] as FakeElement;
-  assert.equal(frame.getAttribute("src"), `/_t/${opened.frame_id}/index.html`);
-
-  // The page the home serves there is the seed's own, with the SDK before its script.
-  const page = await (await fetch(`${home.origin}/_t/${opened.frame_id}/index.html`)).text();
-  assert.match(page, /<script src="\/_k\/[0-9a-f]+\.js"><\/script>[\s\S]*<script src="app\.js"><\/script>/);
-
-  // The frame's page: the SDK, handed its port by its parent as the page loads.
-  const parent = {};
-  let post: (event: MessageEvent) => void = () => {};
-  const cyfr = connect({ parent, addEventListener: (_type, heard) => void (post = heard), removeEventListener() {} }, () => () => {});
-  cyfr.ready();
-  frame.dispatch("load");
-  const [handed] = frame.posted;
-  post({ source: parent, data: handed?.data, ports: handed?.ports } as unknown as MessageEvent);
-  assert.equal(cyfr.frame, opened.frame_id);
-  await until(() => verbs.length === 1);
-  assert.deepEqual(verbs, [{ t: "frame_verb", frame_id: opened.frame_id, verb: "ready", args: {} }]);
-
-  // What app.js asks, to the letter: the reagent its manifest names.
-  const events: Json[] = [];
-  const asked = cyfr.invoke("r:local.http:2.0.4", "api#fetch", { url: "https://wttr.in/Paris?format=j1" }, { onEvent: (event) => events.push(event) });
-  await answer("Let Weather Lookup reach wttr.in?", "Allow once");
-  const result = (await asked) as Json;
-  assert.equal(result.ok.status, 200);
-  assert.equal(JSON.parse(atob(result.ok.body)).current_condition[0].temp_C, "18");
-  assert.deepEqual(events, [{ type: "execution.started" }]);
-  const carried = home.heard.map((text) => JSON.parse(text)).filter(({ t }) => t === "frame");
-  assert.deepEqual(carried.at(-1), {
-    t: "frame",
-    frame_id: opened.frame_id,
-    msg: { t: "invoke", id: 1, ref: "r:local.http:2.0.4", fn: "api#fetch", args: { url: "https://wttr.in/Paris?format=j1" } },
-  });
-
-  // A reagent it does not name is the home's to refuse, and a no is a refusal.
-  await assert.rejects(cyfr.invoke("r:local.openai:2.0.3", "api#chat", {}), (why: unknown) => why instanceof CyfrError && why.code === "forbidden" && why.stage === "may");
-  const denied = cyfr.invoke("r:local.http:2.0.4", "api#fetch", { url: "https://wttr.in/Oslo?format=j1" });
-  await answer("Let Weather Lookup reach wttr.in?", "Deny");
-  await assert.rejects(denied, { code: "forbidden", message: "You said no to that." });
-
-  // The socket drops while a call waits at its card: the call's answer is lost and said so,
-  // and the frame, whose row the home still holds, asks again over the socket that comes back.
-  const lost = cyfr.invoke("r:local.http:2.0.4", "api#fetch", { url: "https://wttr.in/Rome?format=j1" });
-  await until(() => dialog.open);
-  await home.reload();
-  await assert.rejects(lost, { code: "uncertain" });
-  assert.equal(stage.elements.length, 1);
-  await answer("Let Weather Lookup reach wttr.in?", "Deny");
-  // The socket is back once that is settled, and the next card is another.
-  await until(() => !dialog.open);
-  const after = cyfr.invoke("r:local.http:2.0.4", "api#fetch", { url: "https://wttr.in/Rome?format=j1" });
-  await answer("Let Weather Lookup reach wttr.in?", "Allow once");
-  assert.equal(((await after) as Json).ok.status, 200);
-
-  // The frame's own port, as a page that speaks for itself would use it: what it may not say is answered and never
-  // carried, and it asks for nothing as its person, since the catalog lets an app ask for nothing yet.
-  frames.place(opened.frame_id, { x: 0, y: 0, width: 560, height: 700 }, true);
-  const port = handed?.ports[0] as MessagePort;
-  const results = new Map<number, Json>();
-  port.addEventListener("message", (event) => void (event.data.t === "result" && results.set(event.data.id, event.data)));
-  const before = home.heard.length;
-  port.postMessage({ t: "invoke", id: 70, ref: "r:local.http:2.0.4" });
-  for (const [at, operation] of ["system.settle", "vault.put", "thread.stop", "message.send"].entries()) port.postMessage({ t: "request", id: 71 + at, operation, args: {} });
-  await until(() => results.size === 5);
-  assert.deepEqual([70, 71, 72, 73, 74].map((id) => [results.get(id)?.refusal.class, results.get(id)?.refusal.reason]), [
-    ["invalid_argument", "malformed"],
-    ...Array(4).fill(["forbidden", "not_requestable"]),
+test("the two documents carry the policies the vector pins", async () => {
+  const { app } = JSON.parse(readFileSync(at("../dist/manifest.json"), "utf8"));
+  const path = `/_app/${app.hash}/`;
+  const framed = { headers: { "sec-fetch-dest": "iframe" } };
+  const [document, application] = await Promise.all([
+    fetch(`${home.origin}/`),
+    fetch(home.origin + deploymentPath(FRAME_POLICY.in_a_frame.opens[0], path), framed),
   ]);
-  assert.deepEqual(home.heard.slice(before).filter((text) => JSON.parse(text).t === "frame"), []);
+  assert.equal(document.status, 200);
+  assert.equal(application.status, 200);
+  assert.equal(document.headers.get("content-security-policy"), FRAME_POLICY.kernel_document.content_security_policy);
+  assert.equal(application.headers.get("content-security-policy"), applicationPolicy(home.origin, path));
+  assert.equal(application.headers.get("access-control-allow-origin"), "*");
+  assert.equal(application.headers.get("set-cookie"), null);
+  const refusals: string[] = FRAME_POLICY.in_a_frame.refused;
+  await Promise.all(refusals.map(async (route) => {
+    const response = await fetch(home.origin + deploymentPath(route, path), framed);
+    assert.equal(response.status, FRAME_POLICY.in_a_frame.answer.status, route);
+  }));
+});
 
-  // Closed by the application: the frame is gone and the home is told.
-  app.closeFrame(opened.frame_id);
-  await until(() => stage.elements.length === 0 && verbs.at(-1)?.verb === "close");
-  end();
+test("a numbered browser envelope refusal settles calls and streams over the port", { timeout: 3000 }, async () => {
+  const { app, homes, end } = rings();
+  try {
+    await until(() => homes.at(-1)?.state === "live");
+    await assert.rejects(app.asset("invalid-thread", "invalid-hash"), (error) => error instanceof Refused && error.refusal.reason === "malformed");
+    const reason = await new Promise((resolve) => app.sub("thread.events", { thread: "thr_01a09fee-045b-770b-b745-a62792bb8798" }, { item: () => assert.fail("refused stream"), end: resolve }, "invalid-cursor"));
+    assert.equal(reason, "malformed");
+  } finally {
+    end();
+  }
+});
+
+test("the browser's HostBridge answers canvas assets with transferred bytes while the kernel reads them over HTTP", async () => {
+  const { app, homes, assetReads, transferred, end } = rings();
+  const before = home.heard.length;
+  const { threads: { threads } } = await app.call("thread.list", {});
+  const thread = threads.find(({ kind }) => kind === "daily")?.id;
+  assert.ok(thread);
+
+  const files = [["orange.png", "png"], ["moving.glb", "glb"], ["uastc.ktx2", "ktx2"]] as const;
+  const assets = files.map(([file, media], index) => {
+    const bytes = readFileSync(at(`../../../tests/fixtures/canvas_assets/${file}`));
+    return { asset: `asset_${index + 1}`, blob: home.storeAsset(bytes), media, size: bytes.length, texture_bytes: 0, bytes };
+  });
+  home.canvas = { revision: 1, nodes: [], assets: assets.map(({ bytes, ...facts }) => facts) };
+  try {
+    const { blob } = assets[0]!;
+    await assert.rejects(app.call("canvas.asset" as never, { thread, blob } as never), (why) => why instanceof Refused && why.refusal.reason === "use_asset");
+    const read = await app.call("canvas.read", { thread });
+    assert.ok("canvas" in read);
+    assert.deepEqual(read.canvas.assets.map(({ blob }) => blob), assets.map(({ blob }) => blob));
+
+    const answers = await Promise.all(assets.map(({ blob }) => app.asset(thread, blob)));
+    assert.deepEqual(answers.map(({ media, size, bytes }) => [media, size, Buffer.from(bytes)]), assets.map(({ media, size, bytes }) => [media, size, bytes]));
+    assert.deepEqual(transferred, assets.map(() => 0));
+    assert.deepEqual(assetReads, assets.map(({ blob }) => ({ thread, blob })));
+
+    const carried = home.heard.slice(before).map((text) => JSON.parse(text));
+    assert.deepEqual(carried.filter(({ t }) => t === "call").map(({ op }) => op), ["thread.list", "canvas.read"]);
+    assert.ok(carried.every(({ t, op, stream }) => t !== "frame" && !/^(?:frame|layout)\./.test(op ?? stream ?? "")));
+
+    await home.reload();
+    await until(() => homes.some(({ state }) => state === "lost") && homes.at(-1)?.state === "live");
+    assert.deepEqual(homes.slice(-3).map(({ state }) => state), ["live", "lost", "live"]);
+  } finally {
+    home.canvas = undefined;
+    end();
+  }
 });

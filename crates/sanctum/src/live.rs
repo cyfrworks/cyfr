@@ -8,11 +8,11 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use arca::{Lane, ReadTx, StandingRev, WriteTx};
-use prima::op::{CallerClass, Effect, Reduces, ScopeClass};
+use prima::op::{CallerClass, Reduces, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
-    Class, EntryRef, FrameId, GateRejection, OpDecl, PersonId, Reason, Refusal, Revision,
-    SharedThreadId, Stage, StandingId, StreamDecl,
+    Class, GateRejection, OpDecl, PersonId, Reason, Refusal, Revision, SharedThreadId, Stage,
+    StandingId, StreamDecl,
 };
 
 use crate::Core;
@@ -21,7 +21,6 @@ use crate::cards::Arguments;
 use crate::channels::CHANNELS;
 use crate::deck;
 use crate::devices::{self, Connection};
-use crate::frames::{self, FrameBinding, names};
 use crate::gate::{
     Basis, Caller, Decided, ENDED, Ended, Found, IDEMPOTENCY_RETENTION_MS, Judge, KEY_TAKEN, Met,
     NOBODY, NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
@@ -45,25 +44,6 @@ const CEILING: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("above_ceiling"),
     "This cannot be done from here. Open CYFR to do it.",
-)
-.at(Stage::May);
-const NO_FRAME: Refusal = Refusal::new(
-    Class::NotFound,
-    Reason::new("frame_not_found"),
-    "There is no such frame.",
-)
-.at(Stage::May);
-pub(crate) const NOT_A_FRAMES: Refusal = Refusal::new(
-    Class::Forbidden,
-    Reason::new("not_a_frames_to_ask"),
-    "A frame cannot do this.",
-)
-.at(Stage::May);
-
-const UNDECLARED: Refusal = Refusal::new(
-    Class::Forbidden,
-    Reason::new("undeclared"),
-    "This tincture does not name that reagent.",
 )
 .at(Stage::May);
 
@@ -222,18 +202,13 @@ struct Asked {
     class: CallerClass,
     scope: ScopeClass,
     reach: Option<Reach>,
-    frame: Option<FrameId>,
-    kernel_only: bool,
-    /// Whether it is a run of an entry: what a frame's invoke is.
-    invokes: bool,
-    resource: Option<String>,
 }
 
 impl Asked {
     fn of(met: &Met, declared: Declared) -> Self {
-        let (class, scope, kernel_only) = match declared {
-            Declared::Operation(decl) => (decl.caller, decl.scope, decl.kernel_only),
-            Declared::Stream(decl) => (decl.caller, decl.scope, decl.kernel_only),
+        let (class, scope) = match declared {
+            Declared::Operation(decl) => (decl.caller, decl.scope),
+            Declared::Stream(decl) => (decl.caller, decl.scope),
         };
         Self {
             caller: met.caller.clone(),
@@ -241,10 +216,6 @@ impl Asked {
             class,
             scope,
             reach: met.reach,
-            frame: met.frame,
-            kernel_only,
-            invokes: false,
-            resource: met.resource.clone(),
         }
     }
 
@@ -318,54 +289,7 @@ impl Asked {
                 return Err(CEILING);
             }
         }
-        let of_caller = match &self.caller {
-            Caller::Person(caller) => caller.frame,
-            Caller::Anonymous(_) | Caller::Standing(_) | Caller::Run(_) | Caller::Turn(_) => None,
-        };
-        match (of_caller, self.frame) {
-            (None, None) => {}
-            (Some(one), Some(other)) if one != other => return Err(NO_FRAME),
-            (frame, said) => self.framed(core, tx, &found, frame.or(said))?,
-        }
         Ok(found)
-    }
-
-    /// May, for a frame's own message: the frame is open in the caller's
-    /// session, and what it asks is a run of a reagent its release declares.
-    fn framed(
-        &self,
-        core: &Core,
-        tx: &ReadTx<'_>,
-        found: &Found,
-        frame: Option<FrameId>,
-    ) -> Result<(), Refusal> {
-        let (Some(session), Some(frame)) = (self.caller.session(), frame) else {
-            return Err(NO_FRAME);
-        };
-        let entered = frames::own(core, tx, frame, Some(session));
-        let (row, grant, _) = entered.map_err(|why| why.at(Stage::May))?;
-        if row.person != found.person {
-            return Err(NO_FRAME);
-        }
-        let asked = self.resource.as_deref().map(EntryRef::parse);
-        // What a visit runs would run as the share's owner, and this caller
-        // is the visitor. A shared thread's page does nothing in anybody's
-        // athanor: those who sit there gave it to the thread, and not to
-        // whoever opens it.
-        let theirs = row.share.is_none() && !matches!(row.binding, FrameBinding::Shared(_));
-        let asks = !self.kernel_only && self.invokes && theirs;
-        let (true, Some(Ok(asked))) = (asks, asked) else {
-            return Err(NOT_A_FRAMES);
-        };
-        // A page that was replaced is another page: its frames are over.
-        let facts = core.entries.frame(&tx.athanor(&grant), &row.entry)?;
-        let facts = facts.filter(|facts| facts.manifest == row.manifest);
-        let facts = facts.ok_or(NO_FRAME)?;
-        if facts.invokes.iter().any(|entry| names(&asked, entry)) {
-            Ok(())
-        } else {
-            Err(UNDECLARED)
-        }
     }
 }
 
@@ -520,11 +444,7 @@ impl Judge for Live {
         decl: &'static OpDecl,
         met: &Met,
     ) -> Result<Found, Refusal> {
-        let mut asked = Asked::of(met, Declared::Operation(decl));
-        let of_an_entry = |resource: &prima::op::Resource| resource.kind == "entry";
-        asked.invokes =
-            decl.effect == Effect::Execute && decl.resource.as_ref().is_some_and(of_an_entry);
-        asked.found(core, tx)
+        Asked::of(met, Declared::Operation(decl)).found(core, tx)
     }
 
     fn fresh<'a>(

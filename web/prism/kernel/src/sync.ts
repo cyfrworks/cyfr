@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// The one socket to the home, `/sync`: calls and their answers, streams
-// with their credit and cursors, the frames of open tinctures, and the
-// home's word that the session is over. The home writes on three lanes:
-// lane 0 (`system`) carries the cards and needs no credit, and lanes 1
-// (`interactive`) and 2 (`bulk`) send each item against credit the reader
-// gave. A socket that closes or falls silent is opened again, and what was
-// asked is asked again as it was, lane 0 first.
+// One socket carries calls and streams to the home. The system lane carries
+// cards without credit and resumes first. The interactive and bulk lanes
+// resume from their cursors and send against the reader's credit.
 
+import { may } from "./allow.ts";
 import { parsed, utf8 } from "./bytes.ts";
 import { CATALOG_DIGEST } from "./gen/catalog_digest.ts";
-import { count, isObject, place } from "./wire/port.ts";
-import { type Call, type Rejection, readRejection, uuidv7 } from "./wire/rejection.ts";
+import { count, fault, isObject, place } from "./wire/port.ts";
+import { type Call, type Rejection, readRejection, refused, uuidv7 } from "./wire/rejection.ts";
 
 export type Socket = { send(text: string): void; close(): void };
 /** What a socket tells whoever opened it. */
@@ -29,7 +26,6 @@ export interface Hooks {
   /** The session is over, or there is none. As `session_changed` it gave way to another, which `ready` tells of next. As `mismatch` the home is of another wire catalog, and of the release it names. */
   revoke(reason: string, release?: unknown): void;
   connected(is: boolean): void;
-  frame(frameId: string, msg: unknown): void;
   /** Makes a call at the home's own door for one, for what the socket does not hold, once the home on that socket is known. Nothing when it was not reached. */
   post(path: string, body: string, headers: Record<string, string>): Promise<Posted | undefined>;
 }
@@ -43,7 +39,9 @@ export type Seq = string | number;
 export type Listener = { ev(seq: Seq, data: unknown): void; end(reason: string): void };
 
 interface Asked {
-  call: Call;
+  call: Call & { idem: string };
+  text: string | undefined;
+  own: boolean;
   done: (outcome: Outcome) => void;
   /** The home answers it once: sent, it is never sent again. */
   once: boolean;
@@ -70,11 +68,6 @@ export const CREDIT = 1024;
 const FIRST_RETRY_MS = 250;
 const LAST_RETRY_MS = 8_000;
 
-/** A refusal of the kernel's own, before the home was asked. */
-export function refused(cls: Rejection["class"] & string, reason: string, message: string): Rejection {
-  return { class: cls, reason, message, stage: "surface" } as Rejection;
-}
-
 const sessionId = new RegExp(`^ses_${uuidv7}$`);
 
 // JSON writes half of a surrogate pair as an escape of its own, and the home reads no such text.
@@ -91,8 +84,6 @@ function written(frame: object, most = FRAME_BYTES): string | undefined {
 }
 /** Whether the home takes a call, over the socket or at its door, whose body is the arguments alone: one that is kept to be made later is asked this before anything is spent on it. */
 export const sendable = ({ args, ...beside }: Call): boolean => written(beside) !== undefined && written(args, CALL_BYTES) !== undefined;
-/** Why what was asked is not known to be done, or not to be. */
-export const lost = () => refused("uncertain", "answer_lost", "Your CYFR's answer was lost: this may or may not have been done.");
 export const unreadable = () => refused("corrupt", "unreadable_answer", "The answer could not be read.");
 
 export class Sync {
@@ -125,6 +116,12 @@ export class Sync {
     this.#connect();
   }
 
+  wake = (): void => {
+    if (this.#stopped || this.#socket) return;
+    this.#clock.cancel(this.#again);
+    this.#connect();
+  };
+
   /** Ends every stream and call, and opens nothing again. */
   stop(reason: string): void {
     this.#stopped = true;
@@ -150,28 +147,21 @@ export class Sync {
     }
   }
 
-  /**
-   * Makes a call, and makes it again over a new socket until it is answered.
-   * One the home answers `once` only is sent a single time: when its answer
-   * is lost with the socket, it resolves as uncertain. One that is more
-   * than a frame holds is made at the home's door for a call, and waits for
-   * the home on the socket to be known as any other does.
-   */
-  call(op: string, args: object, idem: string, confirmation?: string, once = false): Promise<Outcome> {
-    const call: Call = { t: "call", id: this.#next++, op, args, idem, ...(confirmation ? { confirmation } : {}) };
+  /** Queues a call until catalog agreement. HTTP calls and calls marked `once` are sent once. */
+  call(op: string, args: object, idem: string, confirmation?: string, once = false, own = true): Promise<Outcome> {
+    const call: Asked["call"] = { t: "call", id: this.#next++, op, args, idem, ...(confirmation ? { confirmation } : {}) };
     if (this.#stopped) return Promise.resolve({ refusal: refused("unauthenticated", "no_session", "You are signed out.") });
-    if (!sendable(call)) return Promise.resolve({ refusal: refused("invalid_argument", "unsendable", "That is not something a request holds, or more than one holds.") });
+    if (!sendable(call)) return Promise.resolve({ refusal: fault("unsendable") });
     return new Promise((done) => {
-      const asked: Asked = { call, done, once, sent: false };
-      this.#calls.set(call.id, asked);
-      if (this.#ready) this.#ask(asked);
+      this.#calls.set(call.id, { call, text: may("http", op) ? undefined : written(call), done, once, own, sent: false });
+      this.#pump();
     });
   }
 
-  async #post({ op, args, idem, confirmation }: Call): Promise<Outcome> {
-    const said = await this.#hooks.post(`/api/v2/call/${op}`, JSON.stringify(args), { "idempotency-key": String(idem), ...(confirmation ? { "cyfr-confirmation": confirmation } : {}) });
+  async #post({ op, args, idem, confirmation }: Asked["call"]): Promise<Outcome> {
+    const said = await this.#hooks.post(`/api/v2/call/${op}`, JSON.stringify(args), { "idempotency-key": idem, ...(confirmation ? { "cyfr-confirmation": confirmation } : {}) });
     const answer = await said?.json().catch(() => undefined);
-    return said?.ok && answer !== undefined ? { ok: answer } : { refusal: readRejection(answer) ?? lost() };
+    return said?.ok && answer !== undefined ? { ok: answer } : { refusal: readRejection(answer) ?? fault("uncertain") };
   }
 
   /**
@@ -199,13 +189,6 @@ export class Sync {
     const n = Math.min(more, CREDIT - stream.credit);
     stream.credit += n;
     if (this.#ready && n > 0) this.#send({ t: "credit", id, n });
-  }
-
-  /** Carries a frame's message to the home. False when it was not sent. */
-  frame(frameId: string, msg: unknown): boolean {
-    const text = this.#ready ? written({ t: "frame", frame_id: frameId, msg }) : undefined;
-    if (text !== undefined) this.#socket?.send(text);
-    return text !== undefined;
   }
 
   #connect(): void {
@@ -244,24 +227,46 @@ export class Sync {
 
   #lost(): void {
     this.#drop();
-    for (const [id, asked] of [...this.#calls]) {
-      if (!asked.once || !asked.sent) continue;
-      this.#calls.delete(id);
-      asked.done({ refusal: lost() });
-    }
-    this.#hooks.connected(false);
+    this.#interrupted();
     if (this.#stopped) return;
     // Between half the wait and all of it: kernels a home dropped together do not all come back at once.
-    this.#again = this.#clock.after(this.#retry * (0.5 + this.#random() / 2), () => this.#connect());
+    this.#again = this.#clock.after(this.#retry * (0.5 + this.#random() / 2), this.wake);
     this.#retry = Math.min(this.#retry * 2, LAST_RETRY_MS);
   }
 
-  #ask(asked: Asked): void {
-    asked.sent = true;
-    if (written(asked.call)) return this.#send(asked.call);
-    // The door answers it itself: it is made there once, and no socket that is lost asks it again.
-    this.#calls.delete(asked.call.id);
-    void this.#post(asked.call).then(asked.done);
+  #interrupted(): void {
+    for (const [id, asked] of [...this.#calls]) {
+      if (!asked.text || !asked.sent) continue;
+      if (!asked.once) {
+        asked.sent = false;
+        continue;
+      }
+      this.#calls.delete(id);
+      asked.done({ refusal: fault("uncertain") });
+    }
+    this.#hooks.connected(false);
+  }
+
+  /** At most eight calls wait on the socket. The kernel's calls go first. */
+  #pump(): void {
+    if (!this.#ready) return;
+    let room = 8 - [...this.#calls.values()].filter(({ sent, text }) => sent && text).length;
+    for (const own of [true, false]) for (const [id, asked] of this.#calls) {
+      if (asked.sent || asked.own !== own || (asked.text && room === 0)) continue;
+      asked.sent = true;
+      if (asked.text) {
+        this.#socket?.send(asked.text);
+        room--;
+      } else void this.#post(asked.call).then((outcome) => this.#answer(id, outcome));
+    }
+  }
+
+  #answer(id: number, outcome: Outcome): void {
+    const asked = this.#calls.get(id);
+    if (!asked?.sent) return;
+    this.#calls.delete(id);
+    asked.done(outcome);
+    this.#pump();
   }
 
   #send(frame: object): void {
@@ -275,16 +280,19 @@ export class Sync {
   #read(text: string): void {
     const frame = parsed(() => text);
     if (!isObject(frame)) return;
+    if (!this.#ready && frame.t !== "ready" && frame.t !== "revoke") return;
     const id = typeof frame.id === "number" ? frame.id : -1;
     switch (frame.t) {
       case "ready": {
         const { activation, session_id, session_expires, app, catalog, release } = frame;
-        if (typeof activation !== "string") return;
+        const anonymous = session_id === undefined && session_expires === undefined && app === undefined;
+        const identified = typeof session_id === "string" && sessionId.test(session_id) && typeof session_expires === "number" && typeof app === "string";
+        if (typeof activation !== "string" || (!anonymous && !identified)) return;
         // Before anything is asked: a home of another catalog and this page do not read each other.
         if (catalog !== CATALOG_DIGEST) return this.#revoked("mismatch", release);
         // A home says none of these to whoever carries a chat. Here there is a session, or there is nobody.
-        if (!["session_id", "session_expires", "app"].some((name) => name in frame)) return this.#revoked("no_session");
-        if (typeof session_id !== "string" || !sessionId.test(session_id) || typeof session_expires !== "number" || typeof app !== "string" || typeof release !== "string") return;
+        if (!identified) return this.#revoked("no_session");
+        if (typeof release !== "string") return;
         if (this.#session !== undefined && this.#session !== session_id) {
           // Another session's: what the last one began ends before anything is asked in this one.
           this.#stopped = true;
@@ -294,7 +302,13 @@ export class Sync {
           this.#stopped = false;
         }
         // Another run of the home goes on with no stream of the last one: each is over, and read again from its start.
-        if (this.#activation !== undefined && this.#activation !== activation) this.#over("activation_changed");
+        if (this.#activation !== undefined && this.#activation !== activation) {
+          if (this.#ready) {
+            this.#ready = false;
+            this.#interrupted();
+          }
+          this.#over("activation_changed");
+        }
         [this.#session, this.#activation] = [session_id, activation];
         this.#ready = true;
         // Only a socket that held is a reason to come back quickly after the next one is lost.
@@ -302,7 +316,7 @@ export class Sync {
         this.#hooks.connected(true);
         const streams = [...this.#streams];
         for (const [held, stream] of streams) if (stream.credit === undefined) this.#subscribe(held, stream);
-        for (const asked of this.#calls.values()) this.#ask(asked);
+        this.#pump();
         for (const [held, stream] of streams) if (stream.credit !== undefined) this.#subscribe(held, stream);
         this.#hooks.ready({ activation, session_id, session_expires, app });
         return;
@@ -331,15 +345,12 @@ export class Sync {
       }
       case "ret": {
         const asked = this.#calls.get(id);
-        if (!asked) return;
-        this.#calls.delete(id);
+        if (!asked?.text || !asked.sent) return;
         // An answer is what was done or why not. One that says both, or neither, says nothing: its card is no card.
-        if ("ok" in frame && !("refusal" in frame)) return asked.done({ ok: frame.ok });
-        return asked.done({ refusal: ("ok" in frame ? undefined : readRejection(frame.refusal)) ?? unreadable() });
+        return this.#answer(id, "ok" in frame && !("refusal" in frame)
+          ? { ok: frame.ok }
+          : { refusal: ("ok" in frame ? undefined : readRejection(frame.refusal)) ?? unreadable() });
       }
-      case "frame":
-        if (typeof frame.frame_id === "string" && "msg" in frame) this.#hooks.frame(frame.frame_id, frame.msg);
-        return;
       case "revoke":
         return this.#revoked(typeof frame.reason === "string" ? frame.reason : "revoked");
     }
@@ -353,6 +364,6 @@ export class Sync {
     this.#drop();
     this.#hooks.connected(false);
     this.#hooks.revoke(reason, release);
-    this.stop(reason);
+    this.#end(reason);
   }
 }

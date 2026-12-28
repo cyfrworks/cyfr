@@ -63,11 +63,10 @@ const SCOPES: [ScopeClass; 5] = [
     ScopeClass::Home,
     ScopeClass::None,
 ];
-const VERDICTS: [Verdict; 7] = [
+const VERDICTS: [Verdict; 6] = [
     Verdict::Deny,
     Verdict::AllowOnce,
     Verdict::AllowAlways,
-    Verdict::Approve,
     Verdict::Cancel,
     Verdict::Sign,
     Verdict::Dismiss,
@@ -83,7 +82,6 @@ fn every_table_of_the_file_has_a_rule_that_is_held_to_it() {
         "callers",
         "cards",
         "ceilings",
-        "frame_requests",
         "fresh",
         "kernel_only",
         "lines",
@@ -178,7 +176,6 @@ fn declared(name: &'static str, effect: Effect, scope: ScopeClass) -> OpDecl {
         scope,
         kernel_only: false,
         door: Door::Sync,
-        requestable: false,
         fresh: None,
         replay: Replay::Safe,
         reduces_authority: Reduces::No,
@@ -348,7 +345,7 @@ fn a_scope_is_reached_by_what_its_row_needs() {
 /// sanctum.md §4.10, the table of who may settle what, written out. What
 /// is not here settles nothing.
 fn legal(card: Card, surface: Surface, allows_once: bool) -> &'static [Verdict] {
-    use Verdict::{AllowAlways, AllowOnce, Approve, Cancel, Deny, Dismiss, Sign};
+    use Verdict::{AllowAlways, AllowOnce, Cancel, Deny, Dismiss, Sign};
     match (card, surface) {
         (Card::Line | Card::LineSecret | Card::Ask, Surface::Kernel) => {
             &[Deny, AllowOnce, AllowAlways]
@@ -357,11 +354,7 @@ fn legal(card: Card, surface: Surface, allows_once: bool) -> &'static [Verdict] 
         // chat at all.
         (Card::LineOnce, Surface::Kernel) => &[Deny, AllowOnce],
         (Card::Line, Surface::Channel) if allows_once => &[Deny, AllowOnce],
-        (Card::FrameRequest, Surface::Kernel) => &[Deny, Approve],
-        (
-            Card::Line | Card::LineOnce | Card::LineSecret | Card::Ask | Card::FrameRequest,
-            Surface::Channel,
-        ) => &[Deny],
+        (Card::Line | Card::LineOnce | Card::LineSecret | Card::Ask, Surface::Channel) => &[Deny],
         (Card::FreshConfirmation, Surface::Kernel) => &[Cancel, Sign],
         (Card::FreshConfirmation, Surface::Channel) => &[Cancel],
         (Card::RestoreChecklist, Surface::Kernel) => &[Dismiss],
@@ -424,10 +417,7 @@ fn a_depleted_home_takes_only_what_takes_authority_away() {
                     let taken = match verdict {
                         Verdict::Deny | Verdict::Cancel => true,
                         Verdict::Sign => reduces_authority,
-                        Verdict::AllowOnce
-                        | Verdict::AllowAlways
-                        | Verdict::Approve
-                        | Verdict::Dismiss => false,
+                        Verdict::AllowOnce | Verdict::AllowAlways | Verdict::Dismiss => false,
                     };
                     let expected = taken && legal(card, surface, true).contains(&verdict);
                     let settles = tables().settles(card, surface, verdict, now);
@@ -501,20 +491,17 @@ fn a_line_is_asked_on_its_card() {
         let shown = match card {
             Card::Line | Card::LineOnce | Card::LineSecret => CardKind::Line,
             Card::Ask => CardKind::Ask,
-            Card::FrameRequest => CardKind::FrameRequest,
             Card::FreshConfirmation => CardKind::FreshConfirmation,
             Card::RestoreChecklist => CardKind::RestoreChecklist,
         };
         assert_eq!(shown_as(card), shown, "{card:?}");
         // Who raises each: a line is asked by whoever makes the guarded
-        // call, an ask and a secret's line by a run alone, a frame's request
-        // by the door it comes through, and what is signed for and a
-        // restore's checklist by Sanctum itself.
+        // call, an ask and a secret's line by a run alone, and what is
+        // signed for and a restore's checklist by Sanctum itself.
         let raises: &[&str] = match card {
             Card::Line => &["aqua", "canvas", "compendium", "opus"],
             Card::LineOnce => &["compendium", "opus"],
             Card::LineSecret | Card::Ask => &["opus"],
-            Card::FrameRequest => &["emissary"],
             Card::FreshConfirmation | Card::RestoreChecklist => &["sanctum"],
         };
         let rows = rows("cards");
@@ -522,14 +509,6 @@ fn a_line_is_asked_on_its_card() {
         let row = row.unwrap_or_else(|| panic!("{card:?} has no row"));
         assert_eq!(words(&row["raised_by"]), raises, "{card:?}");
     }
-    // A frame's request is asked on one card, and never on both.
-    assert_eq!(tables().frame_request(true), Card::FreshConfirmation);
-    assert_eq!(tables().frame_request(false), Card::FrameRequest);
-    let needs = &written()["frame_requests"]["needs"];
-    assert_eq!(
-        words(needs),
-        ["frame_live", "requestable", "declared", "shaped"]
-    );
 }
 
 /// Every operation the file has signed for: its name, its row, and whether
@@ -630,8 +609,6 @@ fn what_is_signed_for_is_signed_for_under_its_row() {
         if is_kernels(name) {
             assert!(decl.kernel_only, "{name}");
         }
-        // What a frame may ask for is nothing the kernel alone sends.
-        assert!(!(decl.requestable && decl.kernel_only), "{name}");
     }
     for decl in own_streams() {
         if reads_alone(decl.name.as_str()) {
@@ -906,7 +883,6 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
             ];
             said.extend(decl.planes.iter().map(|plane| word_of(*plane)));
             said.extend(decl.kernel_only.then(|| "kernel".to_owned()));
-            said.extend(decl.requestable.then(|| "requestable".to_owned()));
             said.extend(decl.fresh.map(|_| "fresh".to_owned()));
             said.extend(match decl.reduces_authority {
                 Reduces::No => None,
@@ -948,14 +924,12 @@ fn a_card_of_nothing_but_control_characters_fits_a_frame() {
         value: text(512),
     };
     let widest = Item {
-        app: Some(text(200)),
         card: prima::CardId::mint(u64::MAX >> 16, [0xff; 10]),
         deadline: Some(9_007_199_254_740_991),
         facts: (0..32).map(|_| fact()).collect(),
         kind: CardKind::FreshConfirmation,
         line: Some(CardLine::Credential),
         link: Some(text(512)),
-        operation: Some(text(64)),
         payload: Some(text(4_096)),
         revision: 9_007_199_254_740_991,
         sentence: Some(text(400)),
@@ -963,7 +937,7 @@ fn a_card_of_nothing_but_control_characters_fits_a_frame() {
         state: CardState::Withdrawn,
         title: text(300),
         verdict: Some(Verdict::AllowAlways),
-        verdicts: vec![Verdict::AllowAlways; 7],
+        verdicts: vec![Verdict::AllowAlways; 6],
     };
     prima::op::Bounded::check(&widest).unwrap();
     let written = serde_json::to_string(&widest).unwrap();
@@ -1025,7 +999,7 @@ fn the_cards_a_surface_shows_are_the_catalogs() {
         }
         kinds.insert(word(card.kind));
     }
-    assert_eq!(kinds.len(), 5, "a card of every kind is shown");
+    assert_eq!(kinds.len(), 4, "a card of every kind is shown");
     for case in vector["refused"].as_array().unwrap() {
         let read = serde_json::from_value::<Item>(case["card"].clone());
         let within = read

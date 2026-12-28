@@ -37,7 +37,6 @@ use std::sync::Arc;
 
 use ::canvas::Canvas;
 use arca::{Lane, Quota, Value};
-use compendium::Compendium;
 use opus::Opus;
 use prima::task::BoxFuture;
 use prima::{Class, Refusal};
@@ -72,7 +71,6 @@ pub struct Aqua {
 impl Aqua {
     pub fn new(
         sanctum: Arc<Sanctum>,
-        compendium: Arc<Compendium>,
         opus: Arc<Opus>,
         canvas: Arc<Canvas>,
         quota: Arc<dyn Quota>,
@@ -81,7 +79,6 @@ impl Aqua {
             engine: Engine {
                 blobs: sanctum.store().blobs(quota),
                 sanctum,
-                compendium,
                 opus,
                 canvas,
                 hand: Hand::default(),
