@@ -9,7 +9,6 @@
 // canvas opens as one column of its nodes, with the board one tap away.
 
 import { type View, button, el } from "../dom.ts";
-import { Refused } from "../kernel.ts";
 import type { Posture } from "../layout.ts";
 import type { Asks } from "../markdown.ts";
 import { when } from "../parts.ts";
@@ -22,6 +21,7 @@ import { picture as readPicture } from "./glb.ts";
 import { Outline } from "./outline.ts";
 import { connectorPath, nearPath, paint, paintOver } from "./paint.ts";
 import { POINTED, pointing } from "./pick.ts";
+import { assetInterrupted } from "./port.ts";
 import { type CanvasFit, budgetOf, pixelRatio, preflightAsset, preflightCanvas } from "./preflight.ts";
 import { type Clock, CLOCK, Presence } from "./presence.ts";
 import { CanvasStore, type Notice, type Told, labelOf, saidOf } from "./store.ts";
@@ -483,7 +483,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
         held.bitmap = bitmap;
         repaint();
       } catch (error) {
-        if ((error instanceof Refused && ["not_granted", "uncertain", "aborted", "interrupted", "offline", "disconnect", "disconnected", "epoch_over"].includes(error.refusal.reason)) || (error instanceof Error && error.name === "AbortError")) held.retry = true;
+        if (assetInterrupted(error)) held.retry = true;
         refuse("its picture could not be read.");
       } finally {
         delete held.pending;
@@ -843,6 +843,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
         if ((live && held.retry) || (!live && held.pending)) dropPicture(node);
       }
       store.reach(live, restarted);
+      viewports.reach(live);
       if (live) presence.open();
       else presence.lost();
       told({ nodes: new Set(), moved: new Set(), remade: new Set(), all: false });

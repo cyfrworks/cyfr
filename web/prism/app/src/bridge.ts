@@ -43,7 +43,7 @@ export type FromHost = { epoch: number; msg: ToApp } | { t: "home"; home: Home; 
 /** The most a draft is, as UTF-8. */
 export const DRAFT_BYTES = 64 * 1024;
 
-/** One way to a host: what posts a message to it, and what hears each of its own. */
+/** One way to a host. A rejected post may carry the host's refusal. */
 export interface Transport {
   post(message: FromApp): void | Promise<void>;
   listen(heard: (message: unknown) => void): void | Promise<void>;
@@ -73,6 +73,16 @@ const isHeld = (value: unknown): value is Record<string, unknown> => typeof valu
 
 const unavailable: Refusal = { class: "unavailable", reason: "bridge_closed", message: "The application's connection to its host was closed.", stage: "surface" };
 const uncertain: Refusal = { class: "uncertain", reason: "uncertain", message: "The host did not acknowledge the message.", stage: "surface" };
+
+function postRefusal(error: unknown): Refusal {
+  if (isHeld(error)) {
+    const { class: kind, reason, message, stage } = error;
+    if (typeof kind === "string" && typeof reason === "string" && typeof message === "string" && typeof stage === "string") {
+      return { class: kind, reason, message, stage };
+    }
+  }
+  return uncertain;
+}
 
 export class HostBridge {
   /** This realm's one home, once its host has said it. */
@@ -112,11 +122,11 @@ export class HostBridge {
     }
     const home = this.home;
     if (!home) return this.#failed(msg, unavailable);
-    const dropped = () => this.#failed(msg, uncertain);
+    const dropped = (error: unknown) => this.#failed(msg, postRefusal(error));
     try {
       void this.#transport.post({ epoch: home.epoch, msg })?.catch(dropped);
-    } catch {
-      dropped();
+    } catch (error) {
+      dropped(error);
     }
   }
 

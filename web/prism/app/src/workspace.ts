@@ -15,7 +15,7 @@ import type { Ground } from "./parts.ts";
 import { People } from "./people.ts";
 import type { Place } from "./places.ts";
 import { settings } from "./settings.ts";
-import { why } from "./thread.ts";
+import { Draft, why } from "./thread.ts";
 import { Threads } from "./threads.ts";
 
 const PAGES: [label: string, place: Place][] = [
@@ -45,6 +45,7 @@ export function workspace(transport: Transport): void {
       asking.textContent = waiting > 0 ? `Your CYFR is asking you something. ${waiting} more wait.` : "Your CYFR is asking you something.";
     },
   });
+  const drafts = new Draft(kernel);
   const trouble = el("p", { class: "trouble", role: "alert" });
   const main = el("main", { class: "page", tabindex: "-1" });
   const people = new People(kernel);
@@ -113,6 +114,7 @@ export function workspace(transport: Transport): void {
       },
       named,
       live,
+      drafts,
     );
     if (keptDraft !== undefined) {
       made.restoreDraft(keptDraft);

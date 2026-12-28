@@ -15,7 +15,7 @@ import type { Attachment, Pointing } from "./gen/message.ts";
 import type { Attached, PlacedCard, Thread as Listed } from "./gen/thread.ts";
 import { drawn } from "./markdown.ts";
 import { type Ground, bytes, facts, row, when } from "./parts.ts";
-import { FILE_BYTES, type Item, type Said, type State, Thread, attachment, isShared, why } from "./thread.ts";
+import { Draft, FILE_BYTES, type Item, type Said, type State, Thread, attachment, isShared, why } from "./thread.ts";
 
 /** The most files a message carries. */
 const FILES = 2;
@@ -39,7 +39,7 @@ export interface ThreadView extends View {
   restoreDraft(draft: string): void;
 }
 
-export function threadView(ground: Ground, kept: Kept, named?: string, live = true): ThreadView {
+export function threadView(ground: Ground, kept: Kept, named?: string, live = true, drafts = new Draft(ground.kernel)): ThreadView {
   const { kernel, people } = ground;
   const said = el("ol", { class: "said", "aria-label": "Messages", "aria-live": "polite" });
   const turn = el("p", { class: "turn", role: "status" });
@@ -85,7 +85,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     canvas?.resize();
   }
 
-  const thread = new Thread(kernel, draw, named, people.me?.person, live);
+  const thread = new Thread(kernel, draw, named, people.me?.person, live, drafts);
   if (isShared(named)) body.placeholder = "Say something to everyone here";
 
   /** What goes with the next words is said above them, with the way to leave it out. */
@@ -209,7 +209,6 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (id !== undefined) {
       // What is said next is said to everyone again, with nothing of the canvas, unless its person says otherwise.
       // Where they have said so while these words were on their way, that is of the words to come, and stands.
-      if (!over && composing === draft) kernel.draft("");
       if (toWhom === to) aside.checked = false;
       if (withWhat === with_) pointing(undefined);
       return void (carried.length > 0 && sentHere.set(id, carried));
@@ -221,7 +220,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   aside.addEventListener("change", () => void toWhom++);
   body.addEventListener("input", () => {
     composing++;
-    kernel.draft(body.value);
+    thread.editDraft(body.value);
   });
   body.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -267,7 +266,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       thread.reach(live, restarted);
     },
     restoreDraft(draft) {
-      if (composing === 0) body.value = draft;
+      if (composing !== 0) return;
+      body.value = draft;
+      thread.restoreDraft(draft);
     },
     end() {
       over = true;

@@ -226,7 +226,10 @@ test("a browser MessagePort delivers asset bytes in the numbered HostBridge answ
   }
 });
 
-test("a rejected native post settles its caller and the next request still goes out", { timeout: 1000 }, async () => {
+test("native posts preserve command refusals, and a transport failure is uncertain", { timeout: 1000 }, async () => {
+  const malformed = { class: "invalid_argument", reason: "malformed", message: "That is not what this may be.", stage: "surface" };
+  const tooLarge = { class: "invalid_argument", reason: "too_large", message: "That is more than a request holds.", stage: "surface" };
+  const failures = [malformed, tooLarge, new Error("IPC disconnected")];
   let receive: (message: unknown) => void = () => {};
   const seen: number[] = [];
   const kernel = new Kernel(nativeTransport({
@@ -238,16 +241,21 @@ test("a rejected native post settles its caller and the next request still goes 
       }
       const { epoch, msg: { id } } = JSON.parse(args.message as string);
       seen.push(id);
-      if (id === 1) throw new Error("rejected command");
+      if (id <= failures.length) throw failures[id - 1];
       receive({ epoch, msg: { t: "ret", id, ok: { threads: { threads: [] } } } });
     },
   }));
   receive({ t: "home", home: home() });
-  const first = assert.rejects(kernel.call("thread.list", {}), (error) => error instanceof Refused && error.refusal.reason === "uncertain");
-  const second = kernel.call("thread.list", {});
-  await first;
-  assert.deepEqual(await second, { threads: { threads: [] } });
-  assert.deepEqual(seen, [1, 2]);
+  const refused = [malformed, tooLarge].map((expected) => assert.rejects(kernel.call("thread.list", {}), (error) => {
+    assert.ok(error instanceof Refused);
+    assert.deepEqual(error.refusal, expected);
+    return true;
+  }));
+  const uncertain = assert.rejects(kernel.call("thread.list", {}), (error) => error instanceof Refused && error.refusal.class === "uncertain" && error.refusal.reason === "uncertain");
+  const accepted = kernel.call("thread.list", {});
+  await Promise.all([...refused, uncertain]);
+  assert.deepEqual(await accepted, { threads: { threads: [] } });
+  assert.deepEqual(seen, [1, 2, 3, 4]);
 });
 
 test("a rejected native listener ends queued requests and later requests", { timeout: 1000 }, async () => {

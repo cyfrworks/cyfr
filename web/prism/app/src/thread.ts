@@ -70,6 +70,36 @@ export async function attachment(kernel: Pick<Kernel, "call">, file: FileOf, ove
 /** Whether a thread is one several people sit in. */
 export const isShared = (thread: string | undefined): boolean => thread?.startsWith("sth_") === true;
 
+/** The draft the host keeps for this workspace, owned by the composer that wrote it. */
+export class Draft {
+  #kept: { owner: symbol; text: string } | undefined;
+  readonly #kernel: Pick<Kernel, "draft">;
+
+  constructor(kernel: Pick<Kernel, "draft">) {
+    this.#kernel = kernel;
+  }
+
+  restore(owner: symbol, text: string): void {
+    this.#kept = { owner, text };
+  }
+
+  edit(owner: symbol, text: string): void {
+    this.restore(owner, text);
+    this.#kernel.draft(text);
+  }
+
+  /** Captures the draft being sent. A later edit replaces it, even if the text is identical. */
+  clearOnSend(owner: symbol, text: string): (() => void) | undefined {
+    const sent = this.#kept;
+    if (sent?.owner !== owner || sent.text !== text) return undefined;
+    return () => {
+      if (this.#kept !== sent) return;
+      this.#kept = undefined;
+      this.#kernel.draft("");
+    };
+  }
+}
+
 export class Thread {
   state: State;
   /** Who this page's person is, where it is known: in a shared thread others say things too. */
@@ -80,14 +110,17 @@ export class Thread {
   #ended = false;
   readonly #kernel: Pick<Kernel, "call" | "follow">;
   readonly #changed: (state: State) => void;
+  readonly #draft: Draft | undefined;
+  readonly #composer = Symbol();
 
   /** Follows `thread`, or today's once something is said in it. */
-  constructor(kernel: Pick<Kernel, "call" | "follow">, changed: (state: State) => void, thread?: string, me?: string, live = true) {
+  constructor(kernel: Pick<Kernel, "call" | "follow">, changed: (state: State) => void, thread?: string, me?: string, live = true, draft?: Draft) {
     this.state = { items: [], sending: false, ...(thread ? { thread } : {}) };
     this.me = me;
     this.#kernel = kernel;
     this.#changed = changed;
     this.#live = live;
+    this.#draft = draft;
     this.#follow();
   }
 
@@ -114,9 +147,18 @@ export class Thread {
     this.#follow();
   }
 
+  editDraft(text: string): void {
+    this.#draft?.edit(this.#composer, text);
+  }
+
+  restoreDraft(text: string): void {
+    this.#draft?.restore(this.#composer, text);
+  }
+
   /** Says `body` here, with what its person picked out on the thread's canvas, and resolves to the message it became, or nothing where it was not said. */
   async send(body: string, attachments: Attachment[] = [], aside = false, pointing?: Pointing): Promise<string | undefined> {
     if (this.state.sending || (body.trim() === "" && attachments.length === 0)) return undefined;
+    const clearDraft = this.#draft?.clearOnSend(this.#composer, body);
     this.#set({ sending: true, trouble: undefined, elsewhere: undefined });
     try {
       const { thread } = this.state;
@@ -127,6 +169,7 @@ export class Thread {
         ...(aside ? { aside } : {}),
         ...(pointing ? { pointing } : {}),
       });
+      clearDraft?.();
       if (this.#ended) return sent.message;
       // To one's Aqua alone, it is said in today's thread and answered there: this one holds none of it.
       if (thread !== undefined && sent.thread !== thread) {
@@ -177,10 +220,11 @@ export class Thread {
         reread: () => this.#set({ items: [], turn: undefined }),
         end: (reason) => {
           this.#stop = undefined;
-          if (reason === "session" || reason === "session_changed") return this.#set({ items: [], turn: undefined, trouble: undefined });
+          if (reason === "session" || reason === "session_changed" || reason === "activation_changed") return this.#set({ items: [], turn: undefined, trouble: undefined });
           this.#set({ trouble: reason === "revoked" ? "You are in this thread no more." : "This thread cannot be read any further. Open it again." });
         },
       },
+      { retryActivation: false },
     );
   }
 

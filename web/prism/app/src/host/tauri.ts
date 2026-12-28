@@ -27,7 +27,7 @@ export function nativeTransport(native: Native): Transport {
   return {
     post: (message) => {
       const admitted = sent.then(async () => { await native.invoke("bridge_post", { message: JSON.stringify(message) }); });
-      // A rejected admission belongs to its caller. It does not stop the next post.
+      // The caller receives the command's rejection as Tauri gave it. The next post can proceed.
       sent = admitted.catch(() => {});
       return admitted;
     },

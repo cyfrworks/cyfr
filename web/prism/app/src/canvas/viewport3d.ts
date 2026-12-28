@@ -19,6 +19,7 @@ import { type Inspected, type Picture, inspectGlb, picture } from "./glb.ts";
 import type { Model } from "./gltf3d.ts";
 import type { BlockBytes } from "./ktx2.ts";
 import { type Hit, pickOf } from "./pick.ts";
+import { assetInterrupted } from "./port.ts";
 import { type CanvasFit, Ledger, budgetOf, pixelRatio, preflightCanvas, preflightScene } from "./preflight.ts";
 import type { SceneInput } from "./scene3d.ts";
 import { surfacesOf } from "./sculta.ts";
@@ -132,6 +133,9 @@ interface Shown {
   making: number;
   /** Calls off what the making there is has asked of the home. */
   calls: AbortController;
+  /** The making that is reading an asset, and whether assets need reading on recovery. */
+  reading?: AbortSignal;
+  retry: boolean;
   models: Map<Blob, { model: Model; file: Inspected }>;
   textures: Map<AssetId, { dispose(): void }>;
   /** What it holds in the ledger, by what each charge is for. */
@@ -204,6 +208,7 @@ export class Viewports {
       members: new Set(),
       making: 0,
       calls: new AbortController(),
+      retry: false,
       models: new Map(),
       textures: new Map(),
       charges: new Map(),
@@ -225,6 +230,18 @@ export class Viewports {
     this.#shown.delete(scene);
     this.#release(scene, shown);
     for (const part of [shown.poster, shown.words, shown.note, shown.views]) part.remove();
+  }
+
+  /** Calls off reads when the home is lost and resumes interrupted scenes when it returns. */
+  reach(live: boolean): void {
+    for (const [scene, shown] of this.#shown) {
+      if (live) {
+        if (shown.retry && !shown.evicted) void this.#make(scene);
+      } else if (shown.reading === shown.calls.signal) {
+        shown.retry = true;
+        shown.calls.abort();
+      }
+    }
   }
 
   /** The document changed: each scene that holds what changed is made anew. */
@@ -376,6 +393,8 @@ export class Viewports {
     shown.charges.clear();
     shown.pending.clear();
     shown.refused.clear();
+    shown.retry = false;
+    delete shown.reading;
     delete shown.seen;
     delete shown.drawn;
     this.ledger.release(scene);
@@ -444,12 +463,25 @@ export class Viewports {
     const { store, port, palette } = this.#to;
     const view = store.view(scene);
     if (!shown || !view || this.#lost) return;
+    if (store.away) {
+      shown.retry = true;
+      return;
+    }
+    shown.retry = false;
     const making = ++shown.making;
     const life = this.#life;
     shown.calls.abort();
     const calls = (shown.calls = new AbortController());
     shown.evicted = false;
-    const stale = () => this.#ended || this.#life !== life || shown.making !== making || this.#shown.get(scene) !== shown;
+    const stale = () => calls.signal.aborted || this.#ended || this.#life !== life || shown.making !== making || this.#shown.get(scene) !== shown;
+    const readAsset = async (blob: Blob) => {
+      shown.reading = calls.signal;
+      try {
+        return await port.asset(store.thread, blob, calls.signal);
+      } finally {
+        if (shown.reading === calls.signal) delete shown.reading;
+      }
+    };
     const budget = budgetOf(this.#to.posture());
     const block = this.#to.block ?? 16;
     const extensions = this.#to.extensions ?? {};
@@ -474,6 +506,10 @@ export class Viewports {
     const stage = await this.#load();
     if (stale()) return;
     if (!stage) return void (shown.note.textContent = "3D cannot be drawn on this screen.");
+    if (store.away) {
+      shown.retry = true;
+      return;
+    }
     const skipped = new Map(fit.placeholders);
     const blobOf = (node: NodeId) => {
       const asset = assetOf(propsOf(store.view(node) ?? view, "model")?.asset);
@@ -501,20 +537,22 @@ export class Viewports {
     const files = new Map<Blob, Inspected>();
     for (const node of models) {
       const blob = blobOf(node.node) as Blob;
-      if (shown.models.has(blob) || files.has(blob)) continue;
+      if (skipped.has(node.node) || shown.models.has(blob) || files.has(blob)) continue;
       try {
-        const { bytes } = await port.asset(store.thread, blob, calls.signal);
+        const { bytes } = await readAsset(blob);
         if (stale()) return;
         const file = inspectGlb(new Uint8Array(bytes), budget, block);
         if ("refused" in file) for (const other of models) blobOf(other.node) === blob && skipped.set(other.node, file.refused);
         else files.set(blob, file.ok);
-      } catch {
+      } catch (error) {
         if (stale()) return;
+        if (assetInterrupted(error)) shown.retry = true;
         for (const other of models) blobOf(other.node) === blob && skipped.set(other.node, "Its file could not be read from your CYFR.");
       }
     }
     const pictures = new Map<AssetId, Picture>();
     const untranscoded: AssetId[] = [];
+    const interrupted: string[] = [];
     for (const id of fit.textures.keys()) {
       const asset = store.asset(id);
       if (shown.textures.has(id) || shown.refused.has(id) || !asset) continue;
@@ -523,15 +561,19 @@ export class Viewports {
         continue;
       }
       try {
-        const { bytes } = await port.asset(store.thread, asset.blob, calls.signal);
+        const { bytes } = await readAsset(asset.blob);
         if (stale()) return;
         // Its own first bytes say what it is and how large, whatever its facts said.
         const read = checked(() => picture(new Uint8Array(bytes), budget, block));
         if ("refused" in read) shown.refused.set(id, read.refused);
         else pictures.set(id, read.ok);
-      } catch {
+      } catch (error) {
         if (stale()) return;
-        shown.refused.set(id, `${id} could not be read.`);
+        const why = `${id} could not be read.`;
+        if (assetInterrupted(error)) {
+          shown.retry = true;
+          interrupted.push(why);
+        } else shown.refused.set(id, why);
       }
     }
 
@@ -618,7 +660,7 @@ export class Viewports {
     shown.poster.hidden = true;
 
     // What is said beside the scene is said of what it holds now, each time it is made: what it draws without stays said.
-    const notes = [...fit.notes, ...untranscoded.map((id) => `A material's picture is not drawn: ${id} is a compressed texture, which this screen cannot draw.`), ...[...shown.refused].map(([, why]) => `A material's picture is not drawn: ${why}`)];
+    const notes = [...fit.notes, ...untranscoded.map((id) => `A material's picture is not drawn: ${id} is a compressed texture, which this screen cannot draw.`), ...[...shown.refused.values(), ...interrupted].map((why) => `A material's picture is not drawn: ${why}`)];
     for (const node of drawn) {
       const ready = shown.models.get(blobOf(node.node) as Blob);
       if (!ready || skipped.has(node.node)) continue;
