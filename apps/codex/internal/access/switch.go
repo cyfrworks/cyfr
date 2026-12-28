@@ -78,12 +78,12 @@ func (e *Engine) readState() (envState, error) {
 	return st, nil
 }
 
-// readChangeState lets an access change repair an invalid access mode. It
-// refuses settings the change cannot repair, including unknown names.
+// readChangeState lets an access change repair an incoherent head while
+// refusing unknown setting names.
 func (e *Engine) readChangeState() (envState, error) {
 	st, err := e.readState()
 	if err == nil && st.env != nil {
-		err = checkSettings(st.env.values(), nil)
+		err = unknownSettings(st.env.values(), nil)
 	}
 	return st, err
 }

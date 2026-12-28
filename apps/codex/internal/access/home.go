@@ -122,15 +122,19 @@ func checkSettings(values map[string]string, retired []string) error {
 	if _, set := values[KeyringVar]; set {
 		return fmt.Errorf("%s is set in .env, and a keyring is never kept there: CYFR's is in data/teller, which its teller alone reads. Nothing started. Take the line out of .env; a CYFR of a release that kept its keyring there is not carried over to this one", KeyringVar)
 	}
+	for _, name := range []string{HTTPPortVar, HTTPSPortVar} {
+		if value := strings.TrimSpace(values[name]); value != "" && portOf(value) == "" {
+			return fmt.Errorf("%s in .env is no port: it is a number from 1 to 65535, with an address of this machine and a colon before it where a domain is served on that address alone. Nothing started", name)
+		}
+	}
+	return unknownSettings(values, retired)
+}
+
+func unknownSettings(values map[string]string, retired []string) error {
 	var unknown []string
 	for name := range values {
 		if strings.HasPrefix(name, "CYFR_") && !slices.Contains(settings, name) && !slices.Contains(retired, name) {
 			unknown = append(unknown, name)
-		}
-	}
-	for _, name := range []string{HTTPPortVar, HTTPSPortVar} {
-		if value := strings.TrimSpace(values[name]); value != "" && portOf(value) == "" {
-			return fmt.Errorf("%s in .env is no port: it is a number from 1 to 65535, with an address of this machine and a colon before it where a domain is served on that address alone. Nothing started", name)
 		}
 	}
 	if len(unknown) == 0 {
