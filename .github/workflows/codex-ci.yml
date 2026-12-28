@@ -111,7 +111,10 @@ jobs:
         run: go vet ./...
 
       - name: gofmt
-        run: test -z "$(gofmt -l .)"
+        run: |
+          set -euo pipefail
+          unformatted="$(gofmt -l .)"
+          [ -z "$unformatted" ] || { printf 'gofmt would change:\n%s\n' "$unformatted" >&2; exit 1; }
 
       - name: go build
         run: go build ./...
@@ -389,7 +392,10 @@ jobs:
       # Of every file, whichever build it is in.
       - name: gofmt
         if: runner.os == 'Linux'
-        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+        run: |
+          set -euo pipefail
+          unformatted="$(gofmt -l .)"
+          [ -z "$unformatted" ] || { printf 'gofmt would change:\n%s\n' "$unformatted" >&2; exit 1; }
 
       - name: go vet and go build
         run: |

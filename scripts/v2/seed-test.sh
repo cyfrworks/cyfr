@@ -60,8 +60,16 @@ seed 1 'canvases: failed' touch fails-check-seed-canvas
 seed 1 'its Cargo.toml says 1.0.1' says seed/entries/local/r/http/1.0.0/src/Cargo.toml 'version = "1.0.1"'
 seed 1 'there is no reagent' rm -r seed/entries/local/r
 seed 1 'seed/entries/local/r/http/1.0.0/src/target' mkdir seed/entries/local/r/http/1.0.0/src/target
-seed 1 'seed/aqua has no tracked file' git rm -q -r --cached seed/aqua
-seed 1 'seed/aqua-v2 has no tracked file' git rm -q -r --cached seed/aqua-v2
+seed 1 'seed/aqua is no folder with a tracked file' git rm -q -r --cached seed/aqua
+seed 1 'seed/aqua-v2 is no folder with a tracked file' git rm -q -r --cached seed/aqua-v2
+# replaces PATH COMMAND...: what COMMAND makes is tracked in its place.
+replaces() { rm -r "$1" && "${@:2}" "$1" && git add -A; }
+# leads_away FILE: a tracked link is in its place, to where the file is then,
+# which is not tracked.
+leads_away() { mv "$1" "$1.moved" && ln -s "${1##*/}.moved" "$1" && git add "$1"; }
+seed 1 'seed/aqua-v2 is no folder with a tracked file' replaces seed/aqua-v2 touch
+seed 1 'seed/aqua-v2 is no folder with a tracked file' replaces seed/aqua-v2 ln -s aqua
+seed 1 'seed/entries/local/r/http/1.0.0/src/Cargo.toml' replaces seed/entries/local/r/http/1.0.0/src/Cargo.toml ln -s ../../../../../../aqua/aqua.md
 seed 1 "$entry/plain/1.0.0/index.html is an entry, and is no tracked file" git rm -q --cached "$entry/plain/1.0.0/index.html"
 seed 1 "$entry/plain/1.0.0/app.js, which $entry/plain/1.0.0/index.html loads, is no tracked file" git rm -q --cached "$entry/plain/1.0.0/app.js"
 # Git knows each of these folders by the file that is tracked in it.
@@ -70,6 +78,8 @@ git -C "$sound" add -A
 seed 0 'tracked: ok' true
 seed 1 "$entry/plain/1.0.0/src is an entry, and is no tracked file" says "$entry/plain/1.0.0/cyfr-manifest.json" '{"tincture":{"entry":"src"}}'
 seed 1 "$entry/plain/1.0.0/src, which $entry/plain/1.0.0/index.html loads, is no tracked file" says "$entry/plain/1.0.0/index.html" '<script src="src"></script>'
+seed 1 "$entry/plain/1.0.0/index.html is an entry, and is no tracked file" leads_away "$entry/plain/1.0.0/index.html"
+seed 1 "$entry/plain/1.0.0/app.js, which $entry/plain/1.0.0/index.html loads, is no tracked file" replaces "$entry/plain/1.0.0/app.js" ln -s src/a.js
 seed 1 "$entry/built/2.0.0/dist/more.js" touch "$entry/built/2.0.0/dist/more.js"
 seed 1 "is not in its folder" says "$entry/plain/1.0.0/cyfr-manifest.json" '{"tincture":{"entry":"../1.0.0/index.html"}}'
 seed 1 "not one in dist/" says "$entry/plain/1.0.0/cyfr-manifest.json" '{"tincture":{"build":{}}}'

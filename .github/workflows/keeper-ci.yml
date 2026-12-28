@@ -100,7 +100,10 @@ jobs:
           cache-dependency-path: apps/locus/keeper/go.sum
 
       - name: gofmt
-        run: test -z "$(gofmt -l . ../../../tests/fixtures)"
+        run: |
+          set -euo pipefail
+          unformatted="$(gofmt -l . ../../../tests/fixtures)"
+          [ -z "$unformatted" ] || { printf 'gofmt would change:\n%s\n' "$unformatted" >&2; exit 1; }
 
       - name: go vet
         run: go vet ./...

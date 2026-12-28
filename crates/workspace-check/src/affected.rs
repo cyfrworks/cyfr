@@ -80,7 +80,13 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
     (
         "keeper",
         true,
-        &[".github/workflows/keeper-ci.yml", "apps/locus/"],
+        &[
+            ".github/workflows/keeper-ci.yml",
+            // The profile its tests run under on a real kernel, and what loads it.
+            "apps/codex/internal/apparmor/",
+            "apps/locus/",
+            "scripts/ci/apparmor-profile.sh",
+        ],
     ),
     // The runner, the runtime role on it and the builds role with real
     // toolchains, and the programs they are tested with, each of which is what
@@ -98,6 +104,8 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "scripts/runner.sh",
             "scripts/wac.sh",
             "scripts/wasm-tools.sh",
+            // The reagents that ship, which it runs.
+            "seed/entries/local/r/",
             "tests/runner-pair-test.sh",
             "tests/wac-test.sh",
             "tests/wasm-tools-test.sh",
@@ -110,13 +118,22 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
         &[
             ".github/workflows/codex-ci.yml",
             "apps/codex/",
+            // The command that loads Locus's profile, which both name, and the
+            // guard's own beside it.
+            "apps/locus/keeper/internal/stage/confinement_linux.go",
+            "apps/locus/keeper/seccomp/container.json",
             // The steps at which a database may be found unread, each of which
             // it tells a person of.
             "crates/arca/src/",
             // What it lays down and updates, and what packs it.
+            ".env.example",
             "deploy/v2/.env.example",
             "deploy/v2/docker-compose.yml",
+            "docker-compose.yml",
             "scripts/v2/release/scaffold.sh",
+            // The site it writes for a person's own proxy, and its logo.
+            "README.md",
+            "apps/cyfr/priv/static/images/logo.png",
             // The document it finds a home's account service in.
             "web/prism/kernel/static/index.html",
         ],
@@ -227,6 +244,8 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "trivy-secret.yaml",
             "Cargo.lock",
             "Dockerfile.cyfrd",
+            "apps/codex/go.mod",
+            "apps/codex/go.sum",
             "web/prism/package-lock.json",
             "contracts/vectors/transport_security.json",
             "crates/cyfrd/",
@@ -368,6 +387,10 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "trivy-secret.yaml",
             "Cargo.lock",
             "Dockerfile.cyfrd",
+            "apps/codex/go.mod",
+            "apps/codex/go.sum",
+            "seed/aqua-v2/",
+            "seed/entries/",
             "web/prism/package-lock.json",
             "FAIR_SOURCE.md",
             "LICENSE",
@@ -463,6 +486,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "trivy-secret.yaml",
             "Dockerfile.locus",
             "rust-toolchain.toml",
+            "apps/codex/internal/apparmor/",
             "apps/locus/",
             "deploy/v2/docker-compose.yml",
             "scripts/ci/apparmor-profile.sh",
@@ -486,7 +510,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
         false,
         &[
             "Dockerfile.locus",
-            "apps/codex/internal/apparmor/name",
+            "apps/codex/internal/apparmor/",
             "apps/locus/",
             "deploy/v2/docker-compose.yml",
             "scripts/builder-smoke.py",
@@ -509,6 +533,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
         &[
             "Dockerfile.cyfrd",
             "Dockerfile.locus",
+            "apps/codex/internal/apparmor/",
             "apps/locus/",
             "crates/cyfrd/",
             "deploy/v2/docker-compose.yml",
@@ -865,7 +890,10 @@ mod tests {
                 "apps/codex/internal/ops/field.go",
                 "codex compose link update",
             ),
-            ("apps/codex/go.mod", "codex compose link update"),
+            (
+                "apps/codex/go.mod",
+                "codex compose hosting link stack update",
+            ),
             (
                 "apps/locus/keeper/main.go",
                 "backends builder compose keeper locus runner update",
@@ -884,7 +912,7 @@ mod tests {
             ),
             (
                 "scripts/ci/apparmor-profile.sh",
-                "backends builder compose link locus tooling update",
+                "backends builder compose keeper link locus tooling update",
             ),
             ("wit/host.wit", WIRED_AND_STACK),
             ("tests/fixtures/x.json", WIRED),
@@ -1005,14 +1033,14 @@ mod tests {
             ("tests/handle-proof/run-v2.sh", ""),
             ("tests/canvas-proof/proof.mjs", ""),
             ("web/account/dist/new.html", "account consent harness"),
-            ("seed/aqua-v2/aqua.md", "seed stack"),
+            ("seed/aqua-v2/aqua.md", "hosting seed stack"),
             (
                 "seed/entries/local/t/canvas/0.15.6/index.html",
-                "consent seed stack",
+                "consent hosting seed stack",
             ),
             (
                 "seed/entries/local/r/openai/2.0.3/reagent.wasm",
-                "consent seed stack",
+                "consent hosting runner seed stack",
             ),
             ("crates/sanctum/src/people.rs", "consent"),
             ("crates/sanctum/src/shares.rs", "consent"),
@@ -1069,12 +1097,38 @@ mod tests {
             ),
             (
                 "apps/locus/keeper/seccomp/container.json",
-                "backends builder compose hosting keeper link locus runner update",
+                "backends builder codex compose hosting keeper link locus runner update",
             ),
             (
                 "apps/codex/internal/apparmor/name",
-                "builder codex compose hosting link update",
+                "backends builder codex compose hosting keeper link locus update",
             ),
+            // Each holds the other to what it names: the command that loads the
+            // profile, and the profile's own name and rules.
+            (
+                "apps/locus/keeper/internal/stage/confinement_linux.go",
+                "backends builder codex compose keeper locus runner update",
+            ),
+            (
+                "apps/locus/keeper/internal/stage/space_linux.go",
+                "backends builder compose keeper locus runner update",
+            ),
+            (
+                "apps/codex/internal/apparmor/cyfr-locus",
+                "backends builder codex compose keeper link locus update",
+            ),
+            (
+                "seed/entries/local/t/canvas/0.15.6/package-lock.json",
+                "consent hosting seed stack",
+            ),
+            (
+                "seed/entries/local/r/http/2.0.4/src/Cargo.lock",
+                "consent hosting runner seed stack",
+            ),
+            (".env.example", "codex"),
+            ("README.md", "codex"),
+            ("apps/cyfr/priv/static/images/logo.png", "codex"),
+            ("docker-compose.yml", "codex tooling"),
             ("FAIR_SOURCE.md", "hosting"),
             ("LICENSE", "hosting"),
             ("LICENSES/FSL-1.1-Apache-2.0.txt", "hosting"),
@@ -1195,39 +1249,134 @@ mod tests {
         assert_eq!(two[2], "homes prism-app prism-kernel prism-rings update");
     }
 
-    /// A change that makes the scan of an image block starts the scan of each
-    /// image that is built from what it changes, where one is.
+    /// The tracked files `specs` match, by git, whose patterns they are.
+    fn tracked(specs: &[&str]) -> Vec<String> {
+        let listed = std::process::Command::new("git")
+            .args(["-C", concat!(env!("CARGO_MANIFEST_DIR"), "/../..")])
+            .args(["ls-files", "-z", "--"])
+            .args(specs)
+            .output()
+            .unwrap();
+        assert!(listed.status.success() && !listed.stdout.is_empty());
+        let listed = String::from_utf8(listed.stdout).unwrap();
+        listed.split_terminator('\0').map(str::to_owned).collect()
+    }
+
+    /// The files a Dockerfile copies out of the checkout, and itself.
+    fn copied(name: &str, dockerfile: &str) -> Vec<String> {
+        let mut files = vec![name.to_owned()];
+        for line in dockerfile.lines() {
+            let Some(copy) = line.strip_prefix("COPY ") else {
+                continue;
+            };
+            let (flags, mut paths): (Vec<&str>, Vec<&str>) = copy
+                .split_whitespace()
+                .partition(|word| word.starts_with("--"));
+            paths.pop().unwrap();
+            let from = flags.iter().find_map(|flag| flag.strip_prefix("--from="));
+            let context = match from {
+                None => "",
+                // The build context that is the hosting daemon's module.
+                Some("hosting") => "enterprise/",
+                Some(_) => continue,
+            };
+            files.extend(paths.iter().map(|path| format!("{context}{path}")));
+        }
+        files
+    }
+
+    /// The suites that scan an image `path` goes into.
+    fn scanned_with(path: &str) -> Vec<&'static str> {
+        let home = copied(
+            "Dockerfile.cyfrd",
+            include_str!("../../../Dockerfile.cyfrd"),
+        );
+        let locus = copied(
+            "Dockerfile.locus",
+            include_str!("../../../Dockerfile.locus"),
+        );
+        let daemon = "scripts/v2/release/enterprise.Dockerfile";
+        let daemon = copied(
+            daemon,
+            include_str!("../../../scripts/v2/release/enterprise.Dockerfile"),
+        );
+        let is_in = |files: &[String]| {
+            files.iter().any(|file| {
+                path == file || path.starts_with(&format!("{}/", file.trim_end_matches('/')))
+            })
+        };
+        // The hosting machine's image is the home's, and what hosting adds.
+        [
+            ("hosting", is_in(&home) || is_in(&daemon)),
+            ("locus", is_in(&locus)),
+            ("stack", is_in(&home)),
+        ]
+        .into_iter()
+        .filter_map(|(suite, is_in)| is_in.then_some(suite))
+        .collect()
+    }
+
+    /// Whether the scan of an image blocks a change is by the files of
+    /// scripts/ci/world-checks.sh, and whether it runs is by the suites here.
+    /// Each file that makes it block starts the scan of every image it goes
+    /// into, and each that says which release of what an image is built of makes
+    /// it block: by the Dockerfiles, so that no list is kept of either.
     #[test]
-    fn what_makes_a_scan_block_starts_it() {
-        let blocks = include_str!("../../../scripts/ci/world-checks.sh");
-        for (path, scanned) in [
-            ("Cargo.lock", "hosting stack"),
-            ("Dockerfile.cyfrd", "hosting stack"),
-            ("web/prism/package-lock.json", "hosting stack"),
+    fn what_makes_a_scan_block_and_what_starts_it_are_the_same() {
+        for (path, images) in [
+            ("Cargo.lock", &["hosting", "stack"][..]),
+            ("apps/codex/go.mod", &["hosting", "stack"]),
+            ("web/prism/package-lock.json", &["hosting", "stack"]),
             (
-                "seed/entries/local/t/canvas/0.15.6/package-lock.json",
-                "stack",
+                "seed/entries/local/t/x/1.0.0/package-lock.json",
+                &["hosting", "stack"],
             ),
-            ("enterprise/go.mod", "hosting"),
-            ("enterprise/go.sum", "hosting"),
-            ("scripts/v2/release/enterprise.Dockerfile", "hosting"),
-            ("Dockerfile.locus", "locus"),
-            ("apps/locus/keeper/go.mod", "locus"),
-            ("apps/locus/keeper/go.sum", "locus"),
-            ("apps/locus/runner/Cargo.lock", "locus"),
-            ("rust-toolchain.toml", "locus"),
-            // The native client is in no image.
-            ("apps/prism/Cargo.lock", ""),
+            ("enterprise/go.mod", &["hosting"]),
+            ("scripts/v2/release/enterprise.Dockerfile", &["hosting"]),
+            ("apps/locus/runner/Cargo.lock", &["locus"]),
+            ("rust-toolchain.toml", &["locus"]),
+            // The native client is in none.
+            ("apps/prism/Cargo.lock", &[]),
+            ("Cargo.lock.bak", &[]),
         ] {
-            let name = path.rsplit('/').next().unwrap();
-            let by_name = name == "package-lock.json" || name.starts_with("Dockerfile");
-            let words = || blocks.split([' ', '\n', '\'', ';']);
-            assert!(by_name || words().any(|word| word == path), "{path}");
+            assert_eq!(scanned_with(path), images, "{path}");
+        }
+
+        let script = include_str!("../../../scripts/ci/world-checks.sh");
+        let (_, specs) = script
+            .split_once("git diff --quiet HEAD^1 HEAD -- ")
+            .unwrap();
+        let (specs, _) = specs.split_once("; then").unwrap();
+        let specs: Vec<&str> = specs
+            .split_whitespace()
+            .filter(|word| *word != "\\")
+            .map(|word| word.trim_matches('\''))
+            .collect();
+        let blocks = tracked(&specs);
+        for path in &blocks {
             let suites = &of(&[path])[2];
-            let scans = suites
-                .split(' ')
-                .filter(|suite| ["hosting", "locus", "stack"].contains(suite));
-            assert_eq!(scans.collect::<Vec<_>>().join(" "), scanned, "{path}");
+            for image in scanned_with(path) {
+                assert!(
+                    suites.split(' ').any(|suite| suite == image),
+                    "{path} makes a scan block and does not start {image}, but: {suites}"
+                );
+            }
+        }
+
+        // A go.sum chooses nothing: go.mod names the release of each module.
+        let pins = tracked(&[
+            ":(glob)**/Cargo.lock",
+            ":(glob)**/go.mod",
+            ":(glob)**/package-lock.json",
+            ":(glob)**/rust-toolchain.toml",
+        ]);
+        for path in pins {
+            // A crate's fuzzing has a lockfile of its own beside it, which no
+            // program of an image is built by.
+            let fuzzing = path.starts_with("crates/") && path.ends_with("/fuzz/Cargo.lock");
+            if !fuzzing && !scanned_with(&path).is_empty() {
+                assert!(blocks.contains(&path), "{path} makes no scan block");
+            }
         }
     }
 

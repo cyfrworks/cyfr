@@ -10,7 +10,9 @@
 #              crate's version is its folder's
 #   canvases   the dist/ of each tincture that is built is what its sources
 #              build to (scripts/check-seed-canvas.sh)
-#   clean      no folder a build makes is under seed/, which is copied whole
+#   clean      seed/ is copied whole, so it is folders and files and nothing
+#              else, with tracked files where each is looked for, and no
+#              folder a build makes
 #   tracked    each tincture's entry, what the entry loads beside it, and all
 #              of its dist/ are tracked
 #
@@ -23,9 +25,10 @@ shopt -s nullglob
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
 
-# A file, since git also knows a folder by what is tracked in it. Its path is
-# read as it is written, never as one of git's patterns.
-is_tracked() { [ -f "$1" ] && git ls-files --error-unmatch -- ":(literal)$1" >/dev/null 2>&1; }
+# A file of its own, since git also knows a folder by what is tracked in it, and
+# a link whatever it leads to. Its path is read as it is written, never as one of
+# git's patterns.
+is_tracked() { [ -f "$1" ] && [ ! -L "$1" ] && git ls-files --error-unmatch -- ":(literal)$1" >/dev/null 2>&1; }
 
 reagents() { scripts/test-reagents.sh; }
 
@@ -47,8 +50,11 @@ canvases() { scripts/check-seed-canvas.sh; }
 clean() {
   local folder left
   for folder in seed/entries seed/aqua seed/aqua-v2; do
-    [ -n "$(git ls-files -- "$folder" | head -n 1)" ] || { echo "$folder has no tracked file"; return 1; }
+    { [ -d "$folder" ] && [ ! -L "$folder" ] && [ -n "$(git ls-files -- "$folder/" | head -n 1)" ]; } ||
+      { echo "$folder is no folder with a tracked file"; return 1; }
   done
+  left=$(find seed ! -type d ! -type f -print)
+  [ -z "$left" ] || { echo "these are neither files nor folders:"$'\n'"$left"; return 1; }
   left=$(find seed -type d \( -name target -o -name node_modules -o -name .git \) -print)
   [ -z "$left" ] || { echo "a build made these, and they are not to be shipped:"$'\n'"$left"; return 1; }
 }

@@ -162,6 +162,43 @@ fn a_carried_programs_own_workflow_is_what_its_change_has_to_pass() {
     }
 }
 
+/// A file `gofmt` cannot read it lists nowhere and says so by how it ends, and
+/// a build that leaves the file out never reads it: the step fails for either.
+#[test]
+fn a_file_gofmt_cannot_read_fails_as_one_it_would_change() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repository = super::Repository::new("gofmt");
+    let folder = &repository.0;
+    let stub = folder.join("gofmt");
+    std::fs::write(&stub, "#!/bin/sh\nprintf '%s' \"$LISTS\"\nexit \"$ENDS\"\n").unwrap();
+    std::fs::set_permissions(&stub, PermissionsExt::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", folder.display(), std::env::var("PATH").unwrap());
+    for (workflow, job) in [
+        (
+            include_str!("../../../../.github/workflows/codex-ci.yml"),
+            "v2",
+        ),
+        (
+            include_str!("../../../../.github/workflows/keeper-ci.yml"),
+            "keeper",
+        ),
+    ] {
+        let workflow: Value = serde_yaml_ng::from_str(workflow).unwrap();
+        let steps = workflow["jobs"][job]["steps"].as_sequence().unwrap();
+        let step = steps.iter().find(|step| step["name"] == "gofmt").unwrap();
+        for (lists, ends, passes) in [("", "0", true), ("main.go\n", "0", false), ("", "2", false)]
+        {
+            let ran = Command::new("bash")
+                .args(["-c", step["run"].as_str().unwrap()])
+                .envs([("PATH", path.as_str()), ("LISTS", lists), ("ENDS", ends)])
+                .output()
+                .unwrap();
+            assert_eq!(ran.status.success(), passes, "{job}: {lists:?}, {ends}");
+        }
+    }
+}
+
 #[test]
 fn the_fortress_selects_only_suites_it_can_run() {
     let repository = super::Repository::new("fortress-suites");
