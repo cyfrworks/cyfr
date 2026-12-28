@@ -7,7 +7,7 @@
 // nothing decodes a pixel or a compressed vertex.
 
 import { type Checked, checked, count, own, plus, times, unfit } from "./checked.ts";
-import { type BlockBytes, type Ktx2, isKtx2, ktx2Bytes, readKtx2 } from "./ktx2.ts";
+import { type BlockBytes, type Ktx2, blockFrom, isKtx2, ktx2Bytes, readKtx2 } from "./ktx2.ts";
 import { Corners, NOWHERE, type Placing, type Triple, after, ofMatrix, ofSteps, place, plus as moved, times as scaled } from "./place.ts";
 import { type Tags, readTags } from "./sculta.ts";
 import type { PreflightBudget, Vector } from "./types.ts";
@@ -118,9 +118,19 @@ export interface Picture {
   height: number;
   /** A power of two this screen divides its edges by as it decodes. */
   shrink: number;
-  ktx2?: Ktx2;
+  /** Of a KTX2 texture, its header, the level it is drawn from, and what a block of it takes from there down. */
+  ktx2?: Ktx2 & { from: number; block: BlockBytes };
   /** What it takes on this screen's graphics card. */
   charge: number;
+}
+
+/** Whether a picture's colours are as sRGB has them. Every one an engine decodes is. */
+export const isSrgb = ({ ktx2 }: Pick<Picture, "ktx2">): boolean => ktx2?.srgb !== false;
+
+/** A picture of a file's, as the file has it drawn. */
+export interface Drawn extends Picture {
+  /** How many times it is on the graphics card: once for each way the file's materials lay it, and once where none does. */
+  uploads: number;
 }
 
 /** What a file's own header says of it. */
@@ -131,13 +141,16 @@ export interface Inspected extends Glb {
   geometry_bytes: number;
   /** What a screen puts on its graphics card of that geometry: what the ledger is charged. */
   upload_bytes: number;
+  /** What its pictures take, each once, as its home counts them (`Asset.texture_bytes`). */
   texture_bytes: number;
+  /** What they take as often as each is put there: what the ledger is charged. */
+  texture_upload_bytes: number;
   max_texture_edge: number;
   /** The corners of all that is drawn before anything moves, in micrometres. */
   low: Vector;
   high: Vector;
   /** One for each of the file's `images`. */
-  pictures: Picture[];
+  pictures: Drawn[];
   /** Its face tags, where they are whole. */
   tags: Tags | undefined;
 }
@@ -345,7 +358,7 @@ function structure(said: unknown, binary: number): Gltf {
     figures(sheen.sheenColorFactor, 3, 0, 1);
     figure(sheen.sheenRoughnessFactor, 0, 1);
     figure(transmission.transmissionFactor, 0, 1);
-    for (const named of [pbr.baseColorTexture, pbr.metallicRoughnessTexture, material.normalTexture, material.occlusionTexture, material.emissiveTexture, specular.specularTexture, specular.specularColorTexture, clearcoat.clearcoatTexture, clearcoat.clearcoatRoughnessTexture, clearcoat.clearcoatNormalTexture, sheen.sheenColorTexture, sheen.sheenRoughnessTexture, transmission.transmissionTexture]) textured(named, textures.length);
+    for (const { info } of slots(material as GltfMaterial)) textured(info, textures.length);
   }
 
   /** How many shapes each mesh morphs between. */
@@ -522,6 +535,54 @@ export function trianglesOf(glb: Glb, primitive: GltfPrimitive): number {
   return mode === 4 ? Math.floor(drawn / 3) : mode === 5 || mode === 6 ? Math.max(0, drawn - 2) : 0;
 }
 
+/** Every texture a material names, and whether it is a colour's. */
+function slots(material: GltfMaterial): { info: GltfTextureInfo | undefined; colour: boolean }[] {
+  const pbr = material.pbrMetallicRoughness ?? {};
+  const more = (material.extensions ?? {}) as Record<string, Record<string, GltfTextureInfo | undefined> | undefined>;
+  const [specular, clearcoat, sheen, transmission] = [more.KHR_materials_specular, more.KHR_materials_clearcoat, more.KHR_materials_sheen, more.KHR_materials_transmission];
+  const colours = [pbr.baseColorTexture, material.emissiveTexture, specular?.specularColorTexture, sheen?.sheenColorTexture];
+  const others = [pbr.metallicRoughnessTexture, material.normalTexture, material.occlusionTexture, specular?.specularTexture, clearcoat?.clearcoatTexture, clearcoat?.clearcoatRoughnessTexture, clearcoat?.clearcoatNormalTexture, sheen?.sheenRoughnessTexture, transmission?.transmissionTexture];
+  return [...colours.map((info) => ({ info, colour: true })), ...others.map((info) => ({ info, colour: false }))];
+}
+
+type GltfTexture = NonNullable<Gltf["textures"]>[number];
+
+/** Which picture of its file a texture shows: its KTX2 one, where it has one. */
+export function pictureOf(texture: GltfTexture): number {
+  const basis = perhaps(texture.extensions?.KHR_texture_basisu)?.source;
+  return typeof basis === "number" ? basis : (texture.source ?? -1);
+}
+
+const WRAPS = [10497, 33071, 33648] as const;
+const MAGNIFIES = [9729, 9728] as const;
+const MINIFIES = [9987, 9728, 9729, 9984, 9985, 9986] as const;
+/** How a texture is read, by glTF's own numbers. What a file does not say, or says in no number of glTF's, is the first of each. */
+export interface Sampler {
+  wrapS: (typeof WRAPS)[number];
+  wrapT: (typeof WRAPS)[number];
+  magFilter: (typeof MAGNIFIES)[number];
+  minFilter: (typeof MINIFIES)[number];
+}
+export function samplerOf(json: Gltf, texture: GltfTexture): Sampler {
+  const said = json.samplers?.[texture.sampler ?? -1] ?? {};
+  const one = <Of extends number>(of: readonly [Of, ...Of[]], is: number | undefined): Of => of.find((known) => known === is) ?? of[0];
+  return { wrapS: one(WRAPS, said.wrapS), wrapT: one(WRAPS, said.wrapT), magFilter: one(MAGNIFIES, said.magFilter), minFilter: one(MINIFIES, said.minFilter) };
+}
+
+/** How many times each of `pictures` is put on the graphics card: the renderer makes one texture there for each way of reading one, and each colour space it is read in. */
+function uploads(json: Gltf, pictures: readonly Picture[]): Drawn[] {
+  const ways = pictures.map(() => new Set<string>());
+  for (const material of json.materials ?? []) {
+    // One that nothing lights is drawn by its colour alone, which is the first.
+    for (const { info, colour } of material.extensions?.KHR_materials_unlit ? slots(material).slice(0, 1) : slots(material)) {
+      const texture = json.textures?.[info?.index ?? -1];
+      const shown = texture && pictures[pictureOf(texture)];
+      if (shown) ways[pictures.indexOf(shown)]?.add([...Object.values(samplerOf(json, texture)), colour && isSrgb(shown)].join());
+    }
+  }
+  return pictures.map((shown, nth) => ({ ...shown, uploads: Math.max(1, ways[nth]?.size ?? 0) }));
+}
+
 /** A picture's kind and size, from its own first bytes. */
 function pictured(bytes: Uint8Array): Pick<Picture, "media" | "width" | "height"> {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -554,7 +615,8 @@ export function picture(bytes: Uint8Array, budget: PreflightBudget, block: Block
     // A hand draws from the first level that fits it, where the texture has one.
     const level = Math.max(0, Math.ceil(Math.log2(Math.max(ktx2.width, ktx2.height) / budget.texture_edge)));
     if (level >= ktx2.blocks.length) unfit(`Its texture is larger than ${budget.texture_edge} pixels an edge, and holds no smaller copy.`);
-    return { media: "ktx2", bytes, width: ktx2.width, height: ktx2.height, shrink: 2 ** level, ktx2, charge: ktx2Bytes(ktx2, block, level) };
+    const takes = blockFrom(ktx2, level, block);
+    return { media: "ktx2", bytes, width: ktx2.width, height: ktx2.height, shrink: 2 ** level, ktx2: { ...ktx2, from: level, block: takes }, charge: ktx2Bytes(ktx2, takes, level) };
   }
   const { media, width, height } = pictured(bytes);
   if (width < 1 || height < 1) unfit("One of its pictures has no size.");
@@ -785,10 +847,11 @@ export function inspectGlb(bytes: Uint8Array, budget: PreflightBudget, block: Bl
 
     const { low, high } = corners(glb, placed).micrometres();
 
-    const pictures = list(json.images).map((image) => picture(viewed(glb, image.bufferView), budget, block));
+    const pictures = uploads(json, list(json.images).map((image) => picture(viewed(glb, image.bufferView), budget, block)));
     const texture_bytes = plus(...pictures.map(({ charge }) => charge));
-    if (texture_bytes > budget.asset_texture_bytes) unfit("Its pictures take more memory than this screen gives one model.");
+    const texture_upload_bytes = plus(...pictures.map(({ charge, uploads }) => times(charge, uploads)));
+    if (texture_upload_bytes > budget.asset_texture_bytes) unfit("Its pictures take more memory than this screen gives one model.");
     const max_texture_edge = Math.max(0, ...pictures.map(({ width, height }) => Math.max(width, height)));
-    return { ...glb, triangles, vertices, geometry_bytes, upload_bytes, texture_bytes, max_texture_edge, low, high, pictures, tags: readTags(json, (primitive) => trianglesOf(glb, primitive)) };
+    return { ...glb, triangles, vertices, geometry_bytes, upload_bytes, texture_bytes, texture_upload_bytes, max_texture_edge, low, high, pictures, tags: readTags(json, (primitive) => trianglesOf(glb, primitive)) };
   });
 }

@@ -8,7 +8,7 @@
 // card, across every scene.
 
 import { type Checked, checked, plus, times, unfit } from "./checked.ts";
-import type { BlockBytes } from "./ktx2.ts";
+import { type BlockBytes, blockFrom, blocksOf, ktx2Bytes } from "./ktx2.ts";
 import type { Asset, AssetId, Blob, Kinds, Material, NodeId, NodeView, PreflightBudget } from "./types.ts";
 import { kindOf, propsOf } from "./types.ts";
 
@@ -83,6 +83,23 @@ export interface Fitted {
 }
 
 /**
+ * The least an asset's pictures can take here, from what its home counts of
+ * them: nothing that would fit is refused for it, and its file says the rest.
+ */
+function leastOf(asset: Asset, shrink: number, block: BlockBytes): number {
+  const counted = plus(asset.texture_bytes);
+  if (asset.media === "ktx2") {
+    // The home counts 16 bytes for each block of every level. Its size and that say which levels it has, and so what is drawn of them.
+    const [width, height] = [asset.width ?? 0, asset.height ?? 0];
+    const level = Math.log2(shrink);
+    return ktx2Bytes({ width, height, blocks: blocksOf(width, height, counted / 16) }, blockFrom({ width, height }, level, block), level);
+  }
+  if (!asset.model) return Math.ceil(counted / (shrink * shrink));
+  // What is inside a model is not known before its file is. The least is that all of it is compressed and holds no level past the one that is drawn: of those down to it, that is 3 in 4s² - 1 where its edges are divided by s.
+  return Math.ceil((counted * (block === 8 ? 0.5 : 1) * 3) / (4 * shrink * shrink - 1));
+}
+
+/**
  * Whether an asset fits this screen, from its facts alone: nothing is asked
  * of the home for one that does not.
  */
@@ -94,10 +111,7 @@ export function preflightAsset(asset: Asset, budget: PreflightBudget, block: Blo
     if (edge > EDGE) unfit(`A picture of it is ${many(edge)} pixels an edge, and ${many(EDGE)} is the most.`);
     let shrink = 1;
     while (edge / shrink > budget.texture_edge) shrink *= 2;
-    // The home counts a compressed block at 16 bytes, and this device's own format may take half or four times that.
-    // Of a model only the least is known before its file is: every picture inside compressed, and scaled.
-    const scale = asset.media === "ktx2" ? block / 16 : model && block === 8 ? 0.5 : 1;
-    const texture_bytes = Math.ceil((plus(asset.texture_bytes) * scale) / (shrink * shrink));
+    const texture_bytes = leastOf(asset, shrink, block);
     if (texture_bytes > budget.asset_texture_bytes) unfit(`Its pictures take more memory than this screen gives one ${model ? "model" : "picture"}.`);
     if (!model) return { shrink, texture_bytes, geometry_bytes: 0, triangles: 0 };
     const over = (is: number, most: number, what: string) => is > most && unfit(`It has ${many(is)} ${what}, and this screen draws ${many(most)}.`);
@@ -195,9 +209,15 @@ export function preflightCanvas(assets: readonly Asset[], scenes: readonly NodeI
 }
 
 /** The picture a material is drawn with, where it names one. */
-const pictured = (material: Material | undefined): AssetId[] => (material?.texture === undefined ? [] : [material.texture]);
-/** Every picture the materials of a scene's own nodes name. */
-export const materialTextures = (nodes: readonly NodeView[]): Set<AssetId> => new Set(nodes.flatMap((view) => [...pictured(propsOf(view, "solid")?.material), ...(propsOf(view, "voxels")?.blocks ?? []).flatMap((block) => pictured(block.material)), ...(propsOf(view, "model")?.parts ?? []).flatMap((part) => pictured(part.material))]));
+const pictured = (material: Material | undefined): { id: AssetId; blocky: boolean }[] => (material?.texture === undefined ? [] : [{ id: material.texture, blocky: material.blocky === true }]);
+/** A block's material: blocky, unless it says it is not. */
+export const blockMaterial = (material: Material | undefined): Material => ({ blocky: true, ...material });
+/** Every picture the materials of a scene's own nodes name, and how many times the graphics card holds it: once read blocky, once smooth. */
+export function materialTextures(nodes: readonly NodeView[]): Map<AssetId, number> {
+  const ways = new Map<AssetId, Set<boolean>>();
+  for (const { id, blocky } of nodes.flatMap((view) => [...pictured(propsOf(view, "solid")?.material), ...(propsOf(view, "voxels")?.blocks ?? []).flatMap((block) => pictured(blockMaterial(block.material))), ...(propsOf(view, "model")?.parts ?? []).flatMap((part) => pictured(part.material))])) ways.set(id, (ways.get(id) ?? new Set()).add(blocky));
+  return new Map([...ways].map(([id, { size }]) => [id, size]));
+}
 
 /** What a scene comes to on this screen. */
 export interface SceneFit {
@@ -207,8 +227,8 @@ export interface SceneFit {
   placeholders: Map<NodeId, string>;
   /** Each model asset it draws, once. */
   blobs: Map<Blob, Fitted>;
-  /** Each picture its materials are drawn with, once. One that does not fit is left out, and said. */
-  textures: Map<AssetId, Fitted>;
+  /** Each picture its materials are drawn with, how many times the graphics card holds it, and what it takes there in all. One that does not fit is left out, and said. */
+  textures: Map<AssetId, Fitted & { uploads: number }>;
   /** What is said beside the scene of what it draws without. */
   notes: string[];
   triangles: number;
@@ -262,11 +282,11 @@ export function preflightScene(nodes: readonly NodeView[], assetOf: (asset: Asse
       if ("refused" in one) fit.placeholders.set(view.node, one.refused);
       else triangles = plus(triangles, one.ok);
     }
-    for (const id of materialTextures(nodes.filter((view) => !fit.placeholders.has(view.node)))) {
+    for (const [id, uploads] of materialTextures(nodes.filter((view) => !fit.placeholders.has(view.node)))) {
       const asset = assetOf(id);
       const fitted = typeof asset === "object" && !asset.model ? preflightAsset(asset, budget, block) : { refused: typeof asset === "string" ? asset : "It is not a picture on this canvas." };
       if ("refused" in fitted) fit.notes.push(`A material's picture is not drawn: ${fitted.refused}`);
-      else fit.textures.set(id, fitted.ok);
+      else fit.textures.set(id, { ...fitted.ok, texture_bytes: times(fitted.ok.texture_bytes, uploads), uploads });
     }
     if (copies > budget.scene_copies) unfit(`It makes ${many(copies)} copies, and this screen draws ${many(budget.scene_copies)}.`);
     if (triangles > budget.scene_triangles) unfit(`It has ${many(triangles)} triangles, and this screen draws ${many(budget.scene_triangles)}.`);

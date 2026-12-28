@@ -9,12 +9,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { EXTENSIONS, type Inspected, inspectGlb, readGlb } from "../src/canvas/glb.ts";
+import { EXTENSIONS, type Inspected, inspectGlb, picture, readGlb } from "../src/canvas/glb.ts";
 import { ktx2Bytes, readKtx2 } from "../src/canvas/ktx2.ts";
 import { DESK, HAND, Ledger, pixelRatio, preflightAsset, preflightCanvas, preflightScene, voxelGrid } from "../src/canvas/preflight.ts";
 import { checked } from "../src/canvas/checked.ts";
 import { surfaceAt, surfacesOf } from "../src/canvas/sculta.ts";
-import type { Asset } from "../src/canvas/types.ts";
+import type { Asset, NodeView } from "../src/canvas/types.ts";
 import { BLOB, GlbFile, SQUARE, glb, ktx2, model, png, view } from "./canvas.ts";
 
 const refusedBy = (bytes: Uint8Array, budget = DESK): string => {
@@ -178,10 +178,10 @@ test("a KTX2 texture has edges of a multiple of four, at most thirteen levels an
   assert.equal(whyNot(ktx2({ notes: { KTXorientation: "rd", KTXswizzle: "rgba", KTXwriter: "a test" } })), "");
   assert.match(whyNot(ktx2({ notes: { KTXorientation: "ru" } })), /other way up/);
   assert.match(whyNot(ktx2({ notes: { KTXswizzle: "bgra" } })), /swaps its channels/);
-  // What it is charged is the format this device picked: a block's blocks count is the ceiling of its edges over four.
+  // What it is charged is the format this device picked: its blocks, or, as plain pixels, the pixels there are.
   const odd = readKtx2(ktx2({ width: 20, height: 12, levels: 3, scheme: 2 }), 4096);
   assert.deepEqual(odd.blocks, [5 * 3, 3 * 2, 2 * 1]);
-  assert.deepEqual([8, 16, 64].map((block) => ktx2Bytes(odd, block as 8 | 16 | 64)), [23 * 8, 23 * 16, 23 * 64]);
+  assert.deepEqual([8, 16, 64].map((block) => ktx2Bytes(odd, block as 8 | 16 | 64)), [23 * 8, 23 * 16, (20 * 12 + 10 * 6 + 5 * 3) * 4]);
 });
 
 /** A file with one mesh of two primitives, tagged as a modeller tags its faces. */
@@ -249,17 +249,58 @@ test("a hand decides from the longest edge inside a model what it would scale do
   const hand = (asset: Asset, block: 8 | 16 | 64 = 16) => preflightAsset(asset, HAND, block);
   // Within a hand's edge, nothing is scaled.
   assert.deepEqual(hand(model({ texture_bytes: 60 * MiB }, { max_texture_edge: 2048 })), { ok: { shrink: 1, texture_bytes: 60 * MiB, geometry_bytes: 1024, triangles: 12 } });
-  // Past it, it is halved until it fits, and the model is charged for what is left.
+  // Past it, it is halved until it fits. What is left is a fifth of it at the least: a compressed picture that holds a level of half its edges, and none past that.
   const scaled = hand(model({ texture_bytes: 200 * MiB }, { max_texture_edge: 4096 }));
-  assert.deepEqual("ok" in scaled && [scaled.ok.shrink, scaled.ok.texture_bytes], [2, 50 * MiB]);
+  assert.deepEqual("ok" in scaled && [scaled.ok.shrink, scaled.ok.texture_bytes], [2, 40 * MiB]);
   // Even at its least it would not fit: no file is asked for.
-  const over = hand(model({ texture_bytes: 300 * MiB }, { max_texture_edge: 4096 }));
+  const over = hand(model({ texture_bytes: 321 * MiB }, { max_texture_edge: 4096 }));
   assert.match("refused" in over ? over.refused : "", /pictures take more memory than this screen gives one model/);
   assert.match((preflightAsset(model({}, { max_texture_edge: 4097 }), DESK, 16) as { refused: string }).refused, /4,097 pixels an edge, and 4,096 is the most/);
   // A texture of its own costs what this device's format takes: half, the same, or four times what the home counted.
-  const texture: Asset = { asset: "wood", blob: BLOB, media: "ktx2", size: 9000, texture_bytes: 16 * MiB, width: 2048, height: 2048 };
+  const texture: Asset = { asset: "wood", blob: BLOB, media: "ktx2", size: 9000, texture_bytes: 16 * MiB, width: 4096, height: 4096 };
   assert.deepEqual(([8, 16, 64] as const).map((block) => (preflightAsset(texture, DESK, block) as { ok: { texture_bytes: number } }).ok.texture_bytes), [8 * MiB, 16 * MiB, 64 * MiB]);
-  assert.match((preflightAsset({ ...texture, texture_bytes: 60 * MiB }, DESK, 64) as { refused: string }).refused, /pictures take more memory/);
+  assert.match((preflightAsset(texture, { ...DESK, asset_texture_bytes: 64 * MiB - 1 }, 64) as { refused: string }).refused, /pictures take more memory/);
+});
+
+test("what an asset's facts say it takes is never more than its file comes to, and of a compressed texture is just that", () => {
+  const facts = (width: number, height: number, texture_bytes: number, media: Asset["media"]): Asset => ({ asset: "wood", blob: BLOB, media, size: 9000, texture_bytes, width, height });
+  for (const [width, height] of [[4096, 4096], [4096, 20], [36, 4096], [4096, 4], [2048, 2048], [2052, 12], [16, 8]] as const) {
+    for (let levels = 1; levels <= Math.floor(Math.log2(Math.max(width, height))) + 1; levels++) {
+      const file = ktx2({ width, height, levels, scheme: 2 });
+      // What the home counts of it: 16 bytes for each block.
+      const counted = picture(file, DESK, 16).charge;
+      const inside = square((made) => (made.json.images = [{ bufferView: made.bytes(file) }]));
+      for (const budget of [DESK, HAND]) {
+        for (const block of [16, 64] as const) {
+          const read = checked(() => picture(file, budget, block));
+          if ("refused" in read) continue;
+          const [alone, model_] = [preflightAsset(facts(width, height, counted, "ktx2"), budget, block), preflightAsset(model({ texture_bytes: counted }, { max_texture_edge: Math.max(width, height) }), budget, block)];
+          const what = `${width} by ${height}, ${levels} levels, ${budget.posture}, ${block}`;
+          assert.equal("ok" in alone && alone.ok.texture_bytes, read.ok.charge, what);
+          const whole = inspectGlb(inside, budget, block);
+          assert.ok("ok" in model_ && "ok" in whole && model_.ok.texture_bytes <= whole.ok.texture_upload_bytes, what);
+        }
+      }
+    }
+  }
+  for (const [width, height] of [[4096, 1023], [4095, 4095], [2049, 3]] as const) {
+    const [counted, here] = [picture(png(width, height), DESK, 16).charge, picture(png(width, height), HAND, 16).charge];
+    const fitted = preflightAsset(facts(width, height, counted, "png"), HAND, 16);
+    assert.ok("ok" in fitted && fitted.ok.texture_bytes <= here, `${width} by ${height}`);
+  }
+});
+
+test("a hand takes a scene whose compressed textures fit as it draws them, whatever their larger levels come to, and refuses one that is past it", () => {
+  const wood = (nth: number): Asset => ({ asset: `wood_${nth}`, blob: `sha256:${String(nth).repeat(64)}`, media: "ktx2", size: 9000, texture_bytes: picture(ktx2({ width: 4096, height: 4096, levels: 2, scheme: 2 }), DESK, 16).charge, width: 4096, height: 4096 });
+  const box = (nth: number, blocky: boolean) => view(`box_${nth}_${blocky}`, { solid: { form: "cuboid", size: { x: 1, y: 1, z: 1 }, material: { texture: `wood_${nth}`, blocky } } }, { inside: "yard" });
+  const assets = [1, 2, 3, 4].map(wood);
+  const fits = (nodes: NodeView[]) => preflightScene(nodes, (id) => assets.find(({ asset }) => asset === id), HAND, 64);
+  // Three textures, two of them read both ways: five of 2,048 pixels an edge, of 16 MiB each.
+  const five = [box(1, false), box(1, true), box(2, false), box(2, true), box(3, false)];
+  const fit = fits(five);
+  assert.deepEqual([fit.refused, [...fit.textures.values()].reduce((sum, { texture_bytes }) => sum + texture_bytes, 0)], [undefined, 80 * 1024 * 1024]);
+  assert.equal(fits([...five, box(3, true)]).refused, undefined);
+  assert.match(fits([...five, box(3, true), box(4, false)]).refused ?? "", /pictures take more memory than this screen gives one scene/);
 });
 
 test("blocks are filled in order, a fill without a block empties, and only what is left standing is counted", () => {

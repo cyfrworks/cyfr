@@ -13,7 +13,7 @@ import { test } from "node:test";
 import { type CanvasOptions, type CanvasView, canvasView } from "../src/canvas/board.ts";
 import { LOSSES, RESTORE_MS, type Region, type Seen, type Staging, dollied, panned, turned } from "../src/canvas/viewport3d.ts";
 import type { Acted, Asset, CanvasPort, Form, NodeView, Pointing } from "../src/canvas/types.ts";
-import { BLOB, FakeHome, GlbFile, SQUARE, THREAD, batch, clock, later, model, page as paged, png, settle, view } from "./canvas.ts";
+import { BLOB, FakeHome, GlbFile, SQUARE, THREAD, batch, clock, ktx2, later, model, page as paged, png, settle, view } from "./canvas.ts";
 import { refusal } from "./home.ts";
 import { Page, page } from "./page.ts";
 
@@ -23,6 +23,8 @@ const at = (x: number, y: number, w: number, h: number) => ({ rect: { x, y, w, h
 /** What draws, as far as a test needs it: it keeps what it was asked. */
 class FakeStage implements Staging {
   readonly did: [string, ...unknown[]][] = [];
+  /** What a block of a compressed texture takes on this device. */
+  block: Staging["block"] = 16;
   seen: Seen = { bookmarks: [], around: { target: { x: 0, y: 0, z: 0 }, distance: 3, azimuth: 0, polar: 1, field: 45 }, moves: false, labels: [], played: [] };
   resize(width: number, height: number, ratio: number): void {
     this.did.push(["resize", width, height, ratio]);
@@ -41,23 +43,44 @@ class FakeStage implements Staging {
   waits: Promise<unknown> | undefined;
   /** Scenes in which something plays. */
   readonly plays = new Set<string>();
-  async model(file: { geometry_bytes: number }): Promise<never> {
+  /** Whether no picture of the next model can be read. */
+  unread = false;
+  async model(file: { geometry_bytes: number; texture_upload_bytes: number }, signal: AbortSignal): Promise<never> {
     this.did.push(["model"]);
+    this.signals.push(signal);
     await this.waits;
     if (this.fails) throw new Error("no room on the graphics card");
-    return { instance: () => ({}), missing: this.missing, geometry_bytes: file.geometry_bytes, dispose: () => void this.did.push(["model let go"]) } as never;
+    return { instance: () => ({}), missing: this.missing, geometry_bytes: file.geometry_bytes, texture_bytes: this.unread ? 0 : file.texture_upload_bytes, dispose: () => void this.did.push(["model let go"]) } as never;
   }
-  async picture(read: { width: number; height: number; shrink: number }): Promise<{ dispose(): void }> {
+  /** What calls off each model and picture that was asked for. */
+  readonly signals: AbortSignal[] = [];
+  /** Whether the next picture fails to be made. */
+  unreadable = false;
+  async picture(read: { width: number; height: number; shrink: number }, signal: AbortSignal): Promise<never> {
     this.did.push(["picture", read.width, read.height, read.shrink]);
-    return { dispose: () => void this.did.push(["picture let go"]) };
+    this.signals.push(signal);
+    if (this.unreadable) throw new Error("not transcoded");
+    const made = {
+      keep: () => {},
+      dispose: () => {
+        assert.ok(![...this.live.values()].some((pictures) => pictures.has(made)), "a picture is let go of while a scene is drawn with it");
+        this.did.push(["picture let go"]);
+      },
+    };
+    return made as never;
   }
-  set(scene: string, input: { nodes: readonly NodeView[]; skipped: ReadonlySet<string>; avatar?: unknown }): Seen {
+  /** What each scene is drawn with: it is on the graphics card until the scene is dropped or made anew. */
+  readonly live = new Map<string, Set<unknown>>();
+  set(scene: string, input: { pictures: ReadonlyMap<string, unknown>; nodes: readonly NodeView[]; skipped: ReadonlySet<string>; avatar?: unknown }): Seen {
     this.did.push(["set", scene, input.nodes.map(({ node }) => node), [...input.skipped]]);
+    this.live.delete(scene);
     if (this.breaks) throw new Error("it cannot be put together");
+    this.live.set(scene, new Set(input.pictures.values()));
     return { ...this.seen, moves: this.plays.has(scene), played: input.avatar ? input.nodes.flatMap(({ node }) => (this.avatars.has(node) ? [node] : [])) : [] };
   }
   drop(scene: string): void {
     this.did.push(["drop", scene]);
+    this.live.delete(scene);
   }
   frame(shown: readonly Region[]): Map<string, never[]> {
     this.did.push(["frame", shown.map(({ scene, rect }) => [scene, rect.w, rect.h])]);
@@ -93,7 +116,7 @@ interface Opened {
   node(id: string): Page;
 }
 
-async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "desk" | "hand"; answers?: Record<string, unknown>; assets?: Asset[]; files?: Record<string, ArrayBuffer>; asset?: CanvasPort["asset"]; bitmap?: CanvasOptions["bitmap"]; extensions?: CanvasOptions["extensions"]; loading?: Promise<unknown> } = {}): Promise<Opened> {
+async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "desk" | "hand"; answers?: Record<string, unknown>; assets?: Asset[]; files?: Record<string, ArrayBuffer>; asset?: CanvasPort["asset"]; bitmap?: CanvasOptions["bitmap"]; extensions?: CanvasOptions["extensions"]; block?: Staging["block"]; loading?: Promise<unknown> } = {}): Promise<Opened> {
   page();
   // A canvas here takes every call a painter makes of it, and keeps which ones were copied onto.
   const copied: Page[] = [];
@@ -111,6 +134,7 @@ async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "de
   const [asked, pointed]: [Pointing[], (Pointing | undefined)[]] = [[], []];
   const time = clock();
   const drawing = new FakeStage();
+  drawing.block = more.block ?? 16;
   let loads = 0;
   const made = canvasView({
     port: more.asset ? Object.assign(home, { asset: more.asset }) : home,
@@ -848,20 +872,182 @@ test("a ninth scene, and a file past the sixty-fourth, are placeholders that say
   assert.deepEqual([words(past.node("pic"), "cv-placeholder"), past.home.asked("asset")], [["The last one is not drawn: This canvas has more than 64 files."], []]);
 });
 
-test("a standalone compressed texture, and an avatar, are said to be drawn without what this screen has nothing for", async () => {
-  const basis: Asset = { asset: "wood_1", blob: `sha256:${"1".repeat(64)}`, media: "ktx2", size: 4000, texture_bytes: 4096, width: 64, height: 64 };
+test("a material's compressed texture is asked for, charged what this device's own format takes, and said to be missing where it cannot be read", async () => {
+  const blob = `sha256:${"1".repeat(64)}`;
+  const basis: Asset = { asset: "wood_1", blob, media: "ktx2", size: 4000, texture_bytes: 16 * 16 * 16, width: 64, height: 64 };
+  const scene = [view("yard", { scene: {} }, at(40, 40, 640, 400)), box(1)];
+  const files = { [blob]: ktx2({ width: 64, height: 64 }).buffer as ArrayBuffer };
+  const box_bytes = 12 * 96 + 64;
+  for (const block of [16, 64] as const) {
+    const { home, made, node, drawing } = await canvas(scene, { assets: [basis], files, block });
+    await settle(8);
+    assert.deepEqual([home.asked("asset"), drawing.did.filter(([what]) => what === "picture"), words(node("yard"), "cv-scene-note")], [[{ blob }], [["picture", 64, 64, 1]], [""]]);
+    assert.equal(made.viewports.ledger.total, 16 * 16 * block + box_bytes);
+  }
+
+  const opened = await canvas([], { assets: [basis], files });
+  opened.drawing.unreadable = true;
+  opened.home.says("canvas.changes", batch(5, scene.map((node) => ({ ...node, changed: 5 })), [], [basis]));
+  await settle(8);
+  assert.deepEqual([words(opened.node("yard"), "cv-scene-note"), opened.made.viewports.ledger.total], [["A material's picture is not drawn: wood_1 could not be read."], box_bytes]);
+});
+
+test("a model is charged each texture its file makes, and what a picture that could not be read was charged is given back", async () => {
+  // One picture, laid twice in two ways: it is on the graphics card twice.
+  const file = new GlbFile();
+  file.mesh(SQUARE.positions, SQUARE.indices, { primitive: { material: 0 } });
+  file.json.images = [{ bufferView: file.bytes(ktx2({ width: 64, height: 64 })) }];
+  file.json.samplers = [{ magFilter: 9728 }, { magFilter: 9729 }];
+  file.json.textures = [{ source: 0, sampler: 0 }, { source: 0, sampler: 1 }];
+  file.json.materials = [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } }, emissiveTexture: { index: 1 } }];
+  const bytes = file.done().buffer as ArrayBuffer;
+  for (const [unread, takes] of [[false, 2 * 16 * 16 * 16], [true, 0]] as const) {
+    const opened = await canvas([], { assets: [model()], files: { [BLOB]: bytes } });
+    opened.drawing.unread = unread;
+    opened.home.says("canvas.changes", batch(5, yard().map((node) => ({ ...node, changed: 5 })), [], [model()]));
+    await settle(8);
+    assert.deepEqual([opened.drawing.count("set"), opened.made.viewports.ledger.total], [1, PLATE_BYTES + takes]);
+  }
+});
+
+test("a material's picture is charged once for each way it is read, and again as the scene comes to read it", async () => {
+  const smooth = box(1);
+  const blocky = view("blocky", { solid: { form: "cuboid", size: { x: 1, y: 1, z: 1 }, material: { texture: "wood_1", blocky: true } } }, { inside: "yard" });
+  const assets = [wood(1, 21_846)];
+  const { home, made, drawing } = await canvas([view("yard", { scene: {} }, at(40, 40, 640, 400)), smooth, { ...smooth, node: "box2" }], { assets, files: { [assets[0]?.blob as string]: png(64, 64).buffer as ArrayBuffer } });
+  await settle(8);
+  const [solid, picture] = [12 * 96 + 64, Math.ceil((64 * 64 * 4 * 4) / 3)];
+  assert.equal(made.viewports.ledger.total, 2 * solid + picture);
+  home.says("canvas.changes", batch(6, [{ ...blocky, changed: 6 }]));
+  await settle(8);
+  assert.equal(made.viewports.ledger.total, 3 * solid + 2 * picture);
+  home.says("canvas.changes", batch(7, [{ ...smooth, changed: 7, hidden: true }, { ...smooth, node: "box2", changed: 7, is: blocky.is }]));
+  home.says("canvas.changes", batch(8, [{ ...smooth, changed: 8, is: blocky.is }]));
+  await settle(8);
+  // It was asked for and made once, whatever became of it.
+  assert.deepEqual([made.viewports.ledger.total, drawing.count("picture"), home.asked("asset").length], [3 * solid + picture, 1, 1]);
+});
+
+/** The scenes `yard` and `hall`, each a box with a picture of its own, on a screen that gives room for `room` such scenes. What is asked for of `slow` comes when the test has it come. */
+async function twoScenes(room: number, slow: Asset) {
+  const [box_bytes, picture_bytes] = [12 * 96 + 64, Math.ceil((64 * 64 * 4 * 4) / 3)];
+  const each = box_bytes + picture_bytes;
+  const bytes = png(64, 64).buffer as ArrayBuffer;
+  const comes = later<void>();
+  const boxed = (scene: string, nth: number, changed = 1) => ({ ...view(`${scene}_box`, { solid: { form: "cuboid", size: { x: 1, y: 1, z: 1 }, material: { texture: `wood_${nth}` } } }, { inside: scene }), changed });
+  const opened = await canvas([view("yard", { scene: {} }, at(40, 40, 320, 200)), boxed("yard", 1)], {
+    assets: [1, 2, 3, 4].map((nth) => wood(nth, 21_846)),
+    async asset(_thread, blob) {
+      if (blob === slow.blob) await comes.promise;
+      return { media: "png", size: bytes.byteLength, bytes };
+    },
+  });
+  const { ledger } = opened.made.viewports;
+  ledger.limit = room * each;
+  await settle(8);
+  /** Whatever is on the graphics card is charged, and no more is charged than there is room for. */
+  const holds = (what: string) => {
+    const live = [...opened.drawing.live.values()].reduce((sum, pictures) => sum + box_bytes + pictures.size * picture_bytes, 0);
+    assert.ok(live <= ledger.total && ledger.total <= ledger.limit, `${what}: ${live} on the graphics card, ${ledger.total} charged, ${ledger.limit} at the most`);
+  };
+  const hall = [view("hall", { scene: {} }, { ...at(400, 40, 320, 200), changed: 7 }), boxed("hall", 3, 7)];
+  return { ...opened, boxed, hall, comes, each, holds, ledger };
+}
+
+test("a scene that is being made anew is charged for its last drawing until that is gone, on the screen or off it, and gives it up before another scene is let go of for it", async () => {
+  for (const off of [false, true]) {
+    const { home, drawing, node, boxed, hall, comes, each, holds, ledger } = await twoScenes(2, wood(2, 21_846));
+    if (off) (node("yard").classed("cv-content")[0] as Page).rect = { x: -900, y: 40, width: 320, height: 200 };
+    holds("drawn");
+    assert.equal(ledger.total, each);
+    // The yard comes to need another picture, which is a while on its way. What it is drawn with meanwhile is still charged.
+    home.says("canvas.changes", batch(6, [boxed("yard", 2, 6)]));
+    await settle(8);
+    holds("the yard waits");
+    assert.deepEqual([ledger.total, drawing.count("picture let go"), drawing.live.has("yard")], [each, 0, true]);
+    // The hall comes meanwhile, and takes what is left.
+    home.says("canvas.changes", batch(7, hall));
+    await settle(8);
+    holds("the hall is drawn");
+    assert.deepEqual([ledger.total, drawing.live.has("hall")], [2 * each, true]);
+    // There is no room for both of the yard's pictures: its last drawing goes, the hall stays, and the new one is made.
+    drawing.did.length = 0;
+    comes.resolve();
+    await settle(8);
+    holds("the yard is drawn anew");
+    assert.deepEqual(drawing.did.map(([what, of]) => (what === "drop" || what === "set" ? `${what} ${String(of)}` : what)).filter((what) => what !== "frame" && what !== "resize"), ["drop yard", "picture let go", "picture", "set yard"]);
+    assert.deepEqual([ledger.total, [...drawing.live.keys()].sort()], [2 * each, ["hall", "yard"]]);
+  }
+});
+
+test("where there is room for both, a scene's last drawing stands until the new one takes its place", async () => {
+  const { home, drawing, node, boxed, comes, each, holds, ledger } = await twoScenes(3, wood(2, 21_846));
+  home.says("canvas.changes", batch(6, [boxed("yard", 2, 6)]));
+  await settle(8);
+  drawing.did.length = 0;
+  comes.resolve();
+  await settle(8);
+  holds("drawn anew");
+  assert.deepEqual(drawing.did.map(([what]) => what).filter((what) => what !== "frame" && what !== "resize"), ["picture", "set", "picture let go"]);
+  assert.equal(ledger.total, each);
+  assert.equal((node("yard").classed("cv-poster")[0] as Page).hidden, true);
+});
+
+test("a model a scene no longer shows is let go of once the drawing that showed it is gone", async () => {
+  const { home, drawing, made } = await canvas([...yard(), box(1)], { assets: [model(), wood(1, 21_846)], files: { [BLOB]: plate(), [wood(1, 0).blob]: png(64, 64).buffer as ArrayBuffer } });
+  await settle(8);
+  drawing.did.length = 0;
+  home.says("canvas.changes", batch(6, [], [{ node: "bracket", at: 6 }]));
+  await settle(8);
+  assert.deepEqual(drawing.did.map(([what]) => what).filter((what) => what !== "frame" && what !== "resize"), ["set", "model let go"]);
+  assert.equal(made.viewports.ledger.total, 12 * 96 + 64 + Math.ceil((64 * 64 * 4 * 4) / 3));
+});
+
+test("a scene is held to this device's own format as soon as it is known: textures a home counts within a scene may be past it as plain pixels", async () => {
+  const MiB = 1024 * 1024;
+  const assets: Asset[] = [1, 2, 3, 4, 5].map((nth) => ({ asset: `wood_${nth}`, blob: `sha256:${String(nth).repeat(64)}`, media: "ktx2", size: 4000, texture_bytes: 16 * MiB, width: 4096, height: 4096 }));
+  const nodes = [view("yard", { scene: {} }, at(40, 40, 640, 400)), ...[1, 2, 3, 4, 5].map(box)];
+  const { home, node, drawing } = await canvas(nodes, { assets, block: 64 });
+  await settle(8);
+  assert.deepEqual([words(node("yard"), "cv-scene-note"), home.asked("asset"), drawing.count("set")], [["This scene is not drawn: Its pictures take more memory than this screen gives one scene."], [], 0]);
+});
+
+test("a hand draws a scene of large compressed textures by what it draws of them, and is charged that", async () => {
+  const MiB = 1024 * 1024;
+  const file = ktx2({ width: 4096, height: 4096, levels: 2, scheme: 2 }).buffer as ArrayBuffer;
+  const assets: Asset[] = [1, 2, 3].map((nth) => ({ asset: `wood_${nth}`, blob: `sha256:${String(nth).repeat(64)}`, media: "ktx2", size: file.byteLength, texture_bytes: 20 * MiB, width: 4096, height: 4096 }));
+  const blocky = (nth: number) => view(`blocky${nth}`, { solid: { form: "cuboid", size: { x: 1, y: 1, z: 1 }, material: { texture: `wood_${nth}`, blocky: true } } }, { inside: "yard" });
+  const { made, node, drawing } = await canvas([view("yard", { scene: {} }, at(40, 40, 320, 200)), box(1), box(2), box(3), blocky(1), blocky(2)], { posture: "hand", assets, files: Object.fromEntries(assets.map(({ blob }) => [blob, file])), block: 64 });
+  await settle(8);
+  assert.deepEqual([words(node("yard"), "cv-scene-note"), drawing.count("set"), made.viewports.ledger.total], [[""], 1, 5 * 16 * MiB + 5 * (12 * 96 + 64)]);
+});
+
+test("what a scene is having made is called off when the scene is made anew, and when it leaves the view", async () => {
+  const opened = await canvas([], { assets: [model()], files: { [BLOB]: plate() } });
+  const waits = later<unknown>();
+  opened.drawing.waits = waits.promise;
+  opened.home.says("canvas.changes", batch(5, yard().map((node) => ({ ...node, changed: 5 })), [], [model()]));
+  await settle(8);
+  assert.deepEqual(opened.drawing.signals.map(({ aborted }) => aborted), [false]);
+  opened.home.says("canvas.changes", batch(6, [box(1)]));
+  await settle(8);
+  assert.deepEqual(opened.drawing.signals.map(({ aborted }) => aborted), [true, false]);
+  opened.made.viewports.hide("yard");
+  assert.deepEqual(opened.drawing.signals.map(({ aborted }) => aborted), [true, true]);
+  waits.resolve(undefined);
+  await settle(8);
+  assert.deepEqual([opened.drawing.count("model let go"), opened.drawing.count("set"), opened.made.viewports.ledger.total], [2, 0, 0]);
+});
+
+test("an avatar is said to stand at rest where nothing plays it", async () => {
   const avatar = new GlbFile();
   avatar.mesh(SQUARE.positions, SQUARE.indices, { name: "body" });
   avatar.json.extensionsUsed = ["VRMC_vrm", "VRMC_springBone"];
   avatar.json.extensions = { VRMC_vrm: { humanoid: { humanBones: { hips: { node: 0 } } } } };
-  const nodes = [view("yard", { scene: {} }, at(40, 40, 640, 400)), view("mika", { model: { asset: "bracket_r4", face: "happy", watches_you: true } }, { inside: "yard", name: "Mika" }), box(1)];
-  const { home, node } = await canvas(nodes, { assets: [basis, model({ media: "vrm" })], files: { [BLOB]: avatar.done().buffer as ArrayBuffer } });
+  const nodes = [view("yard", { scene: {} }, at(40, 40, 640, 400)), view("mika", { model: { asset: "bracket_r4", face: "happy", watches_you: true } }, { inside: "yard", name: "Mika" })];
+  const { node } = await canvas(nodes, { assets: [model({ media: "vrm" })], files: { [BLOB]: avatar.done().buffer as ArrayBuffer } });
   await settle(8);
-  const says = words(node("yard"), "cv-scene-note")[0] ?? "";
-  assert.match(says, /A material's picture is not drawn: wood_1 is a compressed texture, which this screen cannot draw\./);
-  assert.match(says, /Mika stands at rest: its faces, its gaze and its springs are not drawn on this screen\./);
-  // The texture nothing here can draw is not asked for.
-  assert.deepEqual(home.asked("asset"), [{ blob: BLOB }]);
+  assert.deepEqual(words(node("yard"), "cv-scene-note"), ["Mika stands at rest: its faces, its gaze and its springs are not drawn on this screen."]);
 });
 
 test("a stage that is made again is given its size before it draws, and each scene keeps a picture of itself whatever the others do", async () => {
