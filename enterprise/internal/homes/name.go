@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -60,6 +61,45 @@ func NewName(host string) error {
 		return fmt.Errorf("a home's name has a dot in it, as home.example has, and %q has none", host)
 	}
 	return nil
+}
+
+// mostAddress is the most bytes an account directory's address spans.
+const mostAddress = 2048
+
+// segment is one part of a path: RFC 3986's pchars, one at the least.
+var segment = regexp.MustCompile(`^([A-Za-z0-9._~!$&'()*+,;=:@-]|%[0-9A-Fa-f]{2})+$`)
+
+// IsDirectory is whether the text is an account directory's address, as a
+// home reads the one it is told (crates/prima, an identity's Address): http://
+// or https://, a host name in lower case, its port where that is not the
+// scheme's own, and a path that ends with no slash. It names no user, and has
+// no query and no fragment, so nothing in it is a secret.
+func IsDirectory(text string) bool {
+	scheme, after, found := strings.Cut(text, "://")
+	usual := map[string]string{"http": "80", "https": "443"}[scheme]
+	if !found || usual == "" || len(text) > mostAddress {
+		return false
+	}
+	authority, path := after, ""
+	if at := strings.Index(after, "/"); at >= 0 {
+		authority, path = after[:at], after[at:]
+	}
+	host, port, named := strings.Cut(authority, ":")
+	if named {
+		number, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || strconv.FormatUint(number, 10) != port || port == usual {
+			return false
+		}
+	}
+	if !IsName(host) {
+		return false
+	}
+	for i, part := range strings.Split(path, "/") {
+		if i > 0 && !segment.MatchString(part) {
+			return false
+		}
+	}
+	return true
 }
 
 // newID draws the id of a new home: 16 characters of lower-case base32.

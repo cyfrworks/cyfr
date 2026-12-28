@@ -497,7 +497,10 @@ func TestANodeStopsWhateverAnOperatorHasItDo(t *testing.T) {
 		for what, does := range map[string]func() error{
 			"a link": func() error { _, err := b.node.SetupLink(b.Context(), "one"); return err },
 			"a home": func() error { _, err := b.node.Create(b.Context(), "late.example"); return err },
-			"a bar":  func() error { return b.node.Bar(b.Context(), "one") },
+			"a bar": func() error {
+				_, err := b.node.Bar(b.Context(), "one")
+				return err
+			},
 		} {
 			if err := does(); !errors.Is(err, errStopping) {
 				b.Errorf("%s is had of a node that has stopped: %v", what, err)
@@ -737,9 +740,9 @@ func TestEveryHomeIsBarredUntilItsRestoreIsDeclared(t *testing.T) {
 			{ID: "two", Host: "two.example", State: store.Closed}, {ID: "six", Host: "six.example", State: store.Moving},
 		}, next(time.Hour), lives)
 		b.enter().Leave()
-		for range 2 { // Barring what is barred is nothing.
-			if err := b.node.Bar(t.Context()); err != nil {
-				t.Error(err)
+		for range 2 { // Barring what is barred is nothing, and it is held all the same.
+			if held, err := b.node.Bar(t.Context()); err != nil || !slices.Equal(held, []string{"one", "two"}) {
+				t.Errorf("%v are held, %v", held, err)
 			}
 		}
 		// What a node that serves has of them may change, held or not.
@@ -771,12 +774,17 @@ func TestEveryHomeIsBarredUntilItsRestoreIsDeclared(t *testing.T) {
 		if _, _, err := b.node.Unbar(t.Context(), "one"); err == nil {
 			t.Error("a home that is open was declared")
 		}
-		if err := b.node.Bar(t.Context(), "six"); err == nil {
-			t.Error("one that is moving was barred")
+		if held, err := b.node.Bar(t.Context(), "six"); err == nil || len(held) != 0 {
+			t.Errorf("one that is moving was barred: %v", held)
 		}
-		if err := b.node.Bar(t.Context(), "two", "none"); !errors.Is(err, ErrNoID) {
-			t.Errorf("one that is not there was barred: %v", err)
+		if held, err := b.node.Bar(t.Context(), "two", "none"); !errors.Is(err, ErrNoID) || len(held) != 0 {
+			t.Errorf("one that is not there was barred: %v, %v", held, err)
 		}
+		// Each is barred by itself: where one is not, another is, and is told of.
+		if held, err := b.node.Bar(t.Context(), "one", "six", "two"); err == nil || !strings.Contains(err.Error(), "six: the home is moving") || !slices.Equal(held, []string{"one", "two"}) {
+			t.Errorf("%v are held, %v", held, err)
+		}
+		b.is(store.Barred)
 		if err := b.node.Stop(t.Context()); err != nil {
 			t.Error(err)
 		}

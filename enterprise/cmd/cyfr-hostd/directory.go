@@ -5,11 +5,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
-	"strings"
+	"net/url"
 	"sync"
 	"time"
 
@@ -27,8 +28,8 @@ const (
 )
 
 // directory is whether the account directory answers, which every home of
-// the node asks who a person is: while it does not, nobody signs in to one
-// or sets one up, and no home says so to its operator. It is asked as the
+// the node asks who a person is: while it does not, no home learns anything
+// new of an account, and none says so to its operator. It is asked as the
 // node begins to serve and now and then after, with nothing of any home, and
 // of what it answers nothing is kept but that it did.
 type directory struct {
@@ -81,23 +82,39 @@ func (d *directory) ask(ctx context.Context) {
 	d.log.Warn("the account directory does not answer", "directory", d.url, "why", d.is.Why)
 }
 
+// mostAnswered is the most that is read of what the directory answers.
+const mostAnswered = 1 << 20
+
 // answers is nil where the directory answers, and why it does not: nothing
-// came back in time, or what came is a fault of its own.
+// came back whole in time, or what came is a fault of its own. Why is said
+// without the address that was asked, which is said beside it.
 func (d *directory) answers(ctx context.Context) error {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(d.url, "/")+directoryPage, nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, d.url+directoryPage, nil)
 	if err != nil {
-		return err
+		return errors.New("its address is none to ask")
 	}
 	answer, err := d.client.Do(request)
 	if err != nil {
-		return err
+		return cause(err)
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(answer.Body, 1<<20))
-	_ = answer.Body.Close()
+	defer answer.Body.Close()
+	// An answer that ends before its end, or not in time, is none.
+	if _, err := io.Copy(io.Discard, io.LimitReader(answer.Body, mostAnswered)); err != nil {
+		return fmt.Errorf("its answer did not come whole: %w", cause(err))
+	}
 	if answer.StatusCode >= http.StatusInternalServerError {
 		return fmt.Errorf("it answered %s", answer.Status)
 	}
 	return nil
+}
+
+// cause is why asking failed, without what was asked: net/http says the
+// address again with every failure.
+func cause(err error) error {
+	if asked := new(url.Error); errors.As(err, &asked) {
+		return asked.Err
+	}
+	return err
 }
 
 // said is what is known of it now.

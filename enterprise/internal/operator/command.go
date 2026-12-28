@@ -12,6 +12,7 @@ package operator
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -148,8 +149,10 @@ are in each state, whether the account directory answers, and how many
 requests came for a hostname that no home has.
 
 The account directory is asked by cyfr-hostd itself as it starts and every
-minute after, with nothing of any home. While it does not answer, nobody
-signs in to a home or sets one up. A node that serves nobody does not ask.
+minute after, with nothing of any home. While it does not answer, no home
+learns anything new of an account: nobody is set up, nobody signs in whom
+their home does not know yet, and who it knows is let in only for as long as
+it believes what it read last. A node that serves nobody does not ask.
 
 The requests for an unknown hostname are counted since cyfr-hostd began to
 serve, and which names they asked for is kept nowhere. A count that grows
@@ -245,13 +248,40 @@ var Usage = func() string {
 	return text.String()
 }()
 
+// usage is how the command is typed, with the option that each has.
+func (c command) usage() string { return c.typed + " [--root FOLDER]" }
+
 // help is what is said of one command.
 func (c command) help() Help {
 	ends := rootIs
 	if c.most > 0 {
 		ends = namedBy + rootIs
 	}
-	return Help("usage: cyfr-hostd " + c.typed + " [--root FOLDER]\n\n" + c.more + "\n\n" + ends)
+	return Help("usage: cyfr-hostd " + c.usage() + "\n\n" + c.more + "\n\n" + ends)
+}
+
+// version is what is said of the one command that is of no home.
+const version = Help(`usage: cyfr-hostd version
+
+Prints which cyfr-hostd this is, in one line: the release it is of, or that
+it is of none, the commit where the build knows it, and the Go and the system
+it was built by and for. It reads nothing of the homes, and anybody may ask.
+`)
+
+// ErrVersion is what was typed where it asks which cyfr-hostd this is, which
+// the program itself knows.
+var ErrVersion = errors.New("which cyfr-hostd this is, is asked")
+
+// which is `version` as it was typed: the question, what is said of it, or a
+// mistake.
+func which(after []string) error {
+	switch {
+	case len(after) == 0:
+		return ErrVersion
+	case len(after) == 1 && isHelp(after[0]):
+		return version
+	}
+	return &misuse{"`version` is followed by nothing", "version"}
 }
 
 // follows are the second words there are after a first, as they are listed.
@@ -286,13 +316,13 @@ func (h Help) Error() string { return string(h) }
 
 // misuse is what was typed that is no command, and how the command it was
 // meant for is typed, where it was meant for one.
-type misuse struct{ why, typed string }
+type misuse struct{ why, usage string }
 
 func (m *misuse) Error() string { return m.why }
 
 // ErrNotMeant is of a home that is not deleted, since whoever was asked for
-// its hostname typed none.
-var ErrNotMeant = errors.New("no hostname was typed, and nothing is removed")
+// its hostname did not type one to the end of its line.
+var ErrNotMeant = errors.New("nothing is removed")
 
 // Changes is whether the command does anything to a home, which is written
 // down where it is done.
@@ -309,6 +339,9 @@ func Read(args []string) (c Command, root string, err error) {
 	}
 	if args[0] == "help" || isHelp(args[0]) {
 		return c, "", asked(args[1:])
+	}
+	if args[0] == "version" || args[0] == "--version" {
+		return c, "", which(args[1:])
 	}
 	if len(follows(args[0])) == 0 {
 		return c, "", &misuse{why: fmt.Sprintf("there is no command %q", args[0])}
@@ -327,7 +360,7 @@ func Read(args []string) (c Command, root string, err error) {
 	if slices.ContainsFunc(args[2:], isHelp) {
 		return c, "", about.help()
 	}
-	wrong := func(why error) (Command, string, error) { return c, "", &misuse{Dashes(why).Error(), about.typed} }
+	wrong := func(why error) (Command, string, error) { return c, "", &misuse{Dashes(why).Error(), about.usage()} }
 	flags := flag.NewFlagSet(c.Do, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&root, "root", DefaultRoot, "")
@@ -376,6 +409,8 @@ func asked(of []string) error {
 		return Help(Usage)
 	case len(of) == 1 && len(follows(of[0])) > 0:
 		return groupHelp(of[0])
+	case len(of) == 1 && of[0] == "version":
+		return version
 	}
 	if about, known := commands[strings.Join(of, " ")]; known {
 		return about.help()
@@ -458,18 +493,42 @@ func hostOf(address string) (string, error) {
 // is asked of the node: by --yes, or at a terminal by the home's hostname,
 // which is asked for at says and read from in. The node holds what was typed
 // to the home's own. Where nobody can be asked the command is none.
-func (c *Command) Confirmed(terminal bool, in io.Reader, says io.Writer) error {
+//
+// What is typed counts once its line is ended: a line that is cut short, by
+// the end of what is read or by a fault, is no answer, and nor is one that
+// ctx ends before, as a signal to the program does. Each is ErrNotMeant.
+func (c *Command) Confirmed(ctx context.Context, terminal bool, in io.Reader, says io.Writer) error {
 	about := commands[c.Do]
 	if !about.sure || c.Yes {
 		return nil
 	}
 	if !terminal {
-		return &misuse{fmt.Sprintf("`%s` deletes the home and all it has: --yes says that it is meant, where no terminal asks", c.Do), about.typed}
+		return &misuse{fmt.Sprintf("`%s` deletes the home and all it has: --yes says that it is meant, where no terminal asks", c.Do), about.usage()}
 	}
 	fmt.Fprintf(says, "cyfr-hostd: `%s %s` deletes the home and all it has, and nothing but a snapshot brings it back.\nType the home's hostname to delete it: ", c.Do, c.Homes[0])
-	typed, _ := bufio.NewReader(in).ReadString('\n')
-	if c.Confirm = strings.TrimSpace(typed); c.Confirm == "" {
-		return ErrNotMeant
+	type line struct {
+		typed string
+		err   error
 	}
-	return nil
+	read := make(chan line, 1)
+	// Nothing ends a read of a terminal but what is typed there: so it is
+	// waited for beside ctx, and left behind where that ends first.
+	go func() {
+		typed, err := bufio.NewReader(in).ReadString('\n')
+		read <- line{typed, err}
+	}()
+	select {
+	case <-ctx.Done():
+		fmt.Fprintln(says)
+		return fmt.Errorf("it was interrupted before a hostname was typed, and %w", ErrNotMeant)
+	case answer := <-read:
+		if answer.err != nil {
+			fmt.Fprintln(says)
+			return fmt.Errorf("no hostname was typed to the end of its line, and %w", ErrNotMeant)
+		}
+		if c.Confirm = strings.TrimSpace(answer.typed); c.Confirm == "" {
+			return fmt.Errorf("no hostname was typed, and %w", ErrNotMeant)
+		}
+		return nil
+	}
 }

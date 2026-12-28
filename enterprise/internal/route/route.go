@@ -98,6 +98,9 @@ func Serve(server *http.Server, listener net.Listener) error {
 var silent = stdlog.New(io.Discard, "", 0)
 
 func newRouter(homes Homes, log *slog.Logger, lingers time.Duration, seen *Seen) http.Handler {
+	if seen == nil {
+		seen = new(Seen) // Whoever starts it reads no count.
+	}
 	return &router{homes: homes, log: log, seen: seen, lingers: lingers, forward: httputil.ReverseProxy{
 		Rewrite: rewrite,
 		// Each request has a connection of its own, whose place it has: one

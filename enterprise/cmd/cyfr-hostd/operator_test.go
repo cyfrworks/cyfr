@@ -192,26 +192,62 @@ func TestAHomeIsRemovedAtATerminalByItsHostname(t *testing.T) {
 	root := daemons(t)
 	d := must(t, root)
 	id, _ := creates(t, root, "home.example")
-	typed := func(answer string, args ...string) (out, said string, exit int) {
+	// typed has the command typed at a terminal of its own, which it is the
+	// session of, and answers what it asks by typing that, or with a signal.
+	typed := func(answer any, args ...string) (out, said string, exit int) {
 		t.Helper()
 		person, theirs := terminal(t)
 		cmd := hostd(t, append(slices.Clone(args), "--root", root)...)
-		var stdout, stderr strings.Builder
+		var stdout strings.Builder
+		var stderr hosttest.Log
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = theirs, &stdout, &stderr
-		if _, err := io.WriteString(person, answer); err != nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
-		_ = cmd.Run()
+		if !slices.Contains(args, "--yes") {
+			eventually(t, "it asks for the hostname", func() bool { return strings.Contains(stderr.String(), "to delete it: ") })
+		}
+		switch answer := answer.(type) {
+		case string:
+			if _, err := io.WriteString(person, answer); err != nil {
+				t.Fatal(err)
+			}
+		case syscall.Signal:
+			if err := cmd.Process.Signal(answer); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ended := make(chan struct{})
+		go func() {
+			_ = cmd.Wait()
+			close(ended)
+		}()
+		select {
+		case <-ended:
+		case <-time.After(10 * time.Second):
+			_ = cmd.Process.Kill()
+			<-ended
+			t.Errorf("answered %q, %q did not end: %s", answer, args, stderr.String())
+		}
 		return stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()
 	}
-	for answer, refusal := range map[string]string{
+	const cut, interrupted = "cyfr-hostd: no hostname was typed to the end of its line, and nothing is removed\n", "cyfr-hostd: it was interrupted before a hostname was typed, and nothing is removed\n"
+	for answer, refusal := range map[any]string{
 		"\n":              "cyfr-hostd: no hostname was typed, and nothing is removed\n",
 		"other.example\n": "cyfr-hostd: \"other.example\" is not the hostname of the home " + id + ", and nothing is removed\n",
 		"yes\n":           "cyfr-hostd: \"yes\" is not the hostname of the home " + id + ", and nothing is removed\n",
+		// Its own name, and the line is ended by nobody: Ctrl-D, twice.
+		"home.example\x04\x04": cut, "\x04": cut,
+		// Ctrl-C, as the terminal sends it to who is typed at, and what ends a program.
+		"\x03": interrupted, "home.example\x03": interrupted, syscall.SIGINT: interrupted, syscall.SIGTERM: interrupted,
 	} {
 		out, said, exit := typed(answer, "home", "remove", id)
 		if exit != operator.NotDone || out != "" || !strings.Contains(said, "Type the home's hostname to delete it: ") || !strings.HasSuffix(said, refusal) {
 			t.Errorf("answered %q it ended with %d, and printed %q: %s", answer, exit, out, said)
+		}
+		if is, status := d.ask("home.example"); status != http.StatusOK || is.Home != id {
+			t.Errorf("answered %q, it answers %d, %+v", answer, status, is)
 		}
 	}
 	if is, status := d.ask("home.example"); status != http.StatusOK || is.Home != id {
@@ -359,8 +395,8 @@ func TestTheAccountDirectoryAnswersOrDoesNot(t *testing.T) {
 	}))
 	defer accounts.Close()
 	var log hosttest.Log
-	d := newDirectory(accounts.URL+"/", slog.New(slog.NewJSONHandler(&log, nil)))
-	if is := d.said(); is.Asked || is.URL != accounts.URL+"/" {
+	d := newDirectory(accounts.URL, slog.New(slog.NewJSONHandler(&log, nil)))
+	if is := d.said(); is.Asked || is.URL != accounts.URL {
 		t.Errorf("before it is asked: %+v", is)
 	}
 	var since time.Time
@@ -382,7 +418,8 @@ func TestTheAccountDirectoryAnswersOrDoesNot(t *testing.T) {
 	}
 	accounts.Close()
 	d.ask(t.Context())
-	if is := d.said(); is.Answers || is.Why == "" {
+	// Why is said without what was asked: that is said beside it.
+	if is := d.said(); is.Answers || !strings.Contains(is.Why, "connection refused") || strings.Contains(is.Why, "http") || strings.Contains(is.Why, directoryPage) {
 		t.Errorf("of one that is gone: %+v", is)
 	}
 	if want := slices.Repeat([]string{"GET /account/config.json"}, 6); !slices.Equal(asked, want) {
@@ -471,6 +508,44 @@ func TestItSaysWhatThereIsToType(t *testing.T) {
 	}
 }
 
+// An answer that does not come whole is none: one that is cut off before its
+// end, and one that says how it begins and then nothing in time.
+func TestAnAnswerOfTheDirectoryThatIsNotWholeIsNone(t *testing.T) {
+	stalls := make(chan struct{})
+	defer close(stalls)
+	for why, answers := range map[string]http.HandlerFunc{
+		"its answer did not come whole: unexpected EOF": func(w http.ResponseWriter, _ *http.Request) {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer conn.Close()
+			_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{\"directory\":")
+		},
+		"its answer did not come whole: context deadline exceeded": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "100")
+			_, _ = io.WriteString(w, "{\"directory\":")
+			_ = http.NewResponseController(w).Flush()
+			<-stalls
+		},
+		"context deadline exceeded": func(http.ResponseWriter, *http.Request) { <-stalls },
+	} {
+		accounts := httptest.NewServer(answers)
+		var log hosttest.Log
+		d := newDirectory(accounts.URL, slog.New(slog.NewJSONHandler(&log, nil)))
+		d.client.Timeout = 200 * time.Millisecond
+		d.ask(t.Context())
+		if is := d.said(); !is.Asked || is.Answers || !strings.HasPrefix(is.Why, why) || strings.Contains(is.Why, "http") {
+			t.Errorf("it stands as %+v, and not as one of which %s", is, why)
+		}
+		if text := log.String(); strings.Count(text, "the account directory does not answer") != 1 {
+			t.Errorf("it wrote down\n%s", text)
+		}
+		accounts.CloseClientConnections()
+	}
+}
+
 func TestItSaysWhichCyfrHostdItIs(t *testing.T) {
 	for _, word := range []string{"version", "--version"} {
 		out, err := hostd(t, word).Output()
@@ -478,8 +553,13 @@ func TestItSaysWhichCyfrHostdItIs(t *testing.T) {
 			t.Errorf("%s: %q, %v", word, out, err)
 		}
 	}
-	if said, err := hostd(t, "version", "now").CombinedOutput(); err == nil || string(said) != "cyfr-hostd: `version` is followed by nothing\n`cyfr-hostd help` lists the commands\n" {
+	if said, err := hostd(t, "version", "now").CombinedOutput(); err == nil || string(said) != "cyfr-hostd: `version` is followed by nothing\nusage: cyfr-hostd version\n" {
 		t.Errorf("%q, %v", said, err)
+	}
+	for _, args := range [][]string{{"version", "--help"}, {"help", "version"}, {"--version", "-h"}} {
+		if out, err := hostd(t, args...).Output(); err != nil || !strings.HasPrefix(string(out), "usage: cyfr-hostd version\n\nPrints which cyfr-hostd this is") {
+			t.Errorf("%q printed %q, %v", args, out, err)
+		}
 	}
 	version = "0.6.0-alpha.26"
 	defer func() { version = "" }()

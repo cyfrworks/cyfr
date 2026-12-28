@@ -247,6 +247,8 @@ func serve(told context.Context, o options, says *slog.Logger, listening func(ne
 	case <-told.Done():
 	case err = <-served:
 	}
+	// Whatever ended it, nothing is asked on its behalf any more.
+	stop()
 	// No request comes from here on, and none wakes a home. What is being
 	// answered has as long as its home gives it.
 	_ = listener.Close()

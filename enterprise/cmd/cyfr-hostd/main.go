@@ -92,21 +92,18 @@ func run(args []string, oneUser bool) int {
 		return serves(told, args[1:], oneUser)
 	case slices.Equal(args, []string{"help", "serve"}):
 		return serves(told, []string{"--help"}, oneUser)
-	case len(args) > 0 && (args[0] == "version" || args[0] == "--version"):
-		if len(args) > 1 {
-			fmt.Fprint(os.Stderr, operator.Misuse(errors.New("`version` is followed by nothing")).Err)
-			return operator.Misused
-		}
-		fmt.Println(which())
-		return operator.Done
 	}
 	command, root, err := operator.Read(args)
 	if help := operator.Help(""); errors.As(err, &help) {
 		fmt.Print(string(help))
 		return operator.Done
 	}
+	if errors.Is(err, operator.ErrVersion) {
+		fmt.Println(which())
+		return operator.Done
+	}
 	if err == nil {
-		err = command.Confirmed(atTerminal(os.Stdin), os.Stdin, os.Stderr)
+		err = command.Confirmed(told, atTerminal(os.Stdin), os.Stdin, os.Stderr)
 	}
 	var answer operator.Answer
 	switch {

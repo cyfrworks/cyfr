@@ -157,6 +157,9 @@ func read(args []string, says io.Writer) (options, error) {
 		return refuse("--root, --cyfrd and --cyfr-teller are paths from the root")
 	case o.host.Directory == "":
 		return refuse("--directory is needed")
+	// What was typed is not said again: a secret may be in what is refused.
+	case !homes.IsDirectory(o.host.Directory):
+		return refuse("--directory is the account directory's address: http:// or https://, a host name in lower case, its port where that is not the scheme's own, and a path that ends with no slash, with no user, no query and no fragment")
 	case !isMode:
 		return refuse("--mode is " + behindProxy + " or " + terminate)
 	case !ofMachine:

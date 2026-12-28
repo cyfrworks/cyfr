@@ -115,6 +115,29 @@ func TestANewHomesNameIsOneOthersReachItBy(t *testing.T) {
 	}
 }
 
+// The account directory's address is one a home reads, and nothing in it is
+// a secret: it names no user, and has no query and no fragment.
+func TestTheAccountDirectorysAddressIsOneAHomeReads(t *testing.T) {
+	for _, address := range []string{
+		"https://cyfr.run", "http://localhost:4000", "http://127.0.0.1:8080", "https://a-b.example:444", "http://alice.example:443",
+		"https://cyfr.run/a/b%2Fc", "https://cyfr.run/accounts",
+	} {
+		if !IsDirectory(address) {
+			t.Errorf("%s is none", address)
+		}
+	}
+	for _, address := range []string{
+		"", "cyfr.run", "https://", "ftp://cyfr.run", "HTTPS://cyfr.run", "https://CYFR.run", "https://cyfr.run/", "https://cyfr.run/a/", "https://cyfr.run//a",
+		"https://cyfr.run:443", "http://cyfr.run:80", "https://cyfr.run:0443", "https://cyfr.run:65536", "https://cyfr.run:", "https://-a.example", "https://a..example",
+		"https://me@cyfr.run", "https://me:secret@cyfr.run", "https://cyfr.run?key=secret", "https://cyfr.run/a?key=secret", "https://cyfr.run/a#secret", "https://cyfr.run#secret",
+		"https://[::1]", "https://cyfr.run/a b", "https://cyfr.run/%zz", " https://cyfr.run", "https://cyfr.run\n", "https://cyfr.run/" + strings.Repeat("a", 2048),
+	} {
+		if IsDirectory(address) {
+			t.Errorf("%q is one", address)
+		}
+	}
+}
+
 func TestAnIDIsAHomes(t *testing.T) {
 	drawn := map[string]bool{}
 	for range 100 {

@@ -29,7 +29,7 @@ type Node interface {
 	List() ([]homes.Listed, error)
 	Status() Status
 	Stop(ctx context.Context) error
-	Bar(ctx context.Context, ids ...string) error
+	Bar(ctx context.Context, ids ...string) (held []string, err error)
 	Unbar(ctx context.Context, ids ...string) (declared []homes.Declared, skipped []string, err error)
 	Parts(ctx context.Context) ([]homes.Part, error)
 }
@@ -78,8 +78,8 @@ func Refusal(why error) Answer {
 // was meant for is typed, or where every command is listed.
 func Misuse(why error) Answer {
 	said := "cyfr-hostd: " + why.Error() + "\n"
-	if wrong := new(misuse); errors.As(why, &wrong) && wrong.typed != "" {
-		said += "usage: cyfr-hostd " + wrong.typed + " [--root FOLDER]\n"
+	if wrong := new(misuse); errors.As(why, &wrong) && wrong.usage != "" {
+		said += "usage: cyfr-hostd " + wrong.usage + "\n"
 	} else {
 		said += "`cyfr-hostd help` lists the commands\n"
 	}
@@ -164,10 +164,20 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		// A node that has begun to stop opens nothing any more, whoever waits.
 		return said(out, node.Stop(context.WithoutCancel(ctx))), nil
 	case "node bar":
-		if err := node.Bar(ctx, of...); err != nil {
-			return Refusal(err), of
+		// Each home is barred by itself: where one is not, others may be, and
+		// what that comes to is said of those all the same.
+		held, err := node.Bar(ctx, of...)
+		var answer Answer
+		if err != nil {
+			answer = Refusal(err)
 		}
-		return Answer{Err: "cyfr-hostd: " + barsFor + "\n"}, of
+		if len(held) > 0 {
+			answer.Err += "cyfr-hostd: " + barsFor + "\n"
+		}
+		if len(of) == 0 {
+			of = held
+		}
+		return answer, of
 	case "node unbar":
 		// Those that were declared are said, and with how many only where that
 		// is all: whoever reads it takes nothing else for a restore.

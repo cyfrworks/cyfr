@@ -19,6 +19,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
@@ -109,8 +110,13 @@ func (n *node) List() ([]homes.Listed, error) {
 	}, nil
 }
 
-func (n *node) Bar(_ context.Context, ids ...string) error {
-	return n.do("bar", strings.Join(ids, " "))
+// Bar holds every home it is asked for but the second, each by itself.
+func (n *node) Bar(_ context.Context, ids ...string) ([]string, error) {
+	if len(ids) == 0 {
+		ids = []string{one}
+	}
+	held := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == two })
+	return held, n.do("bar", strings.Join(ids, " "))
 }
 
 func (n *node) Unbar(_ context.Context, ids ...string) ([]homes.Declared, []string, error) {
@@ -145,8 +151,11 @@ func types(args []string, does func(Command) (Answer, error)) Answer {
 	if help := Help(""); errors.As(err, &help) {
 		return Answer{Out: string(help)}
 	}
+	if errors.Is(err, ErrVersion) {
+		return Answer{Out: "cyfr-hostd of the fixture's build\n"}
+	}
 	if err == nil {
-		err = c.Confirmed(false, strings.NewReader(""), io.Discard)
+		err = c.Confirmed(context.Background(), false, strings.NewReader(""), io.Discard)
 	}
 	if err != nil {
 		return Misuse(err)
@@ -216,7 +225,7 @@ func TestEveryCommandIsAsItIsPinned(t *testing.T) {
 		}
 		// And what is said of each, as it is asked for either way.
 		words := strings.Fields(command)
-		for _, args := range [][]string{append(slices.Clone(words), "--help"), append([]string{"help"}, words...)} {
+		for _, args := range [][]string{append(slices.Clone(words), "--help"), append([]string{"help"}, words...), {"version", "--help"}, {"help", "version"}} {
 			if !slices.ContainsFunc(file.Cases, func(one pinned) bool { return slices.Equal(one.Args, args) }) {
 				t.Errorf("nothing pins %q", args)
 			}
@@ -444,7 +453,7 @@ func TestAHomeIsDeletedByWhoMeansItAlone(t *testing.T) {
 			t.Fatal(err)
 		}
 		var asked strings.Builder
-		err = c.Confirmed(terminal, strings.NewReader(typed), &asked)
+		err = c.Confirmed(t.Context(), terminal, strings.NewReader(typed), &asked)
 		return c, asked.String(), err
 	}
 	did := make(chan string, 8)
@@ -479,15 +488,42 @@ func TestAHomeIsDeletedByWhoMeansItAlone(t *testing.T) {
 			<-did
 		}
 	}
-	for _, typed := range []string{"", "\n", "  \n"} {
-		if _, _, err := asks([]string{"home", "remove", one}, true, typed); !errors.Is(err, ErrNotMeant) {
-			t.Errorf("%q: %v", typed, err)
+	// What is typed counts once its line is ended: a line that is cut short
+	// is no answer, though it is the home's own name as far as it goes.
+	for typed, why := range map[string]string{
+		"\n": "no hostname was typed, and nothing is removed", "  \n": "no hostname was typed, and nothing is removed",
+		"":             "no hostname was typed to the end of its line, and nothing is removed",
+		"home.example": "no hostname was typed to the end of its line, and nothing is removed",
+	} {
+		c, _, err := asks([]string{"home", "remove", one}, true, typed)
+		if !errors.Is(err, ErrNotMeant) || err.Error() != why || c.Confirm != "" && typed == "home.example" {
+			t.Errorf("%q: %v, with %q to send", typed, err, c.Confirm)
 		}
+	}
+	c, _, _ = Read([]string{"home", "remove", one})
+	if err := c.Confirmed(t.Context(), true, iotest.ErrReader(errors.New("the terminal is gone")), io.Discard); !errors.Is(err, ErrNotMeant) || c.Confirm != "" {
+		t.Errorf("of a terminal that fails: %v", err)
+	}
+	// Whoever is interrupted as they are asked has typed nothing, and is not
+	// waited for.
+	over, end := context.WithCancel(t.Context())
+	never, typing := io.Pipe()
+	defer typing.Close()
+	interrupted := make(chan error, 1)
+	go func() { interrupted <- c.Confirmed(over, true, never, io.Discard) }()
+	end()
+	select {
+	case err := <-interrupted:
+		if !errors.Is(err, ErrNotMeant) || !strings.Contains(err.Error(), "interrupted") || c.Confirm != "" {
+			t.Errorf("interrupted: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("whoever was interrupted is waited for still")
 	}
 	// What is asked says what is at stake, and no other command asks.
 	var asked2 strings.Builder
 	c, _, _ = Read([]string{"home", "remove", "home.example"})
-	if err := c.Confirmed(true, strings.NewReader("home.example\n"), &asked2); err != nil || !strings.Contains(asked2.String(), "deletes the home and all it has") || !strings.Contains(asked2.String(), "hostname") {
+	if err := c.Confirmed(t.Context(), true, strings.NewReader("home.example\n"), &asked2); err != nil || !strings.Contains(asked2.String(), "deletes the home and all it has") || !strings.Contains(asked2.String(), "hostname") {
 		t.Errorf("it asked %q, %v", asked2.String(), err)
 	}
 	for _, args := range [][]string{{"home", "close", one}, {"node", "bar"}, {"node", "unbar", one}, {"home", "list"}} {

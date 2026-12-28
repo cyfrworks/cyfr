@@ -188,8 +188,8 @@ func TestEveryHomeIsBarredAndDeclaredByItsOwnWord(t *testing.T) {
 	t.Parallel()
 	n := start(t, 3, nil)
 	n.ask(n.Homes[0].Host, "/")
-	if err := n.Bar(t.Context()); err != nil {
-		t.Fatal(err)
+	if held, err := n.Bar(t.Context()); err != nil || len(held) != 3 {
+		t.Fatalf("%v are held, %v", held, err)
 	}
 	for _, home := range n.Homes {
 		n.refused(home)

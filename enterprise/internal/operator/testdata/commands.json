@@ -281,7 +281,7 @@
       "stderr": "cyfr-hostd: a barred home leaves by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again\n"
     },
     {
-      "why": "one is, and another is not",
+      "why": "one is, and another is not: what that comes to is said of the one",
       "args": [
         "node",
         "bar",
@@ -290,7 +290,7 @@
       ],
       "exit": 1,
       "stdout": "",
-      "stderr": "cyfr-hostd: its files are damaged; and it cannot be opened\n"
+      "stderr": "cyfr-hostd: its files are damaged; and it cannot be opened\ncyfr-hostd: a barred home leaves by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again\n"
     },
     {
       "why": "one that no home is",
@@ -557,7 +557,7 @@
         "--help"
       ],
       "exit": 0,
-      "stdout": "usage: cyfr-hostd node status [--json] [--root FOLDER]\n\nPrints whether a cyfr-hostd serves the homes or none does, how many homes\nare in each state, whether the account directory answers, and how many\nrequests came for a hostname that no home has.\n\nThe account directory is asked by cyfr-hostd itself as it starts and every\nminute after, with nothing of any home. While it does not answer, nobody\nsigns in to a home or sets one up. A node that serves nobody does not ask.\n\nThe requests for an unknown hostname are counted since cyfr-hostd began to\nserve, and which names they asked for is kept nowhere. A count that grows\nfast is a proxy or a name that leads here by mistake.\n\n--json prints the same for a program.\n\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stdout": "usage: cyfr-hostd node status [--json] [--root FOLDER]\n\nPrints whether a cyfr-hostd serves the homes or none does, how many homes\nare in each state, whether the account directory answers, and how many\nrequests came for a hostname that no home has.\n\nThe account directory is asked by cyfr-hostd itself as it starts and every\nminute after, with nothing of any home. While it does not answer, no home\nlearns anything new of an account: nobody is set up, nobody signs in whom\ntheir home does not know yet, and who it knows is let in only for as long as\nit believes what it read last. A node that serves nobody does not ask.\n\nThe requests for an unknown hostname are counted since cyfr-hostd began to\nserve, and which names they asked for is kept nowhere. A count that grows\nfast is a proxy or a name that leads here by mistake.\n\n--json prints the same for a program.\n\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
       "stderr": ""
     },
     {
@@ -568,7 +568,7 @@
         "status"
       ],
       "exit": 0,
-      "stdout": "usage: cyfr-hostd node status [--json] [--root FOLDER]\n\nPrints whether a cyfr-hostd serves the homes or none does, how many homes\nare in each state, whether the account directory answers, and how many\nrequests came for a hostname that no home has.\n\nThe account directory is asked by cyfr-hostd itself as it starts and every\nminute after, with nothing of any home. While it does not answer, nobody\nsigns in to a home or sets one up. A node that serves nobody does not ask.\n\nThe requests for an unknown hostname are counted since cyfr-hostd began to\nserve, and which names they asked for is kept nowhere. A count that grows\nfast is a proxy or a name that leads here by mistake.\n\n--json prints the same for a program.\n\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stdout": "usage: cyfr-hostd node status [--json] [--root FOLDER]\n\nPrints whether a cyfr-hostd serves the homes or none does, how many homes\nare in each state, whether the account directory answers, and how many\nrequests came for a hostname that no home has.\n\nThe account directory is asked by cyfr-hostd itself as it starts and every\nminute after, with nothing of any home. While it does not answer, no home\nlearns anything new of an account: nobody is set up, nobody signs in whom\ntheir home does not know yet, and who it knows is let in only for as long as\nit believes what it read last. A node that serves nobody does not ask.\n\nThe requests for an unknown hostname are counted since cyfr-hostd began to\nserve, and which names they asked for is kept nowhere. A count that grows\nfast is a proxy or a name that leads here by mistake.\n\n--json prints the same for a program.\n\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
       "stderr": ""
     },
     {
@@ -657,6 +657,26 @@
       ],
       "exit": 0,
       "stdout": "usage: cyfr-hostd node parts [--json] [--root FOLDER]\n\nPrints the paths a snapshot of the node is made of: hostd.db and, for each\nhome, its folder, its teller's, and what its programs kept. It answers only\nwhile no cyfr-hostd serves the homes and none of it can change: `node stop`\nfirst.\n\n--json prints the same for a program.\n\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "what `version` does",
+      "args": [
+        "version",
+        "--help"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd version\n\nPrints which cyfr-hostd this is, in one line: the release it is of, or that\nit is of none, the commit where the build knows it, and the Go and the system\nit was built by and for. It reads nothing of the homes, and anybody may ask.\n",
+      "stderr": ""
+    },
+    {
+      "why": "the same, by its word",
+      "args": [
+        "help",
+        "version"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd version\n\nPrints which cyfr-hostd this is, in one line: the release it is of, or that\nit is of none, the commit where the build knows it, and the Go and the system\nit was built by and for. It reads nothing of the homes, and anybody may ask.\n",
       "stderr": ""
     },
     {
@@ -961,6 +981,16 @@
       "exit": 64,
       "stdout": "",
       "stderr": "cyfr-hostd: there is no option --yes here\nusage: cyfr-hostd home close HOME [--root FOLDER]\n"
+    },
+    {
+      "why": "something after `version`",
+      "args": [
+        "version",
+        "now"
+      ],
+      "exit": 64,
+      "stdout": "",
+      "stderr": "cyfr-hostd: `version` is followed by nothing\nusage: cyfr-hostd version\n"
     },
     {
       "why": "a root from here",

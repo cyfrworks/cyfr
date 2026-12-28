@@ -207,13 +207,15 @@ func (n *Node) Remove(ctx context.Context, id string) error {
 
 // Bar has the homes be closed and nobody open them before a restore of each
 // is declared, and answers once they are. Without an id it is every home but
-// those that are moving or removed. One that is barred is as it was.
-func (n *Node) Bar(ctx context.Context, ids ...string) error {
+// those that are moving or removed. One that is barred is as it was. held are
+// those of them that are barred then, by their ids: each is by itself, so
+// some may be where another failed.
+func (n *Node) Bar(ctx context.Context, ids ...string) (held []string, err error) {
 	all, err := n.chosen(ids, store.Moving, store.Removed)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return each(all, func(home *Home) error {
+	err = each(all, func(home *Home) error {
 		return home.put(ctx, []store.State{store.Closed, store.Barred}, func(context.Context) error {
 			home.mu.Lock()
 			barred := home.state == store.Barred
@@ -224,6 +226,12 @@ func (n *Node) Bar(ctx context.Context, ids ...string) error {
 			return home.move(RestoreBegun)
 		})
 	})
+	for _, home := range all {
+		if home.listed().State == store.Barred {
+			held = append(held, home.row.ID)
+		}
+	}
+	return held, err
 }
 
 // Declared is a home whose restore was declared, and the restore's id.

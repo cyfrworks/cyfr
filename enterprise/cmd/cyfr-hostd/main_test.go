@@ -104,10 +104,27 @@ func TestWhatItIsStartedWith(t *testing.T) {
 		"a user that would be another": with("--first-user", "4294987296", "--last-user", "4295027295"),
 		"a last user past the last":    with("--last-user", "4294967294"), "one that does not fit at all": with("--last-user", "99999999999999999999"),
 		"something more": with("home"), "an option there is not": with("--home", "x"),
+		// The last that is named holds: an address that is no directory's, and
+		// one that a secret may be in.
+		"a directory by no scheme": with("--directory", "accounts.example"), "one of another": with("--directory", "ftp://accounts.example"),
+		"one with a slash at its end": with("--directory", "https://accounts.example/"), "one in capitals": with("--directory", "https://Accounts.example"),
+		"one with the scheme's own port": with("--directory", "https://accounts.example:443"),
+		"one that names a user":          with("--directory", "https://operator:directory-secret@accounts.example"),
+		"one with a query":               with("--directory", "https://accounts.example/a?key=directory-secret"),
+		"one with a fragment":            with("--directory", "https://accounts.example#directory-secret"),
 	} {
 		var said strings.Builder
 		if _, err := read(args, &said); err == nil || errors.Is(err, flag.ErrHelp) || said.Len() == 0 {
 			t.Errorf("%s: %v, and it said %q", why, err, said.String())
+		}
+		// What is refused is not said again, where it was typed or by the error.
+		if _, err := read(args, &said); strings.Contains(said.String(), "directory-secret") || strings.Contains(fmt.Sprint(err), "directory-secret") {
+			t.Errorf("%s: it said %q, %v", why, said.String(), err)
+		}
+	}
+	for _, directory := range []string{"http://127.0.0.1:4000", "http://localhost:4000", "https://accounts.example:8443", "https://cyfr.run/accounts"} {
+		if o, err := read(with("--directory", directory), io.Discard); err != nil || o.host.Directory != directory {
+			t.Errorf("%s: %+v, %v", directory, o.host.Directory, err)
 		}
 	}
 }
