@@ -463,6 +463,7 @@ type event struct {
 	id     int64
 	seq    int64
 	req    request
+	win    string
 	text   []byte
 	failed bool
 	conn   net.Conn
@@ -477,23 +478,42 @@ type event struct {
 // (errChromeExited), a stop signal arrives (nil) or the output fails.
 func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-chan os.Signal) error {
 	events := make(chan event, 64)
-	vs := &viewers{b: b, s: s, events: events}
-	defer vs.stop()
-	ps := newPuts(s, func(r request) { go func() { events <- event{kind: "ready", id: r.ID, text: b.do(r)} }() })
-	cl := newCalls(b, s)
-	go readFrames(in, events)
 	looking, enough := context.WithCancel(context.Background())
 	defer enough()
+	vs := &viewers{b: b, s: s, ctx: looking, events: events}
+	defer vs.stop()
+	runRequest := func(r request) {
+		go func() { events <- event{kind: "ready", id: r.ID, win: r.Win, text: b.do(r)} }()
+	}
+	ps := newPuts(s, runRequest)
+	cl := newCalls(b, s)
+	go readFrames(in, events)
 	go b.looks(looking)
+	if screen, ok := b.screen.(*screen); ok {
+		go b.placeWindows(looking, screen)
+	}
 	told, tabs := windowsMessage{T: "windows", Names: []string{}}, map[string]tabsMessage{}
+	var afterView []event
 	// tell says which windows stand when that differs from what the host was
 	// last told, before a response that comes after the change; and before it,
 	// of each window closed on purpose, that it holds no tab (tabs.go). The
 	// person is shown the screen while their thread is one of them.
-	tell := func() error {
+	tell := func(force bool) error {
 		now := b.stand()
-		if slices.Equal(now.Names, told.Names) {
-			return vs.keep(told.Names)
+		vs.keep(now.Names)
+		var ended *viewer
+		if vs.closing != nil {
+			select {
+			case <-vs.closedView():
+				ended, vs.closing = vs.closing, nil
+			default:
+				// Defer only the disappearing view's notification.
+				name := vs.closing.win
+				if slices.Contains(told.Names, name) && !slices.Contains(now.Names, name) {
+					now.Names = append(now.Names, name)
+					slices.Sort(now.Names)
+				}
+			}
 		}
 		for _, name := range told.Names {
 			if slices.Contains(now.Names, name) {
@@ -506,11 +526,24 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 				}
 			}
 		}
-		told = now
-		if err := s.write(now); err != nil {
-			return err
+		if force || !slices.Equal(now.Names, told.Names) {
+			told = now
+			if err := s.write(now); err != nil {
+				return err
+			}
 		}
-		return vs.keep(told.Names)
+		if ended != nil {
+			if err := s.write(screenendMessage{T: "screenend", ID: ended.id}); err != nil {
+				return err
+			}
+			for _, e := range afterView {
+				if err := s.ready(e.id, e.text); err != nil {
+					return err
+				}
+			}
+			afterView = nil
+		}
+		return nil
 	}
 	// tellTabs says the tabs of each window the host was told stands, when
 	// they are not what it was last told: before what stands now is looked at,
@@ -532,7 +565,7 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 		if err := differ(); err != nil {
 			return err
 		}
-		if err := tell(); err != nil {
+		if err := tell(false); err != nil {
 			return err
 		}
 		return differ()
@@ -552,8 +585,10 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 			}
 		case pe := <-b.pages:
 			err = cl.take(pe)
+		case <-vs.closedView():
+			err = tell(false)
 		case <-b.moved:
-			err = tell()
+			err = tell(false)
 		case now := <-b.tabs:
 			err = tellTabs(now)
 		case e := <-events:
@@ -567,17 +602,22 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 				} else if run && (e.req.Op == "page" || e.req.Op == "restore" && e.req.Of > 0) {
 					err = ps.start(e.req)
 				} else if run {
-					go func(r request) { events <- event{kind: "ready", id: r.ID, text: b.do(r)} }(e.req)
+					runRequest(e.req)
 				}
 			case "ready":
-				if err = tell(); err == nil {
+				if err = tell(false); err != nil {
+					break
+				}
+				// Answers for the disappearing window follow its notices.
+				if vs.closing != nil && vs.closing.win == e.win {
+					afterView = append(afterView, e)
+				} else {
 					err = s.ready(e.id, e.text)
 				}
 			case "which":
 				clear(tabs)
 				b.changed()
-				told = b.stand()
-				err = s.write(told)
+				err = tell(true)
 			case "finish":
 				go func() {
 					ctx, cancel := context.WithTimeout(context.Background(), lastLook)
@@ -596,15 +636,15 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 			case "again":
 				err = s.again(e.id, int(e.seq))
 			case "opened":
-				if err = tell(); err == nil {
+				if err = tell(false); err == nil {
 					err = vs.opened(e)
 				}
 				if err == nil {
-					err = tell()
+					err = tell(false)
 				}
 				vs.rest()
 			case "drawn", "written", "closed", "screen", "screenack", "screensize", "screenend":
-				if err = tell(); err == nil {
+				if err = tell(false); err == nil {
 					err = vs.take(e)
 				}
 				vs.rest()

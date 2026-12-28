@@ -2866,6 +2866,124 @@ def its_own_thread_only(stack, c):
     p.close()
 
 
+def a_torn_off_tab(stack, c):
+    p = Host(stack, c, AWAY_HOME)
+    expect("error" not in p.hello(), "a session whose person tears off a tab says hello")
+    ids = iter(range(1, 400))
+    ok(p.put_html(next(ids), "thr_torn", WIDGETS_PAGE, "widgets"), "the page to tear off is put")
+    s = Screen(p, next(ids), "thr_torn")
+    ground_of(s)
+    s.press(CTRL, "t")
+    s.until(lambda: not s.covers(GROUND), "a second tab in front of the page")
+    s.press(CTRL, "1")
+    ground_of(s)
+
+    for down, x, y in ((0, 90, 18), (1, 90, 18), (1, 180, 21), (1, 300, 120), (1, 450, 290), (0, 450, 290)):
+        s.send(struct.pack(">BBHH", 5, down, x, y))
+        s.rest(0.15)
+    left, top = ground_of(s)
+    # If the tab was left in the old window, Ctrl+2 would show its second tab.
+    s.press(CTRL, "2")
+    s.click(left + 100, top + 415)
+    s.type("detached")
+    eventually(lambda: (s.rest(0.1), titled(p, "thr_torn", "holds ", ids, []) == "detached")[1],
+               "what the person types to reach the tab in its own window")
+    p.close()
+
+
+def a_background_video_pip(stack, c):
+    p = Host(stack, c, AWAY_HOME)
+    expect("error" not in p.hello(), "a session with two threads and a video says hello")
+    ids = iter(range(1, 400))
+    video = """<title>video</title><button>Open video PiP</button><video hidden muted></video>
+<script>
+  const canvas = document.createElement('canvas');
+  canvas.width = 320;
+  canvas.height = 180;
+  const paint = canvas.getContext('2d');
+  const video = document.querySelector('video');
+  const report = () => document.title = 'PiP ' + (!document.pictureInPictureElement ? 'closed' :
+      video.paused ? 'paused' : 'playing');
+  video.addEventListener('pause', report);
+  video.addEventListener('leavepictureinpicture', report);
+  document.querySelector('button').onclick = async () => {
+    video.srcObject = canvas.captureStream(30);
+    paint.fillStyle = '#00ff00';
+    setInterval(() => paint.fillRect(0, 0, 320, 180), 40);
+    await video.play();
+    navigator.mediaSession.setActionHandler('play', () => video.play());
+    navigator.mediaSession.setActionHandler('pause', () => video.pause());
+    await video.requestPictureInPicture();
+    report();
+  };
+</script>"""
+    ok(p.put_html(next(ids), "thr_video", video, "video"), "the other thread has a video")
+    own = Screen(p, next(ids), "thr_video")
+    own.close()
+    ok(p.put_html(next(ids), "thr_mine", WIDGETS_PAGE, "widgets"), "the person watches a page of their own")
+    s = Screen(p, next(ids), "thr_mine")
+    left, top = ground_of(s)
+    s.click(left + 100, top + 415)
+
+    def window_list_height(expected=None):
+        # FVWM centers its desk's window list. Each entry adds a row over the page's plain background.
+        grey = bytes.fromhex("bebebe")
+        x, y = s.width // 2, s.height // 2
+
+        def menu_rows():
+            rows = []
+            for row in range(y - 40, y + 40):
+                start = (row * s.width + x - 100) * 3
+                if grey in s.pixels[start:start + 600]:
+                    rows.append(row)
+            return rows
+
+        s.press(ALT, 0xFF09)  # Tab
+        s.until(menu_rows, "the watched desk's window list")
+        s.rest(0.4)  # the title and the entries can be drawn in separate pictures
+        rows = menu_rows()
+        height = rows[-1] - rows[0] + 1
+        if expected is not None:
+            expect(height == expected, "the other thread's video cannot be selected on the watched desk", [expected, height])
+
+        def dismissed():
+            if not menu_rows():
+                return True
+            s.press(ESCAPE)
+            s.pump()
+            return False
+
+        eventually(dismissed, "the watched page after the window list closes")
+        expect(not s.covers("00ff00"), "the video does not appear when the watched desk's window list closes")
+        return height
+
+    own_list = window_list_height()
+    whole = s.covers(GROUND)
+
+    ref, = buttons(p, ids, "thr_video", "Open video PiP")
+    ok(p.ask(next(ids), "thr_video", "click", {"ref": ref}), "Aqua asks for video PiP in the other thread")
+    expect(titled(p, "thr_video", "PiP ", ids, [], timeout_s=15) == "playing", "Chromium opens a real Picture-in-Picture window")
+    window_list_height(own_list)
+    s.type("mine")
+    expect(titled(p, "thr_mine", "holds ", ids, [], timeout_s=15) == "mine", "the viewer still types into its own window")
+    pictures = s.pictures
+    s.send(struct.pack(">BBHHHH", 3, 0, 0, 0, s.width, s.height))
+    s.until(lambda: s.pictures > pictures, "a fresh view with the other thread's video playing")
+    expect(s.covers(GROUND) >= whole - 512, "the other thread's video does not cover the watched page", [whole, s.covers(GROUND)])
+
+    s.press(CTRL, "w")
+    p.meanwhile = lambda: s.ended or s.press(" ")
+    eventually(lambda: (p.read(100), s.ended)[1], "the retiring view to end")
+    p.meanwhile = None
+    expect(titled(p, "thr_video", "PiP ", ids, [], timeout_s=15) == "playing",
+           "keys queued as the watched thread closes do not pause the other thread's video")
+    own = Screen(p, next(ids), "thr_video")
+    expect(titled(p, "thr_video", "PiP ", ids, [], timeout_s=15) == "playing",
+           "the person can turn to the video page while its PiP session stands")
+    own.close()
+    p.close()
+
+
 def ended_before_ready(stack, c):
     """A driver asked to end before its hello, while its Chrome starts, ends as one asked later does: it says hello
     once Chrome answers, then closes Chrome and says bye, and exits 0. Its end is taken before it announces it is
@@ -2989,7 +3107,9 @@ def main():
         kept_sign_ins(stack, c)
         put_away_and_back(stack, c)
         a_persons_tabs(stack, c)
+        a_torn_off_tab(stack, c)
         its_own_thread_only(stack, c)
+        a_background_video_pip(stack, c)
         ended_before_ready(stack, c)
 
         # ————— the first exchange —————

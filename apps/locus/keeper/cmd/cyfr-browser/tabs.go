@@ -145,7 +145,7 @@ func (b *browser) spots(ctx context.Context) (map[string]spot, error) {
 }
 
 func (b *browser) windowOf(ctx context.Context, target string) (int64, error) {
-	window, _, err := page{b, target}.stands(ctx)
+	window, _, err := page{b: b, target: target}.stands(ctx)
 	return window, err
 }
 
@@ -461,7 +461,7 @@ func (b *browser) reopen(ctx context.Context, w *window, to again, aqua int) err
 			front = target
 		}
 	}
-	<-b.bring(ctx, front, behind)
+	<-b.bring(ctx, front, w.name, behind)
 	return nil
 }
 

@@ -102,8 +102,6 @@ type browser struct {
 	// nobody until it is whole.
 	addresses       map[string]string
 	away, restoring map[string]bool
-	// presses counts Aqua's presses that run, and its windows being made.
-	presses int
 	// attachWait bounds the setup of a target an attachment holds, at
 	// which the target is closed or left as its kind allows
 	// (page.go).
@@ -638,7 +636,7 @@ func (b *browser) makeWindow(ctx context.Context, w *window) error {
 	}
 	// The window manager has seen the new window once the screen has found it
 	// there, so none opens in front meanwhile.
-	seen := b.bring(context.Background(), target.TargetID, filling)
+	seen := b.bring(context.Background(), target.TargetID, w.name, filling)
 	go func() {
 		<-seen
 		made()

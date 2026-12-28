@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -38,6 +39,7 @@ type fakeScreen struct {
 	chrome   *pageChrome
 	mu       sync.Mutex
 	brought  []string
+	desks    []string
 	openings int
 	last     chan struct{}
 	held     chan struct{}
@@ -109,6 +111,15 @@ func (f *fakeScreen) resize(ctx context.Context, to size) <-chan error {
 		}
 		done <- ctx.Err()
 	}()
+	return done
+}
+
+func (f *fakeScreen) show(ctx context.Context, thread string) <-chan error {
+	f.mu.Lock()
+	f.desks = append(f.desks, thread)
+	f.mu.Unlock()
+	done := make(chan error, 1)
+	done <- context.Cause(ctx)
 	return done
 }
 
@@ -568,9 +579,7 @@ func TestTheHostIsToldWhichWindowsStand(t *testing.T) {
 // A window that opens while a press of Aqua's runs in its opener is raised
 // without the keyboard when the person was shown that opener, and stays
 // behind when not; one that opens meanwhile from anywhere else comes to the
-// front with the keyboard; a tab is left where it is. Whatever opens while
-// Aqua presses nowhere, just after a press too, is the window manager's, which
-// gives it both.
+// front with the keyboard. A tab is left where it is.
 func TestWhereAWindowOpens(t *testing.T) {
 	for _, c := range []struct {
 		what, opener    string
@@ -578,8 +587,8 @@ func TestWhereAWindowOpens(t *testing.T) {
 		tab             bool
 		want            string
 	}{
-		{"nothing pressed or opened", "T1", "", "", false, ""},
-		{"the person's, just after Aqua pressed in its opener", "T1", "", "thr_01", false, ""},
+		{"nothing pressed or opened", "T1", "", "", false, "Front XC1"},
+		{"the person's, just after Aqua pressed in its opener", "T1", "", "thr_01", false, "Front XC1"},
 		{"the person's, while Aqua presses elsewhere", "", "thr_02", "", false, "Front XC1"},
 		{"a page's in the person's window, while Aqua presses elsewhere", "T1", "thr_02", "", false, "Front XC1"},
 		{"Aqua's, in the window shown", "T1", "thr_01", "", false, "Raise XC1"},
@@ -725,14 +734,14 @@ func (h *pageHost) types(id, seq int, text string) {
 func TestAViewEndsWithItsThreadsLastWindow(t *testing.T) {
 	r := newPageRig(t)
 	defer r.close()
-	r.screen.servers = make(chan net.Conn, 1)
 	r.puts("thr_01", "thr_02")
-	server := r.watch(3)
-	typed := make(chan string)
-	go func() {
-		all, _ := io.ReadAll(server)
-		typed <- string(all)
-	}()
+	l := r.server()
+	r.h.asksFor(3, "thr_01")
+	if got := r.h.response(3); got["ok"] == nil {
+		t.Fatalf("the screen answered %v", got)
+	}
+	server := must(l.Accept())
+	defer server.Close()
 	r.f.tabIn("T1", "Xm", "", "https://example.net/mine")
 	gone := func(target string) {
 		r.f.mu.Lock()
@@ -746,6 +755,17 @@ func TestAViewEndsWithItsThreadsLastWindow(t *testing.T) {
 	r.h.take(of("screenack", 3), "the acknowledgement of what was typed at the person's own tab")
 
 	gone("Xm")
+	// Hold the server's end open until it takes the queued input. The host
+	// hears that its thread is gone only after this connection is retired.
+	_ = server.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if typed, err := io.ReadAll(server); err != nil || string(typed) != "a" {
+		t.Fatalf("the old server read %q (%v)", typed, err)
+	}
+	r.h.quiet(func(m map[string]any) bool {
+		return m["t"] == "screenend" || m["t"] == "windows" && fmt.Sprint(m["names"]) == "[thr_02]"
+	}, "the host was told about the close while the old server still stood")
+	r.h.types(3, 1, "b")
+	server.Close()
 	left := r.h.take(func(m map[string]any) bool { return m["t"] == "windows" || m["t"] == "screenend" }, "the windows that stand")
 	for fmt.Sprint(left["names"]) != "[thr_02]" {
 		if left["t"] == "screenend" {
@@ -753,16 +773,84 @@ func TestAViewEndsWithItsThreadsLastWindow(t *testing.T) {
 		}
 		left = r.h.take(func(m map[string]any) bool { return m["t"] == "windows" || m["t"] == "screenend" }, "the windows that stand")
 	}
-	r.h.types(3, 1, "b")
 	r.h.take(of("screenend", 3), "the end of the view")
-	if got := <-typed; got != "a" {
-		t.Fatalf("the screen was typed %q", got)
-	}
+	r.h.quiet(of("screenack", 3), "input from the closed view was acknowledged")
 	closedWithin(t, r.f, "X"+r.f.attachToBrowser("page", ""))
 	r.h.quiet(func(m map[string]any) bool { return m["t"] == "windows" }, "a window opened after its thread's was given to a thread")
 	r.h.asksFor(4, "thr_01")
 	if got := fmt.Sprint(r.h.response(4)); !strings.Contains(got, "no_window") {
 		t.Fatalf("a view of a thread with no window answered %s", got)
+	}
+}
+
+func TestPutAwayWaitsForItsViewToRetire(t *testing.T) {
+	for _, name := range []string{"Chrome answers first", "retirement finishes first"} {
+		t.Run(name, func(t *testing.T) {
+			r := newPageRig(t)
+			defer r.close()
+			r.puts("thr_01", "thr_02")
+			l := r.server()
+			r.h.asksFor(3, "thr_01")
+			if got := r.h.response(3); got["ok"] == nil {
+				t.Fatalf("the screen answered %v", got)
+			}
+			server := must(l.Accept())
+			defer server.Close()
+			r.h.types(3, 0, "a")
+			r.h.take(of("screenack", 3), "the acknowledgement of the viewer's input")
+
+			chromeLater := name == "retirement finishes first"
+			closed := make(chan struct{})
+			release := sync.OnceFunc(func() { close(closed) })
+			defer release()
+			if chromeLater {
+				r.f.mu.Lock()
+				r.f.closes = closed
+				r.f.mu.Unlock()
+			}
+			r.h.send(map[string]any{"t": "req", "id": 4, "win": "thr_01", "op": "putaway"})
+			// Take the driver's half-close and hold the peer open until the
+			// other thread answers. Retirement still awaits the peer's EOF.
+			_ = server.SetReadDeadline(time.Now().Add(3 * time.Second))
+			if typed, err := io.ReadAll(server); err != nil || string(typed) != "a" {
+				t.Fatalf("the retiring server read %q (%v)", typed, err)
+			}
+			r.h.send(map[string]any{"t": "req", "id": 5, "win": "thr_01", "op": "read"})
+			if got := r.h.ask(6, "thr_02", "read", nil); got["ok"] == nil {
+				t.Fatalf("the other thread answered %v during retirement", got)
+			}
+			if !chromeLater {
+				r.h.asksFor(7, "thr_02")
+				if got := r.h.response(7); !strings.Contains(fmt.Sprint(got), "not_shown") {
+					t.Fatalf("a new view answered %v while the peer was still open", got)
+				}
+			}
+			disappeared := func(m map[string]any) bool {
+				return m["t"] == "windows" && fmt.Sprint(m["names"]) == "[thr_02]"
+			}
+			ordered := func(m map[string]any) bool {
+				return disappeared(m) || of("screenend", 3)(m) || of("res", 4)(m) || of("res", 5)(m)
+			}
+			if i := slices.IndexFunc(r.h.held, ordered); i >= 0 {
+				t.Fatalf("the host heard %v while the retiring peer was still open", r.h.held[i])
+			}
+			if err := server.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if got := r.h.take(ordered, "the put-away window to disappear"); !disappeared(got) {
+				t.Fatalf("the host heard %v before the window disappeared", got)
+			}
+			if got := r.h.take(ordered, "the end of the view"); !of("screenend", 3)(got) {
+				t.Fatalf("the host heard %v before the view ended", got)
+			}
+			release()
+			if got := r.h.response(4); !jsonEqual(got, `{"ok":{"closed":true}}`) {
+				t.Fatalf("putting the window away answered %v", got)
+			}
+			if got := r.h.response(5); !strings.Contains(fmt.Sprint(got), "no_window") {
+				t.Fatalf("reading the put-away window answered %v", got)
+			}
+		})
 	}
 }
 
@@ -776,6 +864,7 @@ func TestAThreadsWindowsComeUpTogether(t *testing.T) {
 	r.shown("thr_01")
 	r.f.attachTargetToBrowser("Xw", "page", "")
 	ranWithin(t, r.f, "the person's window")
+	within(t, func() bool { return r.screen.done() == "Front Xw" }, "the person's window to reach its desk")
 	r.f.visits("Xw", "https://example.net/mine")
 	for id, want := range map[int]string{3: "Front T2", 4: "Front Xw, Front T1"} {
 		before := r.screen.done()
@@ -818,6 +907,80 @@ func TestTheOlderScreensInputIsRetiredBeforeTheNextWindowIsRaised(t *testing.T) 
 	}
 	if got := r.screen.done(); got != "Front T1, Front T2" {
 		t.Fatalf("the screen brought %q", got)
+	}
+}
+
+func TestARetiredScreenAllowsAViewAfterASlowOpening(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for range 50 {
+			retired := make(chan struct{})
+			close(retired)
+			before := make(chan struct{})
+			vs := &viewers{ctx: context.Background(), retired: retired, last: &opening{
+				done: before,
+				end:  func() {},
+			}}
+			result := make(chan error, 1)
+			vs.next(&opening{waited: true}, func(ctx context.Context) { result <- context.Cause(ctx) })
+			time.Sleep(2 * retireWait)
+			close(before)
+			if err := <-result; err != nil {
+				t.Fatalf("the earlier screen was already retired: %v", err)
+			}
+		}
+	})
+}
+
+func TestASlowScreenRetirementAllowsALaterView(t *testing.T) {
+	r := newPageRig(t)
+	defer r.close()
+	r.puts("thr_01", "thr_02")
+	l := r.server()
+	r.h.asksFor(3, "thr_01")
+	if got := r.h.response(3); got["ok"] == nil {
+		t.Fatalf("the screen answered %v", got)
+	}
+	older := must(l.Accept())
+	defer older.Close()
+	r.h.asksFor(4, "thr_02")
+	if got := r.h.response(4); !strings.Contains(fmt.Sprint(got), "not_shown") {
+		t.Fatalf("the screen answered %v while the old server was still open", got)
+	}
+	r.screen.mu.Lock()
+	desks := slices.Clone(r.screen.desks)
+	r.screen.mu.Unlock()
+	if got := r.screen.done(); got != "Front T1" || !slices.Equal(desks, []string{"thr_01"}) {
+		t.Fatalf("the screen switched before retirement: windows %q, desks %v", got, desks)
+	}
+	older.Close()
+	r.h.asksFor(5, "thr_02")
+	if got := r.h.response(5); got["ok"] == nil {
+		t.Fatalf("the later screen answered %v after the old server closed", got)
+	}
+	newer := must(l.Accept())
+	newer.Close()
+	if got := r.screen.done(); got != "Front T1, Front T2" {
+		t.Fatalf("the screen brought %q", got)
+	}
+}
+
+func TestAResetScreenConnectionConfirmsRetirement(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vnc")
+	l := must(net.Listen("unix", path))
+	defer l.Close()
+	driver := must(net.Dial("unix", path))
+	defer driver.Close()
+	peer := must(l.Accept())
+	must(driver.Write([]byte("unread")))
+	// Linux resets a Unix stream when its peer closes without reading this input.
+	peer.Close()
+	stopped := make(chan struct{})
+	close(stopped)
+	v := &viewer{conn: driver, wrote: stopped, readDone: stopped}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if !v.retire(ctx) {
+		t.Fatal("the peer's reset did not confirm retirement")
 	}
 }
 
@@ -1051,9 +1214,69 @@ func (m *manager) reads() {
 			m.moved = append(m.moved, words[1])
 		case words[0] == "WindowId":
 			m.did = append(m.did, strings.Join(words[2:], " ")+" of "+words[1])
+		case words[0] == "GotoDesk":
+			m.did = append(m.did, strings.Join(words, " "))
 		case words[0] == "PipeRead":
 			_ = os.Remove(taken)
 		}
+	}
+}
+
+// FVWM can return focus only to another window on the closing one's desk.
+func TestTheScreensWindowsArePlacedOnTheirThreadsDesks(t *testing.T) {
+	m := managed(t)
+	tabs := []shownTab{
+		{m: m, window: 1, number: "0x1", thread: "thr_mine"},
+		{m: m, window: 2, number: "0x2", thread: "thr_next"},
+		{m: m, window: 3, number: "0x3", thread: "thr_mine"},
+	}
+	ctx := context.Background()
+	for _, tab := range tabs {
+		m.with(func() { m.windows[tab.number] = 0 })
+		if err := <-m.s.bring(ctx, behind, tab); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := <-m.s.show(ctx, "thr_mine"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-m.s.bring(ctx, front, tabs[2]); err != nil {
+		t.Fatal(err)
+	}
+	m.with(func() {
+		want := []string{
+			"MoveToDesk 0 1 of 0x1", "Nop of 0x1",
+			"MoveToDesk 0 2 of 0x2", "Nop of 0x2",
+			"MoveToDesk 0 1 of 0x3", "Nop of 0x3",
+			"GotoDesk 0 1",
+			"MoveToDesk 0 1 of 0x3", "Raise of 0x3", "FlipFocus NoWarp of 0x3",
+		}
+		if !slices.Equal(m.did, want) {
+			t.Fatalf("the window manager was told %q, want %q", m.did, want)
+		}
+	})
+}
+
+func TestDialogsFollowTheirManagedParents(t *testing.T) {
+	desks := map[uint64]int{1: 2, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0}
+	dialogs := map[uint64]nativeDialog{
+		2: {parent: 1, hidden: true},
+		3: {parent: 2},
+		4: {parent: 6},
+		5: {parent: 99, hidden: true},
+		6: {parent: 4},
+		8: {parent: 7, hidden: true},
+	}
+	want := []string{
+		"WindowId 0x2 Stick off",
+		"WindowId 0x2 MoveToDesk 0 2",
+		"WindowId 0x2 Iconify off",
+		"WindowId 0x1 ThisWindow (Focused) WindowId 0x2 FlipFocus NoWarp",
+		"WindowId 0x3 MoveToDesk 0 2",
+		"WindowId 0x2 ThisWindow (Focused) WindowId 0x3 FlipFocus NoWarp",
+	}
+	if got := followParents(desks, dialogs); !slices.Equal(got, want) {
+		t.Fatalf("the placement was %q, want %q", got, want)
 	}
 }
 
@@ -1079,7 +1302,10 @@ type shownTab struct {
 	window  int64
 	number  string
 	refused error
+	thread  string
 }
+
+func (s shownTab) threadName() string { return s.thread }
 
 func (s shownTab) activate(context.Context) error { return s.refused }
 
