@@ -32,7 +32,7 @@ use tokio::time::timeout;
 
 use crate::asking::Asking;
 use crate::chat::Gateway;
-use crate::io::{self, Io, Unread, Whole};
+use crate::io::{self, Arriving, Io, Unread, Whole};
 use crate::link::Through;
 use crate::routes::{self, Admission, Door, Found, Route, Verb};
 use crate::site::{self, ANOTHER_HOST, ANOTHER_ORIGIN, Reached};
@@ -181,7 +181,7 @@ fn refused(why: &GateRejection) -> Answer {
 
 /// The whole of `request`'s body, which is of the media type `named`.
 pub(crate) async fn body_of(
-    request: Request<Incoming>,
+    request: Request<Arriving>,
     named: &str,
     most: usize,
 ) -> Result<Vec<u8>, Refusal> {
@@ -195,12 +195,12 @@ pub(crate) async fn body_of(
 }
 
 /// The whole of `request`'s body, as JSON text.
-pub(crate) async fn body(request: Request<Incoming>, most: usize) -> Result<Vec<u8>, Refusal> {
+pub(crate) async fn body(request: Request<Arriving>, most: usize) -> Result<Vec<u8>, Refusal> {
     body_of(request, JSON, most).await
 }
 
 /// The whole of `request`'s body, whatever it says it is.
-async fn whole(request: Request<Incoming>, most: usize) -> Result<Vec<u8>, Refusal> {
+async fn whole(request: Request<Arriving>, most: usize) -> Result<Vec<u8>, Refusal> {
     match timeout(BODY_WITHIN, io::read(request.into_body(), most)).await {
         Ok(Ok(body)) => Ok(body),
         Ok(Err(Unread::TooLarge)) => Err(TOO_LARGE),
@@ -268,6 +268,7 @@ pub(crate) async fn request<C: AsyncConn>(
     // Said with whatever is answered, a refusal too. Of a name that is not
     // the home's it says nothing.
     let keeps_to_tls = reached.as_ref().is_some_and(Reached::keeps_to_tls);
+    let (request, left) = io::arriving(request);
     let answered = route::<C>((home, chat), (ingress, peer), (found, reached), request).await;
     let mut answered = answered.unwrap_or_else(|why| refused(&why));
     if keeps_to_tls {
@@ -275,6 +276,7 @@ pub(crate) async fn request<C: AsyncConn>(
     }
     home.counts
         .count(admitted, answered.status(), began.elapsed());
+    left.comes().await;
     Ok(answered)
 }
 
@@ -282,7 +284,7 @@ async fn route<C: AsyncConn>(
     (home, chat): (&Arc<Home>, &Gateway),
     (ingress, peer): (Ingress, Peer),
     (found, reached): (Found<'_>, Option<Reached>),
-    request: Request<Incoming>,
+    request: Request<Arriving>,
 ) -> Result<Answer, GateRejection> {
     let headers = request.headers();
     let own_frames = matches!(
@@ -447,7 +449,7 @@ async fn hook(
     home: &Home,
     arrived: Arrived,
     rest: &[&str],
-    request: Request<Incoming>,
+    request: Request<Arriving>,
 ) -> Result<Answer, GateRejection> {
     home.sanctum.delivered_from(arrived.client).await?;
     let slug = rest.first().copied().unwrap_or_default().to_owned();
@@ -514,7 +516,7 @@ async fn call(
     asking: &Asking,
     caller: &Caller,
     rest: &[&str],
-    request: Request<Incoming>,
+    request: Request<Arriving>,
 ) -> Result<Answer, GateRejection> {
     let name = rest.first().and_then(|name| OpName::parse(name));
     let name = name.ok_or(kernel::NOT_OFFERED)?;
@@ -559,7 +561,7 @@ async fn call(
 /// protocol the socket speaks, where its request offered one.
 fn upgraded<C, F, W>(
     home: &Arc<Home>,
-    mut request: Request<Incoming>,
+    mut request: Request<Arriving>,
     agreed: Option<(HeaderName, &'static str)>,
     carries: F,
 ) -> Result<Answer, GateRejection>

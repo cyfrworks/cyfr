@@ -599,7 +599,8 @@ impl Files<'_> {
     /// Up to `most` of the offers to and by whoever asks in one thread, the
     /// last one made first, each as it stands now. The rows are the thread's
     /// and what is in them is not: nobody else who sits there is told of an
-    /// offer, so it is read from the caller's own athanor.
+    /// offer, so it is read from the caller's own athanor. A turn is told of
+    /// them where its person's Aqua hears what is in the thread.
     pub(crate) async fn offers(
         &self,
         call: Admitted<FileOffers>,
@@ -609,6 +610,7 @@ impl Files<'_> {
         let listed = self.opus.sanctum.store().read(move |tx| {
             let args = call.args();
             let seat = call.seat(tx, args.thread)?;
+            sanctum.shared_threads().hears(tx, &call, &seat)?;
             let there = sitting(&sanctum, tx, &seat)?;
             // Past every id there is.
             let before = args.before.map_or("p".to_owned(), |id| id.to_string());

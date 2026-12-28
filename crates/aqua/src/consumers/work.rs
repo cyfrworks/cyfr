@@ -52,21 +52,22 @@ impl Consumer for Work {
                 return Ok(Reaction::Done);
             };
             // It is said as what began that turn was: to somebody who is
-            // there, or for a schedule or a webhook, under which the turn
-            // that answers it goes on too.
+            // there, in CYFR or in a chat, or for a schedule or a webhook. The
+            // turn that answers it goes on under the same, and what a chat had
+            // built is said to that chat.
             let began = turns.question(&ordered)?;
             let unwatched = began.filter(|_| !ordered.state.watched);
-            let (standing, surface) = match &unwatched {
-                Some(began) if began.surface == "webhook" => (began.standing, "webhook"),
-                Some(began) => (began.standing, "schedule"),
-                None => (None, "turn"),
+            let surface = match &unwatched {
+                Some(began) if began.surface == "webhook" => "webhook",
+                Some(_) => "schedule",
+                None => "turn",
             };
             let thread = ThreadRef::Own(ordered.thread);
             let key = format!("home:build:{}", record.source_id());
             // Whoever answers it has read what the turn that ordered it did.
             let by = By::Home {
                 person,
-                standing,
+                standing: ordered.standing,
                 surface,
                 key: &key,
                 read: &ordered.state.read_scopes,

@@ -66,9 +66,14 @@ await proof(async ({ alice, sync, cards, hosts }) => {
     const shared = "pomelo" + randomUUID().replaceAll("-", "");
     await send(bob, shared, { thread });
     await Promise.all([event(mine, shared), event(theirs, shared)]);
-    await until("shared recall", () => reads(alice, shared));
     const list = async (who, args) => (await who.call("memory.list", args)).remembered.memories;
-    assert.ok((await list(alice, { thread })).some((it) => it.text === shared && it.thread === thread));
+    await until("shared memory", async () => (await list(alice, { thread })).some((it) => it.text === shared && it.thread === thread));
+    // It is remembered, and found by the Aqua of whoever has theirs listen.
+    for (const who of [alice, bob]) {
+      assert.equal(await reads(who, shared), false);
+      await who.call("shared_thread.update", { thread, aqua_listens: true });
+      assert.equal(await reads(who, shared), true);
+    }
     assert.equal(seen.length, 0);
     assert.ok(cards.items.every(({ data }) => data.kind === "fresh_confirmation"));
     const sentinel = "orchard" + randomUUID().replaceAll("-", "");

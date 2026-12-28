@@ -221,11 +221,11 @@ async fn each_operation_is_answered_by_a_tests_gate() {
     let listed = asks!(SharedThreadList, list, json!({}));
     let group = json!({
         "thread": thread, "kind": "group", "title": "A shared thread",
-        "archived": false, "aqua_listens": true,
+        "archived": false, "aqua_listens": false,
     });
     let pair = json!({
         "thread": people.pair, "kind": "pair", "with": known(other),
-        "archived": false, "aqua_listens": true,
+        "archived": false, "aqua_listens": false,
     });
     let mut both = [(thread, group), (people.pair, pair)];
     both.sort_by_key(|(id, _)| *id);

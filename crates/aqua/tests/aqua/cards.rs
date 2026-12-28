@@ -19,8 +19,8 @@ use prima::json::{Document, write};
 use prima::op::Projected;
 use prima::task::BoxFuture;
 use prima::{
-    Class, PersonId, Refusal, ScopeId, ScopeSet, SharedThreadId, ThreadCardId, ThreadId, ThreadRef,
-    TurnId,
+    Class, PersonId, Refusal, ScopeId, ScopeSet, SharedThreadId, StandingId, ThreadCardId,
+    ThreadId, ThreadRef, TurnId,
 };
 use sanctum::testing::{AllowGate, Parts, athanor_of, people, person};
 use sanctum::{Event, RawSubject, Source};
@@ -39,8 +39,17 @@ async fn puts_from(
     cards: Value,
     read: ScopeSet,
 ) -> Result<Vec<(ThreadCardId, String, u64)>, String> {
+    puts_by(home, None, (thread, cards, read)).await
+}
+
+/// The same of a turn that `standing` began.
+pub(super) async fn puts_by(
+    home: &Home,
+    standing: Option<StandingId>,
+    (thread, cards, read): (impl Into<Named>, Value, ScopeSet),
+) -> Result<Vec<(ThreadCardId, String, u64)>, String> {
     let (thread, args) = (thread.into().0, json!({ "cards": cards }).to_string());
-    let by = (me(), TurnId::mint(1, [3; 10]));
+    let by = (me(), TurnId::mint(1, [3; 10]), standing);
     let put = home
         .sanctum
         .store()
@@ -76,7 +85,7 @@ pub(super) async fn list(home: &Home, thread: ThreadId, mut args: Value) -> Vec<
 }
 
 /// What `who` is answered when they do `acts` in `thread`.
-async fn acts(
+pub(super) async fn acts(
     home: &Home,
     who: PersonId,
     thread: impl Into<Named>,

@@ -6,6 +6,13 @@
 //!
 //! A turn has one place, that of its last change: whoever comes back for
 //! what they missed is told where a turn is, and not where it was.
+//!
+//! A chat that reads a thread, its person's own or a shared one, is told what
+//! was said and done from that very chat, and what came of it. What its person
+//! asks their Aqua in CYFR, beside a shared thread or in another chat is
+//! answered there, what a schedule has it say is said there, and what others
+//! say in a shared thread is said to who sits there: a chat's app reads all
+//! that is said to the chat, and an answer may repeat what it was asked.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -13,7 +20,7 @@ use std::sync::Arc;
 use arca::{EitherRead, ScopedRead, Store, StoreError, Value};
 use prima::op::Stream as _;
 use prima::task::BoxFuture;
-use prima::{Class, Reason, Refusal, Seq, ThreadRef};
+use prima::{Class, Reason, Refusal, Seq, StandingId, ThreadRef};
 use sanctum::{Event, Grant, Items, Source};
 use tokio::sync::watch;
 
@@ -24,8 +31,8 @@ use crate::ops::thread::{
     Attached, Author, PlacedCard, PostedMessage, ThreadEvent, TurnChange, TurnChangeState,
 };
 use crate::tables::{
-    ATTACHED_AFTER, AttachmentRow, CHANGES_AFTER, CardRow, ChangeRow, EVENTS, MESSAGES_AFTER,
-    MessageRow, integer,
+    ATTACHED_AFTER, AttachmentRow, CARDS_BY, CHANGES_AFTER, CHANGES_OF, CardRow, ChangeRow, EVENTS,
+    MESSAGES_AFTER, MESSAGES_OF, MessageRow, integer,
 };
 use crate::threads::{self, Threads};
 
@@ -97,7 +104,7 @@ impl Items<Event<ThreadEvent>> for Events {
                 let (grant, after) = (self.grant.clone(), self.after);
                 let page = self
                     .store
-                    .read(move |tx| page(&grant.read(tx)?, grant.subject().thread, after));
+                    .read(move |tx| page(&grant.read(tx)?, &grant, after));
                 // Whoever reads comes back for what they missed.
                 self.read = page.await.ok()?.into();
                 if self.read.is_empty() {
@@ -108,24 +115,61 @@ impl Items<Event<ThreadEvent>> for Events {
     }
 }
 
-/// The next events of `thread` after `after`, in order.
-fn page(
-    rows: &EitherRead<'_, '_>,
-    thread: ThreadRef,
-    after: Seq,
-) -> Result<Vec<Event<ThreadEvent>>, Refusal> {
+/// Everything of one page, as the rows have it: what was said, how turns
+/// changed and which cards were placed, each in order.
+type Read = (Vec<MessageRow>, Vec<ChangeRow>, Vec<CardRow>);
+
+/// What there is of `thread` after `after`, for whoever reads all of it.
+fn whole(rows: &EitherRead<'_, '_>, thread: ThreadRef, after: Seq) -> Result<Read, Refusal> {
     let id = thread.to_string();
     let of = [
         ("thread", Value::Text(&id)),
         ("after", integer(after.0)),
         ("limit", integer(PAGE)),
     ];
-    let said: Vec<MessageRow> = rows.many(MESSAGES_AFTER, of)?;
-    let changed: Vec<ChangeRow> = match thread {
+    let changed = match thread {
         ThreadRef::Own(_) => rows.many(CHANGES_AFTER, of)?,
         ThreadRef::Shared(_) => Vec::new(),
     };
     let placed = Cards::after(rows, thread, after, PAGE)?;
+    Ok((rows.many(MESSAGES_AFTER, of)?, changed, placed))
+}
+
+/// The same of what was said and done from `chat`, and what came of it. No
+/// other row counts against how many are read at once.
+fn from_chat(
+    rows: &EitherRead<'_, '_>,
+    thread: ThreadRef,
+    after: Seq,
+    chat: StandingId,
+) -> Result<Read, Refusal> {
+    let (id, chat) = (thread.to_string(), chat.to_string());
+    let of = [
+        ("thread", Value::Text(&id)),
+        ("after", integer(after.0)),
+        ("standing", Value::Text(&chat)),
+        ("limit", integer(PAGE)),
+    ];
+    let changed = match thread {
+        ThreadRef::Own(_) => rows.many(CHANGES_OF, of)?,
+        ThreadRef::Shared(_) => Vec::new(),
+    };
+    let placed = rows.many(CARDS_BY, of)?;
+    Ok((rows.many(MESSAGES_OF, of)?, changed, placed))
+}
+
+/// The next events of `grant`'s thread after `after`, in order.
+fn page(
+    rows: &EitherRead<'_, '_>,
+    grant: &Grant<ThreadEvents>,
+    after: Seq,
+) -> Result<Vec<Event<ThreadEvent>>, Refusal> {
+    let thread = grant.subject().thread;
+    let id = thread.to_string();
+    let (said, changed, placed) = match grant.standing() {
+        Some(chat) => from_chat(rows, thread, after, chat)?,
+        None => whole(rows, thread, after)?,
+    };
     let through = said.last().map_or(after, |message| message.seq);
     let within = [
         ("thread", Value::Text(&id)),

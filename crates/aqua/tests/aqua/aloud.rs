@@ -115,34 +115,38 @@ impl Seated {
         read.into_iter().map(|(_, said)| said).collect()
     }
 
-    /// What the last turn of `who`'s own thread `thread` drew on, once it
-    /// has ended.
     async fn drew_on(&self, who: &Caller, thread: ThreadId) -> ScopeSet {
-        let mut events = self.home.events(who, thread, None).await.unwrap();
-        let mut turn = None;
-        loop {
-            let mut next: prima::task::BoxFuture<'_, _> = Box::pin(events.next());
-            match super::turns::until_it_waits(&mut next).await {
-                Some(Some(event)) => {
-                    if let aqua::ops::thread::ThreadEvent::Turn(it) = event.data {
-                        turn = Some(it.id);
-                    }
-                }
-                Some(None) | None => break,
-            }
-        }
-        let (turn, person) = (turn.expect("a turn"), who.person().unwrap());
-        let athanor = testing::athanor_kept(&self.home.sanctum, person).await;
-        let kept = self.home.sanctum.store().write(Lane::Normal, move |tx| {
-            Capture::turn(tx, &arca::testkit::athanor(tx, athanor), turn)
-        });
-        kept.await.unwrap().expect("it has ended").source_scopes
+        drew_on(&self.home, who, thread).await
     }
 
     /// What the brain of the last asking was told.
     fn told(&self) -> String {
         prima::json::write(&self.home.runs.started().last().unwrap().input)
     }
+}
+
+/// What the last turn of `who`'s own thread `thread` drew on, once it
+/// has ended.
+pub(super) async fn drew_on(home: &Home, who: &Caller, thread: ThreadId) -> ScopeSet {
+    let mut events = home.events(who, thread, None).await.unwrap();
+    let mut turn = None;
+    loop {
+        let mut next: prima::task::BoxFuture<'_, _> = Box::pin(events.next());
+        match super::turns::until_it_waits(&mut next).await {
+            Some(Some(event)) => {
+                if let aqua::ops::thread::ThreadEvent::Turn(it) = event.data {
+                    turn = Some(it.id);
+                }
+            }
+            Some(None) | None => break,
+        }
+    }
+    let (turn, person) = (turn.expect("a turn"), who.person().unwrap());
+    let athanor = testing::athanor_kept(&home.sanctum, person).await;
+    let kept = home.sanctum.store().write(Lane::Normal, move |tx| {
+        Capture::turn(tx, &arca::testkit::athanor(tx, athanor), turn)
+    });
+    kept.await.unwrap().expect("it has ended").source_scopes
 }
 
 async fn seated(script: Scripted) -> Seated {

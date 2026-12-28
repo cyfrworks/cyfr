@@ -35,8 +35,8 @@ use prima::{
 };
 
 use crate::cards::{
-    Allowed, Also, Arguments, Attachable, Checked, Confirmed, Disclosure, Line, LineKind, preview,
-    unshowable,
+    Allowed, Also, Arguments, Attachable, Called, Checked, Confirmed, Disclosure, Line, LineKind,
+    preview, unshowable,
 };
 use crate::custody::{
     Attempt, Begun, Body, Courier, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, Raw,
@@ -211,6 +211,9 @@ struct Taken {
     too_often: BTreeSet<PersonId>,
     /// Who sits where.
     threads: threads::Threads,
+    /// Who has their Aqua listen, and in which thread: as in a home, nobody
+    /// does who has not said so.
+    listens: BTreeSet<(PersonId, SharedThreadId)>,
     /// What is cancelled, and whose standing or seat it stands on.
     open: Vec<(PersonId, Option<SharedThreadId>, Canceller)>,
     /// The standings a test has act or has made, each its person's.
@@ -247,6 +250,11 @@ impl Rights {
         lock(&self.0).threads.seat(person, thread);
     }
 
+    /// `person` has their Aqua listen in `thread`, or no more.
+    pub fn listens(&self, person: PersonId, thread: SharedThreadId, listens: bool) {
+        lock(&self.0).hears(person, thread, listens);
+    }
+
     fn opened(&self, person: PersonId, thread: Option<SharedThreadId>) -> Token {
         let (canceller, token) = Token::new();
         lock(&self.0).open.push((person, thread, canceller));
@@ -255,6 +263,14 @@ impl Rights {
 }
 
 impl Taken {
+    fn hears(&mut self, person: PersonId, thread: SharedThreadId, listens: bool) {
+        if listens {
+            self.listens.insert((person, thread));
+        } else {
+            self.listens.remove(&(person, thread));
+        }
+    }
+
     fn end(&mut self, whose: impl Fn(PersonId, Option<SharedThreadId>) -> bool) {
         let (ended, open) = std::mem::take(&mut self.open)
             .into_iter()
@@ -447,8 +463,8 @@ impl Signatures {
             return Err(GateRejection::confirm(open.card));
         }
         let home = Home::parse(HOME).expect("a test's home is one");
-        let preview =
-            preview(home, ATHANOR.to_owned(), decl, asked, also).map_err(|why| unshowable(&why))?;
+        let preview = preview(home, ATHANOR.to_owned(), decl, asked, &Called::new(), also)
+            .map_err(|why| unshowable(&why))?;
         let card = CardId::mint(1, numbered(cards.len() as u64));
         cards.push(Raised {
             card,

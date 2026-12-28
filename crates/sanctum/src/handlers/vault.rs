@@ -13,8 +13,9 @@ use prima::task::BoxFuture;
 use prima::teller::{Binding, CredentialKind, Held, OauthBinding, Sealed, TellerRefusal};
 use prima::{AthanorId, Class, EntryId, HomeId, OpDecl, Operation, Reason, Refusal, Stage, json};
 
-use crate::cards::{Also, Arguments};
+use crate::cards::{Also, Arguments, Called};
 use crate::custody::refusal;
+use crate::deck::inert;
 use crate::gate::Found;
 use crate::grants::{self, CLIENT_UNSAID};
 use crate::ops::vault::{Entry, EntryKind, EntryState as State, Listed};
@@ -23,7 +24,7 @@ use crate::ops::{
     VaultListAnswer, VaultPut, VaultPutAnswer, VaultPutArgs, VaultRevoke, VaultRevokeAnswer,
     VaultUpdate, VaultUpdateAnswer,
 };
-use crate::rows::{EntryRow, EntryState};
+use crate::rows::{EntryRow, EntryState, Kept};
 use crate::tables::{Rows, RowsMut};
 use crate::vault::{self, NO_ENTRY, VAULT};
 use crate::{Admitted, Core, Repeat, Sanctum, ops, shares};
@@ -216,6 +217,53 @@ async fn narrowed(
     Ok(Some(Held { binding, envelope }))
 }
 
+/// The arguments that are a credential's id, of each operation that shows its
+/// person one before they answer. Whatever else reads like an id is what it
+/// says, and no credential.
+const CREDENTIALS: [(&str, &[&str]); 6] = [
+    ("channel.pair", &["bot", "opened_with", "signed_with"]),
+    ("vault.authorize", &["entry"]),
+    ("vault.put", &["entry"]),
+    ("vault.revoke", &["entry"]),
+    ("vault.update", &["entry"]),
+    ("webhook.create", &["signed_with"]),
+];
+
+/// The credentials a call of `decl` names, each called as its person calls it:
+/// by the name this very call gives it, or the one it has in `athanor`'s
+/// vault.
+pub(crate) fn called(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Kept<Called> {
+    let text = |arg: &str| asked.get(arg).and_then(json::Value::as_text);
+    let on = decl.resource.as_ref().map(|of| of.arg);
+    let of = CREDENTIALS
+        .iter()
+        .find(|(name, _)| *name == decl.name.as_str());
+    let mut called = Called::new();
+    for &arg in of.into_iter().flat_map(|(_, args)| *args) {
+        let Some(id) = text(arg).and_then(|id| EntryId::parse(id).ok()) else {
+            continue;
+        };
+        let given = text("name").filter(|_| on == Some(arg));
+        let name = match given {
+            Some(given) => Some(given.to_owned()),
+            None => {
+                let held = rows.entry(id)?.filter(|row| row.athanor == athanor);
+                held.map(|row| row.name)
+            }
+        };
+        called.extend(name.map(|name| (arg, inert(&name))));
+    }
+    Ok(called)
+}
+
+/// What a confirmation calls the digest of what a secret is bound to.
+pub(crate) const BINDING: &str = "binding";
+
 /// What a confirmation of `decl` shows beside the arguments it labels: for
 /// a credential, the digest of what its secret is bound to, so that what
 /// its person signs, what they saw and what is kept are one.
@@ -236,7 +284,7 @@ pub(crate) fn shown_too(
     let bound = bound.map_err(|why| why.at(Stage::Fresh))?;
     let digest = bound.digest().map_err(|_| unread())?;
     Ok(vec![Also {
-        name: "binding",
+        name: BINDING,
         label: "Bound as",
         value: digest.to_string(),
     }])
@@ -477,6 +525,8 @@ fn prefer(rows: &RowsMut<'_, '_>, row: &EntryRow) -> Result<(), Refusal> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use prima::dest::{HostPattern, Method, Scheme};
 
     use super::*;
@@ -530,5 +580,36 @@ mod tests {
         assert_eq!(pages, [32, 32, 1]);
         let all: Vec<_> = (1..=65).map(|n| row(n, EntryState::Live).id).collect();
         assert_eq!(seen, all);
+    }
+
+    /// Every argument that the catalog types as a credential's id is among
+    /// `CREDENTIALS`, and nothing else is: its examples have one there. A list
+    /// is a read, which asks its person nothing.
+    #[test]
+    fn an_argument_is_a_credentials_where_the_catalog_types_it_so() {
+        let folder = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../contracts/generated/conformance"
+        );
+        let mut typed = BTreeSet::new();
+        for file in std::fs::read_dir(folder).unwrap() {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            let family: serde_json::Value = serde_json::from_str(&text).unwrap();
+            for (name, operation) in family["operations"].as_object().unwrap() {
+                let calls = operation["calls"].as_array().unwrap().iter();
+                let args = calls.filter_map(|call| call["args"].as_object()).flatten();
+                let ids = args.filter(|(_, value)| {
+                    let text = value.as_str();
+                    text.is_some_and(|text| EntryId::parse(text).is_ok())
+                });
+                typed.extend(ids.map(|(arg, _)| (name.clone(), arg.clone())));
+            }
+        }
+        typed.retain(|(name, _)| name != VaultList::NAME.as_str());
+        let named = CREDENTIALS.iter().flat_map(|(name, args)| {
+            let args = args.iter();
+            args.map(|arg| ((*name).to_owned(), (*arg).to_owned()))
+        });
+        assert_eq!(typed, named.collect());
     }
 }

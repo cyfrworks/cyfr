@@ -354,7 +354,8 @@ impl ThreadHandlers for Aqua {
                 let _stopping = stopping;
                 let rows = tx.athanor(&call.enter(tx)?);
                 Threads::get(&rows, thread)?;
-                let Some((turn, next)) = engine.turns(tx, &rows).stop(thread)? else {
+                let Some((turn, next)) = engine.turns(tx, &rows).stop(thread, call.standing())?
+                else {
                     return Ok(ThreadStopAnswer::Idle {});
                 };
                 // A turn its person had said yes to, and that waited for the
@@ -690,11 +691,14 @@ impl CardHandlers for Aqua {
     }
 
     fn list(&self, call: Admitted<CardList>) -> BoxFuture<'_, Result<CardListAnswer, Refusal>> {
+        let sanctum = self.engine.sanctum.clone();
         Box::pin(self.engine.store().read(move |tx| {
             let args = call.args();
             let (scope, (cards, read)) = match args.thread {
                 Some(at @ ThreadRef::Shared(thread)) => {
-                    let rows = tx.shared(&call.seat(tx, thread)?);
+                    let seat = call.seat(tx, thread)?;
+                    sanctum.shared_threads().hears(tx, &call, &seat)?;
+                    let rows = tx.shared(&seat);
                     (rows.scope(), list_cards(&rows, at, args)?)
                 }
                 own => {
@@ -1003,7 +1007,7 @@ mod tests {
             let of = engine.clone();
             let stopped = store.write(Lane::Control, move |tx| {
                 let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me)));
-                Ok::<_, Refusal>(of.turns(tx, &rows).stop(thread)?.is_some())
+                Ok::<_, Refusal>(of.turns(tx, &rows).stop(thread, None)?.is_some())
             });
             assert!(stopped.await.unwrap());
             assert!(engine.left(&turn, &token).await.is_none());
@@ -1124,7 +1128,7 @@ mod tests {
             let of = engine.clone();
             let stopped = store.write(Lane::Control, move |tx| {
                 let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me)));
-                Ok::<_, Refusal>(of.turns(tx, &rows).stop(thread)?.is_some())
+                Ok::<_, Refusal>(of.turns(tx, &rows).stop(thread, None)?.is_some())
             });
             assert!(stopped.await.unwrap());
             says("Three.").await;

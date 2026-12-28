@@ -9,7 +9,7 @@ use arca::AthanorRead;
 use prima::SharedThreadId;
 
 fn finds(own: &AthanorRead<'_, '_>, thread: SharedThreadId, query: &RecallQuery) {
-    let _ = Memory::recall(own, &[thread], query);
+    let _ = Memory::recall(own, &[thread], |_| true, query);
 }
 
 fn main() {}

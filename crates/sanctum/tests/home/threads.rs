@@ -76,7 +76,7 @@ fn refused_by_owner(class: Class, reason: &str) -> (Class, String, Stage) {
 fn seated(people: &[PersonId]) -> Vec<(PersonId, bool, bool)> {
     let mut people = people.to_vec();
     people.sort();
-    people.into_iter().map(|it| (it, true, false)).collect()
+    people.into_iter().map(|it| (it, false, false)).collect()
 }
 
 /// A group with these people, each seated once and nobody gone since.
@@ -220,22 +220,22 @@ async fn everyone_seated_in_a_group_does_there_what_anyone_seated_does() {
     assert_eq!(home.kept(thread).await, all);
 
     // The title is everyone's, and how one sits there is their own.
-    let args = json!({ "thread": thread, "title": "Garden", "aqua_listens": false });
+    let args = json!({ "thread": thread, "title": "Garden", "aqua_listens": true });
     let updated = answer(home.thread(&carol, "update", raw(args)).await);
     assert_eq!(updated, json!({ "updated": { "thread": thread } }));
     let args = json!({ "thread": thread, "archived": true });
     answer(home.thread(&bob, "update", raw(args)).await);
     let mut changed = a_group("Garden", &[a, b, c]);
     for (person, listens, archived) in &mut changed.seats {
-        (*listens, *archived) = (*person != c, *person == b);
+        (*listens, *archived) = (*person == c, *person == b);
     }
     assert_eq!(home.kept(thread).await, changed);
     // What is left out stays as it is.
     let nothing = json!({ "thread": thread });
     answer(home.thread(&bob, "update", raw(nothing)).await);
-    let args = json!({ "thread": thread, "aqua_listens": true });
+    let args = json!({ "thread": thread, "aqua_listens": false });
     answer(home.thread(&carol, "update", raw(args)).await);
-    changed.seats.iter_mut().for_each(|seat| seat.1 = true);
+    changed.seats.iter_mut().for_each(|seat| seat.1 = false);
     assert_eq!(home.kept(thread).await, changed);
 
     // Whoever made it is taken out by whoever did not, and is no audience
@@ -347,17 +347,17 @@ async fn a_person_is_told_of_every_open_thread_they_sit_in_and_of_no_other() {
     home.makes(&bob, "Bob's").await;
     let closed = home.group(&bob, &[c]).await;
     sanctum::testing::closes(&home.sanctum, closed).await;
-    let put_away = json!({ "thread": group, "archived": true, "aqua_listens": false });
+    let put_away = json!({ "thread": group, "archived": true, "aqua_listens": true });
     answer(home.thread(&carol, "update", raw(put_away)).await);
     let mut hers = [
         json!({
             "thread": group, "kind": "group", "title": "Garden",
-            "archived": true, "aqua_listens": false,
+            "archived": true, "aqua_listens": true,
         }),
         // Two people's has no title, and is known by the other one.
         json!({
             "thread": pair, "kind": "pair", "with": { "person": b, "account": account },
-            "archived": false, "aqua_listens": true,
+            "archived": false, "aqua_listens": false,
         }),
     ];
     hers.sort_by_key(|it| it["thread"].as_str().unwrap().to_owned());

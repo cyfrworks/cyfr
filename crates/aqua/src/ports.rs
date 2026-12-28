@@ -8,7 +8,7 @@ use aqua_core::{CapturedMessage, CapturedTurn, MessageKind};
 use arca::{AthanorGrant, AthanorRead, ReadTx, ScopedRead, SeatCheck, Value, WriteTx};
 use opus::{PackMount, PackSource};
 use prima::{Generation, MessageId, Refusal, Revision, ScopeSet, ThreadId, TurnId};
-use sanctum::Place;
+use sanctum::{BegunBy, Place};
 
 use crate::crew::Crew;
 use crate::messages;
@@ -102,6 +102,17 @@ impl Fences {
     ) -> Result<Option<Place>, Refusal> {
         let open = Self::open(rows, turn, fence)?;
         Ok(open.map(|row| Place::new(row.thread, row.beside)))
+    }
+
+    /// What began `turn`, while `fence` is of whoever carries it.
+    pub fn begun_by(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        turn: TurnId,
+        fence: Generation,
+    ) -> Result<Option<BegunBy>, Refusal> {
+        let open = Self::open(rows, turn, fence)?;
+        Ok(open.map(|row| row.standing.into()))
     }
 }
 

@@ -10,12 +10,12 @@ use std::sync::Arc;
 
 use aqua_memory::testkit::{FakeCaptureSource, drawn_from, message_of, remembers};
 use aqua_memory::{AquaMemory, MAX_HITS, Meaning, Memory, RecallQuery};
-use prima::{Class, Generation, PersonId, Refusal, ScopeId, ScopeSet, SharedThreadId, TurnId};
+use prima::{Class, PersonId, Refusal, ScopeId, ScopeSet, SharedThreadId, TurnId};
 use proptest::prelude::*;
 use proptest::sample::subsequence;
 use proptest::test_runner::{Config, TestRunner};
-use sanctum::testing::{athanor_of, people};
-use sanctum::{Caller, Execution, TurnClaim};
+use sanctum::Caller;
+use sanctum::testing::{athanor_of, people, person};
 use serde_json::json;
 
 use crate::support::*;
@@ -112,7 +112,7 @@ async fn what_may_be_shown_is_not_crowded_out_by_what_may_not() {
             let grant = arca::testkit::athanor(tx, mine());
             let seat = arca::testkit::seated(tx, studio(), me());
             let seated: Vec<_> = seated.then(|| tx.shared(&seat)).into_iter().collect();
-            Memory::recall(&tx.athanor(&grant), &seated, &query)
+            Memory::recall(&tx.athanor(&grant), &seated, |_| true, &query)
         });
         let found = found.await.unwrap().into_iter();
         found.map(|hit| hit.text).collect::<Vec<_>>()
@@ -149,15 +149,90 @@ async fn words_are_found_as_people_write_them() {
     }
 }
 
+/// Where a person does not have their Aqua listen, nothing that was said there
+/// is found for it, by its words or by what it means. The thread's Memory is
+/// everyone's who sits there: it is kept whoever listens, somebody else's Aqua
+/// finds it all the same, and a person reads it themselves.
+#[tokio::test]
+async fn what_was_said_where_an_aqua_does_not_listen_is_not_recalled_for_it() {
+    const SAID: &str = "milk said in the studio";
+    let home = Home::new().await;
+    let [first, second, _] = people().seated;
+    home.rights.listens(first, studio(), false);
+    // It is said and remembered with their Aqua not listening.
+    let memory = remembering(&home).await;
+    // What they noted themselves is their own, wherever they had it from.
+    let own = ["both threads' milk", "own milk", "studio's milk, noted"];
+    let of_a_turn = home.turn(TurnId::mint(1, [5; 10]), None);
+    let recalls = async |caller: &Caller| {
+        let (found, read) = home.recalls(&memory, caller, "milk").await;
+        let mut texts: Vec<_> = found.into_iter().map(|it| it.text).collect();
+        texts.sort();
+        (texts, read)
+    };
+    for caller in [&person(first), &of_a_turn] {
+        assert_eq!(recalls(caller).await.0, own);
+    }
+    assert_eq!(home.texts(&memory, second, "milk").await, [SAID]);
+    let there = json!({ "thread": studio() });
+    let (listed, _) = home.lists(&memory, first, there).await.unwrap();
+    let listed: Vec<_> = listed.into_iter().map(|it| it.text).collect();
+    assert_eq!(listed, [SAID]);
+
+    // Asked beside that very thread it was asked about it, and about no other.
+    let beside = home.turn(TurnId::mint(1, [6; 10]), Some(studio()));
+    let (found, read) = recalls(&beside).await;
+    assert!(found.contains(&SAID.to_owned()), "{found:?}");
+    assert!(read.contains(&ScopeId::Shared(studio())));
+    let elsewhere = home.turn(TurnId::mint(1, [7; 10]), Some(pair()));
+    assert_eq!(recalls(&elsewhere).await.0, own);
+
+    // They say so, and it is found: nothing of it was lost meanwhile.
+    home.rights.listens(first, studio(), true);
+    for caller in [&person(first), &of_a_turn] {
+        assert!(recalls(caller).await.0.contains(&SAID.to_owned()));
+    }
+    home.rights.listens(first, studio(), false);
+    assert_eq!(recalls(&of_a_turn).await.0, own);
+}
+
+/// The same of what it means, where nothing is said of its words.
+#[tokio::test]
+async fn what_an_aqua_does_not_hear_is_not_found_by_what_it_means_either() {
+    let home = Home::new().await;
+    home.commits(|tx| {
+        let seat = arca::testkit::seated(tx, studio(), me());
+        remembers(
+            tx,
+            &tx.shared(&seat),
+            message_of(1, "milk", ScopeSet::new()),
+        )
+    })
+    .await;
+    let finds = async |heard: bool| {
+        let found = home.sanctum.store().read(move |tx| {
+            let grant = arca::testkit::athanor(tx, mine());
+            let seat = arca::testkit::seated(tx, studio(), me());
+            let query = RecallQuery {
+                words: String::new(),
+                meaning: Meaning::new(aqua_memory::testkit::REMEMBERED_BY, &[1.0]),
+                limit: 5,
+            };
+            Memory::recall(&tx.athanor(&grant), &[tx.shared(&seat)], |_| heard, &query)
+        });
+        found.await.unwrap().len()
+    };
+    assert_eq!((finds(true).await, finds(false).await), (1, 0));
+}
+
 /// Whoever is answered has read what each was written from: a turn's own
 /// list of that grows by all of it.
 #[tokio::test]
 async fn a_turn_that_recalls_has_read_what_it_was_written_from() {
     let home = Home::new().await;
     let memory = remembering(&home).await;
-    let (turn, fence) = (TurnId::mint(1, [5; 10]), Generation::FIRST);
-    home.fences.open(me(), Execution::Turn { turn, fence });
-    let caller = Caller::Turn(TurnClaim::new(turn, fence, me(), None));
+    let turn = TurnId::mint(1, [5; 10]);
+    let caller = home.turn(turn, None);
     let (found, read) = home.recalls(&memory, &caller, "own").await;
     assert_eq!(found.len(), 1);
     assert_eq!(read, ScopeSet::from_iter([own()]));
@@ -303,7 +378,7 @@ async fn no_more_is_found_than_was_asked_for() {
             meaning: None,
             limit: usize::MAX,
         };
-        Memory::recall(&tx.athanor(&grant), &[], &query)
+        Memory::recall(&tx.athanor(&grant), &[], |_| true, &query)
     });
     assert_eq!(found.await.unwrap().len(), MAX_HITS);
 }
@@ -372,7 +447,7 @@ async fn finds(all: &[Kept], seated: Vec<SharedThreadId>) -> [BTreeSet<String>; 
                 meaning,
                 limit: MAX_HITS,
             };
-            let hits = Memory::recall(&tx.athanor(&grant), &rows, &query)?;
+            let hits = Memory::recall(&tx.athanor(&grant), &rows, |_| true, &query)?;
             Ok::<_, Refusal>(hits.into_iter().map(|hit| hit.source).collect())
         };
         let meaning = || Meaning::new(aqua_memory::testkit::REMEMBERED_BY, &[1.0]);

@@ -457,6 +457,39 @@ fn next(sanctum: &Arc<Sanctum>, builds: Arc<dyn BuildRunner>) -> Compendium {
     Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), Vec::new())
 }
 
+/// Says so of what it builds with, and builds nothing.
+struct Offers(Result<Vec<Toolchain>, BuildRefusal>);
+
+impl BuildRunner for Offers {
+    fn run(&self, _order: BuildOrder) -> BoxFuture<'_, Result<BuildOutput, BuildRefusal>> {
+        Box::pin(async { Err(BuildRefusal::Unavailable) })
+    }
+
+    fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
+        let offered = self.0.clone();
+        Box::pin(async { offered })
+    }
+}
+
+/// A home that has no builder builds with nothing, and that is an answer. One
+/// that has a builder which does not say is told that something is wrong.
+#[tokio::test]
+async fn a_home_with_no_builder_is_not_one_whose_builder_is_away() {
+    let home = Home::new();
+    let asked = async |offers| {
+        let compendium = next(&home.sanctum, Arc::new(Offers(offers)));
+        let call = home.admit::<BuildToolchains>(BuildToolchainsArgs {}).await;
+        BuildHandlers::toolchains(&compendium, call).await
+    };
+    let BuildToolchainsAnswer::Toolchains { toolchains } = asked(Ok(Vec::new())).await.unwrap();
+    assert!(toolchains.is_empty());
+    for why in [BuildRefusal::Unavailable, BuildRefusal::Timeout] {
+        let refused = asked(Err(why)).await.map(drop).unwrap_err();
+        let told = (refused.class, refused.reason.as_str());
+        assert_eq!(told, (Class::Unavailable, "builds_unavailable"));
+    }
+}
+
 #[tokio::test]
 async fn an_order_the_last_opening_left_running_is_run_again() {
     let home = building(Ok(output("built"))).await;

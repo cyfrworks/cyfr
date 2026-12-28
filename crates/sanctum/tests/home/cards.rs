@@ -591,6 +591,7 @@ async fn a_card_that_is_answered_elsewhere_says_where() {
         .await;
     let (standing, code) = home.pairs(&me).await;
     let chat = home.redeems(&code).await.unwrap();
+    home.begins_by(BegunBy::Standing(standing));
     let line = asked_card(home.checks(asks(&me, 1, "code", credential("x"))).await);
     let shows = asked_card(
         home.checks(asks(&me, 2, "code", secret("OpenAI", "api_key")))
@@ -627,6 +628,102 @@ async fn a_card_that_is_answered_elsewhere_says_where() {
     home.clock.leave_free(0);
     arca::testkit::look_at_disk(home.sanctum.store());
     assert_eq!(home.card(&chat, shows).await.link, None);
+}
+
+/// What a card is about may be what its person wrote where they asked for it,
+/// and a chat's app reads all the chat is told. So a chat is told it of what
+/// was begun from that very chat, and of anything else that it waits, where it
+/// was asked from and how to say no. Nobody allows from there what they are
+/// not told, whatever they enabled.
+#[tokio::test]
+async fn what_a_card_is_about_is_told_to_the_chat_it_was_asked_from_alone() {
+    const PRIVATE: &str = "maple 95";
+    let (home, me) = home_that_asks().await;
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    let (standing, code) = home.pairs(&me).await;
+    let chat = home.redeems(&code).await.unwrap();
+    allows_once(&home.sanctum, standing, true).await;
+    let (other, _) = home.connects_chat(&me, "WeChat").await;
+
+    let private = |number, kind| Line {
+        facts: vec![Fact::written("With", PRIVATE)],
+        ..asks(&me, number, "code", kind)
+    };
+    let tool = || LineKind::Tool {
+        server: "Mail".to_owned(),
+        tool: "send".to_owned(),
+    };
+    let ask = || LineKind::Ask {
+        action: "act".to_owned(),
+        summary: PRIVATE.to_owned(),
+        payload: PRIVATE.to_owned(),
+    };
+    let mut number = 0;
+    for (begun_by, from) in [
+        (Some(BegunBy::Standing(standing)), Some("A chat")),
+        (Some(BegunBy::Standing(other)), Some("A chat")),
+        (Some(BegunBy::Person), Some("CYFR")),
+        // What nobody says, and what is gone by now.
+        (None, None),
+        (Some(BegunBy::Standing(StandingId::mint(1, [9; 10]))), None),
+    ] {
+        home.begins_by(begun_by);
+        let is_its = begun_by == Some(BegunBy::Standing(standing));
+        for kind in [tool(), ask()] {
+            number += 1;
+            let is_tool = matches!(kind, LineKind::Tool { .. });
+            let card = asked_card(home.checks(private(number, kind)).await);
+            let on = format!("{begun_by:?}, {is_tool}");
+            // Its person's own page is told all of it, wherever it was asked.
+            let hers = home.card(&me, card).await;
+            assert_eq!(said(&hers, "Asked from"), from, "{on}");
+            assert!(written_of(&hers).contains(PRIVATE), "{on}");
+
+            let shown = home.card(&chat, card).await;
+            let text = written_of(&shown);
+            assert_eq!(text.contains(PRIVATE), is_its, "{on}: {text}");
+            assert_eq!(said(&shown, "Asked by").is_some(), is_its, "{on}");
+            assert_eq!(said(&shown, "Asked from"), from, "{on}");
+            assert_eq!(shown.payload.is_some(), is_its && !is_tool, "{on}");
+            // What it is called, how to say no and where to say more.
+            assert_eq!(
+                (&shown.title, &shown.sentence),
+                (&hers.title, &hers.sentence)
+            );
+            assert_eq!(shown.link, Some(format!("{ORIGIN}/#{card}")), "{on}");
+            let may = if is_its && is_tool {
+                vec![Verdict::Deny, Verdict::AllowOnce]
+            } else {
+                vec![Verdict::Deny]
+            };
+            assert_eq!(shown.verdicts, may, "{on}");
+            if !is_its {
+                let not_here = at(Class::Forbidden, "verdict_not_allowed_here", Stage::Handler);
+                assert_eq!(why(home.says(&chat, card, "allow_once").await), not_here);
+            }
+            answer(home.says(&chat, card, "deny").await);
+        }
+    }
+
+    // What is signed for is asked for in CYFR, whatever goes on in a chat.
+    home.begins_by(BegunBy::Standing(standing));
+    let sign = asked(
+        home.put(&me, raw(a_key(PRIVATE, "api_key", OTHER, 1)))
+            .await,
+    );
+    assert!(written_of(&home.card(&me, sign).await).contains(PRIVATE));
+    let shown = home.card(&chat, sign).await;
+    assert_eq!(
+        (shown.facts.len(), &shown.verdicts[..]),
+        (0, &[Verdict::Cancel][..])
+    );
+    assert!(!written_of(&shown).contains(PRIVATE));
+}
+
+/// All that is said of `card` where it is shown.
+fn written_of(card: &Card) -> String {
+    serde_json::to_string(card).unwrap()
 }
 
 /// What an answer to a path's line covers: the folder the manifest names and
@@ -1172,7 +1269,6 @@ async fn an_ask_is_allowed_for_any_caller_under_a_signature_alone() {
     assert_eq!(
         facts(&shown),
         [
-            ("On", &*answered, false),
             ("Answer", &*answered, false),
             ("Always allows", "drop_table", false),
             ("Until now for", REAGENT, false),

@@ -506,6 +506,37 @@ async fn what_is_said_of_an_offer_is_not_said_in_its_thread() {
     assert!(home.says_in_the_thread(&as_sender, all(&[thread])).await);
 }
 
+/// What is offered in a thread is said there. A turn asked elsewhere is told of
+/// it where its person has their Aqua listen, and one they asked beside the
+/// thread whatever they have it do; a person is told always.
+#[tokio::test]
+async fn an_aqua_is_told_of_the_offers_where_it_listens_or_was_asked() {
+    let home = home();
+    home.offers(&[("divorce-papers.pdf", TEN)]).await;
+    let me = home.recipient;
+    let args = FileOffersArgs {
+        thread: home.thread,
+        before: None,
+    };
+    let told = async |caller: &Caller| {
+        let told = home.answers::<FileOffers>(caller, &args, handler!(offers));
+        let told = told.await.map_err(|why| {
+            let why = why.refusal();
+            (why.class, why.reason.as_str().to_owned())
+        });
+        told.map(|it| it.get().contains("divorce-papers.pdf"))
+    };
+    let not_there = (Class::Forbidden, "aqua_not_listening".to_owned());
+    assert_eq!(told(&home.turn(me)).await, Err(not_there.clone()));
+    assert_eq!(told(&by_device(me)).await, Ok(true));
+    let beside = home.turn_beside(me, Some(home.thread));
+    assert_eq!(told(&beside).await, Ok(true));
+    home.rights.listens(me, home.thread, true);
+    assert_eq!(told(&home.turn(me)).await, Ok(true));
+    home.rights.listens(me, home.thread, false);
+    assert_eq!(told(&home.turn(me)).await, Err(not_there));
+}
+
 /// How an offer ended is its two people's too.
 #[tokio::test]
 async fn whoever_ends_an_offer_has_read_their_own() {

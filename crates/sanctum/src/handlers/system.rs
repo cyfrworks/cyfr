@@ -131,7 +131,7 @@ impl Deck {
                 return Ok(Look::Late(athanor));
             }
             if let Some(change) = change {
-                let surface = Surface::of(&rows, grant.via())?;
+                let surface = Surface::of(&rows, grant.standing())?;
                 let Some(card) = rows.card(change.card)? else {
                     return Ok(Look::Shown(None));
                 };

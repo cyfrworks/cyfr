@@ -5,9 +5,10 @@
 
 use std::time::Duration;
 
+use arca::{SeatCheck, Tx};
 use prima::task::BoxFuture;
-use prima::{Operation, Refusal, ScopeId};
-use sanctum::Admitted;
+use prima::{Operation, Refusal, ScopeId, ScopeSet, ThreadRef};
+use sanctum::{Admitted, Sanctum};
 
 use crate::AquaMemory;
 use crate::embed::Meaning;
@@ -50,6 +51,27 @@ fn told<O: Operation>(call: &Admitted<O>, hits: Vec<MemoryHit>) -> Vec<Remembere
     hits.into_iter().map(told).collect()
 }
 
+/// Those of `seats` whose threads are looked in for `call`: where its person has
+/// their Aqua listen, and the one thread a turn was asked beside, which its
+/// person asked it about.
+fn heard<'x, O: Operation>(
+    sanctum: &Sanctum,
+    tx: &impl Tx<'x>,
+    call: &Admitted<O>,
+    seats: &[SeatCheck<'x>],
+) -> Result<ScopeSet, Refusal> {
+    let (threads, place) = (sanctum.shared_threads(), call.place(tx)?);
+    let mut heard = ScopeSet::new();
+    for seat in seats {
+        let thread = seat.thread();
+        let asked_there = place.is_some_and(|it| it.is_of(ThreadRef::Shared(thread)));
+        if asked_there || threads.aqua_listens(tx, seat)? {
+            heard.insert(ScopeId::Shared(thread));
+        }
+    }
+    Ok(heard)
+}
+
 impl MemoryHandlers for AquaMemory {
     fn recall(
         &self,
@@ -78,10 +100,13 @@ impl MemoryHandlers for AquaMemory {
                 meaning,
                 limit,
             };
+            let sanctum = self.sanctum.clone();
             let recalled = store.read(move |tx| {
                 let (own, seats) = (call.enter(tx)?, call.seats(tx)?);
+                let heard = heard(&sanctum, tx, &call, &seats)?;
                 let seated: Vec<_> = seats.iter().map(|seat| tx.shared(seat)).collect();
-                let hits = Memory::recall(&tx.athanor(&own), &seated, &query)?;
+                let is_heard = |scope| heard.contains(&scope);
+                let hits = Memory::recall(&tx.athanor(&own), &seated, is_heard, &query)?;
                 Ok(MemoryRecallAnswer::Recalled {
                     memories: told(&call, hits),
                 })

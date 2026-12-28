@@ -16,7 +16,9 @@ use aqua_core::{
 };
 use arca::{ScopedRead, ScopedTx, Value, WallTime};
 use prima::json::{self, Value as Json};
-use prima::{Class, PersonId, Reason, Refusal, ScopeSet, Seq, ThreadCardId, ThreadRef, TurnId};
+use prima::{
+    Class, PersonId, Reason, Refusal, ScopeSet, Seq, StandingId, ThreadCardId, ThreadRef, TurnId,
+};
 
 use crate::ops::card::{Act, Answer, Change};
 use crate::tables::{
@@ -113,6 +115,14 @@ impl CardRow {
         }
     }
 
+    /// What `standing` began has changed it, or its person has: what two have
+    /// written is of neither alone.
+    fn is_changed_from(&mut self, standing: Option<StandingId>) {
+        if self.standing != standing {
+            self.standing = None;
+        }
+    }
+
     /// Writes it as it is now, at its next revision.
     fn save(&mut self, rows: &impl ScopedTx) -> Result<(), Refusal> {
         self.revision += 1;
@@ -123,6 +133,7 @@ impl CardRow {
     fn write(&self, rows: &impl ScopedTx, is_new: bool) -> Result<(), Refusal> {
         let (id, thread) = (self.id.to_string(), self.thread.to_string());
         let (person, turn) = (self.person.to_string(), self.turn.to_string());
+        let standing = self.standing.map(|it| it.to_string());
         let inside = self.inside.map(|it| it.to_string());
         let (choices, follows) = (written(&self.choices)?, written(&self.follows)?);
         let sources = written(&self.source_scopes)?;
@@ -147,6 +158,7 @@ impl CardRow {
             ("closed_at", time(self.closed_at)),
             ("revision", integer(self.revision)),
             ("source_scopes", Value::Text(&sources)),
+            ("standing_id", maybe(standing.as_deref())),
             ("changed_at", integer(self.changed_at.0)),
         ];
         if is_new {
@@ -159,10 +171,10 @@ impl CardRow {
                 ("turn_id", Value::Text(&turn)),
                 ("made_at", integer(self.made_at.0)),
             ];
-            rows.run(ADD_CARD, joined::<17, 7, 24>(&set, &made))?;
+            rows.run(ADD_CARD, joined::<18, 7, 25>(&set, &made))?;
         } else {
             let of = [("card", Value::Text(&id))];
-            rows.run(SAVE_CARD, joined::<17, 1, 18>(&set, &of))?;
+            rows.run(SAVE_CARD, joined::<18, 1, 19>(&set, &of))?;
         }
         rows.signal(CARD_CHANGED);
         Ok(())
@@ -340,12 +352,13 @@ pub(crate) struct Done {
 pub(crate) struct Cards;
 
 impl Cards {
-    /// Puts cards in `thread`, for the turn `turn` of `person`, or changes
-    /// ones that are there: all of them, or none.
+    /// Puts cards in `thread`, for the turn `turn` of `person` that `standing`
+    /// began, or they themselves, or changes ones that are there: all of
+    /// them, or none.
     pub(crate) fn put(
         rows: &impl ScopedTx,
         thread: ThreadRef,
-        (person, turn): (PersonId, TurnId),
+        (person, turn, standing): (PersonId, TurnId, Option<StandingId>),
         edits: &[CardEdit],
         read: &ScopeSet,
     ) -> Result<Put, Refusal> {
@@ -388,6 +401,7 @@ impl Cards {
                         seq,
                         person,
                         turn,
+                        standing,
                         kind: String::new(),
                         title: String::new(),
                         text: String::new(),
@@ -414,6 +428,7 @@ impl Cards {
         for (at, edit) in edits.iter().enumerate() {
             let card = &mut cards[at].0;
             card.source_scopes.absorb(read);
+            card.is_changed_from(standing);
             if let Err(why) = edited(card, edit, &names, now) {
                 return Ok(Put::Refused { at, why });
             }
@@ -485,6 +500,7 @@ impl Cards {
                     if card.revision != change.base {
                         return stale;
                     }
+                    card.is_changed_from(None);
                     if changed(&mut card, change)? {
                         said.push(told_change(&key, &card, change));
                     }

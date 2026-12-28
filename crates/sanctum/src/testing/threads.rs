@@ -193,7 +193,7 @@ impl Seats for Allow {
         let other = |(one, two)| if one == person { two } else { one };
         let with = room.pair.map(|two| self.named(rows, other(two)));
         Ok(Sitting {
-            aqua_listens: true,
+            aqua_listens: taken.listens.contains(&(person, thread)),
             archived: false,
             kind: match room.pair {
                 None => SittingKind::Group,

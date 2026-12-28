@@ -103,6 +103,9 @@ impl Answering {
         };
         let standing = testing::stands(&home.sanctum, person, bot, standing).await;
         let chat = testing::channel(standing, person);
+        // The table says what a chat may do with a card of its own. Of any
+        // other it is told nothing, and allows nothing.
+        home.begins_by(BegunBy::Standing(standing));
         Self {
             home,
             me,

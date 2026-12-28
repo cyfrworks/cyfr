@@ -459,7 +459,7 @@ impl Opus {
                     },
                 },
                 facts: vec![
-                    fact("Credential", &need.name, false),
+                    fact("Needed as", &need.name, false),
                     fact("Address", &asked.host, true),
                 ],
                 written: vec![written.clone()],

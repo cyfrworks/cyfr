@@ -252,6 +252,8 @@ impl fmt::Debug for BuildRefusal {
 /// Runs build orders on Locus. Opus implements it.
 pub trait BuildRunner: Send + Sync {
     fn run(&self, order: BuildOrder) -> BoxFuture<'_, Result<BuildOutput, BuildRefusal>>;
+    /// What it builds with: nothing where the home has no builder, and a
+    /// refusal where it has one that does not say.
     fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>>;
 }
 

@@ -43,8 +43,8 @@ use sanctum::ops::{
 };
 use sanctum::testing::{Account, Directory, FakeCustody, LiveGate, Parts, alice, bob, carol};
 use sanctum::{
-    Addresses, Admitted, Caller, Dispatch, Event, Gate, Grant, Handlers, Items, Outcome, RawCall,
-    Repeat, Sanctum, Source, Subscribe, Subscription, unrepeatable,
+    Addresses, Admitted, BegunBy, Caller, Dispatch, Event, Gate, Grant, Handlers, Items, Outcome,
+    RawCall, Repeat, Sanctum, Source, Subscribe, Subscription, unrepeatable,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -568,10 +568,20 @@ impl Handlers for Roster {
     }
 }
 
-/// Whatever attempt or step a test's line names is at work.
-struct AtWork;
+/// Whatever attempt or step a test's line names is at work, and was begun by
+/// what the test says: by nobody knows what, until it does.
+#[derive(Clone, Default)]
+struct AtWork(Arc<Mutex<Option<BegunBy>>>);
 
 impl sanctum::ExecutionFences for AtWork {
+    fn begun_by(
+        &self,
+        _rows: &arca::AthanorRead<'_, '_>,
+        _execution: sanctum::Execution,
+    ) -> Result<Option<BegunBy>, Refusal> {
+        Ok(*self.0.lock().unwrap())
+    }
+
     fn holds(
         &self,
         _rows: &arca::AthanorRead<'_, '_>,
@@ -687,6 +697,7 @@ pub struct House {
     pub dialed: Dialed,
     /// What Emissary started to finish by itself.
     effects: Spawned,
+    at_work: AtWork,
     _parted: Arc<Parted>,
     _prism: Folder,
 }
@@ -700,7 +711,7 @@ impl House {
     /// `bridges`.
     pub fn with(custody: FakeCustody, bridges: Vec<Box<dyn ChatBridge>>) -> Self {
         let (clock, roster) = (arca::testkit::clock(), Arc::new(Roster::default()));
-        let effects = Spawned::default();
+        let (effects, at_work) = (Spawned::default(), AtWork::default());
         let known = [&alice(), &bob_and_device(), &carol()];
         let directory = Arc::new(Directory::holding(&known));
         let catalog = sanctum::ops::declare(Catalog::default());
@@ -716,7 +727,7 @@ impl House {
             directory: directory.clone(),
             // The home's own rows say whose secret signs what.
             custody: custody.unkept(),
-            fences: Arc::new(AtWork),
+            fences: Arc::new(at_work.clone()),
             tasks: Arc::new(Spawned::default()),
             ..Parts::default()
         };
@@ -780,9 +791,15 @@ impl House {
             pinned,
             dialed,
             effects,
+            at_work,
             _parted: parted,
             _prism: prism,
         }
+    }
+
+    /// Whatever asks from here on was begun by `by`.
+    pub fn begins_by(&self, by: BegunBy) {
+        *self.at_work.0.lock().unwrap() = Some(by);
     }
 
     /// How much of what Emissary started to finish by itself goes on.
@@ -1144,6 +1161,22 @@ impl Reply {
                 .collect(),
             body: answer[end + 4..].to_vec(),
         }
+    }
+
+    /// The next answer on `connection`, which stays open.
+    pub async fn next(connection: &mut DuplexStream) -> Self {
+        let comes = async {
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(connection.read_u8().await.unwrap());
+            }
+            let mut reply = Self::read(&head);
+            let length = reply.header("content-length").unwrap().parse().unwrap();
+            reply.body = vec![0; length];
+            connection.read_exact(&mut reply.body).await.unwrap();
+            reply
+        };
+        timeout(WITHIN, comes).await.expect("it answers")
     }
 
     pub fn header(&self, name: &str) -> Option<&str> {

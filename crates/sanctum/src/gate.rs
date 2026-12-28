@@ -1781,8 +1781,9 @@ impl<S: Stream> Grant<S> {
         self.basis.came_by()
     }
 
-    /// The standing the subscription was opened by (`Caller::standing`).
-    pub(crate) fn via(&self) -> Option<StandingId> {
+    /// The standing the subscription was opened by, as `Caller::standing`
+    /// says of a caller: the chat that reads, where one does.
+    pub fn standing(&self) -> Option<StandingId> {
         self.basis.found.via
     }
 

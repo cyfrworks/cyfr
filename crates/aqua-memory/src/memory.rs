@@ -61,15 +61,18 @@ pub struct Memory;
 
 impl Memory {
     /// What is remembered in the person's own athanor and in each thread
-    /// they sit in now, the best first. A seat that is gone reaches nothing:
-    /// neither what was learned there, nor what of their own was written
-    /// from it.
+    /// they sit in now and that is `heard`, the best first. A seat that is
+    /// gone reaches nothing: neither what was learned there, nor what of their
+    /// own was written from it. Where their Aqua does not hear, what was
+    /// learned there is not looked for, whoever learned it; what they were
+    /// told themselves of the thread is their own.
     ///
     /// Each scope is asked by itself, and says only in which order it would
     /// answer. The orders are merged here.
     pub fn recall(
         own: &AthanorRead<'_, '_>,
         seated: &[SharedRead<'_, '_>],
+        heard: impl Fn(ScopeId) -> bool,
         query: &RecallQuery,
     ) -> Result<Vec<MemoryHit>, Refusal> {
         let open = Open::of(own, seated);
@@ -82,7 +85,7 @@ impl Memory {
             limit: query.limit.min(MAX_HITS),
         };
         let mut found = asked.look(own)?;
-        for rows in seated {
+        for rows in seated.iter().filter(|rows| heard(rows.scope())) {
             found.extend(asked.look(rows)?);
         }
         found.sort_by(|a, b| {
@@ -362,7 +365,7 @@ mod tests {
                     meaning,
                     limit: MAX_HITS,
                 };
-                Memory::recall(&own, &seated, &query)
+                Memory::recall(&own, &seated, |_| true, &query)
             };
             let worded = find("said", None)?;
             let meant = find("", Meaning::new(REMEMBERED_BY, &[1.0]))?;

@@ -724,8 +724,12 @@ impl LocusClient {
         within.await.unwrap_or(Err(BuildRefusal::Timeout))
     }
 
-    /// What the role builds with just now.
+    /// What the role builds with just now. A home that was given no such role
+    /// builds with nothing, which is no failure of anything.
     pub(crate) async fn builds_with(&self) -> Result<Vec<Toolchain>, BuildRefusal> {
+        if self.endpoint().map_or(true, |it| it.builds.is_none()) {
+            return Ok(Vec::new());
+        }
         let said = async {
             let mut lines = self.posts(HEALTH, &asks_health(), false).await?;
             let read = lines.next(MAX_LINE_BYTES).await?.ok_or(Broken)?;

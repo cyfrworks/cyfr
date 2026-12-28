@@ -25,7 +25,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::Core;
-use crate::authority::{self, LineName};
+use crate::authority::{self, LineName, StandingKind};
 use crate::cards::{
     Allowed, Also, Arguments, Attachable, Checked, Confirmed, Defined, Definition, Disclosure,
     EntryField, Fact, Line, LineKind, Program, StorageAction, ToolServer, Withdrawal, preview,
@@ -37,9 +37,11 @@ use crate::entropy;
 use crate::flow;
 use crate::gate::{Admission, Basis, Execution, Found};
 use crate::grants;
+use crate::handlers::BINDING;
 use crate::ops::SystemBroaden;
 use crate::ops::system::{self, Verdict};
 use crate::people::RETURN_PATH;
+use crate::ports::BegunBy;
 use crate::rows::{AnswerRow, CardEvent, CardKind, CardRow, CardState, EntryRow, Kept};
 use crate::shares;
 use crate::standings;
@@ -164,6 +166,9 @@ const UNSHOWN: Refusal = Refusal::new(
     "This cannot be shown before it is allowed.",
 );
 
+/// The one fact of a line that every chat of its person is told.
+const ASKED_FROM: &str = "Asked from";
+
 /// What a card of a line shows.
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Shown {
@@ -175,6 +180,9 @@ pub(crate) struct Shown {
     /// What allowing it always would leave.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     always: Option<Always>,
+    /// What began whatever asks, where its owner says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    begun_by: Option<BegunBy>,
 }
 
 impl Shown {
@@ -218,6 +226,8 @@ fn shown_of(row: &CardRow) -> Result<Shown, Refusal> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Surface {
     pub(crate) of: authority::Surface,
+    /// The chat it is, where it is one.
+    pub(crate) chat: Option<StandingId>,
     /// Whether a chat's person enabled it to allow once.
     pub(crate) allows_once: bool,
 }
@@ -226,6 +236,7 @@ impl Surface {
     /// The home's own kernel, with its person signed in.
     pub(crate) const KERNEL: Self = Self {
         of: authority::Surface::Kernel,
+        chat: None,
         allows_once: false,
     };
 
@@ -241,7 +252,21 @@ impl Surface {
         let channel = rows.channel(standing)?;
         Ok(Self {
             of,
+            chat: Some(standing),
             allows_once: channel.is_some_and(|channel| channel.allow_once),
+        })
+    }
+
+    /// Whether it is shown what `row` says of what is asked. The home's own
+    /// page is, and a chat of what was begun from it alone. Whatever else
+    /// waits was asked for in CYFR or in another chat: what it would do may
+    /// say what its person wrote there, and the chat's app reads all that is
+    /// said to the chat.
+    fn is_told(self, row: &CardRow) -> bool {
+        self.chat.is_none_or(|chat| {
+            let of_a_line = !matches!(row.kind, CardKind::Fresh);
+            let begun_by = of_a_line.then(|| shown_of(row).ok()?.begun_by).flatten();
+            begun_by == Some(BegunBy::Standing(chat))
         })
     }
 }
@@ -276,10 +301,10 @@ fn reduces(catalog: &Catalog, row: &CardRow) -> bool {
 }
 
 /// What is so as `surface` answers `row`, with the home's storage as it was
-/// last found.
+/// last found. Nobody allows from a chat what the chat is not told.
 fn circumstances(core: &Core, row: &CardRow, surface: Surface) -> authority::Circumstances {
     authority::Circumstances {
-        channel_allows_once: surface.allows_once,
+        channel_allows_once: surface.allows_once && surface.is_told(row),
         depleted: core.store.reserve() == ReserveState::Depleted,
         reduces_authority: reduces(&core.catalog, row),
     }
@@ -474,15 +499,27 @@ fn fact(label: &str, value: String) -> system::Fact {
     }
 }
 
-/// What a confirmation shows: the resource and every labelled detail of
-/// its preview, in the order the catalog gives them. A list that is longer
-/// than one fact holds is shown item by item.
+/// What a confirmation shows: every labelled detail of its preview, in the
+/// order the catalog gives them, and what it is on where none of them says so.
+/// A list that is longer than one fact holds is shown item by item. What a
+/// secret is bound to comes last: it is there to be signed, and says nothing
+/// to whoever reads the rest.
 pub(crate) fn confirmation_facts(preview: &Preview) -> Vec<system::Fact> {
+    let (bound, said): (Vec<_>, Vec<_>) =
+        preview.labels.iter().partition(|(name, _)| name == BINDING);
+    let mut facts = details(preview, &said);
+    let resource = preview.resource.iter();
+    let unsaid = resource.filter(|on| facts.iter().all(|fact| fact.value != **on));
+    let on: Vec<_> = unsaid.map(|on| fact("On", on.clone())).collect();
+    facts.extend(on);
+    facts.extend(details(preview, &bound));
+    facts
+}
+
+/// The details of `preview` that `labels` name, each under its label.
+fn details(preview: &Preview, labels: &[&(String, String)]) -> Vec<system::Fact> {
     let mut facts = Vec::new();
-    if let Some(resource) = &preview.resource {
-        facts.push(fact("On", resource.clone()));
-    }
-    for (name, label) in &preview.labels {
+    for (name, label) in labels {
         match preview.details.get(name) {
             Some(Detail::Text(text)) => facts.push(fact(label, text.clone())),
             Some(Detail::List(items)) => {
@@ -534,9 +571,10 @@ pub(crate) fn times(
     Ok((overdue, next))
 }
 
-/// The card of `event` as `surface` is shown that change. What may be
-/// answered is said of a card's last change alone: an earlier one is what
-/// was, and nobody answers it. Whoever shows a card read, on the same
+/// The card of `event` as `surface` is shown that change: to a chat it was not
+/// asked from, that it waits and where it was asked from (`Surface::is_told`).
+/// What may be answered is said of a card's last change alone: an earlier one
+/// is what was, and nobody answers it. Whoever shows a card read, on the same
 /// snapshot, that none that waits has waited past its time (`times`).
 pub(crate) fn item(
     core: &Core,
@@ -610,6 +648,12 @@ pub(crate) fn item(
             )
         }
     };
+    let mut facts = facts;
+    if !surface.is_told(row) {
+        // It waits, and is answered in CYFR. What it is about stays there.
+        facts.retain(|fact| fact.label == ASKED_FROM && !fact.untrusted);
+        payload = None;
+    }
     let link = if waiting {
         link(core, rows, now, row, &may)?
     } else {
@@ -827,8 +871,9 @@ pub(crate) fn fresh(
     let mut also = crate::handlers::shown_too(core, found, decl, asked)?;
     also.extend(broadening);
     also.extend(naming);
-    let preview =
-        preview(home.clone(), athanor.name, decl, asked, also).map_err(|why| unshowable(&why))?;
+    let called = crate::handlers::called(&rows, found.athanor, decl, asked).map_err(read)?;
+    let preview = preview(home.clone(), athanor.name, decl, asked, &called, also)
+        .map_err(|why| unshowable(&why))?;
     let card = CardId::mint(now, change.drawn.card);
     let deadline = now + SIGN_MS;
     let signing = Signing {
@@ -1733,7 +1778,12 @@ pub(crate) fn shortened(text: &str, most: usize) -> String {
 /// credential of the best of `ways` beside the names of the others that fit.
 /// What tells exactly what would be done is shown whole (`named`), and
 /// anything else without what nobody would see in it.
-fn shown(catalog: &Catalog, line: &Line, ways: &[Way]) -> Result<String, Refusal> {
+fn shown(
+    catalog: &Catalog,
+    line: &Line,
+    ways: &[Way],
+    (begun_by, from): (Option<BegunBy>, Option<&'static str>),
+) -> Result<String, Refusal> {
     let caller = match (&line.entry, line.by) {
         (Some(entry), _) => entry.to_string(),
         (None, Actor::Turn { .. }) => "Your Aqua".to_owned(),
@@ -1746,6 +1796,7 @@ fn shown(catalog: &Catalog, line: &Line, ways: &[Way]) -> Result<String, Refusal
         untrusted,
     };
     let mut facts = vec![fact("Asked by", &caller, false)];
+    facts.extend(from.map(|from| fact(ASKED_FROM, from, false)));
     let mut payload = None;
     let title = match &line.kind {
         LineKind::Aloud { .. } => "Say this where others read",
@@ -1854,8 +1905,27 @@ fn shown(catalog: &Catalog, line: &Line, ways: &[Way]) -> Result<String, Refusal
         facts,
         payload,
         always: for_good.then_some(always),
+        begun_by,
     };
     serde_json::to_string(&shown).map_err(|_| UNSHOWN)
+}
+
+/// What a card calls where its line was asked from: never what was said there,
+/// nor in which chat. None where nobody says, or what began it is gone.
+fn asked_from(
+    rows: &Rows<'_, '_>,
+    begun_by: Option<BegunBy>,
+) -> Result<Option<&'static str>, Refusal> {
+    Ok(match begun_by {
+        None => None,
+        Some(BegunBy::Person) => Some("CYFR"),
+        Some(BegunBy::Standing(id)) => rows.standing(id)?.map(|row| match row.kind {
+            StandingKind::Channel => "A chat",
+            StandingKind::Schedule => "A schedule",
+            StandingKind::Webhook => "A webhook",
+            StandingKind::Feed => "A feed",
+        }),
+    })
 }
 
 /// Decides one guarded call: by a standing answer, by what was answered to
@@ -1893,7 +1963,9 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
     // attempt or the step itself: one that ended, or that another took
     // over, asks for nothing and is answered nothing.
     let basis = core.continuing(tx, person, claim, None)?;
-    drop(core.enter(tx, &basis)?);
+    let own = core.enter(tx, &basis)?;
+    let begun_by = core.fences.begun_by(&tx.read_athanor(&own), claim)?;
+    drop(own);
     let found = basis.found;
     let asked = rows.card_asked(found.athanor, &asker, line.number)?;
     let another = |row: &CardRow| row.digest != line.digest || row.manifest != Some(line.manifest);
@@ -1944,7 +2016,8 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
         keep(&rows, &mut row)?;
         return Ok(Checked::Allowed(allowed));
     }
-    let shown = shown(&core.catalog, line, &ways)?;
+    let from = asked_from(&rows, begun_by)?;
+    let shown = shown(&core.catalog, line, &ways, (begun_by, from))?;
     let best = ways.into_iter().next().ok_or(NO_CREDENTIAL)?;
     let kind = match line.kind {
         LineKind::Ask { .. } => CardKind::Ask,

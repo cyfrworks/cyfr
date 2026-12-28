@@ -20,6 +20,8 @@ mod cards;
 mod conformance;
 #[path = "aqua/live.rs"]
 mod live;
+#[path = "aqua/origins.rs"]
+mod origins;
 #[path = "aqua/pictures.rs"]
 mod pictures;
 #[path = "aqua/pressed.rs"]
