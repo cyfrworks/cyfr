@@ -423,7 +423,11 @@ func (s *screen) bring(ctx context.Context, how placing, t tab) <-chan error {
 		for each := range strings.SplitSeq(string(how), "\n") {
 			does = append(does, "WindowId "+number+" "+each)
 		}
-		return s.tell(ctx, does...)
+		if err := s.tell(ctx, does...); err != nil {
+			return err
+		}
+		_ = os.WriteFile(s.mapNotice(), nil, 0o600)
+		return nil
 	})
 }
 

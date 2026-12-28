@@ -15,6 +15,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"syscall"
 	"time"
 )
 
@@ -96,16 +97,12 @@ type viewer struct {
 type viewers struct {
 	b       *browser
 	s       *slot
+	ctx     context.Context
 	events  chan<- event
 	now     *viewer
-	retired *retirement
+	retired <-chan struct{}
 	last    *opening
-}
-
-// A retirement finishes when the server closes the connection or its wait ends.
-type retirement struct {
-	done chan struct{}
-	err  error
+	closing *viewer
 }
 
 // opening is a connection being made, waited for until it is made, ended or
@@ -128,6 +125,8 @@ type opening struct {
 // errEnded answers a request for a screen that was ended, or superseded by a
 // newer one's, before it opened.
 var errEnded = &failure{Code: "ended", Message: "The screen was closed before it opened."}
+
+var errRetiring = &failure{Code: "not_shown", Message: "The screen has not finished closing its earlier connection."}
 
 // open ends the connection that stands, and one still opening, and makes the
 // request's, beside the serve loop.
@@ -175,8 +174,12 @@ func (vs *viewers) give(ctx context.Context, to size) {
 // next runs do, which makes o, beside the serve loop once the connection
 // that stood is retired and the opening before o, now given up, has finished.
 func (vs *viewers) next(o *opening, do func(context.Context)) {
-	ctx, end := context.WithCancelCause(context.Background())
+	ctx, end := context.WithCancelCause(vs.ctx)
 	before, retired := vs.last, vs.retired
+	var timeout <-chan time.Time
+	if o.waited {
+		timeout = time.After(retireWait)
+	}
 	if before != nil {
 		before.end()
 	}
@@ -184,14 +187,16 @@ func (vs *viewers) next(o *opening, do func(context.Context)) {
 	vs.last = o
 	go func() {
 		defer close(o.done)
-		if retired != nil {
-			<-retired.done
-			if retired.err != nil {
-				end(retired.err)
-			}
-		}
 		if before != nil {
 			<-before.done
+		}
+		if retired != nil {
+			select {
+			case <-retired:
+			case <-timeout:
+				end(errRetiring)
+			case <-ctx.Done():
+			}
 		}
 		do(ctx)
 	}()
@@ -336,17 +341,21 @@ func (vs *viewers) of(id int64) *viewer {
 	return vs.now
 }
 
-// keep ends the connection unless the thread it shows is one of names, those
-// that have a window: another's would be what the person sees there next.
-func (vs *viewers) keep(names []string) *viewer {
-	if vs.now == nil || slices.Contains(names, vs.now.win) {
+// keep stops the view of a thread without windows. Its notification waits
+// for Xvnc even while the serve loop answers other requests.
+func (vs *viewers) keep(names []string) {
+	if vs.now != nil && !slices.Contains(names, vs.now.win) {
+		vs.closing = vs.now
+		vs.stop()
+		vs.rest()
+	}
+}
+
+func (vs *viewers) closedView() <-chan struct{} {
+	if vs.closing == nil {
 		return nil
 	}
-	v := vs.now
-	vs.stop()
-	<-vs.retired.done
-	vs.rest()
-	return v
+	return vs.retired
 }
 
 // end ends the connection and says so.
@@ -367,31 +376,32 @@ func (vs *viewers) stop() {
 	}
 	vs.now = nil
 	close(v.done)
-	retired := &retirement{done: make(chan struct{})}
+	retired := make(chan struct{})
 	vs.retired = retired
 	go func() {
-		retired.err = v.retire()
-		close(retired.done)
+		if v.retire(vs.ctx) {
+			close(retired)
+		}
 	}()
 }
 
 // retire drops pending writes and waits for the server to process the input it
 // already received. An unconfirmed retirement keeps the next view from opening.
-func (v *viewer) retire() error {
+func (v *viewer) retire(ctx context.Context) bool {
 	defer v.conn.Close()
+	cancel := context.AfterFunc(ctx, func() { _ = v.conn.Close() })
+	defer cancel()
 	_ = v.conn.SetDeadline(time.Now())
 	<-v.wrote
 	<-v.readDone
 	half, ok := v.conn.(interface{ CloseWrite() error })
 	if !ok {
-		return nil
+		return true
 	}
 	_ = half.CloseWrite()
-	_ = v.conn.SetReadDeadline(time.Now().Add(retireWait))
-	if _, err := io.Copy(io.Discard, v.conn); err != nil {
-		return &failure{Code: "not_shown", Message: "The screen has not finished closing its earlier connection."}
-	}
-	return nil
+	_ = v.conn.SetReadDeadline(time.Time{})
+	_, err := io.Copy(io.Discard, v.conn)
+	return err == nil || errors.Is(err, syscall.ECONNRESET)
 }
 
 // take acts on one event of a connection's; one of a connection that has

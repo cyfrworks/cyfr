@@ -477,14 +477,17 @@ type event struct {
 // (errChromeExited), a stop signal arrives (nil) or the output fails.
 func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-chan os.Signal) error {
 	events := make(chan event, 64)
-	vs := &viewers{b: b, s: s, events: events}
+	looking, enough := context.WithCancel(context.Background())
+	defer enough()
+	vs := &viewers{b: b, s: s, ctx: looking, events: events}
 	defer vs.stop()
 	ps := newPuts(s, func(r request) { go func() { events <- event{kind: "ready", id: r.ID, text: b.do(r)} }() })
 	cl := newCalls(b, s)
 	go readFrames(in, events)
-	looking, enough := context.WithCancel(context.Background())
-	defer enough()
 	go b.looks(looking)
+	if screen, ok := b.screen.(*screen); ok {
+		go b.placeWindows(looking, screen)
+	}
 	told, tabs := windowsMessage{T: "windows", Names: []string{}}, map[string]tabsMessage{}
 	// tell says which windows stand when that differs from what the host was
 	// last told, before a response that comes after the change; and before it,
@@ -492,7 +495,21 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 	// person is shown the screen while their thread is one of them.
 	tell := func(force bool) error {
 		now := b.stand()
-		ended := vs.keep(now.Names)
+		vs.keep(now.Names)
+		var ended *viewer
+		if vs.closing != nil {
+			select {
+			case <-vs.closedView():
+				ended, vs.closing = vs.closing, nil
+			default:
+				// Defer only the disappearing view's notification.
+				name := vs.closing.win
+				if slices.Contains(told.Names, name) && !slices.Contains(now.Names, name) {
+					now.Names = append(now.Names, name)
+					slices.Sort(now.Names)
+				}
+			}
+		}
 		for _, name := range told.Names {
 			if slices.Contains(now.Names, name) {
 				continue
@@ -555,6 +572,8 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 			}
 		case pe := <-b.pages:
 			err = cl.take(pe)
+		case <-vs.closedView():
+			err = tell(false)
 		case <-b.moved:
 			err = tell(false)
 		case now := <-b.tabs:

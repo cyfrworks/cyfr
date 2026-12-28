@@ -38,6 +38,7 @@ type fakeScreen struct {
 	chrome   *pageChrome
 	mu       sync.Mutex
 	brought  []string
+	desks    []string
 	openings int
 	last     chan struct{}
 	held     chan struct{}
@@ -112,7 +113,10 @@ func (f *fakeScreen) resize(ctx context.Context, to size) <-chan error {
 	return done
 }
 
-func (f *fakeScreen) show(ctx context.Context, _ string) <-chan error {
+func (f *fakeScreen) show(ctx context.Context, thread string) <-chan error {
+	f.mu.Lock()
+	f.desks = append(f.desks, thread)
+	f.mu.Unlock()
 	done := make(chan error, 1)
 	done <- context.Cause(ctx)
 	return done
@@ -834,6 +838,59 @@ func TestTheOlderScreensInputIsRetiredBeforeTheNextWindowIsRaised(t *testing.T) 
 	}
 }
 
+func TestASlowScreenRetirementAllowsALaterView(t *testing.T) {
+	r := newPageRig(t)
+	defer r.close()
+	r.puts("thr_01", "thr_02")
+	l := r.server()
+	r.h.asksFor(3, "thr_01")
+	if got := r.h.response(3); got["ok"] == nil {
+		t.Fatalf("the screen answered %v", got)
+	}
+	older := must(l.Accept())
+	defer older.Close()
+	r.h.asksFor(4, "thr_02")
+	if got := r.h.response(4); !strings.Contains(fmt.Sprint(got), "not_shown") {
+		t.Fatalf("the screen answered %v while the old server was still open", got)
+	}
+	r.screen.mu.Lock()
+	desks := slices.Clone(r.screen.desks)
+	r.screen.mu.Unlock()
+	if got := r.screen.done(); got != "Front T1" || !slices.Equal(desks, []string{"thr_01"}) {
+		t.Fatalf("the screen switched before retirement: windows %q, desks %v", got, desks)
+	}
+	older.Close()
+	r.h.asksFor(5, "thr_02")
+	if got := r.h.response(5); got["ok"] == nil {
+		t.Fatalf("the later screen answered %v after the old server closed", got)
+	}
+	newer := must(l.Accept())
+	newer.Close()
+	if got := r.screen.done(); got != "Front T1, Front T2" {
+		t.Fatalf("the screen brought %q", got)
+	}
+}
+
+func TestAResetScreenConnectionConfirmsRetirement(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vnc")
+	l := must(net.Listen("unix", path))
+	defer l.Close()
+	driver := must(net.Dial("unix", path))
+	defer driver.Close()
+	peer := must(l.Accept())
+	must(driver.Write([]byte("unread")))
+	// Linux resets a Unix stream when its peer closes without reading this input.
+	peer.Close()
+	stopped := make(chan struct{})
+	close(stopped)
+	v := &viewer{conn: driver, wrote: stopped, readDone: stopped}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if !v.retire(ctx) {
+		t.Fatal("the peer's reset did not confirm retirement")
+	}
+}
+
 // Of screens asked for together only the newest opens, and it is the one
 // whose window ends in front; each older is answered that it was ended.
 func TestScreensAskedForTogetherEndWithTheNewest(t *testing.T) {
@@ -1105,6 +1162,20 @@ func TestTheScreensWindowsArePlacedOnTheirThreadsDesks(t *testing.T) {
 			t.Fatalf("the window manager was told %q, want %q", m.did, want)
 		}
 	})
+}
+
+func TestDialogsFollowTheirManagedParents(t *testing.T) {
+	desks := map[uint64]int{1: 2, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0}
+	dialogs := map[uint64]uint64{2: 1, 3: 2, 4: 6, 5: 99, 6: 4}
+	want := []string{
+		"WindowId 0x2 MoveToDesk 0 2",
+		"WindowId 0x1 ThisWindow (Focused) WindowId 0x2 FlipFocus NoWarp",
+		"WindowId 0x3 MoveToDesk 0 2",
+		"WindowId 0x2 ThisWindow (Focused) WindowId 0x3 FlipFocus NoWarp",
+	}
+	if got := followParents(desks, dialogs); !slices.Equal(got, want) {
+		t.Fatalf("the placement was %q, want %q", got, want)
+	}
 }
 
 // with runs do while the window manager does nothing.

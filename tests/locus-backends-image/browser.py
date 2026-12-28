@@ -2866,6 +2866,31 @@ def its_own_thread_only(stack, c):
     p.close()
 
 
+def a_torn_off_tab(stack, c):
+    p = Host(stack, c, AWAY_HOME)
+    expect("error" not in p.hello(), "a session whose person tears off a tab says hello")
+    ids = iter(range(1, 400))
+    ok(p.put_html(next(ids), "thr_torn", WIDGETS_PAGE, "widgets"), "the page to tear off is put")
+    s = Screen(p, next(ids), "thr_torn")
+    ground_of(s)
+    s.press(CTRL, "t")
+    s.until(lambda: not s.covers(GROUND), "a second tab in front of the page")
+    s.press(CTRL, "1")
+    ground_of(s)
+
+    for down, x, y in ((0, 90, 18), (1, 90, 18), (1, 180, 21), (1, 300, 120), (1, 450, 290), (0, 450, 290)):
+        s.send(struct.pack(">BBHH", 5, down, x, y))
+        s.rest(0.15)
+    left, top = ground_of(s)
+    # If the tab was left in the old window, Ctrl+2 would show its second tab.
+    s.press(CTRL, "2")
+    s.click(left + 100, top + 415)
+    s.type("detached")
+    eventually(lambda: (s.rest(0.1), titled(p, "thr_torn", "holds ", ids, []) == "detached")[1],
+               "what the person types to reach the tab in its own window")
+    p.close()
+
+
 def ended_before_ready(stack, c):
     """A driver asked to end before its hello, while its Chrome starts, ends as one asked later does: it says hello
     once Chrome answers, then closes Chrome and says bye, and exits 0. Its end is taken before it announces it is
@@ -2989,6 +3014,7 @@ def main():
         kept_sign_ins(stack, c)
         put_away_and_back(stack, c)
         a_persons_tabs(stack, c)
+        a_torn_off_tab(stack, c)
         its_own_thread_only(stack, c)
         ended_before_ready(stack, c)
 

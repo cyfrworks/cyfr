@@ -28,10 +28,11 @@ const maxOthers = 12
 // for the person's, the thread's name, its turn among them as they opened,
 // and the address the driver opened it at, "" for one it did not open.
 type other struct {
-	of   *window
-	name string
-	turn int
-	url  string
+	of      *window
+	name    string
+	turn    int
+	url     string
+	placing bool
 }
 
 // ask is an address a page asked for in a tab or window of its own.
@@ -112,29 +113,28 @@ func (b *browser) attachedToBrowser(params json.RawMessage) {
 		// Its opener is looked up here, in the order Chrome reports windows'
 		// starts and ends.
 		o, opens, stands := b.openedFrom(info.OpenerID)
-		place := b.place(o)
 		if !stands || !b.takeOther(info.TargetID, o) {
+			done := b.screen.opening()
 			go func() {
+				defer done()
 				ctx, cancel := context.WithTimeout(context.Background(), b.attachWait)
 				defer cancel()
 				closed := b.c.send(ctx, "", "Target.closeTarget", map[string]any{"targetId": info.TargetID})
 				// Held as it closes, it would hold its opener's page too.
 				b.c.send(ctx, session, "Runtime.runIfWaitingForDebugger", nil)
 				_ = closed(ctx, nil)
-				place(info.TargetID)
 			}()
 			return
 		}
 		if opens != nil {
 			opens.target <- info.TargetID
 		}
-		go b.setUpOther(o.of, session, info.TargetID, place)
+		go b.setUpOther(o.of, session, info.TargetID, b.place(o))
 		return
 	}
 	b.mu.Lock()
 	persons := other{name: b.shown}
 	b.mu.Unlock()
-	place := b.place(persons)
 	go func() {
 		if info.Type == "page" {
 			// Chrome names the window it made once it has made it.
@@ -148,7 +148,7 @@ func (b *browser) attachedToBrowser(params json.RawMessage) {
 					b.closeTarget(info.TargetID)
 					return
 				}
-				b.setUpOther(nil, session, info.TargetID, place)
+				b.setUpOther(nil, session, info.TargetID, b.place(persons))
 				return
 			}
 		}
@@ -210,6 +210,7 @@ func (b *browser) takeOther(target string, o other) bool {
 	}
 	b.opened++
 	o.turn = b.opened
+	o.placing = true
 	b.others[target] = o
 	delete(b.away, o.name)
 	b.move()
@@ -225,6 +226,12 @@ func (b *browser) setUpOther(w *window, session, target string, place func(strin
 	}
 	b.attachChild(of, session, "page", target, "")
 	place(target)
+	b.mu.Lock()
+	if o, stands := b.others[target]; stands {
+		o.placing = false
+		b.others[target] = o
+	}
+	b.mu.Unlock()
 }
 
 // place puts a new window on its thread's desk. An opening in a thread the
