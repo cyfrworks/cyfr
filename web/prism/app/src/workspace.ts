@@ -57,7 +57,9 @@ export function workspace(transport: Transport): void {
     },
     sysState(isOpen, waiting) {
       asking.hidden = !isOpen;
-      asking.textContent = waiting > 0 ? `Your CYFR is asking you something. ${waiting} more wait.` : "Your CYFR is asking you something.";
+      const more = waiting - 1;
+      const notice = "Your CYFR is waiting for your answer.";
+      asking.textContent = more > 0 ? `${notice} ${more} more ${more === 1 ? "card" : "cards"} waiting.` : notice;
     },
   });
   const drafts = new Draft(kernel);

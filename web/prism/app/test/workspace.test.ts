@@ -106,8 +106,10 @@ test("that a card is open is said, with how many wait, and nothing of what it sa
   const { body, tells } = await opened();
   const asking = body.classed("asking")[0] as Page;
   assert.equal(asking.hidden, true);
+  tells({ t: "sys_state", open: true, waiting: 1, title: "Send your key?" });
+  assert.deepEqual([asking.hidden, asking.textContent], [false, "Your CYFR is waiting for your answer."]);
   tells({ t: "sys_state", open: true, waiting: 2, title: "Send your key?" });
-  assert.deepEqual([asking.hidden, asking.textContent], [false, "Your CYFR is asking you something. 2 more wait."]);
+  assert.deepEqual([asking.hidden, asking.textContent], [false, "Your CYFR is waiting for your answer. 1 more card waiting."]);
   tells({ t: "sys_state", open: false, waiting: 0 });
   assert.equal(asking.hidden, true);
 });
