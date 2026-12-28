@@ -1263,6 +1263,7 @@ func TestUpdateRefusesCYFRSettingsWithoutARetirement(t *testing.T) {
 		{"local example only", other, other, assignment},
 		{"new example only", other, declared, assignment},
 		{"still declared", declared, "# " + declared, assignment},
+		{"declared with a BOM and space", declared, "\uFEFF# CYFR_FOO =\n", assignment},
 		{"declared with a required value", declared, "# CYFR_FOO=${CYFR_TEST_NEVER_SET:?required}\n", assignment},
 		{"still declared as inherited", declared, "CYFR_FOO\n", assignment},
 		{"missing new example", declared, "", assignment},

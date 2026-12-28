@@ -415,7 +415,7 @@ func EnvValues(text []byte) (map[string]string, error) {
 }
 
 // exampleAssignment is an optional setting documented as a commented assignment.
-var exampleAssignment = regexp.MustCompile(`^[ \t]*#[ \t]*((?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*=.*)$`)
+var exampleAssignment = regexp.MustCompile(`^[ \t]*#[ \t]*((?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*=.*)$`)
 
 // EnvExample reads the defaults and optional assignments a scaffold declares.
 // Lines within a multiline value cannot declare an optional setting.
@@ -424,6 +424,7 @@ func EnvExample(text []byte) (defaults, optional map[string]string, err error) {
 	if err != nil {
 		return nil, nil, redactorFor(text, nil).err(err)
 	}
+	d.lines[0] = strings.TrimPrefix(d.lines[0], utf8BOM)
 	optional = map[string]string{}
 	readComments := func(lines []string) {
 		for _, line := range lines {
