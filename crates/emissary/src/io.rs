@@ -7,12 +7,15 @@
 use std::convert::Infallible;
 use std::io;
 use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, ready};
 use std::time::{Duration, Instant};
 
-use hyper::body::{Body, Bytes, Frame, SizeHint};
+use hyper::Request;
+use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
 use hyper::rt::{Read, ReadBufCursor, Sleep, Timer, Write};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::time::timeout;
 
 /// A connection of tokio's as hyper reads and writes one.
 pub struct Io<C>(pub C);
@@ -142,4 +145,81 @@ where
         whole.extend_from_slice(&bytes);
     }
     Ok(whole)
+}
+
+/// The most of a body nobody needed that is read all the same, and for how
+/// long: what a call that is refused by its head has behind it, and no more.
+const LEFT_BYTES: usize = 8 * 1024;
+const LEFT_WITHIN: Duration = Duration::from_secs(1);
+
+type Slot = Arc<Mutex<Option<Incoming>>>;
+
+fn lock(slot: &Slot) -> MutexGuard<'_, Option<Incoming>> {
+    slot.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The body of a request as it comes. What nobody read of it, for a request
+/// that was answered by its head, is not lost with it: it is in `Left`.
+pub(crate) struct Arriving {
+    body: Option<Incoming>,
+    left: Slot,
+}
+
+impl Body for Arriving {
+    type Data = Bytes;
+    type Error = hyper::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, hyper::Error>>> {
+        match &mut self.body {
+            Some(body) => Pin::new(body).poll_frame(cx),
+            None => Poll::Ready(None),
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.as_ref().is_none_or(Body::is_end_stream)
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.body
+            .as_ref()
+            .map_or_else(|| SizeHint::with_exact(0), Body::size_hint)
+    }
+}
+
+impl Drop for Arriving {
+    fn drop(&mut self) {
+        *lock(&self.left) = self.body.take().filter(|body| !body.is_end_stream());
+    }
+}
+
+/// What is left of a request's body once the request was looked at.
+pub(crate) struct Left(Slot);
+
+/// `request`, and what will be left of its body.
+pub(crate) fn arriving(request: Request<Incoming>) -> (Request<Arriving>, Left) {
+    let left = Slot::default();
+    let of = left.clone();
+    let request = request.map(|body| Arriving {
+        body: Some(body),
+        left: of,
+    });
+    (request, Left(left))
+}
+
+impl Left {
+    /// Takes what is still to come of a small body. Whoever writes a request
+    /// writes its head and its body one after the other, and is cut off in the
+    /// second where the connection is closed on an answer to the first: a
+    /// proxy says then that the home is broken, and never what it answered. A
+    /// large body, and one that does not come, is not waited for.
+    pub(crate) async fn comes(self) {
+        let left = lock(&self.0).take();
+        if let Some(left) = left {
+            let _ = timeout(LEFT_WITHIN, read(left, LEFT_BYTES)).await;
+        }
+    }
 }

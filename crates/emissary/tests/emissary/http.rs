@@ -4,8 +4,12 @@
 //! What each route answers over HTTP, under which headers, and to a request
 //! from where.
 
+use std::time::Duration;
+
 use prima::{FrameId, Ingress};
 use serde_json::json;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::time::timeout;
 
 use crate::support::{ACCOUNTS, Ask, House, ORIGIN, Reply, THREAD, WEATHER};
 
@@ -512,6 +516,51 @@ async fn a_message_of_more_bytes_than_a_call_may_be_is_refused_whole() {
         assert_eq!((refused_whole.status, refused_whole.why()), (400, why));
     }
     assert_eq!(house.thread.sent.lock().unwrap().len(), 1);
+}
+
+/// The head alone of what a chat app posts to nobody's address, unsigned,
+/// with `bytes` of a body behind it.
+fn unsigned(bytes: usize) -> String {
+    let posts = Ask::verb("POST", "/chat/whatsapp/77").body("x".repeat(bytes));
+    format!("{}\r\n", posts.head())
+}
+
+/// A home that closed the connection on what a head alone is refused for
+/// would cut its sender off in the body, who then never reads why.
+#[tokio::test]
+async fn what_its_head_is_refused_for_is_answered_once_its_small_body_came() {
+    let house = House::new();
+    let mut connection = house.connects(Ingress::Loopback);
+    let elsewhere = Ask::post("/api/v2/call/athanor.get", &json!({}));
+    let elsewhere = elsewhere.header("origin", "https://elsewhere.example");
+    for (head, bytes, status) in [
+        (unsigned(1), 1, 401),
+        (unsigned(8 * 1024), 8 * 1024, 401),
+        (format!("{}\r\n", elsewhere.head()), 2, 403),
+        (unsigned(2), 2, 401),
+    ] {
+        connection.write_all(head.as_bytes()).await.unwrap();
+        let early = timeout(Duration::from_millis(80), connection.read_u8()).await;
+        assert!(early.is_err(), "it is answered before its body came");
+        connection.write_all(&vec![b'x'; bytes]).await.unwrap();
+        // The next is asked on the same connection.
+        assert_eq!(Reply::next(&mut connection).await.status, status);
+    }
+}
+
+/// Nobody who has no right here holds a home up by a body that is long, or
+/// by one that never comes.
+#[tokio::test]
+async fn what_its_head_is_refused_for_is_answered_though_its_body_never_comes() {
+    let house = House::new();
+    for bytes in [2, 8 * 1024 + 1] {
+        let mut connection = house.connects(Ingress::Loopback);
+        connection
+            .write_all(unsigned(bytes).as_bytes())
+            .await
+            .unwrap();
+        assert_eq!(Reply::next(&mut connection).await.status, 401, "{bytes}");
+    }
 }
 
 #[tokio::test]

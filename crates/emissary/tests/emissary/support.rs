@@ -1386,6 +1386,22 @@ impl Reply {
         }
     }
 
+    /// The next answer on `connection`, which stays open.
+    pub async fn next(connection: &mut DuplexStream) -> Self {
+        let comes = async {
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(connection.read_u8().await.unwrap());
+            }
+            let mut reply = Self::read(&head);
+            let length = reply.header("content-length").unwrap().parse().unwrap();
+            reply.body = vec![0; length];
+            connection.read_exact(&mut reply.body).await.unwrap();
+            reply
+        };
+        timeout(WITHIN, comes).await.expect("it answers")
+    }
+
     pub fn header(&self, name: &str) -> Option<&str> {
         let mut held = self.headers.iter().filter(|(given, _)| given == name);
         let value = held.next().map(|(_, value)| value.as_str());

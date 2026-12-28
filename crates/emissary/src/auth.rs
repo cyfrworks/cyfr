@@ -12,7 +12,6 @@
 //! let in is kept by a cookie no script reads.
 
 use hyper::Request;
-use hyper::body::Incoming;
 use hyper::header::SET_COOKIE;
 use prima::device::unlock::COMPLETE_FORM;
 use prima::secret::Secret;
@@ -23,6 +22,7 @@ use serde::Deserialize;
 
 use crate::Home;
 use crate::asking::Asking;
+use crate::io::Arriving;
 use crate::serve::{Answer, Arrived, NOT_JSON, Nothing, body, body_of, object, said, surface};
 use crate::site::{self, ANOTHER_ORIGIN};
 
@@ -81,7 +81,7 @@ pub(crate) async fn door(
     arrived: Arrived,
     origin: String,
     entry: AdmissionEntry,
-    request: Request<Incoming>,
+    request: Request<Arriving>,
 ) -> Result<Answer, GateRejection> {
     let body = body(request, MAX_DOOR_BYTES).await?;
     let Asked {
@@ -146,7 +146,7 @@ pub(crate) async fn unlock(
     home: &Home,
     arrived: Arrived,
     origin: String,
-    request: Request<Incoming>,
+    request: Request<Arriving>,
 ) -> Result<Answer, GateRejection> {
     let form = body_of(request, FORM, MAX_DOOR_BYTES).await?;
     let ticket = ticket_of(&form).ok_or(NOT_A_FORM)?;
@@ -171,7 +171,7 @@ struct Back {
 pub(crate) async fn came_back(
     home: &Home,
     asking: &Asking,
-    request: Request<Incoming>,
+    request: Request<Arriving>,
 ) -> Result<Answer, GateRejection> {
     let caller = asking.caller(&home.sanctum).await?;
     let body = body(request, MAX_DOOR_BYTES).await?;
