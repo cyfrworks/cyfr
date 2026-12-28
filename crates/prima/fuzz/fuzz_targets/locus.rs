@@ -162,9 +162,7 @@ fuzz_target!(|bytes: &[u8]| {
         attempt_keys(&key, &another, iv, text);
         let _ = authority::parse_duration(text);
         let _ = envelope::base_url(text);
-        let _ = envelope::host_url(text);
         let _ = Callback::from_name(text);
-        let _ = Callback::from_route(text);
         if let Ok((home, local)) = instance::decode(text) {
             assert_eq!(instance::encode(home, local).as_deref(), Ok(text));
         }

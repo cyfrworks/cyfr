@@ -9,17 +9,16 @@
 pub mod authority;
 pub mod envelope;
 pub mod host_api;
+pub mod identity;
 pub mod instance;
 pub mod pool;
+pub mod stream;
 pub mod worker;
 
 #[cfg(test)]
 mod tests {
     use super::host_api::{CALL, FRAME_LABEL, Half};
-    use super::worker::{
-        ASSIGN, ATTEMPT_CALL, ATTEMPT_KEYS, ATTEMPT_SEAL, DISPATCH, DISPATCH_SEAL, LABEL, REPORT,
-        REQUEST,
-    };
+    use super::worker::{ASSIGN, ATTEMPT_CALL, ATTEMPT_KEYS, ATTEMPT_SEAL, DISPATCH_SEAL, LABEL};
     use crate::mac::{Envelope, Field, derive};
     use crate::secret::Secret;
 
@@ -39,14 +38,7 @@ mod tests {
     /// each is still its own key.
     #[test]
     fn every_key_has_a_label_of_its_own() {
-        let labels = [
-            LABEL,
-            ASSIGN,
-            DISPATCH,
-            DISPATCH_SEAL,
-            ATTEMPT_CALL,
-            ATTEMPT_SEAL,
-        ];
+        let labels = [LABEL, ASSIGN, DISPATCH_SEAL, ATTEMPT_CALL, ATTEMPT_SEAL];
         let parent = Secret::new([7; 32]);
         let key = |label| derive(&parent, label, &[Field::Text("same")]).ok().unwrap();
         for (at, one) in labels.into_iter().enumerate() {
@@ -67,13 +59,11 @@ mod tests {
             Half::Body.label(),
             Half::Answer.label(),
         ];
-        let mut domains = [REQUEST, REPORT, CALL].map(|it| signed(&it)).to_vec();
+        let mut domains = vec![signed(&CALL)];
         domains.extend(sealed.map(|label| format!("{label}\n")));
         none_begins_another(&domains);
-        for envelope in [REQUEST, REPORT, CALL] {
-            let nothing = envelope.canonical(&[], "").unwrap();
-            assert!(nothing.starts_with(&signed(&envelope)), "{nothing:?}");
-        }
+        let nothing = CALL.canonical(&[], "").unwrap();
+        assert!(nothing.starts_with(&signed(&CALL)), "{nothing:?}");
         // A document that is signed whole names its protocol as a member,
         // closed by a quote.
         let protocols = [

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! WorkerAPI: what a home asks of its worker service, and the keys and
-//! assignments it starts a run with.
+//! WorkerAPI: what a home asks of its worker service over its stream
+//! (`stream`), and the keys and assignments it starts a run with.
 //!
 //! Every key comes from one root the home holds. A worker service holds its
 //! worker key alone, and a runner its attempt's two, so neither signs what
@@ -17,15 +17,13 @@ use crate::jcs;
 use crate::json::{self, Members, Value, object};
 use crate::locus::envelope::{self, Answer, Retry};
 use crate::locus::pool::Held;
-use crate::mac::{self, Envelope, Field, FieldType, InvalidField, Key, is_value};
+use crate::mac::{self, Field, InvalidField, Key, is_value};
 use crate::seal::{self, IV_BYTES, Unsealable};
 use crate::secret::{Secret, eq_ct};
 
 pub(super) const LABEL: &str = "cyfr-locus/v1/runtime";
 pub(super) const ASSIGN: &str = "cyfr-locus/v1/runtime/assign";
-pub(super) const DISPATCH: &str = "cyfr-locus/v1/runtime/dispatch";
 pub(super) const DISPATCH_SEAL: &str = "cyfr-locus/v1/runtime/dseal";
-const POOL: &str = "cyfr-locus/v1/runtime/pool";
 pub(super) const ATTEMPT_CALL: &str = "cyfr-locus/v1/runtime/call";
 pub(super) const ATTEMPT_SEAL: &str = "cyfr-locus/v1/runtime/seal";
 pub(super) const ATTEMPT_KEYS: &str = "cyfr-locus/v1/runtime/attempt-keys";
@@ -116,19 +114,18 @@ impl Root {
 pub struct WorkerKey(Key);
 
 impl WorkerKey {
-    /// Signs requests to the service, and its reports.
-    pub fn dispatch(&self) -> Key {
-        mac::derive(&self.0, DISPATCH, &[]).expect("a label alone derives a key")
+    /// The key a Locus was given.
+    pub fn given(key: Key) -> Self {
+        Self(key)
+    }
+
+    pub(super) const fn held(&self) -> &Key {
+        &self.0
     }
 
     /// Seals the keys of an attempt started on the service.
     pub fn dispatch_seal(&self) -> Key {
         mac::derive(&self.0, DISPATCH_SEAL, &[]).expect("a label alone derives a key")
-    }
-
-    /// Signs requests for the service's report of the memory it counted.
-    pub fn pool(&self) -> Key {
-        mac::derive(&self.0, POOL, &[]).expect("a label alone derives a key")
     }
 }
 
@@ -190,14 +187,6 @@ impl Callback {
         }
     }
 
-    pub const fn route(self) -> &'static str {
-        match self {
-            Self::Start => "/worker/v1/start",
-            Self::Status => "/worker/v1/status",
-            Self::Kill => "/worker/v1/kill",
-        }
-    }
-
     pub const fn retry(self) -> Retry {
         match self {
             Self::Start => Retry::Never,
@@ -210,93 +199,6 @@ impl Callback {
             Self::Start => 30_000,
             Self::Status | Self::Kill => 5_000,
         }
-    }
-}
-
-/// The header fields of a request to a worker service and of its reports.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Dispatch {
-    pub service: String,
-    /// The service's own start, which it gives anew each time.
-    pub boot: String,
-    pub ts: u64,
-    pub nonce: String,
-}
-
-const DISPATCH_FIELDS: [(&str, FieldType); 4] = [
-    ("service", FieldType::Text),
-    ("boot", FieldType::Text),
-    ("ts", FieldType::Integer),
-    ("nonce", FieldType::Text),
-];
-
-pub(super) const REQUEST: Envelope = Envelope {
-    label: LABEL,
-    kind: "request",
-    fields: &DISPATCH_FIELDS,
-};
-pub(super) const REPORT: Envelope = Envelope {
-    label: LABEL,
-    kind: "report",
-    fields: &DISPATCH_FIELDS,
-};
-
-/// Which way a header signed with a dispatch key goes. Neither verifies as
-/// the other.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DispatchKind {
-    /// The home's request to the service.
-    Request,
-    /// The service's report to the home.
-    Report,
-}
-
-impl DispatchKind {
-    const fn envelope(self) -> &'static Envelope {
-        match self {
-            Self::Request => &REQUEST,
-            Self::Report => &REPORT,
-        }
-    }
-}
-
-impl Dispatch {
-    fn fields(&self) -> [Field<'_>; 4] {
-        [
-            Field::Text(&self.service),
-            Field::Text(&self.boot),
-            Field::Integer(self.ts),
-            Field::Text(&self.nonce),
-        ]
-    }
-
-    /// The header over `body`.
-    pub fn sign(&self, kind: DispatchKind, key: &Key, body: &[u8]) -> Result<String, InvalidField> {
-        kind.envelope().sign(key, &self.fields(), body)
-    }
-
-    /// The fields a header names and the hash of the body it is for, its
-    /// MAC checked under the key `key_of` finds for its service.
-    pub fn verify(
-        kind: DispatchKind,
-        header: &str,
-        now: u64,
-        key_of: impl FnOnce(&str) -> Option<Key>,
-    ) -> Result<(Self, Digest), mac::Unverified> {
-        let envelope = kind.envelope();
-        let read = envelope.parse(header)?;
-        let dispatch = Self {
-            service: read.text(0)?.to_owned(),
-            boot: read.text(1)?.to_owned(),
-            ts: read.integer(2)?,
-            nonce: read.text(3)?.to_owned(),
-        };
-        if dispatch.ts.abs_diff(now) > mac::WINDOW_MS {
-            return Err(mac::Unverified::OutsideWindow);
-        }
-        let key = key_of(&dispatch.service).ok_or(mac::Unverified::BadMac)?;
-        envelope.verify(&key, &read, dispatch.ts, now)?;
-        Ok((dispatch, read.body()))
     }
 }
 
@@ -356,8 +258,7 @@ pub enum Dispatched {
 /// Why a worker service did not do what it was asked. It did nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refused {
-    /// By the name of the rule: the request's header does not verify, or
-    /// what it asks is malformed or not there.
+    /// By the name of the rule: what is asked is malformed or not there.
     Named(String),
     /// Its keeper starts no runner at all, and says why.
     Keeper(KeeperRefusal),
@@ -366,13 +267,13 @@ pub enum Refused {
     NoMemory(Held),
 }
 
-/// Reads the answer of a start or a kill at its HTTP status. A 503 refuses
+/// Reads the answer of a start or a kill at its status. A 503 refuses
 /// a start only when it says why: anything else in its place is a lost
 /// answer, a report of memory that does not read among them.
 pub fn read_dispatched(status: u16, body: &[u8]) -> Dispatched {
     match (status, envelope::read_answer(body)) {
         (200, Answer::Ok(Value::Bool(true))) => Dispatched::Done,
-        (200 | 401, Answer::Refused { error, .. }) => Dispatched::Refused(Refused::Named(error)),
+        (200, Answer::Refused { error, .. }) => Dispatched::Refused(Refused::Named(error)),
         (503, Answer::Refused { error, fields }) => {
             let refused = match error.as_str() {
                 "no_memory" if fields.len() == 1 => fields
@@ -397,11 +298,11 @@ pub enum Reported {
     Lost,
 }
 
-/// Reads the answer of a status at its HTTP status.
+/// Reads the answer of a status at its status.
 pub fn read_reported(status: u16, body: &[u8]) -> Reported {
     match (status, envelope::read_answer(body)) {
         (200, Answer::Ok(value)) => Status::read(&value).map_or(Reported::Lost, Reported::Status),
-        (200 | 401, Answer::Refused { error, .. }) => Reported::Refused(error),
+        (200, Answer::Refused { error, .. }) => Reported::Refused(error),
         _ => Reported::Lost,
     }
 }
@@ -531,7 +432,6 @@ pub struct Assignment {
     pub boot: String,
     /// Which opening gave it out. That opening alone answers its calls.
     pub member: String,
-    pub host_url: Option<String>,
     pub issued_at: u64,
     pub claim_by: u64,
     pub parent_execution_id: Option<String>,
@@ -637,9 +537,6 @@ impl Assignment {
         put("timeout_ms", self.timeout_ms.into());
         put("deadline", self.deadline.into());
         put("lease_until", self.lease_until.into());
-        if let Some(url) = &self.host_url {
-            put("host_url", url.as_str().into());
-        }
         if let Some(parent) = &self.parent_execution_id {
             put("parent_execution_id", parent.as_str().into());
         }
@@ -676,12 +573,6 @@ impl Assignment {
             },
             boot: reader.need("boot", id)?,
             member: reader.need("member", id)?,
-            host_url: reader.may("host_url", |value| {
-                let text = value.as_text()?;
-                envelope::host_url(text)
-                    .filter(|base| base.len() == text.len())
-                    .map(str::to_owned)
-            })?,
             issued_at: reader.need("issued_at", Value::as_integer)?,
             claim_by: reader.need("claim_by", Value::as_integer)?,
             parent_execution_id: reader.may("parent_execution_id", id)?,
@@ -869,26 +760,8 @@ mod tests {
         }
     }
 
-    fn dispatch(value: &Json) -> Dispatch {
-        Dispatch {
-            service: text(&value["service"]).into(),
-            boot: text(&value["boot"]).into(),
-            ts: integer(&value["ts"]),
-            nonce: text(&value["nonce"]).into(),
-        }
-    }
-
     fn root(vectors: &Vectors) -> Root {
         Root::new(key(vectors.section("root_hex")))
-    }
-
-    #[test]
-    fn the_key_of_a_service_s_report_is_locus_pool_json_s() {
-        let wire = vectors("locus_pool").section("wire");
-        let held: [u8; 32] = unhex(&wire["key_hex"]).try_into().unwrap();
-        let pool = WorkerKey(Secret::new(held)).pool();
-        let expected = unhex(&wire["services"]["runtime"]["pool_key_hex"]);
-        assert_eq!(pool.expose_secret().as_slice(), expected);
     }
 
     #[test]
@@ -902,11 +775,8 @@ mod tests {
                 "boot",
                 "member",
                 "attempt",
-                "host_url",
                 "assignment",
                 "assignment_reads",
-                "request",
-                "report",
                 "call",
                 "sealed_call",
                 "sealed_attempt_keys",
@@ -932,7 +802,6 @@ mod tests {
             .unwrap();
         assert_eq!(shown(&root.assign_key()), text(&keys["assign_hex"]));
         assert_eq!(shown(&worker.0), text(&keys["worker_hex"]));
-        assert_eq!(shown(&worker.dispatch()), text(&keys["dispatch_hex"]));
         assert_eq!(
             shown(&worker.dispatch_seal()),
             text(&keys["dispatch_seal_hex"])
@@ -963,10 +832,6 @@ mod tests {
         let assignment = Assignment::verify(&token, &assign, now).unwrap();
         assert_eq!(assignment.sign(&assign), Ok(token.clone()));
         assert_eq!(assignment.member, text(vectors.section("member")));
-        assert_eq!(
-            assignment.host_url.as_deref(),
-            Some(text(vectors.section("host_url")))
-        );
         assert_eq!(
             jcs::canonical(&assignment.to_json()).unwrap(),
             text(&case["payload"])
@@ -1038,107 +903,33 @@ mod tests {
     }
 
     #[test]
-    fn worker_auth_dispatch_headers() {
-        let vectors = vectors("worker_auth");
-        let root = root(&vectors);
-        let key_of = |service: &str| Some(root.worker_key(service).ok()?.dispatch());
-        for (kind, section) in [
-            (DispatchKind::Request, "request"),
-            (DispatchKind::Report, "report"),
-        ] {
-            let case = vectors.section(section);
-            let fields = Dispatch {
-                service: text(vectors.section("service")).into(),
-                boot: text(vectors.section("boot")).into(),
-                ts: integer(&case["ts"]),
-                nonce: text(&case["nonce"]).into(),
-            };
-            let body = text(&case["body"]).as_bytes();
-            let key = key_of(&fields.service).unwrap();
-            assert_eq!(
-                fields.sign(kind, &key, body).as_deref(),
-                Ok(text(&case["header"]))
-            );
-            let canonical = kind
-                .envelope()
-                .canonical(&fields.fields(), &Digest::of(body).hex());
-            assert_eq!(canonical.as_deref(), Ok(text(&case["canonical"])));
-
-            let mut held = 0;
-            let headers = vectors.section("headers");
-            let cases = [
-                &headers["accepted"],
-                &headers["refused"],
-                vectors.section("verify"),
-            ];
-            for case in cases
-                .into_iter()
-                .flat_map(|cases| cases.as_array().unwrap())
-            {
-                if case["kind"] != section {
-                    continue;
-                }
-                held += 1;
-                let read =
-                    Dispatch::verify(kind, text(&case["header"]), integer(&case["now"]), key_of);
-                match case.get("error").and_then(Json::as_str) {
-                    Some(error) => assert_eq!(read.map_err(named), Err(error), "{}", case["why"]),
-                    None => {
-                        let (read, body) =
-                            read.unwrap_or_else(|why| panic!("{}: {why:?}", case["why"]));
-                        assert_eq!(read, dispatch(&case["fields"]), "{}", case["why"]);
-                        assert_eq!(body.hex(), text(&case["body_hash"]), "{}", case["why"]);
-                    }
-                }
-            }
-            assert!(held > 30, "{held} {section} headers");
-        }
-    }
-
-    fn named(why: mac::Unverified) -> &'static str {
-        why.name()
-    }
-
-    #[test]
     fn worker_api() {
         let vectors = vectors("worker_api");
         vectors.assert_sections(
             &[
                 "version",
-                "routes",
                 "retries",
                 "timeouts_ms",
                 "requests",
                 "status",
                 "max_body_bytes",
-                "window_ms",
                 "request_bodies",
                 "answers",
                 "answer_writes",
-                "base_urls",
-                "host_urls",
             ],
-            // A worker service's own side: how its listener answers, what a
-            // report of its runners holds and which nonces it remembers.
+            // A worker service's own side: how it takes a start, and what a
+            // report of its runners holds.
             &[
-                "listener",
                 "starts",
                 "max_report_attempts",
                 "keeper_refusals",
                 "report_refusals",
-                "nonces",
             ],
         );
         assert_eq!(vectors.section("version"), envelope::VERSION);
         assert_eq!(vectors.section("max_body_bytes"), envelope::MAX_BODY_BYTES);
-        assert_eq!(vectors.section("window_ms"), mac::WINDOW_MS);
-        assert_eq!(
-            vectors.section("routes").as_object().unwrap().len(),
-            Callback::ALL.len()
-        );
         for callback in Callback::ALL {
             let name = callback.name();
-            assert_eq!(vectors.section("routes")[name], callback.route());
             assert_eq!(vectors.section("timeouts_ms")[name], callback.timeout_ms());
             assert_eq!(vectors.section("retries")[name], callback.retry().name());
         }
@@ -1147,10 +938,6 @@ mod tests {
     #[test]
     fn worker_api_requests() {
         let auth = vectors("worker_auth");
-        let key = root(&auth)
-            .worker_key(text(auth.section("service")))
-            .unwrap()
-            .dispatch();
         for case in vectors("worker_api").cases("requests") {
             let sent: Json = serde_json::from_str(text(&case["body"])).unwrap();
             let args = &sent["args"];
@@ -1166,9 +953,6 @@ mod tests {
                 other => panic!("{other}"),
             };
             assert_eq!(body, text(&case["body"]));
-            let header =
-                dispatch(&case["fields"]).sign(DispatchKind::Request, &key, body.as_bytes());
-            assert_eq!(header.as_deref(), Ok(text(&case["header"])));
 
             let answer = text(&case["answer"]).as_bytes();
             let refusals = case["refusals"].as_array().unwrap().iter().map(|refusal| {
@@ -1180,14 +964,7 @@ mod tests {
                     panic!("a status is answered")
                 };
                 assert_eq!(status.service, text(auth.section("service")));
-                let read: Vec<_> = refusals
-                    .map(|(status, answer)| read_reported(status, answer))
-                    .collect();
-                let refused = |name: &str| Reported::Refused(name.into());
-                assert_eq!(
-                    read,
-                    ["bad_mac", "unknown_version", "replayed"].map(refused)
-                );
+                assert_eq!(refusals.count(), 0);
                 continue;
             }
             assert_eq!(read_dispatched(200, answer), Dispatched::Done);
@@ -1196,9 +973,7 @@ mod tests {
                 .collect();
             let refused = |name: &str| Dispatched::Refused(Refused::Named(name.into()));
             let expected = if case["callback"] == "kill" {
-                ["not_found", "bad_mac", "unknown_version", "replayed"]
-                    .map(refused)
-                    .to_vec()
+                vec![refused("not_found")]
             } else {
                 vec![
                     refused("malformed"),
@@ -1220,9 +995,6 @@ mod tests {
                     // A sentence beside the report, and nothing at all.
                     Dispatched::Lost,
                     Dispatched::Lost,
-                    refused("bad_mac"),
-                    refused("unknown_version"),
-                    refused("replayed"),
                 ]
             };
             assert_eq!(read, expected);
