@@ -21,7 +21,7 @@ use super::*;
 /// Something an app may ask for, that nobody signs for.
 pub(super) struct Pin;
 /// Something an app may ask for, that its person signs for.
-struct HandOver;
+pub(super) struct HandOver;
 /// Something an app may ask for, that only takes authority away.
 struct Shed;
 /// Something an app may ask for, that the test's tincture does not declare.
@@ -254,7 +254,7 @@ pub(super) fn apps_of(gate: impl FnOnce(Parts) -> Sanctum) -> Apps {
     Apps { home, owner, tasks }
 }
 
-fn apps() -> Apps {
+pub(super) fn apps() -> Apps {
     apps_of(|parts| LiveGate.sanctum(parts))
 }
 
@@ -340,7 +340,7 @@ impl Apps {
     }
 
     /// A frame of the caller's own tincture.
-    async fn own(&self, caller: &Caller) -> FrameId {
+    pub(super) async fn own(&self, caller: &Caller) -> FrameId {
         self.showing(caller, manifest()).await
     }
 

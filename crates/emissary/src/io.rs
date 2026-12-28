@@ -158,10 +158,12 @@ fn lock(slot: &Slot) -> MutexGuard<'_, Option<Incoming>> {
     slot.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The body of a request as it comes. What nobody read of it, for a request
-/// that was answered by its head, is not lost with it: it is in `Left`.
+/// The body of a request as it comes. One that nobody began to read, of a
+/// request that was answered by its head, is not lost with it: it is in
+/// `Left`. Whoever began to read one and gave it up has waited for it already.
 pub(crate) struct Arriving {
     body: Option<Incoming>,
+    is_begun: bool,
     left: Slot,
 }
 
@@ -173,6 +175,7 @@ impl Body for Arriving {
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, hyper::Error>>> {
+        self.is_begun = true;
         match &mut self.body {
             Some(body) => Pin::new(body).poll_frame(cx),
             None => Poll::Ready(None),
@@ -192,7 +195,8 @@ impl Body for Arriving {
 
 impl Drop for Arriving {
     fn drop(&mut self) {
-        *lock(&self.left) = self.body.take().filter(|body| !body.is_end_stream());
+        let unread = self.body.take().filter(|_| !self.is_begun);
+        *lock(&self.left) = unread.filter(|body| !body.is_end_stream());
     }
 }
 
@@ -205,6 +209,7 @@ pub(crate) fn arriving(request: Request<Incoming>) -> (Request<Arriving>, Left) 
     let of = left.clone();
     let request = request.map(|body| Arriving {
         body: Some(body),
+        is_begun: false,
         left: of,
     });
     (request, Left(left))

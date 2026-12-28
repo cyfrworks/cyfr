@@ -217,9 +217,21 @@ async fn narrowed(
     Ok(Some(Held { binding, envelope }))
 }
 
-/// What a call of `decl` names by the id of a credential, each called as its
-/// person calls it: by the name this very call gives it, or the one it has in
-/// `athanor`'s vault.
+/// The arguments that are a credential's id, of each operation that shows its
+/// person one before they answer. Whatever else reads like an id is what it
+/// says, and no credential.
+const CREDENTIALS: [(&str, &[&str]); 6] = [
+    ("channel.pair", &["bot", "opened_with", "signed_with"]),
+    ("vault.authorize", &["entry"]),
+    ("vault.put", &["entry"]),
+    ("vault.revoke", &["entry"]),
+    ("vault.update", &["entry"]),
+    ("webhook.create", &["signed_with"]),
+];
+
+/// The credentials a call of `decl` names, each called as its person calls it:
+/// by the name this very call gives it, or the one it has in `athanor`'s
+/// vault.
 pub(crate) fn called(
     rows: &Rows<'_, '_>,
     athanor: AthanorId,
@@ -228,8 +240,11 @@ pub(crate) fn called(
 ) -> Kept<Called> {
     let text = |arg: &str| asked.get(arg).and_then(json::Value::as_text);
     let on = decl.resource.as_ref().map(|of| of.arg);
+    let of = CREDENTIALS
+        .iter()
+        .find(|(name, _)| *name == decl.name.as_str());
     let mut called = Called::new();
-    for arg in decl.labels.iter().map(|(arg, _)| *arg).chain(on) {
+    for &arg in of.into_iter().flat_map(|(_, args)| *args) {
         let Some(id) = text(arg).and_then(|id| EntryId::parse(id).ok()) else {
             continue;
         };
@@ -510,6 +525,8 @@ fn prefer(rows: &RowsMut<'_, '_>, row: &EntryRow) -> Result<(), Refusal> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use prima::dest::{HostPattern, Method, Scheme};
 
     use super::*;
@@ -563,5 +580,36 @@ mod tests {
         assert_eq!(pages, [32, 32, 1]);
         let all: Vec<_> = (1..=65).map(|n| row(n, EntryState::Live).id).collect();
         assert_eq!(seen, all);
+    }
+
+    /// Every argument that the catalog types as a credential's id is among
+    /// `CREDENTIALS`, and nothing else is: its examples have one there. A list
+    /// is a read, which asks its person nothing.
+    #[test]
+    fn an_argument_is_a_credentials_where_the_catalog_types_it_so() {
+        let folder = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../contracts/generated/conformance"
+        );
+        let mut typed = BTreeSet::new();
+        for file in std::fs::read_dir(folder).unwrap() {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            let family: serde_json::Value = serde_json::from_str(&text).unwrap();
+            for (name, operation) in family["operations"].as_object().unwrap() {
+                let calls = operation["calls"].as_array().unwrap().iter();
+                let args = calls.filter_map(|call| call["args"].as_object()).flatten();
+                let ids = args.filter(|(_, value)| {
+                    let text = value.as_str();
+                    text.is_some_and(|text| EntryId::parse(text).is_ok())
+                });
+                typed.extend(ids.map(|(arg, _)| (name.clone(), arg.clone())));
+            }
+        }
+        typed.retain(|(name, _)| name != VaultList::NAME.as_str());
+        let named = CREDENTIALS.iter().flat_map(|(name, args)| {
+            let args = args.iter();
+            args.map(|arg| ((*name).to_owned(), (*arg).to_owned()))
+        });
+        assert_eq!(typed, named.collect());
     }
 }

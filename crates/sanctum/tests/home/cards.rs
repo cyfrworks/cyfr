@@ -15,6 +15,7 @@ use sanctum::testing::{
     gives_more, lets, lets_in, makes, neighbour, renews, revokes,
 };
 
+use super::frames::{ARGS, HandOver, Pin, apps};
 use super::*;
 
 const OTHER: &str = "ent_01a09fee-045b-770b-b745-a62792bb8797";
@@ -719,6 +720,41 @@ async fn what_a_card_is_about_is_told_to_the_chat_it_was_asked_from_alone() {
         (0, &[Verdict::Cancel][..])
     );
     assert!(!written_of(&shown).contains(PRIVATE));
+}
+
+/// What a page asks for is asked for in CYFR. A chat is told that it waits, and
+/// neither which app asks nor for what: not while it waits, and not once it was
+/// answered.
+#[tokio::test]
+async fn what_a_page_asks_for_is_told_to_no_chat() {
+    let apps = apps();
+    let home = &apps.home;
+    let me = home.alice().await;
+    let (_, token) = home.connects_chat(&me, "WeChat").await;
+    let chat = home.by_token(&token).await.unwrap();
+    let frame = apps.own(&me).await;
+    let of = |card: &Card| (card.app.clone(), card.operation.clone());
+    for (name, no) in [(Pin::NAME, "deny"), (HandOver::NAME, "cancel")] {
+        let card = apps.asks(&me, frame, name.clone(), ARGS).await.unwrap();
+        let hers = home.card(&me, card).await;
+        let named = (Some(TINCTURE.to_owned()), Some(name.to_string()));
+        assert_eq!(of(&hers), named);
+
+        let shown = home.card(&chat, card).await;
+        assert_eq!((shown.card, &shown.title), (card, &hers.title));
+        assert_eq!(shown.link, Some(format!("{ORIGIN}/#{card}")));
+        assert!(shown.facts.is_empty() && shown.signing.is_none());
+        assert_eq!((of(&shown), shown.payload), ((None, None), None), "{name}");
+        answer(home.says(&chat, card, no).await);
+        let mut changes = home.cards_after(&chat, Some(0)).await;
+        while let Some(Some(event)) = ready(changes.next()) {
+            assert_eq!(of(&event.data), (None, None), "{name}");
+            let text = written_of(&event.data);
+            for hidden in [TINCTURE, name.as_str(), "caf"] {
+                assert!(!text.contains(hidden), "{hidden}: {text}");
+            }
+        }
+    }
 }
 
 /// All that is said of `card` where it is shown.

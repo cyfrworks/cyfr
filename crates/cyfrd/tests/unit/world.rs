@@ -102,7 +102,7 @@ async fn directory(accounts: &[&Account]) -> PinnedDirectory {
             let from = after.parse::<i64>().unwrap() + 1;
             let sanctum::Logged::Page(page) = logs.log(account, from.unsigned_abs()).await.unwrap()
             else {
-                panic!("account directory returned no page for {account}");
+                panic!("account directory returned no page");
             };
             let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", page.len());
             let _ = stream.write_all(&[head.as_bytes(), &page].concat()).await;

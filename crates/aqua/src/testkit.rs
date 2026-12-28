@@ -13,8 +13,8 @@ use arca::{
 use prima::canvas::Pointing;
 use prima::task::BoxFuture;
 use prima::{
-    CardId, MessageId, PersonId, Refusal, ScopeId, ScopeSet, Seq, ThreadCardId, ThreadId,
-    ThreadRef, TurnId,
+    CardId, MessageId, PersonId, Refusal, ScopeId, ScopeSet, Seq, StandingId, ThreadCardId,
+    ThreadId, ThreadRef, TurnId,
 };
 use sanctum::testing::{Listed, numbered};
 use sanctum::{Admitted, CallKey, Event, Grant, Repeat, Sanctum, Source};
@@ -119,7 +119,7 @@ pub type PutCard = (ThreadCardId, String, u64);
 pub fn put_cards(
     rows: &impl arca::ScopedTx,
     thread: ThreadRef,
-    by: (PersonId, TurnId),
+    by: (PersonId, TurnId, Option<StandingId>),
     args: &str,
     read: &ScopeSet,
 ) -> Result<Result<Vec<PutCard>, String>, Refusal> {

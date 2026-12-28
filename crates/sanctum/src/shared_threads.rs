@@ -12,9 +12,10 @@
 use std::sync::Arc;
 
 use arca::{Access, AthanorGrant, Head, ReadTx, SeatCheck, StandingRev, Tx, WriteTx};
-use prima::{AthanorId, Class, PersonId, Reason, Refusal, Revision, SharedThreadId};
+use prima::{
+    AthanorId, Class, Operation, PersonId, Reason, Refusal, Revision, SharedThreadId, ThreadRef,
+};
 
-use crate::Core;
 use crate::entropy;
 use crate::events::{self, SeatChanged};
 use crate::frames::{self, FRAMES};
@@ -25,6 +26,7 @@ use crate::reactions::Left;
 use crate::rows::{Kept, SeatRow, SharedThreadRow, ThreadKind, ThreadState};
 use crate::settings::Settings;
 use crate::tables::{Rows, RowsMut, paired};
+use crate::{Admitted, Core};
 
 /// Rises whenever a shared thread, or how someone sits in one, changes.
 pub const SHARED_THREADS: Head = Head::new("sanctum.shared_thread.changed");
@@ -54,6 +56,11 @@ const CHANGED: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("seats_changed"),
     "Who sits in this thread changed. Look at it again.",
+);
+const NOT_LISTENING: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("aqua_not_listening"),
+    "Your person does not have you listen in that thread. They may ask you about it beside it.",
 );
 const ERASING: Refusal = Refusal::new(
     Class::Unavailable,
@@ -240,6 +247,26 @@ impl SharedThreads {
         seat: &SeatCheck<'x>,
     ) -> Result<bool, Refusal> {
         Ok(self.sitting(tx, seat)?.aqua_listens)
+    }
+
+    /// Fails for a turn that reads what is in the thread of `seat` where its
+    /// person does not have their Aqua listen there. One they asked beside the
+    /// thread was asked about it, and a person who reads it themselves is no
+    /// Aqua.
+    pub fn hears<'x, O: Operation>(
+        &self,
+        tx: &impl Tx<'x>,
+        call: &Admitted<O>,
+        seat: &SeatCheck<'x>,
+    ) -> Result<(), Refusal> {
+        let there = ThreadRef::Shared(seat.thread());
+        match call.place(tx)? {
+            Some(place) if !place.is_of(there) => {
+                let listens = self.aqua_listens(tx, seat)?;
+                listens.then_some(()).ok_or(NOT_LISTENING)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// What `person`, who sits in `thread`, knows it by: its title, or of two

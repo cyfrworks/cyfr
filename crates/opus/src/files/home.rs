@@ -16,13 +16,13 @@ use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
 use prima::{
     AthanorId, CardId, Catalog, Class, GateRejection, Generation, OfferId, PersonId, Reason,
-    Refusal, ScopeId, ScopeSet, Seq, SharedThreadId, TurnId,
+    Refusal, ScopeId, ScopeSet, Seq, SharedThreadId, ThreadId, TurnId,
 };
 use sanctum::ops::system::{self, Verdict};
 use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle, SystemSettleArgs};
 use sanctum::testing::{self, AllowGate, LiveGate, Parts, Rights, athanor_of, by_device, people};
 use sanctum::{
-    Admitted, Caller, Execution, ExecutionFences, RawCall, RawSubject, Sanctum, TurnClaim,
+    Admitted, Caller, Execution, ExecutionFences, Place, RawCall, RawSubject, Sanctum, TurnClaim,
 };
 use serde_json::json;
 use serde_json::value::to_raw_value;
@@ -60,6 +60,14 @@ impl ExecutionFences for Fences {
             Execution::Run { run, attempt } => crate::ports::Fences.read_scopes(rows, run, attempt),
             Execution::Turn { .. } => self.0.read_scopes(rows, execution),
         }
+    }
+
+    fn place(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<Place>, Refusal> {
+        self.0.place(rows, execution)
     }
 }
 
@@ -237,8 +245,16 @@ impl Home {
 
     /// A step of a turn of `person`'s, which is open.
     pub(crate) fn turn(&self, person: PersonId) -> Caller {
+        self.turn_beside(person, None)
+    }
+
+    /// The same of one they asked beside the shared thread `beside`.
+    pub(super) fn turn_beside(&self, person: PersonId, beside: Option<SharedThreadId>) -> Caller {
         let (turn, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
-        self.turns.open(person, Execution::Turn { turn, fence });
+        let step = Execution::Turn { turn, fence };
+        self.turns.open(person, step);
+        let place = Place::new(ThreadId::mint(1, [1; 10]), beside);
+        self.turns.acts_at(person, step, place);
         Caller::Turn(TurnClaim::new(turn, fence, person, None))
     }
 

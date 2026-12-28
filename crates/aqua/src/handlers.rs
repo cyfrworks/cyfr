@@ -6,14 +6,12 @@
 use std::sync::Arc;
 
 use aqua_core::{Asks, MAX_RESULT_BYTES, Mark, NewMessage, links};
-use arca::{Lane, ScopedRead, SeatCheck, StoreError, Tx as _, WriteTx};
+use arca::{Lane, ScopedRead, StoreError, Tx as _, WriteTx};
 use prima::json::Document;
 use prima::op::Projected;
 use prima::task::BoxFuture;
 use prima::{Actor, Class, FrameId, Reason, Refusal, ScopeId, ScopeSet, Seq, ThreadRef};
-use sanctum::{
-    Admitted, CallKey, Event, Execution, FrameBinding, Grant, Repeat, Sanctum, Session, Source,
-};
+use sanctum::{Admitted, CallKey, Event, Execution, FrameBinding, Grant, Repeat, Session, Source};
 
 use crate::cards::{Acted, Cards, NO_CARD, Reach};
 use crate::crew::Crew;
@@ -66,11 +64,6 @@ const NO_FRAME: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("frame_not_found"),
     "There is no such frame.",
-);
-const NOT_LISTENING: Refusal = Refusal::new(
-    Class::Forbidden,
-    Reason::new("aqua_not_listening"),
-    "Your person does not have you listen in that thread. They may ask you about it beside it.",
 );
 const NO_THREAD_NAMED: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -672,25 +665,6 @@ fn draws(
     if is_its { Ok(()) } else { Err(NO_FRAME) }
 }
 
-/// Fails for a turn that reads what is in the shared thread of `seat` where its
-/// person does not have their Aqua listen there. One they asked beside the
-/// thread was asked about it, and a person who reads it themselves is no Aqua.
-fn hears<'x, O: prima::Operation>(
-    sanctum: &Sanctum,
-    tx: &impl arca::Tx<'x>,
-    call: &Admitted<O>,
-    seat: &SeatCheck<'x>,
-) -> Result<(), Refusal> {
-    let there = ThreadRef::Shared(seat.thread());
-    match call.place(tx)? {
-        Some(place) if !place.is_of(there) => {
-            let listens = sanctum.shared_threads().aqua_listens(tx, seat)?;
-            listens.then_some(()).ok_or(NOT_LISTENING)
-        }
-        _ => Ok(()),
-    }
-}
-
 impl CardHandlers for Aqua {
     fn act(&self, call: Admitted<CardAct>) -> BoxFuture<'_, Result<CardActAnswer, Refusal>> {
         let engine = self.engine.clone();
@@ -753,7 +727,7 @@ impl CardHandlers for Aqua {
             let (scope, (cards, read)) = match args.thread {
                 Some(at @ ThreadRef::Shared(thread)) => {
                     let seat = call.seat(tx, thread)?;
-                    hears(&sanctum, tx, &call, &seat)?;
+                    sanctum.shared_threads().hears(tx, &call, &seat)?;
                     let rows = tx.shared(&seat);
                     (rows.scope(), list_cards(&rows, at, args)?)
                 }

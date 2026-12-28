@@ -665,10 +665,10 @@ pub(crate) fn item(
     let of_line = row.line.as_deref().filter(|_| row.kind == CardKind::Line);
     // A frame's request names its app and what it asks for, and says what
     // it would send for as long as it waits to be allowed.
-    let asked = frame_requests::Kept::of(row)?;
+    let asked = frame_requests::Kept::of(row)?.filter(|_| surface.is_told(row));
     let (mut app, mut operation) = (None, None);
     if let Some(asked) = asked {
-        if waiting && row.kind == CardKind::FrameRequest && surface.is_told(row) {
+        if waiting && row.kind == CardKind::FrameRequest {
             payload = Some(asked.args.get().to_owned());
         }
         (app, operation) = (Some(asked.app.to_string()), Some(asked.operation));

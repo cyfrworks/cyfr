@@ -70,13 +70,19 @@ arca::statements! { AquaTables;
         WHERE m.thread_id = :thread ORDER BY m.seq DESC LIMIT :limit";
     MESSAGES_AFTER = query "SELECT m.* FROM own_aqua_messages m
         WHERE m.thread_id = :thread AND m.seq > :after ORDER BY m.seq LIMIT :limit";
-    // What was said by `:standing`, and what the turns it began said. One of
-    // which no row says what began it is no standing's.
+    // What was said by `:standing`, and what the turns it began said.
     MESSAGES_OF = query "SELECT m.* FROM own_aqua_messages m
-        LEFT JOIN own_aqua_turns t ON t.turn_id = m.turn_id
-        WHERE m.thread_id = :thread AND m.seq > :after
-            AND coalesce(t.standing_id, m.standing_id) = :standing
+        WHERE m.thread_id = :thread AND m.seq > :after AND m.standing_id = :standing
         ORDER BY m.seq LIMIT :limit";
+    // What was said to its person's Aqua after `:answered`, and no turn began
+    // for, the oldest first.
+    UNANSWERED = query "SELECT m.* FROM own_aqua_messages m
+        WHERE m.thread_id = :thread AND m.seq > :answered AND m.author != 'aqua'
+        ORDER BY m.seq LIMIT :limit";
+    // All else that was said there, the newest first.
+    ANSWERED = query "SELECT m.* FROM own_aqua_messages m
+        WHERE m.thread_id = :thread AND (m.seq <= :answered OR m.author = 'aqua')
+        ORDER BY m.seq DESC LIMIT :limit";
 
     ADD_ATTACHMENT = insert aqua_attachments (
         message_id, place, name, media_type, size, digest, holder
@@ -208,25 +214,26 @@ arca::statements! { AquaTables;
         where "number = :number AND gone = 0";
 
     ADD_CARD = insert aqua_cards (
-        card_id, thread_id, number, seq, person_id, turn_id, kind, title, text, mark, asks,
-        choices, inside, follows, params, picked, words, answered_at, dismissed_at, closed_at,
-        revision, source_scopes, made_at, changed_at
+        card_id, thread_id, number, seq, person_id, turn_id, standing_id, kind, title, text,
+        mark, asks, choices, inside, follows, params, picked, words, answered_at, dismissed_at,
+        closed_at, revision, source_scopes, made_at, changed_at
     );
     SAVE_CARD = update aqua_cards
         set "kind = :kind, title = :title, text = :text, mark = :mark, asks = :asks,
             choices = :choices, inside = :inside, follows = :follows, params = :params,
             picked = :picked, words = :words, answered_at = :answered_at,
             dismissed_at = :dismissed_at, closed_at = :closed_at, revision = :revision,
-            source_scopes = :source_scopes, changed_at = :changed_at"
+            source_scopes = :source_scopes, standing_id = :standing_id,
+            changed_at = :changed_at"
         where "card_id = :card";
     CARD = query "SELECT c.* FROM own_aqua_cards c WHERE c.card_id = :card";
     LAST_CARD = query "SELECT c.* FROM own_aqua_cards c
         WHERE c.thread_id = :thread ORDER BY c.seq DESC LIMIT 1";
     CARDS_AFTER = query "SELECT c.* FROM own_aqua_cards c
         WHERE c.thread_id = :thread AND c.seq > :after ORDER BY c.seq LIMIT :limit";
+    // Those nothing but `:standing` has put or changed.
     CARDS_BY = query "SELECT c.* FROM own_aqua_cards c
-        CROSS JOIN own_aqua_turns t ON t.turn_id = c.turn_id
-        WHERE c.thread_id = :thread AND c.seq > :after AND t.standing_id = :standing
+        WHERE c.thread_id = :thread AND c.seq > :after AND c.standing_id = :standing
         ORDER BY c.seq LIMIT :limit";
     CARDS_OF = query "SELECT c.card_id, c.thread_id, c.number, NULL AS day, c.kind, c.mark,
             c.asks, c.answered_at, c.dismissed_at, c.closed_at, c.inside, c.changed_at,
@@ -375,6 +382,8 @@ pub(crate) struct MessageRow {
     pub(crate) seq: Seq,
     pub(crate) id: MessageId,
     pub(crate) person: PersonId,
+    /// What said it for them when they were not there, or, for Aqua's, what
+    /// began the turn it was said in so.
     pub(crate) standing: Option<StandingId>,
     pub(crate) author: Author,
     pub(crate) body: String,
@@ -674,6 +683,9 @@ pub(crate) struct CardRow {
     /// Whose Aqua put it there, in which of its turns.
     pub(crate) person: PersonId,
     pub(crate) turn: TurnId,
+    /// What began every turn that put it or changed it, where that was one
+    /// and the same, and not its person in CYFR.
+    pub(crate) standing: Option<StandingId>,
     pub(crate) kind: String,
     pub(crate) title: String,
     pub(crate) text: String,
@@ -715,6 +727,7 @@ impl Record for CardRow {
             seq: Seq(number(row, "seq")?),
             person: parsed(row, "person_id")?,
             turn: parsed(row, "turn_id")?,
+            standing: unless_null(row, "standing_id", || parsed(row, "standing_id"))?,
             kind: row.text("kind")?.to_owned(),
             title: row.text("title")?.to_owned(),
             text: row.text("text")?.to_owned(),

@@ -839,14 +839,14 @@ impl Home {
         }
     }
 
-    /// What is decided of `line`, in a transaction of its own.
-    /// Asks about `line`, for the attempt or the step that asks it: its
-    /// owner holds that open from here on, as it does while one is at work.
     /// Whatever asks from here on was begun by `by`, or by nobody knows what.
     fn begins_by(&self, by: impl Into<Option<BegunBy>>) {
         *self.open.begun_by.lock().unwrap() = by.into();
     }
 
+    /// What is decided of `line`, in a transaction of its own.
+    /// Asks about `line`, for the attempt or the step that asks it: its
+    /// owner holds that open from here on, as it does while one is at work.
     async fn checks(&self, line: Line) -> Checked {
         let fence = line.fence.get();
         match line.by {

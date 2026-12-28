@@ -14,7 +14,7 @@ use arca::{ScopedRead, SharedTx};
 use prima::digest::Digest;
 use prima::{
     Class, Generation, MessageId, PersonId, Reason, Refusal, ScopeId, ScopeSet, SharedThreadId,
-    ThreadRef, TurnId,
+    StandingId, ThreadRef, TurnId,
 };
 use sanctum::Cleared;
 
@@ -35,6 +35,7 @@ pub struct OpenStep {
     pub(crate) fence: Generation,
     pub(crate) seq: u64,
     pub(crate) person: PersonId,
+    pub(crate) standing: Option<StandingId>,
     pub(crate) member: Option<String>,
     pub(crate) read: ScopeSet,
 }
@@ -79,6 +80,7 @@ impl Aloud {
         let by = By::Aqua {
             person: step.person,
             turn: step.turn,
+            standing: step.standing,
             member: step.member.as_deref(),
             read: &of_thread(thread),
         };
@@ -95,7 +97,7 @@ impl Aloud {
     ) -> Result<Put, Refusal> {
         let thread = clear.thread();
         Self::holds(tx, &clear, step, Self::put(thread, cards)?)?;
-        let by = (step.person, step.turn);
+        let by = (step.person, step.turn, step.standing);
         Cards::put(tx, ThreadRef::Shared(thread), by, cards, &of_thread(thread))
     }
 }

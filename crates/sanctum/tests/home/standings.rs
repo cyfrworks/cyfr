@@ -160,7 +160,7 @@ impl Home {
         )
     }
 
-    async fn creates(&self, caller: &Caller, raw: RawCall) -> Outcome {
+    pub(super) async fn creates(&self, caller: &Caller, raw: RawCall) -> Outcome {
         call!(self, caller, ChannelCreate, ChannelHandlers::create, raw)
     }
 

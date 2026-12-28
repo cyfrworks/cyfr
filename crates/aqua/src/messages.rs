@@ -100,10 +100,12 @@ pub struct Attaching {
 pub(crate) enum By<'a> {
     /// Whoever makes this call, and what they attach.
     Caller(&'a Admitted<MessageSend>, Option<SharedThreadId>),
-    /// Their Aqua, in a turn that drew on these.
+    /// Their Aqua, in a turn that `standing` began, or they themselves, and
+    /// that drew on these.
     Aqua {
         person: PersonId,
         turn: TurnId,
+        standing: Option<StandingId>,
         member: Option<&'a str>,
         read: &'a ScopeSet,
     },
@@ -162,7 +164,12 @@ pub(crate) fn add(
             let key = call.key().map(CallKey::key);
             (key, standing, surface, None, None, *beside)
         }
-        By::Aqua { turn, member, .. } => (None, None, "turn", Some(*turn), *member, None),
+        By::Aqua {
+            turn,
+            standing,
+            member,
+            ..
+        } => (None, *standing, "turn", Some(*turn), *member, None),
         By::Home {
             standing,
             surface,

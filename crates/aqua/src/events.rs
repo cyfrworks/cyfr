@@ -7,11 +7,12 @@
 //! A turn has one place, that of its last change: whoever comes back for
 //! what they missed is told where a turn is, and not where it was.
 //!
-//! A chat that reads a thread of its person's own is told what was said and
-//! done from that very chat, and what came of it. What its person asks their
-//! Aqua in CYFR, beside a shared thread or in another chat is answered there,
-//! and what a schedule has it say is said there: a chat's app reads all that
-//! is said to the chat, and an answer may repeat what it was asked.
+//! A chat that reads a thread, its person's own or a shared one, is told what
+//! was said and done from that very chat, and what came of it. What its person
+//! asks their Aqua in CYFR, beside a shared thread or in another chat is
+//! answered there, what a schedule has it say is said there, and what others
+//! say in a shared thread is said to who sits there: a chat's app reads all
+//! that is said to the chat, and an answer may repeat what it was asked.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -149,11 +150,12 @@ fn from_chat(
         ("standing", Value::Text(&chat)),
         ("limit", integer(PAGE)),
     ];
-    Ok((
-        rows.many(MESSAGES_OF, of)?,
-        rows.many(CHANGES_OF, of)?,
-        rows.many(CARDS_BY, of)?,
-    ))
+    let changed = match thread {
+        ThreadRef::Own(_) => rows.many(CHANGES_OF, of)?,
+        ThreadRef::Shared(_) => Vec::new(),
+    };
+    let placed = rows.many(CARDS_BY, of)?;
+    Ok((rows.many(MESSAGES_OF, of)?, changed, placed))
 }
 
 /// The next events of `grant`'s thread after `after`, in order.
@@ -164,10 +166,9 @@ fn page(
 ) -> Result<Vec<Event<ThreadEvent>>, Refusal> {
     let thread = grant.subject().thread;
     let id = thread.to_string();
-    let (said, changed, placed) = match (thread, grant.standing()) {
-        (ThreadRef::Own(_), Some(chat)) => from_chat(rows, thread, after, chat)?,
-        // What is said in a shared thread is said to everyone who sits there.
-        (ThreadRef::Own(_), None) | (ThreadRef::Shared(_), _) => whole(rows, thread, after)?,
+    let (said, changed, placed) = match grant.standing() {
+        Some(chat) => from_chat(rows, thread, after, chat)?,
+        None => whole(rows, thread, after)?,
     };
     let through = said.last().map_or(after, |message| message.seq);
     let within = [

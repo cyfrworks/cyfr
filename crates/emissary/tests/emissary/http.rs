@@ -563,6 +563,30 @@ async fn what_its_head_is_refused_for_is_answered_though_its_body_never_comes() 
     }
 }
 
+/// Whoever's body was begun and given up on was waited for as it was read, and
+/// is not waited for again. The clock stands still but for what is waited for.
+#[tokio::test]
+async fn a_body_that_was_given_up_on_is_not_waited_for_again() {
+    const CALL_BYTES: usize = 1024 * 1024;
+    let house = House::new();
+    let mut connection = house.connects(Ingress::Loopback);
+    let sends = Ask::verb("POST", "/api/v2/call/message.send")
+        .header("origin", ORIGIN)
+        .header("content-type", "application/json")
+        .header("transfer-encoding", "chunked");
+    let head = format!("{}\r\n{:x}\r\n", sends.head(), 2 * CALL_BYTES);
+    tokio::time::pause();
+    let began = tokio::time::Instant::now();
+    connection.write_all(head.as_bytes()).await.unwrap();
+    // As much as is too much, and never the rest.
+    let over = vec![b'x'; CALL_BYTES + 1];
+    connection.write_all(&over).await.unwrap();
+    let reply = Reply::next(&mut connection).await;
+    let why = refused("invalid_argument", "body_too_large");
+    assert_eq!((reply.status, reply.why()), (400, why));
+    assert_eq!(began.elapsed(), Duration::ZERO);
+}
+
 #[tokio::test]
 async fn a_path_that_is_none_and_a_verb_it_does_not_take_are_told_apart() {
     let house = House::new();

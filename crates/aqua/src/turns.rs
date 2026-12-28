@@ -35,11 +35,11 @@ use crate::hand::{Doing, Hand, Held};
 use crate::messages::{self, By};
 use crate::ops::crew::Brain as Thinks;
 use crate::tables::{
-    ADD_LIVE, ADD_SETTLED, ADD_STEP, ADD_TURN, Author, BEING_CALLED, DROP_ALL_SETTLED, DROP_LIVE,
-    DROP_SETTLED, EVENTS, LAST_STEP, LAST_TURN, LIVE_TURN, LIVE_TURNS, MESSAGES_AFTER, MessageRow,
-    NOTE_CARD, NOTE_PICTURE, NOTE_RUN, PENDING_STEPS, Pinned, SAVE_TURN, SET_LIVE, SETTLE_STEP,
-    SETTLED, SETTLED_TURN, STEP_OF_CARD, STEP_OF_RUN, STOPPED_TURN, SettledRow, StepRow, TURN,
-    ThreadKind, TurnRow, integer, json as written, maybe,
+    ADD_LIVE, ADD_SETTLED, ADD_STEP, ADD_TURN, ANSWERED, Author, BEING_CALLED, DROP_ALL_SETTLED,
+    DROP_LIVE, DROP_SETTLED, EVENTS, LAST_STEP, LAST_TURN, LIVE_TURN, LIVE_TURNS, MESSAGES_AFTER,
+    MessageRow, NOTE_CARD, NOTE_PICTURE, NOTE_RUN, PENDING_STEPS, Pinned, SAVE_TURN, SET_LIVE,
+    SETTLE_STEP, SETTLED, SETTLED_TURN, STEP_OF_CARD, STEP_OF_RUN, STOPPED_TURN, SettledRow,
+    StepRow, TURN, ThreadKind, TurnRow, UNANSWERED, integer, json as written, maybe,
 };
 use crate::threads::{self, Threads};
 
@@ -402,10 +402,12 @@ impl Turns<'_, '_, '_> {
     /// schedule that fires, a build that ends and a card that is pressed
     /// end no turn.
     ///
-    /// A turn answers what was said from one place. What was said since from
-    /// another, in CYFR and not in the chat that asked first, begins the turn
-    /// after it: each is answered where it was asked, and tells the other
-    /// nothing.
+    /// A turn answers what was said from one place, of one thing. What was said
+    /// since in CYFR and not in the chat that asked first, or beside a shared
+    /// thread and not of the day, begins the turn after it: each is answered
+    /// where it was asked, with what it was asked beside, and tells the other
+    /// nothing. More than a turn begins with is for the turn after it as well,
+    /// so that nobody's is left unread.
     ///
     /// What was said before its person stopped a turn begins none: they
     /// stopped what went on there. It is told to the turn that answers what
@@ -428,16 +430,22 @@ impl Turns<'_, '_, '_> {
         let stopped_at = stopped.and_then(|turn| turn.stopped_at);
         let answered = last.as_ref().map_or(Seq(0), |turn| turn.asked);
         let answered = answered.max(stopped_at.unwrap_or_default());
-        let mut said = messages::latest(self.rows, ThreadRef::Own(thread), HISTORY)?;
-        said.reverse();
-        let asks = |message: &MessageRow| message.author != Author::Aqua && message.seq > answered;
-        let (mut unanswered, before): (Vec<_>, Vec<_>) = said.into_iter().partition(asks);
-        let from = unanswered.first().map(|message| message.standing);
-        let elsewhere = |message: &MessageRow| Some(message.standing) != from;
-        if let Some(next) = unanswered.iter().position(elsewhere) {
-            unanswered.truncate(next);
-        }
-        let Some(question) = unanswered.pop() else {
+        let said = |statement, limit| -> Result<Vec<MessageRow>, Refusal> {
+            let of = [
+                ("thread", Value::Text(&of)),
+                ("answered", integer(answered.0)),
+                ("limit", integer(limit)),
+            ];
+            Ok(self.rows.many(statement, of)?)
+        };
+        let mut asks = said(UNANSWERED, HISTORY)?;
+        let from = |message: &MessageRow| (message.standing, message.beside);
+        let first = asks.first().map(from);
+        let elsewhere = asks.iter().position(|it| Some(from(it)) != first);
+        asks.truncate(elsewhere.unwrap_or(asks.len()));
+        let mut before = said(ANSWERED, HISTORY - asks.len() as u64)?;
+        before.reverse();
+        let Some(question) = asks.pop() else {
             return Ok(None);
         };
         let place = Threads::get(self.rows, thread)?;
@@ -456,7 +464,7 @@ impl Turns<'_, '_, '_> {
             .map_or((None, Vec::new(), Seq(0)), |turn| {
                 (turn.brain_session, turn.posts, turn.heard)
             });
-        let before: Vec<_> = before.into_iter().chain(unanswered).collect();
+        before.append(&mut asks);
         let unheard = self.unheard(&before, session.as_deref(), heard)?;
         let before = before.into_iter().map(|message| {
             read_scopes.absorb(&message.source_scopes);
@@ -691,6 +699,7 @@ impl Turns<'_, '_, '_> {
             fence,
             seq: of.seq,
             person: turn.person,
+            standing: turn.standing,
             member: turn.member,
             read: turn.state.read_scopes,
         })
@@ -1095,6 +1104,7 @@ impl Turns<'_, '_, '_> {
                 let by = By::Aqua {
                     person: turn.person,
                     turn: turn.id,
+                    standing: turn.standing,
                     member: turn.member.as_deref(),
                     read: &turn.state.read_scopes,
                 };

@@ -10,4 +10,4 @@ error: cannot construct `OpenStep` with struct literal syntax due to private fie
 13 |         seq: 1,
    |         ------ private field
    |
-   = note: ...and other private fields `person`, `member` and `read` that were not provided
+   = note: ...and other private fields `person`, `standing`, `member` and `read` that were not provided

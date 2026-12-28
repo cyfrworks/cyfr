@@ -607,6 +607,27 @@ async fn a_pairing_is_signed_for_with_everything_it_uses_shown() {
     }
 }
 
+/// Only what the catalog calls a credential is shown by the name of one. A name
+/// somebody gives is what they wrote, though it reads like a credential's id.
+#[tokio::test]
+async fn a_name_that_reads_like_a_credentials_id_is_shown_as_it_was_written() {
+    let home = home();
+    let me = home.with_every_token().await;
+    let facts = async |card| {
+        let shown = home.card(&me, card).await.facts.into_iter();
+        shown
+            .map(|it| (it.label, it.value))
+            .collect::<Vec<(String, String)>>()
+    };
+    let card = asked(home.creates(&me, raw(json!({ "label": BOT }))).await);
+    assert_eq!(facts(card).await, [("Chat app".to_owned(), BOT.to_owned())]);
+    let card = asked(home.put(&me, raw(a_key(BOT, "api_key", KEY, 1))).await);
+    let shown = facts(card).await;
+    for (label, says) in [("Name", BOT.to_owned()), ("On", format!("{BOT} ({KEY})"))] {
+        assert!(shown.contains(&(label.to_owned(), says)), "{shown:?}");
+    }
+}
+
 /// Slack is connected to with one token and spoken to with another. A chat
 /// that has the one has no other, and neither goes out once it has ended.
 #[tokio::test]
