@@ -295,6 +295,83 @@ func TestALesserReadingLowersNothingARefillIsHeldAbove(t *testing.T) {
 	}
 }
 
+func TestACompleteReadingDuringRefillKeepsRoomChargedForStarts(t *testing.T) {
+	l := New(2048*mib, false)
+	m, waits := resting(t, l, "ath_a", 5, 1000*mib)
+	l.Lend(m, 576*mib)
+	l.Read(m, 450*mib, false, 0, at(20))
+	l.Rest(waits, false, at(21))
+	l.Read(m, 1400*mib, false, 0, at(22))
+	l.Read(m, 600*mib, true, 0, at(23))
+
+	first := inVM(m, "p2")
+	admitted(t, l.Place(first, at(23)), first)
+	second := inVM(m, "p3")
+	if ev := l.Place(second, at(24)); len(ev.Admitted)+len(ev.Refused) != 0 {
+		t.Fatalf("the second start should wait; got %+v with %d MiB charged", ev, used(l, 24)/mib)
+	}
+	if got := used(l, 24); got != (1400+384)*mib {
+		t.Fatalf("the VM with one start is charged %d MiB, want 1784", got/mib)
+	}
+}
+
+func TestACompleteReadingDuringRefillHoldsItsBaselineForTheNextWake(t *testing.T) {
+	l := New(2048*mib, false)
+	m, waits := resting(t, l, "ath_a", 5, 1000*mib)
+	l.Lend(m, 576*mib)
+	l.Read(m, 450*mib, false, 0, at(20))
+	l.Rest(waits, false, at(21))
+	l.Read(m, 1400*mib, false, 0, at(22))
+	l.Read(m, 600*mib, true, 0, at(23))
+	l.Restored(m, at(23))
+	l.Rest(waits, true, at(24))
+
+	l.Lend(m, 576*mib)
+	l.Read(m, 600*mib, true, 0, at(50))
+	l.Rest(waits, false, at(51))
+	if got := used(l, 51); got != (1400+576)*mib {
+		t.Fatalf("at the next wake the VM is charged %d MiB, want 1976", got/mib)
+	}
+}
+
+func TestARefillKeepsOnlyTheLoanShownByAWholeReading(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		shown, read uint64
+		during      uint64
+	}{
+		{"before inflation", 0, 1000, 0},
+		{"partway through inflation", 64, 936, 0},
+		{"whole reading during refill", 0, 1000, 1000},
+		{"lower whole reading during refill", 0, 1000, 450},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l := New(2048*mib, false)
+			m, waits := resting(t, l, "ath_a", 5, 1000*mib)
+			l.Lend(m, 0)
+			if c.shown > 0 {
+				l.Lend(m, c.shown*mib)
+			}
+			l.Read(m, c.read*mib, false, 0, at(20))
+			for cycle := range 3 {
+				s := 21 + 60*float64(cycle)
+				l.Lend(m, 576*mib)
+				l.Read(m, 300*mib, true, 0, at(s))
+				l.Rest(waits, false, at(s+1))
+				if cycle == 0 && c.during > 0 {
+					l.Read(m, c.during*mib, false, 0, at(s+2))
+				}
+				l.Restored(m, at(s+2))
+				l.Read(m, 300*mib, true, 0, at(s+13))
+				if got := used(l, s+13); got != 1000*mib {
+					t.Fatalf("cycle %d: after the refill expires the VM is charged %d MiB, want 1000", cycle+1, got/mib)
+				}
+				l.Rest(waits, true, at(s+13))
+			}
+		})
+	}
+}
+
 // Where the kernel gives lesser readings alone, a VM that gives memory back and
 // takes it again is held above the same each time, and once that is no longer
 // reserved it is charged what it was measured to hold, not what was reserved
