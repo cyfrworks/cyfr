@@ -477,7 +477,26 @@ await proof(async (keep) => {
       return looks.colours > 5_000 && looks;
     });
   };
+  // From one to the next and back before any is loaded: nothing is made for what nobody waits for. Studio's own context goes with it, and comes back with its scenes.
+  await page.waitFor(APP, "Studio's 3D", () => document.querySelector("canvas.cv-gl") !== null);
+  await page.call(APP, () => {
+    globalThis.contexts = [];
+    globalThis.studio = document.querySelector("canvas.cv-gl");
+    const { getContext } = HTMLCanvasElement.prototype;
+    HTMLCanvasElement.prototype.getContext = function (kind, ...more) {
+      const had = contexts.some(({ canvas }) => canvas === this);
+      const made = getContext.call(this, kind, ...more);
+      if (kind === "webgl2" && !had && this !== studio) contexts.push({ canvas: this, className: this.className });
+      return made;
+    };
+    const press = (name) => [...document.querySelectorAll(".cv-lens button")].find((made) => made.textContent === name).click();
+    for (const name of ["Voxel", "Citadel", "Studio"]) press(name);
+  });
+  await page.waitFor(APP, "Studio's 3D again", () => contexts.some(({ className }) => className === "cv-gl"));
+  await sleep(300);
+  assert.deepEqual(await page.call(APP, () => [contexts.map(({ className }) => className), studio.getContext("webgl2").isContextLost()]), [["cv-gl"], true], "no context for a world nobody waited for");
   const [sunlit, torchlit] = [await seen("Voxel"), await seen("Citadel")];
+  assert.deepEqual(await page.call(APP, () => [document.querySelectorAll("canvas.cv-gl").length, contexts.filter(({ canvas }) => !canvas.getContext("webgl2").isContextLost()).map(({ className }) => className)]), [0, ["cv-world-canvas"]], "one context at a time");
   assert.ok(sunlit.light > 1.5 * torchlit.light, `sunlit ${JSON.stringify(sunlit)}, torchlit ${JSON.stringify(torchlit)}`);
   assert.deepEqual(written().at(-1), { version: 1, theme: "citadel", lens: "citadel" });
   assert.deepEqual([await page.call(APP, wide), await page.call(APP, unnamed)], [[], []], "a world");
@@ -497,6 +516,10 @@ await proof(async (keep) => {
   assert.deepEqual(acts(), [["book", { pressed: {} }]]);
   await press("Point in chat", ".cv-world-card button");
   assert.match(await page.call(APP, () => document.querySelector(".composer .pointing").textContent), /^Pointing · 1 Canvas item/);
+  const goes = () => [...document.querySelectorAll(".cv-world-card .acts button")].find((made) => made.textContent === "Point in chat").getAttribute("aria-pressed") + document.querySelector(".cv-world-pointed").textContent;
+  assert.equal(await page.call(APP, goes), "trueIt goes with your next message.");
+  await press("Leave it out", ".composer .pointing button");
+  assert.equal(await page.call(APP, goes), "false", "and the card says so too");
   await press("Close", ".cv-world-card button");
   // By pointer: the middle of the newest message's light is found by going to it, and a press there opens it.
   const pressAt = async () => {

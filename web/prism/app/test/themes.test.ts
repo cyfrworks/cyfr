@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { FRAMES, GRIDS, Palette, colourIn, isLight } from "../src/canvas/colours.ts";
+import { FRAMES, GRIDS, Palette, colourIn, wordsOn } from "../src/canvas/colours.ts";
 import { THEMES } from "../src/themes.ts";
 
 const css = readFileSync(fileURLToPath(new URL("../static/app.css", import.meta.url)), "utf8").replace(/\/\*[^]*?\*\//g, "");
@@ -88,6 +88,27 @@ function stands(id: string, prefersDark = false): Element {
   return {} as Element;
 }
 
+/** Every colour a node may be filled with by its name. */
+const FILLS = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray", "accent", "raised", "ground"];
+
+test("words are legible on any colour there is, in the theme's own ink wherever that is", () => {
+  for (let red = 0; red < 256; red += 15) for (let green = 0; green < 256; green += 15) for (let blue = 0; blue < 256; blue += 15) {
+    const fill = `#${[red, green, blue].map((part) => part.toString(16).padStart(2, "0")).join("")}`;
+    for (const ink of ["#212821", "#ebe5d5"]) {
+      const words = wordsOn(fill, ink);
+      assert.ok(contrast(words, fill) >= 4.5, `${words} on ${fill}: ${contrast(words, fill).toFixed(2)}`);
+      if (contrast(ink, fill) >= 4.5) assert.equal(words, ink);
+    }
+  }
+});
+
+test("the card of a theme or a view that is not chosen has an outline that is seen, in each theme", () => {
+  const card = /\n\.look \{([^}]*)\}/.exec(css)?.[1] ?? "";
+  const outline = /border: 1px solid var\((--[\w-]+)\)/.exec(card)?.[1] ?? assert.fail("no outline");
+  // It is a button, on the ground a page has.
+  for (const { id, dark, of } of looks) for (const ground of ["--surface-raised", "--surface-subtle"]) assert.ok(contrast(of(outline), of(ground)) >= 3, `${id}${dark ? ", dark" : ""} on ${ground}: ${contrast(of(outline), of(ground)).toFixed(2)}`);
+});
+
 test("what is painted takes its colours from the page, in each theme, and says whether any of them is another", () => {
   try {
     const palette = new Palette(false);
@@ -99,7 +120,7 @@ test("what is painted takes its colours from the page, in each theme, and says w
       assert.ok((GRIDS as readonly string[]).includes(palette.grid) && (FRAMES as readonly string[]).includes(palette.frame));
       assert.equal(palette.read(stands(id, dark)), false, "nothing is another");
       // Words on any of its own colours are legible: a note's, or a shape's.
-      for (const fill of ["yellow", "raised", "teal", "blue", "red"]) assert.ok(contrast(palette.on(palette.theme(fill)), palette.theme(fill)) >= 4.5, `words on ${fill} in ${id}: ${contrast(palette.on(palette.theme(fill)), palette.theme(fill)).toFixed(2)}`);
+      for (const fill of FILLS) assert.ok(contrast(palette.on(palette.theme(fill)), palette.theme(fill)) >= 4.5, `words on ${fill} in ${id}: ${contrast(palette.on(palette.theme(fill)), palette.theme(fill)).toFixed(2)}`);
     }
     assert.equal(palette.read(stands("grand-line")), true);
   } finally {
@@ -111,5 +132,4 @@ test("what is painted takes its colours from the page, in each theme, and says w
 test("a colour of the stylesheet is read as light or as dark, and nothing else is taken for one", () => {
   assert.deepEqual([colourIn(" light-dark(#FFF, #101112) ", false), colourIn("light-dark(#fff,#101112)", true), colourIn("#ABCDEF", true)], ["#ffffff", "#101112", "#abcdef"]);
   for (const other of ["", "red", "rgb(1, 2, 3)", "#12345", "#11223344", "light-dark(red, #fff)", "var(--x)"]) assert.equal(colourIn(other, false), undefined, other);
-  assert.deepEqual([isLight("#ffffff"), isLight("#101112")], [true, false]);
 });

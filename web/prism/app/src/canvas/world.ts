@@ -45,8 +45,12 @@ export interface World {
   dispose(): void;
 }
 
-export type WorldLoad = (canvas: HTMLCanvasElement, world: WorldId) => Promise<World>;
-const loadWorld: WorldLoad = async (canvas, world) => (await import("./stage3d.ts")).mountWorld(canvas, world);
+/** Loads what draws a world, and draws it on `canvas`. Where nobody wants it by the time it is loaded, no context is made and nothing comes of it. */
+export type WorldLoad = (canvas: HTMLCanvasElement, world: WorldId, isWanted: () => boolean) => Promise<World | undefined>;
+const loadWorld: WorldLoad = async (canvas, world, isWanted) => {
+  const { mountWorld } = await import("./stage3d.ts");
+  return isWanted() ? mountWorld(canvas, world) : undefined;
+};
 
 export interface WorldOptions {
   store: CanvasStore;
@@ -86,8 +90,11 @@ const between = (from: Look, to: Look, part: number): Look => {
   const go = (one: number, other: number) => one + (other - one) * part;
   return { target: { x: go(from.target.x, to.target.x), y: go(from.target.y, to.target.y), z: go(from.target.z, to.target.z) }, distance: go(from.distance, to.distance), azimuth: go(from.azimuth, to.azimuth), polar: go(from.polar, to.polar), field: to.field };
 };
+/** How far off a world is looked at from, and how far about its middle: past all that ever stands in one, seen through the narrowest screen. */
+const FURTHEST = 900;
+const ABOUT = 160;
 /** A look from over the ground, and from no further than the world is drawn. */
-const held = (look: Look): Look => ({ ...look, polar: Math.min(1.48, Math.max(0.12, look.polar)), distance: Math.min(160, Math.max(6, look.distance)), target: { x: Math.min(90, Math.max(-90, look.target.x)), y: Math.min(14, Math.max(0, look.target.y)), z: Math.min(90, Math.max(-90, look.target.z)) } });
+const held = (look: Look): Look => ({ ...look, polar: Math.min(1.48, Math.max(0.12, look.polar)), distance: Math.min(FURTHEST, Math.max(6, look.distance)), target: { x: Math.min(ABOUT, Math.max(-ABOUT, look.target.x)), y: Math.min(14, Math.max(-14, look.target.y)), z: Math.min(ABOUT, Math.max(-ABOUT, look.target.z)) } });
 const isStill = (): boolean => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 
 export class WorldView {
@@ -113,7 +120,9 @@ export class WorldView {
 
   #survey: Survey = { landmarks: [], links: [], more: 0 };
   #plan: Plan = laid([]);
-  /** What stands in the world is not what the document says any more. */
+  /** The survey is not what the document says any more. */
+  #stale = true;
+  /** What is drawn is not what the survey says: that alone is a frame's to settle, whoever read the document meanwhile. */
   #old = true;
   #moved = true;
   #look: Look | undefined;
@@ -133,15 +142,21 @@ export class WorldView {
   #slow = false;
   /** Something of the look itself changed since it was last drawn. */
   #dirty = false;
-  /** What draws has been given what stands there. */
-  #built = false;
-  /** The open card's way to pick its node out, and what is said once it is. */
-  #point: HTMLButtonElement | undefined;
-  #pointed: HTMLElement | undefined;
+  /** The context is lost: nothing is drawn until there is another. */
+  #lostNow = false;
+  /** There is no world to be in, and what is said of that stands over the ground: nothing under it is reached. */
+  #blocked = false;
+  /** The parts of the open card that say what its landmark says, each put right where it stands. */
+  #parts: { kind: string; heading: HTMLElement; shows: HTMLElement; says: string; point?: HTMLButtonElement; pointed?: HTMLElement } | undefined;
+  /** What goes with the person's next words. */
+  #picked: readonly NodeId[] = [];
 
   constructor(to: WorldOptions) {
     this.#to = to;
-    this.#failed = el("div", { class: "cv-world-failed", role: "alert", hidden: "" }, this.#why, el("div", { class: "acts" }, button("Try 3D again", () => this.#again()), button("Back to Studio", () => to.leave(), { class: "primary" })));
+    this.#failed = el("div", { class: "cv-world-failed", role: "alert", hidden: "" }, this.#why, el("div", { class: "acts" }, button("Try 3D again", () => {
+      this.#again();
+      this.#ground.focus({ preventScroll: true });
+    }), button("Back to Studio", () => to.leave(), { class: "primary" })));
     this.element = el("div", { class: "cv-world", hidden: "" }, this.#ground, this.#label, this.#note, this.#said, this.#card, this.#failed);
     this.#hands();
   }
@@ -165,22 +180,23 @@ export class WorldView {
     this.#losses = [];
     if (world === undefined) {
       this.#drop();
+      this.#block(false);
       this.#close();
       this.#chosen = this.#hovered = this.#look = this.#goal = undefined;
       this.#whole = true;
       return;
     }
-    if (!wasShown) this.#take();
+    if (!wasShown) this.#stale = true;
+    this.#read();
     this.#again();
   }
 
   /** The document or what was said changed. */
   changed(): void {
     if (!this.#shown) return;
-    this.#old = true;
-    const { store } = this.#to;
-    const { node } = this;
-    if (node !== undefined && !store.view(node)) this.#close();
+    this.#stale = this.#old = true;
+    // Whoever reads a card reads it as it is now, whether or not the world is drawn meanwhile.
+    if (this.#open !== undefined) this.#read();
     this.#ask();
   }
 
@@ -191,11 +207,13 @@ export class WorldView {
     this.#ask();
   }
 
-  /** What is picked out changed: the card says whether its node is. */
-  pickedChanged(selected: readonly NodeId[]): void {
+  /** What goes with the person's next words is another: the card says whether its node does. */
+  pickedChanged(picked: readonly NodeId[]): void {
+    this.#picked = picked;
     const { node } = this;
-    this.#point?.setAttribute("aria-pressed", String(node !== undefined && selected.includes(node)));
-    if (this.#pointed) this.#pointed.textContent = node !== undefined && selected.includes(node) ? "It goes with your next message." : "";
+    const goes = node !== undefined && picked.includes(node);
+    this.#parts?.point?.setAttribute("aria-pressed", String(goes));
+    if (this.#parts?.pointed) this.#parts.pointed.textContent = goes ? "It goes with your next message." : "";
   }
 
   resize(): void {
@@ -215,7 +233,8 @@ export class WorldView {
 
   /** Goes to a node, or to what it is inside, and opens it. */
   lookAt(node: NodeId): void {
-    this.#take();
+    if (this.#blocked) return;
+    this.#read();
     const id = standsAt(this.#to.store, this.#survey, node);
     if (id !== undefined) this.#opens(id);
   }
@@ -233,6 +252,7 @@ export class WorldView {
     this.#life++;
     this.#waits?.();
     this.#waits = undefined;
+    this.#lostNow = false;
     const world = this.#world;
     this.#world = undefined;
     this.#canvas?.remove();
@@ -256,26 +276,26 @@ export class WorldView {
     });
     canvas.addEventListener("webglcontextrestored", () => life === this.#life && this.#again());
     this.#ground.replaceChildren(canvas);
-    this.#failed.hidden = true;
+    this.#block(false);
     this.#note.textContent = "Building the world…";
-    (this.#to.load ?? loadWorld)(canvas, world).then(
+    (this.#to.load ?? loadWorld)(canvas, world, () => life === this.#life).then(
       (made) => {
         // One that comes once its person looks another way draws nothing, and holds nothing.
-        if (life !== this.#life) return made.dispose();
+        if (life !== this.#life || !made) return made?.dispose();
         this.#world = made;
         this.#size = { width: 0, height: 0, ratio: 0 };
         this.#last = 0;
         this.#old = this.#moved = true;
-        this.#built = false;
-        this.#note.textContent = "";
+        this.#tellMore();
         this.#ask();
       },
       () => life === this.#life && this.#fails("3D cannot be drawn on this screen."),
     );
   }
 
-  /** The context was lost. It is waited for, and the world is built again in the one that comes. */
+  /** The context was lost. It is waited for, with nothing drawn, and the world is built again in the one that comes. */
   #lost(): void {
+    this.#lostNow = true;
     const now = this.#to.clock.now();
     this.#losses = [...this.#losses.filter((at) => now - at < LOSS_WINDOW_MS), now];
     this.#note.textContent = "3D stopped. It starts again by itself.";
@@ -288,11 +308,24 @@ export class WorldView {
     this.#drop();
     this.#note.textContent = "";
     this.#why.textContent = `${why} Everything here is on the board in Studio too.`;
-    this.#failed.hidden = false;
+    const wasHere = document.activeElement === this.#ground || this.#open !== undefined;
+    this.#close();
+    this.#chosen = undefined;
+    this.#block(true);
+    // Whoever was in the world goes on from what is said of it.
+    if (wasHere) this.#failed.querySelector<HTMLElement>(".primary")?.focus();
+  }
+
+  /** Lays what is said of a world that is not there over the ground, and takes the ground out of reach under it, or gives it back. */
+  #block(on: boolean): void {
+    this.#blocked = on;
+    this.#failed.hidden = !on;
+    this.#ground.inert = on;
+    this.#ground.setAttribute("tabindex", on ? "-1" : "0");
   }
 
   #ask(): void {
-    if (this.#asked || !this.#world) return;
+    if (this.#asked || !this.#world || this.#lostNow) return;
     this.#asked = true;
     this.#to.nextFrame((ms) => {
       this.#asked = false;
@@ -300,22 +333,31 @@ export class WorldView {
     });
   }
 
-  /** Reads the document anew, and works out where everything stands. */
-  #take(): void {
+  /** Reads the document anew where it changed, and works out where everything stands. What is drawn is put right by the next frame. */
+  #read(): void {
+    if (!this.#stale) return;
     const { store, messages, picture } = this.#to;
     this.#survey = surveyed(store, messages(), picture);
     this.#plan = laid(this.#survey.landmarks);
-    this.#old = false;
+    this.#stale = false;
     this.#moved = true;
-    const { more, landmarks } = this.#survey;
     if (this.#chosen !== undefined && !this.#landmark(this.#chosen)) this.#chosen = undefined;
-    if (this.#open !== undefined && !this.#landmark(this.#open)) this.#close();
-    if (this.#world) this.#note.textContent = more > 0 ? `${more} more in Studio` : landmarks.length === 0 && store.standing === "live" ? "Nothing is on this canvas yet." : "";
+    const open = this.#open === undefined ? undefined : this.#landmark(this.#open);
+    if (open) this.#tells(open);
+    else this.#close();
+    this.#tellMore();
+  }
+
+  /** Says at the foot of the world what is not to be seen in it. */
+  #tellMore(): void {
+    const { store } = this.#to;
+    const { more, landmarks } = this.#survey;
+    if (this.#world && !this.#lostNow) this.#note.textContent = more > 0 ? `${more} more in Studio` : landmarks.length === 0 && store.standing === "live" ? "Nothing is on this canvas yet." : "";
   }
 
   #draw(ms: number): void {
     const world = this.#world;
-    if (!world || !this.#shown) return;
+    if (!world || !this.#shown || this.#lostNow) return;
     const { width, height } = this.#ground.getBoundingClientRect();
     // Out of sight, nothing is drawn: the next change of size asks again.
     if (width < 1 || height < 1) return;
@@ -334,12 +376,10 @@ export class WorldView {
       this.#size = { width, height, ratio };
     }
     const { store, presence, palette, name } = this.#to;
+    this.#read();
     const isNew = this.#old || this.#look === undefined;
-    if (this.#old) this.#take();
-    if (isNew || !this.#built) {
-      world.set(this.#survey, this.#plan, palette);
-      this.#built = true;
-    }
+    this.#old = false;
+    if (isNew) world.set(this.#survey, this.#plan, palette);
     if (this.#moved) {
       world.people(people(presence.others, store, this.#survey, this.#plan, name, (nth) => palette.person(nth)));
       this.#moved = false;
@@ -417,18 +457,8 @@ export class WorldView {
     this.#open = this.#chosen = id;
     this.#leaving = false;
     this.slot.replaceChildren();
-    this.#point = this.#pointed = undefined;
-    const heading = (says: string) => el("header", {}, el("h3", {}, says), button("Close", () => this.#shut(), { class: "cv-world-close" }));
-    const { message, node } = of;
-    if (message) {
-      this.#card.replaceChildren(
-        heading(message.who),
-        el("div", { class: "cv-world-said" }, ...drawn(message.says.length > 1200 ? `${message.says.slice(0, 1200)}…` : message.says, this.#to.asks)),
-        ...(message.at === undefined ? [] : [el("p", { class: "quiet cv-world-when" }, when(message.at))]),
-        el("div", { class: "acts" }, button("Show in Messages", () => this.#to.showMessage(message.id), { class: "primary" })),
-      );
-    } else if (node !== undefined) this.#card.replaceChildren(...this.#aboutNode(of, node, heading));
-    this.#card.setAttribute("aria-label", `${of.title}, ${of.kind}`);
+    this.#parts = undefined;
+    this.#tells(of);
     this.#card.hidden = false;
     this.#card.scrollTop = 0;
     this.#to.opened();
@@ -436,33 +466,85 @@ export class WorldView {
     this.#card.focus({ preventScroll: true });
   }
 
-  #aboutNode(of: Landmark, node: NodeId, heading: (says: string) => HTMLElement): HTMLElement[] {
-    const { store, shared, point, askAqua, leave, picture } = this.#to;
-    const view = store.view(node);
-    if (!view) return [];
+  /**
+   * Has the open card say what its landmark says now. The node itself, in
+   * its slot, is the board's to draw: it stays where it is, with whatever a
+   * person is typing into it, and only what the card says around it is put
+   * right.
+   */
+  #tells(of: Landmark): void {
+    const { heading, says, shows } = this.#about(of);
+    const title = `${of.title}, ${of.kind}`;
+    if (this.#card.getAttribute("aria-label") !== title) this.#card.setAttribute("aria-label", title);
+    if (this.#parts?.kind !== of.kind) this.#lays(of);
+    const parts = this.#parts;
+    if (!parts) return;
+    if (parts.heading.textContent !== heading) parts.heading.textContent = heading;
+    if (parts.says === says) return;
+    parts.says = says;
+    parts.shows.replaceChildren(...shows());
+  }
+
+  /** Lays out the card for a landmark of its kind: its heading, what is said of it, the node's own place, and what can be done with it. */
+  #lays(of: Landmark): void {
+    const { shared, point, askAqua, leave, showMessage } = this.#to;
+    const { message, node, form } = of;
+    const heading = el("h3", {});
+    const shows = el("div", { class: "cv-world-shows" });
+    const top = el("header", {}, heading, button("Close", () => this.#shut(), { class: "cv-world-close" }));
+    this.#parts = { kind: of.kind, heading, shows, says: "" };
+    if (message || node === undefined) {
+      this.#card.replaceChildren(top, shows, el("div", { class: "acts" }, message && button("Show in Messages", () => showMessage(message.id), { class: "primary" })));
+      return;
+    }
+    const points = button("Point in chat", () => point(node), { class: "primary", "aria-pressed": "false" });
+    const pointed = el("p", { class: "quiet cv-world-pointed", role: "status" });
+    Object.assign(this.#parts, { point: points, pointed });
+    const acts = el("div", { class: "acts" }, points, shared && button("Ask my Aqua", () => askAqua(node), { class: "cv-world-ask" }), form === "crystal" && button("Open in Studio", () => leave(node)));
+    this.#card.replaceChildren(top, shows, this.slot, acts, pointed);
+    this.pickedChanged(this.#picked);
+  }
+
+  /** What the card says of a landmark: its heading, and the rest as elements, with the words that tell one saying from another. */
+  #about(of: Landmark): { heading: string; says: string; shows(): HTMLElement[] } {
+    const { store, asks, picture } = this.#to;
+    const { message, node } = of;
+    if (message) {
+      const said = message.says.length > 1200 ? `${message.says.slice(0, 1200)}…` : message.says;
+      return {
+        heading: message.who,
+        says: JSON.stringify([said, message.isMarkdown, message.at]),
+        // What a person wrote is shown as they wrote it. What an Aqua wrote is Markdown.
+        shows: () => [el("div", { class: "cv-world-said" }, ...(message.isMarkdown ? drawn(said, asks) : [el("p", { class: "cv-text" }, said)])), ...(message.at === undefined ? [] : [el("p", { class: "quiet cv-world-when" }, when(message.at))])],
+      };
+    }
+    const view = node === undefined ? undefined : store.view(node);
+    if (!view || node === undefined) return { heading: of.title, says: "", shows: () => [] };
     const kinds = ["note", "annotation", "markdown", "button", "slider", "toggle", "inspector"] as const;
     // What says its own name is headed by what it is.
     const isNamed = kinds.some((kind) => propsOf(view, kind)) || (propsOf(view, "card") ?? propsOf(view, "form") ?? propsOf(view, "chart"))?.title !== undefined;
     const shape = propsOf(view, "shape");
     const isScene = propsOf(view, "scene") !== undefined;
-    const parts: HTMLElement[] = [heading(isNamed ? of.kind : of.title)];
     const shown = picture(node);
-    if (shown) {
-      const copy = el("canvas", { class: "cv-world-picture", role: "img", "aria-label": of.words || of.title });
-      const shrink = Math.min(1, 720 / shown.image.width);
-      [copy.width, copy.height] = [Math.round(shown.image.width * shrink), Math.round(shown.image.height * shrink)];
-      (copy as Partial<HTMLCanvasElement>).getContext?.("2d")?.drawImage(shown.image, 0, 0, copy.width, copy.height);
-      parts.push(copy);
-    }
-    if (shape?.text) parts.push(el("p", { class: "cv-text" }, shape.text));
-    if (isScene) parts.push(el("p", { class: "quiet" }, "A 3D scene of its own. It is looked at in Studio."));
     // A picture or a shape is not an element of the board: what stands in for it there says nothing more here.
     this.slot.classList.toggle("cv-world-bare", shown !== undefined || shape !== undefined || isScene);
-    parts.push(this.slot);
-    this.#point = button("Point in chat", () => point(node), { class: "primary", "aria-pressed": "false" });
-    this.#pointed = el("p", { class: "quiet cv-world-pointed", role: "status" });
-    parts.push(el("div", { class: "acts" }, this.#point, shared && button("Ask my Aqua", () => askAqua(node), { class: "cv-world-ask" }), isScene && button("Open in Studio", () => leave(node))), this.#pointed);
-    return parts;
+    return {
+      heading: isNamed ? of.kind : of.title,
+      says: JSON.stringify([shape?.text, isScene, shown && [shown.of, of.words || of.title]]),
+      shows: () => {
+        const parts: HTMLElement[] = [];
+        if (shown) {
+          const copy = el("canvas", { class: "cv-world-picture", role: "img", "aria-label": of.words || of.title });
+          const shrink = Math.min(1, 720 / shown.image.width);
+          [copy.width, copy.height] = [Math.round(shown.image.width * shrink), Math.round(shown.image.height * shrink)];
+          (copy as Partial<HTMLCanvasElement>).getContext?.("2d")?.drawImage(shown.image, 0, 0, copy.width, copy.height);
+          parts.push(copy);
+        }
+        if (shape?.text) parts.push(el("p", { class: "cv-text" }, shape.text));
+        if (isScene) parts.push(el("p", { class: "quiet" }, "A 3D scene of its own. It is looked at in Studio."));
+        return parts;
+      },
+    };
   }
 
   /** Closes the card. The board takes the node back out of it. */
@@ -471,7 +553,7 @@ export class WorldView {
     this.#open = undefined;
     this.#card.hidden = true;
     this.#card.replaceChildren();
-    this.#point = this.#pointed = undefined;
+    this.#parts = undefined;
     this.#to.opened();
   }
 
@@ -503,6 +585,7 @@ export class WorldView {
       return { x: event.clientX - over.x, y: event.clientY - over.y };
     };
     ground.addEventListener("pointerdown", (event: PointerEvent) => {
+      if (this.#blocked) return;
       ground.focus({ preventScroll: true });
       ground.setPointerCapture(event.pointerId);
       down.set(event.pointerId, at(event));
@@ -556,6 +639,7 @@ export class WorldView {
     ground.addEventListener("blur", () => void (this.#leaving = false));
     ground.addEventListener("keydown", (event: KeyboardEvent) => {
       const { key } = event;
+      if (this.#blocked) return;
       if (key === "Tab") {
         if (this.#leaving || !this.#steps(event.shiftKey ? -1 : 1, false)) return;
       } else if (key === "ArrowRight" || key === "ArrowDown") this.#steps(1, true);
@@ -576,7 +660,8 @@ export class WorldView {
       event.preventDefault();
     });
     this.#card.addEventListener("keydown", (event) => {
-      if (event.key !== "Escape") return;
+      // An Escape that an input method takes is what it is typing given up, and not the card.
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
       event.stopPropagation();
       this.#shut();

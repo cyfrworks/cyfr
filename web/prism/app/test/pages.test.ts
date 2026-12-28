@@ -529,8 +529,8 @@ test("the appearance is chosen from a card for each theme, drawn in that theme, 
   const pressed = () => cards.filter((card) => card.getAttribute("aria-pressed") === "true").map((card) => card.classed("look-name")[0]?.textContent);
   const kept = made.classed("look-kept")[0] as Page;
   assert.deepEqual([pressed(), kept.textContent], [["CYFR Classic", "Studio (2D)"], ""]);
-  // One athanor and no roles, here as anywhere.
-  assert.doesNotMatch(made.textContent, /switch|workspace|role|owner|member/i);
+  // One athanor and no roles, here as anywhere: in what is read, and in what is only said aloud.
+  for (const words of [made.textContent, ...made.all.flatMap((part) => ["title", "aria-label", "aria-description"].flatMap((name) => part.getAttribute(name) ?? []))]) assert.doesNotMatch(words, /switch|workspace|role|owner|member/i);
 
   cards[3]?.click();
   assert.deepEqual([pressed(), (document.documentElement as unknown as Page).getAttribute("data-theme")], [["Grand Line", "Studio (2D)"], "grand-line"]);

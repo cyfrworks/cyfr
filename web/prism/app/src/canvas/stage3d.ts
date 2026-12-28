@@ -148,6 +148,11 @@ export class Stage {
     this.#transcoder.dispose();
     this.#renderer.dispose();
   }
+
+  /** Gives the context up: a screen has only so many. */
+  release(): void {
+    this.#renderer.forceContextLoss();
+  }
 }
 
 /** Where a camera of the document looks from, as an orbit about what it looks at. */

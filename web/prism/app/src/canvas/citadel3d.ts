@@ -247,7 +247,6 @@ export function citadel(scene: Scene): Craft {
   rough.wrapS = rough.wrapT = RepeatWrapping;
   const floor = kept.add(painted(1024, 1024, flags));
   floor.wrapS = floor.wrapT = RepeatWrapping;
-  floor.repeat.set(22, 22);
   const flame = kept.add(painted(128, 256, fire));
   const glow = kept.add(painted(128, 128, halo));
 
@@ -535,7 +534,10 @@ export function citadel(scene: Scene): Craft {
     const back = -half.z - 6;
     const falls = chance(4729);
 
-    const paved = new Mesh(holdings.add(new PlaneGeometry(220, 220)), kept.once("paved", () => new MeshStandardMaterial({ map: floor, bumpMap: floor, bumpScale: 2.2, color: "#b3aca4", roughness: 0.62, metalness: 0.12 })));
+    // The floor goes on into the dark, past the furthest wall there is. Its slabs are the same size however far it goes.
+    const paving = Math.max(half.x, half.z) * 2 + 160;
+    floor.repeat.setScalar(paving / 10);
+    const paved = new Mesh(holdings.add(new PlaneGeometry(paving, paving)), kept.once("paved", () => new MeshStandardMaterial({ map: floor, bumpMap: floor, bumpScale: 2.2, color: "#b3aca4", roughness: 0.62, metalness: 0.12 })));
     paved.rotation.x = -Math.PI / 2;
     paved.receiveShadow = true;
     group.add(paved);

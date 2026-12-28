@@ -104,9 +104,7 @@ export class Palette {
 
   /** The colour of words on `fill`: the theme's ink where that reads on it. */
   on(fill: string): string {
-    const ink = this.theme("ink");
-    if (isLight(ink) !== isLight(fill)) return ink;
-    return isLight(fill) ? "#1c1d20" : "#ecebe6";
+    return wordsOn(fill, this.theme("ink"));
   }
 
   /** The colour one other screen is marked in. */
@@ -115,8 +113,17 @@ export class Palette {
   }
 }
 
-/** Whether a colour is light enough for dark words on it. */
-export function isLight(colour: string): boolean {
-  const [r, g, b] = [1, 3, 5].map((at) => Number.parseInt(colour.slice(at, at + 2), 16)) as [number, number, number];
-  return (r * 299 + g * 587 + b * 114) / 1000 > 150;
+/** How light a colour is to an eye, from black at 0 to white at 1, as WCAG reckons it. */
+function luminance(colour: string): number {
+  const [r, g, b] = [1, 3, 5].map((at) => Number.parseInt(colour.slice(at, at + 2), 16) / 255).map((part) => (part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4)) as [number, number, number];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
+/** The contrast of two colours, from 1 to 21. */
+function contrast(one: string, other: string): number {
+  const [a, b] = [luminance(one), luminance(other)];
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+/** The least contrast words have with what they stand on. */
+const LEGIBLE = 4.5;
+/** The colour of words on `fill`: `ink` where it is legible there, or else a softer or a full black or white that is. Of the last two, one is legible on any colour there is. */
+export const wordsOn = (fill: string, ink = "#1c1d20"): string => [ink, "#1c1d20", "#ecebe6", "#000000"].find((words) => contrast(words, fill) >= LEGIBLE) ?? "#ffffff";

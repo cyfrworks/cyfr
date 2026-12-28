@@ -6,21 +6,24 @@
 // landmark that says what it said is left standing. The world has a
 // renderer of its own, which is let go of with it, context and all.
 
-import { Color, Mesh, type Material, MeshBasicMaterial, type Object3D, PCFShadowMap, PerspectiveCamera, Raycaster, RingGeometry, SRGBColorSpace, Scene, Vector2, Vector3, WebGLRenderer } from "three";
+import { Box3, Color, Mesh, type Material, MeshBasicMaterial, type Object3D, PCFShadowMap, PerspectiveCamera, Raycaster, RingGeometry, SRGBColorSpace, Scene, Vector2, Vector3, WebGLRenderer } from "three";
 
 import { type Craft, Holdings, type Raised, lit } from "./art3d.ts";
 import { citadel } from "./citadel3d.ts";
 import type { Palette } from "./colours.ts";
 import type { Plan, Standing, Survey } from "./landmarks.ts";
 import type { Point } from "./types.ts";
-import { type Look, panned } from "./viewport3d.ts";
+import type { Look } from "./viewport3d.ts";
 import { voxel } from "./voxel3d.ts";
 import type { World, WorldId } from "./world.ts";
 
 const FIELD = 42;
-/** How far up and down the screen what stands there reaches when all of it is seen: to the edge is one. */
-const OVER = 0.6;
-const UNDER = 0.92;
+/** How far across, up and down the screen what stands there reaches when all of it is seen: to the edge is one, and over it is room for the sky. */
+const ACROSS = 0.95;
+const OVER = 0.68;
+const UNDER = 0.94;
+/** The nearest all of a world is looked at from, however little stands in it. */
+const NEAREST = 16;
 /** How quickly someone walks to where they look now, in metres a second. */
 const WALK = 9;
 
@@ -28,6 +31,8 @@ interface Stands extends Raised {
   key: string;
   /** How far it is lifted, and how far it is to be. */
   lift: number;
+  /** What it is lit with under a pointer, by what it is built with: its own, and let go of with it. */
+  lit: Map<Material, Material>;
 }
 interface Walker extends Raised {
   key: string;
@@ -42,7 +47,6 @@ export class Realm {
   readonly #stands = new Map<string, Stands>();
   readonly #walkers = new Map<number, Walker>();
   readonly #holdings = new Holdings();
-  readonly #lit = new Map<Material, Material>();
   readonly #ring: Mesh;
   readonly #ray = new Raycaster();
   #plan: Plan = { places: new Map(), half: { x: 8, z: 8 }, gate: 8 };
@@ -87,7 +91,7 @@ export class Realm {
         const raised = this.#craft.raise(landmark, palette);
         raised.group.userData.landmark = landmark.id;
         this.scene.add(raised.group);
-        this.#stands.set(landmark.id, { ...raised, key, lift: 0 });
+        this.#stands.set(landmark.id, { ...raised, key, lift: 0, lit: new Map() });
         this.isRecast = true;
       }
       const { group } = this.#stands.get(landmark.id) as Stands;
@@ -101,6 +105,7 @@ export class Realm {
     if (!stands) return;
     this.#lights(id, false);
     this.scene.remove(stands.group);
+    for (const made of stands.lit.values()) made.dispose();
     stands.holdings.dispose();
     this.#stands.delete(id);
     if (this.#hovered === id) this.#hovered = undefined;
@@ -135,15 +140,16 @@ export class Realm {
 
   /** Lights a landmark from within, or puts it back as it was built. What is built with is shared, so what it is lit with stands in its place. */
   #lights(id: string, on: boolean): void {
-    this.#stands.get(id)?.group.traverse((part: Object3D) => {
+    const stands = this.#stands.get(id);
+    stands?.group.traverse((part: Object3D) => {
       if (!(part instanceof Mesh)) return;
       const { was } = part.userData as { was?: Material | Material[] };
       if (on && !was) {
         const made = part.material as Material | Material[];
         part.userData.was = made;
         const lights = (material: Material) => {
-          const held = this.#lit.get(material) ?? this.#holdings.add(lit(material));
-          this.#lit.set(material, held);
+          const held = stands.lit.get(material) ?? lit(material);
+          stands.lit.set(material, held);
           return held;
         };
         part.material = Array.isArray(made) ? made.map(lights) : lights(made);
@@ -168,28 +174,60 @@ export class Realm {
     this.#ring.scale.setScalar(place.radius);
   }
 
-  around(): Look {
-    const spots = [...this.#plan.places].flatMap(([id, { x, z, radius }]) => {
-      const top = this.#stands.get(id)?.top ?? 4;
-      return [-radius, radius].flatMap((side) => [new Vector3(x + side, 0, z + radius), new Vector3(x + side, top + 0.6, z)]);
+  /** The room each landmark takes, with its name over it: a board turned any way, and drawn larger for whoever is far off, is within it. */
+  #rooms(): Box3[] {
+    return [...this.#plan.places].map(([id, { x, z, radius }]) => {
+      const reach = radius * 1.25;
+      return new Box3(new Vector3(x - reach, 0, z - reach), new Vector3(x + reach, (this.#stands.get(id)?.top ?? 4) + 1, z + reach));
     });
-    let look: Look = { target: { x: 0, y: 2, z: 0 }, distance: 40, azimuth: this.#craft.view.azimuth, polar: this.#craft.view.polar, field: FIELD };
-    if (spots.length === 0) return { ...look, distance: 26 };
-    // Each turn centres what is seen and comes as near as takes all of it in, with room over it for the sky.
-    for (let turn = 0; turn < 6; turn++) {
-      this.#aim(look);
-      const seen = spots.map((spot) => spot.clone().project(this.camera));
-      const [left, right, low, high] = [Math.min(...seen.map(({ x }) => x)), Math.max(...seen.map(({ x }) => x)), Math.min(...seen.map(({ y }) => y)), Math.max(...seen.map(({ y }) => y))];
-      const { width, height } = this.#size;
-      look = panned(look, (-(left + right) / 4) * width, ((low + high) / 4 - (OVER - UNDER) / 4) * height, height);
-      look = { ...look, target: { ...look.target, y: Math.max(0, look.target.y) }, distance: Math.min(150, Math.max(16, look.distance * Math.max((right - left) / 1.86, (high - low) / (OVER + UNDER)))) };
+  }
+
+  around(): Look {
+    const rooms = this.#rooms();
+    const whole = rooms.reduce((all, room) => all.union(room), new Box3());
+    const { azimuth, polar } = this.#craft.view;
+    const middle = whole.isEmpty() ? new Vector3(0, 2, 0) : whole.getCenter(new Vector3());
+    // The way the camera looks, and what is right of it and up from it. How near it may come is worked out along these, and nothing is projected.
+    const back = new Vector3(Math.sin(polar) * Math.sin(azimuth), Math.cos(polar), Math.sin(polar) * Math.cos(azimuth));
+    const right = new Vector3(Math.cos(azimuth), 0, -Math.sin(azimuth));
+    const up = new Vector3().crossVectors(back, right);
+    const tall = Math.tan((FIELD * Math.PI) / 360);
+    const wide = tall * this.camera.aspect;
+    const corners = rooms.flatMap(({ min, max }) => [min.x, max.x].flatMap((x) => [min.y, max.y].flatMap((y) => [min.z, max.z].map((z) => new Vector3(x, y, z)))));
+    /** How far back it stands from `target` for every corner to be within the part of the screen that is theirs. */
+    const enough = (target: Vector3) =>
+      corners.reduce((far, corner) => {
+        const from = corner.clone().sub(target);
+        const [x, y, near] = [from.dot(right), from.dot(up), from.dot(back)];
+        return Math.max(far, near + Math.max(Math.abs(x) / (wide * ACROSS), y / (tall * OVER), -y / (tall * UNDER)));
+      }, NEAREST);
+    let distance = enough(middle);
+    // What is nearer is drawn larger, so the middle of the room is not the middle of the picture: it is moved there, and the distance worked out anew from where it is.
+    for (let turn = 0; turn < 4 && corners.length > 0; turn++) {
+      const seen = corners.map((corner) => {
+        const from = corner.clone().sub(middle);
+        const depth = distance - from.dot(back);
+        return { x: from.dot(right) / depth / wide, y: from.dot(up) / depth / tall };
+      });
+      const [xs, ys] = [seen.map(({ x }) => x), seen.map(({ y }) => y)];
+      const [off, over] = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2 - (OVER - UNDER) / 2];
+      const moved = middle.clone().addScaledVector(right, off * distance * wide).addScaledVector(up, over * distance * tall);
+      const next = enough(moved);
+      // Only a move that brings it nearer is one.
+      if (next >= distance) break;
+      middle.copy(moved);
+      distance = next;
     }
-    return look;
+    return { target: { x: middle.x, y: middle.y, z: middle.z }, distance, azimuth, polar, field: FIELD };
   }
 
   #aim({ target, distance, azimuth, polar }: Look): void {
     this.camera.position.set(target.x + distance * Math.sin(polar) * Math.sin(azimuth), Math.max(0.6, target.y + distance * Math.cos(polar)), target.z + distance * Math.sin(polar) * Math.cos(azimuth));
     this.camera.lookAt(target.x, target.y, target.z);
+    // What is looked at is always between the two ends of what is drawn.
+    this.camera.near = Math.max(0.3, distance / 200);
+    this.camera.far = distance + 420;
+    this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld(true);
   }
 
@@ -268,7 +306,6 @@ export class Realm {
     this.people([]);
     this.#craft.dispose();
     this.#holdings.dispose();
-    this.#lit.clear();
     this.scene.clear();
   }
 }

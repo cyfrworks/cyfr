@@ -863,8 +863,8 @@ summary::-webkit-details-marker { display: none; }
 
 /* The looks a person chooses among: each card is a small Prism in its own theme. */
 .looks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15.5rem), 1fr)); gap: var(--space-4); }
-.look { display: grid; grid-template-rows: auto auto 1fr; gap: 2px; min-width: 0; height: auto; padding: var(--space-2); border: 1px solid var(--border-default); border-radius: calc(var(--radius-lg) + 2px); text-align: start; font-weight: var(--weight-normal); }
-.look:hover:enabled { border-color: var(--border-strong); background: var(--surface-subtle); }
+.look { display: grid; grid-template-rows: auto auto 1fr; gap: 2px; min-width: 0; height: auto; padding: var(--space-2); border: 1px solid var(--border-strong); border-radius: calc(var(--radius-lg) + 2px); text-align: start; font-weight: var(--weight-normal); }
+.look:hover:enabled { border-color: var(--ink-secondary); background: var(--surface-subtle); }
 .look[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .look-name { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-block-start: var(--space-2); padding-inline: var(--space-1); font-weight: var(--weight-semibold); }
 .look[aria-pressed="true"] > .look-name::after { content: "In use"; flex: none; padding: 1px var(--space-2); border-radius: var(--radius-pill); background: var(--accent); color: var(--surface-raised); font-size: 12px; font-weight: var(--weight-medium); }
@@ -1055,7 +1055,8 @@ summary::-webkit-details-marker { display: none; }
 .cv-world-said { max-height: 15rem; overflow: auto; overflow-wrap: anywhere; }
 .cv-world-when, .cv-world-pointed { font-size: 13px; }
 .cv-world-picture { max-width: 100%; height: auto; border-radius: var(--radius-sm); }
-.cv-world-slot:empty, .cv-world-bare .cv-content { display: none; }
+.cv-world-slot:empty, .cv-world-shows:empty, .cv-world-bare .cv-content { display: none; }
+.cv-world-shows { display: grid; gap: var(--space-3); min-width: 0; }
 .cv-world-slot .cv-node { gap: var(--space-2); }
 .cv-world-slot .cv-content { max-height: 46vh; }
 /* In the card a node says its own words on the card itself. Who drew it and who sees it stand at its foot. */
@@ -1064,7 +1065,8 @@ summary::-webkit-details-marker { display: none; }
 .cv-world-slot > .cv-node > .cv-inside { gap: var(--space-6); padding: var(--space-2) 0 0; }
 .cv-world-slot > .cv-picked > .cv-content { outline: none; }
 .cv-world-card .cv-world-slot > .cv-node > .cv-strip { position: static; font-size: 13px; order: 1; width: auto; margin: 0; padding: 0; opacity: 1; background: none; white-space: normal; pointer-events: auto; }
-.cv-world-slot > .cv-node > .cv-strip > .cv-ask { display: none; }
+/* What the card itself offers is offered once. */
+.cv-world-slot > .cv-node > .cv-strip > :is(.cv-ask, .cv-inspect-on) { display: none; }
 .cv-world-card .cv-world-slot > .cv-slider > .cv-content { padding: var(--space-2) var(--space-3); }
 .cv-world-slot > .cv-node > .cv-status { margin: 0; padding: 0; background: none; font-size: 13px; }
 .cv-world-slot :is(.cv-toggle, .cv-button) > .cv-content { min-height: 44px; }

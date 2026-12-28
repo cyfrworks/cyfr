@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { InstancedMesh, type Material, Mesh, Points, Sprite, Texture } from "three";
+import { Box3, Frustum, InstancedMesh, type Material, Matrix4, Mesh, Points, Sprite, Texture, Vector3 } from "three";
 
 import { Appearance } from "../src/appearance.ts";
 import { type CanvasOptions, type CanvasView, canvasView } from "../src/canvas/board.ts";
@@ -46,7 +46,7 @@ const NODES: NodeView[] = [
   view("line", { connector: { from: { node: "step" }, to: { node: "note" } } }),
   view("loop", { connector: { from: { node: "plan" }, to: { node: "step" } } }),
 ];
-const says = (count: number): Spoken[] => Array.from({ length: count }, (_, nth) => ({ id: String(nth + 1), who: nth % 2 === 0 ? "You" : "Your Aqua", says: `Message **${nth + 1}**`, at: 1_800_000_000_000 }));
+const says = (count: number): Spoken[] => Array.from({ length: count }, (_, nth) => ({ id: String(nth + 1), who: nth % 2 === 0 ? "You" : "Your Aqua", says: `Message **${nth + 1}**`, ...(nth % 2 === 0 ? {} : { isMarkdown: true }), at: 1_800_000_000_000 }));
 
 async function stored(nodes: NodeView[]): Promise<CanvasStore> {
   const store = new CanvasStore(new FakeHome({ "canvas.read": paged(4, nodes) }), THREAD);
@@ -70,7 +70,7 @@ test("each item of a canvas is a landmark of its own form, a card or a scene one
   // What is joined to something inside a card is joined to the card, and a card to nothing within it.
   assert.deepEqual(survey.links, [{ from: "plan", to: "note" }]);
   const lights = survey.landmarks.filter(({ message }) => message);
-  assert.deepEqual([lights.length, lights[0]?.words, lights.at(-1)?.words, lights.at(-1)?.title], [LIGHTS, "Message 5", "Message 12", "Your Aqua"]);
+  assert.deepEqual([lights.length, lights[0]?.words, lights.at(-1)?.words, lights.at(-1)?.title], [LIGHTS, "Message **5**", "Message 12", "Your Aqua"], "what a person wrote is their own words, marks and all");
 });
 
 test("a canvas with more than a world has room for says how many are left out", async () => {
@@ -327,27 +327,128 @@ test("the card is the node as it is now: a slider, a form's answers, and what a 
   assert.equal(card.hidden, true);
 });
 
-test("nothing a world says of what stands in it speaks of roles or of another place to be", async () => {
-  const { press, card, worlds, root } = await walked(NODES, { lens: "voxel" });
-  for (const { id, title, kind } of worlds[0]?.survey.landmarks ?? []) {
+/** Everything `of` says, to an eye or to a screen reader: its words, and the names and titles in it. `but` is left out, with all that is in it. */
+function wordsIn(of: Page, but?: Page): string[] {
+  if (of === but) return [];
+  return [...["title", "aria-label", "aria-description", "placeholder"].flatMap((name) => of.getAttribute(name) ?? []), ...of.children.flatMap((child) => (typeof child === "string" ? [child] : wordsIn(child, but)))];
+}
+const FORBIDDEN = /switch|workspace|role|owner|member/i;
+
+test("nothing a world says speaks of roles, or of another place to be: its bar, its ground, its names, its cards, and what it says when it cannot be drawn", async () => {
+  const { press, card, worlds, root, part, frame, ground, key } = await walked(NODES, { lens: "voxel" });
+  const world = worlds[0] as FakeWorld;
+  const holds = (words: string[], where: string) => {
+    assert.ok(words.length > 0, where);
+    for (const one of words) assert.doesNotMatch(one, FORBIDDEN, where);
+  };
+  holds(wordsIn(part("cv-bar")), "the bar");
+  holds(wordsIn(ground), "the ground");
+  for (const { id, title, kind, words } of world.survey.landmarks) {
+    holds([title, kind, words], id);
     press(id);
-    const attributes = [card, ...card.all].flatMap((part) => ["title", "aria-label"].map((name) => part.getAttribute(name) ?? ""));
-    // What the board itself calls a control for a screen reader is the board's.
-    assert.doesNotMatch([title, kind, card.textContent, card.getAttribute("aria-label"), ...attributes.filter((words) => !words.endsWith(", Switch"))].join("\n"), /switch|workspace|\brole|owner|member/i, id);
+    // The card is the world's: its heading, what it says of the item, what can be done with it, and what became of that. In its slot is the board's own element, as the board has it.
+    const slot = card.classed("cv-world-slot")[0];
+    card.tagged("button").find(({ textContent }) => textContent === "Point in chat")?.click();
+    holds(wordsIn(card, slot), `the card of ${id}`);
+    key("Escape");
+    world.picks = id;
+    ground.dispatch("pointermove", { pointerId: 9, clientX: 40, clientY: 40 });
+    frame(1);
+    holds(wordsIn(part("cv-world-label")), `the name of ${id}`);
+    holds(wordsIn(part("unseen")).concat("said"), `what is said of ${id}`);
   }
-  assert.doesNotMatch(root.classed("cv-bar")[0]?.textContent ?? "", /switch|workspace|role|owner|member/i);
+  assert.ok(world.survey.landmarks.some(({ kind }) => kind === "Toggle"), "a toggle is among them");
+  const failed = await walked(NODES, { lens: "citadel", load: async () => Promise.reject(new Error("no WebGL2")) });
+  await settle();
+  holds(wordsIn(failed.part("cv-world")), "what is said of a world that is not there");
 });
 
 test("a message is read in its card, and shown among the others from there; a scene is looked at on the board", async () => {
   const { press, card, showed, appearance, part, root } = await walked(NODES, { lens: "citadel" });
   press("#2");
   assert.deepEqual([card.tagged("h3")[0]?.textContent, card.tagged("strong")[0]?.textContent], ["Your Aqua", "2"]);
+  // What a person wrote is shown as they wrote it.
+  press("#1");
+  assert.deepEqual([card.classed("cv-world-said")[0]?.textContent, card.tagged("strong")], ["Message **1**", []]);
+  press("#2");
   card.button("Show in Messages").click();
   assert.deepEqual(showed, ["2"]);
   press("square");
+  // The board's own way to a scene is the same way: it opens it there, and closes nothing.
+  assert.equal((card.classed("cv-inspect-on")[0] as Page).textContent, "Inspect");
   card.button("Open in Studio").click();
   assert.deepEqual([appearance.get().lens, part("cv-world").hidden, part("cv-alone").hidden], ["studio", true, false]);
   assert.ok(root.button("Back to the board"));
+  const again = await walked(NODES, { lens: "voxel" });
+  again.press("square");
+  const [inspect, open] = [again.card.classed("cv-inspect-on")[0] as Page, again.card.button("Open in Studio")];
+  inspect.click();
+  open.click();
+  assert.deepEqual([again.appearance.get().lens, again.part("cv-alone").hidden], ["studio", false]);
+});
+
+test("an open card says what its item says now, and leaves what is typed in it as it is", async () => {
+  const { home, press, card, frame, made, messages, part } = await walked(NODES, { lens: "voxel" });
+  press("ring");
+  assert.deepEqual([card.getAttribute("aria-label"), card.classed("cv-text")[0]?.textContent], ["Here, Shape", "Here"]);
+  home.says("canvas.changes", batch(5, [view("ring", { shape: { form: "ellipse", text: "Updated" } }, { changed: 5, ...at(1200, 600) })]));
+  assert.deepEqual([card.getAttribute("aria-label"), card.tagged("h3")[0]?.textContent, card.classed("cv-text").map(({ textContent }) => textContent)], ["Updated, Shape", "Updated", ["Updated"]]);
+
+  press("#2");
+  messages[1] = { ...(messages[1] as Spoken), who: "Ana’s Aqua", says: "Now **this**" };
+  made.spoke();
+  assert.deepEqual([card.tagged("h3")[0]?.textContent, card.classed("cv-world-said")[0]?.textContent, card.tagged("strong")[0]?.textContent, card.getAttribute("aria-label")], ["Ana’s Aqua", "Now this", "this", "Ana’s Aqua, Message"]);
+  messages.splice(1, 1);
+  made.spoke();
+  assert.equal(card.hidden, true, "a message that is there no more is read no more");
+
+  // A form is filled in by an input method while its canvas goes on changing.
+  press("who");
+  const [slot, field] = [part("cv-world-slot"), card.tagged("input")[0] as Page];
+  field.value = "あ";
+  field.dispatch("input");
+  const node = slot.children[0] as Page;
+  node.dispatch("compositionstart");
+  home.says("canvas.changes", batch(6, [view("who", { form: { title: "Who comes?", fields: [{ key: "n", label: "Name", asks: "words" }] } }, { changed: 6, ...at(0, 600) }), view("note", { note: { text: "Else" } }, { changed: 6, ...at(400, 0) })]));
+  frame(1);
+  assert.deepEqual([slot.children[0], card.tagged("input")[0], field.value], [node, field, "あ"], "under the caret nothing is drawn anew");
+  assert.equal(card.getAttribute("aria-label"), "Who comes?, Form");
+  // An Escape that gives up what is being composed is the input method's.
+  for (const more of [{ isComposing: true }, { keyCode: 229 }]) card.dispatch("keydown", { key: "Escape", ...more });
+  assert.equal(card.hidden, false);
+  node.dispatch("compositionend");
+  assert.deepEqual([card.tagged("h3").some(({ textContent }) => textContent === "Who comes?"), card.tagged("input")[0]?.value], [true, "あ"]);
+  card.dispatch("keydown", { key: "Escape" });
+  assert.equal(card.hidden, true);
+});
+
+test("what is left out of the next message, or went with the last, is no more said to go with it", async () => {
+  const { press, card, made } = await walked(NODES, { lens: "voxel" });
+  press("go");
+  const says = () => [card.button("Point in chat").getAttribute("aria-pressed"), card.classed("cv-world-pointed")[0]?.textContent];
+  card.button("Point in chat").click();
+  assert.deepEqual(says(), ["true", "It goes with your next message."]);
+  made.attached(false);
+  assert.deepEqual(says(), ["false", ""]);
+  // Closed and opened again it says the same, until it is pointed at again.
+  card.button("Close").click();
+  press("go");
+  assert.deepEqual(says(), ["false", ""]);
+  card.button("Point in chat").click();
+  assert.deepEqual(says(), ["true", "It goes with your next message."]);
+});
+
+test("a change that is met first by the outline is drawn in the world all the same", async () => {
+  const { home, root, card, worlds, frame } = await walked(NODES, { lens: "voxel" });
+  const world = worlds[0] as FakeWorld;
+  const sets = () => world.did.filter(([what]) => what === "set").length;
+  frame(2);
+  const before = sets();
+  home.says("canvas.changes", batch(5, [view("go", { button: { label: "Changed" } }, { changed: 5, ...at(800, 300) })]));
+  (root.tagged("li").find(({ textContent }) => textContent === "Changed, Button") as Page).click();
+  assert.equal(card.getAttribute("aria-label"), "Changed, Button");
+  frame(1);
+  assert.deepEqual([sets() - before, world.survey.landmarks.find(({ id }) => id === "go")?.title], [1, "Changed"]);
 });
 
 test("the keyboard goes from landmark to landmark, opens one, closes it, and leaves", async () => {
@@ -440,15 +541,25 @@ test("a screen with no 3D says so, with the way back to the board and to try aga
   const failed = part("cv-world-failed");
   assert.deepEqual([failed.hidden, failed.getAttribute("role")], [false, "alert"]);
   assert.match(failed.textContent, /^3D cannot be drawn on this screen\. Everything here is on the board in Studio too\./);
+  // What lies under it is reached by no key and no pointer.
+  const ground = part("cv-world-ground");
+  const isOut = () => [ground.inert, ground.getAttribute("tabindex"), part("cv-world-card").hidden];
+  assert.deepEqual(isOut(), [true, "-1", true]);
+  for (const key of ["ArrowRight", "Enter", "Tab", " "]) ground.dispatch("keydown", { key });
+  ground.dispatch("pointerdown", { pointerId: 1, clientX: 10, clientY: 10, button: 0 });
+  ground.dispatch("pointerup", { pointerId: 1, clientX: 10, clientY: 10, button: 0 });
+  (root.tagged("li").find(({ textContent }) => textContent === "Book it, Button") as Page).click();
+  assert.deepEqual(isOut(), [true, "-1", true]);
   root.button("Try 3D again").click();
+  assert.deepEqual([ground.inert, ground.getAttribute("tabindex"), document.activeElement], [false, "0", ground]);
   await settle();
-  assert.deepEqual([tries, failed.hidden], [2, false]);
+  assert.deepEqual([tries, failed.hidden, isOut(), document.activeElement], [2, false, [true, "-1", true], failed.button("Back to Studio")]);
   root.button("Back to Studio").click();
   assert.deepEqual([appearance.get().lens, part("cv-stage").hidden, part("cv-world").hidden], ["studio", false, true]);
 });
 
 test("a lost context is waited for and the world built again in a new one; one that keeps being lost, or never comes back, says so", async () => {
-  const { worlds, time, part } = await walked(NODES, { lens: "voxel" });
+  const { worlds, time, part, press, frame, card, ground, key } = await walked(NODES, { lens: "voxel" });
   const lose = () => {
     let isPrevented = false;
     worlds.at(-1)?.canvas.dispatch("webglcontextlost", { preventDefault: () => void (isPrevented = true) });
@@ -456,15 +567,29 @@ test("a lost context is waited for and the world built again in a new one; one t
   };
   assert.equal(lose(), true, "or no context would come back");
   assert.equal(part("cv-world-note").textContent, "3D stopped. It starts again by itself.");
+  // Nothing is drawn into a context that is gone, whatever a hand does meanwhile.
+  const drawn = worlds[0]?.looks.length;
+  ground.dispatch("wheel", { deltaY: 100 });
+  frame(5);
+  assert.equal(worlds[0]?.looks.length, drawn);
   worlds[0]?.canvas.dispatch("webglcontextrestored");
   await settle();
   assert.deepEqual([worlds.length, worlds[0]?.disposed, worlds[1]?.disposed, part("cv-world-failed").hidden], [2, 1, 0, true]);
   // What the first one's surface says now is of nothing on the screen.
   worlds[0]?.canvas.dispatch("webglcontextlost", { preventDefault() {} });
   assert.equal(part("cv-world-note").textContent, "");
+  frame(1);
+  assert.ok((worlds[1]?.looks.length ?? 0) > 0, "it is drawn again in the new one");
+  press("go");
+  assert.equal(card.hidden, false);
   lose();
+  assert.equal(card.hidden, false, "what is read is read on while it is waited for");
   time.pass(RESTORE_MS);
   assert.deepEqual([part("cv-world-failed").hidden, worlds[1]?.disposed], [false, 1]);
+  assert.deepEqual([card.hidden, card.children.length, ground.inert, ground.getAttribute("tabindex"), document.activeElement], [true, 0, true, "-1", part("cv-world-failed").button("Back to Studio")]);
+  key("ArrowRight");
+  key("Enter");
+  assert.equal(card.hidden, true, "nothing opens behind what is said");
   part("cv-world-failed").button("Try 3D again").click();
   await settle();
   for (let nth = 0; nth < LOSSES - 2; nth++) lose();
@@ -496,6 +621,27 @@ test("a world that is ready only once its person looks another way, or has left,
   await settle();
   gone.frame(3);
   assert.equal(gone.worlds.length, 1, "a canvas nobody looks at hears of no other view");
+});
+
+test("whoever goes from one view to the next before the first is loaded has no context made for it", async () => {
+  const loaded = later<void>();
+  const contexts: WorldId[] = [];
+  const { appearance, frame } = await walked(NODES, {
+    load: async (canvas, id, isWanted) => {
+      await loaded.promise;
+      if (!isWanted()) return undefined;
+      contexts.push(id);
+      return new FakeWorld(canvas, id);
+    },
+  });
+  for (const lens of ["voxel", "citadel", "studio"] as const) appearance.setLens(lens);
+  loaded.resolve();
+  await settle();
+  frame(2);
+  assert.deepEqual(contexts, []);
+  for (const lens of ["voxel", "citadel"] as const) appearance.setLens(lens);
+  await settle();
+  assert.deepEqual(contexts, ["citadel"]);
 });
 
 test("another theme repaints the board in its own colours, and what an element shows in one is drawn anew, with nothing read of the home", async () => {
@@ -617,6 +763,89 @@ for (const id of ["voxel", "citadel"] as const) {
   });
 }
 
+test("Fit has every landmark in sight, however they stand and whatever the shape of the screen", async () => {
+  pens();
+  const notes = (count: number, place: (nth: number) => [number, number]) => Array.from({ length: count }, (_, nth) => view(`n${String(nth).padStart(2, "0")}`, { note: { text: String(nth) } }, at(...place(nth))));
+  const boards: [name: string, nodes: NodeView[]][] = [
+    ["a column", notes(20, (nth) => [0, nth * 300])],
+    ["a row", notes(20, (nth) => [nth * 300, 0])],
+    ["all there is room for", notes(STANDING, (nth) => [(nth % 9) * 240, Math.floor(nth / 9) * 180])],
+    ["a long column", notes(STANDING, (nth) => [0, nth * 300])],
+    ["two far apart", notes(2, (nth) => [nth * 900_000, nth * -700_000])],
+    ["one", notes(1, () => [5000, 5000])],
+    ["one of each", NODES],
+  ];
+  for (const id of ["voxel", "citadel"] as const) for (const [name, nodes] of boards) for (const spoken of [0, 8]) {
+    const survey = surveyed(await stored(nodes), says(spoken));
+    const plan = laid(survey.landmarks);
+    const realm = new Realm(id);
+    // It is asked for before it is known how large the screen is, and again each time that is another.
+    realm.set(survey, plan, new Palette(false));
+    for (const [width, height] of [[700, 816], [390, 640], [1440, 850], [1600, 400], [320, 900]] as const) {
+      realm.resize(width, height);
+      const look = realm.around();
+      // Twice, as a person who asks for it twice has it.
+      assert.deepEqual(realm.around(), look);
+      realm.update(look, 0.016, true);
+      realm.scene.updateMatrixWorld(true);
+      const seen = new Frustum().setFromProjectionMatrix(new Matrix4().multiplyMatrices(realm.camera.projectionMatrix, realm.camera.matrixWorldInverse));
+      const where = `${id}, ${name}, ${spoken} messages, ${width} by ${height}`;
+      for (const group of realm.scene.children.filter(({ userData }) => typeof userData.landmark === "string")) {
+        const { x, z } = group.position;
+        const top = realm.at(group.userData.landmark as string);
+        assert.ok(seen.intersectsBox(new Box3().setFromObject(group)), `${group.userData.landmark} in ${where}`);
+        assert.ok(seen.containsPoint(new Vector3(x, 0, z)) && top !== undefined, `the foot and the name of ${group.userData.landmark} in ${where}`);
+        const { radius } = plan.places.get(group.userData.landmark as string) as { radius: number };
+        for (const dx of [-radius, radius]) for (const dz of [-radius, radius]) assert.ok(seen.containsPoint(new Vector3(x + dx, 0, z + dz)), `all of ${group.userData.landmark} in ${where}`);
+      }
+      // And it is as near as that allows, but for one that stands almost alone: something reaches near an edge.
+      if (nodes.length > 2) {
+        const reach = Math.max(...[...plan.places.values()].flatMap(({ x, z, radius }) => [-radius, radius].flatMap((dx) => [-radius, radius].map((dz) => new Vector3(x + dx, 0, z + dz).project(realm.camera)))).flatMap(({ x, y }) => [Math.abs(x), Math.abs(y)]));
+        assert.ok(reach > 0.55, `${where} reaches ${reach.toFixed(2)}`);
+      }
+    }
+    realm.dispose();
+  }
+});
+
+test("what a landmark is lit with under a pointer goes with it each time it is built anew, and when it is gone", async () => {
+  pens();
+  for (const id of ["voxel", "citadel"] as const) {
+    const realm = new Realm(id);
+    const lit = new Set<Material>();
+    let gone = 0;
+    const lay = async (text: string | undefined) => {
+      const survey = surveyed(await stored(text === undefined ? [] : [view("note", { note: { text } }, at(0, 0))]), []);
+      realm.set(survey, laid(survey.landmarks), new Palette(false));
+    };
+    const built = () => {
+      const materials = new Set<Material>();
+      realm.scene.children.find(({ userData }) => userData.landmark === "note")?.traverse((part) => part instanceof Mesh && ([part.material].flat() as Material[]).forEach((material) => materials.add(material)));
+      return materials;
+    };
+    for (let nth = 0; nth < 12; nth++) {
+      await lay(`Note ${nth}`);
+      const plain = built();
+      // Over and off and over again: it is lit with the same each time.
+      realm.mark("note", undefined);
+      const first = built();
+      realm.mark(undefined, undefined);
+      realm.mark("note", undefined);
+      assert.deepEqual([...built()], [...first]);
+      for (const material of first) {
+        assert.ok(!plain.has(material) && !lit.has(material));
+        lit.add(material);
+        material.addEventListener("dispose", () => void gone++);
+      }
+      assert.equal(gone, lit.size - first.size, "the ones before it are let go of");
+    }
+    await lay(undefined);
+    assert.ok(lit.size >= 12);
+    assert.equal(gone, lit.size, `${id}: all of them, with the world still there`);
+    realm.dispose();
+  }
+});
+
 test("a world with nothing in it, and one with all a world has room for, can both be looked at", async () => {
   pens();
   for (const id of ["voxel", "citadel"] as const) for (const count of [0, STANDING]) {
@@ -627,7 +856,7 @@ test("a world with nothing in it, and one with all a world has room for, can bot
     realm.set(survey, laid(survey.landmarks), new Palette(false));
     const look = realm.around();
     realm.update(look, 0.016, false);
-    assert.ok(Number.isFinite(look.distance) && look.distance >= 16 && look.distance <= 150);
+    assert.ok(Number.isFinite(look.distance) && look.distance >= 16);
     realm.dispose();
   }
 });

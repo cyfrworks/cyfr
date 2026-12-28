@@ -29,7 +29,7 @@ import {
 } from "three";
 
 import { type Craft, Holdings, type Ink, type Raised, board, chance, hash, hung, painted, set } from "./art3d.ts";
-import type { Palette } from "./colours.ts";
+import { type Palette, wordsOn } from "./colours.ts";
 import type { Landmark, Link, Plan, Standing } from "./landmarks.ts";
 
 // ── the blocks ─────────────────────────────────────────────────
@@ -491,7 +491,7 @@ export function voxel(scene: Scene): Craft {
     const group = new Group();
     land = { group, holdings };
     const { half } = plan;
-    const size = Math.min(82, Math.max(half.x, half.z) + LAND);
+    const [wide, deep] = [half.x + LAND, half.z + LAND];
     const over = ways(plan, links);
     // Hills from two layers of smooth chance, which are the same hills each time.
     const lattice = new Map<string, number>();
@@ -508,9 +508,9 @@ export function voxel(scene: Scene): Craft {
       return (corner(left, back) * (1 - u) + corner(left + 1, back) * u) * (1 - v) + (corner(left, back + 1) * (1 - u) + corner(left + 1, back + 1) * u) * v;
     };
     const heights = new Map<number, number>();
-    const span = size * 2 + FORE + 3;
-    const at = (x: number, z: number) => (x + size + 1) * span + z + size + 1;
-    for (let x = -size - 1; x <= size + 1; x++) for (let z = -size - 1; z <= size + FORE + 1; z++) {
+    const span = deep * 2 + FORE + 3;
+    const at = (x: number, z: number) => (x + wide + 1) * span + z + deep + 1;
+    for (let x = -wide - 1; x <= wide + 1; x++) for (let z = -deep - 1; z <= deep + FORE + 1; z++) {
       const out = Math.hypot(Math.max(0, Math.abs(x) - half.x - 3), Math.max(0, Math.abs(z) - half.z - 3));
       const rise = Math.min(1, out / 15);
       const rough = smooth(x / 13 + 40, z / 13 + 40) * 0.75 + smooth(x / 5 + 90, z / 5 + 90) * 0.25;
@@ -521,7 +521,7 @@ export function voxel(scene: Scene): Craft {
     const height = (x: number, z: number) => heights.get(at(x, z)) ?? 0;
     const surface = (x: number, z: number, high: number): Block => (over.has(`${x},${z}`) && high === 0 ? "path" : high < 0 ? "sand" : high >= 8 ? "snow" : high >= 6 ? "stone" : "grass");
     const [ground, none] = [new Squares(), new Squares()];
-    for (let x = -size; x <= size; x++) for (let z = -size; z <= size + FORE; z++) {
+    for (let x = -wide; x <= wide; x++) for (let z = -deep; z <= deep + FORE; z++) {
       const high = height(x, z);
       const [top, side] = FACES[surface(x, z, high)];
       const above = (dx: number, dz: number) => (height(x + dx, z + dz) > high ? 1 : 0);
@@ -535,7 +535,7 @@ export function voxel(scene: Scene): Craft {
     const earth = new Mesh(holdings.add(ground.shape()), solid);
     earth.receiveShadow = true;
     earth.castShadow = true;
-    const water = new Mesh(holdings.add(new PlaneGeometry(size * 2, size * 2 + FORE)), kept.once("water", () => new MeshLambertMaterial({ color: "#3f8fd0", emissive: new Color("#12456f"), transparent: true, opacity: 0.78 })));
+    const water = new Mesh(holdings.add(new PlaneGeometry(wide * 2, deep * 2 + FORE)), kept.once("water", () => new MeshLambertMaterial({ color: "#3f8fd0", emissive: new Color("#12456f"), transparent: true, opacity: 0.78 })));
     water.rotation.x = -Math.PI / 2;
     water.position.set(0, -0.3, FORE / 2);
     group.add(earth, water);
@@ -544,7 +544,7 @@ export function voxel(scene: Scene): Craft {
     const falls = chance(4729);
     const woods = new Squares();
     const flowers = new Squares();
-    for (let x = -size + 4; x < size - 3; x += 5) for (let z = -size + 4; z < size - 3; z += 5) {
+    for (let x = -wide + 4; x < wide - 3; x += 5) for (let z = -deep + 4; z < deep - 3; z += 5) {
       const [tx, tz] = [x + Math.floor(falls() * 4), z + Math.floor(falls() * 4)];
       const [luck, kind, tall] = [falls(), falls(), falls()];
       const high = height(tx, tz);
@@ -627,8 +627,7 @@ export function voxel(scene: Scene): Craft {
       const arms = [-0.53, 0.53].map((x) => part(0.27, 0.86, 0.3, cloth as Material, x, 1.35));
       [-0.2, 0.2].map((x) => part(0.35, 0.9, 0.36, legs as Material, x, 0.45));
       const tag = plank(holdings, 3.2, 0.66, colour, (ink, w, h) => {
-        const light = new Color(colour).getHSL({ h: 0, s: 0, l: 0 }).l > 0.6;
-        ink.fillStyle = light ? "#1c1d20" : "#ffffff";
+        ink.fillStyle = wordsOn(colour);
         set(ink, name, { x: 18, y: 12, w: w - 36, h: h - 24 }, [44, 38, 32, 27, 23], FONT);
       });
       tag.position.y = 3.15;

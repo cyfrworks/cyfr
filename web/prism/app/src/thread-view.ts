@@ -201,13 +201,24 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     points.hidden = many === 0;
     points.replaceChildren(...(many === 0 ? [] : [
       symbol("canvas"), el("span", {}, el("strong", {}, "Pointing"), ` · ${many === 1 ? "1 Canvas item" : `${many} Canvas items`}`),
-      button("Leave it out", () => (withWhat++, (left = true), void (points.hidden = true)), { "aria-label": "Leave it out of the next message" }),
+      button("Leave it out", leaveOut, { "aria-label": "Leave it out of the next message" }),
     ]));
+    canvas?.attached(many > 0);
   }
+
+  /** What is picked out stays picked out, and does not go with the next words. */
+  function leaveOut(): void {
+    withWhat++;
+    left = points.hidden = true;
+    canvas?.attached(false);
+  }
+
+  /** Whether words are an Aqua's or the home's, and so Markdown. What a person wrote is shown as they wrote it. */
+  const isMarkdown = ({ mine, author }: Said): boolean => !mine && author !== undefined && !("person" in author);
 
   /** The newest of what stands in the thread, as a world tells it. */
   const spoken = (): Spoken[] =>
-    thread.state.items.slice(-LIGHTS).map((item) => ("said" in item ? { id: String(item.place), who: item.said.mine ? "You" : people.by(item.said.author), says: item.said.body, ...(item.said.at === undefined ? {} : { at: item.said.at }) } : { id: String(item.place), who: people.by(item.card.author), says: item.card.title, at: item.card.at }));
+    thread.state.items.slice(-LIGHTS).map((item) => ("said" in item ? { id: String(item.place), who: item.said.mine ? "You" : people.by(item.said.author), says: item.said.body, ...(isMarkdown(item.said) ? { isMarkdown: true } : {}), ...(item.said.at === undefined ? {} : { at: item.said.at }) } : { id: String(item.place), who: people.by(item.card.author), says: item.card.title, at: item.card.at }));
 
   /** Shows a message where it stands among the others, wherever they were. */
   function showMessage(id: string): void {
@@ -291,8 +302,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const by = isShared(known) && !mine ? el("span", { class: "by" }, who) : undefined;
     const here = sentHere.get(id) ?? [];
     const with_ = attachments.map((file, nth) => drawFile(file, id, nth, here[nth]?.base64));
-    // What a person wrote is shown as they wrote it. What an Aqua wrote is Markdown.
-    const what = mine || !author || "person" in author ? [message.body] : drawn(message.body, ground.asks);
+    const what = isMarkdown(message) ? drawn(message.body, ground.asks) : [message.body];
     const attributes = { class: cls, "data-by": by ? undefined : who, title: [who, when(at)].filter(Boolean).join(", ") };
     return el("li", attributes, by, ...what, ...with_, copyButton("Copy", () => ground.asks.copy(message.body)));
   }

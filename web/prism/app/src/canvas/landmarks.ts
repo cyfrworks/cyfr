@@ -17,6 +17,8 @@ export interface Spoken {
   id: string;
   who: string;
   says: string;
+  /** An Aqua or the home wrote it, in Markdown. What a person wrote is the words as they wrote them. */
+  isMarkdown?: boolean;
   at?: number;
 }
 
@@ -212,7 +214,7 @@ export function surveyed(store: CanvasStore, messages: readonly Spoken[], pictur
     const [one, other] = [holder(from), holder(to)];
     return one !== undefined && other !== undefined && one !== other ? [{ from: one, to: other }] : [];
   });
-  const lights = messages.slice(-LIGHTS).map((message): Landmark => ({ id: `#${message.id}`, message, form: "light", title: message.who, kind: "Message", words: plain(message.says).slice(0, WORDS) }));
+  const lights = messages.slice(-LIGHTS).map((message): Landmark => ({ id: `#${message.id}`, message, form: "light", title: message.who, kind: "Message", words: (message.isMarkdown ? plain(message.says) : message.says.replace(/\s+/g, " ").trim()).slice(0, WORDS) }));
   return { landmarks: [...landmarks, ...lights], links: joined, more };
 }
 

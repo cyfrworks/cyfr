@@ -31,7 +31,7 @@ import { type Clock, CLOCK, Presence } from "./presence.ts";
 import { CanvasStore, type Notice, type Told, labelOf, saidOf } from "./store.ts";
 import type { Acted, CanvasPort, NodeId, NodeView, Op, Part, Pick, Point, Pointing, Placed, Where } from "./types.ts";
 import { kindOf, propsOf } from "./types.ts";
-import { type Staging, Viewports } from "./viewport3d.ts";
+import { type StageLoad, Viewports } from "./viewport3d.ts";
 import { type WorldLoad, WorldView } from "./world.ts";
 
 export interface CanvasOptions {
@@ -65,7 +65,7 @@ export interface CanvasOptions {
   extensions?: Extensions;
   /** Decodes a picture of the board. The engine's own, unless a test gives another. */
   bitmap?: (picture: globalThis.Blob, sized: ImageBitmapOptions) => Promise<ImageBitmap>;
-  load?: (canvas: HTMLCanvasElement, extensions: Extensions) => Promise<Staging>;
+  load?: StageLoad;
   loadWorld?: WorldLoad;
   nextFrame?: (run: (ms: number) => void) => void;
 }
@@ -80,6 +80,8 @@ export interface CanvasView extends View {
   pointing(): Pointing | undefined;
   /** Something was said in the thread. */
   spoke(): void;
+  /** What is picked out goes with the person's next words, or was left out of them, or went with the last. */
+  attached(goes: boolean): void;
   /** The home came into reach, anew or after it restarted, or went out of it. */
   reach(live: boolean, restarted?: boolean): void;
   /** The stage's size changed, or the posture did. */
@@ -188,6 +190,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
   );
   let size: Size = { width: 0, height: 0 };
   let selected: NodeId[] = [];
+  /** Whether what is selected goes with the person's next words: they may leave it out, and it goes with one message alone. */
+  let goes = false;
   /** What of the first selected node was picked out, and the revision it was picked at. */
   let picked: { revision: number; pick?: Pick; row?: string } | undefined;
   let marquee: Placed | undefined;
@@ -258,6 +262,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
       tell();
     },
     inspect: (node) => {
+      // From a world a scene is opened on the board, and never closed: there is none open there to close.
+      if (world.isShown) return leaves(node);
       inspected = inspected === node ? undefined : node;
       sync();
     },
@@ -289,21 +295,23 @@ export function canvasView(options: CanvasOptions): CanvasView {
       const rect = world.node === undefined ? undefined : store.place(world.node);
       cursor = rect && { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 };
       sync();
-      world.pickedChanged(selected);
       tell();
     },
     point: (node) => choose(node),
     askAqua: (node) => drawing.askAqua(pointing(store.revision, [node])),
     showMessage: (message) => options.showMessage?.(message),
-    leave: (scene) => {
-      options.appearance?.setLens("studio");
-      if (scene !== undefined) drawing.inspect(scene);
-    },
+    leave: leaves,
     clock,
     nextFrame,
     ...(options.loadWorld ? { load: options.loadWorld } : {}),
   });
   body.append(world.element);
+
+  /** Goes back from a world to the board, and there looks at a scene where one is named. */
+  function leaves(scene?: NodeId): void {
+    if (scene !== undefined) inspected = scene;
+    options.appearance?.setLens("studio");
+  }
 
   /** Says on each slider where someone else holds it, before they let go. */
   function marks(): void {
@@ -357,8 +365,9 @@ export function canvasView(options: CanvasOptions): CanvasView {
 
   function chosen(): void {
     for (const [node, { made }] of mounted) made.element.classList.toggle("cv-picked", selected.includes(node));
+    goes = selected.length > 0;
     options.pointed?.(view.pointing(), "hand");
-    world.pickedChanged(selected);
+    world.pickedChanged(goes ? selected : []);
     outline.draw();
     tell();
     repaint();
@@ -693,7 +702,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       selected = selected.filter((node) => !change.remade.has(node));
       if (selected.length === 0 || change.remade.has(selected[0] as NodeId)) picked = undefined;
       options.pointed?.(view.pointing(), "home");
-      world.pickedChanged(selected);
+      world.pickedChanged(goes ? selected : []);
     }
     for (const node of change.nodes) old.add(node);
     // What shows another node's properties is drawn anew with it.
@@ -756,7 +765,9 @@ export function canvasView(options: CanvasOptions): CanvasView {
     cursor = undefined;
     world.show(now === "studio" ? undefined : now);
     sync();
-    if (now === "studio") view.resize();
+    // One of the two draws at a time, with one context.
+    if (now !== "studio") viewports.rest();
+    else view.resize();
     tell();
   }
   let shownAs = "studio";
@@ -943,6 +954,10 @@ export function canvasView(options: CanvasOptions): CanvasView {
       told({ nodes: new Set(), moved: new Set(), remade: new Set(), all: false });
     },
     spoke: () => world.changed(),
+    attached(now) {
+      goes = now && selected.length > 0;
+      world.pickedChanged(goes ? selected : []);
+    },
     resize() {
       recolour();
       if (world.isShown) return world.resize();

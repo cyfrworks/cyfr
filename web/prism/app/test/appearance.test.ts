@@ -112,6 +112,88 @@ test("a choice made while the file is being read, or another being written, is t
   assert.deepEqual([said(), appearance.kept], [{ version: 1, theme: "hidden-leaf", lens: "citadel" }, "saved"]);
 });
 
+test("a choice that was written is the file's from then on: what another device chose since stands, under the one choice still to be written", async () => {
+  const { appearance, kernel, file, said, theme } = kept("{}");
+  const writes = kernel.answers["file.write"] as (args: Json) => unknown;
+  appearance.reach(true);
+  await turns();
+  const acknowledged = later<void>();
+  let count = 0;
+  kernel.answers["file.write"] = async (args: Json) => {
+    const answer = writes(args);
+    if (++count === 1) {
+      await acknowledged.promise;
+      // Between the answer and the next write, another device of theirs chose a theme.
+      [file.text, file.revision] = [JSON.stringify({ version: 1, theme: "grand-line", lens: "studio" }), file.revision + 1];
+    }
+    return answer;
+  };
+  appearance.setTheme("dark");
+  await turns();
+  appearance.setLens("voxel");
+  acknowledged.resolve();
+  await turns();
+  assert.deepEqual([said(), appearance.get(), theme(), appearance.kept], [{ version: 1, theme: "grand-line", lens: "voxel" }, { theme: "grand-line", lens: "voxel" }, "grand-line", "saved"]);
+  // Of one thing chosen twice, the later is still to be written, though the earlier was acknowledged.
+  const again = later<void>();
+  kernel.answers["file.write"] = async (args: Json) => (await again.promise, writes(args));
+  appearance.setTheme("light");
+  await turns();
+  appearance.setTheme("citadel");
+  again.resolve();
+  await turns();
+  assert.deepEqual(said(), { version: 1, theme: "citadel", lens: "voxel" });
+});
+
+/** Has the home give the file in pieces, as one does. `between` runs before each piece but the first. */
+function inPieces(at: ReturnType<typeof kept>, piece: number, between: (nth: number) => void = () => {}): void {
+  at.kernel.answers["file.read"] = ({ from = 0 }: Json) => {
+    if (from > 0) between(from / piece);
+    const bytes = new TextEncoder().encode(at.file.text);
+    const next = from + piece < bytes.length ? { next: from + piece } : {};
+    const part = bytes.subarray(from, from + piece);
+    // A home spells a piece as text where it is that, and in base64 otherwise.
+    return { piece: { content: from === 0 ? { text: new TextDecoder().decode(part) } : { base64: btoa(String.fromCharCode(...part)) }, revision: at.file.revision, size: bytes.length, ...next } };
+  };
+}
+
+test("a file its home gives in pieces is read whole before anything is made of it, and keeps what was not chosen anew", async () => {
+  const at = kept(`${" ".repeat(33_000)}${JSON.stringify({ version: 1, theme: "hidden-leaf", lens: "voxel" })}`);
+  inPieces(at, 32_768);
+  at.appearance.reach(true);
+  await turns();
+  assert.deepEqual([at.appearance.get(), at.kernel.asked("file.read").map(({ from }) => from)], [{ theme: "hidden-leaf", lens: "voxel" }, [undefined, 32_768]]);
+  at.appearance.setTheme("citadel");
+  await turns();
+  assert.deepEqual(at.said(), { version: 1, theme: "citadel", lens: "voxel" });
+});
+
+test("a file that is written as it is read is read once more; one that is never had whole, or is too long, is written over by nothing", async () => {
+  const text = `${" ".repeat(40_000)}${JSON.stringify({ version: 1, theme: "dark", lens: "citadel" })}`;
+  const once = kept(text);
+  let changes = 1;
+  inPieces(once, 32_768, () => void (changes-- > 0 && once.file.revision++));
+  once.appearance.reach(true);
+  await turns();
+  assert.deepEqual(once.appearance.get(), { theme: "dark", lens: "citadel" });
+
+  const always = kept(text);
+  inPieces(always, 32_768, () => void always.file.revision++);
+  const long = kept(`${" ".repeat(70_000)}{}`);
+  inPieces(long, 32_768);
+  const stuck = kept(text);
+  stuck.kernel.answers["file.read"] = { piece: { content: { text: "{" }, revision: 3, size: 40_000, next: 0 } };
+  for (const { appearance, kernel, file } of [always, long, stuck]) {
+    const was = file.text;
+    appearance.reach(true);
+    await turns();
+    assert.equal(appearance.kept, "unread_error");
+    appearance.setTheme("light");
+    await turns();
+    assert.deepEqual([kernel.asked("file.write"), file.text === was, appearance.get().theme, appearance.kept], [[], true, "light", "unsaved_error"]);
+  }
+});
+
 test("out of reach a choice shows and waits, and is written once the home is back, over what another device chose", async () => {
   const { appearance, kernel, file, said, theme } = kept(JSON.stringify({ version: 1, theme: "dark", lens: "studio" }));
   appearance.reach(true);
