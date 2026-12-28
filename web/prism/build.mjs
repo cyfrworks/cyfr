@@ -238,16 +238,18 @@ async function sources(root, directory, language = /\.ts$/) {
 /** Builds everything under `root` into `out`, and resolves to the manifest it wrote. */
 export async function build(out = join(ROOT, "dist/"), root = ROOT) {
   const at = (path) => join(root, path);
-  const [kernel, app, appStyle, appPage, kernelPage, kernelSource] = await Promise.all([
+  const [kernel, app, appStyle, appPage, nunito, nunitoLicense, kernelPage, kernelSource] = await Promise.all([
     kernelScript(root),
     application(root),
     readFile(at("app/static/app.css"), "utf8").then((css) => transform(css, { loader: "css", minify: true })),
     readFile(at("app/static/index.html")),
+    readFile(at("app/static/nunito.woff2")),
+    readFile(at("app/static/OFL.txt")),
     readFile(at("kernel/static/index.html"), "utf8"),
     sources(root, "kernel/src/"),
   ]);
   const kernelLines = kernelSource.filter(({ path }) => !path.startsWith(at(GENERATED))).reduce((total, { text }) => total + text.split("\n").length - 1, 0);
-  const appFiles = { ...app.files, "app.css": Buffer.from(appStyle.code), "index.html": appPage, "inventory.json": Buffer.from(`${JSON.stringify(app.inventory, null, 2)}\n`) };
+  const appFiles = { ...app.files, "app.css": Buffer.from(appStyle.code), "index.html": appPage, "nunito.woff2": nunito, "inventory.json": Buffer.from(`${JSON.stringify(app.inventory, null, 2)}\n`) };
   const appNames = Object.keys(appFiles).sort();
   const appHash = hashOf(...appNames.flatMap((name) => [name, appFiles[name]]));
   const weighs = (names) => names.reduce((total, name) => total + gzipped(appFiles[name]), 0);
@@ -261,7 +263,7 @@ export async function build(out = join(ROOT, "dist/"), root = ROOT) {
       gzip_bytes: gzipped(kernel),
       source_lines: kernelLines,
     },
-    app: { hash: appHash, root: `_app/${appHash}/`, files: appNames, first: app.first, gzip_bytes: weighs([...app.first, "app.css", "index.html"]), waiting, waiting_gzip_bytes: weighs(waiting) },
+    app: { hash: appHash, root: `_app/${appHash}/`, files: appNames, first: app.first, gzip_bytes: weighs([...app.first, "app.css", "index.html", "nunito.woff2"]), waiting, waiting_gzip_bytes: weighs(waiting) },
   };
   const over = [
     [manifest.kernel.gzip_bytes, KERNEL_GZIP_BYTES, "the kernel's script, gzipped bytes, which stay under it", true],
@@ -280,6 +282,8 @@ export async function build(out = join(ROOT, "dist/"), root = ROOT) {
     writeFile(`${out}/index.html`, kernelPage.replace("{{kernel_script}}", manifest.kernel.script)),
     writeFile(`${out}/${manifest.kernel.script}`, kernel),
     ...Object.entries(appFiles).map(([name, bytes]) => writeFile(`${out}/${manifest.app.root}${name}`, bytes)),
+    // The font's license accompanies the bundle outside the served files.
+    writeFile(`${out}/OFL.txt`, nunitoLicense),
     writeFile(`${out}/manifest.json`, `${JSON.stringify(manifest, null, 2)}\n`),
   ]);
   return manifest;

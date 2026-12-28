@@ -104,10 +104,11 @@ test("the application is served in pieces: what a page reads as it opens is smal
   for (const name of app.waiting) assert.ok(entry.includes(`import("./${name}")`) || (await Promise.all((app.first as string[]).map(async (first) => (await piece(first)).includes(`import("./${name}")`)))).includes(true), `${name} is asked for by an import that waits`);
   for (const name of app.first) assert.doesNotMatch(entry, new RegExp(`import\\("\\./${name}"\\)`));
   const gzip = async (pieces: string[]) => (await Promise.all(pieces.map(async (name) => gzipSync(await piece(name), { level: 9 }).length))).reduce((sum, bytes) => sum + bytes, 0);
-  assert.deepEqual([app.gzip_bytes, app.waiting_gzip_bytes], [await gzip([...app.first, "app.css", "index.html"]), await gzip(app.waiting)]);
+  assert.ok(app.files.includes("nunito.woff2"));
+  assert.deepEqual([app.gzip_bytes, app.waiting_gzip_bytes], [await gzip([...app.first, "app.css", "index.html", "nunito.woff2"]), await gzip(app.waiting)]);
   assert.ok(app.gzip_bytes <= 300_000 && app.waiting_gzip_bytes <= 800_000);
   // Every file is one a home serves by its name alone.
-  assert.deepEqual((app.files as string[]).filter((name) => !/^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:js|css|html|json)$/.test(name)), []);
+  assert.deepEqual((app.files as string[]).filter((name) => !/^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:js|css|html|json|woff2)$/.test(name)), []);
 });
 
 test("app/ builds no more with what draws 3D read at the start", () => assert.rejects(planted("app/src/main.ts", 'import { REVISION } from "three"; (globalThis as any).three = REVISION;'), /app\/ reads node_modules\/three at the start, in [\w-]+\.js/));

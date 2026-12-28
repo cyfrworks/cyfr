@@ -9,7 +9,7 @@ import type { Home, Transport } from "./bridge.ts";
 import { type View, button, el } from "./dom.ts";
 import { entries, entry } from "./entries.ts";
 import { files } from "./files.ts";
-import { type SymbolName, symbol } from "./icons.ts";
+import { type SymbolName, aquaFace, symbol } from "./icons.ts";
 import { Kernel } from "./kernel.ts";
 import { posture } from "./layout.ts";
 import type { Ground } from "./parts.ts";
@@ -58,7 +58,7 @@ export function workspace(transport: Transport): void {
     sysState(isOpen, waiting) {
       asking.hidden = !isOpen;
       const notice = waiting === 0 ? "A CYFR panel is open." : "Your CYFR is asking you something.";
-      asking.textContent = waiting > 1 ? `${notice} ${waiting} cards waiting.` : notice;
+      asking.replaceChildren(notice, ...(waiting > 1 ? [el("span", { class: "waiting-count" }, ` ${waiting} cards waiting.`)] : []));
     },
   });
   const drafts = new Draft(kernel);
@@ -89,7 +89,7 @@ export function workspace(transport: Transport): void {
     return { place, element };
   });
   const rail = el("nav", { class: "rail", "aria-label": "Pages" }, ...pages.map(({ element }) => element));
-  const brand = el("div", { class: "brand" }, symbol("prism"), el("span", {}, "CYFR ", el("strong", {}, "Prism")));
+  const brand = el("div", { class: "brand" }, aquaFace(), el("span", {}, "CYFR ", el("strong", {}, "Prism")));
   const homeIdentity = el("div", { class: "home-identity" }, symbol("home"), homeName);
   const mast = el("header", { class: "mast" }, brand, el("div", { class: "home-bar" }, homeIdentity, status, listed));
   const outside = el("div", { class: "drawer-shade", hidden: "", "aria-hidden": "true" });

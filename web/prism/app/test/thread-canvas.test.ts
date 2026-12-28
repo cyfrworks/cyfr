@@ -71,8 +71,17 @@ test("a shared thread draws its canvas beside what is said, and asking one's own
   aside.dispatch("change");
   assert.equal(placeholder(), "Say something to everyone here");
   const points = made.classed("pointing")[0] as Page;
+  const panes = made.classed("panes")[0] as Page;
   assert.deepEqual([aside.checked, points.hidden], [false, true]);
+  const toggle = made.button("Hide messages");
+  toggle.click();
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(panes.hasAttribute("data-canvas-wide"), true);
+  assert.equal(made.button("Show messages"), toggle);
   board.button("Ask my Aqua").click();
+  assert.equal(toggle.getAttribute("aria-expanded"), "true");
+  assert.equal(panes.hasAttribute("data-canvas-wide"), false);
+  assert.equal(document.activeElement, made.tagged("textarea")[0]);
   // Nothing is sent by it: the words are the person's to write.
   assert.deepEqual([aside.checked, points.hidden, kernel.asked("message.send"), kernel.asked("canvas.act")], [true, false, [], []]);
   assert.match(points.textContent, /^Pointing · 1 Canvas item/);

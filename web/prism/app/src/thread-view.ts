@@ -11,7 +11,7 @@ import { Pictures, fromBase64, isPicture, textOf, toBase64 } from "./blobs.ts";
 import { type CanvasView, canvasView } from "./canvas/board.ts";
 import { canvasPort } from "./canvas/port.ts";
 import { type View, button, copyButton, el, icon, sure } from "./dom.ts";
-import { symbol } from "./icons.ts";
+import { aquaFace, brew, symbol } from "./icons.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
 import type { Attached, PlacedCard, Thread as Listed } from "./gen/thread.ts";
 import { drawn } from "./markdown.ts";
@@ -52,7 +52,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const history = el("p", { class: "message-empty quiet", role: "status", hidden: "" });
   // The journal has no end-of-replay notice. Only a fresh create confirms an empty thread.
   let empty = kept.fresh === true;
-  const turn = el("p", { class: "turn", role: "status" });
+  const flask = brew();
+  const turnWords = el("span");
+  const turn = el("p", { class: "turn", role: "status", hidden: "" }, flask, turnWords);
   const trouble = el("p", { class: "trouble", role: "alert" });
   const body = el("textarea", { rows: "2", placeholder: "Say something to your Aqua", "aria-label": "Message" });
   const files = icon("Attach files", "attach", chooseFiles);
@@ -84,14 +86,34 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   let withWhat = 0;
   let composing = 0;
   const points = el("p", { class: "pointing quiet", role: "status", hidden: "" });
-  const talk = el("section", { class: "talk", "aria-label": "Messages" });
+  const talk = el("section", { class: "talk", id: "thread-messages", "aria-label": "Messages" });
   const canvasRoom = el("div", { class: "canvas-room" });
   const board = el("section", { class: "board", "aria-label": "Thread canvas", hidden: "" },
     el("h2", { class: "pane-title" }, symbol("canvas"), "Canvas"), canvasRoom,
   );
   /** In a hand one of the two is shown at a time, and these choose which. On a desk both stand side by side. */
-  const tabs = el("div", { class: "tabs", role: "group", "aria-label": "What is shown", hidden: "" }, button("Messages", () => shows("talk")), button("On the canvas", () => shows("board")));
+  const messagesTab = button("Messages", () => shows("talk"));
+  messagesTab.replaceChildren(aquaFace(), "Messages");
+  const tabs = el("div", { class: "tabs", role: "group", "aria-label": "What is shown", hidden: "" }, messagesTab, button("On the canvas", () => shows("board")));
   const panes = el("div", { class: "panes", "data-shows": "talk" }, talk, board);
+  const toggleLabel = el("span", {}, "Hide messages");
+  const toggle = button("Hide messages", () => {
+    keepMessages(panes.hasAttribute("data-canvas-wide"));
+    canvas?.resize();
+  }, {
+    class: "pane-toggle",
+    "aria-expanded": "true",
+    "aria-controls": "thread-messages",
+    hidden: "",
+  });
+  toggle.replaceChildren(symbol("pin"), toggleLabel);
+
+  function keepMessages(open: boolean): void {
+    panes.toggleAttribute("data-canvas-wide", !open);
+    toggle.setAttribute("aria-expanded", String(open));
+    toggleLabel.textContent = open ? "Hide messages" : "Show messages";
+  }
+
   function shows(pane: "talk" | "board"): void {
     panes.setAttribute("data-shows", pane);
     for (const [nth, tab] of [...tabs.children].entries()) tab.setAttribute("aria-pressed", String((nth === 0) === (pane === "talk")));
@@ -148,12 +170,13 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
         toWhom++;
         aside.checked = true;
         audience();
+        keepMessages(true);
         shows("talk");
         body.focus();
       },
     });
     canvasRoom.replaceChildren(canvas.element);
-    [board.hidden, tabs.hidden] = [false, false];
+    board.hidden = tabs.hidden = toggle.hidden = false;
     element.classList.add("drawn");
   }
 
@@ -170,13 +193,20 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (isNew) {
       said.replaceChildren(...[...now.values()].map(({ element }) => element));
     }
-    if (isNew && follows) said.lastElementChild?.scrollIntoView({ block: "end" });
     showHistory(state);
     const does = thread.working ? "Your Aqua is working…" : state.turn?.state === "failed" ? "Your Aqua could not answer." : "";
-    turn.textContent = [state.elsewhere, does].filter(Boolean).join(" ");
+    const waiting = state.turn?.state === "waiting";
+    const notice = [state.elsewhere, does].filter(Boolean).join(" ");
+    const noticeChanged = turnWords.textContent !== notice;
+    if (noticeChanged) turnWords.textContent = notice;
+    turn.hidden = notice === "";
+    turn.setAttribute("data-standing", waiting ? "waiting" : "");
+    flask.toggleAttribute("hidden", !thread.working || waiting);
     trouble.textContent = state.trouble ?? "";
     send.disabled = state.sending;
     stop.hidden = !thread.working;
+    // The newest line stays visible when the turn notice takes up room.
+    if (follows && (isNew || noticeChanged)) said.scrollTop = said.scrollHeight;
   }
 
   const drawItem = (item: Item) => ("said" in item ? drawSaid(item.said) : drawCard(item.card));
@@ -299,13 +329,13 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     { class: "thread" },
     el("header", { class: "thread-head" },
       el("div", { class: "thread-title" }, heading, scope && el("p", { class: "quiet" }, scope)),
-      el("div", { class: "thread-tools" }, presence, tools?.element),
+      el("div", { class: "thread-tools" }, presence, toggle, tools?.element),
     ),
     tabs,
     panes,
   );
   talk.append(
-    el("h2", { class: "pane-title" }, symbol("threads"), "Messages"),
+    el("h2", { class: "pane-title" }, aquaFace(), "Messages"),
     el("div", { class: "message-log" }, said, blank, history),
     turn,
     trouble,
@@ -318,6 +348,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       ),
     ),
   );
+  flask.setAttribute("hidden", "");
   shows("talk");
   showHistory(thread.state);
   if (known) draws(known);
