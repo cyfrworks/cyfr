@@ -387,6 +387,21 @@ func TestARestoreOverAnEmptyDatabaseKeepsTheHome(t *testing.T) {
 	}
 }
 
+// A migration's number is read as cyfrd writes one: of four digits, or as many more
+// as it has, and within what it counts to.
+func TestAnotherSchemaIsToldByAMigrationsNumber(t *testing.T) {
+	for number, told := range map[string]bool{
+		"0000": true, "0042": true, "9999": true, "10000": true, "9223372036854775807": true,
+		"": false, "42": false, "042": false, "00042": false, "010000": false, "9223372036854775808": false, "-001": false, "+042": false, "0x2a": false, "0042 ": false,
+	} {
+		for _, said := range []string{"this release does not know sanctum's migration " + number, "the home had another aqua_memory migration " + number + " than this release has"} {
+			if otherSchema(said) != told {
+				t.Errorf("%q tells of another schema: %v, want %v", said, !told, told)
+			}
+		}
+	}
+}
+
 // A home that this very restore left half written, cut short, may be refused for
 // what is missing of it. It is put back whole, and what was there is kept.
 func TestARestoreCutShortGoesOnOverAHalfWrittenHome(t *testing.T) {

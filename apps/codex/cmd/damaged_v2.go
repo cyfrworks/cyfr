@@ -14,6 +14,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -66,10 +67,24 @@ func (u *updater) askHome(ctx context.Context, what string) (status int, said st
 	return res.ExitCode, raisedMessage(res.Stderr, res.Stdout), nil
 }
 
-// otherSchema is how cyfrd refuses a database that a release of another schema
-// had last, which it says once it has found the home nobody's else: one that a
-// restore after an update that failed replaces.
-var otherSchema = regexp.MustCompile(`^(this release does not know [a-z_]+'s migration \d{4,}|the home had another [a-z_]+ migration \d{4,} than this release has)$`)
+// strangeMigration is how cyfrd names a migration of a database's that its release
+// has not, or has another by the number of.
+var strangeMigration = regexp.MustCompile(`^(?:this release does not know [a-z_]+'s migration (\d+)|the home had another [a-z_]+ migration (\d+) than this release has)$`)
+
+// otherSchema is whether said, with exitRefused, is how cyfrd refuses a database
+// that a release of another schema had last, which it says once it has found the
+// home nobody's else: one that a restore after an update that failed replaces. The
+// migration's number is written as cyfrd writes one, in four digits or as many more
+// as it has.
+func otherSchema(said string) bool {
+	named := strangeMigration.FindStringSubmatch(said)
+	if named == nil {
+		return false
+	}
+	number := named[1] + named[2]
+	n, err := strconv.ParseInt(number, 10, 64)
+	return err == nil && fmt.Sprintf("%04d", n) == number
+}
 
 // noHome is how cyfrd refuses a database that holds nothing, an empty file among
 // them, and leftHalf how it refuses a home whose files are not all there, or not
@@ -107,7 +122,7 @@ func (r *restorer) checkHome() (damage string, err error) {
 			return "", errors.New("cyfr restore was interrupted")
 		case err != nil:
 			return "", fmt.Errorf("The database that is there could not be checked (%v), and nothing is put back over it unchecked", err)
-		case status == 0, status == exitRefused && otherSchema.MatchString(said):
+		case status == 0, status == exitRefused && otherSchema(said):
 			return "", nil
 		case held && status != exitHeld:
 			return "", fmt.Errorf("After the stop another process still had CYFR's database, and it does not read now (cyfrd ended with status %d: %s), so nothing is put back over it. Once nothing has it, run 'cyfr restore %s' again", status, cmp.Or(said, "it said nothing"), r.snap.dir)

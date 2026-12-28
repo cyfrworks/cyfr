@@ -412,10 +412,16 @@ func (e *Engine) certificateRoots(named string) ([]string, error) {
 }
 
 // SaysRoots is whether named, the value of CYFR_CERTIFICATE_ROOTS in the .env in
-// dir, is a path that is said as it is (plainSettings), with no other value of that
-// .env in it. Of any other neither it nor a path made of it is: a part of one, or
-// one made shorter, is no value the redactor knows.
+// dir, is a path that is said as it is (plainSettings): one that no other setting is
+// put into there ($), with no other value of that .env in it. Of any other neither
+// it nor a path made of it is: a part of one, or one made shorter, is no value the
+// redactor knows.
 func SaysRoots(dir, named string) bool {
+	data, _ := os.ReadFile(filepath.Join(dir, ".env"))
+	written, _ := scanDotenv(string(data), true, func(int, string) {})
+	if slices.ContainsFunc(written, func(st statement) bool { return st.key == RootsVar && strings.Contains(st.raw, "$") }) {
+		return false
+	}
 	named = strings.TrimSpace(named)
 	return plainSettings[RootsVar](named) && NewRedactor(dir).Text(named) == named
 }

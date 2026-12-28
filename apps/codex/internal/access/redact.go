@@ -165,6 +165,10 @@ func redactorFor(data []byte, names []string) *redactor {
 		add(to, st.raw, st.text, strings.Trim(strings.TrimSpace(st.raw), `"'`))
 		if v, ok := st.evaluated(d); ok {
 			add(to, v)
+			if plainSettings[st.key] != nil {
+				// A path or a port is read without the space around it.
+				add(to, strings.TrimSpace(v))
+			}
 		}
 	}
 	// A value that is also a head value or a published name is said by

@@ -465,6 +465,42 @@ func TestWaitingForTheHomeToOpen(t *testing.T) {
 // unread is what cyfrd says of a database whose first bytes are none of SQLite's.
 const unread = "open read what no release wrote"
 
+// A path of certificates is said as it is only where .env writes it out: one that
+// another setting is put into is not, whatever space stands around it and whoever
+// has the setting, .env or the shell.
+func TestCertificatesAreSaidWhereEnvWritesThemOut(t *testing.T) {
+	t.Setenv("TEST_VALUE", "from-the-shell")
+	for line, says := range map[string]bool{
+		`CYFR_CERTIFICATE_ROOTS=certs/roots.pem`:                                                    true,
+		`CYFR_CERTIFICATE_ROOTS=" certs/roots.pem "`:                                                true,
+		`CYFR_CERTIFICATE_ROOTS=" certs/$TEST_VALUE/roots.pem "`:                                    false,
+		`export CYFR_CERTIFICATE_ROOTS="	certs/${TEST_VALUE}/roots.pem"`:                            false,
+		`CYFR_CERTIFICATE_ROOTS=${TEST_VALUE:+certs/}roots.pem`:                                     false,
+		"KEY=a-runtime-key\nCYFR_CERTIFICATE_ROOTS=\" certs/${KEY}/roots.pem \"":                    false,
+		"KEY=a-runtime-key\nCYFR_CERTIFICATE_ROOTS=\" certs/a-runtime-key/roots.pem \"":             false,
+		"CYFR_CERTIFICATE_ROOTS=$TEST_VALUE\nCYFR_CERTIFICATE_ROOTS=certs/from-the-shell/roots.pem": false,
+	} {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, ".env"), []byte(line+"\n"))
+		values, err := ReadEnvValues(filepath.Join(dir, ".env"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := SaysRoots(dir, values[RootsVar]); got != says {
+			t.Errorf("%s: %q is said: %v, want %v", line, values[RootsVar], got, says)
+		}
+		if said := NewRedactor(dir).Text(RootsFile(dir, values)); !says && strings.Contains(said, "from-the-shell") {
+			t.Errorf("%s: it is redacted as %q", line, said)
+		}
+	}
+	// The line tells, whatever it came to when it was read.
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, ".env"), []byte("CYFR_CERTIFICATE_ROOTS=\" certs/$TEST_VALUE/roots.pem \"\n"))
+	if SaysRoots(dir, "certs/what-it-was-before/roots.pem") {
+		t.Error("a path that another setting is put into is said once the setting is another")
+	}
+}
+
 // Every step at which cyfrd may find a database unread is one that is read here,
 // by its own source, so that none it says is taken for a fault of another kind.
 func TestEveryStepCyfrdNamesIsRead(t *testing.T) {

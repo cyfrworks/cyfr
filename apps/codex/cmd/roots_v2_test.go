@@ -479,27 +479,9 @@ func TestNothingSaysAValueThatNamesNoFile(t *testing.T) {
 		})
 	}
 	// scenarioKeys has the key, which .env puts into the path.
-	t.Run("another setting in the path", func(t *testing.T) {
-		const named, key = "certs/${CYFR_LOCUS_RUNTIME_ROOT}/roots.pem", "0707070707070707"
-		for command, run := range map[string]func(r *restoreScenario) (string, error){
-			"backup":  func(r *restoreScenario) (string, error) { return backup(r, named) },
-			"restore": func(r *restoreScenario) (string, error) {
-				env := filepath.Join(r.dir, ".env")
-				raw := strings.Replace(read(t, env), access.RootsVar+"=roots.pem", access.RootsVar+"="+named, 1)
-				if err := os.WriteFile(env, []byte(raw), 0o600); err != nil || !strings.Contains(raw, named) {
-					t.Fatalf("the snapshot's .env names no other setting (%v)", err)
-				}
-				return r.restore(true)
-			},
-		} {
-			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.writeRoots("roots.pem", theirRoots()) })
-			r.edit("certs/"+strings.Repeat("07", 32), "a file where a folder is to be")
-			out, err := run(r)
-			if err == nil || !strings.Contains(err.Error(), "what it names is not a folder") || strings.Contains(out+err.Error(), key) {
-				t.Errorf("cyfr %s answered %v\n%s", command, err, out)
-			}
-			r.nothingStopped()
-		}
+	t.Run("another setting in the path", func(t *testing.T) { anotherSettingIn(t, "certs/${CYFR_LOCUS_RUNTIME_ROOT}/roots.pem") })
+	t.Run("another setting in the path, space around it", func(t *testing.T) {
+		anotherSettingIn(t, `" certs/$CYFR_LOCUS_RUNTIME_ROOT/roots.pem "`)
 	})
 	t.Run("a disk that fails the rollback", func(t *testing.T) {
 		r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.writeRoots("roots.pem", theirRoots()) })
@@ -553,4 +535,34 @@ func TestNothingSaysAValueThatNamesNoFile(t *testing.T) {
 			}
 		}
 	})
+}
+
+// anotherSettingIn has a backup and a restore refuse certificates that .env names
+// by named, which has CYFR_LOCUS_RUNTIME_ROOT in it, and say nothing of that key.
+func anotherSettingIn(t *testing.T, named string) {
+	t.Helper()
+	backup := func(r *restoreScenario) (string, error) {
+		r.edit(".env", scenarioEnv+access.RootsVar+"="+named+"\n")
+		return r.backup()
+	}
+	const key = "0707070707070707"
+	for command, run := range map[string]func(r *restoreScenario) (string, error){
+		"backup": backup,
+		"restore": func(r *restoreScenario) (string, error) {
+			env := filepath.Join(r.dir, ".env")
+			raw := strings.Replace(read(t, env), access.RootsVar+"=roots.pem", access.RootsVar+"="+named, 1)
+			if err := os.WriteFile(env, []byte(raw), 0o600); err != nil || !strings.Contains(raw, named) {
+				t.Fatalf("the snapshot's .env names no other setting (%v)", err)
+			}
+			return r.restore(true)
+		},
+	} {
+		r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.writeRoots("roots.pem", theirRoots()) })
+		r.edit("certs/"+strings.Repeat("07", 32), "a file where a folder is to be")
+		out, err := run(r)
+		if err == nil || !strings.Contains(err.Error(), "what it names is not a folder") || strings.Contains(out+err.Error(), key) {
+			t.Errorf("cyfr %s answered %v\n%s", command, err, out)
+		}
+		r.nothingStopped()
+	}
 }

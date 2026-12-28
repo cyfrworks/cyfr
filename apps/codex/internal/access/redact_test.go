@@ -122,12 +122,13 @@ func TestAPathMadeOfAnotherSettingIsRedacted(t *testing.T) {
 		"KEY=a-runtime-key\nCYFR_CERTIFICATE_ROOTS=certs/${KEY}/roots.pem\n",
 		"CYFR_CERTIFICATE_ROOTS=certs/${ACCESS_REDACT_FROM_ENV}/roots.pem\n",
 		"CYFR_CERTIFICATE_ROOTS=certs/$ACCESS_REDACT_FROM_ENV/roots.pem\n",
+		"CYFR_CERTIFICATE_ROOTS=\" certs/$ACCESS_REDACT_FROM_ENV/roots.pem \"\n",
 	} {
 		read, err := EnvValues([]byte(env))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if named := read["CYFR_CERTIFICATE_ROOTS"]; !strings.HasSuffix(named, "/roots.pem") || redactorFor([]byte(env), nil).text(named) != redactedText {
+		if named := strings.TrimSpace(read["CYFR_CERTIFICATE_ROOTS"]); !strings.HasSuffix(named, "/roots.pem") || redactorFor([]byte(env), nil).text(named) != redactedText {
 			t.Errorf("%q is said as %q", named, redactorFor([]byte(env), nil).text(named))
 		}
 	}
