@@ -126,9 +126,6 @@ func (h *fakeHome) cardFor(ref string) map[string]any {
 	if words, _ := rec["words"].(map[string]any); words != nil && words["sentence"] != nil {
 		card["sentence"] = words["sentence"]
 	}
-	if asker, _ := rec["asker"].(map[string]any); asker["kind"] == "frame" {
-		card["app"] = asker["name"]
-	}
 	maps.Copy(card, h.cardSays[ref])
 	return card
 }

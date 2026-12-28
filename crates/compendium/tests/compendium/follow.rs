@@ -8,8 +8,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use arca::testkit::{Clock, MARK, clock, opening_in, read_by_hand};
-use arca::{LeaseKeeper, Quota};
+use arca::testkit::{Clock, MARK, clock, opening_in, read_by_hand, seated};
+use arca::{
+    BlobColumn, Domain, DomainSpec, HolderId, Lane, LeaseKeeper, Migration, Quota, ScopedTx,
+    SearchIndex, Statements, Table, TableScope, Value,
+};
 use compendium::ops::{
     EntryActivate, EntryActivateArgs, EntryFork, EntryForkArgs, EntryHandlers, EntryRemove,
     EntryRemoveArgs,
@@ -20,9 +23,9 @@ use compendium::{Compendium, Shipped};
 use prima::entry::EntryKind;
 use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
-use prima::{AthanorId, Class, Operation, PersonId, Reason, Refusal};
+use prima::{AthanorId, Class, Operation, PersonId, Reason, Refusal, ScopeId};
 use sanctum::testing::{
-    Directory, Parts, alice, archive, athanor_kept, athanor_of, deny, people, resident,
+    Directory, NoQuota, Parts, alice, archive, athanor_kept, athanor_of, deny, people, resident,
 };
 use sanctum::{Admitted, Caller, Followed, Foundation, Sanctum, Unfollowed};
 use serde::Serialize;
@@ -84,6 +87,11 @@ impl Place {
     }
 
     fn opens(&self, shipped: &[Shipped]) -> Open {
+        self.opens_with(compendium::DOMAIN, shipped)
+    }
+
+    /// The same, whose tables of Compendium's are those `domain` declares.
+    fn opens_with(&self, domain: DomainSpec, shipped: &[Shipped]) -> Open {
         let parts = Parts {
             entries: Arc::new(Facts),
             fences: Arc::new(Fences),
@@ -91,7 +99,7 @@ impl Place {
             catalog: compendium::ops::declare(sanctum::ops::declare(prima::Catalog::default())),
             ..Parts::default()
         };
-        let parts = parts.with_domains(&[compendium::DOMAIN]);
+        let parts = parts.with_domains(&[domain]);
         let opening = opening_in(&self.0, None, &parts.domains(), &self.1);
         let opening = opening.unwrap_or_else(|why| panic!("{why:?}"));
         let base = Foundation::new(opening.store, opening.cap);
@@ -704,4 +712,122 @@ async fn a_disk_with_no_room_for_a_release_shuts_no_home() {
         place.1.leave_free(1 << 40);
         open.closes().await;
     }
+}
+
+/// What the first migration alone makes beside the tables Compendium has.
+enum First {}
+
+impl Domain for First {
+    const PREFIX: &'static str = "compendium_";
+    const AFTER: &'static [&'static str] = &["sanctum_"];
+    const MIGRATIONS: &'static [Migration] = &[compendium::DOMAIN.migrations[0]];
+    const TABLES: &'static [Table] = &[
+        table("compendium_frame_state", TableScope::Either),
+        table("compendium_frame_sent", TableScope::Athanor),
+        table("compendium_pages", TableScope::Shared),
+        table("compendium_layouts", TableScope::Athanor),
+        table("compendium_canvas_prefs", TableScope::Athanor),
+        table("compendium_opened", TableScope::Either),
+        table("compendium_served", TableScope::Home),
+    ];
+    const BLOBS: &'static [BlobColumn] = &[BlobColumn {
+        table: "compendium_pages",
+        digest: "files_digest",
+        holder: "files_holder",
+    }];
+    const SEARCH: &'static [SearchIndex] = &[];
+}
+
+arca::statements! { First;
+    ADD_PAGE = insert compendium_pages (entry, manifest, manifest_digest, files_digest,
+        files_holder, files_bytes, revision);
+    ADD_LAYOUT = insert compendium_layouts (document, revision);
+}
+
+const fn table(name: &'static str, scope: TableScope) -> Table {
+    Table { name, scope }
+}
+
+/// Compendium's domain as the first migration leaves a home.
+fn first() -> DomainSpec {
+    let now = compendium::DOMAIN;
+    DomainSpec {
+        migrations: First::MIGRATIONS,
+        tables: [now.tables, First::TABLES].concat().leak(),
+        blobs: [now.blobs, First::BLOBS].concat().leak(),
+        statements: [now.statements, First::ALL].concat().leak(),
+        ..now
+    }
+}
+
+/// A home where only the first migration ran keeps a shared thread's page,
+/// with its files, and how somebody's screen is arranged. It opens with their
+/// tables gone, and every entry as it was.
+#[tokio::test]
+async fn a_home_of_the_first_migration_opens_with_its_entries_and_none_of_its_pages() {
+    let place = Place::new();
+    let there = || {
+        let tables = First::TABLES.iter().map(|table| {
+            let named = format!(
+                "SELECT count(*) FROM sqlite_schema WHERE name = '{}'",
+                table.name
+            );
+            place.count(&named)
+        });
+        tables.sum::<u64>()
+    };
+    let shipped = ships(&["r:local.a:1.0.0", "t:local.c:1.0.0"]);
+    let open = place.opens_with(first(), &shipped);
+    let alice = open.alice().await;
+    assert_eq!(open.follows().await.map(waiting), Ok((0, 0)));
+    let hers = open.athanor(&alice).await;
+    open.closes().await;
+    let entries = place.written();
+
+    let open = place.opens_with(first(), &shipped);
+    let (thread, blobs) = (
+        people().thread,
+        open.sanctum.store().blobs(Arc::new(NoQuota)),
+    );
+    let charge = blobs.charge(hers, 5).await.unwrap();
+    let staged = blobs.stage(ScopeId::Shared(thread), &charge, b"files".to_vec());
+    let staged = staged.await.unwrap();
+    let files = staged.blob();
+    let digest = files.digest.to_string();
+    let kept = open.sanctum.store().write(Lane::Normal, move |tx| {
+        let page = tx.shared(&seated(tx, thread, someone()));
+        let row = [
+            ("entry", Value::Text("t:local.c:1.0.0")),
+            ("manifest", Value::Text("{}")),
+            ("manifest_digest", Value::Text(&digest)),
+            ("files_digest", Value::Text(&digest)),
+            ("files_holder", Value::Text("page")),
+            ("files_bytes", Value::Integer(5)),
+            ("revision", Value::Integer(1)),
+        ];
+        page.run(ADD_PAGE, row)?;
+        page.publish_blob(staged, HolderId("page".to_owned()), charge)?;
+        let layout = [
+            ("document", Value::Text("{}")),
+            ("revision", Value::Integer(1)),
+        ];
+        let rows = tx.athanor(&arca::testkit::athanor(tx, hers));
+        rows.run(ADD_LAYOUT, layout)?;
+        Ok::<_, Refusal>(())
+    });
+    kept.await.unwrap();
+    // Somebody holds the files as long as the page is there.
+    open.sanctum.store().collect().await.unwrap();
+    assert_eq!(blobs.read(&files).await.unwrap(), b"files");
+    open.closes().await;
+    assert_eq!(there(), 7);
+
+    let (open, _) = place.followed(&shipped).await;
+    assert_eq!(open.runs(hers, "r:local.a").await, version("1.0.0"));
+    open.sanctum.store().collect().await.unwrap();
+    let blobs = open.sanctum.store().blobs(Arc::new(NoQuota));
+    assert!(blobs.read(&files).await.is_err());
+    open.closes().await;
+    assert_eq!(there(), 0);
+    assert_eq!(place.written(), entries);
 }

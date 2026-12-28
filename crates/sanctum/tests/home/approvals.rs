@@ -23,6 +23,20 @@ pub(super) struct Discard;
 /// Looks at one, which nobody is asked about.
 pub(super) struct Look;
 
+/// The entry each is of.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct EntryArgs {
+    #[allow(dead_code, reason = "the Gate reads it from the call as it came")]
+    entry: String,
+}
+
+impl Bounded for EntryArgs {
+    fn check(&self) -> Result<(), OutOfBounds> {
+        Ok(())
+    }
+}
+
 macro_rules! of_turns {
     ($($op:ident = $name:literal, $effect:ident, $approval:ident, $title:literal;)+) => {$(
         impl Operation for $op {
@@ -38,10 +52,10 @@ macro_rules! of_turns {
                 decl.labels = &[("entry", "Entry")];
                 decl
             };
-            type Args = InvokeArgs;
+            type Args = EntryArgs;
             type Answer = ();
 
-            fn thread(_args: &InvokeArgs) -> Option<ThreadRef> {
+            fn thread(_args: &EntryArgs) -> Option<ThreadRef> {
                 None
             }
         }
@@ -137,7 +151,7 @@ impl Home {
 
     async fn calls<O>(&self, caller: &Caller) -> Arc<Admitted<O>>
     where
-        O: Operation<Args = InvokeArgs>,
+        O: Operation<Args = EntryArgs>,
     {
         let gate = self.sanctum.gate();
         let call = gate.admit::<O>(caller, raw(json!({ "entry": REAGENT })));
@@ -147,7 +161,7 @@ impl Home {
     /// Has `call` do what `about` says, in the transaction that would.
     async fn does<O>(&self, call: &Arc<Admitted<O>>, about: About) -> Came
     where
-        O: Operation<Args = InvokeArgs>,
+        O: Operation<Args = EntryArgs>,
     {
         let (cards, call) = (self.sanctum.cards(), call.clone());
         let store = self.sanctum.store();
@@ -162,7 +176,7 @@ impl Home {
     /// Only looks at whether it may.
     async fn looks<O>(&self, call: &Arc<Admitted<O>>, about: About) -> Came
     where
-        O: Operation<Args = InvokeArgs>,
+        O: Operation<Args = EntryArgs>,
     {
         let cards = self.sanctum.cards();
         match cards.asks(call, move |_tx| Ok(Some(about))).await {
@@ -175,7 +189,7 @@ impl Home {
     /// A new call of `caller`'s that does it.
     async fn done_by<O>(&self, caller: &Caller, about: About) -> Came
     where
-        O: Operation<Args = InvokeArgs>,
+        O: Operation<Args = EntryArgs>,
     {
         self.does(&self.calls::<O>(caller).await, about).await
     }
@@ -183,7 +197,7 @@ impl Home {
     /// Whether `call` is let ask a registry something by `entry`.
     async fn goes_out<O>(&self, call: &Arc<Admitted<O>>, entry: &str) -> Result<(), String>
     where
-        O: Operation<Args = InvokeArgs>,
+        O: Operation<Args = EntryArgs>,
     {
         let (cards, call) = (self.sanctum.cards(), call.clone());
         let entry = EntryId::parse(entry).unwrap();

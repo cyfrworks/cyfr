@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,9 +14,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
@@ -36,28 +38,55 @@ type node struct {
 	did chan string
 	// waits has every close wait until whoever asked is gone.
 	waits bool
+	// is is how the node stands, where that is not as the fixture has it.
+	is *Status
 }
 
 var errDamaged = errors.New("its files are damaged\nand it cannot be opened")
 
 func (n *node) do(what, id string) error {
 	if n.did != nil {
-		n.did <- what
+		n.did <- strings.TrimSpace(what + " " + id)
 	}
-	if id == two {
+	if strings.HasSuffix(id, two) {
 		return errDamaged
 	}
 	return nil
 }
 
+func (n *node) Find(named string) (homes.Found, error) {
+	switch {
+	case named == one || named == "home.example":
+		return homes.Found{ID: one, Host: "home.example"}, nil
+	case named == two || named == "refuses.example":
+		return homes.Found{ID: two, Host: "refuses.example"}, nil
+	case homes.IsID(named):
+		return homes.Found{}, homes.ErrNoID
+	}
+	return homes.Found{}, homes.ErrUnknown
+}
+
+// since is when the fixture's account directory began to answer.
+var since = time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+
+func (n *node) Status() Status {
+	if n.is != nil {
+		return *n.is
+	}
+	return Status{
+		Serving: true, States: map[store.State]int{store.Open: 1, store.Closed: 1}, Reported: 1, Unknown: 7,
+		Directory: Directory{URL: "https://accounts.example", Asked: true, Answers: true, Since: since},
+	}
+}
+
 func (n *node) Create(_ context.Context, host string) (string, error) {
 	switch host {
 	case "taken.example":
-		return "", errors.New("taken.example: another home has its name")
+		return "", fmt.Errorf("taken.example: %w", homes.ErrNameTaken)
 	case "damaged.example":
 		return two, nil
 	}
-	return one, n.do("create "+host, one)
+	return one, n.do("create "+host, "")
 }
 
 func (n *node) SetupLink(_ context.Context, id string) (string, error) {
@@ -71,7 +100,7 @@ func (n *node) Close(ctx context.Context, id string) error {
 	return n.do("close", id)
 }
 func (n *node) Remove(_ context.Context, id string) error { return n.do("remove", id) }
-func (n *node) Stop(context.Context) error                { return n.do("stop", one) }
+func (n *node) Stop(context.Context) error                { return n.do("stop", "") }
 
 func (n *node) List() ([]homes.Listed, error) {
 	due := int64(1798761600000)
@@ -81,8 +110,13 @@ func (n *node) List() ([]homes.Listed, error) {
 	}, nil
 }
 
-func (n *node) Bar(_ context.Context, ids ...string) error {
-	return n.do("bar", strings.Join(ids, " "))
+// Bar holds every home it is asked for but the second, each by itself.
+func (n *node) Bar(_ context.Context, ids ...string) ([]string, error) {
+	if len(ids) == 0 {
+		ids = []string{one}
+	}
+	held := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == two })
+	return held, n.do("bar", strings.Join(ids, " "))
 }
 
 func (n *node) Unbar(_ context.Context, ids ...string) ([]homes.Declared, []string, error) {
@@ -90,7 +124,7 @@ func (n *node) Unbar(_ context.Context, ids ...string) ([]homes.Declared, []stri
 	if len(ids) == 0 {
 		return declared, []string{two}, nil
 	}
-	return declared, nil, n.do("unbar", ids[len(ids)-1])
+	return declared, nil, n.do("unbar", strings.Join(ids, " "))
 }
 
 func (n *node) Parts(context.Context) ([]homes.Part, error) {
@@ -110,11 +144,18 @@ type pinned struct {
 	Stderr string   `json:"stderr"`
 }
 
-// types is what the program does with what is typed, but for the homes.
+// types is what the program does with what is typed where no terminal asks
+// anything, but for the homes.
 func types(args []string, does func(Command) (Answer, error)) Answer {
 	c, _, err := Read(args)
-	if errors.Is(err, flag.ErrHelp) {
-		return Answer{Out: Usage}
+	if help := Help(""); errors.As(err, &help) {
+		return Answer{Out: string(help)}
+	}
+	if errors.Is(err, ErrVersion) {
+		return Answer{Out: "cyfr-hostd of the fixture's build\n"}
+	}
+	if err == nil {
+		err = c.Confirmed(context.Background(), false, strings.NewReader(""), io.Discard)
 	}
 	if err != nil {
 		return Misuse(err)
@@ -123,6 +164,12 @@ func types(args []string, does func(Command) (Answer, error)) Answer {
 	if err != nil {
 		return Refusal(err)
 	}
+	return answer
+}
+
+// itself is the command as a node does it that no other is asked.
+func itself(t *testing.T, n *node, c Command) Answer {
+	answer, _ := Run(t.Context(), n, database, c)
 	return answer
 }
 
@@ -150,10 +197,10 @@ func TestEveryCommandIsAsItIsPinned(t *testing.T) {
 	service := &Service{Node: &node{}, Database: database, Log: slog.New(slog.DiscardHandler), Stopped: func() {}}
 	go service.Serve(listener)
 	ways := map[string]func(Command) (Answer, error){
-		"itself": func(c Command) (Answer, error) { return Run(t.Context(), &node{}, database, c), nil },
+		"itself": func(c Command) (Answer, error) { return itself(t, &node{}, c), nil },
 		"asked": func(c Command) (Answer, error) {
 			if c.Do == "node stop" { // Which waits for the end of a process.
-				return Run(t.Context(), &node{}, database, c), nil
+				return itself(t, &node{}, c), nil
 			}
 			return Ask(t.Context(), path, c)
 		},
@@ -175,6 +222,13 @@ func TestEveryCommandIsAsItIsPinned(t *testing.T) {
 	for command := range commands {
 		if !done[command] {
 			t.Errorf("nothing pins `%s`", command)
+		}
+		// And what is said of each, as it is asked for either way.
+		words := strings.Fields(command)
+		for _, args := range [][]string{append(slices.Clone(words), "--help"), append([]string{"help"}, words...), {"version", "--help"}, {"help", "version"}} {
+			if !slices.ContainsFunc(file.Cases, func(one pinned) bool { return slices.Equal(one.Args, args) }) {
+				t.Errorf("nothing pins %q", args)
+			}
 		}
 	}
 	if os.Getenv("CYFR_PIN") != "" {
@@ -266,10 +320,14 @@ func TestWhatIsNoCommandIsRefused(t *testing.T) {
 	did := make(chan string, 100)
 	go (&Service{Node: &node{did: did}, Log: slog.New(slog.DiscardHandler)}).Serve(listener)
 	for _, c := range []Command{
-		{}, {Do: "home"}, {Do: "home open"}, {Do: "home close", Homes: []string{one, two}}, {Do: "home remove", Homes: []string{"../.."}},
+		{}, {Do: "home"}, {Do: "home open"}, {Do: "home close", Homes: []string{one, two}}, {Do: "home remove", Homes: []string{"../.."}, Yes: true},
 		{Do: "home setup-link", Homes: []string{""}}, {Do: "home create"}, {Do: "node stop", Homes: []string{one}},
-		{Do: "node bar", Homes: []string{one, "x"}}, {Do: "home list", Host: "home.example"},
+		{Do: "node bar", Homes: []string{one, "x"}}, {Do: "node bar", Homes: []string{one, "Home.Example"}}, {Do: "home list", Host: "home.example"},
 		{Do: "node stop", JSON: true}, {Do: "home open", Homes: []string{one}, JSON: true}, {Do: "home create", Host: "home.example", JSON: true},
+		// A home is deleted by nobody who does not say that it is meant, and by its own name alone.
+		{Do: "home remove", Homes: []string{one}}, {Do: "home remove", Homes: []string{one}, Confirm: "refuses.example"},
+		{Do: "home open", Homes: []string{one}, Yes: true}, {Do: "home close", Homes: []string{one}, Confirm: "home.example"},
+		{Do: "home create", Host: "home"}, {Do: "home open", Homes: []string{"aaaaaaaaaaaaaaaa"}}, {Do: "home open", Homes: []string{"nobody.example"}},
 	} {
 		if answer, err := Ask(t.Context(), path, c); err != nil || answer.Exit != NotDone || !strings.HasPrefix(answer.Err, "cyfr-hostd: ") || answer.Out != "" {
 			t.Errorf("%+v is answered %+v, %v", c, answer, err)
@@ -383,5 +441,250 @@ func TestWhoStopsTheNodeWaitsForItsEnd(t *testing.T) {
 	service.mu.Unlock()
 	if answer := <-answered; answer.Exit != Done {
 		t.Errorf("%+v", answer)
+	}
+}
+
+// A home is deleted by whoever says that it is meant: by --yes, or at a
+// terminal by its hostname, which the node holds to the home's own.
+func TestAHomeIsDeletedByWhoMeansItAlone(t *testing.T) {
+	asks := func(args []string, terminal bool, typed string) (Command, string, error) {
+		c, _, err := Read(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var asked strings.Builder
+		err = c.Confirmed(t.Context(), terminal, strings.NewReader(typed), &asked)
+		return c, asked.String(), err
+	}
+	did := make(chan string, 8)
+	removes := func(c Command) Answer { return itself(t, &node{did: did}, c) }
+
+	// Where no terminal asks, it is no command without the word.
+	c, asked, err := asks([]string{"home", "remove", one}, false, "home.example\n")
+	if answer := Misuse(err); err == nil || asked != "" || answer.Exit != Misused || !strings.Contains(answer.Err, "--yes") || !strings.Contains(answer.Err, "usage: cyfr-hostd home remove HOME [--yes]") {
+		t.Errorf("%+v, %q, %v", answer, asked, err)
+	}
+	if answer := removes(c); answer.Exit != NotDone || !strings.Contains(answer.Err, "--yes") || len(did) != 0 {
+		t.Errorf("a node that is asked all the same answers %+v", answer)
+	}
+	// With it nobody is asked.
+	c, _, err = asks([]string{"home", "remove", "--yes", "home.example"}, true, "")
+	if answer := removes(c); err != nil || answer != (Answer{Out: "removed " + one + " home.example\n"}) || <-did != "remove "+one {
+		t.Errorf("%+v, %v", answer, err)
+	}
+	// At a terminal the hostname is asked for, and is the home's own or nothing is removed.
+	for typed, want := range map[string]Answer{
+		"home.example\n":       {Out: "removed " + one + " home.example\n"},
+		"  home.example  \r\n": {Out: "removed " + one + " home.example\n"},
+		"refuses.example\n":    {Err: "cyfr-hostd: \"refuses.example\" is not the hostname of the home " + one + ", and nothing is removed\n", Exit: NotDone},
+		one + "\n":             {Err: "cyfr-hostd: \"" + one + "\" is not the hostname of the home " + one + ", and nothing is removed\n", Exit: NotDone},
+		"yes\n":                {Err: "cyfr-hostd: \"yes\" is not the hostname of the home " + one + ", and nothing is removed\n", Exit: NotDone},
+	} {
+		c, _, err := asks([]string{"home", "remove", one}, true, typed)
+		if answer := removes(c); err != nil || answer != want || (want.Exit == Done) != (len(did) == 1) {
+			t.Errorf("%q: %+v, %v", typed, answer, err)
+		}
+		for len(did) > 0 {
+			<-did
+		}
+	}
+	// What is typed counts once its line is ended: a line that is cut short
+	// is no answer, though it is the home's own name as far as it goes.
+	for typed, why := range map[string]string{
+		"\n": "no hostname was typed, and nothing is removed", "  \n": "no hostname was typed, and nothing is removed",
+		"":             "no hostname was typed to the end of its line, and nothing is removed",
+		"home.example": "no hostname was typed to the end of its line, and nothing is removed",
+	} {
+		c, _, err := asks([]string{"home", "remove", one}, true, typed)
+		if !errors.Is(err, ErrNotMeant) || err.Error() != why || c.Confirm != "" && typed == "home.example" {
+			t.Errorf("%q: %v, with %q to send", typed, err, c.Confirm)
+		}
+	}
+	c, _, _ = Read([]string{"home", "remove", one})
+	if err := c.Confirmed(t.Context(), true, iotest.ErrReader(errors.New("the terminal is gone")), io.Discard); !errors.Is(err, ErrNotMeant) || c.Confirm != "" {
+		t.Errorf("of a terminal that fails: %v", err)
+	}
+	// Whoever is interrupted as they are asked has typed nothing, and is not
+	// waited for.
+	over, end := context.WithCancel(t.Context())
+	never, typing := io.Pipe()
+	defer typing.Close()
+	interrupted := make(chan error, 1)
+	go func() { interrupted <- c.Confirmed(over, true, never, io.Discard) }()
+	end()
+	select {
+	case err := <-interrupted:
+		if !errors.Is(err, ErrNotMeant) || !strings.Contains(err.Error(), "interrupted") || c.Confirm != "" {
+			t.Errorf("interrupted: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("whoever was interrupted is waited for still")
+	}
+	// What is asked says what is at stake, and no other command asks.
+	var asked2 strings.Builder
+	c, _, _ = Read([]string{"home", "remove", "home.example"})
+	if err := c.Confirmed(t.Context(), true, strings.NewReader("home.example\n"), &asked2); err != nil || !strings.Contains(asked2.String(), "deletes the home and all it has") || !strings.Contains(asked2.String(), "hostname") {
+		t.Errorf("it asked %q, %v", asked2.String(), err)
+	}
+	for _, args := range [][]string{{"home", "close", one}, {"node", "bar"}, {"node", "unbar", one}, {"home", "list"}} {
+		if _, asked, err := asks(args, false, ""); err != nil || asked != "" {
+			t.Errorf("%q asks %q, %v", args, asked, err)
+		}
+	}
+}
+
+// Each command is done with the home's id, whichever of its two names it was
+// typed by, and what is written down of it is the id too: of a new home, and
+// of each whose restore was declared, which nobody typed.
+func TestWhatIsDoneIsWrittenDownByTheHomesIDs(t *testing.T) {
+	did := make(chan string, 8)
+	for typed, want := range map[string]string{
+		"home open home.example": "open " + one, "home close home.example": "close " + one, "home setup-link home.example": "setup-link " + one,
+		"home remove home.example --yes": "remove " + one, "node bar home.example " + one: "bar " + one + " " + one, "node unbar home.example": "unbar " + one,
+	} {
+		c, _, err := Read(strings.Fields(typed))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if answer, of := Run(t.Context(), &node{did: did}, database, c); answer.Exit != Done || <-did != want || !slices.Contains(of, one) || slices.Contains(of, "home.example") {
+			t.Errorf("%s: %+v, of %v", typed, answer, of)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "hostd.sock")
+	listener, err := Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	var log written
+	go (&Service{Node: &node{}, Database: database, Log: slog.New(slog.NewJSONHandler(&log, nil))}).Serve(listener)
+	for _, c := range []Command{
+		{Do: "home create", Host: "home.example"}, {Do: "home create", Host: "damaged.example"}, {Do: "node unbar"},
+		{Do: "home open", Homes: []string{"refuses.example"}}, {Do: "home open", Homes: []string{"nobody.example"}}, {Do: "node status"},
+	} {
+		if _, err := Ask(t.Context(), path, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, line := range []string{
+		`"do":"home create","homes":["` + one + `"],"exit":0`, `"do":"home create","homes":["` + two + `"],"exit":1`,
+		`"do":"node unbar","homes":["` + one + `"],"exit":0`, `"do":"home open","homes":["` + two + `"],"exit":1`,
+		`"do":"home open","homes":null,"exit":1`, `"do":"node status","homes":null,"exit":0`,
+	} {
+		if !strings.Contains(log.String(), line) {
+			t.Errorf("%s is not in\n%s", line, log.String())
+		}
+	}
+	for _, never := range []string{"setup#", "refuses.example", "nobody.example", "rst_one"} {
+		if strings.Contains(log.String(), never) {
+			t.Errorf("%q is in\n%s", never, log.String())
+		}
+	}
+	for command, changes := range map[string]bool{"home create": true, "home setup-link": true, "home open": true, "home close": true, "home remove": true,
+		"node bar": true, "node unbar": true, "home list": false, "node status": false, "node parts": false, "node stop": false} {
+		if (Command{Do: command}).Changes() != changes {
+			t.Errorf("`%s` changes something: %v", command, !changes)
+		}
+	}
+}
+
+// written is what a service wrote down, by more than one goroutine.
+type written struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (l *written) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.Write(p)
+}
+
+func (l *written) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.String()
+}
+
+// A node says how it stands whether or not it serves, and of the account
+// directory what it knows: that it answers, that it does not and why, or that
+// nobody asked.
+func TestANodeSaysHowItStands(t *testing.T) {
+	stands := func(is Status, asJSON bool) string {
+		return itself(t, &node{is: &is}, Command{Do: "node status", JSON: asJSON}).Out
+	}
+	stopped := Status{States: map[store.State]int{store.Closed: 2, store.Barred: 1}, Directory: Directory{URL: "https://accounts.example"}}
+	if out := stands(stopped, false); out != "CYFR-HOSTD             stopped: no cyfr-hostd serves these homes\n"+
+		"HOMES                  3: 2 closed, 1 barred\n"+
+		"DIRECTORY              https://accounts.example not asked: a cyfr-hostd that serves the homes asks it\n"+
+		"UNKNOWN-HOST REQUESTS  -\n" {
+		t.Errorf("it printed\n%s", out)
+	}
+	var read struct {
+		Serving   bool
+		Homes     map[string]int
+		Directory struct {
+			URL     string
+			Answers *bool
+			Since   *int64
+			Why     string
+		}
+		Unknown *int64 `json:"unknown_host_requests"`
+	}
+	if err := json.Unmarshal([]byte(stands(stopped, true)), &read); err != nil || read.Serving || read.Homes["closed"] != 2 || len(read.Homes) != 7 ||
+		read.Directory.Answers != nil || read.Directory.Since != nil || read.Unknown == nil || *read.Unknown != 0 {
+		t.Errorf("%+v, %v", read, err)
+	}
+	down := Status{Serving: true, States: map[store.State]int{}, Unknown: 3,
+		Directory: Directory{URL: "https://accounts.example", Asked: true, Since: since, Why: "it answered HTTP 503"}}
+	if out := stands(down, false); out != "CYFR-HOSTD             serving\n"+
+		"HOMES                  0\n"+
+		"DIRECTORY              https://accounts.example does not answer, since 2027-01-01T00:00:00Z: it answered HTTP 503\n"+
+		"UNKNOWN-HOST REQUESTS  3\n" {
+		t.Errorf("it printed\n%s", out)
+	}
+	if err := json.Unmarshal([]byte(stands(down, true)), &read); err != nil || !read.Serving || read.Directory.Answers == nil || *read.Directory.Answers ||
+		*read.Directory.Since != since.UnixMilli() || read.Directory.Why == "" || *read.Unknown != 3 {
+		t.Errorf("%+v, %v", read, err)
+	}
+	// Whoever has the node stop is told whether one was there to.
+	if out := itself(t, &node{is: &stopped}, Command{Do: "node stop"}).Out; out != "nothing to stop: no cyfr-hostd serves these homes\n" {
+		t.Errorf("it printed %q", out)
+	}
+	if out := itself(t, &node{is: &down}, Command{Do: "node stop"}).Out; !strings.HasPrefix(out, "stopped: ") {
+		t.Errorf("it printed %q", out)
+	}
+}
+
+// What was typed wrong is answered with why and with how that one command is
+// typed, and with nothing else: the whole of the help is for who asks for it.
+func TestAMistakeIsToldInTwoLines(t *testing.T) {
+	for _, args := range [][]string{
+		nil, {"home"}, {"nodes"}, {"home", "rename"}, {"home", "open"}, {"home", "open", "a b"}, {"home", "create", "--address", "home.example"},
+		{"home", "list", "-all"}, {"node", "parts", "--json=maybe"}, {"home", "list", "--root"}, {"help", "home", "rename"}, {"node", "bar", "--yes"},
+	} {
+		_, _, err := Read(args)
+		answer := Misuse(err)
+		if err == nil || answer.Exit != Misused || answer.Out != "" || strings.Count(answer.Err, "\n") != 2 || !strings.HasPrefix(answer.Err, "cyfr-hostd: ") {
+			t.Errorf("%q: %+v", args, answer)
+		}
+		// Every flag is spelled as the help spells it.
+		if strings.Contains(answer.Err, " -a") || strings.Contains(answer.Err, " -j") || strings.Contains(answer.Err, " -r") || strings.Contains(answer.Err, "flag") {
+			t.Errorf("%q: %s", args, answer.Err)
+		}
+	}
+	// Every command is listed once, and each is told of in full.
+	for _, one := range all {
+		if strings.Count(Usage, "  "+one.typed+" ") != 1 || !strings.Contains(string(one.help()), one.more) || one.does == "" || len(one.more) < 60 {
+			t.Errorf("`%s` is told as %q", one.name, one.help())
+		}
+	}
+	for _, said := range []string{"--root FOLDER", DefaultRoot, "serve --directory URL", "version", "help [COMMAND]"} {
+		if !strings.Contains(Usage, said) {
+			t.Errorf("%q is not in\n%s", said, Usage)
+		}
+	}
+	if strings.Contains(Usage, "\n  -") || strings.Contains(Usage, " -root") {
+		t.Errorf("a flag has one dash in\n%s", Usage)
 	}
 }

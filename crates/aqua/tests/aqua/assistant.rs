@@ -1222,45 +1222,6 @@ async fn what_the_home_says_of_a_build_was_written_from_what_its_turn_drew_on() 
     assert!(sources.last().unwrap().contains(&lent), "{sources:?}");
 }
 
-/// Somebody wrote the key first, from what another lent. The brain is told
-/// what stands, so its turn has read what that was written from.
-#[tokio::test]
-async fn a_turn_told_what_stands_under_a_key_has_read_what_that_was_written_from() {
-    use compendium::testkit::Shelf;
-    let lent = ScopeId::Athanor(athanor_of(people().seated[1]));
-    let state = json!({ "key": "board", "value": { "n": 2 }, "at_revision": 0 });
-    let script = Scripted::default()
-        .then(ended(&calls("write_frame_state", &state.to_string())))
-        .then(Ok(RunState::Running));
-    let home = home(script);
-    let thread = workspace(&home).await;
-    let shelf = Shelf::default().compendium(home.sanctum.clone());
-    let wrote = home.sanctum.store().write(Lane::Normal, move |tx| {
-        let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me())));
-        let (binding, key) = (
-            compendium::Binding::Thread(thread),
-            compendium::StateKey::parse("board")?,
-        );
-        let value = prima::json::read(br#"{"n":1}"#).map_err(|_| arca::StoreError::Internal)?;
-        let drew_on = ScopeSet::from_iter([lent]);
-        let frames = shelf.frames();
-        frames.write_own(&rows, &binding, &drew_on, &key, &value, Revision(0))
-    });
-    assert!(matches!(
-        wrote.await.unwrap(),
-        compendium::StateWrite::Written { .. }
-    ));
-    let asks = json!({ "body": "Count on", "thread": thread });
-    home.send(&person(me()), "k1", asks).await.unwrap();
-    let id = turn(&home, thread).await;
-    let mut carried = home.carried().unwrap();
-    assert_eq!(super::turns::until_it_waits(&mut carried).await, None);
-    let told = prima::json::write(&home.runs.started()[1].input);
-    assert!(told.contains("conflict"), "{told}");
-    let read = read_by(&home, id).await.unwrap();
-    assert!(read.contains(&lent), "{read:?}");
-}
-
 /// A note keeps its number for good. One that is kept after another was
 /// thrown away has a number of its own, so the same throwing away again
 /// throws nothing else away.
@@ -1315,10 +1276,9 @@ async fn an_athanor_stays_owed_what_ships_until_a_home_opens_that_brings_it() {
 
     let seeder = Arc::new(Later::default());
     assert!(seeder.0.set(home.clone()).is_ok());
-    let shelf = compendium::testkit::Shelf::default().compendium(home.sanctum.clone());
     let (sanctum, opus) = (home.sanctum.clone(), home.opus.clone());
     let canvas = aqua::testkit::canvas(&sanctum);
-    let brings = aqua::Aqua::new(sanctum, Arc::new(shelf), opus, canvas, Arc::new(NoQuota));
+    let brings = aqua::Aqua::new(sanctum, opus, canvas, Arc::new(NoQuota));
     let brings = brings.seeded_by(seeder);
     let passed = delivers(&brings, "aqua.fill").await;
     assert!(matches!(passed, Ok(Delivery::Passed(_))), "{passed:?}");

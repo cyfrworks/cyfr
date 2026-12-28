@@ -41,7 +41,6 @@ use crate::Core;
 use crate::authority::StandingKind;
 use crate::devices;
 use crate::entropy;
-use crate::frames::end_of_session;
 use crate::gate::{Going, NOBODY, PersonCaller, Session};
 use crate::link;
 use crate::live::whose;
@@ -762,9 +761,8 @@ async fn closed(core: &Arc<Core>, account: &str) -> Result<(), Refusal> {
     ended.await
 }
 
-/// Ends `session` in `tx`, with the frames opened in it. Its row refuses
-/// whatever is asked in it from here on, and whoever holds it is told once
-/// that has committed.
+/// Ends `session` in `tx`. Its row refuses whatever is asked in it from here
+/// on, and whoever holds it is told once that has committed.
 pub(crate) fn end_session(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
@@ -773,7 +771,6 @@ pub(crate) fn end_session(
     let rows = core.rows_mut(tx);
     session.ended = true;
     rows.set_session(&session)?;
-    end_of_session(&rows, session.id)?;
     core.sessions
         .end(tx, session.id, WallTime(session.expires_at));
     Ok(())
@@ -1427,13 +1424,12 @@ impl People {
                 going: going.ok_or(NOBODY)?,
             }),
             device: None,
-            frame: None,
         })
     }
 
-    /// Ends the session `token` is of, and every frame opened in it. What
-    /// was admitted in it enters no transaction afterwards, and what it
-    /// reads ends. A token that is no session's ends nothing.
+    /// Ends the session `token` is of. What was admitted in it enters no
+    /// transaction afterwards, and what it reads ends. A token that is no
+    /// session's ends nothing.
     pub async fn sign_out(&self, token: &SessionToken, origin: &str) -> Result<(), Refusal> {
         let given = known_by(token);
         let (core, origin) = (self.core.clone(), origin.to_owned());

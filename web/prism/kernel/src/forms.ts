@@ -8,11 +8,12 @@
 // where its person has to sign.
 
 import type { Guard } from "./cards.ts";
-import type { Asked, Confirmations, Heard } from "./confirm.ts";
+import type { Asked, Confirmations } from "./confirm.ts";
 import { button, el, trapFocus } from "./dom.ts";
 import { type Credential, destinationOf, readIntake, sealedPut } from "./intake.ts";
-import { type Outcome, refused, unreadable } from "./sync.ts";
+import { type Outcome, unreadable } from "./sync.ts";
 import { isObject } from "./wire/port.ts";
+import { refused } from "./wire/rejection.ts";
 
 /** The chat apps a bot may be in, and what else some need to pair with one: the credential's name in `channel.pair`, its person's word for it, and its kind. */
 const CHATS: Record<string, [name: string, beside?: [arg: string, label: string, kind: Credential["kind"]]]> = {
@@ -48,24 +49,9 @@ export class Forms {
     trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<HTMLElement>("input, select, button")]);
   }
 
-  /**
-   * Asks for the secret the tincture `app` calls `name`, and resolves to
-   * whether one was stored: at once, or once its person signed for it on
-   * another of their screens while this page stands.
-   */
-  async credential(name: string, app: string): Promise<boolean> {
-    let raised: [card: string, heard: Heard] | undefined;
-    const { state } = await this.secret({ name, app, raised: (...card) => void (raised = card) });
-    if (state !== "signing" || !raised) return state === "done";
-    const ended = await this.#confirmations.ended(...raised);
-    // What its person has open by then is not taken from them to say so.
-    if (ended && !this.dialog.open) this.done(ended.asked, ended.outcome);
-    return ended !== undefined && !("refusal" in ended.outcome);
-  }
-
-  /** Asks for a new secret, seals it and stores it. `by` is the tincture that asks for one, where one does: what it calls the secret, and who hears which card is to be signed. */
-  secret(by?: { name: string; app: string; raised(card: string, heard: Heard): void }): Promise<Filled> {
-    const name = el("input", { required: "", maxlength: "80", autocomplete: "off", value: by?.name ?? "" });
+  /** Asks for a new secret, seals it and stores it. */
+  secret(called?: AbortSignal): Promise<Filled> {
+    const name = el("input", { required: "", maxlength: "80", autocomplete: "off" });
     const kind = choice([["api_key", "API key"], ["chat", "Chat bot token"], ["signing", "Signing secret"]]);
     const secret = el("input", { type: "password", required: "", autocomplete: "off" });
     const hosts = el("input", { required: "", autocomplete: "off", placeholder: "api.openai.com" });
@@ -90,17 +76,14 @@ export class Forms {
         secret.value = "";
         // Cancelled while it was sealed: nothing of it is sent.
         if (!live()) return answer;
-        const { outcome, heard } = await this.#confirmations.heeding("vault.put", args);
-        if ("refusal" in outcome && outcome.refusal.class === "confirmation_required") by?.raised(outcome.refusal.card, heard);
-        return outcome;
+        return this.#confirmations.call("vault.put", args);
       },
-      undefined,
-      by?.app,
+      called,
     );
   }
 
   /** Asks what to share and who may use it: one person, a shared thread's members, or everyone here. */
-  share(): Promise<Filled> {
+  share(called?: AbortSignal): Promise<Filled> {
     const what = el("input", { required: "", maxlength: "200", autocomplete: "off" });
     const audience = choice([["person", "One person"], ["thread", "The members of a shared thread"], ["everyone", "Everyone in this CYFR"]]);
     const who = el("input", { required: "", maxlength: "200", autocomplete: "off" });
@@ -114,15 +97,16 @@ export class Forms {
         const whom = audience.value === "everyone" ? { everyone: {} } : audience.value === "thread" ? { thread: named } : { person: named };
         return this.#confirmations.call("share.create", { subject: what.value.trim(), audience: whom });
       },
+      called,
     );
   }
 
   /** Asks which chat to pair with which bot, of those whose token its person stored. */
-  async pair(): Promise<Filled> {
+  async pair(called?: AbortSignal): Promise<Filled> {
     const before = this.#open;
     const entries = await this.#confirmations.list("vault.list", "entries", "entry");
     // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
-    if (!entries || this.asked() || this.#open !== before) return { state: "closed" };
+    if (!entries || called?.aborted || this.asked() || this.#open !== before) return { state: "closed" };
     const live = (of: Credential["kind"]) => choice(entries.filter(({ kind, state }) => kind === of && state === "live").map(({ entry, name }) => [String(entry), String(name)]));
     const [platform, bot, also] = [choice(Object.entries(CHATS).map(([app, [name]]) => [app, name])), live("chat"), el("div")];
     /** The other credential the chosen app needs, as `channel.pair` takes it. */
@@ -138,7 +122,13 @@ export class Forms {
       bot.value ? "Whoever sends the code to your bot can talk to your Aqua as you." : "Add your bot's token as a credential first.",
       bot.value ? [field("Chat app", platform), field("Bot", bot), also] : [],
       () => this.#confirmations.call("channel.pair", { platform: platform.value, bot: bot.value, ...beside() }),
+      called,
     );
+  }
+
+  /** Says which CYFR this is. A browser's page is of one, and another is at its own address. */
+  home(called?: AbortSignal): Promise<Filled> {
+    return this.ask("This CYFR", `${location.origin}. Another of yours is at its own address.`, [], undefined, called);
   }
 
   /** Says what became of a call that was made again once its card was signed. */
@@ -146,7 +136,7 @@ export class Forms {
     if ("refusal" in outcome) {
       // A pairing whose answer was lost is not asked for twice: its person starts one again.
       const again = outcome.refusal.class === "uncertain" && asked?.op === "channel.pair";
-      return void this.ask("That was not done", outcome.refusal.message, [], undefined, again ? () => void this.pair() : undefined);
+      return void this.ask("That was not done", outcome.refusal.message, [], undefined, undefined, again ? () => void this.pair() : undefined);
     }
     const [given = {}] = isObject(outcome.ok) ? Object.values(outcome.ok).filter(isObject) : [];
     const said: Record<string, [title: string, what: unknown]> = {
@@ -171,11 +161,12 @@ export class Forms {
     if (state === "done" && invited) this.done({ op: "invitation.create", args: {}, idem: "" }, invited);
   }
 
-  /** Shows a page of the kernel's own with `fields` in it, which `submit` sends where there is anything to send, and resolves to how it ended. */
-  ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, again?: () => void, app?: string): Promise<Filled> {
+  /** Shows a page of the kernel's own with `fields` in it, which `submit` sends where there is anything to send, and resolves to how it ended. Where whoever asked for it calls it off (`called`), it closes. */
+  ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, called?: AbortSignal, again?: () => void): Promise<Filled> {
     this.end("closed", false);
     this.status.textContent = "";
     const live = () => this.#open?.form === form && this.dialog.open;
+    called?.addEventListener("abort", () => void (live() && this.end()));
     const close = button(submit ? "Cancel" : "Close", () => void (live() && this.end()), { class: "safe" });
     const send = el("button", { type: "submit", class: "approve" }, "Continue");
     const more = again ? [button("Start again", again, { class: "approve" })] : submit && fields.length > 0 ? [send] : [];
@@ -193,8 +184,7 @@ export class Forms {
         this.status.textContent = outcome.refusal.message;
       });
     });
-    // Whoever asks is named by the kernel, over what they ask for: it is not CYFR that wants it.
-    this.dialog.replaceChildren(...(app ? [el("p", { class: "from" }, `${app} asks you for this`)] : []), el("h2", { id: "form-title" }, title), el("p", {}, sentence), form);
+    this.dialog.replaceChildren(el("h2", { id: "form-title" }, title), el("p", {}, sentence), form);
     if (!this.dialog.open) this.dialog.showModal();
     // Where there is nothing to fill in, a key that was on its way presses nothing but this.
     if (!submit) close.focus();

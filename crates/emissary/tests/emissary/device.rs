@@ -18,7 +18,8 @@ use sanctum::testing::{Account, alice, bob};
 use serde_json::{Value, json};
 
 use crate::support::{
-    ACCOUNTS, Ask, Heard, House, Kernel, ORIGIN, THREAD, WITHIN, bob_and_device, peer,
+    ACCOUNTS, Ask, Heard, House, Kernel, ORIGIN, THREAD, WITHIN, bob_and_device, of_asset, peer,
+    piece,
 };
 
 /// A device at the other end of its channel.
@@ -247,11 +248,11 @@ async fn a_first_device_sets_the_home_up_and_unlocks_the_browser_beside_it() {
     assert_eq!(certificate.terms().client_id, client);
     assert_eq!(certificate.terms().audience.as_str(), ORIGIN);
 
-    // The page the device's shell sends its browser to is the kernel's own,
-    // and the ticket is posted from it.
-    let page = house.asks(Ingress::Loopback, Ask::get("/")).await;
-    let lands = Ask::get(text(&unlock_at()["get"]));
-    assert_eq!(house.asks(Ingress::Loopback, lands).await, page);
+    // The ticket is posted by the native host itself: there is no page where
+    // it is redeemed.
+    let lands = Ask::get(text(&unlock_at()["post"]));
+    let lands = house.asks(Ingress::Loopback, lands).await;
+    assert_eq!((lands.status, lands.header("allow")), (405, Some("POST")));
     // The page a device reads its CYFR's directory from names it where the
     // device looks (`tests/fixtures/login_directory.json`).
     let directory = vectors("login_directory");
@@ -329,7 +330,7 @@ async fn a_device_of_someone_the_home_knows_waits_on_its_channel_until_they_answ
     let nothing = again.calls("int_2", "message.gone", json!({})).await;
     assert_eq!(nothing.unwrap_err()["reason"], "not_offered_here");
     // Nor is what HTTP's door alone takes asked for here.
-    let piece = again.calls("int_4", "thread.piece", json!({ "thread": THREAD }));
+    let piece = again.calls("int_4", "canvas.asset", of_asset());
     assert_eq!(piece.await.unwrap_err()["reason"], "not_offered_here");
 
     // It asks for another certificate, and goes on under that one.
@@ -630,6 +631,45 @@ async fn a_stranger_tries_only_so_often_to_be_let_in_as_a_device_or_by_a_ticket(
     assert_eq!(
         (often.status, often.why().1),
         (429, "rate_limited".to_owned())
+    );
+}
+
+/// Each piece of a canvas's asset is asked for over HTTP by whoever is signed
+/// in, from the home's own origin: a browser by the cookie of its sign-in, and
+/// a native host by the session it unlocked and keeps, which names the home's
+/// origin itself. To the home the two are one request.
+#[tokio::test]
+async fn an_asset_is_read_by_a_browsers_session_and_by_a_native_hosts_alike() {
+    let house = House::new();
+    let (_device, _, unlocked) = set_up(&house).await;
+    let signed_in = house.alice().await;
+    assert_ne!(unlocked, signed_in);
+    let asks = || Ask::post("/api/v2/call/canvas.asset", &of_asset());
+    for session in [&signed_in, &unlocked] {
+        let with = || asks().header("cookie", session);
+        let read = house.asks(Ingress::Loopback, with().header("origin", ORIGIN));
+        let read = read.await;
+        assert_eq!((read.status, read.json()), (200, piece()));
+        assert_eq!(read.header("cache-control"), Some("no-store"));
+        assert_eq!(read.header("set-cookie"), None);
+        // Its session is good from no other origin, and from none.
+        for elsewhere in [
+            None,
+            Some("null"),
+            Some("http://evil.example"),
+            Some("http://localhost"),
+        ] {
+            let ask = elsewhere.map_or(with(), |it| with().header("origin", it));
+            let refused = house.asks(Ingress::Loopback, ask).await;
+            assert_eq!(refused.status, 403, "{elsewhere:?}");
+            assert_eq!(refused.why().1, "another_origin");
+        }
+    }
+    // The origin alone lets nobody in.
+    let nobody = house.page(asks()).await;
+    assert_eq!(
+        (nobody.status, nobody.why().1.as_str()),
+        (401, "not_signed_in")
     );
 }
 

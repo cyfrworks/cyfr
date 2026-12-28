@@ -120,7 +120,6 @@
           "enum": ["sync", "http"],
           "default": "sync"
         },
-        "requestable": { "type": "boolean", "default": false },
         "fresh": { "$ref": "#/$defs/Fresh" },
         "replay": { "enum": ["safe", "keyed", "never"] },
         "reduces_authority": { "enum": [true, false, "by_card", "by_arguments"], "default": false },
@@ -305,7 +304,6 @@
         "prima::CardId",
         "prima::EntryId",
         "prima::EntryRef",
-        "prima::FrameId",
         "prima::HomeId",
         "prima::MessageId",
         "prima::OfferId",
@@ -545,7 +543,7 @@
       "description": "contracts/authority.json: who may do what, as tables. What a table does not list is refused.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["$comment", "callers", "scopes", "administered", "ceilings", "refusals", "lines", "cards", "surfaces", "verdicts", "settlements", "frame_requests", "fresh", "kernel_only", "machines"],
+      "required": ["$comment", "callers", "scopes", "administered", "ceilings", "refusals", "lines", "cards", "surfaces", "verdicts", "settlements", "fresh", "kernel_only", "machines"],
       "properties": {
         "$comment": { "type": "string" },
         "callers": {
@@ -649,12 +647,12 @@
             "required": ["card", "kind", "raised_by"],
             "properties": {
               "card": { "$ref": "#/$defs/Card" },
-              "kind": { "enum": ["line", "ask", "frame_request", "fresh_confirmation", "restore_checklist"] },
+              "kind": { "enum": ["line", "ask", "fresh_confirmation", "restore_checklist"] },
               "raised_by": {
                 "type": "array",
                 "minItems": 1,
                 "uniqueItems": true,
-                "items": { "enum": ["sanctum", "compendium", "opus", "canvas", "aqua", "emissary"] }
+                "items": { "enum": ["sanctum", "compendium", "opus", "canvas", "aqua"] }
               }
             }
           }
@@ -675,16 +673,6 @@
               "when": { "enum": [null, "channel_allows_once"] },
               "depleted": { "enum": ["always", "never", "reducing"] }
             }
-          }
-        },
-        "frame_requests": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["needs", "with_fresh", "without_fresh"],
-          "properties": {
-            "needs": { "const": ["frame_live", "requestable", "declared", "shaped"] },
-            "with_fresh": { "$ref": "#/$defs/Card" },
-            "without_fresh": { "$ref": "#/$defs/Card" }
           }
         },
         "fresh": {
@@ -763,8 +751,8 @@
     },
     "StandingKind": { "enum": ["channel", "schedule", "webhook", "feed"] },
     "Surface": { "enum": ["kernel", "channel"] },
-    "Card": { "enum": ["line", "line_once", "line_secret", "ask", "frame_request", "fresh_confirmation", "restore_checklist"] },
-    "Verdict": { "enum": ["deny", "allow_once", "allow_always", "approve", "cancel", "sign", "dismiss"] },
+    "Card": { "enum": ["line", "line_once", "line_secret", "ask", "fresh_confirmation", "restore_checklist"] },
+    "Verdict": { "enum": ["deny", "allow_once", "allow_always", "cancel", "sign", "dismiss"] },
     "Names": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Name" } },
     "States": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/Word" } },
     "Moves": {

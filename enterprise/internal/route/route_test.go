@@ -41,6 +41,8 @@ type raw struct {
 	err           error
 	// over is closed once the home is gone.
 	over chan struct{}
+	// seen is what its router counted that came for no home.
+	seen *Seen
 }
 
 func (r *raw) Enter(ctx context.Context, name string) (homes.Visit, error) {
@@ -65,7 +67,7 @@ const lingers = 100 * time.Millisecond
 // answers what the router wrote down, once all is over.
 func serves(t *testing.T, answer func(net.Conn, *bufio.Reader)) (home *raw, address string, wrote func() string) {
 	t.Helper()
-	home = &raw{T: t, socket: filepath.Join(t.TempDir(), "http.sock"), over: make(chan struct{})}
+	home = &raw{T: t, socket: filepath.Join(t.TempDir(), "http.sock"), over: make(chan struct{}), seen: new(Seen)}
 	listener, err := net.Listen("unix", home.socket)
 	if err != nil {
 		t.Fatal(err)
@@ -86,8 +88,8 @@ func serves(t *testing.T, answer func(net.Conn, *bufio.Reader)) (home *raw, addr
 	var log syncBuffer
 	server := httptest.NewUnstartedServer(nil)
 	written := slog.New(slog.NewJSONHandler(&log, nil))
-	server.Config = NewServer(home, written, nil)
-	server.Config.Handler = newRouter(home, written, lingers)
+	server.Config = NewServer(home, written, nil, home.seen)
+	server.Config.Handler = newRouter(home, written, lingers, home.seen)
 	server.Start()
 	t.Cleanup(server.Close)
 	return home, server.Listener.Addr().String(), func() string {
@@ -448,12 +450,25 @@ func TestWhatNoHomeAnswersIsRefusedAndLeadsToNoOther(t *testing.T) {
 			t.Errorf("%s: %d, %v", name, answer.StatusCode, answer.Header)
 		}
 	}
-	for after, seconds := range map[time.Duration]string{0: "1", time.Millisecond: "1", time.Second: "1", 1001 * time.Millisecond: "2", time.Minute: "60"} {
+	// What came for no home is counted, and nothing else of it is kept.
+	if unknown := home.seen.Unknown.Load(); unknown != 6 {
+		t.Errorf("%d requests for no home are counted", unknown)
+	}
+	// What is over by itself is asked for again in a moment, and what somebody
+	// has to see to first, as a home that is held, later.
+	for after, seconds := range map[time.Duration]string{0: "1", time.Millisecond: "1", time.Second: "1", 1001 * time.Millisecond: "2", 59 * time.Second: "59", time.Minute: "60", time.Hour: "3600"} {
 		home.err = &homes.Refused{Why: "why-secret", After: after}
 		answer, text := ask(host)
 		if answer.StatusCode != http.StatusServiceUnavailable || answer.Header.Get("Retry-After") != seconds || !slices.Equal(answer.Header.Values(tls), []string{value}) || strings.Contains(text, "secret") {
 			t.Errorf("after %s: %d, %v, %s", after, answer.StatusCode, answer.Header, text)
 		}
+		when := map[bool]string{true: "Try again later.", false: "Try again in a moment."}[after >= time.Minute]
+		if text != "This CYFR cannot be reached right now. "+when+"\n" {
+			t.Errorf("after %s it says %q", after, text)
+		}
+	}
+	if unknown := home.seen.Unknown.Load(); unknown != 6 {
+		t.Errorf("a home that is not to be reached now is counted as none: %d", unknown)
 	}
 	home.err = errors.New("something else")
 	if answer, _ := ask(host); answer.StatusCode != http.StatusServiceUnavailable {
@@ -462,7 +477,7 @@ func TestWhatNoHomeAnswersIsRefusedAndLeadsToNoOther(t *testing.T) {
 	if home.entered.Load() != 0 {
 		t.Error("a home was given a place for one of them")
 	}
-	if log := wrote(); strings.Contains(log, "secret") || strings.Count(log, `"home":"","status":"4xx"`) != 6 || strings.Count(log, `"home":"abcdefghijklmnop","status":"5xx"`) != 6 {
+	if log := wrote(); strings.Contains(log, "secret") || strings.Count(log, `"home":"","status":"4xx"`) != 6 || strings.Count(log, `"home":"abcdefghijklmnop","status":"5xx"`) != 8 {
 		t.Errorf("it is written down as %s", log)
 	}
 }

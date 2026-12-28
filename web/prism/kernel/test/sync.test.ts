@@ -21,8 +21,14 @@ test("a socket says hello, and nothing is asked before the home is ready", async
   const { sync, home, told } = wired();
   sync.start();
   const answer = sync.call("message.send", { body: "hi" }, "k1");
+  const items: unknown[] = [];
+  const stream = sync.sub("thread.events", { thread: "t" }, { ev: (_seq, data) => items.push(data), end() {} }, 1);
   home.last.heard.open();
+  home.say({ t: "ret", id: 1, ok: "before agreement" });
+  home.say({ t: "ev", id: stream, seq: 1, data: "before agreement" });
+  home.say({ t: "ready", activation: "act_1", release: BUILT.release, catalog: "another", session_id: SESSION, app: "app1" });
   assert.deepEqual(home.sent, [{ t: "hello", v: 1 }]);
+  assert.deepEqual([items, told.revoked], [[], []]);
 
   home.say({ t: "ready", activation: "act_1", ...BUILT, session_id: SESSION, session_expires: 1790000000000, app: "app1" });
   assert.deepEqual(told.ready, [{ activation: "act_1", session_id: SESSION, session_expires: 1790000000000, app: "app1" }]);
@@ -31,6 +37,34 @@ test("a socket says hello, and nothing is asked before the home is ready", async
 
   home.say({ t: "ret", id: 1, ok: { sent: { seq: 1 } } });
   assert.deepEqual(await answer, { ok: { sent: { seq: 1 } } });
+  home.say({ t: "ev", id: stream, seq: 1, data: "after agreement" });
+  assert.deepEqual(items, ["after agreement"]);
+});
+
+test("eight socket calls can wait for answers, with the kernel's calls first in the queue", () => {
+  const { sync, home, clock } = wired();
+  sync.start();
+  home.greet();
+  const calls = () => home.sent.filter(({ t }) => t === "call").map(({ id }) => id);
+  for (let id = 1; id <= 10; id++) void sync.call("message.send", {}, `k${id}`, undefined, false, false);
+  for (let id = 11; id <= 12; id++) void sync.call("session.list", {}, `k${id}`);
+  const active = [1, 2, 3, 4, 5, 6, 7, 8];
+  assert.deepEqual(calls(), active);
+
+  home.say({ t: "ret", id: 99, ok: {} });
+  assert.deepEqual(calls(), active);
+  home.say({ t: "ret", id: 1, ok: {} });
+  home.say({ t: "ret", id: 2, ok: {} });
+  home.say({ t: "ret", id: 3, ok: {} });
+  assert.deepEqual(calls(), [...active, 11, 12, 9]);
+
+  home.last.heard.close();
+  clock.advance(250);
+  home.greet();
+  assert.deepEqual(calls(), [11, 12, 4, 5, 6, 7, 8, 9]);
+  home.say({ t: "ret", id: 8, ok: {} });
+  assert.deepEqual(calls(), [11, 12, 4, 5, 6, 7, 8, 9, 10]);
+  sync.stop("done");
 });
 
 test("a call is answered what was done, or why not and with which card", async () => {
@@ -143,7 +177,6 @@ test("what no frame holds is refused before it is kept, so nothing of it is ever
     const outcome = (await sync.call("message.send", args, "k1")) as Json;
     assert.deepEqual([outcome.refusal.class, outcome.refusal.reason, outcome.refusal.stage], ["invalid_argument", "unsendable", "surface"]);
     assert.equal(sync.sub("thread.events", args, on, 4), undefined);
-    assert.equal(sync.frame("frm_1", args), false);
   }
   const half = (await sync.call("message.send", {}, "k\ud83d")) as Json;
   assert.equal(half.refusal.reason, "unsendable");
@@ -230,7 +263,6 @@ test("a session's end asks nothing of the next one: what its hooks and streams d
     ev() {},
     end() {
       outcomes.push(sync.call("message.send", {}, "k1"));
-      assert.equal(sync.frame("frm_1", { t: "close" }), false);
       sync.unsub(id);
     },
   }, 1) as number;
@@ -241,7 +273,7 @@ test("a session's end asks nothing of the next one: what its hooks and streams d
 });
 
 test("an answer that says both what was done and why not says nothing, and what the home leaves out is not made up", async () => {
-  const { sync, home, clock, told } = wired();
+  const { sync, home, clock } = wired();
   const heard: unknown[] = [];
   sync.start();
   home.greet();
@@ -256,9 +288,7 @@ test("an answer that says both what was done and why not says nothing, and what 
   // A place is a number or its digits, as far as 64 bits count: what is neither is no item, and moves no cursor.
   for (const seq of ["18446744073709551616", "012", "last", "", -1, 1.5, 2 ** 53, null]) home.say({ t: "ev", id, seq, data: "none" });
   home.say({ t: "ev", id, seq: "18446744073709551615", data: "last" });
-  home.say({ t: "frame", frame_id: "frm_1" });
-  home.say({ t: "frame", frame_id: "frm_1", msg: null });
-  assert.deepEqual([heard, told.frames], [[[2, null], ["18446744073709551615", "last"]], [["frm_1", null]]]);
+  assert.deepEqual(heard, [[2, null], ["18446744073709551615", "last"]]);
   home.last.heard.close();
   clock.advance(250);
   home.greet();
@@ -336,8 +366,10 @@ test("a socket that says nothing for ten seconds is taken for gone", () => {
   assert.deepEqual(told.connected, [true, false]);
   // What a socket that was given up still says is not heard.
   const [gone] = home.sockets;
-  gone!.heard.message(JSON.stringify({ t: "frame", frame_id: "f", msg: {} }));
-  assert.deepEqual(told.frames, []);
+  gone!.heard.message(JSON.stringify({ t: "revoke", reason: "ended" }));
+  assert.deepEqual(told.revoked, []);
+  clock.advance(250);
+  assert.equal(home.sockets.length, 2);
 });
 
 test("a revoke ends every stream and call, and opens nothing again", async () => {
@@ -402,25 +434,20 @@ test("a ready that says nothing of a session is none, and one that says half of 
   assert.equal(home.sockets.length, 1);
 });
 
-test("a stream the home ends is over, and a frame's message goes to its frame", () => {
-  const { sync, home, told } = wired();
+test("a stream the home ends is over", () => {
+  const { sync, home } = wired();
+  const items: unknown[] = [];
   const ended: string[] = [];
   sync.start();
   home.greet();
-  const id = sync.sub("thread.events", { thread: "t" }, { ev() {}, end: (reason) => ended.push(reason) }, 1) as number;
+  const id = sync.sub("thread.events", { thread: "t" }, { ev: (_seq, data) => items.push(data), end: (reason) => ended.push(reason) }, 1) as number;
   home.say({ t: "end", id, reason: "gap" });
   home.say({ t: "ev", id, seq: 1, data: {} });
   sync.unsub(id);
   assert.deepEqual(ended, ["gap"]);
   assert.equal(home.sent.some(({ t }) => t === "unsub"), false);
 
-  home.say({ t: "frame", frame_id: "frm_1", msg: { t: "result", id: 1, ok: 2 } });
-  home.say({ t: "frame", msg: {} });
-  home.last.heard.message("not json");
-  home.last.heard.message("[]");
-  assert.deepEqual(told.frames, [["frm_1", { t: "result", id: 1, ok: 2 }]]);
-  assert.equal(sync.frame("frm_1", { t: "invoke" }), true);
-  assert.deepEqual(home.sent.at(-1), { t: "frame", frame_id: "frm_1", msg: { t: "invoke" } });
+  assert.deepEqual(items, []);
 });
 
 test("a call that is more than a frame holds is made once at the home's own door for one, under its key", async () => {
@@ -437,13 +464,12 @@ test("a call that is more than a frame holds is made once at the home's own door
   assert.deepEqual(await answers({ ok: false, json: async () => refusal }), { refusal });
   for (const door of [undefined, { ok: false, json: async () => "<html>" }, { ok: true, json: async () => JSON.parse("{") }]) {
     const { refusal } = await answers(door);
-    assert.deepEqual([refusal.class, refusal.reason], ["uncertain", "answer_lost"]);
+    assert.deepEqual([refusal.class, refusal.reason], ["uncertain", "uncertain"]);
   }
-  // One that was signed for names its card there too. A frame's message has no other door.
+  // One that was signed for names its card there too.
   told.door = { ok: true, json: async () => ({ sent: {} }) };
   assert.deepEqual(await sync.call("message.send", args, "k1", confirm.card), { ok: { sent: {} } });
   assert.deepEqual(told.posted.at(-1)?.[2], { "idempotency-key": "k1", "cyfr-confirmation": confirm.card });
-  assert.equal(sync.frame("frm_1", args), false);
   assert.deepEqual([home.sent.length, told.posted.length], [1, 6]);
 });
 
@@ -478,7 +504,7 @@ test("a call the home answers once is sent once: its answer lost with the socket
   // The socket drops before either is answered.
   home.last.heard.close();
   const outcome = (await paired) as Json;
-  assert.deepEqual([outcome.refusal.class, outcome.refusal.reason, outcome.refusal.stage], ["uncertain", "answer_lost", "surface"]);
+  assert.deepEqual([outcome.refusal.class, outcome.refusal.reason, outcome.refusal.stage], ["uncertain", "uncertain", "surface"]);
 
   // One asked while there is no socket was never sent, so it is sent once there is one.
   const queued = sync.call("channel.pair", { platform: "telegram", bot: "f" }, "k3", card, true);
@@ -573,6 +599,32 @@ test("a call that waits is made at no door of a home that is another's, or of an
   }
 });
 
+test("a posted call crosses a socket loss once and ends with the session", async () => {
+  for (const session of [SESSION, OTHER]) {
+    const { sync, home, told, clock } = wired();
+    let resolve = (_: unknown) => {};
+    const pending = new Promise<unknown>((done) => { resolve = done; });
+    told.door = { ok: true, json: () => pending };
+    sync.start();
+    home.greet();
+    const answer = sync.call("message.send", { body: "x".repeat(FRAME_BYTES) }, "k1");
+    assert.equal(told.posted.length, 1);
+
+    home.last.heard.close();
+    clock.advance(250);
+    home.greet("app1", "act_1", session);
+    assert.equal(told.posted.length, 1);
+    if (session === OTHER) {
+      const ended = (await answer) as Json;
+      assert.deepEqual([ended.refusal.class, ended.refusal.reason], ["unauthenticated", "session_changed"]);
+    }
+    resolve({ sent: { seq: 1 } });
+    if (session === SESSION) assert.deepEqual(await answer, { ok: { sent: { seq: 1 } } });
+    await settle();
+    assert.equal(told.posted.length, 1);
+  }
+});
+
 test("another run of the home resumes no stream of the last one, and answers the calls that waited", async () => {
   const { sync, home, clock, told } = wired();
   const ended: [string, string][] = [];
@@ -605,4 +657,20 @@ test("another run of the home resumes no stream of the last one, and answers the
   home.greet("app1", "act_2");
   assert.deepEqual(home.sent.slice(1), [{ t: "sub", id: 4, stream: "system.cards", args: {}, cursor: 3 }]);
   assert.equal(ended.length, 2);
+});
+
+test("waking a disconnected kernel redials immediately and cancels the backoff", () => {
+  const { sync, home, clock } = wired();
+  sync.start();
+  home.greet();
+  home.last.heard.close();
+  assert.equal(home.sockets.length, 1);
+  sync.wake();
+  assert.equal(home.sockets.length, 2);
+  sync.wake();
+  clock.advance(250);
+  assert.equal(home.sockets.length, 2);
+  sync.stop("done");
+  sync.wake();
+  assert.equal(home.sockets.length, 2);
 });

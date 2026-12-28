@@ -356,9 +356,9 @@ fn the_six_families_keep_to_their_ceiling_and_to_what_a_turn_and_a_chat_may_call
         assert!(FAMILIES.contains(&family), "{name}");
         assert_eq!(decl.owner, "aqua", "{name}");
         // Each is a person's own: none administers the home, none is the
-        // kernel's alone, none is asked for by a page, and none is signed.
+        // kernel's alone, and none is signed.
         assert_ne!(decl.scope, ScopeClass::Home, "{name}");
-        assert!(!decl.kernel_only && !decl.requestable, "{name}");
+        assert!(!decl.kernel_only, "{name}");
         assert!(decl.fresh.is_none(), "{name}");
         // No run is offered any, and none reaches out of the home.
         assert!(!decl.planes.contains(&Plane::Run), "{name}");

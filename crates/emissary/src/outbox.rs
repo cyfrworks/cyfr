@@ -19,9 +19,6 @@ use crate::socket::Closing;
 
 /// The most that waits in the first lane before the socket is closed.
 pub(crate) const MAX_SYSTEM_PENDING: usize = 32;
-/// How much waits in a higher lane before whoever fills it by the item, and
-/// not against credit, waits too (`Outbox::room`).
-const ROOM: usize = 32;
 
 /// One thing to be written.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,16 +107,6 @@ impl Outbox {
         self.change(|state| state.add(lane, Queued { of, saying }));
     }
 
-    /// Says `text` unless `lane` has no room for it: what nobody was promised
-    /// is not kept for a reader that falls behind. Whether it was said.
-    pub(crate) fn say_if_room(&self, lane: Lane, text: String) -> bool {
-        let has_room = self.state().lanes[index(lane)].len() < ROOM;
-        if has_room {
-            self.say(lane, text);
-        }
-        has_room
-    }
-
     /// Sends a client's ping back.
     pub(crate) fn pong(&self, ping: Vec<u8>) {
         let (of, saying) = (None, Saying::Pong(ping));
@@ -169,22 +156,6 @@ impl Outbox {
             {
                 let state = self.state();
                 if state.closing.is_some() || state.lanes[0].is_empty() {
-                    return;
-                }
-            }
-            written.await;
-        }
-    }
-
-    /// Ready once `lane` has room for one more by somebody who was given no
-    /// credit for it.
-    pub(crate) async fn room(&self, lane: Lane) {
-        loop {
-            let mut written = std::pin::pin!(self.written.notified());
-            written.as_mut().enable();
-            {
-                let state = self.state();
-                if state.closing.is_some() || state.lanes[index(lane)].len() < ROOM {
                     return;
                 }
             }
@@ -343,28 +314,5 @@ mod tests {
         outbox.say(Lane::System, "and another".to_owned());
         outbox.say(Lane::System, "and one too many".to_owned());
         assert_eq!(all(&outbox), [Saying::Close(Closing::Overrun)]);
-    }
-
-    #[test]
-    fn whoever_has_no_credit_waits_for_room() {
-        let outbox = Outbox::default();
-        for n in 0..ROOM {
-            assert!(ready(outbox.room(Lane::Interactive)).is_some());
-            outbox.say(Lane::Interactive, n.to_string());
-        }
-        let mut waits = pin!(outbox.room(Lane::Interactive));
-        let mut cx = Context::from_waker(Waker::noop());
-        assert!(waits.as_mut().poll(&mut cx).is_pending());
-        assert!(ready(outbox.room(Lane::Bulk)).is_some());
-        ready(outbox.next()).unwrap();
-        assert!(waits.as_mut().poll(&mut cx).is_ready());
-        // What nobody was promised is not put where there is no room.
-        outbox.say(Lane::Interactive, "full again".to_owned());
-        assert!(!outbox.say_if_room(Lane::Interactive, "one more".to_owned()));
-        assert!(outbox.say_if_room(Lane::Bulk, "elsewhere".to_owned()));
-        // Nobody waits for a socket that closes.
-        assert!(ready(outbox.room(Lane::Interactive)).is_none());
-        outbox.close(None, Closing::GoingAway);
-        assert!(ready(outbox.room(Lane::Interactive)).is_some());
     }
 }

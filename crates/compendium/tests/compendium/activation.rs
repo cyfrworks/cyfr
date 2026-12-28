@@ -14,22 +14,23 @@ use compendium::ops::{
     EntryRemoveArgs,
 };
 use compendium::ports::Facts;
-use compendium::testkit::fill;
-use compendium::{EntryActivated, EntryRemoved, Shipped};
+use compendium::testkit::{FakeBuilds, fill};
+use compendium::{Compendium, EntryActivated, EntryRemoved, Shipped};
 use prima::digest::Digest;
 use prima::entry::EntryKind;
-use prima::{Actor, CardId, EntryRef, FrameId, Generation, Operation, Refusal, RunId};
+use prima::{Actor, AthanorId, CardId, EntryRef, Generation, Operation, Refusal, RunId};
 use sanctum::cards::{Checked, Line, LineKind};
 use sanctum::ops::system::Verdict;
 use sanctum::ops::{SystemSettle, SystemSettleArgs};
-use sanctum::testing::{card_state, entry_changed, numbered};
-use sanctum::{Admitted, EntryFacts, Execution, ExecutionFences};
+use sanctum::testing::{
+    Directory, LiveGate, NoQuota, Parts, alice, athanor_kept, card_state, entry_changed, numbered,
+};
+use sanctum::{Admitted, Caller, EntryFacts, Execution, ExecutionFences, RawCall, Sanctum};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::frames::{Live, raw};
-use crate::seed::{release, tincture};
+use crate::seed::{release, signs_in, tincture};
 use crate::support::entry;
 
 /// Every run goes on.
@@ -56,8 +57,6 @@ fn shipped(named: &str) -> Shipped {
 struct Given {
     entry: EntryRef,
     manifest: Digest,
-    /// Of a tincture, which alone has a page.
-    frame: Option<FrameId>,
     open: CardId,
     left: CardId,
 }
@@ -65,44 +64,66 @@ struct Given {
 /// How that stands.
 #[derive(Debug, PartialEq, Eq)]
 struct Stands {
-    /// Whether its frame is entered.
-    frame: Option<bool>,
     open: &'static str,
     left: &'static str,
     /// What its code is told where its person said "always".
     always: &'static str,
 }
 
-impl Given {
-    fn all(&self) -> Stands {
-        Stands {
-            frame: self.frame.map(|_| true),
-            open: "open",
-            left: "left",
-            always: "allowed",
-        }
-    }
+/// All that it was given.
+const ALL: Stands = Stands {
+    open: "open",
+    left: "left",
+    always: "allowed",
+};
 
-    fn nothing(&self) -> Stands {
-        Stands {
-            frame: self.frame.map(|_| false),
-            open: "withdrawn",
-            left: "withdrawn",
-            always: "asked",
-        }
-    }
+const NOTHING: Stands = Stands {
+    open: "withdrawn",
+    left: "withdrawn",
+    always: "asked",
+};
+
+/// A home whose Gate decides by its own rows and whose every run goes on, and
+/// somebody signed in to it.
+struct Live {
+    sanctum: Arc<Sanctum>,
+    compendium: Arc<Compendium>,
+    alice: Caller,
 }
 
 impl Live {
+    async fn new() -> Self {
+        let parts = Parts {
+            entries: Arc::new(Facts),
+            fences: Arc::new(UnderWay),
+            directory: Arc::new(Directory::holding(&[&alice()])),
+            catalog: compendium::ops::declare(sanctum::ops::declare(prima::Catalog::default())),
+            ..Parts::default()
+        };
+        let sanctum = Arc::new(LiveGate.sanctum(parts.with_domains(&[compendium::DOMAIN])));
+        let (builds, quota) = (Arc::new(FakeBuilds::default()), Arc::new(NoQuota));
+        let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
+        let alice = signs_in(&sanctum, &alice()).await;
+        Self {
+            sanctum,
+            compendium: Arc::new(compendium),
+            alice,
+        }
+    }
+
+    async fn athanor(&self) -> AthanorId {
+        athanor_kept(&self.sanctum, self.alice.person().unwrap()).await
+    }
+
     async fn holds(&self, named: &str) {
-        let athanor = self.athanor(&self.alice).await;
+        let athanor = self.athanor().await;
         let filled = fill(&self.compendium, athanor, &[shipped(named)]).await;
         assert_eq!(filled.unwrap().len(), 1);
     }
 
     /// The manifest the Gate is told `named` has.
     async fn manifest(&self, named: &str) -> Digest {
-        let (athanor, named) = (self.athanor(&self.alice).await, entry(named));
+        let (athanor, named) = (self.athanor().await, entry(named));
         let read = self.sanctum.store().read(move |tx| {
             let grant = arca::testkit::athanor(tx, athanor);
             Facts.manifest(&tx.athanor(&grant), &named)
@@ -111,7 +132,8 @@ impl Live {
     }
 
     async fn admitted<O: Operation<Args: Serialize>>(&self, args: O::Args) -> Admitted<O> {
-        let admitted = self.sanctum.gate().admit(&self.alice, raw(&args)).await;
+        let raw = RawCall::of(&args).unwrap();
+        let admitted = self.sanctum.gate().admit(&self.alice, raw).await;
         admitted.unwrap_or_else(|why| panic!("{}: {why}", O::NAME))
     }
 
@@ -148,15 +170,10 @@ impl Live {
         }
     }
 
-    /// The version of `named` that runs is shown in a frame, was told
-    /// "always" once, and waits for two answers, one of which was left for
-    /// its person.
+    /// The version of `named` that runs was told "always" once, and waits for
+    /// two answers, one of which was left for its person.
     async fn gives(&self, named: &str) -> Given {
         let (entry, manifest) = (entry(named), self.manifest(named).await);
-        let frame = match entry.kind {
-            EntryKind::Tincture => Some(self.open(named, None).await.unwrap().0),
-            EntryKind::Reagent => None,
-        };
         let always = SystemSettleArgs {
             card: self.raises(&entry, manifest, "always.example").await,
             revision: 0,
@@ -173,32 +190,14 @@ impl Live {
         Given {
             entry,
             manifest,
-            frame,
             open,
             left,
-        }
-    }
-
-    async fn enters(&self, frame: FrameId) -> bool {
-        let frames = self.sanctum.frames();
-        let store = self.sanctum.store();
-        let entered = store.read(move |tx| frames.enter(tx, frame).map(drop));
-        match entered.await {
-            Ok(()) => true,
-            Err(why) => {
-                assert_eq!(why.reason.as_str(), "frame_not_found");
-                false
-            }
         }
     }
 
     async fn stands(&self, given: &Given) -> Stands {
         let asked = self.asks(&given.entry, given.manifest, "always.example");
         Stands {
-            frame: match given.frame {
-                Some(frame) => Some(self.enters(frame).await),
-                None => None,
-            },
             open: card_state(&self.sanctum, given.open).await,
             left: card_state(&self.sanctum, given.left).await,
             always: match asked.await {
@@ -220,7 +219,7 @@ impl Live {
         assert!(matches!(activated, EntryActivateAnswer::Activated { .. }));
     }
 
-    pub async fn removes(&self, named: &str) {
+    async fn removes(&self, named: &str) {
         let args = EntryRemoveArgs {
             entry: entry(named),
         };
@@ -231,7 +230,7 @@ impl Live {
 
     /// A newer release ships `named`, and the athanor follows it.
     async fn follows(&self, named: &str) {
-        let athanor = self.athanor(&self.alice).await;
+        let athanor = self.athanor().await;
         let (compendium, ships) = (self.compendium.clone(), [shipped(named)]);
         let staged = compendium.seed().stage(athanor, &ships).await.unwrap();
         let followed = self.sanctum.store().write(Lane::Normal, move |tx| {
@@ -262,7 +261,7 @@ const KINDS: [&str; 2] = ["r", "t"];
 #[tokio::test]
 async fn what_a_version_was_given_ends_when_it_runs_no_more() {
     for how in ["chosen", "shipped", "removed"] {
-        let home = Live::with(Arc::new(UnderWay)).await;
+        let home = Live::new().await;
         let (mut over, mut beside) = (Vec::new(), Vec::new());
         for kind in KINDS {
             for (name, given) in [("over", &mut over), ("beside", &mut beside)] {
@@ -273,7 +272,7 @@ async fn what_a_version_was_given_ends_when_it_runs_no_more() {
         }
         home.hears().await;
         for given in over.iter().chain(&beside) {
-            assert_eq!(home.stands(given).await, given.all(), "{}", given.entry);
+            assert_eq!(home.stands(given).await, ALL, "{}", given.entry);
         }
 
         for kind in KINDS {
@@ -291,11 +290,11 @@ async fn what_a_version_was_given_ends_when_it_runs_no_more() {
         assert_eq!(home.hears().await, KINDS.len(), "{how}");
         for given in &over {
             let stands = home.stands(given).await;
-            assert_eq!(stands, given.nothing(), "{how}: {}", given.entry);
+            assert_eq!(stands, NOTHING, "{how}: {}", given.entry);
         }
         for given in &beside {
             let stands = home.stands(given).await;
-            assert_eq!(stands, given.all(), "{how}: {}", given.entry);
+            assert_eq!(stands, ALL, "{how}: {}", given.entry);
         }
 
         // What runs from here on was told nothing: another version, or the
@@ -316,7 +315,7 @@ async fn what_a_version_was_given_ends_when_it_runs_no_more() {
 /// given, though its person chose it from then on.
 #[tokio::test]
 async fn a_version_that_is_chosen_again_keeps_what_it_was_given() {
-    let home = Live::with(Arc::new(UnderWay)).await;
+    let home = Live::new().await;
     for kind in KINDS {
         let named = format!("{kind}:local.kept");
         home.holds(&format!("{named}:1.0.0")).await;
@@ -325,7 +324,7 @@ async fn a_version_that_is_chosen_again_keeps_what_it_was_given() {
         for _ in 0..2 {
             home.activates(&format!("{named}:1.0.0")).await;
             assert_eq!(home.hears().await, 0);
-            assert_eq!(home.stands(&given).await, given.all(), "{named}");
+            assert_eq!(home.stands(&given).await, ALL, "{named}");
         }
     }
 }

@@ -11,20 +11,13 @@
 
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use compendium::MANIFEST;
-use compendium::ops::source::Content;
-use compendium::ops::{
-    BuildCompile, BuildCompileArgs, BuildHandlers, EntryActivate, EntryActivateArgs, EntryHandlers,
-    EntryInspect, EntryInspectArgs, SourceHandlers, SourceWrite, SourceWriteArgs,
-};
 use prima::device::wire::{Admission, Hello, Holder};
-use prima::entry::EntryKind;
 use prima::identity::Identifier;
 use prima::secret::Secret;
-use prima::{EntryRef, Peer, PersonId, SharedThreadId, b64};
+use prima::{Peer, PersonId, SharedThreadId};
 use sanctum::ops::{
     DoorAllow, DoorAllowArgs, DoorHandlers, InvitationCreate, InvitationCreateArgs,
     InvitationHandlers, SharedThreadAdd, SharedThreadAddArgs, SharedThreadCreate,
@@ -57,8 +50,6 @@ pub(crate) struct Asked {
     shared_threads: Vec<Shared>,
     #[serde(default)]
     pairs: Vec<(String, String)>,
-    #[serde(default)]
-    entries: Vec<Local>,
 }
 
 /// A thread several people sit in.
@@ -69,16 +60,6 @@ struct Shared {
     by: String,
     #[serde(default)]
     with: Vec<String>,
-}
-
-/// A tincture of somebody's own, made from the folder its source is in.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Local {
-    person: String,
-    /// Without a version: the source's own manifest says which it makes.
-    entry: EntryRef,
-    from: PathBuf,
 }
 
 /// Somebody the home let in, by the device that brought them.
@@ -233,119 +214,6 @@ impl Seeding {
         );
         at(&made.await?, "/paired/thread")
     }
-
-    /// Writes a tincture's source, makes the version its manifest names and
-    /// has that be the one its person opens.
-    async fn makes(&mut self, asked: &Local) -> Result<EntryRef, Failed> {
-        let entry = &asked.entry;
-        if entry.kind != EntryKind::Tincture || entry.version().is_some() {
-            return Err(Failed(format!(
-                "{entry} is not a tincture without a version"
-            )));
-        }
-        let mut revision = 0;
-        for (path, bytes) in files(&asked.from)? {
-            self.open.keeps().await?;
-            let content = match String::from_utf8(bytes) {
-                Ok(text) => Content::Text(text),
-                Err(bytes) => Content::Base64(b64::encode(bytes.as_bytes())),
-            };
-            let args = SourceWriteArgs {
-                at: revision,
-                content: Some(content),
-                entry: entry.clone(),
-                path,
-                remove: None,
-            };
-            let (compendium, by) = (&self.open.compendium, &self.named(&asked.person)?.caller);
-            let written = call!(
-                self.open,
-                compendium,
-                by,
-                SourceWrite,
-                args,
-                SourceHandlers::write
-            );
-            revision = at(&written.await?, "/written/revision")?;
-        }
-        let (compendium, by) = (&self.open.compendium, &self.named(&asked.person)?.caller);
-        let args = BuildCompileArgs {
-            entry: entry.clone(),
-            libraries: None,
-        };
-        let ordered = call!(
-            self.open,
-            compendium,
-            by,
-            BuildCompile,
-            args,
-            BuildHandlers::compile
-        );
-        let made: EntryRef = at(&ordered.await?, "/build/entry")?;
-        self.open.settles().await;
-
-        let args = EntryInspectArgs {
-            after: None,
-            entry: entry.clone(),
-            file: None,
-            from: None,
-            functions: None,
-            log: None,
-        };
-        let held = call!(
-            self.open,
-            compendium,
-            by,
-            EntryInspect,
-            args,
-            EntryHandlers::inspect
-        );
-        let built: Value = at(&held.await?, "/entry/build")?;
-        if built["state"] != "built" {
-            return Err(Failed(format!("{made} was not made: {built}")));
-        }
-        let args = EntryActivateArgs {
-            changes: None,
-            entry: made.clone(),
-        };
-        call!(
-            self.open,
-            compendium,
-            by,
-            EntryActivate,
-            args,
-            EntryHandlers::activate
-        )
-        .await?;
-        Ok(made)
-    }
-}
-
-/// Every file below `folder` by its path there, its manifest first and the
-/// rest in order.
-fn files(folder: &Path) -> Result<Vec<(String, Vec<u8>)>, Failed> {
-    let (mut found, mut folders) = (Vec::new(), vec![folder.to_owned()]);
-    while let Some(next) = folders.pop() {
-        for entry in std::fs::read_dir(&next).map_err(failed(next.display()))? {
-            let path = entry.map_err(failed(next.display()))?.path();
-            let kind = path.symlink_metadata().map_err(failed(path.display()))?;
-            if kind.is_dir() {
-                folders.push(path);
-                continue;
-            }
-            if !kind.is_file() {
-                return Err(Failed(format!("{} is no file", path.display())));
-            }
-            let bytes = std::fs::read(&path).map_err(failed(path.display()))?;
-            let below = path.strip_prefix(folder).map_err(failed(path.display()))?;
-            let below = below
-                .to_str()
-                .ok_or_else(|| Failed(format!("{below:?} is no text")))?;
-            found.push((below.to_owned(), bytes));
-        }
-    }
-    found.sort_by(|(a, _), (b, _)| (a != MANIFEST, a).cmp(&(b != MANIFEST, b)));
-    Ok(found)
 }
 
 async fn writes(asked: &Asked) -> Result<Value, Failed> {
@@ -395,10 +263,6 @@ async fn writes(asked: &Asked) -> Result<Value, Failed> {
     for (one, other) in &asked.pairs {
         pairs.push(seeding.pairs(one, other).await?);
     }
-    let mut entries = Vec::new();
-    for entry in &asked.entries {
-        entries.push(seeding.makes(entry).await?);
-    }
     let Seeding { open, people, .. } = seeding;
     let people: serde_json::Map<String, Value> = people
         .into_iter()
@@ -423,7 +287,6 @@ async fn writes(asked: &Asked) -> Result<Value, Failed> {
         "people": people,
         "shared_threads": shared_threads,
         "pairs": pairs,
-        "entries": entries,
     }))
 }
 

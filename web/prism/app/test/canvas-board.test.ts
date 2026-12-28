@@ -12,8 +12,9 @@ import { test } from "node:test";
 
 import { type CanvasOptions, type CanvasView, canvasView } from "../src/canvas/board.ts";
 import { LOSSES, RESTORE_MS, type Region, type Seen, type Staging, dollied, panned, turned } from "../src/canvas/viewport3d.ts";
-import type { Acted, Asset, Form, NodeView, Pointing } from "../src/canvas/types.ts";
+import type { Acted, Asset, CanvasPort, Form, NodeView, Pointing } from "../src/canvas/types.ts";
 import { BLOB, FakeHome, GlbFile, SQUARE, THREAD, batch, clock, later, model, page as paged, png, settle, view } from "./canvas.ts";
+import { refusal } from "./home.ts";
 import { Page, page } from "./page.ts";
 
 const NAMES: Record<string, string> = { per_me: "You", per_ana: "Ana", per_ben: "Ben" };
@@ -92,7 +93,7 @@ interface Opened {
   node(id: string): Page;
 }
 
-async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "desk" | "hand"; answers?: Record<string, unknown>; assets?: Asset[]; files?: Record<string, ArrayBuffer>; bitmap?: CanvasOptions["bitmap"]; extensions?: CanvasOptions["extensions"]; loading?: Promise<unknown> } = {}): Promise<Opened> {
+async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "desk" | "hand"; answers?: Record<string, unknown>; assets?: Asset[]; files?: Record<string, ArrayBuffer>; asset?: CanvasPort["asset"]; bitmap?: CanvasOptions["bitmap"]; extensions?: CanvasOptions["extensions"]; loading?: Promise<unknown> } = {}): Promise<Opened> {
   page();
   // A canvas here takes every call a painter makes of it, and keeps which ones were copied onto.
   const copied: Page[] = [];
@@ -112,7 +113,7 @@ async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "de
   const drawing = new FakeStage();
   let loads = 0;
   const made = canvasView({
-    port: home,
+    port: more.asset ? Object.assign(home, { asset: more.asset }) : home,
     thread: THREAD,
     shared: more.shared ?? true,
     name: (person) => NAMES[person] ?? person,
@@ -663,6 +664,53 @@ test("a picture that is not what its facts said, or cannot be decoded, is a labe
   assert.match(none.node("pic").textContent, /no kind that is drawn here/);
 });
 
+test("a disconnected image is read and decoded again when the same canvas recovers", async () => {
+  const first = later<void>();
+  const bytes = png(640, 480).buffer as ArrayBuffer;
+  let requests = 0;
+  let decoded = 0;
+  const { made, root } = await canvas([photo], {
+    assets: [picture(640, 480)],
+    async asset() {
+      if (++requests === 1) {
+        await first.promise;
+        throw refusal("not_granted", "You cannot see this just now.", "forbidden");
+      }
+      return { media: "png", size: bytes.byteLength, bytes };
+    },
+    bitmap: async () => (++decoded, { close() {} }) as ImageBitmap,
+  });
+  first.resolve();
+  await settle();
+  assert.match(root.textContent, /its picture could not be read/);
+  made.reach(false);
+  made.reach(true);
+  await settle();
+  assert.deepEqual([requests, decoded], [2, 1]);
+  assert.doesNotMatch(root.textContent, /is not drawn/);
+  made.end?.();
+});
+
+test("replacing an image, rereading the canvas and closing it each abort the prior asset read", async () => {
+  const signals: AbortSignal[] = [];
+  const { made, home } = await canvas([photo], {
+    assets: [picture(640, 480)],
+    asset: (_thread, _blob, signal) => {
+      assert.ok(signal);
+      signals.push(signal);
+      return new Promise((_done, fail) => signal.addEventListener("abort", () => fail(signal.reason), { once: true }));
+    },
+  });
+  assert.deepEqual(signals.map(({ aborted }) => aborted), [false]);
+  home.says("canvas.changes", batch(5, [{ ...photo, made: 5, changed: 5 }]));
+  assert.deepEqual(signals.map(({ aborted }) => aborted), [true, false]);
+  home.says("canvas.changes", { reread: true });
+  await settle();
+  assert.deepEqual(signals.map(({ aborted }) => aborted), [true, true, false]);
+  made.end?.();
+  assert.deepEqual(signals.map(({ aborted }) => aborted), [true, true, true]);
+});
+
 test("the parts listed under a model are those of the file it shows now: an answer for the file before is dropped, and a shape is picked by its geometry", async () => {
   const OTHER = `sha256:${"7".repeat(64)}`;
   const slow = later<unknown>();
@@ -691,6 +739,69 @@ test("the parts listed under a model are those of the file it shows now: an answ
 
 const wood = (nth: number, texture_bytes: number): Asset => ({ asset: `wood_${nth}`, blob: `sha256:${String(nth).repeat(64)}`, media: "png", size: 33, texture_bytes, width: 64, height: 64 });
 const box = (nth: number) => view(`box${nth}`, { solid: { form: "cuboid", size: { x: 1, y: 1, z: 1 }, material: { texture: `wood_${nth}` } } }, { inside: "yard", name: `Box ${nth}` });
+
+test("an interrupted 3D model read is cancelled on loss and decoded after recovery", async () => {
+  const signals: AbortSignal[] = [];
+  const bytes = plate();
+  const { made, drawing, node } = await canvas(yard(), {
+    assets: [model()],
+    async asset(_thread, blob, signal) {
+      assert.equal(blob, BLOB);
+      assert.ok(signal);
+      signals.push(signal);
+      if (signals.length === 1) await new Promise((_done, fail) => signal.addEventListener("abort", () => fail(signal.reason), { once: true }));
+      return { media: "glb", size: bytes.byteLength, bytes };
+    },
+  });
+  assert.deepEqual(signals.map(({ aborted }) => aborted), [false]);
+  made.reach(false);
+  await settle();
+  assert.deepEqual([signals.map(({ aborted }) => aborted), drawing.count("model")], [[true], 0]);
+  made.reach(true);
+  await settle();
+  assert.deepEqual([signals.length, drawing.count("model"), words(node("yard"), "cv-scene-note")], [2, 1, [""]]);
+  made.end?.();
+});
+
+test("an interrupted 3D texture refusal arrives before loss and the same texture decodes after recovery", async () => {
+  const asset = wood(1, 21_846);
+  const bytes = png(64, 64).buffer as ArrayBuffer;
+  let reads = 0;
+  const { made, drawing, node } = await canvas([yard()[0] as NodeView, box(1)], {
+    assets: [asset],
+    async asset(_thread, blob) {
+      assert.equal(blob, asset.blob);
+      if (++reads === 1) throw refusal("uncertain", "The asset read was interrupted.", "uncertain");
+      return { media: "png", size: bytes.byteLength, bytes };
+    },
+  });
+  assert.deepEqual([reads, drawing.count("picture")], [1, 0]);
+  assert.match(node("yard").textContent, /wood_1 could not be read/);
+  made.reach(false);
+  made.reach(true);
+  await settle();
+  assert.deepEqual([reads, drawing.count("picture"), words(node("yard"), "cv-scene-note")], [2, 1, [""]]);
+  made.end?.();
+});
+
+test("rereading and closing the canvas abort in-flight 3D texture reads", async () => {
+  const signals: AbortSignal[] = [];
+  const { made, home } = await canvas([yard()[0] as NodeView, box(1)], {
+    assets: [wood(1, 21_846)],
+    asset(_thread, _blob, signal) {
+      assert.ok(signal);
+      signals.push(signal);
+      return new Promise((_done, fail) => signal.addEventListener("abort", () => fail(signal.reason), { once: true }));
+    },
+  });
+  assert.deepEqual(signals.map(({ aborted }) => aborted), [false]);
+  home.says("canvas.changes", { reread: true });
+  assert.equal(signals[0]?.aborted, true);
+  await settle();
+  assert.deepEqual(signals.map(({ aborted }) => aborted), [true, false]);
+  made.end?.();
+  assert.deepEqual(signals.map(({ aborted }) => aborted), [true, true]);
+});
 
 test("no picture of a material is asked for where the scene's pictures together pass what a hand gives one scene", async () => {
   const third = Math.ceil((64 * 1024 * 1024) / 3);
@@ -840,6 +951,25 @@ test("a session that begins again is a whole reading that begins again: the docu
   made.reach(true);
   await settle();
   assert.deepEqual([made.store.standing, home.asked("canvas.read").length, home.reading.get("canvas.presence")?.stopped, made.store.size], ["live", reads + 1, false, 1]);
+});
+
+test("an activation change starts a fresh first page before the old page can supply a cursor", async () => {
+  const old = later<unknown>();
+  let reads = 0;
+  const { home, made } = await canvas([], {
+    answers: { "canvas.read": () => ++reads === 1 ? old.promise : paged(2, [view("new", { note: { text: "new" } })]) },
+  });
+  assert.equal(made.store.standing, "reading");
+  const before = made.store.reading;
+  made.reach(true, true);
+  assert.ok(made.store.reading > before);
+  await settle();
+  assert.equal(home.reading.get("canvas.changes")?.cursor, "2");
+  old.resolve(paged(51, [view("old", { note: { text: "old" } })], { next: "old" }));
+  await settle();
+  assert.deepEqual(home.asked("canvas.read"), [{ thread: THREAD }, { thread: THREAD }]);
+  assert.deepEqual([made.store.revision, made.store.view("old")], [2, undefined]);
+  assert.equal(home.reading.get("canvas.changes")?.cursor, "2");
 });
 
 test("in a scene one finger turns, and two move nearer and across, keeping what was under them there", () => {

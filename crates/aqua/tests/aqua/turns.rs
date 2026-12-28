@@ -347,7 +347,6 @@ pub(crate) struct Home {
     pub(crate) sanctum: Arc<Sanctum>,
     pub(crate) aqua: Arc<Aqua>,
     pub(crate) opus: Arc<Opus>,
-    pub(crate) compendium: Arc<Compendium>,
     pub(crate) canvas: Arc<Canvas>,
     pub(crate) runs: Scripted,
     owners: Arc<Owners>,
@@ -459,13 +458,12 @@ fn home_built(
     ];
     let sanctum = Arc::new(open(parts.with_domains(&domains)));
     let compendium = Arc::new(Shelf::default().compendium(sanctum.clone()));
-    let opus = Arc::new(opus(sanctum.clone(), compendium.clone()));
+    let opus = Arc::new(opus(sanctum.clone(), compendium));
     let owned = owners.of.set((sanctum.clone(), opus.clone()));
     assert!(owned.is_ok());
     let canvas = aqua::testkit::canvas(&sanctum);
     let aqua = Aqua::new(
         sanctum.clone(),
-        compendium.clone(),
         opus.clone(),
         canvas.clone(),
         Arc::new(NoQuota),
@@ -478,7 +476,6 @@ fn home_built(
         sanctum,
         aqua: Arc::new(aqua),
         opus,
-        compendium,
         canvas,
         runs,
         owners,

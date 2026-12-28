@@ -239,6 +239,7 @@ fn a_change_of_security() {
     let good = |act: Json| json!({"page": "security", "act": act});
     for act in [
         json!({"settle_device": {"id": "device", "verdict": "approve"}}),
+        json!({"settle_device": {"id": "device", "verdict": "deny"}}),
         json!({"readmit": {"id": "device"}}),
         json!({"forget": {"id": "answer"}}),
         json!({"broaden": {"id": "answer"}}),
@@ -255,6 +256,8 @@ fn a_change_of_security() {
         &[
             bad(json!({"settle_device": {"id": "device"}})),
             bad(json!({"settle_device": {"id": "device", "verdict": "yes"}})),
+            // A card's answer is none of a device's.
+            bad(json!({"settle_device": {"id": "device", "verdict": "allow_once"}})),
             // Each names something of its own list.
             bad(json!({"readmit": {"id": "answer"}})),
             bad(json!({"forget": {"id": "device"}})),

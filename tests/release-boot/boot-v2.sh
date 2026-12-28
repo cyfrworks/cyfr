@@ -32,8 +32,7 @@
 #             account alone, with nothing else to let them in, and is who the
 #             fixture said, signed in nowhere before and with the seats they
 #             were given; so does whom the door allows, and nobody else; each
-#             athanor is filled with what ships; and a tincture is served byte
-#             for byte.
+#             athanor is filled with the reagents that ship.
 #   devices   a person's devices over the channel they speak
 #             (tests/browser/device.mjs): one whose person has a session here
 #             waits until they answer it there; it signs for a change they asked
@@ -148,11 +147,10 @@ CELL="$WORK/cell"
 cell_new "$CELL"
 SEEDED="$WORK/seeded"
 cell_new "$SEEDED"
-seeded="$(cell_seed "$SEEDED" "$(python3 -I -c '
-import json, sys
-print(json.dumps({"administrator": "alice", "people": ["bob", "carol"], "allowed": ["dave", "frank"],
-  "shared_threads": [{"title": "Plans", "by": "alice", "with": ["bob"]}], "pairs": [["bob", "carol"]],
-  "entries": [{"person": "alice", "entry": "t:local.frame-probe", "from": sys.argv[1]}]}))' "$ROOT/tests/browser/tinctures/frame-probe")")"
+seeded="$(cell_seed "$SEEDED" '{
+  "administrator": "alice", "people": ["bob", "carol"], "allowed": ["dave", "frank"],
+  "shared_threads": [{"title": "Plans", "by": "alice", "with": ["bob"]}], "pairs": [["bob", "carol"]]
+}')"
 [ -n "$seeded" ] || fail "no home was written"
 cell_pick_port RESERVE_PORT
 PORT="$RESERVE_PORT" CELL_DIRECTORY_ADDRESS=127.78.0.3 cell_new "$WORK/reserve/cell"
@@ -246,6 +244,7 @@ done
 served=0
 while IFS= read -r file; do
   [ "$(status_of "$base/$file")" = 200 ] || fail "GET /$file is not answered: the home was started without it"
+  cmp -s "$WORK/answer" "$REL/share/cyfr/prism/$file" || fail "GET /$file did not serve the shipped file"
   served=$((served + 1))
 done < <(cd "$REL/share/cyfr/prism" && find _k _app -type f | sort)
 [ "$served" -gt 0 ] || fail "the release has no file of Prism's"
@@ -329,17 +328,12 @@ say "each reads the threads they were seated in, and no other"
 # An athanor is filled as the home finds the record it is owed.
 filled=""
 for _ in $(seq 1 100); do
-  found="$(asks "$SEEDED" console "${session[dave]}" entry.search '{"text":"weather"}')"
-  if grep -q 'weather-lookup' <<<"$found"; then filled=yes; break; fi
+  found="$(asks "$SEEDED" console "${session[dave]}" entry.search '{"kind":"reagent","text":"http"}')"
+  if grep -q 'r:local.http' <<<"$found"; then filled=yes; break; fi
   sleep 0.1
 done
 [ -n "$filled" ] || fail "dave's athanor was not filled with what ships: $(outline "$found")"
-page="$(field "$(asks "$SEEDED" page "${session[alice]}" frame-probe)" path)"
-[ "$(status_of "$base$page")" = 200 ] || fail "alice's tincture has no page"
-grep -qF 'probe.js' "$WORK/answer" || fail "the page of alice's tincture is not the one written"
-[ "$(status_of "$base${page%/*}/probe.js")" = 200 ] && cmp -s "$WORK/answer" tests/browser/tinctures/frame-probe/probe.js ||
-  fail "a file of alice's tincture is not the one that was written"
-say "each athanor is filled with what ships, and a tincture is served byte for byte"
+say "each athanor is filled with the shipped reagents"
 
 # --- devices ---------------------------------------------------------------
 

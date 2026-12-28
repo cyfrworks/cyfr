@@ -9,15 +9,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use arca::ScopedRead;
-use compendium::ops::{FrameHandlers, FrameOpen, FrameOpenArgs};
+use compendium::ops::{EntryHandlers, EntryInspect, EntryInspectAnswer, EntryInspectArgs};
 use compendium::ports::Facts;
 use compendium::testkit::{FakeBuilds, seed_folder};
 use compendium::{Compendium, SHIPPED, Shipped};
 use prima::digest::Digest;
-use prima::entry::EntryKind;
 use prima::task::Exit;
 use prima::teller::Placement;
-use prima::{AthanorId, Class, FrameId, Ingress, Refusal};
+use prima::{AthanorId, Class, Ingress, Refusal};
 use sanctum::testing::{Account, Directory, Inline, LiveGate, NoQuota, Parts, alice};
 use sanctum::{Caller, EntryFacts, RawCall, Sanctum};
 
@@ -25,7 +24,6 @@ use crate::support::{Home, entry};
 
 const HTTP: &str = "r:local.http:2.0.4";
 const OPENAI: &str = "r:local.openai:2.0.3";
-const WEATHER: &str = "t:local.weather-lookup:0.5.0";
 
 /// A shipped file, as the release holds it.
 fn shipped_file(path: &str) -> Vec<u8> {
@@ -70,7 +68,9 @@ fn in_the_folder() -> Vec<String> {
 
 #[tokio::test]
 async fn every_entry_the_release_ships_is_read_whole_and_runs_in_a_new_athanor() {
-    assert_eq!(in_the_folder(), SHIPPED);
+    let reagents = in_the_folder().into_iter();
+    let reagents: Vec<_> = reagents.filter(|it| it.starts_with("r:")).collect();
+    assert_eq!(reagents, SHIPPED);
     let shipped = Shipped::all(&seed_folder()).unwrap();
     let athanor = athanor(15);
     let home = Home::new();
@@ -84,17 +84,11 @@ async fn every_entry_the_release_ships_is_read_whole_and_runs_in_a_new_athanor()
             let view = entries.inspect(rows, &unversioned)?;
             assert_eq!(view.entry, named);
             assert_eq!(view.manifest, one.manifest());
-            let version = entries.version(rows, &unversioned)?;
-            match named.kind {
-                EntryKind::Reagent => {
-                    let runnable = entries.runnable(rows, &unversioned)?;
-                    assert_eq!(runnable.artifact.digest, one.artifact());
-                }
-                EntryKind::Tincture => {
-                    let policy = entries.frame_policy(rows, &version)?;
-                    assert_eq!(policy.entry(), &named);
-                }
-            }
+            let runnable = entries.runnable(rows, &unversioned)?;
+            assert_eq!(runnable.entry, named);
+            assert_eq!(runnable.artifact.digest, one.artifact());
+            // The Gate is told the same of it.
+            assert_eq!(Facts.manifest(rows, &unversioned)?, Some(one.manifest()));
             Ok(())
         });
         read.await.unwrap();
@@ -182,10 +176,14 @@ async fn the_web_reagent_loads_and_asks_for_no_credential() {
 async fn both_reagents_are_runnable_and_a_tincture_is_not() {
     let athanor = athanor(3);
     let home = filled(athanor).await;
+    let page = entry("t:local.page:1.0.0");
+    let page = Shipped::read(&tincture("page", "1.0.0"), &page).unwrap();
+    assert_eq!(home.fill(athanor, &[page]).await, Ok(1));
     let read = home.read(athanor, |compendium, rows| {
         let entries = compendium.entries();
         let reagents = [HTTP, OPENAI].map(|named| entries.runnable(rows, &entry(named)));
-        let others = [WEATHER, "r:local.http:9.9.9", "r:local.gone"]
+        assert!(entries.inspect(rows, &entry("t:local.page")).is_ok());
+        let others = ["t:local.page", "r:local.http:9.9.9", "r:local.gone"]
             .map(|named| entries.runnable(rows, &entry(named)).unwrap_err().class);
         Ok((reagents, others))
     });
@@ -200,75 +198,6 @@ async fn both_reagents_are_runnable_and_a_tincture_is_not() {
         Ok([HTTP, OPENAI].map(|named| entries.runnable(rows, &entry(named)).is_err()))
     });
     assert_eq!(empty.await, Ok([true, true]));
-}
-
-#[tokio::test]
-async fn the_weather_tincture_gets_a_frame_that_may_invoke_the_web_reagent_alone() {
-    let athanor = athanor(5);
-    let home = filled(athanor).await;
-    let told = Facts;
-    let read = home.read(athanor, move |compendium, rows| {
-        let entries = compendium.entries();
-        let version = entries.version(rows, &entry("t:local.weather-lookup"))?;
-        let policy = entries.frame_policy(rows, &version)?;
-        let facts = told.frame(rows, &entry(WEATHER))?;
-        let manifests =
-            [WEATHER, HTTP, "t:local.gone"].map(|named| told.manifest(rows, &entry(named)));
-        // A reagent has no frame.
-        assert_eq!(told.frame(rows, &entry(HTTP))?, None);
-        Ok((policy, facts, manifests))
-    });
-    let (policy, facts, manifests) = read.await.unwrap();
-    assert_eq!(policy.entry(), &entry(WEATHER));
-    assert_eq!(policy.page(), "index.html");
-    assert_eq!(policy.title(), "weather-lookup");
-    // An opaque origin: scripts, and nothing else a sandbox can allow.
-    assert_eq!(policy.sandbox(), "allow-scripts");
-
-    // What it invokes is within its policy, and nothing else is.
-    assert!(policy.allows(&compendium::Ask::Invoke(&entry(HTTP))));
-    for undeclared in [
-        OPENAI,
-        "r:local.http:2.0.5",
-        "r:local.http",
-        "r:local.files:1.0.3",
-    ] {
-        assert!(
-            !policy.allows(&compendium::Ask::Invoke(&entry(undeclared))),
-            "{undeclared}"
-        );
-    }
-    let facts = facts.unwrap();
-    assert_eq!(facts.invokes, [entry(HTTP)]);
-    assert_eq!(facts.manifest, policy.manifest());
-    assert!(facts.requests.is_empty());
-    let [weather, http, gone] = manifests.map(Result::unwrap);
-    assert_eq!(weather, Some(policy.manifest()));
-    assert!(http.is_some() && gone.is_none());
-
-    let frame = FrameId::mint(1, [7; 10]);
-    // The SDK is one script, named by its hash: nothing else of the
-    // kernel's is a frame's to load.
-    for unread in [
-        "/_k/",
-        "/_k/a/b.js",
-        "/_k/abc.css",
-        "/_t/abc.js",
-        "/_k/../x.js",
-    ] {
-        assert_eq!(compendium::SdkScript::parse(unread), None, "{unread}");
-    }
-    let sdk = compendium::SdkScript::parse("/_k/3f9a0c.js").unwrap();
-    let policy = policy.content_security_policy("https://home.example", frame, &sdk);
-    let own = format!("https://home.example/_t/{frame}/");
-    assert_eq!(
-        policy,
-        format!(
-            "default-src 'none'; script-src {own} https://home.example/_k/3f9a0c.js; style-src {own}; \
-             img-src {own} data: blob:; font-src {own}; connect-src 'none'; frame-src 'none'; \
-             form-action 'none'; base-uri 'none'; sandbox allow-scripts"
-        )
-    );
 }
 
 /// A component that does nothing, told from every other by `mark`.
@@ -541,18 +470,16 @@ async fn a_fill_never_changes_the_version_an_athanor_runs() {
 async fn the_gate_of_one_opening_is_told_nothing_of_another_s_entries() {
     // Two openings whose athanors share an id.
     let (first, second) = (filled(athanor(13)).await, Home::new());
-    async fn told(home: &Home) -> Result<(bool, bool, bool), Refusal> {
-        let facts = Facts;
-        let read = home.read(athanor(13), move |compendium, rows| {
-            let manifest = facts.manifest(rows, &entry(HTTP))?;
-            let frame = facts.frame(rows, &entry(WEATHER))?;
+    async fn told(home: &Home) -> Result<(bool, bool), Refusal> {
+        let read = home.read(athanor(13), |compendium, rows| {
+            let manifest = Facts.manifest(rows, &entry(HTTP))?;
             let runnable = compendium.entries().runnable(rows, &entry(HTTP)).is_ok();
-            Ok((manifest.is_some(), frame.is_some(), runnable))
+            Ok((manifest.is_some(), runnable))
         });
         read.await
     }
-    assert_eq!(told(&first).await, Ok((true, true, true)));
-    assert_eq!(told(&second).await, Ok((false, false, false)));
+    assert_eq!(told(&first).await, Ok((true, true)));
+    assert_eq!(told(&second).await, Ok((false, false)));
 }
 
 #[tokio::test]
@@ -580,7 +507,7 @@ async fn a_fill_whose_transaction_does_not_commit_leaves_no_entry() {
     let left = home.read(athanor(14), |compendium, rows| {
         let entries = compendium.entries();
         let gone = |named: &str| entries.inspect(rows, &entry(named)).is_err();
-        Ok([HTTP, OPENAI, WEATHER].map(gone))
+        Ok([HTTP, OPENAI, "r:local.files:1.0.3"].map(gone))
     });
     assert_eq!(left.await, Ok([true; 3]));
     // And the same fill, committed, is whole.
@@ -613,38 +540,39 @@ async fn an_athanor_is_filled_as_it_is_made_and_never_again() {
     let compendium = Arc::new(compendium);
 
     let me = signs_in(&sanctum, &alice()).await;
-    // Whoever signed in opens a frame of the tincture, once they hold it.
-    let opens = async || {
-        let call = RawCall::of(&FrameOpenArgs {
-            subject: None,
-            entry: entry("t:local.weather-lookup"),
-            thread: None,
+    // Whoever signed in is told which version of the reagent they run, once
+    // they hold it.
+    let runs = async || {
+        let call = RawCall::of(&EntryInspectArgs {
+            entry: entry("r:local.http"),
+            after: None,
+            file: None,
+            from: None,
+            functions: None,
+            log: None,
         });
-        let call = call.unwrap();
-        let first = compendium.clone();
-        let opened = sanctum.gate().answer::<FrameOpen>(
-            &me,
-            call,
-            |call| Box::pin(async move { FrameHandlers::open(&*first, call).await }),
-            sanctum::unrepeatable,
-        );
-        opened.await.map(|answer| answer.get().to_owned())
+        let call = sanctum.gate().admit::<EntryInspect>(&me, call.unwrap());
+        let call = call.await.unwrap();
+        match EntryHandlers::inspect(&*compendium, call).await? {
+            EntryInspectAnswer::Entry { active, .. } => Ok::<_, Refusal>(active),
+            _ => panic!("an entry"),
+        }
     };
     // The record is owed, and nobody has reacted to it yet.
-    assert!(opens().await.is_err());
+    assert_eq!(runs().await.unwrap_err().class, Class::NotFound);
     compendium.start();
     let (ends, fills) = tasks.take("compendium.fill").unwrap();
     let fills = tokio::spawn(fills);
-    let opened = tokio::time::timeout(Duration::from_secs(10), async {
+    let filled = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
-            if let Ok(opened) = opens().await {
-                return opened;
+            if let Ok(version) = runs().await {
+                return version;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     });
-    let opened = opened.await.expect("it is filled");
-    assert!(opened.contains("t:local.weather-lookup:0.5.0"), "{opened}");
+    let version = filled.await.expect("it is filled");
+    assert_eq!(version.as_deref(), Some("2.0.4"));
     ends.cancel();
     assert_eq!(fills.await.unwrap(), Exit::Done);
 
@@ -655,5 +583,5 @@ async fn an_athanor_is_filled_as_it_is_made_and_never_again() {
     let (ends, fills) = tasks.take("compendium.fill").unwrap();
     ends.cancel();
     assert_eq!(fills.await, Exit::Done);
-    assert!(opens().await.is_ok());
+    assert!(runs().await.is_ok());
 }

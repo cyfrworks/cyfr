@@ -10,11 +10,10 @@ use std::net::IpAddr;
 use serde_json::Value;
 
 /// The kinds of id each type of one is of, by what it begins with.
-const IDS: [(&str, &[&str]); 17] = [
+const IDS: [(&str, &[&str]); 16] = [
     ("prima::AthanorId", &["ath"]),
     ("prima::CardId", &["card"]),
     ("prima::EntryId", &["ent"]),
-    ("prima::FrameId", &["frm"]),
     ("prima::MessageId", &["msg"]),
     ("prima::OfferId", &["ofr"]),
     ("prima::PersonId", &["usr"]),

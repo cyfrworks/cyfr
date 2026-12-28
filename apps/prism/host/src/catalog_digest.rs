@@ -194,8 +194,7 @@ mod tests {
     const SCHEMA: &str = r#"{"$defs": {
         "Operation": {"properties": {
             "summary": {}, "kernel_only": {"type": "boolean"},
-            "requestable": {"type": "boolean", "default": false},
-            "reduces_authority": {"default": false},
+            "reduces_authority": {"type": "boolean", "default": false},
             "recorded": {"type": "boolean", "default": true}}},
         "Stream": {"properties": {"lane": {}, "quiet": {"default": false}}}}}"#;
 
@@ -205,7 +204,7 @@ mod tests {
         "operations": {"note.keep": {
             "summary": "Keep a note.", "effect": "write", "planes": ["external"],
             "caller": "person", "scope": "athanor", "kernel_only": false,
-            "requestable": false, "replay": "keyed", "door": "http",
+            "reduces_authority": false, "replay": "keyed", "door": "http",
             "args": {"type": "object", "additionalProperties": false, "required": ["words"],
                 "properties": {
                     "words": {"type": "string", "maxLength": 80, "x-rust": "prima::EntryId", "examples": ["a"]},
@@ -277,7 +276,7 @@ mod tests {
             ),
             (
                 "a default left out",
-                edited(r#""requestable": false, "#, ""),
+                edited(r#""reduces_authority": false, "#, ""),
             ),
             (
                 "a default written out",
@@ -332,20 +331,16 @@ mod tests {
                 "kernel_only",
                 edited(
                     r#""kernel_only": false,
-            "requestable""#,
+            "reduces_authority""#,
                     r#""kernel_only": true,
-            "requestable""#,
+            "reduces_authority""#,
                 ),
-            ),
-            (
-                "requestable",
-                edited(r#""requestable": false"#, r#""requestable": true"#),
             ),
             (
                 "reduces_authority",
                 edited(
-                    r#""replay": "keyed""#,
-                    r#""reduces_authority": true, "replay": "keyed""#,
+                    r#""reduces_authority": false"#,
+                    r#""reduces_authority": true"#,
                 ),
             ),
             ("replay", edited(r#""keyed""#, r#""never""#)),
@@ -387,7 +382,7 @@ mod tests {
             Some(true)
         );
         assert_eq!(
-            operation.get("requestable").and_then(Value::as_bool),
+            operation.get("reduces_authority").and_then(Value::as_bool),
             Some(false)
         );
         let properties = operation.get("args").unwrap().get("properties").unwrap();

@@ -16,7 +16,7 @@ import { entries, entry } from "../src/entries.ts";
 import { files } from "../src/files.ts";
 import type { Ground } from "../src/parts.ts";
 import { People } from "../src/people.ts";
-import { type Place, SECTIONS, asked } from "../src/places.ts";
+import { type Place, SECTIONS } from "../src/places.ts";
 import { settings } from "../src/settings.ts";
 import { ME, OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, refusal } from "./home.ts";
@@ -36,9 +36,8 @@ async function ground(with_: Record<string, unknown> = {}) {
   await people.read();
   kernel.calls.length = 0;
   const gone: Place[] = [];
-  const opened: string[] = [];
-  const made: Ground = { kernel: kernel.as, people, asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), posture: () => "desk", open: (tincture) => void opened.push(tincture) };
-  return { ground: made, kernel, gone, opened };
+  const made: Ground = { kernel: kernel.as, people, asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), posture: () => "desk" };
+  return { ground: made, kernel, gone };
 }
 async function shown(view: View): Promise<Page> {
   for (let turn = 0; turn < 5; turn++) await settle();
@@ -217,10 +216,11 @@ test("files are read, put here in pieces and downloaded by the kernel, and a pic
   made.button("Download").click();
   await settle();
   assert.deepEqual(kernel.hosted, [["download", "data/notes.md"]]);
-  const picker = made.tagged("input").find((input) => input.getAttribute("type") === "file") as Page;
-  picker.files = [new File([new Uint8Array(400_000).fill(7)], "big.bin")];
-  picker.dispatch("change");
+  assert.ok(made.tagged("input").every((input) => input.getAttribute("type") !== "file"));
+  kernel.picked = [{ name: "big.bin", media: "", size: 400_000, bytes: new Uint8Array(400_000).fill(7).buffer }];
+  made.button("Put files here").click();
   for (let turn = 0; turn < 20; turn++) await settle();
+  assert.deepEqual(kernel.picks, [{ accept: [], many: true }]);
   assert.deepEqual(kernel.asked("file.write").map(({ path, behind, seen, content }) => [path, behind, seen, Buffer.from(content.base64, "base64").length]), [["data/big.bin", undefined, undefined, 180_000], ["data/big.bin", 180_000, 9, 180_000], ["data/big.bin", 360_000, 9, 40_000]]);
 
   const [held, revoked]: [Blob[], string[]] = [[], []];
@@ -295,10 +295,10 @@ test("what is attached is read here, no more and no larger than a message carrie
   t.mock.method(URL, "revokeObjectURL", () => {});
   const { ground: on, kernel } = await ground({ "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } });
   const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
-  const picker = made.tagged("input").find((input) => input.getAttribute("type") === "file") as Page;
+  assert.ok(made.tagged("input").every((input) => input.getAttribute("type") !== "file"));
   const pick = async (...files: File[]) => {
-    picker.files = files;
-    picker.dispatch("change");
+    kernel.picked = await Promise.all(files.map(async (file) => ({ name: file.name, media: file.type, size: file.size, bytes: await file.arrayBuffer() })));
+    made.button("Attach files").click();
     for (let turn = 0; turn < 5; turn++) await settle();
   };
   const trouble = () => (made.classed("trouble")[0] as Page).textContent;
@@ -307,6 +307,7 @@ test("what is attached is read here, no more and no larger than a message carrie
   await pick(new File(["a"], "a"), new File(["b"], "b"), new File(["c"], "c"));
   assert.match(trouble(), /2 files at most/);
   await pick(new File([Buffer.from("hi")], "cat.png", { type: "image/png" }), new File(["x"], "x.svg", { type: "image/svg+xml" }));
+  assert.deepEqual(kernel.picks, Array.from({ length: 3 }, () => ({ accept: [], many: true })));
   made.button("Take x.svg off").click();
   made.button("Send").click();
   await settle();
@@ -383,13 +384,4 @@ test("a chat is listed by the name of its app, whichever it is, and one of the p
   const { ground: on } = await ground({ "channel.list": { channels: { channels, more: false } } });
   const made = await shown(settings(on, "chats"));
   assert.deepEqual(made.classed("row").map((row) => row.tagged("strong")[0]?.textContent), ["Telegram", "Slack", "Discord", "WhatsApp", "Matrix"]);
-});
-
-test("a tincture that asks for a page by name is taken to one there is", () => {
-  assert.deepEqual(asked("executions", "run_1"), { page: "automation", run: "run_1" });
-  assert.deepEqual(asked("aqua"), { page: "settings", section: "aqua" });
-  assert.deepEqual(asked("aqua", THREAD), { page: "thread", thread: THREAD });
-  assert.deepEqual(asked("vault"), { page: "settings", section: "credentials" });
-  assert.deepEqual(asked("entries", "t:local.a"), { page: "entries", entry: "t:local.a" });
-  for (const name of ["nothing", "constructor", "__proto__"]) assert.deepEqual(asked(name), { page: "settings", section: "credentials" }, name);
 });

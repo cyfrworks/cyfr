@@ -40,7 +40,6 @@ use sanctum::testing::{
     stands,
 };
 
-use super::frames::apps_of;
 use super::sessions::{bob_and_device, device_of, proof_args};
 use super::shares::lendable;
 use super::standings::Administer;
@@ -124,13 +123,10 @@ struct Declared {
     effect: String,
     fresh: bool,
     recorded: bool,
-    /// Whether it is a run of an entry, which is all a frame asks for.
-    invokes: bool,
 }
 
 impl Declared {
     fn operation(decl: &OpDecl) -> Self {
-        let of_an_entry = decl.resource.as_ref().is_some_and(|it| it.kind == "entry");
         Self {
             name: decl.name.to_string(),
             stream: false,
@@ -140,7 +136,6 @@ impl Declared {
             effect: word_of(decl.effect),
             fresh: decl.fresh.is_some(),
             recorded: decl.recorded,
-            invokes: decl.effect == Effect::Execute && of_an_entry,
         }
     }
 
@@ -154,7 +149,6 @@ impl Declared {
             effect: "read".to_owned(),
             fresh: false,
             recorded: true,
-            invokes: false,
         }
     }
 }
@@ -175,20 +169,6 @@ struct Who {
     open: bool,
     /// Whether its session goes on.
     goes_on: bool,
-    /// Whether it is a frame's own message, and what becomes of its asking.
-    frame: Option<Framed>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Framed {
-    /// It is open, and asks as its person.
-    Open,
-    /// It is a visit to someone else's, which runs nothing.
-    Visit,
-    /// It is a shared thread's own page, which anyone who sits there may have
-    /// given it: it runs nothing as whoever opens it.
-    Page,
-    Closed,
 }
 
 /// What a call comes to.
@@ -256,19 +236,7 @@ fn expected(rules: &Rules, decl: &Declared, of: Of, reads: bool, who: &Who) -> C
             return refused("may", "above_ceiling", Stage::May);
         }
     }
-    // The file has no caller for a frame: that it asks for a run of what
-    // its release declares, and for nothing else, is SECURITY.md §9's.
-    match who.frame {
-        Some(Framed::Closed) => {
-            return Comes::Refused(Class::NotFound, "frame_not_found", Stage::May);
-        }
-        Some(Framed::Open) if decl.invokes => {}
-        Some(Framed::Open | Framed::Visit | Framed::Page) => {
-            return refused("may", "not_a_frames_to_ask", Stage::May);
-        }
-        None => {}
-    }
-    // Nor has it a class for an attempt or a step whose fence is gone.
+    // The file has no class for an attempt or a step whose fence is gone.
     if !who.open {
         return Comes::Refused(Class::Stale, "execution_superseded", Stage::Who);
     }
@@ -292,8 +260,6 @@ fn came(outcome: &Result<(), GateRejection>) -> Comes {
         "arguments_malformed",
         "caller_not_allowed",
         "execution_superseded",
-        "frame_not_found",
-        "not_a_frames_to_ask",
         "not_found",
         "not_offered_here",
         "not_signed_in",
@@ -550,7 +516,7 @@ elsewhere! {
     Send = "message.send", Write, Thread, Any, [External], None;
     Stop = "thread.stop", Write, Athanor, Any, [External], None;
     Run = "run.start", Execute, Athanor, Person, [External, Turn], ENTRY;
-    Show = "frame.open", Write, Thread, Person, [External], ENTRY;
+    Act = "canvas.act", Write, Thread, Person, [External], None;
 }
 
 const ENTRY: Option<Resource> = Some(Resource {
@@ -612,7 +578,7 @@ fn beside() -> Vec<Bound> {
             }),+]
         };
     }
-    admitted![Send, Stop, Run, Show, Probe, Administer]
+    admitted![Send, Stop, Run, Act, Probe, Administer]
 }
 
 /// The streams of a home, by what opens each.
@@ -634,19 +600,20 @@ fn streams() -> Vec<(StreamName, Opens)> {
 
 /// A home that has those beside its own.
 fn a_home() -> Home {
-    let apps = apps_of(|mut parts| {
-        parts.catalog = std::mem::take(&mut parts.catalog)
+    let directory = Directory::holding(&[&alice(), &bob()]);
+    home_of_parts(None, directory, |mut parts| {
+        parts.catalog = sanctum::ops::declare(Catalog::default())
+            .with::<Probe>()
             .with::<Send>()
             .with::<Stop>()
             .with::<Run>()
-            .with::<Show>()
+            .with::<Act>()
             .with::<Administer>()
             .with::<Remove>()
             .with_stream::<Said>()
             .with_stream::<Told>();
-        LiveGate.sanctum(parts)
-    });
-    apps.home
+        parts
+    })
 }
 
 /// What a catalog file says of `name`, line by line.
@@ -668,7 +635,7 @@ fn what_is_of_another_crate_is_asked_as_its_catalog_file_declares_it() {
     let message = include_str!("../../../../contracts/catalog/message.yaml");
     let thread = include_str!("../../../../contracts/catalog/thread.yaml");
     let run = include_str!("../../../../contracts/catalog/run.yaml");
-    let frame = include_str!("../../../../contracts/catalog/frame.yaml");
+    let canvas = include_str!("../../../../contracts/catalog/canvas.yaml");
     let operation = |file, decl: &OpDecl| {
         let filed = filed(file, decl.name.as_str());
         let decl = Declared::operation(decl);
@@ -686,14 +653,14 @@ fn what_is_of_another_crate_is_asked_as_its_catalog_file_declares_it() {
             assert_eq!(filed.get(member), Some(&said), "{} {member}", decl.name);
         }
         let of = filed.get("resource") == Some(&"{ arg: entry, kind: entry }");
-        assert_eq!(of, decl.name == "run.start" || decl.name == "frame.open");
+        assert_eq!(of, decl.name == "run.start");
         assert_eq!(filed.get("fresh"), None, "{}", decl.name);
         assert_eq!(filed.get("recorded"), Some(&"true"), "{}", decl.name);
     };
     operation(message, Send::DECL);
     operation(thread, Stop::DECL);
     operation(run, Run::DECL);
-    operation(frame, Show::DECL);
+    operation(canvas, Act::DECL);
     let told = filed(thread, "thread.events");
     let decl = Declared::stream(Told::DECL);
     let planes = format!("[{}]", decl.planes.join(", "));
@@ -794,7 +761,7 @@ impl Home {
         testing::seat(home, thread, person).await;
         testing::seat(home, thread, mate).await;
         let everyone = json!({ "everyone": {} });
-        let share = self.lends(person, TINCTURE, everyone).await;
+        let share = self.lends(person, WEATHER, everyone).await;
 
         let run = RunId::mint(1, numbered(number));
         let code = format!("code {number}");
@@ -897,42 +864,6 @@ impl Home {
             _ => (me.clone(), args),
         }
     }
-
-    /// Opens a frame of the test's tincture as `caller`, on `thread` or by
-    /// `share` where one is named, and answers it as who asks.
-    async fn framed(
-        &self,
-        caller: &Caller,
-        thread: Option<SharedThreadId>,
-        share: Option<ShareId>,
-    ) -> (FrameId, Caller) {
-        let gate = self.sanctum.gate();
-        let call = gate.admit::<Probe>(caller, raw(json!({}))).await.unwrap();
-        let session = call.session().unwrap().clone();
-        let (home, held) = (self.sanctum.clone(), session.clone());
-        let opened = self.sanctum.store().write(Lane::Normal, move |tx| {
-            let (grant, frames) = (call.enter(tx)?, home.frames());
-            let frame = NewFrame {
-                entry: EntryRef::parse(TINCTURE).unwrap(),
-                manifest: thread.map_or_else(manifest, |_| page_manifest()),
-                binding: thread.map_or(FrameBinding::Tincture, FrameBinding::Shared),
-            };
-            match (thread, share) {
-                (Some(thread), _) => {
-                    let seat = call.seat(tx, thread)?;
-                    frames.open_seated(tx, &grant, &seat, &held, frame)
-                }
-                (None, Some(share)) => {
-                    let used = home.shares().enter(tx, call.person(), share)?;
-                    frames.visit(tx, &used, &held, frame)
-                }
-                (None, None) => frames.open(tx, &grant, &held, frame),
-            }
-        });
-        let frame = opened.await.unwrap();
-        let asks = self.sanctum.frames().caller(&session, frame).await;
-        (frame, asks.unwrap())
-    }
 }
 
 /// The accounts whose keys sign here, made once: making one is most of what
@@ -1000,7 +931,6 @@ async fn callers(home: &Home, thread: SharedThreadId) -> Vec<Who> {
         sits: false,
         open: true,
         goes_on: true,
-        frame: None,
     };
     let mut all = Vec::new();
     let mut who = |who: Who| all.push(who);
@@ -1210,44 +1140,6 @@ async fn callers(home: &Home, thread: SharedThreadId) -> Vec<Who> {
         }
     }
 
-    // Frames, by each right that opens one, and one that was closed.
-    let by_person = home.lends(a, TINCTURE, json!({ "person": b })).await;
-    let by_seat = SharedThreadId::mint(1, numbered(9_001));
-    for seated in [a, b] {
-        testing::seat(sanctum, by_seat, seated).await;
-    }
-    let by_seat = home.lends(a, TINCTURE, json!({ "thread": by_seat })).await;
-    let by_all = home.lends(a, TINCTURE, json!({ "everyone": {} })).await;
-    for (called, on, share, frame) in [
-        ("a frame", None, None, Framed::Open),
-        ("a frame of the thread", Some(thread), None, Framed::Page),
-        (
-            "a visit shared with them",
-            None,
-            Some(by_person),
-            Framed::Visit,
-        ),
-        (
-            "a visit shared with a thread",
-            None,
-            Some(by_seat),
-            Framed::Visit,
-        ),
-        ("a visit shared with all", None, Some(by_all), Framed::Visit),
-        ("a frame that was closed", None, None, Framed::Closed),
-    ] {
-        let (id, asks) = home.framed(&member, on, share).await;
-        if frame == Framed::Closed {
-            let (frames, session) = (sanctum.frames(), member.session().unwrap().clone());
-            let closed = move |tx: &arca::WriteTx<'_>| frames.revoke(tx, &session, id);
-            sanctum.store().write(Lane::Normal, closed).await.unwrap();
-        }
-        who(Who {
-            sits: true,
-            frame: Some(frame),
-            ..person(called, asks, "session")
-        });
-    }
     all
 }
 
@@ -1306,8 +1198,8 @@ fn offered(home: &Home) -> Vec<(Declared, Asks)> {
                 let bound = known.swap_remove(at);
                 offered.push((Declared::operation(decl), Asks::Call(bound)));
             }
-            // What the frames' tests declare for themselves.
-            None if decl.name.as_str().starts_with("test.") => {}
+            // What a test here declares for itself.
+            None if decl.name == Remove::NAME => {}
             None => panic!(
                 "{} is declared to this home and nobody asks for it here: \
                  give it a line in `answered` and its arguments in `args`",
@@ -1379,7 +1271,7 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
                 let person = who.caller.person().filter(|it| own.contains_key(it));
                 let things = &own[&person.unwrap_or(of_the_member)];
                 let asked_of = match (&asks, &*decl.name) {
-                    (_, "run.start" | "frame.open") => json!({ "entry": REAGENT }),
+                    (_, "run.start") => json!({ "entry": REAGENT }),
                     (Asks::Call(_), name)
                         if !beside().iter().any(|it| it.name.as_str() == name) =>
                     {
@@ -1453,7 +1345,7 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
         }
     }
     assert!(wrong.is_empty(), "{} of {cells}: {wrong:#?}", wrong.len());
-    assert!(cells > 4_000, "{cells}");
+    assert!(cells > 3_500, "{cells}");
 
     let now = decisions(sanctum, before).await;
     let differs = now.iter().zip(&written).find(|(is, should)| is != should);
@@ -2659,8 +2551,8 @@ async fn a_card_moves_as_its_machine_says_and_no_other_way() {
     for line in [true, false] {
         for state in &all {
             // A line has no time to run out, only what a run or a turn asked
-            // is left, and a confirmation is withdrawn with the frame or by
-            // the restore that ends it.
+            // is left, and a confirmation is withdrawn by the restore that
+            // ends it.
             let never = if line { "expired" } else { "left" };
             if *state == never || !line && *state == "withdrawn" {
                 continue;

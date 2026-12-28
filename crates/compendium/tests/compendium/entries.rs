@@ -15,7 +15,7 @@ use compendium::ops::{
     SourceWriteArgs,
 };
 use compendium::testkit::{FakeBuilds, fill, seed_folder};
-use compendium::{Compendium, SHIPPED, Shipped, VersionId};
+use compendium::{Compendium, SHIPPED, Shipped};
 use prima::json::Document;
 use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
@@ -24,7 +24,7 @@ use sanctum::testing::{athanor_of, people, person};
 use serde_json::json;
 use tokio::sync::oneshot::{Receiver, Sender, channel};
 
-use crate::seed::{release, tincture};
+use crate::seed::release;
 use crate::support::{Home, entry, me};
 
 fn whole(named: &str) -> EntryInspectArgs {
@@ -96,11 +96,21 @@ async fn holds(home: &Home, name: &str, version: &str, more: &str) {
         .unwrap();
 }
 
+/// What the release fills an athanor with, and a tincture beside it.
+async fn with_a_tincture() -> Home {
+    let home = Home::filled().await;
+    let weather = Shipped::read(&seed_folder(), &entry("t:local.weather-lookup:0.5.0"));
+    let filled = home.fill(athanor_of(me()), &[weather.unwrap()]).await;
+    assert_eq!(filled, Ok(1));
+    home
+}
+
 #[tokio::test]
 async fn an_entry_is_found_by_its_name_its_kind_and_what_it_says() {
-    let home = Home::filled().await;
-    let all: Vec<_> = shipped_names().collect();
-    let reagents: Vec<_> = shipped_names().filter(|it| it.starts_with("r:")).collect();
+    let home = with_a_tincture().await;
+    let reagents: Vec<_> = shipped_names().collect();
+    let tincture = "t:local.weather-lookup".to_owned();
+    let all: Vec<_> = shipped_names().chain([tincture]).collect();
     assert_eq!(search(&home, None, None).await, all);
     assert_eq!(
         search(&home, Some("WEATHER city"), None).await,
@@ -233,15 +243,15 @@ async fn a_chosen_version_runs_from_then_on_and_the_others_are_told_once() {
 async fn this_release_is_followed_by_what_was_left_and_offered_beside_what_was_chosen() {
     let home = Home::new();
     let athanor = athanor_of(me());
-    let page = |name: &str, version: &str| {
-        let named = entry(&format!("t:local.{name}:{version}"));
-        Shipped::read(&tincture(name, version), &named).unwrap()
-    };
-    holds(&home, "http", "2.0.3", "").await;
-    holds(&home, "files", "1.0.2", "").await;
-    let before = [page("canvas", "0.15.5"), page("kanban", "1.4.0")];
-    fill(&home.compendium, athanor, &before).await.unwrap();
-    home.activate("t:local.kanban:1.4.0").await.unwrap();
+    for (name, version) in [
+        ("http", "2.0.3"),
+        ("openai", "2.0.2"),
+        ("github-actions", "1.0.0"),
+        ("files", "1.0.2"),
+    ] {
+        holds(&home, name, version, "").await;
+    }
+    home.activate("r:local.github-actions:1.0.0").await.unwrap();
     fork(&home, "r:local.files", "r:local.mine").await.unwrap();
 
     let shipped = Shipped::all(&seed_folder()).unwrap();
@@ -256,9 +266,9 @@ async fn this_release_is_followed_by_what_was_left_and_offered_beside_what_was_c
         });
         assert_eq!(followed.await.unwrap().len(), stored);
         for (named, stands, beside) in [
-            ("t:local.canvas", "0.15.6", None),
             ("r:local.http", "2.0.4", None),
-            ("t:local.kanban", "1.4.0", Some("1.4.1")),
+            ("r:local.openai", "2.0.3", None),
+            ("r:local.github-actions", "1.0.0", Some("1.1.0")),
             ("r:local.files", "1.0.2", Some("1.0.3")),
         ] {
             let answer = inspect(&home, named).await.unwrap();
@@ -456,7 +466,7 @@ async fn a_removed_entry_is_gone_whole_and_can_come_back() {
 
 #[tokio::test]
 async fn a_fork_is_its_persons_own_and_a_tinctures_can_be_changed() {
-    let home = Home::filled().await;
+    let home = with_a_tincture().await;
     let made = fork(&home, "t:local.weather-lookup", "t:local.sky")
         .await
         .unwrap();
@@ -482,11 +492,12 @@ async fn a_fork_is_its_persons_own_and_a_tinctures_can_be_changed() {
             .unwrap_err();
         assert_eq!(refused.reason.as_str(), "fork_name_wrong", "{wrong}");
     }
-    let policy = home.read(athanor_of(me()), |compendium, rows| {
-        let version = VersionId::of(&entry("t:local.sky:0.5.0")).unwrap();
-        compendium.entries().frame_policy(rows, &version)
+    let view = home.read(athanor_of(me()), |compendium, rows| {
+        let entries = compendium.entries();
+        entries.inspect(rows, &entry("t:local.sky:0.5.0"))
     });
-    assert_eq!(policy.await.unwrap().title(), "sky");
+    // Its manifest names it as its person's.
+    assert_eq!(view.await.unwrap().entry, entry("t:local.sky:0.5.0"));
 
     let args = EntryInspectArgs {
         functions: Some(true),

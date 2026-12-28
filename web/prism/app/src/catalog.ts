@@ -15,9 +15,7 @@ import * as door from "./gen/door.ts";
 import * as entry from "./gen/entry.ts";
 import * as feed from "./gen/feed.ts";
 import * as file from "./gen/file.ts";
-import * as frame from "./gen/frame.ts";
 import * as invitation from "./gen/invitation.ts";
-import * as layout from "./gen/layout.ts";
 import * as memory from "./gen/memory.ts";
 import * as message from "./gen/message.ts";
 import * as note from "./gen/note.ts";
@@ -49,9 +47,7 @@ export type Operations = athanor.Operations &
   entry.Operations &
   feed.Operations &
   file.Operations &
-  frame.Operations &
   invitation.Operations &
-  layout.Operations &
   memory.Operations &
   message.Operations &
   note.Operations &
@@ -72,9 +68,9 @@ export type Operations = athanor.Operations &
   vault.Operations &
   webhook.Operations;
 
-export type Streams = canvas.Streams & feed.Streams & frame.Streams & layout.Streams & program.Streams & run.Streams & thread.Streams;
+export type Streams = canvas.Streams & feed.Streams & program.Streams & run.Streams & thread.Streams;
 
-export type Operation = keyof Operations;
+export type Operation = Exclude<keyof Operations, "canvas.asset">;
 export type Args<Name extends Operation> = Operations[Name]["args"];
 export type Answer<Name extends Operation> = Operations[Name]["answer"];
 
@@ -97,9 +93,7 @@ export const families = {
   entry,
   feed,
   file,
-  frame,
   invitation,
-  layout,
   memory,
   message,
   note,
@@ -122,6 +116,6 @@ export const families = {
 };
 
 export function words(op: Operation): Words {
-  const { operations } = families[op.slice(0, op.indexOf(".")) as keyof typeof families];
-  return (operations as unknown as Record<string, { words: Words }>)[op]?.words as Words;
+  const operations = families[op.slice(0, op.indexOf(".")) as keyof typeof families]?.operations;
+  return (operations as Record<string, { words: Words }> | undefined)?.[op]?.words as Words;
 }

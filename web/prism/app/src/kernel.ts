@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// The application's one way out: the port the kernel hands it. It has no
-// address to call and no cookie to call with, so every operation, stream
-// and frame is asked of the kernel, which carries what it may.
+// The application's one way out. Requests and streams go through the
+// same HostBridge on the browser and native hosts.
 
+import { HostBridge, type Bridged, type ToHost, type Transport } from "./bridge.ts";
 import type { Answer, Args, Operation, Streams } from "./catalog.ts";
 
 /** An asset's bytes, whole. */
@@ -33,53 +33,18 @@ export class Refused extends Error {
   }
 }
 
-export interface Rect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-/** What a frame's data is: the tincture's own, a thread of the person's, or a shared thread. */
-export type FrameBinding = "tincture" | { thread: string } | { shared: string };
-
-/** A frame the kernel opened beside the application. */
-export interface Opened {
-  frame_id: string;
-  entry: string;
-  title: string;
-}
-
 /** A file of a message's: the thread it is in, the message, and its place among that message's files. */
 export type FileOf = { thread: string; message: string; index: number };
 /** What a person saves: a file of their own, or one of a message's. */
 export type Saved = { kind: "file"; path: string } | ({ kind: "attachment" } & FileOf);
 
-/** What a tincture is opened on. */
-export interface Subject {
-  kind: "run" | "thread" | "schedule" | "entry" | "file";
-  id: string;
+/** What the host hands over from a file its person picked. */
+export interface PickedFile {
+  name: string;
+  media: string;
+  size: number;
+  bytes: ArrayBuffer;
 }
-
-/** What an open frame did, as the kernel read it. */
-export type FrameVerb = { frame_id: string } & (
-  | { verb: "ready" | "close"; args: Record<string, never> }
-  | { verb: "title"; args: { title: string } }
-  | { verb: "open"; args: { ref: string; subject?: Subject } }
-  | { verb: "settings"; args: { page: string; ref?: string } }
-  | { verb: "show"; args: { file: string } }
-);
-
-/** Where a frame goes: what covers it is said from its own corner. */
-export interface Placing {
-  rect: Rect;
-  visible: boolean;
-  posture?: Posture;
-  covered?: Rect[];
-}
-
-/** A screen of a desk, or one held in a hand. */
-export type Posture = "desk" | "hand";
 
 /** How one of the kernel's own forms ended. */
 export interface Filled {
@@ -103,26 +68,32 @@ export interface Follower<Item> {
 
 export interface Told {
   /** That the kernel shows a card, and how many wait. Never what one says. */
-  sysState(open: boolean, waiting: number): void;
-  frameVerb(verb: FrameVerb): void;
+  sysState?(open: boolean, waiting: number): void;
+  home?: Bridged["home"];
 }
 
 /** What a stream may still be sent before the application grants more. */
 export const CREDIT = 64;
 
-type Held = Record<string, unknown>;
-const isObject = (value: unknown): value is Held => typeof value === "object" && value !== null && !Array.isArray(value);
+type Unnumbered<Message> = Message extends { id: number } ? Omit<Message, "id"> : never;
+type Request = Unnumbered<Extract<ToHost, { t: "op" | "asset" | "host" }>>;
 
 export class Kernel {
   #next = 1;
   readonly #asked = new Map<number, { resolve(answer: unknown): void; reject(why: Refused): void }>();
   readonly #streams = new Map<number, { on: Listener<unknown>; unspent: number }>();
-  readonly #post: (message: object) => void;
+  readonly #bridge: HostBridge;
   readonly #told: Told;
 
-  constructor(post: (message: object) => void, told: Told) {
-    this.#post = post;
+  constructor(transport: Transport, told: Told = {}) {
     this.#told = told;
+    this.#bridge = new HostBridge(transport, {
+      home: (home, more) => told.home?.(home, more),
+      heard: (message) => this.#heard(message),
+      closed: (refusal) => {
+        for (const id of [...this.#asked.keys(), ...this.#streams.keys()]) this.#heard({ t: "ret", id, refusal });
+      },
+    });
   }
 
   /** Calls an operation. Rejects with `Refused` when it was not done. */
@@ -139,26 +110,32 @@ export class Kernel {
   ): () => void {
     const id = this.#next++;
     this.#streams.set(id, { on: on as Listener<unknown>, unspent: CREDIT });
-    this.#post({ t: "sub", id, stream, args: subject, credit: CREDIT, ...(cursor === undefined ? {} : { cursor }) });
+    this.#bridge.post({ t: "sub", id, stream, args: subject, credit: CREDIT, ...(cursor === undefined ? {} : { cursor }) });
     return () => {
-      if (this.#streams.delete(id)) this.#post({ t: "unsub", id });
+      if (this.#streams.delete(id)) this.#bridge.post({ t: "unsub", id });
     };
   }
 
   /**
    * Reads a stream for as long as there is one. Fallen behind what the home
    * replays (`gap`), or where the home was started again
-   * (`activation_changed`), it is read again from what the home still holds,
-   * and its reader is told first. Returns what ends the reading.
+   * (`activation_changed`), it is read again from what the home still holds.
+   * A reader that restarts on the home announcement can opt out of retrying
+   * on `activation_changed`. Returns what ends the reading.
    */
-  follow<Name extends keyof Streams>(stream: Name, subject: Streams[Name]["subject"], on: Follower<Streams[Name]["item"]>): () => void {
+  follow<Name extends keyof Streams>(
+    stream: Name,
+    subject: Streams[Name]["subject"],
+    on: Follower<Streams[Name]["item"]>,
+    { retryActivation = true } = {},
+  ): () => void {
     let stop: () => void;
     let over = false;
     const read = () => {
       stop = this.sub(stream, subject, {
         item: (item, seq) => on.item(item, seq),
         end: (reason) => {
-          if (reason !== "gap" && reason !== "activation_changed") return on.end(reason);
+          if (reason !== "gap" && !(retryActivation && reason === "activation_changed")) return on.end(reason);
           on.reread();
           if (!over) read();
         },
@@ -169,20 +146,6 @@ export class Kernel {
       over = true;
       stop();
     };
-  }
-
-  /** Opens an entry in a frame of the kernel's, on the data `binding` names. Its page is told the `subject` it is opened on, which the home may refuse, and may read nothing more by it. */
-  openFrame(entry: string, binding: FrameBinding, subject?: Subject): Promise<Opened> {
-    return this.#ask({ t: "open_frame", entry, binding, ...(subject ? { subject } : {}) }) as Promise<Opened>;
-  }
-
-  /** Says where a frame goes. Only its place is the application's to say. */
-  placeFrame(frameId: string, placing: Placing): void {
-    this.#post({ t: "place_frame", frame_id: frameId, ...placing });
-  }
-
-  closeFrame(frameId: string): void {
-    this.#post({ t: "close_frame", frame_id: frameId });
   }
 
   /** Asks for an asset of a thread's canvas by its hash. The host reads it of the home, and hands over the whole once it has checked it. */
@@ -205,43 +168,54 @@ export class Kernel {
     return "copied" in ((await this.#ask({ t: "host", act: "copy", arg: text })) as object);
   }
 
+  /** Asks the host to pick local files. A cancelled picker gives no files. */
+  async pick(arg: { accept: string[]; many: boolean }): Promise<PickedFile[]> {
+    const answer = (await this.#ask({ t: "host", act: "pick", arg })) as { picked?: PickedFile[] };
+    return answer.picked ?? [];
+  }
+
+  /** Hands the host the unsent composer text. */
+  draft(text: string): boolean {
+    return this.#bridge.draft(text);
+  }
+
   /** Asks to save a file, which its person allows in the kernel's bar. The kernel reads it of the home itself. Resolves to whether they did. */
   async download(file: Saved): Promise<boolean> {
     return "saved" in ((await this.#ask({ t: "host", act: "download", arg: file })) as object);
   }
 
-  /** One message of the kernel's. */
-  heard(data: unknown): void {
-    if (!isObject(data)) return;
-    const id = typeof data.id === "number" ? data.id : -1;
+  #heard(data: Parameters<Bridged["heard"]>[0]): void {
+    if (data.t === "sys_state") return this.#told.sysState?.(data.open, data.waiting);
+    const { id } = data;
     switch (data.t) {
       case "ret": {
         const asked = this.#asked.get(id);
         this.#asked.delete(id);
-        if ("refusal" in data) asked?.reject(new Refused(data.refusal as Refusal));
-        else asked?.resolve(data.ok);
+        if ("refusal" in data) {
+          asked?.reject(new Refused(data.refusal));
+          const stream = this.#streams.get(id);
+          this.#streams.delete(id);
+          stream?.on.end(data.refusal.reason);
+        } else asked?.resolve(data.ok);
         return;
       }
       case "ev": {
         const stream = this.#streams.get(id);
         if (!stream) return;
         if (--stream.unspent <= CREDIT / 2) {
-          this.#post({ t: "credit", id, n: CREDIT - stream.unspent });
+          const n = CREDIT - stream.unspent;
           stream.unspent = CREDIT;
+          this.#bridge.post({ t: "credit", id, n });
+          if (!this.#streams.has(id)) return;
         }
-        stream.on.item(data.data, String(data.seq));
+        stream.on.item(data.data, data.seq);
         return;
       }
       case "end": {
         const stream = this.#streams.get(id);
         this.#streams.delete(id);
-        stream?.on.end(String(data.reason));
-        return;
+        stream?.on.end(data.reason);
       }
-      case "sys_state":
-        return this.#told.sysState(data.open === true, Number(data.waiting) || 0);
-      case "frame_verb":
-        return this.#told.frameVerb(data as FrameVerb);
     }
   }
 
@@ -250,18 +224,28 @@ export class Kernel {
    * calls it off while it waits, the kernel is told to cancel it, nothing
    * answers that, and whoever asked is refused here.
    */
-  #ask(message: Held, called?: AbortSignal): Promise<unknown> {
+  #ask(message: Request, called?: AbortSignal): Promise<unknown> {
     const id = this.#next++;
     return new Promise((resolve, reject) => {
+      const cancelled = () => new Refused({ class: "cancelled", reason: "cancelled", message: "That was called off.", stage: "application" });
+      if (called?.aborted) return reject(cancelled());
       const off = () => {
         if (!this.#asked.delete(id)) return;
-        this.#post({ t: "cancel", id });
-        reject(new Refused({ class: "cancelled", reason: "cancelled", message: "That was called off.", stage: "application" }));
+        this.#bridge.post({ t: "cancel", id });
+        reject(cancelled());
       };
-      if (called?.aborted) return reject(new Refused({ class: "cancelled", reason: "cancelled", message: "That was called off.", stage: "application" }));
-      this.#asked.set(id, { resolve, reject });
-      this.#post({ ...message, id });
+      this.#asked.set(id, {
+        resolve(answer) {
+          called?.removeEventListener("abort", off);
+          resolve(answer);
+        },
+        reject(why) {
+          called?.removeEventListener("abort", off);
+          reject(why);
+        },
+      });
       called?.addEventListener("abort", off, { once: true });
+      this.#bridge.post({ ...message, id });
     });
   }
 }

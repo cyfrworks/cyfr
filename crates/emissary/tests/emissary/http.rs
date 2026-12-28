@@ -4,14 +4,15 @@
 //! What each route answers over HTTP, under which headers, and to a request
 //! from where.
 
-use prima::{FrameId, Ingress};
+use prima::Ingress;
+use prima::testkit::contracts_json;
+use serde::Deserialize;
 use serde_json::json;
 
-use crate::support::{ACCOUNTS, Ask, House, ORIGIN, Reply, THREAD, WEATHER};
+use crate::support::{ACCOUNTS, Ask, House, ORIGIN, Reply, THREAD};
 
 const APP: &str = "/_app/a1b2c3d4e5f60718";
 const KERNEL_JS: &str = "/_k/0123456789abcdef.js";
-const SDK_JS: &str = "/_k/fedcba9876543210.js";
 
 fn refused(class: &str, reason: &str) -> (String, String) {
     (class.to_owned(), reason.to_owned())
@@ -31,14 +32,6 @@ async fn the_kernel_document_is_the_same_for_everyone_and_held_to_its_policy() {
     assert_eq!(page.status, 200);
     plain(&page);
     assert_eq!(
-        page.header("content-security-policy"),
-        Some(
-            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; \
-             frame-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'; \
-             require-trusted-types-for 'script'"
-        )
-    );
-    assert_eq!(
         page.header("cross-origin-opener-policy"),
         Some("same-origin")
     );
@@ -56,17 +49,16 @@ async fn the_kernel_document_is_the_same_for_everyone_and_held_to_its_policy() {
 #[tokio::test]
 async fn a_script_is_served_at_its_own_hash_for_good() {
     let house = House::new();
-    for (path, text) in [(KERNEL_JS, "\"the kernel\";"), (SDK_JS, "\"the SDK\";")] {
-        let script = house.asks(Ingress::Loopback, Ask::get(path)).await;
-        assert_eq!((script.status, script.text()), (200, text));
-        plain(&script);
-        for (name, value) in [
-            ("content-type", "text/javascript; charset=utf-8"),
-            ("cache-control", "public, max-age=31536000, immutable"),
-            ("access-control-allow-origin", "*"),
-        ] {
-            assert_eq!(script.header(name), Some(value));
-        }
+    let script = house.asks(Ingress::Loopback, Ask::get(KERNEL_JS)).await;
+    assert_eq!((script.status, script.text()), (200, "\"the kernel\";"));
+    plain(&script);
+    for (name, value) in [
+        ("content-type", Some("text/javascript; charset=utf-8")),
+        ("cache-control", Some("public, max-age=31536000, immutable")),
+        // No page but the home's own reads it.
+        ("access-control-allow-origin", None),
+    ] {
+        assert_eq!(script.header(name), value);
     }
     for path in ["/_k/0000000000000000.js", "/_k/index.html", "/_k/"] {
         let gone = house.asks(Ingress::Loopback, Ask::get(path)).await;
@@ -82,6 +74,7 @@ async fn the_application_is_served_below_its_hash_in_a_sandbox() {
         ("index.html", "text/html; charset=utf-8"),
         ("app.js", "text/javascript; charset=utf-8"),
         ("app.css", "text/css; charset=utf-8"),
+        ("inventory.json", "application/json"),
     ] {
         let ask = Ask::get(&format!("{APP}/{file}")).header("sec-fetch-dest", "iframe");
         let served = house.asks(Ingress::Loopback, ask).await;
@@ -93,15 +86,7 @@ async fn the_application_is_served_below_its_hash_in_a_sandbox() {
             served.header("cache-control"),
             Some("public, max-age=31536000, immutable")
         );
-        let own = format!("{ORIGIN}{APP}/");
-        assert_eq!(
-            served.header("content-security-policy").unwrap(),
-            format!(
-                "sandbox allow-scripts; default-src 'none'; script-src {own}; style-src {own}; \
-                 font-src {own}; img-src blob: data:; connect-src 'none'; frame-src 'none'; \
-                 form-action 'none'; base-uri 'none'"
-            )
-        );
+        assert_eq!(served.header("set-cookie"), None);
     }
     for path in [
         format!("{APP}/manifest.json"),
@@ -111,13 +96,103 @@ async fn the_application_is_served_below_its_hash_in_a_sandbox() {
         let gone = house.asks(Ingress::Loopback, Ask::get(&path)).await;
         assert_eq!(gone.status, 404, "{path}");
     }
-    // A hosted home's policy names the address its browser used.
-    let hosted = Ask::get(&format!("{APP}/app.js"))
-        .host("home.example")
-        .header("x-forwarded-proto", "https");
-    let served = house.asks(Ingress::HomeSocket, hosted).await;
-    let policy = served.header("content-security-policy").unwrap();
-    assert!(policy.contains(&format!("script-src https://home.example{APP}/;")));
+}
+
+/// `contracts/vectors/frame_policy.json`, each member of it read.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Policies {
+    #[serde(rename = "comment")]
+    _comment: String,
+    at: At,
+    kernel_document: Document,
+    application_frame: Frame,
+    in_a_frame: InAFrame,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct At {
+    origin: String,
+    application: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Document {
+    content_security_policy: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Frame {
+    sandbox: String,
+    /// What the kernel's frame is allowed, which is the kernel's to say.
+    #[serde(rename = "allow")]
+    _allow: String,
+    content_security_policy: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InAFrame {
+    opens: Vec<String>,
+    refused: Vec<String>,
+    answer: Refused,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Refused {
+    status: u16,
+    class: String,
+    reason: String,
+}
+
+fn policies() -> Policies {
+    let written = contracts_json("vectors/frame_policy.json").clone();
+    serde_json::from_value(written).unwrap()
+}
+
+/// A home serves a browser two policies, each to the letter, and no page of
+/// its own under any other.
+#[tokio::test]
+async fn the_two_policies_a_browser_is_served_are_the_ones_written() {
+    let Policies {
+        at,
+        kernel_document,
+        application_frame,
+        ..
+    } = policies();
+    let house = House::new();
+    let policy = async |path: &str| {
+        let hosted = Ask::get(path)
+            .host(at.origin.strip_prefix("https://").unwrap())
+            .header("x-forwarded-proto", "https");
+        let served = house.asks(Ingress::HomeSocket, hosted).await;
+        assert_eq!(served.status, 200, "{path}");
+        served.header("content-security-policy").unwrap().to_owned()
+    };
+    for page in ["/", "/login", "/setup", "/invite", "/auth/oauth/callback"] {
+        let served = policy(page).await;
+        assert_eq!(served, kernel_document.content_security_policy, "{page}");
+    }
+    assert_eq!(at.application, format!("{APP}/"));
+    for file in ["index.html", "app.js", "app.css", "inventory.json"] {
+        let served = policy(&format!("{APP}/{file}")).await;
+        assert_eq!(served, application_frame.content_security_policy, "{file}");
+    }
+    // Opened by itself, the application is in the sandbox its frame has.
+    let sandbox = format!("sandbox {};", application_frame.sandbox);
+    let below = &application_frame.content_security_policy;
+    assert!(below.starts_with(&sandbox), "{below}");
+
+    // On this machine the application's names this machine's address.
+    let here = house.asks(Ingress::Loopback, Ask::get(&format!("{APP}/app.js")));
+    assert_eq!(
+        here.await.header("content-security-policy").unwrap(),
+        below.replace(&at.origin, ORIGIN)
+    );
 }
 
 #[tokio::test]
@@ -141,103 +216,33 @@ async fn a_request_for_another_host_is_nobodys_here() {
 }
 
 #[tokio::test]
-async fn nothing_but_the_two_lower_rings_opens_inside_another_page() {
+async fn nothing_but_the_application_opens_inside_another_page() {
     let house = House::new();
     let cookie = house.alice().await;
+    let written = policies().in_a_frame;
+    let answer = written.answer;
+    let posts = [
+        Ask::post("/auth/sign-in", &json!({})),
+        Ask::post("/api/v2/call/message.send", &json!({ "body": "Hi" })),
+    ];
+    let asks = written.refused.iter().map(|path| Ask::get(path));
+    let asks: Vec<Ask> = asks.chain(posts).collect();
     for destination in ["iframe", "frame"] {
-        for ask in [
-            Ask::get("/"),
-            Ask::get("/login"),
-            Ask::get(KERNEL_JS),
-            Ask::get("/sync"),
-            Ask::get("/no/such/page"),
-            Ask::post("/auth/sign-in", &json!({})),
-            Ask::post("/api/v2/call/message.send", &json!({ "body": "Hi" })),
-        ] {
-            let framed = ask
-                .header("sec-fetch-dest", destination)
-                .header("cookie", &cookie);
-            let framed = house.page(framed).await;
-            assert_eq!(framed.status, 403);
-            assert_eq!(framed.why(), refused("forbidden", "not_in_a_frame"));
+        let framed = |ask: &Ask| {
+            let ask = ask.clone().header("sec-fetch-dest", destination);
+            house.page(ask.header("cookie", &cookie))
+        };
+        for ask in &asks {
+            let framed = framed(ask).await;
+            assert_eq!(framed.status, answer.status);
+            assert_eq!(framed.why(), refused(&answer.class, &answer.reason));
             plain(&framed);
+        }
+        for path in &written.opens {
+            assert_eq!(framed(&Ask::get(path)).await.status, 200, "{path}");
         }
     }
     assert!(house.thread.sent.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn a_frames_files_are_had_by_its_id_alone_and_no_cookie_is_looked_at() {
-    let house = House::new();
-    let cookie = house.alice().await;
-    let args = json!({ "entry": WEATHER });
-    let opened = house.calls(&cookie, "frame.open", &args).await.json();
-    let page = opened["opened"]["path"].as_str().unwrap().to_owned();
-    let frame = opened["opened"]["frame"].as_str().unwrap().to_owned();
-
-    let ask = Ask::get(&page).header("sec-fetch-dest", "iframe");
-    let served = house.asks(Ingress::Loopback, ask.clone()).await;
-    assert_eq!(served.status, 200);
-    plain(&served);
-    assert_eq!(served.header("access-control-allow-origin"), Some("*"));
-    assert_eq!(
-        served.header("connection-allowlist"),
-        Some("(response-origin)")
-    );
-    assert_eq!(served.header("set-cookie"), None);
-    let policy = served.header("content-security-policy").unwrap();
-    let own = format!("{ORIGIN}/_t/{frame}/");
-    assert!(policy.contains(&format!("script-src {own} {ORIGIN}{SDK_JS};")));
-    assert!(policy.ends_with("sandbox allow-scripts"), "{policy}");
-    // The SDK's script is first in its head, and nothing else is changed.
-    let seed = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../seed/entries/local/t/weather-lookup/0.5.0"
-    );
-    let shipped = |file: &str| std::fs::read(format!("{seed}/{file}")).unwrap();
-    let sdk = format!("\n  <script src=\"{SDK_JS}\"></script>");
-    assert!(served.text().contains(&format!("<head>{sdk}")));
-    assert_eq!(
-        served.text().replacen(&sdk, "", 1).as_bytes(),
-        shipped("index.html")
-    );
-    for file in ["app.js", "style.css"] {
-        let served = house
-            .asks(Ingress::Loopback, Ask::get(&format!("/_t/{frame}/{file}")))
-            .await;
-        assert_eq!((served.status, served.body), (200, shipped(file)));
-    }
-
-    // With anybody's cookie or a broken one it is the very same answer.
-    for cookie in [cookie.as_str(), "cyfr_session=nobody", "cyfr_session"] {
-        let with = ask.clone().header("cookie", cookie);
-        assert_eq!(house.asks(Ingress::Loopback, with).await, served);
-    }
-
-    // What there is none of is all one: a frame that never was, one that is
-    // no frame's id, a file it does not have, and a frame that ended.
-    let never = FrameId::mint(1, [7; 10]);
-    let gone = house
-        .asks(
-            Ingress::Loopback,
-            Ask::get(&format!("/_t/{never}/index.html")),
-        )
-        .await;
-    assert_eq!(gone.status, 404);
-    for path in [
-        "/_t/frm_1/index.html".to_owned(),
-        format!("/_t/{frame}/cyfr-manifest.json"),
-        format!("/_t/{frame}/../../login"),
-        format!("/_t/{frame}/INDEX.html"),
-    ] {
-        let other = house.asks(Ingress::Loopback, Ask::get(&path)).await;
-        assert_eq!(other, gone, "{path}");
-    }
-    let session = cookie.split_once('=').unwrap().1.to_owned();
-    let session = prima::Secret::new(session);
-    let people = house.sanctum.people();
-    people.sign_out(&session, ORIGIN).await.unwrap();
-    assert_eq!(house.asks(Ingress::Loopback, ask).await, gone);
 }
 
 #[tokio::test]

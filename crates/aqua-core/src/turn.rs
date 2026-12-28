@@ -3,10 +3,9 @@
 
 use std::fmt;
 
-use prima::json::{self, Document, Members, Value};
+use prima::json::{self, Document, Value};
 use prima::{
-    CardId, Class, MessageId, Reason, Refusal, Revision, ScopeSet, SharedThreadId, ThreadId,
-    ThreadRef,
+    CardId, Class, MessageId, Reason, Refusal, ScopeSet, SharedThreadId, ThreadId, ThreadRef,
 };
 use serde::{Deserialize, Serialize};
 
@@ -55,7 +54,7 @@ pub enum EndReason {
 #[serde(transparent)]
 pub struct CallId(pub String);
 
-/// What a brain or a page named, by its length: it may be any text at all.
+/// What a brain named, by its length: it may be any text at all.
 macro_rules! names_unsaid {
     ($($name:ident),+) => {$(
         impl fmt::Debug for $name {
@@ -65,7 +64,7 @@ macro_rules! names_unsaid {
         }
     )+};
 }
-names_unsaid!(CallId, Delta, StateKey);
+names_unsaid!(CallId, Delta);
 
 /// What a brain is offered, by name: operations of the catalog and what a
 /// turn does itself (`crate::parse`). It is an offer: the Gate decides
@@ -147,17 +146,6 @@ impl ToolOutcome {
         }
         // What was just written reads.
         Document::parse(&text).map_or(Self::Uncertain, Self::Done)
-    }
-
-    /// One answer of one member, as an operation's are.
-    fn named(answer: &str, members: impl IntoIterator<Item = (&'static str, Value)>) -> Self {
-        let mut inner = Members::new();
-        for (name, value) in members {
-            inner.insert(name.to_owned(), value);
-        }
-        let mut outer = Members::new();
-        outer.insert(answer.to_owned(), Value::Object(inner));
-        Self::of(Value::Object(outer))
     }
 }
 
@@ -427,18 +415,6 @@ pub enum TurnEvent {
         call: CallId,
         widening: Widening,
     },
-    FrameStateWritten {
-        call: CallId,
-        revision: Revision,
-    },
-    /// Someone wrote the key first: what stands, for the brain to decide
-    /// again, and all that was written from.
-    FrameStateConflict {
-        call: CallId,
-        current: Document,
-        revision: Revision,
-        read: ScopeSet,
-    },
     ScheduleFired(ScheduleNote),
     Stop(StopReason),
     Timeout(TimerId),
@@ -486,16 +462,6 @@ impl fmt::Debug for CardsSpec {
     }
 }
 
-/// The page whose state a write is of.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct FrameTarget(pub Place);
-
-/// One key of a page's state.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct StateKey(pub String);
-
 /// What to do next. It is committed before it is done.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -512,15 +478,6 @@ pub enum Decision {
         line: NewMessage,
     },
     PutCards(CardsSpec),
-    WriteFrameState {
-        /// The call that asked for it.
-        call: CallId,
-        target: FrameTarget,
-        key: StateKey,
-        value: Document,
-        /// The revision the brain read. A write of another is a conflict.
-        at_revision: Revision,
-    },
     /// Ask the person whether the held write may be made after all.
     RequestScopeCard(Widening),
     Wait(WaitFor),
@@ -532,7 +489,7 @@ impl Decision {
     pub fn call(&self) -> Option<&CallId> {
         match self {
             Self::CallTool(call) => Some(&call.id),
-            Self::SayAloud { call, .. } | Self::WriteFrameState { call, .. } => Some(call),
+            Self::SayAloud { call, .. } => Some(call),
             Self::PutCards(spec) => Some(&spec.call),
             Self::CallBrain(_)
             | Self::PostMessage(_)
@@ -547,7 +504,6 @@ impl Decision {
         match self {
             Self::SayAloud { .. } => true,
             Self::PutCards(spec) => matches!(spec.place, Place::Beside(_)),
-            Self::WriteFrameState { target, .. } => matches!(target.0, Place::Beside(_)),
             Self::CallBrain(_)
             | Self::CallTool(_)
             | Self::PostMessage(_)
@@ -662,26 +618,6 @@ impl TurnState {
             TurnEvent::CardRaised { call, card, read } => self.raised(&call, card, &read),
             TurnEvent::CardSettled { call, outcome } => self.settled(&call, outcome),
             TurnEvent::WriteHeld { call, widening } => self.holds(&call, widening),
-            TurnEvent::FrameStateWritten { call, revision } => {
-                let written = [("revision", Value::from(revision.0))];
-                self.result(
-                    &call,
-                    ToolOutcome::named("written", written),
-                    &ScopeSet::new(),
-                )
-            }
-            TurnEvent::FrameStateConflict {
-                call,
-                current,
-                revision,
-                read,
-            } => {
-                let stands = [
-                    ("current", current.value().clone()),
-                    ("revision", Value::from(revision.0)),
-                ];
-                self.result(&call, ToolOutcome::named("conflict", stands), &read)
-            }
             TurnEvent::Recovered(steps) => self.recovered(steps),
             TurnEvent::Timeout(TimerId::Brain)
             | TurnEvent::UserMessage(_)
@@ -782,18 +718,6 @@ impl TurnState {
                 place: place(beside)?,
                 cards,
             }),
-            Parsed::Write {
-                beside,
-                key,
-                value,
-                at_revision,
-            } => Decision::WriteFrameState {
-                call: id(),
-                target: FrameTarget(place(beside)?),
-                key,
-                value,
-                at_revision,
-            },
         })
     }
 
@@ -1046,7 +970,6 @@ impl TurnState {
                     | Decision::PostMessage(_)
                     | Decision::SayAloud { .. }
                     | Decision::PutCards(_)
-                    | Decision::WriteFrameState { .. }
                     | Decision::Wait(_)
                     | Decision::EndTurn(_) => {}
                 },

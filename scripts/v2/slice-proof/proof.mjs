@@ -12,15 +12,15 @@
 //
 // They set the home up by the link its operator was given; store a model's
 // key; ask their Aqua something and let the key be used; stop a turn before
-// its answer, after it and as it comes; look the weather up in a tincture;
-// have their Aqua keep a note and ask them something with a card, and answer
-// that on the thread's canvas; pair a chat with their bot on Telegram, on
+// its answer, after it and as it comes; look up the weather with a reagent;
+// have their Aqua keep a note, place a thread card and draw a canvas form;
+// answer the form; pair a chat with their bot on Telegram, on
 // Discord and on WhatsApp, are refused one whose token may not go where it
 // has to, and are answered in each. Then the home's memory, its folder and
 // all that every part wrote are searched for the key, the bots' tokens and
 // the secret WhatsApp's posts are signed with, in every form `scan.mjs`
-// lists. The home closes and opens again: the chats go on, the card is on
-// the canvas as it was answered, and what was said before is remembered.
+// lists. The home closes and opens again: the chats go on, the canvas
+// shows who used the form, and what was said before is remembered.
 //
 // It needs Docker, openssl, Chrome, Node and what builds the parts. Built,
 // it takes under a minute, and it removes all it made. One that fails says at
@@ -33,7 +33,7 @@ import { readFile } from "node:fs/promises";
 
 import { inventory } from "../../../crates/teller/tests/custody-proof/scan.mjs";
 import { browser, click, says, until } from "../../../web/prism/test/browser.mjs";
-import { APP, FORM, TINCTURE, lookUp, say } from "../../../web/prism/test/person.mjs";
+import { APP, FORM, say } from "../../../web/prism/test/person.mjs";
 import { person } from "./acts.mjs";
 import { HOME, PARTS, USERS, heldIn, keeping, stack } from "./stack.mjs";
 
@@ -120,7 +120,7 @@ const home = await starting.catch(dies);
 if (ending) await ending.then(() => process.exit());
 opening = browser({ flags: home.flags });
 const page = await opening.catch(dies);
-const { answer, asksToPair, pair, press, sign, store } = person(page, KERNEL);
+const { answer, asksToPair, pair, sign, store } = person(page, KERNEL);
 step("the home is ready: cyfrd, cyfr-teller, Locus and the edge, each under a user of its own");
 
 // ── what the page was told ────────────────────────────────────
@@ -202,17 +202,17 @@ async function askFor(text, tool) {
   return JSON.parse(came.output);
 }
 
-/** The cards on the canvas that is open, as they are drawn. */
-const drawn = () =>
-  page.call(TINCTURE, () => {
-    const texts = (card, selector) => [...card.querySelectorAll(selector)].map((made) => made.textContent.trim());
-    return [...document.querySelectorAll("article.item")].map((card) => ({ says: texts(card, ".title, .mark"), offers: texts(card, ".answer-form button"), picked: texts(card, ".answered .picked") }));
+/** Opens the thread's canvas and reads the form and who used it last. */
+async function meetingForm(title) {
+  await page.call(APP, click, ".tabs button", "On the canvas");
+  await page.waitFor(APP, "the meeting form on the canvas", says, ".cv-form[data-node=meeting] h3", title);
+  return page.call(APP, () => {
+    const form = document.querySelector(".cv-form[data-node=meeting]");
+    return {
+      choices: [...form.querySelectorAll(".cv-choice")].map((choice) => choice.textContent.trim()),
+      acted: form.querySelector(".cv-acted")?.textContent ?? "",
+    };
   });
-/** Opens the thread's canvas, and answers its cards once it has any. */
-async function canvas() {
-  await page.call(APP, click, "button", "Canvas");
-  await page.waitFor(TINCTURE, "a card on the canvas", () => document.querySelector("article.item") !== null);
-  return drawn();
 }
 
 /** What is said to the Aqua to be found again: noted by it, and remembered of its person. */
@@ -372,19 +372,17 @@ try {
   }
   step(`a stop as the answer comes, 12 times: ${ends.answered} answered whole and ${ends.stopped} stopped with nothing said, each once`);
 
-  // ── 5. a tincture ───────────────────────────────────────────
-  await page.call(APP, click, "button", "Open Weather Lookup");
-  await page.waitFor(TINCTURE, "the tincture's page with its SDK", () => typeof cyfr?.invoke === "function" && document.getElementById("city-input") !== null);
-  await page.waitFor(KERNEL, "the frame placed", () => !document.querySelector("iframe.tincture").hidden);
-  await page.call(TINCTURE, lookUp, "Paris");
-  await answer("Send a request", "Allow once");
-  await page.waitFor(TINCTURE, "the weather", () => !document.getElementById("weather-card").classList.contains("hidden"));
-  const weather = () => ["city-name", "temp-c", "weather-desc"].map((id) => document.getElementById(id).textContent);
-  assert.deepEqual(await page.call(TINCTURE, weather), ["Paris, France", "18°C", "Partly cloudy"]);
+  // ── 5. a reagent that calls the web ─────────────────────────
+  const [{ ok: forecast }] = await Promise.all([
+    askFor("Look up the weather in Paris", "run-start"),
+    answer("Send a request", "Allow once"),
+  ]);
+  assert.equal(forecast.status, 200);
+  const { current_condition: [weather], nearest_area: [area] } = JSON.parse(Buffer.from(forecast.body, "base64"));
+  assert.deepEqual([area.areaName[0].value, area.country[0].value, weather.temp_C, weather.weatherDesc[0].value], ["Paris", "France", "18", "Partly cloudy"]);
   const forecasts = (await home.asked()).filter(({ host }) => host === "wttr.in");
   assert.deepEqual(forecasts.map(({ method, path, credential }) => [method, path, credential]), [["GET", "/Paris?format=j1", null]]);
-  await page.call(APP, click, ".pane button", "Close");
-  step("the seed tincture asks through the kernel, the web reagent runs on Locus behind a card for its address, and the weather is drawn");
+  step("the thread's Aqua asks the web reagent for weather, and Locus reaches its address after the person allows the request");
 
   // ── 6. what the Aqua itself does, and a card it asks with ───
   const offered = Object.fromEntries((await model()).at(-1).body.tools.map(({ name, parameters }) => [name, parameters]));
@@ -401,23 +399,35 @@ try {
 
   const question = "Which day do we meet?";
   const { put } = await askFor(`Ask me: ${question}`, "put_cards");
-  assert.deepEqual(await canvas(), [{ says: [question, "Needs you"], offers: ["Monday", "Tuesday"], picked: [] }]);
+  assert.equal(typeof put.cards[0].card, "string");
+  await page.waitFor(APP, "the thread card", says, "li.card strong", question);
+
+  const { applied } = await askFor(`Draw a meeting form: ${question}`, "canvas-apply");
+  assert.ok(applied.revision > 0);
+  const choices = ["Monday", "Tuesday"];
+  assert.deepEqual(await meetingForm(question), { choices, acted: "" });
   const before = turns().length;
-  await press(".answer-form button", "Tuesday");
-  await until("the card answered on the canvas", async () => (await drawn())[0].picked.length > 0);
-  const settled = [{ says: [question, "Answered"], offers: [], picked: ["✓ Tuesday"] }];
-  assert.deepEqual(await drawn(), settled);
-  // One press is one act, which the home took as the canvas's.
-  const ofFrames = carried().filter(({ t }) => t === "frame");
-  const [act, ...others] = ofFrames.filter(({ sent, msg }) => sent && msg.t === "card");
-  assert.deepEqual([act.msg.acts.map(({ card, act, picked }) => [card, act, picked]), others], [[[put.cards[0].card, "answer", [1]]], []]);
-  const taken = ofFrames.find(({ sent, frame_id, msg }) => !sent && frame_id === act.frame_id && msg.t === "result" && msg.id === act.msg.id);
-  assert.deepEqual(taken.msg.ok, { accepted: {} });
-  await page.call(APP, click, "button", "Messages");
-  await until("a turn for the answered card", () => turns().length > before);
-  const told = `Answered ${put.cards[0].key} "${question}": "Tuesday"`;
-  assert.deepEqual(outcome(await ended(before)), answered(`You said: ${told}`));
-  step("a card its Aqua asks with is on the thread's canvas; its person presses an answer there, and the Aqua is told which");
+  const sentBefore = carried().length;
+  await page.call(APP, () => document.querySelector(".cv-form[data-node=meeting] input[data-key='day.1']").click());
+  assert.equal(await page.call(APP, click, ".cv-form[data-node=meeting] button.send", "Send"), true);
+  const submitted = await until("the canvas act answered", () => {
+    const messages = carried().slice(sentBefore);
+    const call = messages.find(({ sent, op }) => sent && op === "canvas.act");
+    const reply = call && messages.find(({ sent, t, id }) => !sent && t === "ret" && id === call.id);
+    return reply && { call, reply };
+  });
+  assert.equal(submitted.call.args.node, "meeting");
+  assert.deepEqual(submitted.call.args.did, { sent: [{ key: "day", value: { picked: [1] } }] });
+  assert.deepEqual(submitted.reply.ok, { acted: { revision: applied.revision + 1, told: true } });
+  assert.equal(carried().slice(sentBefore).filter(({ sent, op }) => sent && op === "canvas.act").length, 1);
+
+  await page.call(APP, click, ".tabs button", "Messages");
+  await until("a turn for the submitted form", () => turns().length > before);
+  const sentForm = outcome(await ended(before));
+  assert.deepEqual(sentForm.states, ["answered"]);
+  assert.equal(sentForm.replies.length, 1);
+  assert.match(sentForm.replies[0], /sent the form "Which day do we meet\?" on this thread's canvas\. You drew it, as the node "meeting"\. They answered:\n"Day": \["Tuesday"\]$/);
+  step("Aqua puts a card in the thread and draws a form on its canvas. One submission is recorded and wakes Aqua with the person's choice");
 
   // ── 7. chats ────────────────────────────────────────────────
   await store("chat", "Telegram bot", TELEGRAM, "api.telegram.org");
@@ -502,11 +512,16 @@ try {
   assert.deepEqual((await sockets()).slice(2).map(([host, , , op, session]) => [host, op, session]), [["gateway-slice.discord.gg", 6, "slice-session"]]);
   step("the home ends with 0 when it is asked to and opens again: the same page and the same chats go on with it, Discord's in the session it had");
 
-  assert.deepEqual(await canvas(), settled);
-  await page.call(APP, click, "button", "Messages");
+  const restoredForm = await meetingForm(question);
+  assert.deepEqual(restoredForm.choices, choices);
+  assert.match(restoredForm.acted, /used by 1 person/);
+  assert.equal(await page.call(APP, click, ".cv-form[data-node=meeting] button.cv-all", "All"), true);
+  await page.waitFor(APP, "Tuesday as the recorded choice", () => document.querySelector(".cv-acts li")?.textContent.endsWith("Sent: Day = Tuesday"));
+  await page.call(APP, click, ".cv-acts button", "Close");
+  await page.call(APP, click, ".tabs button", "Messages");
   const { recalled } = await askFor("What do you remember of orchard", "memory-recall");
   assert.ok(recalled.memories.some(({ kind, text }) => kind === "person" && text === SAID), "what was said before the home closed is remembered");
-  step("the card is on the canvas as it was answered, and the Aqua, asked what it remembers, is told what was said before the home closed");
+  step("the canvas shows who answered Tuesday, and Aqua recalls what was said before the home closed");
 
   assert.equal(await home.stop(), 0);
   const status = (await home.log("cyfrd")).toString().split("\n").filter((line) => line.startsWith('{"t":')).map((line) => JSON.parse(line));
@@ -514,9 +529,8 @@ try {
   const steps = status.filter(({ t }) => t !== "idle" && t !== "busy");
   assert.deepEqual(steps.map(({ t, generation }) => (t === "exit" ? [t, generation] : [t])), [["ready"], ["exit", 1], ["ready"], ["exit", 2]]);
 
-  // A browser's own request for an icon, the tincture's focus at load, which a frame is not given,
-  // and the socket's tries while the home was closed.
-  const expected = /favicon\.ico|focus-without-user-activation|WebSocket connection|ERR_CONNECTION|502/;
+  // A browser's request for an icon and the socket's tries while the home was closed.
+  const expected = /favicon\.ico|WebSocket connection|ERR_CONNECTION|502/;
   assert.deepEqual(page.troubles.filter((trouble) => !expected.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed.length} steps passed`);
 } catch (why) {

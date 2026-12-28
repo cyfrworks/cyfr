@@ -24,6 +24,9 @@ export type Rejection = { reason: string; message: string; stage: Stage } & (
   | { class: "confirmation_required"; card: string }
 );
 
+/** A refusal of the kernel's own, before the home was asked or in the place of an answer that did not come. */
+export const refused = (cls: Exclude<Class, "confirmation_required">, reason: string, message: string): Rejection => ({ class: cls, reason, message, stage: "surface" });
+
 /** One call of the kernel's, with the card its person signed where there is one. */
 export type Call = { t: "call"; id: number; op: string; args: object; idem?: string; confirmation?: string };
 

@@ -52,7 +52,6 @@ macro_rules! writes_a_note {
                 scope: ScopeClass::Athanor,
                 kernel_only: false,
                 door: Door::Sync,
-                requestable: false,
                 fresh: None,
                 replay: $replay,
                 reduces_authority: Reduces::No,

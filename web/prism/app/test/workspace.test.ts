@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// The workspace over a port of the kernel's: what it asks for as it opens,
-// where its pages are, and what a tincture's verbs lead to.
+// The workspace over the browser transport: its pages, thread panes, and
+// what it shows as its home changes.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { type Home, portTransport } from "../src/bridge.ts";
 import type { Ground } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { Threads } from "../src/threads.ts";
 import { workspace } from "../src/workspace.ts";
 import { reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, refusal } from "./home.ts";
+import { later } from "./canvas.ts";
 import { type Page, page, settle } from "./page.ts";
 
 type Json = Record<string, any>;
@@ -21,23 +23,45 @@ const SHARED = THREAD.replace("thr_", "sth_");
 const day = Math.floor(Date.now() / 86_400_000);
 
 /** The workspace in a window `width` wide, over a kernel that answers as the stub's roster does. */
-async function opened(width = 1200, answers: Record<string, unknown> = {}) {
+async function opened(width = 1200, answers: Record<string, unknown> = {}, draft?: string) {
   const body = page();
   const listeners = new Map<string, (event: Json) => void>();
   Object.assign(globalThis, { innerWidth: width, ResizeObserver: class { observe() {} disconnect() {} }, addEventListener: (type: string, run: (event: Json) => void) => void listeners.set(type, run) });
   const posted: Json[] = [];
   const threads = [{ id: THREAD, kind: "daily", day, title: "", archived: false, at: 1 }, { id: THREAD.replace("8798", "8799"), kind: "workspace", title: "Move the blog", archived: false, at: 1 }, { id: THREAD.replace("8798", "8797"), kind: "crew", member: "Ada", title: "Words", archived: false, at: 1 }];
-  const port = { onmessage: (_: { data: Json }) => {}, postMessage: (message: Json) => void (posted.push(message), queueMicrotask(() => answer(message))) };
-  const says = (data: Json) => port.onmessage({ data });
-  let frames = 0;
-  function answer({ t, id, op, args, entry }: Json): void {
-    if (t === "open_frame") return says({ t: "ret", id, ok: { frame_id: `frm_${++frames}`, entry, title: "Title" } });
+  let epoch = 1;
+  let keptDraft = draft;
+  const port = {
+    onmessage: null as ((event: MessageEvent) => void) | null,
+    start() {},
+    postMessage({ epoch: sentUnder, msg }: Json) {
+      assert.equal(sentUnder, epoch);
+      posted.push(msg);
+      queueMicrotask(() => void answer(sentUnder, msg));
+    },
+  };
+  const tells = (data: Json) => port.onmessage?.({ data } as MessageEvent);
+  const says = (msg: Json) => tells({ epoch, msg });
+  const home = (state: Home["state"], more: { epoch?: number; draft?: string; activation?: string } = {}) => {
+    epoch = more.epoch ?? epoch;
+    tells({ t: "home", home: { origin: "https://home.example", name: "Home", epoch, activation: more.activation ?? "act_1", state }, draft: more.draft });
+  };
+  const defaults: Record<string, unknown> = {
+    "thread.list": { threads: { threads } },
+    "shared_thread.create": { created: { thread: SHARED } },
+    "shared_thread.list": { threads: { threads: [], more: false } },
+    "canvas.read": { canvas: { revision: 0, nodes: [], assets: [] } },
+  };
+  async function answer(under: number, { t, id, op, args, draft }: Json): Promise<void> {
     if (t === "host") return says({ t: "ret", id, ok: { state: "closed" } });
+    if (t === "draft") keptDraft = draft;
     if (t !== "op") return;
-    const held = op in answers ? answers[op] : { "thread.list": { threads: { threads } }, "layout.put": { written: { revision: 1 } }, "shared_thread.create": { created: { thread: SHARED } }, "shared_thread.list": { threads: { threads: [], more: false } } }[op as string] ?? reads(op, args);
-    says(held ? { t: "ret", id, ok: held } : { t: "ret", id, refusal: { class: "not_found", reason: "x", message: `No ${op}.`, stage: "known" } });
+    const held = op in answers ? await answers[op] : defaults[op] ?? reads(op, args);
+    const msg = held ? { t: "ret", id, ok: held } : { t: "ret", id, refusal: { class: "not_found", reason: "x", message: `No ${op}.`, stage: "known" } };
+    tells({ epoch: under, msg });
   }
-  workspace(port as unknown as MessagePort);
+  workspace(portTransport(port));
+  home("live", draft === undefined ? {} : { draft });
   const turns = async () => {
     for (let turn = 0; turn < 8; turn++) await settle();
   };
@@ -46,16 +70,16 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}) {
   const reading = () => posted.filter(({ t }) => t === "sub").map(({ id, stream, args }) => ({ id, stream, args }));
   const heading = () => body.classed("page")[0]?.tagged("h1")[0]?.textContent;
   const press = async (label: string, within: Page = body) => (within.button(label).click(), turns());
-  return { body, says, posted, asked, reading, heading, press, turns, listeners };
+  return { body, says, tells, home, posted, asked, reading, heading, press, turns, listeners, draft: () => keptDraft };
 }
 
 test("it opens on today's thread, which it finds in the list and reads from the start of what is held", async () => {
   const { body, heading, reading, posted, asked } = await opened();
   assert.equal(heading(), "Today");
   // The thread is read, and its canvas with it: who is on it at once, and what changes on it once its first page is in.
-  assert.deepEqual(reading().map(({ stream, args }) => [stream, args]), [["layout.changes", {}], ["canvas.presence", { thread: THREAD }], ["thread.events", { thread: THREAD }]]);
+  assert.deepEqual(reading().map(({ stream, args }) => [stream, args]), [["canvas.presence", { thread: THREAD }], ["thread.events", { thread: THREAD }], ["canvas.changes", { thread: THREAD }]]);
   assert.deepEqual(asked("canvas.read"), [{ thread: THREAD }]);
-  assert.equal(posted.some(({ cursor }) => cursor !== undefined), false);
+  assert.equal(posted.find(({ stream }) => stream === "thread.events")?.cursor, undefined);
   const list = body.classed("threads")[0] as Page;
   assert.deepEqual(list.tagged("button").slice(0, 3).map(({ textContent }) => textContent), ["Today", "Move the blog", "Words (Ada)"]);
   // One athanor and no roles: there is nothing to switch and nobody above another.
@@ -70,53 +94,140 @@ test("each page is a press away, and what one read is read no more once another 
   }
   const current = body.tagged("button").filter((made) => made.getAttribute("aria-current") === "page").map(({ textContent }) => textContent);
   assert.deepEqual(current, ["Threads", "Move the blog"]);
-  // The layout, the thread that is shown and its canvas are read, and nothing else: no canvas of a thread that was left.
+  // Only the current thread and its canvas still have open readings.
   const open = new Map(posted.filter(({ t }) => t === "sub").map(({ id, stream, args }) => [id, [stream, args.thread]]));
   for (const { id } of posted.filter(({ t }) => t === "unsub")) open.delete(id);
   const shown = THREAD.replace("8798", "8799");
-  assert.deepEqual([...open.values()].sort(), [["canvas.presence", shown], ["layout.changes", undefined], ["thread.events", shown]]);
+  assert.deepEqual([...open.values()].sort(), [["canvas.changes", shown], ["canvas.presence", shown], ["thread.events", shown]]);
 });
 
 test("that a card is open is said, with how many wait, and nothing of what it says", async () => {
-  const { body, says } = await opened();
+  const { body, tells } = await opened();
   const asking = body.classed("asking")[0] as Page;
   assert.equal(asking.hidden, true);
-  says({ t: "sys_state", open: true, waiting: 2, title: "Send your key?" });
+  tells({ t: "sys_state", open: true, waiting: 2, title: "Send your key?" });
   assert.deepEqual([asking.hidden, asking.textContent], [false, "Your CYFR is asking you something. 2 more wait."]);
-  says({ t: "sys_state", open: false, waiting: 0 });
+  tells({ t: "sys_state", open: false, waiting: 0 });
   assert.equal(asking.hidden, true);
 });
 
-test("what a tincture asks for leads where it says: another tincture, a thread's canvas, a page or a file", async () => {
-  const { says, press, heading, posted, turns, body } = await opened();
-  await press("Open Weather Lookup");
-  const verb = async (name: string, args: Json) => (says({ t: "frame_verb", frame_id: "frm_1", verb: name, args }), turns());
-  const frames = () => posted.filter(({ t }) => t === "open_frame").map(({ entry, binding, subject }) => [entry, binding, subject]);
-  assert.deepEqual(frames(), [["t:local.weather-lookup", "tincture", undefined]]);
-  await verb("open", { ref: "t:local.board:1.0.0" });
-  const run = { kind: "run", id: SHARED.replace("sth_", "run_") };
-  await verb("open", { ref: "t:local.board:1.0.0", subject: run });
-  const shared = { kind: "thread", id: SHARED };
-  await verb("open", { ref: "t:local.canvas", subject: shared });
-  assert.deepEqual(frames().slice(1), [["t:local.board", "tincture", undefined], ["t:local.board", "tincture", run], ["t:local.canvas", { shared: SHARED }, shared]]);
-  await verb("settings", { page: "vault" });
-  assert.equal(heading(), "Credentials");
-  // The board was opened anew on its subject, and the canvas ended with its page. The tinctures beside it did not.
-  assert.deepEqual(posted.filter(({ t }) => t === "close_frame").map(({ frame_id }) => frame_id), ["frm_2", "frm_4"]);
-  await verb("show", { file: "notes.md" });
-  assert.equal(heading(), "notes.md");
-  assert.deepEqual(body.classed("app").length, 2);
+test("the declarative canvas goes read-only when the host says the home is lost and recovers when it is live", async () => {
+  const { body, home, says, reading, turns, asked } = await opened();
+  const canvas = body.classed("cv")[0] as Page;
+  const banner = () => canvas.classed("cv-standing")[0]?.textContent;
+  const readonly = () => canvas.classList.contains("cv-readonly");
+  assert.deepEqual([readonly(), banner()], [false, ""]);
+  home("lost");
+  assert.deepEqual([readonly(), banner()], [true, "Out of reach. What you see is as it was."]);
+  home("live");
+  assert.deepEqual([readonly(), banner(), asked("canvas.read").length], [false, "", 1]);
+
+  const changes = reading().find(({ stream }) => stream === "canvas.changes");
+  says({ t: "end", id: changes?.id, reason: "session" });
+  assert.equal(readonly(), true);
+  home("locked");
+  home("live");
+  await turns();
+  assert.deepEqual([readonly(), banner(), asked("canvas.read").length], [false, "", 2]);
 });
 
-test("a thread's canvas is the one the layout names, drawn in the page, with the way back to its messages", async () => {
-  const { press, posted, heading, says, reading, turns } = await opened();
-  says({ t: "ev", id: reading()[0]?.id, seq: "1", data: { revision: 1, document: { version: 4, daily: "t:local.today", workspace: "t:local.work", postures: {} } } });
+test("thread.events is subscribed again when a session reconnects", async () => {
+  const { body, home, reading, says, turns } = await opened();
+  const stream = () => reading().filter(({ stream }) => stream === "thread.events").at(-1)?.id;
+  const first = stream();
+  const message = (id: number | undefined, body: string) => says({ t: "ev", id, seq: "1", data: { message: { at: 1, author: { aqua: "per_1" }, body, id: "m1" } } });
+  message(first, "earlier answer");
+  assert.match(body.textContent, /earlier answer/);
+  says({ t: "end", id: first, reason: "session" });
+  home("lost");
+  home("live", { epoch: 2 });
   await turns();
-  await press("Canvas");
-  assert.deepEqual(posted.filter(({ t }) => t === "open_frame").map(({ entry, binding }) => [entry, binding]), [["t:local.today", { thread: THREAD }]]);
-  assert.equal(heading(), "Title");
-  await press("Messages");
-  assert.deepEqual([heading(), posted.filter(({ t }) => t === "close_frame").length], ["Today", 1]);
+  assert.notEqual(stream(), first);
+  message(stream(), "answer after reconnect");
+  assert.match(body.textContent, /answer after reconnect/);
+  assert.doesNotMatch(body.textContent, /earlier answer/);
+});
+
+test("activation changes restart thread.events once when the new home is live", async () => {
+  const { home, reading, posted, says, turns } = await opened();
+  const first = reading().find(({ stream }) => stream === "thread.events")?.id;
+  assert.ok(first);
+  const from = posted.length;
+  home("lost");
+  says({ t: "end", id: first, reason: "activation_changed" });
+  await turns();
+  assert.equal(reading().filter(({ stream }) => stream === "thread.events").length, 1);
+
+  home("live", { activation: "act_2" });
+  await turns();
+  const ids = reading().filter(({ stream }) => stream === "thread.events").map(({ id }) => id);
+  assert.equal(ids.length, 2);
+  assert.deepEqual(posted.slice(from).filter(({ id }) => ids.includes(id)).map(({ t, id }) => [t, id]), [["sub", ids[1]]]);
+});
+
+test("the files page and composer both ask the host to pick local files", async () => {
+  const { body, posted, press } = await opened();
+  await press("Attach files");
+  await press("Files");
+  await press("Put files here");
+  assert.equal(body.tagged("input").some((input) => input.getAttribute("type") === "file"), false);
+  assert.deepEqual(posted.filter(({ act }) => act === "pick").map(({ t, arg }) => ({ t, arg })), [
+    { t: "host", arg: { accept: [], many: true } },
+    { t: "host", arg: { accept: [], many: true } },
+  ]);
+});
+
+test("the composer restores the host draft, writes edits and clears a sent draft", async () => {
+  const answers = { "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } };
+  const { body, home, posted, press, asked } = await opened(1200, answers, "from the host");
+  const composer = body.classed("composer")[0]?.tagged("textarea")[0] as Page;
+  assert.equal(composer.value, "from the host");
+  composer.value = "a longer draft";
+  composer.dispatch("input");
+  const drafts = () => posted.filter(({ t }) => t === "draft").map(({ draft }) => draft);
+  assert.deepEqual(drafts(), ["a longer draft"]);
+  home("live", { draft: "an old draft" });
+  assert.equal(composer.value, "a longer draft");
+  await press("Send");
+  assert.deepEqual([composer.value, drafts(), asked("message.send")], ["", ["a longer draft", ""], [{ thread: THREAD, body: "a longer draft" }]]);
+});
+
+test("an acknowledgement clears the sent draft after the composer was closed", async () => {
+  const ack = later<unknown>();
+  const openedHere = await opened(1200, { "message.send": ack.promise });
+  const draft = openedHere.body.classed("composer")[0]?.tagged("textarea")[0] as Page;
+  draft.value = "already sent";
+  draft.dispatch("input");
+  await openedHere.press("Send");
+  await openedHere.press("Files");
+  assert.equal(openedHere.heading(), "Files");
+  assert.deepEqual([openedHere.draft(), openedHere.asked("message.send")], ["already sent", [{ thread: THREAD, body: "already sent" }]]);
+
+  ack.resolve({ sent: { message: "m1", seq: 1, thread: THREAD } });
+  await openedHere.turns();
+  assert.equal(openedHere.draft(), "");
+  const reopened = await opened(1200, {}, openedHere.draft());
+  assert.equal(reopened.body.classed("composer")[0]?.tagged("textarea")[0]?.value, "");
+});
+
+test("an earlier acknowledgement preserves the draft written in a newer composer", async () => {
+  const ack = later<unknown>();
+  const openedHere = await opened(1200, { "message.send": ack.promise });
+  const type = (text: string) => {
+    const draft = openedHere.body.classed("composer")[0]?.tagged("textarea")[0] as Page;
+    draft.value = text;
+    draft.dispatch("input");
+  };
+  type("first message");
+  await openedHere.press("Send");
+  await openedHere.press("Files");
+  await openedHere.press("Threads");
+  type("written after sending");
+  ack.resolve({ sent: { message: "m1", seq: 1, thread: THREAD } });
+  await openedHere.turns();
+  assert.equal(openedHere.draft(), "written after sending");
+  const reopened = await opened(1200, {}, openedHere.draft());
+  assert.equal(reopened.body.classed("composer")[0]?.tagged("textarea")[0]?.value, "written after sending");
 });
 
 test("a shared thread that is begun here stands in the one list, beside a person's own", async () => {
@@ -152,34 +263,22 @@ test("a person's own threads are listed though those they share cannot be read",
   assert.equal(list.classed("trouble")[0]?.textContent, "No shared_thread.list.");
 });
 
-test("in a hand the list of threads lies over the page while it is wanted, and hides the frame it covers", async () => {
+test("the drawer and canvas pane are local and send no frame or layout messages", async () => {
   const { body, press, posted, listeners } = await opened(400);
   const list = body.classed("threads")[0] as Page;
-  list.rect = { x: 0, y: 0, width: 300, height: 700 };
-  await press("Canvas");
-  (body.classed("slot")[0] as Page).rect = { x: 0, y: 0, width: 400, height: 700 };
+  const panes = body.classed("panes")[0] as Page;
   await press("All threads");
-  const placed = () => posted.filter(({ t }) => t === "place_frame").at(-1);
-  assert.deepEqual([list.classList.contains("open"), placed()?.visible, placed()?.covered, placed()?.posture], [true, false, [{ x: 0, y: 0, width: 300, height: 700 }], "hand"]);
+  assert.equal(list.classList.contains("open"), true);
   listeners.get("keydown")?.({ key: "Escape" });
-  assert.deepEqual([list.classList.contains("open"), placed()?.visible, placed()?.covered], [false, true, []]);
-});
-
-test("a screen that turns out to be a desk draws what a desk has open, and one of the same posture opens nothing anew", async () => {
-  // A frame has no width until it is laid out, and the layout may be there before.
-  const { body, says, reading, posted, turns, listeners } = await opened(0);
-  const placed = [{ tincture: "t:local.board", placement: "tile", side: "right", share: 4000, order: 0, minimised: false }];
-  says({ t: "ev", id: reading()[0]?.id, seq: "1", data: { revision: 1, document: { version: 4, daily: "t:local.canvas", workspace: "t:local.canvas", postures: { desk: { tinctures: placed } } } } });
-  await turns();
-  const opens = () => posted.filter(({ t }) => t === "open_frame").map(({ entry }) => entry);
-  assert.deepEqual([opens(), body.classed("app").length], [[], 0]);
-  const resize = async (innerWidth: number) => (Object.assign(globalThis, { innerWidth }), listeners.get("resize")?.({}), turns());
-  await resize(1280);
-  await resize(1000);
-  assert.deepEqual([opens(), body.classed("app").length], [["t:local.board"], 1]);
-  // In a hand, what only the desk has is on no screen.
-  await resize(400);
-  assert.deepEqual([body.classed("app").length, posted.filter(({ t }) => t === "close_frame").length], [0, 1]);
+  assert.equal(list.classList.contains("open"), false);
+  await press("On the canvas");
+  assert.equal(panes.getAttribute("data-shows"), "board");
+  await press("Messages");
+  assert.equal(panes.getAttribute("data-shows"), "talk");
+  await press("Move the blog");
+  assert.ok(body.classed("cv").length);
+  assert.deepEqual(posted.filter(({ t, op, stream }) => /(?:^|_)frame(?:_|$)/.test(t) || /^(frame|layout)\./.test(op ?? stream ?? "")), []);
+  assert.equal(body.tagged("button").some(({ textContent }) => textContent === "Canvas" || textContent === "Open Weather Lookup"), false);
 });
 
 test("the shared threads of a list that was read again since say nothing over the later one, nor does its own refusal", async () => {
@@ -201,8 +300,8 @@ test("the shared threads of a list that was read again since say nothing over th
 
 test("a home that lists no threads leaves today's to be said in, and says what it could not read", async () => {
   const { body, asked, heading, reading, press } = await opened(1200, { "thread.list": undefined, "message.send": { sent: { message: "m", seq: 1, thread: THREAD } } });
-  assert.deepEqual([heading(), (body.classed("threads")[0] as Page).classed("trouble")[0]?.textContent, reading().length], ["Today", "No thread.list.", 1]);
+  assert.deepEqual([heading(), (body.classed("threads")[0] as Page).classed("trouble")[0]?.textContent, reading().length], ["Today", "No thread.list.", 0]);
   (body.tagged("textarea")[0] as Page).value = "hello";
   await press("Send");
-  assert.deepEqual([asked("message.send"), reading().at(-1)?.args], [[{ body: "hello" }], { thread: THREAD }]);
+  assert.deepEqual([asked("message.send"), reading().find(({ stream }) => stream === "thread.events")?.args], [[{ body: "hello" }], { thread: THREAD }]);
 });

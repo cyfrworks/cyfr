@@ -25,17 +25,17 @@
       "locus_builds": ["crates/compendium", "crates/opus"],
       "program_logins": ["crates/opus"]
     }},
-    {"pins": "Entries, reagents and pages", "awaited_by": ["crates/aqua", "crates/aqua-core", "crates/compendium", "crates/prima", "web/prism/sdk"], "files": {
-      "canvas_shape": ["crates/compendium", "crates/opus", "web/prism/sdk"],
-      "cards_stream": ["crates/aqua", "web/prism/sdk", "web/prism/test"],
+    {"pins": "Entries, reagents and pages", "awaited_by": ["crates/aqua", "crates/aqua-core", "crates/compendium", "crates/prima"], "files": {
+      "canvas_shape": ["crates/compendium", "crates/opus"],
+      "cards_stream": ["crates/aqua"],
       "entry_refs": ["contracts/gen", "crates/prima"],
       "feed": ["crates/opus"],
       "json_form": ["crates/compendium", "crates/prima"],
-      "layout": ["crates/compendium", "web/prism/app"],
+      "layout": [],
       "model_chat": ["crates/aqua-core", "crates/prima"],
-      "prose_links": ["crates/aqua-core", "web/prism/sdk"],
+      "prose_links": ["crates/aqua-core"],
       "reagent_features": ["crates/compendium"],
-      "tincture_wire": ["crates/opus", "web/prism/kernel", "web/prism/sdk", "web/prism/test"]
+      "tincture_wire": ["crates/opus"]
     }},
     {"pins": "Identity and devices", "awaited_by": ["crates/prima", "crates/sanctum", "web/prism/kernel"], "files": {
       "addresses": [],
@@ -45,7 +45,7 @@
       "confirmation_pending": [],
       "device": ["crates/emissary", "crates/prima"],
       "device_cert": ["crates/prima"],
-      "device_unlock": ["crates/emissary", "crates/prima", "crates/sanctum", "web/prism/kernel"],
+      "device_unlock": ["crates/emissary", "crates/prima", "crates/sanctum"],
       "directory_wire": ["crates/sanctum", "scripts/v2"],
       "identity": ["crates/prima", "crates/sanctum"],
       "invitation_qr": [],

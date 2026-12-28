@@ -90,7 +90,7 @@ export class Threads {
 
   /** Shows which thread is open. */
   show(place: Place): void {
-    this.#here = place.page === "thread" || place.page === "canvas" ? (place.thread ?? "today") : undefined;
+    this.#here = place.page === "thread" ? (place.thread ?? "today") : undefined;
     this.#names();
     this.#draw();
   }

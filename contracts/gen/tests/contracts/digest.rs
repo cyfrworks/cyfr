@@ -146,5 +146,5 @@ fn every_default_of_the_schema_is_in_the_projection() {
             }
         }
     }
-    assert_eq!(defaults, 4);
+    assert_eq!(defaults, 3);
 }

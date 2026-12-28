@@ -4,19 +4,20 @@
 // The kernel's own page: what lets something act for its person, and only
 // the kernel may change. Which devices sign in as them, what they answered
 // for good, what a restore suspended, and who is invited. It is opened
-// from the kernel's bar alone, and no lower ring can ask for it.
+// from the kernel's bar, or as the application asks, which learns no more
+// of it than how it ended.
 
 import type { Confirmations } from "./confirm.ts";
 import { button, el } from "./dom.ts";
-import type { Forms } from "./forms.ts";
+import type { Filled, Forms } from "./forms.ts";
 import { isObject } from "./wire/port.ts";
 
 type Act = [label: string, op: string, args: Record<string, unknown>];
 
 const part = (title: string, rows: HTMLElement[], none = ""): HTMLElement[] => [el("h3", {}, title), ...(rows.length > 0 ? rows : [el("p", {}, none)])];
 
-/** Reads how all of it stands and shows it, if `may` still says so by then. */
-export async function showOwn(calls: Confirmations, forms: Forms, may: () => boolean): Promise<void> {
+/** Reads how all of it stands and shows it, if `may` still says so by then and whoever asked did not call it off. */
+export async function showOwn(calls: Confirmations, forms: Forms, may: () => boolean, called?: AbortSignal): Promise<Filled> {
   /** A button that gives something to somebody: a click that was on its way before the page was there gives nobody anything. */
   const gives = (label: string, run: () => unknown) => button(label, () => void (forms.guard.holds || run()));
   /** One thing, how it stands, and what its person can do about it. */
@@ -46,7 +47,7 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     calls.list("channel.list", "channels", "channel"),
     calls.call("athanor.get", {}),
   ]);
-  if (!may()) return;
+  if (called?.aborted || !may()) return { state: "closed" };
   const devices = [
     ...(waiting ?? []).map(({ device, name }) => row(name, "asks to sign in as you", ["Refuse", "pairing.settle", { device, verdict: "refuse" }], ["Let in", "pairing.settle", { device, verdict: "admit" }])),
     ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name }) => row(name, "removed", ["Let back in", "pairing.readmit", { device }])),
@@ -60,12 +61,13 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     ...(chats ?? []).filter(({ state, reason }) => state === "suspended" && reason === "restore").map(({ channel, label, platform }) => row(label ?? platform, "a chat", ["Use again", "system.reenable", { item: channel }])),
   ];
   const isAdministrator = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) && me.ok.athanor.administrator === true;
-  void forms.ask("Security", "What may act for you here. Only this page of your CYFR can change it.", [
+  const filled = forms.ask("Security", "What may act for you here. Only this page of your CYFR can change it.", [
     ...part("Devices", devices, "None waits."),
     ...part("Answered for good", answered, "Nothing: you are asked each time."),
     ...part("Credentials and chats a restore suspended", suspended, "None."),
     ...(isAdministrator ? part("People", [gives("Invite someone", () => forms.invite())]) : []),
-  ]);
+  ], undefined, called);
   // What could not be read is said, and never shown as nothing.
   if (!waiting || !known || !answers || !entries || !chats || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";
+  return filled;
 }

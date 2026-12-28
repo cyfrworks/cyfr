@@ -629,13 +629,7 @@ mod tests {
             "run.start",
         ];
         let offered = offered(&catalog(), &asked.map(str::to_owned), true);
-        let expected = [
-            "run.start",
-            "note.add",
-            "put_cards",
-            "write_frame_state",
-            "say_aloud",
-        ];
+        let expected = ["run.start", "note.add", "put_cards", "say_aloud"];
         assert_eq!(offered.0, expected);
         let alone = super::offered(&catalog(), &who.tools, false);
         assert!(!alone.0.contains(&"say_aloud".to_owned()));

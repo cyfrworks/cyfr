@@ -423,9 +423,6 @@ impl Surface {
     /// An item of the cards' stream: a card that waits, or what became of
     /// one.
     pub fn card(&mut self, place: Place, card: Card, now: Steady) -> Vec<Act> {
-        if !card.is_shown() {
-            return Vec::new();
-        }
         let (home, id, revision) = (place.home.clone(), card.id, card.revision);
         let is_it = |item: &Item| item.is_of(&home) && item.card().is_some_and(|it| it.id == id);
         if !card.waits() {

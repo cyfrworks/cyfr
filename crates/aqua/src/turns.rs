@@ -12,14 +12,13 @@ use std::sync::atomic::AtomicU64;
 use aqua_core::{
     Board, BrainEnd, BrainRequest, CANVAS_APPLY, CallId, CardEdit, CardLink, CardOf, CardsSpec,
     Decision, Delta, EndReason, Inside, Message, NewMessage, OwnThreadKind, Phase, Picture, Place,
-    Pointed, ScheduleNote, Settlement, StateKey, StepRecord, StopReason, TURN_ENDED, ToolCall,
-    ToolOutcome, Transcript, TurnEnded, TurnEvent, TurnState, step,
+    Pointed, ScheduleNote, Settlement, StepRecord, StopReason, TURN_ENDED, ToolCall, ToolOutcome,
+    Transcript, TurnEnded, TurnEvent, TurnState, step,
 };
 use arca::{AthanorTx, OutboxRecord, RecordKind, ScopedRead, ScopedTx, Value, WriteTx};
-use compendium::Frames;
 use opus::Opus;
 use prima::digest::Digest;
-use prima::json::{self, Document};
+use prima::json;
 use prima::op::Replay;
 use prima::{
     Actor, CardId, Class, Generation, OpName, PersonId, Reason, Refusal, Revision, RunId, ScopeId,
@@ -168,13 +167,6 @@ pub(crate) enum Work {
         line: NewMessage,
     },
     Put(CardsSpec),
-    Write {
-        call: CallId,
-        place: Place,
-        key: StateKey,
-        value: Document,
-        at: Revision,
-    },
 }
 
 impl Work {
@@ -191,19 +183,6 @@ fn work(decision: Decision) -> Option<Work> {
         Decision::CallTool(call) => Work::Tool(call),
         Decision::SayAloud { call, thread, line } => Work::Say { call, thread, line },
         Decision::PutCards(spec) => Work::Put(spec),
-        Decision::WriteFrameState {
-            call,
-            target,
-            key,
-            value,
-            at_revision,
-        } => Work::Write {
-            call,
-            place: target.0,
-            key,
-            value,
-            at: at_revision,
-        },
         Decision::PostMessage(_)
         | Decision::RequestScopeCard(_)
         | Decision::Wait(_)
@@ -337,22 +316,6 @@ fn asked_about(write: &Decision) -> Result<(Digest, Vec<Fact>), Refusal> {
                 facts.extend(Fact::pieces("Shows", &shows(edit)));
             }
             (Aloud::put(thread, &spec.cards)?, facts)
-        }
-        Decision::WriteFrameState {
-            target,
-            key,
-            value,
-            at_revision,
-            ..
-        } => {
-            let Place::Beside(thread) = target.0 else {
-                return Err(NOT_DECIDED);
-            };
-            let key = compendium::StateKey::parse(&key.0)?;
-            let digest = Frames::said(thread, &key, value.value(), *at_revision)?;
-            let mut facts = vec![Fact::written("Page state", key.as_str())];
-            facts.extend(Fact::pieces("Value", &json::write(value.value())));
-            (digest, facts)
         }
         Decision::CallBrain(_)
         | Decision::CallTool(_)
@@ -1075,9 +1038,6 @@ impl Turns<'_, '_, '_> {
             Decision::CallTool(call) => ("call_tool", Some(call.id.0.as_str()), "pending"),
             Decision::SayAloud { call, .. } => ("say_aloud", Some(call.0.as_str()), "pending"),
             Decision::PutCards(spec) => ("put_cards", Some(spec.call.0.as_str()), "pending"),
-            Decision::WriteFrameState { call, .. } => {
-                ("write_frame_state", Some(call.0.as_str()), "pending")
-            }
             Decision::PostMessage(message) => {
                 let by = By::Aqua {
                     person: turn.person,

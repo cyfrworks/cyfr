@@ -77,7 +77,6 @@ pub mod usage {
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             door: ::prima::op::Door::Sync,
-            requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,

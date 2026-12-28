@@ -59,11 +59,13 @@ ok "this tree is release $version"
 # By Docker's own builder, whatever other is in use: it has the image that
 # this one is made on.
 made+=("$name:enterprise")
-docker buildx build --builder default --quiet --load --tag "$name:enterprise" --build-arg "CYFR=$image" \
+docker buildx build --builder default --quiet --load --tag "$name:enterprise" --build-arg "CYFR=$image" --build-arg "VERSION=$version" \
   --build-context hosting=enterprise --file scripts/v2/release/enterprise.Dockerfile . >/dev/null
 # Its lines end the reader's pipe early, so what it says is read whole first.
-told=$(docker run --rm --network none "$name:enterprise" home 2>&1 || true)
+told=$(docker run --rm --network none "$name:enterprise" help 2>&1 || true)
 [[ $told == *'home create --address https://NAME'* ]] || fail "the hosting machine's image does not make homes: $told"
+told=$(docker run --rm --network none "$name:enterprise" version 2>&1 || true)
+[[ $told == "cyfr-hostd $version ("* ]] || fail "the hosting machine's cyfr-hostd is not of $version: $told"
 [ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.licenses"}}' "$name:enterprise")" = 'Apache-2.0 AND FSL-1.1-Apache-2.0' ] ||
   fail "the hosting machine's image is not labelled with both licences"
 ok "the hosting machine's image is made on the home's"

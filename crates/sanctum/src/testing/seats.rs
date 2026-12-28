@@ -1,24 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The rows frames, seats and shares stand on, for a test that hands them
-//! out itself, and what ends a frame, as its owner's commit has it.
+//! The rows people and their seats stand on, for a test that hands them out
+//! itself.
 
 use super::*;
-use crate::frames;
 use crate::rows::{
-    AthanorRow, Audience, PersonRow, SeatRow, SessionRow, ShareRow, SharedThreadRow, Subject,
-    ThreadKind, ThreadState,
+    AthanorRow, PersonRow, SeatRow, SessionRow, SharedThreadRow, ThreadKind, ThreadState,
 };
-
-/// What a commit of its owner's takes away, and frames end with.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FrameEnd {
-    Seat(SharedThreadId, PersonId),
-    Thread(SharedThreadId),
-    Share(ShareId),
-    Person(PersonId),
-}
 
 /// The home knows each of `callers`: they are let in, their athanor is
 /// `athanor_of` them and live, and the session they call in is a row.
@@ -136,51 +125,4 @@ pub async fn closes(sanctum: &Sanctum, thread: SharedThreadId) {
         Ok::<_, Refusal>(())
     });
     written.await.expect("the thread's row is written");
-}
-
-/// `owner` shares their tincture `entry` as `share`, with whoever sits in
-/// `thread` or, where none is named, with everyone.
-pub async fn shares_tincture(
-    sanctum: &Sanctum,
-    share: ShareId,
-    owner: PersonId,
-    entry: EntryRef,
-    thread: Option<SharedThreadId>,
-) {
-    let core = sanctum.core.clone();
-    let written = sanctum.core.store.write(Lane::Normal, move |tx| {
-        let row = ShareRow {
-            id: share,
-            athanor: athanor_of(owner),
-            subject: Subject::Tincture(entry),
-            audience: thread.map_or(Audience::Everyone, Audience::Thread),
-            cap_each: None,
-            cap_all: None,
-            live: true,
-            made_at: tx.now().0,
-        };
-        core.rows_mut(tx).add_share(&row)
-    });
-    written.await.expect("the share is written");
-}
-
-/// Ends the frames that end with `what`, in a commit of its own.
-pub async fn frames_end(sanctum: &Sanctum, what: FrameEnd) {
-    let core = sanctum.core.clone();
-    let ended = sanctum.core.store.write(Lane::Control, move |tx| {
-        let rows = core.rows_mut(tx);
-        match what {
-            FrameEnd::Seat(thread, person) => frames::end_of_seat(&rows, thread, person)?,
-            // Whoever closes a thread takes each seat away.
-            FrameEnd::Thread(thread) => {
-                for seat in rows.seats(thread)? {
-                    frames::end_of_seat(&rows, thread, seat.person)?;
-                }
-            }
-            FrameEnd::Share(share) => frames::end_of_share(&rows, share, |_| Ok(true))?,
-            FrameEnd::Person(person) => frames::end_of_person(&rows, person)?,
-        }
-        Ok::<_, Refusal>(())
-    });
-    ended.await.expect("the frames' rows are written");
 }

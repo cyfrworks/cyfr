@@ -27,7 +27,7 @@ export function entries(ground: Ground): View {
       return { items: entries.entries, next: entries.more ? entries.entries.at(-1)?.entry : undefined };
     },
     ({ entry, description, active, origin }) =>
-      row(entry, [active ?? "no version in use", origin, description].filter(Boolean).join(" · "), isTincture(entry) && button("Open", () => ground.open(entry)), button("Details", () => go({ page: "entries", entry }))),
+      row(entry, [active ?? "no version in use", origin, description].filter(Boolean).join(" · "), button("Details", () => go({ page: "entries", entry }))),
     "Nothing found.",
   );
   let waits: ReturnType<typeof setTimeout> | undefined;
@@ -66,7 +66,7 @@ export function entry(ground: Ground, named: string): View {
     const using = active ? at(entry, active) : undefined;
     const parts = [
       facts({ in_use: active ?? "none", newer: offered, follows, origin }),
-      el("div", { class: "acts" }, isTincture(entry) && button("Open", () => ground.open(entry)), offered !== undefined && page.act("entry.activate", { entry: at(entry, offered) }, read, `Use ${offered}`), page.act("entry.remove", { entry }, () => go({ page: "entries" }))),
+      el("div", { class: "acts" }, offered !== undefined && page.act("entry.activate", { entry: at(entry, offered) }, read, `Use ${offered}`), page.act("entry.remove", { entry }, () => go({ page: "entries" }))),
       part("Versions", ...versions.map(({ version, digest, origin, stored_at }) => row(version, `${origin}, ${when(stored_at)}, ${digest.slice(0, 19)}…`, version !== active && page.act("entry.activate", { entry: at(entry, version) }, read), page.act("entry.publish", { entry: at(entry, version) }, () => page.say("Published."))))),
     ];
     if (described) parts.push(part("What it says of itself", facts(described.manifest)));

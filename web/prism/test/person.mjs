@@ -2,9 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 // What a person does in Prism, in a real browser: signs on the account's
-// pages, answers a card, stores a credential, says something and looks a
-// city up. A proof says which home it does them at by the address of that
-// home's kernel document.
+// pages, answers a card, stores a credential, and sends a message. The
+// kernel document's address identifies the home in each proof.
 
 import assert from "node:assert/strict";
 
@@ -12,7 +11,6 @@ import { click, says } from "./browser.mjs";
 
 export const ACCOUNT = /\/account\/sign/;
 export const APP = /\/_app\//;
-export const TINCTURE = /\/_t\//;
 export const CARD = "dialog.system[open] h2";
 export const FORM = "dialog.form[open] h2";
 export const GUARD_MS = 400;
@@ -60,20 +58,13 @@ export function say(text) {
   document.querySelector("button.send").click();
 }
 
-/** In the tincture: looks `city` up. */
-export function lookUp(city) {
-  document.getElementById("weather-card").classList.add("hidden");
-  document.getElementById("city-input").value = city;
-  document.getElementById("search-btn").click();
-}
-
 /** What is done in `page` at the home whose kernel document's address matches `kernel`. */
 export function person(page, kernel) {
   /** Signs on the account's page, and waits to be back at the home's kernel document. */
   async function sign() {
     await page.waitFor(ACCOUNT, "the account's sign page", () => document.getElementById("sign") !== null);
     await page.call(ACCOUNT, () => document.getElementById("sign").click());
-    await page.waitFor(kernel, "the application, back from signing", () => location.pathname === "/" && document.querySelector("iframe.app") !== null);
+    await page.waitFor(kernel, "the application, back from signing", () => location.pathname === "/" && document.querySelector("iframe[src^='/_app/']") !== null);
   }
 
   /**

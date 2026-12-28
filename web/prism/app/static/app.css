@@ -25,17 +25,7 @@ body {
 .rail { grid-area: 1 / 1 / 2 / 3; display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .notes { grid-area: 1 / 2; justify-self: end; align-self: center; padding: 0 12px; pointer-events: none; }
 .threads { grid-area: threads; display: flex; flex-direction: column; gap: 2px; padding: 12px 8px; overflow: auto; border-right: 1px solid var(--line); background: var(--ground); }
-.stage { grid-area: stage; position: relative; overflow: hidden; }
-.page { position: absolute; overflow: auto; padding: 16px; outline: none; }
-.pane { position: absolute; inset: 0; pointer-events: none; }
-.app { position: absolute; display: flex; flex-direction: column; pointer-events: auto; background: var(--raised); box-shadow: 0 0 0 1px var(--line); }
-.app header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 8px; touch-action: none; }
-.app header strong { flex: 1 1 6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.app .trouble { padding: 0 12px; }
-.slot { flex: 1; min-height: 0; }
-.corner { height: 10px; margin-left: auto; width: 100%; cursor: nwse-resize; touch-action: none; }
-.shelf { display: flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
-.shelf button { border-style: dashed; }
+.page { grid-area: stage; overflow: auto; padding: 16px; outline: none; }
 .drawer { display: none; }
 
 /* ── what everything is made of ──────────────────────────── */
@@ -89,8 +79,8 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .tabs button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .pointing { margin: 0 0 6px; padding: 4px 10px; border: 1px solid var(--accent); border-radius: 8px; background: var(--raised); }
 .pointing button { padding: 0 8px; }
-.thread > header, .canvas > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
-.thread > header h1, .canvas > header h1 { flex: 1; overflow-wrap: anywhere; }
+.thread > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.thread > header h1 { flex: 1; overflow-wrap: anywhere; }
 .manage { flex-basis: 100%; }
 .manage[open] { padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; }
 .said { flex: 1; min-height: 0; margin: 0; padding: 0; overflow: auto; list-style: none; display: flex; flex-direction: column; gap: 8px; }
@@ -116,7 +106,6 @@ figure { margin: 8px 0 0; }
 .composer textarea { flex: 1; min-width: 0; resize: none; }
 .tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .tools button { padding: 4px 10px; font-size: 0.9em; }
-.canvas { display: flex; flex-direction: column; height: 100%; }
 
 /* ── the other pages ─────────────────────────────────────── */
 .sheet { max-width: 60rem; }
@@ -254,9 +243,6 @@ figure { margin: 8px 0 0; }
   body { grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); grid-template-areas: "notes" "drawer" "stage" "rail"; }
   .rail { grid-area: rail; gap: 2px; border-bottom: 0; border-top: 1px solid var(--line); padding: 6px; }
   .rail > button { flex: 1 1 auto; padding: 8px 2px; font-size: 0.87em; }
-  /* One thing at a time fills a hand's screen: there is nowhere else to put it. */
-  .app .icon:is(.left, .right, .window, .full) { display: none; }
-  .shelf { flex-basis: 100%; }
   .notes { grid-area: notes; justify-self: stretch; }
   .drawer { grid-area: drawer; display: block; justify-self: start; margin: 8px 12px 0; }
   .threads { grid-area: stage; z-index: 40; width: min(20rem, 88%); display: none; }

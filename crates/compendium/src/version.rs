@@ -15,7 +15,13 @@ use serde::{Deserialize, Serialize};
 use crate::bundle::{self, Bounds, Files};
 use crate::component;
 use crate::manifest::{MANIFEST, Manifest, is_page_path};
-use crate::tincture::rules::content_type;
+
+/// The kinds of file a tincture's version holds, by their extensions. A
+/// manifest adds nothing to them.
+const PAGE_FILES: [&str; 14] = [
+    "css", "gif", "html", "ico", "jpeg", "jpg", "js", "json", "mjs", "png", "svg", "webp", "woff",
+    "woff2",
+];
 
 /// The most a tincture's files come to.
 pub(crate) const TINCTURE_BOUNDS: Bounds = Bounds {
@@ -64,7 +70,7 @@ impl Version {
                 (component, Some(wit), Some(functions))
             }
             (EntryKind::Tincture, Content::Tincture(files)) => {
-                let files = served(files);
+                let files = page_files(files);
                 TINCTURE_BOUNDS.hold(&files)?;
                 let page = manifest.page.as_ref().map(|page| page.entry.as_str());
                 if !page.is_some_and(|page| files.contains_key(page)) {
@@ -85,13 +91,18 @@ impl Version {
     }
 }
 
-/// Those of `files` a frame may be served: its manifest is none of them.
-pub(crate) fn served(files: Files) -> Files {
-    let is_served =
-        |path: &str| path != MANIFEST && is_page_path(path) && content_type(path).is_some();
+/// Whether the file at `path` is one of a tincture's.
+pub(crate) fn is_page_file(path: &str) -> bool {
+    let extension = path.rsplit_once('.').map(|(_, extension)| extension);
+    is_page_path(path) && extension.is_some_and(|it| PAGE_FILES.contains(&it))
+}
+
+/// Those of `files` a tincture's version holds: its manifest is none of
+/// them.
+pub(crate) fn page_files(files: Files) -> Files {
     files
         .into_iter()
-        .filter(|(path, _)| is_served(path))
+        .filter(|(path, _)| path != MANIFEST && is_page_file(path))
         .collect()
 }
 
@@ -241,7 +252,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_tincture_holds_what_a_frame_is_served_and_nothing_else() {
+    fn a_tincture_holds_the_files_of_its_page_and_nothing_else() {
         let entry = EntryRef::parse("t:local.a:1.0.0").unwrap();
         let text = br#"{"name":"a","publisher":"local","version":"1.0.0","tincture":{"entry":"index.html"}}"#;
         let manifest = Manifest::read(&entry, text).unwrap();

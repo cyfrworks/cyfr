@@ -391,19 +391,6 @@ fn of_operations() -> Vec<Planted> {
             "door: http needs the external plane: nothing else comes by a door",
         ),
         (
-            "requestable and kernel_only",
-            vec![kernels(), op("requestable", json!(true))],
-            "requestable and kernel_only contradict: a frame may not ask for what frames may not do",
-        ),
-        (
-            "requestable by a chat",
-            vec![
-                op("caller", json!("channel")),
-                op("requestable", json!(true)),
-            ],
-            "requestable needs a caller that may be a person, who approves it",
-        ),
-        (
             "a shared thread under the caller's own scope",
             vec![
                 op("scope", json!("athanor")),
@@ -441,23 +428,6 @@ fn of_operations() -> Vec<Planted> {
             "one in a case",
             vec![op("scope", json!("athanor")), title(case(&shared_thread()))],
             UNSEATED,
-        ),
-        (
-            "requestable by nobody",
-            vec![
-                op("caller", json!("anonymous")),
-                op("requestable", json!(true)),
-            ],
-            "requestable needs a caller that may be a person, who approves it",
-        ),
-        (
-            "requestable on the turn plane",
-            vec![
-                op("planes", json!(["turn"])),
-                op("turn_approval", json!("none")),
-                op("requestable", json!(true)),
-            ],
-            "requestable needs the external plane: it is done as the person who approved it",
         ),
         (
             "a sealed secret from any caller",
@@ -504,7 +474,7 @@ fn of_operations() -> Vec<Planted> {
             "an operation that takes a sealed secret needs caller: person",
         ),
         (
-            "a sealed secret a frame may send",
+            "a sealed secret the application may send",
             vec![title(sealed())],
             "an operation that takes a sealed secret needs kernel_only: true",
         ),
@@ -1492,7 +1462,7 @@ fn the_kernel_alone_reads_the_cards() {
 /// What may be: each is a pair the tables could be thought to refuse.
 #[test]
 fn what_does_not_contradict_itself_is_not_refused() {
-    // A chat may deny a card that no frame may answer.
+    // A chat may deny a card that the application may not answer.
     let settles = vec![
         op("kernel_only", json!(true)),
         op("reduces_authority", json!("by_card")),
@@ -1525,7 +1495,6 @@ fn what_does_not_contradict_itself_is_not_refused() {
         op("recorded", json!(false)),
     ];
     let signed_for = vec![op("fresh", json!("credential_sharing"))];
-    let asked_for = vec![op("requestable", json!(true))];
     // The schema has no word for what its reader holds a text to.
     let by_hand = json!([
         { "why": "a title of one sign", "args": { "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798", "title": "!" }, "expect": "refused" },
@@ -1579,7 +1548,6 @@ fn what_does_not_contradict_itself_is_not_refused() {
         called_one,
         answers_no,
         own_thread,
-        asked_for,
         vec![op("cases", by_hand)],
     ] {
         let said = format!("{changes:?}");
@@ -1834,12 +1802,11 @@ fn a_field_has_one_of_its_own_words() {
         (OP, "reduces_authority", json!("yes")),
         (OP, "recorded", json!("true")),
         (OP, "kernel_only", json!("no")),
-        (OP, "requestable", json!(1)),
         (STREAM, "lane", json!("fast")),
         (STREAM, "kind", json!("table")),
         (STREAM, "replay_window", json!({ "items": 10_001 })),
         (STREAM, "replay_window", json!({ "days": 1 })),
-        (STREAM, "caller", json!("frame")),
+        (STREAM, "caller", json!("application")),
         (STREAM, "scope", json!("thread:own")),
     ] {
         let refused = problems(planted(vec![(format!("{at}/{member}"), word.clone())]));
@@ -2233,7 +2200,6 @@ operations:
     scope: athanor
     fresh: credential_sharing
     kernel_only: true
-    requestable: false
     replay: keyed
     reduces_authority: false
     recorded: true
@@ -2303,7 +2269,7 @@ $defs:
     let list = &families[0].operations[1];
     // What is left out is what the document says it is.
     assert_eq!(list.name, "share.list");
-    assert!(!list.requestable && list.recorded && list.fresh.is_none());
+    assert!(list.recorded && list.fresh.is_none());
     assert_eq!(list.reduces_authority, "false");
 }
 

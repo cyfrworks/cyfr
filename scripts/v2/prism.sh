@@ -6,9 +6,7 @@
 #
 # Its packages are installed from its lockfile when they are not the
 # lockfile's, and then its types are checked, each part's tests run, and the
-# build and the tests of the three rings together. It is one check, whichever
-# part changed: a part is held to the others by the last of them, and all of
-# it takes seconds.
+# build and the tests of the kernel and application together.
 #
 # Exit 0 when all passed, the first failure's status otherwise.
 set -euo pipefail

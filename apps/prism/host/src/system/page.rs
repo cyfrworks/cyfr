@@ -16,7 +16,6 @@ use prima::teller::CredentialKind;
 use prima::{EntryId, PersonId, Secret, SharedThreadId};
 use serde::Serialize;
 
-use super::card::Verdict;
 use crate::sync::State;
 use crate::teller::{Client, Typed};
 use crate::wire::{Fields, Unfit, case, is_nothing, text};
@@ -192,9 +191,35 @@ pub enum Audience {
     Everyone,
 }
 
+/// What a person says of a device that waits to be let in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceVerdict {
+    Approve,
+    Deny,
+}
+
+impl DeviceVerdict {
+    /// What the home catalog calls this decision.
+    pub fn catalog_verdict(&self) -> &'static str {
+        match self {
+            Self::Approve => "admit",
+            Self::Deny => "refuse",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "approve" => Some(Self::Approve),
+            "deny" => Some(Self::Deny),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SecurityAct {
-    SettleDevice { id: String, verdict: Verdict },
+    SettleDevice { id: String, verdict: DeviceVerdict },
     Readmit { id: String },
     Forget { id: String },
     Broaden { id: String },
@@ -521,7 +546,7 @@ fn security_act(
     Some(match act {
         "settle_device" => SecurityAct::SettleDevice {
             id: id(devices, &["verdict"])?,
-            verdict: Verdict::parse(held.get("verdict")?.as_text()?)?,
+            verdict: DeviceVerdict::parse(held.get("verdict")?.as_text()?)?,
         },
         "readmit" => SecurityAct::Readmit {
             id: id(devices, &[])?,

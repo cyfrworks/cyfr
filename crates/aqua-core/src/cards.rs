@@ -21,7 +21,7 @@ pub const MAX_CHOICES: usize = 8;
 pub const MAX_CHOICE_CHARS: usize = 100;
 /// The most cards one comes after.
 pub const MAX_AFTER: usize = 16;
-/// The most bytes of what a page keeps on a card, as they are written.
+/// The most bytes of a card's `params`, as they are written.
 pub const MAX_PARAMS_BYTES: usize = 4_096;
 
 /// How a card was left by whoever writes it.
@@ -192,7 +192,7 @@ pub fn is_text(text: &str) -> bool {
     text.chars().count() <= MAX_TEXT_CHARS
 }
 
-/// Reads what a page keeps on a card: any JSON but null, of no more than
+/// Reads a card's `params`: any JSON but null, of no more than
 /// `MAX_PARAMS_BYTES`.
 pub fn params(text: &str) -> Option<Document> {
     let read = Document::parse(text).ok()?;

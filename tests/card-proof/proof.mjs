@@ -9,7 +9,6 @@ import { referenceOf } from "../browser/device.mjs";
 import { channels, pair } from "../chat-proof/bridges.mjs";
 import { asChannel, authority, confirmed, destination, home, login, pass, proof, refused, settle, token, until, work } from "../teller-proof/home.mjs";
 import { fetchSize, install, sizes, start } from "../teller-proof/registry.mjs";
-import { checkFrame } from "./frame.mjs";
 
 const state = work + "/prior.json";
 const expected = (name, surface) => authority.settlements
@@ -27,7 +26,6 @@ async function accountHead({ account }) {
 async function before(ctx) {
   const { alice, sync, cards, hosts } = ctx;
   const bob = await login("bob");
-  await checkFrame(alice);
   await install(ctx, "probe", "question_probe");
   const value = token();
   let effects = 0;

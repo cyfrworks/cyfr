@@ -37,7 +37,7 @@ const AS_SHIPPED: &str = "You are Aqua, the assistant of one person. You answer 
 
 /// What a person's Aqua may use before they said otherwise: every operation
 /// that what ships tells it of.
-const OF_THE_SOUL: [&str; 35] = [
+const OF_THE_SOUL: [&str; 34] = [
     "run.start",
     "run.list",
     "run.get",
@@ -70,7 +70,6 @@ const OF_THE_SOUL: [&str; 35] = [
     "card.list",
     "canvas.read",
     "canvas.apply",
-    "layout.put",
     "thread.list",
     "crew.list",
 ];

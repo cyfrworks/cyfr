@@ -7,9 +7,9 @@
 //! Each of the first is asked twice by the home's own page: for what to
 //! sign, and then with what was signed. An account signs in by its key
 //! alone, sets the home up by the home's one token beside it, or comes in
-//! by an invitation's code beside it. A device's browser brings a ticket
-//! its device was issued. Sanctum decides every one of them, and whoever is
-//! let in is kept by a cookie no script reads.
+//! by an invitation's code beside it. To open a browser session, a device
+//! unlocks it at the home and hands the browser one ticket to redeem.
+//! Sanctum decides each admission, and a cookie no script reads holds the session.
 
 use hyper::Request;
 use hyper::body::Incoming;
@@ -140,8 +140,8 @@ fn ticket_of(form: &[u8]) -> Option<Secret<String>> {
     ticket.map(|ticket| Secret::new(ticket.to_owned()))
 }
 
-/// Begins the session a device unlocked, for its browser, which posts the
-/// ticket the device was issued from the home's own page at `origin`.
+/// Redeems the device's one-use ticket from the home's browser page at
+/// `origin` and sets the session cookie.
 pub(crate) async fn unlock(
     home: &Home,
     arrived: Arrived,

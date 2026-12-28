@@ -14,7 +14,6 @@ operations:
     caller: person
     scope: athanor
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
@@ -50,7 +49,6 @@ operations:
     caller: person
     scope: athanor
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
@@ -123,7 +121,6 @@ operations:
     caller: person
     scope: athanor
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: false
     recorded: true
@@ -177,7 +174,6 @@ operations:
     caller: person
     scope: athanor
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: false
     recorded: true
@@ -220,7 +216,6 @@ operations:
     caller: person
     scope: athanor
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: false
     recorded: true
@@ -263,7 +258,6 @@ operations:
     caller: person
     scope: shared
     kernel_only: false
-    requestable: false
     replay: keyed
     reduces_authority: false
     recorded: true
@@ -309,7 +303,6 @@ operations:
     caller: person
     scope: shared
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
@@ -343,7 +336,6 @@ operations:
     caller: person
     scope: shared
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: false
     recorded: true
@@ -382,7 +374,6 @@ operations:
     caller: person
     scope: shared
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: true
     recorded: true
@@ -408,7 +399,6 @@ operations:
     caller: person
     scope: shared
     kernel_only: false
-    requestable: false
     replay: safe
     reduces_authority: true
     recorded: true

@@ -437,7 +437,6 @@ impl Writer<'_> {
                      scope: ::prima::op::ScopeClass::{scope},\n\
                      kernel_only: {kernel_only},\n\
                      door: ::prima::op::Door::{door},\n\
-                     requestable: {requestable},\n\
                      fresh: {fresh},\n\
                      replay: ::prima::op::Replay::{replay},\n\
                      reduces_authority: ::prima::op::Reduces::{reduces},\n\
@@ -461,7 +460,6 @@ impl Writer<'_> {
             scope = pascal(&op.scope),
             kernel_only = op.kernel_only,
             door = pascal(&op.door),
-            requestable = op.requestable,
             replay = pascal(&op.replay),
             recorded = op.recorded,
             summary = op.summary,

@@ -44,7 +44,9 @@ void boot({
     return fragment;
   },
   // The browser sends this page's own `Origin` with it, which is what the home's doors are held by. No script reads the cookie they set.
-  post: (path, type, body, headers) => fetch(path, { method: "POST", credentials: "same-origin", headers: { "content-type": type, ...headers }, body }).catch(() => undefined),
+  post: (path, body, { headers, signal = null } = {}) => fetch(path, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json", ...headers }, body, signal }).catch(() => undefined),
+  // What a screen held in a hand keeps of pictures and models is less.
+  room: (innerWidth < 720 ? 64 : 256) * 1024 * 1024,
   query() {
     const query = new URLSearchParams(location.search);
     history.replaceState(null, "", "/");
@@ -53,14 +55,6 @@ void boot({
   page: location.pathname,
   arrived() {
     if (location.pathname !== "/") history.replaceState(null, "", "/");
-  },
-  looks(hears) {
-    const dark = matchMedia("(prefers-color-scheme: dark)");
-    // The browser lays this page out within what the screen leaves whole, and every frame is in it.
-    const safe_areas = { top: 0, right: 0, bottom: 0, left: 0 };
-    const say = () => hears({ mode: dark.matches ? "dark" : "light", accent: dark.matches ? "#8db3ff" : "#1f5fd1", locale: navigator.language, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone, safe_areas });
-    dark.addEventListener("change", say);
-    say();
   },
   guard,
   copy: (text) => navigator.clipboard.writeText(text),

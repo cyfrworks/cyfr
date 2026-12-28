@@ -46,12 +46,13 @@ const WIRES: [&str; 3] = ["crates/prima/", "tests/fixtures/", "wit/"];
 /// proofs stand on, a home's two programs as they are deployed, the slice
 /// through them all, and the proofs of the hosting daemon with real homes and
 /// of an update: whether it reads the wires, and its own files.
-const SUITES: [(&str, bool, &[&str]); 25] = [
+const SUITES: [(&str, bool, &[&str]); 24] = [
     ("prism-kernel", true, &["web/prism/kernel/"]),
     (
         "prism-rings",
         false,
         &[
+            "web/prism/app/",
             "web/prism/kernel/src/",
             "web/prism/kernel/static/",
             "web/prism/kernel/test/",
@@ -59,7 +60,6 @@ const SUITES: [(&str, bool, &[&str]); 25] = [
         ],
     ),
     ("prism-app", false, &["web/prism/app/"]),
-    ("prism-sdk", false, &["web/prism/sdk/"]),
     // The native client, of a workspace apart. Its host is built of Prima and
     // reads the vectors; the rest is what its own table is written from, and
     // what its workspace is held to the home's in.
@@ -189,7 +189,6 @@ const SUITES: [(&str, bool, &[&str]); 25] = [
             "crates/sanctum/src/deck",
             "crates/sanctum/src/restore.rs",
             "crates/sanctum/src/standings.rs",
-            "crates/emissary/src/router.rs",
             "crates/emissary/src/chat/",
             "crates/bridges/telegram/",
             "contracts/catalog/",
@@ -453,7 +452,7 @@ const ALLOWED: &str = "web/prism/kernel/src/gen/";
 
 const PRISM: &str = "web/prism/";
 /// The suites of Prism's parts there, which one job runs.
-const PRISM_PARTS: [&str; 4] = ["prism-kernel", "prism-rings", "prism-app", "prism-sdk"];
+const PRISM_PARTS: [&str; 3] = ["prism-kernel", "prism-rings", "prism-app"];
 
 #[derive(Debug, Default)]
 pub struct Affected {
@@ -660,7 +659,6 @@ mod tests {
             ("tests/teller-proof/proof.mjs", "teller"),
             ("tests/shared-thread-proof/run.sh", "shared-thread"),
             ("tests/chat-proof/proof.mjs", "chat"),
-            ("tests/card-proof/frame.mjs", "card"),
             (
                 "tests/teller-proof/cell.sh",
                 "card chat shared-thread teller",
@@ -747,7 +745,7 @@ mod tests {
             ("contracts/generated/conformance/message.json", ""),
             ("crates/primary/src/lib.rs", ""),
             (
-                "web/prism/kernel/src/frames.ts",
+                "web/prism/kernel/src/shell.ts",
                 "homes prism-kernel prism-rings update",
             ),
             (
@@ -975,14 +973,14 @@ mod tests {
             ("tests/builder-image/stack.py", "builder"),
             ("tests/locus-backends-image/e2e.py", "backends"),
             ("tests/locus-runtime-image/stack.py", "locus"),
-            ("web/prism/app/src/gen/thread.ts", "prism-app"),
+            ("web/prism/app/src/gen/thread.ts", "prism-app prism-rings"),
             (
                 "web/prism/package.json",
-                "prism-app prism-kernel prism-rings prism-sdk",
+                "prism-app prism-kernel prism-rings",
             ),
             (
                 "web/prism/test/rings.test.ts",
-                "prism-app prism-kernel prism-rings prism-sdk",
+                "prism-app prism-kernel prism-rings",
             ),
         ] {
             assert_eq!(of(&[path])[2], suites, "{path}");
@@ -990,8 +988,8 @@ mod tests {
         // What a contract is, and which are the fortress lane's, is not told
         // by a path alone (tests/lane.rs).
         assert_eq!(with(&["contracts/vectors/x.json"], true)[2], WIRED);
-        let two = of(&["web/prism/sdk/x.ts", "web/prism/app/x.ts"]);
-        assert_eq!(two[2], "prism-app prism-sdk");
+        let two = of(&["web/prism/kernel/src/main.ts", "web/prism/app/x.ts"]);
+        assert_eq!(two[2], "homes prism-app prism-kernel prism-rings update");
     }
 
     /// Each suite of Prism's is of the native client or of one of the parts,

@@ -14,11 +14,10 @@ publish.workspace = true
 workspace = true
 
 [features]
-testkit = ["compendium/testkit", "opus/testkit", "prima/testkit", "sanctum/testkit"]
+testkit = ["opus/testkit", "prima/testkit", "sanctum/testkit"]
 
 [dependencies]
 arca.workspace = true
-compendium.workspace = true
 getrandom.workspace = true
 hyper = { workspace = true, features = ["server"] }
 opus.workspace = true

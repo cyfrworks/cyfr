@@ -2,9 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 // The application in this machine's Chrome, against the stub home: every
-// page on a desk and in a hand, a thread with its Markdown and its cards,
-// what the kernel does for it by a click, tinctures arranged around it, and
-// all of it found again after a reload and gone after signing out.
+// page on a desk and in a hand, a thread with its Markdown, cards and
+// declarative canvas, and the files the kernel reads for it.
 //
 //   node build.mjs && node test/app.mjs
 
@@ -17,15 +16,15 @@ import { fileURLToPath } from "node:url";
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { FILES, ME } from "../kernel/test/stub-roster.ts";
 import { browser, click, proof, until } from "./browser.mjs";
-import { APP, GUARD_MS, TINCTURE, person, say } from "./person.mjs";
+import { APP, GUARD_MS, person, say } from "./person.mjs";
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
+const FIXTURES = at("../../../tests/fixtures/canvas_assets");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let passed = 0;
 const step = (what) => console.log(`ok  ${++passed}  ${what}`);
 
-const heading = () => document.querySelector(".page h1")?.textContent;
 const isHeading = (text) => document.querySelector(".page h1")?.textContent === text;
 /** What of the page is wider than the screen that shows it. */
 const wide = () => [document.documentElement, ...document.querySelectorAll(".page, .threads, .rail")].filter((made) => made.checkVisibility() && made.scrollWidth > made.clientWidth + 1).map((made) => made.className || made.tagName);
@@ -37,10 +36,10 @@ const unnamed = () =>
 const SECTIONS = ["Credentials", "Shares", "Chats", "Devices", "Your Aqua", "Tool servers", "Registries", "Usage", "People", "This CYFR"];
 
 await proof(async (keep) => {
-  const home = keep(await stubHome({ dist: at("../dist"), tincture: at("../../../seed/entries/local/t/weather-lookup/0.5.0") }));
+  const home = keep(await stubHome({ dist: at("../dist") }));
   const saved = await mkdtemp(join(tmpdir(), "prism-saved-"));
   keep({ close: () => rm(saved, { recursive: true, force: true }) });
-  const page = keep(await browser());
+  const page = keep(await browser({ flags: ["--enable-unsafe-swiftshader"] }));
   await page.devtools("Page.setDownloadBehavior", { behavior: "allow", downloadPath: saved });
   const { sign, answer } = person(page, KERNEL);
   const enter = async () => {
@@ -146,54 +145,67 @@ await proof(async (keep) => {
   assert.match(await page.call(APP, () => document.querySelector(".file img").src), /^blob:null\//);
   step("a picture of the person's own is shown from its bytes, at an address of the page's own");
 
-  // ── what stands around it ──────────────────────────────────
-  await press("Threads", ".rail button");
-  await press("Open Weather Lookup");
-  const placed = () => {
-    const { hidden, style } = document.querySelector("iframe.tincture") ?? { hidden: true };
-    return hidden ? null : [style.left, style.width].map(Number.parseFloat);
+  // ── the canvas, in the thread itself ────────────────────
+  const { files } = JSON.parse(await readFile(join(FIXTURES, "index.json"), "utf8"));
+  const assets = await Promise.all(["orange.png", "textured.glb"].map(async (file) => {
+    const { asset } = files.find((entry) => entry.file === file);
+    assert.equal(home.storeAsset(await readFile(join(FIXTURES, file))), asset.blob);
+    return asset;
+  }));
+  const node = (node, is, placement) => ({
+    node, is, order: 0, made: 1, changed: 1, by: { person: ME, through: "aqua" }, ...placement,
+  });
+  home.canvas = {
+    revision: 1,
+    nodes: [
+      node("note", { markdown: { text: "**Canvas from the home**" } }, { rect: { x: 24, y: 24, w: 280, h: 100 } }),
+      node("photo", { image: { asset: "orange", says: "Orange sample" } }, { rect: { x: 24, y: 132, w: 120, h: 80 } }),
+      node("scene", { scene: { sky: "#203045" } }, { rect: { x: 24, y: 230, w: 290, h: 200 } }),
+      node("model", { model: { asset: "textured" } }, { inside: "scene", name: "GlTF plate" }),
+    ],
+    assets,
   };
-  await page.waitFor(KERNEL, "the tincture placed", placed);
-  const [left] = await page.call(KERNEL, placed);
-  await page.call(APP, () => document.querySelector('[aria-label="To the left"]').click());
-  await page.waitFor(KERNEL, "the tincture on the left", (was) => Number.parseFloat(document.querySelector("iframe.tincture").style.left) < was, left);
-  // The kernel's page is loaded anew, as a person reloads it: the thread, the tincture and where it stood are the home's.
   await page.goto(`${home.origin}/`);
-  await page.waitFor(APP, "the thread as it was", () => document.querySelectorAll(".said > li").length === 5);
-  await page.waitFor(TINCTURE, "the tincture's page", () => typeof cyfr?.invoke === "function");
-  await until("the tincture where it stood", async () => (await page.call(KERNEL, placed))?.[0] < left);
-  step("a tincture stands beside the page where it was put; reloaded, the thread, its history and the tincture are there again");
+  await page.waitFor(APP, "the thread's history", () => document.querySelectorAll(".said > li").length === 5);
+  await page.waitFor(APP, "the declarative canvas node", () => document.querySelector(".cv-markdown strong")?.textContent === "Canvas from the home");
+  await page.waitFor(APP, "PNG pixels on the board", () => {
+    const board = document.querySelector("canvas.cv-ink");
+    if (!board?.width || !board.height) return false;
+    const { data } = board.getContext("2d").getImageData(0, 0, board.width, board.height);
+    for (let at = 0; at < data.length; at += 4) {
+      if (data[at] === 0xd9 && data[at + 1] === 0x77 && data[at + 2] === 0x57 && data[at + 3] === 255) return true;
+    }
+    return false;
+  });
+  step("the thread restores its history and draws its declarative Canvas, including the PNG fetched through HostBridge");
 
-  const put = (label) => page.call(APP, (label) => document.querySelector(`[aria-label="${label}"]`).click(), label);
-  await put("Out of sight");
-  await page.waitFor(KERNEL, "the frame out of sight", () => document.querySelector("iframe.tincture").hidden);
-  await press("Weather Lookup", ".shelf button");
-  await page.waitFor(KERNEL, "the frame back", () => !document.querySelector("iframe.tincture").hidden);
-  await press("Close", ".pane button");
-  await page.waitFor(KERNEL, "no frame", () => document.querySelector("iframe.tincture") === null);
-  await press("Canvas");
-  await page.waitFor(APP, "why there is no canvas", () => document.querySelector(".canvas .trouble").textContent === "This CYFR draws no thread yet.");
-  await press("Messages");
-  assert.equal(await page.call(APP, heading), "Today");
-  step("a tincture is put out of sight, brought back and closed; a thread's canvas is asked of the home, whose refusal is said in its place");
+  await page.waitFor(APP, "the GLB model drawn in its 3D scene", () => {
+    const poster = document.querySelector("canvas.cv-poster");
+    if (!poster?.width || !poster.height) return false;
+    const context = poster.getContext("2d");
+    const sky = context.getImageData(4, 4, 1, 1).data;
+    const middle = context.getImageData(poster.width / 2, poster.height / 2, 1, 1).data;
+    return sky[3] === 255 && middle[3] === 255 && middle.some((channel, at) => channel !== sky[at]);
+  });
+  const portReads = () => performance.getEntriesByType("resource").filter(({ name }) => new URL(name).pathname === "/api/v2/call/canvas.asset").length;
+  assert.ok((await page.call(KERNEL, portReads)) >= assets.length, "the kernel broker fetched the picture and model");
+  assert.equal(await page.call(APP, portReads), 0, "the application itself made no asset request over HTTP");
+  assert.equal(await page.call(KERNEL, () => document.querySelectorAll("iframe").length), 1);
+  step("the model is drawn in the sandboxed application from the kernel's fetched GLB bytes");
 
-  // How the screen looks is the browser's to say, whatever the home does: a canvas has it as it opens, and as it turns.
-  const turns = (value) => page.devtools("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
-  await turns("light");
-  home.canvas = { person: { name: "Ada" } };
-  await press("Open Weather Lookup");
-  for (const [mode, accent] of [["light", "#1f5fd1"], ["dark", "#8db3ff"]]) {
-    await turns(mode);
-    await page.waitFor(TINCTURE, `a canvas told it is ${mode}`, (mode) => cyfr.canvas?.appearance?.mode === mode, mode);
-    const { person, appearance } = await page.call(TINCTURE, () => JSON.parse(JSON.stringify(cyfr.canvas)));
-    const { language, timeZone } = await page.call(KERNEL, () => ({ language: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
-    assert.deepEqual([person, appearance], [{ name: "Ada" }, { mode, accent, locale: language, time_zone: timeZone, safe_areas: { top: 0, right: 0, bottom: 0, left: 0 } }]);
-  }
-  await page.devtools("Emulation.setEmulatedMedia", { features: [] });
-  home.canvas = undefined;
-  await press("Close", ".pane button");
-  await page.waitFor(KERNEL, "no canvas", () => document.querySelector("iframe.tincture") === null);
-  step("a canvas is told how this screen looks as it opens, and again as the screen turns dark");
+  await home.reload();
+  await page.waitFor(APP, "the canvas is read-only during home loss", () => document.querySelector(".cv-readonly .cv-standing")?.textContent === "Out of reach. What you see is as it was.");
+  await page.waitFor(APP, "the canvas is live after reconnecting", () => document.querySelector(".cv:not(.cv-readonly) .cv-standing")?.textContent === "");
+  assert.deepEqual(home.heard.map((text) => JSON.parse(text)).filter(({ op, stream, t }) => t === "frame" || /^(frame|layout)\./.test(op ?? stream ?? "")), []);
+  step("the same canvas becomes read-only while the socket is down and becomes live again after reconnecting");
+
+  await page.resize(360, 740);
+  await press("On the canvas", ".tabs button");
+  await page.waitFor(APP, "the thread's canvas in a hand", () => document.querySelector(".cv-markdown strong")?.checkVisibility());
+  await press("Messages", ".tabs button");
+  await page.waitFor(APP, "the thread's messages in a hand", () => document.querySelector(".talk textarea")?.checkVisibility());
+  await page.resize(1280, 860);
+  step("the thread's canvas and messages are both reachable in a hand");
 
   await page.call(KERNEL, click, "button", "Security");
   await page.waitFor(KERNEL, "the kernel's own page", () => document.querySelector("dialog.form[open] h2")?.textContent === "Security");

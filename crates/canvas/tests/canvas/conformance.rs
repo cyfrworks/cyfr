@@ -272,7 +272,7 @@ fn the_family_keeps_to_its_ceiling_and_a_turn_reads_and_draws_and_no_more() {
     };
     for decl in &operations {
         let name = decl.name.to_string();
-        assert!(!decl.kernel_only && !decl.requestable, "{name}");
+        assert!(!decl.kernel_only, "{name}");
         assert!(decl.fresh.is_none(), "{name}");
         assert_eq!(decl.caller, CallerClass::Person, "{name}");
         for standing in StandingKind::ALL {

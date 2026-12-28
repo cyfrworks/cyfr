@@ -10,7 +10,7 @@ use prima::Ingress;
 use sanctum::testing::{SESSION_MS, deny};
 use serde_json::{Value, json};
 
-use crate::support::{BUILT, Heard, House, Kernel, ORIGIN, THREAD, WITHIN};
+use crate::support::{BUILT, Heard, House, Kernel, ORIGIN, THREAD, WITHIN, of_asset, piece};
 
 fn reads(id: u64, credit: u32) -> Value {
     json!({
@@ -95,10 +95,9 @@ async fn every_ready_names_the_homes_catalog_and_its_release() {
 async fn what_https_door_alone_takes_is_refused_on_a_socket_and_never_dispatched() {
     let house = House::new();
     let cookie = house.alice().await;
-    let args = json!({ "thread": THREAD });
     let mut kernel = Kernel::ready(&house, &cookie).await;
     let before = sanctum::testing::decided(&house.sanctum).await.len();
-    let ret = kernel.calls(1, "thread.piece", args.clone()).await;
+    let ret = kernel.calls(1, "canvas.asset", of_asset()).await;
     assert_eq!(ret.get("ok"), None);
     let refusal = &ret["refusal"];
     assert_eq!(refusal["class"], "not_found");
@@ -109,12 +108,11 @@ async fn what_https_door_alone_takes_is_refused_on_a_socket_and_never_dispatched
         before
     );
     // Nothing is wrong with the socket, which takes every other call.
-    let ret = kernel.calls(2, "thread.stop", args.clone()).await;
-    assert_eq!(ret["ok"], json!({ "idle": {} }));
+    let ret = kernel.calls(2, "thread.stop", json!({ "thread": THREAD }));
+    assert_eq!(ret.await["ok"], json!({ "idle": {} }));
 
-    let answered = house.calls(&cookie, "thread.piece", &args).await;
-    let piece = json!({ "piece": { "base64": "AAAA" } });
-    assert_eq!((answered.status, answered.json()), (200, piece));
+    let answered = house.calls(&cookie, "canvas.asset", &of_asset()).await;
+    assert_eq!((answered.status, answered.json()), (200, piece()));
 }
 
 #[tokio::test]

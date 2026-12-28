@@ -8,7 +8,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use opus::testkit::Scripted;
 use prima::chat::{
     BridgeCx, BridgeError, ChatBridge, Delivered, InboundSink, Need, Outbound, Platform, Pushed,
     RawPush, Transport,
@@ -220,7 +219,7 @@ async fn waits_for(
     host: &str,
     custody: FakeCustody,
 ) -> (House, StandingId) {
-    let house = House::with(Scripted::default(), custody, vec![Box::new(bridge)]);
+    let house = House::with(custody, vec![Box::new(bridge)]);
     let alice = house.alice().await;
     let args = credential(BOT, "chat", host);
     house.signed(&alice, "vault.put", &args).await;

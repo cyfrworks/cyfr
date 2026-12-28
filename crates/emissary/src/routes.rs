@@ -63,7 +63,7 @@ impl Route {
     /// Whether what it serves is shown in a sandboxed frame of the kernel's.
     /// Nothing else opens inside another page.
     pub fn opens_in_a_frame(&self) -> bool {
-        self.path.starts_with("/_app/") || self.path.starts_with("/_t/")
+        self.path.starts_with("/_app/")
     }
 
     /// The one listener it answers on, or none for every one.
@@ -156,7 +156,7 @@ const fn door(verb: Verb, path: &'static str, door: Door) -> Route {
     }
 }
 
-pub static ROUTES: [Route; 24] = [
+pub static ROUTES: [Route; 22] = [
     entry(Verb::Get, "/", AdmissionEntry::ShellAssets),
     entry(Verb::Get, "/login", AdmissionEntry::ShellAssets),
     entry(Verb::Get, "/setup", AdmissionEntry::ShellAssets),
@@ -167,11 +167,6 @@ pub static ROUTES: [Route; 24] = [
     entry(Verb::Post, "/auth/setup", AdmissionEntry::Setup),
     entry(Verb::Post, "/auth/invite", AdmissionEntry::Invite),
     entry(
-        Verb::Get,
-        "/auth/device/complete",
-        AdmissionEntry::DeviceUnlock,
-    ),
-    entry(
         Verb::Post,
         "/auth/device/complete",
         AdmissionEntry::DeviceUnlock,
@@ -181,7 +176,6 @@ pub static ROUTES: [Route; 24] = [
         "/device/websocket",
         AdmissionEntry::DeviceChannel,
     ),
-    entry(Verb::Get, "/_t/<frame_id>/*", AdmissionEntry::FrameAssets),
     entry(
         Verb::Get,
         "/auth/oauth/callback",
@@ -305,12 +299,6 @@ mod tests {
             ("/_k/ab12.js", "/_k/<hash>.js", vec!["ab12"]),
             ("/_app/ab/app.js", "/_app/<hash>/*", vec!["ab", "app.js"]),
             ("/_app/ab/a/b.js", "/_app/<hash>/*", vec!["ab", "a/b.js"]),
-            (
-                "/_t/frm_1/x.css",
-                "/_t/<frame_id>/*",
-                vec!["frm_1", "x.css"],
-            ),
-            ("/auth/device/complete", "/auth/device/complete", vec![]),
             ("/auth/oauth/callback", "/auth/oauth/callback", vec![]),
             ("/device/websocket", "/device/websocket", vec![]),
             ("/api/health", "/api/health", vec![]),
@@ -332,7 +320,7 @@ mod tests {
             "/_app/ab",
             "/_app/ab/",
             "/_app//app.js",
-            "/_t/",
+            "/_t/frm_1/x.css",
             "/sync/x",
             "/host/v1/attach",
             "/hooks/",
@@ -362,9 +350,11 @@ mod tests {
         let headed = |path| find(Ingress::Loopback, &Method::HEAD, path);
         assert_eq!(headed("/"), Found::OtherVerb("GET"));
         assert_eq!(
-            headed("/auth/device/complete"),
+            headed("/auth/oauth/callback"),
             Found::OtherVerb("GET, POST")
         );
+        // Its ticket is a native host's, which posts it itself.
+        assert_eq!(got("/auth/device/complete"), Found::OtherVerb("POST"));
     }
 
     #[test]
@@ -386,10 +376,10 @@ mod tests {
     }
 
     #[test]
-    fn only_the_two_lower_rings_open_in_a_frame() {
+    fn only_the_application_opens_in_a_frame() {
         let framed = ROUTES.iter().filter(|route| route.opens_in_a_frame());
         let paths: Vec<_> = framed.map(|route| route.path).collect();
-        assert_eq!(paths, ["/_app/<hash>/*", "/_t/<frame_id>/*"]);
+        assert_eq!(paths, ["/_app/<hash>/*"]);
     }
 
     #[test]
