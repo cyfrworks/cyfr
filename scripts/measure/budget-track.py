@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-"""Whether V2's pull requests still get their answer within its budget.
+"""Whether pull requests still get their answer within its budget.
 
-    python3 -I scripts/v2/measure/budget-track.py [--merges N] [--file-issue]
+    python3 -I scripts/measure/budget-track.py [--merges N] [--file-issue]
 
 It takes the last N merges to main (20) whose pull request
-v2-fast-product.yml had passed by then, and holds the median of what the last
+fast-product.yml had passed by then, and holds the median of what the last
 run that had took, from its push to the end of its last job, to the budget
 scorecard row K5 has (measure.py). A merge from before the workflow, or
 whose pull request it did not run for, is passed over and is none of the N.
@@ -31,7 +31,7 @@ sys.dont_write_bytecode = True
 from measure import CI_BUDGET, CI_WORKFLOW, Arguments, Unmeasured, count, gh, instant  # noqa: E402
 
 REPOSITORY = f"repos/{os.environ.get('GITHUB_REPOSITORY') or '{owner}/{repo}'}"
-TITLE = "V2 fast product takes longer than its budget"
+TITLE = "Fast product takes longer than its budget"
 MERGES = 20
 PER_PAGE = 100
 

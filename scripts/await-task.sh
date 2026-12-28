@@ -10,8 +10,8 @@
 # progress. This ends on the job's terminal line, on the job's death, or on
 # its own deadline, and never on nothing.
 #
-# The terminal line. scripts/heavy-check.sh, scripts/test-partitioned.sh
-# and scripts/stage.sh frame their output with `_START=<pid>` first
+# The terminal line. scripts/heavy-check.sh and scripts/stage.sh frame
+# their output with `_START=<pid>` first
 # and `_EXIT=<pid> <status>` last, each at the start of a line, where pid is
 # the writer's own. With no success-regex, or an empty one, the answer is
 # the one `_EXIT=<P> <n>` line that follows `_START=<P>`, P being the

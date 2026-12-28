@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Every test of the scripts here, side by side: scripts/v2/scripts-test.sh
+# Every test of the scripts here, side by side: scripts/scripts-test.sh
 #
 # Exit 0 when each passed, 1 naming those that did not, with what they said.
 # stage-test.sh reads this checkout by its own programs, which are built
@@ -19,7 +19,7 @@ tests=(
   'python3 -I measure/budget_track_test.py'
   'python3 -I release/release_test.py'
 )
-said=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-v2-scripts-test.XXXXXX") || exit 1
+said=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-scripts-test.XXXXXX") || exit 1
 trap 'rm -rf "$said"' EXIT
 running=()
 for at in "${!tests[@]}"; do

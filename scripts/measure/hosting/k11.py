@@ -31,7 +31,7 @@ import argparse, json, re, secrets, statistics, sys, threading, time
 from datetime import datetime
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[4]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests/locus-runtime-image"))
 sys.dont_write_bytecode = True
 import stack  # noqa: E402

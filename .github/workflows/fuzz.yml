@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-name: V2 fuzz
+name: Fuzz
 
 on:
   schedule:
@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: v2-fuzz-${{ github.ref }}
+  group: fuzz-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:

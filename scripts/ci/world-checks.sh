@@ -13,7 +13,7 @@
 # modules, and the Rust toolchain's pin) this
 # writes informational=true to GITHUB_OUTPUT, which those steps feed to
 # continue-on-error. Everywhere else it writes nothing and they block: a
-# push to main, a release (test.yml and security.yml called from
+# push to main, a release (suites.yml and security.yml called from
 # release.yml carry the tag push's event), a run with no event, and a diff
 # that cannot be read.
 #
@@ -28,11 +28,11 @@ set -euo pipefail
 
 [ "${GITHUB_EVENT_NAME:-}" = pull_request ] || exit 0
 
-if git diff --quiet HEAD^1 HEAD -- mix.lock ':(glob)**/package-lock.json' \
+if git diff --quiet HEAD^1 HEAD -- ':(glob)**/package-lock.json' \
   ':(glob)**/Dockerfile*' ':(glob)**/docker-compose*' apps/locus/keeper/go.mod apps/locus/keeper/go.sum \
   rust-toolchain.toml \
   Cargo.lock apps/prism/Cargo.lock apps/locus/runner/Cargo.lock ':(glob)seed/entries/**/Cargo.lock' \
   apps/codex/go.mod enterprise/go.mod enterprise/go.sum \
-  scripts/v2/release/enterprise.Dockerfile; then
+  scripts/release/enterprise.Dockerfile; then
   echo informational=true >>"$GITHUB_OUTPUT"
 fi

@@ -1,31 +1,30 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-name: V2 suites
+name: Suites
 
 # The checks that take longer than a pull request waits for, each defined
-# here once. v2-kernel-fortress.yml calls it with those a change needs, and
-# v2-full.yml with every one, on both architectures. A job runs when its word
+# here once. kernel-fortress.yml calls it with those a change needs, and
+# full.yml with every one, on both architectures. A job runs when its word
 # is one of `suites`, whole: a word that is part of another starts nothing of
 # that one's.
 #
 #   workspace   every crate, and a release's own build of them
 #   enterprise  the hosting daemon, with the race detector and then as root
-#   keeper      the carried keeper
-#   runner      the carried runner, the runtime role on it, the builds role with
+#   keeper      the keeper, which starts every runner, build and program
+#   runner      the runner of reagents, the runtime role on it, the builds role with
 #               real toolchains, and the programs they are tested with
 #   seed        what is shipped as seed: its reagents' tests, and that all of it
 #               is what its source builds to
 #   tooling     what CI and the host are run with: the workflows, their guards,
 #               the queue and the janitor
-#   codex       the carried command line, as V2 builds it
+#   codex       the command line, `cyfr`
 #   hostd       the stand-in for the hosting daemon, with the race detector
 #   harness     what the release proofs stand on, against stand-ins
 #   stack       a home's image, scanned, its two programs as two users, HSTS
-#               behind deploy/v2/Caddyfile, and secret custody
+#               behind Caddyfile, and secret custody
 #   prism-rings   what each ring of Prism is kept from, in three browsers
-#   locus       the carried Locus image, scanned: its runtime's suite, and beside
-#               a home
+#   locus       Locus's image, scanned: its runtime's suite, and beside a home
 #   teller      signed reagent, custody and disclosure across a restart
 #   shared-thread  seats, approvals, publication and memory
 #   chat        four paired chat transports and their channel ceilings
@@ -38,13 +37,14 @@ name: V2 suites
 #   homes       two homes under one hosting daemon, kept apart, in three browsers
 #   update      a home of an older release, updated to this tree's
 #   link        the link proof: cyfr-link and tunnel admission on cyfrd
-#   compose     the Compose proof: deploy/v2/docker-compose.yml across access
+#   compose     the Compose proof: docker-compose.yml across access
 #               modes, recovery, shutdown, restore, runtime and candidate updates
-#   builder     the carried Locus image's builds role suites, and its start as a
-#               release checks it
-#   backends    the carried Locus image's backends role, drivers, VM and e2e suites
+#   builder     the suites of Locus's builds role, and its start as a release
+#               checks it
+#   backends    the suites of Locus's backends role: its drivers, a person's
+#               machine, and beside a home
 #
-# scripts/v2/measure reads how long a run took from its steps, by the first
+# scripts/measure reads how long a run took from its steps, by the first
 # word of each one's name: Set, Compile, Lint, Check or Test.
 
 on:
@@ -72,10 +72,10 @@ jobs:
     if: contains(format(' {0} ', inputs.suites), ' workspace ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
-    # The linker main's cache was built with (v2-fast-product.yml): with
+    # The linker main's cache was built with (fast-product.yml): with
     # another, Cargo builds everything again.
     env:
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/v2/measure/linker.sh
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
     steps:
       # With what the change is from, which scripts/ci/world-checks.sh reads.
       - &checkout
@@ -138,7 +138,7 @@ jobs:
         run: cargo check --locked --release -p cyfrd -p teller
 
       - name: Check that no crate builds for a release with its test doubles
-        run: scripts/v2/release-guards.sh
+        run: scripts/release-guards.sh
 
   enterprise:
     name: The hosting daemon
@@ -169,7 +169,7 @@ jobs:
         run: sudo env "PATH=$PATH" "GOMODCACHE=$(go env GOMODCACHE)" "GOCACHE=$(go env GOCACHE)" go test -count=1 ./internal/homes/... ./test/...
 
   keeper:
-    name: Carried, the keeper
+    name: The keeper
     if: contains(format(' {0} ', inputs.suites), ' keeper ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 20
@@ -199,7 +199,7 @@ jobs:
   # What each job below runs is what ships: the runner as a release builds it,
   # and the test build of the role that starts it, built once here.
   locus-bins:
-    name: Carried, the runner's binaries
+    name: The runner's binaries
     if: contains(format(' {0} ', inputs.suites), ' runner ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
@@ -254,7 +254,7 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
   runner:
-    name: Carried, the runner
+    name: The runner
     needs: locus-bins
     if: contains(format(' {0} ', inputs.suites), ' runner ')
     runs-on: ${{ inputs.runner }}
@@ -306,7 +306,7 @@ jobs:
   # Every test program that is checked in as it was built, and the pinned tools
   # they and each reagent are made with.
   test-programs:
-    name: Carried, the runner's test programs
+    name: The runner's test programs
     if: contains(format(' {0} ', inputs.suites), ' runner ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 20
@@ -320,7 +320,7 @@ jobs:
         if: runner.arch == 'X64'
         run: |
           set -euo pipefail
-          pins=apps/cyfr/test/support/test_wasm/build-fixture.sh
+          pins=tests/wasm/build-fixture.sh
           rustc="$(sed -n 's/^rustc_version=//p' "$pins")" target="$(sed -n 's/^target=//p' "$pins")"
           [[ $rustc =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $target =~ ^wasm32-[a-z0-9]+$ ]] || { echo "::error::$pins names no one release and target" >&2; exit 1; }
           rustup toolchain install "$rustc" --profile minimal --target "$target"
@@ -338,14 +338,14 @@ jobs:
 
       - name: Check that each test program is what its source builds to
         if: runner.arch == 'X64'
-        run: RUSTUP_TOOLCHAIN="$PROGRAMS_TOOLCHAIN" scripts/check-test-wasm.sh --no-mix
+        run: RUSTUP_TOOLCHAIN="$PROGRAMS_TOOLCHAIN" scripts/check-test-wasm.sh
 
   # The runtime role with each runner started by the test build's own launcher
   # (the build tag directlaunch, which nothing that ships has). Two legs by one
   # pattern, so that every test runs once: those that measure under load take
   # most of the time.
   directlaunch:
-    name: Carried, the runtime role on the real runner (${{ matrix.of }})
+    name: The runtime role on the real runner (${{ matrix.of }})
     needs: locus-bins
     if: contains(format(' {0} ', inputs.suites), ' runner ')
     runs-on: ${{ inputs.runner }}
@@ -369,7 +369,7 @@ jobs:
         run: go test -tags directlaunch -count=1 -v -timeout 25m ./internal/runtime/... ./internal/role/ ${{ matrix.tests }}
 
   directlaunch-builds:
-    name: Carried, the builds role with real toolchains
+    name: The builds role with real toolchains
     if: contains(format(' {0} ', inputs.suites), ' runner ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
@@ -424,7 +424,7 @@ jobs:
           package-manager-cache: false
 
       - name: Test the reagents, and that everything shipped is whole and what its source builds to
-        run: scripts/v2/seed.sh
+        run: scripts/seed.sh
 
   # What CI is held to: what its workflows and its guards must refuse, and what
   # a tag publishes and in which order.
@@ -488,7 +488,7 @@ jobs:
           bash tests/janitor-test.sh
 
   codex:
-    name: Carried, the command line
+    name: The command line
     if: contains(format(' {0} ', inputs.suites), ' codex ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 20
@@ -504,11 +504,11 @@ jobs:
           go-version-file: apps/codex/go.mod
           cache-dependency-path: apps/codex/go.sum
 
-      - name: Lint the command line as V2 builds it
-        run: go vet -tags cyfr_v2 ./...
+      - name: Lint the command line
+        run: go vet ./...
 
-      - name: Test the command line as V2 builds it
-        run: go test -tags cyfr_v2 -count=1 ./...
+      - name: Test the command line
+        run: go test -count=1 ./...
 
   hostd:
     name: The hosting daemon's stand-in
@@ -521,11 +521,11 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: scripts/v2/measure/hosting/hostd/go.mod
+          go-version-file: scripts/measure/hosting/hostd/go.mod
           cache: false
 
       - name: Test it with the race detector
-        run: scripts/v2/hostd.sh
+        run: scripts/hostd.sh
 
   harness:
     name: What the release proofs stand on
@@ -542,7 +542,7 @@ jobs:
           package-manager-cache: false
 
       - name: Test it against stand-ins
-        run: scripts/v2/harness.sh
+        run: scripts/harness.sh
 
   stack:
     name: A home's image, and its two users
@@ -555,14 +555,17 @@ jobs:
       - name: Compile the image
         uses: ./.github/actions/image-build
         with:
-          image: cyfrd
+          image: cyfr
           write: 'false'
 
       - name: Test that it holds what a release does, and nothing else
-        run: python3 -I tests/release-boot/test_seams.py --image cyfrd:ci
+        run: python3 -I tests/release-boot/test_seams.py --image cyfr:ci
+
+      - name: Test that it starts as a release holds it to
+        run: scripts/ci/image-boots.sh cyfr cyfr:ci
 
       - name: Test it as it is deployed, and in three browsers
-        run: scripts/v2/stack-smoke.sh --image cyfrd:ci --browsers
+        run: scripts/stack-smoke.sh --image cyfr:ci --browsers
 
       # What the release proofs write a home with before it is opened, which is
       # in no image.
@@ -576,13 +579,13 @@ jobs:
           package-manager-cache: false
 
       - name: Test the image's programs as the release proofs start them
-        run: tests/release-boot/boot-v2.sh
+        run: tests/release-boot/boot.sh
         env:
-          RELEASE_BOOT_IMAGE: cyfrd:ci
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/v2/measure/linker.sh
+          RELEASE_BOOT_IMAGE: cyfr:ci
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
 
-      - name: Test HSTS and host confinement behind deploy/v2/Caddyfile
-        run: RELEASE_BOOT_STACK=v2 tests/proxy-hsts/run.sh
+      - name: Test HSTS and host confinement behind Caddyfile
+        run: tests/proxy-hsts/run.sh
 
       # Last in its job, as each scan is, so that a red one hides no test. What is
       # known changes by itself: on a pull request that changes nothing an image
@@ -597,7 +600,7 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: v0.77.0
-          image-ref: cyfrd:ci
+          image-ref: cyfr:ci
           format: table
           exit-code: '1'
           severity: CRITICAL,HIGH
@@ -625,10 +628,10 @@ jobs:
       - *checkout
 
       - name: Test that no ring reaches what is another's
-        run: scripts/v2/rings.sh
+        run: scripts/rings.sh
 
   locus:
-    name: Carried, the Locus image
+    name: Locus's image
     if: contains(format(' {0} ', inputs.suites), ' locus ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
@@ -638,7 +641,7 @@ jobs:
       - name: Set up the Locus containers' AppArmor profile
         run: scripts/ci/apparmor-profile.sh
 
-      - name: Compile the carried image
+      - name: Compile Locus's image
         uses: ./.github/actions/image-build
         with:
           image: locus
@@ -647,26 +650,20 @@ jobs:
       - name: Compile the home's image
         uses: ./.github/actions/image-build
         with:
-          image: cyfrd
+          image: cyfr
           write: 'false'
 
       - name: Test the runtime role's kills, bounds, settlement and cleanup
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/locus-runtime-image/runners.py cyfr-locus:ci
 
       - name: Test that each runner has namespaces of its own
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 -I tests/locus-runtime-image/namespace.py cyfr-locus:ci
 
       - name: Test that no runner keeps a credential
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/locus-runtime-image/canary.py cyfr-locus:ci
 
       - name: Test a home with its Locus and its guard
-        run: scripts/v2/stack-smoke.sh --image cyfrd:ci --locus cyfr-locus:ci
+        run: scripts/stack-smoke.sh --image cyfr:ci --locus cyfr-locus:ci
 
       - *world
 
@@ -710,13 +707,12 @@ jobs:
       - name: Compile the home's image
         uses: ./.github/actions/image-build
         with:
-          image: cyfrd
+          image: cyfr
           write: 'false'
 
       - name: Test cyfr-link and tunnel admission on cyfrd
         env:
-          RELEASE_BOOT_STACK: v2
-          LINK_PROOF_IMAGE: cyfrd:ci
+          LINK_PROOF_IMAGE: cyfr:ci
         run: tests/link-proof/run.sh
 
   compose-core-a:
@@ -745,35 +741,31 @@ jobs:
       - name: Compile the home's image
         uses: ./.github/actions/image-build
         with:
-          image: cyfrd
+          image: cyfr
           write: 'false'
 
       - name: Test Compose bind
         env:
-          RELEASE_BOOT_STACK: v2
           COMPOSE_PROOF_SKIP_BUILD: '1'
-          COMPOSE_PROOF_IMAGE: cyfrd:ci
+          COMPOSE_PROOF_IMAGE: cyfr:ci
         run: tests/compose-proof/run.sh --case bind
 
       - name: Test Compose restore-identity
         env:
-          RELEASE_BOOT_STACK: v2
           COMPOSE_PROOF_SKIP_BUILD: '1'
-          COMPOSE_PROOF_IMAGE: cyfrd:ci
+          COMPOSE_PROOF_IMAGE: cyfr:ci
         run: tests/compose-proof/run.sh --case restore-identity
 
       - name: Test Compose restore barrier
         env:
-          RELEASE_BOOT_STACK: v2
           COMPOSE_PROOF_SKIP_BUILD: '1'
-          COMPOSE_PROOF_IMAGE: cyfrd:ci
+          COMPOSE_PROOF_IMAGE: cyfr:ci
         run: tests/compose-proof/run.sh --case restore
 
       - name: Test Compose enterprise refusal
         env:
-          RELEASE_BOOT_STACK: v2
           COMPOSE_PROOF_SKIP_BUILD: '1'
-          COMPOSE_PROOF_IMAGE: cyfrd:ci
+          COMPOSE_PROOF_IMAGE: cyfr:ci
         run: tests/compose-proof/run.sh --case enterprise
 
   compose-core-b:
@@ -802,35 +794,31 @@ jobs:
       - name: Compile the home's image
         uses: ./.github/actions/image-build
         with:
-          image: cyfrd
+          image: cyfr
           write: 'false'
 
       - name: Test Compose modes
         env:
-          RELEASE_BOOT_STACK: v2
           COMPOSE_PROOF_SKIP_BUILD: '1'
-          COMPOSE_PROOF_IMAGE: cyfrd:ci
+          COMPOSE_PROOF_IMAGE: cyfr:ci
         run: tests/compose-proof/run.sh --case modes
 
       - name: Test Compose interrupt recovery
         env:
-          RELEASE_BOOT_STACK: v2
           COMPOSE_PROOF_SKIP_BUILD: '1'
-          COMPOSE_PROOF_IMAGE: cyfrd:ci
+          COMPOSE_PROOF_IMAGE: cyfr:ci
         run: tests/compose-proof/run.sh --case interrupt
 
       - name: Test Compose clean shutdown
         env:
-          RELEASE_BOOT_STACK: v2
           COMPOSE_PROOF_SKIP_BUILD: '1'
-          COMPOSE_PROOF_IMAGE: cyfrd:ci
+          COMPOSE_PROOF_IMAGE: cyfr:ci
         run: tests/compose-proof/run.sh --case shutdown
 
       - name: Test Compose restore-person
         env:
-          RELEASE_BOOT_STACK: v2
           COMPOSE_PROOF_SKIP_BUILD: '1'
-          COMPOSE_PROOF_IMAGE: cyfrd:ci
+          COMPOSE_PROOF_IMAGE: cyfr:ci
         run: tests/compose-proof/run.sh --case restore-person
 
   compose-locus:
@@ -868,7 +856,7 @@ jobs:
           node-version: 26
           package-manager-cache: false
 
-      - name: Compile the carried image
+      - name: Compile Locus's image
         uses: ./.github/actions/image-build
         with:
           image: locus
@@ -877,46 +865,41 @@ jobs:
       - name: Compile the home's image
         uses: ./.github/actions/image-build
         with:
-          image: cyfrd
+          image: cyfr
           write: 'false'
 
       - name: Test Compose runtime and kept homes
         env:
-          RELEASE_BOOT_STACK: v2
           COMPOSE_PROOF_SKIP_BUILD: '1'
-          COMPOSE_PROOF_IMAGE: cyfrd:ci
+          COMPOSE_PROOF_IMAGE: cyfr:ci
         run: tests/compose-proof/run.sh --case runtime --locus-image cyfr-locus:ci
 
       - name: Test Compose candidate update
         env:
-          RELEASE_BOOT_STACK: v2
           COMPOSE_PROOF_SKIP_BUILD: '1'
-          COMPOSE_PROOF_IMAGE: cyfrd:ci
+          COMPOSE_PROOF_IMAGE: cyfr:ci
         run: tests/compose-proof/run.sh --case update --locus-image cyfr-locus:ci
 
       - name: Test Compose candidate update refused on schema mismatch
         env:
-          RELEASE_BOOT_STACK: v2
           COMPOSE_PROOF_SKIP_BUILD: '1'
-          COMPOSE_PROOF_IMAGE: cyfrd:ci
+          COMPOSE_PROOF_IMAGE: cyfr:ci
         run: tests/compose-proof/run.sh --case update-refused --locus-image cyfr-locus:ci
 
       - name: Test Compose candidate update failure recovery
         env:
-          RELEASE_BOOT_STACK: v2
           COMPOSE_PROOF_SKIP_BUILD: '1'
-          COMPOSE_PROOF_IMAGE: cyfrd:ci
+          COMPOSE_PROOF_IMAGE: cyfr:ci
         run: tests/compose-proof/run.sh --case update-fail --locus-image cyfr-locus:ci
 
       - name: Test Compose candidate update interrupt recovery
         env:
-          RELEASE_BOOT_STACK: v2
           COMPOSE_PROOF_SKIP_BUILD: '1'
-          COMPOSE_PROOF_IMAGE: cyfrd:ci
+          COMPOSE_PROOF_IMAGE: cyfr:ci
         run: tests/compose-proof/run.sh --case update-interrupt --locus-image cyfr-locus:ci
 
   builder:
-    name: Carried, the Locus builds role
+    name: Locus's builds role
     if: contains(format(' {0} ', inputs.suites), ' builder ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
@@ -933,7 +916,7 @@ jobs:
           cgroup="$(docker info --format '{{.CgroupVersion}}')"
           [ "${version%%.*}" -ge 28 ] && [ "$cgroup" = "2" ] || { echo "::error::need Docker >= 28 on cgroup v2 (got $version / v$cgroup)" >&2; exit 1; }
 
-      - name: Compile the carried image
+      - name: Compile Locus's image
         uses: ./.github/actions/image-build
         with:
           image: locus
@@ -943,37 +926,25 @@ jobs:
         run: scripts/ci/image-boots.sh cyfr-locus cyfr-locus:ci
 
       - name: Test a reagent from its first build to a locked one, and a tincture
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 scripts/builder-smoke.py cyfr-locus:ci
 
       - name: Test build isolation and uid reuse
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/builder-image/isolation.py cyfr-locus:ci
 
       - name: Test build memory bound
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/builder-image/memory.py cyfr-locus:ci
 
       - name: Test build service headroom
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/builder-image/headroom.py cyfr-locus:ci
 
       - name: Test build lockfile enforcement
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/builder-image/lockfile.py cyfr-locus:ci
 
       - name: Test build embedding
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/builder-image/embedding.py cyfr-locus:ci
 
   backends-core:
-    name: Carried, the Locus backends role (core)
+    name: Locus's backends role (core)
     if: contains(format(' {0} ', inputs.suites), ' backends ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
@@ -990,54 +961,38 @@ jobs:
           cgroup="$(docker info --format '{{.CgroupVersion}}')"
           [ "${version%%.*}" -ge 28 ] && [ "$cgroup" = "2" ] || { echo "::error::need Docker >= 28 on cgroup v2 (got $version / v$cgroup)" >&2; exit 1; }
 
-      - name: Compile the carried image
+      - name: Compile Locus's image
         uses: ./.github/actions/image-build
         with:
           image: locus
           write: 'false'
 
       - name: Test backend isolation
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/locus-backends-image/isolation.py cyfr-locus:ci
 
       - name: Test backend refusals
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/locus-backends-image/refusals.py cyfr-locus:ci
 
       - name: Test backend residue across uid reuse
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/locus-backends-image/residue.py cyfr-locus:ci
 
       - name: Test backend memory bound
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/locus-backends-image/memory.py cyfr-locus:ci
 
       - name: Test backend kept homes
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/locus-backends-image/kept_home.py cyfr-locus:ci
 
       - name: Test backend shared person sessions
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/locus-backends-image/shared.py cyfr-locus:ci
 
       - name: Test backend packs
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/locus-backends-image/packs.py cyfr-locus:ci
 
       - name: Test backend egress allowlist
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/locus-backends-image/egress.py cyfr-locus:ci
 
   backends-drivers:
-    name: Carried, the Locus backends role (browser, drivers, roles, pipe)
+    name: Locus's backends role (browser, drivers, roles, pipe)
     if: contains(format(' {0} ', inputs.suites), ' backends ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
@@ -1054,54 +1009,38 @@ jobs:
           cgroup="$(docker info --format '{{.CgroupVersion}}')"
           [ "${version%%.*}" -ge 28 ] && [ "$cgroup" = "2" ] || { echo "::error::need Docker >= 28 on cgroup v2 (got $version / v$cgroup)" >&2; exit 1; }
 
-      - name: Compile the carried image
+      - name: Compile Locus's image
         uses: ./.github/actions/image-build
         with:
           image: locus
           write: 'false'
 
       - name: Test Aqua's browser
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/locus-backends-image/browser.py cyfr-locus:ci
 
       - name: Test Claude Code's brain driver
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/locus-backends-image/brain_claude_code.py cyfr-locus:ci
 
       - name: Test OpenAI Codex's brain driver
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/locus-backends-image/brain_openai_codex.py cyfr-locus:ci
 
       - name: Test Antigravity's brain driver
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/locus-backends-image/brain_antigravity.py cyfr-locus:ci
 
       - name: Test OpenCode's brain driver
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/locus-backends-image/brain_opencode.py cyfr-locus:ci
 
       - name: Test Grok Build's brain driver
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/locus-backends-image/brain_grok.py cyfr-locus:ci
 
       - name: Test one Locus with all three roles
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/locus-backends-image/roles.py cyfr-locus:ci
 
       - name: Test a program's pipe
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/locus-backends-image/pipe.py cyfr-locus:ci
 
   backends-machine:
-    name: Carried, the Locus backends role (a person's machine)
+    name: Locus's backends role (a person's machine)
     if: contains(format(' {0} ', inputs.suites), ' backends ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 50
@@ -1118,24 +1057,20 @@ jobs:
           cgroup="$(docker info --format '{{.CgroupVersion}}')"
           [ "${version%%.*}" -ge 28 ] && [ "$cgroup" = "2" ] || { echo "::error::need Docker >= 28 on cgroup v2 (got $version / v$cgroup)" >&2; exit 1; }
 
-      - name: Compile the carried image
+      - name: Compile Locus's image
         uses: ./.github/actions/image-build
         with:
           image: locus
           write: 'false'
 
       - name: Test a person's machine sessions
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/locus-backends-image/vm.py cyfr-locus:ci
 
       - name: Test a person's machine measurements
-        env:
-          RELEASE_BOOT_STACK: v2
         run: python3 tests/locus-backends-image/vm.py cyfr-locus:ci measurements
 
   backends-e2e:
-    name: Carried, the Locus backends role beside cyfrd
+    name: Locus's backends role beside cyfrd
     if: contains(format(' {0} ', inputs.suites), ' backends ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
@@ -1158,7 +1093,7 @@ jobs:
           node-version: 26
           package-manager-cache: false
 
-      - name: Compile the carried image
+      - name: Compile Locus's image
         uses: ./.github/actions/image-build
         with:
           image: locus
@@ -1167,13 +1102,12 @@ jobs:
       - name: Compile the home's image
         uses: ./.github/actions/image-build
         with:
-          image: cyfrd
+          image: cyfr
           write: 'false'
 
       - name: Test backends end to end with cyfrd and teller
         env:
-          RELEASE_BOOT_STACK: v2
-          CYFR_IMAGE: cyfrd:ci
+          CYFR_IMAGE: cyfr:ci
         run: python3 tests/locus-backends-image/e2e.py cyfr-locus:ci
 
   slice:
@@ -1201,11 +1135,11 @@ jobs:
         run: npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
 
       - name: Test the slice
-        run: node scripts/v2/slice-proof/proof.mjs
+        run: node tests/slice-proof/proof.mjs
 
       # Of the programs and the Locus the slice built.
       - name: Test a home of the release proofs with a Locus beside it
-        run: tests/release-boot/locus-v2.sh
+        run: tests/release-boot/locus.sh
 
   teller:
     name: Credential custody in a running home
@@ -1298,7 +1232,7 @@ jobs:
       - name: Compile the image
         uses: ./.github/actions/image-build
         with:
-          image: cyfrd
+          image: cyfr
           write: 'false'
 
       # What writes a home before it is opened, which is in no image, and
@@ -1329,9 +1263,8 @@ jobs:
           done
         env:
           PROOFS: ${{ matrix.proofs }}
-          RELEASE_BOOT_STACK: v2
-          RELEASE_BOOT_IMAGE: cyfrd:ci
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/v2/measure/linker.sh
+          RELEASE_BOOT_IMAGE: cyfr:ci
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
 
   hosting:
     name: The hosting daemon, with real homes
@@ -1344,7 +1277,7 @@ jobs:
       - name: Compile the home's image
         uses: ./.github/actions/image-build
         with:
-          image: cyfrd
+          image: cyfr
           write: 'false'
 
       - &hosting-go
@@ -1364,17 +1297,18 @@ jobs:
       - name: Test that a home is made, set up, sleeps, wakes, is kept apart and is removed
         run: tests/release-boot/enterprise.sh
         env:
-          RELEASE_BOOT_STACK: v2
-          RELEASE_BOOT_IMAGE: cyfrd:ci
+          RELEASE_BOOT_IMAGE: cyfr:ci
 
       # The proof makes the hosting machine's image on the home's itself, as a
-      # release does (scripts/v2/release/rehearse.sh).
+      # release does (scripts/release/rehearse.sh).
       - name: Test that the hosting machine's image is a home's and what hosting adds
         run: tests/release-boot/enterprise-image.sh
         env:
-          RELEASE_BOOT_STACK: v2
-          RELEASE_BOOT_IMAGE: cyfrd:ci
+          RELEASE_BOOT_IMAGE: cyfr:ci
           RELEASE_BOOT_HOSTING_IMAGE: cyfr-enterprise:ci
+
+      - name: Test that it starts as a release holds it to
+        run: scripts/ci/image-boots.sh cyfr-enterprise cyfr-enterprise:ci
 
       - *world
 
@@ -1401,7 +1335,7 @@ jobs:
       - name: Compile the home's image
         uses: ./.github/actions/image-build
         with:
-          image: cyfrd
+          image: cyfr
           write: 'false'
 
       - *hosting-go
@@ -1410,8 +1344,7 @@ jobs:
       - name: Test that each home is its own to every browser
         run: tests/multi-home-smoke/run.sh
         env:
-          RELEASE_BOOT_STACK: v2
-          RELEASE_BOOT_IMAGE: cyfrd:ci
+          RELEASE_BOOT_IMAGE: cyfr:ci
           PROOF_OUT: ${{ runner.temp }}/proofs/multi-home-smoke
 
   update:
@@ -1420,8 +1353,6 @@ jobs:
     runs-on: ${{ inputs.runner }}
     # Two images are compiled, and the older side's two beside them.
     timeout-minutes: 45
-    env:
-      RELEASE_BOOT_STACK: v2
     steps:
       # The whole history: the older side is a commit of it, built from a
       # worktree, and the pinned base is held to main's own line.
@@ -1441,10 +1372,10 @@ jobs:
       - name: Compile the home's image
         uses: ./.github/actions/image-build
         with:
-          image: cyfrd
+          image: cyfr
           write: 'false'
 
-      - name: Compile the carried image
+      - name: Compile Locus's image
         uses: ./.github/actions/image-build
         with:
           image: locus
@@ -1464,6 +1395,6 @@ jobs:
           bash tests/update-proof/lib-test.sh
 
       - name: Test that a home of the older side has what its person had after cyfr update
-        run: tests/update-proof/run.sh --image cyfrd:ci --locus cyfr-locus:ci
+        run: tests/update-proof/run.sh --image cyfr:ci --locus cyfr-locus:ci
         env:
           GH_TOKEN: ${{ github.token }}

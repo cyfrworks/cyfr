@@ -20,7 +20,7 @@ scratch=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-heavy-test.XXXXXX
 unset HEAVY_CHECK_HELD CONTAIN_REGISTRY CONTAIN_CLOSE_FDS CONTAIN_HOLD_FDS CONTAIN_FD_BASE CYFR_TEST_CORES
 # A check started under a check gets its parent's prefix, processors and
 # count; every check here starts as an outermost one with none of them.
-unset PROOF_RUN_PREFIX ERL_FLAGS CARGO_BUILD_JOBS HEAVY_CHECK_REPEAT HEAVY_CHECK_CPUS HEAVY_CHECK_CPU_ROOT
+unset PROOF_RUN_PREFIX CARGO_BUILD_JOBS HEAVY_CHECK_REPEAT HEAVY_CHECK_CPUS HEAVY_CHECK_CPU_ROOT
 unset AWAIT_PID AWAIT_POLL_SECONDS
 # The checks' registries and watchdog pipes are made here, so a case can
 # see that none is left.
@@ -265,7 +265,7 @@ t_usage() {
 t_admission() {
   # The command's own grammar decides what fits one quarter; the check
   # reads none of it.
-  [ "$(status_of "${hc[@]}" -- true scripts/test-partitioned.sh -n 4)" = 0 ] || fail 'did not run the command as given'
+  [ "$(status_of "${hc[@]}" -- true scripts/stage.sh -n 4)" = 0 ] || fail 'did not run the command as given'
   ran "$scratch/err" || fail 'did not run as an outermost check'
   [ "$(status_of "${hc[@]}" -- sh -c 'echo "$HEAVY_CHECK_HELD"')" = 0 ] && [ "$(body "$scratch/out")" = 1 ] ||
     fail "a check held $(body "$scratch/out"), not one quarter"
@@ -332,7 +332,7 @@ t_roster() {
   "${hc[@]}" -- env 2>/dev/null > "$scratch/env-raw"
   body "$scratch/env-raw" | sed 's/=.*//' > "$scratch/env-inside"
   added=$(grep -vxF -f "$scratch/env-before" "$scratch/env-inside" | LC_ALL=C sort | tr '\n' ' ')
-  [ "$added" = 'CARGO_BUILD_JOBS CONTAIN_REGISTRY CYFR_TEST_CORES ERL_FLAGS HEAVY_CHECK_CPUS HEAVY_CHECK_HELD PROOF_RUN_PREFIX ' ] || fail "a check added: $added"
+  [ "$added" = 'CARGO_BUILD_JOBS CONTAIN_REGISTRY CYFR_TEST_CORES HEAVY_CHECK_CPUS HEAVY_CHECK_HELD PROOF_RUN_PREFIX ' ] || fail "a check added: $added"
 }
 
 # The command's descriptors are its caller's: the quarter's lock descriptor
@@ -958,10 +958,9 @@ t_environment() {
   (cd "$scratch" && "${hc[@]}" -- sh -c 'echo "$PROOF_RUN_PREFIX"') >"$scratch/out" 2>/dev/null
   p=$(sed -n 's/^_START=//p' "$scratch/out")
   [ "$(body "$scratch/out")" = "cyfr-$seed-$p-" ] || fail "outside a worktree the prefix is $(body "$scratch/out"), not the script's checkout's"
-  # A caller's ERL_FLAGS keeps its words, the quarter's +S after them; the
-  # count is the quarter's processors, one each here.
-  ERL_FLAGS='+sbwt none -kernel inet_dist_use_interface {127,0,0,1}' "${hc[@]}" -- sh -c 'echo "$ERL_FLAGS|$CYFR_TEST_CORES|$CARGO_BUILD_JOBS"' >"$scratch/out" 2>/dev/null
-  [ "$(body "$scratch/out")" = "+sbwt none -kernel inet_dist_use_interface {127,0,0,1} +S 1:1|1|1" ] ||
+  # The count is the quarter's processors, one each here.
+  "${hc[@]}" -- sh -c 'echo "$CYFR_TEST_CORES|$CARGO_BUILD_JOBS"' >"$scratch/out" 2>/dev/null
+  [ "$(body "$scratch/out")" = "1|1" ] ||
     fail "the environment was $(body "$scratch/out")"
   # A command gets the folder on disk as TMPDIR when its caller set none,
   # and keeps a caller's own.

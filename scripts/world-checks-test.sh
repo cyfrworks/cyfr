@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Which files of V2 make the scans of its images block a pull request
+# Which files make the scans of the images block a pull request
 # (scripts/ci/world-checks.sh), in a repository of its own: each lockfile and
 # module list an image or a program is built from, and none of what is beside
 # them. What else decides it is held by tests/ci-guards-test.sh.
@@ -10,8 +10,8 @@
 # Exits 0 when each was judged as it is to be, 1 naming those that were not.
 set -euo pipefail
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
-S=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-v2-world-test.XXXXXX")
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+S=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-world-test.XXXXXX")
 trap 'rm -rf "$S"' EXIT
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -34,10 +34,10 @@ judged() {
 }
 for path in Cargo.lock apps/prism/Cargo.lock apps/locus/runner/Cargo.lock apps/locus/keeper/go.mod \
   seed/entries/local/r/http/2.0.4/src/Cargo.lock apps/codex/go.mod enterprise/go.mod enterprise/go.sum \
-  scripts/v2/release/enterprise.Dockerfile web/prism/package-lock.json Dockerfile.cyfrd deploy/v2/docker-compose.yml; do
+  scripts/release/enterprise.Dockerfile web/prism/package-lock.json Dockerfile docker-compose.yml; do
   judged blocks "$path"
 done
-for path in Cargo.toml crates/x/Cargo.lock enterprise/go.sum.bak scripts/v2/release/enterprise.sh; do
+for path in Cargo.toml crates/x/Cargo.lock enterprise/go.sum.bak scripts/release/enterprise.sh; do
   judged informational=true "$path"
 done
 [ "$failed" = 0 ] || exit 1

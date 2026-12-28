@@ -3,14 +3,14 @@
 # Copyright 2026 CYFR Works Inc.
 """The numbers of the scorecard's rows K1 to K9.
 
-    python3 -I scripts/v2/measure/measure.py time K... [-n RUNS] [--cold]
+    python3 -I scripts/measure/measure.py time K... [-n RUNS] [--cold]
         [--edit FILE FROM TO]... [--json FILE]
-    python3 -I scripts/v2/measure/measure.py ci (--sha SHA | --run ID)... [--json FILE]
-    python3 -I scripts/v2/measure/measure.py links LOG
-    python3 -I scripts/v2/measure/measure.py rss (PID | --match NAME)...
-    python3 -I scripts/v2/measure/measure.py wake --url URL --sleep COMMAND [--host HOST]
+    python3 -I scripts/measure/measure.py ci (--sha SHA | --run ID)... [--json FILE]
+    python3 -I scripts/measure/measure.py links LOG
+    python3 -I scripts/measure/measure.py rss (PID | --match NAME)...
+    python3 -I scripts/measure/measure.py wake --url URL --sleep COMMAND [--host HOST]
         [--unix SOCKET] [-n RUNS]
-    python3 -I scripts/v2/measure/measure.py bundle FILE...
+    python3 -I scripts/measure/measure.py bundle FILE...
 
 time measures k1, k2, k3, k4 and k6 on this host, RUNS times each (10), and
 says the median run's seconds in five buckets that add up to its whole:
@@ -38,7 +38,7 @@ A verdict stands beside each, and the seconds it is of: for k1 the median of
 test_exec alone, for k5 the longest of five or more different runs, and for
 any other the median of the whole.
 
-ci is k5: the buckets of each run of v2-fast-product.yml on GitHub, by its
+ci is k5: the buckets of each run of fast-product.yml on GitHub, by its
 last job to end, the jobs it waited for and what their steps are called (STEPS), and beside it every
 other workflow that ran for the same commit. A fast run that failed is not
 measured around: it is an error. It asks GitHub with gh. links is what a job says of its own
@@ -58,7 +58,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
+ROOT = HERE.parents[1]
 BUCKETS = ("compile", "link", "test_exec", "infra_boot", "ci_overhead")
 
 CATALOG = "contracts/catalog/"
@@ -76,10 +76,10 @@ TIMED = {
     "k6": (60, [("a line of opus, its tests", "test", "opus", "crates/opus/src/lib.rs")]),
 }
 # The workflow that is k5, and how many consecutive runs of it are asked.
-CI_WORKFLOW, CI_RUNS = "v2-fast-product.yml", 5
+CI_WORKFLOW, CI_RUNS = "fast-product.yml", 5
 CI_BUDGET, RSS_BUDGET, WAKE_BUDGET, BUNDLE_BUDGET = 300, 25_000_000, 0.150, 20_000
 
-# The first word of a step's name in the v2 workflows, and its bucket. What
+# The first word of a step's name in the measured workflows, and its bucket. What
 # GitHub adds to a job (Set up job, Post ..., Complete job) and a step with
 # no name of its own (Run actions/...) set it up or take it down.
 STEPS = {"Compile": "compile", "Lint": "compile", "Test": "test_exec", "Check": "test_exec",
@@ -282,7 +282,7 @@ def run_stage(tree, _, path):
     logs = tree.folder / "target" / "handoff"
     shutil.rmtree(logs, ignore_errors=True)
     env = {**tree.env, "STAGE_BASE": "HEAD"}
-    _, took = tree.run("scripts/v2/stage.sh", "-l", str(logs), "handoff", env=env)
+    _, took = tree.run("scripts/stage.sh", "-l", str(logs), "handoff", env=env)
     lane = (logs / "lane.log").read_text().splitlines()
     if path and "fast" not in lane:
         raise Unmeasured(f"the edit of {path} is not the fast lane's:\n" + "\n".join(lane))

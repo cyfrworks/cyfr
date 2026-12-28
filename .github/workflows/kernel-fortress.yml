@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-name: V2 kernel fortress
+name: Kernel fortress
 
 # What a change that could mint authority has to pass besides
-# v2-fast-product.yml: the whole workspace, a release's own build of it, the
-# hosting daemon, and each suite of v2-suites.yml whose own files, vectors or
-# world of reagents changed. After the merge v2-full.yml runs them all. A change
+# fast-product.yml: the whole workspace, a release's own build of it, the
+# hosting daemon, and each suite of suites.yml whose own files, vectors or
+# world of reagents changed. After the merge full.yml runs them all. A change
 # of the command line or of the keeper has to pass that program's own workflow
 # too (codex-ci.yml, keeper-ci.yml): `cyfr` on each system it ships for, and the
 # keeper as root on a real kernel.
@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: v2-fortress-${{ github.event.pull_request.number }}
+  group: kernel-fortress-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 env:
@@ -43,10 +43,10 @@ jobs:
       run_suites: ${{ steps.select.outputs.suites != '' }}
       run_codex: ${{ contains(format(' {0} ', steps.change.outputs.suites), ' codex ') }}
       run_keeper: ${{ contains(format(' {0} ', steps.change.outputs.suites), ' keeper ') }}
-    # The linker main's cache was built with (v2-fast-product.yml): with
+    # The linker main's cache was built with (fast-product.yml): with
     # another, Cargo builds everything again.
     env:
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/v2/measure/linker.sh
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -113,7 +113,7 @@ jobs:
     name: The suites
     needs: classify
     if: needs.classify.outputs.run_suites == 'true'
-    uses: ./.github/workflows/v2-suites.yml
+    uses: ./.github/workflows/suites.yml
     with:
       suites: ${{ needs.classify.outputs.suites }}
 
@@ -122,16 +122,12 @@ jobs:
     needs: classify
     if: needs.classify.outputs.run_codex == 'true'
     uses: ./.github/workflows/codex-ci.yml
-    with:
-      required: true
 
   keeper:
     name: The keeper
     needs: classify
     if: needs.classify.outputs.run_keeper == 'true'
     uses: ./.github/workflows/keeper-ci.yml
-    with:
-      required: true
 
   verdict:
     name: Kernel fortress verdict

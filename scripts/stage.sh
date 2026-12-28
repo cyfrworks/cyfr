@@ -2,15 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Runs V2's checks for a change, or the host's own of a night:
-#   scripts/v2/stage.sh [-l LOGDIR] [-n] save|handoff [-- PATHS]
-#   scripts/v2/stage.sh [-l LOGDIR] [-n] nightly
+# Runs the checks for a change, or the host's own of a night:
+#   scripts/stage.sh [-l LOGDIR] [-n] save|handoff [-- PATHS]
+#   scripts/stage.sh [-l LOGDIR] [-n] nightly
 #
 # save is for after an edit, handoff for before a change is reported ready, and
 # nightly is the janitor and the proofs only this host can run, of the checkout
-# as it is. What each runs is scripts/v2/stages.tsv, whose header says how a
-# row is read. Nothing here is of V1's stage (scripts/stage.sh), and no row
-# runs Elixir.
+# as it is. What each runs is scripts/stages.tsv, whose header says how a
+# row is read.
 #
 # A night asks of no change: it runs every row it has, one after another and
 # each on a ticket of its own. It has no base and builds nothing before its rows,
@@ -86,7 +85,7 @@ done
 [ -n "$stage" ] || refuse 64 "$usage"
 [ "$stage" != nightly ] || [ "${#paths[@]}" = 0 ] || refuse 64 "$usage"
 [ -z "${HEAVY_CHECK_HELD:-}" ] || refuse 64 'the stage queues its own tickets: run this outside scripts/heavy-check.sh'
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$root" || exit 1
 
 if [ "$stage" != nightly ]; then
@@ -109,7 +108,7 @@ echo "stage: $stage logs in $logdir" >&2
 
 # --- the table -------------------------------------------------------------
 
-table=scripts/v2/stages.tsv
+table=scripts/stages.tsv
 checks=() tickets=() holds=() whens=() commands=()
 while IFS= read -r line; do
   case $line in '' | '#'*) continue ;; esac

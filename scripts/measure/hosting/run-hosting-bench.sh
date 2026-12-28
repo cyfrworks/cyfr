@@ -4,7 +4,7 @@
 #
 # The scorecard's rows K7 and K8, on 20 homes that are 40 users of this
 # machine's kernel:
-#   scripts/v2/measure/hosting/run-hosting-bench.sh [--fake-home]
+#   scripts/measure/hosting/run-hosting-bench.sh [--fake-home]
 #       [--cyfrd FILE] [--teller FILE] [--prism DIR]
 #       [--homes N] [--settle SECONDS] [--wakes N]
 #
@@ -75,7 +75,7 @@ trap 'exit 143' TERM
 # same image, and goes with the last of its names.
 docker build --quiet --tag "$name" --file "$here/Dockerfile" "$here/hostd" >/dev/null
 
-scripts=/checkout/scripts/v2/measure
+scripts=/checkout/scripts/measure
 mounts=(--volume "${here%/*}:$scripts:ro" --volume "$given:/given:ro")
 serve=(/programs/cyfr-hostd --root /srv/cyfr --listen 127.0.0.1:4001 --admin /run/hostd/admin.sock --homes "$homes")
 place() { # NAME FILE: has hostd run the program FILE, or the stand-in for none.

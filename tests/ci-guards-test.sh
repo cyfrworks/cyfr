@@ -3,21 +3,16 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # Regression cases for scripts/ci/seed-guard.sh, scripts/build-seed-guest.sh's
-# stamp check, scripts/ci/config-seam.sh,
-# scripts/ci/retry.sh, scripts/ci/world-checks.sh,
-# scripts/ci/self-test-scope.sh, scripts/ci/storage-diagrams.py,
+# stamp check, scripts/ci/retry.sh, scripts/ci/world-checks.sh,
 # scripts/ci/vocabulary.sh (against a worktree of the checkout's HEAD),
-# scripts/ci/main-run.py and scripts/ci/reds.py (the last two against a
-# stand-in gh, the last with the workflow that runs it),
+# scripts/ci/main-run.py and scripts/ci/reds.py (each against a stand-in gh),
 # scripts/ci/release-binary-check.sh (against real builds of the command
 # line, so it needs go and the module's dependencies), for
 # scripts/release.sh's use of the seed guard and its proof that HEAD is
-# green (against a stand-in gh, through jq), for test.yml's jobs divided
-# between runners: the partition runner test's groups, the Elixir shards, the browser shards' viewports and the app
-# image's groups and a person's machine's jobs (it reads test.yml through
-# PyYAML), for what lets a check
-# pass in every workflow (a trivy scan's pin and inputs, continue-on-error,
-# the MinIO image's digest, the npm audit's lockfiles), for the image
+# green (against a stand-in gh, through jq), for the cases of a person's
+# machine, each of which suites.yml runs once (it reads the workflows through
+# PyYAML), for what lets a check pass in every workflow (a trivy scan's pin and
+# inputs, continue-on-error, the npm audit's lockfiles), for the image
 # builds' layer cache (one workflow writes it and a package, release.yml's
 # publishing aside), and for the run prefix the proof scripts name what
 # they make under.
@@ -29,7 +24,6 @@ set -uo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 seed_guard="$root/scripts/ci/seed-guard.sh"
-config_seam="$root/scripts/ci/config-seam.sh"
 tmp=${TMPDIR:-/tmp}
 scratch=$(mktemp -d "${tmp%/}/cyfr-ci-guards-test.XXXXXX") || {
   echo "FAIL: cannot create a temporary directory"
@@ -377,207 +371,6 @@ else
   fail "$label"
 fi
 
-# --- scripts/ci/config-seam.sh ---
-
-# One source file under apps/, then a commit; the scan reads tracked files.
-source_file() {
-  mkdir -p "$(dirname "$1")"
-  cat > "$1"
-}
-config_repo() {
-  new_repo
-  # A key the cases do not touch, so no case meets the vacuity guard by accident.
-  source_file apps/other/lib/other.ex << 'EX'
-defmodule Other do
-  @x Application.compile_env(:cyfr, :unrelated_key, 1)
-end
-EX
-}
-runtime_read() {
-  source_file apps/demo/lib/runtime.ex << EX
-defmodule Runtime do
-  def value, do: Application.get_env(:cyfr, :$1)
-end
-EX
-}
-
-label="config-seam accepts a key whose marker is in the comment block directly above its read"
-config_repo
-source_file apps/demo/lib/demo.ex << 'EX'
-defmodule Demo do
-  # config:compile-runtime-ok — the value is bound at compile time and
-  # read at runtime only to report it.
-  @x Application.compile_env(:cyfr, :demo_key, 1)
-end
-EX
-runtime_read demo_key
-commit case
-run "$config_seam"
-check accepted
-
-label="config-seam refuses a key whose marker block is separated from its read by code"
-config_repo
-source_file apps/demo/lib/demo.ex << 'EX'
-defmodule Demo do
-  # config:compile-runtime-ok — misplaced.
-  @y 2
-  @x Application.compile_env(:cyfr, :demo_key, 1)
-end
-EX
-runtime_read demo_key
-commit case
-run "$config_seam"
-if refused "apps/demo/lib/demo.ex:4" && has_err ":demo_key" && has_err "apps/demo/lib/runtime.ex:2"; then pass "$label"; else fail "$label"; fi
-
-label="config-seam refuses a key whose marker sits on an unrelated line of the same file"
-config_repo
-source_file apps/demo/lib/demo.ex << 'EX'
-defmodule Demo do
-  @x Application.compile_env(:cyfr, :demo_key, 1)
-
-  def f, do: :ok # config:compile-runtime-ok
-end
-EX
-runtime_read demo_key
-commit case
-run "$config_seam"
-check refused "apps/demo/lib/demo.ex:2"
-
-label="config-seam accepts a runtime read of a key with no compile-time read"
-config_repo
-runtime_read runtime_only
-commit case
-run "$config_seam"
-check accepted
-
-label="config-seam accepts a marker on the read's own line"
-config_repo
-source_file apps/demo/lib/demo.ex << 'EX'
-defmodule Demo do
-  @x Application.compile_env(:cyfr, :demo_key, 1) # config:compile-runtime-ok — on purpose
-end
-EX
-runtime_read demo_key
-commit case
-run "$config_seam"
-check accepted
-
-label="config-seam refuses the unmarked one of two reads of a key in one file"
-config_repo
-source_file apps/demo/lib/demo.ex << 'EX'
-defmodule Demo do
-  # config:compile-runtime-ok — on purpose
-  @x Application.compile_env(:cyfr, :demo_key, 1)
-
-  @y Application.compile_env(:cyfr, :demo_key, 1)
-end
-EX
-runtime_read demo_key
-commit case
-run "$config_seam"
-if refused "apps/demo/lib/demo.ex:5" && ! has_err "apps/demo/lib/demo.ex:3"; then pass "$label"; else fail "$label"; fi
-
-label="config-seam refuses a read separated from its marker block by a blank line"
-config_repo
-source_file apps/demo/lib/demo.ex << 'EX'
-defmodule Demo do
-  # config:compile-runtime-ok — on purpose
-
-  @x Application.compile_env(:cyfr, :demo_key, 1)
-end
-EX
-runtime_read demo_key
-commit case
-run "$config_seam"
-check refused "apps/demo/lib/demo.ex:4"
-
-label="config-seam exempts only the first of two consecutive reads under one marker block"
-config_repo
-source_file apps/demo/lib/demo.ex << 'EX'
-defmodule Demo do
-  # config:compile-runtime-ok — on purpose
-  @x Application.compile_env(:cyfr, :demo_key, 1)
-  @y Application.compile_env(:cyfr, :demo_key, 2)
-end
-EX
-runtime_read demo_key
-commit case
-run "$config_seam"
-if refused "apps/demo/lib/demo.ex:4" && ! has_err "apps/demo/lib/demo.ex:3"; then pass "$label"; else fail "$label"; fi
-
-label="config-seam accepts a marker on the first line of a longer comment block"
-config_repo
-source_file apps/demo/lib/demo.ex << 'EX'
-defmodule Demo do
-  use Something,
-    # config:compile-runtime-ok — the adapter is bound at compile time;
-    # the runtime read reports which one.
-    #
-    adapter: Application.compile_env(:cyfr, :demo_key, 1)
-end
-EX
-runtime_read demo_key
-commit case
-run "$config_seam"
-check accepted
-
-label="config-seam keeps keys apart at a name boundary"
-config_repo
-source_file apps/demo/lib/demo.ex << 'EX'
-defmodule Demo do
-  @x Application.compile_env(:cyfr, :foo, 1)
-end
-EX
-runtime_read foo_bar
-commit case
-run "$config_seam"
-check accepted
-
-label="config-seam refuses from a subdirectory as from the root"
-config_repo
-source_file apps/demo/lib/demo.ex << 'EX'
-defmodule Demo do
-  @x Application.compile_env(:cyfr, :demo_key, 1)
-end
-EX
-runtime_read demo_key
-commit case
-cd apps/demo || exit 1
-run "$config_seam"
-check refused "apps/demo/lib/demo.ex:2"
-
-label="config-seam refuses a tree with no compile_env read"
-new_repo
-runtime_read runtime_only
-commit case
-run "$config_seam"
-check refused "no compile_env reads matched"
-
-label="config-seam leaves no temporary file after a passing and a failing run"
-config_repo
-source_file apps/demo/lib/demo.ex << 'EX'
-defmodule Demo do
-  @x Application.compile_env(:cyfr, :demo_key, 1)
-end
-EX
-commit case
-mkdir "$scratch/tmpdir"
-TMPDIR="$scratch/tmpdir" bash "$config_seam" > "$scratch/out" 2> "$scratch/err"
-code=$?
-passed=$code
-runtime_read demo_key
-commit runtime
-TMPDIR="$scratch/tmpdir" bash "$config_seam" > "$scratch/out" 2> "$scratch/err"
-code=$?
-if [ "$passed" -eq 0 ] && [ "$code" -eq 1 ] && [ -z "$(ls -A "$scratch/tmpdir")" ]; then pass "$label"; else fail "$label"; fi
-
-label="config-seam exits 64 when given an argument"
-run "$config_seam" extra
-usage_case
-label="config-seam exits 64 when given -h"
-run "$config_seam" -h
-usage_case
-
 label="seed-guard leaves no temporary file after a passing and a failing run"
 seed_repo
 rm -rf "$scratch/tmpdir"
@@ -589,119 +382,6 @@ commit modify
 TMPDIR="$scratch/tmpdir" bash "$seed_guard" "$base" > "$scratch/out" 2> "$scratch/err"
 code=$?
 if [ "$passed" -eq 0 ] && [ "$code" -eq 1 ] && [ -z "$(ls -A "$scratch/tmpdir")" ]; then pass "$label"; else fail "$label"; fi
-
-# --- scripts/ci/storage-diagrams.py ---
-
-# A layout source as Arca.Storage spells it: two tenant rows, a reserved
-# one and a global one, with a comment row between them.
-diagram_layout() {
-  cat > "$1" <<'EX'
-defmodule Arca.Storage do
-  @layout [
-    {"aqua", :tenant, nil, :overlay, :shaped},
-    # A comment row {"ghost", :tenant, nil, nil, :read},
-    {"payloads", :tenant_reserved, nil, nil, :system},
-    {"data", :tenant, "data", nil, :open},
-    {"cache", :global, nil, nil, :system}
-  ]
-
-  @tenant_roots for {root, class, _guest, _seed, _tier} <- @layout,
-                    class in [:tenant, :tenant_reserved],
-                    do: root
-end
-EX
-}
-# A guide drawing an athanor's tree both ways the guides do: a placeholder
-# under `athanors/`, and `athanors/<placeholder>/` on one line. Each
-# names its extra lines after the tree's roots.
-diagram_guide() {
-  local extra=$1
-  {
-    printf '# Guide\n\n```\nproject/\n└── data/\n    ├── cache/\n    └── athanors/\n        └── <athanor id>/\n'
-    printf '            ├── aqua/       # soul\n            │   └── roles/  # nested, not a root\n'
-    printf '%b' "$extra"
-    printf '            ├── payloads/\n            └── data/\n```\n\n```\n└── data/\n    └── athanors/{athanor_id}/\n'
-    printf '        ├── aqua/\n        └── data/\n```\n'
-  } > guide.md
-}
-storage_diagrams="$root/scripts/ci/storage-diagrams.py"
-run_diagrams() {
-  python3 -I "$storage_diagrams" "$@" > "$scratch/out" 2> "$scratch/err"
-  code=$?
-}
-out_has() { grep -qF -- "$1" "$scratch/out"; }
-
-label="storage-diagrams reads the tenant roots from the layout's tenant and reserved rows"
-new_repo
-diagram_layout storage.ex
-run_diagrams --layout storage.ex --roster
-if [ "$code" -eq 0 ] && [ "$(tr '\n' ' ' < "$scratch/out")" = 'aqua payloads data ' ]; then pass "$label"; else fail "$label"; fi
-
-label="storage-diagrams follows a root spelled by an attribute bound to another module's function"
-new_repo
-diagram_layout storage.ex
-sed -i.bak 's|^  @layout \[$|  @entries_root hd(Prima.EntryPath.base_prefix())\n  @layout [\n    {@entries_root, :tenant, @entries_root, :overlay, :shaped},|' storage.ex && rm storage.ex.bak
-mkdir -p apps/prima/lib/prima
-printf 'defmodule Prima.EntryPath do\n  @entries_root "entries"\n  def base_prefix, do: [@entries_root]\nend\n' > apps/prima/lib/prima/entry_path.ex
-run_diagrams --layout storage.ex --roster
-if [ "$code" -eq 0 ] && [ "$(tr '\n' ' ' < "$scratch/out")" = 'entries aqua payloads data ' ]; then pass "$label"; else fail "$label"; fi
-
-label="storage-diagrams refuses a root it cannot follow, rather than dropping it"
-rm apps/prima/lib/prima/entry_path.ex
-run_diagrams --layout storage.ex --roster
-if [ "$code" -eq 1 ] && out_has 'the @layout row rooted at @entries_root names no root this reader can follow'; then pass "$label"; else fail "$label"; fi
-
-label="storage-diagrams reads Arca.Storage's own roster"
-cd "$root" || exit 1
-run_diagrams --roster
-if [ "$code" -eq 0 ] && grep -qx data "$scratch/out" && grep -qx entries "$scratch/out" && ! grep -qx cache "$scratch/out"; then pass "$label"; else fail "$label"; fi
-
-label="storage-diagrams passes the guides"
-run_diagrams README.md reagent-guide.md configuration-guide.md integration-guide.md tincture-guide.md identity-guide.md devices-guide.md
-if [ "$code" -eq 0 ]; then pass "$label"; else fail "$label"; fi
-
-label="storage-diagrams passes a tree of tenant roots, with anything nested under them"
-new_repo
-diagram_layout storage.ex
-diagram_guide ''
-run_diagrams --layout storage.ex guide.md
-check accepted
-
-label="storage-diagrams refuses a directory under an athanor's tree that is no tenant root"
-diagram_guide '            ├── builds/     # planted\n'
-run_diagrams --layout storage.ex guide.md
-if [ "$code" -eq 1 ] && out_has 'name a scope that is not a tenant root' && out_has 'guide.md:11:            ├── builds/'; then pass "$label"; else fail "$label"; fi
-
-label="storage-diagrams refuses a global root under an athanor's tree"
-diagram_guide '            ├── cache/\n'
-run_diagrams --layout storage.ex guide.md
-if [ "$code" -eq 1 ] && out_has 'guide.md:11:            ├── cache/'; then pass "$label"; else fail "$label"; fi
-
-label="storage-diagrams refuses a file under an athanor's tree"
-diagram_guide '            ├── data\n'
-run_diagrams --layout storage.ex guide.md
-if [ "$code" -eq 1 ] && out_has 'guide.md:11:            ├── data'; then pass "$label"; else fail "$label"; fi
-
-label="storage-diagrams refuses a phantom in the one-line athanors/<id>/ form"
-sed -i 's|^        └── data/$|        ├── builds/\n        └── data/|' guide.md
-diagram_guide_line=$(grep -n '^        ├── builds/$' guide.md | cut -d: -f1)
-run_diagrams --layout storage.ex guide.md
-if [ "$code" -eq 1 ] && out_has "guide.md:$diagram_guide_line:        ├── builds/"; then pass "$label"; else fail "$label"; fi
-
-label="storage-diagrams refuses guides that draw no athanor's tree"
-printf '```\nproject/\n└── data/\n    └── cache/\n```\n' > plain.md
-run_diagrams --layout storage.ex plain.md
-if [ "$code" -eq 1 ] && out_has 'the check would check nothing'; then pass "$label"; else fail "$label"; fi
-
-label="storage-diagrams refuses a layout source it cannot read the roster from"
-diagram_guide ''
-sed 's/class in \[:tenant, :tenant_reserved\],/class != :global,/' storage.ex > other.ex
-run_diagrams --layout other.ex guide.md
-if [ "$code" -eq 1 ] && out_has 'no @layout table or no @tenant_roots comprehension'; then pass "$label"; else fail "$label"; fi
-
-label="storage-diagrams exits 64 without a guide"
-run_diagrams --layout storage.ex
-if [ "$code" -eq 64 ] && [ ! -s "$scratch/out" ]; then pass "$label"; else fail "$label"; fi
 
 # --- world-checks ---
 
@@ -728,15 +408,15 @@ run_world() {
   code=$?
 }
 
-for changed in src/app.ex README.md mix.lock.bak apps/codex/go.sum; do
+for changed in src/app.rs README.md Cargo.lock.bak apps/codex/go.sum; do
   label="world-checks: a pull request that changes $changed is informational"
   merge_repo "$changed"
   run_world GITHUB_EVENT_NAME=pull_request
   if [ "$code" -eq 0 ] && [ "$(cat "$scratch/output")" = informational=true ]; then pass "$label"; else fail "$label"; fi
 done
 
-for changed in mix.lock package-lock.json apps/x/assets/package-lock.json Dockerfile Dockerfile.locus \
-  tests/y/Dockerfile docker-compose.yml docker-compose.dev.yml apps/locus/keeper/go.sum rust-toolchain.toml; do
+for changed in Cargo.lock package-lock.json web/x/package-lock.json Dockerfile Dockerfile.locus \
+  tests/y/Dockerfile docker-compose.yml apps/locus/keeper/go.sum rust-toolchain.toml; do
   label="world-checks: a pull request that changes $changed blocks"
   merge_repo "$changed"
   run_world GITHUB_EVENT_NAME=pull_request
@@ -745,13 +425,13 @@ done
 
 for event in push schedule workflow_dispatch; do
   label="world-checks: a $event blocks"
-  merge_repo src/app.ex
+  merge_repo src/app.rs
   run_world GITHUB_EVENT_NAME=$event
   if [ "$code" -eq 0 ] && [ ! -s "$scratch/output" ]; then pass "$label"; else fail "$label"; fi
 done
 
 label="world-checks: no event, as on a host, blocks"
-merge_repo src/app.ex
+merge_repo src/app.rs
 run_world -u GITHUB_EVENT_NAME
 if [ "$code" -eq 0 ] && [ ! -s "$scratch/output" ]; then pass "$label"; else fail "$label"; fi
 
@@ -763,534 +443,75 @@ run_world GITHUB_EVENT_NAME=pull_request
 if [ "$code" -eq 0 ] && [ ! -s "$scratch/output" ]; then pass "$label"; else fail "$label"; fi
 
 label="world-checks: an argument is refused"
-merge_repo src/app.ex
+merge_repo src/app.rs
 rm -f "$scratch/output"
 GITHUB_EVENT_NAME=pull_request GITHUB_OUTPUT="$scratch/output" bash "$world_checks" x > "$scratch/out" 2> "$scratch/err"
 code=$?
 if [ "$code" -eq 64 ] && [ ! -e "$scratch/output" ]; then pass "$label"; else fail "$label"; fi
 
-# --- self-test-scope ---
+# --- a person's machine ---
 
-self_test_scope="$root/scripts/ci/self-test-scope.sh"
-
-# A merge commit of a branch onto a base that moved, as a pull request's
-# run checks out: the branch writes each path given, or removes it given
-# as -PATH; the base writes moved.txt and each path given after --. The
-# branch's tip is $head_sha.
-scope_repo() {
-  local p side=change
-  new_repo
-  mkdir -p scripts/lib tests
-  printf 'x\n' > scripts/lib/contain.sh
-  printf 'x\n' > tests/contain-test.sh
-  printf 'x\n' > base.txt
-  commit base
-  git checkout -q -b change
-  for p in "$@"; do
-    if [ "$p" = -- ]; then
-      commit change
-      git checkout -q main
-      printf 'y\n' > moved.txt
-      side=main
-      continue
-    fi
-    case $p in
-      -*) git rm -q "${p#-}" ;;
-      *) mkdir -p "$(dirname "$p")" && printf '%s\n' "$side" >> "$p" ;;
-    esac
-  done
-  if [ "$side" = change ]; then
-    commit change
-    git checkout -q main
-    printf 'y\n' > moved.txt
-  fi
-  commit moved
-  git merge -q --no-ff -m merge change
-  head_sha=$(git rev-parse change)
-}
-run_scope() {
-  : > "$scratch/output"
-  env "$@" GITHUB_OUTPUT="$scratch/output" bash "$self_test_scope" > "$scratch/out" 2> "$scratch/err"
-  code=$?
-}
-# The jobs skipped, as the output names them, on one line.
-skipped() { [ "$code" -eq 0 ] && [ "$(paste -sd ' ' "$scratch/output")" = "$1" ]; }
-pr() { run_scope GITHUB_EVENT_NAME=pull_request PR_HEAD_SHA="$head_sha"; }
-
-# Each case: the paths a pull request changes, then the jobs it skips.
-while IFS='|' read -r changed want; do
-  label="self-test-scope: a pull request that changes $changed skips '$want'"
-  # shellcheck disable=SC2086 # each word is one path
-  scope_repo $changed
-  pr
-  if skipped "$want"; then pass "$label"; else fail "$label"; fi
-done <<'CASES'
-src/app.ex README.md apps/arca/lib/arca.ex apps/cyfr/assets/js/app.js|host=false partitions=false
-apps/codex/go.mod seed/entries/local/r/x/1.0.0/a.txt apps/arca/test/stored_test.exs|host=false partitions=false
-scripts/lib/contain.sh|
--scripts/lib/contain.sh|
-.github/workflows/test.yml|
-scripts/ci/self-test-scope.sh|
-tests/contain-test.sh|partitions=false
--tests/contain-test.sh|partitions=false
-scripts/stages.tsv|partitions=false
-scripts/heavy-check.sh|partitions=false
-.github/workflows/release.yml|partitions=false
-.github/workflows/codex-ci.yml|partitions=false
-config/test.exs|host=false
-scripts/test-partition-weights.tsv|host=false
-.github/actions/setup-elixir/action.yml|host=false
-CASES
-
-label="self-test-scope: what the base changed since the branch left it is not the pull request's"
-scope_repo README.md -- scripts/lib/contain.sh .github/workflows/test.yml scripts/heavy-check.sh
-pr
-if skipped 'host=false partitions=false'; then pass "$label"; else fail "$label"; fi
-
-label="self-test-scope: each job skipped is named not needed"
-scope_repo README.md
-pr
-if [ "$(grep -c '^harness-tests-[a-z]*: not needed, ' "$scratch/out")" = 2 ] && [ ! -s "$scratch/err" ]; then pass "$label"; else fail "$label"; fi
-
-for event in push schedule workflow_dispatch; do
-  label="self-test-scope: a $event runs every job"
-  scope_repo README.md
-  run_scope GITHUB_EVENT_NAME=$event PR_HEAD_SHA="$head_sha"
-  if skipped ''; then pass "$label"; else fail "$label"; fi
-done
-
-label="self-test-scope: no event, as on a host, runs every job"
-scope_repo README.md
-run_scope -u GITHUB_EVENT_NAME PR_HEAD_SHA="$head_sha"
-if skipped ''; then pass "$label"; else fail "$label"; fi
-
-label="self-test-scope: a pull request with no head named runs every job"
-scope_repo README.md
-run_scope -u PR_HEAD_SHA GITHUB_EVENT_NAME=pull_request
-if skipped ''; then pass "$label"; else fail "$label"; fi
-
-label="self-test-scope: a merge whose second parent is not the head runs every job"
-scope_repo README.md
-run_scope GITHUB_EVENT_NAME=pull_request PR_HEAD_SHA="$(git rev-parse HEAD^1)"
-if skipped ''; then pass "$label"; else fail "$label"; fi
-
-label="self-test-scope: a checkout of the head itself, no merge, runs every job"
-scope_repo README.md
-git checkout -q change
-run_scope GITHUB_EVENT_NAME=pull_request PR_HEAD_SHA="$head_sha"
-if skipped ''; then pass "$label"; else fail "$label"; fi
-
-label="self-test-scope: a checkout without the merge's parents runs every job"
-scope_repo README.md
-git clone -q --depth 1 "file://$repo" "$repo.shallow"
-cd "$repo.shallow" || exit 1
-run_scope GITHUB_EVENT_NAME=pull_request PR_HEAD_SHA="$head_sha"
-if skipped ''; then pass "$label"; else fail "$label"; fi
-
-label="self-test-scope: a diff that cannot be read runs every job"
-scope_repo README.md
-mkdir -p "$scratch/broken-git"
-real_git=$(command -v git)
-printf '#!/bin/sh\n[ "$1" != diff ] || exit 128\nexec "%s" "$@"\n' "$real_git" > "$scratch/broken-git/git"
-chmod +x "$scratch/broken-git/git"
-run_scope PATH="$scratch/broken-git:$PATH" GITHUB_EVENT_NAME=pull_request PR_HEAD_SHA="$head_sha"
-if skipped ''; then pass "$label"; else fail "$label"; fi
-
-label="self-test-scope: an argument is refused"
-scope_repo README.md
-rm -f "$scratch/output"
-GITHUB_EVENT_NAME=pull_request PR_HEAD_SHA="$head_sha" GITHUB_OUTPUT="$scratch/output" bash "$self_test_scope" x > "$scratch/out" 2> "$scratch/err"
-code=$?
-if [ "$code" -eq 64 ] && [ ! -e "$scratch/output" ]; then pass "$label"; else fail "$label"; fi
-
-# GitHub keeps a failed job's outputs, so a run that fails after deciding
-# must leave none: here its log cannot be written.
-label="self-test-scope: a run that fails before its outputs leaves none"
-scope_repo README.md
-: > "$scratch/output"
-GITHUB_EVENT_NAME=pull_request PR_HEAD_SHA="$head_sha" GITHUB_OUTPUT="$scratch/output" bash "$self_test_scope" > /dev/full 2> "$scratch/err"
-code=$?
-: > "$scratch/out"
-if [ "$code" -ne 0 ] && [ ! -s "$scratch/output" ]; then pass "$label"; else fail "$label"; fi
-
-# Each scoped job's `if:` in test.yml, evaluated for each result and
-# output the scope job can give it: skipped only when the scope job
-# succeeded and answered false, and never in a cancelled run.
-scope_conditions() {
-  python3 -I - "$root/.github/workflows/test.yml" <<'PY'
-import re, sys
-
-lines = open(sys.argv[1]).read().split("\n")
-def condition(job):
-    start = lines.index(f"  {job}:")
-    for line in lines[start + 1:]:
-        if re.match(r"  \S", line):
-            break
-        m = re.fullmatch(r"    if: (.*)", line)
-        if m:
-            return m[1]
-    return None
-
-TOKEN = re.compile(r"\s+|\$\{\{|\}\}|\(|\)|&&|\|\||!=|==|!|'[^']*'|[a-z][\w.-]*\(\)|needs\.self-test-scope\.(?:result|outputs\.[a-z]+)")
-def evaluate(expression, job, cancelled, result, output):
-    out, i = [], 0
-    while i < len(expression):
-        m = TOKEN.match(expression, i)
-        if not m:
-            raise SystemExit(f"{job}: cannot read its if: at {expression[i:]!r}")
-        t, i = m[0], m.end()
-        if t.isspace() or t in ("${{", "}}"):
-            continue
-        out.append({
-            "(": "(", ")": ")", "&&": " and ", "||": " or ", "!=": "!=", "==": "==", "!": " not ",
-            "cancelled()": repr(cancelled), "always()": "True",
-            "success()": repr(not cancelled and result == "success"),
-            "failure()": repr(not cancelled and result == "failure"),
-            "needs.self-test-scope.result": repr(result),
-            f"needs.self-test-scope.outputs.{job.removeprefix('harness-tests-')}": repr(output),
-        }.get(t, t if t.startswith("'") else None) or sys.exit(f"{job}: its if: names {t}, which this check does not read"))
-    return eval("".join(out), {"__builtins__": {}})
-
-for job in ("harness-tests-host", "harness-tests-partitions"):
-    expression = condition(job)
-    if expression is None:
-        print(f"{job}: no if:")
-        continue
-    for cancelled, result, output, want in [
-        (False, "success", "false", False), (False, "success", "", True), (False, "success", "true", True),
-        (False, "failure", "false", True), (False, "failure", "", True), (False, "cancelled", "false", True),
-        (False, "skipped", "", True), (True, "success", "", False), (True, "failure", "false", False),
-    ]:
-        if evaluate(expression, job, cancelled, result, output) != want:
-            state = "a cancelled run, " if cancelled else ""
-            print(f"{job}: {state}scope {result} with output {output!r} {'runs' if not want else 'skips'} it")
-PY
-}
-label="self-test-scope: test.yml skips a scoped job only after a scope job that succeeded and answered false"
-scope_conditions > "$scratch/out" 2> "$scratch/err"
-code=$?
-if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
-
-# self-test-scope answers for a change to any workflow, so test.yml starts
-# on one: both its path filters name every file under .github/workflows.
-label="self-test-scope: test.yml starts on a push or a pull request that changes any workflow"
-python3 -I - "$root/.github/workflows/test.yml" > "$scratch/out" 2> "$scratch/err" <<'PY'
-import re, sys
-
-lines = open(sys.argv[1]).read().split("\n")
-for event in ("push", "pull_request"):
-    start = lines.index(f"  {event}:")
-    paths = []
-    for line in lines[start + 1:]:
-        if re.match(r"  \S", line) or re.match(r"\S", line):
-            break
-        m = re.fullmatch(r"      - '([^']*)'", line)
-        if m:
-            paths.append(m[1])
-    if ".github/workflows/**" not in paths:
-        print(f"{event}: its paths do not name .github/workflows/**")
-PY
-code=$?
-if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
-
-# --- test.yml's jobs divided between runners ---
-
-# partition_groups WORKFLOW SCRIPT: the harness-tests-partitions matrix is
-# the groups SCRIPT names (--groups), and the job's one step that runs
-# the partition runner's test is exactly its run with the matrix's group.
-partition_groups() {
-  python3 -I - "$1" "$(bash "$2" --groups)" <<'PY'
-import sys, yaml
-wf, groups = sys.argv[1], sys.argv[2].split()
-job = yaml.safe_load(open(wf))["jobs"]["harness-tests-partitions"]
-matrix = job.get("strategy", {}).get("matrix", {})
-if matrix != {"group": groups}:
-    print(f"the partitions matrix is {matrix}, and the test's groups are {' '.join(groups)}")
-want = {"name": "The partition runner's cases of this group", "env": {"GROUP": "${{ matrix.group }}"},
-        "run": 'bash tests/test-partitioned-test.sh "$GROUP"'}
-runs = [s for s in job["steps"] if "test-partitioned-test.sh" in str(s.get("run", ""))]
-if runs != [want]:
-    print(f"the partitions job runs the test in {runs}, not once in {want}")
-PY
-}
-label="test.yml: the partitions matrix is the partition runner test's groups, each run alone"
-partition_groups "$root/.github/workflows/test.yml" "$root/tests/test-partitioned-test.sh" > "$scratch/out" 2> "$scratch/err"
-code=$?
-if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
-# Planted: a group the matrix alone gained, one the test alone gained, the
-# group only in a comment, a second run without it in the same step, and
-# a second step that runs the whole test.
-plant_groups() { # KIND: writes groups.yml and groups-test.sh, one of them planted
-  python3 -I - "$root/.github/workflows/test.yml" "$root/tests/test-partitioned-test.sh" "$scratch" "$1" <<'PY'
-import sys
-wf, script, out, kind = sys.argv[1:]
-w, s = open(wf).read(), open(script).read()
-run = '        run: bash tests/test-partitioned-test.sh "$GROUP"\n'
-edits = {
-    "matrix": ("w", "        group: [report, rest]\n", "        group: [report, rest, more]\n"),
-    "test": ("s", "TEST_GROUPS='report rest'\n", "TEST_GROUPS='report rest more'\n"),
-    "comment": ("w", run, '        run: |\n          bash tests/test-partitioned-test.sh # "$GROUP"\n'),
-    "second": ("w", run, '        run: |\n          bash tests/test-partitioned-test.sh "$GROUP"\n          bash tests/test-partitioned-test.sh\n'),
-    "step": ("w", run, run + "      - name: The whole test\n        run: bash tests/test-partitioned-test.sh\n"),
-}
-where, old, new = edits[kind]
-target = w if where == "w" else s
-assert target.count(old) == 1, old
-target = target.replace(old, new)
-open(f"{out}/groups.yml", "w").write(target if where == "w" else w)
-open(f"{out}/groups-test.sh", "w").write(target if where == "s" else s)
-PY
-}
-while IFS='|' read -r kind want; do
-  label="test.yml: the partitions check refuses $kind ($want)"
-  plant_groups "$kind"
-  partition_groups "$scratch/groups.yml" "$scratch/groups-test.sh" > "$scratch/out" 2> "$scratch/err"
-  code=$?
-  if [ "$code" -eq 0 ] && grep -qF "$want" "$scratch/out"; then pass "$label"; else fail "$label"; fi
-done <<'CASES'
-matrix|the partitions matrix is {'group': ['report', 'rest', 'more']}, and the test's groups are report rest
-test|the partitions matrix is {'group': ['report', 'rest']}, and the test's groups are report rest more
-comment|the partitions job runs the test in
-second|the partitions job runs the test in
-step|the partitions job runs the test in
-CASES
-
-# plant WORKFLOW OLD NEW: .github/workflows/WORKFLOW with OLD, which it
-# holds once, replaced by NEW, written to $scratch/planted.yml; a \n in
-# OLD or NEW is a newline.
-plant() {
-  rm -f "$scratch/planted.yml"
-  python3 -I - "$root/.github/workflows/$1" "$scratch/planted.yml" "$2" "$3" <<'PY'
-import sys
-src, dst, old, new = sys.argv[1:]
-old, new = old.replace("\\n", "\n"), new.replace("\\n", "\n")
-s = open(src).read()
-assert s.count(old) == 1, old
-open(dst, "w").write(s.replace(old, new))
-PY
-}
-
-# elixir_shards WORKFLOW: the test job's matrix is shards 1 to N alone,
-# where N is the count its Run tests step names, so the shards are the
-# whole split; and the dev target compiles in one job, a job of its own
-# beside the shards, with no condition or matrix on it or its step, so
-# every run compiles it once and no shard runs longer for it.
-elixir_shards() {
-  python3 -I - "$1" <<'PY'
-import re, sys, yaml
-jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
-job = jobs["test"]
-matrix = job["strategy"]["matrix"]
-run = next(s["run"] for s in job["steps"] if s.get("name") == "Run tests")
-counts = re.findall(r'--shard "\$\{\{ matrix\.shard \}\}/([1-9][0-9]*)"', run)
-if len(counts) != 1:
-    print("Run tests names no one shard of N")
-elif matrix.get("shard") != list(range(1, int(counts[0]) + 1)):
-    print(f"the shards are {matrix.get('shard')}, not 1 to {counts[0]}")
-if sorted(matrix) != ["shard"]:
-    print(f"the matrix has {sorted(matrix)}, not shard alone")
-dev = [(name, j, s) for name, j in jobs.items() for s in j.get("steps", [])
-       if s.get("name") == "Compile the dev target with warnings as errors"]
-if len(dev) != 1:
-    print(f"the dev compile is in {len(dev)} steps ({', '.join(n for n, _, _ in dev)}), not one")
-else:
-    name, j, step = dev[0]
-    for what, where in ((f"its job {name}", j), ("its step", step)):
-        if "if" in where:
-            print(f"the dev compile runs under a condition on {what}: {where['if']!r}")
-    if "strategy" in j:
-        print(f"the dev compile's job {name} has a matrix")
-    if (step.get("env") or {}).get("MIX_ENV") != "dev" or step.get("run") != "mix compile --force --warnings-as-errors":
-        print("the dev compile is not a forced compile of MIX_ENV dev with warnings as errors")
-PY
-}
-label="test.yml: the Elixir shards are the whole split, and the dev target compiles once in a job of its own"
-elixir_shards "$root/.github/workflows/test.yml" > "$scratch/out" 2> "$scratch/err"
-code=$?
-if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
-while IFS='|' read -r kind old new want; do
-  label="test.yml: the shards check refuses $kind ($want)"
-  plant test.yml "$old" "$new"
-  elixir_shards "$scratch/planted.yml" > "$scratch/out" 2> "$scratch/err"
-  code=$?
-  if [ "$code" -eq 0 ] && grep -qxF -- "$want" "$scratch/out"; then pass "$label"; else fail "$label"; fi
-done <<'CASES'
-a dropped shard|        shard: [1, 2, 3, 4]|        shard: [1, 2, 3]|the shards are [1, 2, 3], not 1 to 4
-another count|--shard "${{ matrix.shard }}/4"|--shard "${{ matrix.shard }}/5"|the shards are [1, 2, 3, 4], not 1 to 5
-a second axis|        shard: [1, 2, 3, 4]|        shard: [1, 2, 3, 4]\n        db: [sqlite, postgres]|the matrix has ['db', 'shard'], not shard alone
-a dropped dev compile|      - name: Compile the dev target with warnings as errors\n        env:\n          MIX_ENV: dev\n        run: mix compile --force --warnings-as-errors\n|\n|the dev compile is in 0 steps (), not one
-the dev compile on one shard|      # target in the builds-and-dev job.\n|      # target in the builds-and-dev job.\n      - name: Compile the dev target with warnings as errors\n        if: matrix.shard == 1\n        env:\n          MIX_ENV: dev\n        run: mix compile --force --warnings-as-errors\n|the dev compile is in 2 steps (test, builds-and-dev), not one
-a condition on the dev compile's job|    name: The Go builder's real builds and the dev compile\n|    name: The Go builder's real builds and the dev compile\n    if: github.event_name == 'push'\n|the dev compile runs under a condition on its job builds-and-dev: "github.event_name == 'push'"
-a condition on the dev compile|      - name: Compile the dev target with warnings as errors\n|      - name: Compile the dev target with warnings as errors\n        if: false\n|the dev compile runs under a condition on its step: False
-a matrix on the dev compile's job|    name: The Go builder's real builds and the dev compile\n|    name: The Go builder's real builds and the dev compile\n    strategy:\n      matrix:\n        n: [1, 2]\n|the dev compile's job builds-and-dev has a matrix
-the dev compile of another target|          MIX_ENV: dev\n|          MIX_ENV: test\n|the dev compile is not a forced compile of MIX_ENV dev with warnings as errors
-CASES
-
-# database_services WORKFLOW: no job starts a PostgreSQL service; CYFR's
-# one database is the SQLite file its release opens.
-database_services() {
-  python3 -I - "$1" <<'PY'
-import sys, yaml
-for name, job in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
-    for service, spec in (job.get("services") or {}).items():
-        image = str((spec or {}).get("image", ""))
-        if "postgres" in (service + " " + image).lower():
-            print(f"the job {name} starts the service {service} ({image})")
-PY
-}
-label="test.yml: no job starts a PostgreSQL service"
-database_services "$root/.github/workflows/test.yml" > "$scratch/out" 2> "$scratch/err"
-code=$?
-if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
-label="test.yml: the service check refuses a PostgreSQL service"
-plant test.yml '    name: S3 adapter vs MinIO\n' '    name: S3 adapter vs MinIO\n    services:\n      db:\n        image: postgres:18.6\n'
-database_services "$scratch/planted.yml" > "$scratch/out" 2> "$scratch/err"
-code=$?
-if [ "$code" -eq 0 ] && grep -qxF -- 'the job s3-minio starts the service db (postgres:18.6)' "$scratch/out"; then pass "$label"; else fail "$label"; fi
-
-# browser_viewports WORKFLOW: across the browser and browser-tincture
-# matrices no shard is listed twice, and no two shards run one proof at
-# one viewport (a shard with no viewport runs its proofs at every
-# viewport they take).
-browser_viewports() {
-  python3 -I - "$1" <<'PY'
-import sys, yaml
-jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
-rows = {}
-for job in ("browser", "browser-tincture"):
-    for e in jobs[job]["strategy"]["matrix"]["include"]:
-        if e["shard"] in rows:
-            print(f"test.yml lists browser shard {e['shard']} twice")
-        rows[e["shard"]] = e
-where = {}
-for shard, e in sorted(rows.items()):
-    for proof in e.get("proofs", []):
-        where.setdefault(proof, []).append((shard, e.get("viewport")))
-for proof, at in sorted(where.items()):
-    views = [v for _, v in at]
-    if len(at) > 1 and (None in views or len(set(views)) != len(views)):
-        print(f"the {proof} proof runs at one viewport in more than one shard: {', '.join(s for s, _ in at)}")
-PY
-}
-label="test.yml: no two browser shards run one proof at one viewport"
-browser_viewports "$root/.github/workflows/test.yml" > "$scratch/out" 2> "$scratch/err"
-code=$?
-if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
-while IFS='|' read -r kind row want; do
-  label="test.yml: the browser shards check refuses $kind ($want)"
-  plant test.yml '    steps: &browser-steps\n' "$row    steps: &browser-steps\n"
-  browser_viewports "$scratch/planted.yml" > "$scratch/out" 2> "$scratch/err"
-  code=$?
-  if [ "$code" -eq 0 ] && grep -qxF -- "$want" "$scratch/out"; then pass "$label"; else fail "$label"; fi
-done <<'CASES'
-a second shard of approval at the desktop|          - shard: i\n            title: approval proof, desktop again\n            proofs: [approval]\n            build: release\n            viewport: desktop\n|the approval proof runs at one viewport in more than one shard: e, f, i
-a shard listed twice|          - shard: b\n            title: the markdown proof\n            proofs: [markdown]\n            build: markdown\n|test.yml lists browser shard b twice
-CASES
-
-# app_groups WORKFLOW: each group of the app-image-suites and
-# app-image-locus-suites matrices is listed once, and its job needs the
-# producer of each image its `images` name and no other; each case a step
-# of the jobs names (contains(matrix.cases, ...)) is in exactly one
-# group's cases, and each case a group lists is a step's.
-app_groups() {
-  python3 -I - "$1" <<'PY'
-import re, sys, yaml
-jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
-producers = {"app": "app-image", "locus": "locus-image"}
-groups, steps, listed = [], set(), {}
-for name in ("app-image-suites", "app-image-locus-suites"):
-    job = jobs[name]
-    needs = job.get("needs", [])
-    needs = sorted([needs] if isinstance(needs, str) else needs)
-    steps |= {k for st in job["steps"] for k in re.findall(r"contains\(matrix\.cases, '([a-z0-9-]+)'\)", str(st.get("if", "")))}
-    for e in job["strategy"]["matrix"]["include"]:
-        groups.append(e["group"])
-        want = sorted(producers[i] for i in e.get("images", []))
-        if needs != want:
-            print(f"group {e['group']} runs the images {', '.join(e.get('images', []))}, and its job {name} needs {', '.join(needs) or 'nothing'}")
-        for c in e.get("cases", []):
-            listed.setdefault(c, []).append(e["group"])
-for g in sorted({g for g in groups if groups.count(g) > 1}):
-    print(f"test.yml lists app image group {g} twice")
-for c in sorted(steps):
-    if len(listed.get(c, [])) != 1:
-        print(f"the case {c} is in {len(listed.get(c, []))} groups, not one: {', '.join(listed.get(c, [])) or 'none'}")
-for c in sorted(set(listed) - steps):
-    print(f"group {', '.join(listed[c])} lists the case {c}, which no step runs")
-PY
-}
-label="test.yml: each app image case runs in one group, each group on the producers of its images alone"
-app_groups "$root/.github/workflows/test.yml" > "$scratch/out" 2> "$scratch/err"
-code=$?
-if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
-while IFS='|' read -r kind old new want; do
-  label="test.yml: the app image groups check refuses $kind ($want)"
-  plant test.yml "$old" "$new"
-  app_groups "$scratch/planted.yml" > "$scratch/out" 2> "$scratch/err"
-  code=$?
-  if [ "$code" -eq 0 ] && grep -qxF -- "$want" "$scratch/out"; then pass "$label"; else fail "$label"; fi
-done <<'CASES'
-a case in two groups|            cases: [bind, restore-identity, enterprise]\n|            cases: [bind, restore-identity, enterprise]\n          - group: d\n            title: bind again\n            images: [app]\n            cases: [bind]\n|the case bind is in 2 groups, not one: c, d
-a case in no group|            cases: [interrupt, restore, restore-person, scan]\n|            cases: [interrupt, restore-person, scan]\n|the case restore is in 0 groups, not one: none
-a case no step runs|            cases: [interrupt, restore, restore-person, scan]\n|            cases: [interrupt, restore, restore-person, scan, planted]\n|group a lists the case planted, which no step runs
-a job without a producer|    needs: [locus-image, app-image]\n|    needs: app-image\n|group both runs the images locus, app, and its job app-image-locus-suites needs app-image
-CASES
-
-# machine_cases WORKFLOW VM: the locus-machine-image matrix runs VM's cases
-# once without names, which runs CASES but APART's and alone runs the guest
-# checks first, and otherwise by name, each name one of APART's, so each case
-# of CASES runs in exactly one job; neither the job nor its vm.py step carries
-# an if, and the step no continue-on-error, so every run runs them all.
+# machine_cases WORKFLOW VM: the job backends-machine runs VM once without
+# names, which runs CASES but APART's, and otherwise by name, each name one of
+# APART's, so each case of CASES runs in exactly one step; neither the job, but
+# for its suite's word, nor a step of them carries an if, and no step a
+# continue-on-error, so every run of the suite runs them all.
 machine_cases() {
   python3 -I - "$1" "$2" <<'PY'
 import ast, sys, yaml
-job = yaml.safe_load(open(sys.argv[1]))["jobs"]["locus-machine-image"]
+job = yaml.safe_load(open(sys.argv[1]))["jobs"]["backends-machine"]
 tuples = {n.targets[0].id: [e.id for e in n.value.elts] for n in ast.parse(open(sys.argv[2]).read()).body
           if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and n.targets[0].id in ("CASES", "APART")}
 cases, apart = tuples["CASES"], tuples["APART"]
-runs = [str(e.get("names") or "").split() for e in job["strategy"]["matrix"]["include"]]
-steps = [s for s in job["steps"] if "vm.py" in s.get("run", "")]
-step = [s["run"] for s in steps]
-if "if" in job:
-    print(f"locus-machine-image runs on a condition: {job['if']}")
-for key in ("if", "continue-on-error"):
-    for s in steps:
-        if key in s:
-            print(f"locus-machine-image's vm.py step carries {key}: {s[key]}")
+if job.get("if") != "contains(format(' {0} ', inputs.suites), ' backends ')":
+    print(f"backends-machine runs on a condition: {job.get('if')}")
+steps, runs = [s for s in job["steps"] if "vm.py" in s.get("run", "")], []
+for step in steps:
+    words = step["run"].split()
+    if words[:3] != ["python3", "tests/locus-backends-image/vm.py", "cyfr-locus:ci"]:
+        print(f"backends-machine runs vm.py as {step['run']!r}")
+    runs.append(words[3:])
+    for key in ("if", "continue-on-error"):
+        if key in step:
+            print(f"backends-machine's step '{step['name']}' carries {key}: {step[key]}")
 if runs.count([]) != 1:
-    print(f"locus-machine-image runs vm.py without names in {runs.count([])} jobs, not one")
-if step != ["python3 tests/locus-backends-image/vm.py cyfr-locus:backends ${{ matrix.names }}"]:
-    print(f"locus-machine-image runs vm.py as {step}, not once with its matrix's names")
+    print(f"backends-machine runs vm.py without names in {runs.count([])} steps, not one")
 for name in sorted(set(apart) - set(cases)):
     print(f"APART names {name}, which CASES does not hold")
-jobs = {c: 0 for c in cases}
+count = {c: 0 for c in cases}
 for names in runs:
     for name in names or [c for c in cases if c not in apart]:
-        jobs[name] = jobs.get(name, 0) + 1
+        count[name] = count.get(name, 0) + 1
 for name in cases:
-    if jobs[name] != 1:
-        print(f"the case {name} runs in {jobs[name]} jobs, not one")
-for name in sorted(set(jobs) - set(cases)):
-    print(f"locus-machine-image names {name}, which CASES does not hold")
+    if count[name] != 1:
+        print(f"the case {name} runs in {count[name]} steps, not one")
+for name in sorted(set(count) - set(cases)):
+    print(f"backends-machine names {name}, which CASES does not hold")
 PY
 }
-label="test.yml: each case of a person's machine runs in one job"
-machine_cases "$root/.github/workflows/test.yml" "$root/tests/locus-backends-image/vm.py" > "$scratch/out" 2> "$scratch/err"
+label="suites.yml: each case of a person's machine runs in one step"
+suites="$root/.github/workflows/suites.yml" vm="$root/tests/locus-backends-image/vm.py"
+machine_cases "$suites" "$vm" > "$scratch/out" 2> "$scratch/err"
 code=$?
 if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
 while IFS='|' read -r kind old new want; do
-  label="test.yml: the person's machine check refuses $kind ($want)"
-  plant test.yml "$old" "$new"
-  machine_cases "$scratch/planted.yml" "$root/tests/locus-backends-image/vm.py" > "$scratch/out" 2> "$scratch/err"
+  label="suites.yml: the person's machine check refuses $kind ($want)"
+  python3 -I - "$suites" "$old" "$new" > "$scratch/planted.yml" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+old, new = sys.argv[2].replace("\\n", "\n"), sys.argv[3].replace("\\n", "\n")
+assert s.count(old) == 1, (s.count(old), old)
+print(s.replace(old, new), end="")
+PY
+  machine_cases "$scratch/planted.yml" "$vm" > "$scratch/out" 2> "$scratch/err"
   code=$?
   if [ "$code" -eq 0 ] && grep -qxF -- "$want" "$scratch/out"; then pass "$label"; else fail "$label"; fi
 done <<'CASES'
-a case in no job|            names: measurements\n|            names: ''\n|the case measurements runs in 0 jobs, not one
-a case in two jobs|            names: measurements\n|            names: measurements keeper_lost\n|the case keeper_lost runs in 2 jobs, not one
-a second default run|            names: measurements\n|            names: measurements\n          - title: again\n            names: ''\n|the case disk_and_boot runs in 2 jobs, not one
-a step without the names|cyfr-locus:backends ${{ matrix.names }}\n|cyfr-locus:backends\n|locus-machine-image runs vm.py as ['python3 tests/locus-backends-image/vm.py cyfr-locus:backends'], not once with its matrix's names
-every case named, no default run|            names: ''\n|            names: disk_and_boot boot_identity routes_and_names packs_in_vm scratch_in_vm ledger_one_vm ledger_pressure cache_given_back vmm_killed folders_in_vm removal_in_vm guard_lost_at_start keeper_lost keeper_stopped\n|locus-machine-image runs vm.py without names in 0 jobs, not one
-a condition on the job|  locus-machine-image:\n|  locus-machine-image:\n    if: github.event_name != 'push'\n|locus-machine-image runs on a condition: github.event_name != 'push'
+a case in no step|vm.py cyfr-locus:ci measurements\n|vm.py cyfr-locus:ci\n|the case measurements runs in 0 steps, not one
+a case in two steps|vm.py cyfr-locus:ci measurements\n|vm.py cyfr-locus:ci measurements keeper_lost\n|the case keeper_lost runs in 2 steps, not one
+a case that is none|vm.py cyfr-locus:ci measurements\n|vm.py cyfr-locus:ci measurements planted\n|backends-machine names planted, which CASES does not hold
+no default run|vm.py cyfr-locus:ci\n|vm.py cyfr-locus:ci keeper_lost\n|backends-machine runs vm.py without names in 0 steps, not one
+a step that may fail|vm.py cyfr-locus:ci measurements\n|vm.py cyfr-locus:ci measurements\n        continue-on-error: true\n|backends-machine's step 'Test a person's machine measurements' carries continue-on-error: True
 CASES
 
 # --- what lets a check pass ---
@@ -1425,14 +646,12 @@ CASES
 # advisory_steps WORKFLOW_DIR: no job sets continue-on-error, and a step
 # sets it only as an advisory check does, informational exactly when
 # scripts/ci/world-checks.sh says so (WORLD below, in a job that runs that
-# script in an earlier step with id world), or as the one step that
-# publishes and checks nothing, release.yml's Homebrew cask. Any other
-# continue-on-error lets a failed check pass. Each error is a line.
+# script in an earlier step with id world). Any other continue-on-error lets a
+# failed check pass. Each error is a line.
 advisory_steps() {
   python3 -I - "$1" <<'PY'
 import glob, os, sys, yaml
 WORLD = "${{ steps.world.outputs.informational == 'true' }}"
-PUBLISHES = {("release.yml", "release", "Publish Homebrew cask to tap"): True}
 for path in sorted(glob.glob(os.path.join(sys.argv[1], "*.yml"))):
     wf = os.path.basename(path)
     for job, body in (yaml.safe_load(open(path)).get("jobs") or {}).items():
@@ -1443,9 +662,7 @@ for path in sorted(glob.glob(os.path.join(sys.argv[1], "*.yml"))):
             where = f"{wf} {job}: '{step.get('name', step.get('uses', 'a step'))}'"
             if "continue-on-error" in step:
                 value = step["continue-on-error"]
-                if (wf, job, step.get("name")) in PUBLISHES and value == PUBLISHES[(wf, job, step.get("name"))]:
-                    pass
-                elif value != WORLD:
+                if value != WORLD:
                     print(f"{where} sets continue-on-error: {value}")
                 elif not world:
                     print(f"{where} is advisory with no world-checks step before it")
@@ -1458,7 +675,7 @@ advisory_steps "$root/.github/workflows" > "$scratch/out" 2> "$scratch/err"
 code=$?
 if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
 # advisory_fixture [EDIT]: a job whose scan is advisory after its world
-# step, and the release job's Homebrew cask, with EDIT applied.
+# step, with EDIT applied.
 advisory_fixture() {
   fixture_workflow release <<'YML'
 jobs:
@@ -1472,15 +689,10 @@ jobs:
         run: "true"
       - name: Run the suite
         run: "true"
-  release:
-    steps:
-      - name: Publish Homebrew cask to tap
-        continue-on-error: true
-        run: "true"
 YML
   [ -z "${1:-}" ] || sed -i -e "$1" "$scratch/fixture/release.yml"
 }
-label="workflows: the advisory check passes the fixture's advisory scan and the cask"
+label="workflows: the advisory check passes the fixture's advisory scan"
 advisory_fixture
 advisory_steps "$scratch/fixture" > "$scratch/out" 2> "$scratch/err"
 code=$?
@@ -1496,76 +708,6 @@ a scan that always passes|s/continue-on-error: \${{ steps.world.outputs.informat
 a suite that may fail|/name: Run the suite/a\        continue-on-error: true|release.yml image: 'Run the suite' sets continue-on-error: True
 an advisory step with no world step|/id: world/d|release.yml image: 'Scan the image' is advisory with no world-checks step before it
 a job that may fail|/^  image:/a\    continue-on-error: true|release.yml image: the job sets continue-on-error
-another publishing step that may fail|s/name: Publish Homebrew cask to tap/name: Publish the notes/|release.yml release: 'Publish the notes' sets continue-on-error: True
-CASES
-
-# no_cluster WORKFLOW: one server runs on a database, so no job of
-# WORKFLOW runs a cluster suite: no step's run selects the tag cluster.
-# Each error is a line.
-no_cluster() {
-  python3 -I - "$1" <<'PY'
-import re, sys, yaml
-for name, job in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
-    for step in job.get("steps", []):
-        if re.search(r"--(only|include)[ =]cluster\b", str(step.get("run", ""))):
-            print(f"the {name} job runs the cluster suite: {step.get('name')!r}")
-PY
-}
-label="test.yml: no job runs --only cluster"
-no_cluster "$root/.github/workflows/test.yml" > "$scratch/out" 2> "$scratch/err"
-code=$?
-if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
-# Planted: the S3 job's suite run asking for the cluster's tag.
-label="test.yml: the cluster check refuses a job that runs --only cluster"
-sed 's/--warnings-as-errors --only s3_integration/--warnings-as-errors --only cluster/' \
-  "$root/.github/workflows/test.yml" > "$scratch/planted.yml"
-no_cluster "$scratch/planted.yml" > "$scratch/out" 2> "$scratch/err"
-code=$?
-if [ "$code" -eq 0 ] && grep -qF "the s3-minio job runs the cluster suite" "$scratch/out"; then pass "$label"; else fail "$label"; fi
-
-# minio_digest WORKFLOW: the S3 adapter's job starts the object store from
-# one pinned image: every pgsty/silo reference in WORKFLOW names one sha256
-# digest, and the job holds it. Each error is a line.
-minio_digest() {
-  python3 -I - "$1" <<'PY'
-import re, sys, yaml
-text = open(sys.argv[1]).read()
-jobs = yaml.safe_load(text)["jobs"]
-refs = re.findall(r"pgsty/silo[@:][^\s\"']*", text)
-pinned = sorted({r for r in refs if re.fullmatch(r"pgsty/silo@sha256:[0-9a-f]{64}", r)})
-for r in sorted(set(refs) - set(pinned)):
-    print(f"test.yml names the MinIO image unpinned: {r}")
-if len(pinned) != 1:
-    print(f"test.yml names the MinIO image by {len(pinned)} digests, not one: {' '.join(pinned)}")
-if not any(p in yaml.safe_dump(jobs.get("s3-minio", {}), width=1000) for p in pinned):
-    print("the s3-minio job starts no MinIO image of the pinned digest")
-PY
-}
-label="test.yml: the S3 job starts MinIO from one pinned digest"
-minio_digest "$root/.github/workflows/test.yml" > "$scratch/out" 2> "$scratch/err"
-code=$?
-if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
-# minio_plant KIND: test.yml with the S3 job's image unpinned (tag), to
-# $scratch/planted.yml.
-minio_plant() {
-  python3 -I - "$root/.github/workflows/test.yml" "$scratch/planted.yml" "$1" <<'PY'
-import re, sys
-src, dst, kind = sys.argv[1:]
-s = open(src).read()
-spans = [m.span() for m in re.finditer(r"pgsty/silo@sha256:[0-9a-f]{64}", s)]
-assert len(spans) == 1 and kind == "tag", (spans, kind)
-start, end = spans[0]
-open(dst, "w").write(s[:start] + "pgsty/silo:latest" + s[end:])
-PY
-}
-while IFS='|' read -r kind want; do
-  label="test.yml: the MinIO check refuses $kind ($want)"
-  minio_plant "$kind"
-  minio_digest "$scratch/planted.yml" > "$scratch/out" 2> "$scratch/err"
-  code=$?
-  if [ "$code" -eq 0 ] && grep -qF -- "$want" "$scratch/out"; then pass "$label"; else fail "$label"; fi
-done <<'CASES'
-tag|test.yml names the MinIO image unpinned: pgsty/silo:latest
 CASES
 
 # npm_audit SCRIPT TREE: security.yml's audit step, its script SCRIPT run
@@ -1639,8 +781,8 @@ CASES
 
 # cache_boundary WORKFLOW_DIR: the layer cache's credential is one
 # workflow's. No workflow asks for packages: write (nor write-all) but
-# layer-cache.yml's writer and release.yml's publishing jobs; test.yml and
-# release.yml write no layer cache, neither a cache-to of their own nor
+# layer-cache.yml's writer and release.yml's publishing jobs; no other
+# workflow writes a layer cache, neither by a cache-to of its own nor by
 # .github/actions/image-build with write other than 'false'; and
 # layer-cache.yml runs on a push to main and on a schedule, nothing else,
 # its first step reads main's head and every later step runs only when the
@@ -1649,7 +791,7 @@ CASES
 cache_boundary() {
   python3 -I - "$1" <<'PY'
 import glob, os, sys, yaml
-WRITERS = {("layer-cache.yml", "write"), ("release.yml", "images"), ("release.yml", "merge")}
+WRITERS = {("layer-cache.yml", "write"), ("release.yml", "images"), ("release.yml", "hosting"), ("release.yml", "merge")}
 def writes_packages(perms):
     return perms == "write-all" or (isinstance(perms, dict) and perms.get("packages") == "write")
 # GitHub runs a workflow file of either extension.
@@ -1661,7 +803,7 @@ for path in sorted(glob.glob(os.path.join(sys.argv[1], "*.yml")) + glob.glob(os.
     for job, body in (doc.get("jobs") or {}).items():
         if writes_packages(body.get("permissions")) and (wf, job) not in WRITERS:
             print(f"{wf} {job}: the job asks for packages: write")
-        if wf not in ("test.yml", "release.yml"):
+        if wf == "layer-cache.yml":
             continue
         for step in body.get("steps") or []:
             where = f"{wf} {job}: '{step.get('name', step.get('uses', 'a step'))}'"
@@ -1697,7 +839,7 @@ while IFS='|' read -r kind wf body want; do
   code=$?
   if [ "$code" -eq 0 ] && grep -qxF -- "$want" "$scratch/out"; then pass "$label"; else fail "$label"; fi
 done <<'CASES'
-a Test job that writes a package|test.yml|jobs:\n  image:\n    permissions:\n      packages: write\n    steps: []\n|test.yml image: the job asks for packages: write
+a suite that writes a package|suites.yml|jobs:\n  image:\n    permissions:\n      packages: write\n    steps: []\n|suites.yml image: the job asks for packages: write
 a release build that writes a cache|release.yml|jobs:\n  images:\n    steps:\n      - name: Build\n        with:\n          cache-to: type=registry,ref=example/cache:app\n|release.yml images: 'Build' writes a layer cache
 a writer a pull request starts|layer-cache.yml|on:\n  push:\n    branches: [main]\n  schedule:\n    - cron: '7 0 * * *'\n  pull_request:\njobs: {}\n|layer-cache.yml runs on {'push': {'branches': ['main']}, 'schedule': [{'cron': '7 0 * * *'}], 'pull_request': None}, not a push to main and a schedule alone
 a write off main's head|layer-cache.yml|on:\n  push:\n    branches: [main]\n  schedule:\n    - cron: '7 * * * *'\njobs:\n  write:\n    steps:\n      - id: main\n        run: git ls-remote origin; [ "$head" = "$GITHUB_SHA" ]\n      - name: Write the layer cache\n        uses: ./.github/actions/image-build\n|layer-cache.yml write: 'Write the layer cache' runs off main's head
@@ -1718,13 +860,15 @@ PREFIX_SPECS=(
   'tests/compose-proof/run.sh:RUN="${PROOF_RUN_PREFIX:-}cyfr-compose-proof-'
   'tests/compose-proof/run.sh:STANDIN_IMAGE="${PROOF_RUN_PREFIX:-}cyfr-tailscale-standin:'
   'tests/update-proof/run.sh:RUN="${PROOF_RUN_PREFIX:-$(run_names_prefix "$ROOT")}update-proof-'
-  'tests/setup-proof/app.sh:RUN="${PROOF_RUN_PREFIX:-}cyfr-setup-app-'
   'tests/compose-proof/tailscale-standin/proof.sh:RUN="${PROOF_RUN_PREFIX:-}cyfr-standin-proof-'
   'tests/compose-proof/tailscale-standin/proof.sh:IMAGE="${PROOF_RUN_PREFIX:-}cyfr-tailscale-standin:'
-  'tests/identity-proof/front.sh:name="${PROOF_RUN_PREFIX:-}cyfr-identity-front-'
+  'tests/handle-proof/front.sh:FRONT="${PROOF_RUN_PREFIX:-}cyfr-handle-front-'
   'tests/proxy-hsts/run.sh:RUN="${PROOF_RUN_PREFIX:-}cyfr-proxy-hsts-'
-  'tests/release-boot/boot.sh:${PROOF_RUN_PREFIX:+--name "${PROOF_RUN_PREFIX}cyfr-release-boot-$RUN_ID-ns"}'
-  'tests/release-boot/boot.sh:${PROOF_RUN_PREFIX:+--name "${PROOF_RUN_PREFIX}cyfr-release-boot-$RUN_ID-reserve"}'
+  'tests/handle-proof/run.sh:RUN="${PROOF_RUN_PREFIX:-}cyfr-handle-proof-'
+  'tests/identity-proof/lib.sh:WORLD="${PROOF_RUN_PREFIX:-}cyfr-$PROOF-world-'
+  'tests/multi-home-smoke/hosted.sh:HOSTED_NAME="${PROOF_RUN_PREFIX:-}cyfr-hosted-'
+  'tests/release-boot/enterprise-image.sh:READ="${PROOF_RUN_PREFIX:-}hosting-image-'
+  'tests/release-boot/release.sh:BOOT_RUN="${PROOF_RUN_PREFIX:-}cyfr-boot-'
   'tests/browser/harness.sh:${PROOF_RUN_PREFIX:+--name "${PROOF_RUN_PREFIX}cyfr-playwright-$$-'
   'tests/imagesuite.py:PROJECT_PREFIX = os.environ.get("PROOF_RUN_PREFIX", "")'
   'tests/imagesuite.py:tempfile.mkdtemp(prefix=PROJECT_PREFIX + prefix)'
@@ -2061,14 +1205,9 @@ if [ "$code" -eq 64 ] && has_err 'usage:' && [ "$(grep -c '' "$scratch/gh-calls"
 reds="$root/scripts/ci/reds.py"
 # The stand-in gh answers from $GH_STATE, a JSON object: "issues", the
 # repository's issues and pull requests (each {number, title, state,
-# comments[, pull_request]}), "jobs", each run attempt's jobs by
-# "RUN/ATTEMPT", and "logs", each job's log by id (a job without one is a
-# log that cannot be read, and one holding a terminal escape sequence is
-# refused without --allow-escape-sequences, as gh 2.97.0 and later refuse
-# it). It lists the open issues and an attempt's
-# jobs two to a page, as gh prints pages; opens, comments on and closes
-# issues; and adds each run whose failed jobs it is asked to rerun to
-# "reruns". Every call is a line of $GH_CALLS; under GH_FAIL every call
+# comments[, pull_request]}). It lists the open issues two to a page, as gh
+# prints pages, and opens, comments on and closes
+# issues. Every call is a line of $GH_CALLS; under GH_FAIL every call
 # fails. Calls take turns on the state, and under GH_BARRIER, a file, the
 # first two listings of the open issues each read the issues, then wait
 # for the other before answering, as two runs that list at one moment.
@@ -2091,8 +1230,6 @@ args = args[1:]
 method = "GET"
 if args[:1] == ["-X"]:
     method, args = args[1], args[2:]
-escapes = "--allow-escape-sequences" in args
-args = [a for a in args if a != "--allow-escape-sequences"]
 paginate = args[:1] == ["--paginate"]
 url, fields = (args[1:] if paginate else args)[0], {}
 rest = (args[1:] if paginate else args)[1:]
@@ -2119,17 +1256,6 @@ if method == "GET" and paginate and url == r + "issues?state=open&per_page=100":
         while arrived <= 2 and len(open(barrier).read().split()) < 2 and time.time() < until:
             time.sleep(0.05)
     pages(listed, lambda p: p)
-elif method == "GET" and paginate and (m := re.fullmatch(re.escape(r) + r"actions/runs/(\d+)/attempts/(\d+)/jobs\?per_page=100", url)):
-    jobs = state["jobs"].get(f"{m[1]}/{m[2]}", [])
-    pages(jobs, lambda p: {"total_count": len(jobs), "jobs": p})
-elif method == "GET" and (m := re.fullmatch(re.escape(r) + r"actions/jobs/(\d+)/logs", url)):
-    if m[1] not in state["logs"]:
-        sys.exit("gh: Not Found (HTTP 404)")
-    if "\x1b" in state["logs"][m[1]] and not escapes:
-        sys.exit("the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway")
-    sys.stdout.write(state["logs"][m[1]])
-elif method == "POST" and (m := re.fullmatch(re.escape(r) + r"actions/runs/(\d+)/rerun-failed-jobs", url)) and not fields:
-    state["reruns"].append(int(m[1])); save()
 elif method == "POST" and url == r + "issues" and sorted(fields) == ["body", "title"]:
     n = 1 + max((i["number"] for i in state["issues"]), default=0)
     state["issues"].append({"number": n, "title": fields["title"], "state": "open", "comments": [fields["body"]]}); save()
@@ -2144,12 +1270,7 @@ GH
 chmod +x "$scratch/reds-bin/gh"
 
 # reds_state [ISSUE...]: a fresh stand-in state, each ISSUE 'NUMBER
-# open|closed|pr TITLE'. Run 7's attempt 1 failed two jobs and passed one:
-# job 71's log names ExUnit failures, one twice, and harness and desktop
-# proof FAIL lines under the runner's timestamps, with a mention and a link, after a step
-# command the runner coloured, as in every job's log; job 72's log
-# names none; job 73 passed. Its attempt 2 failed job 75 again; job 74's
-# log cannot be read. Run 8's attempt 1 failed no job.
+# open|closed|pr TITLE'.
 reds_state() {
   : > "$scratch/reds-calls"
   python3 -I - "$scratch/reds-state" "$@" <<'PY'
@@ -2161,29 +1282,7 @@ for spec in sys.argv[2:]:
     if kind == "pr":
         issue["pull_request"] = {}
     issues.append(issue)
-log71 = "\n".join([
-    "2026-11-18T09:58:00.1234567Z \x1b[36;1mscripts/test-partitioned.sh -n 16\x1b[0m",
-    "2026-11-18T10:00:00.1234567Z ==> partition 2/4",
-    "2026-11-18T10:00:01.0000000Z   1) test a session ends on sign-out (CyfrWeb.SessionTest)",
-    "2026-11-18T10:00:01.1000000Z      apps/cyfr/test/cyfr_web/session_test.exs:41",
-    "2026-11-18T10:00:02.0000000Z   2) test @someone [x](https://example.invalid) (Aqua.RunnerTest)",
-    "2026-11-18T10:00:03.0000000Z   1) test a session ends on sign-out (CyfrWeb.SessionTest)",
-    "2026-11-18T10:00:04.0000000Z FAIL: main-run: a run in progress waits",
-    "2026-11-18T10:00:04.1000000Z PASS first_open: a CYFR just connected opens at its root",
-    "2026-11-18T10:00:04.2000000Z FAIL device_lock: the device's Lock ends its session {\"held\":false}",
-    "2026-11-18T10:00:04.3000000Z FAIL refused --no-sandbox: exit 0",
-    "2026-11-18T10:00:04.4000000Z FAILED to read nothing: not a row",
-    "2026-11-18T10:00:05.0000000Z 3 tests, 2 failures",
-])
-json.dump({"issues": issues, "reruns": [], "logs": {"71": log71, "72": "all quiet\n", "73": "ok\n"},
-           "jobs": {"7/1": [{"id": 71, "name": "Elixir Tests (shard 2)", "conclusion": "failure"},
-                            {"id": 72, "name": "@someone's job", "conclusion": "timed_out"},
-                            {"id": 73, "name": "Static checks", "conclusion": "success"}],
-                    "7/2": [{"id": 74, "name": "Elixir Tests (shard 2)", "conclusion": "success"},
-                            {"id": 75, "name": "Browser harness (canvas)", "conclusion": "failure"},
-                            {"id": 76, "name": "Static checks", "conclusion": "success"}],
-                    "8/1": [{"id": 81, "name": "Static checks", "conclusion": "success"}]}},
-          open(sys.argv[1], "w"))
+json.dump({"issues": issues}, open(sys.argv[1], "w"))
 PY
 }
 # reds_run COMMAND [NAME=VALUE...]: runs the script with only those facts.
@@ -2194,11 +1293,6 @@ reds_run() {
   code=$?
 }
 sha=0123456789abcdef0123456789abcdef01234567
-# test_run RUN ATTEMPT CONCLUSION EVENT BRANCH: a completed Test run's facts.
-test_run() {
-  reds_run test-run RUN_ID="$1" RUN_ATTEMPT="$2" CONCLUSION="$3" EVENT="$4" HEAD_BRANCH="$5" HEAD_SHA="$sha" \
-    RUN_URL="https://example.invalid/runs/$1"
-}
 # state EXPRESSION: the Python expression over the stand-in's state `s`,
 # `issues` its issues by title, holds.
 state() {
@@ -2213,162 +1307,52 @@ PY
 }
 writes() { grep -c -- '^api -X ' "$scratch/reds-calls"; }
 calls() { grep -c '' "$scratch/reds-calls"; }
-flakes="Flaky tests"
-red_twice="Test is red twice on main"
 nightly_red="Host nightly is red"
 silent="Host nightly sent no report"
 
-for spec in "pull_request feature:for a pull request" "push main:on main"; do
-  event=${spec%%:*} where=${spec#*:}
-  label="reds: a Test run that failed its first attempt $where has its failed jobs rerun once, and nothing else"
-  reds_state
-  test_run 7 1 failure $event
-  if [ "$code" -eq 0 ] && state 's["reruns"] == [7] and not s["issues"]' && [ "$(writes)" = 1 ] &&
-    grep -qxF "reds: run 7, attempt 1, failure $where: its failed jobs rerun once" "$scratch/out"; then pass "$label"; else fail "$label"; fi
-done
-
-label="reds: a rerun that passed records a flake naming the run, the commit, the jobs that failed and the tests their logs name"
-reds_state "1 closed $flakes" "2 pr $flakes"
-test_run 7 2 success pull_request feature
-body_ok=$(python3 -I - "$scratch/reds-state" "$sha" <<'PY'
-import json, sys
-s = json.load(open(sys.argv[1]))
-new = [i for i in s["issues"] if i["number"] == 3]
-body = new[0]["comments"][0] if new and len(new[0]["comments"]) == 1 else ""
-head = f"A flake for a pull request: [run 7](https://example.invalid/runs/7) of commit {sys.argv[2]} failed on attempt 1 and passed on attempt 2, nothing changed."
-block = ["    Elixir Tests (shard 2)",
-         "        1) test a session ends on sign-out (CyfrWeb.SessionTest)",
-         "        2) test @someone [x](https://example.invalid) (Aqua.RunnerTest)",
-         "        FAIL: main-run: a run in progress waits",
-         "        FAIL device_lock: the device's Lock ends its session {\"held\":false}",
-         "        FAIL refused --no-sandbox: exit 0",
-         "    @someone's job",
-         "        (its log names no failing test)"]
-lines = body.split("\n")
-print("yes" if new and new[0]["title"] == "Flaky tests" and lines[0].startswith(head) and lines[1] == "" and lines[2:] == block
-      and [i["comments"] for i in s["issues"][:2]] == [[], []] and not s["reruns"] else f"no: {s}")
-PY
-)
-if [ "$code" -eq 0 ] && [ "$body_ok" = yes ] && grep -qxF "reds: opened #3, $flakes" "$scratch/out"; then pass "$label"; else fail "$label"; echo "  state: $body_ok"; fi
-
-label="reds: a second flake is one more comment on the open record, the oldest when two are open"
-reds_state "4 open $flakes" "5 open $flakes"
-test_run 7 2 success push main
-if [ "$code" -eq 0 ] && state 'len(issues["Flaky tests"]) == 2 and len(issues["Flaky tests"][0]["comments"]) == 1 and not issues["Flaky tests"][1]["comments"]' &&
-  state 'issues["Flaky tests"][0]["comments"][0].startswith("A flake on main: ")' && [ "$(writes)" = 1 ]; then pass "$label"; else fail "$label"; fi
-
-label="reds: a flake's job whose log cannot be read is still named, and the script's output says why"
-reds_state
-python3 -I - "$scratch/reds-state" <<'PY'
-import json, sys
-s = json.load(open(sys.argv[1])); del s["logs"]["72"]; json.dump(s, open(sys.argv[1], "w"))
-PY
-test_run 7 2 success pull_request feature
-if [ "$code" -eq 0 ] && state '"    @someone'"'"'s job\n        (its log could not be read)" in issues["Flaky tests"][0]["comments"][0]' &&
-  grep -qxF 'reds: the log of job 72 could not be read: gh api --allow-escape-sequences repos/{owner}/{repo}/actions/jobs/72/logs: gh: Not Found (HTTP 404)' "$scratch/out"; then pass "$label"; else fail "$label"; fi
-
-# A pull request's author writes its test names and log lines; the record
-# keeps their text and none of their control characters.
-label="reds: a failing-test line carrying control characters reaches the record without them"
-reds_state
-python3 -I - "$scratch/reds-state" <<'PY'
-import json, sys
-s = json.load(open(sys.argv[1]))
-s["logs"]["72"] = "2026-11-18T10:00:06.0000000Z   3) test \x1b[31mred\x1b[0m\x07 and\x7f\x00 bell\t(Color.Test)\n"
-json.dump(s, open(sys.argv[1], "w"))
-PY
-test_run 7 2 success pull_request feature
-if [ "$code" -eq 0 ] && state '"    @someone'"'"'s job\n        3) test [31mred[0m and bell(Color.Test)" in issues["Flaky tests"][0]["comments"][0] and not any(ord(c) < 32 and c != "\n" or ord(c) == 127 for c in issues["Flaky tests"][0]["comments"][0])'; then pass "$label"; else fail "$label"; fi
-
-label="reds: a passed rerun whose earlier attempt failed no job (a rerun by hand of a green or cancelled run) records nothing"
-reds_state
-test_run 8 2 success pull_request feature
-if [ "$code" -eq 0 ] && state 'not s["issues"] and not s["reruns"]' && [ "$(writes)" = 0 ]; then pass "$label"; else fail "$label"; fi
-
-label="reds: a rerun red again on main is not rerun, and opens the red-twice issue naming the run and its failed jobs"
-reds_state "1 open $flakes"
-test_run 7 2 failure push main
-if [ "$code" -eq 0 ] && state 'not s["reruns"] and [i["comments"] for i in issues["Test is red twice on main"]] == [[
-  f"[Run 7](https://example.invalid/runs/7) of commit '"$sha"' on main failed again on attempt 2, and is not rerun: open a regression job. Its failed jobs:\n\n    Browser harness (canvas)"]]' &&
-  state 'not issues["Flaky tests"][0]["comments"]'; then pass "$label"; else fail "$label"; fi
-
-for conclusion in failure success; do
-  for spec in "push main" "pull_request feature"; do
-    read -r event branch <<<"$spec"
-    label="reds: a third attempt, $conclusion on $branch, is a person's: nothing is read, rerun or written"
-    reds_state "3 open $red_twice" "4 open $flakes"
-    test_run 7 3 "$conclusion" "$event" "$branch"
-    if [ "$code" -eq 0 ] && [ "$(calls)" = 0 ] && grep -qF 'an attempt after the second is a person' "$scratch/out"; then pass "$label"; else fail "$label"; fi
-  done
-done
-
-# Two flakes recorded at one moment: both find no record open and both
-# open one; the later, listing again, moves its text to the earlier and
-# closes its own.
-label="reds: two flakes recorded at one moment end in one open record holding both"
-reds_state "1 closed $flakes"
-: > "$scratch/reds-barrier"
-racers=()
-for spec in "pull_request feature" "push main"; do
-  read -r event branch <<<"$spec"
-  env -i PATH="$scratch/reds-bin:$PATH" GH_STATE="$scratch/reds-state" GH_CALLS="$scratch/reds-calls" GH_BARRIER="$scratch/reds-barrier" \
-    RUN_ID=7 RUN_ATTEMPT=2 CONCLUSION=success EVENT="$event" HEAD_BRANCH="$branch" HEAD_SHA="$sha" RUN_URL=https://example.invalid/runs/7 \
-    python3 -I "$reds" test-run > "$scratch/out-$branch" 2> "$scratch/err-$branch" &
-  racers+=("$!")
-done
-wait "${racers[0]}"; first=$?
-wait "${racers[1]}"; code=$?
-cat "$scratch/out-feature" "$scratch/out-main" > "$scratch/out"
-cat "$scratch/err-feature" "$scratch/err-main" > "$scratch/err"
-if [ "$first" -eq 0 ] && [ "$code" -eq 0 ] && [ "$(grep -c '^listed$' "$scratch/reds-barrier")" -ge 2 ] &&
-  state '[(i["number"], i["state"]) for i in issues["Flaky tests"]] == [(1, "closed"), (2, "open"), (3, "closed")] and sorted(c.split(":")[0] for c in issues["Flaky tests"][1]["comments"]) == ["A flake for a pull request", "A flake on main"]'; then pass "$label"; else fail "$label"; fi
-
-label="reds: a pull request's rerun red again is left red, with nothing rerun or written"
-reds_state
-test_run 7 2 failure pull_request feature
-if [ "$code" -eq 0 ] && [ "$(calls)" = 0 ] && grep -qxF 'reds: run 7, attempt 2, failure for a pull request: not rerun again, the red stands for its author' "$scratch/out"; then pass "$label"; else fail "$label"; fi
-
-for spec in "cancelled 1 pull_request feature" "cancelled 2 push main" "action_required 1 pull_request feature" "success 1 push main"; do
-  read -r conclusion attempt event branch <<<"$spec"
-  label="reds: a run concluded $conclusion on attempt $attempt is left alone"
-  reds_state
-  test_run 7 "$attempt" "$conclusion" "$event" "$branch"
-  if [ "$code" -eq 0 ] && [ "$(calls)" = 0 ]; then pass "$label"; else fail "$label"; fi
-done
-
-for spec in "push 0.6.0-alpha.15" "push feature" "schedule main" "workflow_dispatch main"; do
-  read -r event branch <<<"$spec"
-  label="reds: a failed $event run on $branch is neither a pull request's nor a push on main, and is left alone"
-  reds_state
-  test_run 7 1 failure "$event" "$branch"
-  if [ "$code" -eq 0 ] && [ "$(calls)" = 0 ] && grep -qF 'left alone' "$scratch/out"; then pass "$label"; else fail "$label"; fi
-done
-
-label="reds: a rerun that cannot be started, or records that cannot be read, is an error"
-reds_state
-REDS_ENV=GH_FAIL=1 test_run 7 1 failure push main
-first=$code
-REDS_ENV=GH_FAIL=1 test_run 7 2 success push main
-if [ "$first" -eq 1 ] && [ "$code" -eq 1 ] && has_err 'reds: gh api'; then pass "$label"; else fail "$label"; fi
-
 label="reds: a malformed fact or an unknown command is refused before any call"
 reds_state
-reds_run test-run RUN_ID=7 RUN_ATTEMPT=one CONCLUSION=failure EVENT=push HEAD_BRANCH=main HEAD_SHA="$sha" RUN_URL=u
+reds_run nightly OUTCOME=perhaps COMMIT="$sha" STATUS=1 SUMMARY= LOGS=/var/tmp/x RUN_URL=u
 first=$code
 reds_run rerun
 if [ "$first" -eq 64 ] && [ "$code" -eq 64 ] && has_err 'usage:' && [ "$(calls)" = 0 ]; then pass "$label"; else fail "$label"; fi
 
+label="reds: records that cannot be read are an error"
+reds_state
+REDS_ENV=GH_FAIL=1 reds_run watchdog OUTCOME=failure RUN_URL=u
+if [ "$code" -eq 1 ] && has_err 'stand-in refused'; then pass "$label"; else fail "$label"; fi
+
+# Two nights recorded at one moment: both find no record open and both open
+# one; the later, listing again, moves its text to the earlier and closes its
+# own.
+label="reds: two reds recorded at one moment end in one open record holding both"
+reds_state "1 closed $nightly_red"
+: > "$scratch/reds-barrier"
+racers=()
+for status in 1 69; do
+  env -i PATH="$scratch/reds-bin:$PATH" GH_STATE="$scratch/reds-state" GH_CALLS="$scratch/reds-calls" GH_BARRIER="$scratch/reds-barrier" \
+    OUTCOME=failure COMMIT="$sha" STATUS="$status" SUMMARY= LOGS=/var/tmp/x RUN_URL=https://example.invalid/runs/7 \
+    python3 -I "$reds" nightly > "$scratch/out-$status" 2> "$scratch/err-$status" &
+  racers+=("$!")
+done
+wait "${racers[0]}"; first=$?
+wait "${racers[1]}"; code=$?
+cat "$scratch/out-1" "$scratch/out-69" > "$scratch/out"
+cat "$scratch/err-1" "$scratch/err-69" > "$scratch/err"
+if [ "$first" -eq 0 ] && [ "$code" -eq 0 ] && [ "$(grep -c '^listed$' "$scratch/reds-barrier")" -ge 2 ] &&
+  state '[(i["number"], i["state"]) for i in issues["Host nightly is red"]] == [(1, "closed"), (2, "open"), (3, "closed")] and sorted(n for n in ("    exit: 1\n", "    exit: 69\n") if any(n in c + "\n" for c in issues["Host nightly is red"][1]["comments"])) == ["    exit: 1\n", "    exit: 69\n"]'; then pass "$label"; else fail "$label"; fi
+
 # The host's nightly report and its watchdog.
 night() { # OUTCOME STATUS: the report job's facts
   reds_run nightly OUTCOME="$1" COMMIT="$sha" STATUS="$2" LOGS=/var/tmp/cyfr/cyfr-stage.nightly.Ab1sCd \
-    SUMMARY=$'janitor: ok 9s\nhandle-proof: failed 1 312s\ncanvas-proof-desktop: not run 69 0s' RUN_URL=https://example.invalid/runs/9
+    SUMMARY=$'janitor: ok 9s\nhandle-proof: failed 1 312s\nupdate-proof: not run 69 0s' RUN_URL=https://example.invalid/runs/9
 }
 label="reds: a red night opens the nightly issue naming the commit, the exit, the rows that did not pass and the host's log folder"
 reds_state "1 open $silent"
 night failure 1
 if [ "$code" -eq 0 ] && state '[i["comments"] for i in issues["Host nightly is red"]] == [["The host'"'"'s [nightly report](https://example.invalid/runs/9) failed:\n\n" + "\n".join([
   "    commit: '"$sha"'", "    exit: 1", "    logs on the host: /var/tmp/cyfr/cyfr-stage.nightly.Ab1sCd", "    rows that did not pass:",
-  "      handle-proof: failed 1 312s", "      canvas-proof-desktop: not run 69 0s"])]]' && state 'not s["issues"][0]["comments"]'; then pass "$label"; else fail "$label"; fi
+  "      handle-proof: failed 1 312s", "      update-proof: not run 69 0s"])]]' && state 'not s["issues"][0]["comments"]'; then pass "$label"; else fail "$label"; fi
 
 label="reds: a second red night is one more comment on the open nightly issue"
 reds_state "2 open $nightly_red"
@@ -2401,36 +1385,6 @@ label="reds: a check outcome other than success or failure is refused"
 reds_state
 reds_run watchdog OUTCOME=skipped RUN_URL=u
 if [ "$code" -eq 64 ] && [ "$(calls)" = 0 ]; then pass "$label"; else fail "$label"; fi
-
-# The workflow that runs it: on each completed Test run, with write
-# permissions on its job alone, from the script alone checked out of the
-# default branch, the event's facts handed over through the environment.
-label="reds: rerun.yml follows every completed Test run and runs nothing of the run's own"
-rerun_ok=$(python3 -I - "$root/.github/workflows/rerun.yml" <<'PY'
-import sys, yaml
-spec = yaml.safe_load(open(sys.argv[1]))
-on, errors = spec.get(True, spec.get("on")), []
-if on != {"workflow_run": {"workflows": ["Test"], "types": ["completed"]}}:
-    errors.append(f"it runs on {on}")
-if spec.get("permissions") != {}:
-    errors.append(f"its permissions are {spec.get('permissions')}")
-(job,) = spec["jobs"].values()
-if job.get("permissions") != {"contents": "read", "actions": "write", "issues": "write"}:
-    errors.append(f"its job's permissions are {job.get('permissions')}")
-checkout, step = job["steps"]
-if not checkout["uses"].startswith("actions/checkout@") or checkout.get("with") != {
-        "ref": "${{ github.event.repository.default_branch }}", "sparse-checkout": "scripts/ci/reds.py",
-        "sparse-checkout-cone-mode": False, "persist-credentials": False}:
-    errors.append(f"it checks out {checkout}")
-facts = {k: f"${{{{ github.event.workflow_run.{v} }}}}" for k, v in (("RUN_ID", "id"), ("RUN_ATTEMPT", "run_attempt"),
-         ("CONCLUSION", "conclusion"), ("EVENT", "event"), ("HEAD_BRANCH", "head_branch"), ("HEAD_SHA", "head_sha"), ("RUN_URL", "html_url"))}
-if step.get("run") != "python3 -I scripts/ci/reds.py test-run" or step.get("env") != {
-        "GH_TOKEN": "${{ github.token }}", "GH_REPO": "${{ github.repository }}", **facts}:
-    errors.append(f"its step is {step}")
-print("; ".join(errors) or "yes")
-PY
-)
-if [ "$rerun_ok" = yes ]; then pass "$label"; else fail "$label"; echo "  $rerun_ok"; fi
 
 # --- scripts/ci/release-binary-check.sh ---
 # Real builds of the command line: as the release builds it (.goreleaser.yml's
@@ -2545,7 +1499,7 @@ if [ "$code" -eq 1 ] && has_err "$v1/a.txt" && ! git rev-parse --verify --quiet 
 # $GH_PROOF/check-runs (id, suite, completed, status, conclusion, name) and
 # $GH_PROOF/runs (created, id, suite, status, conclusion, event, file), one
 # line per run, through the script's own -q expression, as gh applies it to
-# each page. A stand-in mix stops the script at the first step after the
+# each page. A stand-in cargo stops the script at the first step after the
 # proof, so a passing proof makes nothing. The seed repository's main is
 # pushed to an origin of its own, so HEAD is main's head there.
 mkdir -p "$scratch/proof-bin"
@@ -2571,10 +1525,10 @@ case "$url" in
   *) echo "gh: stand-in does not answer $url" >&2; exit 1 ;;
 esac | jq -r "$q"
 GH
-printf '#!/usr/bin/env bash\necho "mix: reached after the proof" >&2\nexit 1\n' > "$scratch/proof-bin/mix"
-chmod +x "$scratch/proof-bin/gh" "$scratch/proof-bin/mix"
+printf '#!/usr/bin/env bash\necho "cargo: reached after the proof" >&2\nexit 1\n' > "$scratch/proof-bin/cargo"
+chmod +x "$scratch/proof-bin/gh" "$scratch/proof-bin/cargo"
 
-# Every case's HEAD holds a green Test run (suite 1); $1 and $2 are the
+# Every case's HEAD holds a green run of full.yml (suite 1); $1 and $2 are the
 # case's further check runs and workflow runs.
 proof_case() {
   release_repo
@@ -2583,20 +1537,20 @@ proof_case() {
   git push -q origin main
   GH_PROOF="$scratch/proof-$repo_count"
   mkdir -p "$GH_PROOF"
-  printf '1001 1 2026-12-07T21:40:00Z completed success Elixir shard 1\n%s' "$1" > "$GH_PROOF/check-runs"
-  printf '2026-12-07T21:14:32Z 100 1 completed success push .github/workflows/test.yml\n%s' "$2" > "$GH_PROOF/runs"
+  printf '1001 1 2026-12-07T21:40:00Z completed success Prism\n%s' "$1" > "$GH_PROOF/check-runs"
+  printf '2026-12-07T21:14:32Z 100 1 completed success push .github/workflows/full.yml\n%s' "$2" > "$GH_PROOF/runs"
   PATH="$scratch/proof-bin:$PATH" GH_PROOF="$GH_PROOF" run scripts/release.sh 0.1.1 --notes "$scratch/notes.md"
 }
 proved() {
   [ "$code" -eq 1 ] && grep -qF "HEAD's tree is proved green on GitHub" "$scratch/out" &&
-    has_err "mix: reached after the proof" && ! git rev-parse --verify --quiet 0.1.1 > /dev/null
+    has_err "cargo: reached after the proof" && ! git rev-parse --verify --quiet 0.1.1 > /dev/null
 }
 not_proved() {
   [ "$code" -eq 1 ] && grep -qF "is not proved green on GitHub" "$scratch/out" && grep -qxF "  $1" "$scratch/out" &&
-    ! has_err "mix: reached" && ! git rev-parse --verify --quiet 0.1.1 > /dev/null
+    ! has_err "cargo: reached" && ! git rev-parse --verify --quiet 0.1.1 > /dev/null
 }
 night=.github/workflows/host-nightly.yml
-nightly=.github/workflows/nightly.yml
+weekly=.github/workflows/fuzz.yml
 
 label="release.sh's proof passes a check whose failed run a later green run of it followed"
 proof_case $'2001 2 2026-12-07T21:37:00Z completed failure The host\'s night\n2002 3 2026-12-07T22:28:00Z completed success The host\'s night\n' \
@@ -2640,18 +1594,18 @@ check not_proved "completed failure The host's night"
 # A run's later attempt keeps its run's id, suite and created_at; its
 # check runs are new ones, and the listing shows them in the suite's place.
 label="release.sh's proof refuses an earlier run's later attempt still running beside a later green run"
-proof_case $'3001 2 - in_progress - Nightly\n2001 3 2026-12-07T19:40:00Z completed success Nightly\n' \
-  "2026-12-06T18:37:00Z 200 2 in_progress - schedule $nightly
-2026-12-07T18:37:00Z 201 3 completed success schedule $nightly
+proof_case $'3001 2 - in_progress - Fuzz\n2001 3 2026-12-07T19:40:00Z completed success Fuzz\n' \
+  "2026-12-06T18:37:00Z 200 2 in_progress - schedule $weekly
+2026-12-07T18:37:00Z 201 3 completed success schedule $weekly
 "
-check not_proved "in_progress - Nightly"
+check not_proved "in_progress - Fuzz"
 
 label="release.sh's proof refuses an earlier run's later attempt that failed after a later green run"
-proof_case $'3001 2 2026-12-08T03:40:00Z completed failure Nightly\n2001 3 2026-12-07T19:40:00Z completed success Nightly\n' \
-  "2026-12-06T18:37:00Z 200 2 completed failure schedule $nightly
-2026-12-07T18:37:00Z 201 3 completed success schedule $nightly
+proof_case $'3001 2 2026-12-08T03:40:00Z completed failure Fuzz\n2001 3 2026-12-07T19:40:00Z completed success Fuzz\n' \
+  "2026-12-06T18:37:00Z 200 2 completed failure schedule $weekly
+2026-12-07T18:37:00Z 201 3 completed success schedule $weekly
 "
-check not_proved "completed failure Nightly"
+check not_proved "completed failure Fuzz"
 
 # --- scripts/ci/vocabulary.sh ---
 
@@ -2666,11 +1620,11 @@ git -C "$root" worktree add -q --detach "$vocabulary" HEAD > /dev/null 2>&1 || {
 label="vocabulary.sh refuses a planted retired word for the unit (its positive control)"
 cd "$vocabulary" || exit 1
 # The planted word is spelled in two halves so this file spells none.
-printf '# A %s runs here.\n' "cata""lyst" >> config/config.exs
+printf '// A %s runs here.\n' "cata""lyst" >> crates/prima/src/lib.rs
 run scripts/ci/vocabulary.sh
-if [ "$code" -eq 1 ] && grep -qF "retired word [Cc]atalyst" "$scratch/out" && grep -qF "config/config.exs:" "$scratch/out"; then pass "$label"; else fail "$label"; fi
+if [ "$code" -eq 1 ] && grep -qF "retired word [Cc]atalyst" "$scratch/out" && grep -qF "crates/prima/src/lib.rs:" "$scratch/out"; then pass "$label"; else fail "$label"; fi
 
-git checkout -q -- config/config.exs
+git checkout -q -- crates/prima/src/lib.rs
 
 # Each further plant is one form the gate refuses, in the place it would
 # be written: a retired function name inside a longer identifier, the
@@ -2687,19 +1641,24 @@ plant_unit() {
   rm -f "$2"
 }
 plant_unit "vocabulary.sh refuses a retired function name inside a longer identifier" \
-  config/vocabulary_plant.exs "entries = list_comp""onents_for_athanor(athanor)"
+  crates/prima/src/vocabulary_plant.rs "entries = list_comp""onents_for_athanor(athanor)"
 plant_unit "vocabulary.sh refuses a retired name in camel case" \
   apps/locus/keeper/internal/wire/vocabulary_plant.go "var comp""onentMembers = map[string]bool{}"
 plant_unit "vocabulary.sh reads the workflows" \
   .github/workflows/vocabulary-plant.yml "name: Build cata""lysts"
 plant_unit "vocabulary.sh refuses a page that asks a person to make an account" \
-  config/vocabulary_plant.exs "Crea""te your account"
+  crates/prima/src/vocabulary_plant.rs "Crea""te your account"
 plant_unit "vocabulary.sh refuses an exported Go name holding a retired function form" \
   apps/locus/keeper/internal/wire/vocabulary_plant.go "func mustGetComp""onentForAthanor() {}"
 plant_unit "vocabulary.sh refuses a retired function name in exported camel case" \
   apps/locus/keeper/internal/wire/vocabulary_plant.go "func GetComp""onent() {}"
 plant_unit "vocabulary.sh refuses a retired field name in exported camel case" \
   apps/locus/keeper/internal/wire/vocabulary_plant.go "var Comp""onentMembers = map[string]bool{}"
+
+plant_unit "vocabulary.sh refuses a path that is gone, in a file no other word of it is read in" \
+  crates/cyfrd/src/vocabulary_plant.rs "//! As apps/cy""fr/lib has it."
+plant_unit "vocabulary.sh refuses a path that is gone, spelled in parts" \
+  enterprise/internal/vocabulary_plant.go "var gone = filepath.Join(root, \"tests\", \"fix""tures\", \"access.json\")"
 
 # A seed root nobody named is refused however many files it holds: a list
 # as long as this one outlives a reader that stops at its first line.
@@ -2726,11 +1685,11 @@ chmod +x "$scratch/no-list/git"
 PATH="$scratch/no-list:$PATH" run scripts/ci/vocabulary.sh
 if [ "$code" -eq 1 ] && grep -qF "the tracked files of seed/ could not be listed" "$scratch/out"; then pass "$label"; else fail "$label"; fi
 
-label="vocabulary.sh reads what V2 tells Aqua"
-printf 'A %s runs here.\n' "cata""lyst" >> seed/aqua-v2/rules.md
+label="vocabulary.sh reads what the seed tells Aqua"
+printf 'A %s runs here.\n' "cata""lyst" >> seed/aqua/rules.md
 run scripts/ci/vocabulary.sh
-if [ "$code" -eq 1 ] && grep -qF "seed/aqua-v2/rules.md:" "$scratch/out"; then pass "$label"; else fail "$label"; fi
-git checkout -q -- seed/aqua-v2/rules.md
+if [ "$code" -eq 1 ] && grep -qF "seed/aqua/rules.md:" "$scratch/out"; then pass "$label"; else fail "$label"; fi
+git checkout -q -- seed/aqua/rules.md
 
 # A dependency's own name that holds a listed form as a prefix of a longer
 # word is not CYFR's: wit-component's embed_component_metadata passes.

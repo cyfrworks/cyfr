@@ -7,12 +7,12 @@ on:
   pull_request:
     paths:
       - 'apps/**'
+      - 'contracts/**'
+      - 'crates/**'
       - 'enterprise/**'
-      - 'config/**'
       - 'scripts/**'
       - 'tests/**'
-      - 'mix.exs'
-      - 'mix.lock'
+      - 'web/**'
       - '.env.example'
       - '.env.*.example'
       - 'trivy-secret.yaml'
@@ -22,21 +22,16 @@ on:
       - '.github/workflows/security.yml'
       - '.trivyignore.yaml'
       - 'seed/entries/**'
-      # Not CYFR V2's own: its scripts and its workflows, which
-      # v2-fast-product.yml and v2-kernel-fortress.yml check. An exclusion
-      # holds for the patterns above it, so these are last.
-      - '!scripts/v2/**'
-      - '!.github/workflows/v2-*.yml'
   push:
     branches: [main]
     paths:
       - 'apps/**'
+      - 'contracts/**'
+      - 'crates/**'
       - 'enterprise/**'
-      - 'config/**'
       - 'scripts/**'
       - 'tests/**'
-      - 'mix.exs'
-      - 'mix.lock'
+      - 'web/**'
       - '.env.example'
       - '.env.*.example'
       - 'trivy-secret.yaml'
@@ -46,11 +41,6 @@ on:
       - '.github/workflows/security.yml'
       - '.trivyignore.yaml'
       - 'seed/entries/**'
-      # Not CYFR V2's own: its scripts and its workflows, which
-      # v2-fast-product.yml and v2-kernel-fortress.yml check. An exclusion
-      # holds for the patterns above it, so these are last.
-      - '!scripts/v2/**'
-      - '!.github/workflows/v2-*.yml'
   schedule:
     # Weekly on Monday at 08:00 UTC
     - cron: '0 8 * * 1'
@@ -63,51 +53,7 @@ concurrency:
   group: security-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  # Mix through 1.20 can wait forever on its own build lock the second
-  # time a fresh lock directory is taken, and a runner starts every one
-  # fresh. One Mix process at a time builds here, so the lock is off.
-  MIX_OS_CONCURRENCY_LOCK: 0
-
 jobs:
-  elixir-audit:
-    name: Elixir Dependency Audit
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-
-      - uses: ./.github/actions/setup-elixir
-        with:
-          cache-key-prefix: security
-
-      - name: Install dependencies
-        run: |
-          scripts/ci/retry.sh mix deps.get
-          scripts/fetch-prebuilt-binaries.sh
-
-      - name: Compile
-        run: mix compile
-
-      - name: Whether the advisory checks block this run
-        id: world
-        run: scripts/ci/world-checks.sh
-
-      - name: Check retired and vulnerable dependencies
-        # The audits live in the script, which
-        # scripts/release.sh runs again right before it tags.
-        continue-on-error: ${{ steps.world.outputs.informational == 'true' }}
-        run: scripts/dependency-audit.sh
-
-      - name: Check unused dependencies
-        run: mix deps.unlock --check-unused
-
-      - name: Phoenix security scan
-        run: mix sobelow --config
-        working-directory: apps/cyfr
-
   go-audit:
     name: Go Vulnerability Check (${{ matrix.tree }})
     runs-on: ubuntu-latest

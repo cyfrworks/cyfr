@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-"""scripts/v2/measure/budget-track.py, with a GitHub that is a table.
+"""scripts/measure/budget-track.py, with a GitHub that is a table.
 
-    python3 -I scripts/v2/measure/budget_track_test.py
+    python3 -I scripts/measure/budget_track_test.py
 """
 import contextlib, importlib.util, io, sys, unittest
 from pathlib import Path
@@ -66,9 +66,9 @@ class GitHub:
             return touched[(self.pages - 1) * 100 : self.pages * 100]
         if path.startswith("issues?"):
             return self.issues
-        if path == "actions/workflows/v2-fast-product.yml":
+        if path == "actions/workflows/fast-product.yml":
             return {"created_at": self.since}
-        if path.startswith("actions/workflows/v2-fast-product.yml/runs?"):
+        if path.startswith("actions/workflows/fast-product.yml/runs?"):
             sha = path.split("head_sha=")[1].split("&")[0]
             listed = [run for run in self.runs if run["head_sha"] == sha]
             self.listed()

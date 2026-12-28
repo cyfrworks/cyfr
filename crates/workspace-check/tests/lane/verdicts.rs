@@ -80,7 +80,7 @@ fn verdict(workflow: &str, required: &[(&str, &str)], conditional: &[Conditional
 #[test]
 fn the_fast_product_verdict_requires_every_selected_job() {
     verdict(
-        include_str!("../../../../.github/workflows/v2-fast-product.yml"),
+        include_str!("../../../../.github/workflows/fast-product.yml"),
         &[
             ("classify", "CLASSIFY"),
             ("crates", "CRATES"),
@@ -102,7 +102,7 @@ fn the_fast_product_verdict_requires_every_selected_job() {
 #[test]
 fn the_kernel_fortress_verdict_requires_every_selected_job() {
     verdict(
-        include_str!("../../../../.github/workflows/v2-kernel-fortress.yml"),
+        include_str!("../../../../.github/workflows/kernel-fortress.yml"),
         &[("classify", "CLASSIFY")],
         &[
             ("suites", "run_suites", "RUN_SUITES", "SUITES"),
@@ -113,51 +113,45 @@ fn the_kernel_fortress_verdict_requires_every_selected_job() {
 }
 
 /// The command line and the keeper have workflows of their own, which a change
-/// of either has to pass: the fortress calls each for that suite, and says that
-/// its verdict waits. Nothing of the keeper's is left out then, and of the
-/// command line's V2's build of it is tested on each system it ships for.
+/// of either has to pass: the fortress calls each for that suite and its
+/// verdict waits. A pull request starts no other run of them, no job of either
+/// is passed over, and the command line is tested on each system it ships for.
 #[test]
-fn a_carried_programs_own_workflow_is_what_its_change_has_to_pass() {
+fn a_programs_own_workflow_is_what_its_change_has_to_pass() {
     let fortress: Value = serde_yaml_ng::from_str(include_str!(
-        "../../../../.github/workflows/v2-kernel-fortress.yml"
+        "../../../../.github/workflows/kernel-fortress.yml"
     ))
     .unwrap();
-    for suite in ["codex", "keeper"] {
+    for (suite, workflow) in [
+        (
+            "codex",
+            include_str!("../../../../.github/workflows/codex-ci.yml"),
+        ),
+        (
+            "keeper",
+            include_str!("../../../../.github/workflows/keeper-ci.yml"),
+        ),
+    ] {
         let selected = &fortress["jobs"]["classify"]["outputs"][format!("run_{suite}")];
         let word = format!("contains(format(' {{0}} ', steps.change.outputs.suites), ' {suite} ')");
         assert_eq!(*selected, format!("${{{{ {word} }}}}"));
         let job = &fortress["jobs"][suite];
         assert_eq!(job["uses"], format!("./.github/workflows/{suite}-ci.yml"));
-        assert_eq!(job["with"]["required"], true);
-    }
 
-    let keeper: Value =
-        serde_yaml_ng::from_str(include_str!("../../../../.github/workflows/keeper-ci.yml"))
-            .unwrap();
-    for (name, job) in keeper["jobs"].as_mapping().unwrap() {
-        let runs = "${{ github.event_name != 'pull_request' || inputs.required }}";
-        assert_eq!(job["if"], runs, "{name:?}");
-    }
-
-    let codex: Value =
-        serde_yaml_ng::from_str(include_str!("../../../../.github/workflows/codex-ci.yml"))
-            .unwrap();
-    let v2 = &codex["jobs"]["v2"];
-    let runs = "${{ inputs.required || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}";
-    assert_eq!(v2["if"], runs);
-    let systems = v2["strategy"]["matrix"]["include"].as_sequence().unwrap();
-    let systems: Vec<&str> = systems
-        .iter()
-        .map(|it| it["name"].as_str().unwrap())
-        .collect();
-    assert_eq!(systems, ["Linux", "Windows", "macOS"]);
-    for step in v2["steps"].as_sequence().unwrap() {
-        let said = step["run"].as_str().unwrap_or("");
-        for line in said
-            .lines()
-            .filter(|line| line.trim_start().starts_with("go "))
-        {
-            assert!(line.contains(" -tags cyfr_v2 "), "{line}");
+        let workflow: Value = serde_yaml_ng::from_str(workflow).unwrap();
+        let events = workflow["on"].as_mapping().unwrap();
+        assert!(events.contains_key("workflow_call") && !events.contains_key("pull_request"));
+        for (name, job) in workflow["jobs"].as_mapping().unwrap() {
+            assert!(job.get("if").is_none(), "{suite}: {name:?}");
+        }
+        if suite == "codex" {
+            for (job, on) in [
+                ("test", "ubuntu-latest"),
+                ("test-windows", "windows-latest"),
+                ("test-macos", "macos-latest"),
+            ] {
+                assert_eq!(workflow["jobs"][job]["runs-on"], on);
+            }
         }
     }
 }
@@ -178,7 +172,7 @@ fn a_file_gofmt_cannot_read_fails_as_one_it_would_change() {
     for (workflow, job) in [
         (
             include_str!("../../../../.github/workflows/codex-ci.yml"),
-            "v2",
+            "vet",
         ),
         (
             include_str!("../../../../.github/workflows/keeper-ci.yml"),
@@ -219,7 +213,7 @@ fn the_fortress_selects_only_suites_it_can_run() {
     );
 
     let workflow: Value = serde_yaml_ng::from_str(include_str!(
-        "../../../../.github/workflows/v2-kernel-fortress.yml"
+        "../../../../.github/workflows/kernel-fortress.yml"
     ))
     .unwrap();
     let classify = &workflow["jobs"]["classify"];
@@ -271,8 +265,7 @@ fn the_fortress_selects_only_suites_it_can_run() {
     );
 
     let reusable: Value =
-        serde_yaml_ng::from_str(include_str!("../../../../.github/workflows/v2-suites.yml"))
-            .unwrap();
+        serde_yaml_ng::from_str(include_str!("../../../../.github/workflows/suites.yml")).unwrap();
     for job in reusable["jobs"].as_mapping().unwrap().values() {
         let condition = job["if"].as_str().unwrap();
         let suite = condition

@@ -4,77 +4,37 @@
 name: Keeper CI (cyfr-locus)
 
 # Test cyfr-locus, the process helper the Locus image starts every
-# runner, build and backend under. The image's own proofs — that its roles
-# isolate their spawns from each other and from the service, refuse
-# every request they cannot attribute, and leave no residue across a uid's
-# reuse — run in test.yml beside the other image suites, which release.yml
-# calls before it publishes.
+# runner, build and backend under: as the runner's user, and again as root on
+# the real kernel. The image's own proofs, that its roles isolate their spawns
+# from each other and from the service, refuse every request they cannot
+# attribute, and leave no residue across a uid's reuse, are the suites
+# `locus`, `builder` and `backends` of suites.yml.
 #
-# Of a pull request it is v2-kernel-fortress.yml that runs these, by calling
-# this workflow with `required`, so that its verdict waits for them. The run
-# of the pull request's own has nothing left to do.
+# kernel-fortress.yml calls it for a pull request that changes the keeper or
+# what its tests read (`keeper` in crates/workspace-check/src/affected.rs), and
+# its verdict waits for it, so a pull request starts no other run of it.
+# release.yml calls it before it publishes.
 
 on:
   push:
     branches: [main]
+    # What starts the suite `keeper` on a pull request.
     paths:
-      - 'apps/locus/keeper/**'
-      # The keeper-protocol, pool, browser-framing and brain-wire vectors
-      # the suite reproduces, the worker protocol's (internal/wire), a Go
-      # role's settings (internal/role), the ids CYFR sends naming their
-      # CYFR (internal/protocol, internal/home), and the residue canary,
-      # which the gofmt step checks with them.
-      - 'tests/fixtures/keeper_protocol.json'
-      - 'tests/fixtures/locus_pool.json'
-      - 'tests/fixtures/browser_frames.json'
-      - 'tests/fixtures/brain_wire.json'
-      - 'tests/fixtures/wire_json.json'
-      - 'tests/fixtures/worker_api.json'
-      - 'tests/fixtures/worker_auth.json'
-      - 'tests/fixtures/host_api.json'
-      - 'tests/fixtures/authority_wire.json'
-      - 'tests/fixtures/locus_builds.json'
-      - 'tests/fixtures/locus_backends.json'
-      - 'tests/fixtures/locus_roles.json'
-      - 'tests/fixtures/locus_settings.json'
-      - 'tests/fixtures/runner_control.json'
-      - 'tests/fixtures/runner_relay.json'
-      - 'tests/fixtures/instance_wire.json'
-      - 'tests/fixtures/residue-canary.go'
       - '.github/workflows/keeper-ci.yml'
-  pull_request:
-    paths:
-      - 'apps/locus/keeper/**'
-      - 'tests/fixtures/keeper_protocol.json'
-      - 'tests/fixtures/locus_pool.json'
-      - 'tests/fixtures/browser_frames.json'
-      - 'tests/fixtures/brain_wire.json'
-      - 'tests/fixtures/wire_json.json'
-      - 'tests/fixtures/worker_api.json'
-      - 'tests/fixtures/worker_auth.json'
-      - 'tests/fixtures/host_api.json'
-      - 'tests/fixtures/authority_wire.json'
-      - 'tests/fixtures/locus_builds.json'
-      - 'tests/fixtures/locus_backends.json'
-      - 'tests/fixtures/locus_roles.json'
-      - 'tests/fixtures/locus_settings.json'
-      - 'tests/fixtures/runner_control.json'
-      - 'tests/fixtures/runner_relay.json'
-      - 'tests/fixtures/instance_wire.json'
+      - 'apps/codex/internal/apparmor/**'
+      - 'apps/locus/**'
+      - 'contracts/**'
+      - 'crates/prima/**'
+      - 'scripts/ci/apparmor-profile.sh'
       - 'tests/fixtures/residue-canary.go'
-      - '.github/workflows/keeper-ci.yml'
+      - 'wit/**'
   workflow_call:
-    inputs:
-      required:
-        description: The run a pull request's verdict waits for
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: keeper-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ inputs.required && '-required' || '' }}
+  group: keeper-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -83,7 +43,6 @@ jobs:
   # minutes, which one job ran one after the other.
   keeper:
     name: vet + test (cyfr-locus)
-    if: ${{ github.event_name != 'pull_request' || inputs.required }}
     runs-on: ubuntu-latest
     # A bound on a hung job, not on a slow one: its go test step takes about
     # five minutes, cmd/cyfr-acp's race-built stand-ins about four of them.
@@ -152,7 +111,6 @@ jobs:
 
   keeper-kernel:
     name: go test as root on the real kernel (cyfr-locus)
-    if: ${{ github.event_name != 'pull_request' || inputs.required }}
     runs-on: ubuntu-latest
     # A bound on a hung job, not on a slow one: its one test step takes
     # about eight minutes, the suite built with the race detector in a

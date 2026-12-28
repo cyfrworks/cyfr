@@ -12,14 +12,13 @@ use crate::manifest::Workspace;
 /// What every crate is built from or tested against: another toolchain or
 /// lockfile, the build scripts' own module, and the vectors and tables that
 /// Prima reads for them all.
-const OF_EVERY_CRATE: [&str; 8] = [
+const OF_EVERY_CRATE: [&str; 7] = [
     "Cargo.toml",
     "Cargo.lock",
     "rust-toolchain.toml",
     "crates/build/",
     "contracts/admission.json",
     "contracts/vectors/",
-    "tests/fixtures/",
     "wit/",
 ];
 
@@ -28,25 +27,28 @@ const OF_EVERY_CRATE: [&str; 8] = [
 /// generator reads them each time it reads the catalog, which it holds to
 /// them. What a change of any contract affects is this crate's to say, and its
 /// tests hold what it says to the contracts that are there.
-const READ_BY: [(&str, &[&str]); 4] = [
+const READ_BY: [(&str, &[&str]); 5] = [
     ("contracts/", &["contracts-gen", "workspace-check"]),
     ("contracts/authority.json", &["sanctum"]),
     ("contracts/generated/conformance/", &["cyfrd", "emissary"]),
     ("seed/", &["aqua", "compendium", "opus"]),
+    ("tests/fixtures/canvas_assets/", &["canvas"]),
 ];
 
-/// What every reader of a vector is tested against again, in each language:
-/// the carried vectors, the reagents' world, and Prima, whose codecs are the
+/// What every reader of a vector is tested against again, in each language,
+/// beside the vectors: the reagents' world, and Prima, whose codecs are the
 /// other side of them (VERIFICATION §6.2). A contract of the fortress lane is
-/// one too, and `lane::of_a_contract` says which are.
-const WIRES: [&str; 3] = ["crates/prima/", "tests/fixtures/", "wit/"];
+/// one too, each vector among them, and `lane::of_a_contract` says which are.
+const WIRES: [&str; 2] = ["crates/prima/", "wit/"];
 
 /// The suites that run a part of Prism, the native client's own workspace,
-/// each carried part, the stand-in for the hosting daemon, what the release
-/// proofs stand on, a home's two programs as they are deployed, the slice
+/// each program that is no crate, the stand-in for the hosting daemon, what the
+/// release proofs stand on, a home's two programs as they are deployed, the slice
 /// through them all, the proofs of the hosting daemon with real homes and of
 /// an update, the account pages, what is shipped as seed, and what CI and the
-/// host are run with: whether it reads the wires, and its own files.
+/// host are run with: whether it reads the wires, and its own places. A place is
+/// a file, a folder where it ends in `/`, or, where it ends in `*`, whatever
+/// begins so.
 const SUITES: [(&str, bool, &[&str]); 27] = [
     ("prism-kernel", true, &["web/prism/kernel/"]),
     (
@@ -57,7 +59,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "web/prism/kernel/src/",
             "web/prism/kernel/static/",
             "web/prism/kernel/test/",
-            "scripts/v2/rings.sh",
+            "scripts/rings.sh",
         ],
     ),
     ("prism-app", false, &["web/prism/app/"]),
@@ -73,7 +75,6 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "clippy.toml",
             "contracts/catalog/",
             "deny.toml",
-            "mix.exs",
             "rust-toolchain.toml",
         ],
     ),
@@ -85,7 +86,11 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             // The profile its tests run under on a real kernel, and what loads it.
             "apps/codex/internal/apparmor/",
             "apps/locus/",
+            // What its guard refuses, which Prima has too.
+            "contracts/vectors/egress_blocks.json",
             "scripts/ci/apparmor-profile.sh",
+            // A program its machines' tests run, which it formats.
+            "tests/fixtures/residue-canary.go",
         ],
     ),
     // The runner, the runtime role on it and the builds role with real
@@ -96,7 +101,6 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
         true,
         &[
             ".github/actions/locus-bins/",
-            "apps/cyfr/test/support/test_wasm/",
             "apps/locus/",
             "rust-toolchain.toml",
             "scripts/check-test-wasm.sh",
@@ -127,32 +131,24 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "crates/arca/src/",
             // What it lays down and updates, and what packs it.
             ".env.example",
-            "deploy/v2/.env.example",
-            "deploy/v2/docker-compose.yml",
             "docker-compose.yml",
-            "scripts/v2/release/scaffold.sh",
+            "scripts/release/scaffold.sh",
             // The site it writes for a person's own proxy, and its logo.
             "README.md",
-            "apps/cyfr/priv/static/images/logo.png",
+            ".github/logo.png",
             // The document it finds a home's account service in.
             "web/prism/kernel/static/index.html",
         ],
     ),
-    // The account pages: their source, both of its builds, the vectors their
-    // tests read, and what they say of a device and of a home.
+    // The account pages: their source and its build, the vectors their tests
+    // read, and what they say of a device and of a home.
     (
         "account",
         true,
         &[
             "apps/codex/internal/shell/pages.go",
-            "apps/cyfr/assets/account/",
-            "apps/cyfr/assets/js/local_time.js",
-            "apps/cyfr/assets/test/account/",
-            "apps/cyfr/assets/test/time/local_time.test.mjs",
-            "apps/cyfr/lib/cyfr/platform/settings/roster.ex",
-            "apps/cyfr/priv/static/account/",
-            "apps/sanctum/priv/passkey_makers.json",
-            "scripts/v2/account.sh",
+            "crates/sanctum/src/people.rs",
+            "scripts/account.sh",
             "web/account/",
         ],
     ),
@@ -169,9 +165,9 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "scripts/check-seed-canvas.sh",
             "scripts/lib/contain.sh",
             "scripts/test-reagents.sh",
-            "scripts/v2/seed.sh",
+            "scripts/seed.sh",
             "seed/",
-            "tests/fixtures/model_chat.json",
+            "contracts/vectors/model_chat.json",
         ],
     ),
     // What CI and the host are run with: each workflow and script, their
@@ -181,12 +177,11 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
         false,
         &[
             ".github/",
-            "Dockerfile",
+            "Dockerfile*",
             "apps/codex/.goreleaser.yml",
             "docker-compose.yml",
-            "mix.exs",
             "scripts/",
-            "tests/apt-key-",
+            "tests/apt-key-*",
             "tests/browser/harness.sh",
             "tests/ci-guards-test.sh",
             "tests/ci-publish-test.sh",
@@ -195,9 +190,9 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "tests/compose-proof/tailscale-standin/proof.sh",
             "tests/contain-test.sh",
             "tests/containerd-image-store-test.sh",
-            "tests/fixtures/release_manifest.json",
+            "contracts/vectors/release_manifest.json",
+            "tests/handle-proof/front.sh",
             "tests/heavy-check-test.sh",
-            "tests/identity-proof/front.sh",
             "tests/image-stub.sh",
             "tests/image-test.sh",
             "tests/imagesuite.py",
@@ -209,24 +204,22 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "tests/proxy-hsts/run.sh",
             "tests/release-boot/boot.sh",
             "tests/run-names-test.sh",
-            "tests/setup-proof/app.sh",
-            "tests/test-partitioned-test.sh",
             "tests/update-proof/run.sh",
         ],
     ),
-    ("hostd", false, &["scripts/v2/measure/hosting/"]),
+    ("hostd", false, &["scripts/measure/hosting/"]),
     (
         "harness",
         true,
         &[
             "tests/browser/",
             // How the proof of a server's install reads what `cyfr` prints.
-            "tests/install-screen-proof/printed-v2",
+            "tests/install-screen-proof/printed*",
             "tests/lib/",
             "tests/registry-stand-in/",
             "tests/release-boot/",
             "scripts/lib/run-names.sh",
-            "scripts/v2/harness.sh",
+            "scripts/harness.sh",
             // The pages the stand-in of the account service serves.
             "web/account/dist/",
             // What tests/lib/home.mjs seals by.
@@ -243,7 +236,8 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             ".trivyignore.yaml",
             "trivy-secret.yaml",
             "Cargo.lock",
-            "Dockerfile.cyfrd",
+            "Dockerfile",
+            "Dockerfile.dockerignore",
             "apps/codex/go.mod",
             "apps/codex/go.sum",
             "web/prism/package-lock.json",
@@ -253,11 +247,16 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "crates/prima/src/mask.rs",
             "crates/prima/src/teller.rs",
             "crates/teller/",
-            "deploy/v2/",
+            ".env.example",
+            "Caddyfile",
+            "docker-compose.yml",
+            "scripts/ci/image-boots.sh",
             "scripts/ci/retry.sh",
-            "scripts/v2/stack-smoke.sh",
+            "scripts/prepare-home.sh",
+            "scripts/stack-files",
+            "scripts/stack-smoke.sh",
             // What the image is to hold, and what holds it to that.
-            "seed/aqua-v2/",
+            "seed/aqua/",
             "seed/entries/",
             "tests/proxy-hsts/",
             "tests/release-boot/test_seams.py",
@@ -296,8 +295,8 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "crates/sanctum/src/flow.rs",
             "contracts/catalog/shared_thread.yaml",
             "contracts/catalog/card.yaml",
-            "scripts/v2/slice-proof/model.mjs",
-            "scripts/v2/slice-proof/asked.mjs",
+            "tests/slice-proof/model.mjs",
+            "tests/slice-proof/asked.mjs",
         ],
     ),
     (
@@ -313,9 +312,9 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "crates/sanctum/src/door.rs",
             "contracts/catalog/channel.yaml",
             "contracts/authority.json",
-            "scripts/v2/slice-proof/model.mjs",
-            "scripts/v2/slice-proof/asked.mjs",
-            "scripts/v2/slice-proof/websocket.mjs",
+            "tests/slice-proof/model.mjs",
+            "tests/slice-proof/asked.mjs",
+            "tests/slice-proof/websocket.mjs",
         ],
     ),
     (
@@ -332,25 +331,21 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "tests/browser/account.mjs",
             "tests/browser/lib.mjs",
             "tests/browser/device.mjs",
-            "crates/sanctum/src/cards",
-            "crates/sanctum/src/deck",
+            "crates/sanctum/src/cards*",
+            "crates/sanctum/src/deck*",
             "crates/sanctum/src/restore.rs",
             "crates/sanctum/src/standings.rs",
             "crates/emissary/src/chat/",
             "crates/bridges/telegram/",
             "contracts/catalog/",
             "contracts/authority.json",
-            "scripts/v2/slice-proof/asked.mjs",
-            "scripts/v2/slice-proof/websocket.mjs",
+            "tests/slice-proof/asked.mjs",
+            "tests/slice-proof/websocket.mjs",
         ],
     ),
     // Of all it is a proof of, what puts the parts together. Each part has
     // suites of its own, and the whole of it runs at each full check.
-    (
-        "slice",
-        false,
-        &["crates/cyfrd/", "scripts/v2/slice-proof/"],
-    ),
+    ("slice", false, &["crates/cyfrd/", "tests/slice-proof/"]),
     // The proofs of what a person consents to, what decides it, and what they
     // stand on: the runs of two of them are of a shipped reagent, in Locus's
     // own programs. tests/handle-proof is none of these: only the host's
@@ -386,10 +381,11 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             ".trivyignore.yaml",
             "trivy-secret.yaml",
             "Cargo.lock",
-            "Dockerfile.cyfrd",
+            "Dockerfile",
+            "Dockerfile.dockerignore",
             "apps/codex/go.mod",
             "apps/codex/go.sum",
-            "seed/aqua-v2/",
+            "seed/aqua/",
             "seed/entries/",
             "web/prism/package-lock.json",
             "FAIR_SOURCE.md",
@@ -404,8 +400,9 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "crates/cyfrd/",
             "crates/teller/",
             "enterprise/",
+            "scripts/ci/image-boots.sh",
             "scripts/lib/run-names.sh",
-            "scripts/v2/release/enterprise.Dockerfile",
+            "scripts/release/enterprise.Dockerfile",
             "tests/lib/accounts.mjs",
             "tests/lib/home.mjs",
             "tests/multi-home-smoke/hosted.sh",
@@ -413,7 +410,6 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "tests/release-boot/enterprise-image.sh",
             "tests/release-boot/enterprise.sh",
             "tests/release-boot/fixture.mjs",
-            "tests/release-boot/release-v2.sh",
             "tests/release-boot/release.sh",
             "tests/release-boot/test_seams.py",
         ],
@@ -435,7 +431,6 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "tests/multi-home-smoke/",
             "tests/registry-stand-in/",
             "tests/release-boot/fixture.mjs",
-            "tests/release-boot/release-v2.sh",
             "tests/release-boot/release.sh",
             // What tests/lib/home.mjs seals by.
             "web/prism/kernel/",
@@ -443,13 +438,14 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
     ),
     // A home of an older release, updated to this one: the command line that
     // updates it, what a release is packed from, and every migration a home is
-    // opened with (tests/update-proof/choose-v2.sh).
+    // opened with (tests/update-proof/choose.sh).
     (
         "update",
         false,
         &[
             ".env.locus.example",
-            "Dockerfile.cyfrd",
+            "Dockerfile",
+            "Dockerfile.dockerignore",
             "Dockerfile.locus",
             "apps/codex/",
             "apps/locus/",
@@ -463,12 +459,14 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "crates/emissary/migrations/",
             "crates/opus/migrations/",
             "crates/sanctum/migrations/",
-            "deploy/v2/",
+            ".env.example",
+            "Caddyfile",
+            "docker-compose.yml",
             "scripts/ci/apparmor-profile.sh",
             "scripts/ci/containerd-image-store.sh",
             "scripts/image.sh",
             "scripts/lib/run-names.sh",
-            "scripts/v2/release/",
+            "scripts/release/",
             "tests/lib/accounts.mjs",
             "tests/lib/candidate-release.sh",
             "tests/lib/home.mjs",
@@ -488,18 +486,18 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "rust-toolchain.toml",
             "apps/codex/internal/apparmor/",
             "apps/locus/",
-            "deploy/v2/docker-compose.yml",
+            "docker-compose.yml",
             "scripts/ci/apparmor-profile.sh",
-            "tests/fixtures/authority_wire.json",
-            "tests/fixtures/host_api.json",
-            "tests/fixtures/keeper_protocol.json",
-            "tests/fixtures/locus_pool.json",
-            "tests/fixtures/locus_roles.json",
-            "tests/fixtures/locus_settings.json",
-            "tests/fixtures/runner_control.json",
-            "tests/fixtures/runner_relay.json",
-            "tests/fixtures/worker_api.json",
-            "tests/fixtures/worker_auth.json",
+            "contracts/vectors/authority_wire.json",
+            "contracts/vectors/host_api.json",
+            "contracts/vectors/keeper_protocol.json",
+            "contracts/vectors/locus_pool.json",
+            "contracts/vectors/locus_roles.json",
+            "contracts/vectors/locus_settings.json",
+            "contracts/vectors/runner_control.json",
+            "contracts/vectors/runner_relay.json",
+            "contracts/vectors/worker_api.json",
+            "contracts/vectors/worker_auth.json",
             "tests/imagesuite.py",
             "tests/imagesuite_test.py",
             "tests/locus-runtime-image/",
@@ -512,16 +510,16 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "Dockerfile.locus",
             "apps/codex/internal/apparmor/",
             "apps/locus/",
-            "deploy/v2/docker-compose.yml",
+            "docker-compose.yml",
             "scripts/builder-smoke.py",
             "scripts/ci/apparmor-profile.sh",
             "scripts/ci/image-boots.sh",
             "tests/builder-image/",
-            "tests/fixtures/keeper_protocol.json",
-            "tests/fixtures/locus_builds.json",
-            "tests/fixtures/locus_pool.json",
-            "tests/fixtures/locus_roles.json",
-            "tests/fixtures/locus_settings.json",
+            "contracts/vectors/keeper_protocol.json",
+            "contracts/vectors/locus_builds.json",
+            "contracts/vectors/locus_pool.json",
+            "contracts/vectors/locus_roles.json",
+            "contracts/vectors/locus_settings.json",
             "tests/fixtures/residue-canary.go",
             "tests/imagesuite.py",
             "tests/imagesuite_test.py",
@@ -531,18 +529,19 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
         "backends",
         false,
         &[
-            "Dockerfile.cyfrd",
+            "Dockerfile",
+            "Dockerfile.dockerignore",
             "Dockerfile.locus",
             "apps/codex/internal/apparmor/",
             "apps/locus/",
             "crates/cyfrd/",
-            "deploy/v2/docker-compose.yml",
+            "docker-compose.yml",
             "scripts/ci/apparmor-profile.sh",
-            "tests/fixtures/brain_wire.json",
-            "tests/fixtures/browser_frames.json",
-            "tests/fixtures/locus_backends.json",
-            "tests/fixtures/locus_pool.json",
-            "tests/fixtures/locus_roles.json",
+            "contracts/vectors/brain_wire.json",
+            "contracts/vectors/browser_frames.json",
+            "contracts/vectors/locus_backends.json",
+            "contracts/vectors/locus_pool.json",
+            "contracts/vectors/locus_roles.json",
             "tests/fixtures/residue-canary.go",
             "tests/imagesuite.py",
             "tests/imagesuite_test.py",
@@ -555,18 +554,19 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
         "link",
         false,
         &[
-            "Dockerfile.cyfrd",
+            "Dockerfile",
+            "Dockerfile.dockerignore",
             "apps/codex/",
             "apps/locus/keeper/seccomp/container.json",
             "apps/locus/keeper/seccomp/keeper.json",
             "crates/cyfrd/",
             "crates/emissary/",
-            "deploy/v2/.env.example",
-            "deploy/v2/docker-compose.yml",
+            ".env.example",
+            "docker-compose.yml",
             "scripts/ci/apparmor-profile.sh",
             "scripts/ci/retry.sh",
             "tests/browser/device.mjs",
-            "tests/fixtures/link.json",
+            "contracts/vectors/link.json",
             "tests/lib/accounts.mjs",
             "tests/lib/home.mjs",
             "tests/link-proof/",
@@ -578,7 +578,8 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
         false,
         &[
             ".env.locus.example",
-            "Dockerfile.cyfrd",
+            "Dockerfile",
+            "Dockerfile.dockerignore",
             "Dockerfile.locus",
             "apps/codex/",
             "apps/locus/",
@@ -586,18 +587,18 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "contracts/vectors/transport_security.json",
             "crates/cyfrd/",
             "crates/teller/",
-            "deploy/v2/.env.example",
-            "deploy/v2/Caddyfile",
-            "deploy/v2/docker-compose.yml",
+            ".env.example",
+            "Caddyfile",
+            "docker-compose.yml",
             "scripts/ci/apparmor-profile.sh",
             "scripts/ci/containerd-image-store.sh",
             "scripts/ci/retry.sh",
             "scripts/lib/run-names.sh",
-            "scripts/v2/release/",
+            "scripts/release/",
             "tests/compose-proof/",
-            "tests/fixtures/access.json",
-            "tests/fixtures/locus_roles.json",
-            "tests/fixtures/restore_barrier.json",
+            "contracts/vectors/access.json",
+            "contracts/vectors/locus_roles.json",
+            "contracts/vectors/restore_barrier.json",
             "tests/lib/accounts.mjs",
             "tests/lib/candidate-release.sh",
             "tests/lib/home.mjs",
@@ -608,14 +609,13 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
 
 /// What starts the one release cell and its outside world for the proofs of
 /// `CELL_PROOFS`.
-const CELL: [&str; 16] = [
+const CELL: [&str; 15] = [
     "tests/teller-proof/cell.sh",
     "tests/teller-proof/home.mjs",
     "tests/lib/home.mjs",
     "tests/lib/accounts.mjs",
     "tests/release-boot/fixture.mjs",
     "tests/release-boot/release.sh",
-    "tests/release-boot/release-v2.sh",
     "tests/registry-stand-in/standin.py",
     "crates/cyfr-fixture/",
     "crates/cyfrd/",
@@ -671,11 +671,11 @@ pub fn by(workspace: &Workspace, paths: &[String], contract: bool) -> Affected {
         }
         // A file of a crate that is gone is one all the others were beside.
         let gone = member.is_none() && path.starts_with("crates/");
-        if gone || OF_EVERY_CRATE.iter().any(|it| path.starts_with(it)) {
+        if gone || OF_EVERY_CRATE.iter().any(|it| is_at(path, it)) {
             changed.extend(all());
         }
         for (folder, readers) in READ_BY {
-            if path.starts_with(folder) {
+            if is_at(path, folder) {
                 changed.extend(readers.iter().map(|it| (*it).to_owned()));
             }
         }
@@ -699,8 +699,17 @@ pub fn by(workspace: &Workspace, paths: &[String], contract: bool) -> Affected {
     affected
 }
 
+/// Whether `path` is of `place`: that file, in that folder, or begins so.
+fn is_at(path: &str, place: &str) -> bool {
+    match place.strip_suffix('*') {
+        Some(begins) => path.starts_with(begins),
+        None if place.ends_with('/') => path.starts_with(place),
+        None => path == place,
+    }
+}
+
 fn suites(path: &str) -> impl Iterator<Item = &'static str> {
-    let is_in = move |places: &[&str]| places.iter().any(|place| path.starts_with(place));
+    let is_in = move |places: &[&str]| places.iter().any(|place| is_at(path, place));
     let cell = is_in(&CELL);
     // What is of no one part of Prism is of them all, whoever else reads it:
     // its build, its types and the tests of the three together.
@@ -861,16 +870,9 @@ mod tests {
                 "tests/release-boot/release.sh",
                 "card chat consent harness homes hosting shared-thread teller",
             ),
-            (
-                "tests/release-boot/release-v2.sh",
-                "card chat consent harness homes hosting shared-thread teller",
-            ),
-            ("tests/release-boot/release-v2-test.sh", "consent harness"),
+            ("tests/release-boot/release-test.sh", "consent harness"),
             ("crates/bridges/slack/src/lib.rs", "chat"),
-            (
-                "scripts/v2/slice-proof/model.mjs",
-                "chat shared-thread slice tooling",
-            ),
+            ("tests/slice-proof/model.mjs", "chat shared-thread slice"),
             ("tests/card-proof-extra/run.sh", ""),
             ("tests/chat-proof.sh", ""),
             ("tests/shared-thread/README.md", ""),
@@ -915,7 +917,6 @@ mod tests {
                 "backends builder compose keeper link locus tooling update",
             ),
             ("wit/host.wit", WIRED_AND_STACK),
-            ("tests/fixtures/x.json", WIRED),
             ("crates/prima/src/json.rs", WIRED),
             // An operation's own files are no wire.
             ("contracts/generated/conformance/message.json", ""),
@@ -941,12 +942,12 @@ mod tests {
                 "web/prism/kernel/src/hpke.ts",
                 "harness homes prism-kernel prism-rings update",
             ),
-            ("scripts/v2/rings.sh", "prism-rings tooling"),
-            ("scripts/v2/measure/hosting/hostd/main.go", "hostd tooling"),
-            ("scripts/v2/measure/measure.py", "tooling"),
-            ("scripts/v2/slice-proof/proof.mjs", "slice tooling"),
-            ("scripts/v2/harness.sh", "harness tooling"),
-            ("tests/browser/harness-v2.sh", "consent harness homes"),
+            ("scripts/rings.sh", "prism-rings tooling"),
+            ("scripts/measure/hosting/hostd/main.go", "hostd tooling"),
+            ("scripts/measure/measure.py", "tooling"),
+            ("tests/slice-proof/proof.mjs", "slice"),
+            ("scripts/harness.sh", "harness tooling"),
+            ("tests/browser/harness.sh", "consent harness homes tooling"),
             (
                 "tests/browser/device.mjs",
                 "card consent harness homes link",
@@ -977,10 +978,6 @@ mod tests {
                 "consent harness hosting stack",
             ),
             (
-                "tests/release-boot/release-v2.sh",
-                "card chat consent harness homes hosting shared-thread teller",
-            ),
-            (
                 "tests/release-boot/enterprise.sh",
                 "consent harness hosting",
             ),
@@ -990,15 +987,15 @@ mod tests {
             ),
             ("tests/multi-home-smoke/hosted.sh", "homes hosting"),
             ("tests/multi-home-smoke/smoke.mjs", "homes"),
-            ("tests/update-proof/run-v2.sh", "update"),
-            ("tests/install-screen-proof/run-v2.sh", ""),
+            ("tests/update-proof/run.sh", "tooling update"),
+            ("tests/install-screen-proof/run.sh", ""),
             ("enterprise/internal/route/route.go", "homes hosting"),
             (
-                "scripts/v2/release/enterprise.Dockerfile",
+                "scripts/release/enterprise.Dockerfile",
                 "compose hosting tooling update",
             ),
             (
-                "scripts/v2/release/scaffold.sh",
+                "scripts/release/scaffold.sh",
                 "codex compose tooling update",
             ),
             (
@@ -1028,12 +1025,11 @@ mod tests {
                 "crates/cyfr-fixture/src/seed.rs",
                 "card chat consent shared-thread teller",
             ),
-            ("tests/identity-proof/run-v2-lib.sh", "consent"),
-            ("tests/approval-proof/proof-v2.mjs", "consent"),
-            ("tests/handle-proof/run-v2.sh", ""),
-            ("tests/canvas-proof/proof.mjs", ""),
+            ("tests/identity-proof/lib.sh", "consent"),
+            ("tests/approval-proof/proof.mjs", "consent"),
+            ("tests/handle-proof/run.sh", ""),
             ("web/account/dist/new.html", "account consent harness"),
-            ("seed/aqua-v2/aqua.md", "hosting seed stack"),
+            ("seed/aqua/aqua.md", "hosting seed stack"),
             (
                 "seed/entries/local/t/canvas/0.15.6/index.html",
                 "consent hosting seed stack",
@@ -1042,7 +1038,7 @@ mod tests {
                 "seed/entries/local/r/openai/2.0.3/reagent.wasm",
                 "consent hosting runner seed stack",
             ),
-            ("crates/sanctum/src/people.rs", "consent"),
+            ("crates/sanctum/src/people.rs", "account consent"),
             ("crates/sanctum/src/shares.rs", "consent"),
             (
                 "crates/sanctum/migrations/0001_authority.sql",
@@ -1052,7 +1048,6 @@ mod tests {
                 "scripts/locus-bins.sh",
                 "card chat consent runner shared-thread teller tooling",
             ),
-            ("seed/aqua/aqua.md", "seed"),
             ("tests/release-boot-test.sh", ""),
             (
                 "crates/teller/src/process.rs",
@@ -1077,11 +1072,11 @@ mod tests {
             ("crates/cyfrd/src/gen/roster/thread.rs", ""),
             ("crates/emissary/src/http.rs", "homes link"),
             (
-                "Dockerfile.cyfrd",
+                "Dockerfile",
                 "backends compose hosting link stack tooling update",
             ),
             (
-                "Dockerfile.cyfrd.dockerignore",
+                "Dockerfile.dockerignore",
                 "backends compose hosting link stack tooling update",
             ),
             (".env.locus.example", "compose update"),
@@ -1125,10 +1120,8 @@ mod tests {
                 "seed/entries/local/r/http/2.0.4/src/Cargo.lock",
                 "consent hosting runner seed stack",
             ),
-            (".env.example", "codex"),
             ("README.md", "codex"),
-            ("apps/cyfr/priv/static/images/logo.png", "codex"),
-            ("docker-compose.yml", "codex tooling"),
+            (".github/logo.png", "codex tooling"),
             ("FAIR_SOURCE.md", "hosting"),
             ("LICENSE", "hosting"),
             ("LICENSES/FSL-1.1-Apache-2.0.txt", "hosting"),
@@ -1143,41 +1136,27 @@ mod tests {
             ("Cargo.lock", "hosting stack"),
             ("deny.toml", "prism-native"),
             ("rust-toolchain.toml", "locus prism-native runner seed"),
-            ("deploy/v2/prepare.sh", "stack update"),
-            ("deploy/v2/.env.example", "codex compose link stack update"),
+            ("scripts/prepare-home.sh", "stack tooling"),
+            (".env.example", "codex compose link stack update"),
             (
-                "deploy/v2/docker-compose.yml",
-                "backends builder codex compose link locus stack update",
+                "docker-compose.yml",
+                "backends builder codex compose link locus stack tooling update",
             ),
-            ("deploy/v2/Caddyfile", "compose stack update"),
+            ("Caddyfile", "compose stack update"),
+            // A vector's own readers; that it is a contract is told below.
             (
-                "tests/fixtures/locus_pool.json",
-                "account backends builder codex harness keeper locus prism-kernel prism-native runner",
-            ),
-            (
-                "tests/fixtures/locus_roles.json",
-                "account backends builder codex compose harness keeper locus prism-kernel prism-native runner",
+                "contracts/vectors/locus_pool.json",
+                "backends builder locus",
             ),
             (
-                "tests/fixtures/locus_backends.json",
-                "account backends codex harness keeper prism-kernel prism-native runner",
+                "contracts/vectors/locus_roles.json",
+                "backends builder compose locus",
             ),
-            (
-                "tests/fixtures/locus_builds.json",
-                "account builder codex harness keeper prism-kernel prism-native runner",
-            ),
-            (
-                "tests/fixtures/worker_auth.json",
-                "account codex harness keeper locus prism-kernel prism-native runner",
-            ),
-            (
-                "tests/fixtures/access.json",
-                "account codex compose harness keeper prism-kernel prism-native runner",
-            ),
-            (
-                "tests/fixtures/link.json",
-                "account codex harness keeper link prism-kernel prism-native runner",
-            ),
+            ("contracts/vectors/locus_backends.json", "backends"),
+            ("contracts/vectors/locus_builds.json", "builder"),
+            ("contracts/vectors/worker_auth.json", "locus"),
+            ("contracts/vectors/access.json", "compose"),
+            ("contracts/vectors/link.json", "link"),
             ("tests/proxy-hsts/run.sh", "stack tooling"),
             // A scan of an image reads both.
             (".trivyignore.yaml", "hosting locus stack"),
@@ -1185,7 +1164,7 @@ mod tests {
             // A program's own workflow is run by its suite, and each is CI's.
             (".github/workflows/codex-ci.yml", "codex tooling"),
             (".github/workflows/keeper-ci.yml", "keeper tooling"),
-            (".github/workflows/v2-suites.yml", "tooling"),
+            (".github/workflows/suites.yml", "tooling"),
             (".github/dependabot.yml", "tooling"),
             (".github/actions/locus-bins/action.yml", "runner tooling"),
             ("scripts/janitor.sh", "tooling"),
@@ -1194,7 +1173,7 @@ mod tests {
             ("scripts/test-reagents.sh", "seed tooling"),
             ("scripts/lib/contain.sh", "seed tooling"),
             ("scripts/builder-smoke.py", "builder tooling"),
-            ("scripts/ci/image-boots.sh", "builder tooling"),
+            ("scripts/ci/image-boots.sh", "builder hosting stack tooling"),
             ("tests/janitor-test.sh", "tooling"),
             ("tests/apt-key-release/InRelease", "tooling"),
             ("tests/wac-test.sh", "runner"),
@@ -1203,16 +1182,11 @@ mod tests {
                 "apps/locus/keeper/internal/builds/builder.go",
                 "backends builder compose keeper locus runner seed update",
             ),
-            ("tests/install-screen-proof/printed-v2.sh", "harness"),
-            // The account pages, of whichever tree they are read from.
-            ("apps/cyfr/assets/account/pages/new.js", "account"),
-            ("apps/cyfr/assets/test/account/pages.test.mjs", "account"),
-            ("apps/cyfr/assets/js/local_time.js", "account"),
-            ("apps/cyfr/assets/js/app.js", ""),
-            ("apps/sanctum/priv/passkey_makers.json", "account"),
-            ("apps/cyfr/priv/static/account/account.js", "account"),
-            ("apps/cyfr/priv/static/app.js", ""),
-            ("apps/cyfr/lib/cyfr/platform/settings/roster.ex", "account"),
+            ("tests/install-screen-proof/printed.sh", "harness"),
+            // The account pages, and what they say of a home.
+            ("web/account/src/pages/new.js", "account consent"),
+            ("web/account/test/pages.test.mjs", "account consent"),
+            ("web/accounts/src/pages/new.js", ""),
             (
                 "apps/codex/internal/shell/pages.go",
                 "account codex compose link update",
@@ -1224,7 +1198,7 @@ mod tests {
                 "apps/codex/cmd/cyfr-link/main.go",
                 "codex compose link update",
             ),
-            ("tests/compose-proof/v2.sh", "compose"),
+            ("tests/compose-proof/run.sh", "compose tooling"),
             ("tests/imagesuite.py", "backends builder locus tooling"),
             ("tests/imagesuite_test.py", "backends builder locus"),
             ("tests/builder-image/stack.py", "builder"),
@@ -1287,18 +1261,15 @@ mod tests {
 
     /// The suites that scan an image `path` goes into.
     fn scanned_with(path: &str) -> Vec<&'static str> {
-        let home = copied(
-            "Dockerfile.cyfrd",
-            include_str!("../../../Dockerfile.cyfrd"),
-        );
+        let home = copied("Dockerfile", include_str!("../../../Dockerfile"));
         let locus = copied(
             "Dockerfile.locus",
             include_str!("../../../Dockerfile.locus"),
         );
-        let daemon = "scripts/v2/release/enterprise.Dockerfile";
+        let daemon = "scripts/release/enterprise.Dockerfile";
         let daemon = copied(
             daemon,
-            include_str!("../../../scripts/v2/release/enterprise.Dockerfile"),
+            include_str!("../../../scripts/release/enterprise.Dockerfile"),
         );
         let is_in = |files: &[String]| {
             files.iter().any(|file| {
@@ -1332,7 +1303,7 @@ mod tests {
                 &["hosting", "stack"],
             ),
             ("enterprise/go.mod", &["hosting"]),
-            ("scripts/v2/release/enterprise.Dockerfile", &["hosting"]),
+            ("scripts/release/enterprise.Dockerfile", &["hosting"]),
             ("apps/locus/runner/Cargo.lock", &["locus"]),
             ("rust-toolchain.toml", &["locus"]),
             // The native client is in none.
@@ -1380,7 +1351,7 @@ mod tests {
         }
     }
 
-    const FAST: &str = include_str!("../../../.github/workflows/v2-fast-product.yml");
+    const FAST: &str = include_str!("../../../.github/workflows/fast-product.yml");
 
     /// What an output of the fast lane's `classify` is, on one line.
     fn written(output: &str) -> String {
@@ -1395,12 +1366,12 @@ mod tests {
     }
 
     /// The account pages have a job of the fast lane, and each suite that is
-    /// neither theirs nor Prism's has one of v2-suites.yml, by its whole name.
+    /// neither theirs nor Prism's has one of suites.yml, by its whole name.
     #[test]
     fn each_other_suite_has_a_job() {
         let account = format!("${{{{ {} }}}}", is_one("account"));
         assert_eq!(written("run_account"), account);
-        let suites = include_str!("../../../.github/workflows/v2-suites.yml");
+        let suites = include_str!("../../../.github/workflows/suites.yml");
         let suites: serde_yaml_ng::Value = serde_yaml_ng::from_str(suites).unwrap();
         let jobs = suites["jobs"].as_mapping().unwrap();
         for (name, ..) in SUITES {
@@ -1416,16 +1387,21 @@ mod tests {
     }
 
     /// A place that is not there selects nothing and says nothing of it. Each
-    /// is in this tree: a folder where it ends as one, and else a file, or what
-    /// the names of some begin with.
+    /// is in this tree: a folder where it ends as one, some file or folder that
+    /// begins so where it ends in `*`, and else that file.
     #[test]
     fn every_place_is_in_this_tree() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let is_there = |place: &str| {
-            if place.ends_with('/') {
-                return root.join(place).is_dir();
-            }
-            let (folder, name) = place.rsplit_once('/').unwrap_or((".", place));
+            let Some(begins) = place.strip_suffix('*') else {
+                let at = root.join(place);
+                return if place.ends_with('/') {
+                    at.is_dir()
+                } else {
+                    at.is_file()
+                };
+            };
+            let (folder, name) = begins.rsplit_once('/').unwrap_or((".", begins));
             std::fs::read_dir(root.join(folder)).is_ok_and(|entries| {
                 entries
                     .flatten()
@@ -1436,7 +1412,10 @@ mod tests {
             "crates/gone/",
             "Cargo.toml/",
             "tests/gone.sh",
+            "tests/gone*",
             "gone/lib.rs",
+            "Cargo",
+            "crates/sanctum",
         ] {
             assert!(!is_there(gone), "{gone}");
         }

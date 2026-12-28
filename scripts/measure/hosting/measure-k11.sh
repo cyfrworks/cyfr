@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # The scorecard's row K11, what one home's own Locus costs while it is idle:
-#   scripts/v2/measure/hosting/measure-k11.sh [--image TAG] [--runs N]
+#   scripts/measure/hosting/measure-k11.sh [--image TAG] [--runs N]
 #       [--settle SECONDS] [--json FILE]
 #
 # Starts docker-compose.yml's `locus` and `locus-guard` as they ship, with
@@ -37,7 +37,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-[ -n "$image" ] || image=$("$here/../../../image.sh" --undated --for $$ locus)
+[ -n "$image" ] || image=$("$here/../../image.sh" --undated --for $$ locus)
 # What reads another user's /proc, in a container of the host's processes.
 # It goes by a name of this run's own, and with it.
 reader=cyfr-k11-reader-$$

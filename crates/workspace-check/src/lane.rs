@@ -527,9 +527,7 @@ mod tests {
             "web/prism/kernel/src/gen/allow/catalog_digest.ts",
             "web/prism/kernel/src/gen/allow/Message.ts",
             "web/prism/kernel/src/gen/allow/message.js",
-            // The command line's own table, which the generator neither
-            // writes nor checks.
-            "apps/codex/internal/ops/catalog_gen.go",
+            // The generator writes nothing for the command line.
             "apps/codex/internal/ops/message_gen.go",
             "contracts/generated/other/message.json",
         ] {
@@ -574,8 +572,8 @@ mod tests {
             ("wit/host.wit", Lane::Fortress),
             ("Cargo.toml", Lane::Fortress),
             ("Cargo.lock", Lane::Fortress),
-            (".github/workflows/v2-fast-product.yml", Lane::Fortress),
-            ("scripts/v2/stage.sh", Lane::Fortress),
+            (".github/workflows/fast-product.yml", Lane::Fortress),
+            ("scripts/stage.sh", Lane::Fortress),
             ("apps/locus/keeper/main.go", Lane::Fortress),
             // The native client holds a session, and a README beside it is
             // no crate's.

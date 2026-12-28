@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-name: V2 try-out
+name: Try-out
 
-# Has CYFR's own try-out home run what was just merged. v2-full.yml calls it
+# Has CYFR's own try-out home run what was just merged. full.yml calls it
 # for a merge that passed, and nothing else does.
 #
 # It is no release and can be taken for none: the image goes to that home's
@@ -12,11 +12,11 @@ name: V2 try-out
 # publishes, for a tag.
 #
 # It runs once the repository has:
-#   variables   CYFR_V2_TRYOUT_HOST        user@host
-#               CYFR_V2_TRYOUT_FOLDER      the home's folder there
-#               CYFR_V2_TRYOUT_HOST_KEYS   the host's keys, as known_hosts has
-#   secret      CYFR_V2_TRYOUT_KEY         the key that opens it
-# and scripts/v2/tryout.sh says what makes that folder a try-out home. With
+#   variables   CYFR_TRYOUT_HOST        user@host
+#               CYFR_TRYOUT_FOLDER      the home's folder there
+#               CYFR_TRYOUT_HOST_KEYS   the host's keys, as known_hosts has
+#   secret      CYFR_TRYOUT_KEY         the key that opens it
+# and scripts/tryout.sh says what makes that folder a try-out home. With
 # some of them and not all it fails before anything is built.
 
 on:
@@ -31,14 +31,14 @@ permissions:
 
 # One at a time, in the order they came: a home is not changed by two.
 concurrency:
-  group: v2-tryout
+  group: tryout
   cancel-in-progress: false
 
 env:
-  IMAGE: cyfr-v2-tryout:${{ github.sha }}
-  TRYOUT_HOST: ${{ vars.CYFR_V2_TRYOUT_HOST }}
-  TRYOUT_FOLDER: ${{ vars.CYFR_V2_TRYOUT_FOLDER }}
-  TRYOUT_HOST_KEYS: ${{ vars.CYFR_V2_TRYOUT_HOST_KEYS }}
+  IMAGE: cyfr-tryout:${{ github.sha }}
+  TRYOUT_HOST: ${{ vars.CYFR_TRYOUT_HOST }}
+  TRYOUT_FOLDER: ${{ vars.CYFR_TRYOUT_FOLDER }}
+  TRYOUT_HOST_KEYS: ${{ vars.CYFR_TRYOUT_HOST_KEYS }}
 
 jobs:
   deploy:
@@ -53,7 +53,7 @@ jobs:
       - name: Check that all its settings are there
         env:
           TRYOUT_KEY: ${{ secrets.key }}
-        run: scripts/v2/tryout.sh --check
+        run: scripts/tryout.sh --check
 
       # A later merge brings this one with it, by its own run.
       - name: Check that main has not moved on
@@ -69,15 +69,15 @@ jobs:
         if: steps.main.outputs.still == 'true'
         uses: ./.github/actions/image-build
         with:
-          image: cyfrd
+          image: cyfr
           write: 'false'
 
       # What is run there is what was proved here, by its id.
       - name: Test this image as it is deployed
         if: steps.main.outputs.still == 'true'
         run: |
-          docker tag cyfrd:ci "$IMAGE"
-          scripts/v2/stack-smoke.sh --image "$IMAGE"
+          docker tag cyfr:ci "$IMAGE"
+          scripts/stack-smoke.sh --image "$IMAGE"
 
       - name: Set the try-out home to it
         if: steps.main.outputs.still == 'true'
@@ -85,4 +85,4 @@ jobs:
           TRYOUT_KEY: ${{ secrets.key }}
         run: |
           set -euo pipefail
-          scripts/v2/tryout.sh "$IMAGE" | tee -a "$GITHUB_STEP_SUMMARY"
+          scripts/tryout.sh "$IMAGE" | tee -a "$GITHUB_STEP_SUMMARY"

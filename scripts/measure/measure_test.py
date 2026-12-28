@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-"""scripts/v2/measure: how its numbers are made of what Cargo, a stage, GitHub
+"""scripts/measure: how its numbers are made of what Cargo, a stage, GitHub
 and a process say. It builds nothing and asks no other host.
 
-    python3 -I scripts/v2/measure/measure_test.py
+    python3 -I scripts/measure/measure_test.py
 """
 import contextlib, http.server, importlib.util, io, os, subprocess, sys, tempfile, threading, unittest
 from pathlib import Path
@@ -210,7 +210,7 @@ def step(name, start, end, conclusion="success"):
 
 
 class GitHub(unittest.TestCase):
-    ended = {"id": 1, "name": "V2 fast product", "status": "completed", "conclusion": "success", "created_at": "2026-12-25T10:00:00Z"}
+    ended = {"id": 1, "name": "Fast product", "status": "completed", "conclusion": "success", "created_at": "2026-12-25T10:00:00Z"}
 
     def jobs(self):
         steps = [step("Set up job", 10, 12), step("Run actions/checkout@v7", 12, 20), step("Compile the tests", 20, 80),
@@ -258,13 +258,14 @@ class GitHub(unittest.TestCase):
         with self.assertRaises(measure.Unmeasured):
             measure.ci_run(self.ended, jobs, lambda _: 0)
 
-    def test_every_step_of_the_v2_workflows_has_a_bucket(self):
+    def test_every_step_of_the_lanes_has_a_bucket(self):
         try:
             import yaml
         except ImportError:
             self.skipTest("PyYAML is not installed")
         named = 0
-        for path in sorted((measure.ROOT / ".github/workflows").glob("v2-*.yml")):
+        for name in ("fast-product", "kernel-fortress", "suites", "full", "tryout"):
+            path = measure.ROOT / f".github/workflows/{name}.yml"
             for job in yaml.safe_load(path.read_text())["jobs"].values():
                 for each in job.get("steps", []):
                     if "name" in each:

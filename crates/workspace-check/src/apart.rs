@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The licence boundary from this side of it: what V2 is made of is
+//! The licence boundary from this side of it: what a home is made of is
 //! Apache-2.0, and none of it is, names or is built from the hosting
 //! application, which is not. The headers are scripts/ci/license-boundary.py's.
 
@@ -13,16 +13,20 @@ use crate::manifest::{Member, Workspace};
 
 const APACHE: &str = "Apache-2.0";
 
-/// Where the hosting application is.
-const APART: [&str; 2] = ["enterprise/", "apps/enterprise/"];
+/// Where the hosting daemon is.
+const APART: &str = "enterprise/";
 
-/// All of V2 that is neither, but for this crate, which names both.
-const OURS: [&str; 7] = [
+/// What a home is made of, but for this crate, which names it.
+const OURS: [&str; 11] = [
+    ".env.example",
+    "Caddyfile",
     "Cargo.toml",
-    "Dockerfile.cyfrd",
+    "Dockerfile",
     "contracts",
     "crates",
-    "deploy/v2",
+    "docker-compose.yml",
+    "scripts/stack-files",
+    "web/account",
     "web/prism",
     "wit",
 ];
@@ -35,9 +39,9 @@ pub fn broken(workspace: &Workspace) -> Result<Vec<String>, String> {
     let mut broken = Vec::new();
     for member in &workspace.members {
         let at = format!("{}/", member.folder);
-        if APART.iter().any(|apart| at.starts_with(apart)) {
+        if at.starts_with(APART) {
             broken.push(format!(
-                "{} is of the hosting application, and no crate of this workspace",
+                "{} is of the hosting daemon, and no crate of this workspace",
                 member.folder
             ));
         }
@@ -59,7 +63,7 @@ pub fn broken(workspace: &Workspace) -> Result<Vec<String>, String> {
         naming(&root, path, &mut read, &mut broken)?;
     }
     if read == 0 {
-        return Err("no file of V2 was found, so none was read".to_owned());
+        return Err("no file of a home was found, so none was read".to_owned());
     }
     Ok(broken)
 }
@@ -74,7 +78,7 @@ fn license<'a>(workspace: &'a Workspace, member: &'a Member) -> Option<&'a str> 
 }
 
 /// Reads each file at `path` or under it, but for prose, which may say what
-/// is where, and says which names the hosting application's folder.
+/// is where, and says which names the hosting daemon's folder.
 fn naming(
     root: &Path,
     path: &str,
@@ -86,10 +90,7 @@ fn naming(
         match at.canonicalize() {
             Ok(target) => {
                 let permitted = target.strip_prefix(root).is_ok_and(|target| {
-                    !APART
-                        .iter()
-                        .map(Path::new)
-                        .any(|zone| target.starts_with(zone) || zone.starts_with(target))
+                    !target.starts_with(APART) && !Path::new(APART).starts_with(target)
                 });
                 if !permitted {
                     broken.push(format!(
@@ -123,7 +124,7 @@ fn naming(
     for (line, said) in text.lines().enumerate() {
         if names(said) {
             broken.push(format!(
-                "{path}:{} names the hosting application's folder",
+                "{path}:{} names the hosting daemon's folder",
                 line + 1
             ));
         }
@@ -131,13 +132,12 @@ fn naming(
     Ok(())
 }
 
-/// Whether `line` has `enterprise/` as a folder, or the end of `apps/enterprise`.
+/// Whether `line` has `enterprise/` as a folder.
 fn names(line: &str) -> bool {
-    line.contains("apps/enterprise")
-        || line.match_indices(APART[0]).any(|(at, _)| {
-            let before = line[..at].chars().next_back();
-            !before.is_some_and(|it| it.is_alphanumeric() || "-_".contains(it))
-        })
+    line.match_indices(APART).any(|(at, _)| {
+        let before = line[..at].chars().next_back();
+        !before.is_some_and(|it| it.is_alphanumeric() || "-_".contains(it))
+    })
 }
 
 #[cfg(test)]
@@ -181,12 +181,11 @@ mod tests {
 
     #[test]
     fn no_crate_is_the_hosting_applications() {
-        for folder in ["enterprise/hostd", "apps/enterprise/x"] {
+        for folder in ["enterprise/hostd", "enterprise/x"] {
             let root = ROOT.replace("crates/arca", folder);
             let manifest = format!("{folder}/Cargo.toml");
             let said = of(&root, &[(&manifest, MANIFEST)]);
-            let word =
-                format!("{folder} is of the hosting application, and no crate of this workspace");
+            let word = format!("{folder} is of the hosting daemon, and no crate of this workspace");
             assert!(said.contains(&word), "{said:?}");
         }
     }
@@ -201,7 +200,7 @@ mod tests {
         scratch.write("Cargo.toml", ROOT);
         scratch.write("crates/arca/Cargo.toml", MANIFEST);
         scratch.write("enterprise/secret.txt", "");
-        scratch.write("apps/enterprise/private.txt", "");
+        scratch.write("enterprise/private.txt", "");
         scratch.write("crates/workspace-check/src/lib.rs", "");
         outside.write("external.txt", "");
         let workspace = Workspace::read(&scratch.0).unwrap();
@@ -212,7 +211,7 @@ mod tests {
         link("crates/arca/other.md", &scratch.0.join("enterprise"));
         link(
             "crates/workspace-check/src/private.txt",
-            &scratch.0.join("apps/enterprise/private.txt"),
+            &scratch.0.join("enterprise/private.txt"),
         );
         link("crates/arca/external", &outside.0.join("external.txt"));
         link("crates/arca/missing", Path::new("missing.txt"));
@@ -246,15 +245,14 @@ mod tests {
         let scratch = Scratch::new("license-parent-links");
         scratch.write("Cargo.toml", ROOT);
         scratch.write("crates/arca/Cargo.toml", MANIFEST);
-        scratch.write("apps/enterprise/private.txt", "");
+        scratch.write("enterprise/private.txt", "");
         scratch.write("enterprise/secret.txt", "");
         let workspace = Workspace::read(&scratch.0).unwrap();
         for (name, target) in [
             ("checkout", ""),
-            ("apps", "apps"),
             ("data", "enterprise"),
-            ("target", "apps/enterprise"),
-            ("dist", "apps"),
+            ("target", "enterprise"),
+            ("dist", "enterprise"),
             ("node_modules", ""),
         ] {
             symlink(
@@ -277,7 +275,6 @@ mod tests {
         assert_eq!(
             links,
             [
-                "crates/arca/apps",
                 "crates/arca/checkout",
                 "crates/arca/data",
                 "crates/arca/dist",
@@ -297,15 +294,15 @@ mod tests {
             ("crates/arca/src/lib.rs", "#[path = \"enterprise/a.rs\"]"),
             (
                 "web/prism/app/src/main.ts",
-                "import \"../../../../apps/enterprise/a\";",
+                "import \"../../../../enterprise/a\";",
             ),
             ("contracts/catalog/a.yaml", "x: enterprise/a.yaml"),
-            ("deploy/v2/files", "apps/enterprise"),
-            ("Dockerfile.cyfrd", "COPY enterprise/ enterprise/"),
+            ("scripts/stack-files", "enterprise/"),
+            ("Dockerfile", "COPY enterprise/ enterprise/"),
         ] {
             assert_eq!(
                 of(ROOT, &[(path, text)]),
-                [format!("{path}:1 names the hosting application's folder")]
+                [format!("{path}:1 names the hosting daemon's folder")]
             );
         }
         for (path, text) in [
@@ -316,7 +313,7 @@ mod tests {
             ),
             ("web/prism/node_modules/x/a.js", "enterprise/"),
             ("crates/workspace-check/src/apart.rs", "enterprise/"),
-            ("apps/enterprise/x.ex", "enterprise/"),
+            ("enterprise/x.go", "enterprise/"),
         ] {
             assert!(of(ROOT, &[(path, text)]).is_empty(), "{path}");
         }

@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-name: V2 fast product
+name: Fast product
 
 # What every pull request has to pass, in under five minutes: the generated
 # files, the workspace's structure, and the crates, the parts of Prism, the
-# native client and the account pages it touches. v2-kernel-fortress.yml adds to it for a change
+# native client and the account pages it touches. kernel-fortress.yml adds to it for a change
 # that could mint authority.
 #
 # No path is filtered here. `workspace-check lane` reads the change first and
@@ -13,7 +13,7 @@ name: V2 fast product
 # judged and not passed over. A label runs it all again, since one that ran
 # nothing would stand in place of the run before it.
 #
-# scripts/v2/measure reads how long a run took from its steps, by the first
+# scripts/measure reads how long a run took from its steps, by the first
 # word of each one's name: Set, Compile, Lint, Check or Test.
 
 on:
@@ -26,7 +26,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: v2-fast-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  group: fast-product-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -54,7 +54,7 @@ jobs:
         || contains(format(' {0} ', steps.change.outputs.suites), ' prism-native ') }}
       run_account: ${{ contains(format(' {0} ', steps.change.outputs.suites), ' account ') }}
     env: &linker
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/v2/measure/linker.sh
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
       CYFR_LINK_LOG: ${{ github.workspace }}/target/links.log
     steps:
       - &checkout
@@ -124,7 +124,7 @@ jobs:
       - &links
         name: Check how long the links took
         if: always()
-        run: python3 -I scripts/v2/measure/measure.py links "$CYFR_LINK_LOG" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: python3 -I scripts/measure/measure.py links "$CYFR_LINK_LOG" | tee -a "$GITHUB_STEP_SUMMARY"
 
   crates:
     name: The changed crates
@@ -179,7 +179,7 @@ jobs:
         run: cargo build --locked -p contracts-gen -p workspace-check
 
       - name: Test the stage, the measurements and the release's parts
-        run: scripts/v2/scripts-test.sh
+        run: scripts/scripts-test.sh
 
       - *links
 
@@ -212,7 +212,7 @@ jobs:
           package-manager-cache: false
 
       - name: Test Prism
-        run: scripts/v2/prism.sh
+        run: scripts/prism.sh
 
   account:
     name: The account pages
@@ -230,7 +230,7 @@ jobs:
           package-manager-cache: false
 
       - name: Test the account pages
-        run: scripts/v2/account.sh
+        run: scripts/account.sh
 
   dependency-policy:
     name: Workspace dependency policy
@@ -258,7 +258,7 @@ jobs:
 
   # The native client's own workspace, both crates of it: a command that names
   # none is of the host alone (apps/prism/Cargo.toml). The shell is compiled
-  # nowhere else, since scripts/v2/stages.tsv runs where no WebView library is
+  # nowhere else, since scripts/stages.tsv runs where no WebView library is
   # installed.
   prism-native:
     name: Prism's native client

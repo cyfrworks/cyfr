@@ -12,8 +12,8 @@ use serde_yaml_ng::Value;
 
 use crate::manifest;
 
-const IMAGE: &str = "Dockerfile.cyfrd";
-const COMPOSE: &str = "deploy/v2/docker-compose.yml";
+const IMAGE: &str = "Dockerfile";
+const COMPOSE: &str = "docker-compose.yml";
 const TOOLCHAIN: &str = "rust-toolchain.toml";
 
 /// What no image has: the crates no release is built from, and test doubles.
@@ -372,7 +372,7 @@ mod tests {
                 "may gain a privilege",
             ),
             (
-                "seccomp=../../apps/locus/keeper/seccomp/container.json",
+                "seccomp=./apps/locus/keeper/seccomp/container.json",
                 "seccomp=unconfined",
                 "is unconfined",
             ),
