@@ -2,7 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Check what is shipped as seed, side by side: scripts/v2/seed.sh
+# Check what is shipped as seed: scripts/v2/seed.sh
+#
+#   clean      seed/ is copied whole, so it is folders and files and nothing
+#              else, on the disk and as git has it, with tracked files where
+#              each is looked for, and no folder a build makes
+#
+# and once it is, since the others read it, side by side:
 #
 #   reagents   each one's library tests pass (scripts/test-reagents.sh)
 #   builds     each one's reagent.wasm is the build of the source beside it, by
@@ -10,25 +16,29 @@
 #              crate's version is its folder's
 #   canvases   the dist/ of each tincture that is built is what its sources
 #              build to (scripts/check-seed-canvas.sh)
-#   clean      seed/ is copied whole, so it is folders and files and nothing
-#              else, with tracked files where each is looked for, and no
-#              folder a build makes
 #   tracked    each tincture's entry, what the entry loads beside it, and all
 #              of its dist/ are tracked
 #
 # A check that finds nothing to read fails. It needs Cargo, the Node of
 # Dockerfile.locus and its npm, the npm registry, git and jq.
 #
-# Exit 0 when each passed, 1 naming those that did not, with what they said.
+# Exit 0 when each passed, 1 naming those that did not, with what they said. The
+# others are not run where the first did not pass.
 set -uo pipefail
 shopt -s nullglob
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
 
-# A file of its own, since git also knows a folder by what is tracked in it, and
-# a link whatever it leads to. Its path is read as it is written, never as one of
-# git's patterns.
-is_tracked() { [ -f "$1" ] && [ ! -L "$1" ] && git ls-files --error-unmatch -- ":(literal)$1" >/dev/null 2>&1; }
+# is_tracked PATH: a file is there, and git has a file by that name: neither a
+# folder, which it knows by what is tracked in it, nor a link, which a checkout
+# with core.symlinks off makes a file of. PATH is read as it is written, never as
+# one of git's patterns.
+is_tracked() {
+  local held
+  [ -f "$1" ] && [ ! -L "$1" ] &&
+    IFS= read -r -d '' held < <(git ls-files --stage -z -- ":(literal)$1" 2>/dev/null) &&
+    [[ $held =~ ^100(644|755)\  && ${held##*[/$'\t']} == "${1##*/}" ]]
+}
 
 reagents() { scripts/test-reagents.sh; }
 
@@ -48,14 +58,18 @@ builds() {
 canvases() { scripts/check-seed-canvas.sh; }
 
 clean() {
-  local folder left
+  local folder left held
   for folder in seed/entries seed/aqua seed/aqua-v2; do
     { [ -d "$folder" ] && [ ! -L "$folder" ] && [ -n "$(git ls-files -- "$folder/" | head -n 1)" ]; } ||
       { echo "$folder is no folder with a tracked file"; return 1; }
   done
-  left=$(find seed ! -type d ! -type f -print)
+  # Of a folder that cannot be read nothing is known.
+  left=$(find seed ! -type d ! -type f -print) || { echo 'seed/ is not read whole'; return 1; }
   [ -z "$left" ] || { echo "these are neither files nor folders:"$'\n'"$left"; return 1; }
-  left=$(find seed -type d \( -name target -o -name node_modules -o -name .git \) -print)
+  held=$(git ls-files --stage -- seed/) || { echo 'what git has of seed/ is not read'; return 1; }
+  left=$(grep -vE '^100(644|755) ' <<<"$held")
+  [ -z "$left" ] || { echo "git has these as something else than files:"$'\n'"$left"; return 1; }
+  left=$(find seed -type d \( -name target -o -name node_modules -o -name .git \) -print) || { echo 'seed/ is not read whole'; return 1; }
   [ -z "$left" ] || { echo "a build made these, and they are not to be shipped:"$'\n'"$left"; return 1; }
 }
 
@@ -88,9 +102,15 @@ tracked() {
   return "$bad"
 }
 
-checks=(reagents builds canvases clean tracked)
 said=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-v2-seed.XXXXXX") || exit 1
 trap 'rm -rf "$said"' EXIT
+clean >"$said/clean" 2>&1 || {
+  echo 'clean: failed, and the others are not run'
+  cat "$said/clean"
+  exit 1
+}
+echo 'clean: ok'
+checks=(reagents builds canvases tracked)
 running=()
 for check in "${checks[@]}"; do
   "$check" >"$said/$check" 2>&1 &

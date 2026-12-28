@@ -11,7 +11,8 @@ set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 S=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-v2-seed-test.XXXXXX")
-trap 'rm -rf "$S"' EXIT
+# A folder of a case may be one that cannot be read.
+trap 'chmod -R u+rwX "$S"; rm -rf "$S"' EXIT
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
@@ -37,13 +38,14 @@ git -C "$sound" add -A
 
 failed=0
 # seed WANT WORDS COMMAND...: the sound one after COMMAND exits WANT and says
-# WORDS.
+# WORDS, within a minute.
 seed() {
   local want=$1 words=$2 got=0
   shift 2
+  [ ! -e "$S/case" ] || chmod -R u+rwX "$S/case"
   rm -rf "$S/case" && cp -R "$sound" "$S/case"
   (cd "$S/case" && "$@") || { echo "FAIL: $*"; failed=1; return; }
-  "$S/case/scripts/v2/seed.sh" >"$S/said" 2>&1 || got=$?
+  timeout 60 "$S/case/scripts/v2/seed.sh" >"$S/said" 2>&1 || got=$?
   if [ "$got" = "$want" ] && grep -qF -- "$words" "$S/said"; then
     echo "ok: ${*} is $want"
   else
@@ -78,8 +80,29 @@ git -C "$sound" add -A
 seed 0 'tracked: ok' true
 seed 1 "$entry/plain/1.0.0/src is an entry, and is no tracked file" says "$entry/plain/1.0.0/cyfr-manifest.json" '{"tincture":{"entry":"src"}}'
 seed 1 "$entry/plain/1.0.0/src, which $entry/plain/1.0.0/index.html loads, is no tracked file" says "$entry/plain/1.0.0/index.html" '<script src="src"></script>'
-seed 1 "$entry/plain/1.0.0/index.html is an entry, and is no tracked file" leads_away "$entry/plain/1.0.0/index.html"
-seed 1 "$entry/plain/1.0.0/app.js, which $entry/plain/1.0.0/index.html loads, is no tracked file" replaces "$entry/plain/1.0.0/app.js" ln -s src/a.js
+seed 1 "$entry/plain/1.0.0/index.html" leads_away "$entry/plain/1.0.0/index.html"
+seed 1 "$entry/plain/1.0.0/app.js" replaces "$entry/plain/1.0.0/app.js" ln -s src/a.js
+# as_file PATH: a tracked link is there, in a checkout that makes a file of it.
+as_file() {
+  git config core.symlinks false && printf aqua.md >"$1" &&
+    git update-index --add --cacheinfo "120000,$(git hash-object -w "$1"),$1" && [ -z "$(git diff --name-only -- "$1")" ]
+}
+seed 1 'git has these as something else than files' as_file "$entry/plain/1.0.0/index.html"
+seed 1 'git has these as something else than files' as_file seed/aqua-v2/aqua.md
+# loads_a_link: the entry loads one that is not in seed/.
+loads_a_link() { as_file linked.js && says "$entry/plain/1.0.0/index.html" '<script src="../../../../../../linked.js"></script>'; }
+seed 1 "linked.js, which $entry/plain/1.0.0/index.html loads, is no tracked file" loads_a_link
+# What is wrong with seed/ itself is found before anything reads it.
+# Who opens a pipe waits for the other end of it, which here is nobody's.
+a_pipe() { rm "$1" && mkfifo "$1"; }
+seed 1 'clean: failed, and the others are not run' a_pipe "$entry/plain/1.0.0/cyfr-manifest.json"
+# unreadable FOLDER: it has a tracked link, and nobody may look into it.
+unreadable() { ln -s a.js "$1/b.js" && git add -A && chmod 0 "$1"; }
+if [ "$(id -u)" = 0 ]; then
+  echo 'not run: root reads a folder nobody may read'
+else
+  seed 1 'seed/ is not read whole' unreadable "$entry/plain/1.0.0/src"
+fi
 seed 1 "$entry/built/2.0.0/dist/more.js" touch "$entry/built/2.0.0/dist/more.js"
 seed 1 "is not in its folder" says "$entry/plain/1.0.0/cyfr-manifest.json" '{"tincture":{"entry":"../1.0.0/index.html"}}'
 seed 1 "not one in dist/" says "$entry/plain/1.0.0/cyfr-manifest.json" '{"tincture":{"build":{}}}'

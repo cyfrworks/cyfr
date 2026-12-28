@@ -164,6 +164,7 @@ fn a_carried_programs_own_workflow_is_what_its_change_has_to_pass() {
 
 /// A file `gofmt` cannot read it lists nowhere and says so by how it ends, and
 /// a build that leaves the file out never reads it: the step fails for either.
+#[cfg(unix)]
 #[test]
 fn a_file_gofmt_cannot_read_fails_as_one_it_would_change() {
     use std::os::unix::fs::PermissionsExt;
