@@ -1024,6 +1024,7 @@ fn v4() -> impl Strategy<Value = Ipv4Addr> {
             "192.168.1.1",
             "224.0.0.1",
             "255.255.255.255",
+            "192.0.0.192",
             "192.0.2.1",
             "8.8.8.8",
         ]
@@ -1038,9 +1039,12 @@ proptest! {
     fn an_address_is_judged_alike_however_it_is_carried(
         address in v4(),
         filler in any::<[u16; 5]>(),
+        universal in select(vec![0, 0x0200]),
         own in own(),
         private_host in any::<bool>(),
     ) {
+        // An ISATAP one would carry a second address.
+        prop_assume!(filler[2] != 0x5efe);
         let reach = Reach { own: &own, private_host };
         let [a, b, c, d] = address.octets();
         let (high, low) = (u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d]));
@@ -1049,6 +1053,7 @@ proptest! {
             address.to_ipv6_mapped(),
             Ipv6Addr::new(0x64, 0xff9b, 0, 0, 0, 0, high, low),
             Ipv6Addr::new(0x2002, high, low, filler[0], filler[1], filler[2], filler[3], filler[4]),
+            Ipv6Addr::new(0x2606, 0x4700, filler[0], filler[1], universal, 0x5efe, high, low),
         ] {
             prop_assert_eq!(net::judge(IpAddr::V6(carried), reach), plain, "{}", carried);
         }
