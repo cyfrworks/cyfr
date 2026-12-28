@@ -312,10 +312,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - *checkout
-      - *rust
 
-      # One release alone builds them to the byte, and their script names it.
+      # One release alone builds them to the byte, which their script names, and
+      # on amd64 alone, where those checked in were built: on arm64 the same
+      # release builds other bytes.
       - name: Set up the Rust release the test programs are built with
+        if: runner.arch == 'X64'
         run: |
           set -euo pipefail
           pins=apps/cyfr/test/support/test_wasm/build-fixture.sh
@@ -335,6 +337,7 @@ jobs:
           bash tests/wac-test.sh
 
       - name: Check that each test program is what its source builds to
+        if: runner.arch == 'X64'
         run: RUSTUP_TOOLCHAIN="$PROGRAMS_TOOLCHAIN" scripts/check-test-wasm.sh --no-mix
 
   # The runtime role with each runner started by the test build's own launcher

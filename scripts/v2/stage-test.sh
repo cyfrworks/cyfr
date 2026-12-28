@@ -179,8 +179,8 @@ stage 0 save
 [ "$(lines)" = 'tests: ok' ] || fail "$(lines)"
 
 # nightly WANT: the toy's night, on a PATH that has this machine's tools and no
-# Cargo, with no word of a base.
-mkdir "$S/unit"
+# Cargo, for a person who has none either, with no word of a base.
+mkdir "$S/unit" "$S/person"
 for name in /usr/bin/* /bin/*; do
   case ${name##*/} in cargo* | rust* | contracts-gen | workspace-check) ;; *) ln -sf "$name" "$S/unit/" ;; esac
 done
@@ -190,7 +190,7 @@ nightly() {
   local want=$1 got=0
   : >"$CALLS"
   rm -rf "$S/logs"
-  env -u STAGE_BASE PATH="$S/unit" "$repo/scripts/v2/stage.sh" -l "$S/logs" nightly >"$S/out" 2>"$S/err" || got=$?
+  env -u STAGE_BASE -u CARGO_HOME HOME="$S/person" PATH="$S/unit" "$repo/scripts/v2/stage.sh" -l "$S/logs" nightly >"$S/out" 2>"$S/err" || got=$?
   [ "$got" = "$want" ] || fail "exit $got, not $want: $(cat "$S/out" "$S/err")"
 }
 
@@ -203,15 +203,25 @@ if PATH=$S/unit command -v cargo; then fail 'there is a Cargo on the PATH'; fi
 {
   printf 'nightly\tone\tnight\t60\talways\techo "one begins" >>"$CALLS"; sleep 0.3; echo "one ends" >>"$CALLS"\n'
   printf 'nightly\ttwo\tnight\t60\talways\techo "two, of ${STAGE_BASE-no base}" >>"$CALLS"; [ ! -e red ]\n'
-  printf 'nightly\tthree\t-\t60\talways\techo three >>"$CALLS"\n'
+  printf 'nightly\tthree\t-\t60\talways\techo "three, with $(command -v cargo || echo no Cargo)" >>"$CALLS"\n'
 } >>"$repo/scripts/v2/stages.tsv"
 git -C "$repo" -c user.name=test -c user.email=test@invalid commit -q -a -m night
 nightly 0
 [ "$(lines)" = 'one: ok|two: ok|three: ok' ] || fail "$(lines)"
-[ "$(paste -sd '|' "$CALLS")" = 'ticket|one begins|one ends|ticket|two, of no base|three' ] || fail "$(cat "$CALLS")"
+[ "$(paste -sd '|' "$CALLS")" = 'ticket|one begins|one ends|ticket|two, of no base|three, with no Cargo' ] || fail "$(cat "$CALLS")"
 [ ! -e "$repo/target" ] || fail 'it built'
 if grep -v '^_' "$S/out" | grep -vE '^[a-z0-9-]+: (ok|failed [0-9]+|not run [0-9]+) [0-9]+s$'; then fail 'a line the night cannot report'; fi
 if grep -q receipt "$S/err"; then fail "a receipt of a night: $(cat "$S/err")"; fi
+
+begin "a row of a night finds the person's own Cargo, after what is on the PATH"
+mkdir -p "$S/person/.cargo/bin"
+cp "$S/bin/cargo" "$S/person/.cargo/bin/cargo"
+printf '#!/usr/bin/env bash\necho "the wrong git" >>"$CALLS"\nexit 1\n' >"$S/person/.cargo/bin/git"
+chmod +x "$S/person/.cargo/bin/git"
+nightly 0
+[ "$(tail -n 1 "$CALLS")" = "three, with $S/person/.cargo/bin/cargo" ] || fail "$(cat "$CALLS")"
+if grep -E 'wrong git|^cargo ' "$CALLS"; then fail 'the stage ran something of that folder'; fi
+rm -r "$S/person/.cargo"
 
 begin 'a red row of a night fails it and stops no other'
 touch "$repo/red"

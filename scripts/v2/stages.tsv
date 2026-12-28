@@ -67,8 +67,8 @@ handoff	link-checks	go	180	tests/link-proof/*	(cd tests/link-proof && go vet ./.
 
 # The host's own, on main's head: what no workflow runs, since each needs this
 # host's Docker, its images and its cyfr.run checkout (CYFR_RUN_DIR). The handle
-# proof builds the home with Cargo, which scripts/nightly.sh finds for it. The
-# update proof updates an install of the newest published release, or of the
+# proof builds the home with Cargo, which the stage finds for it. The update
+# proof updates an install of the newest published release, or of the
 # pinned base, to main's head (tests/update-proof/run-v2.sh).
 nightly	janitor	night	1800	always	scripts/janitor.sh
 nightly	install-server-proof	night	3600	always	bash tests/install-screen-proof/printed-v2-test.sh && tests/install-screen-proof/prepare.sh && scripts/image.sh --undated locus && docker build --quiet --tag cyfr-cyfrd:nightly --file Dockerfile.cyfrd . && env RELEASE_BOOT_STACK=v2 RELEASE_BOOT_IMAGE=cyfr-cyfrd:nightly tests/install-screen-proof/run.sh

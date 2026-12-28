@@ -13,8 +13,10 @@
 # runs Elixir.
 #
 # A night asks of no change: it runs every row it has, one after another and
-# each on a ticket of its own. It has no base, builds nothing before its rows,
-# and needs no Cargo on PATH, which a systemd unit's has none of.
+# each on a ticket of its own. It has no base and builds nothing before its rows,
+# so it needs no Cargo itself. A systemd unit's PATH has no folder of Cargo's,
+# and a row may build with it: rustup's own, where it is there, is put at the end
+# of PATH for them, before nothing that is there.
 #
 # The change is what differs between the working tree and a base, the files
 # Git does not track yet among it: HEAD for save, and for handoff the commit
@@ -161,7 +163,11 @@ reads_change() {
 }
 as_options() { local name; for name in $1; do printf -- '-p %s ' "$name"; done; }
 export STAGE_LOGDIR=$logdir
-[ "$stage" = nightly ] || reads_change
+if [ "$stage" != nightly ]; then
+  reads_change
+elif [ -d "${CARGO_HOME:-$HOME/.cargo}/bin" ]; then
+  export PATH="$PATH:${CARGO_HOME:-$HOME/.cargo}/bin"
+fi
 
 # selected WHEN: whether the change selects a row.
 selected() {

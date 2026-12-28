@@ -18,6 +18,7 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 sound=$S/sound
 put() { mkdir -p "$(dirname "$sound/$1")" && printf '%s\n' "$2" >"$sound/$1"; }
 put seed/aqua/aqua.md Aqua.
+put seed/aqua-v2/aqua.md Aqua.
 put seed/entries/local/r/http/1.0.0/src/Cargo.toml 'version = "1.0.0"'
 put seed/entries/local/t/plain/1.0.0/cyfr-manifest.json '{"tincture":{}}'
 put seed/entries/local/t/plain/1.0.0/index.html '<script src="./app.js?v=1"></script><a href="https://example.org/x">x</a><a href="#top">top</a>'
@@ -60,8 +61,15 @@ seed 1 'its Cargo.toml says 1.0.1' says seed/entries/local/r/http/1.0.0/src/Carg
 seed 1 'there is no reagent' rm -r seed/entries/local/r
 seed 1 'seed/entries/local/r/http/1.0.0/src/target' mkdir seed/entries/local/r/http/1.0.0/src/target
 seed 1 'seed/aqua has no tracked file' git rm -q -r --cached seed/aqua
-seed 1 "$entry/plain/1.0.0/index.html is an entry, and is not tracked" git rm -q --cached "$entry/plain/1.0.0/index.html"
-seed 1 "$entry/plain/1.0.0/app.js, which $entry/plain/1.0.0/index.html loads, is not tracked" git rm -q --cached "$entry/plain/1.0.0/app.js"
+seed 1 'seed/aqua-v2 has no tracked file' git rm -q -r --cached seed/aqua-v2
+seed 1 "$entry/plain/1.0.0/index.html is an entry, and is no tracked file" git rm -q --cached "$entry/plain/1.0.0/index.html"
+seed 1 "$entry/plain/1.0.0/app.js, which $entry/plain/1.0.0/index.html loads, is no tracked file" git rm -q --cached "$entry/plain/1.0.0/app.js"
+# Git knows each of these folders by the file that is tracked in it.
+put "$entry/plain/1.0.0/src/a.js" 'a();'
+git -C "$sound" add -A
+seed 0 'tracked: ok' true
+seed 1 "$entry/plain/1.0.0/src is an entry, and is no tracked file" says "$entry/plain/1.0.0/cyfr-manifest.json" '{"tincture":{"entry":"src"}}'
+seed 1 "$entry/plain/1.0.0/src, which $entry/plain/1.0.0/index.html loads, is no tracked file" says "$entry/plain/1.0.0/index.html" '<script src="src"></script>'
 seed 1 "$entry/built/2.0.0/dist/more.js" touch "$entry/built/2.0.0/dist/more.js"
 seed 1 "is not in its folder" says "$entry/plain/1.0.0/cyfr-manifest.json" '{"tincture":{"entry":"../1.0.0/index.html"}}'
 seed 1 "not one in dist/" says "$entry/plain/1.0.0/cyfr-manifest.json" '{"tincture":{"build":{}}}'

@@ -32,7 +32,7 @@ judged() {
   got=$(cat said)
   [ "${got:-blocks}" = "$want" ] || { echo "FAIL: $path: ${got:-blocks}, not $want"; failed=1; }
 }
-for path in Cargo.lock apps/prism/Cargo.lock apps/locus/runner/Cargo.lock enterprise/go.mod enterprise/go.sum \
+for path in Cargo.lock apps/prism/Cargo.lock apps/locus/runner/Cargo.lock apps/locus/keeper/go.mod enterprise/go.mod enterprise/go.sum \
   scripts/v2/release/enterprise.Dockerfile web/prism/package-lock.json Dockerfile.cyfrd deploy/v2/docker-compose.yml; do
   judged blocks "$path"
 done

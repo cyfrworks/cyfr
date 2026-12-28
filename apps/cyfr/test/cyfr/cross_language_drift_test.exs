@@ -930,6 +930,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
                         locus_pool.json
                         locus_roles.json
                         locus_settings.json
+                        model_chat.json
+                        release_manifest.json
                         restore_barrier.json
                         runner_control.json
                         runner_relay.json

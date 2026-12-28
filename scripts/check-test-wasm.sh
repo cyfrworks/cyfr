@@ -13,8 +13,8 @@
 # them (which need _tools/wac, scripts/wac.sh). Every checked-in .wasm
 # outside seed/ is one of a recipe's, or the check fails naming it.
 # --wat-only skips building the Rust fixtures, for a host without their
-# toolchain, and names them. --no-mix skips, and names, those alone whose
-# Cargo.toml is Prima's to write, which takes Elixir.
+# toolchain, and names them. --no-mix skips, and names, the one whose
+# Cargo.toml is Prima's to write, which takes Elixir: nested_probe.
 #
 # Every recipe runs even after one fails. Exit 0 when every fixture
 # checked is its source's build; 1 naming each recipe a binary of which is
@@ -39,7 +39,8 @@ cd "$root" || exit 1
 shared=tests/wasm
 cyfr=apps/cyfr/test/support/test_wasm
 wat="$shared $shared/hostile $cyfr/guests $shared/json_form"
-rust="$cyfr/chat_fixture $cyfr/step_stub $shared/probe $shared/question_probe apps/cyfr/test/integration/runtime/support/test_wasm/nested_probe $shared/embed"
+nested=apps/cyfr/test/integration/runtime/support/test_wasm/nested_probe
+rust="$cyfr/chat_fixture $cyfr/step_stub $shared/probe $shared/question_probe $nested $shared/embed"
 
 differs=()
 refused=()
@@ -102,8 +103,7 @@ if [ "$wat_only" = true ]; then
   echo "check-test-wasm: the Rust fixtures are not built (--wat-only): $rust"
 else
   for dir in $rust; do
-    # The embedding recipe's crates are in folders of its own, each whole.
-    if [ "$no_mix" = true ] && [ "$dir" != "$shared/embed" ] && [ ! -f "$dir/Cargo.toml" ]; then
+    if [ "$no_mix" = true ] && [ "$dir" = "$nested" ]; then
       echo "check-test-wasm: $dir is not built (--no-mix): its Cargo.toml is Prima's to write"
       continue
     fi

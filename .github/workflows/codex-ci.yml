@@ -386,6 +386,11 @@ jobs:
           ../../scripts/ci/retry.sh sudo apt-get update
           ../../scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends swtpm
 
+      # Of every file, whichever build it is in.
+      - name: gofmt
+        if: runner.os == 'Linux'
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+
       - name: go vet and go build
         run: |
           go vet -tags cyfr_v2 ./...

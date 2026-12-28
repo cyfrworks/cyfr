@@ -29,7 +29,8 @@ set -euo pipefail
 [ "${GITHUB_EVENT_NAME:-}" = pull_request ] || exit 0
 
 if git diff --quiet HEAD^1 HEAD -- mix.lock ':(glob)**/package-lock.json' \
-  ':(glob)**/Dockerfile*' ':(glob)**/docker-compose*' apps/locus/keeper/go.sum rust-toolchain.toml \
+  ':(glob)**/Dockerfile*' ':(glob)**/docker-compose*' apps/locus/keeper/go.mod apps/locus/keeper/go.sum \
+  rust-toolchain.toml \
   Cargo.lock apps/prism/Cargo.lock apps/locus/runner/Cargo.lock enterprise/go.mod enterprise/go.sum \
   scripts/v2/release/enterprise.Dockerfile; then
   echo informational=true >>"$GITHUB_OUTPUT"

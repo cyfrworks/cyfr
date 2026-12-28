@@ -107,18 +107,33 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
     (
         "codex",
         true,
-        &[".github/workflows/codex-ci.yml", "apps/codex/"],
+        &[
+            ".github/workflows/codex-ci.yml",
+            "apps/codex/",
+            // The steps at which a database may be found unread, each of which
+            // it tells a person of.
+            "crates/arca/src/",
+            // What it lays down and updates, and what packs it.
+            "deploy/v2/.env.example",
+            "deploy/v2/docker-compose.yml",
+            "scripts/v2/release/scaffold.sh",
+            // The document it finds a home's account service in.
+            "web/prism/kernel/static/index.html",
+        ],
     ),
-    // The account pages: their source, what it is built with, and the vectors
-    // their tests read.
+    // The account pages: their source, both of its builds, the vectors their
+    // tests read, and what they say of a device and of a home.
     (
         "account",
         true,
         &[
+            "apps/codex/internal/shell/pages.go",
             "apps/cyfr/assets/account/",
             "apps/cyfr/assets/js/local_time.js",
             "apps/cyfr/assets/test/account/",
             "apps/cyfr/assets/test/time/local_time.test.mjs",
+            "apps/cyfr/lib/cyfr/platform/settings/roster.ex",
+            "apps/cyfr/priv/static/account/",
             "apps/sanctum/priv/passkey_makers.json",
             "scripts/v2/account.sh",
             "web/account/",
@@ -207,10 +222,12 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
         false,
         &[
             // What the scan of an image passes over, and what it takes for a
-            // secret.
+            // secret; and with the image's own file, what it is built from.
             ".trivyignore.yaml",
             "trivy-secret.yaml",
+            "Cargo.lock",
             "Dockerfile.cyfrd",
+            "web/prism/package-lock.json",
             "contracts/vectors/transport_security.json",
             "crates/cyfrd/",
             // The teller's wire, and what it masks by.
@@ -349,7 +366,9 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
         &[
             ".trivyignore.yaml",
             "trivy-secret.yaml",
+            "Cargo.lock",
             "Dockerfile.cyfrd",
+            "web/prism/package-lock.json",
             "FAIR_SOURCE.md",
             "LICENSE",
             "LICENSES/",
@@ -443,6 +462,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             ".trivyignore.yaml",
             "trivy-secret.yaml",
             "Dockerfile.locus",
+            "rust-toolchain.toml",
             "apps/locus/",
             "deploy/v2/docker-compose.yml",
             "scripts/ci/apparmor-profile.sh",
@@ -657,9 +677,11 @@ pub fn by(workspace: &Workspace, paths: &[String], contract: bool) -> Affected {
 fn suites(path: &str) -> impl Iterator<Item = &'static str> {
     let is_in = move |places: &[&str]| places.iter().any(|place| path.starts_with(place));
     let cell = is_in(&CELL);
-    // What is of no one part of Prism is of them all: its build, its types
-    // and the tests of the three together.
-    let shared = path.starts_with(PRISM) && !SUITES.iter().any(|(.., places)| is_in(places));
+    // What is of no one part of Prism is of them all, whoever else reads it:
+    // its build, its types and the tests of the three together.
+    let of_a_part =
+        |(name, _, places): &(&str, bool, &[&str])| PRISM_PARTS.contains(name) && is_in(places);
+    let shared = path.starts_with(PRISM) && !SUITES.iter().any(of_a_part);
     SUITES
         .into_iter()
         .filter(move |(name, reads_wires, places)| {
@@ -947,13 +969,26 @@ mod tests {
                 "scripts/v2/release/enterprise.Dockerfile",
                 "compose hosting tooling update",
             ),
-            ("scripts/v2/release/scaffold.sh", "compose tooling update"),
+            (
+                "scripts/v2/release/scaffold.sh",
+                "codex compose tooling update",
+            ),
+            (
+                "web/prism/kernel/static/index.html",
+                "codex homes prism-kernel prism-rings update",
+            ),
+            (
+                "web/prism/package-lock.json",
+                "hosting prism-app prism-kernel prism-rings stack",
+            ),
             ("crates/emissary/src/site.rs", "homes link"),
             (
                 "crates/emissary/migrations/0001_bridge_cursors.sql",
                 "homes link update",
             ),
-            ("crates/arca/src/schema/0003_outbox_age.sql", "update"),
+            ("crates/arca/src/schema/0003_outbox_age.sql", "codex update"),
+            ("crates/arca/src/open.rs", "codex"),
+            ("crates/arca/tests/open.rs", ""),
             ("crates/canvas/migrations/0001_canvas.sql", "update"),
             (
                 "crates/sanctum/migrations/0002_setup_and_link.sql",
@@ -1051,14 +1086,14 @@ mod tests {
             ("apps/prisma/src/lib.rs", ""),
             // What the client's workspace is held to the home's in.
             ("Cargo.toml", "prism-native"),
-            ("Cargo.lock", ""),
+            ("Cargo.lock", "hosting stack"),
             ("deny.toml", "prism-native"),
-            ("rust-toolchain.toml", "prism-native runner seed"),
+            ("rust-toolchain.toml", "locus prism-native runner seed"),
             ("deploy/v2/prepare.sh", "stack update"),
-            ("deploy/v2/.env.example", "compose link stack update"),
+            ("deploy/v2/.env.example", "codex compose link stack update"),
             (
                 "deploy/v2/docker-compose.yml",
-                "backends builder compose link locus stack update",
+                "backends builder codex compose link locus stack update",
             ),
             ("deploy/v2/Caddyfile", "compose stack update"),
             (
@@ -1121,6 +1156,13 @@ mod tests {
             ("apps/cyfr/assets/js/local_time.js", "account"),
             ("apps/cyfr/assets/js/app.js", ""),
             ("apps/sanctum/priv/passkey_makers.json", "account"),
+            ("apps/cyfr/priv/static/account/account.js", "account"),
+            ("apps/cyfr/priv/static/app.js", ""),
+            ("apps/cyfr/lib/cyfr/platform/settings/roster.ex", "account"),
+            (
+                "apps/codex/internal/shell/pages.go",
+                "account codex compose link update",
+            ),
             ("web/account/build.mjs", "account consent"),
             ("tests/tailnet-real/run.sh", "stack"),
             ("tests/link-proof/run.sh", "link"),
@@ -1151,6 +1193,42 @@ mod tests {
         assert_eq!(with(&["contracts/vectors/x.json"], true)[2], WIRED);
         let two = of(&["web/prism/kernel/src/main.ts", "web/prism/app/x.ts"]);
         assert_eq!(two[2], "homes prism-app prism-kernel prism-rings update");
+    }
+
+    /// A change that makes the scan of an image block starts the scan of each
+    /// image that is built from what it changes, where one is.
+    #[test]
+    fn what_makes_a_scan_block_starts_it() {
+        let blocks = include_str!("../../../scripts/ci/world-checks.sh");
+        for (path, scanned) in [
+            ("Cargo.lock", "hosting stack"),
+            ("Dockerfile.cyfrd", "hosting stack"),
+            ("web/prism/package-lock.json", "hosting stack"),
+            (
+                "seed/entries/local/t/canvas/0.15.6/package-lock.json",
+                "stack",
+            ),
+            ("enterprise/go.mod", "hosting"),
+            ("enterprise/go.sum", "hosting"),
+            ("scripts/v2/release/enterprise.Dockerfile", "hosting"),
+            ("Dockerfile.locus", "locus"),
+            ("apps/locus/keeper/go.mod", "locus"),
+            ("apps/locus/keeper/go.sum", "locus"),
+            ("apps/locus/runner/Cargo.lock", "locus"),
+            ("rust-toolchain.toml", "locus"),
+            // The native client is in no image.
+            ("apps/prism/Cargo.lock", ""),
+        ] {
+            let name = path.rsplit('/').next().unwrap();
+            let by_name = name == "package-lock.json" || name.starts_with("Dockerfile");
+            let words = || blocks.split([' ', '\n', '\'', ';']);
+            assert!(by_name || words().any(|word| word == path), "{path}");
+            let suites = &of(&[path])[2];
+            let scans = suites
+                .split(' ')
+                .filter(|suite| ["hosting", "locus", "stack"].contains(suite));
+            assert_eq!(scans.collect::<Vec<_>>().join(" "), scanned, "{path}");
+        }
     }
 
     const FAST: &str = include_str!("../../../.github/workflows/v2-fast-product.yml");

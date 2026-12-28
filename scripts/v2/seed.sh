@@ -23,8 +23,9 @@ shopt -s nullglob
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
 
-# Paths are read as they are written, never as git's patterns.
-is_tracked() { git ls-files --error-unmatch -- ":(literal)$1" >/dev/null 2>&1; }
+# A file, since git also knows a folder by what is tracked in it. Its path is
+# read as it is written, never as one of git's patterns.
+is_tracked() { [ -f "$1" ] && git ls-files --error-unmatch -- ":(literal)$1" >/dev/null 2>&1; }
 
 reagents() { scripts/test-reagents.sh; }
 
@@ -45,7 +46,7 @@ canvases() { scripts/check-seed-canvas.sh; }
 
 clean() {
   local folder left
-  for folder in seed/entries seed/aqua; do
+  for folder in seed/entries seed/aqua seed/aqua-v2; do
     [ -n "$(git ls-files -- "$folder" | head -n 1)" ] || { echo "$folder has no tracked file"; return 1; }
   done
   left=$(find seed -type d \( -name target -o -name node_modules -o -name .git \) -print)
@@ -53,7 +54,7 @@ clean() {
 }
 
 tracked() {
-  local manifest version entry base loaded untracked read=0 bad=0
+  local manifest version entry base text loaded untracked read=0 bad=0
   for manifest in seed/entries/local/t/*/*/cyfr-manifest.json; do
     version=${manifest%/*} read=1
     # Its entry is the one it declares, or index.html for none or an empty
@@ -63,7 +64,7 @@ tracked() {
     case "/$entry/" in
       */../* | */./* | //*) echo "$manifest: its entry, '$entry', is not in its folder"; bad=1; continue ;;
     esac
-    is_tracked "$version/$entry" || { echo "$version/$entry is an entry, and is not tracked"; bad=1; continue; }
+    is_tracked "$version/$entry" || { echo "$version/$entry is an entry, and is no tracked file"; bad=1; continue; }
     if jq -e '.tincture.build' "$manifest" >/dev/null; then
       [[ $entry == dist/* ]] || { echo "$manifest: it is built, and its entry is '$entry', not one in dist/"; bad=1; }
       untracked=$(git ls-files --others -- "$version/dist")
@@ -71,10 +72,11 @@ tracked() {
     fi
     # Each script, stylesheet and link of its own the entry names.
     base=$(dirname "$version/$entry")
+    text=$(cat "$version/$entry") || { echo "$version/$entry is not read"; bad=1; continue; }
     while IFS= read -r loaded; do
       case $loaded in '' | '#'* | /* | *:*) continue ;; esac
-      is_tracked "$base/${loaded#./}" || { echo "$base/${loaded#./}, which $version/$entry loads, is not tracked"; bad=1; }
-    done < <(grep -oE '(src|href)="[^"]+"' "$version/$entry" | sed -E 's/^(src|href)="([^"?#]*).*/\2/')
+      is_tracked "$base/${loaded#./}" || { echo "$base/${loaded#./}, which $version/$entry loads, is no tracked file"; bad=1; }
+    done < <(grep -oE '(src|href)="[^"]+"' <<<"$text" | sed -E 's/^(src|href)="([^"?#]*).*/\2/')
   done
   [ "$read" = 1 ] || { echo 'there is no tincture under seed/entries'; return 1; }
   return "$bad"
