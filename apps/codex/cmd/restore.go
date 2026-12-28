@@ -108,8 +108,9 @@ type snapshotFiles struct {
 	// It holds no database and no keyring, each CYFR's lying in its own
 	// folder under the storage root, and on S3 storage the part cyfrsPart.
 	enterprise bool
-	// roots is the file of certificates its .env names, "" for none.
-	roots string
+	// roots is the file of certificates its .env names, "" for none, and
+	// rootsNamed the value that names it.
+	roots, rootsNamed string
 	// region is the relay region the snapshot's link-region holds, 0 for
 	// a snapshot without the part.
 	region int
@@ -772,6 +773,9 @@ func (r *restorer) holdConfigFiles() error {
 		case errors.Is(err, fs.ErrNotExist):
 			r.held[f] = nil
 		case err != nil:
+			if f == r.snap.rootsHere() {
+				f = r.snap.rootsSaid(f)
+			}
 			return fmt.Errorf("%s does not read (%v)", f, err)
 		default:
 			r.held[f], r.heldMode[f] = data, mode
@@ -785,7 +789,8 @@ func (r *restorer) holdConfigFiles() error {
 // link the person made of it.
 func (r *restorer) heldFile(f string) ([]byte, os.FileMode, error) {
 	if f == r.snap.rootsHere() {
-		return readProjectFile(f)
+		data, mode, err := readProjectFile(f)
+		return data, mode, r.snap.rootsQuiet(err)
 	}
 	data, err := os.ReadFile(f)
 	if err != nil {
@@ -1071,7 +1076,7 @@ func (r *restorer) putBackHeld() error {
 				err = putProjectFile(f, data, r.heldMode[f])
 			}
 			if err != nil {
-				errs = append(errs, err)
+				errs = append(errs, r.snap.rootsQuiet(err))
 			} else if fileExists(filepath.Dir(f)) {
 				errs = append(errs, access.SyncDir(filepath.Dir(f)))
 			}
@@ -1288,7 +1293,8 @@ func (r *restorer) declaredWords() string {
 // its own lines redacted on to errOut as dockerOutput writes them. A run that
 // fails answers an error that carries the release's own refusal, the message
 // it ended with (raisedMessage), redacted, so the command's refusal says what the
-// release said and what to do, not only that it failed.
+// release said and what to do, not only that it failed, with the status it ended
+// with (offlineFailure).
 func (u *updater) offlineRead(ctx context.Context, expr string) (string, error) {
 	args, err := u.offlineEval(ctx, expr)
 	if err != nil {
@@ -1302,11 +1308,23 @@ func (u *updater) offlineRead(ctx context.Context, expr string) (string, error) 
 	if failed == nil {
 		return string(res.Stdout), nil
 	}
-	if said := raisedMessage(res.Stderr, res.Stdout); said != "" {
-		return string(res.Stdout), fmt.Errorf("%w: %s", failed, u.redactor().Text(said))
+	said := raisedMessage(res.Stderr, res.Stdout)
+	if said != "" {
+		failed = fmt.Errorf("%w: %s", failed, u.redactor().Text(said))
 	}
-	return string(res.Stdout), failed
+	return string(res.Stdout), offlineFailure{failed, res.ExitCode, said}
 }
+
+// offlineFailure is an offline read that failed: the status its container ended
+// with, and what the release said of it as it said it, which is matched and never
+// printed.
+type offlineFailure struct {
+	error
+	status int
+	said   string
+}
+
+func (f offlineFailure) Unwrap() error { return f.error }
 
 // restoredAppArmor says, on a machine that enforces AppArmor, when the
 // restored .env names a profile the machine has not loaded: an update's

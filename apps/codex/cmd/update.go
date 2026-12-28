@@ -2976,15 +2976,24 @@ func (u *updater) rereadOffline() error {
 // configured image with nothing of the stack running, until no slot is live
 // or the window closes, and answers the release the image runs and the
 // slots still live, none when the read ended with none. An error or an
-// unreadable answer is an error, never no slot.
+// unreadable answer is an error, never no slot, and once a slot was live it is
+// that alone, no failure of a kind a caller goes on from (offlineFailure): only
+// an answer with none says that who held it is gone.
 func (u *updater) waitLiveSlots() (string, []rosterSlot, error) {
 	deadline := time.Now().Add(liveSlotsWindow)
+	var held []rosterSlot
+	unanswered := func(err error) (string, []rosterSlot, error) {
+		if len(held) > 0 {
+			err = fmt.Errorf("After the stop a server was still live on the database, %s, and whether it is gone is not known: %v", slotNames(held), err)
+		}
+		return "", nil, err
+	}
 	for {
 		ctx, cancel := u.detached(composeRunTimeout)
 		output, err := u.offlineRead(ctx, liveSlotsExpr)
 		cancel()
 		if err != nil {
-			return "", nil, fmt.Errorf("The offline roster read failed (%v)", err)
+			return unanswered(fmt.Errorf("The offline roster read failed (%w)", err))
 		}
 		var answer struct {
 			Release string        `json:"release"`
@@ -2998,10 +3007,11 @@ func (u *updater) waitLiveSlots() (string, []rosterSlot, error) {
 			err = errors.New("no release or no slots")
 		}
 		if err != nil {
-			return "", nil, fmt.Errorf("The offline roster read did not answer (%v)", err)
+			return unanswered(fmt.Errorf("The offline roster read did not answer (%v)", err))
 		}
-		if len(*answer.Slots) == 0 || !time.Now().Add(liveSlotsPoll).Before(deadline) {
-			return answer.Release, *answer.Slots, nil
+		held = *answer.Slots
+		if len(held) == 0 || !time.Now().Add(liveSlotsPoll).Before(deadline) {
+			return answer.Release, held, nil
 		}
 		time.Sleep(liveSlotsPoll)
 	}

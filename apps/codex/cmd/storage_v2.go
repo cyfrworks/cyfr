@@ -155,7 +155,7 @@ func checkParts(s *snapshotFiles, values map[string]string) error {
 			return fmt.Errorf("snapshot.json does not list the part %s", part)
 		}
 	}
-	s.roots = rootsFile(values)
+	s.roots, s.rootsNamed = rootsFile(values), values[access.RootsVar]
 	switch {
 	case s.roots != "" && !s.parts[rootsPart]:
 		return fmt.Errorf("its .env names a file of certificates (%s), and snapshot.json does not list the part %s that holds it", access.RootsVar, rootsPart)

@@ -239,6 +239,7 @@ func TestSettingsNoHomeIsDescribedBy(t *testing.T) {
 		"an address half in brackets":    {map[string]string{HTTPPortVar: "[::1:8080"}, "CYFR_HTTP_PORT in .env is no port"},
 		"an address closed alone":        {map[string]string{HTTPPortVar: "127.0.0.1]:80"}, "CYFR_HTTP_PORT in .env is no port"},
 		"an address in two brackets":     {map[string]string{HTTPSPortVar: "[[::1]]:8443"}, "CYFR_HTTPS_PORT in .env is no port"},
+		"authorities by no path":         {map[string]string{RootsVar: "./a-key-on/the-wrong-line="}, "CYFR_CERTIFICATE_ROOTS names a file that does not read (no such file or directory)"},
 		"two proxies":                    {proxy(map[string]string{"CYFR_TRUSTED_PROXY_HOPS": "2"}), "CYFR believes the one proxy that calls it"},
 		"proxies by their addresses":     {proxy(map[string]string{"CYFR_TRUSTED_PROXY_HOPS": "", "CYFR_TRUSTED_PROXY_CIDRS": "10.0.0.0/8"}), "CYFR believes the one proxy that calls it"},
 	} {
@@ -249,7 +250,7 @@ func TestSettingsNoHomeIsDescribedBy(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), c.says) {
 				t.Fatalf("the start answered %v, want %q", err, c.says)
 			}
-			for _, secret := range []string{testSecret, testRoot, testBuilds, "a-key-on-the-wrong-line"} {
+			for _, secret := range []string{testSecret, testRoot, testBuilds, "a-key-on", "the-wrong-line"} {
 				if strings.Contains(strings.ToLower(err.Error()), secret) {
 					t.Errorf("it says a key: %v", err)
 				}

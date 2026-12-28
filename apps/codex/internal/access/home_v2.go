@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -395,17 +396,25 @@ func addressesOf(c config) (addresses, error) {
 // certificateRoots are the authorities CYFR_CERTIFICATE_ROOTS names a file
 // of, PEM, beside the public ones: whoever vouches for an account service or
 // a private host of the operator's own. None for an empty name.
-func (e *Engine) certificateRoots(name string) ([]string, error) {
-	name = RootsFile(e.dir, map[string]string{RootsVar: name})
+func (e *Engine) certificateRoots(named string) ([]string, error) {
+	name := RootsFile(e.dir, map[string]string{RootsVar: named})
 	if name == "" {
 		return nil, nil
 	}
 	data, err := os.ReadFile(name)
+	if at := (*fs.PathError)(nil); errors.As(err, &at) && !SaysRoots(named) {
+		err = at.Err
+	}
 	if err != nil {
 		return nil, fmt.Errorf("access: %s names a file that does not read (%w)", RootsVar, err)
 	}
 	return []string{string(data)}, nil
 }
+
+// SaysRoots is whether named, a value of CYFR_CERTIFICATE_ROOTS, is a path that is
+// said as it is (plainSettings). Of any other neither it nor a path made of it is:
+// a part of one, or one made shorter, is no value the redactor knows.
+func SaysRoots(named string) bool { return plainSettings[RootsVar](strings.TrimSpace(named)) }
 
 // RootsFile is the file of certificate authorities that the .env values of the
 // CYFR in dir name (CYFR_CERTIFICATE_ROOTS), by its path from the root of the

@@ -264,6 +264,13 @@ func TestARestoresOwnBarGivesWayToNothingElse(t *testing.T) {
 		"a whole home, its holders damaged":           {unanswered("70", unread, ""), unreadSaid},
 		"a refusal that says nothing":                 {checked("78", "", nil), "cyfrd ended with status 78: it said nothing"},
 		"a refusal of its own":                        {checked("78", "cyfrd: the description: folder is another home's than home_id\n", nil), "another home's than home_id"},
+		"another file's description":                  {checked("78", "cyfrd: the description at /srv/cyfr/home/homeXjson cannot be read\n", nil), "homeXjson cannot be read"},
+		"a refusal closed twice":                      {checked("78", "cyfrd: "+noHome+")\n", nil), noHome + ")"},
+		"a fault closed twice":                        {checked("70", "cyfrd: "+unreadSaid+")\n", nil), unreadSaid + ")"},
+		"its holders' refusal closed twice":           {checked("70", unread, unanswered("70", "cyfrd: "+unreadSaid+"))\n", "")), unreadSaid + "))"},
+		"its holders' fault with another status":      {checked("70", unread, unanswered("75", unread, "")), "status 75"},
+		"one that was live, and the read fails since": {checked("70", unread, func(r *restoreScenario) { liveThenDamaged(r, unread) }), "After the stop a server was still live on the database"},
+		"one that had it, and it does not read since": {checked("70", unread, func(r *restoreScenario) { r.answer("check.held", "1") }), "After the stop another process still had CYFR's database"},
 		"half a refusal's words":                      {checked("1", "cyfrd: "+noHome+"\n", nil), "cyfrd ended with status 1"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -282,6 +289,31 @@ func TestARestoresOwnBarGivesWayToNothingElse(t *testing.T) {
 				t.Error("the refused restore wrote into data/")
 			}
 		})
+	}
+}
+
+// liveThenDamaged has one read of who has the home name a server, and every later
+// one fail as err says.
+func liveThenDamaged(r *restoreScenario, err string) {
+	r.answer("eval.live", "1")
+	r.answer("eval-live.out", `CYFR_LIVE_SLOTS={"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@other-host","owner":"o2","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
+	r.answer("eval.out", "")
+	r.answer("eval.err", err)
+	r.answer("eval.exit", "70")
+}
+
+// Whoever had the home once is asked after until nobody has: a server that is
+// gone at the next read is no reason to refuse.
+func TestARestoresOwnBarWaitsForWhoeverHadTheHome(t *testing.T) {
+	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+	r.edit(".env", string(r.live)+restoreBarrier+"="+r.dir+"\n")
+	liveThenDamaged(r, "")
+	r.answer("eval.out", `CYFR_LIVE_SLOTS={"release":"0.8.0","slots":[]}`+"\n")
+	r.answer("eval.exit", "0")
+	r.answer("check.held", "1")
+	askWith(t, false, strings.NewReader(""))
+	if out, err := r.restore(true); err != nil || len(r.asides()) != 0 {
+		t.Errorf("cyfr restore answered %v, and set aside %v\n%s", err, r.asides(), out)
 	}
 }
 

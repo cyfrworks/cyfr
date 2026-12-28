@@ -722,6 +722,10 @@ func (r *restorer) checkDeclared() error { return nil }
 
 func (s *snapshotFiles) rootsHere() string { return "" }
 
+func (s *snapshotFiles) rootsSaid(place string) string { return place }
+
+func (s *snapshotFiles) rootsQuiet(err error) error { return err }
+
 func plainPlace(string) error { return nil }
 
 func refuseMissingRoots(*snapshotFiles) error { return nil }
@@ -734,15 +738,21 @@ func databaseReads(context.Context, stackEngine) reading { return readsWell }
 
 func unreadIn(error) bool { return false }
 
-// halfWritten is what a release says of a database that a restore cut short left
-// half written, in SQLite's own words.
-var halfWritten = regexp.MustCompile(`file is not a database|database disk image is malformed`)
+// halfWritten is how a release refuses a database that a restore cut short left
+// half written. It tells SQLite's reason by its length alone: 22 bytes are "file
+// is not a database" and 32 "database disk image is malformed", where one that
+// is locked is told by 18.
+var halfWritten = regexp.MustCompile(`^the database could not be read: binary/(22|32) bytes Nothing was changed\.$`)
+
+// exitRaised is the status a release's offline read ends with where it raises.
+const exitRaised = 1
 
 // unansweredHolders is whether err, of a read of who holds the database, is of
 // one this restore cut short may have left half written: any other read that
 // failed is a refusal, under the restore's own bar too.
 func (r *restorer) unansweredHolders(err error) bool {
-	return r.barredBy != "" && halfWritten.MatchString(err.Error())
+	var failed offlineFailure
+	return r.barredBy != "" && errors.As(err, &failed) && failed.status == exitRaised && halfWritten.MatchString(failed.said)
 }
 
 func (r *restorer) saySetAside() {}

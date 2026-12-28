@@ -46,6 +46,47 @@ func (s *snapshotFiles) rootsOutside() string {
 	return s.roots
 }
 
+// rootsFault is a rule that a file of certificates breaks, at the path it is broken
+// at, "" for the file's own bytes.
+type rootsFault struct{ at, rule string }
+
+func (f rootsFault) Error() string { return strings.TrimSpace(f.at + " " + f.rule) }
+
+// quietly is err, of the file of certificates that named, .env's value, names. Of
+// a value that is no path a person would write (access.SaysRoots) it says the rule
+// broken alone, with no path that was made of it, whole or in part.
+func quietly(named string, err error) error {
+	if err == nil || access.SaysRoots(named) {
+		return err
+	}
+	var fault rootsFault
+	var at *fs.PathError
+	var link *os.LinkError
+	switch {
+	case errors.As(err, &fault) && fault.at == "":
+		return fault
+	case errors.As(err, &fault):
+		return rootsFault{"what it names", fault.rule}
+	case errors.As(err, &at):
+		return at.Err
+	case errors.As(err, &link):
+		return link.Err
+	}
+	return errors.New("it cannot be used")
+}
+
+// rootsQuiet is err as quietly says it of the snapshot's certificates, and
+// rootsSaid place, a path made of what its .env names, as it is said: not at all
+// where that is none.
+func (s *snapshotFiles) rootsQuiet(err error) error { return quietly(s.rootsNamed, err) }
+
+func (s *snapshotFiles) rootsSaid(place string) string {
+	if access.SaysRoots(s.rootsNamed) {
+		return place
+	}
+	return "the place it names"
+}
+
 // folderPath is the path in the working directory of the file name, "" for one
 // that is not in it. A name from the root of the disk is in it by the folder's
 // own path too, where a link leads there.
@@ -102,7 +143,7 @@ func ownPlace(here string) bool {
 // yet is one.
 func plainPlace(here string) error {
 	if ownPlace(here) {
-		return fmt.Errorf("%s is a place of CYFR's own in its folder", here)
+		return rootsFault{here, "is a place of CYFR's own in its folder"}
 	}
 	root, err := os.OpenRoot(".")
 	if err != nil {
@@ -119,11 +160,11 @@ func plainPlace(here string) error {
 		case err != nil:
 			return err
 		case info.Mode()&fs.ModeSymlink != 0:
-			return fmt.Errorf("%s is a link, which is not followed there: put the file itself in its place, or have %s name the file it leads to by its whole path", at, access.RootsVar)
+			return rootsFault{at, "is a link, which is not followed there: put the file itself in its place, or have " + access.RootsVar + " name the file it leads to by its whole path"}
 		case last && !info.Mode().IsRegular():
-			return fmt.Errorf("%s is not a file", at)
+			return rootsFault{at, "is not a file"}
 		case !last && !info.IsDir():
-			return fmt.Errorf("%s is not a folder", at)
+			return rootsFault{at, "is not a folder"}
 		}
 	}
 	return nil
@@ -142,15 +183,15 @@ func usableRoots(data []byte) error {
 			continue
 		}
 		if _, err := x509.ParseCertificate(block.Bytes); err != nil {
-			return fmt.Errorf("a certificate in it does not read (%v)", err)
+			return rootsFault{rule: fmt.Sprintf("a certificate in it does not read (%v)", err)}
 		}
 		read++
 	}
 	switch begun := strings.Count(string(data), "-----BEGIN CERTIFICATE-----"); {
 	case begun == 0:
-		return errors.New("it holds no certificate (PEM)")
+		return rootsFault{rule: "it holds no certificate (PEM)"}
 	case begun != read:
-		return errors.New("a certificate in it is not whole")
+		return rootsFault{rule: "a certificate in it is not whole"}
 	}
 	return nil
 }
@@ -181,7 +222,7 @@ func (u *updater) rootsReady() error {
 	}
 	if name := rootsFile(values); name != "" {
 		if _, err := theRoots(name); err != nil {
-			return fmt.Errorf("The certificates %s names in .env cannot be a part of a snapshot (%v), so cyfr %s cannot take one; %s", access.RootsVar, u.redactor().Err(err), u.command, u.unchanged(nothingWasChanged))
+			return fmt.Errorf("The certificates %s names in .env cannot be a part of a snapshot (%v), so cyfr %s cannot take one; %s", access.RootsVar, quietly(values[access.RootsVar], err), u.command, u.unchanged(nothingWasChanged))
 		}
 	}
 	return nil
@@ -203,25 +244,23 @@ func readRoots(dir string) (bool, error) {
 		err = writeNewFile(filepath.Join(dir, rootsPart), data)
 	}
 	if err != nil {
-		return false, fmt.Errorf("the certificates %s names could not be copied (%w)", access.RootsVar, err)
+		return false, fmt.Errorf("the certificates %s names could not be copied (%w)", access.RootsVar, quietly(values[access.RootsVar], err))
 	}
 	return true, nil
 }
 
-// refuseMissingRoots is missingRoots, said with nothing in it of a value in the
-// snapshot's .env that names no file.
-func refuseMissingRoots(snap *snapshotFiles) error {
-	return access.NewRedactor(snap.dir).Err(missingRoots(snap))
-}
-
-// missingRoots refuses, before anything stops, a snapshot whose file of
+// refuseMissingRoots refuses, before anything stops, a snapshot whose file of
 // certificates could not be where its .env names it: one outside of CYFR's
 // folder that is not there, or is none, since a restore writes nothing outside,
 // or one in it that is no plain file there (plainPlace), or that this account
 // may not write.
-func missingRoots(snap *snapshotFiles) error {
+func refuseMissingRoots(snap *snapshotFiles) error {
 	if outside := snap.rootsOutside(); outside != "" {
-		if _, err := theRoots(outside); err != nil {
+		_, err := theRoots(outside)
+		if err != nil && !access.SaysRoots(snap.rootsNamed) {
+			return fmt.Errorf("%s cannot be restored yet: its .env names the certificates in a file outside CYFR's folder (%s), and they do not read there (%v). Nothing was changed. Put the snapshot's copy there first, %s", snap.dir, access.RootsVar, snap.rootsQuiet(err), snap.path(rootsPart))
+		}
+		if err != nil {
 			return fmt.Errorf("%s cannot be restored yet: its .env names the certificates in %s (%s), outside CYFR's folder, and they do not read there (%v). Nothing was changed. Put the snapshot's copy there first:\n  %s", snap.dir, outside, access.RootsVar, err, shellQuote([]string{"cp", snap.path(rootsPart), outside}))
 		}
 		return nil
@@ -231,10 +270,10 @@ func missingRoots(snap *snapshotFiles) error {
 		return nil
 	}
 	if err := plainPlace(here); err != nil {
-		return fmt.Errorf("%s cannot be restored yet: its certificates cannot go to %s, where its .env names them (%s): %v. Nothing was changed", snap.dir, here, access.RootsVar, err)
+		return fmt.Errorf("%s cannot be restored yet: its certificates cannot go to %s, where its .env names them (%s): %v. Nothing was changed", snap.dir, snap.rootsSaid(here), access.RootsVar, snap.rootsQuiet(err))
 	}
 	if err := firstUnwritable([]string{filepath.Dir(here)}); err != nil {
-		return fmt.Errorf("cyfr restore cannot put the certificates back: this account may not write %s; nothing was changed", filepath.Dir(here))
+		return fmt.Errorf("cyfr restore cannot put the certificates back: this account may not write %s (%s); nothing was changed", snap.rootsSaid(filepath.Dir(here)), access.RootsVar)
 	}
 	return nil
 }
@@ -253,9 +292,13 @@ func putMissingRoots(snap *snapshotFiles, out io.Writer) error {
 		return nil
 	}
 	if err := putRoots(snap); err != nil {
-		return access.NewRedactor(".").Err(fmt.Errorf("%v; nothing else was changed", err))
+		return fmt.Errorf("%v; nothing else was changed", err)
 	}
-	fmt.Fprint(out, access.NewRedactor(".").Text(fmt.Sprintf("Put %s back, the certificates %s names, which were not there.\n", here, access.RootsVar)))
+	if access.SaysRoots(snap.rootsNamed) {
+		fmt.Fprintf(out, "Put %s back, the certificates %s names, which were not there.\n", here, access.RootsVar)
+	} else {
+		fmt.Fprintf(out, "Put the certificates %s names back, which were not there.\n", access.RootsVar)
+	}
 	return nil
 }
 
@@ -277,7 +320,7 @@ func putRoots(snap *snapshotFiles) error {
 		err = access.SyncDir(filepath.Dir(here))
 	}
 	if err != nil {
-		return fmt.Errorf("put %s in place: %w", here, err)
+		return fmt.Errorf("put the certificates %s names in %s: %w", access.RootsVar, snap.rootsSaid(here), snap.rootsQuiet(err))
 	}
 	return nil
 }

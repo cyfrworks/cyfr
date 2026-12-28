@@ -14,7 +14,6 @@ import (
 	"path"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -77,18 +76,17 @@ var otherSchema = regexp.MustCompile(`^this release does not know .+'s migration
 // noHome is how cyfrd refuses a database that holds nothing, an empty file among
 // them, and leftHalf how it refuses a home whose files are not all there, or not
 // all given to its user yet.
-const (
-	noHome   = "there is no home in the folder"
-	leftHalf = "the description at " + access.HomeDescription + " cannot be read|the description: folder is another user's, or is not shut to every other|the machine does not let this user write the home's files"
-)
+const noHome = "there is no home in the folder"
 
-// halfWritten is what cyfrd refuses, with exitRefused, of a home that a restore cut
-// short may have left.
-var halfWritten = regexp.MustCompile(`^(` + noHome + `|` + leftHalf + `)$`)
+var leftHalf = []string{
+	"the description at " + access.HomeDescription + " cannot be read",
+	"the description: folder is another user's, or is not shut to every other",
+	"the machine does not let this user write the home's files",
+}
 
-// endedWith is the status cyfrd ended with and what it said, in the error of a
-// read of it that failed.
-var endedWith = regexp.MustCompile(`status (\d+): (.*?)\)*$`)
+// halfWritten is whether said, with exitRefused, is how cyfrd refuses a home that a
+// restore cut short may have left.
+func halfWritten(said string) bool { return said == noHome || slices.Contains(leftHalf, said) }
 
 // checkHome has the home that the restore replaces checked, with the stack
 // stopped, and answers what is wrong with it where it may be replaced all the
@@ -96,12 +94,14 @@ var endedWith = regexp.MustCompile(`status (\d+): (.*?)\)*$`)
 // restore's own bar, it is one this restore cut short may have left
 // (halfWritten). It answers "" for one that is whole or of another schema. Who
 // has it open is asked after (refuseLiveMembers).
-// A home that another process has is refused, and so is any other answer: what
-// is not known of the home that is there is no reason to replace it.
+// A home that another process has is refused, one it had when it was first
+// asked and that does not read since among them, and so is any other answer:
+// what is not known of the home that is there is no reason to replace it.
 func (r *restorer) checkHome() (damage string, err error) {
 	fmt.Fprintln(r.out, "Checking the database that is there...")
 	ctx, cancel := context.WithTimeout(r.ctx, homeCheckTimeout)
 	defer cancel()
+	held := false
 	for deadline := time.Now().Add(liveSlotsWindow); ; time.Sleep(liveSlotsPoll) {
 		status, said, err := r.askHome(ctx, checkExpr)
 		switch {
@@ -111,15 +111,18 @@ func (r *restorer) checkHome() (damage string, err error) {
 			return "", fmt.Errorf("The database that is there could not be checked (%v), and nothing is put back over it unchecked", err)
 		case status == 0, status == exitRefused && otherSchema.MatchString(said):
 			return "", nil
+		case held && status != exitHeld:
+			return "", fmt.Errorf("After the stop another process still had CYFR's database, and it does not read now (cyfrd ended with status %d: %s), so nothing is put back over it. Once nothing has it, run 'cyfr restore %s' again", status, cmp.Or(said, "it said nothing"), r.snap.dir)
 		case status == exitFaulted && access.SaysUnread(said), status == exitRefused && said == noHome:
 			return said, nil
-		case status == exitRefused && r.barredBy != "" && halfWritten.MatchString(said):
+		case status == exitRefused && r.barredBy != "" && halfWritten(said):
 			return said, nil
 		case status != exitHeld:
 			return "", fmt.Errorf("The database that is there could not be checked (cyfrd ended with status %d: %s), and nothing is put back over it unchecked", status, cmp.Or(said, "it said nothing"))
 		case !time.Now().Add(liveSlotsPoll).Before(deadline):
 			return "", fmt.Errorf("Another process still has CYFR's database %s after the stop (cyfrd: %s), and nothing is put back under it. Stop it where it runs, then run 'cyfr restore %s' again", liveSlotsWindow, said, r.snap.dir)
 		}
+		held = true
 	}
 }
 
@@ -187,17 +190,11 @@ The damaged files are not deleted: they are moved to %s.
 // this restore cut short left in its place, which is set aside: any other read
 // that failed is a refusal, under the restore's own bar too.
 func (r *restorer) unansweredHolders(err error) bool {
-	ended := endedWith.FindStringSubmatch(err.Error())
-	if r.barredBy == "" || r.aside == "" || ended == nil {
+	var failed offlineFailure
+	if r.barredBy == "" || r.aside == "" || !errors.As(err, &failed) {
 		return false
 	}
-	switch ended[1] {
-	case strconv.Itoa(exitFaulted):
-		return r.saysNoHolder(ended[2])
-	case strconv.Itoa(exitRefused):
-		return halfWritten.MatchString(ended[2])
-	}
-	return false
+	return failed.status == exitFaulted && r.saysNoHolder(failed.said) || failed.status == exitRefused && halfWritten(failed.said)
 }
 
 // asideSaid is where the damaged home is set aside, by its path in CYFR's

@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -737,9 +738,14 @@ func TestAWriteThatTakesItsInputIsNotStalled(t *testing.T) {
 // for a reason of its own, or answers what is no answer, refuses: only a database
 // left half written is put back unanswered.
 func TestAnUnknownFailureRefusesUnderTheRestoresOwnBar(t *testing.T) {
-	for name, answer := range map[string]string{
-		"a release that raises": "** (DBConnection.ConnectionError) connection not available\n",
-		"no answer":             "CYFR_LIVE_SLOTS={}\n",
+	const unread = "** (RuntimeError) the database could not be read: binary/%s bytes Nothing was changed.\n"
+	for name, c := range map[string]struct{ exit, answer, live string }{
+		"a release that raises":              {"1", "** (DBConnection.ConnectionError) connection not available\n", "0"},
+		"no answer":                          {"0", "CYFR_LIVE_SLOTS={}\n", "0"},
+		"one that is locked":                 {"1", fmt.Sprintf(unread, "18"), "0"},
+		"one unread, told by another status": {"75", fmt.Sprintf(unread, "22"), "0"},
+		"SQLite's words in another raise":    {"1", "** (RuntimeError) held: file is not a database\n", "0"},
+		"one unread that was live before":    {"1", fmt.Sprintf(unread, "32"), "1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRestoreScenario(t, shippedCompose(t), nil, nil)
@@ -749,13 +755,12 @@ func TestAnUnknownFailureRefusesUnderTheRestoresOwnBar(t *testing.T) {
 			}
 			r.edit(".env", string(env))
 			r.edit("data/cyfr.db", migratedDatabase)
-			r.answer("eval.out", answer)
-			if strings.HasPrefix(answer, "**") {
-				r.answer("eval.exit", "1")
-			}
+			r.answer("eval.out", c.answer)
+			r.answer("eval.exit", c.exit)
+			r.answer("eval.live", c.live)
 			before := read(t, filepath.Join(r.project, "docker-compose.yml"))
 			out, err := r.restore(true)
-			if err == nil || !strings.Contains(err.Error(), "The offline roster read ") {
+			if err == nil || !strings.Contains(err.Error(), "The offline roster read ") || (c.live == "1") != strings.Contains(err.Error(), "After the stop a server was still live on the database") {
 				t.Fatalf("restore answered %v\n%s", err, out)
 			}
 			r.stoppedUndeclared()
@@ -764,6 +769,24 @@ func TestAnUnknownFailureRefusesUnderTheRestoresOwnBar(t *testing.T) {
 				t.Errorf("the database was written: %q", got)
 			}
 		})
+	}
+}
+
+// A database cut off or overwritten half way is one that the release tells so.
+func TestAHalfWrittenDatabaseIsPutBackUnderTheRestoresOwnBar(t *testing.T) {
+	for _, bytes := range []string{"22", "32"} {
+		r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+		env, err := withBarrier(r.live, r.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.edit(".env", string(env))
+		r.edit("data/cyfr.db", migratedDatabase)
+		r.answer("eval.out", "** (RuntimeError) the database could not be read: binary/"+bytes+" bytes Nothing was changed.\n")
+		r.answer("eval.exit", "1")
+		if out, err := r.restore(true); err != nil || read(t, filepath.Join(r.project, "data", "cyfr.db")) != sqliteBytes {
+			t.Errorf("%s bytes: restore answered %v\n%s", bytes, err, out)
+		}
 	}
 }
 

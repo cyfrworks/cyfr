@@ -408,40 +408,104 @@ func TestOnlyWholeCertificatesAreTakenOrPutBack(t *testing.T) {
 }
 
 // A value that names no file, a key on the wrong line among them, is said in no
-// refusal, of the project's .env or of a snapshot's.
-func TestNoRefusalSaysAValueThatNamesNoFile(t *testing.T) {
-	const secret = "c2VjcmV0LWtleQ+/s3cr3t=="
-	r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.writeRoots("roots.pem", theirRoots()) })
-	said := map[string]func() (string, error){
-		"cyfr backup": func() (string, error) {
-			r.edit(".env", scenarioEnv+access.RootsVar+"="+secret+"\n")
-			return r.backup()
-		},
-		"a restore, the file in the way": func() (string, error) {
-			r.edit(".env", string(r.live))
-			r.tamper(secret, theirRoots())
-			r.edit("c2VjcmV0LWtleQ+", "a file where a folder is to be")
-			return r.restore(true)
-		},
-		"a restore of an outside file": func() (string, error) {
-			r.edit(".env", string(r.live))
-			r.tamper("/nowhere/"+secret, theirRoots())
-			return r.restore(true)
-		},
-		"another snapshot's bar": func() (string, error) {
+// refusal and no line, of the project's .env or of a snapshot's: neither whole, nor
+// a part of it, nor a path that was made of it. The setting is, and the rule broken.
+func TestNothingSaysAValueThatNamesNoFile(t *testing.T) {
+	const first, second = "c2VjcmV0LWtleQ+", "s3cr3t=="
+	const secret = first + "/" + second
+	const url = "https://" + first + ":" + second + "@host/roots.pem"
+	backup := func(r *restoreScenario, value string) (string, error) {
+		r.edit(".env", scenarioEnv+access.RootsVar+"="+value+"\n")
+		return r.backup()
+	}
+	restore := func(r *restoreScenario, value string) (string, error) {
+		r.tamper(value, theirRoots())
+		return r.restore(true)
+	}
+	inWay := func(r *restoreScenario) { r.edit(first, "a file where a folder is to be") }
+	for name, c := range map[string]struct {
+		run  func(r *restoreScenario) (string, error)
+		says string
+	}{
+		"a backup, nothing there":     {func(r *restoreScenario) (string, error) { return backup(r, secret) }, "(no such file or directory)"},
+		"a backup, a file in the way": {func(r *restoreScenario) (string, error) { inWay(r); return backup(r, secret) }, "(what it names is not a folder)"},
+		"a backup, written longer":    {func(r *restoreScenario) (string, error) { inWay(r); return backup(r, "./x/.././"+secret) }, "(what it names is not a folder)"},
+		"a backup, by its whole path": {func(r *restoreScenario) (string, error) { inWay(r); return backup(r, filepath.Join(r.project, secret)) }, "(what it names is not a folder)"},
+		"a backup, outside":           {func(r *restoreScenario) (string, error) { return backup(r, "/nowhere/./"+secret) }, "(no such file or directory)"},
+		"a backup, an address":        {func(r *restoreScenario) (string, error) { r.edit("https:", "x"); return backup(r, url) }, "(what it names is not a folder)"},
+		"a backup, no certificate": {func(r *restoreScenario) (string, error) {
+			r.edit(secret, "x")
+			return backup(r, "./"+secret)
+		}, "(it holds no certificate (PEM))"},
+		"a restore, a file in the way": {func(r *restoreScenario) (string, error) { inWay(r); return restore(r, secret) }, "cannot go to the place it names, where its .env names them (CYFR_CERTIFICATE_ROOTS): what it names is not a folder."},
+		"a restore, written longer":    {func(r *restoreScenario) (string, error) { inWay(r); return restore(r, "./"+secret) }, "what it names is not a folder."},
+		"a restore, by its whole path": {func(r *restoreScenario) (string, error) {
+			inWay(r)
+			return restore(r, filepath.Join(r.project, secret))
+		}, "what it names is not a folder."},
+		"a restore, an address": {func(r *restoreScenario) (string, error) { r.edit("https:", "x"); return restore(r, url) }, "what it names is not a folder."},
+		"a restore, outside":    {func(r *restoreScenario) (string, error) { return restore(r, "/nowhere/../nowhere/"+secret) }, "in a file outside CYFR's folder (CYFR_CERTIFICATE_ROOTS), and they do not read there (no such file or directory)."},
+		"a restore, a folder not to be written": {func(r *restoreScenario) (string, error) {
+			if os.Geteuid() == 0 {
+				r.t.Skip("root writes everywhere")
+			}
+			if err := os.Mkdir(first, 0o500); err != nil {
+				r.t.Fatal(err)
+			}
+			return restore(r, secret)
+		}, "this account may not write the place it names (CYFR_CERTIFICATE_ROOTS)"},
+		"another snapshot's bar": {func(r *restoreScenario) (string, error) {
 			r.edit(".env", string(r.live)+restoreBarrier+"="+secret+"\n")
 			return r.restore(true)
-		},
-		"cyfr up under a bar": func() (string, error) {
+		}, "cyfr restore of <redacted> was cut short"},
+		"cyfr up under a bar": {func(r *restoreScenario) (string, error) {
 			r.edit(".env", string(r.live)+restoreBarrier+"="+secret+"\n")
 			return "", refuseUndeclaredRestore()
-		},
+		}, "cyfr restore of <redacted> has not been declared"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.writeRoots("roots.pem", theirRoots()) })
+			out, err := c.run(r)
+			if err == nil || !strings.Contains(err.Error(), c.says) {
+				t.Fatalf("it answered %v, want it to say %q\n%s", err, c.says, out)
+			}
+			for _, part := range []string{secret, first, second, "s3cr3t", "c2VjcmV0"} {
+				if strings.Contains(out+err.Error(), part) {
+					t.Errorf("it says %q:\n%v\n%s", part, err, out)
+				}
+			}
+			r.nothingStopped()
+		})
 	}
-	for name, run := range said {
-		out, err := run()
-		if err == nil || strings.Contains(out+err.Error(), secret) || strings.Contains(out+err.Error(), "s3cr3t") || !strings.Contains(err.Error(), "<redacted>") {
-			t.Errorf("%s answered %v\n%s", name, err, out)
+	t.Run("a restore that puts it back", func(t *testing.T) {
+		r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.writeRoots("roots.pem", theirRoots()) })
+		r.edit(".env", string(r.live))
+		if err := access.EditEnvFile(".env", map[string]string{access.RootsVar: secret}, nil); err != nil {
+			t.Fatal(err)
 		}
-	}
-	r.nothingStopped()
+		out, err := restore(r, secret)
+		if err != nil || !strings.Contains(out, "Put the certificates CYFR_CERTIFICATE_ROOTS names back, which were not there.\n") || read(t, secret) != theirRoots() {
+			t.Errorf("cyfr restore answered %v\n%s", err, out)
+		}
+		if strings.Contains(out, first) || strings.Contains(out, second) {
+			t.Errorf("it says the value:\n%s", out)
+		}
+	})
+	t.Run("a rollback", func(t *testing.T) {
+		r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.writeRoots("roots.pem", theirRoots()) })
+		r.tamper(secret, theirRoots())
+		snap, err := readSnapshot(r.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inWay(r)
+		held := &restorer{updater: updater{engine: &fakeEngine{s: r.engine, dir: r.project}}, snap: snap}
+		_, _, unread := held.heldFile(snap.rootsHere())
+		held.held, held.heldMode = map[string][]byte{snap.rootsHere(): []byte("x")}, map[string]os.FileMode{}
+		for what, err := range map[string]error{"the hold": unread, "the rollback": held.putBackHeld(), "the write": putRoots(snap)} {
+			if err == nil || strings.Contains(err.Error(), first) || strings.Contains(err.Error(), "s3cr3t") {
+				t.Errorf("%s answered %v", what, err)
+			}
+		}
+	})
 }
