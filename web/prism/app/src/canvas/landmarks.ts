@@ -150,11 +150,16 @@ function wordsOf(view: NodeView): string {
   return slider && !slider.moves ? figure(slider.value ?? 0, slider.decimals) : "";
 }
 
-/** The name of a landmark. Markdown with none of its own is called by its first words. */
+/** What kind of thing a node is, in the words of a world. What is said aloud beside a control of the board is the board's own. */
+const kindIn = (view: NodeView): string => (kindOf(view) === "toggle" ? "Toggle" : kindName(view));
+
+/** The name of a landmark. Markdown with none of its own is called by its first words, and what has no words at all by its kind. */
 function titleOf(view: NodeView): string {
+  const toggle = propsOf(view, "toggle");
+  if (toggle) return plain(view.name ?? toggle.label ?? "") || kindIn(view);
   const text = propsOf(view, "markdown")?.text;
   if (view.name === undefined && text !== undefined) return plain(text.split("\n").find((line) => plain(line) !== "") ?? "").slice(0, 48) || called(view);
-  return plain(called(view)) || kindName(view);
+  return plain(called(view)) || kindIn(view);
 }
 
 function landmark(view: NodeView, store: CanvasStore, picture: (node: NodeId) => Landmark["picture"]): Landmark {
@@ -170,8 +175,7 @@ function landmark(view: NodeView, store: CanvasStore, picture: (node: NodeId) =>
     node: view.node,
     form: FORMS[kind] ?? "sign",
     title: titleOf(view),
-    // What is said aloud beside a control of the board is written out here, in the words of the page.
-    kind: kind === "toggle" ? "Toggle" : kindName(view),
+    kind: kindIn(view),
     words: wordsOf(view),
     ...(rect ? { at: { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 } } : {}),
     ...(tint === undefined ? {} : { tint }),

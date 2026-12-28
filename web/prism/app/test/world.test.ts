@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Box3, Frustum, InstancedMesh, type Material, Matrix4, Mesh, Points, Sprite, Texture, Vector3 } from "three";
+import { Frustum, InstancedMesh, type Material, Matrix4, Mesh, Points, Sprite, Texture, Vector3 } from "three";
 
 import { Appearance } from "../src/appearance.ts";
 import { type CanvasOptions, type CanvasView, canvasView } from "../src/canvas/board.ts";
@@ -335,7 +335,8 @@ function wordsIn(of: Page, but?: Page): string[] {
 const FORBIDDEN = /switch|workspace|role|owner|member/i;
 
 test("nothing a world says speaks of roles, or of another place to be: its bar, its ground, its names, its cards, and what it says when it cannot be drawn", async () => {
-  const { press, card, worlds, root, part, frame, ground, key } = await walked(NODES, { lens: "voxel" });
+  // A control may have a name that is marks alone, or none.
+  const { press, card, worlds, part, frame, ground, key } = await walked([...NODES, view("marks", { toggle: { label: "***", is_on: false } }, at(1600, 0)), view("bare", { toggle: { is_on: false } } as never, at(1600, 300))], { lens: "voxel" });
   const world = worlds[0] as FakeWorld;
   const holds = (words: string[], where: string) => {
     assert.ok(words.length > 0, where);
@@ -350,14 +351,27 @@ test("nothing a world says speaks of roles, or of another place to be: its bar, 
     const slot = card.classed("cv-world-slot")[0];
     card.tagged("button").find(({ textContent }) => textContent === "Point in chat")?.click();
     holds(wordsIn(card, slot), `the card of ${id}`);
-    key("Escape");
+    card.button("Close").click();
     world.picks = id;
     ground.dispatch("pointermove", { pointerId: 9, clientX: 40, clientY: 40 });
     frame(1);
+    assert.equal(part("cv-world-label").hidden, false);
     holds(wordsIn(part("cv-world-label")), `the name of ${id}`);
-    holds(wordsIn(part("unseen")).concat("said"), `what is said of ${id}`);
   }
-  assert.ok(world.survey.landmarks.some(({ kind }) => kind === "Toggle"), "a toggle is among them");
+  // By keyboard each is said aloud as it is come to, there and back.
+  key("Escape");
+  const announcements: string[] = [];
+  for (const way of ["ArrowRight", "ArrowLeft"]) for (let nth = 0; nth < world.survey.landmarks.length; nth++) {
+    part("unseen").textContent = "";
+    key(way);
+    announcements.push(...wordsIn(part("unseen")));
+  }
+  assert.ok(announcements.length > 0);
+  holds(announcements, "what is said aloud");
+  assert.equal(announcements.length, 2 * world.survey.landmarks.length, "each of them, each way");
+  for (const { title, kind } of world.survey.landmarks) assert.ok(announcements.includes(`${title}, ${kind}`), title);
+  const named = Object.fromEntries(world.survey.landmarks.map(({ id, title, kind }) => [id, `${title}, ${kind}`]));
+  assert.deepEqual([named.marks, named.bare, named.warn], ["Toggle, Toggle", "Toggle, Toggle", "Remind us, Toggle"]);
   const failed = await walked(NODES, { lens: "citadel", load: async () => Promise.reject(new Error("no WebGL2")) });
   await settle();
   holds(wordsIn(failed.part("cv-world")), "what is said of a world that is not there");
@@ -558,6 +572,28 @@ test("a screen with no 3D says so, with the way back to the board and to try aga
   assert.deepEqual([appearance.get().lens, part("cv-stage").hidden, part("cv-world").hidden], ["studio", false, true]);
 });
 
+test("whoever asks for a world this screen cannot draw is taken to the way back from it, and nobody from what they are writing", async () => {
+  for (const name of ["Voxel", "Citadel"]) {
+    const { part } = await walked(NODES, { load: async () => Promise.reject(new Error("no WebGL2")) });
+    const lens = part("cv-lens").button(name);
+    // A press of a pointer gives a button the focus before it is a click.
+    lens.focus();
+    lens.click();
+    assert.equal(document.activeElement, lens);
+    await settle();
+    assert.deepEqual([part("cv-world-failed").hidden, document.activeElement], [false, part("cv-world-failed").button("Back to Studio")], name);
+  }
+  const writing = later<never>();
+  const { part, appearance } = await walked(NODES, { load: () => writing.promise });
+  appearance.setLens("voxel");
+  const composer = document.createElement("textarea");
+  composer.focus();
+  writing.promise.catch(() => {});
+  writing.resolve(Promise.reject(new Error("no WebGL2")) as never);
+  await settle();
+  assert.deepEqual([part("cv-world-failed").hidden, document.activeElement], [false, composer]);
+});
+
 test("a lost context is waited for and the world built again in a new one; one that keeps being lost, or never comes back, says so", async () => {
   const { worlds, time, part, press, frame, card, ground, key } = await walked(NODES, { lens: "voxel" });
   const lose = () => {
@@ -676,6 +712,9 @@ test("another theme repaints the board in its own colours, and what an element s
 /** Gives every canvas made here a pen that takes whatever is drawn with it. */
 function pens(): void {
   page();
+  inks();
+}
+function inks(): void {
   const create = document.createElement.bind(document);
   document.createElement = ((tag: string) => {
     const made = create(tag) as unknown as Page;
@@ -775,7 +814,8 @@ test("Fit has every landmark in sight, however they stand and whatever the shape
     ["one", notes(1, () => [5000, 5000])],
     ["one of each", NODES],
   ];
-  for (const id of ["voxel", "citadel"] as const) for (const [name, nodes] of boards) for (const spoken of [0, 8]) {
+  boards.push(["messages alone", []]);
+  for (const id of ["voxel", "citadel"] as const) for (const [name, nodes] of boards) for (const spoken of nodes.length === 0 ? [1, 8] : [0, 8]) {
     const survey = surveyed(await stored(nodes), says(spoken));
     const plan = laid(survey.landmarks);
     const realm = new Realm(id);
@@ -793,7 +833,16 @@ test("Fit has every landmark in sight, however they stand and whatever the shape
       for (const group of realm.scene.children.filter(({ userData }) => typeof userData.landmark === "string")) {
         const { x, z } = group.position;
         const top = realm.at(group.userData.landmark as string);
-        assert.ok(seen.intersectsBox(new Box3().setFromObject(group)), `${group.userData.landmark} in ${where}`);
+        // Every corner of everything that is painted or written on: the light over a control alone goes on into the sky.
+        group.traverse((part) => {
+          if (!(part instanceof Mesh) || !(part.material as { map?: unknown }).map) return;
+          const corners = part.geometry.getAttribute("position");
+          for (let nth = 0; nth < corners.count; nth++) {
+            const { x, y, z } = new Vector3().fromBufferAttribute(corners, nth).applyMatrix4(part.matrixWorld).project(realm.camera);
+            if (Math.abs(x) <= 1 && Math.abs(y) <= 1 && Math.abs(z) <= 1) continue;
+            assert.fail(`${group.userData.landmark} at ${x.toFixed(3)}, ${y.toFixed(3)} in ${where}`);
+          }
+        });
         assert.ok(seen.containsPoint(new Vector3(x, 0, z)) && top !== undefined, `the foot and the name of ${group.userData.landmark} in ${where}`);
         const { radius } = plan.places.get(group.userData.landmark as string) as { radius: number };
         for (const dx of [-radius, radius]) for (const dz of [-radius, radius]) assert.ok(seen.containsPoint(new Vector3(x + dx, 0, z + dz)), `all of ${group.userData.landmark} in ${where}`);
@@ -805,6 +854,47 @@ test("Fit has every landmark in sight, however they stand and whatever the shape
       }
     }
     realm.dispose();
+  }
+});
+
+test("the outline goes to where an item stands now, though it moved since anything was drawn", async () => {
+  for (const id of ["voxel", "citadel"] as const) {
+    let realm: Realm | undefined;
+    const button = (node: string, label: string, x: number, changed: number) => view(node, { button: { label } }, { changed, ...at(x, 0) });
+    const { home, root, frame, part } = await walked([button("go", "Book it", 0, 1), button("other", "Other", 900, 1)], {
+      lens: id,
+      messages: [],
+      load: async () => {
+        inks();
+        const made = (realm = new Realm(id));
+        return {
+          resize: (width, height) => made.resize(width, height),
+          set: (survey, plan, palette) => made.set(survey, plan, palette),
+          people: (standing) => made.people(standing),
+          mark: (hovered, chosen) => made.mark(hovered, chosen),
+          around: () => made.around(),
+          near: (one, from) => made.near(one, from),
+          frame: (look, seconds, still) => made.update(look, seconds, still),
+          at: (one) => made.at(one),
+          pick: (point) => made.pick(point),
+          dispose: () => made.dispose(),
+        };
+      },
+    });
+    frame(5);
+    const made = realm as unknown as Realm;
+    const stands = () => made.scene.children.find(({ userData }) => userData.landmark === "go")?.position.clone() as Vector3;
+    const was = stands();
+    home.says("canvas.changes", batch(5, [button("go", "Changed", 1800, 5)]));
+    (root.tagged("li").find(({ textContent }) => textContent === "Changed, Button") as Page).click();
+    assert.equal(part("cv-world-card").getAttribute("aria-label"), "Changed, Button");
+    frame(60);
+    const now = stands();
+    assert.ok(now.x > was.x + 5, "it stands elsewhere now");
+    const seen = new Frustum().setFromProjectionMatrix(new Matrix4().multiplyMatrices(made.camera.projectionMatrix, made.camera.matrixWorldInverse));
+    for (const high of [0, 2, 4]) assert.ok(seen.containsPoint(new Vector3(now.x, high, now.z)), `${id}: ${high} metres up`);
+    // It is what is looked at, and not only somewhere in sight.
+    assert.ok(Math.abs(new Vector3(now.x, 2, now.z).project(made.camera).x) < 0.6, id);
   }
 });
 

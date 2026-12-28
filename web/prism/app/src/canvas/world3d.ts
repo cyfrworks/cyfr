@@ -31,12 +31,24 @@ interface Stands extends Raised {
   key: string;
   /** How far it is lifted, and how far it is to be. */
   lift: number;
+  /** The room its boards take as they turn, at the size they are made: how far out each reaches, and from how low to how high, about where it turns. */
+  boards: { y: number; reach: number; low: number; high: number }[];
   /** What it is lit with under a pointer, by what it is built with: its own, and let go of with it. */
   lit: Map<Material, Material>;
 }
 interface Walker extends Raised {
   key: string;
   to: Standing;
+}
+
+/** How much larger a board is drawn for whoever is `far` off across the ground: what is written on it stays legible from further. */
+const LARGEST = 1.75;
+const largerAt = (far: number): number => Math.min(LARGEST, Math.max(1, far / 34));
+/** The room a board takes as it turns about its own middle. */
+function turning(face: Object3D): Stands["boards"][number] {
+  const { min, max } = new Box3().setFromObject(face);
+  const { x, y, z } = face.position;
+  return { y, reach: Math.hypot(Math.max(max.x - x, x - min.x), Math.max(max.z - z, z - min.z)), low: min.y - y, high: max.y - y };
 }
 
 /** Everything of a world but the surface it is drawn on. */
@@ -91,7 +103,7 @@ export class Realm {
         const raised = this.#craft.raise(landmark, palette);
         raised.group.userData.landmark = landmark.id;
         this.scene.add(raised.group);
-        this.#stands.set(landmark.id, { ...raised, key, lift: 0, lit: new Map() });
+        this.#stands.set(landmark.id, { ...raised, key, lift: 0, boards: raised.faces.map(turning), lit: new Map() });
         this.isRecast = true;
       }
       const { group } = this.#stands.get(landmark.id) as Stands;
@@ -174,11 +186,11 @@ export class Realm {
     this.#ring.scale.setScalar(place.radius);
   }
 
-  /** The room each landmark takes, with its name over it: a board turned any way, and drawn larger for whoever is far off, is within it. */
+  /** The room each landmark takes where it stands, but for its boards. */
   #rooms(): Box3[] {
     return [...this.#plan.places].map(([id, { x, z, radius }]) => {
       const reach = radius * 1.25;
-      return new Box3(new Vector3(x - reach, 0, z - reach), new Vector3(x + reach, (this.#stands.get(id)?.top ?? 4) + 1, z + reach));
+      return new Box3(new Vector3(x - reach, 0, z - reach), new Vector3(x + reach, this.#stands.get(id)?.top ?? 4, z + reach));
     });
   }
 
@@ -194,13 +206,37 @@ export class Realm {
     const tall = Math.tan((FIELD * Math.PI) / 360);
     const wide = tall * this.camera.aspect;
     const corners = rooms.flatMap(({ min, max }) => [min.x, max.x].flatMap((x) => [min.y, max.y].flatMap((y) => [min.z, max.z].map((z) => new Vector3(x, y, z)))));
-    /** How far back it stands from `target` for every corner to be within the part of the screen that is theirs. */
-    const enough = (target: Vector3) =>
-      corners.reduce((far, corner) => {
-        const from = corner.clone().sub(target);
-        const [x, y, near] = [from.dot(right), from.dot(up), from.dot(back)];
-        return Math.max(far, near + Math.max(Math.abs(x) / (wide * ACROSS), y / (tall * OVER), -y / (tall * UNDER)));
-      }, NEAREST);
+    const boards = [...this.#stands].flatMap(([id, stands]) => {
+      const place = this.#plan.places.get(id);
+      return place ? stands.boards.map((board) => ({ ...board, x: place.x, z: place.z })) : [];
+    });
+    const [across, over_, under] = [wide * ACROSS, tall * OVER, tall * UNDER];
+    /** How far back a point asks to be seen from. `reach` is how far about it, across the ground, what stands there goes. */
+    const asks = (point: Vector3, target: Vector3, reach = 0) => {
+      const from = point.clone().sub(target);
+      const [x, y, near] = [from.dot(right), from.dot(up), from.dot(back)];
+      const [level, steep] = [Math.sin(polar), Math.cos(polar)];
+      // Of all that is within its reach, what asks for most lies partly to the side and partly nearer.
+      return near + Math.max(Math.abs(x) / across + reach * Math.hypot(level, 1 / across), y / over_ + reach * Math.abs(level - steep / over_), -y / under + reach * Math.abs(level + steep / under));
+    };
+    /** How far back it stands from `target` for everything to be within the part of the screen that is theirs. */
+    const enough = (target: Vector3) => {
+      const bare = corners.reduce((far, corner) => Math.max(far, asks(corner, target)), NEAREST);
+      const withBoards = (larger: (board: (typeof boards)[number]) => number) =>
+        boards.reduce((far, board) => {
+          const by = larger(board);
+          return Math.max(far, ...[board.low, board.high].map((edge) => asks(new Vector3(board.x, board.y + edge * by, board.z), target, board.reach * by)));
+        }, bare);
+      // From far enough for the largest there are, they are no larger than they are there: so from nearer still they are smaller again, and each turn is far enough for the next.
+      let far = withBoards(() => LARGEST);
+      for (let turn = 0; turn < 4; turn++) {
+        const eye = target.clone().addScaledVector(back, far);
+        const nearer = withBoards(({ x, z }) => largerAt(Math.hypot(eye.x - x, eye.z - z)));
+        if (nearer >= far) break;
+        far = nearer;
+      }
+      return far;
+    };
     let distance = enough(middle);
     // What is nearer is drawn larger, so the middle of the room is not the middle of the picture: it is moved there, and the distance worked out anew from where it is.
     for (let turn = 0; turn < 4 && corners.length > 0; turn++) {
@@ -252,8 +288,7 @@ export class Realm {
       for (const face of raised.faces) {
         const { x, z } = raised.group.position;
         face.rotation.y = Math.atan2(eye.x - x, eye.z - z) - raised.group.rotation.y;
-        // What is written stays legible from further off.
-        face.scale.setScalar(Math.min(1.75, Math.max(1, Math.hypot(eye.x - x, eye.z - z) / 34)));
+        face.scale.setScalar(largerAt(Math.hypot(eye.x - x, eye.z - z)));
       }
     };
     for (const [id, stands] of this.#stands) {

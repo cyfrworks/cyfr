@@ -142,6 +142,8 @@ export class WorldView {
   #slow = false;
   /** Something of the look itself changed since it was last drawn. */
   #dirty = false;
+  /** What stands in the world was built anew since all of it was last looked at. */
+  #refits = false;
   /** The context is lost: nothing is drawn until there is another. */
   #lostNow = false;
   /** There is no world to be in, and what is said of that stands over the ground: nothing under it is reached. */
@@ -308,12 +310,12 @@ export class WorldView {
     this.#drop();
     this.#note.textContent = "";
     this.#why.textContent = `${why} Everything here is on the board in Studio too.`;
-    const wasHere = document.activeElement === this.#ground || this.#open !== undefined;
+    // Whoever asked for the world, or was in it, goes on from what is said of it. Nobody is taken away from what they are writing elsewhere.
+    const isWriting = this.#open === undefined && ["textarea", "input"].includes(document.activeElement?.tagName.toLowerCase() ?? "");
     this.#close();
     this.#chosen = undefined;
     this.#block(true);
-    // Whoever was in the world goes on from what is said of it.
-    if (wasHere) this.#failed.querySelector<HTMLElement>(".primary")?.focus();
+    if (!isWriting) this.#failed.querySelector<HTMLElement>(".primary")?.focus();
   }
 
   /** Lays what is said of a world that is not there over the ground, and takes the ground out of reach under it, or gives it back. */
@@ -355,6 +357,15 @@ export class WorldView {
     if (this.#world && !this.#lostNow) this.#note.textContent = more > 0 ? `${more} more in Studio` : landmarks.length === 0 && store.standing === "live" ? "Nothing is on this canvas yet." : "";
   }
 
+  /** Has what draws stand as the document says now, where it does not yet. */
+  #builds(world: World): void {
+    this.#read();
+    if (!this.#old) return;
+    world.set(this.#survey, this.#plan, this.#to.palette);
+    this.#old = false;
+    this.#refits = true;
+  }
+
   #draw(ms: number): void {
     const world = this.#world;
     if (!world || !this.#shown || this.#lostNow) return;
@@ -376,15 +387,13 @@ export class WorldView {
       this.#size = { width, height, ratio };
     }
     const { store, presence, palette, name } = this.#to;
-    this.#read();
-    const isNew = this.#old || this.#look === undefined;
-    this.#old = false;
-    if (isNew) world.set(this.#survey, this.#plan, palette);
+    this.#builds(world);
     if (this.#moved) {
       world.people(people(presence.others, store, this.#survey, this.#plan, name, (nth) => palette.person(nth)));
       this.#moved = false;
     }
-    if (this.#whole && (isNew || isResized)) this.#goal = world.around();
+    if (this.#whole && (this.#refits || isResized)) this.#goal = world.around();
+    this.#refits = false;
     this.#look ??= this.#goal ?? world.around();
     if (this.#goal) {
       this.#look = still || near(this.#look, this.#goal) ? this.#goal : between(this.#look, this.#goal, 1 - Math.exp(-Math.min(elapsed, 100) / EASE_MS));
@@ -435,7 +444,11 @@ export class WorldView {
   /** Goes and stands before a landmark, with room beside it for the card. */
   #goes(id: string): void {
     const from = this.#goal ?? this.#look;
-    const look = from && this.#world?.near(id, from);
+    const world = this.#world;
+    if (!from || !world) return;
+    // It is gone to where it stands now, though no frame was drawn since it moved.
+    if (!this.#lostNow) this.#builds(world);
+    const look = world.near(id, from);
     if (!look) return;
     this.#whole = false;
     const { width, height } = this.#size;
@@ -566,6 +579,7 @@ export class WorldView {
   }
 
   #steps(by: 1 | -1, wraps: boolean): boolean {
+    this.#read();
     const { landmarks } = this.#survey;
     if (landmarks.length === 0) return false;
     const at = landmarks.findIndex(({ id }) => id === this.#chosen);

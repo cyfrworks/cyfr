@@ -11,7 +11,11 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { FRAMES, GRIDS, Palette, colourIn, wordsOn } from "../src/canvas/colours.ts";
+import { Camera } from "../src/canvas/camera.ts";
+import { paint } from "../src/canvas/paint.ts";
+import { CanvasStore } from "../src/canvas/store.ts";
 import { THEMES } from "../src/themes.ts";
+import { FakeHome, THREAD, page as paged, settle, view } from "./canvas.ts";
 
 const css = readFileSync(fileURLToPath(new URL("../static/app.css", import.meta.url)), "utf8").replace(/\/\*[^]*?\*\//g, "");
 
@@ -132,4 +136,36 @@ test("what is painted takes its colours from the page, in each theme, and says w
 test("a colour of the stylesheet is read as light or as dark, and nothing else is taken for one", () => {
   assert.deepEqual([colourIn(" light-dark(#FFF, #101112) ", false), colourIn("light-dark(#fff,#101112)", true), colourIn("#ABCDEF", true)], ["#ffffff", "#101112", "#abcdef"]);
   for (const other of ["", "red", "rgb(1, 2, 3)", "#12345", "#11223344", "light-dark(red, #fff)", "var(--x)"]) assert.equal(colourIn(other, false), undefined, other);
+});
+
+test("seen from far off, the name of an item is legible on what it is filled with, in each theme", async () => {
+  const soft = looks.map(({ of }) => of("--ink-secondary"));
+  const fills = [...FILLS, ...soft, "#777777", undefined];
+  const nodes = fills.flatMap((fill, nth) => ["note", "shape"].map((kind, row) => view(`${kind}${nth}`, (kind === "note" ? { note: { text: "x", ...(fill ? { fill } : {}) } } : { shape: { form: "rectangle", text: "x", ...(fill ? { fill } : {}) } }) as never, { name: `${kind} ${fill}`, rect: { x: nth * 220, y: row * 220, w: 200, h: 200 } })));
+  nodes.push(view("card", { card: { title: "x" } }, { name: "card", rect: { x: 0, y: 440, w: 200, h: 200 } }));
+  const store = new CanvasStore(new FakeHome({ "canvas.read": paged(4, nodes) }), THREAD);
+  store.open();
+  await settle();
+  const camera = new Camera();
+  [camera.x, camera.y, camera.zoom] = [2500, 300, 0.25];
+  try {
+    for (const { id, dark } of looks) {
+      const palette = new Palette();
+      palette.read(stands(id, dark));
+      const said: { words: string; ink: string; on: string }[] = [];
+      const pen = { fillStyle: "", under: "" };
+      const ink = new Proxy(pen as Record<string, unknown>, {
+        get: (held, name) => (name in held ? held[name as string] : name === "measureText" ? () => ({ width: 10 }) : name === "fill" ? () => void (pen.under = pen.fillStyle) : name === "fillText" ? (words: string) => void said.push({ words, ink: pen.fillStyle, on: pen.under }) : () => {}),
+      });
+      paint(ink as unknown as CanvasRenderingContext2D, { camera, size: { width: 2000, height: 800 }, ratio: 1, store, palette, selected: [], marquee: undefined, others: [], name: String, picture: () => undefined });
+      assert.equal(new Set(said.map(({ on }) => on)).size > 12, true, "each on its own fill");
+      assert.deepEqual(said.map(({ words }) => words).sort(), nodes.map(({ name }) => name as string).sort());
+      for (const { words, ink, on } of said) assert.ok(contrast(ink, on) >= 4.5, `${words} in ${id}${dark ? ", dark" : ""}: ${ink} on ${on} is ${contrast(ink, on).toFixed(2)}`);
+      // Where the quieter ink is legible it is still the one.
+      assert.equal(said.find(({ words }) => words === "card")?.ink, palette.theme("quiet"));
+    }
+  } finally {
+    Reflect.deleteProperty(globalThis, "getComputedStyle");
+    Reflect.deleteProperty(globalThis, "matchMedia");
+  }
 });

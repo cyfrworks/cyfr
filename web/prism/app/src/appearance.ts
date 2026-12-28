@@ -154,14 +154,18 @@ export class Appearance {
     // It may be written between two pieces of it: then it is read once more, from its beginning.
     for (let tries = 0; tries < 2; tries++) {
       const parts: Uint8Array[] = [];
-      let [read, first]: [number, number | undefined] = [0, undefined];
+      let read = 0;
+      let first: { revision: number; size: number } | undefined;
       for (let from: number | undefined = 0; from !== undefined; ) {
         const start: number = from;
-        const { content, next, revision, size } = (await this.#kernel.call("file.read", { path: APPEARANCE_PATH, ...(start > 0 ? { from: start } : {}) })).piece;
-        if (revision !== (first ??= revision)) break;
+        const { content, next, ...of } = (await this.#kernel.call("file.read", { path: APPEARANCE_PATH, ...(start > 0 ? { from: start } : {}) })).piece;
+        first ??= of;
+        const { revision, size } = first;
+        if (of.revision !== revision) break;
         const part = "text" in content ? new TextEncoder().encode(content.text) : fromBase64(content.base64);
         read += part.length;
-        if (size > MOST_BYTES || read > MOST_BYTES || (next !== undefined && next !== read)) throw new Error("not read whole");
+        // Each piece goes on from the one before, toward the one size all of them say, and the last ends there.
+        if (of.size !== size || size > MOST_BYTES || (next === undefined ? read !== size : next !== read || next <= start || next >= size)) throw new Error("not read whole");
         parts.push(part);
         if (next === undefined) return { text: textOf(joined(parts)) ?? "", revision };
         from = next;

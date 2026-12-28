@@ -495,6 +495,27 @@ await proof(async (keep) => {
   await page.waitFor(APP, "Studio's 3D again", () => contexts.some(({ className }) => className === "cv-gl"));
   await sleep(300);
   assert.deepEqual(await page.call(APP, () => [contexts.map(({ className }) => className), studio.getContext("webgl2").isContextLost()]), [["cv-gl"], true], "no context for a world nobody waited for");
+  // Where there is no WebGL, a press of the pointer on a view leads on to the way back from it.
+  await page.call(APP, () => {
+    const { getContext } = HTMLCanvasElement.prototype;
+    HTMLCanvasElement.prototype.getContext = function (kind, ...more) {
+      return kind === "webgl2" && this.className === "cv-world-canvas" ? null : getContext.call(this, kind, ...more);
+    };
+    globalThis.webgl = () => void (HTMLCanvasElement.prototype.getContext = getContext);
+  });
+  const top = await page.call(KERNEL, () => document.querySelector("iframe").getBoundingClientRect().y);
+  const middle = await page.call(APP, () => {
+    const { x, y, width, height } = [...document.querySelectorAll(".cv-lens button")].find((made) => made.textContent === "Voxel").getBoundingClientRect();
+    return { x: x + width / 2, y: y + height / 2 };
+  });
+  for (const type of ["mousePressed", "mouseReleased"]) await page.devtools("Input.dispatchMouseEvent", { type, x: middle.x, y: middle.y + top, button: "left", clickCount: 1 });
+  await page.waitFor(APP, "what is said of a world that is not there", () => !document.querySelector(".cv-world-failed").hidden);
+  assert.deepEqual(await page.call(APP, () => [document.activeElement.textContent, document.querySelector(".cv-world-ground").inert]), ["Back to Studio", true]);
+  await page.call(APP, () => {
+    webgl();
+    document.activeElement.click();
+  });
+  await page.waitFor(APP, "Studio, from there", () => document.querySelector("canvas.cv-gl") !== null);
   const [sunlit, torchlit] = [await seen("Voxel"), await seen("Citadel")];
   assert.deepEqual(await page.call(APP, () => [document.querySelectorAll("canvas.cv-gl").length, contexts.filter(({ canvas }) => !canvas.getContext("webgl2").isContextLost()).map(({ className }) => className)]), [0, ["cv-world-canvas"]], "one context at a time");
   assert.ok(sunlit.light > 1.5 * torchlit.light, `sunlit ${JSON.stringify(sunlit)}, torchlit ${JSON.stringify(torchlit)}`);

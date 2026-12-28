@@ -102,9 +102,9 @@ export class Palette {
     return this.theme(TONES[tone ?? "plain"]);
   }
 
-  /** The colour of words on `fill`: the theme's ink where that reads on it. */
-  on(fill: string): string {
-    return wordsOn(fill, this.theme("ink"));
+  /** The colour of words on `fill`: the theme's ink where that reads on it, or before it another of the theme's that is asked for. */
+  on(fill: string, first = "ink"): string {
+    return wordsOn(fill, this.theme(first), this.theme("ink"));
   }
 
   /** The colour one other screen is marked in. */
@@ -125,5 +125,5 @@ function contrast(one: string, other: string): number {
 }
 /** The least contrast words have with what they stand on. */
 const LEGIBLE = 4.5;
-/** The colour of words on `fill`: `ink` where it is legible there, or else a softer or a full black or white that is. Of the last two, one is legible on any colour there is. */
-export const wordsOn = (fill: string, ink = "#1c1d20"): string => [ink, "#1c1d20", "#ecebe6", "#000000"].find((words) => contrast(words, fill) >= LEGIBLE) ?? "#ffffff";
+/** The colour of words on `fill`: the first of `inks` that is legible there, or else a softer or a full black or white that is. Of the last two, one is legible on any colour there is. */
+export const wordsOn = (fill: string, ...inks: string[]): string => [...inks, "#1c1d20", "#ecebe6", "#000000"].find((words) => contrast(words, fill) >= LEGIBLE) ?? "#ffffff";

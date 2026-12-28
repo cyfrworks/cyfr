@@ -181,16 +181,38 @@ test("a file that is written as it is read is read once more; one that is never 
   inPieces(always, 32_768, () => void always.file.revision++);
   const long = kept(`${" ".repeat(70_000)}{}`);
   inPieces(long, 32_768);
-  const stuck = kept(text);
-  stuck.kernel.answers["file.read"] = { piece: { content: { text: "{" }, revision: 3, size: 40_000, next: 0 } };
-  for (const { appearance, kernel, file } of [always, long, stuck]) {
+  /** One whose home answers each reading so: what it is asked from, and how often it was asked. */
+  const answers = (piece: (from: number, nth: number) => Json) => {
+    const at = kept(text);
+    let nth = 0;
+    at.kernel.answers["file.read"] = ({ from = 0 }: Json) => {
+      // A reading that gets nowhere would go on for good.
+      assert.ok(++nth < 20, "it is read without end");
+      return { piece: { revision: 3, ...piece(from, nth) } };
+    };
+    return at;
+  };
+  const spaces = (count: number) => ({ content: { text: " ".repeat(count) } });
+  const odd = {
+    "one that is always another": always,
+    "one that is too long": long,
+    "a last piece cut short": answers((from) => (from === 0 ? { ...spaces(32_768), size: 65_536, next: 32_768 } : { content: { text: "{}" }, size: 65_536 })),
+    "a first piece cut short": answers(() => ({ content: { text: "{}" }, size: 65_536 })),
+    "more than it says it is": answers(() => ({ content: { text: JSON.stringify({ theme: "dark" }) }, size: 2 })),
+    "an empty piece that leads back to itself": answers(() => ({ ...spaces(0), size: 40_000, next: 0 })),
+    "a piece that leads back": answers((from) => (from === 0 ? { ...spaces(10), size: 40_000, next: 10 } : { ...spaces(10), size: 40_000, next: 5 })),
+    "a piece that leads past its end": answers(() => ({ ...spaces(10), size: 10, next: 10 })),
+    "a size that is another with each piece": answers((from) => (from === 0 ? { ...spaces(10), size: 40, next: 10 } : { ...spaces(10), size: 20 })),
+  };
+  for (const [what, { appearance, kernel, file }] of Object.entries(odd)) {
     const was = file.text;
     appearance.reach(true);
     await turns();
+    assert.equal(appearance.kept, "unread_error", what);
     assert.equal(appearance.kept, "unread_error");
     appearance.setTheme("light");
     await turns();
-    assert.deepEqual([kernel.asked("file.write"), file.text === was, appearance.get().theme, appearance.kept], [[], true, "light", "unsaved_error"]);
+    assert.deepEqual([kernel.asked("file.write"), file.text === was, appearance.get().theme, appearance.kept], [[], true, "light", "unsaved_error"], what);
   }
 });
 
@@ -250,7 +272,8 @@ test("what a file says of no theme and no view there is is not taken, nor is a f
   }
   // The bytes a home sends may be spelled either way.
   const { appearance, kernel } = kept();
-  kernel.answers["file.read"] = { piece: { content: { base64: btoa(JSON.stringify({ theme: "dark", lens: "voxel" })) }, revision: 1, size: 1 } };
+  const text = JSON.stringify({ theme: "dark", lens: "voxel" });
+  kernel.answers["file.read"] = { piece: { content: { base64: btoa(text) }, revision: 1, size: text.length } };
   appearance.reach(true);
   await turns();
   assert.deepEqual(appearance.get(), { theme: "dark", lens: "voxel" });

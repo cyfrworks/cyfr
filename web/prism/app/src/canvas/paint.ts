@@ -324,7 +324,8 @@ function inside(ink: Ink, painted: Painted, container: NodeId | undefined, origi
 
 function proxy(ink: Ink, { palette, camera }: Painted, view: NodeView, rect: Placed): void {
   const kind = kindOf(view);
-  ink.fillStyle = kind === "note" ? palette.of(propsOf(view, "note")?.fill, "yellow") : kind === "shape" ? palette.of(propsOf(view, "shape")?.fill, "raised") : palette.theme("raised");
+  const fill = kind === "note" ? palette.of(propsOf(view, "note")?.fill, "yellow") : kind === "shape" ? palette.of(propsOf(view, "shape")?.fill, "raised") : palette.theme("raised");
+  ink.fillStyle = fill;
   ink.strokeStyle = palette.theme("line");
   ink.lineWidth = 1 / camera.zoom;
   ink.setLineDash([]);
@@ -332,7 +333,7 @@ function proxy(ink: Ink, { palette, camera }: Painted, view: NodeView, rect: Pla
   ink.roundRect(rect.x, rect.y, rect.w, rect.h, 6);
   ink.fill();
   ink.stroke();
-  if (rect.w * camera.zoom >= 48) words(ink, view.name ?? kind, rect, palette.theme("quiet"), Math.min(rect.h / 2, 12 / camera.zoom));
+  if (rect.w * camera.zoom >= 48) words(ink, view.name ?? kind, rect, palette.on(fill, "quiet"), Math.min(rect.h / 2, 12 / camera.zoom));
 }
 
 function one(ink: Ink, painted: Painted, view: NodeView, rect: Placed): void {
