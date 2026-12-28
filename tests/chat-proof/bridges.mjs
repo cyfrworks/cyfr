@@ -6,8 +6,8 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { opened } from "../../scripts/v2/slice-proof/websocket.mjs";
-import { json } from "../../scripts/v2/slice-proof/asked.mjs";
+import { opened } from "../../tests/slice-proof/websocket.mjs";
+import { json } from "../../tests/slice-proof/asked.mjs";
 import { confirmed, destination, home, token, until } from "../teller-proof/home.mjs";
 
 const POLL_MS = 250;

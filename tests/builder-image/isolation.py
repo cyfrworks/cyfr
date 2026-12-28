@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-"""The builder image isolates its builds, run as docker-compose.yml's locus-builds service.
+"""The builder image isolates its builds, run as docker-compose.yml's locus service.
 
 - cyfr-locus holds exactly SETUID, SETGID and KILL; the builds role's
   process, cyfr-locus's own `role builds`, runs as its user with no
@@ -31,8 +31,8 @@
   namespace, with its own loopback and one route, its guard's. The
   builder listens in the namespace of its egress guard, the image under
   test holding NET_ADMIN alone, and a build leaves only through its
-  route's rules: its connections to cyfr's name on the builds network and
-  to cyfr's fixed endpoint address (a stand-in answers both to a container
+  route's rules: its connections to CYFR's name on the locus network and
+  to its fixed endpoint address (a stand-in answers both to a container
   outside the guard), to the IPv4 metadata addresses, to other private
   addresses (RFC 1918, CGNAT, benchmarking) and to the island's own
   address are refused at once, each counted on the guard's own rule; IPv6
@@ -50,7 +50,7 @@
   keeper that starts one), is reached at its port on the island's own
   address from the island's network and from the island's own processes,
   and at no other port; a role that is not private is refused another
-  private address and core's host API (the stand-in at its fixed address),
+  private address and CYFR's host API (the stand-in at its fixed address),
   each counted on the guard's own rule; a private role passes the guard to
   a private address outside the island and reaches the host API at its
   port, but not another port of it, another island address, the metadata,
@@ -170,18 +170,18 @@ fn main() {
 
 
 
-# A build's connection probe: cyfr's name on the builds network and
-# cyfr's fixed endpoint address (the stand-in answers both), the metadata
+# A build's connection probe: CYFR's name on the locus network and its
+# fixed endpoint address (the stand-in answers both), the metadata
 # and link-local addresses of both families, private addresses of each
 # kind, Docker's resolver, the island's own loopback and, unless the host
 # is offline, the public registry; and its datagram probe of a multicast
-# group of each family. The resolver is also asked for cyfr's name, as a
+# group of each family. The resolver is also asked for CYFR's name, as a
 # build asks for a registry's.
 EGRESS = r"""
 set -u
 mkdir -p dist
-getent hosts cyfr > dist/cyfr.txt 2>&1; echo "status=$?" >> dist/cyfr.txt
-node probe.js targets "cyfr:4000" "@STAND_IN_V4@:4000" "[@STAND_IN_V6@]:4000" "@ENDPOINT@:4000" "169.254.169.254:80" \
+getent hosts cyfrd > dist/cyfrd.txt 2>&1; echo "status=$?" >> dist/cyfrd.txt
+node probe.js targets "cyfrd:4000" "@STAND_IN_V4@:4000" "[@STAND_IN_V6@]:4000" "@ENDPOINT@:4000" "169.254.169.254:80" \
   "100.100.100.200:80" "192.0.0.192:80" "[fd00:ec2::254]:80" "10.1.2.3:80" "100.64.0.1:80" \
   "198.18.0.1:80" "[64:ff9b::a01:203]:80" "@OWN@:@PORT@" "127.0.0.11:53" "127.0.0.1:1" @REGISTRY@ > dist/egress.txt 2>&1
 if [ -n "@REGISTRY@" ]; then
@@ -359,12 +359,12 @@ def test_residue(stack):
 
 
 def island_address(stack):
-    """The island's own address on the builds network: the guard's, whose namespace the builder shares."""
+    """The island's own address on the locus network: the guard's, whose namespace the builder shares."""
     return stack.inspect(stack.guard)["NetworkSettings"]["Networks"][f"{stack.project}_{NETWORK}"]["IPAddress"]
 
 
 def stand_in_addresses(stack):
-    """The stand-in's IPv4 and IPv6 addresses on the builds network, where it answers to cyfr's name."""
+    """The stand-in's IPv4 and IPv6 addresses on the locus network, where it answers to CYFR's name."""
     stand_in = stack.compose("ps", "--quiet", "cyfr-stand-in").stdout.strip()
     network = stack.inspect(stand_in)["NetworkSettings"]["Networks"][f"{stack.project}_{NETWORK}"]
     return network["IPAddress"], network["GlobalIPv6Address"]
@@ -396,17 +396,17 @@ def test_egress(stack):
     subnets = re.findall(r"island subnet (\S+)", stack.guard_logs())
     expect(subnets, "the guard found the island's subnets", stack.guard_logs())
 
-    # The controls: outside the guard, both of cyfr's addresses answer.
-    for network, url in [(NETWORK, "http://cyfr:4000/"), (RELEASE["endpoint_network"], f"http://{ENDPOINT_ADDRESS}:4000/")]:
+    # The controls: outside the guard, both of CYFR's addresses answer.
+    for network, url in [(NETWORK, "http://cyfrd:4000/"), (RELEASE["endpoint_network"], f"http://{ENDPOINT_ADDRESS}:4000/")]:
         control = stack.beside(network, "curl", "-sS", "--max-time", "5", url)
         expect(control.returncode == 0 and control.stdout == "stand-in",
-               f"the stand-in for cyfr answers {url} to a container on the {network} network outside the guard",
+               f"the stand-in for CYFR answers {url} to a container on the {network} network outside the guard",
                control.stdout + control.stderr)
 
     offline = os.environ.get("CYFR_TEST_OFFLINE") == "1"
     registry = "" if offline else "registry.npmjs.org:443"
     stand_in_v4, stand_in_v6 = stand_in_addresses(stack)
-    expect(stand_in_v4 and stand_in_v6, "the stand-in holds an address of each family on the builds network", [stand_in_v4, stand_in_v6])
+    expect(stand_in_v4 and stand_in_v6, "the stand-in holds an address of each family on the locus network", [stand_in_v4, stand_in_v6])
     own = island_address(stack)
     before = stack.guard_counters()
     script = (EGRESS.replace("@ENDPOINT@", ENDPOINT_ADDRESS).replace("@REGISTRY@", registry)
@@ -416,10 +416,10 @@ def test_egress(stack):
     expect(status == 200, "the egress probe build succeeds", brief(answer))
     after = stack.guard_counters()
     codes = fields(output_file(answer, "egress.txt"))
-    detail = {"codes": codes, "cyfr": output_file(answer, "cyfr.txt"), "registry": output_file(answer, "registry.txt")}
-    expect(codes.get("cyfr:4000") in REFUSED and codes.get(f"{stand_in_v4}:4000") in REFUSED
+    detail = {"codes": codes, "cyfrd": output_file(answer, "cyfrd.txt"), "registry": output_file(answer, "registry.txt")}
+    expect(codes.get("cyfrd:4000") in REFUSED and codes.get(f"{stand_in_v4}:4000") in REFUSED
            and codes.get(f"{ENDPOINT_ADDRESS}:4000") in REFUSED and codes.get(f"{own}:{PORT}") in REFUSED,
-           "a build's connections to cyfr:4000, to cyfr's address on the builds network, to cyfr's fixed endpoint address "
+           "a build's connections to cyfrd:4000, to CYFR's address on the locus network, to CYFR's fixed endpoint address "
            "and to the island's own address are refused by the guard", detail)
     expect(codes.get("169.254.169.254:80") in REFUSED and codes.get("100.100.100.200:80") in REFUSED
            and codes.get("192.0.0.192:80") in REFUSED,
@@ -427,11 +427,11 @@ def test_egress(stack):
     expect(codes.get("10.1.2.3:80") in REFUSED and codes.get("100.64.0.1:80") in REFUSED and codes.get("198.18.0.1:80") in REFUSED,
            "a build's connections to another private, a CGNAT and a benchmarking address are refused", detail)
     expect(all(codes.get(t) in UNROUTED for t in [f"[{stand_in_v6}]:4000", "[fd00:ec2::254]:80", "[64:ff9b::a01:203]:80"]),
-           "a build's IPv6 connections, metadata, cyfr's and a NAT64 form of a private address among them, have no route "
+           "a build's IPv6 connections, metadata, CYFR's and a NAT64 form of a private address among them, have no route "
            "out of its space", detail)
     expect(codes.get("127.0.0.1:1") in OWN_NOTHING, "a build's own loopback holds nothing of anyone else's", detail)
-    expect(codes.get("127.0.0.11:53") == "connected" and "status=0" in (output_file(answer, "cyfr.txt") or ""),
-           "a build's names are answered on its own 127.0.0.11:53, over TCP and for cyfr's name", detail)
+    expect(codes.get("127.0.0.11:53") == "connected" and "status=0" in (output_file(answer, "cyfrd.txt") or ""),
+           "a build's names are answered on its own 127.0.0.11:53, over TCP and for CYFR's name", detail)
     if offline:
         print("skip: registry.npmjs.org:443 is not reached from a build: CYFR_TEST_OFFLINE=1 says this host has no public network",
               flush=True)
@@ -447,7 +447,7 @@ def test_egress(stack):
                                 "CYFR_GUARD_REFUSE -d 192.0.0.192/32", f"CYFR_GUARD_REFUSE -d {ENDPOINT_ADDRESS}/32",
                                 "CYFR_GUARD_PRIVATE -d 10.0.0.0/8", "CYFR_GUARD_PRIVATE -d 100.64.0.0/10",
                                 "CYFR_GUARD_PRIVATE -d 198.18.0.0/15"]}
-    matched["the island subnet holding cyfr"] = island_rule_counted(rose, subnets, stand_in_v4)
+    matched["the island subnet holding CYFR"] = island_rule_counted(rose, subnets, stand_in_v4)
     expect(all(matched.values()), "each refusal counted on the guard's own rule", {"rose": rose, "matched": matched})
     answered = None
     for _ in range(100):
@@ -620,7 +620,7 @@ def connections_of(stack, address):
 
 
 def read_from(stack, target, own=False):
-    """What one connection to `target` read: from a container on the builds network outside the guard, or, `own`, from a
+    """What one connection to `target` read: from a container on the locus network outside the guard, or, `own`, from a
     process of the island's own namespace (the builds service)."""
     if own:
         done = run("docker", "exec", stack.container, "node", "-e", READ_PROBE, target, check=False, timeout=60)
@@ -656,7 +656,7 @@ def test_role_reach(stack):
 
         # ————— in: its port, from the island and from the island's own processes —————
         got = read_from(stack, f"{own}:{ROLE_PORT}")
-        expect(got == f"role {ROLE_PORT}", f"a container on the builds network reaches the role at {own}:{ROLE_PORT}", got)
+        expect(got == f"role {ROLE_PORT}", f"a container on the locus network reaches the role at {own}:{ROLE_PORT}", got)
         got = read_from(stack, f"{own}:{ROLE_PORT}", own=True)
         expect(got == f"role {ROLE_PORT}",
                f"a process of the island's own namespace reaches the role at {own}:{ROLE_PORT}, as a health probe would", got)
@@ -676,7 +676,7 @@ def test_role_reach(stack):
         subnets = re.findall(r"island subnet (\S+)", logs)
         rose = {rule: after.get(rule, 0) - before.get(rule, 0) for rule in after}
         expect(codes.get(host_api) in REFUSED and island_rule_counted(rose, subnets, HOST_API_ADDRESS),
-               "a role that is not private is refused core's host API, on the island's own subnet rule", codes)
+               "a role that is not private is refused CYFR's host API, on the island's own subnet rule", codes)
         expect(codes.get(f"{outside}:9") in REFUSED and rejected(before, after, ["CYFR_GUARD_PRIVATE"]) >= 1,
                "a role that is not private is refused a private address outside the island, on the private rule", codes)
         expect(codes.get("169.254.169.254:80") in REFUSED and codes.get(f"{ENDPOINT_ADDRESS}:4000") in REFUSED,
@@ -695,7 +695,7 @@ def test_role_reach(stack):
                and f"-A {pchain} -j CYFR_GUARD_PRIVATE" not in prules and f"-A {pchain} -j {ppasses}" in prules,
                "the private role's route passes the host API and every private address", prules)
         expect(read_from(stack, f"{own}:{PRIVATE_PORT}") == f"role {PRIVATE_PORT}",
-               f"a container on the builds network reaches the private role at {own}:{PRIVATE_PORT}")
+               f"a container on the locus network reaches the private role at {own}:{PRIVATE_PORT}")
         before = stack.guard_counters()
         codes = private.probe([f"{outside}:9"])
         after = stack.guard_counters()
@@ -705,7 +705,7 @@ def test_role_reach(stack):
                {"codes": codes, "rose": {r: after[r] - before.get(r, 0) for r in after if after[r] != before.get(r, 0)}})
         codes = private.probe([host_api, f"{HOST_API_ADDRESS}:{HOST_API_PORT + 1}", f"{island_gateway}:{HOST_API_PORT}",
                                "169.254.169.254:80", f"{ENDPOINT_ADDRESS}:4000", f"{inner}:{ROLE_PORT}"])
-        expect(codes.get(host_api) == "connected", "a private role reaches core's host API", codes)
+        expect(codes.get(host_api) == "connected", "a private role reaches CYFR's host API", codes)
         expect(codes.get(f"{HOST_API_ADDRESS}:{HOST_API_PORT + 1}") in REFUSED
                and codes.get(f"{island_gateway}:{HOST_API_PORT}") in REFUSED,
                "a private role is refused another port of the host API's address and another island address", codes)

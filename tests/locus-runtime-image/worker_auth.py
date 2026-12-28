@@ -1,31 +1,30 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-"""`Prima.WorkerAuth` and `Prima.Assignment` as the runtime image tests spell
-them, so a scripted control plane can mint what CYFR mints and verify what
-a worker sends, with nothing but the standard library.
+"""The worker wire's keys, headers, seals and assignments
+(crates/prima/src/locus) as the runtime image tests spell them, so a
+scripted control plane can mint what CYFR mints and verify what a worker
+sends, with nothing but the standard library.
 
 Every key is HMAC-SHA256 of the root over a label and field values one per
-line (`Prima.MacEnvelope`); a header is `v1 kind=<kind> name=value … body=<hex>
-mac=<b64url>` signed over the envelope's canonical string; a sealed value is
-`base64url(iv ‖ tag ‖ ciphertext)` under AES-256-GCM with the label and
-fields as additional data; an assignment token is `base64url(jcs) "."
-base64url(mac)` under the assign key. AES-GCM is the system's libcrypto
-(OpenSSL 3) through ctypes, so the suite takes no third-party package.
+line; a header is `v1 kind=<kind> name=value … body=<hex> mac=<b64url>` signed
+over the envelope's canonical string; a sealed value is `base64url(iv ‖ tag ‖
+ciphertext)` under AES-256-GCM with the label and fields as additional data;
+an assignment token is `base64url(jcs) "." base64url(mac)` under the assign
+key. AES-GCM is the system's libcrypto (OpenSSL 3) through ctypes, so the
+suite takes no third-party package.
 
-The wire (`Prima.WorkerWire`) is versioned: a header's first token is the
-version token `v1`, and one spelling another version (`v` and a decimal
-number) is `unknown_version` before the body is read; every body and answer
-carries `"v": 4` as its first member, and a body without it, or at another
-version, is `unknown_version` once opened and before its `op` is read. A
-guest's outbound target is an `egress_pin` host call answered with a
-`Prima.PinnedTarget` or refused by name (`read_pin_request`, `read_pin`),
-under the egress policy's pure matchers as `Prima.Network` answers them
-(`domain_allowed`, `same_origin`). An attached
-request's answer is a stream of sealed frames (`Prima.WorkerAuth`'s
-`seal_frame/7`, `read_frame/2`): `seal_frame`, `split_frames` and
+The wire is versioned: a header's first token is the version token `v1`, and
+one spelling another version (`v` and a decimal number) is `unknown_version`
+before the body is read; every body and answer carries `"v": 4` as its first
+member, and a body without it, or at another version, is `unknown_version`
+once opened and before its `op` is read. A guest's outbound target is an
+`egress_pin` host call answered with a pin or refused by name
+(`read_pin_request`, `read_pin`), under the egress policy's pure matchers as
+CYFR answers them (`domain_allowed`, `same_origin`). An attached request's
+answer is a stream of sealed frames: `seal_frame`, `split_frames` and
 `read_frame` spell them, for the runner's `call_id` (`valid_call_id`).
 
-`check_vectors` reproduces every value of `tests/fixtures/worker_auth.json`
+`check_vectors` reproduces every value of `contracts/vectors/worker_auth.json`
 (the primitives) and of the message vectors `host_api.json` and
 `worker_api.json` beside it (every call, request and answer, sealed and
 signed from the fixed keys, and every egress policy answer derived from
@@ -341,7 +340,7 @@ def verify_request(dkey, text, body, now):
 
 
 # ---------------------------------------------------------------------------
-# Bodies and answers (`Prima.WorkerWire`)
+# Bodies and answers
 # ---------------------------------------------------------------------------
 
 
@@ -356,8 +355,8 @@ def _versioned(decoded):
 
 
 def _first_member(pairs):
-    """An object of `pairs` as Prima's reader reads one: a member given
-    twice is its first."""
+    """An object of `pairs` as every reader of the wire reads one: a member
+    given twice is its first."""
     members = {}
     for name, value in pairs:
         members.setdefault(name, value)
@@ -365,7 +364,7 @@ def _first_member(pairs):
 
 
 def wire_json(text):
-    """`text` read as Prima reads a body or an answer (Jason)."""
+    """`text` read as every reader of the wire reads a body or an answer."""
     return json.loads(text, object_pairs_hook=_first_member)
 
 
@@ -414,7 +413,7 @@ def first_member(text):
 
 
 # ---------------------------------------------------------------------------
-# Pinned targets (`Prima.PinnedTarget`)
+# Pinned targets
 # ---------------------------------------------------------------------------
 
 PIN_PURPOSES = ("fetch", "stream", "redirect")
@@ -535,13 +534,13 @@ def read_pin(wire):
 
 
 # ---------------------------------------------------------------------------
-# The egress policy's pure matchers, as `Prima.Network` answers them
+# The egress policy's pure matchers, as CYFR answers them
 # ---------------------------------------------------------------------------
 
 def _credential_headers():
-    """host_api.json's credential_headers (`Prima.Network.credential_headers/0`):
-    a nonempty list of distinct lowercase RFC 9110 tokens."""
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "host_api.json")
+    """host_api.json's credential_headers: a nonempty list of distinct lowercase
+    RFC 9110 tokens."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "contracts", "vectors", "host_api.json")
     with open(path, encoding="utf-8") as f:
         roster = json.load(f)["credential_headers"]
     assert roster and len(set(roster)) == len(roster), "host_api credential_headers: distinct names"
@@ -561,7 +560,7 @@ def _fold_host(host):
 
 
 def domain_allowed(host, patterns):
-    """`Prima.Network.domain_allowed?/2`: "*" matches any host,
+    """Whether one of `patterns` allows `host`: "*" matches any host,
     "*.example.com" every name below example.com, any other pattern exactly;
     an empty host, or no pattern, matches nothing."""
     host = _fold_host(host or "")
@@ -596,18 +595,17 @@ def origin(url):
 
 
 def same_origin(a, b):
-    """`Prima.Network.same_origin?/2`."""
+    """Whether two URLs have one origin."""
     return origin(a) is not None and origin(a) == origin(b)
 
 
 def attached_header_refusal(name, reserved):
-    """How `Prima.AttachedRequest` refuses a request header beside a named
-    connection: `credential_header_refused` for a name of the credential
-    roster (`Prima.Network.credential_headers/0`), `invalid_request` for
-    one of `reserved`, the headers that route or frame the request or
-    override its method or target (`header_rosters`, its prefixes
-    included), in any case; None
-    for the guest's own header, `Idempotency-Key` included."""
+    """How CYFR refuses a request header beside a named connection:
+    `credential_header_refused` for a name of the credential roster,
+    `invalid_request` for one of `reserved`, the headers that route or frame
+    the request or override its method or target (`header_rosters`, its
+    prefixes included), in any case; None for the guest's own header,
+    `Idempotency-Key` included."""
     name = name.lower()
     if name in CREDENTIAL_HEADERS:
         return "credential_header_refused"
@@ -618,7 +616,7 @@ def attached_header_refusal(name, reserved):
 
 class ReservedHeaders:
     """The names a guest request may not set: a roster name, or one starting
-    with a roster prefix (`Prima.Network.framing_or_override_header?/1`)."""
+    with a roster prefix."""
 
     def __init__(self, names, prefixes):
         self.names, self.prefixes = frozenset(names), tuple(prefixes)
@@ -629,11 +627,9 @@ class ReservedHeaders:
 
 def header_rosters(v):
     """host_api.json's framing_headers, override_headers and
-    override_prefixes (`Prima.Network.framing_headers/0`,
-    `override_headers/0` and `override_prefixes/0`): each roster a list of
-    distinct lowercase RFC 9110 tokens, the two disjoint and neither naming
-    a credential header, and each prefix a nonempty lowercase token start.
-    Their union, a name starting with a prefix included, is what a guest
+    override_prefixes: each roster a list of distinct lowercase RFC 9110
+    tokens, the two disjoint and neither naming a credential header, and each
+    prefix a nonempty lowercase token start. Their union, a name starting with a prefix included, is what a guest
     request may not set."""
     framing, override, prefixes = v["framing_headers"], v["override_headers"], v["override_prefixes"]
     assert prefixes and all(isinstance(p, str) and p == p.lower() and HEADER_NAME.fullmatch(p) for p in prefixes), \
@@ -754,13 +750,13 @@ def open_call(seal_key, direction, call, sealed):
 
 
 # ---------------------------------------------------------------------------
-# Attached answer frames (`Prima.WorkerAuth.seal_frame/7`, `read_frame/2`)
+# Attached answer frames
 # ---------------------------------------------------------------------------
 
 
 def valid_call_id(call_id):
     """Whether `call_id` is 16 bytes as unpadded base64url, spelled exactly
-    as encoding those bytes spells them (`Prima.AttachedRequest`)."""
+    as encoding those bytes spells them."""
     if not isinstance(call_id, str) or not CALL_ID.fullmatch(call_id):
         return False
     try:
@@ -852,7 +848,7 @@ def _read_plaintext(kind, plaintext):
 def read_frame(reader, frame):
     """`(read, refusal)`: one frame (kind byte and sealed value) read as
     the reader's next, the reader advanced; or the refusal that ends the
-    answer as an error, in `Prima.WorkerAuth.read_frame/2`'s order:
+    answer as an error, the first of these that holds:
     malformed, unknown_kind, out_of_sequence, unsealable, then a plaintext
     its kind does not carry."""
     if len(frame) < 2:
@@ -896,7 +892,7 @@ def read_assignment(token):
 
 
 # ---------------------------------------------------------------------------
-# A worker service's status (`Prima.WorkerAPI.read_status/1`)
+# A worker service's status
 # ---------------------------------------------------------------------------
 
 STATUS_MEMBERS = {"service", "boot", "runners", "attempts", "memory_bytes", "refusal"}
@@ -1324,7 +1320,7 @@ QUESTION_UNANSWERED = {"invalid", "unavailable"}
 
 
 def request_digest(action, summary, operation):
-    """An ask's request digest (`Opus.Host.Question.request_digest/3`):
+    """An ask's request digest (crates/opus/src/core/question.rs):
     SHA-256 over its action, summary and operation, each prefixed with its
     UTF-8 byte length as an unsigned 32-bit big-endian integer."""
     data = b"".join(len(text.encode()).to_bytes(4, "big") + text.encode() for text in (action, summary, operation))
@@ -1532,7 +1528,7 @@ def check_worker_api(path, primitives):
 
 USAGE = """usage: worker_auth.py [--self-check]
 
-Reproduces every vector of tests/fixtures/worker_auth.json, host_api.json
+Reproduces every vector of contracts/vectors/worker_auth.json, host_api.json
 and worker_api.json from the fixed keys, and exits non-zero naming the first
 that differs."""
 
@@ -1541,5 +1537,5 @@ if __name__ == "__main__":
     if sys.argv[1:] not in ([], ["--self-check"]):
         sys.exit(USAGE)
     here = os.path.dirname(os.path.abspath(__file__))
-    check_vectors(os.path.join(here, "..", "fixtures", "worker_auth.json"))
-    print("ok: every vector of tests/fixtures/worker_auth.json, host_api.json and worker_api.json reproduces")
+    check_vectors(os.path.join(here, "..", "..", "contracts", "vectors", "worker_auth.json"))
+    print("ok: every vector of contracts/vectors/worker_auth.json, host_api.json and worker_api.json reproduces")

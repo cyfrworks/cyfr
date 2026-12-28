@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// The handle proof on V2, run in the Playwright image by run-v2.sh, whose steps
+// The handle proof, run in the Playwright image by run.sh, whose steps
 // README.md says:
 //
-//   node proof-v2.mjs OUT_DIR PAGES
+//   node proof.mjs OUT_DIR PAGES
 //
 // PAGES is the real cyfr.run. What it keeps is read as anyone reads it, over
 // its own addresses, and what a home knows by the session its person has there.

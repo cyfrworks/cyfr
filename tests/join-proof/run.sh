@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The join proof on V2 (README.md): RELEASE_BOOT_STACK=v2 run.sh runs it.
-# https://h.test is a home of `cyfrd` that nobody was put in. proof-v2.mjs has
+# The join proof (README.md).
+# https://h.test is a home of `cyfrd` that nobody was put in. proof.mjs has
 # its operator set it up and invite somebody who has no account, in Chromium.
 set -euo pipefail
 
 PROOF=join
-# shellcheck source=../identity-proof/run-v2-lib.sh
-source "$(cd "$(dirname "$0")" && pwd)/../identity-proof/run-v2-lib.sh"
+# shellcheck source=../identity-proof/lib.sh
+source "$(cd "$(dirname "$0")" && pwd)/../identity-proof/lib.sh"
 
 release_build
 step "the run's authority, the account service and a home nobody was put in"

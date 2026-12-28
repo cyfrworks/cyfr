@@ -3,15 +3,15 @@
 # Copyright 2026 CYFR Works Inc.
 """Antigravity's brain driver runs beside its program in a kept folder of the backends image.
 
-Driven only by requests signed as CYFR signs them (harness.py), as the
-holder (`Opus.Brain`) drives it: an owner whose brain row is
+Driven only by requests signed as CYFR signs them (harness.py), as CYFR
+drives a brain: an owner whose brain row is
 `cyfr-antigravity` (the image's cyfr-acp, under Antigravity's name)
 followed by the program's command, kept. The program is fake-acp.mjs, a
 stand-in for `agy acp` and agy's own commands, speaking the lines agy
 1.5.28 writes, which keeps its sessions in the folder as agy does and starts the
 image's `cyfr-stub --socket` for CYFR's tools as agy starts a stdio
 server. Every line the driver writes is read against the wire's vectors
-(tests/fixtures/brain_wire.json): its message is one of the events, with
+(contracts/vectors/brain_wire.json): its message is one of the events, with
 exactly its members.
 
 - A run session's first line is the driver's `hello`, naming the wire's
@@ -85,7 +85,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from acp_questions import questions  # noqa: E402
 from harness import ROOT, Stack, ending, eventually, expect, owner_of, probe, require_docker  # noqa: E402
 
-with open(os.path.join(ROOT, "tests", "fixtures", "brain_wire.json"), encoding="utf-8") as _vectors:
+with open(os.path.join(ROOT, "contracts", "vectors", "brain_wire.json"), encoding="utf-8") as _vectors:
     VECTORS = json.load(_vectors)
 EVENTS = VECTORS["events"]
 

@@ -11,22 +11,19 @@
 # backend and the residue canary (tests/fixtures/residue-canary.go), and
 # the settings a test chooses: the backend pool's uid range, the kept
 # homes' root and range; a test that sizes the pool's work sets the
-# reserve and the share
-# docker-compose.yml itself reads. On the guard it adds the image under test,
-# a loopback port for the backends role's listener, which the guard
-# forwards into the role's space, and a tools directory first on its PATH.
-# It adds a stand-in for cyfr, the image under test answering on port 4000
-# at cyfr's fixed endpoint address and, under cyfr's name, at cyfr's fixed
+# reserve and the share docker-compose.yml itself reads. On the guard it
+# adds the image under test, a loopback port for the backends role's
+# listener, which the guard forwards into the role's space, and a tools
+# directory first on its PATH.
+# It adds a stand-in for CYFR, the image under test answering on port 4000
+# at CYFR's fixed endpoint address and, by its name there too, at its fixed
 # address on the locus network, which the suite proves a session cannot
 # reach; and it enables IPv6 on the locus network, so the guard's IPv6
-# rules meet routed packets. The containers take the names compose gives
-# them from the project, so a run does not meet a deployed stack on the
-# same host. Its keeper's command is the image's entrypoint but for the
-# ranges the suite chooses.
+# rules meet routed packets. Its keeper's command is the image's entrypoint
+# but for the ranges the suite chooses.
 services:
   locus:
     image: ${BACKENDS_IMAGE:?set BACKENDS_IMAGE}
-    container_name: !reset null
     pull_policy: never
     volumes:
       - ${PROBE_DIR:?set PROBE_DIR}:/probe:ro
@@ -34,7 +31,6 @@ services:
     entrypoint: ["cyfr-locus", "serve", "--role", "runtime:10011:4200:runner:private:floor", "--role", "builds:10012:4100:build", "--role", "backends:10013:4101:backends:kept", "--pool", "runner:30101-30196:relay", "--pool", "build:30001-30016:routed", "--pool", "backends:${BACKENDS_POOL:?set BACKENDS_POOL}:routed", "--home-root", "/var/lib/locus/homes", "--kept-homes", "${KEPT_HOMES:?set KEPT_HOMES}", "--guard", "/run/cyfr-guard-control/guard.sock", "--self-role", "runtime", "--self-role", "builds", "--self-role", "backends"]
   locus-guard:
     image: ${BACKENDS_IMAGE:?set BACKENDS_IMAGE}
-    container_name: !reset null
     pull_policy: never
     ports:
       - "127.0.0.1::4101"
@@ -55,7 +51,7 @@ services:
       locus:
         ipv4_address: ${HOST_API_ADDRESS:?set HOST_API_ADDRESS}
         aliases:
-          - cyfr
+          - cyfrd
 networks:
   locus:
     enable_ipv6: true

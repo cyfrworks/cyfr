@@ -2,20 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The cyfr.run stand-in, a tool for the proofs only (the dev loop runs a
-# local cyfr.run, scripts/dev-stack.sh). It answers for cyfr.run's registry,
-# its identity directory and, with --pages, its account pages on one
-# plain-HTTP listener, and it checks no signature on any registry request
-# or directory entry and enforces no rate window or quota: a request is
-# read for its fields alone. CYFR's client verifies every chain it reads
-# (Sanctum.Directory.Client, resolve/3), so honest use behaves as at
-# cyfr.run. It is the account service of each release cell
-# (tests/release-boot/release.sh), of the proofs' dir.test behind a TLS
-# front (tests/identity-proof/front.sh `identity_standin`), and of the
-# install-screen proof's box, in its guest, on TLS of its own (--tls,
-# tests/install-screen-proof/lib.sh `account_standin`). The handle proof
-# (tests/handle-proof) runs the real registry, which proves the signed
-# requests with cyfr.run's own tests.
+# The cyfr.run stand-in, a tool for the proofs only. It answers for cyfr.run's
+# registry, its identity directory and, with --pages, its account pages on one
+# plain-HTTP listener, and it checks no signature on any registry request or
+# directory entry and enforces no rate window or quota: a request is read for
+# its fields alone. CYFR verifies every chain it reads from a directory, so
+# honest use behaves as at cyfr.run. It is the account service of each release
+# cell (tests/release-boot/release.sh), of the proofs that start a stack of
+# their own, and of the install-screen proof's box, in its guest, on TLS of
+# its own (--tls, tests/install-screen-proof/lib.sh `account_standin`).
+# cyfr.run's own tests prove the signed requests at the real registry.
 #
 #   python3 -I tests/registry-stand-in/standin.py --address A --port P \
 #     --state FILE --ready-file R [--origin URL] [--directory URL] \
@@ -33,7 +29,7 @@
 # such as https://dir.test, else its own listener, http://A:P, or
 # https://A:P with --tls.
 #
-# The registry (the shapes of tests/fixtures/registry_wire.json):
+# The registry (the shapes of contracts/vectors/registry_wire.json):
 #   GET  /v1/handles/{h}               the handle's answer, cyfr-handle/v1,
 #                                      or HANDLE_NOT_FOUND
 #   GET  /v1/identities/{id}/handle    the same for the one name {id} holds,
@@ -47,24 +43,21 @@
 #                                      reserved name (RESERVED_NAME) is
 #                                      RESERVED and its lookup
 #                                      HANDLE_NOT_FOUND, as at cyfr.run
-#   GET  /account/config.json          the account service's configuration
-#                                      (CYFR plan user-system §7): its
-#                                      directory, its origin as the
+#   GET  /account/config.json          the account service's configuration:
+#                                      its directory, its origin as the
 #                                      registry, and its policy, under its
 #                                      origin, which a first claim needs
 #                                      accepted
 #   GET  /account/{name}               with --pages DIR, the account pages
 #                                      of that built bundle
-#                                      (apps/cyfr/priv/static/account, or
-#                                      web/account/dist, the same files):
-#                                      new, sign, add, recover and devices
-#                                      from their .html files, and sw.js,
-#                                      account.js and account.css, each with
-#                                      the quoted SHA-256 hex of its bytes
-#                                      as ETag, answered 304 to an
-#                                      If-None-Match naming it, weakly or
-#                                      not, or naming *; any other name is
-#                                      404. Every /account/ answer then
+#                                      (web/account/dist): new, sign, add,
+#                                      recover and devices from their .html
+#                                      files, and sw.js, account.js and
+#                                      account.css, each with the quoted
+#                                      SHA-256 hex of its bytes as ETag,
+#                                      answered 304 to an If-None-Match
+#                                      naming it, weakly or not, or naming *;
+#                                      any other name is 404. Every /account/ answer then
 #                                      carries cyfr.run's headers for the
 #                                      pages: no referrer, a cache that
 #                                      revalidates, and a CSP that lets them
@@ -77,7 +70,7 @@
 # directory routes it serves. The registry it names is the host CYFR asks:
 # the origin's host with --origin, else A.
 #
-# The directory (the shapes of tests/fixtures/directory_wire.json,
+# The directory (the shapes of contracts/vectors/directory_wire.json,
 # cyfr-directory/v2 over cyfr-identity/v2 entries):
 #   POST /directory/v1/register, POST /directory/v1/{identifier}/append,
 #   GET /directory/v1/{identifier}?after=N and
@@ -183,8 +176,9 @@ def invalid(reason, field=None):
 
 
 def fields(value, required, optional=()):
-    """Exactly the required keys, and the optional ones, in Prima.Identity's
-    order: the first unknown key by name, then the first missing one."""
+    """Exactly the required keys, and the optional ones, in the order the
+    account log's grammar has them: the first unknown key by name, then the
+    first missing one."""
     for key in sorted(value):
         if key not in required and key not in optional:
             raise invalid("unknown_field", key)
@@ -351,8 +345,8 @@ class StandIn:
     # ---- the directory ------------------------------------------------------
 
     def entry(self, raw):
-        """A posted entry, held to its kind's fields in Prima.Identity's
-        order; its signature is not checked."""
+        """A posted entry, held to its kind's fields in the order the
+        account log's grammar has them; its signature is not checked."""
         if len(raw) > MAX_BODY:
             raise Refused(413, {})
         try:

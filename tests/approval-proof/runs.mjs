@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// What the approval and the share proofs do at a home on V2: a person signed in
+// What the approval and the share proofs do at a home: a person signed in
 // there runs the shipped reagent `r:local.openai`, which asks what models
 // a key of theirs reaches, and answers the card that raises. Nothing sleeps and
 // looks again: a card and a run's end are heard on the socket they have open.
@@ -18,7 +18,7 @@ export const HOST = "api.openai.com";
 export const MODELS = { hosts: [HOST], scheme: "https", port: 443, methods: ["GET"], paths: ["/v1/models"] };
 const ENDED = ["completed", "failed", "stopped", "lapsed", "uncertain"];
 
-/** Which key called, as the world outside says it (world-v2.mjs). */
+/** Which key called, as the world outside says it (world.mjs). */
 const by = (key) => createHash("sha256").update(key).digest("hex").slice(0, 16);
 
 /** Why `does` was refused, or a failure when it was not. */
@@ -35,7 +35,7 @@ export async function refusedFor(does) {
 /**
  * A key of each of `names` that nobody else has, which every text of the run is
  * held to not having: what its people are answered here (`Runner.keepsSecret`),
- * and the logs by run-v2.sh, which PROOF_SECRETS tells of them.
+ * and the logs by run.sh, which PROOF_SECRETS tells of them.
  */
 export function keysOf(...names) {
   const keys = Object.fromEntries(names.map((name) => [name, `sk-proof-${name}-${randomBytes(16).toString("hex")}`]));

@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { connect as secureConnect } from "node:tls";
-import { askHome, startProxy, startReceiver, waitFor } from "./lib.mjs";
+import { MARKER, askHome, redact, startProxy, waitFor } from "./lib.mjs";
 
 let authority;
 let cert;
@@ -21,7 +21,7 @@ before(() => {
   cert = join(authority, "cert.pem");
   key = join(authority, "key.pem");
   execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
-    "-nodes", "-days", "1", "-subj", "/CN=cyfr.test", "-addext", "subjectAltName=DNS:cyfr.test,DNS:attacker.test",
+    "-nodes", "-days", "1", "-subj", "/CN=cyfr.test", "-addext", "subjectAltName=DNS:cyfr.test",
     "-keyout", key, "-out", cert], { stdio: "ignore" });
 });
 after(() => rmSync(authority, { recursive: true, force: true }));
@@ -166,7 +166,7 @@ test("a reset of an upgraded upstream is recorded and closes both tunnel ends", 
   });
   const tls = await tunnel(t, proxy);
   const answer = once(tls, "data");
-  tls.write("GET /live/websocket HTTP/1.1\r\nHost: cyfr.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
+  tls.write("GET /sync HTTP/1.1\r\nHost: cyfr.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
   await accepted;
   assert.match(String((await answer)[0]), /^HTTP\/1.1 101 /);
   const closed = new Promise((resolve) => {
@@ -207,31 +207,12 @@ test("an idle askHome reset leaves its completed answer intact", { timeout: 10_0
   assert.equal((await askHome(home, "/")).body, "complete");
 });
 
-test("the receiver still receives plain HTTP and HTTPS through the proxy", { timeout: 10_000 }, async (t) => {
-  const receiver = await startReceiver();
-  t.after(() => new Promise((resolve) => receiver.close(resolve)));
-  const proxy = await startProxy({ receiver, attacker: { host: "attacker.test", name: "attacker", cert, key } });
-  closeProxy(t, proxy);
-  const plain = await get({ host: "127.0.0.1", port: proxy.address().port, path: "http://attacker.test/plain", agent: false });
-  const tls = await tunnel(t, proxy, "attacker.test");
-  const secure = await get({ host: "attacker.test", path: "/secure", createConnection: () => tls });
-  assert.equal(plain.status, 200);
-  assert.equal(secure.status, 200);
-  assert.deepEqual(receiver.log.map((r) => r.path), ["/plain", "/secure"]);
-});
-
-test("the receiver survives a reset during an incoming body", { timeout: 10_000 }, async (t) => {
-  const receiver = await startReceiver();
-  t.after(() => new Promise((resolve) => receiver.close(resolve)));
-  const socket = connect(receiver.address().port, "127.0.0.1");
-  socket.on("error", () => {});
-  t.after(() => socket.destroy());
-  await once(socket, "connect");
-  const received = new Promise((resolve) => receiver.once("request", (req) => req.once("data", resolve)));
-  socket.write("POST / HTTP/1.1\r\nHost: attacker.test\r\nContent-Length: 100\r\n\r\npartial");
-  await received;
-  socket.resetAndDestroy();
-  const reset = await waitFor(() => receiver.errors.find((e) => e.code === "ECONNRESET"));
-  assert.equal(reset.active, true);
-  assert.equal((await get({ host: "127.0.0.1", port: receiver.address().port, agent: false })).status, 200);
+test("a known secret, a named one and a bearer's are masked, and JSON stays JSON", () => {
+  const secret = "a-session-of-somebodys";
+  assert.equal(redact(`at ${secret}, cut short at ${secret.slice(0, 9)}`, [secret]), `at ${MARKER}, cut short at ${MARKER}`);
+  assert.equal(redact("Authorization: Bearer abc.def"), `Authorization: Bearer ${MARKER}`);
+  const said = redact(JSON.stringify({ token: "abc", kept: "abc", inner: JSON.stringify({ session: "abc", kept: "abc" }) }));
+  const { token, kept, inner } = JSON.parse(said);
+  assert.deepEqual([token, kept, JSON.parse(inner)], [MARKER, "abc", { session: MARKER, kept: "abc" }]);
+  assert.equal(redact(said), said);
 });

@@ -11,33 +11,37 @@
 
 # The head, as the access vectors spell one, that the project runs: `$1` the
 # expected head (JSON: browser, host, port, public_url, acme_email,
-# node_id, publish, profiles), `$2` .env, `$3` the cyfr container's
-# environment (`docker inspect` .Config.Env as JSON), `$4` the project's
-# running services, one line, sorted, `$5` the node id the tailnet state
-# holds and `$6` the machine's name it holds (Self.DNSName, with the
-# trailing dot), both read apart from .env (empty where no node runs; `$5`
-# `-` where the state holds another node by design, as a mismatched start
-# leaves it, which the case holds apart). Every access setting .env and the
-# running cyfr hold is the head's, a field the head lacks unset; the
-# services running are cyfr and the proxy each of the head's profiles
-# starts; a tailnet head's node id is the state's, and its host and public
-# URL are the state's name without the dot and https:// that name, so a
-# head expected from what .env holds is no head the machine has. The
-# access settings are the ones the access vectors' derivations assign or
+# node_id, publish, profiles), `$2` .env, `$3` the home's description
+# (data/home/home.json), `$4` the project's running services, one line,
+# sorted, `$5` the node id the tailnet state holds and `$6` the machine's
+# name it holds (Self.DNSName, with the trailing dot), both read apart from
+# .env (empty where no node runs; `$5` `-` where the state holds another
+# node by design, as a mismatched start leaves it, which the case holds
+# apart). Every access setting .env holds is the head's, a field the head
+# lacks unset; the description's listeners are the head's, the proxy
+# listener at its port for this machine's names and, with proxy, the
+# browser address's, the home listener at the edge's socket for the browser
+# address in domain and tailnet alone, and the tunnel's with the link
+# alone; the services running are the home's four and the proxy each of the
+# head's profiles starts; a tailnet head's node id is the state's, and its
+# host and public URL are the state's name without the dot and https:// that
+# name, so a head expected from what .env holds is no head the machine has.
+# The access settings are the ones the access vectors' derivations assign or
 # remove, those of a change that states a trust in a proxy's forwarded
 # headers aside (its keys are written beside the head, none of its
 # fields), and the proof's mapping of them to head fields is held to that
 # set.
 head_holds() {
-  python3 -I - "$ROOT/tests/fixtures/access.json" "$@" <<'PY'
+  python3 -I - "$ROOT/contracts/vectors/access.json" "$@" <<'PY'
 import json, sys
-vectors, want, env_path, container_env, running, state_id = sys.argv[1:7]
+vectors, want, env_path, home_json, running, state_id = sys.argv[1:7]
 state_name = sys.argv[7] if len(sys.argv) > 7 else ""
 FIELDS = {"browser": "CYFR_BROWSER", "host": "CYFR_HOST", "port": "CYFR_PORT", "public_url": "CYFR_PUBLIC_URL",
           "acme_email": "CADDY_ACME_EMAIL", "node_id": "CYFR_TAILNET_NODE_ID", "publish": "CYFR_PROXY_PUBLISH"}
 # The services each profile starts; the link's profile is CYFR_LINK=on,
 # which the head holds as that profile alone.
 PROXIES = {"domain": "caddy", "tailnet": "tailscale", "link": "link"}
+BASE_SERVICES = ["cyfrd", "locus", "locus-guard", "teller"]
 problems = []
 derived = set()
 for v in json.load(open(vectors))["derive"]:
@@ -69,20 +73,35 @@ held = {k: v for k, v in dotenv(env_path).items() if k in set(FIELDS.values()) |
 if held != expected:
     problems.append(f".env holds the access settings {json.dumps(held, sort_keys=True)}, not the head's {json.dumps(expected, sort_keys=True)}")
 try:
-    runs = dict(e.split("=", 1) for e in json.loads(container_env) or [])
+    desc = json.loads(home_json)
 except ValueError:
-    runs = None
-if runs is None:
-    problems.append(f"cyfr's environment could not be read: {container_env[:200]!r}")
+    desc = None
+if not isinstance(desc, dict) or not isinstance(desc.get("listeners"), dict):
+    problems.append(f"home.json could not be read: {home_json[:200]!r}")
 else:
-    running_env = {k: v for k, v in runs.items() if k in set(FIELDS.values()) | {"CYFR_LINK"} and v not in ("", "off" if k == "CYFR_LINK" else "")}
-    if running_env != expected:
-        problems.append(f"the running cyfr holds the access settings {json.dumps(running_env, sort_keys=True)}, not the head's {json.dumps(expected, sort_keys=True)}")
+    listeners = desc["listeners"]
+    proxy_l = listeners.get("proxy") or {}
+    want_port = str(head["port"])
+    if not str(proxy_l.get("bind", "")).endswith(f":{want_port}"):
+        problems.append(f"home.json proxy listener binds {proxy_l.get('bind')!r}, not port {want_port}")
+    want_proxy_hosts = ["localhost", "127.0.0.1"] + ([head["host"]] if head["browser"] == "proxy" else [])
+    if proxy_l.get("hosts") != want_proxy_hosts:
+        problems.append(f"home.json proxy listener hosts are {proxy_l.get('hosts')!r}, not {want_proxy_hosts!r}")
+    home_l = listeners.get("home")
+    if head["browser"] in ("domain", "tailnet"):
+        want_home = {"socket": "/run/cyfr-edge/http.sock", "hosts": [head["host"]]}
+        if home_l != want_home:
+            problems.append(f"home.json home listener is {home_l!r}, not {want_home!r}")
+    elif home_l is not None:
+        problems.append(f"home.json has home listener {home_l!r} in {head['browser']}")
+    want_tunnel = "link" in (head.get("profiles") or [])
+    if bool(listeners.get("tunnel")) != want_tunnel:
+        problems.append(f"home.json tunnel listener presence is {bool(listeners.get('tunnel'))}, not {want_tunnel}")
 profiles = head.get("profiles")
 if not isinstance(profiles, list) or any(p not in PROXIES for p in profiles):
     problems.append(f"the head's profiles {profiles!r} are not the proxies' the proof knows ({sorted(PROXIES)})")
 else:
-    services = " ".join(sorted(["cyfr"] + [PROXIES[p] for p in profiles]))
+    services = " ".join(sorted(BASE_SERVICES + [PROXIES[p] for p in profiles]))
     if running != services:
         problems.append(f"the project runs '{running}', not '{services}'")
 if head.get("browser") == "tailnet" and state_id != "-":
@@ -101,15 +120,14 @@ PY
 }
 
 # Serve's applied configuration `$1` (JSON) is exactly the engine's for the
-# node `$2` forwarding to cyfr's proxy listener on `$3`: one TCP listener,
-# 443, HTTPS, one web server, `$2`:443, with one handler, / proxied to
-# http://cyfr:`$3`, and nothing else (no Funnel, no other listener or
-# handler).
+# node `$2`: one TCP listener, 443, HTTPS, one web server, `$2`:443, with
+# one handler, / forwarded to the edge's socket, and nothing else (no
+# Funnel, no other listener or handler).
 serve_config_holds() {
   python3 -I - "$@" <<'PY'
 import json, sys
-text, name, port = sys.argv[1:4]
-want = {"TCP": {"443": {"HTTPS": True}}, "Web": {f"{name}:443": {"Handlers": {"/": {"Proxy": f"http://cyfr:{port}"}}}}}
+text, name = sys.argv[1:3]
+want = {"TCP": {"443": {"HTTPS": True}}, "Web": {f"{name}:443": {"Handlers": {"/": {"Proxy": "unix:/run/cyfr-edge/http.sock"}}}}}
 try:
     got = json.loads(text)
 except ValueError:
@@ -136,7 +154,7 @@ PY
 # apps/codex/cmd/access.go showUnconfirmed returns, as the command line
 # prints an error ("Error: ", apps/codex/cmd/root.go).
 preview_holds() {
-  python3 -I - "$ROOT/tests/fixtures/access.json" "$ROOT/apps/codex/internal/access/switch.go" \
+  python3 -I - "$ROOT/contracts/vectors/access.json" "$ROOT/apps/codex/internal/access/switch.go" \
     "$ROOT/apps/codex/cmd/access.go" "$@" <<'PY'
 import json, re, sys
 vectors, switch_go, access_go, log, old_text, new_text = sys.argv[1:7]
@@ -202,128 +220,68 @@ if lines != block + [refusal]:
 PY
 }
 
-# The home's answers at / without the session cookie, `$1`, and with the
-# fixture person's, `$2` (`standin fetch` JSON), for the person whose
-# athanor's route segment is `$3`: without it, 302 to /login; with it, 302
-# to that athanor's chat (PrismWeb.ChatLive.chat_path, ?a=<segment>).
+# The home's answers to POST /api/v2/call/athanor.get without the session
+# cookie, `$1`, and with the person's, `$2` (`standin fetch` JSON), for the
+# person whose athanor is `$3`: without it, 401 unauthenticated; with it,
+# 200 with that athanor.
 cookie_holds() {
   python3 -I - "$@" <<'PY'
-import json, sys, urllib.parse
+import json, sys
+unsigned_text, signed_text, athanor_id = sys.argv[1:4]
 problems = []
-def answer(text, what):
+def parse(text, what):
     try:
-        value = json.loads(text)
+        v = json.loads(text)
     except ValueError:
-        value = {}
-    if not isinstance(value.get("status"), int):
-        problems.append(f"{what}: no answer: {text[:200]!r}")
-        return None, None, ""
-    body = value.get("body") if isinstance(value.get("body"), str) else ""
-    return value["status"], (value.get("headers") or {}).get("Location"), body
-unsigned, signed, segment = sys.argv[1:4]
-# Without the cookie / sends to the sign-in page. With it, / is that
-# person's desktop: answered 200, its Settings link naming their own athanor's
-# settings page.
-want_unsigned = (302, ["/login"])
-link = f'href="/a/{segment}/settings"'
-status, location, _body = answer(unsigned, "without the cookie")
-if status is not None and (status, location) != want_unsigned:
-    problems.append(f"without the cookie / answered {(status, location)}, not {want_unsigned}")
-status, location, body = answer(signed, "with the cookie")
-if status is not None and (status != 200 or link not in body):
-    problems.append(f"with the person's cookie / answered {status} {location}, not 200 with the shell's {link}")
+        problems.append(f"{what}: not JSON: {text[:200]!r}")
+        return None, None
+    if not isinstance(v.get("status"), int):
+        problems.append(f"{what}: no status: {text[:200]!r}")
+        return None, None
+    try:
+        body = json.loads(v.get("body") or "")
+    except ValueError:
+        body = v.get("body")
+    return v["status"], body
+st, body = parse(unsigned_text, "without the cookie")
+if st is not None:
+    if st != 401 or not isinstance(body, dict) or body.get("class") != "unauthenticated":
+        problems.append(f"without the cookie athanor.get answered {st} {body!r}, not 401 unauthenticated")
+st, body = parse(signed_text, "with the cookie")
+if st is not None:
+    got_ath = body.get("athanor", {}).get("athanor") if isinstance(body, dict) else None
+    if st != 200 or got_ath != athanor_id:
+        problems.append(f"with the cookie athanor.get answered {st} {body!r}, not 200 for {athanor_id}")
 for p in problems:
     print(p)
 sys.exit(1 if problems else 0)
 PY
 }
 
-# Whether an anonymous request with the forged identity headers and the
-# same request without them were each refused exactly as the home refuses
-# an anonymous request of their kind: `$1` the kind, page or mcp, `$2` and
-# `$3` the two answers (`standin fetch` JSON, or curl's dump and STATUS=
-# line from `from_network`), and `$4`, for mcp, the JSON-RPC request both
-# sent. A page request (GET /) is 302 with the one Location /login, where
-# the protected mount sends a caller with no session
-# (apps/cyfr/lib/cyfr_web/context_guard.ex, on_mount(:protected) and
-# mount_refusal/1). An MCP subscriptions/listen is 401 with the Bearer
-# challenge and the whole JSON-RPC error the MCP controller's listen/4
-# answers a caller with no credential, through Emissary.Web.MCPError.send/4
-# (apps/cyfr/lib/emissary/web/controllers/mcp_controller.ex,
-# apps/cyfr/lib/emissary/web/mcp_error.ex): version 2.0, the request's own
-# id, code -33001 (:auth_required, apps/prima/lib/prima/mcp/message.ex),
-# the message listen/4 gives, read from it, and the refusal's class,
-# unauthenticated, in data under cyfr/refusalClass (Emissary.MCP's
-# refusal_error/2, apps/cyfr/lib/emissary/mcp.ex), and nothing else.
+# An anonymous request with forged forwarding and identity headers, `$2`, and
+# the same request without them, `$1` (`standin fetch` JSON), were each
+# refused exactly as the home refuses an anonymous call of
+# /api/v2/call/athanor.get: 401 with the gate's rejection of the class
+# unauthenticated, its class, reason, message and stage, and nothing else.
 anonymous_refused() {
-  python3 -I - "$ROOT/apps/cyfr/lib/emissary/web/controllers/mcp_controller.ex" "$@" <<'PY'
-import json, re, sys
-controller, kind, plain, forged = sys.argv[1:5]
-request = sys.argv[5] if len(sys.argv) > 5 else ""
-def answer(text):
-    # (status, headers as [(lowercased name, value)], body), or None.
-    text = text.replace("\r", "")
-    statuses = re.findall(r"^STATUS=(.*)$", text, re.M)
-    if not statuses:
-        lines = [l for l in text.splitlines() if l.startswith("{")]
-        try:
-            value = json.loads(lines[-1])
-        except (IndexError, ValueError):
-            return None
-        if not isinstance(value, dict) or not isinstance(value.get("status"), int):
-            return None
-        headers = [(name.lower(), v) for name, values in (value.get("headers") or {}).items() for v in values]
-        return value["status"], headers, value.get("body") or ""
-    first, _, dump = text.partition("\n")
-    if len(statuses) != 1 or not re.fullmatch(r"\d{3}", statuses[0]) or not first.startswith("IP="):
-        return None
-    head, _, rest = dump.partition("\n\n")
-    lines = head.splitlines()
-    # The one response curl read, its status line curl's own status.
-    if not lines or not re.fullmatch(r"HTTP/\S+ " + statuses[0] + r"( .*)?", lines[0]):
-        return None
-    headers = [(l.split(":", 1)[0].strip().lower(), l.split(":", 1)[1].strip()) for l in lines[1:] if ":" in l]
-    body = rest[1:] if rest.startswith("\n") else rest
-    body = body[: body.rindex("\nSTATUS=")] if "\nSTATUS=" in body else ""
-    return int(statuses[0]), headers, body
-def values(headers, name):
-    return [v for n, v in headers if n == name]
-if kind == "page":
-    def problem(got):
-        status, headers, _ = got
-        if (status, values(headers, "location")) != (302, ["/login"]):
-            return f"answered {status} with Location {values(headers, 'location')}, not 302 to ['/login']"
-elif kind == "mcp":
-    listen = re.search(r"^  defp listen\(conn, context, params, request_id\) do\n(.*?)^  end$", open(controller).read(), re.S | re.M)
-    message = listen and re.search(r'^    if not context\.authenticated do\n      listen_error\(\n        conn,\n        request_id,\n'
-                                   r'        :unauthenticated,\n        ("(?:[^"\\#]|\\.)*")\n      \)$', listen.group(1), re.M)
-    if not message:
-        sys.exit(print("mcp_controller.ex's listen/4 holds no refusal of a caller with no credential to expect") or 1)
-    try:
-        sent = json.loads(request)
-    except ValueError:
-        sent = None
-    if not isinstance(sent, dict) or not isinstance(sent.get("id"), (int, str)) or isinstance(sent.get("id"), bool):
-        sys.exit(print(f"the MCP request names no id to expect back: {request[:200]!r}") or 1)
-    want = {"jsonrpc": "2.0", "id": sent["id"], "error": {"code": -33001, "message": json.loads(message.group(1)),
-                                                          "data": {"cyfr/refusalClass": "unauthenticated"}}}
-    def problem(got):
-        status, headers, body = got
-        try:
-            envelope = json.loads(body)
-        except ValueError:
-            envelope = body
-        if (status, values(headers, "www-authenticate"), json.dumps(envelope, sort_keys=True)) != (401, ["Bearer"], json.dumps(want, sort_keys=True)):
-            return (f"answered {status} with WWW-Authenticate {values(headers, 'www-authenticate')} and {envelope!r}, "
-                    f"not 401 with ['Bearer'] and {json.dumps(want)}")
-else:
-    sys.exit(print(f"no anonymous request of a kind {kind!r}: page or mcp") or 1)
+  python3 -I - "$@" <<'PY'
+import json, sys
+plain, forged = sys.argv[1:3]
 problems = []
 for what, text in (("the plain", plain), ("the forged", forged)):
-    got = answer(text)
-    why = f"got no answer: {text[:200]!r}" if got is None else problem(got)
-    if why:
-        problems.append(f"{what} anonymous {kind} request {why}")
+    lines = [l for l in text.splitlines() if l.startswith("{")]
+    try:
+        v = json.loads(lines[-1])
+    except (IndexError, ValueError):
+        problems.append(f"{what} anonymous call got no JSON answer: {text[:200]!r}")
+        continue
+    st = v.get("status")
+    try:
+        body = json.loads(v.get("body") or "")
+    except ValueError:
+        body = None
+    if st != 401 or not isinstance(body, dict) or set(body) != {"class", "reason", "message", "stage"} or body.get("class") != "unauthenticated":
+        problems.append(f"{what} anonymous call answered {st} {body!r}, not 401 unauthenticated GateRejection")
 for p in problems:
     print(p)
 sys.exit(1 if problems else 0)
@@ -436,172 +394,18 @@ PY
 
 # The proxy listener's publication, both ways: `$1` the head's kind
 # (CYFR_BROWSER), `$2` where the head publishes the proxy listener
-# (CYFR_PROXY_PUBLISH, `address:port`; empty for any kind
-# but proxy), `$3` the cyfr container's published bindings (`docker
-# inspect` .NetworkSettings.Ports as JSON), `$4` CYFR_PORT, `$5` the proxy
-# listener's container port, `$6` what a request to the publication
-# answered (`{"status": <code>}`), or, for any other kind, a connection to
-# `$8` (`{"refused": true}` when nothing accepted it), `$7` the host port
-# the loopback listener is published at (`$4` unless an overlay lets Docker
-# pick it), `$8` where a proxy head would publish (`$2` with proxy). With
-# proxy, cyfr publishes exactly its loopback listener at 127.0.0.1:`$7` and
-# its proxy listener at `$2`, and the publication answers HTTP; with every
-# other kind it publishes the loopback listener alone, and nothing answers
-# where the proxy listener would be published.
+# (CYFR_PROXY_PUBLISH, `address:port`; empty for any kind but proxy), `$3`
+# cyfrd's published bindings (`docker inspect` .NetworkSettings.Ports as
+# JSON), `$4` CYFR_PORT, `$5` what a request to the publication answered
+# (`{"status": <code>}`), or, for any other kind, a connection to `$6`
+# (`{"refused": true}` when nothing accepted it), and `$6` where a proxy
+# head would publish. cyfrd's one listener for a proxy is published at
+# 127.0.0.1:`$4`, and with proxy at `$2` too, which answers HTTP; with every
+# other kind nothing answers where proxy would publish it.
 proxy_publication_holds() {
   python3 -I - "$@" <<'PY'
 import json, sys
-browser, publish, ports_text, port, pport, answer_text = sys.argv[1:7]
-host_port = sys.argv[7] if len(sys.argv) > 7 and sys.argv[7] else port
-where = sys.argv[8] if len(sys.argv) > 8 and sys.argv[8] else (publish or f"127.0.0.1:{pport}")
-problems = []
-if browser not in ("none", "tailnet", "domain", "proxy"):
-    sys.exit(print(f"{browser!r} is no browser address kind") or 1)
-if (browser == "proxy") != (publish != ""):
-    sys.exit(print(f"a {browser} head names the publication {publish!r}") or 1)
-try:
-    ports = json.loads(ports_text)
-    bound = {k: v for k, v in ports.items() if v}
-except (ValueError, AttributeError):
-    sys.exit(print(f"cyfr's published bindings could not be read: {ports_text[:200]!r}") or 1)
-expected = {f"{port}/tcp": [{"HostIp": "127.0.0.1", "HostPort": host_port}]}
-if browser == "proxy":
-    host, _, published = publish.rpartition(":")
-    expected[f"{pport}/tcp"] = [{"HostIp": host, "HostPort": published}]
-if bound != expected:
-    problems.append(f"cyfr publishes {json.dumps(bound, sort_keys=True)}, not {json.dumps(expected, sort_keys=True)}")
-try:
-    answer = json.loads(answer_text)
-except ValueError:
-    answer = None
-if browser == "proxy":
-    if not (isinstance(answer, dict) and set(answer) == {"status"} and isinstance(answer["status"], int) and 100 <= answer["status"] < 600):
-        problems.append(f"the proxy listener's publication {publish} answered {answer_text[:200]!r}, not an HTTP status")
-elif answer != {"refused": True}:
-    problems.append(f"with {browser}, {where} answered {answer_text[:200]!r}: something is published where only proxy publishes the proxy listener")
-for p in problems:
-    print(p)
-sys.exit(1 if problems else 0)
-PY
-}
-
-# V2 whole-object head predicate: `$1` expected head JSON (browser, host,
-# port, public_url, acme_email, node_id, publish, profiles), `$2` .env, `$3`
-# data/home/home.json content, `$4` running services (sorted, space-separated),
-# `$5` tailnet state Self.ID (empty when not tailnet, `-` for deliberate
-# mismatch), `$6` tailnet state Self.DNSName (with trailing dot).
-head_holds_v2() {
-  python3 -I - "$ROOT/tests/fixtures/access.json" "$@" <<'PY'
-import json, sys
-vectors, want, env_path, home_json, running, state_id = sys.argv[1:7]
-state_name = sys.argv[7] if len(sys.argv) > 7 else ""
-FIELDS = {"browser": "CYFR_BROWSER", "host": "CYFR_HOST", "port": "CYFR_PORT", "public_url": "CYFR_PUBLIC_URL",
-          "acme_email": "CADDY_ACME_EMAIL", "node_id": "CYFR_TAILNET_NODE_ID", "publish": "CYFR_PROXY_PUBLISH"}
-PROXIES = {"domain": "caddy", "tailnet": "tailscale", "link": "link"}
-BASE_SERVICES = ["cyfrd", "locus", "locus-guard", "teller"]
-problems = []
-derived = set()
-for v in json.load(open(vectors))["derive"]:
-    if v.get("target", {}).get("hops") or v.get("target", {}).get("cidrs"):
-        continue
-    derived |= set(v.get("assignments", {})) | set(v.get("removals", []))
-if derived != set(FIELDS.values()) | {"CYFR_LINK"}:
-    sys.exit(print(f"the access vectors derive {sorted(derived)}, which the proof's head fields do not map") or 1)
-head = json.loads(want)
-unknown = set(head) - set(FIELDS) - {"profiles"}
-if unknown:
-    sys.exit(print(f"the expected head has fields no access setting holds: {sorted(unknown)}") or 1)
-expected = {key: str(head[field]) for field, key in FIELDS.items() if head.get(field) not in (None, "")}
-if "link" in (head.get("profiles") or []):
-    expected["CYFR_LINK"] = "on"
-def dotenv(path):
-    values = {}
-    for line in open(path).read().splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        name, _, value = line.partition("=")
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-            value = value[1:-1]
-        values[name.strip()] = value
-    return values
-held = {k: v for k, v in dotenv(env_path).items() if k in set(FIELDS.values()) | {"CYFR_LINK"} and v not in ("", "off" if k == "CYFR_LINK" else "")}
-if held != expected:
-    problems.append(f".env holds the access settings {json.dumps(held, sort_keys=True)}, not the head's {json.dumps(expected, sort_keys=True)}")
-try:
-    desc = json.loads(home_json)
-except ValueError:
-    desc = None
-if not isinstance(desc, dict) or not isinstance(desc.get("listeners"), dict):
-    problems.append(f"home.json could not be read: {home_json[:200]!r}")
-else:
-    listeners = desc["listeners"]
-    proxy_l = listeners.get("proxy") or {}
-    want_port = str(head["port"])
-    if not str(proxy_l.get("bind", "")).endswith(f":{want_port}"):
-        problems.append(f"home.json proxy listener binds {proxy_l.get('bind')!r}, not port {want_port}")
-    want_proxy_hosts = ["localhost", "127.0.0.1"] + ([head["host"]] if head["browser"] == "proxy" else [])
-    if proxy_l.get("hosts") != want_proxy_hosts:
-        problems.append(f"home.json proxy listener hosts are {proxy_l.get('hosts')!r}, not {want_proxy_hosts!r}")
-    home_l = listeners.get("home")
-    if head["browser"] in ("domain", "tailnet"):
-        want_home = {"socket": "/run/cyfr-edge/http.sock", "hosts": [head["host"]]}
-        if home_l != want_home:
-            problems.append(f"home.json home listener is {home_l!r}, not {want_home!r}")
-    elif home_l is not None:
-        problems.append(f"home.json has home listener {home_l!r} in {head['browser']}")
-    want_tunnel = "link" in (head.get("profiles") or [])
-    if bool(listeners.get("tunnel")) != want_tunnel:
-        problems.append(f"home.json tunnel listener presence is {bool(listeners.get('tunnel'))}, not {want_tunnel}")
-profiles = head.get("profiles")
-if not isinstance(profiles, list) or any(p not in PROXIES for p in profiles):
-    problems.append(f"the head's profiles {profiles!r} are not the proxies' the proof knows ({sorted(PROXIES)})")
-else:
-    services = " ".join(sorted(BASE_SERVICES + [PROXIES[p] for p in profiles]))
-    if running != services:
-        problems.append(f"the project runs '{running}', not '{services}'")
-if head.get("browser") == "tailnet" and state_id != "-":
-    if state_id != head.get("node_id"):
-        problems.append(f"the tailnet state holds the node {state_id or 'none'!r}, not the head's {head.get('node_id')!r}")
-    if len(state_name) < 2 or not state_name.endswith("."):
-        problems.append(f"the tailnet state's machine name {state_name!r} is no DNSName (a name with its trailing dot)")
-    else:
-        name = state_name[:-1]
-        if (head.get("host"), head.get("public_url")) != (name, f"https://{name}"):
-            problems.append(f"the head's host and public URL are {head.get('host')!r} and {head.get('public_url')!r}, not the tailnet state's {name!r} and 'https://{name}'")
-for p in problems:
-    print(p)
-sys.exit(1 if problems else 0)
-PY
-}
-
-# V2 Serve configuration: forwards `<name>:443` over HTTPS to
-# `unix:/run/cyfr-edge/http.sock` and nothing else.
-serve_config_holds_v2() {
-  python3 -I - "$@" <<'PY'
-import json, sys
-text, name = sys.argv[1:3]
-want = {"TCP": {"443": {"HTTPS": True}}, "Web": {f"{name}:443": {"Handlers": {"/": {"Proxy": "unix:/run/cyfr-edge/http.sock"}}}}}
-try:
-    got = json.loads(text)
-except ValueError:
-    sys.exit(print(f"Serve's configuration is not JSON: {text[:200]!r}") or 1)
-if got != want:
-    sys.exit(print(f"Serve's configuration is {json.dumps(got, sort_keys=True)}, not {json.dumps(want, sort_keys=True)}") or 1)
-PY
-}
-
-# V2 proxy publication check: cyfrd publishes `<port>/tcp` on 127.0.0.1:<port>
-# alone in none/tailnet/domain, and on both 127.0.0.1:<port> and `<publish>` in
-# proxy mode. `$1` browser, `$2` publish (empty unless proxy), `$3` cyfrd
-# `.NetworkSettings.Ports` JSON, `$4` CYFR_PORT, `$5` probe answer JSON, `$6`
-# probe address.
-v2_proxy_publication_holds() {
-  python3 -I - "$@" <<'PY'
-import json, sys
-browser, publish, ports_text, port, answer_text = sys.argv[1:6]
-where = sys.argv[6] if len(sys.argv) > 6 and sys.argv[6] else (publish or f"127.0.0.1:{port}")
+browser, publish, ports_text, port, answer_text, where = sys.argv[1:7]
 problems = []
 if browser not in ("none", "tailnet", "domain", "proxy"):
     sys.exit(print(f"{browser!r} is no browser address kind") or 1)
@@ -629,71 +433,6 @@ if browser == "proxy":
         problems.append(f"the proxy listener's publication {publish} answered {answer_text[:200]!r}, not an HTTP status")
 elif answer != {"refused": True}:
     problems.append(f"with {browser}, {where} answered {answer_text[:200]!r}: something is published where only proxy publishes")
-for p in problems:
-    print(p)
-sys.exit(1 if problems else 0)
-PY
-}
-
-# V2 cookie check on POST /api/v2/call/athanor.get (`standin fetch` JSON):
-# `$1` unsigned answer (401 unauthenticated JSON refusal), `$2` signed answer
-# (200 with the person's athanor id `$3`).
-v2_cookie_holds() {
-  python3 -I - "$@" <<'PY'
-import json, sys
-unsigned_text, signed_text, athanor_id = sys.argv[1:4]
-problems = []
-def parse(text, what):
-    try:
-        v = json.loads(text)
-    except ValueError:
-        problems.append(f"{what}: not JSON: {text[:200]!r}")
-        return None, None
-    if not isinstance(v.get("status"), int):
-        problems.append(f"{what}: no status: {text[:200]!r}")
-        return None, None
-    try:
-        body = json.loads(v.get("body") or "")
-    except ValueError:
-        body = v.get("body")
-    return v["status"], body
-st, body = parse(unsigned_text, "without the cookie")
-if st is not None:
-    if st != 401 or not isinstance(body, dict) or body.get("class") != "unauthenticated":
-        problems.append(f"without the cookie athanor.get answered {st} {body!r}, not 401 unauthenticated")
-st, body = parse(signed_text, "with the cookie")
-if st is not None:
-    got_ath = body.get("athanor", {}).get("athanor") if isinstance(body, dict) else None
-    if st != 200 or got_ath != athanor_id:
-        problems.append(f"with the cookie athanor.get answered {st} {body!r}, not 200 for {athanor_id}")
-for p in problems:
-    print(p)
-sys.exit(1 if problems else 0)
-PY
-}
-
-# V2 anonymous refusal check: plain (`$1`) and forged (`$2`) answers to
-# POST /api/v2/call/athanor.get (`standin fetch` JSON) are both 401 with an
-# unauthenticated GateRejection envelope (class, reason, message, stage; no card).
-v2_anonymous_refused() {
-  python3 -I - "$@" <<'PY'
-import json, sys
-plain, forged = sys.argv[1:3]
-problems = []
-for what, text in (("the plain", plain), ("the forged", forged)):
-    lines = [l for l in text.splitlines() if l.startswith("{")]
-    try:
-        v = json.loads(lines[-1])
-    except (IndexError, ValueError):
-        problems.append(f"{what} anonymous call got no JSON answer: {text[:200]!r}")
-        continue
-    st = v.get("status")
-    try:
-        body = json.loads(v.get("body") or "")
-    except ValueError:
-        body = None
-    if st != 401 or not isinstance(body, dict) or set(body) != {"class", "reason", "message", "stage"} or body.get("class") != "unauthenticated":
-        problems.append(f"{what} anonymous call answered {st} {body!r}, not 401 unauthenticated GateRejection")
 for p in problems:
     print(p)
 sys.exit(1 if problems else 0)

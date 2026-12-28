@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 """A tincture builds only from its lockfile, and its install scripts get no credential.
 
-Run against docker-compose.yml's locus-builds service, as the other builder
+Run against docker-compose.yml's locus service, as the other builder
 image suites are:
 
 - A tincture whose package.json ships without its package-lock.json is

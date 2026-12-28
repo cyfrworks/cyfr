@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// The share proof on V2, run on this machine by run-v2.sh, whose steps
+// The share proof, run on this machine by run.sh, whose steps
 // README.md says:
 //
-//   node proof-v2.mjs CELL ASKED
+//   node proof.mjs CELL ASKED
 //
 // ASKED is what the world outside was asked. The runs are those of the approval
-// proof (../approval-proof/runs-v2.mjs).
+// proof (../approval-proof/runs.mjs).
 
 import assert from "node:assert/strict";
 
-import { MODELS, Runner, facts, keysOf, refusedFor, world } from "../approval-proof/runs-v2.mjs";
+import { MODELS, Runner, facts, keysOf, refusedFor, world } from "../approval-proof/runs.mjs";
 import { Cell } from "../release-boot/fixture.mjs";
 
 const [folder, asked] = process.argv.slice(2);

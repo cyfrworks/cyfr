@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// The `devices` case of boot-v2.sh: ADMITS and REFUSES, who are signed in at the
+// The `devices` case of boot.sh: ADMITS and REFUSES, who are signed in at the
 // home of CELL by the two cookies on standard input and have no device there
 // yet, and the device the account of each lists.
 //
-//   node tests/release-boot/devices-v2.mjs CELL ADMITS REFUSES < COOKIES
+//   node tests/release-boot/devices.mjs CELL ADMITS REFUSES < COOKIES
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

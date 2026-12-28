@@ -8,7 +8,7 @@
 // over HTTPS and by its own name (`world.mjs`). The person's passkey is one
 // of the browser's own.
 //
-//   node scripts/v2/slice-proof/proof.mjs [--keep]
+//   node tests/slice-proof/proof.mjs [--keep]
 //
 // They set the home up by the link its operator was given; store a model's
 // key; ask their Aqua something and let the key be used; stop a turn before
@@ -31,9 +31,9 @@ import assert from "node:assert/strict";
 import { createHash, createPrivateKey, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
-import { inventory } from "../../../crates/teller/tests/custody-proof/scan.mjs";
-import { browser, click, says, until } from "../../../web/prism/test/browser.mjs";
-import { APP, FORM, say } from "../../../web/prism/test/person.mjs";
+import { inventory } from "../../crates/teller/tests/custody-proof/scan.mjs";
+import { browser, click, says, until } from "../../web/prism/test/browser.mjs";
+import { APP, FORM, say } from "../../web/prism/test/person.mjs";
 import { person } from "./acts.mjs";
 import { HOME, PARTS, USERS, heldIn, keeping, stack } from "./stack.mjs";
 
@@ -307,7 +307,7 @@ try {
   for (const [role, user] of Object.entries(USERS)) assert.deepEqual(users[role], [user, user, user, user], role);
 
   // ── 1. setting the home up ──────────────────────────────────
-  const { keys } = JSON.parse(await readFile(new URL("../../../tests/fixtures/directory_wire.json", import.meta.url), "utf8"));
+  const { keys } = JSON.parse(await readFile(new URL("../../contracts/vectors/directory_wire.json", import.meta.url), "utf8"));
   const passkey = keys["alice-passkey"];
   const point = Buffer.from(passkey.public, "base64url");
   const jwk = { kty: "EC", crv: "P-256", d: passkey.private, x: point.subarray(1, 33).toString("base64url"), y: point.subarray(33).toString("base64url") };

@@ -2,15 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The share proof on V2 (README.md): RELEASE_BOOT_STACK=v2 run.sh runs it.
+# The share proof (README.md).
 # A home of `cyfrd` with a Locus beside it, and https://api.openai.com outside,
-# which is this run's own (../approval-proof/world-v2.mjs). proof-v2.mjs has one
+# which is this run's own (../approval-proof/world.mjs). proof.mjs has one
 # person share a key of theirs with others, who run what uses it.
 set -euo pipefail
 
 PROOF=share
-# shellcheck source=../identity-proof/run-v2-lib.sh
-source "$(cd "$(dirname "$0")" && pwd)/../identity-proof/run-v2-lib.sh"
+# shellcheck source=../identity-proof/lib.sh
+source "$(cd "$(dirname "$0")" && pwd)/../identity-proof/lib.sh"
 
 release_build
 step "a world outside, and a home with a Locus beside it"

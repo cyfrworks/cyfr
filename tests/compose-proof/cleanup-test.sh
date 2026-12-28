@@ -5,7 +5,8 @@
 # The Compose proof's teardown (tests/compose-proof/cleanup.sh) against
 # stand-ins for docker and compose, with no Docker: a removal that keeps
 # failing fails a run whose cases passed, naming the project it leaves,
-# the run's Tailscale stand-in image among them; one that fails and then
+# the run's Tailscale stand-in image among them, with what Docker said put
+# through the run's redaction; one that fails and then
 # succeeds within its three attempts does not; the access engine's join
 # containers and its join network go too; a failed run keeps its own
 # status; a clean run removes its scratch directory and exits 0. The
@@ -44,14 +45,15 @@ teardown() {
     CALLS="$scratch/calls" WORK="$scratch/work" CLEANUP="$here/cleanup.sh" STATUS="$status" COMPOSE_PROOF_CLEANUP_PAUSE=0 \
     bash -c '
       set -euo pipefail
-      RUN=cyfr-compose-proof-test IMAGE=cyfr:compose-proof UPSTREAM=cyfr-compose-proof-test-upstream
+      RUN=cyfr-compose-proof-test CHOWN_IMAGE=debian:planted UPSTREAM=cyfr-compose-proof-test-upstream
       STANDIN_IMAGE=cyfr-tailscale-standin:cyfr-compose-proof-test
       # Each stand-in fails while fewer calls than its budget were made.
       stand_in() {
         local name="$1" budget="$2"
         echo "$name" >>"$CALLS"
-        [ "$(grep -c "^$name\$" "$CALLS")" -gt "$budget" ] || { echo "$name: refused" >&2; return 1; }
+        [ "$(grep -c "^$name\$" "$CALLS")" -gt "$budget" ] || { echo "$name: refused planted-secret" >&2; return 1; }
       }
+      redact_text() { sed "s/planted-secret/<redacted>/g"; }
       compose() { [ "$1" = logs ] && return 0; stand_in "compose $1" "$COMPOSE_FAILS"; }
       docker() {
         case "$1" in
@@ -61,6 +63,7 @@ teardown() {
             [ -z "$JOINS" ] || printf "join-one\njoin-two\n"
             ;;
           rm) stand_in "docker rm" "$DOCKER_FAILS" && echo "docker rm ${*: -1}" >>"$CALLS" ;;
+          run) stand_in "docker run" "$DOCKER_FAILS" && echo "docker run with ${*: -4:1}" >>"$CALLS" ;;
           *) stand_in "docker $1" "$DOCKER_FAILS" ;;
         esac
       }
@@ -88,10 +91,11 @@ calls() { grep -c "^$1\$" "$scratch/calls"; }
 
 teardown 0 99 0
 if [ "$code" -ne 0 ] && [ "$(calls 'compose down')" = 3 ] &&
-  grep -q 'docker compose down --volumes failed three times, leaving the project cyfr-compose-proof-test on this host: compose down: refused' "$scratch/err"; then
-  check "a down that keeps failing fails a passed run after three attempts, naming the project" ok
+  grep -q 'docker compose down --volumes failed three times, leaving the project cyfr-compose-proof-test on this host: compose down: refused <redacted>' "$scratch/err" &&
+  ! grep -q planted-secret "$scratch/err"; then
+  check "a down that keeps failing fails a passed run after three attempts, naming the project and no secret" ok
 else
-  check "a down that keeps failing fails a passed run after three attempts, naming the project" no
+  check "a down that keeps failing fails a passed run after three attempts, naming the project and no secret" no
 fi
 
 teardown 0 0 99
@@ -119,10 +123,11 @@ fi
 
 teardown 0 0 0
 if [ "$code" -eq 0 ] && [ "$(calls 'compose down')" = 1 ] && [ "$(calls 'docker rm')" = 1 ] &&
-  [ "$(calls 'docker run')" = 1 ] && [ "$(calls 'docker image')" = 1 ] && [ ! -e "$scratch/work" ]; then
-  check "a clean run tears down once, its stand-in image with it, and removes its scratch directory" ok
+  [ "$(calls 'docker run')" = 1 ] && [ "$(calls 'docker run with debian:planted')" = 1 ] &&
+  [ "$(calls 'docker image')" = 1 ] && [ ! -e "$scratch/work" ]; then
+  check "a clean run tears down once, its stand-in image with it, and removes its scratch directory, taken back by CHOWN_IMAGE" ok
 else
-  check "a clean run tears down once, its stand-in image with it, and removes its scratch directory" no
+  check "a clean run tears down once, its stand-in image with it, and removes its scratch directory, taken back by CHOWN_IMAGE" no
 fi
 
 teardown 0 0 0 99
@@ -150,7 +155,7 @@ sweep() {
   TMPDIR="$scratch/tmp" CALLS="$scratch/calls" TAGS="$scratch/tags" RUN_FAILS="${1:-}" CLEANUP="$here/cleanup.sh" \
     WORK="$scratch/tmp/cyfr-compose-proof-$$-4a4b4c4d" bash -c '
       set -euo pipefail
-      RUN=cyfr-compose-proof-test IMAGE=cyfr:compose-proof
+      RUN=cyfr-compose-proof-test CHOWN_IMAGE=debian:planted
       docker() {
         case "$1 $2" in
           "image ls") cat "$TAGS" ;;
@@ -231,32 +236,6 @@ if [ "$code" -eq 0 ] && [ -e "$scratch/work/kept" ]; then
   check "a kept scratch directory carries the mark the sweep leaves it for" ok
 else
   check "a kept scratch directory carries the mark the sweep leaves it for" no
-fi
-
-rm -rf "$scratch/work" "$scratch/calls" "$scratch/err"
-mkdir -p "$scratch/work"
-: >"$scratch/calls"
-CALLS="$scratch/calls" WORK="$scratch/work" CLEANUP="$here/cleanup.sh" COMPOSE_PROOF_CLEANUP_PAUSE=0 \
-  bash -c '
-    set -euo pipefail
-    RUN=cyfr-compose-proof-v2 IMAGE=cyfrd:scratch CHOWN_IMAGE=debian:trixie-slim UPSTREAM=""
-    STANDIN_IMAGE=""
-    compose() { return 0; }
-    docker() {
-      case "$1" in
-        run) echo "docker run $*" >>"$CALLS" ;;
-        *) return 0 ;;
-      esac
-    }
-    . "$CLEANUP"
-    trap cleanup EXIT
-    exit 0
-  ' >/dev/null 2>"$scratch/err"
-code=$?
-if [ "$code" -eq 0 ] && grep -q -- "--entrypoint chown debian:trixie-slim" "$scratch/calls" && ! grep -q "cyfrd:scratch" "$scratch/calls"; then
-  check "CHOWN_IMAGE overrides IMAGE when reclaiming a scratch directory" ok
-else
-  check "CHOWN_IMAGE overrides IMAGE when reclaiming a scratch directory" no
 fi
 
 echo "$cases cases, $failures failed"

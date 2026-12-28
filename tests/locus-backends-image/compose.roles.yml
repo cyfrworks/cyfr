@@ -6,9 +6,17 @@
 # with all three keys: this adds a loopback port on the guard for the
 # builds role's listener and one for the runtime's, which the guard
 # forwards into each role's space, beside the backends' port the backends
-# overlay publishes.
+# overlay publishes. The host API the runtime calls back is the proof's
+# control plane on this machine, and the guard is named none
+# (CYFR_GUARD_HOST_API is empty): CYFR does not run here, and the guard
+# refuses to start with an address there that is off the locus network.
 services:
+  locus:
+    environment:
+      - LOCUS_RUNTIME_HOST_API_URL=${LOCUS_RUNTIME_HOST_API_URL:?set LOCUS_RUNTIME_HOST_API_URL}
   locus-guard:
+    environment:
+      - CYFR_GUARD_HOST_API=
     ports:
       - "127.0.0.1::4100"
       - "127.0.0.1::4200"

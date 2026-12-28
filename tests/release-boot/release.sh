@@ -1,52 +1,85 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
+# shellcheck shell=bash
 #
-# The `cyfr` release as the release proofs start it, sourced by
-# tests/release-boot/boot.sh and the browser harness's scripts: built as
-# `Dockerfile` builds it (MIX_ENV=prod, `mix release cyfr`), started with
-# the deployment file the first run of `cyfr up` writes, built from this checkout's
-# apps/codex, and the test's own settings beside it, and nothing else of
-# the caller's, and stopped by its own `stop`.
+# A home as the release proofs start it, sourced by boot.sh, locus.sh and the
+# browser harness's scripts: `cyfrd` and `cyfr-teller` as they are released, each
+# under a user of its own, and stopped as they are where they are deployed.
 #
-# The sourcing script sets WORK (a scratch directory it owns) first. A cell
-# is where one server keeps its state: a storage root, a seed tree, a
-# deployment file (`.env`) and a database file. Every function that
-# starts, asks or stops a release names the cell it runs, and the listener
-# it answers on is the one its deployment file names.
+# The sourcing script sets WORK (a scratch directory it owns) first. A cell is
+# where one home keeps its state, and every function that starts, asks or stops
+# one names the cell it runs.
 #
-# A cell answers on the default listeners under the node name NODE, one at
-# a time, at its private address (CYFR_BROWSER=none). Its people's
-# accounts are at a directory of its own, which runs while its server does
-# (`cell_directory_start`). A cell given
-# a hostname of its own (`cell_hostname`) has a domain address of that name
-# (CYFR_BROWSER=domain), behind a TLS-terminating front that forwards to its
-# proxy listener, on listeners and under a node name of its own, so
-# several such cells run at once.
+# No program here has a way in for a proof. A cell is made before its programs
+# start, by `cyfr-fixture` (crates/cyfr-fixture), which is no part of a
+# release, or by nobody, and then its operator is given a setup link, as
+# anyone's is. Once they run, a proof uses `cyfrd admin` and the home's own
+# addresses, and signs in at them (fixture.mjs). The two never overlap: every
+# cell of a run is made, and seeded, before the first home of it is opened, and
+# cyfr-fixture is refused after that until all of them are stopped. The accounts
+# of a proof's people are no home's, and are made at any time
+# (tests/lib/accounts.mjs).
 #
-# Environment: RELEASE_BOOT_PORT and RELEASE_BOOT_HOST_API_PORT choose the
-# default listeners (picked free when unset), RELEASE_BOOT_READY_TIMEOUT the seconds
-# a boot has to answer readiness (180), and RELEASE_BOOT_SKIP_BUILD=1
-# reuses the release a previous run built from the same tree.
-# RELEASE_BOOT_STACK=v2 has every function below that builds, starts or asks a
-# release do so of `cyfrd` and `cyfr-teller` (release-v2.sh); unset, or v1, the
-# release is the `cyfr` one, and nothing of the other is read.
+# A cell is
+#   home/ teller/ run/ home.json   the home, as cyfr-fixture's `cell` makes it
+#   .env          the harness's own: the ports, the names and who is asked of
+#                 accounts
+#   setup         the setup link, for a home nobody was put in, until its use
+#   people.json   who the proof signed in, and by which cookie (fixture.mjs)
+#   boot.log      what both programs wrote, the home's status among it
+#   directory/    the account directory's stand-in (`cell_directory_start`)
+#   locus/        of a cell with a Locus: its settings, and `locus.log` beside
+#                 it what it wrote (`cell_locus`)
+#   outside/      of a cell that is told of a world outside: who is where, and
+#                 who vouches for them (`cell_outside`)
+#
+# The two programs are static, and run in containers of a pinned image with
+# nothing in it, on the host's network, with a read-only root and no right.
+# The home is this user, so that a proof can look at its folder. Its teller is
+# user TELLER_UID in this user's group, and its folder is that user's while
+# it runs and this one's once it has stopped. Neither container has the
+# other's folder.
+#
+# A home has a Locus beside it where its proof says so, and none otherwise: the
+# runtime role as this tree builds it for tests (scripts/locus-bins.sh), which
+# starts each runner itself and needs no right to, under a user of its own.
+#
+# Cells answer on the default port, one at a time. One given a hostname of its
+# own (`cell_hostname`) answers at it too, behind a front that ends TLS, on
+# ports of its own, so several such cells run at once.
+#
+# Environment: RELEASE_BOOT_PORT chooses the default port (picked free when
+# unset), RELEASE_BOOT_READY_TIMEOUT the seconds a home has to answer readiness
+# (180), and RELEASE_BOOT_SKIP_BUILD=1 reuses the release a previous run built
+# from the same tree. RELEASE_BOOT_IMAGE names an image that Dockerfile built,
+# whose programs, Prism and seed are then the ones that run, and nothing of them
+# is built here.
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "$ROOT/scripts/lib/run-names.sh"
 # The proofs' one redaction (`redact_log`), named from this checkout.
 REDACTION="$ROOT/tests/browser/lib.mjs"
 READY_TIMEOUT="${RELEASE_BOOT_READY_TIMEOUT:-180}"
-BUILD_PATH="$ROOT/_build/prod_release_boot"
-REL="$BUILD_PATH/rel/cyfr"
-# Every server running, in the order started: SERVER_PIDS[i] is the
-# background `start` of the cell SERVER_CELLS[i].
+BUILD_PATH="$ROOT/_build/release_boot"
+REL="$BUILD_PATH/rel"
+# What the proofs have beside the release, and no release has.
+FIXTURE="$BUILD_PATH/tools/cyfr-fixture"
+RUNS_IN="busybox:1.37-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d"
+TELLER_UID=10002
+# What a Locus runs in, whose runner is no static program: Dockerfile.locus's own.
+LOCUS_RUNS_IN="debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
+LOCUS_UID=10003
+# The runner and the role, as every Locus of the run has them.
+LOCUS_BINS="$BUILD_PATH/tools/locus"
+BOOT_RUN="${PROOF_RUN_PREFIX:-}cyfr-boot-$$"
+# How long each program has to end once it is told to: its own bound, and a
+# little more.
+STOP_SECONDS=40
+
+# Every home running, in the order started: SERVER_PIDS[i] is the background
+# job that follows the log of the cell SERVER_CELLS[i].
 SERVER_PIDS=()
 SERVER_CELLS=()
-
-# A node name of this run's own. The release's default is `cyfr`, which a
-# developer's release or another run may still hold on epmd — a clash that
-# says nothing about the release.
-NODE="cyfr-boot-$$"
 
 step() { printf '\n=== %s\n' "$*"; }
 
@@ -79,102 +112,116 @@ cell_pick_port() {
   CELL_PORTS+=("$candidate")
   printf -v "$target" '%s' "$candidate"
 }
-cell_reserve_ports "${RELEASE_BOOT_PORT:-}" "${RELEASE_BOOT_HOST_API_PORT:-}"
-cell_pick_port PORT "${RELEASE_BOOT_PORT:-}" || fail "could not pick the release listener port"
-cell_pick_port HOST_API_PORT "${RELEASE_BOOT_HOST_API_PORT:-}" || fail "could not pick the release host API port"
+cell_reserve_ports "${RELEASE_BOOT_PORT:-}"
+cell_pick_port PORT "${RELEASE_BOOT_PORT:-}" || fail "could not pick the home's listener port"
 
 # ---------------------------------------------------------------------------
 # The release
 # ---------------------------------------------------------------------------
 
-# Building the release runs `mix assets.deploy`, as the image's builder
-# stage does, so it leaves digested assets under apps/cyfr/priv/static/ —
-# build output of a prod build, not of these proofs.
+# The two programs, Prism and the seed in `$REL`, as the image has them under
+# /usr: bin/cyfrd, bin/cyfr-teller, share/cyfr/prism and share/cyfr/seed; and
+# cyfr-fixture outside of it. What building a seed entry leaves in the tree is in
+# neither (Dockerfile.dockerignore).
 #
 # A built release records the tree it was built from in
 # `$BUILD_PATH/release-source` (`release_source`), and a reuse
-# (RELEASE_BOOT_SKIP_BUILD=1) is refused unless the tree is still that
-# one: a proof never runs a release that is not the source it checks. The
-# tree is read before the build and again once it has finished, and the
-# release is recorded only when the two readings agree: an edit saved
-# mid-build may postdate the compile, so a release built around it names
-# no tree and is not kept for reuse. The build's own output (what
-# `mix assets.deploy` writes under apps/cyfr/priv/static, and _build) is
+# (RELEASE_BOOT_SKIP_BUILD=1) is refused unless the tree is still that one: a
+# proof never runs a release that is not the source it checks. The tree is read
+# before the build and again once it has finished, and the release is recorded
+# only when the two readings agree: an edit saved during the build may be newer
+# than what was compiled, so a release built around it names no tree and is not
+# kept for reuse. The build's own output (_build, target, web/prism/dist) is
 # ignored by git, so it changes neither reading.
 release_build() {
   local before after
-  if [ "${RELEASE_BOOT_SKIP_BUILD:-}" = "1" ] && [ -x "$REL/bin/cyfr" ]; then
+  if [ -n "${RELEASE_BOOT_IMAGE:-}" ]; then
+    step "taking the release out of $RELEASE_BOOT_IMAGE"
+    release_unpack "$RELEASE_BOOT_IMAGE"
+    fixture_build
+    return
+  fi
+  if [ "${RELEASE_BOOT_SKIP_BUILD:-}" = 1 ] && [ -x "$REL/bin/cyfrd" ] && [ -x "$FIXTURE" ]; then
     release_source_matches
     step "reusing the release at $REL"
-  else
-    step "building the cyfr release (MIX_ENV=prod, as Dockerfile builds it)"
-    rm -f "$BUILD_PATH/release-source"
-    before="$(release_source)" ||
-      fail "the checkout's tree could not be read before the release built"
-    release_assemble cyfr
-    after="$(release_source)" ||
-      fail "the checkout's tree could not be read after the release built"
-    [ "$before" = "$after" ] ||
-      fail "the tree changed while the release built, so the release is not recorded for reuse; build it again once the tree holds still"
-    release_source >"$BUILD_PATH/release-source.part" &&
-      mv "$BUILD_PATH/release-source.part" "$BUILD_PATH/release-source" ||
-      fail "the release's source could not be recorded"
+    return
   fi
+  step "building cyfrd, cyfr-teller and Prism, as Dockerfile builds them"
+  rm -f "$BUILD_PATH/release-source"
+  before="$(release_source)" || fail "the checkout's tree could not be read before the release built"
+  release_assemble
+  after="$(release_source)" || fail "the checkout's tree could not be read after the release built"
+  [ "$before" = "$after" ] ||
+    fail "the tree changed while the release built, so the release is not recorded for reuse; build it again once the tree holds still"
+  printf '%s\n' "$after" >"$BUILD_PATH/release-source" || fail "the release's source could not be recorded"
 }
 
-# Release `$1` of the root mix.exs, assembled into $BUILD_PATH/rel/$1 as
-# the image's builder stage assembles one: MIX_ENV=prod, the prod deps and
-# their prebuilt binaries, the compile, the digested assets, the release.
-# What an earlier build left at $BUILD_PATH/rel/$1 goes first: Mix keeps
-# each application under lib/ by its version and `--overwrite` removes
-# none, so a build folder restored from a cache made at another version
-# would leave that version's libraries in the release beside this one's.
+# The programs, cyfr-fixture and Prism, side by side. The fixture is a build of
+# its own, so that what it is made with turns nothing on in the programs.
 release_assemble() {
-  local name="$1"
-  rm -rf "$BUILD_PATH/rel/$name" || fail "the earlier $name release at $BUILD_PATH/rel/$name could not be removed"
-  (
-    cd "$ROOT" || exit 1
-    export MIX_ENV=prod MIX_BUILD_PATH="$BUILD_PATH"
-    mix deps.get --only prod &&
-      scripts/fetch-prebuilt-binaries.sh &&
-      mix compile &&
-      scripts/fetch-prebuilt-binaries.sh --tailwind &&
-      mix assets.deploy &&
-      mix release "$name" --overwrite
-  ) || fail "the $name release did not build"
-  [ -x "$BUILD_PATH/rel/$name/bin/$name" ] || fail "no release at $BUILD_PATH/rel/$name/bin/$name"
+  local triple target pid failed=""
+  local -a pids=()
+  triple="$(rustc -vV | sed -n 's/^host: //p')"
+  [ -n "$triple" ] || fail "there is no rustc to build the release with"
+  target="$(cd "$ROOT" && cargo metadata --locked --no-deps --format-version 1 |
+    python3 -I -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')" ||
+    fail "the workspace could not be read"
+  mkdir -p "$BUILD_PATH"
+  (cd "$ROOT" && RUSTFLAGS='-C target-feature=+crt-static' \
+    cargo build --locked --release --target "$triple" -p cyfrd -p teller --bins) &
+  pids+=("$!")
+  fixture_build &
+  pids+=("$!")
+  (cd "$ROOT/web/prism" &&
+    { [ node_modules/.package-lock.json -nt package-lock.json ] || npm ci --ignore-scripts --no-audit --no-fund; } &&
+    npm run build) &
+  pids+=("$!")
+  for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+  [ -z "$failed" ] || fail "the release did not build"
+  rm -rf "${REL:?}"
+  mkdir -p "$REL/bin" "$REL/share/cyfr/seed"
+  cp "$target/$triple/release/cyfrd" "$target/$triple/release/cyfr-teller" "$REL/bin/" &&
+    cp -R "$ROOT/web/prism/dist" "$REL/share/cyfr/prism" &&
+    tar --exclude=target --exclude=node_modules --exclude='*.tsbuildinfo' -C "$ROOT/seed" -cf - entries | tar -C "$REL/share/cyfr/seed" -xf - &&
+    cp -R "$ROOT/seed/aqua" "$REL/share/cyfr/seed/aqua" ||
+    fail "no release could be put at $REL"
+  chmod -R a+rX "$REL"
 }
 
-# The release at `$1` holds nothing of the hosting application
-# (apps/enterprise, the source-available zone), which the public image's
-# release must not carry: no `enterprise-*` library under lib/, and the word
-# `enterprise`, in any case, in no text file of its boot configuration
-# (releases/ and bin/: the .rel, the boot scripts, sys.config with the
-# config providers Mix stores, vm.args, env.sh, runtime.exs) and in no
-# path or text file of the core's digested assets
-# (lib/cyfr-*/priv/static). Mix writes the boot configuration from the
-# release's definition and the core's config alone, and the assets are
-# the core's, so the word there is the zone's; the one third-party text a
-# release holds that names it, the time zone data, lies elsewhere. Each
-# finding is named.
+fixture_build() {
+  local built
+  built="$(cd "$ROOT" && cargo build --locked -p cyfr-fixture --message-format json-render-diagnostics |
+    python3 -I -c '
+import json, sys
+for line in sys.stdin:
+    said = json.loads(line)
+    if said.get("executable") and said["target"]["name"] == "cyfr-fixture": print(said["executable"])')" &&
+    [ -x "$built" ] || fail "cyfr-fixture did not build"
+  mkdir -p "${FIXTURE%/*}"
+  cp "$built" "$FIXTURE" || fail "cyfr-fixture could not be put at $FIXTURE"
+}
+
+# The release the image `$1` holds, in `$REL`: the very bytes that would be
+# deployed. The link service, which the image has too and no cell starts, stays
+# in it. No reuse is made of it, so the tree it is from is not recorded.
+release_unpack() (
+  image="$1" held="" program=""
+  rm -rf "${REL:?}" "${BUILD_PATH:?}/release-source"
+  mkdir -p "$REL/bin" "$REL/share"
+  trap '[ -z "$held" ] || docker rm --force "$held" >/dev/null 2>&1' EXIT
+  held="$(docker create "$image" 2>/dev/null)" || fail "there is no image $image"
+  for program in cyfrd cyfr-teller; do
+    docker cp "$held:/usr/local/bin/$program" "$REL/bin/" >/dev/null || fail "$image holds no $program"
+  done
+  docker cp "$held:/usr/share/cyfr" "$REL/share/cyfr" >/dev/null || fail "$image holds no home's release"
+  chmod -R a+rX "$REL"
+)
+
+# The release at `$1` holds nothing of the hosting daemon, and nothing that is
+# for proofs: test_seams.py holds it to the files it is made of, and each
+# program to having no test double in it.
 release_zone_free() {
-  local rel="$1" static found
-  local -a statics=()
-  [ -d "$rel/releases" ] && [ -d "$rel/bin" ] || fail "no release at $rel: it has no releases/ or bin/"
-  statics=("$rel"/lib/cyfr-*/priv/static)
-  [ "${#statics[@]}" -eq 1 ] && [ -d "${statics[0]}" ] ||
-    fail "the release at $rel holds no one lib/cyfr-*/priv/static, the core's assets"
-  static="${statics[0]}"
-  # grep answers 1 for no match, which is the clean release's answer, and
-  # 2 for a file it could not read.
-  found="$(
-    set -o pipefail
-    find "$rel/lib" -mindepth 1 -maxdepth 1 -iname 'enterprise-*' | sed 's/^/a library: /' &&
-      { grep -rIli enterprise "$rel/releases" "$rel/bin" || [ $? -eq 1 ]; } | sed 's/^/the boot configuration: /' &&
-      find "$static" -iname '*enterprise*' | sed 's/^/an asset path: /' &&
-      { grep -rIli enterprise "$static" || [ $? -eq 1 ]; } | sed 's/^/an asset: /'
-  )" || fail "the release at $rel could not be read"
-  [ -z "$found" ] || fail "the release at $rel holds the hosting application's: $(printf '%s\n' "$found" | sort -u | paste -sd ';' - | sed 's/;/; /g')"
+  python3 -I "$ROOT/tests/release-boot/test_seams.py" "$1" || fail "the release at $1 holds what no release has"
 }
 
 # The tree the checkout holds, as two lines: `head=` the commit HEAD
@@ -236,60 +283,7 @@ release_source_matches() {
 # Cells
 # ---------------------------------------------------------------------------
 
-# The `cyfr` command line every cell's deployment file comes from, built
-# from this checkout's apps/codex once per run (`cell_cli_build`).
-CELL_CLI=""
-
-cell_cli_build() {
-  [ -z "$CELL_CLI" ] || return 0
-  mkdir -p "$WORK/cli"
-  # -mod=readonly: the build reads go.mod and go.sum as they are and never
-  # rewrites them.
-  (cd "$ROOT/apps/codex" && go build -mod=readonly -o "$WORK/cli/cyfr" .) ||
-    fail "the cyfr command line did not build from apps/codex"
-  CELL_CLI="$WORK/cli/cyfr"
-}
-
-# Run the command line on a folder of its own for cell `$1` (CYFR_FOLDER),
-# holding the checkout's .env.example, which a released `cyfr up` lays
-# down and a development build downloads no copy of, and, once the cell
-# has a deployment file, that file and the checkout's docker-compose.yml:
-# a first run in a folder with no compose file writes the files and keys
-# and starts nothing, as a cell needs. `$2...` are its arguments. HOME is the cell's own and the environment is nothing of the
-# caller's but PATH and how Docker is reached, which the access engine
-# asks for the project's containers. The folder's name is the run's own,
-# so the compose project the engine derives from it is one no other stack
-# on this host has. The command line's output is `$cell/cli.log`
-# (appended); the deployment file it leaves becomes the cell's.
-cell_cli() {
-  local cell="$1" dir log="$1/cli.log" status=0
-  shift
-  cell_cli_build
-  dir="$WORK/cyfr-cell-$(basename "$cell")-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
-  mkdir -p "$dir" "$cell/home"
-  cp "$ROOT/.env.example" "$dir/.env.example"
-  if [ -f "$cell/.env" ]; then
-    cp "$ROOT/docker-compose.yml" "$dir/docker-compose.yml"
-    cp "$cell/.env" "$dir/.env"
-  fi
-  printf '\n$ cyfr %s\n' "$*" >>"$log"
-  (
-    env -i CYFR_FOLDER="$dir" HOME="$cell/home" PATH="$PATH" LANG="${LANG:-en_US.UTF-8}" TERM=dumb \
-      DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}" \
-      ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
-      "$CELL_CLI" "$@" </dev/null
-  ) >>"$log" 2>&1 || status=$?
-  if [ "$status" -ne 0 ]; then
-    echo "----- the command line's output for CYFR $cell -----" >&2
-    redact_log "$dir" <"$log" >&2 || echo "(the output could not be redacted, so it is not printed)" >&2
-    fail "cyfr $1 exited $status for CYFR $cell"
-  fi
-  [ -f "$dir/.env" ] || fail "cyfr $1 left no deployment file for CYFR $cell"
-  cp "$dir/.env" "$cell/.env"
-  rm -rf "$dir"
-}
-
-# Set NAME `$2` to `$3` in cell `$1`'s deployment file: its first
+# Set NAME `$2` to `$3` in cell `$1`'s .env: its first
 # assignment rewritten in place and any later one removed, or the line
 # added at the end, every other line kept as it was. The file is written
 # over, not replaced, so it keeps its mode.
@@ -300,69 +294,104 @@ cell_set() {
     { print }
     END { if (!done) print line }
   ' "$1/.env" >"$1/.env.part" && cat "$1/.env.part" >"$1/.env" && rm -f "$1/.env.part" ||
-    fail "CYFR $1's deployment file could not be written"
+    fail "CYFR $1's .env could not be written"
 }
 
-# The value cell `$1`'s deployment file assigns NAME `$2`, its last
-# assignment.
+# The value cell `$1`'s .env assigns NAME `$2`, its last assignment.
 cell_value() {
   NAME="$2" awk 'index($0, ENVIRON["NAME"] "=") == 1 { value = substr($0, length(ENVIRON["NAME"]) + 2) } END { print value }' "$1/.env"
 }
 
-# A new cell at `$1`: an empty storage root, a copy of the repository's
-# seed tree, and the deployment file the first run,
-# `cyfr up --no-interactive --no-pull`, writes: the stack's keys minted for this cell alone, the builds key among
-# them, the empty CORS allowlist, the client ids .env.example ships, and
-# the browser address `none` with every setting it implies. Beside it the
-# backends' URL as docker-compose.yml's cyfr service sets it, read from
-# that file, whose host builds are run at, as every compose boot has it,
-# and the cell's own settings, each the first run writes none of: the listener
-# ports, the host API on loopback, the runtime's service id, the
-# operators, and the pinned validator, and the cell's own directory
-# (`cell_directory_start`), which is its registry too, its address a
-# private egress target as an operator names one, and no OCI registry.
-# The link that the first run turns on is turned off: a cell is a release on this
-# host, with no link service beside it and no folder for the tunnel
-# listener's socket, which the image makes (/run/cyfr-link).
-cell_new() {
-  local cell="$1" directory_port targets backends_url
-  "$ROOT/scripts/wasm-tools.sh" install "$ROOT/_tools" >/dev/null ||
-    fail "the pinned wasm-tools could not be installed"
-  mkdir -p "$cell/data" "$cell/home"
-  cp -R "$ROOT/seed" "$cell/seed"
-  rm -f "$cell/.env"
+# The port cell `$1`'s loopback listener answers on.
+cell_port() { cell_value "$1" CYFR_PORT; }
 
-  cell_cli "$cell" up --no-interactive --no-pull
-  backends_url="$(sed -n 's|^ *- CYFR_LOCUS_BACKENDS_URL=${CYFR_LOCUS_BACKENDS_URL:-\([^}]*\)}$|\1|p' "$ROOT/docker-compose.yml")"
-  [ -n "$backends_url" ] || fail "docker-compose.yml's cyfr service sets no default CYFR_LOCUS_BACKENDS_URL"
-  cell_set "$cell" CYFR_LOCUS_BACKENDS_URL "$backends_url"
-  cell_set "$cell" CYFR_PORT "$PORT"
-  cell_set "$cell" CYFR_HOST_API_BIND 127.0.0.1
-  cell_set "$cell" CYFR_HOST_API_PORT "$HOST_API_PORT"
-  cell_set "$cell" LOCUS_RUNTIME_SERVICE_ID wrk_locus
-  cell_set "$cell" CYFR_LINK off
-  # The pinned validator, which the release checks as it starts; outside
-  # its image it is the checkout's own (scripts/wasm-tools.sh).
-  cell_set "$cell" CYFR_WASM_TOOLS "$ROOT/_tools/wasm-tools"
+# The port cell `$1`'s proxy listener answers on, which a cell with a hostname
+# of its own has (`cell_hostname`).
+cell_proxy_port() {
+  local port
+  port="$(cell_value "$1" CYFR_PROXY_PORT)"
+  [ -n "$port" ] || fail "CYFR $1 has no proxy listener: give it a hostname first (cell_hostname)"
+  printf '%s\n' "$port"
+}
+
+# The cells whose homes are open, or being opened, by their folders.
+declare -gA OPEN_CELLS=()
+
+# Asks cyfr-fixture for `$1` with the JSON on standard input: its one line.
+fixture_asked() {
+  [ "${#OPEN_CELLS[@]}" -eq 0 ] || fail "cyfr-fixture runs before a home is opened and never beside one: make and seed every cell first"
+  "$FIXTURE" "$1" || fail "cyfr-fixture $1 was refused"
+}
+
+# A JSON object of the pairs `$@`: NAME=value for text, NAME:=json for anything
+# else.
+json_of() {
+  python3 -I -c '
+import json, sys
+made = {}
+for pair in sys.argv[1:]:
+    name, value = pair.split("=", 1)
+    made[name.removesuffix(":")] = json.loads(value) if name.endswith(":") else value
+print(json.dumps(made))' "$@"
+}
+
+# A new cell at `$1`, whose home answers at http://localhost on the default
+# port and asks a directory of its own of accounts, which runs while the cell
+# does. Nobody is in it, and nothing has its file yet.
+cell_new() {
+  local cell="$1" directory_port
+  mkdir -p "$cell"
   cell_pick_port directory_port || fail "could not pick CYFR $cell's directory port"
   mkdir -p "$cell/directory"
   printf 'http://%s:%s\n' "$CELL_DIRECTORY_ADDRESS" "$directory_port" >"$cell/directory/url"
-  cell_set "$cell" CYFR_DIRECTORY_URL "http://$CELL_DIRECTORY_ADDRESS:$directory_port"
-  cell_set "$cell" CYFR_REGISTRY_URL "$CELL_DIRECTORY_ADDRESS:$directory_port"
-  cell_set "$cell" CYFR_OCI_REGISTRY_URL 127.0.0.1:9
-  targets="$(cell_value "$cell" CYFR_PRIVATE_EGRESS_TARGETS)"
-  cell_set "$cell" CYFR_PRIVATE_EGRESS_TARGETS "${targets:+$targets,}$CELL_DIRECTORY_ADDRESS"
+  (umask 077 && : >"$cell/.env")
+  cell_set "$cell" CYFR_PORT "$PORT"
+  cell_set "$cell" CYFR_BROWSER none
+  cell_set "$cell" CYFR_DIRECTORY_URL "$(cat "$cell/directory/url")"
+  cell_set "$cell" CYFR_STAND_IN_URL "$(cat "$cell/directory/url")"
+  json_of cell="$cell" directory="$(cat "$cell/directory/url")" description:="$(cell_description "$cell")" |
+    fixture_asked cell >/dev/null
+}
+
+# What the harness says of cell `$1`'s home, from its .env: where it listens,
+# what it serves and that its status goes to its log.
+cell_description() {
+  local cell="$1" port proxy host
+  port="$(cell_port "$cell")" proxy="$(cell_value "$cell" CYFR_PROXY_PORT)" host="$(cell_value "$cell" CYFR_HOST)"
+  python3 -I -c '
+import json, sys
+release, port, proxy, host = sys.argv[1:]
+listeners = {"loopback": {"bind": f"127.0.0.1:{port}", "hosts": ["localhost", "127.0.0.1"]}}
+said = {"listeners": listeners, "prism": f"{release}/share/cyfr/prism", "seed": f"{release}/share/cyfr/seed", "status_fd": 5}
+if host:
+    listeners["proxy"] = {"bind": f"127.0.0.1:{proxy}", "hosts": [host]}
+    said["trusted_proxies"] = ["127.0.0.1"]
+print(json.dumps(said))' "$REL" "$port" "$proxy" "$host"
+}
+
+# Changes cell `$1`'s description by the members of the JSON object `$2`, as
+# the operator of a home edits it: null takes one away.
+cell_describe() {
+  python3 -I - "$1/home.json" "$2" <<'PY' || fail "CYFR $1's description could not be written"
+import json, os, sys
+path, more = sys.argv[1], json.loads(sys.argv[2])
+said = json.load(open(path))
+for name, value in more.items():
+    if value is None: said.pop(name, None)
+    else: said[name] = value
+with os.fdopen(os.open(path + ".part", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400), "w") as file:
+    json.dump(said, file)
+os.replace(path + ".part", path)
+PY
 }
 
 # A cell's directory: the cyfr.run stand-in
 # (tests/registry-stand-in/standin.py) on CELL_DIRECTORY_ADDRESS, at the
 # port cell_new picked, its state, ready file and log in `$cell/directory/`.
-# Its people's accounts are published there and named in its registry
-# (tests/release-boot/fixture.exs), so a public cell reads them again past
-# the freshness bound as it reads any account and learns their names as it
-# learns any, and nothing reaches cyfr.run. It starts with the cell's server
-# (`server_start`) while the deployment file still names it, a proof being
-# free to name another directory, and stops with it (`server_halt`).
+# Its people's accounts are published there (`cell_accounts`), so nothing
+# reaches cyfr.run. It starts with the cell's home (`server_start`) while
+# the cell asks it, a proof being free to name another directory
+# (`cell_directory`), and stops with it (`server_halt`).
 CELL_DIRECTORY_ADDRESS=127.78.0.2
 
 # Start cell `$1`'s directory, if the cell reads it. One that ends, or does
@@ -408,277 +437,401 @@ cell_directory_stop() {
   rm -f "$cell/directory/pid"
 }
 
-# Cell `$1` has a domain address at the hostname `$2`, as `cyfr access
-# browser domain --domain` makes one: what the command line writes for the
-# name is its browser address, its host and its public URL, and nothing here
-# writes those itself. A cell at that domain already has one; any other cell
-# is switched with `cyfr access browser`, which keeps every other line of its
-# deployment file, its keys among them.
-# The cell then answers on three listener ports picked free, or given by
-# `$3`, `$4` and `$5`: its loopback listener, host API and proxy listener,
-# where the front that terminates TLS forwards (tests/browser/lib.mjs).
-# Its node name is its own
-# (`$cell/node`), so it runs beside the other cells of the run.
+# Cell `$1` answers at https://`$2` too, through a front that ends TLS and
+# forwards to its proxy listener, on listeners of its own, picked free.
 cell_hostname() {
-  local cell="$1" host="$2" port host_api_port proxy_port value
+  local cell="$1" host="$2" port proxy_port
   [[ "$host" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] ||
     fail "not a lowercase dotted hostname: '$host'"
-  cell_reserve_ports "${3:-}" "${4:-}" "${5:-}"
-  cell_pick_port port "${3:-}" || fail "could not pick CYFR $cell's listener port"
-  cell_pick_port host_api_port "${4:-}" || fail "could not pick CYFR $cell's host API port"
-  cell_pick_port proxy_port "${5:-}" || fail "could not pick CYFR $cell's proxy listener port"
-  for value in "$port" "$host_api_port" "$proxy_port"; do
-    [[ "$value" =~ ^[0-9]+$ ]] && [ "$value" -ge 1024 ] && [ "$value" -le 65535 ] ||
-      fail "CYFR $cell needs listener ports from 1024 to 65535, not '$value'"
-  done
-  if [ "$(cell_value "$cell" CYFR_BROWSER)" != domain ] || [ "$(cell_value "$cell" CYFR_HOST)" != "$host" ]; then
-    cell_cli "$cell" access browser domain --domain "$host" --yes
-  fi
+  cell_pick_port port || fail "could not pick CYFR $cell's listener port"
+  cell_pick_port proxy_port || fail "could not pick CYFR $cell's proxy listener port"
   cell_set "$cell" CYFR_PORT "$port"
-  cell_set "$cell" CYFR_HOST_API_PORT "$host_api_port"
   cell_set "$cell" CYFR_PROXY_PORT "$proxy_port"
-  [ "$(cell_value "$cell" CYFR_BROWSER)" = domain ] && [ "$(cell_value "$cell" CYFR_HOST)" = "$host" ] ||
-    fail "CYFR $cell has no domain address at $host"
-  printf 'cyfr-%s-%s\n' "${host//./-}" "$$" >"$cell/node"
+  cell_set "$cell" CYFR_BROWSER domain
+  cell_set "$cell" CYFR_HOST "$host"
+  cell_describe "$cell" "$(cell_description "$cell")"
 }
 
-# The port cell `$1`'s loopback listener answers on: the one its
-# deployment file names.
-cell_port() {
-  sed -n 's/^CYFR_PORT=//p' "$1/.env" | tail -1
+# Cell `$1` asks the account directory at `$2` instead of one of its own: one
+# that the run started, which it writes accounts to at `$3` and the home finds
+# at the address `$4`. `$5` is a file with the authority that vouches for it.
+cell_directory() {
+  local cell="$1" url="$2" stand_in="$3" address="$4" root="$5"
+  rm -rf "${cell:?}/directory"
+  cell_set "$cell" CYFR_DIRECTORY_URL "$url"
+  cell_set "$cell" CYFR_STAND_IN_URL "$stand_in"
+  cell_set "$cell" CYFR_DIRECTORY_ADDRESS "$address"
+  cell_describe "$cell" "$(python3 -I -c '
+import json, sys
+print(json.dumps({"directory": sys.argv[1], "directory_roots": [open(sys.argv[2]).read()]}))' "$url" "$root")"
 }
 
-# The port cell `$1`'s proxy listener answers on, which a cell with a domain
-# address has (`cell_hostname`): the one its deployment file names.
-cell_proxy_port() {
-  local port
-  port="$(sed -n 's/^CYFR_PROXY_PORT=//p' "$1/.env" | tail -1)"
-  [ -n "$port" ] || fail "CYFR $1 names no proxy listener port: give it a domain address first (cell_hostname)"
-  printf '%s\n' "$port"
+# Cell `$1`, whose home is not open, finds the world outside where the run has
+# it: each of `$3...`, NAME=ADDRESS, is at that address for its home, its teller
+# and its Locus alike, and whatever serves there is vouched for by the authority
+# in the file `$2`. The addresses are of a network of this machine's own and none
+# of loopback's, which no run and no credential reaches whoever lists it.
+cell_outside() {
+  local cell="$1" root="$2"
+  shift 2
+  mkdir -p "$cell/outside"
+  cp "$root" "$cell/outside/authority.pem"
+  chmod 0644 "$cell/outside/authority.pem"
+  printf '%s\n' "${@/=/:}" >"$cell/outside/hosts"
+  python3 -I - "$cell" "$@" <<'PY' || fail "CYFR $cell was not told of the world outside"
+import json, os, sys
+cell, *there = sys.argv[1:]
+policy = {"private_hosts": [one.split("=")[0] for one in there], "certificate_roots": [open(f"{cell}/outside/authority.pem").read()]}
+with open(f"{cell}/teller/policy.json", "w") as file: json.dump(policy, file)
+PY
+  cell_describe "$cell" "$(python3 -I -c 'import json, sys; print(json.dumps({"private_hosts": [one.split("=")[0] for one in sys.argv[1:]]}))' "$@")"
 }
 
-# The node name cell `$1`'s server runs under: its own when it has a
-# hostname (`cell_hostname`), NODE otherwise.
-cell_node() {
-  if [ -f "$1/node" ]; then cat "$1/node"; else printf '%s\n' "$NODE"; fi
+# Gives cell `$1`, whose home is not open, a Locus of its own, which starts and
+# stops with it. The two find each other on this machine's loopback, at ports
+# picked here, and hold one secret, drawn here: the home has it, and Locus the
+# key of its role, which is made of it.
+cell_locus() {
+  local cell="$1" worker host_api told
+  locus_build
+  cell_pick_port worker || fail "could not pick the port of CYFR $cell's Locus"
+  cell_pick_port host_api || fail "could not pick CYFR $cell's host API port"
+  mkdir -p -m 700 "$cell/locus"
+  told="$(python3 -I - "$cell/locus/env" "$worker" "$host_api" <<'PY'
+import hashlib, hmac, json, os, secrets, sys
+env, worker, host_api = sys.argv[1:]
+service, secret = "wrk_proof", secrets.token_bytes(32)
+key = hmac.new(secret, f"cyfr-locus/v1/runtime\n{service}".encode(), hashlib.sha256).hexdigest()
+settings = {
+    "LOCUS_RUNTIME_SERVICE_ID": service, "LOCUS_RUNTIME_KEY": key, "LOCUS_RUNTIME_HOST_API_URL": f"http://127.0.0.1:{host_api}",
+    "LOCUS_RUNTIME_BIND": "127.0.0.1", "LOCUS_RUNTIME_PORT": worker, "LOCUS_LOG_LEVEL": "warning", "LOCUS_LOG_FORMAT": "json", "TMPDIR": "/tmp",
+}
+with os.fdopen(os.open(env, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as file:
+    file.writelines(f"{name}={value}\n" for name, value in settings.items())
+print(json.dumps({"locus": {"worker": f"http://127.0.0.1:{worker}", "service": service, "host_api": f"http://127.0.0.1:{host_api}", "host_bind": f"127.0.0.1:{host_api}", "secret": secret.hex()}}))
+PY
+)" || fail "CYFR $cell was given no Locus"
+  LOG_SECRETS+=("$(field "$told" locus secret)" "$(sed -n 's/^LOCUS_RUNTIME_KEY=//p' "$cell/locus/env")")
+  cell_describe "$cell" "$told"
 }
 
-# Each NAME=value cell `$1`'s deployment file assigns, one a line, as a
-# dotenv reader takes them: blank and comment lines skipped, a value in
-# single quotes taken literally, one in double quotes taken without them,
-# and any other value as written. A line it cannot take as the release's
-# reader would (a double-quoted value holding an escape or `$`, an
-# unquoted one holding ` #`, a quote left open, or no NAME=) fails, naming
-# it: the cell would otherwise boot on another value than its file says.
-cell_assignments() {
-  awk -v file="$1/.env" '
-    function refuse(why) { printf "%s:%d: %s\n", file, NR, why > "/dev/stderr"; exit 1 }
-    /^[[:space:]]*(#|$)/ { next }
-    {
-      line = $0
-      sub(/^export[[:space:]]+/, "", line)
-      if (line !~ /^[A-Za-z_][A-Za-z0-9_]*=/) refuse("not a NAME=value line")
-      at = index(line, "=")
-      name = substr(line, 1, at - 1)
-      value = substr(line, at + 1)
-      first = substr(value, 1, 1)
-      if (first == sprintf("%c", 39) || first == "\"") {
-        if (length(value) < 2 || substr(value, length(value), 1) != first) refuse("a quoted value is left open")
-        value = substr(value, 2, length(value) - 2)
-        if (index(value, first)) refuse("a quoted value holds its own quote")
-        if (first == "\"" && value ~ /[\\$]/) refuse("a double-quoted value holds an escape or $")
-      } else if (value ~ /[[:space:]]#/) {
-        refuse("an unquoted value holds an inline comment")
-      }
-      print name "=" value
+# The runner and the role as this tree has them, built where they are not.
+locus_build() {
+  local pair
+  pair="$("$ROOT/scripts/locus-bins.sh" build)" || fail "Locus's runner and role did not build"
+  # Every user may read and run them, whatever this one's umask is: Locus is
+  # another user than this one.
+  install -d -m 0755 "$LOCUS_BINS" &&
+    install -m 0755 "$(sed -n 1p <<<"$pair")" "$LOCUS_BINS/runner" &&
+    install -m 0755 "$(sed -n 2p <<<"$pair")" "$LOCUS_BINS/role" || fail "Locus's runner and role could not be put at $LOCUS_BINS"
+}
+
+# The run's one directory for cells that share one, once `directory_shared`
+# declared it: the folder of its stand-in, whose `serves` file is how it is
+# started.
+SHARED_DIRECTORY=""
+
+# Declares the directory https://`$1`, whose certificate and key are `$2` and
+# `$3`: the stand-in serves this tree's account pages, at a port of 127.0.0.1
+# for whoever is behind a front, and over TLS at one of CELL_DIRECTORY_ADDRESS
+# for the homes, which read it themselves. It runs from the first cell that
+# asks it is started until every server is stopped, and keeps what was written
+# to it between.
+directory_shared() {
+  local host="$1" cert="$2" key="$3" port tls_port
+  [ -z "$SHARED_DIRECTORY" ] || fail "the run has a directory for its cells already"
+  SHARED_DIRECTORY="$WORK/directory-$host"
+  mkdir -p "$SHARED_DIRECTORY"
+  cell_pick_port port || fail "could not pick the directory's port"
+  cell_pick_port tls_port || fail "could not pick the directory's TLS port"
+  DIRECTORY_URL="https://$host:$tls_port" DIRECTORY_PORT="$port"
+  printf '%s\n' --port "$port" --origin "$DIRECTORY_URL" --pages "$ROOT/web/account/dist" \
+    --also-tls "$CELL_DIRECTORY_ADDRESS:$tls_port" "$cert" "$key" >"$SHARED_DIRECTORY/serves"
+}
+
+directory_shared_start() {
+  local dir="$SHARED_DIRECTORY" closes=$((SECONDS + 30)) pid
+  local -a serves
+  [ -n "$dir" ] || fail "the run declared no directory for its cells"
+  [ ! -f "$dir/pid" ] || return 0
+  mapfile -t serves <"$dir/serves"
+  rm -f "$dir/ready"
+  python3 -I "$ROOT/tests/registry-stand-in/standin.py" --address 127.0.0.1 "${serves[@]}" \
+    --state "$dir/state.json" --ready-file "$dir/ready" </dev/null >>"$dir/log" 2>&1 &
+  pid=$!
+  printf '%s\n' "$pid" >"$dir/pid"
+  until [ -s "$dir/ready" ]; do
+    kill -0 "$pid" 2>/dev/null && [ "$SECONDS" -lt "$closes" ] || {
+      tail -n 20 "$dir/log" >&2 || true
+      directory_shared_stop
+      fail "the directory of the run's cells did not serve"
     }
-  ' "$1/.env" || fail "CYFR $1's deployment file holds a line the proofs cannot read as the release does"
-}
-
-# Run a command with the cell's environment and nothing else of the
-# caller's that could steer the release (a CYFR_* left over from a shell):
-# its deployment file, its paths, its database file when the cell keeps it
-# apart (`$cell/db`), its keyring file when it
-# keeps one apart (`$cell/keyring.json`, exported as CYFR_CRYPTO_KEYRING),
-# and `$@`'s leading NAME=value words after that. From the cell, so a crash
-# dump or anything else the release writes beside itself lands there, and
-# with crash dumps off, so a boot that raises dies at once instead of
-# spending its ready window writing one (`ERL_CRASH_DUMP_SECONDS=0`, as the
-# workflows set for every Elixir job).
-cell_env() {
-  local cell="$1"
-  shift
-
-  local -a assignments=()
-  cell_assignments "$cell" >"$cell/.env.assignments.$BASHPID"
-  mapfile -t assignments <"$cell/.env.assignments.$BASHPID"
-  rm -f "$cell/.env.assignments.$BASHPID"
-  [ "${#assignments[@]}" -gt 0 ] || fail "CYFR $cell's deployment file assigns nothing"
-
-  assignments+=(
-    "CYFR_DATA_PATH=$cell/data"
-    "CYFR_SEED_PATH=$cell/seed"
-  )
-  if [ -d "$cell/db" ]; then
-    assignments+=("CYFR_DATABASE_PATH=$cell/db/cyfr.db")
-  fi
-  if [ -f "$cell/keyring.json" ]; then
-    assignments+=("CYFR_CRYPTO_KEYRING=$(cat "$cell/keyring.json")")
-  fi
-
-  while [ $# -gt 0 ] && [[ "$1" == [A-Z]*=* ]]; do
-    assignments+=("$1")
-    shift
+    sleep 0.1
   done
-
-  local node
-  node="$(cell_node "$cell")"
-  (
-    cd "$cell" || exit 1
-    env -i \
-      HOME="$cell/home" PATH="$PATH" LANG="${LANG:-en_US.UTF-8}" TERM="${TERM:-dumb}" \
-      ERL_CRASH_DUMP_SECONDS=0 \
-      RELEASE_NODE="$node" \
-      "${assignments[@]}" \
-      "$@"
-  )
 }
 
-# The release's own command (`bin/cyfr ...`) in the cell's environment,
-# after any leading NAME=value words, which override it.
-cell_cyfr() {
-  local cell="$1"
-  shift
-  local -a overrides=()
-  while [ $# -gt 0 ] && [[ "$1" == [A-Z]*=* ]]; do
-    overrides+=("$1")
-    shift
+# Stops it, and answers once it has ended: its state is in the scratch folder.
+directory_shared_stop() {
+  local pid _
+  [ -n "$SHARED_DIRECTORY" ] && [ -f "$SHARED_DIRECTORY/pid" ] || return 0
+  pid="$(cat "$SHARED_DIRECTORY/pid")"
+  kill "$pid" 2>/dev/null || true
+  for _ in $(seq 1 50); do
+    # One that ended is a zombie until whoever started it waits for it.
+    case "$(ps -o stat= -p "$pid" 2>/dev/null)" in '' | Z*) break ;; esac
+    sleep 0.1
   done
-  cell_env "$cell" ${overrides[@]+"${overrides[@]}"} "$REL/bin/cyfr" "$@"
+  kill -9 "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  rm -f "$SHARED_DIRECTORY/pid"
 }
 
-# Values a log of this run must not show beside the ones its cells hold,
-# such as a session token a proof was given; a sourcing script appends to
-# it.
+# The directory cell `$1` asks, its own or the run's.
+directory_start() {
+  if [ -n "$(cell_value "$1" CYFR_DIRECTORY_ADDRESS)" ]; then directory_shared_start; else cell_directory_start "$1"; fi
+}
+
+# The file of the accounts at cell `$1`'s directory, with their keys: every
+# cell that asks one directory has the same people.
+cell_accounts_file() {
+  local url
+  url="$(cell_value "$1" CYFR_DIRECTORY_URL)"
+  mkdir -p -m 700 "$WORK/accounts"
+  printf '%s/accounts/%s.json' "$WORK" "$(printf '%s' "$url" | sha256sum | cut -c1-16)"
+}
+
+# The accounts `$3...` at cell `$1`'s directory, made where there are none, and
+# written to the directory at `$2`, which runs, unless that is empty.
+cell_accounts() {
+  local cell="$1" stand_in="$2"
+  shift 2
+  json_of file="$(cell_accounts_file "$cell")" directory="$(cell_value "$cell" CYFR_DIRECTORY_URL)" \
+    ${stand_in:+stand_in="$stand_in"} names:="$(python3 -I -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "$@")" |
+    node "$ROOT/tests/lib/accounts.mjs" || fail "the accounts of CYFR $cell were not made"
+}
+
+# Puts in cell `$1`'s home, which nobody has opened yet, what the JSON object
+# `$2` says (cyfr-fixture's `seed`, without the cell and the accounts), and
+# prints who and what that is. Every name in it is an account's, made here.
+cell_seed() {
+  local cell="$1" seeds="$2" names
+  mapfile -t names < <(python3 -I -c '
+import json, sys
+seeds = json.loads(sys.argv[1])
+print("\n".join([seeds["administrator"], *seeds.get("people", []), *seeds.get("allowed", [])]))' "$seeds")
+  cell_accounts "$cell" "" "${names[@]}" >/dev/null
+  printf '%s\n' "${names[@]}" >>"$cell/accounts-to-write"
+  python3 -I -c '
+import json, sys
+print(json.dumps({**json.loads(sys.argv[1]), "cell": sys.argv[2], "accounts": sys.argv[3]}))' \
+    "$seeds" "$cell" "$(cell_accounts_file "$cell")" | fixture_asked seed
+}
+
+# Values a log of this run must not show, such as a session a proof was
+# given or a Locus's secret; a sourcing script appends to it.
 LOG_SECRETS=()
 
-# Standard input on standard output with nothing cell `$1` or the run
-# holds secret, through the proofs' one redaction (REDACTION's `redact`):
-# it is given every value of the cell's deployment file whose
-# name says key, secret, root, password, token or URL, the password such a
-# URL carries, the cell's keyring and each of its keys, and LOG_SECRETS,
-# and it masks a bearer credential and the values its rules name. The
-# values travel in the environment, never on a command line. A log that
-# cannot be redacted is not printed: the function fails instead.
+# Standard input on standard output with nothing the run holds secret,
+# through the proofs' one redaction (REDACTION's `redact`): it is given
+# LOG_SECRETS, and the setup link of cell `$1` while it is not used, and it
+# masks a bearer credential and the values its rules name. The values travel
+# in the environment, never on a command line. A log that cannot be redacted
+# is not printed: the function fails instead.
 redact_log() {
-  local cell="$1"
-  REDACT_CELL="$cell" REDACT_LIB="$REDACTION" \
-    REDACT_SECRETS="$(printf '%s\n' ${LOG_SECRETS[@]+"${LOG_SECRETS[@]}"})" \
+  local link=""
+  [ ! -f "$1/setup" ] || link="$(cat "$1/setup")"
+  REDACT_LIB="$REDACTION" REDACT_SECRETS="$(printf '%s\n' "${link##*#}" ${LOG_SECRETS[@]+"${LOG_SECRETS[@]}"})" \
     node --input-type=module -e '
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 const { redact } = await import(pathToFileURL(process.env.REDACT_LIB).href);
-const read = (name) => { try { return readFileSync(join(process.env.REDACT_CELL, name), "utf8"); } catch { return ""; } };
-const secrets = process.env.REDACT_SECRETS.split("\n");
-for (const line of read(".env").split("\n")) {
-  const at = line.indexOf("=");
-  if (at < 0 || !/KEY|SECRET|ROOT|PASSWORD|TOKEN|URL/.test(line.slice(0, at))) continue;
-  // As written, and without the quotes cyfr up puts around a value
-  // such as the keyring'"'"'s JSON.
-  const raw = line.slice(at + 1);
-  const value = /^(["'"'"']).*\1$/s.test(raw) ? raw.slice(1, -1) : raw;
-  secrets.push(raw, value);
-  try {
-    const { password } = new URL(value);
-    if (password) secrets.push(password, decodeURIComponent(password));
-  } catch {}
-  // A keyring'"'"'s keys, each of which a process may print alone.
-  try { secrets.push(...Object.values(JSON.parse(value).keys ?? {})); } catch {}
-}
-const keyring = read("keyring.json").trim();
-if (keyring) {
-  secrets.push(keyring);
-  try { secrets.push(...Object.values(JSON.parse(keyring).keys ?? {})); } catch {}
-}
 // Longest first, so a value that holds another goes whole.
-const known = [...new Set(secrets)].filter((s) => typeof s === "string" && s.length >= 4).sort((a, b) => b.length - a.length);
+const known = [...new Set(process.env.REDACT_SECRETS.split("\n"))].filter((s) => s.length >= 4).sort((a, b) => b.length - a.length);
 process.stdout.write(redact(readFileSync(0, "utf8"), known));
 '
 }
 
 # ---------------------------------------------------------------------------
-# A server
+# The two programs
 # ---------------------------------------------------------------------------
 
-# Start the release on the cell in the background and wait for it to answer
-# /api/health/ready on the cell's own listener, the readiness check the
-# image's HEALTHCHECK runs; the log is `$cell/boot.log` (appended). A boot
-# that raises, exits or never answers fails here, naming the cell, with its
-# whole log redacted (`redact_log`), and leaves no server behind. The window is READY_TIMEOUT
-# seconds of wall clock: each probe is bounded (READY_PROBE_SECONDS), and
-# none starts once the window has closed, so a listener that accepts and
-# never answers costs the window and one probe at most.
-READY_PROBE_SECONDS=5
-server_start() {
-  local cell="$1" port
-  port="$(cell_port "$cell")"
-  [ -n "$port" ] || fail "CYFR $cell names no CYFR_PORT"
-
-  # A server left from another run would answer the readiness check below
-  # while this boot failed on its ports, and pass for it.
-  if curl -fsS -m 2 -o /dev/null "http://127.0.0.1:$port/api/health" 2>/dev/null; then
-    fail "something already answers on 127.0.0.1:$port — stop it before this proof"
-  fi
-
-  cell_directory_start "$cell"
-  local log="$cell/boot.log"
-  local mark
-  mark="$( [ -f "$log" ] && wc -l <"$log" || echo 0)"
-  cell_cyfr "$cell" start >>"$log" 2>&1 &
-  SERVER_PIDS+=("$!")
-  SERVER_CELLS+=("$cell")
-
-  local ready="" died="" closes=$((SECONDS + READY_TIMEOUT))
-  while [ "$SECONDS" -lt "$closes" ]; do
-    if curl -fsS -m "$READY_PROBE_SECONDS" -o "$cell/ready.json" "http://127.0.0.1:$port/api/health/ready" 2>/dev/null; then
-      ready=yes
-      break
-    fi
-    # A boot that raised says so in its log and never answers. `kill -0` on
-    # the background job cannot tell: a child that has exited stays a zombie
-    # until it is waited for, and `start` runs the VM below a wrapper of its
-    # own, so a raise would otherwise cost the whole ready window and be
-    # reported as a boot that was merely slow.
-    if tail -n "+$((mark + 1))" "$log" | grep -q "Kernel pid terminated\|Application cyfr exited\|application_start_failure"; then
-      died=yes
-      break
-    fi
-    [ "$SECONDS" -lt "$closes" ] && sleep 1
-  done
-
-  if [ "$ready" != yes ]; then
-    echo "----- boot log of CYFR $cell -----" >&2
-    tail -n "+$((mark + 1))" "$log" | redact_log "$cell" >&2 ||
-      echo "(the boot log could not be redacted, so it is not printed)" >&2
-    if [ -n "$died" ]; then
-      echo "::error::the server in $cell exited while booting, without answering /api/health/ready on 127.0.0.1:$port" >&2
-    else
-      echo "::error::the server in $cell did not answer /api/health/ready on 127.0.0.1:$port within ${READY_TIMEOUT}s" >&2
-    fi
-    # A boot that is still going when the window closes is stopped too, so
-    # no VM outlives the run that gave up on it.
-    server_stop "$cell"
-    exit 1
-  fi
+cell_container() {
+  printf '%s-%s-%s' "$BOOT_RUN" "$(printf '%s' "$1" | sha256sum | cut -c1-8)" "$2"
 }
 
-# Stop the server of cell `$1`, or, with no cell, every server running, the
-# last started first. `bin/cyfr start` runs the BEAM as a CHILD of the shell
-# it starts, so signalling that shell leaves a listening server behind.
-# Stopping is the release's own stop; whatever survives it is signalled by
-# the cell's node name. Each listener is gone before the next boot asks its
-# port; a server whose listener outlives its stop fails the run, named.
+# What every container of cell `$1` runs with, for the user `$2`, in RUNS_WITH.
+runs_as() {
+  RUNS_WITH=(--network host --user "$2" --read-only --cap-drop ALL --security-opt no-new-privileges
+    --ulimit core=1:1 --log-opt max-size=20m
+    ${HEAVY_CHECK_CPUS:+--cpuset-cpus "$HEAVY_CHECK_CPUS"} --volume "$REL:$REL:ro")
+  local address
+  address="$(cell_value "$1" CYFR_DIRECTORY_ADDRESS)"
+  [ -z "$address" ] || RUNS_WITH+=(--add-host "$(cell_value "$1" CYFR_DIRECTORY_URL | sed -E 's|^https?://([^:/]+).*|\1|'):$address")
+  [ ! -f "$1/outside/hosts" ] || while IFS= read -r address; do RUNS_WITH+=(--add-host "$address"); done <"$1/outside/hosts"
+}
+
+# The folders of cell `$1`'s home, which its teller has none of. A cell whose
+# home is on a filesystem of its own names the volume in `home-volume`.
+home_folders() {
+  local cell="$1" home="$1/home"
+  [ ! -f "$cell/home-volume" ] || home="$(cat "$cell/home-volume")"
+  RUNS_WITH+=(--volume "$home:$cell/home" --volume "$cell/run:$cell/run" --volume "$cell/home.json:$cell/home.json:ro")
+}
+
+# Gives cell `$1`'s teller's folder to the user `$2`, which only root can.
+teller_folder_to() {
+  docker run --rm --network none --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
+    --volume "$1/teller:/teller" "$RUNS_IN" chown -R "$2" /teller >/dev/null ||
+    fail "the teller's folder of CYFR $1 could not be given to $2"
+}
+
+# `cyfrd admin $2...` of cell `$1`, as its operator runs it: beside the home
+# that is open, or by its folder when none is. Its exit is the command's.
+cell_admin() {
+  local cell="$1"
+  local -a RUNS_WITH=()
+  shift
+  runs_as "$cell" "$(id -u):$(id -g)"
+  home_folders "$cell"
+  docker run --rm "${RUNS_WITH[@]}" "$RUNS_IN" "$REL/bin/cyfrd" admin "$@" --description "$cell/home.json"
+}
+
+# The home's program itself in cell `$1`, in the foreground, until it ends:
+# for one that is to refuse. `$2...` are its arguments.
+cell_cyfr() {
+  local cell="$1"
+  local -a RUNS_WITH=()
+  shift
+  runs_as "$cell" "$(id -u):$(id -g)"
+  home_folders "$cell"
+  timeout -k 10 "${BOOT_DEADLINE:-60}" docker run --rm --name "$(cell_container "$cell" once)" "${RUNS_WITH[@]}" "$RUNS_IN" \
+    sh -c 'exec "$@" 5>&1' sh "$REL/bin/cyfrd" "$@"
+}
+
+# Starts cell `$1`'s teller. It ends by itself once it was idle, and is started
+# again, as wherever it is deployed.
+cell_teller_start() {
+  local cell="$1"
+  local -a RUNS_WITH=()
+  teller_folder_to "$cell" "$TELLER_UID:$(id -g)"
+  runs_as "$cell" "$TELLER_UID:$(id -g)"
+  docker run --detach --name "$(cell_container "$cell" teller)" --restart unless-stopped --memory 128m --memory-swap 128m \
+    "${RUNS_WITH[@]}" --volume "$cell/teller:$cell/teller" --volume "$cell/run:$cell/run" "$RUNS_IN" \
+    "$REL/bin/cyfr-teller" --dir "$cell/teller" --socket "$cell/run/teller.sock" --home-uid "$(id -u)" >/dev/null ||
+    fail "the teller of CYFR $cell did not start"
+}
+
+# Starts the Locus of cell `$1`, where it has one, and waits until it takes runs.
+# Its standard input is its keeper's, and stays open.
+cell_locus_start() {
+  local cell="$1" container closes=$((SECONDS + 30))
+  local -a RUNS_WITH=() trusts=()
+  [ -d "$cell/locus" ] || return 0
+  container="$(cell_container "$cell" locus)"
+  runs_as "$cell" "$LOCUS_UID:$LOCUS_UID"
+  [ ! -d "$cell/outside" ] || trusts=(--volume "$cell/outside/authority.pem:/authority.pem:ro" --env SSL_CERT_FILE=/authority.pem)
+  docker run --detach --interactive --name "$container" --env-file "$cell/locus/env" ${trusts[@]+"${trusts[@]}"} \
+    "${RUNS_WITH[@]}" --tmpfs /tmp:mode=1777 --volume "$LOCUS_BINS:/locus:ro" "$LOCUS_RUNS_IN" \
+    /locus/role role runtime --runner /locus/runner >/dev/null || fail "the Locus of CYFR $cell did not start"
+  until docker logs "$container" 2>&1 | grep -qF 'runtime ready'; do
+    if [ "$(docker inspect --format '{{.State.Running}}' "$container" 2>/dev/null)" != true ] || [ "$SECONDS" -ge "$closes" ]; then
+      docker logs "$container" 2>&1 | tail -n 20 | redact_log "$cell" >&2 || true
+      fail "the Locus of CYFR $cell takes no runs"
+    fi
+    sleep 0.1
+  done
+}
+
+cell_locus_stop() {
+  local container
+  [ -d "$1/locus" ] || return 0
+  container="$(cell_container "$1" locus)"
+  docker stop "$container" >/dev/null 2>&1 || true
+  docker logs "$container" >>"$1/locus.log" 2>&1 || true
+  docker rm --force "$container" >/dev/null 2>&1 || true
+}
+
+# Counts cell `$1` among the servers of the run, before anything of it is
+# started: whatever ends the run from here on stops what there is of it by then
+# (`server_halt`). Nothing follows its log yet.
+cell_opens() {
+  OPEN_CELLS[$1]=1
+  SERVER_CELLS+=("$1")
+  SERVER_PIDS+=("")
+}
+
+# Starts the directory cell `$1` asks, with the accounts it was seeded with.
+cell_accounts_start() {
+  local cell="$1"
+  local -a names
+  directory_start "$cell"
+  [ -s "$cell/accounts-to-write" ] || return 0
+  mapfile -t names <"$cell/accounts-to-write"
+  cell_accounts "$cell" "$(cell_value "$cell" CYFR_STAND_IN_URL)" "${names[@]}" >/dev/null
+  rm "$cell/accounts-to-write"
+}
+
+# How long one probe of a home's readiness takes at most.
+READY_PROBE_SECONDS=5
+
+# Starts the home of cell `$1`, its teller, the directory it asks and its Locus,
+# where it has one, and waits until it answers readiness on its own loopback
+# listener. One that nobody was put in is given a setup link first, which
+# `$cell/setup` keeps. What ends before it answers, or never does, fails the run
+# with its log.
+server_start() {
+  local cell="$1" port container
+  local -a RUNS_WITH=()
+  port="$(cell_port "$cell")"
+  [ -n "$port" ] || fail "CYFR $cell names no CYFR_PORT"
+  ! curl -fsS -m 2 -o /dev/null "http://127.0.0.1:$port/api/health" 2>/dev/null ||
+    fail "something already answers on 127.0.0.1:$port — stop it before this proof"
+  cell_opens "$cell"
+  cell_accounts_start "$cell"
+  if [ ! -e "$cell/home/home.db" ] && [ ! -e "$cell/home-volume" ]; then
+    (umask 077 && cell_admin "$cell" setup-link >"$cell/setup") || fail "CYFR $cell gave its operator no setup link"
+  fi
+  cell_teller_start "$cell"
+  cell_locus_start "$cell"
+  runs_as "$cell" "$(id -u):$(id -g)"
+  home_folders "$cell"
+  container="$(cell_container "$cell" cyfrd)"
+  docker run --detach --name "$container" --stop-timeout "$STOP_SECONDS" "${RUNS_WITH[@]}" "$RUNS_IN" \
+    sh -c 'exec "$@" 5>&1' sh "$REL/bin/cyfrd" serve --description "$cell/home.json" >/dev/null ||
+    fail "the home of CYFR $cell did not start"
+  docker logs --follow "$container" >>"$cell/boot.log" 2>&1 &
+  SERVER_PIDS[-1]="$!"
+
+  local closes=$((SECONDS + READY_TIMEOUT))
+  until curl -fsS -m "$READY_PROBE_SECONDS" -o "$cell/ready.json" "http://127.0.0.1:$port/api/health/ready" 2>/dev/null; do
+    if [ "$(docker inspect --format '{{.State.Running}}' "$container" 2>/dev/null)" != true ] || [ "$SECONDS" -ge "$closes" ]; then
+      echo "----- boot log of CYFR $cell -----" >&2
+      docker logs "$container" 2>&1 | redact_log "$cell" >&2 || echo "(the boot log could not be redacted, so it is not printed)" >&2
+      docker logs "$(cell_container "$cell" teller)" 2>&1 | redact_log "$cell" >&2 || true
+      echo "::error::the home in $cell did not answer /api/health/ready on 127.0.0.1:$port" >&2
+      server_stop "$cell"
+      exit 1
+    fi
+    sleep 0.1
+  done
+}
+
+# Starts the home of cell `$1` for one that is to refuse: with its teller and
+# its directory there, in the foreground, until it ends, and stops them again.
+# It answers what the home ended with, and what it said is the output.
+cell_refused() {
+  local cell="$1" status=0
+  cell_opens "$cell"
+  cell_accounts_start "$cell"
+  cell_teller_start "$cell"
+  cell_cyfr "$cell" serve --description "$cell/home.json" || status=$?
+  server_stop "$cell"
+  return "$status"
+}
+
+# Stop the home of cell `$1`, or, with no cell, every home running, the last
+# started first. Each listener is gone before the next start asks its port; a
+# home whose listener outlives its stop fails the run, named.
 server_stop() {
   local only="${1:-}" i outlived=""
   local -a pids=() cells=()
@@ -687,95 +840,75 @@ server_stop() {
       pids=("${SERVER_PIDS[i]}" ${pids[@]+"${pids[@]}"})
       cells=("${SERVER_CELLS[i]}" ${cells[@]+"${cells[@]}"})
     elif ! server_halt "${SERVER_PIDS[i]}" "${SERVER_CELLS[i]}"; then
-      outlived="${outlived:+$outlived, }CYFR ${SERVER_CELLS[i]} on 127.0.0.1:$(cell_port "${SERVER_CELLS[i]}")"
+      outlived="${outlived:+$outlived, }${SERVER_CELLS[i]} on 127.0.0.1:$(cell_port "${SERVER_CELLS[i]}")"
     fi
   done
   SERVER_PIDS=(${pids[@]+"${pids[@]}"})
   SERVER_CELLS=(${cells[@]+"${cells[@]}"})
-  [ -z "$outlived" ] || fail "the server of $outlived outlived its stop"
+  [ -z "$outlived" ] || fail "the home in $outlived outlived its stop"
 }
 
-# Stop the server `start`ed as the background job `$1` on cell `$2`, then
-# the cell's directory, and answer whether the server's listener is gone.
+# Stops all there is of the home of cell `$2`, whether or not all of it was
+# started: its program, whose log the background job `$1` follows if there is
+# one, its Locus, its teller and its directory, and with the last home of the run
+# the directory they share. Answers whether its listener is gone. What the home
+# ended with is in `$cell/exit`: 0 for one that closed.
 server_halt() {
-  local pid="$1" cell="$2" node port
-  node="$(cell_node "$cell")"
-  port="$(cell_port "$cell")"
-  cell_cyfr "$cell" stop >/dev/null 2>&1 || true
-  # A VM that refused the stop, or was still booting and could not take
-  # it, would hold the job forever; it gets its window, then the signal.
-  # A job that has exited is a zombie until it is waited for.
-  for _ in $(seq 1 30); do
-    case "$(ps -o stat= -p "$pid" 2>/dev/null)" in '' | Z*) break ;; esac
-    sleep 1
-  done
-  # The node name ends there: another cell's name may begin with this one.
-  pkill -f "sname $node( |\$)" 2>/dev/null || true
-  wait "$pid" 2>/dev/null || true
-  local gone=1
-  for _ in $(seq 1 30); do
-    if ! curl -fsS -m 1 -o /dev/null "http://127.0.0.1:$port/api/health" 2>/dev/null; then
-      gone=0
-      break
-    fi
-    sleep 1
-  done
+  local pid="$1" cell="$2" container
+  container="$(cell_container "$cell" cyfrd)"
+  docker stop "$container" >/dev/null 2>&1 || true
+  docker inspect --format '{{.State.ExitCode}}' "$container" >"$cell/exit" 2>/dev/null || echo none >"$cell/exit"
+  [ -z "$pid" ] || wait "$pid" 2>/dev/null || true
+  docker rm --force "$container" "$(cell_container "$cell" once)" >/dev/null 2>&1 || true
+  cell_locus_stop "$cell"
+  cell_teller_stop "$cell"
   cell_directory_stop "$cell"
-  return "$gone"
+  unset "OPEN_CELLS[$cell]"
+  [ "${#OPEN_CELLS[@]}" -gt 0 ] || directory_shared_stop
+  ! curl -fsS -m 1 -o /dev/null "http://127.0.0.1:$(cell_port "$cell")/api/health" 2>/dev/null
 }
 
-# Evaluate the fixture file `$2` inside cell `$1`'s running server, as
-# `bin/cyfr rpc`: `$4...` are its arguments, each passed as an Elixir
-# string with `\`, `"` and `#` escaped, so no argument is interpolated, and
-# the answer is the value of its last line that begins `$3=`. A fixture
-# that raises prints no such line and answers nothing; its caller decides
+cell_teller_stop() {
+  local container
+  container="$(cell_container "$1" teller)"
+  docker stop "$container" >/dev/null 2>&1 || true
+  docker logs "$container" >>"$1/boot.log" 2>&1 || true
+  docker rm --force "$container" >/dev/null 2>&1 || true
+  # Whoever removes the cell is this user.
+  (teller_folder_to "$1" "$(id -u):$(id -g)") || true
+}
+
+# ---------------------------------------------------------------------------
+# What a proof does at a home
+# ---------------------------------------------------------------------------
+
+# The release proofs' fixture (fixture.mjs) on cell `$1`, run on this machine,
+# which reaches the home as a person's browser does and as nobody else. `$2...`
+# are its arguments, and the answer is the JSON of its last line that begins
+# `FIXTURE=`: one that fails prints no such line, and its caller decides
 # whether that fails the run.
-cell_fixture() {
-  local cell="$1" file="$2" prefix="$3"
-  shift 3
-  local args="" arg
-  for arg in "$@"; do
-    args="$args\"$(printf '%s' "$arg" | sed 's/[\\"#]/\\&/g')\","
-  done
-  cell_cyfr "$cell" rpc \
-    "{answer, _} = Code.eval_file(\"$file\"); IO.puts(answer.([${args%,}]))" |
-    sed -n "s/^$prefix=//p" | tail -1
-}
-
-# The release-boot fixture (tests/release-boot/fixture.exs) on cell `$1`:
-# `$2...` are its arguments, and its one JSON line is the answer.
 server_fixture() {
   local cell="$1"
   shift
-  cell_fixture "$cell" "$ROOT/tests/release-boot/fixture.exs" FIXTURE "$@"
+  CELL_ACCOUNTS="$(cell_accounts_file "$cell")" \
+    node "$ROOT/tests/release-boot/fixture.mjs" "$cell" "$@" | sed -n 's/^FIXTURE=//p' | tail -1
 }
 
-# What a release fixture that raised printed on its standard error, the
-# file `$1`, with no value of it: the exception's kind, each frame's file
-# and line, or the reason the call itself failed. A raised term's values,
-# a match's right-hand side or a call's arguments, may hold a token or a
-# key, so none is printed.
-fixture_raised() {
-  python3 -I - "$1" <<'PY'
-import re, sys
-try:
-    with open(sys.argv[1], errors="replace") as f:
-        lines = f.read().splitlines()
-except OSError:
-    lines = []
-said = []
-for line in lines:
-    kind = re.match(r"\s*\*\* \(([\w.]+)\)", line)
-    frame = re.match(r"\s*(?:\((\S+) [^)]*\) )?([\w./-]+\.(?:exs?|erl):\d+):", line)
-    rpc = re.search(r"RPC failed with reason :(\w+)", line)
-    if kind:
-        said.append(f"** ({kind.group(1)})")
-    elif frame:
-        said.append(frame.group(2) + (f" ({frame.group(1)})" if frame.group(1) else ""))
-    elif rpc:
-        said.append(f"the call failed: {rpc.group(1)}")
-print("; ".join(said[:12]) if said else f"nothing it printed names an exception ({len(lines)} lines)")
-PY
+# What the JSON `$1` is made of, for a failure to say: its members, numbers and
+# truths, why something was refused, and of every other text how long it is. A
+# session, a token and what somebody stored are texts, so an answer of a home's
+# is printed no other way.
+outline() {
+  python3 -I -c '
+import json, sys
+SAID = {"class", "reason", "stage", "state"}
+def of(value, name=None):
+    if isinstance(value, dict): return {key: of(held, key) for key, held in value.items()}
+    if isinstance(value, list): return [of(held) for held in value[:4]] + ["..."] * (len(value) > 4)
+    if isinstance(value, str) and name not in SAID: return f"<{len(value)} characters>"
+    return value
+try: print(json.dumps(of(json.loads(sys.argv[1]))))
+except ValueError: print(f"<{len(sys.argv[1])} characters that are no JSON>")' "$1"
 }
 
 # The value at the path `$2...` of the JSON document `$1`, each step a key,
@@ -791,10 +924,3 @@ for step in sys.argv[1:]:
 plain = isinstance(value, (str, int, float)) and not isinstance(value, bool)
 print(value if plain else json.dumps(value))' "${@:2}"
 }
-
-case "${RELEASE_BOOT_STACK:-v1}" in
-  v1) ;;
-  # shellcheck source=release-v2.sh
-  v2) source "$ROOT/tests/release-boot/release-v2.sh" ;;
-  *) fail "RELEASE_BOOT_STACK is v1 or v2, not '$RELEASE_BOOT_STACK'" ;;
-esac

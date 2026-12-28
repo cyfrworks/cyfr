@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The update proof of V2 (run.sh is the `cyfr` release's): a CYFR set up from
-# an older release, as a person sets one up, is updated by `cyfr update` to a
-# release of this tree, and has what its person had.
+# The update proof: a CYFR set up from an older release, as a person sets one
+# up, is updated by `cyfr update` to a release of this tree, and has what its
+# person had.
 #
-#   RELEASE_BOOT_STACK=v2 tests/update-proof/run.sh [--image IMAGE] [--locus IMAGE]
+#   tests/update-proof/run.sh [--image IMAGE] [--locus IMAGE]
 #
-# The old side is what choose-v2.sh chooses: the newest published release of
-# this stack whose schema is this tree's, or else the pinned base. Its first
+# The old side is what choose.sh chooses: the newest published release whose
+# schema is this tree's, or else the pinned base. Its first
 # line names it and why. Either is built here, from a worktree of its commit,
 # by that commit's own files, which its own tree-layout.sh says the places of:
 # its image by its Dockerfile, its Locus by its Dockerfile.locus
@@ -37,7 +37,7 @@
 # which containers reach.
 #
 # `cyfr up` then starts it and tells its setup link. A person sets the home up
-# by it, and has (person-v2.mjs): their session, a note, a file, a message in a
+# by it, and has (person.mjs): their session, a note, a file, a message in a
 # thread, what their Aqua remembers of it, a credential, a run of a reagent and
 # the file that wrote, a reagent of theirs, built, and a program with a kept
 # folder and a file in it. Then `cyfr update`, whose report is followed as a
@@ -55,7 +55,7 @@
 #     allowed for good before it and asks nothing; their reagent is built at
 #     its next version; and the program finds its file in its folder, each
 #     whose it was;
-#   - the update's snapshot is whole (lib-v2.sh snapshot_whole), with the keys
+#   - the update's snapshot is whole (lib.sh snapshot_whole), with the keys
 #     the home had, which it has still.
 #
 # Everything is the run's own and named by it: the project, by its folder
@@ -64,9 +64,8 @@
 # teardown, but for the Locus image under scripts/image.sh's own name and what
 # was pulled, which are every worktree's. A run that was killed is removed by the next one's start.
 #
-# What this cannot show is what run.sh cannot: the step that replaces the
-# program itself, the check of a signature, and an AppArmor profile this
-# machine has not loaded.
+# What this cannot show: the step that replaces the program itself, the check of
+# a signature, and an AppArmor profile this machine has not loaded.
 #
 # It needs Docker on the containerd image store, the AppArmor profile loaded
 # (scripts/ci/apparmor-profile.sh), git with the whole history, gh (the
@@ -77,7 +76,6 @@
 # prerequisite or with its network taken meanwhile, 130 and 143 on INT and TERM.
 set -euo pipefail
 
-export RELEASE_BOOT_STACK=v2
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 # shellcheck source=scripts/lib/run-names.sh
@@ -86,8 +84,8 @@ ROOT=$(cd "$HERE/../.." && pwd)
 . "$HERE/choose.sh"
 # shellcheck source=tests/lib/candidate-release.sh
 . "$ROOT/tests/lib/candidate-release.sh"
-# shellcheck source=tests/update-proof/lib-v2.sh
-. "$HERE/lib-v2.sh"
+# shellcheck source=tests/update-proof/lib.sh
+. "$HERE/lib.sh"
 
 usage="usage: $0 [--image IMAGE] [--locus IMAGE]"
 GIVEN_IMAGE="" GIVEN_LOCUS=""
@@ -104,7 +102,7 @@ done
 for name in $(compgen -e); do
   case "$name" in COMPOSE_*) unset "$name" ;; esac
 done
-RUN="${PROOF_RUN_PREFIX:-$(run_names_prefix "$ROOT")}update-proof-v2-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+RUN="${PROOF_RUN_PREFIX:-$(run_names_prefix "$ROOT")}update-proof-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 TMP_ROOT="$(run_names_root)"
 # CYFR's folder, and in it the run's own.
 WORK="$TMP_ROOT/$RUN"
@@ -172,11 +170,11 @@ project_name() {
 # gone, with its project, its images and its stand-in.
 sweep_dead_runs() {
   local dir run base tags
-  for dir in "$TMP_ROOT"/*update-proof-v2-*; do
+  for dir in "$TMP_ROOT"/*update-proof-*; do
     [ -d "$dir" ] && [ -O "$dir" ] && [ "$dir" != "$WORK" ] || continue
     run=${dir##*/} base=${dir##*/}
     if [[ $base =~ $RUN_NAMES_PATTERN ]]; then base=${base:${#BASH_REMATCH[0]}}; fi
-    [[ $base =~ ^update-proof-v2-([0-9]+)-[0-9a-f]{8}$ ]] || continue
+    [[ $base =~ ^update-proof-([0-9]+)-[0-9a-f]{8}$ ]] || continue
     ! ps -p "${BASH_REMATCH[1]}" >/dev/null 2>&1 || continue
     pkill -u "$(id -u)" -f -- "--state $dir/proof/" || true
     tags="$(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E -- "(^$run:|:.*-$run\.[12]\$)" || true)"
@@ -362,11 +360,11 @@ in_data() {
 }
 keyring() { in_data 'sha256sum /data/teller/keyring.json' | cut -d ' ' -f 1; }
 
-# What the person does (person-v2.mjs): the command `$1` with what comes after.
+# What the person does (person.mjs): the command `$1` with what comes after.
 person() {
   local command="$1" said status=0
   shift
-  said="$(node "$HERE/person-v2.mjs" "$command" "$PERSON" "$@" 2>"$PROOF/logs/person.log")" || status=$?
+  said="$(node "$HERE/person.mjs" "$command" "$PERSON" "$@" 2>"$PROOF/logs/person.log")" || status=$?
   [ "$status" = 0 ] || fail "the person could not: $(tail -n 5 "$PROOF/logs/person.log")"
   [ -z "$said" ] || printf '%s\n' "$said"
 }
@@ -496,8 +494,10 @@ echo "update proof: $(sed -n 2p <<<"$choice")"
 [ "$OLD_KIND" = base ] || OLD_REF="refs/tags/$OLD_REF"
 git -C "$ROOT" worktree add -q --detach "$OLD_TREE" "$OLD_REF" || fail "no worktree of $OLD_REF"
 
+tree_layout "$OLD_TREE"
+old_version="$("$OLD_TREE/$TREE_RELEASE/version.sh")" || fail "the old side's tree has no version"
 tree_layout "$ROOT"
-versions="$(candidate_versions "$("$ROOT/$TREE_RELEASE/version.sh")" "$RUN")" || exit 1
+versions="$(candidate_versions "$RUN" "$old_version" "$("$ROOT/$TREE_RELEASE/version.sh")")" || exit 1
 read -r OLD_VERSION NEW_VERSION <<<"$versions"
 
 step "two releases, $OLD_VERSION of ${OLD_REF:0:12} and $NEW_VERSION of this tree"

@@ -3,11 +3,10 @@
 # Copyright 2026 CYFR Works Inc.
 """A person's packs are a read-only folder of their sessions' space, the keeper's one copy.
 
-Run as docker-compose.yml's locus-backends service, its kept homes on the
+Run as docker-compose.yml's locus service, its kept homes on the
 shipped `homes` volume under the keeper's `--kept-homes`, under the shipped
 AppArmor profile, and driven only by requests signed as CYFR signs them
-(harness.py), as Opus starts a program that loads packs
-(`Opus.Programs.Session`):
+(harness.py), as CYFR starts a program that loads packs:
 
 - An empty home: a first start's `packs_hold` is answered `missing`, its
   `packs_put`s are taken, the last `held`, and its one open, naming the
@@ -220,7 +219,7 @@ def main():
                "another person's hold of the same digest finds nothing of theirs", held)
         status, answer = c.open(OTHER, "probe", key="a", home_id=OTHER_HOME, lifetime=lifetime, packs=digest)
         # The keeper refuses the spawn binding packs the person never put; the role answers a spawn refusal it does
-        # not name unavailable (the keeper_refusals section of tests/fixtures/locus_backends.json).
+        # not name unavailable (the keeper_refusals section of contracts/vectors/locus_backends.json).
         expect((status, answer) == refusal("unavailable"),
                "another person's open naming a generation they never put is refused unavailable", answer)
         theirs = c.mcp(OTHER, "probe", key="b", home_id=OTHER_HOME)

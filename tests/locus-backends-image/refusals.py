@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 """The backends image refuses every request it cannot attribute, over the wire, before any state changes.
 
-Run as docker-compose.yml's locus-backends service with a pool of three
+Run as docker-compose.yml's locus service with a pool of three
 uids, and driven only by requests signed as CYFR signs them (harness.py):
 
 - The health probe answers version 3 alone; a control or session body at

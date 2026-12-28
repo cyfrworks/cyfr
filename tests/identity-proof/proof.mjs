@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// The identity proof on V2, run in the Playwright image by run-v2.sh, whose
+// The identity proof, run in the Playwright image by run.sh, whose
 // steps README.md says:
 //
-//   node proof-v2.mjs OUT_DIR PAGES POLL_MS FRESHNESS_MS
+//   node proof.mjs OUT_DIR PAGES POLL_MS FRESHNESS_MS
 //
 // The person has three browsers, each with passkeys of its own: the laptop's,
 // the phone's and a new device's. The account's pages are driven as a person

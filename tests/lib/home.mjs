@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// A V2 home as a person reaches it, for a proof that needs no browser for the
+// A home as a person reaches it, for a proof that needs no browser for the
 // step: the home's own routes, at one of its addresses, and nothing behind
 // them. What a person does at one is what the kernel and their account's pages
-// do for them (web/prism/kernel, apps/cyfr/assets/account): they sign in with a
+// do for them (web/prism/kernel, web/account/src): they sign in with a
 // passkey, are kept by the cookie the home sets, call operations by name, and
 // sign for a change on the card it raised. A credential is sealed here, to the
 // key the home's teller has, before it is sent.

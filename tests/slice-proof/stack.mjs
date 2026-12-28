@@ -14,10 +14,10 @@ import { chmod, copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "no
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { inventory, written } from "../../../crates/teller/tests/custody-proof/scan.mjs";
-import { until } from "../../../web/prism/test/browser.mjs";
+import { inventory, written } from "../../crates/teller/tests/custody-proof/scan.mjs";
+import { until } from "../../web/prism/test/browser.mjs";
 
-const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const IMAGE = "node:22-slim";
 export const USERS = { cyfrd: 10001, teller: 10002, locus: 10003, world: 10004 };
 /** Where a credential may go: the model, and what each chat app is reached at. */
@@ -119,7 +119,7 @@ export async function stack({ kept = false } = {}) {
       proof: ["edge.mjs", "world.mjs", "asked.mjs", "chats.mjs", "model.mjs", "websocket.mjs"].map((file) => [file, fileURLToPath(new URL(file, import.meta.url))]),
     };
     files.proof.push(["scan.mjs", join(ROOT, "crates/teller/tests/custody-proof/scan.mjs")]);
-    files.proof.push(["directory_wire.json", join(ROOT, "tests/fixtures/directory_wire.json")]);
+    files.proof.push(["directory_wire.json", join(ROOT, "contracts/vectors/directory_wire.json")]);
     for (const [folder, held] of Object.entries(files)) {
       await mkdir(join(scratch, folder));
       for (const [file, from] of held) {
@@ -129,7 +129,7 @@ export async function stack({ kept = false } = {}) {
     }
     await cp(join(ROOT, "web/prism/dist"), join(scratch, "prism"), { recursive: true });
     // The seed as a release lays it out.
-    for (const [laid, from] of [["entries", "entries"], ["aqua", "aqua-v2"]]) await cp(join(ROOT, "seed", from), join(scratch, "seed", laid), { recursive: true });
+    for (const laid of ["entries", "aqua"]) await cp(join(ROOT, "seed", laid), join(scratch, "seed", laid), { recursive: true });
     const { root, spki } = await certificates(join(scratch, "tls"));
     await run("chmod", ["-R", "a+rX", scratch]);
     const given = (...folders) => folders.flatMap((folder) => ["-v", `${join(scratch, folder)}:/${folder}:ro`]);

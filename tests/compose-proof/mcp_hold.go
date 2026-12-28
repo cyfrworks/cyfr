@@ -3,7 +3,7 @@
 
 //go:build ignore
 
-// Minimal MCP HTTP server for tests/compose-proof/v2.sh's shutdown case:
+// Minimal MCP HTTP server for tests/compose-proof/run.sh's shutdown case:
 // answers initialize and tools/list (offering one tool, "hold"), accepts
 // notifications with 202, and holds any tools/call open until cancelled after
 // printing "held tools/call". Built static with zero third-party deps so it

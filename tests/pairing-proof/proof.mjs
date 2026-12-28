@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// The pairing proof on V2, run in the Playwright image by run-v2.sh, whose
+// The pairing proof, run in the Playwright image by run.sh, whose
 // steps README.md says:
 //
-//   node proof-v2.mjs OUT_DIR PAGES POLL_MS
+//   node proof.mjs OUT_DIR PAGES POLL_MS
 //
 // The device is one this process is (../browser/device.mjs): its key is added
 // to the account at the account's pages, and it speaks to each home over the
@@ -65,7 +65,7 @@ async function main(browser, proxyPort) {
   const greets = (one, home) => greetDevice(one, { identifier, proxyPort, base: home.origin });
   const lists = async () => (await readLog(DIR, identifier)).keys.some((key) => key.kid === device.kid && key.kind === "device");
   const unlisted = await greets(onX, X).outcome;
-  assert.equal(unlisted.code, 4401, "a device the account does not list is heard");
+  assert.equal(unlisted.code, 4401, `a device the account does not list is heard: ${JSON.stringify(unlisted.log)}`);
   const added = await addDevice(page, keys, { directory: DIR, device });
   assert.deepEqual([added.section, added.error, added.shown?.replaceAll(/\W/g, "").toLowerCase(), await lists()], ["added", null, device.kid.slice(7, 23), true]);
   const [waitsAtX, waitsAtY] = [greets(onX, X), greets(onY, Y)];

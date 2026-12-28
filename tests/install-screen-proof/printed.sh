@@ -2,8 +2,8 @@
 # Copyright 2026 CYFR Works Inc.
 # shellcheck shell=bash
 #
-# The V2 install proof's readings of what `cyfr` prints and lays down
-# (run-v2.sh; printed-v2-test.sh holds each to made-up text):
+# The install proof's readings of what `cyfr` prints and lays down (run.sh;
+# printed-test.sh holds each to made-up text):
 #
 #   setup_token ADDRESS
 #       The token of the setup link that the text on standard input gives for
@@ -17,6 +17,20 @@
 #       The one reference by which the services of the compose file COMPOSE
 #       name REPOSITORY, which has a version and a digest. Exits 1 where they
 #       name none, one without either, or two.
+#   printed_removals TRANSCRIPT PROFILE FOLDER OWN
+#       Whether the commands TRANSCRIPT, `cyfr uninstall`'s, prints for a
+#       person to run, its only lines indented four spaces, are exactly these,
+#       each once: the removal of CYFR's folder FOLDER as root (its data is the
+#       containers' users'); the removal of this program's folder for the
+#       account OWN where it is not empty, which the run passes when that
+#       folder is still there; the removal of the stack's volumes, every name
+#       quoted alone; and the removal of the AppArmor profile PROFILE, whose
+#       name is the product's shape (cyfr-locus- and twelve hex digits), which
+#       the first run installed as root under /etc/apparmor.d. The
+#       transcript's lines holding the word rm are those alone, so no removal
+#       is said in a sentence or at another indent either, and no printed
+#       command removes anything else of the person's, however it is written
+#       (rm, find -delete, unlink, shred) or wherever it is printed.
 
 setup_token() {
   local text links
@@ -34,4 +48,24 @@ stack_image() {
   named=$(sed -nE "s|^[[:space:]]*image:[[:space:]]*($1[:@][^[:space:]]*)[[:space:]]*\$|\1|p" "$2" | sort -u)
   [[ "$named" =~ ^[^[:space:]@]+:[^[:space:]@:]+@sha256:[0-9a-f]{64}$ ]] || return 1
   printf '%s\n' "$named"
+}
+
+printed_removals() {
+  local transcript=$1 profile=$2 folder=$3 own=$4 printed removing target count=3
+  [[ "$profile" =~ ^cyfr-locus-[0-9a-f]{12}$ ]] || return 1
+  [[ "$folder" = /* && "$folder" != *"'"* ]] || return 1
+  target="/etc/apparmor.d/$profile"
+  printed=$(grep -E '^    [^ ]' "$transcript") || return 1
+  removing=$(grep -w rm "$transcript")
+  printed_once() { [ "$(printf '%s\n' "$printed" | grep -cxF -- "$1")" = 1 ]; }
+  if [ -n "$own" ]; then
+    [[ "$own" = /* && "$own" != *"'"* ]] || return 1
+    count=$((count + 1))
+    printed_once "    rm -rf -- '$own'" || return 1
+  fi
+  [ "$removing" = "$printed" ] &&
+    [ "$(printf '%s\n' "$printed" | wc -l)" = "$count" ] &&
+    printed_once "    sudo rm -rf -- '$folder'" &&
+    [ "$(printf '%s\n' "$printed" | grep -cE "^    docker volume rm '[A-Za-z0-9_.-]+'( '[A-Za-z0-9_.-]+')*$")" = 1 ] &&
+    printed_once "    sudo sh -c 'apparmor_parser -R $target && rm $target'"
 }

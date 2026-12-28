@@ -5,13 +5,13 @@
 # and that it certifies no Tailscale binary): BASE, the caddy service's
 # image docker-compose.yml pins, with the stand-in installed as
 # tailscale, containerboot and standin, and containerboot the command, as
-# the tailscale/tailscale image runs it. build.sh builds the program and
-# names BASE.
+# the tailscale/tailscale image runs it, and as its user, root.
+# docker-compose.yml's tailscale service is root too, in the home's group and
+# with every capability dropped. build.sh builds the program and names BASE.
 ARG BASE
 FROM ${BASE}
-ARG STANDIN_UID=10001
 COPY --chmod=755 standin /usr/local/bin/standin
 RUN ln -s standin /usr/local/bin/tailscale && ln -s standin /usr/local/bin/containerboot \
-    && mkdir -p /var/lib/tailscale && chown ${STANDIN_UID}:${STANDIN_UID} /var/lib/tailscale
-USER ${STANDIN_UID}:${STANDIN_UID}
+    && mkdir -p /var/lib/tailscale
+USER 0:0
 CMD ["/usr/local/bin/containerboot"]

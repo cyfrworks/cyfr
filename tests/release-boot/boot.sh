@@ -2,11 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# `cyfrd` and `cyfr-teller`, built as Dockerfile.cyfrd builds them and started
-# as they are deployed, each under a user of its own (release-v2.sh): what
-# boot.sh proves of the `cyfr` release, proved of them.
+# `cyfrd` and `cyfr-teller`, built as Dockerfile builds them and started
+# as they are deployed, each under a user of its own (release.sh).
 #
-#   RELEASE_BOOT_STACK=v2 tests/release-boot/boot.sh
+#   tests/release-boot/boot.sh
 #
 # Nothing here asks a home for anything but as its operator does, by `cyfrd
 # admin`, or as a person does, at its own addresses, signed in there by their
@@ -55,9 +54,7 @@
 #             they have and takes back a chat app's leave, and takes on more
 #             once there is room.
 #
-# The access vectors of boot.sh's `access` case are of the `cyfr` release's
-# environment, of which this one reads nothing: what a description may say of a
-# listener is crates/cyfrd's own to test.
+# What a description may say of a listener is crates/cyfrd's own to test.
 #
 # It needs Docker, Node, Python and what builds the release. Built, it takes
 # about a minute. RELEASE_BOOT_SKIP_BUILD=1 reuses a release of the same tree,
@@ -65,8 +62,7 @@
 # the scratch folder.
 set -euo pipefail
 
-export RELEASE_BOOT_STACK=v2
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-release-boot-v2-XXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-release-boot-XXXXXX")"
 # shellcheck source=release.sh
 source "$(cd "$(dirname "$0")" && pwd)/release.sh"
 cd "$ROOT"
@@ -169,16 +165,16 @@ reserve_case() {
   PORT="$RESERVE_PORT" CELL_DIRECTORY_ADDRESS=127.78.0.3
   trap 'code=$?; [ "$code" = 0 ] || tail -n 40 "$WORK/cell/boot.log" | redact_log "$WORK/cell" >&2 || true
     (server_stop) || code=1
-    docker rm -f "$V2_RUN-reserve" >/dev/null 2>&1 || true
-    docker volume rm "$V2_RUN-reserve" >/dev/null 2>&1 || true
+    docker rm -f "$BOOT_RUN-reserve" >/dev/null 2>&1 || true
+    docker volume rm "$BOOT_RUN-reserve" >/dev/null 2>&1 || true
     exit "$code"' EXIT
   base="http://localhost:$PORT"
   step "a home on a disk that fills"
   RESERVE="$WORK/cell"
-  RESERVE_VOLUME="$V2_RUN-reserve"
+  RESERVE_VOLUME="$BOOT_RUN-reserve"
   docker volume create --opt type=tmpfs --opt device=tmpfs --opt "o=size=320m,uid=$(id -u),gid=$(id -g),mode=0700" "$RESERVE_VOLUME" >/dev/null
   # The filesystem is there for as long as somebody has it.
-  docker run --detach --name "$RESERVE_VOLUME" --network none --user "$(id -u):$(id -g)" --volume "$RESERVE_VOLUME:/disk" "$V2_RUNS_IN" sleep 3600 >/dev/null
+  docker run --detach --name "$RESERVE_VOLUME" --network none --user "$(id -u):$(id -g)" --volume "$RESERVE_VOLUME:/disk" "$RUNS_IN" sleep 3600 >/dev/null
   echo "$RESERVE_VOLUME" >"$RESERVE/home-volume"
   (umask 077 && cell_admin "$RESERVE" setup-link >"$RESERVE/setup")
   server_start "$RESERVE"
@@ -340,7 +336,7 @@ say "each athanor is filled with the shipped reagents"
 step "a person's devices, over their own channel"
 session[frank]="$(field "$(asks "$SEEDED" person frank)" token)"
 LOG_SECRETS+=("${session[frank]}")
-CELL_ACCOUNTS="$(cell_accounts_file "$SEEDED")" node "$ROOT/tests/release-boot/devices-v2.mjs" "$SEEDED" dave frank <<<"${session[dave]} ${session[frank]}" ||
+CELL_ACCOUNTS="$(cell_accounts_file "$SEEDED")" node "$ROOT/tests/release-boot/devices.mjs" "$SEEDED" dave frank <<<"${session[dave]} ${session[frank]}" ||
   fail "a device is not let in, does not sign, or is not kept out, as its person says"
 say "one their person refuses is kept out until they sign for it; one they admit waits for them, signs for what they and it ask for, is let in no more once it is removed, and is once they sign for it"
 stops "$SEEDED"
@@ -365,14 +361,14 @@ chmod 0750 "$SEEDED/home"
 serves
 refuses "a home whose folder others may read" folder
 chmod 0700 "$SEEDED/home"
-declare -a V2_RUNS=()
-v2_runs_as "$SEEDED" "$(id -u):$(id -g)"
+declare -a RUNS_WITH=()
+runs_as "$SEEDED" "$(id -u):$(id -g)"
 STATUS=0
-docker run --rm "${V2_RUNS[@]}" --env CYFR_RESTORE_INCOMPLETE=1 --volume "$SEEDED:$SEEDED" "$V2_RUNS_IN" \
+docker run --rm "${RUNS_WITH[@]}" --env CYFR_RESTORE_INCOMPLETE=1 --volume "$SEEDED:$SEEDED" "$RUNS_IN" \
   "$REL/bin/cyfrd" admin setup-link --description "$SEEDED/home.json" >"$WORK/refused" 2>&1 || STATUS=$?
 refuses "a home whose restore was begun and is not declared" CYFR_RESTORE_INCOMPLETE
 STATUS=0
-docker run --rm "${V2_RUNS[@]}" --volume "$SEEDED:$SEEDED" "$V2_RUNS_IN" \
+docker run --rm "${RUNS_WITH[@]}" --volume "$SEEDED:$SEEDED" "$RUNS_IN" \
   "$REL/bin/cyfr-teller" --dir "$SEEDED/teller" --socket "$SEEDED/run/teller.sock" --home-uid "$(id -u)" >"$WORK/refused" 2>&1 || STATUS=$?
 refuses "a teller that is the home's own user" "it needs a user of its own"
 

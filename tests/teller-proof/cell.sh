@@ -5,12 +5,11 @@
 # One real release cell per proof. The disposable relay has port 443 on its
 # own internal network, with no published port. TLS terminates at the test
 # driver, over a socket in a private directory. No name needs public DNS.
-export RELEASE_BOOT_STACK=v2
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-backend-XXXXXX")"
 # shellcheck source=tests/release-boot/release.sh
 source tests/release-boot/release.sh
 CELL="$WORK/cell"
-EDGE="$V2_RUN-outside"
+EDGE="$BOOT_RUN-outside"
 SOCKET="$(mktemp -d /tmp/cyfr-world-XXXXXXXX)"
 
 cleanup() {
@@ -99,7 +98,7 @@ prove() {
   for pass in first second; do
     server_start "$CELL"
     node "tests/$suite-proof/proof.mjs" "$WORK" "$SOCKET/tls" "$pass" \
-      "$(v2_container "$CELL" cyfrd)" "$(v2_container "$CELL" teller)"
+      "$(cell_container "$CELL" cyfrd)" "$(cell_container "$CELL" teller)"
     server_stop "$CELL"
     [ "$(cat "$CELL/exit")" = 0 ] || fail "home did not close cleanly"
     case "$suite:$pass" in

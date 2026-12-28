@@ -38,8 +38,8 @@ class Release(unittest.TestCase):
             (prism / name).write_text("")
         (prism / "manifest.json").write_text(MANIFEST)
         shutil.copyfile(seams.ROOT / "web/prism/app/static/OFL.txt", prism / "OFL.txt")
-        for tree, release in seams.SEED.items():
-            shutil.copytree(seams.ROOT / tree, self.rel / "share/cyfr" / release,
+        for part in seams.SEED:
+            shutil.copytree(seams.ROOT / part, self.rel / "share/cyfr" / part,
                             ignore=shutil.ignore_patterns("node_modules", "target"))
         (self.rel / "bin").mkdir()
         for name, (crate, usage) in seams.PROGRAMS.items():
@@ -88,11 +88,11 @@ class Release(unittest.TestCase):
 
     def test_what_is_told_of_aqua_is_this_release_s_and_no_other(self):
         soul = self.rel / "share/cyfr/seed/aqua/aqua.md"
+        soul.write_text("Another Aqua's.\n")
+        self.refused("its seed/aqua/aqua.md is not the tree's seed/aqua/aqua.md")
         shutil.copyfile(seams.ROOT / "seed/aqua/aqua.md", soul)
-        self.refused("its seed/aqua/aqua.md is not the tree's seed/aqua-v2/aqua.md")
-        shutil.copyfile(seams.ROOT / "seed/aqua-v2/aqua.md", soul)
-        shutil.copytree(seams.ROOT / "seed/aqua-v2/scrolls/cyfr/skills/web", self.rel / "share/cyfr/seed/aqua-v2/web")
-        self.refused("it has share/cyfr/seed/aqua-v2/web/SKILL.md")
+        shutil.copytree(seams.ROOT / "seed/aqua/scrolls/cyfr/skills/web", self.rel / "share/cyfr/seed/aqua/web")
+        self.refused("it has share/cyfr/seed/aqua/web/SKILL.md")
 
     def test_an_entry_that_is_not_there_is_missed(self):
         entry = self.rel / "share/cyfr/seed/entries/local/r/http"

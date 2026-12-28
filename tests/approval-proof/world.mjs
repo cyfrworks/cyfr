@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// What the approval and the share proofs have outside their homes on V2: a
+// What the approval and the share proofs have outside their homes: a
 // server at https://api.openai.com that lists its models, as the shipped
 // reagent `r:local.openai` asks for them. It says which key it was called with
 // by the first of what that hashes to, and once with the key itself, as a
 // careless service would: nobody at the home may read it there.
 //
-//   node world-v2.mjs            in the container `proof_world` starts
+//   node world.mjs            in the container `proof_world` starts
 //
 // /world has its key and certificate. Each request it was made is a line of
 // /world/asked, and /world/ready is there once it serves.

@@ -3,9 +3,9 @@
 # shellcheck shell=bash
 #
 # Homes under one `cyfr-hostd`, as a hosting machine runs them, sourced after
-# tests/release-boot/release.sh under RELEASE_BOOT_STACK=v2 by the proofs of
+# tests/release-boot/release.sh by the proofs of
 # many homes: enterprise.sh and enterprise-image.sh beside release.sh, and this
-# folder's run-v2.sh. A run has one daemon.
+# folder's run.sh. A run has one daemon.
 #
 # The daemon is the real one, built from enterprise/, and each home it opens is
 # the release's own `cyfrd` and `cyfr-teller`. It runs as root in a container
@@ -85,11 +85,11 @@ hosted_start() {
     # By its own entrypoint, which is the daemon.
     HOSTED_RUNS=("$HOSTED_IMAGE")
   else
-    docker image inspect "$V2_RUNS_IN" >/dev/null 2>&1 ||
-      "$ROOT/scripts/ci/retry.sh" docker pull --quiet "$V2_RUNS_IN" >/dev/null || fail "could not pull $V2_RUNS_IN"
+    docker image inspect "$RUNS_IN" >/dev/null 2>&1 ||
+      "$ROOT/scripts/ci/retry.sh" docker pull --quiet "$RUNS_IN" >/dev/null || fail "could not pull $RUNS_IN"
     HOSTED_RUNS=(--volume "$HOSTED_PROGRAM:/usr/local/bin/cyfr-hostd:ro" --volume "$REL/bin/cyfrd:/usr/local/bin/cyfrd:ro"
       --volume "$REL/bin/cyfr-teller:/usr/local/bin/cyfr-teller:ro" --volume "$REL/share/cyfr:/usr/share/cyfr:ro"
-      "$V2_RUNS_IN" /usr/local/bin/cyfr-hostd)
+      "$RUNS_IN" /usr/local/bin/cyfr-hostd)
   fi
   docker run --detach --init --name "$HOSTED_NAME" --network host --read-only --volume "$HOSTED_ROOT" \
     --cgroupns private --memory 4g --memory-swap 4g --pids-limit 4096 --log-opt max-size=20m \

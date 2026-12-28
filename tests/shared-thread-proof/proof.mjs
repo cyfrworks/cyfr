@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { model } from "../../scripts/v2/slice-proof/model.mjs";
+import { model } from "../../tests/slice-proof/model.mjs";
 import { proof, refused, login, settle, destination, token, until } from "../teller-proof/home.mjs";
 
 // A Responses API tool call on each aside. The shipped model reagent

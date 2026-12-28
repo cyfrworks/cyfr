@@ -5,8 +5,8 @@
 // (`web/prism/test/person.mjs`): stores a credential that may be sent by any
 // methods they name and pairs a chat with one of their bots.
 
-import { click, says } from "../../../web/prism/test/browser.mjs";
-import { APP, FORM, person as prisms } from "../../../web/prism/test/person.mjs";
+import { click, says } from "../../web/prism/test/browser.mjs";
+import { APP, FORM, person as prisms } from "../../web/prism/test/person.mjs";
 
 /** In the kernel: fills the secret form and submits it. */
 function fill(kind, name, secret, hosts, methods) {

@@ -2,16 +2,16 @@
 // Copyright 2026 CYFR Works Inc.
 //
 // A test device: a client of a CYFR's device channel (`/device/websocket`,
-// the wire a box's screen speaks, `Emissary.Web.DeviceChannel`)
-// that a proof drives frame by frame, in the proof's own process. It makes
-// an Ed25519 key in memory, which never leaves this process, and shows its
-// `pub` and `kid` so the proof puts the key on an account's log. Its first
-// connection is its hello (`Prima.Device`, tests/fixtures/device.json): it
-// names its kid, the account and, when it brings one, the setup token,
+// crates/emissary/src/device.rs) that a proof drives frame by frame, in the
+// proof's own process. It makes an Ed25519 key in memory, which never leaves
+// this process, and shows its `pub` and `kid` so the proof puts the key on an
+// account's log. Its first connection is its hello
+// (contracts/vectors/device.json): it names its kid, the account and, when it
+// brings one, the setup token,
 // as a software-held device (an honest client's
 // report: the CYFR cannot see where a key is held); it answers the CYFR's
 // sign-in request with Ed25519 over the request's digest
-// (tests/fixtures/sign_in.json), takes the client and certificate it is
+// (contracts/vectors/sign_in.json), takes the client and certificate it is
 // admitted with, and connects under them on the same connection. It
 // renews the certificate when the CYFR will not take it, or on an open
 // connection when asked, and sends intents. Every frame either way, and the close with its code, is logged
@@ -20,9 +20,8 @@
 // the run's proxy to the CYFR's name, TLS under the run's authority
 // (/authority/authority.pem), then the request or the WebSocket upgrade.
 //
-// On V2 the wire is the same (tests/fixtures/device.json), and what
-// goes over it is not: a device its person has not answered for waits on its
-// channel (`greetDevice`) until they settle it in a session of theirs
+// A device its person has not answered for waits on its channel
+// (`greetDevice`) until they settle it in a session of theirs
 // (`settleDevice`), one they removed is let back in by a change they sign for
 // (`readmitDevice`), and a change of theirs is signed by a device on its card
 // (`confirmCard`), which it reads by the reference its person was handed.
@@ -67,54 +66,6 @@ function tunnel(proxyPort, host) {
     connect.on("error", reject);
     connect.end();
   });
-}
-
-// One HTTPS request to the home at `base`, answered `{status, headers, body}`.
-async function fetchVia(proxyPort, base, path, { method = "GET", headers = {}, body = "" } = {}) {
-  const host = new URL(base).hostname;
-  const socket = await tunnel(proxyPort, host);
-  return new Promise((resolve, reject) => {
-    const req = httpsRequest({
-      host, path, method, createConnection: () => socket,
-      headers: { host, "content-length": Buffer.byteLength(body), ...headers },
-    }, (res) => {
-      let text = "";
-      res.setEncoding("utf8");
-      res.on("data", (chunk) => { text += chunk; });
-      res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: text }));
-    });
-    req.on("error", reject);
-    req.end(body);
-  });
-}
-
-// A tool called anonymously over the CYFR's `/mcp`, as the command line's
-// own client calls one: its result, or `{error}`.
-export async function mcpCall(proxyPort, base, tool, args) {
-  // The request metadata the protocol version asks of every request, as
-  // the command line's client sends it.
-  const _meta = {
-    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-    "io.modelcontextprotocol/clientInfo": { name: "cyfr-proof-test-device", version: "0" },
-    "io.modelcontextprotocol/clientCapabilities": {},
-  };
-  const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool, arguments: args, _meta } });
-  const res = await fetchVia(proxyPort, base, "/mcp", {
-    method: "POST", body,
-    headers: {
-      "content-type": "application/json", accept: "application/json, text/event-stream",
-      "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": tool,
-    },
-  });
-  const text = String(res.headers["content-type"] || "").startsWith("text/event-stream")
-    ? res.body.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).at(-1)
-    : res.body;
-  const answer = JSON.parse(text || "{}");
-  if (answer.error) return { error: answer.error };
-  const result = answer.result || {};
-  const content = (result.content || []).find((c) => c.type === "text");
-  const parsed = content ? JSON.parse(content.text) : result.structuredContent || {};
-  return result.isError ? { error: parsed } : parsed;
 }
 
 // A new test device: its key, made here and held in memory alone. `pub`
@@ -370,15 +321,6 @@ export function channel(device, { proxyPort, base, purpose = "connect", home = b
   };
 }
 
-// The device's first connection (`channel/2` with `hello`): admitted to
-// the account `identifier` under `admission`, connected on the same
-// connection; answers the channel that stands, or the code that closed it.
-export async function helloDevice(device, { identifier, admission = null, ...options }) {
-  const ch = channel(device, { ...options, purpose: "connect", hello: { identifier, admission } });
-  const outcome = await Promise.race([ch.opened.then(() => "open"), ch.closed]);
-  return outcome === "open" ? { channel: ch } : { code: outcome, log: ch.log };
-}
-
 // A channel opened for this device: `connect` first, and `renew` on a new
 // connection when the CYFR will not take the certificate (4408), as a
 // device renews; answers the channel that stands, or the code that closed
@@ -394,7 +336,7 @@ export async function connectDevice(device, options) {
 }
 
 // ---------------------------------------------------------------------------
-// A device of a V2 home
+// A device of an account
 // ---------------------------------------------------------------------------
 
 const WITHIN_MS = 30_000;
@@ -407,7 +349,7 @@ export function deviceOf(account, { name = "proof test device" } = {}) {
   return { name, privateKey, pub, kid, clientId: null, certificate: null };
 }
 
-// The device's hello to a V2 home, as `helloDevice` says one, answered at once:
+// The device's hello to a home, answered at once:
 // `channel`, which its person may yet have to answer for, and `outcome`, once
 // they have or need not: `{channel}` for one that stands, or `{code, refused,
 // log}` for one that was closed. A device waits ten minutes at the most, and

@@ -9,9 +9,9 @@
 # else, and a path is from the tree's root.
 
 # What the home's image is built by.
-TREE_DOCKERFILE=Dockerfile.cyfrd
+TREE_DOCKERFILE=Dockerfile
 # The folder of version.sh, schema.sh, scaffold.sh and manifest.sh.
-TREE_RELEASE=scripts/v2/release
+TREE_RELEASE=scripts/release
 # The Go build tags `cyfr` is built with, more than one with spaces between,
 # or empty for none.
-TREE_CLI_TAGS=cyfr_v2
+TREE_CLI_TAGS=

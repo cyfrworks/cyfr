@@ -2,17 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The identity proof on V2 (README.md): RELEASE_BOOT_STACK=v2 run.sh runs it.
+# The identity proof (README.md).
 # A home of `cyfrd`, https://a.test, reads its people's accounts at the
 # directory every POLL_MS and believes them for FRESHNESS_MS while that answers
-# nobody, both short here, so that each is seen. proof-v2.mjs drives the
+# nobody, both short here, so that each is seen. proof.mjs drives the
 # account's pages in Chromium and asks the home at its doors; the account
 # service's operator's part is done here.
 set -euo pipefail
 
 PROOF=identity
-# shellcheck source=run-v2-lib.sh
-source "$(cd "$(dirname "$0")" && pwd)/run-v2-lib.sh"
+# shellcheck source=lib.sh
+source "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 POLL_MS=5000
 FRESHNESS_MS=15000
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// The V2 person's half of tests/locus-backends-image/e2e.py: sets up a home
+// The person's half of tests/locus-backends-image/e2e.py: sets up a home
 // through its real routes (tests/lib/home.mjs, tests/lib/accounts.mjs),
 // stores a canary credential sealed with HPKE and confirmed by passkey,
 // defines the probe MCP program and toolserver, calls its tools, and reads

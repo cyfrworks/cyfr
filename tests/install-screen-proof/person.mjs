@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// The first person of the CYFR that the V2 install proof set up in its guest
-// (run-v2.sh), as their browser does it: an account of theirs at the guest's
+// The first person of the CYFR that the install proof set up in its guest
+// (run.sh), as their browser does it: an account of theirs at the guest's
 // account directory, the setup link `cyfr up` printed, their passkey's
 // signature, and the session the home then opens.
 //
-//   node tests/install-screen-proof/person-v2.mjs < { accounts, name, directory,
+//   node tests/install-screen-proof/person.mjs < { accounts, name, directory,
 //     stand_in, origin, at, token }
 //
 // `accounts` is the file that keeps the account's keys, `directory` the
@@ -16,7 +16,7 @@
 // to, with no key, cookie or token in it, and exits 1, saying why, where a
 // step that has to be done was refused.
 //
-//   node tests/install-screen-proof/person-v2.mjs again < { accounts, name, origin, at }
+//   node tests/install-screen-proof/person.mjs again < { accounts, name, origin, at }
 //
 // signs that same account in once more, and answers who the home says it is:
 // the person, their athanor, and whether they administer the home.

@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The browser harness on V2 (harness-v2.sh): homes of `cyfrd` on names of their
+# The browser harness (harness.sh): homes of `cyfrd` on names of their
 # own over https, and people signed in to them as people are.
 #
-#   RELEASE_BOOT_STACK=v2 tests/browser/run.sh
+#   tests/browser/run.sh
 #
 # Two homes ask one account directory, the stand-in with this tree's account
 # pages. The first, https://cyfr.test, is one nobody was put in: its first
@@ -24,8 +24,7 @@
 # RELEASE_BOOT_SKIP_BUILD=1 reuses.
 set -euo pipefail
 
-export RELEASE_BOOT_STACK=v2
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-browser-v2-XXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-browser-XXXXXX")"
 # shellcheck source=../release-boot/release.sh
 source "$(cd "$(dirname "$0")" && pwd)/../release-boot/release.sh"
 # shellcheck source=harness.sh
@@ -101,4 +100,4 @@ for cell in "$CELL" "$OTHER"; do
     ! grep -qF "$cookie" "$cell/boot.log" || fail "the log of ${cell##*/} has a session's cookie"
   done
 done
-step "people are signed in to V2 homes on their account's pages, and every browser is let in by what a home set and by nothing else"
+step "people are signed in to homes on their account's pages, and every browser is let in by what a home set and by nothing else"

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// The file-offer proof on V2, run on this machine by run-v2.sh, whose steps
+// The file-offer proof, run on this machine by run.sh, whose steps
 // README.md says:
 //
-//   node proof-v2.mjs CELL          the steps, whose end it keeps beside CELL
-//   node proof-v2.mjs CELL again    what is there once the home opened again
+//   node proof.mjs CELL          the steps, whose end it keeps beside CELL
+//   node proof.mjs CELL again    what is there once the home opened again
 //
 // The recipient's calls go over the socket their client has open, and everyone
 // else's by the home's door.

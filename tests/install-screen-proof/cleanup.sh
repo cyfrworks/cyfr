@@ -2,7 +2,7 @@
 # Copyright 2026 CYFR Works Inc.
 # shellcheck shell=bash
 #
-# The install-and-screen proof's ownership, exit traps and teardown,
+# The install proof's ownership, exit traps and teardown,
 # sourced by tests/install-screen-proof/run.sh, after
 # scripts/lib/run-names.sh. It reads PROOF_PREFIX, which starts as
 # PROOF_RUN_PREFIX, and PROOF_WORK, and calls docker.
@@ -54,13 +54,13 @@ proof_prefix_valid() {
 proof_own() {
   local kind=$1 name=$2
   if ! proof_prefix_valid "$PROOF_PREFIX"; then
-    echo "::error::install-screen proof: '$PROOF_PREFIX' is no run prefix (cyfr-<seed>-<pid>-); $kind $name is not made" >&2
+    echo "::error::install proof: '$PROOF_PREFIX' is no run prefix (cyfr-<seed>-<pid>-); $kind $name is not made" >&2
     return 1
   fi
   case $name in
     "$PROOF_PREFIX"?*) ;;
     *)
-      echo "::error::install-screen proof: $kind $name is outside the run's prefix $PROOF_PREFIX" >&2
+      echo "::error::install proof: $kind $name is outside the run's prefix $PROOF_PREFIX" >&2
       return 1
       ;;
   esac
@@ -71,7 +71,7 @@ proof_own() {
       ;;
     volume) PROOF_VOLUMES+=("$name") ;;
     *)
-      echo "::error::install-screen proof: no kind $kind" >&2
+      echo "::error::install proof: no kind $kind" >&2
       return 1
       ;;
   esac
@@ -117,7 +117,7 @@ proof_guest_stop() {
   if [ -n "$dir" ] && docker container inspect "$name" >/dev/null 2>&1; then
     mkdir -p "$dir"
     docker cp "$name:/case/." "$dir/" >/dev/null 2>&1 ||
-      echo "install-screen proof: the evidence of $name was not copied to $dir" >&2
+      echo "install proof: the evidence of $name was not copied to $dir" >&2
     docker logs "$name" >"$dir/qemu.log" 2>&1 || true
   fi
   PROOF_STOPPED[$name]=1
@@ -131,7 +131,7 @@ proof_gone() {
   case $name in
     "$PROOF_PREFIX"?*) ;;
     *)
-      echo "::error::install-screen proof cleanup: $kind $name is outside the run's prefix; it stays" >&2
+      echo "::error::install proof cleanup: $kind $name is outside the run's prefix; it stays" >&2
       return 1
       ;;
   esac
@@ -148,7 +148,7 @@ proof_gone() {
     esac
     [ "$attempt" = 3 ] || sleep "${PROOF_CLEANUP_PAUSE:-3}"
   done
-  echo "::error::install-screen proof cleanup: the $kind $name is left on this host: ${err:0:400}" >&2
+  echo "::error::install proof cleanup: the $kind $name is left on this host: ${err:0:400}" >&2
   return 1
 }
 

@@ -3,8 +3,8 @@
 # Copyright 2026 CYFR Works Inc.
 """Claude Code's brain driver runs its sessions by Anthropic's Agent SDK in a kept folder of the backends image.
 
-Driven only by requests signed as CYFR signs them (harness.py), as the
-holder (`Opus.Brain`) drives it: an owner whose one program is a brain row,
+Driven only by requests signed as CYFR signs them (harness.py), as CYFR
+drives a brain: an owner whose one program is a brain row,
 `cyfr-claude-code` followed by the person's own Claude Code, kept. The
 driver, its bridge and `cyfr-stub` are the image's, the SDK is fetched into
 each folder by the driver's own update, from npm's registry through the box's
@@ -12,7 +12,7 @@ own way out, and Claude Code is
 fake-claude.mjs, a stand-in that speaks to the SDK as Claude Code 2.1.353 was
 seen to, and refuses to start without the options each kind of run needs.
 Every line the driver writes is read against the wire's vectors
-(tests/fixtures/brain_wire.json): its message is one of the events, with
+(contracts/vectors/brain_wire.json): its message is one of the events, with
 exactly its members.
 
 - Without the SDK the program is there and needs an update: nothing is
@@ -64,7 +64,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import ROOT, Stack, ending, eventually, expect, owner_of, probe, read_output, require_docker  # noqa: E402
 from packs import held  # noqa: E402
 
-with open(os.path.join(ROOT, "tests", "fixtures", "brain_wire.json"), encoding="utf-8") as _vectors:
+with open(os.path.join(ROOT, "contracts", "vectors", "brain_wire.json"), encoding="utf-8") as _vectors:
     VECTORS = json.load(_vectors)
 EVENTS = VECTORS["events"]
 

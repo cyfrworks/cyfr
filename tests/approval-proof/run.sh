@@ -2,15 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The approval proof on V2 (README.md): RELEASE_BOOT_STACK=v2 run.sh runs it.
+# The approval proof (README.md).
 # A home of `cyfrd` with a Locus beside it, and https://api.openai.com outside,
-# which is this run's own. proof-v2.mjs has a person run a shipped reagent that
+# which is this run's own. proof.mjs has a person run a shipped reagent that
 # asks for a credential of theirs, and answer.
 set -euo pipefail
 
 PROOF=approval
-# shellcheck source=../identity-proof/run-v2-lib.sh
-source "$(cd "$(dirname "$0")" && pwd)/../identity-proof/run-v2-lib.sh"
+# shellcheck source=../identity-proof/lib.sh
+source "$(cd "$(dirname "$0")" && pwd)/../identity-proof/lib.sh"
 
 release_build
 step "a world outside, and a home with a Locus beside it"

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-"""A build cannot take more memory than its bound, run as docker-compose.yml's builder service.
+"""A build cannot take more memory than its bound, run as docker-compose.yml's locus service.
 
 cyfr-locus bounds every spawn by its place's kind, a build at a build's
-bound (Prima.LocusPool's, 1 GiB), with a cgroup of its own
+bound (1 GiB), with a cgroup of its own
 (apps/locus/keeper/internal/cgroup): the kernel never lets the spawn's whole
 process tree, the tmpfs pages of its home and the kernel memory charged to
 it pass the bound, kills every process of the spawn when they cannot stay
@@ -16,7 +16,7 @@ role's group and refuses its own boot, so no build runs at all
 
 `keeper` drives a second cyfr-locus inside the running service, over its
 own uids, with a client that speaks the keeper's protocol
-(tests/fixtures/keeper_protocol.json) and places every spawn before it
+(contracts/vectors/keeper_protocol.json) and places every spawn before it
 sends it:
 
 - a real build of an athanor whose id holds an `@`, a tincture's `npm run
@@ -64,19 +64,19 @@ image:
 
 The build cases run the same hostile work through the builder's own build
 path, each beside a sibling build: `javascript` (a build script allocating
-without end), `rust` (a build.rs doing so), `tree` (100 processes of
-64 MiB) and `home` (files until the home is full). Each must be answered
-with the build wire's `memory` class (`Prima.BuilderProtocol`), leave no
-process of its uid and no home, and leave its sibling, the builds role's
-process and the container as they were. cyfr-locus bounds every build the builder places
-at a build's bound; a build ended by the container's own limit or the
-deadline instead fails its case here.
+without end), `rust` (a build.rs doing so), `tree` (100 processes of 64 MiB)
+and `home` (files until the home is full). Each must be answered with the
+build wire's `memory` class, leave no process of its uid and no home, and
+leave its sibling, the builds role's process and the container as they were.
+cyfr-locus bounds every build the builder places at a build's bound; a build
+ended by the container's own limit or the deadline instead fails its case
+here.
 
-`pool` asks the service for the builds role's report on the pool wire
-(Prima.LocusPool) after a build of an athanor of its own: every counter is
-a build's, each once, the build's counted under its athanor with no
-subject, its bytes back to 0 once it ended; a request signed with the
-runtime's or the backends' pool key, derived from the same key, is refused.
+`pool` asks the service for the builds role's report on the pool wire after a
+build of an athanor of its own: every counter is a build's, each once, the
+build's counted under its athanor with no subject, its bytes back to 0 once it
+ended; a request signed with the runtime's or the backends' pool key, derived
+from the same key, is refused.
 
 Every case prints what it measured: the peak of the hostile tree (the
 resident sets of its uid's processes, sampled from /proc about ten times a
@@ -121,8 +121,8 @@ PROBE_POOL = "probe"
 # work beside every other role's but the floor's.
 ROLE_GROUP = imagesuite.work_group(ROLE)
 BOUND_GROUP = imagesuite.bound_group(ROLE)
-# The bound the keeper sets on every build (Prima.LocusPool), which the
-# keeper cases' hostile spawns pass.
+# The bound the keeper sets on every build, which the keeper cases' hostile
+# spawns pass.
 BOUND = imagesuite.BUILD_CAP_BYTES
 # The tree case's processes, each holding 16 MiB: twice the bound together.
 TREE_EACH = 16 * MIB
@@ -160,7 +160,7 @@ MEASURE = {"holding": HOLDING, "poll_ms": 200, "margin_ms": 100, "grace_ms": 0}
 # The keeper's protocol: every line carries its version.
 V = 13
 
-# The room case. A build's allowance (Prima.LocusPool), the room it needs
+# The room case. A build's allowance, the room it needs
 # and its least charge until ten seconds after its spawn; the pool's work,
 # which holds one and not two; and the holder's bytes, more than the
 # allowance, so the room it leaves is less than a build needs both before
@@ -174,7 +174,7 @@ ROOM_HELD = BUILD_ALLOWANCE + 64 * MIB
 ROOM_HOLDER = {"place": "holder", "athanor": ATHANOR, "subject": "holder"}
 ROOM_ASKERS = [{"name": "mine", "place": "ask-mine", "athanor": ATHANOR},
                {"name": "other", "place": "ask-other", "athanor": "neighbour@example"}]
-# How long a start waits for room before it is refused (Prima.LocusPool).
+# How long a start waits for room before it is refused.
 # The refusal is sent at the ledger's first second after it; two seconds
 # bound that second and the line's way to the client.
 ROOM_WAIT_MS = imagesuite.ROOM_WAIT_MS

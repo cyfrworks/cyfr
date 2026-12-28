@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// The person of the update proof (run-v2.sh), at the home of the install. They
+// The person of the update proof (run.sh), at the home of the install. They
 // have an account at the directory's stand-in, set the home up by its link,
 // and are kept by the cookie it sets, which each command after that goes in by:
 // nobody signs in twice. The install's folder of theirs, PERSON, has their
 // account, that cookie and the names of what they made, for this user alone.
 //
-//   node tests/update-proof/person-v2.mjs COMMAND PERSON ...
+//   node tests/update-proof/person.mjs COMMAND PERSON ...
 //
 //   account PERSON DIRECTORY STAND_IN
 //       Makes the account at DIRECTORY and writes it to the stand-in, at the
@@ -48,7 +48,7 @@ import { Home } from "../lib/home.mjs";
 
 const NAME = "update-proof";
 const MARK = /^update-proof-[0-9a-f]{12}$/;
-const USAGE = "usage: person-v2.mjs account|sets-up|makes|reads|runs|builds|program PERSON ...";
+const USAGE = "usage: person.mjs account|sets-up|makes|reads|runs|builds|program PERSON ...";
 const FILES = "r:local.files";
 const BUILT = `r:local.${NAME}`;
 const KEPT = `data/${NAME}/kept.bin`;

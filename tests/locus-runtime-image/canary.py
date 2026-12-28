@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 """The credential canary (scenario `credential_canary`): a credential CYFR
 attaches to a reagent's request reaches neither the runner nor the worker
-service, run as docker-compose.yml's locus-runtime service against the scripted
+service, run as docker-compose.yml's locus service against the scripted
 control plane (control_plane.py).
 
 The test reagent (tests/wasm/probe, `in-turn`) makes three calls in turn:
@@ -176,7 +176,7 @@ rm -rf "$1/$2" "$1/$4" "$1/canary-plant-link"
 def authority(attached):
     """The run's authority: egress to the upstream's host for POST over plain HTTP, and the need CONNECTION
     declaring FIELD, which CYFR attaches (handing the runner nothing) or, for the positive control, discloses at its
-    get (`Prima.Authority.Blob`'s needs)."""
+    get."""
     need = {"provider": HOST, "fields": [FIELD]}
     if attached:
         need["attach"] = RULE
@@ -348,7 +348,7 @@ def recorded_attach(plane, execution_id):
 
 def run_guest(stack, plane, reflector, athanor, attached_value, disclosed_value=None, plants=None):
     """Runs the canary's calls for `athanor`, the connection attaching `attached_value` and, for the positive
-    control, FIELD disclosed as `disclosed_value` and `plants` (`plant_values/0`) planted in its runner's home.
+    control, FIELD disclosed as `disclosed_value` and `plants` (`plant_values()`) planted in its runner's home.
     While its close is held, its runner's memory, the service's memory and its runner's home are read for every
     value named; then the attempt is killed and its runner's exit reported. Answers what the case reads."""
     marker = "canary-body-" + secrets.token_hex(8)

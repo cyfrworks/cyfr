@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# A QMP client for the install-and-screen proof's guests, run inside the
+# A QMP client for the install proof's guest, run inside the
 # QEMU container (tests/install-screen-proof/Dockerfile):
 #   qmp.py SOCKET COMMAND [ARGUMENTS-JSON]
 #       runs one QMP command and prints its return value as JSON

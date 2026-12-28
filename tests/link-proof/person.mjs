@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// The V2 person and device steps for tests/link-proof/run.sh:
+// What the person and their device do in tests/link-proof/run.sh:
 //
 //   setup   draws alice's account, publishes it to the local directory
 //           stand-in, and sets up the home with the setup token.

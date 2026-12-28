@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 """The Locus image ends its runners as the contract says, run as
-docker-compose.yml's locus-runtime service against a scripted control plane.
+docker-compose.yml's locus service against a scripted control plane.
 
 The service runs as compose runs it: it has as many runners at once as
 the pool's memory admits, each under one of the image's pooled uids.
@@ -115,28 +115,26 @@ scrubbed, the container's CPU flat).
   host here; CYFR's own attachment of a shipped artifact's request to a
   provider is not composed in this suite or any other.
 - An answer body larger than one credit window of the relay
-  (`Prima.RunnerRelay.initial_credit/0`) completes: the http reagent's
+  (runner_relay.json's `initial_credit`) completes: the http reagent's
   `api#links`
   of a page past the window, under an authority whose limits admit it,
   finds the link at its very end. A fetch naming a pin the control plane
   never granted is refused by the service's end of the relay; no process
   but the runner's own holds a runner's relay, so no reagent can
   send one, and the Go runtime's `TestAPinServesOneFetch` covers it.
-- What the runtime service holds of its runners' answers and fetches is
-  held within its count (`service_bound`): six children of a run of the
-  probe, in its runner, ask for their artifacts, which the plane holds until all six have
-  asked, then answers at once with a refusal of some 4.9 MB each, while a
-  sibling runner reads a page past one credit window: together several
-  times the count. The service's memory group, read from inside the
-  container as fast as a shell reads a file, holds at most
-  `service_allowance/0` more after the release than at its most before it,
-  computed from the role table as stack.py reads it (`Prima.LocusRoles`)
-  and printed beside what it held whether it holds
-  or not;
-  no out-of-memory event is counted in the group or the container, and
-  the runtime role and container are untouched; each refusal reaches its
-  runner, which asks once more and is answered; every child, their parent
-  and the page's reader complete, the page read to its very end.
+- What the runtime service holds of its runners' answers and fetches is held
+  within its count (`service_bound`): six children of a run of the probe, in
+  its runner, ask for their artifacts, which the plane holds until all six
+  have asked, then answers at once with a refusal of some 4.9 MB each, while a
+  sibling runner reads a page past one credit window: together several times
+  the count. The service's memory group, read from inside the container as
+  fast as a shell reads a file, holds at most `service_allowance()` more after
+  the release than at its most before it, computed from the role table as
+  stack.py reads it and printed beside what it held whether it holds or not;
+  no out-of-memory event is counted in the group or the container, and the
+  runtime role and container are untouched; each refusal reaches its runner,
+  which asks once more and is answered; every child, their parent and the
+  page's reader complete, the page read to its very end.
 
 Usage: tests/locus-runtime-image/runners.py IMAGE
 """
@@ -168,7 +166,7 @@ from imagesuite import FLOOR_RUNNERS, kill_role, read_output, required, run_name
 FIXTURES = {
     "spin": os.path.join(ROOT, "tests", "wasm", "spin.wasm"),
     "echo": memory.ECHO,
-    "stub": os.path.join(ROOT, "apps", "cyfr", "test", "support", "test_wasm", "step_stub", "step_stub.wasm"),
+    "stub": os.path.join(ROOT, "tests", "wasm", "step_stub", "step_stub.wasm"),
     "probe": memory.PROBE,
     "web": os.path.join(ROOT, "seed", "entries", "local", "r", "http", "2.0.4", "reagent.wasm"),
 }
@@ -224,15 +222,15 @@ EGRESS_AUTHORITY = {
     **ZERO_AUTHORITY,
     "resources": {"egress": {"domains": sorted(EGRESS_HOSTS.values()), "methods": ["GET"], "schemes": ["http"]}},
 }
-with open(os.path.join(ROOT, "tests", "fixtures", "runner_relay.json")) as _relay:
-    # One credit window of the runner's relay (Prima.RunnerRelay.initial_credit/0):
-    # the service sends no more of a fetch's answer than the runner granted.
+with open(os.path.join(ROOT, "contracts", "vectors", "runner_relay.json")) as _relay:
+    # One credit window of the runner's relay: the service sends no more of a
+    # fetch's answer than the runner granted.
     WINDOW_BYTES = json.load(_relay)["initial_credit"]
 # The window case's page: past one window, its one link at its very end,
 # within the http reagent's own cap on a body it keeps (5 MiB).
 WINDOW_PAGE_BYTES = WINDOW_BYTES + 1_500_000
-with open(os.path.join(ROOT, "tests", "fixtures", "authority_wire.json")) as _authority:
-    # The zero limits (Prima.Limits) as the vectors read them of the zero
+with open(os.path.join(ROOT, "contracts", "vectors", "authority_wire.json")) as _authority:
+    # The zero limits as the vectors read them of the zero
     # authority: a bound node's limits carry exactly their members, which
     # the worker service refuses a start for missing or adding one.
     ZERO_LIMITS = next(case["limits"] for case in json.load(_authority)["read"] if case["authority"] == ZERO_AUTHORITY)
@@ -250,8 +248,7 @@ WINDOW_AUTHORITY = {
 # The attached case: the connection `api_key`, which the plane attaches as
 # a bearer token to requests for the egress case's fetch host, and the
 # authority of its runs: that host's egress, and the need `api_key`
-# declaring `PROBE_KEY`, which CYFR attaches and never hands over
-# (`Prima.Authority.Blob`'s needs).
+# declaring `PROBE_KEY`, which CYFR attaches and never hands over.
 ATTACHED_HOST = EGRESS_HOSTS["fetch"]
 ATTACHED_RULE = {"in": "header", "name": "Authorization", "template": "Bearer {value}"}
 ATTACHED_AUTHORITY = {
@@ -292,7 +289,7 @@ def chat_request(model):
 
 # The step stub's chat, and its answer: four text deltas, its usage and its
 # stop on its stream, and one text block
-# (apps/cyfr/test/support/test_wasm/step_stub/src/lib.rs).
+# (tests/wasm/step_stub/src/lib.rs).
 STUB_CHAT = {"function": f"{MODEL_CHAT}#chat", "args": chat_request("step-stub")}
 STUB_ANSWER = {"ok": {"model": "step-stub", "content": [{"text": "The stub answers at once."}], "stop-reason": "end-turn",
                       "usage": {"input-tokens": 1, "output-tokens": 4, "cache-read-tokens": 0, "cache-write-tokens": 0}}}
@@ -300,7 +297,7 @@ STUB_ANSWER = {"ok": {"model": "step-stub", "content": [{"text": "The stub answe
 STUB_EVENTS = ["text.delta"] * 4 + ["usage", "stop"]
 # A runner's first attach, bounded for a loaded host.
 BOOT_S = 60
-# The runtime role's own memory (Prima.LocusRoles), as the Go service reads
+# The runtime role's own memory, by the role table, as the Go service reads
 # it: the count of what it holds of its runners' answers, and its fetch's
 # reads.
 MEMORY = ROLE["memory"]
@@ -320,7 +317,7 @@ GO_HEAP_GROWTH = 2
 SERVICE_SLACK = 15 * 1024 * 1024
 # The service-bound case's burst: the children of one run, in its
 # runner, each answered at once for its artifact with REFUSAL_BYTES, most
-# of the largest a host call's answer may be (Prima.HostAPI.max_answer_bytes/0).
+# of the largest a host call's answer may be (host_api.json's max_answer_bytes).
 BURST_CHILDREN = 6
 REFUSAL_BYTES = 4_900_000
 # cyfr-locus gives every spawn a second when its client dies (lostGrace).
@@ -374,12 +371,12 @@ def prerequisites(image):
         with open(os.path.join(directory, "cyfr-manifest.json")) as f:
             SHIPPED_MANIFESTS[name] = json.load(f)
     memory.prerequisites()
-    fixtures = os.path.join(ROOT, "tests", "fixtures")
+    fixtures = os.path.join(ROOT, "contracts", "vectors")
     for name in ("worker_auth.json", "host_api.json", "worker_api.json"):
         if not os.path.isfile(os.path.join(fixtures, name)):
             sys.exit(f"FAIL: prerequisite missing: {os.path.join(fixtures, name)}")
     auth.check_vectors(os.path.join(fixtures, "worker_auth.json"))
-    print("ok: the control plane reproduces every vector of tests/fixtures/worker_auth.json, host_api.json "
+    print("ok: the control plane reproduces every vector of contracts/vectors/worker_auth.json, host_api.json "
           "(its egress_pin_cases and egress_policy_cases) and worker_api.json", flush=True)
 
 
@@ -602,7 +599,7 @@ def made_at(plane, port):
 
 
 def closed_output(plane, attempt, what):
-    """The run's output, its function's result in its JSON form (Prima.JsonForm), once its attempt closed completed:
+    """The run's output, its function's result in its JSON form, once its attempt closed completed:
     a reagent's own `err` completes its run as its `ok` does."""
     closes = plane.wait_for(
         lambda: [r for r in plane.seen(None, attempt["execution_id"]) if r["op"] in ("complete", "fail") and "answered" in r],
@@ -742,7 +739,7 @@ def test_pinned_egress(stack, plane):
             # A granted pin is asked for again by the relay as the request
             # leaves, a recheck under the same number, the send decided on the
             # run as it stands then; a refused one ends the fetch before any
-            # send. Each ask is compared whole, as tests/fixtures/host_api.json
+            # send. Each ask is compared whole, as contracts/vectors/host_api.json
             # carries egress_pin's args.
             asked = {"ask_no": 1, "purpose": "fetch", "url": url}
             expected = [asked, {**asked, "recheck": True}] if case == "fetch" else [asked]
@@ -971,7 +968,7 @@ def test_relay_window(stack, plane):
 
 def test_service_bound(stack, plane):
     """Runners' host-call answers and a fetch asking at once for several times what the runtime service's count
-    holds (`Prima.LocusRoles`' runtime bound) are each held within it: the service's group stays within its
+    holds (the role table's runtime bound) are each held within it: the service's group stays within its
     idle use and the bound's worth, nothing is killed, every answer reaches its runner and the fetch completes."""
     gateway = stack.host_gateway()
     origin = Origin(plane.host)

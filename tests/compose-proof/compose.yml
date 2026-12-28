@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The V2 Compose proof's overlay (tests/compose-proof/v2.sh), layered over a
-# materialized copy of deploy/v2/docker-compose.yml (or the release scaffold's
-# docker-compose.yml in update cases). cyfrd, teller, caddy and tailscale keep
-# every setting deploy/v2/docker-compose.yml gives them (users, fixed
-# addresses, seccomp profiles, read-only roots, socket volumes). This adds:
+# The Compose proof's overlay (tests/compose-proof/run.sh), the project's
+# docker-compose.override.yml, over a copy of docker-compose.yml as a release
+# lays it down (or the release scaffold's own in the update cases). cyfrd,
+# teller, caddy and tailscale keep every setting docker-compose.yml gives them
+# (users, fixed addresses, seccomp profiles, read-only roots, socket volumes).
+# This adds:
 #
-#   - the app image built from Dockerfile.cyfrd for cyfrd and teller (dropped
-#     in update cases so the compose file's pinned digest runs);
+#   - the image built from Dockerfile for cyfrd and teller (dropped in the
+#     update cases, so that the image the compose file pins by digest runs);
 #   - extra_hosts so cyfrd reaches the run's local account directory stand-in
 #     at dir.test without touching cyfr.run;
 #   - loopback port selection for Caddy and ./proof.Caddyfile (keeping the

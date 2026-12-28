@@ -3,13 +3,13 @@
 # Copyright 2026 CYFR Works Inc.
 """Grok Build's brain driver runs beside its program in a kept folder of the backends image.
 
-Driven only by requests signed as CYFR signs them (harness.py), as the
-holder (`Opus.Brain`) drives it: an owner whose brain row is `cyfr-grok`
+Driven only by requests signed as CYFR signs them (harness.py), as CYFR
+drives a brain: an owner whose brain row is `cyfr-grok`
 (the image's cyfr-acp, under Grok Build's name) followed by the program's
 command, kept. The program is fake-grok.mjs, a stand-in for `grok agent
 --no-leader stdio` speaking the lines Grok Build 2.0.25 was recorded
 writing. Every line the driver writes is read against the wire's vectors
-(tests/fixtures/brain_wire.json): its message is one of the events, with
+(contracts/vectors/brain_wire.json): its message is one of the events, with
 exactly its members.
 
 - `status` is answered by the program's own command: that it is there, its
@@ -51,7 +51,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import ROOT, Stack, eventually, expect, owner_of, probe, require_docker  # noqa: E402
 
-with open(os.path.join(ROOT, "tests", "fixtures", "brain_wire.json"), encoding="utf-8") as _vectors:
+with open(os.path.join(ROOT, "contracts", "vectors", "brain_wire.json"), encoding="utf-8") as _vectors:
     VECTORS = json.load(_vectors)
 EVENTS = VECTORS["events"]
 

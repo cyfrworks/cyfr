@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# What release-v2.sh starts it stops, however a run ends: each case is a run of
-# its own that sources the real release.sh under RELEASE_BOOT_STACK=v2, starts
-# homes and leaves by a proof's own cleanup. The account directories are the
+# What release.sh starts it stops, however a run ends: each case is a run of
+# its own that sources the real release.sh, starts homes and
+# leaves by a proof's own cleanup. The account directories are the
 # real stand-in, and `docker` is a program of this test that keeps which containers there
 # are and whose each teller's folder is. Nothing is built.
 #
@@ -26,11 +26,11 @@
 # After each: no directory runs, no container is left, every teller's folder is
 # this user's again and the scratch folder is gone.
 #
-# Usage: tests/release-boot/release-v2-test.sh
+# Usage: tests/release-boot/release-test.sh
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-scratch="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-release-v2-test.XXXXXX")"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-release-test.XXXXXX")"
 running() { pgrep -f -- "standin.py .*--state $1/" || true; }
 cleanup() {
   local pid
@@ -42,7 +42,7 @@ failed=0
 wrong() { echo "FAIL: $*" >&2; failed=$((failed + 1)); }
 
 mkdir "$scratch/bin"
-# What release-v2.sh asks cyfr-fixture for a cell, as far as it reads it.
+# What release.sh asks cyfr-fixture for a cell, as far as it reads it.
 cat >"$scratch/bin/fixture" <<'PY'
 #!/usr/bin/env python3
 import json, os, sys
@@ -51,7 +51,7 @@ for folder in ("home", "teller", "run"): os.makedirs(os.path.join(asked["cell"],
 json.dump(asked["description"], open(os.path.join(asked["cell"], "home.json"), "w"))
 PY
 chmod +x "$scratch/bin/fixture"
-# Docker, as a program: release-v2.sh has other programs run it (`timeout`), which
+# Docker, as a program: release.sh has other programs run it (`timeout`), which
 # know no function of a shell. The driver says which case it is of.
 cat >"$scratch/bin/docker" <<'E1'
 #!/usr/bin/env bash
@@ -85,10 +85,9 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -su
 
 cat >"$scratch/driver.sh" <<'E2'
 set -euo pipefail
-export RELEASE_BOOT_STACK=v2
 root="$1" scratch="$2" what="$3" WORK="$2/$3/work"
 source "$root/tests/release-boot/release.sh"
-V2_FIXTURE="$scratch/bin/fixture"
+FIXTURE="$scratch/bin/fixture"
 cleanup() {
   local code=$?
   (server_stop) || [ "$code" -ne 0 ] || code=1
@@ -106,8 +105,8 @@ curl() {
 }
 # Locus's programs are nobody's here to run. What puts them there is kept
 # under another name, for the case that is of it.
-eval "locus_build_as_released() $(declare -f v2_locus_build | tail -n +2)"
-v2_locus_build() { mkdir -p "$V2_LOCUS_BINS"; }
+eval "locus_build_as_released() $(declare -f locus_build | tail -n +2)"
+locus_build() { mkdir -p "$LOCUS_BINS"; }
 directories() { pgrep -f -- "standin.py .*--state $WORK/" || true; }
 
 cell() {
@@ -165,10 +164,10 @@ PY
     echo role >"$WORK/role"
     # Where another run left them, and where none did.
     for there in no yes; do
-      V2_LOCUS_BINS="$WORK/tools-$there/locus"
-      [ "$there" = no ] || mkdir -p "$V2_LOCUS_BINS"
+      LOCUS_BINS="$WORK/tools-$there/locus"
+      [ "$there" = no ] || mkdir -p "$LOCUS_BINS"
       ROOT="$WORK/tree" locus_build_as_released
-      modes="$(stat -c '%a %n' "$V2_LOCUS_BINS" "$V2_LOCUS_BINS/runner" "$V2_LOCUS_BINS/role" | sed "s#$V2_LOCUS_BINS#bins#" | paste -sd ' ')"
+      modes="$(stat -c '%a %n' "$LOCUS_BINS" "$LOCUS_BINS/runner" "$LOCUS_BINS/role" | sed "s#$LOCUS_BINS#bins#" | paste -sd ' ')"
       [ "$modes" = '755 bins 755 bins/runner 755 bins/role' ] || fail "another user than this one reads: $modes"
     done
     ;;
@@ -240,4 +239,4 @@ one sign-in 1 'was not signed in'
 [ -z "$(ls -A "$scratch/sign-in/out")" ] || wrong "sign-in leaves $(ls -A "$scratch/sign-in/out" | paste -sd ' ') in the output folder"
 one outline 0 ''
 [ "$failed" = 0 ] || exit 1
-echo "release-v2-test: all cases passed"
+echo "release-test: all cases passed"

@@ -26,7 +26,7 @@ signed as CYFR signs them:
   the builds' (the backends' have no processor bound).
 - At the shipped settings work is bounded at the machine's memory less
   compose's reserve and share, and rest at that less the floor's memory
-  (tests/fixtures/locus_pool.json), the container having no limit of its
+  (contracts/vectors/locus_pool.json), the container having no limit of its
   own.
 - On a machine with no memory for work (the reserve the whole machine's),
   work and rest are bounded at 0 and the container still turns healthy, its
@@ -34,7 +34,7 @@ signed as CYFR signs them:
 - A role killed starts again alone: the other two keep their processes and
   a program's session keeps running; the container started again serves
   all three.
-- Each role serves its own report on the pool wire (Prima.LocusPool) under
+- Each role serves its own report on the pool wire under
   the pool key derived from its own key and refuses the other two's: the
   three reports name one keeper boot, each holds its role's kinds alone and
   each counter once, the run under its athanor and the program under its
@@ -56,8 +56,7 @@ from outside its space.
 It serves nothing on the host's port 4000 (every role's port is published
 on a loopback port of Docker's choosing) and reaches no cyfr.run: the
 runtime's host API is a control plane on this machine, and no program
-fetches anything. The update from the three-container image, which needs
-that image, is roles_update.py's, run by hand.
+fetches anything.
 
 Prerequisites: harness.py's. Usage: tests/locus-backends-image/roles.py IMAGE
 """
@@ -81,7 +80,7 @@ from harness import (  # noqa: E402
 import imagesuite  # noqa: E402
 from kept_home import sh  # noqa: E402
 
-with open(os.path.join(ROOT, "tests", "fixtures", "locus_roles.json"), encoding="utf-8") as _roles:
+with open(os.path.join(ROOT, "contracts", "vectors", "locus_roles.json"), encoding="utf-8") as _roles:
     ROLES = {role["name"]: role for role in json.load(_roles)["roles"]}
 
 
@@ -155,10 +154,8 @@ class RolesStack(Stack):
         })
 
     def compose(self, *args, check=True, env=None):
-        files = [self.base_compose(), os.path.join(HERE, "compose.backends.yml"),
+        files = [self.base_compose, os.path.join(HERE, "compose.backends.yml"),
                  os.path.join(HERE, "compose.roles.yml")]
-        if imagesuite.is_v2():
-            files.append(os.path.join(HERE, "compose.roles.v2.yml"))
         return run("docker", "compose", "--project-name", self.project, "--project-directory", self.project_dir,
                    *[arg for file in files for arg in ("-f", file)], *args, env=env or self.env(), check=check)
 
@@ -426,8 +423,8 @@ def mem_total(stack):
 
 
 def compose_default(name):
-    """The default the active compose file gives the locus service's variable name, `${name:-<default>}`."""
-    source = imagesuite.compose_source()
+    """The default docker-compose.yml gives the locus service's variable name, `${name:-<default>}`."""
+    source = imagesuite.COMPOSE_FILE
     with open(source) as compose:
         found = re.findall(r"- " + name + r"=\$\{" + name + r":-([0-9]+)\}", compose.read())
     expect(len(found) == 1, f"{source} gives {name} one default", found)
@@ -437,7 +434,7 @@ def compose_default(name):
 def test_pool_bounds(stack):
     """At the shipped settings work is the machine's memory less the reserve and the share, the container having no
     limit of its own, and rest is work less the floor's memory, which the runtime role keeps."""
-    with open(os.path.join(ROOT, "tests", "fixtures", "locus_pool.json")) as pool:
+    with open(os.path.join(ROOT, "contracts", "vectors", "locus_pool.json")) as pool:
         floor = json.load(pool)["floor_bytes"]
     total = mem_total(stack)
     reserve, share = compose_default("LOCUS_CORE_RESERVE_BYTES"), compose_default("LOCUS_SERVICE_BYTES")

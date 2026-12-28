@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// The V2 side of fixture.exs: what a release proof has someone do at a running
-// home (release-v2.sh `server_fixture`). It is a person's client and nothing
+// What a release proof has someone do at a running
+// home (release.sh `server_fixture`). It is a person's client and nothing
 // more. The home has no other way in, so everything here goes by its public
 // addresses (tests/lib/home.mjs), and whoever acts has signed in there. What a
 // home is to start with is not made here: that is cyfr-fixture's `seed`, which
-// writes it before anything opens it (release-v2.sh `cell_seed`).
+// writes it before anything opens it (release.sh `cell_seed`).
 //
 //   node tests/release-boot/fixture.mjs CELL COMMAND [ARGUMENT...]
 //
@@ -48,7 +48,7 @@
 //       FIELD, which code may be shown. Answers its id and name.
 //   key TOKEN NAME
 //       A chat app of the person's own, NAME: the token it calls with, `key`,
-//       which is what a machine presents to a V2 home.
+//       which is what a machine presents to a home.
 
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -57,7 +57,7 @@ import { pathToFileURL } from "node:url";
 import { accountsIn, accountsOf, published } from "../lib/accounts.mjs";
 import { Home, Refused, passkeySigns, virtualCredential } from "../lib/home.mjs";
 
-/** A cell of release-v2.sh, by its folder. */
+/** A cell of release.sh, by its folder. */
 export class Cell {
   constructor(folder, accounts = process.env.CELL_ACCOUNTS) {
     this.folder = folder;

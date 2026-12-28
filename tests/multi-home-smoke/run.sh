@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The multi-home smoke on V2: two homes of `cyfrd`, alpha.test and beta.test,
+# The multi-home smoke: two homes of `cyfrd`, alpha.test and beta.test,
 # under one real `cyfr-hostd` (hosted.sh), whose router is all that is before
 # them behind the harness's HTTPS front.
 #
-#   RELEASE_BOOT_STACK=v2 tests/multi-home-smoke/run.sh
+#   tests/multi-home-smoke/run.sh
 #
 # One person sets both homes up, so that whatever keeps their two sessions
 # apart is the homes and not who they are. Then every browser of the harness's
@@ -38,7 +38,7 @@
 # opens neither; and the daemon ends well and has written down no credential.
 #
 # It writes multi-home-smoke.json and multi-home-smoke.md into PROOF_OUT, and
-# MULTI_HOME_SMOKE_FAULT breaks it on purpose, as run.sh says: `unsigned` has
+# MULTI_HOME_SMOKE_FAULT breaks it on purpose: `unsigned` has
 # the stranger sign beta.test, and `silent` has the daemon's operator hold beta
 # closed before the browsers start.
 #
@@ -46,7 +46,6 @@
 # takes about a quarter of a minute.
 set -euo pipefail
 
-export RELEASE_BOOT_STACK=v2
 FAULT="${MULTI_HOME_SMOKE_FAULT:-}"
 case "$FAULT" in
   "" | unsigned | silent) ;;
@@ -56,7 +55,7 @@ case "$FAULT" in
     ;;
 esac
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-multi-home-smoke-v2-XXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-multi-home-smoke-XXXXXX")"
 # shellcheck source=../release-boot/release.sh
 source "$(cd "$(dirname "$0")" && pwd)/../release-boot/release.sh"
 # shellcheck source=../browser/harness.sh

@@ -5,19 +5,28 @@
 # release.sh by tests/browser/run.sh, by each browser proof's scripts
 # under tests/ and by the tests of the proofs' shared plumbing.
 #
-# A home is a cell on a `.test` hostname of its own, with a domain address
-# of that name (CYFR_BROWSER=domain), one or several at once, each reached by every
-# browser at https://HOST through the harness's proxy (tests/browser/
-# lib.mjs), whose TLS front presents a certificate the run's own authority
-# issued for that name and forwards to the home's proxy listener. A proof
-# of one cell runs it as the home `cyfr.test` (`browser_cell`), so the
-# origin the policies are derived for is the origin the browsers see, with
-# the attacker's name, `attacker.test`, beside it. No name is resolved by
-# DNS or /etc/hosts: the proxy routes each name itself. The authority is made for the run under
-# WORK, its private key kept apart and never mounted, and every browser of
-# the Playwright container trusts it: Chromium's full build through a
-# managed policy, Firefox through the policies file Playwright's build
-# reads, and WebKit through the system bundle it verifies against.
+# A home is a cell on a `.test` hostname of its own, one or several at once,
+# each reached by every browser at https://HOST through the harness's proxy
+# (tests/browser/lib.mjs), whose TLS front presents a certificate the run's own
+# authority issued for that name and forwards to the home's proxy listener. A
+# proof of one cell runs it as the home `cyfr.test` (`browser_cell`). No name is
+# resolved by DNS or /etc/hosts: the proxy routes each name itself. The
+# authority is made for the run under WORK, its private key kept apart and never
+# mounted, and every browser of the Playwright container trusts it: Chromium's
+# full build through a managed policy, Firefox through the policies file
+# Playwright's build reads, and WebKit through the system bundle it verifies
+# against.
+#
+# Every home of a run asks one account directory, https://dir.test, which is
+# the stand-in serving this tree's account pages (tests/registry-stand-in/).
+# Browsers reach it by that name through the harness's proxy, and the homes over
+# TLS themselves, believing the run's authority. Both are sent to one port,
+# which is part of its address and so of every account's.
+#
+# No cookie is made here. A browser is signed in by its person, on the account's
+# own page with their passkey (`browser_sign_in`, session.mjs), or its person
+# signed in as that page would have (`server_fixture CELL person`). Either way
+# the cookie is the one the home answered with.
 #
 # The experiments run in the official Playwright image, pinned by digest,
 # with Playwright's library installed from tests/browser/package-lock.json
@@ -38,77 +47,21 @@ BROWSER_HOME="$ROOT/tests/browser"
 # directory of the keys it and the stranger sign with, which nothing mounts.
 BROWSER_AUTHORITY=""
 BROWSER_AUTHORITY_KEYS=""
-# An explicit first listener keeps the consecutive three-port ranges.
-# Unset, every listener is picked free independently.
-BROWSER_HOMES_PORT="${BROWSER_HOMES_PORT:-}"
-# The run's homes and unsigned names, as `name host port certificate`
-# rows, where port is that of the proxy listener the front forwards to,
-# which /authority/homes.json lists, and whether the attacker's name has
-# its certificate (`browser_attacker`).
+# The run's homes, unsigned names and routed names, as `name host port
+# certificate` rows, where port is that of the listener the front forwards
+# to, which /authority/homes.json lists.
 BROWSER_HOMES=()
 BROWSER_UNSIGNED=()
 BROWSER_ROUTED=()
-BROWSER_ATTACKER=""
+# The account directory every home of a run asks.
+BROWSER_DIRECTORY=dir.test
 
 # The cell of a proof of one cell: the home `cyfr.test` at `$1`, as
 # `browser_home` makes every home, with the run's authority made first when
-# the run has none, and the attacker's name beside it.
+# the run has none.
 browser_cell() {
   [ -n "$BROWSER_AUTHORITY" ] || browser_authority
   browser_home "$1" cyfr.test
-  browser_attacker
-}
-
-# The attacker's name, `attacker.test`, served over HTTPS too: a
-# certificate for it from the run's authority, which the front presents
-# for it and forwards its requests to the receiver of the experiment that
-# starts one (lib.mjs `startProxy`).
-browser_attacker() {
-  browser_certificate attacker.test
-  BROWSER_ATTACKER=attacker.test
-  browser_homes_file
-}
-
-# The browser session cookie of the session token `$2`, minted by the
-# server running on cell `$1` (tests/browser/session.exs).
-browser_cookie() {
-  local cookie
-  cookie="$(cell_cyfr "$1" rpc \
-    "{answer, _} = Code.eval_file(\"$BROWSER_HOME/session.exs\"); IO.puts(answer.([\"$2\"]))" \
-    | sed -n 's/^COOKIE=//p' | tail -1)"
-  [ -n "$cookie" ] || fail "the server minted no session cookie"
-  printf '%s' "$cookie"
-}
-
-# The session the browser cookie in the file `$2` holds on cell `$1`, the
-# cookie of a person who signed in in the browser: a JSON object of its
-# token, its person, the athanor it is focused on and that athanor's route
-# segment, for a proof whose server-side steps act under that session.
-browser_session() {
-  local cookie session
-  cookie="$(tr -d '\n' <"$2")"
-  [[ "$cookie" =~ ^[A-Za-z0-9._-]+$ ]] || fail "the browser's cookie is not a signed session cookie"
-  session="$(cell_cyfr "$1" rpc \
-    "{answer, _} = Code.eval_file(\"$BROWSER_HOME/session.exs\"); IO.puts(answer.([\"read\", \"$cookie\"]))" \
-    | sed -n 's/^SESSION=//p' | tail -1)"
-  [ -n "$session" ] || fail "the browser's cookie holds no session the server reads"
-  printf '%s' "$session"
-}
-
-# Publish, for the person whose session token is `$2` on cell `$1`, the
-# layout document `$3` (version 4) over revision `${4:-0}`: `layout.edit`
-# under that session, through the gate. No console page publishes a layout.
-browser_layout() {
-  local answer
-  answer="$(server_fixture "$1" console "$2" layout.edit "{\"document\":$3,\"revision\":${4:-0}}")"
-  printf '%s' "$answer" | grep -q '"ok"' || fail "the layout was not published: $answer"
-}
-
-# A layout whose canvas, for the daily thread and for workspace threads,
-# nobody installed: the shell runs no canvas and draws its picker, which
-# the frame experiments launch their tinctures from.
-browser_picker_layout() {
-  browser_layout "$1" "$2" '{"version":4,"daily":"t:local.no-canvas","workspace":"t:local.no-canvas","postures":{}}'
 }
 
 # ---------------------------------------------------------------------------
@@ -181,25 +134,29 @@ browser_certificate() {
     fail "the $issuer authority issued no certificate for $host"
 }
 
-# A home: a new cell at `$1` (release.sh's `cell_new`), the domain address
-# `cyfr access browser domain`
-# gives it for the hostname `$2` (`cell_hostname`), on listener ports picked
-# free, with a certificate for `$2` from the run's authority. Its name is
-# the cell's directory name.
+# The run's directory, declared as its first home is made.
+browser_directory() {
+  [ -z "$SHARED_DIRECTORY" ] || return 0
+  browser_certificate "$BROWSER_DIRECTORY"
+  directory_shared "$BROWSER_DIRECTORY" "$BROWSER_AUTHORITY/$BROWSER_DIRECTORY.pem" "$BROWSER_AUTHORITY/$BROWSER_DIRECTORY.key"
+  browser_routed directory "$BROWSER_DIRECTORY" "$DIRECTORY_PORT"
+}
+
+# A home: a new cell at `$1` (release.sh's `cell_new`) that answers at
+# https://`$2` too, on listener ports picked free, with a certificate for `$2`
+# from the run's authority, and asks the run's directory. Its name is the
+# cell's directory name.
 browser_home() {
-  local cell="$1" host="$2" name port
+  local cell="$1" host="$2" name
   name="$(basename "$cell")"
   [ -n "$BROWSER_AUTHORITY" ] || fail "no authority: browser_authority comes first"
   [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] ||
     fail "a home's cell is named in lowercase letters, digits and dashes, not '$name'"
   [[ "$host" == *.test ]] || fail "a home's hostname is a .test name, not '$host'"
+  browser_directory
   cell_new "$cell"
-  if [ -n "$BROWSER_HOMES_PORT" ]; then
-    port=$((BROWSER_HOMES_PORT + 3 * ${#BROWSER_HOMES[@]}))
-    cell_hostname "$cell" "$host" "$port" "$((port + 1))" "$((port + 2))"
-  else
-    cell_hostname "$cell" "$host"
-  fi
+  cell_hostname "$cell" "$host"
+  cell_directory "$cell" "$DIRECTORY_URL" "http://127.0.0.1:$DIRECTORY_PORT" "$CELL_DIRECTORY_ADDRESS" "$BROWSER_AUTHORITY/authority.pem"
   browser_certificate "$host"
   BROWSER_HOMES+=("$name $host $(cell_proxy_port "$cell") $host")
   browser_homes_file
@@ -243,18 +200,12 @@ browser_routed() {
 
 # /authority/homes.json: the run's homes, unsigned names and routed names,
 # each with the listener its requests go to and the certificate and key
-# the front presents for it, and the attacker's name with its certificate
-# and key, or null (lib.mjs `readHomes`).
+# the front presents for it (lib.mjs `readHomes`).
 browser_homes_file() {
-  local attacker=null
-  [ -z "$BROWSER_ATTACKER" ] ||
-    attacker="$(printf '{"name":"attacker","host":"%s","cert":"/authority/%s.pem","key":"/authority/%s.key"}' \
-      "$BROWSER_ATTACKER" "$BROWSER_ATTACKER" "$BROWSER_ATTACKER")"
-  printf '{"homes":[%s],"unsigned":[%s],"routed":[%s],"attacker":%s}\n' \
+  printf '{"homes":[%s],"unsigned":[%s],"routed":[%s]}\n' \
     "$(browser_rows ${BROWSER_HOMES[@]+"${BROWSER_HOMES[@]}"})" \
     "$(browser_rows ${BROWSER_UNSIGNED[@]+"${BROWSER_UNSIGNED[@]}"})" \
-    "$(browser_rows ${BROWSER_ROUTED[@]+"${BROWSER_ROUTED[@]}"})" \
-    "$attacker" >"$BROWSER_AUTHORITY/homes.json"
+    "$(browser_rows ${BROWSER_ROUTED[@]+"${BROWSER_ROUTED[@]}"})" >"$BROWSER_AUTHORITY/homes.json"
 }
 
 # The rows `$@` (`name host port certificate`) as JSON objects,
@@ -268,6 +219,34 @@ browser_rows() {
     sep=","
   done
 }
+
+# ---------------------------------------------------------------------------
+# Who is signed in
+# ---------------------------------------------------------------------------
+
+# Signs the person of the account `$2` in at cell `$1` in a browser: by an empty
+# page of the home's origin, the account's sign page of the directory and their passkey,
+# which a virtual authenticator of Chromium's holds. They come in by their
+# account alone, or by the door `$3`: `setup`, with the link the home's operator
+# was given, or `invite`, with an invitation of the administrator whose token is
+# `$4`. It answers what `server_fixture CELL person` does, whose `token` is the
+# cookie the home set.
+#
+# Their passkey and that cookie go through the proof's output folder, which a
+# run may keep, and are gone from it however this ends.
+browser_sign_in() (
+  cell="$1" name="$2" door="${3:-sign_in}" token="${4:-}"
+  host="$(cell_value "$cell" CYFR_HOST)"
+  mkdir -p "$OUT"
+  trap 'rm -f "$OUT/sign-in.json" "$OUT/session.cookie"' EXIT
+  (umask 077 && server_fixture "$cell" account "$name" "$door" ${token:+"$token"} >"$OUT/sign-in.json")
+  [ -s "$OUT/sign-in.json" ] || fail "there is no way in for $name"
+  playwright_run browser session.mjs "$host" /out/sign-in.json /out/session.cookie >&2 ||
+    fail "$name was not signed in at https://$host in a browser"
+  # The link was good once, and is used now.
+  [ "$door" != setup ] || rm -f "$cell/setup"
+  server_fixture "$cell" signed "$name" "$(cat "$OUT/session.cookie")"
+)
 
 # ---------------------------------------------------------------------------
 # A proof's asks
@@ -295,8 +274,7 @@ asked() {
 # so it may keep state between asks; it leaves its answer in ANSWER, and
 # an empty one is answered `$2` (default: the fixture answered nothing).
 # The ask is removed once its answer is made, before the answer appears:
-# an ask may carry a kit, a cookie, a token or a digest of a typed key, and
-# none outlives the read it was for, and an ask whose answer the proof
+# an ask and its answer may carry a token, and an ask whose answer the proof
 # deletes once read is never answered again. The answer is written aside
 # and renamed, so the proof never reads half of one.
 answer_asks() {
@@ -335,6 +313,34 @@ proof_await() {
   PROOF_PID=""
 }
 
+# The account service's operator's part of a proof's step, for the ask `$1`
+# (account.mjs `whileUnreachable`, `closeAccount`), with its answer in ANSWER:
+#   directory   the run's directory answers nobody, for the mode `down`, or
+#               answers again with all it held, for `none`
+#   tombstone   the account `identifier` is closed for good, by the stand-in's
+#               own route: cyfr.run's is an administrator's act
+# It answers 1, with nothing done, for any other, which is the proof's own.
+browser_account_service() {
+  local op mode
+  op="$(asked "$1" op)"
+  case "$op" in
+    directory)
+      mode="$(asked "$1" mode)"
+      case "$mode" in
+        down) directory_shared_stop ;;
+        none) directory_shared_start ;;
+        *) fail "the account service has no mode '$mode'" ;;
+      esac
+      ANSWER="{\"mode\": \"$mode\"}"
+      ;;
+    tombstone)
+      ANSWER="$(curl -sS -m 10 -X POST "http://127.0.0.1:$DIRECTORY_PORT/stand-in/tombstone/$(asked "$1" identifier)")" ||
+        fail "the account service closed no account"
+      ;;
+    *) return 1 ;;
+  esac
+}
+
 # ---------------------------------------------------------------------------
 # The browsers
 # ---------------------------------------------------------------------------
@@ -351,13 +357,12 @@ browser_image() {
 # ignored build output, and the directory it is in printed. Two runs that
 # start at once install it once: the install holds a lock, goes to a
 # directory of its own and is renamed into place complete, and a run uses
-# only a directory that is complete. Sourced without release.sh (the
-# markdown proof), so it reports on stderr itself.
+# only a directory that is complete.
 browser_node_modules() {
   local base="$ROOT/_build/browser-node-modules" key dir
   key="$(printf '%s\0%s' "$(sha256sum <"$BROWSER_HOME/package-lock.json")" "$PLAYWRIGHT_IMAGE" | sha256sum | cut -c1-64)"
   dir="$base/$key"
-  browser_image || { echo "::error::the Playwright image could not be pulled" >&2; return 1; }
+  browser_image || fail "the Playwright image could not be pulled"
   if [ ! -f "$dir/complete" ] && ! {
     mkdir -p "$base" &&
       (
@@ -378,20 +383,19 @@ browser_node_modules() {
         mv -T "$staging" "$dir"
       ) 9>"$base/$key.lock"
   }; then
-    echo "::error::Playwright's library was not installed from tests/browser/package-lock.json into $dir" >&2
-    return 1
+    fail "Playwright's library was not installed from tests/browser/package-lock.json into $dir"
   fi
   printf '%s' "$dir"
 }
 
 # Run the experiment `$2` of the directory tests/`$1` in the Playwright
-# image, with `$3...` as its arguments; OUT is mounted at /out, and the
-# console's assets (apps/cyfr/assets) read-only at /assets. The
+# image, with `$3...` as its arguments; OUT is mounted at /out. The
 # experiment's directory is copied beside tests/browser, so it imports the
-# harness's library as ../browser/lib.mjs (and, on V2, a person's client as
-# ../lib/home.mjs), and Playwright through it from
-# /node_modules, where Playwright's library is mounted read-only
-# (`browser_node_modules`), so no run changes it. Once the run has an
+# harness's library as ../browser/lib.mjs and a person's client as
+# ../lib/home.mjs, and the account pages are read-only where account.mjs
+# finds them in the checkout. Playwright comes from /node_modules, where its
+# library is mounted read-only (`browser_node_modules`), so no run changes
+# it. Once the run has an
 # authority, it is mounted at /authority and every browser of the
 # container trusts it; WebKit then trusts it alone.
 #
@@ -419,24 +423,17 @@ playwright_run() {
     ${HEAVY_CHECK_CPUS:+--cpuset-cpus "$HEAVY_CHECK_CPUS"} \
     --network host --shm-size=1g \
     -u "$(id -u):$(id -g)" -e HOME=/tmp \
-    -v "$ROOT/tests:/tests:ro" -v "$ROOT/apps/cyfr/assets:/assets:ro" -v "$OUT:/out" \
+    -v "$ROOT/tests:/tests:ro" -v "$ROOT/web/account:/tmp/web/account:ro" -v "$OUT:/out" \
     -v "$modules/node_modules:/node_modules:ro" \
     ${trust[@]+"${trust[@]}"} \
-    ${RELEASE_BOOT_STACK:+-e RELEASE_BOOT_STACK="$RELEASE_BOOT_STACK"} \
     "$PLAYWRIGHT_IMAGE" \
     sh -c 'set -e
            mkdir -p /tmp/tests
            cp -R /tests/browser /tmp/tests/browser
            rm -rf /tmp/tests/browser/node_modules
-           [ "${RELEASE_BOOT_STACK:-v1}" != v2 ] || cp -R /tests/lib /tmp/tests/lib
+           cp -R /tests/lib /tmp/tests/lib
            [ "$0" = browser ] || cp -R "/tests/$0" "/tmp/tests/$0"
            cd "/tmp/tests/$0"
            exec node "$@"' \
     "$name" "$script" "$@"
 }
-
-# The V2 side: what is above, for homes of `cyfrd` (release-v2.sh).
-if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
-  # shellcheck source=harness-v2.sh
-  source "$BROWSER_HOME/harness-v2.sh"
-fi

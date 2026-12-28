@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// The join proof on V2, run in the Playwright image by run-v2.sh, whose steps
+// The join proof, run in the Playwright image by run.sh, whose steps
 // README.md says:
 //
-//   node proof-v2.mjs OUT_DIR PAGES
+//   node proof.mjs OUT_DIR PAGES
 //
 // Each person is a browser with passkeys of their own. The account's pages are
 // driven as they are (../browser/account.mjs), and the home is asked at its

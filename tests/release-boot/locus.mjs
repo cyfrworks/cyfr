@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// What locus-v2.sh has beside its home, and what its person does there:
+// What locus.sh has beside its home, and what its person does there:
 //
-//   node locus-v2.mjs world ADDRESS PORT KEY CERTIFICATE READY
+//   node locus.mjs world ADDRESS PORT KEY CERTIFICATE READY
 //       answers at https://ADDRESS:PORT/ under each name the certificate has,
 //       and prints what it was asked, a line each. READY is there once it does.
-//   node locus-v2.mjs runs CELL PORT < COOKIE
+//   node locus.mjs runs CELL PORT < COOKIE
 //       the person of that session runs a reagent, which its Locus runs
 
 import assert from "node:assert/strict";
@@ -66,6 +66,6 @@ switch (what) {
     await runs(rest);
     break;
   default:
-    console.error("usage: locus-v2.mjs world ADDRESS PORT KEY CERTIFICATE READY | runs CELL PORT");
+    console.error("usage: locus.mjs world ADDRESS PORT KEY CERTIFICATE READY | runs CELL PORT");
     process.exit(64);
 }

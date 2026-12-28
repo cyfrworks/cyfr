@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Prepares the install-and-screen proof on this host outside the queue,
+# Prepares the install proof on this host outside the queue,
 # so a run holding its quarter neither downloads nor builds:
 #
 #   tests/install-screen-proof/prepare.sh             the base image, then the proof image
@@ -142,7 +142,7 @@ if [ "$MODE" = use ]; then
   exec 9>>"$state/$h.lock"
   flock 9
   if [ "$(docker image inspect -f '{{index .Config.Labels "works.cyfr.image-inputs"}}' "$tag" 2>/dev/null)" != "$h" ]; then
-    echo "install-screen proof: the proof image $tag is not built; run tests/install-screen-proof/prepare.sh first, outside the queue" >&2
+    echo "install proof: the proof image $tag is not built; run tests/install-screen-proof/prepare.sh first, outside the queue" >&2
     exit 69
   fi
   printf '%s\n' "$USE_PID" >>"$state/$h.uses"

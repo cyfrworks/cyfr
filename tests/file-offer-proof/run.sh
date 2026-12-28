@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The file-offer proof on V2 (README.md): RELEASE_BOOT_STACK=v2 run.sh runs it.
+# The file-offer proof (README.md).
 # A home of `cyfrd` with four people in it, three of whom sit in one thread.
-# proof-v2.mjs has one of them offer another copies of files of theirs.
+# proof.mjs has one of them offer another copies of files of theirs.
 set -euo pipefail
 
 PROOF=file-offer
-# shellcheck source=../identity-proof/run-v2-lib.sh
-source "$(cd "$(dirname "$0")" && pwd)/../identity-proof/run-v2-lib.sh"
+# shellcheck source=../identity-proof/lib.sh
+source "$(cd "$(dirname "$0")" && pwd)/../identity-proof/lib.sh"
 
 release_build
 step "a home, and a thread three of its people sit in"

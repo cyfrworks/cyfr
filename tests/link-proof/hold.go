@@ -34,19 +34,22 @@ const control = "127.0.0.1:7000"
 // carries, the peer's tunnel key (apps/codex/internal/link).
 const peerHeader = "X-Cyfr-Link-Peer"
 
-// readyPath answers 200 to any caller the endpoint serves, and is outside
+// readyPath answers 200 to any caller cyfrd serves, and is outside
 // the setup surface a provisional peer is served.
 const readyPath = "/api/health/ready"
+
+// livePath is the WebSocket liveSocket opens: the devices', which is in the
+// setup surface.
+const livePath = "/device/websocket"
 
 // holder is the installations of the CYFR application the proof
 // connects through the server's link: each a tailcat client of the
 // link's address under a key of its own, with what it holds open between
 // steps. Its steps run one at a time, each answering its lines.
 type holder struct {
-	addr     tailcat.Addr
-	port     uint16
-	host     string // the Host a request names: the server's private address
-	livePath string // the WebSocket path opened by liveSocket
+	addr tailcat.Addr
+	port uint16
+	host string // the Host a request names: the tunnel listener's own
 
 	mu      sync.Mutex
 	peers   map[string]*peer
@@ -79,7 +82,6 @@ func hold(args []string) error {
 	fs := flag.NewFlagSet("hold", flag.ContinueOnError)
 	file := fs.String("link", "", "the file holding the server's link")
 	host := fs.String("host", "", "the Host every request names")
-	livePath := fs.String("live-path", "/live/websocket?vsn=2.0.0", "the WebSocket path opened by liveSocket")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -92,9 +94,9 @@ func hold(args []string) error {
 		return err
 	}
 	if *host == "" {
-		return errors.New("usage: link-proof hold --link FILE --host HOST [--live-path PATH]")
+		return errors.New("usage: link-proof hold --link FILE --host HOST")
 	}
-	h := &holder{addr: addr, port: port, host: *host, livePath: *livePath, peers: map[string]*peer{}}
+	h := &holder{addr: addr, port: port, host: *host, peers: map[string]*peer{}}
 	mux := http.NewServeMux()
 	h.step(mux, "/relay", h.relayStep)
 	h.step(mux, "/key", h.keyStep)
@@ -114,9 +116,9 @@ func hold(args []string) error {
 	return (&http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}).Serve(ln)
 }
 
-// parseLink reads the link the endpoint keeps, with no role: the port its
-// private address carries and its self-contained tailcat address
-// (apps/codex/internal/link's grammar, tests/fixtures/link.json).
+// parseLink reads the link cyfrd holds, with no role: the port the tunnel
+// listener's host carries and its self-contained tailcat address
+// (apps/codex/internal/link's grammar, contracts/vectors/link.json).
 func parseLink(text string) (tailcat.Addr, uint16, error) {
 	rest, ok := strings.CutPrefix(strings.TrimSpace(text), "cyfr://link/1/")
 	if !ok {
@@ -339,7 +341,7 @@ func (h *holder) unlistedStep(q url.Values, say sayer) error {
 // and on one connection the ready path answers 200 to a request that
 // sends peer headers of its own (another key's, several, and one its
 // Connection header names), and a socket's upgrade carrying them is
-// served. The endpoint answers 400 to no peer header or two and 403 to a
+// served. cyfrd answers 400 to no peer header or two and 403 to a
 // key that does not stand, so each 200 is exactly one header, a standing
 // key's. The connection is kept open for the removal.
 func (h *holder) listedStep(q url.Values, say sayer) error {
@@ -385,7 +387,7 @@ func (h *holder) listedStep(q url.Values, say sayer) error {
 
 // removedStep, once NAME is removed: the connection it held open closes,
 // never stalls, which would leave its app showing a dead page (a request on
-// it the endpoint refuses while the link service still carries it is asked
+// it cyfrd refuses while the link service still carries it is asked
 // again); a new connection carries nothing and, once the link has cut the
 // tunnel, a second after the drop, is refused; and from then on a new
 // client under its key gets no answer for ten seconds.
@@ -411,7 +413,7 @@ func (h *holder) removedStep(q url.Values, say sayer) error {
 			return fmt.Errorf("%s's open connection was served after the removal: %v", name, a)
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("the link still carries %s's open connection 15 s after the removal: the endpoint answers %v", name, a)
+			return fmt.Errorf("the link still carries %s's open connection 15 s after the removal: cyfrd answers %v", name, a)
 		}
 		time.Sleep(time.Second)
 	}
@@ -426,7 +428,7 @@ func (h *holder) removedStep(q url.Values, say sayer) error {
 		a, err := roundTrip(conn, bufio.NewReader(conn), h.host, readyPath, "", 5*time.Second)
 		conn.Close()
 		if err == nil {
-			return fmt.Errorf("the link carried a new connection of %s's after the removal: the endpoint answered %v", name, a)
+			return fmt.Errorf("the link carried a new connection of %s's after the removal: cyfrd answered %v", name, a)
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("the link still opens a new connection of %s's 5 s after its open one closed", name)
@@ -501,7 +503,7 @@ func (h *holder) unproxyStep(_ url.Values, say sayer) error {
 func (h *holder) liveSocket(p *peer, header http.Header) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	ws, _, err := websocket.Dial(ctx, "ws://"+h.host+h.livePath, &websocket.DialOptions{
+	ws, _, err := websocket.Dial(ctx, "ws://"+h.host+livePath, &websocket.DialOptions{
 		HTTPClient: h.httpVia(p.client, 0),
 		HTTPHeader: header,
 	})

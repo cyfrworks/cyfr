@@ -402,14 +402,14 @@ class AfterPlaced(unittest.TestCase):
                 namespace.after_placed(self.ran(8 << 20, placed), "step")
 
 
-with open(os.path.join(stack.ROOT, "tests", "fixtures", "runner_control.json")) as f:
+with open(os.path.join(stack.ROOT, "contracts", "vectors", "runner_control.json")) as f:
     CONTROL = json.load(f)
-with open(os.path.join(stack.ROOT, "tests", "fixtures", "runner_relay.json")) as f:
+with open(os.path.join(stack.ROOT, "contracts", "vectors", "runner_relay.json")) as f:
     RELAY = json.load(f)
 
 
 class ServiceFrames(unittest.TestCase):
-    """What serve_work writes and reads reproduces the vectors of Prima.RunnerControl and Prima.RunnerRelay."""
+    """What serve_work writes and reads reproduces the vectors of the control channel and of the relay."""
 
     def test_the_assign_is_the_vectors_line(self):
         vector = CONTROL["valid"][0]

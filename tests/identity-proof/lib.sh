@@ -2,22 +2,22 @@
 # Copyright 2026 CYFR Works Inc.
 # shellcheck shell=bash
 #
-# What the consent proofs have in common on V2 (RELEASE_BOOT_STACK=v2): each
-# one's run-v2.sh names itself in PROOF and sources this file, which makes the
-# run's scratch directory, sources the release's and the browser's harness and
-# takes away whatever the run started when it ends, however it ends. The proofs
-# are identity, join, pairing, share, file-offer, approval and handle.
+# What the consent proofs have in common: each one's run.sh names itself in
+# PROOF and sources this file, which makes the run's scratch directory, sources
+# the release's and the browser's harness and takes away whatever the run
+# started when it ends, however it ends. The proofs are identity, join, pairing,
+# share, file-offer, approval and handle.
 #
 # A proof reaches a home by its public doors alone, `/auth/*`,
 # `/api/v2/call/*`, `/sync` and `/device/websocket`, and reads none of its rows.
 #
-# Environment, for each of them: PROOF_OUT keeps what a browser's proof puts
-# out, RELEASE_BOOT_SKIP_BUILD=1 reuses a release of the same tree,
+# Environment, for each of them: PROOF_OUT is another folder for what a proof in
+# a browser asks and is answered, which goes when it ends,
+# RELEASE_BOOT_SKIP_BUILD=1 reuses a release of the same tree,
 # RELEASE_BOOT_IMAGE takes it out of an image, and RELEASE_BOOT_KEEP=1 keeps the
 # scratch directory.
 
-export RELEASE_BOOT_STACK=v2
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-${PROOF:?which proof this is}-proof-v2-XXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-${PROOF:?which proof this is}-proof-XXXXXX")"
 # shellcheck source=../release-boot/release.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../release-boot/release.sh"
 # shellcheck source=../browser/harness.sh
@@ -62,7 +62,7 @@ proof_setup_token() {
   rm "$1/setup"
 }
 
-# Runs this proof's proof-v2.mjs in the Playwright image, answering what it asks
+# Runs this proof's proof.mjs in the Playwright image, answering what it asks
 # by the function `$1`. Its arguments are the folder it asks in, the address of
 # the account's pages and `$2...`. A step that does not hold fails the run.
 proof_in_browser() {
@@ -70,13 +70,13 @@ proof_in_browser() {
   shift
   mkdir -p "$OUT"
   rm -f "$OUT"/ask-* "$OUT"/answer-*
-  playwright_run "$PROOF-proof" proof-v2.mjs /out "$DIRECTORY_URL" "$@" &
+  playwright_run "$PROOF-proof" proof.mjs /out "$DIRECTORY_URL" "$@" &
   PROOF_PID=$!
   proof_await "$answers"
   [ "$PROOF_STATUS" = 0 ] || fail "a step of the $PROOF proof does not hold"
 }
 
-# Runs this proof's proof-v2.mjs on this machine for cell `$1`, whose people it
+# Runs this proof's proof.mjs on this machine for cell `$1`, whose people it
 # signs in by their own keys; `$2...` are its arguments. What it makes that no
 # log may have it writes a line each to the file PROOF_SECRETS names, before a
 # home is told any of it, and however it ends they are among LOG_SECRETS.
@@ -85,7 +85,7 @@ proof_at_home() {
   local -a made=()
   (umask 077 && : >"$secrets")
   PROOF_SECRETS="$secrets" CELL_ACCOUNTS="$(cell_accounts_file "$cell")" \
-    node "$ROOT/tests/$PROOF-proof/proof-v2.mjs" "$@" || status=$?
+    node "$ROOT/tests/$PROOF-proof/proof.mjs" "$@" || status=$?
   mapfile -t made <"$secrets"
   rm "$secrets"
   LOG_SECRETS+=(${made[@]+"${made[@]}"})
@@ -144,7 +144,7 @@ proof_ends() {
 }
 
 # The world outside of a proof whose runs use a credential: https://api.openai.com
-# (../approval-proof/world-v2.mjs), in `$WORK/world`. `proof_reaches_world` has
+# (../approval-proof/world.mjs), in `$WORK/world`. `proof_reaches_world` has
 # cell `$1`, whose home is not open, find it there, with a Locus of its own.
 proof_model_world() {
   local ca="$WORK/world-authority" leaf="$WORK/world/tls"
@@ -158,11 +158,11 @@ proof_model_world() {
     openssl x509 -req -in "$ca.csr" -CA "$ca.pem" -CAkey "$ca.key" -set_serial "0x$(openssl rand -hex 16)" -days 1 -out "$leaf.crt" \
       -extfile <(printf '%s\n' subjectAltName=DNS:api.openai.com basicConstraints=critical,CA:FALSE extendedKeyUsage=serverAuth)) 2>/dev/null ||
     fail "the world outside has no certificate"
-  proof_world "$ROOT/tests/approval-proof/world-v2.mjs" "$WORK/world"
+  proof_world "$ROOT/tests/approval-proof/world.mjs" "$WORK/world"
 }
 proof_reaches_world() {
   cell_outside "$1" "$WORK/world-authority.pem" "api.openai.com=$WORLD_ADDRESS"
   cell_locus "$1"
   # Locus is another user than this one, whose umask may have shut the folder.
-  chmod a+rx "$V2_LOCUS_BINS"
+  chmod a+rx "$LOCUS_BINS"
 }

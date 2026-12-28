@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// Person-facing V2 operations for tests/compose-proof/v2.sh, driving a running
-// cyfrd through tests/lib/accounts.mjs and tests/lib/home.mjs.
+// What a person does in tests/compose-proof/run.sh's cases, on a running cyfrd,
+// through tests/lib/accounts.mjs and tests/lib/home.mjs:
+//
+//   node tests/compose-proof/helper.mjs COMMAND < its settings, one JSON object
 
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";

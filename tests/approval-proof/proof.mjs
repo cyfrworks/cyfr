@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// The approval proof on V2, run on this machine by run-v2.sh, whose steps
+// The approval proof, run on this machine by run.sh, whose steps
 // README.md says:
 //
-//   node proof-v2.mjs CELL ASKED
+//   node proof.mjs CELL ASKED
 //
-// ASKED is what the world outside was asked (world-v2.mjs). Whoever signs in
+// ASKED is what the world outside was asked (world.mjs). Whoever signs in
 // here does by their account's own key, at the home's door.
 
 import assert from "node:assert/strict";
 
 import { Cell } from "../release-boot/fixture.mjs";
-import { MODELS, REAGENT, HOST, Runner, facts, keysOf, refusedFor, world } from "./runs-v2.mjs";
+import { MODELS, REAGENT, HOST, Runner, facts, keysOf, refusedFor, world } from "./runs.mjs";
 
 const [folder, asked] = process.argv.slice(2);
 const step = (what) => console.log(`ok  ${what}`);

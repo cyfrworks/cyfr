@@ -2,16 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The pairing proof on V2 (README.md): RELEASE_BOOT_STACK=v2 run.sh runs it.
+# The pairing proof (README.md).
 # https://x.test and https://y.test are two homes of `cyfrd` that one person
-# sets up, each reading their account every POLL_MS. proof-v2.mjs drives the
+# sets up, each reading their account every POLL_MS. proof.mjs drives the
 # account's pages in Chromium and a device over the channel it speaks to each
 # home. That a home was put back from a backup is said here, by its operator.
 set -euo pipefail
 
 PROOF=pairing
-# shellcheck source=../identity-proof/run-v2-lib.sh
-source "$(cd "$(dirname "$0")" && pwd)/../identity-proof/run-v2-lib.sh"
+# shellcheck source=../identity-proof/lib.sh
+source "$(cd "$(dirname "$0")" && pwd)/../identity-proof/lib.sh"
 POLL_MS=15000
 
 release_build

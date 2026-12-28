@@ -2,15 +2,19 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# printed-v2.sh over made-up text: the setup link of `cyfr up` is read where it
+# printed.sh over made-up text: the setup link of `cyfr up` is read where it
 # is said once, in its own sentence and for its own address, and nothing else
-# is; a transcript keeps every word but the token; and an image is the one its
-# compose file names by a version and a digest. Exits 0 when every case is read
+# is; a transcript keeps every word but the token; an image is the one its
+# compose file names by a version and a digest; and of an uninstall's printed
+# commands the product's own pass (the folder's, ~/.cyfr's where it is still
+# there, the volumes' and the profile's), and any other printed removal,
+# however written, a command twice, one missing, one printed of a folder that
+# is gone, or a profile of another shape fails. Exits 0 when every case is read
 # as it should be.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-# shellcheck source=printed-v2.sh
-. "$HERE/printed-v2.sh"
+# shellcheck source=printed.sh
+. "$HERE/printed.sh"
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 failed=0
@@ -65,4 +69,50 @@ expect "" "an image by no digest" image_of "$A" "$A:latest"
 expect "" "an image by no version" image_of "$A" "$A@$D"
 expect "" "two images of one repository" image_of "$A" "$A:1.2.3@$D" "$A:1.2.4@$D"
 expect "" "none of that repository" image_of "$A" "$A-locus:1.2.3@$D"
+
+P=cyfr-locus-0123456789ab
+F=/home/proof/cyfr
+O=/home/proof/.cyfr
+FOLDER="    sudo rm -rf -- '$F'"
+OWN="    rm -rf -- '$O'"
+VOL="    docker volume rm 'cyfr_guard-control' 'cyfr_guest' 'cyfr_homes'"
+AA="    sudo sh -c 'apparmor_parser -R /etc/apparmor.d/$P && rm /etc/apparmor.d/$P'"
+# removals pass|fail NAME PROFILE OWN LINE...: the transcript is uninstall's
+# words around LINE..., each printed command among them, read for the
+# folder F and this program's folder for the account OWN.
+removals() {
+  local want=$1 name=$2 profile=$3 own=$4 got
+  shift 4
+  printf '%s\n' "cyfr uninstall removes:" "  this program, /home/proof/.local/bin/cyfr" "CYFR is uninstalled. Left as they were:" \
+    "  the stack's volumes, which this command removes:" "$@" >"$dir/transcript"
+  if printed_removals "$dir/transcript" "$profile" "$F" "$own"; then got=pass; else got=fail; fi
+  if [ "$got" = "$want" ]; then echo "ok: $name ($got)"; else echo "FAIL: $name: read $got, want $want"; failed=1; fi
+}
+removals pass "the product's four lines" "$P" "$O" "$FOLDER" "$OWN" "$VOL" "$AA"
+removals pass "the product's three lines, ~/.cyfr gone" "$P" "" "$FOLDER" "$VOL" "$AA"
+removals fail "~/.cyfr's line where it is gone" "$P" "" "$FOLDER" "$OWN" "$VOL" "$AA"
+removals fail "no ~/.cyfr line where it is there" "$P" "$O" "$FOLDER" "$VOL" "$AA"
+removals fail "no folder line" "$P" "$O" "$OWN" "$VOL" "$AA"
+removals fail "the folder's line without sudo" "$P" "$O" "    rm -rf -- '$F'" "$OWN" "$VOL" "$AA"
+removals fail "the folder's line for another folder" "$P" "$O" "    sudo rm -rf -- '/home/proof'" "$OWN" "$VOL" "$AA"
+removals fail "~/.cyfr's line for the device key alone" "$P" "$O" "$FOLDER" "    rm -rf -- '$O/device'" "$VOL" "$AA"
+removals fail "the folder's line twice" "$P" "$O" "$FOLDER" "$FOLDER" "$OWN" "$VOL" "$AA"
+removals fail "~/.cyfr's line twice" "$P" "$O" "$FOLDER" "$OWN" "$OWN" "$VOL" "$AA"
+removals fail "+ sudo rm of the device key in a variable" "$P" "$O" "$FOLDER" "$OWN" "$VOL" "$AA" '    sudo rm -r "$HOME/.cyfr/device"'
+removals fail "+ find -delete of the folder" "$P" "$O" "$FOLDER" "$OWN" "$VOL" "$AA" "    find /home/proof/cyfr -delete"
+removals fail "+ unlink the settings" "$P" "$O" "$FOLDER" "$OWN" "$VOL" "$AA" "    unlink /home/proof/.cyfr/config.json"
+removals fail "+ shred -u the device key" "$P" "$O" "$FOLDER" "$OWN" "$VOL" "$AA" "    shred -u /home/proof/.cyfr/device/key"
+removals fail "+ rm -rf appended to the volumes' line" "$P" "$O" "$FOLDER" "$OWN" "$VOL && rm -rf /home/proof" "$AA"
+removals fail "+ rm -rf appended to the profile's line" "$P" "$O" "$FOLDER" "$OWN" "$VOL" "$AA; rm -rf /home/proof"
+removals fail "+ a sentence: To remove the rest, run rm -rf ~" "$P" "$O" "$FOLDER" "$OWN" "$VOL" "$AA" "  To remove the rest, run rm -rf /home/proof"
+removals fail "+ rm -rf at no indent" "$P" "$O" "$FOLDER" "$OWN" "$VOL" "$AA" "rm -rf /home/proof"
+removals fail "+ rm -rf indented six spaces" "$P" "$O" "$FOLDER" "$OWN" "$VOL" "$AA" "      rm -rf /home/proof"
+removals fail "+ a tab-indented rm -rf" "$P" "$O" "$FOLDER" "$OWN" "$VOL" "$AA" "	rm -rf /home/proof"
+removals fail "the volumes' line twice" "$P" "$O" "$FOLDER" "$OWN" "$VOL" "$VOL" "$AA"
+removals fail "the profile's line twice" "$P" "$O" "$FOLDER" "$OWN" "$VOL" "$AA" "$AA"
+removals fail "no profile line" "$P" "$O" "$FOLDER" "$OWN" "$VOL"
+removals fail "no volumes' line" "$P" "$O" "$FOLDER" "$OWN" "$AA"
+removals fail "a profile .env names outside the product's shape" "../../home/proof" "$O" "$FOLDER" "$OWN" "$VOL" \
+  "    sudo sh -c 'apparmor_parser -R /etc/apparmor.d/../../home/proof && rm /etc/apparmor.d/../../home/proof'"
+removals fail "an empty profile" "" "$O" "$FOLDER" "$OWN" "$VOL" "$AA"
 exit "$failed"

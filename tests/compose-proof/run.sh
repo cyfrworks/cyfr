@@ -2,24 +2,80 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The V2 Compose proof (dispatched from tests/compose-proof/run.sh when
-# RELEASE_BOOT_STACK=v2): deploy/v2/docker-compose.yml brought up as a project
-# of its own by the V2 `cyfr` command line (`-tags cyfr_v2`), with `cyfrd`,
-# `cyfr-teller`, Caddy, the Tailscale stand-in (forwarding over
-# unix:/run/cyfr-edge/http.sock), and Locus (real image in runtime, idle
-# Debian helper in core cases).
+# The Compose proof: docker-compose.yml brought up as a project of its own by
+# the `cyfr` command line built from this tree, with `cyfrd` and `cyfr-teller`
+# from the image Dockerfile makes, Caddy, the Tailscale stand-in
+# (tests/compose-proof/tailscale-standin/, which certifies no Tailscale
+# binary; tests/tailnet-real/run.sh is the real tailnet's run), and Locus:
+# its real image in the runtime and update cases, an idle helper in the
+# others (compose.yml, the project's overlay). Its cases:
 #
-# proof.Caddyfile is deploy/v2/Caddyfile with its site address made plain
-# HTTP; the run fails before any case when the copy differs from the shipped
-# file other than by exactly this diff:
+#   bind     in each browser address kind, switched with the stack stopped:
+#            cyfrd binds its port and its host API each to its fixed address
+#            on that one network, and the edge's socket in domain and tailnet
+#            alone; Docker publishes what the kind publishes and no more; no
+#            other network and no other address of the host reaches cyfrd; the
+#            kind's proxy serves the browser address alone; and cyfrd, the
+#            teller and the proxy run under the container seccomp profile. A
+#            proxy with no trust stated is refused, .env as it was.
+#   modes    one running project switched through every ordered pair of none,
+#            tailnet and domain: the whole head is in .env and home.json, that
+#            head's proxy alone runs, forged forwarding and identity headers
+#            change no answer, a session opens its own address alone, and
+#            /sync takes its own origin alone. Before that, each .env `cyfr up`
+#            has to refuse is refused, nothing started.
+#   interrupt
+#            `cyfr access` killed or failed in the middle of a switch, and
+#            recovered by the command its own sentence prints, to one head, a
+#            receipt and no journal; then the tailnet join's own instructions
+#            followed as printed. A docker of the run's own, first on PATH,
+#            pauses or fails the calls the case names, and runs every other.
+#   restore-identity
+#            a restore whose .env names one tailnet machine while the state
+#            volume holds another: Serve stays closed, the home answers on this
+#            machine alone, and the preview shows one head to the other.
+#   shutdown `docker compose stop cyfrd` ends within its grace, on its own, while
+#            it holds a /sync stream and a tool call its upstream never answers.
+#   restore  a home with the restore's bar in .env does not open, and the one-off
+#            declaration `cyfr restore` runs lifts it.
+#   restore-person
+#            `cyfr backup` and `cyfr restore` by a person who is not root: what
+#            the snapshot held is back, what came after it is gone, each folder
+#            has its own owner again, and the person can list none of it.
+#   enterprise
+#            `cyfr up --enterprise` is refused, naming cyfr-hostd, and leaves the
+#            folder as it was.
+#   runtime  a person's runs of r:local.files on the real Locus, the keeper's
+#            device wall and seccomp profile, and the folders programs keep
+#            through `cyfr backup`, the volume's removal and `cyfr restore`.
+#   update, update-refused, update-fail, update-interrupt
+#            `cyfr update` between two candidate releases made from this tree
+#            (tests/lib/candidate-release.sh), left unsigned: one that ends on
+#            the new release, one refused before the stop for its schema, one
+#            whose new release does not start and is put back by the command it
+#            prints, and one interrupted while the stack is stopped and while
+#            the new release starts.
+#
+# proof.Caddyfile is Caddyfile with its site address made plain HTTP, so that
+# Caddy needs no certificate and forwards as the shipped file has it; the run
+# fails before any case when the copy differs from the shipped file other than
+# by exactly this diff:
 #
 #   -{$CYFR_HOST:localhost} {
 #   +http://{$CYFR_HOST:localhost} {
 #
-# Usage: RELEASE_BOOT_STACK=v2 tests/compose-proof/run.sh --case <case> [--locus-image LOCUS_IMAGE]
+# The project is the run's own and goes whole when the run ends, however it ends
+# (cleanup.sh), and what an earlier run killed before its teardown left goes at
+# the start of the next (cleanup.sh `sweep_dead_runs`).
+#
+# Usage: tests/compose-proof/run.sh --case CASE [--locus-image LOCUS_IMAGE]
+#
+# LOCUS_IMAGE is the image Dockerfile.locus makes, which the runtime and update
+# cases need and the run does not build. COMPOSE_PROOF_IMAGE names the home's
+# image (default cyfr:compose-proof), and COMPOSE_PROOF_SKIP_BUILD=1 uses it as
+# it is; COMPOSE_PROOF_KEEP=1 keeps the scratch directory. It needs docker, go,
+# node, python3 and curl.
 set -euo pipefail
-
-export RELEASE_BOOT_STACK=v2
 
 CASES="bind|modes|interrupt|restore-identity|shutdown|restore|restore-person|enterprise|runtime|update|update-refused|update-fail|update-interrupt"
 usage() {
@@ -65,10 +121,10 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 
 RUN="${PROOF_RUN_PREFIX:-}cyfr-compose-proof-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 WORK="${TMPDIR:-/tmp}/$RUN"
-IMAGE="${COMPOSE_PROOF_IMAGE:-cyfrd:compose-proof}"
+IMAGE="${COMPOSE_PROOF_IMAGE:-cyfr:compose-proof}"
 DEBIAN_HELPER="debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
 CHOWN_IMAGE="$DEBIAN_HELPER"
-STANDIN_IMAGE="cyfr-tailscale-standin:$RUN"
+STANDIN_IMAGE="${PROOF_RUN_PREFIX:-}cyfr-tailscale-standin:$RUN"
 CYFR="$WORK/bin/cyfr"
 NEW_CYFR="$WORK/bin/cyfr-new"
 RELEASES="$WORK/releases"
@@ -108,7 +164,7 @@ step() { printf '\n==> %s\n' "$*"; }
 ok() { printf '  ok  %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$(printf '%s' "$*" | redact_text)" >&2; exit 1; }
 
-v2_cleanup() {
+teardown() {
   local code=$?
   set +e
   if [ -n "$DIR_PID" ]; then
@@ -118,7 +174,7 @@ v2_cleanup() {
   (exit "$code")
   cleanup
 }
-trap v2_cleanup EXIT
+trap teardown EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -313,7 +369,7 @@ for template in templates:
         sys.exit(0)
 sys.exit(1)'
 sentence() {
-  python3 -I -c "$SENTENCE_PY" "$ROOT/tests/fixtures/access.json" "$@"
+  python3 -I -c "$SENTENCE_PY" "$ROOT/contracts/vectors/access.json" "$@"
 }
 
 render() {
@@ -329,7 +385,7 @@ for r in vectors["refusals"]:
         if sorted(v["slots"]) == sorted(rest) and all(given.get(k) == x for k, x in v["fixed"].items()):
             print(re.sub(r"\{([a-z_]+)\}", lambda m: given[m.group(1)], v["template"]))
             sys.exit(0)
-sys.exit(1)' "$ROOT/tests/fixtures/access.json" "$@" || fail "no variant of $1 is filled by $*"
+sys.exit(1)' "$ROOT/contracts/vectors/access.json" "$@" || fail "no variant of $1 is filled by $*"
 }
 
 expected() {
@@ -347,7 +403,7 @@ for v in json.load(open(sys.argv[1]))["boot"]:
     if v["name"] == sys.argv[2]:
         print(v["refusal"]["sentence"]); break
 else:
-    sys.exit(1)' "$ROOT/tests/fixtures/access.json" "$1"
+    sys.exit(1)' "$ROOT/contracts/vectors/access.json" "$1"
 }
 
 mark() { printf 'm%s' "$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"; }
@@ -493,7 +549,7 @@ tailnet_fetch() {
 
 proof_caddyfile() {
   local diff
-  python3 -I - "$ROOT/deploy/v2/Caddyfile" "$WORK/proof.Caddyfile" <<'PY' || fail "deploy/v2/Caddyfile has no single site address"
+  python3 -I - "$ROOT/Caddyfile" "$WORK/proof.Caddyfile" <<'PY' || fail "Caddyfile has no single site address"
 import re, sys
 lines = open(sys.argv[1]).read().splitlines(keepends=True)
 sites = [i for i, line in enumerate(lines) if re.fullmatch(r"(?!#)\S.* \{\n", line)]
@@ -503,7 +559,7 @@ lines[sites[0]] = "http://" + lines[sites[0]]
 open(sys.argv[2], "w").write("".join(lines))
 PY
   chmod 644 "$WORK/proof.Caddyfile"
-  diff="$(python3 -I - "$HERE/v2.sh" "$ROOT/deploy/v2/Caddyfile" "$WORK/proof.Caddyfile" <<'PY'
+  diff="$(python3 -I - "$HERE/run.sh" "$ROOT/Caddyfile" "$WORK/proof.Caddyfile" <<'PY'
 import difflib, re, sys
 header = []
 for line in open(sys.argv[1]).read().splitlines()[1:]:
@@ -518,13 +574,13 @@ actual = [l for l in difflib.unified_diff(shipped, made, lineterm="", n=0)
 print("\n".join(actual))
 sys.exit(0 if shown and actual == shown else 1)
 PY
-)" || fail "proof.Caddyfile differs from deploy/v2/Caddyfile other than by the header diff: $(printf '%s' "$diff" | tr '\n' ';')"
-  ok "proof.Caddyfile is deploy/v2/Caddyfile but for: $(printf '%s' "$diff" | tr '\n' ';')"
+)" || fail "proof.Caddyfile differs from Caddyfile other than by the header diff: $(printf '%s' "$diff" | tr '\n' ';')"
+  ok "proof.Caddyfile is Caddyfile but for: $(printf '%s' "$diff" | tr '\n' ';')"
 }
 
 helper() {
   local cmd="$1" payload="$2"
-  printf '%s' "$payload" | node "$HERE/v2_helper.mjs" "$cmd"
+  printf '%s' "$payload" | node "$HERE/helper.mjs" "$cmd"
 }
 
 setup_person() {
@@ -597,7 +653,7 @@ node_name() {
   printf '%s\n' "${name%.}"
 }
 
-expect_head_v2() {
+expect_head() {
   local kind="$1" host="$2" want profiles node="" dns_name="" public_url="" publish="" head why proxy id state port home_json
   [ -n "$host" ] || fail "no host to expect the $kind head at"
   port="$(env_value CYFR_PORT)"
@@ -627,7 +683,7 @@ if url: head["public_url"] = url
 if node: head["node_id"] = node
 if publish: head["publish"] = publish
 print(json.dumps(head))' "$kind" "$host" "$port" "$public_url" "$node" "$profiles" "$publish")"
-  why="$(head_holds_v2 "$head" "$WORK/.env" "$home_json" "$(running)" "$node" "$dns_name")" ||
+  why="$(head_holds "$head" "$WORK/.env" "$home_json" "$(running)" "$node" "$dns_name")" ||
     fail "the project does not run the $kind head at $host: $why"
   for proxy in caddy tailscale; do
     case " $want " in
@@ -644,17 +700,17 @@ print(json.dumps(head))' "$kind" "$host" "$port" "$public_url" "$node" "$profile
 
 serving() { docker exec "$(compose ps -q tailscale)" standin serving; }
 
-expect_serve_open_v2() {
+expect_serve_open() {
   local name="$1" closes=$((SECONDS + 60)) config="" why=""
   while [ "$SECONDS" -lt "$closes" ]; do
     config="$(serving 2>/dev/null || true)"
-    if why="$(serve_config_holds_v2 "$config" "$name")"; then
-      ok "Serve holds exactly the V2 configuration for $name (unix:/run/cyfr-edge/http.sock)"
+    if why="$(serve_config_holds "$config" "$name")"; then
+      ok "Serve holds exactly the engine's configuration for $name (unix:/run/cyfr-edge/http.sock)"
       return 0
     fi
     sleep 0.5
   done
-  fail "Serve does not hold the V2 configuration for $name within 60 s: $why"
+  fail "Serve does not hold the engine's configuration for $name within 60 s: $why"
 }
 
 expect_serve_closed() {
@@ -824,17 +880,17 @@ raise SystemExit("no free 172.16.241-254 subnet")
 PY
 }
 
-materialize_v2_compose() {
-  python3 -I - "$ROOT/deploy/v2/docker-compose.yml" "$1" "$PROOF_NET" <<'PY'
+materialize_compose() {
+  python3 -I - "$ROOT/docker-compose.yml" "$1" "$PROOF_NET" <<'PY'
 import sys
 text = open(sys.argv[1]).read()
 for old, new, times in [
-    ("seccomp=../../apps/locus/keeper/seccomp/container.json", "seccomp=./container.seccomp.json", 1),
-    ("seccomp=../../apps/locus/keeper/seccomp/keeper.json", "seccomp=./keeper.seccomp.json", 1),
-    ("name: cyfr-v2\n\n", "", 1),
+    ("seccomp=./apps/locus/keeper/seccomp/container.json", "seccomp=./container.seccomp.json", 1),
+    ("seccomp=./apps/locus/keeper/seccomp/keeper.json", "seccomp=./keeper.seccomp.json", 1),
+    ("name: cyfr-checkout\n\n", "", 1),
     ('    profiles: ["locus"]\n', "", 2),
     ("${CYFR_NET:-172.16.241}", sys.argv[3], 10),
-    ("${CYFRD_IMAGE:?names the image, which docker build -f Dockerfile.cyfrd makes}", "${PROOF_APP_IMAGE:?set PROOF_APP_IMAGE}", 1),
+    ("${CYFRD_IMAGE:?names the image, which docker build -f Dockerfile makes}", "${PROOF_APP_IMAGE:?set PROOF_APP_IMAGE}", 1),
 ]:
     assert text.count(old) == times, (old, text.count(old), times)
     text = text.replace(old, new)
@@ -909,10 +965,10 @@ PY
 
 update_releases() {
   local versions schema caddy tailscale v
-  TREE_VERSION="$("$ROOT/scripts/v2/release/version.sh")"
-  versions="$(candidate_versions "$TREE_VERSION" "$RUN")" || exit 1
+  TREE_VERSION="$("$ROOT/scripts/release/version.sh")"
+  versions="$(candidate_versions "$RUN" "$TREE_VERSION")" || exit 1
   read -r OLD_VERSION NEW_VERSION <<<"$versions"
-  step "V2 candidate releases from $TREE_VERSION: $OLD_VERSION and $NEW_VERSION"
+  step "candidate releases from $TREE_VERSION: $OLD_VERSION and $NEW_VERSION"
   release_tag "ghcr.io/cyfrworks/cyfr:$OLD_VERSION" "$IMAGE"
   if [ "$CASE" = update-fail ]; then
     # cyfrd is FROM scratch: overriding CMD to a missing description lets
@@ -937,10 +993,10 @@ DOCKERFILE
   [ "$OLD_DIGEST" != "$NEW_DIGEST" ] || fail "new release image digest equals old: $OLD_DIGEST"
 
   mkdir -p "$RELEASES/$TREE_VERSION" "$RELEASES/$NEW_VERSION"
-  "$ROOT/scripts/v2/release/scaffold.sh" "$RELEASES/$TREE_VERSION/cyfr-scaffold.tar.gz" "$OLD_VERSION" "$OLD_DIGEST" "$LOCUS_DIGEST" >"$WORK/scaffold.log" 2>&1 ||
-    fail "old V2 scaffold did not build: $(tail -n 20 "$WORK/scaffold.log")"
-  "$ROOT/scripts/v2/release/scaffold.sh" "$RELEASES/$NEW_VERSION/cyfr-scaffold.tar.gz" "$NEW_VERSION" "$NEW_DIGEST" "$LOCUS_DIGEST" >"$WORK/scaffold.log" 2>&1 ||
-    fail "new V2 scaffold did not build: $(tail -n 20 "$WORK/scaffold.log")"
+  "$ROOT/scripts/release/scaffold.sh" "$RELEASES/$TREE_VERSION/cyfr-scaffold.tar.gz" "$OLD_VERSION" "$OLD_DIGEST" "$LOCUS_DIGEST" >"$WORK/scaffold.log" 2>&1 ||
+    fail "old scaffold did not build: $(tail -n 20 "$WORK/scaffold.log")"
+  "$ROOT/scripts/release/scaffold.sh" "$RELEASES/$NEW_VERSION/cyfr-scaffold.tar.gz" "$NEW_VERSION" "$NEW_DIGEST" "$LOCUS_DIGEST" >"$WORK/scaffold.log" 2>&1 ||
+    fail "new scaffold did not build: $(tail -n 20 "$WORK/scaffold.log")"
   scaffold_on_net "$RELEASES/$TREE_VERSION/cyfr-scaffold.tar.gz" "$PROOF_NET"
   scaffold_on_net "$RELEASES/$NEW_VERSION/cyfr-scaffold.tar.gz" "$PROOF_NET"
 
@@ -948,27 +1004,27 @@ DOCKERFILE
   if [ "$CASE" = update-refused ]; then
     schema="$(printf 'not %s' "$schema" | sha256sum | cut -c1-64)"
   fi
-  caddy="$(pinned_digest caddy "$ROOT/deploy/v2/docker-compose.yml")"
-  tailscale="$(pinned_digest tailscale/tailscale "$ROOT/deploy/v2/docker-compose.yml")"
+  caddy="$(pinned_digest caddy "$ROOT/docker-compose.yml")"
+  tailscale="$(pinned_digest tailscale/tailscale "$ROOT/docker-compose.yml")"
   release_manifest "$RELEASES/$NEW_VERSION" "$NEW_VERSION" "$NEW_DIGEST" "$NO_ENTERPRISE_IMAGE" "$LOCUS_DIGEST" "$caddy" "$tailscale" "$schema"
   ok "old $OLD_VERSION (${OLD_DIGEST:7:12}), new $NEW_VERSION (${NEW_DIGEST:7:12}), Locus ${LOCUS_DIGEST:7:12}, schema ${schema:0:12}"
 
   release_cli "$ROOT/apps/codex" "$NEW_VERSION" "$RELEASES" "$NEW_CYFR"
-  ok "built $NEW_CYFR (cyfr_v2 + releaseproof) reading $RELEASES"
+  ok "built $NEW_CYFR (the releaseproof tag) reading $RELEASES"
 }
 
 project_new() {
-  step "building V2 cyfr CLI and Tailscale stand-in"
+  step "building the cyfr CLI and the Tailscale stand-in"
   mkdir -p "$WORK/bin" "$WORK/home"
-  (cd "$ROOT/apps/codex" && CGO_ENABLED=0 go build -mod=readonly -tags cyfr_v2 -o "$CYFR" .) || fail "V2 cyfr CLI did not build"
+  (cd "$ROOT/apps/codex" && CGO_ENABLED=0 go build -mod=readonly -o "$CYFR" .) || fail "the cyfr CLI did not build"
   if [ "$CASE" = enterprise ]; then
     STANDIN_IMAGE=""
-    ok "built V2 $CYFR"
+    ok "built $CYFR"
     return
   fi
   "$HERE/tailscale-standin/build.sh" image "$STANDIN_IMAGE"
   if [ "$CASE" = shutdown ]; then
-    (cd "$HERE" && CGO_ENABLED=0 go build -o "$WORK/bin/mcp-hold" v2_mcp_hold.go) || fail "mcp-hold did not build"
+    (cd "$HERE" && CGO_ENABLED=0 go build -o "$WORK/bin/mcp-hold" mcp_hold.go) || fail "mcp-hold did not build"
   fi
   ok "built $CYFR and $STANDIN_IMAGE"
 
@@ -992,21 +1048,21 @@ project_new() {
   ok "directory stand-in listening on 0.0.0.0:$DIR_PORT (http://dir.test:$DIR_PORT)"
 
   if update_case; then
-    PROOF_NET="$(pick_net)" || fail "no free 172.16.241-254 subnet for V2 compose proof"
+    PROOF_NET="$(pick_net)" || fail "no free 172.16.241-254 subnet for the project"
     update_releases
-    step "extracting old V2 release scaffold and writing .env (net ${PROOF_NET}.0/24)"
-    tar -xzf "$RELEASES/$TREE_VERSION/cyfr-scaffold.tar.gz" -C "$WORK" || fail "old V2 scaffold did not extract"
+    step "extracting the old release's scaffold and writing .env (net ${PROOF_NET}.0/24)"
+    tar -xzf "$RELEASES/$TREE_VERSION/cyfr-scaffold.tar.gz" -C "$WORK" || fail "old scaffold did not extract"
     mv "$WORK/docker-compose.yml" "$WORK/docker-compose.yml.held"
   else
-    PROOF_NET="$(pick_net)" || fail "no free 172.16.241-254 subnet for V2 compose proof"
-    step "laying down V2 stack files and writing .env via cyfr up (net ${PROOF_NET}.0/24)"
+    PROOF_NET="$(pick_net)" || fail "no free 172.16.241-254 subnet for the project"
+    step "laying down the stack files and writing .env via cyfr up (net ${PROOF_NET}.0/24)"
     if ! docker image inspect "$DEBIAN_HELPER" >/dev/null 2>&1; then
       "$ROOT/scripts/ci/retry.sh" docker pull --quiet "$DEBIAN_HELPER" >/dev/null || fail "could not pull $DEBIAN_HELPER"
     fi
     cp "$ROOT/apps/locus/keeper/seccomp/keeper.json" "$WORK/keeper.seccomp.json"
     cp "$ROOT/apps/locus/keeper/seccomp/container.json" "$WORK/container.seccomp.json"
-    cp "$ROOT/deploy/v2/.env.example" "$WORK/.env.example"
-    cp "$ROOT/deploy/v2/Caddyfile" "$WORK/Caddyfile"
+    cp "$ROOT/.env.example" "$WORK/.env.example"
+    cp "$ROOT/Caddyfile" "$WORK/Caddyfile"
     cp "$ROOT/.env.locus.example" "$WORK/.env.locus.example"
   fi
   cli_ok init up --no-interactive --no-pull
@@ -1014,11 +1070,11 @@ project_new() {
 
   if update_case; then
     mv "$WORK/docker-compose.yml.held" "$WORK/docker-compose.yml"
-    cp "$HERE/compose.v2.yml" "$WORK/docker-compose.override.yml"
+    cp "$HERE/compose.yml" "$WORK/docker-compose.override.yml"
     update_overlay
   else
-    materialize_v2_compose "$WORK/docker-compose.yml"
-    cp "$HERE/compose.v2.yml" "$WORK/docker-compose.override.yml"
+    materialize_compose "$WORK/docker-compose.yml"
+    cp "$HERE/compose.yml" "$WORK/docker-compose.override.yml"
     if [ "$CASE" = runtime ]; then
       runtime_overlay
     fi
@@ -1047,20 +1103,20 @@ project_new() {
 }
 
 # ---------------------------------------------------------------------------
-# enterprise (V2 refuses `cyfr up --enterprise` with cyfr-hostd guidance)
+# enterprise (`cyfr up --enterprise` is refused with cyfr-hostd guidance)
 # ---------------------------------------------------------------------------
 
 enterprise_case() {
   local status=0
-  step "enterprise: V2 cyfr up --enterprise refuses cleanly and points to cyfr-hostd"
+  step "enterprise: cyfr up --enterprise refuses cleanly and points to cyfr-hostd"
   cli_run enterprise-init up --enterprise --no-interactive --no-pull || status=$?
-  [ "$status" -ne 0 ] || fail "V2 cyfr up --enterprise exited 0: $(cat "$WORK/enterprise-init.log")"
+  [ "$status" -ne 0 ] || fail "cyfr up --enterprise exited 0: $(cat "$WORK/enterprise-init.log")"
   for expected_text in "cyfr-hostd" "ghcr.io/cyfrworks/cyfr-enterprise" "nothing was changed"; do
     grep -qF -- "$expected_text" "$WORK/enterprise-init.log" ||
-      fail "V2 cyfr up --enterprise refusal missing '$expected_text': $(cat "$WORK/enterprise-init.log")"
+      fail "cyfr up --enterprise refusal missing '$expected_text': $(cat "$WORK/enterprise-init.log")"
   done
   [ ! -e "$WORK/.env" ] && [ ! -e "$WORK/data" ] || fail "refused --enterprise created .env or data/"
-  ok "V2 cyfr up --enterprise exited $status with cyfr-hostd guidance and left folder untouched"
+  ok "cyfr up --enterprise exited $status with cyfr-hostd guidance and left folder untouched"
 }
 
 # ---------------------------------------------------------------------------
@@ -1072,7 +1128,7 @@ host_address() {
     awk '!done && $2 !~ /^(docker|br-|veth)/ { split($4, a, "/"); print a[1]; done = 1 }'
 }
 
-shipped_ports_v2() {
+shipped_ports() {
   local profile=()
   case "$1" in domain | tailnet) profile=(--profile "$1") ;; esac
   (cd "$WORK" && docker compose --project-name "$RUN-shipped" -f "$WORK/docker-compose.yml" ${profile[@]+"${profile[@]}"} config --format json) |
@@ -1130,7 +1186,7 @@ bind_checks() {
   else
     publication="$(publication_answer "http://$(proxy_publish)/api/health")"
   fi
-  why="$(v2_proxy_publication_holds "$kind" "$publish" "$(docker inspect "$cyfr_id" --format '{{json .NetworkSettings.Ports}}')" \
+  why="$(proxy_publication_holds "$kind" "$publish" "$(docker inspect "$cyfr_id" --format '{{json .NetworkSettings.Ports}}')" \
     "$port" "$publication" "$(proxy_publish)")" || fail "in $kind: $why"
   for id in $(docker ps -q --no-trunc --filter "label=com.docker.compose.project=$RUN"); do
     [ "$id" = "$cyfr_id" ] && continue
@@ -1146,7 +1202,7 @@ bind_checks() {
         ;;
     esac
   done
-  answer="$(shipped_ports_v2 "$kind")"
+  answer="$(shipped_ports "$kind")"
   case "$kind" in
     domain) expected="$(printf '%s\n' "caddy :443:443/tcp" "caddy :443:443/udp" "caddy :80:80/tcp" | sort)" ;;
     *) expected="" ;;
@@ -1252,15 +1308,15 @@ bind_case() {
     esac
     cli_ok "up-$kind" up
     case "$kind" in
-      none) expect_head_v2 none localhost ;;
+      none) expect_head none localhost ;;
       tailnet)
         name="$(node_name)"
         [[ "$name" == *.proof.ts.net ]] || fail "joined node name is ${name:-none}"
-        expect_head_v2 tailnet "$name"
-        expect_serve_open_v2 "$name"
+        expect_head tailnet "$name"
+        expect_serve_open "$name"
         ;;
-      domain) expect_head_v2 domain proof-home.example ;;
-      proxy) expect_head_v2 proxy proof-home.example ;;
+      domain) expect_head domain proof-home.example ;;
+      proxy) expect_head proxy proof-home.example ;;
     esac
     bind_checks "$kind"
   done
@@ -1310,7 +1366,7 @@ modes_domain_checks() {
   [ "$(jget "$forged_proto" status)" = 403 ] || fail "Caddy did not strip forged X-Forwarded-Proto: https ($forged_proto)"
   plain="$(fetched "$(from_network edge --method POST --host "$host" --header "origin: http://$host" --header 'content-type: application/json' --body '{}' "http://caddy:80/api/v2/call/athanor.get")")"
   forged="$(fetched "$(from_network edge --method POST --host "$host" --header "origin: http://$host" --header 'content-type: application/json' --body '{}' "${hargs[@]}" "http://caddy:80/api/v2/call/athanor.get")")"
-  why="$(v2_anonymous_refused "$plain" "$forged")" || fail "domain anonymous refusal: $why"
+  why="$(anonymous_refused "$plain" "$forged")" || fail "domain anonymous refusal: $why"
 
   # Sign in at http://proof-home.example through Caddy and verify cookie + localhost cookie isolation
   res="$(helper sign-in "$(python3 -I -c 'import json, sys; print(json.dumps({
@@ -1320,7 +1376,7 @@ modes_domain_checks() {
   BROWSER_COOKIE="$(jget "$res" cookie)"
   unsigned="$plain"
   signed="$(fetched "$(from_network edge --method POST --host "$host" --header "origin: http://$host" --header 'content-type: application/json' --header "cookie: cyfr_session=$BROWSER_COOKIE" --body '{}' "http://caddy:80/api/v2/call/athanor.get")")"
-  why="$(v2_cookie_holds "$unsigned" "$signed" "$PERSON_ATHANOR")" || fail "domain cookie check: $why"
+  why="$(cookie_holds "$unsigned" "$signed" "$PERSON_ATHANOR")" || fail "domain cookie check: $why"
   # Positive control: confirm PERSON_COOKIE is still live on the loopback listener
   # before asserting that Caddy/domain rejects it.
   local lo_code lo_body
@@ -1334,7 +1390,7 @@ modes_domain_checks() {
   # Loopback session cookie must not open http://proof-home.example
   local leak
   leak="$(fetched "$(from_network edge --method POST --host "$host" --header "origin: http://$host" --header 'content-type: application/json' --header "cookie: cyfr_session=$PERSON_COOKIE; __Host-cyfr_session=$PERSON_COOKIE" --body '{}' "http://caddy:80/api/v2/call/athanor.get")")"
-  why="$(v2_anonymous_refused "$unsigned" "$leak")" || fail "loopback cookie leaked at domain: $why"
+  why="$(anonymous_refused "$unsigned" "$leak")" || fail "loopback cookie leaked at domain: $why"
 
   # Origin & /sync WebSocket check through Caddy
   helper check-origin-ws "$(python3 -I -c 'import json, sys; print(json.dumps({
@@ -1361,7 +1417,7 @@ modes_tailnet_checks() {
   plain="$(fetched "$(tailnet_fetch --method POST --header "origin: https://$name" --header 'content-type: application/json' --body '{}' "https://$name/api/v2/call/athanor.get")")"
   forged="$(fetched "$(tailnet_fetch --method POST --header "origin: https://$name" --header 'content-type: application/json' --body '{}' "${hargs[@]}" "https://$name/api/v2/call/athanor.get")")"
   [ "$(hsts_of "$plain")" = "$HSTS" ] || fail "401 through Serve missing HSTS"
-  why="$(v2_anonymous_refused "$plain" "$forged")" || fail "tailnet anonymous refusal: $why"
+  why="$(anonymous_refused "$plain" "$forged")" || fail "tailnet anonymous refusal: $why"
 
   for host in localhost 127.0.0.1 LocalHost; do
     answer="$(fetched "$(tailnet_fetch --host "$host" "https://$name/api/health")")"
@@ -1404,7 +1460,7 @@ for line in json.loads(sys.argv[1]).get("headers", {}).get("Set-Cookie", []):
 
   local signed_ath evil_ath ws_evil ws_ok
   signed_ath="$(fetched "$(tailnet_fetch --method POST --header "origin: https://$name" --header 'content-type: application/json' --header "cookie: __Host-cyfr_session=$ts_cookie" --body '{}' "https://$name/api/v2/call/athanor.get")")"
-  why="$(v2_cookie_holds "$plain" "$signed_ath" "$PERSON_ATHANOR")" || fail "tailnet cookie check: $why"
+  why="$(cookie_holds "$plain" "$signed_ath" "$PERSON_ATHANOR")" || fail "tailnet cookie check: $why"
   evil_ath="$(fetched "$(tailnet_fetch --method POST --header "origin: https://evil.example" --header 'content-type: application/json' --header "cookie: __Host-cyfr_session=$ts_cookie" --body '{}' "https://$name/api/v2/call/athanor.get")")"
   [ "$(jget "$evil_ath" status)" = 403 ] || fail "tailnet foreign origin answered $(jget "$evil_ath" status), not 403"
   ws_evil="$(fetched "$(tailnet_fetch --header "origin: https://evil.example" --header "cookie: __Host-cyfr_session=$ts_cookie" --header 'connection: Upgrade' --header 'upgrade: websocket' --header 'sec-websocket-version: 13' --header "sec-websocket-key: $key" "https://$name/sync")")"
@@ -1418,14 +1474,14 @@ modes_case() {
   local m sentence_text name JOINED=""
   step "modes: initial up in none and person setup"
   cli_ok up-none up
-  expect_head_v2 none localhost
+  expect_head none localhost
   setup_person up-none
 
   step "modes: COMPOSE_PROFILES in environment starts neither proxy"
   cli_ok down down
   [ -z "$(running)" ] || fail "cyfr down left '$(running)' running"
   cli_ok up-profiles COMPOSE_PROFILES=domain,tailnet up
-  expect_head_v2 none localhost
+  expect_head none localhost
 
   step "modes: refusals before start (COMPOSE_PROFILES, incoherent host, CYFR_CRYPTO_KEYRING, unknown CYFR_*)"
   cli_ok down down
@@ -1452,7 +1508,7 @@ modes_case() {
   step "modes: empty CYFR_BROWSER finishes as none"
   env_set CYFR_BROWSER
   cli_ok up-no-kind up
-  expect_head_v2 none localhost
+  expect_head none localhost
 
   step "modes: every ordered pair of none, tailnet and domain while running"
   for m in domain tailnet none tailnet domain none; do
@@ -1472,15 +1528,15 @@ modes_case() {
         ;;
     esac
     case "$m" in
-      none) expect_head_v2 none localhost ;;
+      none) expect_head none localhost ;;
       domain)
-        expect_head_v2 domain proof-home.example
+        expect_head domain proof-home.example
         modes_domain_checks
         ;;
       tailnet)
         name="$(node_name)"
-        expect_head_v2 tailnet "$name"
-        expect_serve_open_v2 "$name"
+        expect_head tailnet "$name"
+        expect_serve_open "$name"
         standin_ca
         modes_tailnet_checks
         ;;
@@ -1579,9 +1635,9 @@ converged() {
     *) fail ".env head is $kind, neither $2 nor $3" ;;
   esac
   case "$kind" in
-    none) expect_head_v2 none localhost ;;
-    domain) expect_head_v2 domain proof-home.example ;;
-    tailnet) expect_head_v2 tailnet "$(node_name)" ;;
+    none) expect_head none localhost ;;
+    domain) expect_head domain proof-home.example ;;
+    tailnet) expect_head tailnet "$(node_name)" ;;
   esac
   ok "converged on $kind"
 }
@@ -1610,7 +1666,7 @@ interrupt_case() {
   local cli job pid id status
   shim_install
   cli_ok up-none up
-  expect_head_v2 none localhost
+  expect_head none localhost
 
   step "interrupt: killed after acceptance, before stop runs"
   : >"$FAULTS/pause-stop"
@@ -1691,15 +1747,15 @@ interrupt_case() {
   tailnet_join https-off "--new-node --yes" https-off || status=$?
   [ "$status" -ne 0 ] || fail "join with HTTPS off switched"
   sentence tailnet_https_off "$WORK/https-off.log" name=cyfr.proof.ts.net >/dev/null || fail "missing tailnet_https_off"
-  expect_head_v2 none localhost
+  expect_head none localhost
   local enrolled first_id
   enrolled="$(jget "$(docker run --rm --name "$(one_off_name ts-state)" -v "${RUN}_tailscale_state:/var/lib/tailscale" "$STANDIN_IMAGE" standin state)" id)"
   [ -n "$enrolled" ] && [ "$enrolled" != null ] || fail "stand-in state has no node"
   docker run --rm --name "$(one_off_name ts-https)" -v "${RUN}_tailscale_state:/var/lib/tailscale" "$STANDIN_IMAGE" standin tailnet --https on
   as_printed tailnet_https_off "$WORK/https-off.log" 1
-  expect_head_v2 tailnet cyfr.proof.ts.net
+  expect_head tailnet cyfr.proof.ts.net
   [ "$(env_value CYFR_TAILNET_NODE_ID)" = "$enrolled" ] || fail "re-enrolled instead of reusing $enrolled"
-  expect_serve_open_v2 cyfr.proof.ts.net
+  expect_serve_open cyfr.proof.ts.net
   first_id="$enrolled"
 
   step "interrupt: tailnet_active, then its two printed commands"
@@ -1708,9 +1764,9 @@ interrupt_case() {
   [ "$status" -ne 0 ] || fail "tailnet --new-node while active succeeded"
   sentence tailnet_active "$WORK/active.log" name=cyfr.proof.ts.net >/dev/null || fail "missing tailnet_active"
   as_printed tailnet_active "$WORK/active.log" 2
-  expect_head_v2 tailnet cyfr-1.proof.ts.net
+  expect_head tailnet cyfr-1.proof.ts.net
   [ "$(env_value CYFR_TAILNET_NODE_ID)" != "$first_id" ] || fail "new node kept old id $first_id"
-  expect_serve_open_v2 cyfr-1.proof.ts.net
+  expect_serve_open cyfr-1.proof.ts.net
   ok "interrupt: all fault and tailnet recovery scenarios passed"
 }
 
@@ -1734,21 +1790,21 @@ restore_identity_case() {
   cli_ok down-first down
   cli_ok join-a access browser tailnet --tailscale-auth-key-file "$AUTH_KEY_FILE" --yes
   cli_ok up-a up
-  expect_head_v2 tailnet cyfr.proof.ts.net
-  expect_serve_open_v2 cyfr.proof.ts.net
+  expect_head tailnet cyfr.proof.ts.net
+  expect_serve_open cyfr.proof.ts.net
   a_id="$(env_value CYFR_TAILNET_NODE_ID)"
 
   step "restore-identity: cyfr backup of A"
   backup_take backup-a
   snapshot="$SNAPSHOT"
-  expect_head_v2 tailnet cyfr.proof.ts.net
-  expect_serve_open_v2 cyfr.proof.ts.net
+  expect_head tailnet cyfr.proof.ts.net
+  expect_serve_open cyfr.proof.ts.net
 
   step "restore-identity: switch to none, then join as node B"
   cli_ok to-none access browser none --yes
   tailnet_join join-b "--new-node --yes" --name cyfr-1.proof.ts.net || fail "joining B failed"
   cli_ok up-b up
-  expect_head_v2 tailnet cyfr-1.proof.ts.net
+  expect_head tailnet cyfr-1.proof.ts.net
   b_id="$(env_value CYFR_TAILNET_NODE_ID)"
   [ "$b_id" != "$a_id" ] || fail "node B has A's id"
   receipts="$(find "$WORK/.cyfr/receipts" -maxdepth 1 -name '*.json' -printf '%f\n' 2>/dev/null | sort | tr '\n' ' ')"
@@ -1781,7 +1837,7 @@ restore_identity_case() {
   [ "$status" -ne 0 ] || fail "unconfirmed preview made a change"
   old_head="{\"browser\":\"tailnet\",\"host\":\"cyfr.proof.ts.net\",\"port\":$port,\"public_url\":\"https://cyfr.proof.ts.net\",\"node_id\":\"$a_id\",\"profiles\":[\"tailnet\"]}"
   new_head="{\"browser\":\"tailnet\",\"host\":\"cyfr-1.proof.ts.net\",\"port\":$port,\"public_url\":\"https://cyfr-1.proof.ts.net\",\"node_id\":\"$b_id\",\"profiles\":[\"tailnet\"]}"
-  why="$(head_holds_v2 "$old_head" "$WORK/.env" "$(read_home_json)" "$(running)" -)" || fail "pre-preview head failed: $why"
+  why="$(head_holds "$old_head" "$WORK/.env" "$(read_home_json)" "$(running)" -)" || fail "pre-preview head failed: $why"
   why="$(preview_holds "$WORK/preview.log" "$old_head" "$new_head")" || fail "preview mismatch: $why"
   cmp -s "$WORK/.env" "$WORK/.env.restored" || fail "declined preview changed .env"
   ok "restore-identity passed"
@@ -1920,7 +1976,7 @@ restore_case() {
 # restore-person
 # ---------------------------------------------------------------------------
 
-data_closed_v2() {
+data_closed() {
   local sub listed
   for sub in home teller; do
     [ -d "$WORK/data/$sub" ] || fail "$1: data/$sub missing"
@@ -1933,7 +1989,7 @@ restore_person_case() {
   local snapshot status owners port before_mark after_mark bodies
   [ "$(id -u)" != 0 ] || fail "restore-person must run as non-root"
   port="$(env_value CYFR_PORT)"
-  data_closed_v2 "after first start"
+  data_closed "after first start"
 
   setup_person up-none
   before_mark="before-$(mark)"
@@ -1948,7 +2004,7 @@ restore_person_case() {
   backup_take backup-person
   snapshot="$SNAPSHOT"
   [ "$RESTORE" = "cyfr restore $snapshot" ] || fail "unexpected restore wording: '$RESTORE'"
-  expect_head_v2 none localhost
+  expect_head none localhost
 
   helper note-add "$(python3 -I -c 'import json, sys; print(json.dumps({
     "accounts_file": sys.argv[1], "name": sys.argv[2],
@@ -1962,7 +2018,7 @@ restore_person_case() {
   [ "$status" -eq 0 ] || fail "cyfr restore exited $status: $(redact_log "$WORK/restore-person.log" | tail -n 20)"
   ! grep -q sudo "$WORK/restore-person.log" || fail "restore mentioned sudo"
   grep -q "^Declared restore " "$WORK/restore-person.log" || fail "restore did not declare"
-  expect_head_v2 none localhost
+  expect_head none localhost
 
   # Sign in anew (declared restore invalidates old sessions) and verify data
   bodies="$(helper note-list "$(python3 -I -c 'import json, sys; print(json.dumps({
@@ -1977,7 +2033,7 @@ PY
 
   owners="$(docker run --rm --name "$(one_off_name owners)" --network none --user 0 -v "$WORK/data:/d:ro" "$CHOWN_IMAGE" sh -c 'echo "$(stat -c %u:%g /d/home) $(stat -c %u:%g /d/teller)"')"
   [ "$owners" = "10001:10001 10002:10001" ] || fail "unexpected data owners after restore: $owners"
-  data_closed_v2 "after restore"
+  data_closed "after restore"
   for f in .env docker-compose.yml; do
     [ "$(stat -c %u "$WORK/$f")" = "$(id -u)" ] || fail "$f not owned by person after restore"
   done
@@ -2070,7 +2126,7 @@ kept_folder_round_trip() {
 runtime_case() {
   local shipped project host_api runtime_id health kvm_node tun_node why m port out
   port="$(env_value CYFR_PORT)"
-  step "runtime: Locus wiring matches deploy/v2/docker-compose.yml"
+  step "runtime: Locus wiring matches docker-compose.yml"
   shipped="$(cd "$WORK" && docker compose --project-name "$RUN-shipped" -f "$WORK/docker-compose.yml" config --format json)"
   project="$(compose config --format json)"
   host_api="$(service_env "$project" LOCUS_RUNTIME_HOST_API_URL locus)"
@@ -2344,10 +2400,10 @@ update_interrupt_case() {
 
 if [ "$CASE" != enterprise ]; then
   if [ "${COMPOSE_PROOF_SKIP_BUILD:-}" != 1 ]; then
-    step "building V2 app image ($IMAGE) from Dockerfile.cyfrd"
-    docker build -f "$ROOT/Dockerfile.cyfrd" -t "$IMAGE" "$ROOT" >"$WORK/build.log" 2>&1 || {
+    step "building the home's image ($IMAGE) from Dockerfile"
+    docker build -f "$ROOT/Dockerfile" -t "$IMAGE" "$ROOT" >"$WORK/build.log" 2>&1 || {
       tail -n 60 "$WORK/build.log" >&2
-      fail "Dockerfile.cyfrd did not build"
+      fail "Dockerfile did not build"
     }
     ok "built $IMAGE"
   fi
@@ -2367,7 +2423,7 @@ case "$CASE" in
   shutdown | restore | restore-person)
     step "up: initial start in none"
     cli_ok up-none up
-    expect_head_v2 none localhost
+    expect_head none localhost
     case "$CASE" in
       shutdown) shutdown_case ;;
       restore) restore_case ;;
@@ -2388,4 +2444,4 @@ case "$CASE" in
 esac
 
 echo
-echo "compose proof (v2): $CASE passed"
+echo "compose proof: $CASE passed"

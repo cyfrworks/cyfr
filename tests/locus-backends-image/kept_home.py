@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 """A person's kept programs share one disk of the backends image, under one uid of theirs.
 
-Run as docker-compose.yml's locus-backends service, its kept homes on the
+Run as docker-compose.yml's locus service, its kept homes on the
 shipped `homes` volume under the keeper's `--kept-homes`, and driven only by
 requests signed as CYFR signs them (harness.py):
 

@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The handle proof on V2 (README.md): RELEASE_BOOT_STACK=v2 run.sh runs it.
+# The handle proof (README.md).
 # https://a.test and https://b.test are two homes of `cyfrd` that nobody was put
 # in. Their account directory, and the pages accounts are made at, are those of
 # the real cyfr.run at https://registry.test, built from the checkout
 # CYFR_RUN_DIR names, on a database of the run's own.
 #
-# Usage: CYFR_RUN_DIR=<cyfr.run checkout> RELEASE_BOOT_STACK=v2 tests/handle-proof/run.sh
+# Usage: CYFR_RUN_DIR=<cyfr.run checkout> tests/handle-proof/run.sh
 # Without CYFR_RUN_DIR it says it did not run and exits 69, which counts as not
 # passed: GitHub has no such checkout, so the host's nightly runs it.
 set -euo pipefail
@@ -19,17 +19,17 @@ if [ -z "${CYFR_RUN_DIR:-}" ]; then
 fi
 
 PROOF=handle
-# shellcheck source=../identity-proof/run-v2-lib.sh
-source "$(cd "$(dirname "$0")" && pwd)/../identity-proof/run-v2-lib.sh"
-# shellcheck source=../identity-proof/front.sh
-source "$ROOT/tests/identity-proof/front.sh"
+# shellcheck source=../identity-proof/lib.sh
+source "$(cd "$(dirname "$0")" && pwd)/../identity-proof/lib.sh"
+# shellcheck source=front.sh
+source "$ROOT/tests/handle-proof/front.sh"
 git -C "$CYFR_RUN_DIR" rev-parse --verify HEAD >/dev/null 2>&1 || fail "CYFR_RUN_DIR ($CYFR_RUN_DIR) is no cyfr.run checkout"
-RUN="${PROOF_RUN_PREFIX:-}cyfr-handle-proof-v2-$$"
+RUN="${PROOF_RUN_PREFIX:-}cyfr-handle-proof-$$"
 PG="$RUN-pg" REGISTRY="$RUN-registry" REGISTRY_IMAGE="$RUN-registry:proof"
 REGISTRY_HOST=registry.test
 
 proof_leaves() {
-  identity_front_stop
+  front_stop
   docker rm --force --volumes "$REGISTRY" "$PG" >/dev/null 2>&1 || true
   docker image rm --force "$REGISTRY_IMAGE" >/dev/null 2>&1 || true
 }
@@ -78,11 +78,10 @@ until curl -fsS -m 2 -o /dev/null "http://127.0.0.1:$REGISTRY_PORT/health" 2>/de
   sleep 0.2
 done
 browser_routed directory "$REGISTRY_HOST" "$REGISTRY_PORT"
-identity_directory "$REGISTRY_HOST"
-identity_front_start "$REGISTRY_HOST" "$REGISTRY_PORT"
+front_start "$REGISTRY_HOST" "$REGISTRY_PORT"
 
 step "two homes nobody was put in"
-DIRECTORY_URL="https://$REGISTRY_HOST" DIRECTORY_PORT="$REGISTRY_PORT" CELL_DIRECTORY_ADDRESS="${IDENTITY_FRONTS[$REGISTRY_HOST]}"
+DIRECTORY_URL="https://$REGISTRY_HOST" DIRECTORY_PORT="$REGISTRY_PORT" CELL_DIRECTORY_ADDRESS="$FRONT_ADDRESS"
 for name in a b; do browser_home "$WORK/$name" "$name.test"; done
 for name in a b; do server_start "$WORK/$name"; done
 

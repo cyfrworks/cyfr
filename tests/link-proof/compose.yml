@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The V2 link proof's overlay (tests/link-proof/run.sh under
-# RELEASE_BOOT_STACK=v2), layered over a materialized copy of
-# deploy/v2/docker-compose.yml. cyfrd, teller and link keep every setting
-# deploy/v2/docker-compose.yml gives them (user, seccomp profile, read-only
-# root, socket volumes, state volume and link network). This adds:
+# The link proof's overlay (tests/link-proof/run.sh), the project's
+# docker-compose.override.yml, over a copy of docker-compose.yml as a release
+# lays it down. cyfrd, teller and link keep every setting docker-compose.yml
+# gives them (user, seccomp profile, read-only root, socket volumes, state
+# volume and link network). This adds:
 #
-#   - the app image built from Dockerfile.cyfrd for cyfrd, teller and link;
+#   - the image built from Dockerfile for cyfrd, teller and link;
 #   - extra_hosts so cyfrd reaches the run's local directory stand-in at
 #     dir.test without touching cyfr.run;
 #   - standin (`link-proof relay`) on the internal link network answering as

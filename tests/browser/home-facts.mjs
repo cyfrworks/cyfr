@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// What a session's cookie is to each browser at each V2 home of a run
-// (run-v2.sh):
+// What a session's cookie is to each browser at each home of a run
+// (run.sh):
 //
 //   node home-facts.mjs COOKIES.json     { "HOST": ["COOKIE", ...], ... }
 //
