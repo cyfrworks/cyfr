@@ -261,9 +261,14 @@ async fn a_home_whose_role_is_not_there_builds_nothing() {
     role.replies(Reply::cut().saying("compiling", "Compiling made"));
     let cut = role.client(home()).run(order(EntryKind::Reagent)).await;
     assert_eq!(cut, Err(BuildRefusal::Unavailable));
+    // A home that was given no builder builds with nothing, and says so
+    // rather than that something is wrong.
+    for builds in [client(None), client(Some(locus(None)))] {
+        let refused = builds.run(order(EntryKind::Reagent)).await;
+        assert_eq!(refused, Err(BuildRefusal::Unavailable));
+        assert_eq!(builds.toolchains().await, Ok(Vec::new()));
+    }
     for builds in [
-        client(None),
-        client(Some(locus(None))),
         // Nobody listens there, and none of the others is a place to ask at.
         nobody("http://127.0.0.1:1"),
         nobody("https://127.0.0.1:1"),

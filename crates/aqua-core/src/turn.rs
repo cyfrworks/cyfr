@@ -603,7 +603,10 @@ pub fn step(state: &TurnState, event: TurnEvent) -> (TurnState, Vec<Decision>) {
 }
 
 impl TurnState {
-    /// What the turn did, in a sentence or two, and not what was said in it.
+    /// What the turn did, in a sentence or two, and not what was said in it:
+    /// what it called, and why it came to nothing where it did. Nothing of a
+    /// turn that only answered, or that its person stopped before it called
+    /// anything: there is what was said, and no more to it.
     pub fn summary(&self) -> String {
         let made = self.transcript.0.iter().flat_map(|message| match message {
             Message::Aqua { calls, .. } => calls.as_slice(),
@@ -612,6 +615,13 @@ impl TurnState {
         let mut made: Vec<_> = made.map(|call| call.operation.as_str()).collect();
         made.sort_unstable();
         made.dedup();
+        let came_to_nothing = matches!(
+            self.phase,
+            Phase::Ended(EndReason::Budget | EndReason::Timeout | EndReason::Failed(_))
+        );
+        if made.is_empty() && !came_to_nothing {
+            return String::new();
+        }
         let ended = match &self.phase {
             Phase::Idle | Phase::AwaitBrain | Phase::AwaitTool | Phase::AwaitCard => "Goes on.",
             Phase::Ended(EndReason::Answered) => "Answered.",
@@ -619,7 +629,7 @@ impl TurnState {
             Phase::Ended(EndReason::Waiting) => "Waits for its person.",
             Phase::Ended(EndReason::Budget) => "Ran out of what it may spend.",
             Phase::Ended(EndReason::Timeout) => "Ran out of time.",
-            Phase::Ended(EndReason::Failed(_)) => "Failed.",
+            Phase::Ended(EndReason::Failed(why)) => &format!("Failed: {}", why.message),
         };
         if made.is_empty() {
             ended.to_owned()
