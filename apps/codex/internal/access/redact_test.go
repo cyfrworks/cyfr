@@ -64,6 +64,76 @@ func TestRedactorRedactsEveryValueButTheHeads(t *testing.T) {
 	}
 }
 
+// Where a file is and which port is opened are no secrets: a sentence about one
+// that is missing, or taken, names it.
+func TestPathsAndPortsAreSaid(t *testing.T) {
+	r := redactorFor([]byte("CYFR_CERTIFICATE_ROOTS=/etc/cyfr/authorities.pem\nCYFR_HTTP_PORT=8080\nCYFR_HTTPS_PORT=8443\nCYFR_RESTORE_INCOMPLETE=/home/me/cyfr/backups/20261227T225658Z\nCYFR_OTHER=a-secret-value\n"), nil)
+	const said = "open /etc/cyfr/authorities.pem: no such file or directory; Bind for 0.0.0.0:8443 failed: port is already allocated; 8080; cyfr restore /home/me/cyfr/backups/20261227T225658Z"
+	if got := r.text(said + " a-secret-value"); got != said+" <redacted>" {
+		t.Errorf("it is said as %q", got)
+	}
+}
+
+// A value there that is no path and no port is redacted as any other: a key on
+// the wrong line is said nowhere, nor in what a domain is served on.
+func TestWhatIsNoPathOrPortIsRedacted(t *testing.T) {
+	for key, values := range map[string][]string{
+		"CYFR_CERTIFICATE_ROOTS":  {"c2VjcmV0LWtleQ==", "s3cr3t-value", "abc/def+ghi=", "https://user:secret@host/roots.pem", "'/etc/roots.pem\nsecret'", "/etc/$$ecret", `C:\keys\s3cr3t=`, `own\s3cr3t.pem`},
+		"CYFR_RESTORE_INCOMPLETE": {"relative-value", "backups/one", "roots.pem"},
+		"CYFR_HTTP_PORT":          {"s3cr3t-value", "70000", "00080", "host-name:8080", "8080-8090", "8080/udp", "-8080", "12345678", "[::1:8080", "127.0.0.1]:80", "[[::1]]:8443", "[127.0.0.1]:8080", "::1:8080", "[fe80::1%eth0]:8080", "127.0.0.1:0"},
+		"CYFR_HTTPS_PORT":         {"s3cr3t-value"},
+		"CYFR_LOCUS_KVM":          {"/dev/sda1", "s3cr3t-value"},
+		"CYFR_LOCUS_TUN":          {"/dev/kvm"},
+	} {
+		for _, value := range values {
+			env := []byte(key + "=" + value + "\n")
+			read, err := EnvValues(env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := redactorFor(env, nil).text("x " + read[key] + " y"); !strings.Contains(got, redactedText) || strings.Contains(got, read[key]) {
+				t.Errorf("%s=%q is said as %q", key, value, got)
+			}
+			if http, https := DomainPorts(read); strings.Contains(http+https, read[key]) {
+				t.Errorf("%s=%q is said to be served: %s and %s", key, value, http, https)
+			}
+		}
+	}
+	for key, values := range map[string][]string{
+		"CYFR_CERTIFICATE_ROOTS":  {"roots.pem", "./own/My roots.crt", "/etc/ssl/certs/ca-certificates.crt", "/srv/roots", `C:\cyfr\own\roots`, "D:/cyfr/roots.pem"},
+		"CYFR_RESTORE_INCOMPLETE": {"/home/me/cyfr/backups/20261227T225658Z", `C:\Users\me\cyfr\backups\20261227T225658Z`},
+		"CYFR_HTTP_PORT":          {"8080", "127.0.0.1:8080", "[::1]:8080", "65535"},
+		"CYFR_LOCUS_KVM":          {"/dev/kvm"},
+		"CYFR_LOCUS_TUN":          {"/dev/net/tun"},
+	} {
+		for _, value := range values {
+			if got := redactorFor([]byte(key+"="+value+"\n"), nil).text("x " + value + " y"); got != "x "+value+" y" {
+				t.Errorf("%s=%q is said as %q", key, value, got)
+			}
+		}
+	}
+}
+
+// A path that another setting is put into ($) says that setting: it is redacted,
+// whether .env has it or the shell cyfr runs in.
+func TestAPathMadeOfAnotherSettingIsRedacted(t *testing.T) {
+	t.Setenv("ACCESS_REDACT_FROM_ENV", "from-the-shell")
+	for _, env := range []string{
+		"KEY=a-runtime-key\nCYFR_CERTIFICATE_ROOTS=certs/${KEY}/roots.pem\n",
+		"CYFR_CERTIFICATE_ROOTS=certs/${ACCESS_REDACT_FROM_ENV}/roots.pem\n",
+		"CYFR_CERTIFICATE_ROOTS=certs/$ACCESS_REDACT_FROM_ENV/roots.pem\n",
+		"CYFR_CERTIFICATE_ROOTS=\" certs/$ACCESS_REDACT_FROM_ENV/roots.pem \"\n",
+	} {
+		read, err := EnvValues([]byte(env))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if named := strings.TrimSpace(read["CYFR_CERTIFICATE_ROOTS"]); !strings.HasSuffix(named, "/roots.pem") || redactorFor([]byte(env), nil).text(named) != redactedText {
+			t.Errorf("%q is said as %q", named, redactorFor([]byte(env), nil).text(named))
+		}
+	}
+}
+
 // A refusal keeps its code, its payload's keys and the values a variant
 // fixes, so it renders the same sentence with its slots redacted; a boot
 // refusal keeps the names and modes its sentence reads.

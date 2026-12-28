@@ -4,6 +4,7 @@
 package access
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -195,6 +196,89 @@ func TestRecoveryOfAHoldWhoseStartFailsFinishesIt(t *testing.T) {
 	if j, err := h.e.readJournal(); j != nil || err != nil {
 		t.Errorf("the journal holds %+v (%v) after recovery", j, err)
 	}
+}
+
+// A start that failed is said only for as long as CYFR does not run: the
+// receipt of it goes with the next start that works, and with a release, which
+// a command makes that puts something else in the stack's place. Another
+// operation's receipt stays.
+func TestAFailedStartIsForgottenOnceCYFRRuns(t *testing.T) {
+	for name, mends := range map[string]func(h *testHome) error{
+		"a start":   func(h *testHome) error { _, err := h.e.Start(bg, "up"); return err },
+		"a release": func(h *testHome) error { return h.e.Release() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHome(t)
+			h.fake.startStack(t, h.head())
+			if _, err := h.e.Switch(bg, h.request(id(1), domainTarget, "")); err != nil {
+				t.Fatal(err)
+			}
+			heldAndStopped(t, h, "backup")
+			h.fake.mu.Lock()
+			h.fake.st.Health = "unhealthy"
+			h.fake.mu.Unlock()
+			if _, err := h.e.Resume(bg); err != nil {
+				t.Fatal(err)
+			}
+			if s, err := h.e.Status(bg); err != nil || s.Last == nil || s.Last.Op != "hold" || s.Last.Outcome != "failed" {
+				t.Fatalf("the status after the start that failed is %+v, %v", s.Last, err)
+			}
+			h.fake.mu.Lock()
+			h.fake.st.Health = "healthy"
+			h.fake.mu.Unlock()
+			if err := mends(h); err != nil {
+				t.Fatal(err)
+			}
+			if s, err := h.e.Status(bg); err != nil || s.Last == nil || s.Last.RequestID != id(1) {
+				t.Errorf("the last change is %+v, %v, not the switch", s.Last, err)
+			}
+		})
+	}
+}
+
+// A command that is to stop the stack itself makes no start that is owed: the
+// hold stands, and stands for the next command where this one makes no use of
+// it.
+func TestAnOwedStartIsLeftToWhoeverStopsTheStack(t *testing.T) {
+	h := newHome(t)
+	heldAndStopped(t, h, "backup")
+	j := holdJournal(t, h)
+	if receipts, err := h.e.ResumeOwing(bg); err != nil || len(receipts) != 0 {
+		t.Fatalf("it answered %+v, %v", receipts, err)
+	}
+	if running := h.fake.runningServices(); len(running) != 0 {
+		t.Errorf("it started %v", running)
+	}
+	if again := holdJournal(t, h); again.RequestID != j.RequestID {
+		t.Errorf("the hold is %+v, not %+v", again, j)
+	}
+	if receipts, err := h.e.Resume(bg); err != nil || len(receipts) != 1 || receipts[0].Outcome != "ok" {
+		t.Errorf("the next command's recovery answered %+v, %v", receipts, err)
+	}
+	h.assertConverged(baseStack...)
+}
+
+// A start whose wait is stopped leaves what it started, and says which it was.
+func TestAStartsWaitStopsWithItsContext(t *testing.T) {
+	h := newHome(t)
+	ctx, stop := context.WithCancel(bg)
+	h.fake.mu.Lock()
+	h.fake.st.Health = "starting"
+	h.fake.mu.Unlock()
+	h.fake.hook = func(_ context.Context, call *fakeCall) *fakeAnswer {
+		if call.Args[0] == "inspect" {
+			stop()
+		}
+		return nil
+	}
+	before := h.clock.Now()
+	if _, err := h.e.Start(ctx, "backup"); !errors.Is(err, ErrWaitStopped) {
+		t.Fatalf("the start answered %v", err)
+	}
+	if waited := h.clock.Now().Sub(before); waited > HealthDeadline/2 {
+		t.Errorf("it waited %s", waited)
+	}
+	h.assertConverged(baseStack...)
 }
 
 // A hold is refused while the journal holds another operation, which it

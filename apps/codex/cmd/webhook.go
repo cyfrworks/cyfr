@@ -82,6 +82,7 @@ var webhookListCmd = &cobra.Command{
 	Short:   "List all webhooks",
 	Long:    "List all webhooks with their names, the reagent each calls, and URLs. HMAC secrets are never shown.",
 	Example: "  cyfr webhook list",
+	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
 		result, err := client.CallTool(cmd.Context(), ops.Webhook, ops.WebhookListArgs{})

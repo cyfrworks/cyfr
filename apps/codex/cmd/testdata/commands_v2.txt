@@ -14,7 +14,7 @@ cyfr internal folder-holds-cyfr (hidden)
 cyfr internal screen-app (hidden)
 cyfr internal screen-shell (hidden)
 cyfr internal setup-project (hidden)
-cyfr restore --no-start
+cyfr restore --force --no-start
 cyfr setup
 cyfr setup-link --yes
 cyfr uninstall --yes

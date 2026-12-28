@@ -9,9 +9,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -25,7 +27,7 @@ const redactMin = 4
 // redactor is the engine's last pass over what leaves it: every error,
 // receipt, status and log line, and every receipt and journal it writes,
 // has each occurrence of each value .env assigns to a name that is not a
-// head key replaced by <redacted>: the value as written, quotes and all,
+// head key, nor a path or port of plainSettings, replaced by <redacted>: the value as written, quotes and all,
 // as compose reads it, and each line of either, whatever is
 // redactMin characters or longer. A value is read leniently: a line
 // compose cannot read still gives its right-hand side and its words. The
@@ -78,6 +80,44 @@ func publishedNames(dir string) []string {
 // services, the modes, the settings the boot reads by name.
 var engineWords = slices.Concat([]string{cyfrService, serveService, BrowserNone, BrowserTailnet, BrowserDomain, BrowserProxy, "localhost", redactedText}, readKeys)
 
+// plainSettings are the settings of .env beside the head's that say where a
+// file is or which port is opened, each with whether a value is one: such a
+// value keeps nothing secret, and a sentence about a file that is not there, or
+// a port that is taken, names it. Any other value there is anyone's guess, a key
+// on the wrong line or one that another setting puts in it ($) among them, and is
+// redacted as every setting's is.
+var plainSettings = map[string]func(value string) bool{
+	"CYFR_CERTIFICATE_ROOTS": func(v string) bool {
+		return plainPath(v) && (fromRoot.MatchString(v) || certificatesName.MatchString(v))
+	},
+	"CYFR_RESTORE_INCOMPLETE": func(v string) bool { return plainPath(v) && fromRoot.MatchString(v) },
+	HTTPPortVar:               func(v string) bool { return portOf(v) != "" },
+	HTTPSPortVar:              func(v string) bool { return portOf(v) != "" },
+	KVMSetting:                func(v string) bool { return v == "/dev/kvm" },
+	TunSetting:                func(v string) bool { return v == "/dev/net/tun" },
+}
+
+// fromRoot is the beginning of a path from the root of a disk, as either kind of
+// system writes one: what is said of a .env is the same wherever it is read.
+var fromRoot = regexp.MustCompile(`^(/|[A-Za-z]:[/\\])`)
+
+// certificatesName is the end of a file of certificates' name.
+var certificatesName = regexp.MustCompile(`(?i)\.(pem|crt|cer|cert)$`)
+
+// plainPath is whether v is a path a person would write, the way to a file from
+// the root of the disk or from CYFR's folder: names of letters, digits, spaces
+// and a few signs, with none that a key's text or an address with a password
+// has beside them.
+func plainPath(v string) bool {
+	signs := " ._-~,()/"
+	if disk := fromRoot.FindString(v); disk != "" && disk != "/" {
+		v, signs = v[len(disk):], signs+`\`
+	}
+	return v != "" && !strings.ContainsFunc(v, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune(signs, r)
+	})
+}
+
 // redactorFor is the redactor of the .env text data, keeping names.
 func redactorFor(data []byte, names []string) *redactor {
 	r := &redactor{keep: slices.Concat(engineWords, names)}
@@ -113,6 +153,11 @@ func redactorFor(data []byte, names []string) *redactor {
 	})
 	d, _ := parseDotenv(data, composeEnv)
 	for _, st := range stmts {
+		if plain := plainSettings[st.key]; plain != nil {
+			if v, ok := st.evaluated(d); ok && !strings.Contains(st.raw, "$") && (strings.TrimSpace(v) == "" || plain(strings.TrimSpace(v))) {
+				continue
+			}
+		}
 		to := &r.secrets
 		if head[st.key] {
 			to = &r.keep
@@ -120,6 +165,10 @@ func redactorFor(data []byte, names []string) *redactor {
 		add(to, st.raw, st.text, strings.Trim(strings.TrimSpace(st.raw), `"'`))
 		if v, ok := st.evaluated(d); ok {
 			add(to, v)
+			if plainSettings[st.key] != nil {
+				// A path or a port is read without the space around it.
+				add(to, strings.TrimSpace(v))
+			}
 		}
 	}
 	// A value that is also a head value or a published name is said by

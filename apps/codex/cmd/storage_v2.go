@@ -59,7 +59,8 @@ const linkOwner = "10003:10001"
 
 // placeDatabase reads, before anything stops, that the home and its teller
 // have the files without which a snapshot of them would hold data nobody can
-// read, or none, and refuses ones that have not. What is in them is read once
+// read, or none, and refuses ones that have not, or whose certificates no
+// restore would put back (rootsReady). What is in them is read once
 // they are copied (checkTaken).
 func (u *updater) placeDatabase() error {
 	folders, err := u.listThroughStack(u.ctx, placeRoot, true)
@@ -85,7 +86,7 @@ func (u *updater) placeDatabase() error {
 			}
 		}
 	}
-	return nil
+	return u.rootsReady()
 }
 
 // unplaced is the refusal of a home whose folders did not read.
@@ -113,7 +114,7 @@ func (u *updater) fileThroughStack(base context.Context, folder, name string) (*
 }
 
 // readStorage writes the home's folders into the new snapshot directory dir,
-// and answers the parts it wrote.
+// with the file of certificates .env names, and answers the parts it wrote.
 func (u *updater) readStorage(dir string) ([]string, error) {
 	var parts []string
 	for _, f := range ownedFolders {
@@ -122,7 +123,11 @@ func (u *updater) readStorage(dir string) ([]string, error) {
 		}
 		parts = append(parts, f.part)
 	}
-	return parts, nil
+	held, err := readRoots(dir)
+	if held {
+		parts = append(parts, rootsPart)
+	}
+	return parts, err
 }
 
 // writeKeys writes no part: the teller's folder is one already.
@@ -133,21 +138,31 @@ func (u *updater) writeKeys(string) ([]string, error) { return nil, nil }
 // keys stay out of every backup, and a restored home's node is held to its
 // .env before Serve opens. The link's relay region is (linkRegionPart): it is
 // part of the link every installation saved, as the tunnel key in .env is.
-var snapshotParts = []string{homePart, tellerPart, "homes", linkRegionPart, "scaffold", ".env", "compose"}
+var snapshotParts = []string{homePart, tellerPart, "homes", linkRegionPart, rootsPart, "scaffold", ".env", "compose"}
 
 // folderParts are the parts of a snapshot that are folders.
 var folderParts = []string{homePart, tellerPart, "scaffold"}
 
-// checkParts refuses a snapshot that lacks a part: only the relay region is
-// not every home's.
-func checkParts(s *snapshotFiles, _ map[string]string) error {
+// checkParts refuses a snapshot that lacks a part: only the relay region and
+// the file of certificates are not every home's, and that file is one's whose
+// .env, of these values, names it.
+func checkParts(s *snapshotFiles, values map[string]string) error {
 	if s.manifest.StorageAdapter != "local" {
 		return fmt.Errorf("snapshot.json's storage adapter is %s, and this release keeps no home there", s.manifest.StorageAdapter)
 	}
 	for _, part := range snapshotParts {
-		if part != linkRegionPart && !s.parts[part] {
+		if part != linkRegionPart && part != rootsPart && !s.parts[part] {
 			return fmt.Errorf("snapshot.json does not list the part %s", part)
 		}
+	}
+	s.roots, s.rootsNamed = rootsFile(values), values[access.RootsVar]
+	switch {
+	case s.roots != "" && !s.parts[rootsPart]:
+		return fmt.Errorf("its .env names a file of certificates (%s), and snapshot.json does not list the part %s that holds it", access.RootsVar, rootsPart)
+	case s.roots != "" && s.rootsHere() != "" && ownPlace(s.rootsHere()):
+		return fmt.Errorf("its .env names a file of certificates (%s) that is a place of CYFR's own in its folder", access.RootsVar)
+	case s.roots == "" && s.parts[rootsPart]:
+		return fmt.Errorf("snapshot.json lists the part %s, and its .env names no file of certificates (%s)", rootsPart, access.RootsVar)
 	}
 	return nil
 }
@@ -156,6 +171,15 @@ func checkParts(s *snapshotFiles, _ map[string]string) error {
 // is no SQLite file, a description of another home than .env's, or a teller's
 // folder that no teller of that home reads (checkTeller).
 func checkContents(s *snapshotFiles) error {
+	if s.parts[rootsPart] {
+		data, err := os.ReadFile(s.path(rootsPart))
+		if err == nil {
+			err = usableRoots(data)
+		}
+		if err != nil {
+			return fmt.Errorf("its %s is no file of certificates: %v", rootsPart, err)
+		}
+	}
 	home := s.path(homePart)
 	head := make([]byte, len(sqliteMagic))
 	f, err := os.Open(filepath.Join(home, "home.db"))
@@ -188,13 +212,15 @@ func checkContents(s *snapshotFiles) error {
 }
 
 // placed is where the put-back writes: the home's folders, always at their
-// places under data/.
-type placed struct{}
+// places under data/. aside is where the home's own folder goes, unchanged,
+// where its database is damaged (refuseLiveHome), as a container has it, and
+// damage what cyfrd says of it then.
+type placed struct{ aside, damage string }
 
 // placeSteps are the steps that settle where the put-back writes, once the
 // snapshot's compose file is in place.
 func (r *restorer) placeSteps() []func() error {
-	return []func() error{r.checkLayout, r.placeRestoredDatabase, r.refuseLiveMembers}
+	return []func() error{r.checkLayout, r.placeRestoredDatabase, r.refuseLiveHome}
 }
 
 // readRestoredConfig reads the configuration the snapshot's compose file and
@@ -257,8 +283,8 @@ func (r *restorer) checkLayout() error {
 
 // placeRestoredDatabase makes the place the put-back writes through the stack
 // ready: the snapshot's image on this machine, and data/ and the folder the
-// folders programs keep are mounted from, made where they are not there. It reads whether there is a database whose holder has to be
-// asked for, and whether the folders programs keep are there.
+// folders programs keep are mounted from, made where they are not there. It reads whether there is a database, an empty file
+// among them, whose holder has to be asked for, and whether the folders programs keep are there.
 func (r *restorer) placeRestoredDatabase() error {
 	if err := r.haveImage(); err != nil {
 		return err
@@ -283,7 +309,7 @@ func (r *restorer) placeRestoredDatabase() error {
 	if err != nil {
 		return fmt.Errorf("cyfr restore could not read what is in data/ through the stack: %v", err)
 	}
-	r.sqliteLive = db != nil && db.size > 0
+	r.sqliteLive = db != nil
 	return nil
 }
 
@@ -320,13 +346,18 @@ var ownedWrites = []string{"DAC_OVERRIDE", "CHOWN", "FOWNER"}
 // writeOwned puts the snapshot's part f back in place of its folder, through
 // the stack: the folder removed whole, then the archive of the part extracted
 // with its folder in it, everything its user's alone, so a database comes back
-// with the -wal and -shm the part holds and none of another file's.
+// with the -wal and -shm the part holds and none of another file's. A home
+// whose database is damaged is moved aside whole, and nothing of it removed.
 func (r *restorer) writeOwned(f owned) error {
 	free := context.WithoutCancel(r.ctx)
 	run := func(stdin io.Reader, program string, args ...string) error {
 		return r.runStack(free, stackCall{stdin: stdin, writable: []string{placeRoot}, capabilities: ownedWrites}, program, args...)
 	}
-	if err := run(nil, "rm", "-rf", "--", f.folder); err != nil {
+	clear := []string{"rm", "-rf", "--", f.folder}
+	if r.aside != "" && f.part == homePart {
+		clear = []string{"mv", "-T", "--", f.folder, r.aside}
+	}
+	if err := run(nil, clear[0], clear[1:]...); err != nil {
 		return err
 	}
 	root, err := os.OpenRoot(r.snap.path(f.part))

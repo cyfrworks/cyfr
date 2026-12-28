@@ -25,9 +25,10 @@ import (
 	"github.com/cyfr/codex/internal/release"
 	"github.com/cyfr/codex/internal/scaffold"
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 )
 
-var restoreNoStart bool
+var restoreNoStart, restoreForce bool
 
 func init() {
 	rootCmd.AddCommand(restoreCmd)
@@ -36,13 +37,16 @@ func init() {
 
 var restoreCmd = &cobra.Command{
 	Use:         "restore <snapshot>",
-	Annotations: map[string]string{dockerAnnotation: "yes", folderAnnotation: folderNeeded, pathArgsAnnotation: "yes"},
+	Annotations: map[string]string{dockerAnnotation: "yes", folderAnnotation: folderNeeded, pathArgsAnnotation: snapshotArgs},
 	Short:       "Put a snapshot from backups/ back with the stack stopped, and declare the restore",
 	Long:        restoreLong,
 	GroupID:     "server",
-	Example:     "  cyfr restore ~/cyfr/backups/20261016T120000Z",
-	Args:        cobra.ExactArgs(1),
+	Example:     "  cyfr restore\n  cyfr restore 20261016T120000Z\n  cyfr restore ~/cyfr/backups/20261016T120000Z",
+	Args:        cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return fmt.Errorf("Name the snapshot to put back: cyfr restore <snapshot>. Nothing was changed.\n%s", snapshotsSaid(true))
+		}
 		return runRestore(cmd.Context(), args[0], !restoreNoStart, cmd.OutOrStdout(), cmd.ErrOrStderr())
 	},
 }
@@ -104,6 +108,9 @@ type snapshotFiles struct {
 	// It holds no database and no keyring, each CYFR's lying in its own
 	// folder under the storage root, and on S3 storage the part cyfrsPart.
 	enterprise bool
+	// roots is the file of certificates its .env names, "" for none, and
+	// rootsNamed the value that names it.
+	roots, rootsNamed string
 	// region is the relay region the snapshot's link-region holds, 0 for
 	// a snapshot without the part.
 	region int
@@ -338,6 +345,37 @@ func removeProjectFile(name string) error {
 	return nil
 }
 
+// readProjectFile is the project's file name, a plain file, and its
+// permissions, read through an os.Root of the project, so no link leads
+// elsewhere.
+func readProjectFile(name string) ([]byte, os.FileMode, error) {
+	root, err := os.OpenRoot(".")
+	if err != nil {
+		return nil, 0, err
+	}
+	defer root.Close()
+	info, err := root.Lstat(name)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, 0, fmt.Errorf("%s is not a file", name)
+	}
+	data, err := root.ReadFile(name)
+	return data, info.Mode().Perm(), err
+}
+
+// refuseOtherBar refuses the restore of snap while .env bars CYFR for another's
+// that was cut short: only that snapshot puts back whole what it left half
+// written, whoever holds the database.
+func refuseOtherBar(snap *snapshotFiles) error {
+	barredBy, barred := restoreBarred(".env")
+	if !barred || sameFolder(barredBy, snap.dir) {
+		return nil
+	}
+	return access.NewRedactor(".").Err(fmt.Errorf("A cyfr restore of %s was cut short (%s is set in .env), and may have left CYFR half written, so no other snapshot is put back over it. Nothing was changed. Run 'cyfr restore %s' again, which puts every part of that snapshot back", barredBy, restoreBarrier, barredBy))
+}
+
 // runRestore is `cyfr restore <snapshot>` in the working directory. ctx is
 // cancelled by SIGINT, SIGTERM or SIGHUP (Main): before the stop the
 // cancellation ends the restore with nothing changed; from the stop until
@@ -357,13 +395,22 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("%s is no snapshot directory (%v).\nUsage: cyfr restore <snapshot>, a directory under backups/ in CYFR's folder that 'cyfr update' or 'cyfr backup' took, named by its full path", snapshot, err)
+		return fmt.Errorf("%s is no snapshot directory (%v).\nUsage: cyfr restore <snapshot>, a directory under backups/ in CYFR's folder that 'cyfr update' or 'cyfr backup' took, by its name there or its path.\n%s", snapshot, err, snapshotsSaid(false))
 	}
 	snap, err := readSnapshot(dir)
 	if err != nil {
 		return err
 	}
 	if err := refuseUnwritableProject(snap); err != nil {
+		return err
+	}
+	refused := func() error {
+		if err := refuseOtherBar(snap); err != nil {
+			return err
+		}
+		return refuseMissingRoots(snap)
+	}
+	if err := refused(); err != nil {
 		return err
 	}
 	if _, err := exec.LookPath("docker"); err != nil {
@@ -375,8 +422,17 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 	// The lock an up, an update and an access change hold too, held from
 	// before the first docker call to the restore's end; a change recovery
 	// could not finish leaves the stack in no known state, and the restore
-	// does nothing.
-	e, unlock, receipts, err := openLocked(ctx, "restore", out)
+	// does nothing. A start that an interrupted command owes is not made: the
+	// restore stops the stack, and releases it (releaseHold). What was refused
+	// before the question is asked again first, since the folder may have
+	// changed until the lock was held, and certificates that are gone are put
+	// back, without which nothing of the stack is asked.
+	e, unlock, receipts, err := openLockedOwing(ctx, "restore", out, func() error {
+		if err := refused(); err != nil {
+			return err
+		}
+		return putMissingRoots(snap, out)
+	})
 	if err != nil {
 		return err
 	}
@@ -388,16 +444,23 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 	if err != nil {
 		return engineFailure(err)
 	}
-	r := &restorer{updater: updater{ctx: ctx, command: "restore", out: out, errOut: errOut, engine: e, head: head}, snap: snap, start: start}
+	r := &restorer{updater: updater{ctx: ctx, command: "restore", out: out, errOut: errOut, engine: e, head: head}, snap: snap, start: start, force: restoreForce}
 	// Beside the snapshot, not in it: a restore run again reads the
-	// snapshot's folder, which holds only its parts. Its name does not
-	// hold the snapshot's path, which .env's bar names and the redactor
-	// so blanks.
+	// snapshot's folder, which holds only its parts.
 	if abs, err := filepath.Abs(snap.dir); err == nil {
 		r.toolLog = filepath.Join(filepath.Dir(abs), "restore-"+filepath.Base(abs)+".log")
 	}
 	return r.run()
 }
+
+// reading is whether CYFR's database is known to read, before anything stops.
+type reading int
+
+const (
+	readsUnsaid reading = iota
+	readsWell
+	readsNot
+)
 
 // confirmRestore asks a person at a terminal (personAtTerminal, the rule of
 // every call that destroys) for the name of CYFR's folder before snap
@@ -453,9 +516,16 @@ func confirmRestore(ctx context.Context, snap *snapshotFiles, out io.Writer) err
 		holder += " holds now"
 	}
 	fmt.Fprintf(out, "It replaces everything %s: %s.\n", holder, gone)
-	// cyfr backup refuses while any restore is undeclared.
-	if !barred {
+	// cyfr backup refuses while any restore is undeclared, and copies no
+	// database that does not read.
+	switch reads := databaseReads(ctx, e); {
+	case reads == readsNot:
+		fmt.Fprintln(out, "Its database is damaged, so cyfr backup cannot copy it. The restore keeps the damaged files in data/, beside what it puts back.")
+	case barred:
+	case reads == readsWell:
 		fmt.Fprintln(out, "To keep what it holds now, stop here and run cyfr backup first.")
+	default:
+		fmt.Fprintln(out, "To keep what it holds now, stop here and run cyfr backup first. It takes a snapshot only where the database reads, which cannot be told from here.")
 	}
 	typed, err := ask(ctx, bufio.NewReader(askInput), out, "  Type "+name+", the name of CYFR's folder, to go on", "")
 	if err != nil {
@@ -472,6 +542,9 @@ type restorer struct {
 	updater
 	snap  *snapshotFiles
 	start bool
+	// force is --force: the answer of a person who is not there to be asked
+	// whether a database that does not read may be replaced.
+	force bool
 	// held are the bytes of each of restoreFiles before the restore put the
 	// snapshot's back, nil for a file that was absent, and heldMode the
 	// permissions of each that was there.
@@ -505,6 +578,25 @@ type restorer struct {
 // place with it (publishCompose), since compose refuses to run a container
 // of a service whose profile is not there.
 var restoreFiles = append([]string{"docker-compose.yml", ".env"}, scaffold.SeccompProfiles...)
+
+// replaces are the files the restore replaces with the snapshot's: those of
+// every CYFR, and the one of certificates that the snapshot's .env names in
+// CYFR's folder.
+func (r *restorer) replaces() []string {
+	if roots := r.snap.rootsHere(); roots != "" {
+		return append(slices.Clone(restoreFiles), roots)
+	}
+	return restoreFiles
+}
+
+// releaseHold gives up the start that an interrupted command owes: from here on
+// what it would start is the snapshot's, which the restore starts itself.
+func (r *restorer) releaseHold() error {
+	if err := r.engine.Release(); err != nil {
+		return fmt.Errorf("cyfr restore could not clear the record of a start an interrupted command owes (%v)", engineFailure(err))
+	}
+	return nil
+}
 
 func (r *restorer) run() error {
 	m := r.snap.manifest
@@ -544,7 +636,7 @@ func (r *restorer) run() error {
 	// What the put-back writes through the stack is read last, after the
 	// live read, whose offline run may touch the database's files, and
 	// nothing after it until the put-back runs a container.
-	steps := []func() error{r.holdConfigFiles, r.freeNetworks, r.raiseBarrier, r.putConfigFiles, r.readRestoredConfig, r.publishCompose}
+	steps := []func() error{r.holdConfigFiles, r.freeNetworks, r.releaseHold, r.raiseBarrier, r.putConfigFiles, r.readRestoredConfig, r.publishCompose}
 	for _, step := range append(steps, r.placeSteps()...) {
 		err := step()
 		if err == nil && r.ctx.Err() != nil {
@@ -580,6 +672,7 @@ func (r *restorer) run() error {
 	if err := r.engine.ForgetJoin(); err != nil {
 		fmt.Fprintf(r.errOut, "Warning: the record of this machine's last tailnet join could not be removed (%v); `cyfr access browser tailnet` may offer it again.\n", engineFailure(err))
 	}
+	r.saySetAside()
 	if !r.start {
 		r.sayNext()
 		fmt.Fprintln(r.out, "The stack is left stopped (--no-start); start it with 'cyfr up'.")
@@ -662,11 +755,11 @@ func (r *restorer) refuseStopped(reason error) error {
 		// something was put in since stays.
 		os.Remove(r.made[i])
 	}
-	message := fmt.Sprintf("%v.\nThe stack is left stopped and nothing of the snapshot was put back", r.redactor().Text(reason.Error()))
+	message := fmt.Sprintf("%v.\nThe stack is left stopped and nothing of the snapshot was put back", r.redactor().Text(strings.TrimSuffix(reason.Error(), ".")))
 	if err := r.putBackHeld(); err != nil {
 		return fmt.Errorf("%s; docker-compose.yml, .env and the seccomp profiles could not be put back as they were (%v), so they may be the snapshot's, and the stack stays barred from starting until 'cyfr restore %s' runs again", message, err, r.snap.dir)
 	}
-	return fmt.Errorf("%s; docker-compose.yml, .env and the seccomp profiles are as they were. Start the stack again with 'cyfr up'", message)
+	return fmt.Errorf("%s; docker-compose.yml, .env and the seccomp profiles are as they were. %s", message, r.startsAgain())
 }
 
 // holdConfigFiles reads the project's docker-compose.yml, .env and seccomp
@@ -674,26 +767,46 @@ func (r *restorer) refuseStopped(reason error) error {
 func (r *restorer) holdConfigFiles() error {
 	r.barredBy, _ = restoreBarred(".env")
 	r.held, r.heldMode = map[string][]byte{}, map[string]os.FileMode{}
-	for _, f := range restoreFiles {
-		data, err := os.ReadFile(f)
-		var info os.FileInfo
-		if err == nil {
-			info, err = os.Stat(f)
-		}
+	for _, f := range r.replaces() {
+		data, mode, err := r.heldFile(f)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			r.held[f] = nil
 		case err != nil:
+			if f == r.snap.rootsHere() {
+				f = r.snap.rootsSaid(f)
+			}
 			return fmt.Errorf("%s does not read (%v)", f, err)
 		default:
-			r.held[f], r.heldMode[f] = data, info.Mode().Perm()
+			r.held[f], r.heldMode[f] = data, mode
 		}
 	}
 	return nil
 }
 
+// heldFile is the project's file f and its permissions: the one of
+// certificates as readProjectFile reads it, and one of restoreFiles through a
+// link the person made of it.
+func (r *restorer) heldFile(f string) ([]byte, os.FileMode, error) {
+	if f == r.snap.rootsHere() {
+		data, mode, err := readProjectFile(f)
+		return data, mode, r.snap.rootsQuiet(err)
+	}
+	data, err := os.ReadFile(f)
+	if err != nil {
+		return nil, 0, err
+	}
+	info, err := os.Stat(f)
+	if err != nil {
+		return nil, 0, err
+	}
+	return data, info.Mode().Perm(), nil
+}
+
 // freeNetworks removes this project's containers of services the
-// snapshot's compose file does not declare (removeContainers) and its
+// snapshot's compose file does not declare, or its .env does not start
+// (unselectedServices), whose containers compose would name orphans and
+// advise to remove (removeContainers), and its
 // networks that file does not use (removeNetworks) before anything runs
 // under it, so a network of its may take the address range one of them
 // holds, as an update that failed after its switch leaves the new
@@ -703,10 +816,37 @@ func (r *restorer) freeNetworks() error {
 	if err != nil {
 		return err
 	}
-	if err := r.removeContainers(snapshot, "the snapshot's docker-compose.yml"); err != nil {
+	if err := r.removeContainers(snapshot, "the snapshot", r.unselectedServices(snapshot)...); err != nil {
 		return err
 	}
 	return r.removeNetworks(snapshot, "the snapshot's docker-compose.yml")
+}
+
+// unselectedServices are the services of the compose file data, one way of
+// reaching CYFR each (access.HeadProfiles), that the snapshot's .env does not
+// start.
+func (r *restorer) unselectedServices(data []byte) []string {
+	values, err := access.ReadEnvValues(r.snap.path(".env"))
+	if err != nil {
+		return nil
+	}
+	selected := access.Profiles(values["CYFR_BROWSER"], values["CYFR_LINK"] == access.LinkOn)
+	var root yaml.Node
+	if yaml.Unmarshal(data, &root) != nil || len(root.Content) == 0 {
+		return nil
+	}
+	services := mapValue(root.Content[0], "services")
+	if services == nil || services.Kind != yaml.MappingNode {
+		return nil
+	}
+	var names []string
+	for i := 0; i+1 < len(services.Content); i += 2 {
+		service := services.Content[i+1]
+		if mapValue(service, "profiles") != nil && startsWith(service, access.HeadProfiles()) && !startsWith(service, selected) {
+			names = append(names, services.Content[i].Value)
+		}
+	}
+	return names
 }
 
 // withBarrier answers the dotenv text env with restoreBarrier set to the
@@ -718,6 +858,10 @@ func withBarrier(env []byte, snapshot string) ([]byte, error) {
 	out, err := access.EditEnv(env, map[string]string{restoreBarrier: snapshot}, nil)
 	return out, engineFailure(err)
 }
+
+// syncDir makes a write or a removal in a folder durable (access.SyncDir). Tests
+// stand in for a disk that fails it.
+var syncDir = access.SyncDir
 
 // writeDurable writes data over the file at name as writeFileAtomic does,
 // then syncs the directory (access.SyncDir, which Windows needs no handle
@@ -881,6 +1025,9 @@ func (r *restorer) publishCompose() error {
 			return fmt.Errorf("put %s in place: %w", name, err)
 		}
 	}
+	if err := putRoots(r.snap); err != nil {
+		return err
+	}
 	// The profiles first: the compose file in place never names one that
 	// is not there yet.
 	if err := access.ReplaceFile(stagedCompose, "docker-compose.yml"); err != nil {
@@ -917,13 +1064,26 @@ func (r *restorer) stagedComposeArgs(args ...string) ([]string, error) {
 }
 
 // putBackHeld writes the held configuration files back, each with the
-// permissions it had.
+// permissions it had, and the one of certificates as it was put there, through
+// an os.Root of the project and no link (plainPlace).
 func (r *restorer) putBackHeld() error {
 	var errs []error
-	for _, f := range restoreFiles {
+	for _, f := range r.replaces() {
 		data, held := r.held[f]
 		switch {
 		case !held:
+		case f == r.snap.rootsHere():
+			err := plainPlace(f)
+			if err == nil && data == nil {
+				err = removeProjectFile(f)
+			} else if err == nil {
+				err = putProjectFile(f, data, r.heldMode[f])
+			}
+			if err != nil {
+				errs = append(errs, r.snap.rootsQuiet(err))
+			} else if fileExists(filepath.Dir(f)) {
+				errs = append(errs, r.snap.rootsQuiet(syncDir(filepath.Dir(f))))
+			}
 		case data == nil:
 			if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				errs = append(errs, err)
@@ -1023,14 +1183,13 @@ func firstUnwritable(dirs []string) error {
 // is live or the window closes; on a hosting machine, every CYFR's file
 // it holds, each holder named by its CYFR. Any live holder refuses,
 // whatever its release: the restore replaces the bytes it writes. A SQLite
-// database that does not exist, or is an empty file, holds no slot; a
+// database that does not exist holds no slot (sqliteLive); a
 // hosting machine's are always read, a CYFR whose file is missing or whose
 // secrets do not read refusing as the release says. A read that does not
-// answer when this restore found its own bar up, this snapshot's, is one
-// the same restore cut short may have left half written, which the bar
-// has kept every server off, and is put back. Under another snapshot's bar
-// it refuses: a restore of that snapshot was cut short, and only it puts
-// back what it left.
+// answer as one the same restore cut short left half written does, under its
+// own bar, which has kept every server off, is put back (unansweredHolders);
+// any other read that fails refuses, and another's bar is refused
+// before anything stops (refuseOtherBar).
 func (r *restorer) refuseLiveMembers() error {
 	c := r.config
 	if !c.enterprise && !r.sqliteLive {
@@ -1043,12 +1202,8 @@ func (r *restorer) refuseLiveMembers() error {
 		what, its, it, back, database = "This machine's CYFRs' databases do", "their", "them", "they are", "a CYFR's database"
 	}
 	_, live, err := r.waitLiveSlots()
-	if err != nil && r.barredBy != "" {
-		if !sameFolder(r.barredBy, r.snap.dir) {
-			return fmt.Errorf("%s not answer for %s live slots (%v), and the bar in .env is that of a restore of %s cut short, which may have left %s half written; run 'cyfr restore %s' again first, which puts every part of that snapshot back", what, its, err, r.barredBy, it, r.barredBy)
-		}
-		// This restore cut short may have left the file it wrote in place
-		// half written, and its bar has kept every server off it since.
+	if err != nil && r.unansweredHolders(err) {
+		// Its bar has kept every server off it since.
 		fmt.Fprintf(r.out, "%s not answer for %s live slots (%v), and the bar this restore left in .env when it was cut short has kept every server off %s since; %s put back whole.\n", what, its, err, it, back)
 		return nil
 	}
@@ -1142,7 +1297,8 @@ func (r *restorer) declaredWords() string {
 // its own lines redacted on to errOut as dockerOutput writes them. A run that
 // fails answers an error that carries the release's own refusal, the message
 // it ended with (raisedMessage), redacted, so the command's refusal says what the
-// release said and what to do, not only that it failed.
+// release said and what to do, not only that it failed, with the status it ended
+// with (offlineFailure).
 func (u *updater) offlineRead(ctx context.Context, expr string) (string, error) {
 	args, err := u.offlineEval(ctx, expr)
 	if err != nil {
@@ -1156,11 +1312,23 @@ func (u *updater) offlineRead(ctx context.Context, expr string) (string, error) 
 	if failed == nil {
 		return string(res.Stdout), nil
 	}
-	if said := raisedMessage(res.Stderr, res.Stdout); said != "" {
-		return string(res.Stdout), fmt.Errorf("%w: %s", failed, u.redactor().Text(said))
+	said := raisedMessage(res.Stderr, res.Stdout)
+	if said != "" {
+		failed = fmt.Errorf("%w: %s", failed, u.redactor().Text(said))
 	}
-	return string(res.Stdout), failed
+	return string(res.Stdout), offlineFailure{failed, res.ExitCode, said}
 }
+
+// offlineFailure is an offline read that failed: the status its container ended
+// with, and what the release said of it as it said it, which is matched and never
+// printed.
+type offlineFailure struct {
+	error
+	status int
+	said   string
+}
+
+func (f offlineFailure) Unwrap() error { return f.error }
 
 // restoredAppArmor says, on a machine that enforces AppArmor, when the
 // restored .env names a profile the machine has not loaded: an update's

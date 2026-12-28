@@ -116,6 +116,33 @@ func TestStatusOfADomainSaysItsProxyCertificateOnce(t *testing.T) {
 	}
 }
 
+// A domain is said to be served on the ports of this machine .env names, in a
+// preview and in the status alike, with what its public certificate then needs.
+// With neither named the ports are the certificate's own, and nothing is said
+// of them.
+func TestADomainIsServedOnThePortsEnvNames(t *testing.T) {
+	const needs = "A public certificate is issued only where ports 80 and 443 of the domain's address reach ports 8080 and 8443 of this machine."
+	h := newHome(t)
+	if p := h.preview(domainTarget, ""); p.NewWords.Ports != "80 and 443" || p.NewWords.Certificate != "" {
+		t.Errorf("with no ports named the preview says %+v", p.NewWords)
+	}
+	writeFile(t, h.e.envPath(), []byte(h.env()+"CYFR_HTTP_PORT=8080\nCYFR_HTTPS_PORT=0.0.0.0:8443\n"))
+	p := h.preview(domainTarget, "")
+	if p.NewWords.Ports != "8080 and 8443" || p.NewWords.Certificate != needs || p.OldWords.Ports != "none" {
+		t.Errorf("the preview says %+v, from %+v", p.NewWords, p.OldWords)
+	}
+	if _, err := h.e.Switch(bg, h.request(id(1), domainTarget, "")); err != nil {
+		t.Fatal(err)
+	}
+	s, err := h.e.Status(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if said := strings.Join(s.Words.Sentences(), "\n"); s.Words.Ports != "8080 and 8443" || !strings.Contains(said, needs) {
+		t.Errorf("the status says\n%s", said)
+	}
+}
+
 // A Docker that does not answer leaves status saying why, never that
 // nothing runs: the stack's containers run on, unlisted.
 func TestStatusSaysDockerDidNotAnswer(t *testing.T) {

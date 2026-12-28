@@ -6,6 +6,7 @@ package access
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -277,8 +278,19 @@ func (r Receipt) Refusal() *Refusal {
 // and its attempt expired; an accepted cancel is completed. It answers the
 // receipts recovery wrote, none when nothing was unfinished.
 func (e *Engine) Resume(ctx context.Context) ([]Receipt, error) {
+	return e.resumeRedacted(ctx, false)
+}
+
+// ResumeOwing is Resume for a command that is about to stop the stack
+// itself: a start that a hold owes (Hold) is left owed, for that command to
+// make or to release, and nothing is started for it.
+func (e *Engine) ResumeOwing(ctx context.Context) ([]Receipt, error) {
+	return e.resumeRedacted(ctx, true)
+}
+
+func (e *Engine) resumeRedacted(ctx context.Context, owing bool) ([]Receipt, error) {
 	before := e.redactor()
-	out, err := e.resume(ctx)
+	out, err := e.resume(ctx, owing)
 	r := before.with(e.redactor())
 	return r.receipts(out), r.err(err)
 }
@@ -319,12 +331,18 @@ func (e *Engine) Status(ctx context.Context) (Status, error) {
 	return r.status(s), r.err(err)
 }
 
-// Runs is whether a container of the project runs, the cheapest look the
-// engine has: one docker ps of the project, without the lock. A Docker
-// that does not answer is its error.
-func (e *Engine) Runs(ctx context.Context) (bool, error) {
+// Containers are the project's containers, the cheapest look the engine has:
+// one docker ps of the project, without the lock. A Docker that does not
+// answer is its error.
+func (e *Engine) Containers(ctx context.Context) ([]Container, error) {
 	cs, err := e.observe(ctx)
-	return slices.ContainsFunc(cs, Container.Running), e.redactor().err(err)
+	return cs, e.redactor().err(err)
+}
+
+// Runs is whether one of the project's containers (Containers) runs.
+func (e *Engine) Runs(ctx context.Context) (bool, error) {
+	cs, err := e.Containers(ctx)
+	return slices.ContainsFunc(cs, Container.Running), err
 }
 
 // StartImage is an image a start of a head runs; Buildable where a
@@ -490,8 +508,14 @@ func (e *Engine) Start(ctx context.Context, cause string) (Receipt, error) {
 	return e.StartWithin(ctx, cause, HealthDeadline)
 }
 
+// ErrWaitStopped is the answer of a start whose wait for cyfr's health ended
+// with its ctx: everything of h is started, and what follows its health (a
+// tailnet's Serve) is not done.
+var ErrWaitStopped = errors.New("the wait for CYFR to open was stopped")
+
 // StartWithin is Start with its own wait for cyfr's health, for a start
-// that may take longer, as an update's migrations do.
+// that may take longer, as an update's migrations do. An end of ctx ends that
+// wait alone (ErrWaitStopped): what is started before it runs to its end.
 func (e *Engine) StartWithin(ctx context.Context, cause string, health time.Duration) (Receipt, error) {
 	before := e.redactor()
 	rc, err := e.doStart(ctx, cause, health)
@@ -532,8 +556,16 @@ func (e *Engine) Hold(cause string) error { return e.redactor().err(e.hold(cause
 
 // Release closes the hold without starting anything, for a command past
 // the point where the stack it stopped may start again (an update from
-// its switch on). It requires the lock; with no hold it does nothing.
-func (e *Engine) Release() error { return e.redactor().err(e.closeHold()) }
+// its switch on, a restore from its bar on), and forgets every start that a
+// hold owed and that failed. It requires the lock; with no hold it closes
+// nothing.
+func (e *Engine) Release() error {
+	if err := e.closeHold(); err != nil {
+		return e.redactor().err(err)
+	}
+	e.forgetFailedHolds()
+	return nil
+}
 
 // Receipt answers the receipt or the unfinished journal entry of request
 // id, reading without the lock.

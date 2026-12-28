@@ -125,12 +125,13 @@ var trustKeys = []string{"CYFR_TRUSTED_PROXY_CIDRS", "CYFR_TRUSTED_PROXY_HOPS"}
 
 // environFiltered reports whether a variable of this process's environment
 // is kept from every compose call: every COMPOSE_* variable, which would
-// choose the stack's files, project or services, the proxy trust, and the
-// two device settings, which compose would otherwise read ahead of .env, so
-// a shell could hand the Locus services a device cyfr refuses, or none.
+// choose the stack's files, project or services, the proxy trust, the two
+// device settings and the two ports of a domain, which compose would otherwise
+// read ahead of .env, so a shell could hand the Locus services a device cyfr
+// refuses, or none, or have a domain served on ports cyfr does not say.
 func environFiltered(name string) bool {
 	upper := strings.ToUpper(name)
-	return strings.HasPrefix(upper, "COMPOSE_") || slices.Contains(trustKeys, upper) || upper == KVMSetting || upper == TunSetting
+	return strings.HasPrefix(upper, "COMPOSE_") || slices.Contains(trustKeys, upper) || upper == KVMSetting || upper == TunSetting || upper == HTTPPortVar || upper == HTTPSPortVar
 }
 
 // watchdogArgv is the argv that runs WatchdogMain from this executable.

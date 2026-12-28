@@ -39,6 +39,7 @@ a registry failure never hides who you are: a session failure ends the
 command; a registry failure keeps the local identity and adds a warning.`,
 	Example: `  cyfr whoami
   cyfr whoami --json`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
 

@@ -59,6 +59,7 @@ Without --tool it runs any tool.`,
   cyfr key create --name deploy --tool r:local.ship
   cyfr key create --name builder --scope execute,entry_read,storage_read,entry_manage,storage_write
   cyfr key create --name ops --scope admin --ip-allowlist 10.0.0.0/8`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		name, _ := cmd.Flags().GetString("name")
 		scope, _ := cmd.Flags().GetStringSlice("scope")
@@ -135,6 +136,7 @@ var keyListCmd = &cobra.Command{
 	Short:   "List all API keys",
 	Long:    "List all API keys with their names, permissions, tools and creation dates.",
 	Example: "  cyfr key list",
+	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
 		result, err := client.CallTool(cmd.Context(), ops.Key, ops.KeyListArgs{})

@@ -24,8 +24,9 @@ import (
 // it is enabled and not running, otherwise through the setup link, from a
 // phone or laptop with Tailscale on for a tailnet address. With no setup
 // token in .env there is no link to open: off the screen it says nothing
-// of setup. Over SSH the private address, which opens nothing where the
-// person sits, is said nowhere, the setup link at it neither. Any later
+// of setup. A setup link at no browser address is said as it opens on this
+// computer, and over SSH with what brings that address to the person's own. Any
+// later
 // start, and a log that cannot be read, says the start and Prism's
 // addresses alone. With no terminal it ends there, asking nothing.
 func TestUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
@@ -42,24 +43,26 @@ func TestUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 		noToken              bool
 		remote               bool
 		after                string
+		// opens is whether the setup link is said as it opens on this computer.
+		opens bool
 	}{
 		{name: "public", env: scenarioEnv, log: "booting\n" + line, exit: "0", container: true, display: true,
-			after: "Open https://cyfr.example.com/setup#" + token + " to set up its first person.\n"},
+			after: "Open https://cyfr.example.com/setup#" + token + " to set up its first person.\n" + lostLink},
 		{name: "public over SSH", env: scenarioEnv, log: "booting\n" + line, exit: "0", container: true, remote: true,
-			after: "Open https://cyfr.example.com/setup#" + token + " to set up its first person.\n"},
+			after: "Open https://cyfr.example.com/setup#" + token + " to set up its first person.\n" + lostLink},
 		{name: "tailnet", env: tailnet, log: line, exit: "0", container: true,
-			after: "Open https://cyfr.tail1234.ts.net/setup#" + token + " on your phone or laptop, with Tailscale on, to set up its first person.\n"},
+			after: "Open https://cyfr.tail1234.ts.net/setup#" + token + " on your phone or laptop, with Tailscale on, to set up its first person.\n" + lostLink},
 		{name: "local with a display", env: local, log: line, exit: "0", container: true, display: true,
-			after: "Open " + testPrivateAt + "4123/setup#" + token + " to set up its first person.\n"},
+			opens: true},
 		{name: "local with no display", env: local, log: line, exit: "0", container: true,
-			after: "Open " + testPrivateAt + "4123/setup#" + token + " to set up its first person.\n"},
-		{name: "local over SSH", env: local, log: line, exit: "0", container: true, remote: true},
+			opens: true},
+		{name: "local over SSH", env: local, log: line, exit: "0", container: true, remote: true, opens: true},
 		{name: "a screen to reboot into", env: local, log: line, exit: "0", container: true, enabled: true,
-			after: "Now run sudo reboot. This screen opens setup at power-on.\n"},
+			after: "Now run sudo reboot. This screen opens setup at power-on.\n", opens: true},
 		{name: "a screen to reboot into over SSH", env: local, log: line, exit: "0", container: true, enabled: true, remote: true,
-			after: "Now run sudo reboot. This screen opens setup at power-on.\n"},
+			after: "Now run sudo reboot. This screen opens setup at power-on.\n", opens: true},
 		{name: "a screen that runs", env: local, log: line, exit: "0", container: true, enabled: true, active: true,
-			after: "Setup is on this screen (Ctrl+Alt+F1).\n"},
+			after: "Setup is on this screen (Ctrl+Alt+F1).\n", opens: true},
 		{name: "public with no setup token", env: scenarioEnv, log: "booting\n" + line, exit: "0", container: true, display: true, noToken: true},
 		{name: "tailnet with no setup token", env: tailnet, log: line, exit: "0", container: true, noToken: true},
 		{name: "local with no display and no setup token", env: local, log: line, exit: "0", container: true, noToken: true},
@@ -91,6 +94,7 @@ func TestUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 			savedRemote := machine.remote
 			t.Cleanup(func() { machine.remote = savedRemote })
 			machine.remote = func() bool { return c.remote }
+			overSSH(t)
 			head, err := (&fakeEngine{s: s.engine, dir: s.project}).Head()
 			if err != nil {
 				t.Fatal(err)
@@ -109,6 +113,11 @@ func TestUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 			want := "CYFR is running.\n"
 			if where += c.after; where != "" {
 				want += "\n" + where
+			}
+			if at := testPrivateAt + strconv.Itoa(head.Port); c.opens && c.remote {
+				want += tunnelledTo(at, token)
+			} else if c.opens {
+				want += setHere(at, token)
 			}
 			if out.String() != want {
 				t.Errorf("cyfr up printed\n%s\nwant\n%s", out.String(), want)

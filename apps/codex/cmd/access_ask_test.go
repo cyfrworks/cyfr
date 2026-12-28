@@ -240,6 +240,88 @@ func TestADomainWhosePortsAreTakenOffersTheProxy(t *testing.T) {
 	}
 }
 
+// The ports a domain is served on are .env's wherever they are named: what is
+// looked at, what is said of a taken one, the menu, and what to free. A public
+// certificate's need of 80 and 443 is said with them.
+func TestADomainsPortsAreEnvs(t *testing.T) {
+	s := newAccessProject(t)
+	env := read(t, ".env")
+	if err := os.WriteFile(".env", []byte(env+"CYFR_HTTP_PORT=8080\nCYFR_HTTPS_PORT=8443\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	saved := machine.portTaken
+	t.Cleanup(func() { machine.portTaken = saved })
+	machine.portTaken = func(port int) bool { return port == 443 || port == 8443 }
+	askTerminal = func() bool { return true }
+	askInput = typed(t, "no")
+	var out bytes.Buffer
+	if err := runAccess(context.Background(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com", again: "cyfr access"}, false, &out); err != nil {
+		t.Fatalf("cyfr access browser domain: %v\n%s", err, out.String())
+	}
+	for _, said := range []string{
+		"Port 8443 is taken by another program on this machine, and CYFR serves a domain itself on ports 8080 and 8443.\n",
+		"Nothing changed. Free ports 8080 and 8443, then run `cyfr access` again.\n",
+	} {
+		if !strings.Contains(out.String(), said) {
+			t.Errorf("it does not say %q:\n%s", said, out.String())
+		}
+	}
+	if len(s.switches) != 0 {
+		t.Errorf("it switched to %+v", s.switches)
+	}
+	askInput = typed(t, "")
+	out.Reset()
+	if err := runAccessAsk(context.Background(), &out); err != nil || !strings.Contains(out.String(), "A domain, for anyone who signs in, on this machine's ports 8080 and 8443\n") {
+		t.Errorf("cyfr access answered %v:\n%s", err, out.String())
+	}
+	out.Reset()
+	printPreview(&out, access.Preview{New: access.Head{Browser: access.BrowserDomain, Host: "cyfr.example.com"}, NewWords: access.Words{Certificate: "What a certificate needs."}}, false)
+	if !strings.Contains(out.String(), "\n  What a certificate needs.\n") {
+		t.Errorf("the change is shown as\n%s", out.String())
+	}
+}
+
+// Once no proxy serves CYFR, nginx's site in CYFR's folder goes, as cyfr wrote
+// it. One the person changed is theirs, and is named. nginx's own copy is theirs
+// either way.
+func TestTheSiteOfAProxyThatIsNoMoreGoes(t *testing.T) {
+	proxied := access.Head{Browser: access.BrowserProxy, Host: "cyfr.example.com", Publish: access.DefaultPublish}
+	own := nginxSiteNote + nginxSite(proxied)
+	for name, c := range map[string]struct {
+		held, said string
+		stays      bool
+	}{
+		"as cyfr wrote it": {own, "Removed nginx-site.conf, nginx's site for the address CYFR had. The copy nginx reads, in its own folder, is yours to remove.\n", false},
+		"changed":          {own + "# mine\n", "nginx-site.conf, nginx's site for the address CYFR had, is still in CYFR's folder: remove it once you need nothing of it. The copy nginx reads, in its own folder, is yours to remove.\n", true},
+		"none":             {"", "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			newAccessProject(t)
+			if err := os.WriteFile(".env", []byte(scenarioEnv+"CYFR_TRUSTED_PROXY_HOPS=1\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := access.EditEnvFile(".env", map[string]string{"CYFR_BROWSER": access.BrowserProxy, "CYFR_PROXY_PUBLISH": access.DefaultPublish}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if c.held != "" {
+				if err := os.WriteFile(nginxSiteFile, []byte(c.held), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var out bytes.Buffer
+			if err := runAccess(context.Background(), access.BrowserNone, accessOptions{}, true, &out); err != nil {
+				t.Fatalf("cyfr access browser none: %v\n%s", err, out.String())
+			}
+			if strings.Contains(out.String(), nginxSiteFile) != (c.said != "") || !strings.Contains(out.String(), c.said) {
+				t.Errorf("it said\n%s\nwant %q", out.String(), c.said)
+			}
+			if fileExists(nginxSiteFile) != c.stays {
+				t.Errorf("the site is there: %v, want %v", !c.stays, c.stays)
+			}
+		})
+	}
+}
+
 // README.md's nginx block is nginx's site as cyfr fills it in for the
 // address the guide gives.
 func TestTheReadmesNginxSiteIsTheTemplates(t *testing.T) {

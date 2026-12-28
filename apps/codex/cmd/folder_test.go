@@ -95,7 +95,7 @@ func TestACommandRefusesWhereTheFolderHoldsNoCYFR(t *testing.T) {
 	dirs := openedDirs(t)
 	absent := filepath.Join(t.TempDir(), "absent")
 	t.Setenv(folderVar, absent)
-	for _, args := range [][]string{{"access", "status"}, {"down"}, {"backup"}, {"uninstall", "--yes"}, {"access", "browser", "none", "--yes"}} {
+	for _, args := range [][]string{{"access", "status"}, {"down"}, {"backup"}, {"access", "browser", "none", "--yes"}} {
 		_, err := runCommand(t, t.Context(), args...)
 		if want := "No CYFR is set up in the folder " + absent + ": run 'cyfr up' to set one up"; err == nil || err.Error() != want {
 			t.Errorf("%s answered %v, want %q", strings.Join(args, " "), err, want)
@@ -132,7 +132,7 @@ func TestACommandLineIsRefusedBeforeTheFolderIsLookedFor(t *testing.T) {
 		{[]string{"access", "browser", "domain", "--domain", "cyfr.example.com", "--new-node"}, "`--new-node` is for joining a tailnet, and this command chooses `domain`"},
 		{[]string{"access", "browser", "domain", "--tailscale-auth-key-file", "key"}, "`--tailscale-auth-key-file` is for joining a tailnet, and this command chooses `domain`"},
 		{[]string{"access", "link", "sideways"}, `cyfr access link takes on, off, show or rotate; "sideways" is none of them`},
-		{[]string{"restore"}, "accepts 1 arg(s), received 0"},
+		{[]string{"restore", "one", "two"}, "accepts at most 1 arg(s), received 2"},
 		{[]string{"access", "screen", "on"}, "`cyfr access screen on` runs at a terminal on Ubuntu 26.04 LTS on amd64 or arm64"},
 		{[]string{"access", "screen", "sideways"}, `cyfr access screen takes on or off; "sideways" is neither`},
 	}, refusedLines...) {

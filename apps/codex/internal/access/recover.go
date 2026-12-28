@@ -13,7 +13,8 @@ import (
 	"strings"
 )
 
-func (e *Engine) resume(ctx context.Context) ([]Receipt, error) {
+// resume is Resume, and with owing ResumeOwing.
+func (e *Engine) resume(ctx context.Context, owing bool) ([]Receipt, error) {
 	if err := e.requireLock(); err != nil {
 		return nil, err
 	}
@@ -29,7 +30,7 @@ func (e *Engine) resume(ctx context.Context) ([]Receipt, error) {
 		return nil, err
 	}
 	var out []Receipt
-	if j != nil {
+	if j != nil && !(owing && j.Op == holdOp) {
 		rc, done, err := e.recoverOp(ctx, j)
 		if done || rc.Code != "" {
 			out = append(out, rc)
@@ -85,7 +86,7 @@ func (e *Engine) recoverHold(ctx context.Context, j *journal) (Receipt, error) {
 		return Receipt{}, err
 	}
 	defer e.dropFiles(nil, false)
-	switch s := e.startHead(ctx, h, nil, true, HealthDeadline); {
+	switch s := e.startHead(ctx, ctx, h, nil, true, HealthDeadline); {
 	case s.ok:
 		r.Outcome, r.FinalHead = "ok", &h
 	case s.local != nil:
@@ -177,7 +178,7 @@ func (e *Engine) recoverSwitch(ctx context.Context, j *journal) (Receipt, error)
 	case !j.Running:
 		return e.finishAnswer(j, edited("not_running", &st.head))
 	}
-	s := e.startHead(ctx, st.head, j, false, HealthDeadline)
+	s := e.startHead(ctx, ctx, st.head, j, false, HealthDeadline)
 	switch {
 	case s.ok:
 		return e.finishAnswer(j, edited("started", &st.head))
@@ -203,7 +204,7 @@ func (e *Engine) recoverOld(ctx context.Context, j *journal) (Receipt, error) {
 	if !j.Running || j.OldHead == nil {
 		return e.finishAnswer(j, notApplied)
 	}
-	s := e.startHead(ctx, *j.OldHead, j, false, HealthDeadline)
+	s := e.startHead(ctx, ctx, *j.OldHead, j, false, HealthDeadline)
 	switch {
 	case s.ok:
 		return e.finishAnswer(j, notApplied)

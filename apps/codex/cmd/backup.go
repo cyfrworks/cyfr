@@ -38,6 +38,7 @@ var backupCmd = &cobra.Command{
 	GroupID:     "server",
 	Long:        backupLong,
 	Example:     "  cyfr backup",
+	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 		if ctx == nil {
@@ -57,7 +58,8 @@ var errBackupInterrupted = errors.New("cyfr backup was interrupted before anythi
 // the release the stack's image runs, the snapshot, then the start of what
 // ran. ctx is cancelled by SIGINT, SIGTERM or SIGHUP (Main): before the
 // stop it ends the backup with nothing changed; from the stop on every
-// step runs detached from it, so a stopped stack is always started again.
+// step runs detached from it, so a stopped stack is always started again, but
+// the wait for the started stack to open, which it ends (backupLeft).
 func runBackup(ctx context.Context, out, errOut io.Writer) error {
 	original, err := os.ReadFile("docker-compose.yml")
 	if err != nil {
@@ -116,6 +118,9 @@ func runBackup(ctx context.Context, out, errOut io.Writer) error {
 		}
 	}
 	release, others, err := u.waitLiveSlots()
+	if err != nil && unreadIn(err) {
+		err = fmt.Errorf("No snapshot was taken: CYFR's database does not read, so what a copy of it held could not be put back. %v", err)
+	}
 	if err == nil && len(others) > 0 {
 		err = fmt.Errorf("A slot is still live %s after the stop: %s. A server outside this stack holds it and may write the database; stop that server first", liveSlotsWindow, slotNames(others))
 	}
@@ -132,6 +137,7 @@ func runBackup(ctx context.Context, out, errOut io.Writer) error {
 		return u.startAgain(err)
 	}
 	fmt.Fprintf(out, "The snapshot of release %s is in %s; 'cyfr restore %s' puts it back.\n", release, u.snapshot, u.snapshot)
+	fmt.Fprintln(out, snapshotSecret)
 	if len(u.running) == 0 {
 		fmt.Fprintln(out, "The stack was not running, so it stays stopped.")
 		return nil
@@ -145,7 +151,10 @@ func runBackup(ctx context.Context, out, errOut io.Writer) error {
 			fmt.Fprintf(out, "The stack runs again, on this machine alone: %v\n", err)
 			return nil
 		}
-		return fmt.Errorf("The snapshot is whole, but the stack did not start again (%v); 'cyfr up' starts it.%s", err, u.besideLine())
+		if errors.Is(err, access.ErrWaitStopped) {
+			return u.backupLeft("The snapshot is whole.")
+		}
+		return fmt.Errorf("The snapshot is whole, but the stack did not start again (%v)%s%s", err, startsOnceMended(err), u.besideLine())
 	}
 	fmt.Fprintln(out, "The stack runs again.")
 	return nil
@@ -166,10 +175,52 @@ func (u *updater) startAgain(reason error) error {
 	if local := (startedLocally{}); errors.As(err, &local) {
 		return fmt.Errorf("%s.\nThe stack was started again, on this machine alone. %v", text, err)
 	}
+	if errors.Is(err, access.ErrWaitStopped) {
+		return u.backupLeft(text + ".")
+	}
 	if err != nil {
-		return fmt.Errorf("%s.\nThe stack did not start again (%v); 'cyfr up' starts it.%s", text, err, u.besideLine())
+		return fmt.Errorf("%s.\nThe stack did not start again (%v)%s%s", text, err, startsOnceMended(err), u.besideLine())
 	}
 	return fmt.Errorf("%s.\nThe stack was started again", text)
+}
+
+// snapshotSecret is what a person does with a snapshot, said as one is taken.
+const snapshotSecret = "It holds everything of CYFR, every key among it: keep it as you keep CYFR itself, and keep a copy of it on another machine too."
+
+// startsOnceMended goes on from a start that failed with err: 'cyfr up' starts
+// the stack, but not on a database that does not read, whose own advice err
+// holds.
+func startsOnceMended(err error) string {
+	if unreadIn(err) {
+		return "."
+	}
+	return "; 'cyfr up' starts it."
+}
+
+// leftWithin bounds the look at what runs after an interrupt. A variable so a
+// test waits less.
+var leftWithin = 5 * time.Second
+
+// backupLeft is a backup whose wait for the stack it started again was
+// interrupted: what came of the backup, that the start goes on without cyfr,
+// and what runs by now, where Docker says it at once: the lock is held until
+// it has.
+func (u *updater) backupLeft(came string) error {
+	ctx, cancel := u.detached(leftWithin)
+	defer cancel()
+	said := "`cyfr access status` shows what runs"
+	if cs, err := u.engine.Containers(ctx); err == nil {
+		var runs []string
+		for _, c := range cs {
+			if c.Running() {
+				runs = append(runs, c.Service+" ("+c.State+")")
+			}
+		}
+		if len(runs) > 0 {
+			said = "What runs now: " + strings.Join(runs, ", ") + ". `cyfr access status` shows it again"
+		}
+	}
+	return interruption{fmt.Errorf("Interrupted. %s The stack was started again, and cyfr waits no more for it to open. %s, and `cyfr up` waits for it.", came, said)}
 }
 
 // managedPresent answers the managed scaffold files (scaffold.IsManaged)
@@ -358,13 +409,13 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	if err := u.keptReady(context.WithoutCancel(u.ctx)); err != nil {
 		return err
 	}
-	if err := os.Mkdir("backups", 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := os.Mkdir(snapshotsFolder, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	if err := writeNewFile(filepath.Join("backups", ".gitignore"), []byte(backupsIgnore)); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := writeNewFile(filepath.Join(snapshotsFolder, ".gitignore"), []byte(backupsIgnore)); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	dir := filepath.Join("backups", now.Format("20060102T150405Z"))
+	dir := filepath.Join(snapshotsFolder, now.Format("20060102T150405Z"))
 	if err := os.Mkdir(dir, 0700); err != nil {
 		return err
 	}

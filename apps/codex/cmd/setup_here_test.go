@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package cmd
+
+import (
+	"testing"
+)
+
+// sshLine is what a person who is here over SSH, as overSSH has them, runs on
+// their own computer for a CYFR on port 4000.
+const sshLine = "  ssh -p 2222 -L 4000:127.0.0.1:4000 ops@203.0.113.7"
+
+// overSSH has the test's commands find the session of the account ops, who
+// reached this machine at 203.0.113.7, port 2222.
+func overSSH(t *testing.T) {
+	t.Helper()
+	t.Setenv("USER", "ops")
+	t.Setenv("SSH_CONNECTION", "198.51.100.4 50000 203.0.113.7 2222")
+}
+
+// tunnelledTo is how a first start over SSH (overSSH) says its setup link of
+// token at the address private, which this computer alone answers at.
+func tunnelledTo(private, token string) string {
+	return "\n" + tunnelled(private) + "\nThen open " + private + "/setup#" + token + " in a browser there to set up its first person.\n" + lostLink
+}
+
+// The command that brings an address of this machine to the person's own
+// computer names its port at both ends and this machine as SSH reached it: its
+// port where that is not SSH's own, and a place to fill in where the session
+// does not say.
+func TestAnAddressIsBroughtOverSSH(t *testing.T) {
+	const said = "This CYFR's address answers on this machine alone. On your own computer, run this and leave it open, with the name you reached this machine by:\n"
+	for name, c := range map[string]struct{ address, connection, user, want string }{
+		"SSH's own port":     {"http://localhost:4123", "198.51.100.4 50000 203.0.113.7 22", "ops", "  ssh -L 4123:127.0.0.1:4123 ops@203.0.113.7"},
+		"another":            {"http://localhost:4000", "198.51.100.4 50000 203.0.113.7 2222", "ops", sshLine},
+		"an IPv6 address":    {"http://localhost:4000", "2001:db8::4 50000 2001:db8::7 22", "ops", "  ssh -L 4000:127.0.0.1:4000 ops@2001:db8::7"},
+		"a session unsaid":   {"http://localhost:4000", "", "ops", "  ssh -L 4000:127.0.0.1:4000 ops@<this machine>"},
+		"an account unsaid":  {"http://localhost:4000", "198.51.100.4 50000 203.0.113.7 22", "", "  ssh -L 4000:127.0.0.1:4000 203.0.113.7"},
+		"an address no port": {"http://localhost", "198.51.100.4 50000 203.0.113.7 22", "ops", "  ssh -L 80:127.0.0.1:80 ops@203.0.113.7"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("USER", c.user)
+			t.Setenv("SSH_CONNECTION", c.connection)
+			if got := tunnelled(c.address); got != said+c.want {
+				t.Errorf("it says\n%s\nwant\n%s", got, said+c.want)
+			}
+		})
+	}
+}
