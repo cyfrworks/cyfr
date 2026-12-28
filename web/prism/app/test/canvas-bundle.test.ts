@@ -36,6 +36,7 @@ test("the canvas, the bridge and all they bundle name no way to a network, and t
     metafile: true,
     write: false,
     outdir: "out",
+    loader: { ".wasm": "binary" },
     logLevel: "silent",
   });
   const code = outputFiles.map(({ text }) => text).join("\n");
@@ -55,7 +56,7 @@ test("the canvas, the bridge and all they bundle name no way to a network, and t
 });
 
 test("bundled in pieces, the board's own piece holds nothing of three, and the piece that does is fetched only by the import that waits", async () => {
-  const { metafile } = await build({ absWorkingDir: ROOT, entryPoints: ["app/src/canvas/board.ts"], bundle: true, format: "esm", splitting: true, minify: true, target: "es2023", metafile: true, write: false, outdir: "out", logLevel: "silent" });
+  const { metafile } = await build({ absWorkingDir: ROOT, entryPoints: ["app/src/canvas/board.ts"], bundle: true, format: "esm", splitting: true, minify: true, target: "es2023", metafile: true, write: false, outdir: "out", loader: { ".wasm": "binary" }, logLevel: "silent" });
   const pieces = Object.entries(metafile.outputs);
   const holdsThree = ([, piece]: (typeof pieces)[number]) => Object.keys(piece.inputs).some((file) => file.startsWith("node_modules/three/"));
   const [entry] = pieces.filter(([, piece]) => piece.entryPoint === "app/src/canvas/board.ts");

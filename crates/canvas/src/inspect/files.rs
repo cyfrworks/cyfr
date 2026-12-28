@@ -237,10 +237,15 @@ pub(super) struct Ktx2 {
     pub(super) levels: Vec<(Vec<u8>, u64)>,
 }
 
-/// One block of UASTC, 4 pixels by 4 of one colour (its mode 8).
+/// One block of UASTC, 4 pixels by 4 of one colour (its mode 8). After the
+/// colour comes the ETC1 block nearest it, which is all that ETC1 and ETC2
+/// are made from: each part of its base in five bits, and 29 taken from it,
+/// as the first selector of the third table does.
 const ORANGE: [u8; 16] = {
-    let bits: u128 = 0b1_0111 | 0xd9 << 5 | 0x77 << 13 | 0x57 << 21 | 0xff << 29;
-    bits.to_le_bytes()
+    let colour: u128 = 0b1_0111 | 0xd9 << 5 | 0x77 << 13 | 0x57 << 21 | 0xff << 29;
+    let (whole, table) = (1 << 37, 2 << 38);
+    let base = 30 << 43 | 18 << 48 | 14 << 53;
+    (colour | whole | table | base).to_le_bytes()
 };
 
 impl Ktx2 {
