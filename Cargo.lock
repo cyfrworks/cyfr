@@ -412,7 +412,7 @@ dependencies = [
  "static_assertions",
  "tokio",
  "trybuild",
- "wasmparser 0.263.0",
+ "wasmparser 0.264.0",
  "wit-component",
  "wit-parser",
 ]
@@ -2405,6 +2405,7 @@ checksum = "fef67d509e777f18cd3854c71b8ed194dec928860e306f620077d9b7c9b32224"
 dependencies = [
  "bitflags",
  "indexmap",
+ "semver",
 ]
 
 [[package]]
