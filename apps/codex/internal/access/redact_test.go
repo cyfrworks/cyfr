@@ -134,6 +134,59 @@ func TestAPathMadeOfAnotherSettingIsRedacted(t *testing.T) {
 	}
 }
 
+// A value is redacted with either system's separators, whichever this one's
+// are: a path .env writes with / is joined and opened with \ on Windows. One
+// that is a path is redacted as it lies in the folder it is joined to as well,
+// and the names an engine says stay as they are.
+func TestAPathIsRedactedInEitherSystemsForm(t *testing.T) {
+	t.Setenv("ACCESS_REDACT_FROM_ENV", "from-the-shell")
+	for env, said := range map[string]map[string]string{
+		"CYFR_CERTIFICATE_ROOTS=\" certs/$ACCESS_REDACT_FROM_ENV/roots.pem \"\n": {
+			`open C:\Users\me\home\certs\from-the-shell\roots.pem: The system`: `open C:\Users\me\home\<redacted>: The system`,
+			"open /home/me/certs/from-the-shell/roots.pem: no such file":       "open /home/me/<redacted>: no such file",
+		},
+		"CYFR_CERTIFICATE_ROOTS=./own/x/..//$ACCESS_REDACT_FROM_ENV/roots.pem\n": {
+			`open C:\home\own\from-the-shell\roots.pem: The system`: `open C:\home\<redacted>: The system`,
+			"open /home/own/from-the-shell/roots.pem: no such file": "open /home/<redacted>: no such file",
+		},
+		"CYFR_CERTIFICATE_ROOTS=../../$ACCESS_REDACT_FROM_ENV/roots.pem\n": {
+			`open C:\from-the-shell\roots.pem: The system`: `open C:\<redacted>: The system`,
+			"open /from-the-shell/roots.pem: no such file": "open /<redacted>: no such file",
+		},
+		`CYFR_CERTIFICATE_ROOTS=own\s3cr3t=` + "\n": {"open /home/own/s3cr3t=: no": "open /home/<redacted>: no", `open C:\home\own\s3cr3t=: no`: `open C:\home\<redacted>: no`},
+		// Where \ is a letter of a name, a path is shortened at its / alone.
+		`CYFR_CERTIFICATE_ROOTS=./own\s3cr3t/x/../key=` + "\n": {
+			`open /home/own\s3cr3t/key=: no`:   "open /home/<redacted>: no",
+			`open C:\home\own\s3cr3t\key=: no`: `open C:\home\<redacted>: no`,
+		},
+		`CYFR_CERTIFICATE_ROOTS=../own\..\s3cr3t/./key=` + "\n": {
+			`open /own\..\s3cr3t/key=: no`: "open /<redacted>: no",
+			`open C:\s3cr3t\key=: no`:      `open C:\<redacted>: no`,
+		},
+		"FOLDER='keys/one\nkeys/two'\n": {`keys\one and keys\two`: "<redacted> and <redacted>"},
+		"FOLDER=./data\n":               {`.\data and data\home`: `<redacted> and data\home`},
+	} {
+		r := redactorFor([]byte(env), nil)
+		for text, want := range said {
+			if got := r.text(text); got != want {
+				t.Errorf("%q: %q is said as %q, want %q", env, text, got, want)
+			}
+		}
+		for text, want := range said {
+			if got := r.holding(nil).text(text); got != want {
+				t.Errorf("%q, held beside nothing: %q is said as %q, want %q", env, text, got, want)
+			}
+		}
+	}
+	// One a command holds is so at any length.
+	held := redactorFor(nil, nil).holding([]string{"a/key", "b/c", `d\e`})
+	for _, text := range []string{"a/key", `a\key`, "b/c", `b\c`, "d/e", `d\e`} {
+		if got := held.text("x " + text + " y"); got != "x <redacted> y" {
+			t.Errorf("%q, which a command holds, is said as %q", text, got)
+		}
+	}
+}
+
 // A refusal keeps its code, its payload's keys and the values a variant
 // fixes, so it renders the same sentence with its slots redacted; a boot
 // refusal keeps the names and modes its sentence reads.

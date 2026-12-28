@@ -200,12 +200,16 @@ func TestTheRegionsScriptRemovesItsFileWhenItFails(t *testing.T) {
 	if err := os.WriteFile(region, []byte("3\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(bin, "mv"), []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+	// Asked what it is, it says as macOS's does; only a rename leaves a trace.
+	if err := os.WriteFile(filepath.Join(bin, "mv"), []byte("#!/bin/sh\n[ \"$1\" = --version ] && exit 64\ncat '"+folder+"/.region-restore' >'"+bin+"/reached'\nexit 1\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if out, err := exec.Command("sh", "-c", linkRegionScript, "sh", region, "7").CombinedOutput(); err == nil {
+	if out, err := exec.Command("sh", "-c", containerPrograms+linkRegionScript, "sh", region, "7").CombinedOutput(); err == nil {
 		t.Fatalf("the script answered no failure:\n%s", out)
+	}
+	if got := read(t, filepath.Join(bin, "reached")); got != "7\n" {
+		t.Fatalf("the script failed before its rename, whose file held %q", got)
 	}
 	if entries, _ := os.ReadDir(folder); len(entries) != 1 || read(t, region) != "3\n" {
 		t.Errorf("the failed script left %d entries and the region %q, want the region before alone", len(entries), read(t, region))

@@ -5,10 +5,11 @@
 
 import { automation, run } from "./automation.ts";
 import { type ThreadView, threadView } from "./thread-view.ts";
-import type { Transport } from "./bridge.ts";
+import type { Home, Transport } from "./bridge.ts";
 import { type View, button, el } from "./dom.ts";
 import { entries, entry } from "./entries.ts";
 import { files } from "./files.ts";
+import { type SymbolName, aquaFace, symbol } from "./icons.ts";
 import { Kernel } from "./kernel.ts";
 import { posture } from "./layout.ts";
 import type { Ground } from "./parts.ts";
@@ -18,22 +19,38 @@ import { settings } from "./settings.ts";
 import { Draft, why } from "./thread.ts";
 import { Threads } from "./threads.ts";
 
-const PAGES: [label: string, place: Place][] = [
-  ["Threads", { page: "thread" }],
-  ["Entries", { page: "entries" }],
-  ["Automation", { page: "automation" }],
-  ["Files", { page: "files" }],
-  ["Settings", { page: "settings", section: "credentials" }],
+const PAGES: [label: string, picture: SymbolName, place: Place][] = [
+  ["Threads", "threads", { page: "thread" }],
+  ["Entries", "entries", { page: "entries" }],
+  ["Automation", "automation", { page: "automation" }],
+  ["Files", "files", { page: "files" }],
+  ["Settings", "settings", { page: "settings", section: "credentials" }],
 ];
+
+const STANDING: Record<Home["state"], string> = {
+  live: "Live",
+  lost: "Out of reach",
+  locked: "Locked",
+  mismatch: "Home mismatch",
+  signed_out: "Signed out",
+};
 
 export function workspace(transport: Transport): void {
   const asking = el("p", { class: "asking", role: "status", hidden: "" });
+  const homeName = el("small", { class: "home-name" });
+  const status = el("span", { class: "home-status", role: "status", "data-standing": "connecting", title: "Connecting to your CYFR" }, "Connecting");
+  const brand = el("header", { class: "brand" }, aquaFace(), el("div", { class: "brand-name" }, el("strong", {}, "CYFR"), homeName), status);
   let live = false;
   let threadShown: ThreadView | undefined;
   let keptDraft: string | undefined;
   const kernel = new Kernel(transport, {
     home(home, { draft, restarted }) {
       live = home.state === "live";
+      homeName.textContent = home.name;
+      brand.setAttribute("title", home.name);
+      status.textContent = STANDING[home.state];
+      status.setAttribute("data-standing", home.state);
+      status.setAttribute("title", `${STANDING[home.state]} · ${home.name}`);
       threadShown?.reach(live, restarted);
       if (draft !== undefined) {
         if (threadShown) threadShown.restoreDraft(draft);
@@ -42,7 +59,8 @@ export function workspace(transport: Transport): void {
     },
     sysState(isOpen, waiting) {
       asking.hidden = !isOpen;
-      asking.textContent = waiting > 0 ? `Your CYFR is asking you something. ${waiting} more wait.` : "Your CYFR is asking you something.";
+      const notice = waiting === 0 ? "A CYFR panel is open." : "Your CYFR is asking you something.";
+      asking.replaceChildren(notice, ...(waiting > 1 ? [el("span", { class: "waiting-count" }, ` ${waiting} cards waiting.`)] : []));
     },
   });
   const drafts = new Draft(kernel);
@@ -57,35 +75,51 @@ export function workspace(transport: Transport): void {
       open: (url) => void kernel.openLink(url).catch(says),
       copy: (text) => void kernel.copy(text).catch(says),
     },
-    go,
+    go: (place) => go(place, true),
     posture,
   };
   const threads = new Threads(ground, known);
-  const listed = button("All threads", () => drawer(!threads.element.classList.contains("open")), { class: "drawer", "aria-expanded": "false" });
-  const pages = PAGES.map(([label, place]) => ({ place, element: button(label, () => go(place)) }));
+  const listed = button("All threads", () => drawer(!threads.element.classList.contains("open"), true), {
+    class: "drawer",
+    "aria-controls": "thread-list",
+    "aria-expanded": "false",
+  });
+  listed.replaceChildren(symbol("list"), "All threads");
+  const pages = PAGES.map(([label, picture, place]) => {
+    const element = button(label, () => go(place, true), { title: label });
+    element.replaceChildren(symbol(picture), label);
+    return { place, element };
+  });
   const rail = el("nav", { class: "rail", "aria-label": "Pages" }, ...pages.map(({ element }) => element));
+  // The strip: whose CYFR it is, the threads, and the pages at its foot. In a hand its parts stand apart.
+  const strip = el("div", { class: "strip" }, brand, listed, threads.element, rail);
+  const outside = el("div", { class: "drawer-shade", hidden: "", "aria-hidden": "true" });
+  outside.addEventListener("click", () => drawer(false, true));
 
   let shown: View | undefined;
   /** The view of today's thread, while it is not known which that is. */
   let today: ThreadView | undefined;
 
-  function go(place: Place): void {
+  function go(place: Place, focus = false): void {
     shown?.end?.();
     today = undefined;
     threadShown = undefined;
     trouble.textContent = "";
     drawer(false);
+    listed.hidden = place.page !== "thread";
+    document.body.setAttribute("data-page", place.page);
     shown = view(place);
     main.replaceChildren(shown.element);
     for (const { place: { page }, element } of pages) mark(element, page === place.page);
     threads.show(place);
     main.scrollTop = 0;
+    if (focus) main.focus({ preventScroll: true });
   }
 
   function view(place: Place): View {
     switch (place.page) {
       case "thread":
-        return (threadShown = thread(place.thread ?? threads.today));
+        return (threadShown = thread(place.thread ?? threads.today, place.fresh));
       case "entries":
         return place.entry ? entry(ground, place.entry) : entries(ground);
       case "automation":
@@ -97,19 +131,20 @@ export function workspace(transport: Transport): void {
     }
   }
 
-  function thread(named: string | undefined): ThreadView {
+  function thread(named: string | undefined, fresh?: true): ThreadView {
     const [of, title] = [threads.listed(named), threads.shared(named)];
     const made = threadView(
       ground,
       {
         ...(of ? { listed: of } : {}),
+        ...(fresh && { fresh }),
         ...(title === undefined ? {} : { title }),
         known: () => void threads.read(),
         changed(change) {
           if (!named) return;
           threads.change(named, change);
           if (change.gone) go({ page: "thread" });
-          else if (change.title !== undefined) made.element.querySelector("h1")?.replaceChildren(change.title);
+          else if (change.title !== undefined) made.rename(change.title);
         },
       },
       named,
@@ -137,16 +172,23 @@ export function workspace(transport: Transport): void {
     if (thread) today?.adopt(thread);
   }
 
-  /** In a hand, the list of threads lies over the page while it is wanted. */
-  function drawer(open: boolean): void {
+  /** In a hand, the thread list overlays the work until it is dismissed. */
+  function drawer(open: boolean, focus = false): void {
+    const wasOpen = threads.element.classList.contains("open");
     threads.element.classList.toggle("open", open);
     listed.setAttribute("aria-expanded", String(open));
+    outside.hidden = !open;
+    main.inert = open;
+    if (open && focus) threads.focus();
+    else if (wasOpen && focus) listed.focus();
   }
 
-  addEventListener("resize", () => drawer(false));
-  addEventListener("keydown", (event) => void (event.key === "Escape" && drawer(false)));
+  addEventListener("resize", () => {
+    if (posture() === "desk") drawer(false);
+  });
+  addEventListener("keydown", (event) => void (event.key === "Escape" && drawer(false, true)));
 
-  globalThis.document.body.append(rail, listed, threads.element, el("div", { class: "notes" }, asking, trouble), main);
+  globalThis.document.body.append(strip, outside, el("div", { class: "notes" }, asking, trouble), main);
   go({ page: "thread" });
   void people.read();
   void threads.read();
