@@ -783,6 +783,77 @@ func TestAViewEndsWithItsThreadsLastWindow(t *testing.T) {
 	}
 }
 
+func TestPutAwayWaitsForItsViewToRetire(t *testing.T) {
+	for _, name := range []string{"Chrome answers first", "retirement finishes first"} {
+		t.Run(name, func(t *testing.T) {
+			r := newPageRig(t)
+			defer r.close()
+			r.puts("thr_01", "thr_02")
+			l := r.server()
+			r.h.asksFor(3, "thr_01")
+			if got := r.h.response(3); got["ok"] == nil {
+				t.Fatalf("the screen answered %v", got)
+			}
+			server := must(l.Accept())
+			defer server.Close()
+			r.h.types(3, 0, "a")
+			r.h.take(of("screenack", 3), "the acknowledgement of the viewer's input")
+
+			chromeLater := name == "retirement finishes first"
+			closed := make(chan struct{})
+			release := sync.OnceFunc(func() { close(closed) })
+			defer release()
+			if chromeLater {
+				r.f.mu.Lock()
+				r.f.closes = closed
+				r.f.mu.Unlock()
+			}
+			r.h.send(map[string]any{"t": "req", "id": 4, "win": "thr_01", "op": "putaway"})
+			// Take the driver's half-close and hold the peer open until the
+			// other thread answers. Retirement still awaits the peer's EOF.
+			_ = server.SetReadDeadline(time.Now().Add(3 * time.Second))
+			if typed, err := io.ReadAll(server); err != nil || string(typed) != "a" {
+				t.Fatalf("the retiring server read %q (%v)", typed, err)
+			}
+			r.h.send(map[string]any{"t": "req", "id": 5, "win": "thr_01", "op": "read"})
+			if got := r.h.ask(6, "thr_02", "read", nil); got["ok"] == nil {
+				t.Fatalf("the other thread answered %v during retirement", got)
+			}
+			if !chromeLater {
+				r.h.asksFor(7, "thr_02")
+				if got := r.h.response(7); !strings.Contains(fmt.Sprint(got), "not_shown") {
+					t.Fatalf("a new view answered %v while the peer was still open", got)
+				}
+			}
+			disappeared := func(m map[string]any) bool {
+				return m["t"] == "windows" && fmt.Sprint(m["names"]) == "[thr_02]"
+			}
+			ordered := func(m map[string]any) bool {
+				return disappeared(m) || of("screenend", 3)(m) || of("res", 4)(m) || of("res", 5)(m)
+			}
+			if i := slices.IndexFunc(r.h.held, ordered); i >= 0 {
+				t.Fatalf("the host heard %v while the retiring peer was still open", r.h.held[i])
+			}
+			if err := server.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if got := r.h.take(ordered, "the put-away window to disappear"); !disappeared(got) {
+				t.Fatalf("the host heard %v before the window disappeared", got)
+			}
+			if got := r.h.take(ordered, "the end of the view"); !of("screenend", 3)(got) {
+				t.Fatalf("the host heard %v before the view ended", got)
+			}
+			release()
+			if got := r.h.response(4); !jsonEqual(got, `{"ok":{"closed":true}}`) {
+				t.Fatalf("putting the window away answered %v", got)
+			}
+			if got := r.h.response(5); !strings.Contains(fmt.Sprint(got), "no_window") {
+				t.Fatalf("reading the put-away window answered %v", got)
+			}
+		})
+	}
+}
+
 // What the person opened in a thread comes up with it, under Aqua's window
 // and over any other thread's, and had the keyboard before that one, so it is
 // what they see and type in once that one closes.

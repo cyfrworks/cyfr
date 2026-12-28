@@ -463,6 +463,7 @@ type event struct {
 	id     int64
 	seq    int64
 	req    request
+	win    string
 	text   []byte
 	failed bool
 	conn   net.Conn
@@ -481,7 +482,10 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 	defer enough()
 	vs := &viewers{b: b, s: s, ctx: looking, events: events}
 	defer vs.stop()
-	ps := newPuts(s, func(r request) { go func() { events <- event{kind: "ready", id: r.ID, text: b.do(r)} }() })
+	runRequest := func(r request) {
+		go func() { events <- event{kind: "ready", id: r.ID, win: r.Win, text: b.do(r)} }()
+	}
+	ps := newPuts(s, runRequest)
 	cl := newCalls(b, s)
 	go readFrames(in, events)
 	go b.looks(looking)
@@ -489,6 +493,7 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 		go b.placeWindows(looking, screen)
 	}
 	told, tabs := windowsMessage{T: "windows", Names: []string{}}, map[string]tabsMessage{}
+	var afterView []event
 	// tell says which windows stand when that differs from what the host was
 	// last told, before a response that comes after the change; and before it,
 	// of each window closed on purpose, that it holds no tab (tabs.go). The
@@ -528,7 +533,15 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 			}
 		}
 		if ended != nil {
-			return s.write(screenendMessage{T: "screenend", ID: ended.id})
+			if err := s.write(screenendMessage{T: "screenend", ID: ended.id}); err != nil {
+				return err
+			}
+			for _, e := range afterView {
+				if err := s.ready(e.id, e.text); err != nil {
+					return err
+				}
+			}
+			afterView = nil
 		}
 		return nil
 	}
@@ -589,10 +602,16 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 				} else if run && (e.req.Op == "page" || e.req.Op == "restore" && e.req.Of > 0) {
 					err = ps.start(e.req)
 				} else if run {
-					go func(r request) { events <- event{kind: "ready", id: r.ID, text: b.do(r)} }(e.req)
+					runRequest(e.req)
 				}
 			case "ready":
-				if err = tell(false); err == nil {
+				if err = tell(false); err != nil {
+					break
+				}
+				// Answers for the disappearing window follow its notices.
+				if vs.closing != nil && vs.closing.win == e.win {
+					afterView = append(afterView, e)
+				} else {
 					err = s.ready(e.id, e.text)
 				}
 			case "which":
