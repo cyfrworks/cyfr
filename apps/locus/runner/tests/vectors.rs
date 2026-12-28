@@ -1239,8 +1239,8 @@ fn host_urls_read_as_prima_reads_them() {
     struct Sections {
         host_urls: Value,
     }
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../contracts/vectors/worker_api.json");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../contracts/vectors/worker_api.json");
     let text = std::fs::read_to_string(&path).expect("worker_api.json");
     let read = serde_json::from_str::<Sections>(&text).expect("worker_api.json's host_urls");
     // Indexed as every other section is read here.

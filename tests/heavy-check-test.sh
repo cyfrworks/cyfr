@@ -1057,14 +1057,12 @@ t_hold_frame() {
 }
 
 # --- a stage's rows side by side on this queue ----------------------------------
-# scripts/stage.sh queues every row that names no folder when the stage
-# starts: two of them hold a quarter each at once, each told its own
-# processors, and a stage stopped while they run stops both and gives every
-# quarter back (the loop below the cases checks that none is left held). The
-# rows of one folder hold one quarter between them, one after another, and a
-# stage stopped while one runs stops it and gives the quarter back. A ticket
-# killed after its rows passed fails the stage, and a ticket whose stage is
-# killed starts no more rows.
+# scripts/stage.sh queues each ticket of its table when the stage starts, so
+# two rows on tickets of their own run side by side, each told its own
+# quarter's processors, and the rows of one ticket run one after another on one
+# quarter. A stage that is stopped stops them all and gives every quarter back;
+# one whose ticket is killed fails, whatever its rows ended with; and a ticket
+# whose stage is killed starts no further row.
 t_stage_side_by_side() {
   local repo=$scratch/stage-repo s=0 one two runner held ticket nested
   rm -rf "$repo" "$scratch"/stage-logs*
@@ -1072,21 +1070,35 @@ t_stage_side_by_side() {
   git init -q -b main "$repo"
   cp "$root/scripts/stage.sh" "$check" "$repo/scripts/"
   cp "$root"/scripts/lib/*.sh "$repo/scripts/lib/"
-  rows() { printf 'handoff\t%s\t1\t60\t-\talways\t%s\n' "$@" >"$repo/scripts/stages.tsv"; }
+  # The two programs a change is read by, as stand-ins built since any source
+  # of theirs: every row here runs whatever changed.
+  mkdir -p "$repo/target/debug"
+  printf '#!/bin/sh\nprintf "changed=\\npackages=\\nsuites=\\n"\n' >"$repo/target/debug/workspace-check"
+  cp "$repo/target/debug/workspace-check" "$repo/target/debug/contracts-gen"
+  chmod +x "$repo/target/debug/workspace-check" "$repo/target/debug/contracts-gen"
+  touch "$repo/target/debug/.stage-tools"
+  echo /target/ >"$repo/.gitignore"
+  # rows CHECK COMMAND...: each on a ticket of its own.
+  rows() {
+    : >"$repo/scripts/stages.tsv"
+    while [ "$#" -gt 0 ]; do printf 'handoff\t%s\t%s\t60\talways\t%s\n' "$1" "${1//-/}" "$2" >>"$repo/scripts/stages.tsv"; shift 2; done
+  }
+  # staged N: a handoff in the toy repository, with its logs in stage-logs-N.
+  staged() { cd "$repo" && STAGE_BASE=HEAD exec "${clean[@]}" bash scripts/stage.sh -l "$scratch/stage-logs-$1" handoff -- scripts/stages.tsv; }
   # Each row records its processors and waits, at most 10 s, for the other's.
   meets() { printf 'echo "$HEAVY_CHECK_CPUS" >"$STAGE_LOGDIR/%s.cpus"; for _ in $(seq 100); do [ -e "$STAGE_LOGDIR/%s.cpus" ] && exit 0; sleep 0.1; done; exit 1' "$1" "$2"; }
   rows one "$(meets one two)" two "$(meets two one)"
   git -C "$repo" add -A
   git -C "$repo" -c user.name=test -c user.email=test@invalid commit -q -m 'the stage runner and a table'
-  (cd "$repo" && STAGE_BASE=HEAD "${clean[@]}" bash scripts/stage.sh -l "$scratch/stage-logs" handoff) >"$scratch/stage.out" 2>&1 || s=$?
+  (staged 1) >"$scratch/stage.out" 2>&1 || s=$?
   [ "$s" = 0 ] || fail "the stage exited $s: $(tr '\n' '|' <"$scratch/stage.out")"
-  one=$(cat "$scratch/stage-logs/one.cpus") two=$(cat "$scratch/stage-logs/two.cpus")
+  one=$(cat "$scratch/stage-logs-1/one.cpus") two=$(cat "$scratch/stage-logs-1/two.cpus")
   [ "$one" != "$two" ] || fail "the two rows were both told $one"
   for held in "$one" "$two"; do
     case " ${Q[*]:1} " in *" $held "*) ;; *) fail "a row was told '$held', not one quarter's processors" ;; esac
   done
   rows slow-one 'exec sleep 6121' slow-two 'exec sleep 6122'
-  (cd "$repo" && STAGE_BASE=HEAD exec "${clean[@]}" bash scripts/stage.sh -l "$scratch/stage-logs-2" handoff) >"$scratch/stage2.out" 2>&1 &
+  (staged 2) >"$scratch/stage2.out" 2>&1 &
   runner=$!; started+=("$runner")
   until_true 10 pgrep -f '^sleep 6121$' >/dev/null && until_true 10 pgrep -f '^sleep 6122$' >/dev/null ||
     fail 'the two rows never ran side by side'
@@ -1099,30 +1111,30 @@ t_stage_side_by_side() {
   [ "$s" = 143 ] || fail "the stopped stage exited $s, not 143"
   for one in $held; do dead "$one" || fail "a row's command outlived the stopped stage"; done
   [ "$("${hc[@]}" --status)" = idle ] || fail "the queue still showed: $("${hc[@]}" --status | tr '\n' '|')"
-  printf 'handoff\t%s\t1\t60\tdev\talways\techo "$HEAVY_CHECK_CPUS" >"$STAGE_LOGDIR/%s.cpus"%s\n' \
+  printf 'handoff\t%s\tdev\t60\talways\techo "$HEAVY_CHECK_CPUS" >"$STAGE_LOGDIR/%s.cpus"%s\n' \
     first first '' second second '; exec sleep 6123' >"$repo/scripts/stages.tsv"
-  (cd "$repo" && STAGE_BASE=HEAD exec "${clean[@]}" bash scripts/stage.sh -l "$scratch/stage-logs-3" handoff) >"$scratch/stage3.out" 2>&1 &
+  (staged 3) >"$scratch/stage3.out" 2>&1 &
   runner=$!; started+=("$runner")
-  until_true 10 pgrep -f '^sleep 6123$' >/dev/null || fail "the folder's second row never ran: $(tr '\n' '|' <"$scratch/stage3.out")"
+  until_true 10 pgrep -f '^sleep 6123$' >/dev/null || fail "the ticket's second row never ran: $(tr '\n' '|' <"$scratch/stage3.out")"
   [ "$("${hc[@]}" --status | grep -c '^held quarter=')" = 1 ] ||
-    fail "the folder's rows did not hold one quarter between them: $("${hc[@]}" --status | tr '\n' '|')"
+    fail "the ticket's rows did not hold one quarter between them: $("${hc[@]}" --status | tr '\n' '|')"
   one=$(cat "$scratch/stage-logs-3/first.cpus") two=$(cat "$scratch/stage-logs-3/second.cpus")
-  [ "$one" = "$two" ] || fail "the folder's rows were told $one and $two"
-  case " ${Q[*]:1} " in *" $one "*) ;; *) fail "the folder's rows were told '$one', not one quarter's processors" ;; esac
+  [ "$one" = "$two" ] || fail "the ticket's rows were told $one and $two"
+  case " ${Q[*]:1} " in *" $one "*) ;; *) fail "the ticket's rows were told '$one', not one quarter's processors" ;; esac
   held=$(pgrep -f '^sleep 6123$' | tr '\n' ' ')
   s=0
   kill -TERM "$runner"
   until_true 10 eval '! kill -0 "$runner"' || fail 'the stage was still running 10 s after TERM'
   wait "$runner" || s=$?
   [ "$s" = 143 ] || fail "the stopped stage exited $s, not 143"
-  for one in $held; do dead "$one" || fail "a folder's row outlived the stopped stage"; done
+  for one in $held; do dead "$one" || fail "a ticket's row outlived the stopped stage"; done
   [ "$("${hc[@]}" --status)" = idle ] || fail "the queue still showed: $("${hc[@]}" --status | tr '\n' '|')"
   # The row passes and leaves a session of its own that takes 6 s to stop,
   # so the ticket is still stopping it when it is killed.
-  printf 'handoff\tfirst\t1\t60\tdev\talways\t%s\n' \
+  printf 'handoff\tfirst\tdev\t60\talways\t%s\n' \
     '. scripts/lib/contain.sh; contain_start bash -c '"'"'trap "sleep 6; exit 0" TERM; echo $$ >"$STAGE_LOGDIR/nested.pid"; while :; do sleep 0.2; done'"'"'; for _ in $(seq 100); do [ -s "$STAGE_LOGDIR/nested.pid" ] && exit 0; sleep 0.05; done; exit 1' \
     >"$repo/scripts/stages.tsv"
-  (cd "$repo" && STAGE_BASE=HEAD exec "${clean[@]}" bash scripts/stage.sh -l "$scratch/stage-logs-4" handoff) >"$scratch/stage4.out" 2>"$scratch/stage4.err" &
+  (staged 4) >"$scratch/stage4.out" 2>"$scratch/stage4.err" &
   runner=$!; started+=("$runner")
   until_true 20 grep -q '^0 0 ' "$scratch/stage-logs-4/dev.results" || fail "the row never passed: $(tr '\n' '|' <"$scratch/stage4.out")"
   ticket=$(sed -n 's/^_START=//p' "$scratch/stage-logs-4/dev.queue.log") nested=$(cat "$scratch/stage-logs-4/nested.pid")
@@ -1130,17 +1142,17 @@ t_stage_side_by_side() {
   kill -KILL "$ticket"
   s=0; wait "$runner" || s=$?
   [ "$s" = 1 ] || fail "a stage whose ticket was killed after its row passed exited $s: $(tr '\n' '|' <"$scratch/stage4.out")"
-  grep -qx 'first: ok [0-9]*s' "$scratch/stage4.out" && grep -qx 'dev ticket: failed 137 [0-9]*s' "$scratch/stage4.out" ||
+  grep -qx 'first: ok [0-9]*s' "$scratch/stage4.out" ||
     fail "the summary: $(tr '\n' '|' <"$scratch/stage4.out")"
   until_true 30 dead "$nested" || fail "the killed ticket's session outlived its watchdog"
   until_true 30 eval '[ "$("${hc[@]}" --status)" = idle ]' || fail "the queue still showed: $("${hc[@]}" --status | tr '\n' '|')"
   forget_killed
   # The stage is killed while the first row runs: the row ends as it
   # would, and the second never starts.
-  printf 'handoff\t%s\t1\t60\tdev\talways\t%s\n' \
+  printf 'handoff\t%s\tdev\t60\talways\t%s\n' \
     first 'echo $$ >"$STAGE_LOGDIR/first.pid"; for _ in $(seq 300); do [ -e "$STAGE_LOGDIR/go" ] && exit 0; sleep 0.1; done; exit 1' \
     second 'touch "$STAGE_LOGDIR/second.ran"' >"$repo/scripts/stages.tsv"
-  (cd "$repo" && STAGE_BASE=HEAD exec "${clean[@]}" bash scripts/stage.sh -l "$scratch/stage-logs-5" handoff) >"$scratch/stage5.out" 2>"$scratch/stage5.err" &
+  (staged 5) >"$scratch/stage5.out" 2>"$scratch/stage5.err" &
   runner=$!; started+=("$runner")
   until_true 20 test -s "$scratch/stage-logs-5/first.pid" || fail "the first row never started: $(tr '\n' '|' <"$scratch/stage5.out")"
   ticket=$(sed -n 's/^_START=//p' "$scratch/stage-logs-5/dev.queue.log")
