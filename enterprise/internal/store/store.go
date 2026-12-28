@@ -140,8 +140,10 @@ const busy = 5
 // Store is the open file, which no other process can open meanwhile.
 type Store struct {
 	db *sql.DB
-	// file is the same, by which this process holds it (holds).
+	// file is the same, by which this process holds it (holds), and at where it
+	// is on the disk.
 	file *os.File
+	at   place
 	// closes has it be given back once, and closed is how that went.
 	closes sync.Once
 	closed error
@@ -151,8 +153,12 @@ type Store struct {
 // or that holds something and says no layout, is refused, and neither it nor
 // anything beside it is changed by that.
 func New(path string) (*Store, error) {
+	ours.Lock()
+	defer ours.Unlock()
 	s, err := begin(path)
-	if err != nil {
+	if err == nil {
+		ours.files[s.at] = true
+	} else {
 		var is *sqlite.Error
 		if errors.As(err, &is) && is.Code()&0xff == busy {
 			err = ErrLocked
@@ -162,7 +168,11 @@ func New(path string) (*Store, error) {
 	return s, nil
 }
 
+// begin is called with ours.
 func begin(path string) (_ *Store, err error) {
+	if about, err := os.Stat(path); err == nil && ours.files[placeOf(about)] {
+		return nil, ErrLocked
+	}
 	file, err := holds(path)
 	if err != nil {
 		return nil, err
@@ -173,16 +183,27 @@ func begin(path string) (_ *Store, err error) {
 			if s.db != nil {
 				err = errors.Join(err, s.db.Close())
 			}
-			err = errors.Join(err, s.lets())
+			err = errors.Join(err, lets(s.file))
 		}
 	}()
-	if err := fits(file); err != nil {
+	isNew, err := fits(file)
+	if err != nil {
 		return nil, err
+	}
+	if isNew {
+		if err := s.makes(); err != nil {
+			return nil, err
+		}
 	}
 	// It is nobody else's to read. What SQLite puts beside it has its mode.
-	if err := file.Chmod(0o600); err != nil {
+	if err := s.file.Chmod(0o600); err != nil {
 		return nil, err
 	}
+	about, err := s.file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	s.at = placeOf(about)
 	// The lock is one process's from the first read on, and FULL has every
 	// commit on the disk before it is answered.
 	if s.db, err = opens(path, url.Values{"_pragma": {"locking_mode(EXCLUSIVE)", "synchronous(FULL)"}, "_txlock": {"immediate"}}); err != nil {
@@ -204,24 +225,17 @@ func opens(path string, by url.Values) (*sql.DB, error) {
 	return db, err
 }
 
-// prepare makes the tables in a file that is new, in one step: one that was
-// begun and is not whole is new still. Only then does it have a log, which is
-// in the file for good.
+// prepare has SQLite take the file, and has it have a log.
 func (s *Store) prepare() error {
 	err := s.write(func(tx *sql.Tx) error {
 		var version int
 		if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 			return err
 		}
-		switch version {
-		case layout:
-			return nil
-		case 0:
-			_, err := tx.Exec(schema)
-			return err
-		default:
+		if version != layout {
 			return another(version)
 		}
+		return nil
 	})
 	if err != nil {
 		return err
@@ -254,7 +268,11 @@ func (s *Store) Close() error {
 		if err == nil && busy != 0 {
 			err = errors.New("what was written last is not in the file")
 		}
-		s.closed = errors.Join(err, s.db.Close(), s.lets())
+		s.closed = errors.Join(err, s.db.Close(), lets(s.file))
+		// Only now may this process open it again, or anything of it.
+		ours.Lock()
+		defer ours.Unlock()
+		delete(ours.files, s.at)
 	})
 	return s.closed
 }

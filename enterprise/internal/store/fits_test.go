@@ -9,12 +9,12 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -38,6 +38,37 @@ func left(t *testing.T, by func(*sql.DB)) (path string) {
 		writes(t, filepath.Join(to, one.Name()), string(text))
 	}
 	return filepath.Join(to, "hostd.db")
+}
+
+// torn is a file whose last change was being written as its writer ended: all
+// of that is in it, and what was there before is in its journal.
+func torn(t *testing.T, before []string, change ...string) (path string) {
+	t.Helper()
+	path = left(t, func(db *sql.DB) {
+		var none, at string
+		does(t, db, before...)
+		must(t, db.QueryRow("PRAGMA database_list").Scan(&none, &none, &at))
+		does(t, db, "PRAGMA cache_size = 1", "BEGIN IMMEDIATE")
+		does(t, db, change...)
+		does(t, db, "CREATE TABLE more (x BLOB)", fifty+"INSERT INTO more SELECT randomblob(4000) FROM n")
+		journal, err := os.ReadFile(at + "-journal")
+		must(t, err)
+		does(t, db, "COMMIT")
+		must(t, os.WriteFile(at+"-journal", journal, 0o600))
+	})
+	// It is torn: by itself it says what it was to be.
+	alone := filepath.Join(t.TempDir(), "hostd.db")
+	text, err := os.ReadFile(path)
+	must(t, err)
+	must(t, os.WriteFile(alone, text, 0o600))
+	db, err := sql.Open("sqlite", alone)
+	must(t, err)
+	defer db.Close()
+	var tables int
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE name = 'more'").Scan(&tables); err != nil || tables != 1 {
+		t.Fatalf("it is not torn: %d, %v", tables, err)
+	}
+	return path
 }
 
 // writes has a file be there of another mode than this release gives one,
@@ -127,6 +158,24 @@ func TestAFileThatIsRefusedIsAsItWas(t *testing.T) {
 			func(db *sql.DB) { does(t, db, wal, "CREATE TABLE theirs (x)") },
 			[]string{"hostd.db-shm", "hostd.db-wal"}, "layout is 0, and this release reads 4",
 		},
+		"of no layout, with tables that say it has one": {
+			func(db *sql.DB) {
+				does(t, db, "CREATE TABLE pragma_user_version (user_version)", "INSERT INTO pragma_user_version VALUES (4)", "CREATE TABLE pragma_page_count (page_count)", "INSERT INTO pragma_page_count VALUES (0)")
+			}, nil, "layout is 0, and this release reads 4",
+		},
+		"of layout 3, with tables in its log that say it is new": {
+			func(db *sql.DB) {
+				does(t, db, wal)
+				does(t, db, third...)
+				does(t, db, "CREATE TABLE pragma_user_version (user_version)", "INSERT INTO pragma_user_version VALUES (0)", "CREATE TABLE pragma_page_count (page_count)", "INSERT INTO pragma_page_count VALUES (0)")
+			}, []string{"hostd.db-shm", "hostd.db-wal"}, "layout is 3, and this release reads 4",
+		},
+		"that says it is of this layout, and is another's": {
+			func(db *sql.DB) { does(t, db, "CREATE TABLE theirs (x)", "PRAGMA user_version = 4") }, nil, "is not as this release makes that",
+		},
+		"that has a table more than this layout": {
+			func(db *sql.DB) { does(t, db, schema, "CREATE TABLE theirs (x)") }, nil, "is not as this release makes that",
+		},
 		"of no layout, with a page and no table": {
 			func(db *sql.DB) { does(t, db, "CREATE TABLE theirs (x)", "DROP TABLE theirs") }, nil, "layout is 0, and this release reads 4",
 		},
@@ -152,23 +201,78 @@ func TestAFileThatIsRefusedIsAsItWas(t *testing.T) {
 			}
 		})
 	}
-	// What is no database, and a log that nothing is there of.
-	for what, files := range map[string]map[string]string{
-		"no database":          {"hostd.db": strings.Repeat("no database", 100)},
-		"a log of what is not": {"hostd.db-wal": "something"},
-		"a log of nothing":     {"hostd.db": "", "hostd.db-wal": "something"},
+}
+
+// What is no database is not one that is new, however little there is of it.
+// A log or a journal is the last there is of a file that is gone or empty.
+func TestWhatIsNoDatabaseAndWhatIsLeftOfOneAreAsTheyWere(t *testing.T) {
+	third := []string{"CREATE TABLE homes (id TEXT) STRICT", "PRAGMA user_version = 3"}
+	journal, err := os.ReadFile(torn(t, third, "PRAGMA user_version = 4") + "-journal")
+	must(t, err)
+	log, err := os.ReadFile(left(t, func(db *sql.DB) { does(t, db, wal); does(t, db, third...) }) + "-wal")
+	must(t, err)
+	if len(journal) < 1024 || string(journal[:4]) != "\xd9\xd5\x05\xf9" || len(log) < 1024 {
+		t.Fatalf("they are of %d and of %d bytes", len(journal), len(log))
+	}
+	for what, one := range map[string]struct {
+		files map[string]string
+		gone  bool
+	}{
+		"text":                         {map[string]string{"hostd.db": strings.Repeat("no database", 100)}, false},
+		"one byte":                     {map[string]string{"hostd.db": "x"}, false},
+		"one byte that is nothing":     {map[string]string{"hostd.db": "\x00"}, false},
+		"a page of nothing":            {map[string]string{"hostd.db": strings.Repeat("\x00", 4096)}, false},
+		"a name and no more":           {map[string]string{"hostd.db": "SQLite format 3\x00"}, false},
+		"a journal, and no file":       {map[string]string{"hostd.db-journal": string(journal)}, true},
+		"a journal, and an empty file": {map[string]string{"hostd.db": "", "hostd.db-journal": string(journal)}, true},
+		"a log, and no file":           {map[string]string{"hostd.db-wal": string(log)}, true},
+		"a log, and an empty file":     {map[string]string{"hostd.db": "", "hostd.db-wal": string(log)}, true},
+		"both, and an empty file":      {map[string]string{"hostd.db": "", "hostd.db-wal": string(log), "hostd.db-journal": string(journal)}, true},
 	} {
 		path := filepath.Join(t.TempDir(), "hostd.db")
-		for name, text := range files {
+		for name, text := range one.files {
 			writes(t, filepath.Join(filepath.Dir(path), name), text)
 		}
 		was := folder(t, path)
-		if _, err := New(path); err == nil {
-			t.Errorf("%s: it opened", what)
+		if _, err := New(path); err == nil || errors.Is(err, errGone) != one.gone {
+			t.Errorf("%s: %v", what, err)
 		}
 		if is := folder(t, path); !reflect.DeepEqual(is, was) {
 			t.Errorf("%s: there is %v, and was %v", what, is, was)
 		}
+	}
+	// What cannot be looked at is said to be that, and is not gone.
+	for _, name := range beside {
+		for _, empty := range []bool{true, false} {
+			path := filepath.Join(t.TempDir(), "hostd.db")
+			must(t, os.Symlink(path+name, path+name))
+			if empty {
+				writes(t, path, "")
+			}
+			if _, err := New(path); !errors.Is(err, syscall.ELOOP) || errors.Is(err, errGone) {
+				t.Errorf("%s cannot be looked at, and beside it is an empty file: %v: %v", name, empty, err)
+			}
+			if _, err := os.Stat(path); (err == nil) != empty {
+				t.Errorf("%s cannot be looked at, and a file was made or taken away: %v", name, err)
+			}
+		}
+	}
+}
+
+// A change that was being written as its writer ended is undone, before it is
+// looked at what the file is as well as after.
+func TestAFileIsWhatItWasBeforeAChangeThatIsNotWhole(t *testing.T) {
+	path := torn(t, []string{"CREATE TABLE homes (id TEXT) STRICT", "PRAGMA user_version = 3"}, "PRAGMA user_version = 4")
+	was := folder(t, path)
+	if _, err := New(path); err == nil || !strings.Contains(err.Error(), "layout is 3, and this release reads 4") {
+		t.Errorf("it is refused: %v", err)
+	}
+	if is := folder(t, path); !reflect.DeepEqual(is, was) {
+		t.Error("it is another")
+	}
+	path = torn(t, []string{schema, "INSERT INTO nodes VALUES ('one', '', 0, 0, 0, 0, 0, 0, 0, 0, '', 0, 0)"}, "PRAGMA user_version = 5", "DELETE FROM nodes")
+	if got := nodes(t, open(t, path)); !reflect.DeepEqual(got, []Node{{ID: "one"}}) {
+		t.Errorf("it holds %+v", got)
 	}
 }
 
@@ -205,28 +309,52 @@ func TestAFileOfThisLayoutOpensAsItWasLeft(t *testing.T) {
 	}
 }
 
-// A node that ends as it makes the file finds none of it the next time.
+// A node may end at any moment as it makes the file. What is there then is an
+// empty file, with the one that was being made in a folder beside it, or that
+// one in its place, which has no log yet.
 func TestAFileThatWasBegunIsMadeAnew(t *testing.T) {
-	for what, by := range map[string]func(*sql.DB){
-		"with nothing in it": func(db *sql.DB) { must(t, db.Ping()) },
-		"in the middle": func(db *sql.DB) {
-			does(t, db, "PRAGMA cache_size = 1", "BEGIN IMMEDIATE", schema, fifty+"INSERT INTO nodes SELECT hex(randomblob(2000)) || i, '', 0, 0, 0, 0, 0, 0, 0, 0, '', 0, 0 FROM n")
+	for what, begun := range map[string]func(path string){
+		"nothing":       func(string) {},
+		"an empty file": func(path string) { writes(t, path, "") },
+		"an empty file, and empty ones beside it": func(path string) {
+			writes(t, path, "")
+			writes(t, path+"-wal", "")
+			writes(t, path+"-journal", "")
 		},
+		"one that is made in part": func(path string) {
+			writes(t, path, "")
+			must(t, os.Mkdir(filepath.Join(filepath.Dir(path), ".hostd.db.1"), 0o700))
+			writes(t, filepath.Join(filepath.Dir(path), ".hostd.db.1", "hostd.db"), "SQLite format 3")
+			writes(t, filepath.Join(filepath.Dir(path), ".hostd.db.1", "hostd.db-journal"), "something")
+		},
+		"one that is made": func(path string) {
+			db, err := sql.Open("sqlite", path)
+			must(t, err)
+			does(t, db, schema)
+			must(t, db.Close())
+		},
+		"a name that leads to an empty file": func(path string) {
+			empty := filepath.Join(t.TempDir(), "elsewhere.db")
+			writes(t, empty, "")
+			must(t, os.Symlink(empty, path))
+		},
+		"a name that leads to none": func(path string) { must(t, os.Symlink(filepath.Join(t.TempDir(), "elsewhere.db"), path)) },
 	} {
-		path := left(t, by)
-		if was := folder(t, path); what == "in the middle" && (len(was["hostd.db"].text) == 0 || len(was["hostd.db-journal"].text) == 0) {
-			t.Fatalf("%s: there is %v", what, was)
-		} else if len(was) == 0 {
-			must(t, os.WriteFile(path, nil, 0o600))
-		}
-		s := open(t, path)
-		if got := nodes(t, s); len(got) != 0 {
-			t.Errorf("%s: it holds %d nodes", what, len(got))
+		path := filepath.Join(t.TempDir(), "hostd.db")
+		begun(path)
+		link, _ := os.Readlink(path)
+		s, err := New(path)
+		if err != nil {
+			t.Errorf("%s: %v", what, err)
+			continue
 		}
 		must(t, s.Add(home(1)))
 		must(t, s.Close())
 		if got := rows(t, open(t, path)); !reflect.DeepEqual(got, []Home{home(1)}) {
 			t.Errorf("%s: it holds %+v", what, got)
+		}
+		if is, _ := os.Readlink(path); is != link {
+			t.Errorf("%s: the name led to %q, and leads to %q", what, link, is)
 		}
 	}
 }
@@ -239,10 +367,8 @@ func TestAFileThatAnotherHasIsNotLookedInto(t *testing.T) {
 	s := open(t, path)
 	must(t, s.Add(home(1)))
 	was := folder(t, path)
-	program, err := os.Executable()
-	must(t, err)
 	for range 2 {
-		said, err := exec.Command(program, "open", path).CombinedOutput()
+		said, err := asAnother("open", path)
 		if err == nil || !strings.Contains(string(said), ErrLocked.Error()) {
 			t.Errorf("another opened it: %v, %s", err, said)
 		}
@@ -254,9 +380,133 @@ func TestAFileThatAnotherHasIsNotLookedInto(t *testing.T) {
 		}
 	}
 	must(t, s.Close())
-	if said, err := exec.Command(program, "open", path).CombinedOutput(); err != nil {
+	if said, err := asAnother("open", path); err != nil {
 		t.Errorf("closed, another did not open it: %v, %s", err, said)
 	}
+}
+
+// Whoever opened the empty file, and holds it only once another has put a whole
+// one in its place, holds what nothing leads to any more.
+func TestAFileThatAnotherHasReplacedIsNotTheOneAtItsPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hostd.db")
+	writes(t, path, "")
+	empty, err := os.OpenFile(path, os.O_RDWR, 0)
+	must(t, err)
+	defer empty.Close()
+	must(t, isStill(empty, path))
+	s := open(t, path)
+	must(t, locks(empty))
+	if err := isStill(empty, path); !errors.Is(err, ErrLocked) {
+		t.Errorf("it is the one at the path: %v", err)
+	}
+	must(t, isStill(s.file, path))
+}
+
+// It is there with every table and with nothing beside it, and is one that has
+// a log: SQLite has no more to change in it that could be cut off.
+func TestAFileIsPutInItsPlaceWhole(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hostd.db")
+	file, err := holds(path)
+	must(t, err)
+	s := &Store{file: file}
+	must(t, s.makes())
+	is := folder(t, path)
+	if len(is) != 1 || is["hostd.db"].mode != 0o600 || len(is["hostd.db"].text) < 4096 || is["hostd.db"].text[18:20] != "\x02\x02" {
+		t.Errorf("there is %v, of mode %v", slices.Sorted(maps.Keys(is)), is["hostd.db"].mode)
+	}
+	must(t, lets(s.file))
+	must(t, open(t, path).Add(home(1)))
+}
+
+// Another that comes while one is being opened opens nothing of it before that
+// is over: whatever it closed would take the lock from the first.
+func TestAFileIsOpenedByOneAtATime(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hostd.db")
+	must(t, open(t, path).Close())
+	opened := make(chan *Store, 1)
+	ours.Lock()
+	go func() {
+		s, err := New(path)
+		if err != nil {
+			t.Error(err)
+		}
+		opened <- s
+	}()
+	select {
+	case s := <-opened:
+		opened <- s
+		t.Error("it was opened beside another")
+	case <-time.After(100 * time.Millisecond):
+	}
+	ours.Unlock()
+	if s := <-opened; s != nil {
+		must(t, s.Close())
+	}
+}
+
+// SQLite's own lock is what others than cyfr-hostd go by, and a process loses
+// that with any descriptor of the file that it closes. So one that asks for a
+// file twice opens none, by whatever name it asks.
+func TestAFileThatIsOpenedTwiceIsLockedStill(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hostd.db")
+	begins := func() string {
+		said, _ := asAnother("begin", path)
+		return strings.TrimSpace(string(said))
+	}
+	isLocked := func(what string) {
+		t.Helper()
+		if said := begins(); !strings.Contains(said, "SQLITE_BUSY") {
+			t.Errorf("%s, another began to write in it: %q", what, said)
+		}
+	}
+	var s *Store
+	// The first time there is no file, and then there is one.
+	for range 8 {
+		if s != nil {
+			must(t, s.Close())
+			s = nil
+		}
+		var all sync.WaitGroup
+		stores, failed := make([]*Store, 8), make([]error, 8)
+		for i := range stores {
+			all.Go(func() { stores[i], failed[i] = New(path) })
+		}
+		all.Wait()
+		for i, one := range stores {
+			if one != nil && s != nil {
+				t.Fatal("two have it")
+			} else if one != nil {
+				s = one
+				defer s.Close()
+			} else if !errors.Is(failed[i], ErrLocked) {
+				t.Errorf("it is refused: %v", failed[i])
+			}
+		}
+		if s == nil {
+			t.Fatal("none has it")
+		}
+		isLocked("asked for by many at once")
+	}
+	link, same := filepath.Join(t.TempDir(), "link"), filepath.Join(filepath.Dir(path), "same")
+	must(t, errors.Join(os.Symlink(path, link), os.Link(path, same)))
+	for _, name := range []string{path, link, same, filepath.Dir(path) + "/./hostd.db"} {
+		if _, err := New(name); !errors.Is(err, ErrLocked) {
+			t.Errorf("by %s: %v", name, err)
+		}
+		isLocked("asked for by " + name)
+	}
+	must(t, s.Add(home(1)))
+	isLocked("written in")
+
+	// Closed, it is anybody's, and this process's again.
+	must(t, s.Close())
+	if said := begins(); said != "" {
+		t.Errorf("closed, another cannot begin: %q", said)
+	}
+	if got := rows(t, open(t, path)); len(got) != 1 {
+		t.Errorf("it holds %+v", got)
+	}
+	isLocked("opened again")
 }
 
 // An earlier release has a file by SQLite's lock and by no other.
@@ -279,13 +529,11 @@ func TestAFileThatAnEarlierReleaseHasIsLocked(t *testing.T) {
 // Many that begin at once are one after another, whoever makes the file.
 func TestOfManyThatOpenANewFileEachHasItOrIsToldThatAnotherDoes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hostd.db")
-	program, err := os.Executable()
-	must(t, err)
 	var all sync.WaitGroup
 	failed := make([]error, 6)
 	for i := range failed {
 		all.Go(func() {
-			if said, err := exec.Command(program, "open", path).CombinedOutput(); err != nil {
+			if said, err := asAnother("open", path); err != nil {
 				failed[i] = errors.New(string(said))
 			}
 		})

@@ -16,8 +16,19 @@ import (
 )
 
 // The test's own program opens the file at its one argument, as a second
-// cyfr-hostd would.
+// cyfr-hostd would, or begins to write in it as whoever has SQLite would.
 func TestMain(m *testing.M) {
+	if len(os.Args) == 3 && os.Args[1] == "begin" {
+		db, err := sql.Open("sqlite", os.Args[2]+"?_txlock=immediate")
+		if err == nil {
+			_, err = db.Begin()
+		}
+		if err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) == 3 && os.Args[1] == "open" {
 		if _, err := New(os.Args[2]); err != nil {
 			fmt.Println(err)
@@ -26,6 +37,19 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
+}
+
+// asAnother is what the test's own program says, and how it ends, as another
+// process that does something with the file at path.
+func asAnother(does, path string) ([]byte, error) {
+	program, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	another := exec.Command(program, does, path)
+	// With the race detector it waits for a second before it ends, or not.
+	another.Env = append(os.Environ(), "GORACE=atexit_sleep_ms=0")
+	return another.CombinedOutput()
 }
 
 func open(t *testing.T, path string) *Store {
@@ -241,13 +265,11 @@ func TestEveryCommitIsOnTheDisk(t *testing.T) {
 func TestNoOtherProcessOpensTheFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hostd.db")
 	s := open(t, path)
-	program, err := os.Executable()
-	must(t, err)
-	if said, err := exec.Command(program, "open", path).CombinedOutput(); err == nil || !strings.Contains(string(said), "locked") {
+	if said, err := asAnother("open", path); err == nil || !strings.Contains(string(said), "locked") {
 		t.Errorf("another opened it: %v, %s", err, said)
 	}
 	must(t, s.Close())
-	if said, err := exec.Command(program, "open", path).CombinedOutput(); err != nil {
+	if said, err := asAnother("open", path); err != nil {
 		t.Errorf("closed, another did not open it: %v, %s", err, said)
 	}
 }
