@@ -93,6 +93,63 @@ test("a shared thread draws its canvas beside what is said, and asking one's own
   assert.equal(placeholder(), "Say something to everyone here");
 });
 
+test("the canvas has the whole of the room while its messages are hidden, and the way back to them stands in its bar and tells what they say", async () => {
+  const { ground: on, kernel } = await ground([approve]);
+  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const panes = made.classed("panes")[0] as Page;
+  const bar = made.classed("cv-bar")[0] as Page;
+  const toggle = made.button("Hide messages");
+  const news = () => [toggle.getAttribute("data-news"), toggle.getAttribute("aria-description")];
+  const tells = (data: Json, seq: number) => kernel.says(THREAD, data, seq);
+  tells({ message: { id: "m1", at: 1, author: { aqua: OTHER_PERSON }, body: "Read while in sight." } }, 1);
+  assert.equal(toggle.parentElement, made.classed("pane-tools")[0]);
+  assert.deepEqual(news(), [null, null]);
+  toggle.click();
+  assert.deepEqual([bar.children[0], document.activeElement, panes.hasAttribute("data-canvas-wide")], [toggle, toggle, true]);
+  assert.deepEqual(news(), [null, null], "what was read before is no news");
+  tells({ turn: { id: "turn_1", state: "working" } }, 2);
+  assert.deepEqual(news(), ["working", "Your Aqua is working"]);
+  tells({ turn: { id: "turn_1", state: "waiting" } }, 3);
+  assert.deepEqual(news(), ["waiting", "Your Aqua is waiting for an answer"]);
+  tells({ message: { id: "m2", at: 2, author: { aqua: OTHER_PERSON }, body: "Said out of sight." } }, 4);
+  tells({ turn: { id: "turn_1", state: "answered" } }, 5);
+  assert.deepEqual(news(), ["new", "New messages"]);
+  toggle.click();
+  assert.deepEqual([toggle.parentElement, document.activeElement, news()], [made.classed("pane-tools")[0], toggle, [null, null]]);
+});
+
+test("the panel is laid over the canvas or beside it as its person last chose, and the next thread that opens stands the same", async () => {
+  const { ground: on } = await ground([approve]);
+  const open = () => shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const stands = (made: Page) => [(made.classed("panes")[0] as Page).hasAttribute("data-pinned"), made.button("Keep beside the canvas").getAttribute("aria-pressed")];
+  const first = await open();
+  assert.deepEqual(stands(first), [true, "true"]);
+  first.button("Keep beside the canvas").click();
+  assert.deepEqual(stands(first), [false, "false"]);
+  const second = await open();
+  assert.deepEqual(stands(second), [false, "false"]);
+  second.button("Keep beside the canvas").click();
+  assert.deepEqual(stands(second), [true, "true"]);
+});
+
+test("the outline is out of the way until it is asked for, takes the keyboard as it opens, and gives it back by Escape", async () => {
+  const { ground: on } = await ground([approve]);
+  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const board = made.classed("board")[0] as Page;
+  const toggle = board.button("Outline");
+  const list = board.querySelector(".cv-outline ul");
+  const stands = () => [board.hasAttribute("data-outlined"), toggle.getAttribute("aria-expanded"), document.activeElement];
+  assert.equal(toggle.parentElement, board.classed("cv-bar")[0]);
+  assert.deepEqual(stands().slice(0, 2), [false, "false"]);
+  toggle.click();
+  assert.deepEqual(stands(), [true, "true", list]);
+  // The board's own Escape lets go of what is picked, and leaves the outline.
+  board.dispatch("keydown", { key: "Escape", target: board.classed("cv-stage")[0] });
+  assert.deepEqual(stands(), [true, "true", list]);
+  board.dispatch("keydown", { key: "Escape", target: list });
+  assert.deepEqual(stands(), [false, "false", toggle]);
+});
+
 test("in a person's own thread nothing offers to ask an Aqua, and what is picked out goes with the next words unless its person leaves it out", async () => {
   const { ground: on, kernel } = await ground([approve]);
   const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));

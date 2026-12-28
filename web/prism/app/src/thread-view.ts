@@ -10,7 +10,7 @@
 import { Pictures, fromBase64, isPicture, textOf, toBase64 } from "./blobs.ts";
 import { type CanvasView, canvasView } from "./canvas/board.ts";
 import { canvasPort } from "./canvas/port.ts";
-import { type View, button, copyButton, el, icon, sure } from "./dom.ts";
+import { type View, button, copyButton, el, floating, icon, sure } from "./dom.ts";
 import { aquaFace, brew, symbol } from "./icons.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
 import type { Attached, PlacedCard, Thread as Listed } from "./gen/thread.ts";
@@ -20,6 +20,12 @@ import { Draft, FILE_BYTES, type Item, type Said, type State, Thread, attachment
 
 /** The most files a message carries. */
 const FILES = 2;
+
+/** What is told of the messages while they are out of sight. */
+const NEWS = { waiting: "Your Aqua is waiting for an answer", working: "Your Aqua is working", new: "New messages" };
+
+/** Whether the messages have a place of their own beside the canvas, or lie over it: as chosen in one thread, the next one opens. */
+let pinned = true;
 
 /** What the threads' list says of the one that is shown, and hears of it. */
 export interface Kept {
@@ -87,36 +93,81 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   let composing = 0;
   const points = el("p", { class: "pointing quiet", role: "status", hidden: "" });
   const talk = el("section", { class: "talk", id: "thread-messages", "aria-label": "Messages" });
-  const canvasRoom = el("div", { class: "canvas-room" });
-  const board = el("section", { class: "board", "aria-label": "Thread canvas", hidden: "" },
-    el("h2", { class: "pane-title" }, symbol("canvas"), "Canvas"), canvasRoom,
-  );
+  const board = el("section", { class: "board", "aria-label": "Thread canvas", hidden: "" });
   /** In a hand one of the two is shown at a time, and these choose which. On a desk both stand side by side. */
   const messagesTab = button("Messages", () => shows("talk"));
   messagesTab.replaceChildren(aquaFace(), "Messages");
   const tabs = el("div", { class: "tabs", role: "group", "aria-label": "What is shown", hidden: "" }, messagesTab, button("On the canvas", () => shows("board")));
   const panes = el("div", { class: "panes", "data-shows": "talk" }, talk, board);
-  const toggleLabel = el("span", {}, "Hide messages");
+  /** The panel's own controls. They have no use until there is a canvas beside it. */
+  const panel = el("div", { class: "pane-tools", hidden: "" });
+  const pin = icon("Keep beside the canvas", "pin", () => {
+    pinned = !pinned;
+    keepBeside();
+    canvas?.resize();
+  });
   const toggle = button("Hide messages", () => {
     keepMessages(panes.hasAttribute("data-canvas-wide"));
     canvas?.resize();
-  }, {
-    class: "pane-toggle",
-    "aria-expanded": "true",
-    "aria-controls": "thread-messages",
-    hidden: "",
+    toggle.focus();
+  }, { class: "pane-toggle", "aria-controls": "thread-messages" });
+  const outlined = button("Outline", () => {
+    if (outline(!board.hasAttribute("data-outlined"))) canvas?.element.querySelector<HTMLElement>(".cv-outline ul")?.focus();
+  }, { class: "outline-toggle", title: "Everything on this canvas, by name", "aria-expanded": "false" });
+  outlined.replaceChildren(symbol("list"), el("span", {}, "Outline"));
+  board.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !board.hasAttribute("data-outlined") || !(event.target as Element).closest(".cv-outline, .cv-bar")) return;
+    outline(false);
+    outlined.focus();
   });
-  toggle.replaceChildren(symbol("pin"), toggleLabel);
+
+  /** The bar of the canvas's own controls, where the way to the outline stands, and the way back to messages that are hidden. */
+  const bar = () => canvas?.element.children[0];
+
+  function outline(open: boolean): boolean {
+    board.toggleAttribute("data-outlined", open);
+    outlined.setAttribute("aria-expanded", String(open));
+    return open;
+  }
+
+  function keepBeside(): void {
+    panes.toggleAttribute("data-pinned", pinned);
+    pin.setAttribute("aria-pressed", String(pinned));
+    pin.setAttribute("title", pinned ? "Beside the canvas: press to lay it over the canvas" : "Over the canvas: press to keep it beside the canvas");
+  }
 
   function keepMessages(open: boolean): void {
+    const label = open ? "Hide messages" : "Show messages";
     panes.toggleAttribute("data-canvas-wide", !open);
     toggle.setAttribute("aria-expanded", String(open));
-    toggleLabel.textContent = open ? "Hide messages" : "Show messages";
+    toggle.replaceChildren(symbol(open ? "close" : "threads"), el("span", {}, label));
+    if (open) panel.append(toggle);
+    else bar()?.prepend(toggle);
+    tellNews();
+  }
+
+  /** The newest that was drawn while the messages were in sight. */
+  let read = 0;
+  /** Says at the way back to the messages what goes on there while they are out of sight. */
+  function tellNews(): void {
+    const { items, turn } = thread.state;
+    const last = items.at(-1)?.place ?? 0;
+    const away = ground.posture() === "hand" ? panes.getAttribute("data-shows") === "board" : panes.hasAttribute("data-canvas-wide");
+    if (!away) read = Math.max(read, last);
+    const news = !away ? undefined : turn?.state === "waiting" ? "waiting" : thread.working ? "working" : last > read ? "new" : undefined;
+    for (const way of [toggle, messagesTab]) {
+      if (news) way.setAttribute("data-news", news);
+      else way.removeAttribute("data-news");
+      if (news) way.setAttribute("aria-description", NEWS[news]);
+      else way.removeAttribute("aria-description");
+    }
+    toggle.setAttribute("title", news ? NEWS[news] : (toggle.textContent ?? ""));
   }
 
   function shows(pane: "talk" | "board"): void {
     panes.setAttribute("data-shows", pane);
     for (const [nth, tab] of [...tabs.children].entries()) tab.setAttribute("aria-pressed", String((nth === 0) === (pane === "talk")));
+    tellNews();
     canvas?.resize();
   }
 
@@ -175,8 +226,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
         body.focus();
       },
     });
-    canvasRoom.replaceChildren(canvas.element);
-    board.hidden = tabs.hidden = toggle.hidden = false;
+    board.replaceChildren(canvas.element);
+    bar()?.append(outlined);
+    board.hidden = tabs.hidden = panel.hidden = false;
     element.classList.add("drawn");
   }
 
@@ -205,6 +257,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     trouble.textContent = state.trouble ?? "";
     send.disabled = state.sending;
     stop.hidden = !thread.working;
+    tellNews();
     // The newest line stays visible when the turn notice takes up room.
     if (follows && (isNew || noticeChanged)) said.scrollTop = said.scrollHeight;
   }
@@ -320,22 +373,21 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   const shared = isShared(named);
   const title = named === undefined || kept.listed?.kind === "daily" ? undefined : (kept.listed?.title ?? kept.title ?? "Shared thread");
-  const heading = el("h1", {}, title ?? "Today");
+  const heading = el("h1", { title }, title ?? "Today");
   const presence = el("div", { class: "seated", hidden: "" });
   const tools = title === undefined || named === undefined ? undefined : manage(ground, kept, named, title, presence, live);
-  const scope = shared ? "Shared thread" : kept.listed?.kind === "crew" ? kept.listed.member : "Private thread";
+  const crew = kept.listed?.kind === "crew" ? kept.listed.member : undefined;
   const element = el(
     "section",
     { class: "thread" },
     el("header", { class: "thread-head" },
-      el("div", { class: "thread-title" }, heading, scope && el("p", { class: "quiet" }, scope)),
-      el("div", { class: "thread-tools" }, presence, toggle, tools?.element),
+      heading, crew && el("p", { class: "quiet" }, crew), presence,
+      tools?.element, panel,
     ),
     tabs,
     panes,
   );
   talk.append(
-    el("h2", { class: "pane-title" }, aquaFace(), "Messages"),
     el("div", { class: "message-log" }, said, blank, history),
     turn,
     trouble,
@@ -349,13 +401,19 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     ),
   );
   flask.setAttribute("hidden", "");
+  panel.append(pin);
+  keepBeside();
+  keepMessages(true);
   shows("talk");
   showHistory(thread.state);
   if (known) draws(known);
   return {
     element,
     adopt: (of) => thread.adopt(of),
-    rename: (title) => void (heading.textContent = title),
+    rename(title) {
+      heading.textContent = title;
+      heading.setAttribute("title", title);
+    },
     reach(reached, restarted) {
       if (restarted) empty = false;
       live = reached;
@@ -419,8 +477,7 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
         more = page.more && page.people.length > 0;
       }
       const names = seated.map((person) => people.name(person));
-      const label = names.length === 1 ? "1 person seated" : `${names.length} people seated`;
-      presence.replaceChildren(symbol("shared"), el("span", {}, label));
+      presence.replaceChildren(symbol("shared"), el("span", {}, `${names.length} here`));
       presence.hidden = false;
       presence.setAttribute("title", names.join(", "));
       seats.replaceChildren(
@@ -438,11 +495,12 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
   const person = el("input", { "aria-label": "Who to seat, by their id here", placeholder: "usr_…" });
   const add = button("Add someone", () => person.value.trim() !== "" && does(() => kernel.call("shared_thread.add", { thread, person: person.value.trim() }), () => (void read(), void (person.value = ""))));
   const listens = (on: boolean) => button(on ? "Have your Aqua listen" : "Stop your Aqua listening", () => does(() => update({ aqua_listens: on }), () => void (feedback.textContent = on ? "Your Aqua listens here." : "Your Aqua listens here no more.")));
-  const folded = el(
+  const called = shared ? "People and settings" : "Thread settings";
+  const folded = floating(el(
     "details",
     { class: "manage" },
-    el("summary", {}, shared ? "People and settings" : "Thread settings"),
-    el("div", { class: "form-panel" },
+    el("summary", { class: "icon", title: called }, symbol("dots"), el("span", { class: "unseen" }, called)),
+    el("div", { class: "form-panel", tabindex: "-1" },
       el("label", {}, el("span", {}, "Thread title"), name),
       el("div", { class: "acts" }, rename, putAway),
       ...(shared ? [
@@ -455,7 +513,7 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
       ] : []),
       trouble, feedback,
     ),
-  );
+  ));
   if (shared) {
     void read();
     folded.addEventListener("toggle", () => folded.open && void read());

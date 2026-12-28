@@ -5,7 +5,7 @@
 // they share. There is one list and nothing to switch it by: a person has
 // one athanor, and whoever sits in a shared thread sits there as any other.
 
-import { button, el } from "./dom.ts";
+import { button, el, floating } from "./dom.ts";
 import type { Thread } from "./gen/thread.ts";
 import { type SymbolName, symbol } from "./icons.ts";
 import type { Ground } from "./parts.ts";
@@ -201,10 +201,10 @@ export class Threads {
       }
     });
     begin.classList.add("primary");
-    const folded = el("details", { class: "form new-thread" },
+    const folded = floating(el("details", { class: "form new-thread" },
       el("summary", {}, symbol("plus"), "Begin a thread"),
-      el("div", { class: "form-panel" }, el("label", {}, el("span", {}, "Thread type"), kind), titleField, whoField, trouble, begin),
-    );
+      el("div", { class: "form-panel", tabindex: "-1" }, el("label", {}, el("span", {}, "Thread type"), kind), titleField, whoField, trouble, begin),
+    ));
     function open(thread: string, fresh?: true): void {
       folded.open = false;
       title.value = who.value = "";

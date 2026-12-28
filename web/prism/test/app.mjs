@@ -177,6 +177,15 @@ await proof(async (keep) => {
     }
     return false;
   });
+  const takes = () => page.call(APP, () => {
+    const { x, y, right, bottom } = document.querySelector(".cv-body").getBoundingClientRect();
+    return { left: Math.round(x - document.querySelector(".strip").getBoundingClientRect().right), rest: [y, innerWidth - right, innerHeight - bottom].map(Math.round), outline: document.querySelector(".cv-outline").checkVisibility() };
+  });
+  assert.deepEqual(await takes(), { left: 360, rest: [0, 0, 0], outline: false }, "beside the messages");
+  await press("Hide messages");
+  assert.deepEqual(await takes(), { left: 0, rest: [0, 0, 0], outline: false }, "with the messages hidden");
+  await press("Show messages");
+  step("the canvas has all the room beside the strip and the messages, edge to edge, and that of the messages while they are hidden");
   step("the thread restores its history and draws its declarative Canvas, including the PNG fetched through HostBridge");
 
   await page.waitFor(APP, "the GLB model drawn in its 3D scene", () => {

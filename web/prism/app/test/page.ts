@@ -89,6 +89,10 @@ export class Page {
       this.children.push(child);
     }
   }
+  prepend(...children: (Page | string)[]): void {
+    const after = this.children.filter((child) => !children.includes(child));
+    this.replaceChildren(...children, ...after);
+  }
   appendChild(child: Page): Page {
     this.append(child);
     return child;
@@ -123,6 +127,17 @@ export class Page {
   }
   tagged(...tags: string[]): Page[] {
     return this.all.filter(({ tagName }) => tags.includes(tagName));
+  }
+  /** The first under this one that `selector` names: tags and classes, each within the one before. */
+  querySelector(selector: string): Page | null {
+    let found: Page[] = [this];
+    for (const one of selector.split(" ")) found = found.flatMap((within) => (one.startsWith(".") ? within.classed(one.slice(1)) : within.tagged(one)));
+    return found[0] ?? null;
+  }
+  /** Whether this one, or one it is in, has any of the classes in `selector`. */
+  closest(selector: string): Page | null {
+    const names = selector.split(",").map((one) => one.trim().slice(1));
+    return names.some((name) => this.classList.contains(name)) ? this : (this.parentElement?.closest(selector) ?? null);
   }
   classed(name: string): Page[] {
     return this.all.filter((element) => element.classList.contains(name));

@@ -61,6 +61,20 @@ export function sure(label: string, run: () => unknown): HTMLButtonElement {
   return made;
 }
 
+/** A fold whose panel floats over what is beside it: Escape closes it, and so does the focus going on to something else. */
+export function floating(folded: HTMLDetailsElement): HTMLDetailsElement {
+  folded.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !folded.open) return;
+    event.stopPropagation();
+    folded.open = false;
+    (folded.children[0] as HTMLElement).focus();
+  });
+  folded.addEventListener("focusout", ({ relatedTarget }) => {
+    if (relatedTarget && !folded.contains(relatedTarget as Node)) folded.open = false;
+  });
+  return folded;
+}
+
 /** What is on a screen, and what ends with it. */
 export interface View {
   element: HTMLElement;

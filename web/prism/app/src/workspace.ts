@@ -37,8 +37,9 @@ const STANDING: Record<Home["state"], string> = {
 
 export function workspace(transport: Transport): void {
   const asking = el("p", { class: "asking", role: "status", hidden: "" });
-  const homeName = el("strong", { class: "home-name" });
+  const homeName = el("small", { class: "home-name" });
   const status = el("span", { class: "home-status", role: "status", "data-standing": "connecting" }, "Connecting");
+  const brand = el("header", { class: "brand" }, aquaFace(), el("div", { class: "brand-name" }, el("strong", {}, "CYFR"), homeName), status);
   let live = false;
   let threadShown: ThreadView | undefined;
   let keptDraft: string | undefined;
@@ -46,7 +47,7 @@ export function workspace(transport: Transport): void {
     home(home, { draft, restarted }) {
       live = home.state === "live";
       homeName.textContent = home.name;
-      homeName.setAttribute("title", home.name);
+      brand.setAttribute("title", home.name);
       status.textContent = STANDING[home.state];
       status.setAttribute("data-standing", home.state);
       threadShown?.reach(live, restarted);
@@ -84,14 +85,13 @@ export function workspace(transport: Transport): void {
   });
   listed.replaceChildren(symbol("list"), "All threads");
   const pages = PAGES.map(([label, picture, place]) => {
-    const element = button(label, () => go(place, true));
+    const element = button(label, () => go(place, true), { title: label });
     element.replaceChildren(symbol(picture), label);
     return { place, element };
   });
   const rail = el("nav", { class: "rail", "aria-label": "Pages" }, ...pages.map(({ element }) => element));
-  const brand = el("div", { class: "brand" }, aquaFace(), el("span", {}, "CYFR ", el("strong", {}, "Prism")));
-  const homeIdentity = el("div", { class: "home-identity" }, symbol("home"), homeName);
-  const mast = el("header", { class: "mast" }, brand, el("div", { class: "home-bar" }, homeIdentity, status, listed));
+  // The strip: whose CYFR it is, the threads, and the pages at its foot. In a hand its parts stand apart.
+  const strip = el("div", { class: "strip" }, brand, listed, threads.element, rail);
   const outside = el("div", { class: "drawer-shade", hidden: "", "aria-hidden": "true" });
   outside.addEventListener("click", () => drawer(false, true));
 
@@ -183,11 +183,11 @@ export function workspace(transport: Transport): void {
   }
 
   addEventListener("resize", () => {
-    if (innerWidth > 989) drawer(false);
+    if (posture() === "desk") drawer(false);
   });
   addEventListener("keydown", (event) => void (event.key === "Escape" && drawer(false, true)));
 
-  globalThis.document.body.append(mast, rail, threads.element, outside, el("div", { class: "notes" }, asking, trouble), main);
+  globalThis.document.body.append(strip, outside, el("div", { class: "notes" }, asking, trouble), main);
   go({ page: "thread" });
   void people.read();
   void threads.read();

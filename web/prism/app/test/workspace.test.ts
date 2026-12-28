@@ -94,7 +94,8 @@ test("each page is a press away, and what one read is read no more once another 
     assert.equal(heading(), title);
   }
   const current = body.tagged("button").filter((made) => made.getAttribute("aria-current") === "page").map(({ textContent }) => textContent);
-  assert.deepEqual(current, ["Threads", "Move the blog"]);
+  // The strip has the threads over the pages.
+  assert.deepEqual(current, ["Move the blog", "Threads"]);
   // Only the current thread and its canvas still have open readings.
   const open = new Map(posted.filter(({ t }) => t === "sub").map(({ id, stream, args }) => [id, [stream, args.thread]]));
   for (const { id } of posted.filter(({ t }) => t === "unsub")) open.delete(id);
