@@ -176,10 +176,6 @@ func (vs *viewers) give(ctx context.Context, to size) {
 func (vs *viewers) next(o *opening, do func(context.Context)) {
 	ctx, end := context.WithCancelCause(vs.ctx)
 	before, retired := vs.last, vs.retired
-	var timeout <-chan time.Time
-	if o.waited {
-		timeout = time.After(retireWait)
-	}
 	if before != nil {
 		before.end()
 	}
@@ -193,9 +189,19 @@ func (vs *viewers) next(o *opening, do func(context.Context)) {
 		if retired != nil {
 			select {
 			case <-retired:
-			case <-timeout:
-				end(errRetiring)
-			case <-ctx.Done():
+			default:
+				var timeout <-chan time.Time
+				if o.waited {
+					timer := time.NewTimer(retireWait)
+					defer timer.Stop()
+					timeout = timer.C
+				}
+				select {
+				case <-retired:
+				case <-timeout:
+					end(errRetiring)
+				case <-ctx.Done():
+				}
 			}
 		}
 		do(ctx)

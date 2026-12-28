@@ -69,8 +69,9 @@ func (s *screen) placeMapped(ctx context.Context, pages []page) bool {
 		list := filepath.Join(s.dir, "desks")
 		_ = os.Remove(list)
 		if err := s.tell(ctx,
-			"All (!Transient) PipeRead 'echo Window $[w.id] $[w.desk] >> $[CYFR_SCREEN]/desks'",
-			"All (Transient) PipeRead 'echo Dialog $[w.id] $[w.desk] >> $[CYFR_SCREEN]/desks'",
+			"All (!Transient, !Iconic) PipeRead 'echo Window $[w.id] $[w.desk] >> $[CYFR_SCREEN]/desks'",
+			"All (Transient, !Iconic) PipeRead 'echo Dialog $[w.id] $[w.desk] >> $[CYFR_SCREEN]/desks'",
+			"All (Transient, NoClass, Iconic, CirculateHitIcon) PipeRead 'echo Hidden $[w.id] $[w.desk] >> $[CYFR_SCREEN]/desks'",
 		); err != nil {
 			return err
 		}
@@ -81,7 +82,7 @@ func (s *screen) placeMapped(ctx context.Context, pages []page) bool {
 		if err != nil {
 			return err
 		}
-		desks, dialogs := map[uint64]int{}, map[uint64]uint64{}
+		desks, dialogs := map[uint64]int{}, map[uint64]nativeDialog{}
 		for line := range strings.Lines(string(raw)) {
 			var kind string
 			var id uint64
@@ -91,8 +92,8 @@ func (s *screen) placeMapped(ctx context.Context, pages []page) bool {
 			}
 			desks[id] = desk
 			pending = pending || desk == 0
-			if kind == "Dialog" {
-				dialogs[id] = s.parentOf(ctx, id)
+			if kind != "Window" {
+				dialogs[id] = nativeDialog{parent: s.parentOf(ctx, id), hidden: kind == "Hidden"}
 			}
 		}
 		var commands []string
@@ -141,13 +142,18 @@ func (s *screen) parentOf(ctx context.Context, child uint64) uint64 {
 	return id
 }
 
+type nativeDialog struct {
+	parent uint64
+	hidden bool
+}
+
 // followParents carries a dialog after its parent, including a chain of dialogs.
-// A missing or circular relationship gives no desk to a dialog.
-func followParents(desks map[uint64]int, dialogs map[uint64]uint64) []string {
+// Only a parent on a thread's desk can reveal a hidden dialog.
+func followParents(desks map[uint64]int, dialogs map[uint64]nativeDialog) []string {
 	var commands []string
 	var follow func(uint64) (int, bool)
 	follow = func(id uint64) (int, bool) {
-		parent, managed := dialogs[id]
+		dialog, managed := dialogs[id]
 		if !managed {
 			desk, found := desks[id]
 			return desk, found
@@ -155,13 +161,22 @@ func followParents(desks map[uint64]int, dialogs map[uint64]uint64) []string {
 		desk := desks[id]
 		delete(desks, id)
 		delete(dialogs, id)
-		parentDesk, found := follow(parent)
+		parentDesk, found := follow(dialog.parent)
 		if !found {
 			return 0, false
 		}
-		if parentDesk != desk {
-			commands = append(commands, fmt.Sprintf("WindowId %#x MoveToDesk 0 %d", id, parentDesk),
-				fmt.Sprintf("WindowId %#x ThisWindow (Focused) WindowId %#x FlipFocus NoWarp", parent, id))
+		show := dialog.hidden && parentDesk != 0
+		if show {
+			commands = append(commands, fmt.Sprintf("WindowId %#x Stick off", id))
+		}
+		if parentDesk != desk || show {
+			commands = append(commands, fmt.Sprintf("WindowId %#x MoveToDesk 0 %d", id, parentDesk))
+		}
+		if show {
+			commands = append(commands, fmt.Sprintf("WindowId %#x Iconify off", id))
+		}
+		if parentDesk != desk || show {
+			commands = append(commands, fmt.Sprintf("WindowId %#x ThisWindow (Focused) WindowId %#x FlipFocus NoWarp", dialog.parent, id))
 		}
 		desks[id] = parentDesk
 		return parentDesk, true

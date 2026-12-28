@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -838,6 +839,27 @@ func TestTheOlderScreensInputIsRetiredBeforeTheNextWindowIsRaised(t *testing.T) 
 	}
 }
 
+func TestARetiredScreenAllowsAViewAfterASlowOpening(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for range 50 {
+			retired := make(chan struct{})
+			close(retired)
+			before := make(chan struct{})
+			vs := &viewers{ctx: context.Background(), retired: retired, last: &opening{
+				done: before,
+				end:  func() {},
+			}}
+			result := make(chan error, 1)
+			vs.next(&opening{waited: true}, func(ctx context.Context) { result <- context.Cause(ctx) })
+			time.Sleep(2 * retireWait)
+			close(before)
+			if err := <-result; err != nil {
+				t.Fatalf("the earlier screen was already retired: %v", err)
+			}
+		}
+	})
+}
+
 func TestASlowScreenRetirementAllowsALaterView(t *testing.T) {
 	r := newPageRig(t)
 	defer r.close()
@@ -1165,10 +1187,19 @@ func TestTheScreensWindowsArePlacedOnTheirThreadsDesks(t *testing.T) {
 }
 
 func TestDialogsFollowTheirManagedParents(t *testing.T) {
-	desks := map[uint64]int{1: 2, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0}
-	dialogs := map[uint64]uint64{2: 1, 3: 2, 4: 6, 5: 99, 6: 4}
+	desks := map[uint64]int{1: 2, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0}
+	dialogs := map[uint64]nativeDialog{
+		2: {parent: 1, hidden: true},
+		3: {parent: 2},
+		4: {parent: 6},
+		5: {parent: 99, hidden: true},
+		6: {parent: 4},
+		8: {parent: 7, hidden: true},
+	}
 	want := []string{
+		"WindowId 0x2 Stick off",
 		"WindowId 0x2 MoveToDesk 0 2",
+		"WindowId 0x2 Iconify off",
 		"WindowId 0x1 ThisWindow (Focused) WindowId 0x2 FlipFocus NoWarp",
 		"WindowId 0x3 MoveToDesk 0 2",
 		"WindowId 0x2 ThisWindow (Focused) WindowId 0x3 FlipFocus NoWarp",
