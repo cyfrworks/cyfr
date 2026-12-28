@@ -800,7 +800,7 @@ No capability includes `core:default`. The updater, opener, dialog, deep-link, a
 
 **On a handheld** the system WebView is not Tauri's. `prism-platform` creates it with one script message handler and no Tauri IPC, and the main WebView has no handler of that name. The handler's first message is the registration; every later one needs a token.
 
-**Proved on the package.** `tests/prism-app-proof` inspects both inventories in the built, signed program:
+**Proved on the package.** `tests/prism-app-proof` *(Not built yet)* inspects both inventories in the built, signed program:
 
 - **Application commands.** It reads the resolved permissions and compares them with the table. It then calls, from each WebView, every registered command, every `core:` command, and every command of every linked plugin, and requires exactly the table's set to answer.
 - **Channel transport.** It delivers a 20 MB asset to the application and checks it arrives whole. It names the transport command the package contains and requires it to be the pinned one. From each WebView it tries to fetch a payload queued for the other, a payload already fetched, and a payload of a torn-down document, and requires each to fail.
@@ -827,7 +827,7 @@ Emissary serves the two browser policies verbatim, pinned by `frame_policy.json`
 
 ### 5.4 Engine egress
 
-The application has no legitimate network path. What each engine lets a compromised package attempt regardless is recorded by `tests/trusted-path-proof`:
+The application has no legitimate network path. `web/prism/test/isolation.mjs` (`scripts/rings.sh`) checks the first two rows in Chromium, Firefox, and WebKit; full per-engine egress recording (including native WebViews and peer-connection probes) belongs to `tests/trusted-path-proof` *(Not built yet)*:
 
 | Channel | Chromium, WebView2, Android WebView | Firefox | WebKit, `WKWebView`, WebKitGTK |
 |---|---|---|---|
@@ -882,14 +882,14 @@ Today, browser ring isolation runs via `scripts/rings.sh` (`web/prism/test/isola
 
 | Engine | Driver | Runs |
 |---|---|---|
-| Chromium, Firefox, WebKit browsers | Playwright (`scripts/rings.sh` today; full `tests/trusted-path-proof` *(Not built yet)*) | Changes to `web/prism/app/`, `web/prism/kernel/{src,static,test}/` (excluding `kernel/src/gen/`), shared `web/prism/` files, or `scripts/rings.sh` |
+| Chromium, Firefox, WebKit browsers | Chrome DevTools (Chromium) and Playwright (Firefox, WebKit) via `scripts/rings.sh` today; full `tests/trusted-path-proof` *(Not built yet)* | Changes to `web/prism/app/`, `web/prism/kernel/{src,static,test}/` (excluding `kernel/src/gen/`), shared `web/prism/` files, or `scripts/rings.sh` |
 | WebKitGTK (X11 and Wayland) *(Not built yet)* | `tauri-driver` over WebKitWebDriver | Every change to `apps/prism/` or `web/prism/` |
 | WebView2 *(Not built yet)* | `tauri-driver` over Edge WebDriver | The same |
 | `WKWebView`, macOS *(Not built yet)* | XCUITest | The same |
 | `WKWebView`, iOS simulator; Android emulator *(Not built yet)* | XCUITest; UI Automator | After merge |
 | iOS and Android hardware (biometrics, key-store level, real context loss, memory pressure, process death) *(Not built yet)* | By hand, recorded | Before a release |
 
-Full-stack proofs on the shipped images: `tests/multi-home-smoke` (three browsers via the `tests/browser/` harness, alongside `tests/identity-proof`, `tests/join-proof`, `tests/pairing-proof`, and `tests/handle-proof`), `scripts/stack-smoke.sh --browsers` (Chromium, Firefox, and WebKit), and the headless `/sync` proofs `tests/approval-proof`, `tests/card-proof`, and `tests/shared-thread-proof`. Separately, `tests/slice-proof` builds `cyfrd`, `cyfr-teller`, Locus, and Prism from the checkout into `node:22-slim` containers and drives them in Chrome (including chat, approvals, and a live canvas form), and `scripts/rings.sh` runs `web/prism/test/isolation.mjs` against a stub home in Chromium, Firefox, and WebKit.
+Full-stack proofs on the real stack: `scripts/stack-smoke.sh --browsers` runs the shipped `cyfr` image in Chromium, Firefox, and WebKit. In CI (`suites.yml`), `tests/multi-home-smoke` (three browsers via the `tests/browser/` harness; `cyfr-hostd` built from `enterprise/` unless `HOSTED_IMAGE` is set), the `tests/browser/` consent proofs (`tests/identity-proof`, `tests/join-proof`, `tests/pairing-proof`), and the headless consent proofs (`tests/approval-proof`, `tests/share-proof`, `tests/file-offer-proof`) unpack `cyfrd`, `cyfr-teller`, Prism, and seed from `cyfr:ci` (`RELEASE_BOOT_IMAGE`); `tests/handle-proof` runs via `tests/browser/` on the host nightly against Cargo-built release binaries. `tests/shared-thread-proof` and `tests/card-proof` build release binaries from the checkout (`tests/release-boot/release.sh`) into headless test cells, and `tests/slice-proof` builds `cyfrd`, `cyfr-teller`, Locus, and Prism on the host, mounts them into `node:22-slim` containers, and drives them in Chrome (including chat, approvals, and a live canvas form). Against a stub home, `scripts/rings.sh` runs `web/prism/test/isolation.mjs` in Chromium (DevTools), Firefox, and WebKit (Playwright).
 
 ### 6.3 Acceptance
 
@@ -916,7 +916,7 @@ A platform ships the native client only while all five rows hold for it. Each ro
 | 2 | **Handheld context loss, memory, and presence** | On both phones: after 60 s in the background under memory pressure the viewport returns within 2 s with no black frame; after 20 forced losses the ledger and the JavaScript heap are within 10 % of their values after the first, and resident memory has grown by no more than 50 MB; a `FreshConfirmation` signs with Face ID on the iPhone and with a fingerprint on the Android phone; a cancelled prompt settles nothing on either; locking either phone stops its signatures; Android reports a hardware-backed key. |
 | 3 | **The pick-to-edit loop** | Aqua writes a parametric part; a reagent emits its `.glb`; a person presses a face; Aqua receives the part and surface and changes the parameter; a second seated member sees the new part within 1 s of its commit, measured over 20 runs; removing the first member's seat mid-run stops the write; a pick made before the part was made again resolves as `remade`, never keeping the face. |
 | 4 | **Input methods and accessibility** | §6.3's text and keyboard rows hold on all five native engines, and VoiceOver, TalkBack, NVDA, and Orca each complete row 3 without a pointer. |
-| 5 | **Trusted path and returns** | `tests/trusted-path-proof` and `tests/prism-app-proof` pass on macOS, Windows, Linux (X11 and Wayland), iOS, and Android, and the trusted-path proof on the three browsers. |
+| 5 | **Trusted path and returns** | `tests/trusted-path-proof` and `tests/prism-app-proof` *(Not built yet)* pass on macOS, Windows, Linux (X11 and Wayland), iOS, and Android, and the trusted-path proof on the three browsers. |
 
 ## 7. Test doubles and integration contracts
 

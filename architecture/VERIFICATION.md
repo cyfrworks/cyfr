@@ -24,7 +24,7 @@ Every loop has a hard upper bound measured as defined below:
 | Pure business rule | **< 1 s** | `cargo test -p <crate> --lib` (execution time only) |
 | Vertical module edit cycle | **< 10 s** | One-line edit followed by that crate's tests (warm cache) |
 | Subsystem check | **< 60 s** | Crate plus direct dependents, or a conformance run |
-| Client trusted path | **< 60 s per engine** | `tests/trusted-path-proof/run.sh` on one engine (§4.6) |
+| Client trusted path | **< 60 s per engine** | `scripts/rings.sh` (`web/prism/test/isolation.mjs`) on Chromium, Firefox, and WebKit today; `tests/trusted-path-proof/run.sh` *(Not built yet)* (§4.6) |
 | Local handoff | **< 3 min** | `scripts/stage.sh handoff` on changed paths |
 | Fast pre-merge CI gate | **< 5 min** | `fast-product.yml` from push to result |
 | Try-out CYFR deployment | Minutes after merge | Merge commit to running try-out home |
@@ -107,7 +107,7 @@ Real-stack proofs assert observable behavior against the shipped `cyfrd`, `cyfr-
 
 - **Identity, consent, sharing, and files:** `identity-proof`, `handle-proof` (host nightly), `join-proof`, `pairing-proof`, `approval-proof`, `share-proof`, `file-offer-proof`.
 - **Locus, stack, and hosting:** `locus-runtime-image`, `locus-backends-image`, `builder-image`, `compose-proof`, `link-proof`, `tailnet-real`, `proxy-hsts`, `release-boot` (incl. `enterprise.sh` and `enterprise-image.sh`), `multi-home-smoke` (two homes under one `cyfr-hostd`), headless clean-Ubuntu server install/setup (`install-screen-proof` server half), `update-proof`.
-- **Client and canvas:** `scripts/stack-smoke.sh --browsers` and `multi-home-smoke` (via the `tests/browser/` harness) against the shipped images; `slice-proof` (built `cyfrd`, `cyfr-teller`, Locus, and Prism mounted into `node:22-slim` containers, driven by Chrome through a live canvas form and restart); and `scripts/rings.sh` (Prism's ring isolation in Chromium, Firefox, and WebKit against a stub home). `trusted-path-proof`, `engine-proof`, `prism-app-proof`, and a dedicated multi-user canvas proof are *(Not built yet)*.
+- **Client and canvas:** `scripts/stack-smoke.sh --browsers` against the shipped `cyfr` image; `multi-home-smoke` via the `tests/browser/` harness (unpacking home artifacts from `cyfr:ci` in CI and building `cyfr-hostd` from `enterprise/` unless `HOSTED_IMAGE` is set); `slice-proof` (building `cyfrd`, `cyfr-teller`, Locus, and Prism on the host and mounting them into `node:22-slim` containers, driven by Chrome through a live canvas form and restart); and `scripts/rings.sh` (Prism's ring isolation in Chromium, Firefox, and WebKit against a stub home). `trusted-path-proof`, `engine-proof`, `prism-app-proof`, and a dedicated multi-user canvas proof are *(Not built yet)*.
 - **Control-plane isolation and multi-surface security:**
 
 | Proof | Proves |
@@ -126,7 +126,7 @@ Three-browser ring isolation runs today via `scripts/rings.sh`; the native clien
 
 | Engine | Driver | Runs |
 |---|---|---|
-| Chromium, Firefox, WebKit browsers | Playwright (`scripts/rings.sh` today; full `trusted-path-proof` *(Not built yet)*) | Changes to `web/prism/app/`, `web/prism/kernel/{src,static,test}/` (excluding `kernel/src/gen/`), shared `web/prism/` files, or `scripts/rings.sh` |
+| Chromium, Firefox, WebKit browsers | Chrome DevTools (Chromium) and Playwright (Firefox, WebKit) via `scripts/rings.sh` today; full `trusted-path-proof` *(Not built yet)* | Changes to `web/prism/app/`, `web/prism/kernel/{src,static,test}/` (excluding `kernel/src/gen/`), shared `web/prism/` files, or `scripts/rings.sh` |
 | WebKitGTK (X11 and Wayland) *(Not built yet)* | `tauri-driver` over WebKitWebDriver | Every change to `apps/prism/` or `web/prism/` |
 | WebView2 *(Not built yet)* | `tauri-driver` over Edge WebDriver | The same |
 | `WKWebView`, macOS *(Not built yet)* | XCUITest | The same |
@@ -295,7 +295,7 @@ A platform ships the native client only while all five rows below hold for it ([
 | 2 | **Handheld context loss, memory, and presence** | On both phones: after 60 s in the background under memory pressure the viewport returns within 2 s with no black frame; after 20 forced losses the ledger and the JavaScript heap are within 10 % of their values after the first, and resident memory has grown by no more than 50 MB; a `FreshConfirmation` signs with Face ID on the iPhone and with a fingerprint on the Android phone; a cancelled prompt settles nothing on either; locking either phone stops its signatures; Android reports a hardware-backed key. |
 | 3 | **The pick-to-edit loop** | Aqua writes a parametric part; a reagent emits its `.glb`; a person presses a face; Aqua receives the part and surface and changes the parameter; a second seated member sees the new part within 1 s of its commit, measured over 20 runs; removing the first member's seat mid-run stops the write; a pick made before the part was made again resolves as `remade`, never keeping the face. |
 | 4 | **Input methods and accessibility** | The text and keyboard criteria of [prism.md](modules/prism.md) §6.3 hold on all five native engines, and VoiceOver, TalkBack, NVDA, and Orca each complete row 3 without a pointer. |
-| 5 | **Trusted path and returns** | `tests/trusted-path-proof` and `tests/prism-app-proof` pass on macOS, Windows, Linux (X11 and Wayland), iOS, and Android, and the trusted-path proof on the three browsers. |
+| 5 | **Trusted path and returns** | `tests/trusted-path-proof` and `tests/prism-app-proof` *(Not built yet)* pass on macOS, Windows, Linux (X11 and Wayland), iOS, and Android, and the trusted-path proof on the three browsers. |
 
 ## 9. When a test fails
 
