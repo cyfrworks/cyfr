@@ -114,7 +114,7 @@ first_run() {
   check "sudo asks one password, for Docker and the AppArmor profile together (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
   check "cyfr says whose password, then that Ctrl-C stops, on the lines before sudo's first prompt" says_stop_before_sudo init
   check "its start is refused for an image that could not be pulled, saying what to do" transcript_has init \
-    '^Error: CYFR did not start: the image ghcr\.io/cyfrworks/cyfr(-locus)?:.* could not be pulled \(.*\), and this computer does not have it\. Check that this computer reaches the network, then run cyfr up again$'
+    '^Error: CYFR did not start: the image ghcr\.io/cyfrworks/cyfr(-locus)?:.* could not be pulled \(.*\), and this computer does not have it\. The registry answered, so this is not the network: check the image docker-compose\.yml names, then run cyfr up again$'
   check "no setup link is made for a CYFR that did not start" gives_no_link init
   check "the profile it names in .env is loaded" profile_loaded
   check "Docker runs, and the account is in its group" guest_ssh 'systemctl is-active --quiet docker && id -nG proof | tr " " "\n" | grep -qx docker'
