@@ -181,6 +181,7 @@ func (vs *viewers) next(o *opening, do func(context.Context)) {
 	}
 	o.end, o.done = func() { end(context.Canceled) }, make(chan struct{})
 	vs.last = o
+	waited := o.waited
 	go func() {
 		defer close(o.done)
 		if before != nil {
@@ -191,7 +192,7 @@ func (vs *viewers) next(o *opening, do func(context.Context)) {
 			case <-retired:
 			default:
 				var timeout <-chan time.Time
-				if o.waited {
+				if waited {
 					timer := time.NewTimer(retireWait)
 					defer timer.Stop()
 					timeout = timer.C
