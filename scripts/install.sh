@@ -6,7 +6,6 @@ set -eu
 # Install script for cyfr CLI
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | sh
-#   curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | sh -s -- --enterprise
 #
 # The script's arguments are cyfr up's: the cyfr up it runs at the end
 # takes them, and so does the line it ends on when it runs none.

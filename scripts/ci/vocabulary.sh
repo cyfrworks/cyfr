@@ -41,7 +41,7 @@ if [ "$(uname -s)" = Darwin ]; then regex=-P; fi
 paths='apps wit scripts tests .github Caddyfile docker-compose.yml Dockerfile Dockerfile.dockerignore Dockerfile.locus
   .env.example .env.locus.example .gitignore .dockerignore README.md CONTRIBUTING.md reagent-guide.md architecture
   Cargo.lock Cargo.toml clippy.toml deny.toml rust-toolchain.toml web/account web/prism seed/aqua
-  contracts/admission.json contracts/authority.json contracts/catalog contracts/gen contracts/generated contracts/schema
+  contracts/admission.json contracts/authority.json contracts/catalog contracts/gen contracts/generated contracts/schema contracts/vectors
   crates/aqua crates/aqua-core crates/aqua-memory crates/arca crates/bridges crates/build crates/canvas crates/compendium
   crates/opus crates/prima crates/sanctum crates/teller crates/workspace-check'
 # The passphrase word list is BIP-0039's English list, third-party

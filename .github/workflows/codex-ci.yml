@@ -320,4 +320,3 @@ jobs:
 
       - name: Rehearse the release's packaging
         run: bash tests/ci-release-rehearsal.sh
-

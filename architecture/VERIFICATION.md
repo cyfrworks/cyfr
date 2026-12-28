@@ -241,12 +241,13 @@ The first two are what escalate a change to `crates/canvas` or the `canvas` fami
 
 ### 6.4 After merge
 
-Every merge to `main` executes full Layers 0–5—including every runtime, CLI, native-client, image, and three-browser suite that pre-merge lanes path-gate, and the client proofs on the iOS simulator and the Android emulator (§4.6)—across both CPU architectures:
+Every merge to `main` runs `full.yml`, whatever changed: every suite of `suites.yml` on amd64, those that have an arm64 half on arm64 too, and Prism, the account pages, the scripts and the wording:
 
 - **Failure response.** When post-merge checks fail, CI marks `main` red and notifies the author. A person takes a red merge back, on a pull request like any other; CI reverts nothing by itself.
 - **Try-out CYFR deployment.** On green, the workflow builds commit-tagged images and deploys them by digest from `docker-compose.yml` to CYFR's internal try-out home for live inspection.
 - **Strictly separate from releases.** `cyfr` installs and updates only images signed by `release.yml` for a release tag; try-out builds are unsigned and can never be mistaken for releases.
-- **Nightly runs.** Executes every suite twice to expose flakes, runs fuzzers, runs `tailnet-real`, and runs `tests/update-proof` on the host.
+- **Fuzzers.** `fuzz.yml` runs them once a week.
+- **Nightly runs.** Each night the host runs the `nightly` rows of `scripts/stages.tsv` on `main`'s head: the janitor, `install-server-proof`, `handle-proof`, and `update-proof`.
 
 ### 6.5 Merging
 

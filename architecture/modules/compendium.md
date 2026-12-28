@@ -131,7 +131,7 @@ Compendium runs two outbox consumers:
 
 ### 4.1 References
 
-An entry reference has the form `kind:namespace.name[:version]`. The kind is `r`, a reagent, and there is no other; any other letter, a long form, and a kindless reference are refused. Without a version, a reference resolves to the athanor's active version. Prima owns the grammar, and `entry_refs.json` holds both the Rust implementation and the CLI's Go copy (`apps/codex/internal/ref`) to the same verdict on every case.
+An entry reference has the form `kind:namespace.name[:version]`. The kind is `r`, a reagent, and there is no other; any other letter, a long form, and a kindless reference are refused. Without a version, a reference resolves to the athanor's active version. Prima owns the grammar, and `entry_refs.json` holds its Rust implementation to a verdict on every case.
 
 ### 4.2 The manifest
 

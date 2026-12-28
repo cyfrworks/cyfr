@@ -256,6 +256,19 @@ misconfigurations:
       - "scripts/release/enterprise.Dockerfile"
     statement: cyfr-hostd starts each home's cyfrd and cyfr-teller under per-home OS users; see the comment above.
 
+  # USER 0:0: the Compose proof's stand-in for Tailscale is root on purpose, as
+  # the tailscale/tailscale image it stands in for is. `cyfr` joins a tailnet
+  # in a container of that image and names no user
+  # (apps/codex/internal/access/join.go), so another default user would prove
+  # another join. It is built for a test and is in nothing CYFR ships. Lift if
+  # tailscale/tailscale, or the join, stops running as root.
+  - id: DS-0002
+    # owner: @moonmoon69
+    expired_at: 2027-04-15
+    paths:
+      - "tests/compose-proof/tailscale-standin/Dockerfile"
+    statement: a test's stand-in, never shipped, runs as the image it stands in for; see the comment above.
+
   # apt-get install without --no-install-recommends, in stages of the image.
   # Lift by adding the flag to those `apt-get install` lines and checking that
   # the image still builds and passes its suites.

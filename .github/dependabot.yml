@@ -79,7 +79,6 @@ updates:
     directories:
       - /apps/locus/keeper/cmd/cyfr-claude-code/sdk
       - /tests/browser
-      - /tests/tincture-proof/game
       - /web/account
       - /web/prism
     schedule:

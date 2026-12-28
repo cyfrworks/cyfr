@@ -1,8 +1,8 @@
 # CYFR's licences: an open source core and Fair Source hosting
 
 The CYFR core, including authentication, policy and the vault, is open
-source under Apache-2.0. The hosting application and the hosting daemon,
-each of which runs many CYFRs for others, are Fair Source.
+source under Apache-2.0. The hosting daemon, which runs many CYFRs for
+others, is Fair Source.
 
 This document answers common questions about that split. The authoritative
 texts are [`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt) and
@@ -21,10 +21,10 @@ differs from the license texts, the license texts control.
 The rule is the directory: CYFR's own code and documentation under
 `enterprise/` is FSL-1.1-Apache-2.0, and
 everywhere else it is Apache-2.0. Nothing under Apache-2.0 depends on
-it. The ordinary CYFR release (`cyfr`) and the public images are built
-from the core and carry none of the hosting application or the daemon; the
-`cyfr_enterprise` release carries the core and the hosting application, with
-both licences' notices. No release carries the daemon. The source files the
+it. The images `cyfr` and `cyfr-locus` and the `cyfr` command line are built
+from the core and carry none of the hosting daemon; the image
+`cyfr-enterprise` carries the core and the hosting daemon, `cyfr-hostd`, with
+both licences' notices. The source files the
 [license-lint CI](.github/workflows/license-lint.yml) checks carry an
 in-band `SPDX-License-Identifier` header (there is no `REUSE.toml`), and
 that workflow enforces the boundary mechanically.
@@ -42,9 +42,9 @@ purpose, under the Apache License 2.0, keeping its license and notices.
 That includes running CYFR for others, commercially, and writing your own
 software that hosts many CYFRs on the core's interfaces.
 
-## The hosting application and the hosting daemon: Fair Source
+## The hosting daemon: Fair Source
 
-The hosting application and the hosting daemon are licensed under the FSL.
+The hosting daemon is licensed under the FSL.
 What it permits is defined in
 [`LICENSES/FSL-1.1-Apache-2.0.txt`](LICENSES/FSL-1.1-Apache-2.0.txt),
 whose "Permitted Purpose" section reads:
@@ -79,19 +79,18 @@ sections.
 
 The FSL **irrevocably** grants an additional Apache 2.0 license to each
 version of an FSL file, effective on the **second anniversary of the date
-that version was made available**. Each version of the hosting application
-and of the hosting daemon is also available under Apache 2.0 two years
-later.
+that version was made available**. Each version of the hosting daemon is
+also available under Apache 2.0 two years later.
 
 ## Common questions
 
 **Can I deploy CYFR for my team or my company?** The core, yes, under
-Apache-2.0. The hosting application and the hosting daemon, for a Permitted
-Purpose, which includes "your internal use and access".
+Apache-2.0. The hosting daemon, for a Permitted Purpose, which includes
+"your internal use and access".
 
 **Can I run CYFR for my paying customers?** The core, yes: Apache-2.0
-permits it. The hosting application and the hosting daemon, only where that
-is not a Competing Use as their license text defines it.
+permits it. The hosting daemon, only where that is not a Competing Use as
+its license text defines it.
 
 **Can I contribute to CYFR?** Yes. Every contribution is made under
 Apache-2.0; [`CONTRIBUTING.md`](CONTRIBUTING.md) holds the rule.
@@ -100,5 +99,5 @@ Apache-2.0; [`CONTRIBUTING.md`](CONTRIBUTING.md) holds the rule.
 Apache files that call into or use FSL files do not become FSL.
 
 **Is FSL OSI-approved?** No. FSL is in the "Fair Source" category, and it
-applies to the hosting application and the hosting daemon alone. The 2-year
-Apache conversion brings each of their versions into OSI-approved territory on a delay.
+applies to the hosting daemon alone. The 2-year Apache conversion brings each
+of its versions into OSI-approved territory on a delay.

@@ -56,8 +56,7 @@ NAME=cyfr.proof.ts.net
 # that one); ${TS_CERT_DOMAIN} is containerboot's to replace.
 # shellcheck disable=SC2016
 CONFIG='{"TCP":{"443":{"HTTPS":true}},"Web":{"${TS_CERT_DOMAIN}:443":{"Handlers":{"/":{"Proxy":"http://cyfr:'"$UPSTREAM_PORT"'"}}}}}'
-# A node as the stack runs one: its user and what it is told.
-NODE=(--user 0:10001 -e TS_USERSPACE=true -e TS_STATE_DIR=/var/lib/tailscale -e TS_AUTH_ONCE=true
+JOIN_ENV=(-e TS_USERSPACE=true -e TS_STATE_DIR=/var/lib/tailscale -e TS_AUTH_ONCE=true
   -e TS_ACCEPT_DNS=false -e TS_SOCKET=/var/run/tailscale/tailscaled.sock)
 
 missing() {
@@ -201,7 +200,7 @@ checks() {
 
   # A join, as the engine starts one for a person's approval.
   docker run -d --rm --name "$p-join1" --network "$p-join" -v "$p-a:/var/lib/tailscale" \
-    "${NODE[@]}" -e TS_HOSTNAME=cyfr ${mount[@]+"${mount[@]}"} "$IMAGE" \
+    "${JOIN_ENV[@]}" -e TS_HOSTNAME=cyfr ${mount[@]+"${mount[@]}"} "$IMAGE" \
     timeout -s TERM 60 containerboot >/dev/null
   status="$(await_status "$p-join1" NeedsLogin)"
   [[ "$(jget "$status" AuthURL)" == https://login.proof.ts.net/a/* ]] ||
@@ -221,7 +220,7 @@ checks() {
   await_gone "$p-join1" 15
 
   docker run -d --rm --name "$p-join3" --network "$p-join" -v "$p-c:/var/lib/tailscale" \
-    "${NODE[@]}" -e TS_HOSTNAME=cyfr ${mount[@]+"${mount[@]}"} "$IMAGE" \
+    "${JOIN_ENV[@]}" -e TS_HOSTNAME=cyfr ${mount[@]+"${mount[@]}"} "$IMAGE" \
     timeout -s TERM 3 containerboot >/dev/null
   await_gone "$p-join3" 20
   ok "a join nobody approves ends at its own deadline"
@@ -229,7 +228,7 @@ checks() {
   # A join with an auth key on standard input, as the engine passes one.
   key="tskey-auth-proof$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
   (printf '%s\n' "$key" | docker run -i --rm --name "$p-join2" --network "$p-join" \
-    -v "$p-b:/var/lib/tailscale" "${NODE[@]}" -e TS_HOSTNAME=cyfr ${mount[@]+"${mount[@]}"} "$IMAGE" \
+    -v "$p-b:/var/lib/tailscale" "${JOIN_ENV[@]}" -e TS_HOSTNAME=cyfr ${mount[@]+"${mount[@]}"} "$IMAGE" \
     timeout -s TERM 30 sh -c 'IFS= read -r TS_AUTHKEY && export TS_AUTHKEY && exec containerboot' \
     >"$WORK/$1-join2.log" 2>&1) &
   status="$(await_status "$p-join2" Running)"
@@ -250,7 +249,7 @@ checks() {
   mkdir -p "$serve_dir"
   serve_file "$serve_dir/serve.json" '{}'
   docker run -d --name "$p-ts" --network "$p-net" -v "$p-a:/var/lib/tailscale" -v "$serve_dir:/serve:ro" \
-    "${NODE[@]}" -e TS_SERVE_CONFIG=/serve/serve.json ${mount[@]+"${mount[@]}"} "$IMAGE" >/dev/null
+    "${JOIN_ENV[@]}" -e TS_SERVE_CONFIG=/serve/serve.json ${mount[@]+"${mount[@]}"} "$IMAGE" >/dev/null
   status="$(await_status "$p-ts" Running)"
   [ "$(jget "$status" Self ID)" = "$id" ] || nope "the serve container is not the node the volume holds: $status"
   ts_ip="$(docker inspect -f "{{(index .NetworkSettings.Networks \"$p-net\").IPAddress}}" "$p-ts")"
@@ -349,7 +348,7 @@ checks() {
   docker rm -f "$p-ts" >/dev/null
   rm -f "$serve_dir/serve.json"
   docker run -d --name "$p-ts2" --network "$p-net" -v "$p-a:/var/lib/tailscale" -v "$serve_dir:/serve:ro" \
-    "${NODE[@]}" -e TS_SERVE_CONFIG=/serve/serve.json ${mount[@]+"${mount[@]}"} "$IMAGE" >/dev/null
+    "${JOIN_ENV[@]}" -e TS_SERVE_CONFIG=/serve/serve.json ${mount[@]+"${mount[@]}"} "$IMAGE" >/dev/null
   await_status "$p-ts2" Running >/dev/null
   ts_ip="$(docker inspect -f "{{(index .NetworkSettings.Networks \"$p-net\").IPAddress}}" "$p-ts2")"
   stays_serving "$p-ts2" 'c == {}'

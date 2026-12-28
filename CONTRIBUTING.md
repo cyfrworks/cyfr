@@ -115,7 +115,7 @@ Two checks are required. Both must be green on the commit that is merged:
 
 `workspace-check lane` reads the change and says which it needs. A path it does not know goes to the fortress. The label `fortress` sends a change there, and no label takes one out. A generated file belongs to the lane of the family it was written from.
 
-Beside them run `codex-ci.yml` for the command line, `keeper-ci.yml` for Locus's keeper, `locus-arm64.yml` for its image on arm64, `license-lint.yml`, `security.yml` for advisories, and `release-rehearsal.yml`, which makes a release and runs it.
+On a pull request the fortress runs `codex-ci.yml` for a change of the command line and `keeper-ci.yml` for one of Locus's keeper, and its verdict waits for them. A push to `main` starts each by itself. Beside the two checks run `locus-arm64.yml` for Locus's image on arm64, `license-lint.yml`, `security.yml` for advisories, and `release-rehearsal.yml`, which makes a release and runs it.
 
 After a merge, `full.yml` runs every suite of `suites.yml` on both architectures. A red merge is taken back by a person, on a pull request like any other. A green one is what the try-out home runs next (`tryout.yml`). `fuzz.yml` runs once a week, and `layer-cache.yml` keeps the image builds' cache.
 
