@@ -1209,7 +1209,13 @@ fn a_frame_the_runner_refuses_is_answered_with_a_close_naming_its_code_and_nothi
             json!({"v": 1, "type": "exit", "runner": support::RUNNER, "open": [job.attempt]}),
             "{json}"
         );
-        assert_eq!(service.exit(SOON).code(), Some(1), "{json}");
+        let status = service.exit(SOON);
+        assert_eq!(
+            status.code(),
+            Some(1),
+            "{json}: {status}; stderr: {}",
+            service.errors()
+        );
         support::eventually(|| {
             service
                 .relay_ended

@@ -430,6 +430,7 @@ pub const LIBC_IMPORTS: &[(&str, Reach)] = &[
     ("__environ", Reach::None),
     ("environ", Reach::None),
     ("__libc_start_main", Reach::Unreached(BEFORE)),
+    ("_exit", Reach::Calls(&["exit_group"])),
     // Wasmtime registers each compiled module's unwind tables with libgcc;
     // libunwind's three are null under libgcc. None makes a call of its own.
     ("__register_frame", Reach::None),
