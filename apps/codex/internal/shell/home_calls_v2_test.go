@@ -482,14 +482,7 @@ func TestCard_AnAnswerThatIsNoSettlementIsNotSaidAsConfirmedOrAsRefused(t *testi
 		home, b, p := confirmable(t)
 		b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)
 		shown := shownOf(b, confirmRef)
-		ctx, lose := context.WithCancel(t.Context())
-		home.mu.Lock()
-		home.answering = func(op string, _ map[string]any) {
-			if op == "system.settle" {
-				lose()
-			}
-		}
-		home.mu.Unlock()
+		ctx := home.loseAnswer(t.Context(), "system.settle")
 		confirmed := b.shell.Decide(ctx, confirmRef, shown, true, []byte(p))
 		if confirmed || len(home.confirmed) != 1 {
 			t.Fatalf("confirmed %v, and the CYFR settled %d", confirmed, len(home.confirmed))
@@ -661,6 +654,22 @@ func TestDevice_TheApprovalIsBoundToWhatTheCYFRSaid(t *testing.T) {
 	}
 }
 
+// loseAnswer ends the caller's wait once the home takes the intent and
+// discards its reply.
+func (h *fakeHome) loseAnswer(ctx context.Context, operation string) context.Context {
+	ctx, lose := context.WithCancel(ctx)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.dropAnswer = func(op string) bool {
+		if op != operation {
+			return false
+		}
+		lose()
+		return true
+	}
+	return ctx
+}
+
 // An admission whose answer does not arrive, or is none this device reads,
 // is said as not knowing whether the device was let in, which the CYFR may
 // have recorded; only the CYFR's own refusal is said as not let in.
@@ -670,14 +679,7 @@ func TestDevice_AnAnswerThatIsNoAdmissionIsNotSaidToLetNothingIn(t *testing.T) {
 	t.Run("an answer that is lost", func(t *testing.T) {
 		home, b, p := deviceAsked(t)
 		b.do(http.MethodGet, "/passkey?ref="+url.QueryEscape(waitingRef), "", nil)
-		ctx, lose := context.WithCancel(t.Context())
-		home.mu.Lock()
-		home.answering = func(op string, _ map[string]any) {
-			if op == "pairing.settle" {
-				lose()
-			}
-		}
-		home.mu.Unlock()
+		ctx := home.loseAnswer(t.Context(), "pairing.settle")
 		settled := b.shell.DecidePasskey(ctx, waitingRef, digest, true, []byte(p))
 		if got := home.decided(); settled || !slices.Equal(got, []string{waitingRef + " admit"}) {
 			t.Fatalf("settled %v, and CYFR heard %v", settled, got)
