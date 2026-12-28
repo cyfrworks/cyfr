@@ -42,7 +42,7 @@ env:
 
 jobs:
   parts:
-    name: Prism, the scripts and the wording
+    name: Prism, the account pages, the scripts and the wording
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -86,6 +86,9 @@ jobs:
       - name: Test Prism in a browser, against the stub home
         run: npm run proof --prefix web/prism
 
+      - name: Test the account pages
+        run: scripts/v2/account.sh
+
       - name: Compile what the stage chooses its rows by
         run: cargo build --locked -p contracts-gen -p workspace-check
 
@@ -100,6 +103,7 @@ jobs:
           bash tests/tailnet-real/predicates-test.sh
           RELEASE_BOOT_STACK=v2 python3 -I tests/imagesuite_test.py
           python3 -I tests/locus-runtime-image/canary_test.py
+          python3 -I tests/locus-runtime-image/worker_auth.py --self-check
           python3 -I tests/locus-backends-image/harness.py --self-check
           python3 -I tests/locus-backends-image/roles_test.py
           python3 -I tests/builder-image/stack.py
@@ -107,6 +111,9 @@ jobs:
           bash tests/compose-proof/predicates-test.sh
           (cd tests/compose-proof/tailscale-standin && go vet ./... && go test -count=1 ./...)
           (cd tests/link-proof && go vet ./... && CGO_ENABLED=0 go build -mod=readonly -o /dev/null .)
+
+      - name: Test that the Tailscale stand-in does what the pinned image does
+        run: tests/compose-proof/tailscale-standin/proof.sh
 
   suites:
     name: ${{ matrix.name }}
@@ -116,9 +123,10 @@ jobs:
         include:
           - name: amd64
             runner: ubuntu-latest
-            suites: workspace enterprise keeper runner codex hostd harness stack prism-rings locus slice teller shared-thread chat card consent hosting homes update link compose builder backends
+            suites: workspace enterprise keeper runner codex seed tooling hostd harness stack prism-rings locus slice teller shared-thread chat card consent hosting homes update link compose builder backends
           # The slice's proof needs Chrome, which has no build for it, and
-          # locus-arm64.yml builds the carried image there.
+          # locus-arm64.yml builds the carried image there. The seed and the
+          # tooling are of no architecture.
           - name: arm64
             runner: ubuntu-24.04-arm
             suites: workspace enterprise keeper runner codex hostd harness stack prism-rings teller shared-thread chat card

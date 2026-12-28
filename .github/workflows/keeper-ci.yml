@@ -9,6 +9,10 @@ name: Keeper CI (cyfr-locus)
 # every request they cannot attribute, and leave no residue across a uid's
 # reuse — run in test.yml beside the other image suites, which release.yml
 # calls before it publishes.
+#
+# Of a pull request it is v2-kernel-fortress.yml that runs these, by calling
+# this workflow with `required`, so that its verdict waits for them. The run
+# of the pull request's own has nothing left to do.
 
 on:
   push:
@@ -60,12 +64,17 @@ on:
       - 'tests/fixtures/residue-canary.go'
       - '.github/workflows/keeper-ci.yml'
   workflow_call:
+    inputs:
+      required:
+        description: The run a pull request's verdict waits for
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: keeper-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: keeper-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ inputs.required && '-required' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -74,6 +83,7 @@ jobs:
   # minutes, which one job ran one after the other.
   keeper:
     name: vet + test (cyfr-locus)
+    if: ${{ github.event_name != 'pull_request' || inputs.required }}
     runs-on: ubuntu-latest
     # A bound on a hung job, not on a slow one: its go test step takes about
     # five minutes, cmd/cyfr-acp's race-built stand-ins about four of them.
@@ -139,6 +149,7 @@ jobs:
 
   keeper-kernel:
     name: go test as root on the real kernel (cyfr-locus)
+    if: ${{ github.event_name != 'pull_request' || inputs.required }}
     runs-on: ubuntu-latest
     # A bound on a hung job, not on a slow one: its one test step takes
     # about eight minutes, the suite built with the race detector in a

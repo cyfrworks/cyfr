@@ -40,7 +40,7 @@ save	prism	node	600	prism-kernel,prism-app	scripts/v2/prism.sh
 save	native-format	-	120	apps/prism/*	cargo fmt --manifest-path apps/prism/Cargo.toml --all -- --check
 save	native-clippy	native	900	apps/prism/*	cargo clippy --manifest-path apps/prism/Cargo.toml --locked -p prism-host --all-targets -- -D warnings
 save	native-tests	native	900	apps/prism/*	cargo test --manifest-path apps/prism/Cargo.toml --locked
-save	account	node	300	web/account/*,scripts/v2/account.sh	scripts/v2/account.sh
+save	account	node	300	account	scripts/v2/account.sh
 
 handoff	format	-	120	crates	cargo fmt --all -- --check
 handoff	contracts	-	60	always	"$STAGE_TOOLS/contracts-gen" check
@@ -55,10 +55,11 @@ handoff	prism	node	600	prism-kernel,prism-app	scripts/v2/prism.sh
 handoff	native-format	-	120	prism-native	cargo fmt --manifest-path apps/prism/Cargo.toml --all -- --check
 handoff	native-clippy	native	1200	prism-native	cargo clippy --manifest-path apps/prism/Cargo.toml --locked -p prism-host --all-targets -- -D warnings
 handoff	native-tests	native	1200	prism-native	cargo test --manifest-path apps/prism/Cargo.toml --locked
-handoff	account	node	300	web/account/*,scripts/v2/account.sh	scripts/v2/account.sh
+handoff	account	node	300	account	scripts/v2/account.sh
+handoff	seed	seed	600	seed	scripts/v2/seed.sh
 handoff	hostd	go	600	hostd	scripts/v2/hostd.sh
 handoff	harness	-	120	harness	scripts/v2/harness.sh
-handoff	scripts-test	-	300	scripts/v2/*,scripts/lib/*,scripts/heavy-check.sh,deploy/v2/*	scripts/v2/scripts-test.sh
+handoff	scripts-test	-	300	scripts/v2/*,scripts/lib/*,scripts/heavy-check.sh,scripts/ci/world-checks.sh,deploy/v2/*	scripts/v2/scripts-test.sh
 handoff	tailnet-guard	-	60	deploy/v2/docker-compose.yml,tests/tailnet-real/*	bash tests/tailnet-real/guard.sh deploy/v2/docker-compose.yml && bash tests/tailnet-real/guard-test.sh && bash tests/tailnet-real/predicates-test.sh
 handoff	image-suites	-	180	tests/imagesuite*,tests/locus-runtime-image/*,tests/builder-image/*,tests/locus-backends-image/*	RELEASE_BOOT_STACK=v2 python3 -I tests/imagesuite_test.py && python3 -I tests/locus-runtime-image/canary_test.py && python3 -I tests/locus-backends-image/harness.py --self-check && python3 -I tests/locus-backends-image/roles_test.py && python3 -I tests/builder-image/stack.py
 handoff	compose-checks	go	180	tests/compose-proof/*	bash tests/compose-proof/cleanup-test.sh && bash tests/compose-proof/predicates-test.sh && (cd tests/compose-proof/tailscale-standin && go vet ./... && go test -count=1 ./...)

@@ -56,13 +56,18 @@ begin 'the native client is checked for what is its own and for what it reads, a
 [ "$(planned apps/prism/host/src/realm.rs)" = "$every $native" ] || fail "its host: $(cat "$S/out")"
 [ "$(planned apps/prism/shell/capabilities/main.json)" = "$every $native" ] || fail "its shell: $(cat "$S/out")"
 # A family of Sanctum's is every reader's of the wires, the harness's among them.
-[ "$(planned contracts/catalog/vault.yaml)" = "format $every clippy tests prism $native harness" ] || fail "the catalog: $(cat "$S/out")"
+[ "$(planned contracts/catalog/vault.yaml)" = "format $every clippy tests prism $native account harness" ] || fail "the catalog: $(cat "$S/out")"
 [ "$(planned web/prism/app/src/thread.ts)" = "$every prism" ] || fail "Prism in a browser: $(cat "$S/out")"
 
 begin 'a part of its own is tested by its own row, and what a merge or a home is run with by the scripts tests'
 [ "$(planned scripts/v2/measure/hosting/hostd/main.go)" = "$every vocabulary hostd scripts-test" ] || fail "hostd: $(cat "$S/out")"
 [ "$(planned tests/lib/home.mjs)" = "$every harness" ] || fail "the harness: $(cat "$S/out")"
 [ "$(planned deploy/v2/files)" = "$every scripts-test" ] || fail "the stack: $(cat "$S/out")"
+[ "$(planned scripts/ci/world-checks.sh)" = "$every scripts-test" ] || fail "what blocks a scan: $(cat "$S/out")"
+
+begin 'the account pages and the seed are each checked by a row of their own'
+[ "$(planned web/account/build.mjs apps/cyfr/assets/account/main.js)" = "$every account" ] || fail "the pages: $(cat "$S/out")"
+[ "$(planned scripts/test-reagents.sh)" = "$every seed" ] || fail "the seed: $(cat "$S/out")"
 
 begin 'the table holds no row that runs Elixir'
 if grep -v '^#' "$root/scripts/v2/stages.tsv" | grep -E "$elixir"; then fail 'it does'; fi

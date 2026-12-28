@@ -10,6 +10,10 @@ name: Codex CI (cyfr CLI)
 # desktop-update proves its update from one release to the next.
 # release-rehearsal runs the release's GoReleaser on its five installers.
 # screen-idle holds the device screen's idle lock against the app's engine.
+# v2 vets and tests the command line as CYFR V2 builds it, on each system it
+# ships for: v2-kernel-fortress.yml calls this workflow with `required`, which
+# runs that, test and release-rehearsal, and none of what the run of the pull
+# request's own has besides.
 
 on:
   push:
@@ -73,17 +77,23 @@ on:
       - 'README.md'
       - '.github/workflows/codex-ci.yml'
   workflow_call:
+    inputs:
+      required:
+        description: The run a pull request's verdict waits for
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: codex-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: codex-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ inputs.required && '-required' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   vet:
     name: vet + build
+    if: ${{ !inputs.required }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -183,6 +193,7 @@ jobs:
     # installed as a child: the whole module vets and builds here, and the
     # access package's tests and the handover run on the real calls.
     name: vet + build + access and handover tests (Windows)
+    if: ${{ !inputs.required }}
     runs-on: windows-latest
     timeout-minutes: 15
     defaults:
@@ -307,6 +318,7 @@ jobs:
     # The CLI ships for macOS; this runs its checks on the platform's own
     # filesystem, process and trust-store behavior.
     name: vet + test (macOS)
+    if: ${{ !inputs.required }}
     runs-on: macos-latest
     # The suite on this runner is long, not stuck: its go test step takes
     # about 10 minutes, cmd's tests, which run one after another, about 9.5
@@ -331,6 +343,89 @@ jobs:
       - name: go test
         run: go test -race -count=1 -timeout 20m ./...
 
+  v2:
+    # On Windows the tests that run are the access engine's and those of what
+    # is Windows' own, as in test-windows: the others stand programs in by
+    # shell scripts, which it starts none of. A tag's run leaves it out: V2 is
+    # no part of that release.
+    name: vet + test as V2 builds it (${{ matrix.name }})
+    if: ${{ inputs.required || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    runs-on: ${{ matrix.os }}
+    # macOS takes twice as long as the others (test-macos).
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: Linux, os: ubuntu-latest}
+          - {name: Windows, os: windows-latest}
+          - {name: macOS, os: macos-latest}
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/codex
+    steps:
+      - name: Keep line ends as committed
+        if: runner.os == 'Windows'
+        working-directory: .
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: apps/codex/go.sum
+
+      - name: swtpm, the software TPM the chip holder's tests run against
+        if: runner.os == 'Linux'
+        run: |
+          if command -v swtpm >/dev/null; then exit 0; fi
+          ../../scripts/ci/retry.sh sudo apt-get update
+          ../../scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends swtpm
+
+      - name: go vet and go build
+        run: |
+          go vet -tags cyfr_v2 ./...
+          go build -tags cyfr_v2 ./...
+
+      - name: go test
+        if: runner.os != 'Windows'
+        env:
+          CYFR_TEST_SWTPM_REQUIRED: ${{ runner.os == 'Linux' && '1' || '' }}
+        run: go test -tags cyfr_v2 -race -count=1 -timeout 20m ./...
+
+      # Each named one must run and pass, and none of its cases may skip, as
+      # those of a folder's links would where no symbolic link can be made.
+      - name: go test (the access engine, and what is Windows' own)
+        if: runner.os == 'Windows'
+        env:
+          TESTS: >-
+            TestReplaceFileWaitsOutAReader TestWindowsDeadlineTerminatesTheJob
+            TestWindowsJobKillsDockerChildrenWithTheirHolder TestWindowsLockFileExFailsImmediately
+            TestUpdateHandsOverForReal TestDeviceDirKeepsAnExistingFolderPrivate
+            TestAMethodsAnswerReachesItsCallerAtEveryDepth TestInstalledAppPathIsTheSystems
+            TestTheMsiRoadRefusesWhatWindowsInstallerRefuses TestTheMsiRoadStepsAsideForTheInstaller
+            TestTheMsiRoadWaitsForTheAppToEnd TestUpdateNeverRewritesTheCyfrInsideAnAppsBundle
+            TestUninstallNeverRemovesTheCyfrInsideAnAppsBundle TestUninstallRemovesOrNamesTheInstalledApp
+            TestAJobsRunningProcessIsCountedAtEveryDepth TestWriteDurable_ReplacesTheFileOnEveryPlatform
+            TestWriteRefusesAFolderLinkedOutside TestWriteFollowsAFolderLinkThatStaysInside
+            TestWriteRefusesALinkTheRootDoesNotFollow
+            TestSnapshotReadsNoScaffoldFileThroughAFolderLinkedOutside
+            TestTheFirstRunStopsOnAFolderLinkedOutside
+            TestRollbackRemovesNoScaffoldFileThroughAFolderLinkedOutside
+        run: |
+          set -euo pipefail
+          go test -tags cyfr_v2 -race -count=1 ./internal/access/...
+          go test -tags cyfr_v2 -race -count=1 -v -run "^(${TESTS// /|})\$" \
+            ./cmd/ ./internal/access/ ./internal/presence/ ./internal/scaffold/ ./internal/shell/ 2>&1 | tee "$RUNNER_TEMP/windows.log"
+          for t in $TESTS; do
+            grep -q -- "--- PASS: $t " "$RUNNER_TEMP/windows.log" || { echo "::error::the Windows test $t did not run and pass"; exit 1; }
+          done
+          if grep -- '--- SKIP: ' "$RUNNER_TEMP/windows.log"; then echo "::error::one of them skipped"; exit 1; fi
+
   screen-idle:
     # The device screen's five minutes are of input alone: under Ubuntu
     # 26.04's labwc, a page or a sandboxed frame playing a video a tap started,
@@ -339,6 +434,7 @@ jobs:
     # off; and the screen takes swayidle for a suspend watch only once it
     # subscribed to sleep and answered (tests/desktop-proof/screen/idle.sh).
     name: The screen's idle lock (${{ matrix.name }})
+    if: ${{ !inputs.required }}
     runs-on: ${{ matrix.os }}
     # The packages, Electron's download and five cases of half a minute at most.
     timeout-minutes: 15
@@ -400,6 +496,7 @@ jobs:
     # on the person's PATH and off it again after the uninstall. The
     # installed app's update from one release to the next is desktop-update.
     name: CYFR app (${{ matrix.name }})
+    if: ${{ !inputs.required }}
     runs-on: ${{ matrix.os }}
     # Electron's download and the packages' builds take most of it. The
     # steps that have run to this limit on Windows and left no log (the
@@ -528,6 +625,7 @@ jobs:
     # (tests/desktop-proof/native/update.sh), on each platform
     # desktop-native installs it on, beside it.
     name: CYFR app's update (${{ matrix.name }})
+    if: ${{ !inputs.required }}
     runs-on: ${{ matrix.os }}
     # Electron's download and the update's two releases take most of it.
     # The update's two steps, which have run to this limit on Windows and

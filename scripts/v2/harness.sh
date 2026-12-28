@@ -16,6 +16,8 @@ tests=(
   'node --test tests/release-boot/fixture-test.mjs'
   'node --test tests/lib/home-test.mjs'
   'node --test tests/lib/accounts-test.mjs'
+  'python3 -I tests/registry-stand-in/standin_test.py'
+  'bash tests/install-screen-proof/printed-v2-test.sh'
 )
 said=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-v2-harness.XXXXXX") || exit 1
 trap 'rm -rf "$said"' EXIT
