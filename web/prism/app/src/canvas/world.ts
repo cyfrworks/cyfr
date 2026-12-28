@@ -311,7 +311,15 @@ export class WorldView {
     this.#note.textContent = "";
     this.#why.textContent = `${why} Everything here is on the board in Studio too.`;
     // Whoever asked for the world, or was in it, goes on from what is said of it. Nobody is taken away from what they are writing elsewhere.
-    const isWriting = this.#open === undefined && ["textarea", "input"].includes(document.activeElement?.tagName.toLowerCase() ?? "");
+    const focused = document.activeElement as HTMLElement | null;
+    let inCard = false;
+    for (let at = focused; at; at = at.parentElement) {
+      if (at === this.#card) {
+        inCard = true;
+        break;
+      }
+    }
+    const isWriting = focused !== null && !inCard && ["textarea", "input"].includes(focused.tagName.toLowerCase());
     this.#close();
     this.#chosen = undefined;
     this.#block(true);

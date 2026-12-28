@@ -592,6 +592,48 @@ test("whoever asks for a world this screen cannot draw is taken to the way back 
   writing.resolve(Promise.reject(new Error("no WebGL2")) as never);
   await settle();
   assert.deepEqual([part("cv-world-failed").hidden, document.activeElement], [false, composer]);
+
+  // Typing outside the world stays focused even when an inspector is open, on both context loss and lens reload failure.
+  {
+    const { worlds, time, part: p, press, card } = await walked(NODES, { lens: "voxel" });
+    press("who");
+    assert.equal(card.hidden, false);
+    const outside = document.createElement("textarea");
+    outside.focus();
+    worlds.at(-1)?.canvas.dispatch("webglcontextlost", { preventDefault() {} });
+    time.pass(5000);
+    assert.deepEqual([card.hidden, p("cv-world-failed").hidden, document.activeElement], [true, false, outside]);
+  }
+  {
+    let first: FakeWorld | undefined;
+    const second = later<never>();
+    const { part: p, card, ground, appearance } = await walked(NODES, {
+      lens: "voxel",
+      load: async (canvas, id) => (!first ? (first = new FakeWorld(canvas, id)) : second.promise),
+    });
+    assert.ok(first);
+    first.picks = "who";
+    ground.dispatch("pointerdown", { pointerId: 1, clientX: 10, clientY: 10, button: 0 });
+    ground.dispatch("pointerup", { pointerId: 1, clientX: 10, clientY: 10, button: 0 });
+    assert.equal(card.hidden, false);
+    const outside = document.createElement("textarea");
+    outside.focus();
+    second.promise.catch(() => {});
+    appearance.setLens("citadel");
+    second.resolve(Promise.reject(new Error("no WebGL2")) as never);
+    await settle();
+    assert.deepEqual([card.hidden, p("cv-world-failed").hidden, document.activeElement], [true, false, outside]);
+  }
+  {
+    const { worlds, time, part: p, press, card } = await walked(NODES, { lens: "voxel" });
+    press("who");
+    const inside = card.tagged("input")[0];
+    assert.ok(inside);
+    inside.focus();
+    worlds.at(-1)?.canvas.dispatch("webglcontextlost", { preventDefault() {} });
+    time.pass(5000);
+    assert.deepEqual([card.hidden, p("cv-world-failed").hidden, document.activeElement], [true, false, p("cv-world-failed").button("Back to Studio")]);
+  }
 });
 
 test("a lost context is waited for and the world built again in a new one; one that keeps being lost, or never comes back, says so", async () => {
