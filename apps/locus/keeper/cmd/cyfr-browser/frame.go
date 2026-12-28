@@ -14,7 +14,7 @@ import (
 	"strconv"
 )
 
-// The framing tests/fixtures/browser_frames.json defines (its "comment").
+// The framing contracts/vectors/browser_frames.json defines (its "comment").
 const (
 	frameStart  = 0x1e
 	frameEnd    = '\n'

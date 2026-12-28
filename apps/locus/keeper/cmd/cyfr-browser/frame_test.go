@@ -80,7 +80,7 @@ type frameVectors struct {
 
 func loadFrameVectors(t *testing.T) frameVectors {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "tests", "fixtures", "browser_frames.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "contracts", "vectors", "browser_frames.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
