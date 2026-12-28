@@ -30,7 +30,7 @@ fn main() {
         "each command is declared, and no other is registered"
     );
 
-    const DECLARES: &str = "../../../mix.exs";
+    const DECLARES: &str = "../../../Cargo.toml";
     println!("cargo:rerun-if-changed={DECLARES}");
     let tree = std::fs::read_to_string(DECLARES).expect("the tree declares its release");
     let release = declared(&tree).expect("the tree declares a release");

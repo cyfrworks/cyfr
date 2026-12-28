@@ -82,7 +82,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "aqua"
-version = "0.0.0"
+version = "0.6.0-alpha.25"
 dependencies = [
  "aqua",
  "aqua-core",
@@ -101,7 +101,7 @@ dependencies = [
 
 [[package]]
 name = "aqua-core"
-version = "0.0.0"
+version = "0.6.0-alpha.25"
 dependencies = [
  "prima",
  "proptest",
@@ -110,7 +110,7 @@ dependencies = [
 
 [[package]]
 name = "aqua-memory"
-version = "0.0.0"
+version = "0.6.0-alpha.25"
 dependencies = [
  "aqua-core",
  "aqua-memory",
@@ -127,7 +127,7 @@ dependencies = [
 
 [[package]]
 name = "arca"
-version = "0.0.0"
+version = "0.6.0-alpha.25"
 dependencies = [
  "arca",
  "prima",
@@ -275,7 +275,7 @@ checksum = "dc0b364ead1874514c8c2855ab558056ebfeb775653e7ae45ff72f28f8f3166c"
 
 [[package]]
 name = "bridge-discord"
-version = "0.0.0"
+version = "0.6.0-alpha.25"
 dependencies = [
  "prima",
  "serde_json",
@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-slack"
-version = "0.0.0"
+version = "0.6.0-alpha.25"
 dependencies = [
  "prima",
  "serde_json",
@@ -291,7 +291,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-telegram"
-version = "0.0.0"
+version = "0.6.0-alpha.25"
 dependencies = [
  "prima",
  "serde_json",
@@ -299,7 +299,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-whatsapp"
-version = "0.0.0"
+version = "0.6.0-alpha.25"
 dependencies = [
  "hmac",
  "prima",
@@ -327,7 +327,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "canvas"
-version = "0.0.0"
+version = "0.6.0-alpha.25"
 dependencies = [
  "arca",
  "canvas",
@@ -397,7 +397,7 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
 name = "compendium"
-version = "0.0.0"
+version = "0.6.0-alpha.25"
 dependencies = [
  "arca",
  "compendium",
@@ -425,7 +425,7 @@ checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
 name = "contracts-gen"
-version = "0.0.0"
+version = "0.6.0-alpha.25"
 dependencies = [
  "jsonschema",
  "prettyplease",
@@ -537,7 +537,7 @@ dependencies = [
 
 [[package]]
 name = "cyfr-fixture"
-version = "0.0.0"
+version = "0.6.0-alpha.25"
 dependencies = [
  "aqua",
  "aqua-memory",
@@ -557,7 +557,7 @@ dependencies = [
 
 [[package]]
 name = "cyfrd"
-version = "0.0.0"
+version = "0.6.0-alpha.25"
 dependencies = [
  "aqua",
  "aqua-core",
@@ -716,7 +716,7 @@ dependencies = [
 
 [[package]]
 name = "emissary"
-version = "0.0.0"
+version = "0.6.0-alpha.25"
 dependencies = [
  "arca",
  "emissary",
@@ -1301,7 +1301,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "opus"
-version = "0.0.0"
+version = "0.6.0-alpha.25"
 dependencies = [
  "arca",
  "compendium",
@@ -1444,7 +1444,7 @@ dependencies = [
 
 [[package]]
 name = "prima"
-version = "0.0.0"
+version = "0.6.0-alpha.25"
 dependencies = [
  "aes-gcm",
  "base64",
@@ -1761,7 +1761,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "sanctum"
-version = "0.0.0"
+version = "0.6.0-alpha.25"
 dependencies = [
  "arca",
  "ed25519-dalek",
@@ -2018,7 +2018,7 @@ checksum = "876fef147edbcbddc8ac5cbbba92c7b86519e314e86638596c09673b2ed01e7f"
 
 [[package]]
 name = "teller"
-version = "0.0.0"
+version = "0.6.0-alpha.25"
 dependencies = [
  "aes-gcm",
  "getrandom 0.4.4",
@@ -2609,7 +2609,7 @@ dependencies = [
 
 [[package]]
 name = "workspace-check"
-version = "0.0.0"
+version = "0.6.0-alpha.25"
 dependencies = [
  "proc-macro2",
  "serde_yaml_ng",

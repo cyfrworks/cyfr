@@ -381,6 +381,6 @@ fn the_shell_carries_out_what_the_host_decides() {
     for file in names("src") {
         assert!(!source(&file).contains("CARGO_PKG_VERSION"), "{file}");
     }
-    let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../mix.exs");
+    let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Cargo.toml");
     assert!(prism_host::release::declared(&text(&tree)).is_some());
 }

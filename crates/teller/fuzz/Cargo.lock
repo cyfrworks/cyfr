@@ -626,7 +626,7 @@ dependencies = [
 
 [[package]]
 name = "prima"
-version = "0.0.0"
+version = "0.6.0-alpha.25"
 dependencies = [
  "aes-gcm",
  "base64",
@@ -899,7 +899,7 @@ dependencies = [
 
 [[package]]
 name = "teller"
-version = "0.0.0"
+version = "0.6.0-alpha.25"
 dependencies = [
  "aes-gcm",
  "getrandom 0.4.4",

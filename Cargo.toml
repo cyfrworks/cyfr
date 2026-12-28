@@ -33,7 +33,7 @@ members = [
 exclude = ["apps", "seed", "tests"]
 
 [workspace.package]
-version = "0.0.0"
+version = "0.6.0-alpha.25"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"
