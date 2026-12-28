@@ -840,16 +840,17 @@ func TestADaemonIsKilledInEveryStateOfItsHomes(t *testing.T) {
 	root := daemons(t)
 	d := must(t, root)
 	ids := map[string]string{}
-	for _, host := range []string{"closed", "waking", "open", "draining", "barred", "moving", "removed", "reported"} {
+	for _, host := range []string{"closed", "waking", "open", "draining", "barred", "moving", "standby", "removed", "reported"} {
 		ids[host], _ = creates(t, root, host+".example")
 	}
 	d.ends(d.terminate)
-	// No command has a home be on its way to another node, or be removed in part.
+	// No command has a home be on its way to another node, stand by for one, or
+	// be removed in part.
 	held, err := store.New(filepath.Join(root, "hostd.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(held.Move(ids["moving"], store.Moving), held.Move(ids["removed"], store.Removed), held.Close()); err != nil {
+	if err := errors.Join(held.Move(ids["moving"], store.Moving), held.Move(ids["standby"], store.Standby), held.Move(ids["removed"], store.Removed), held.Close()); err != nil {
 		t.Fatal(err)
 	}
 	was := rows(t, root)
@@ -889,7 +890,7 @@ func TestADaemonIsKilledInEveryStateOfItsHomes(t *testing.T) {
 	left := rows(t, root)
 	want := map[string]store.State{
 		"closed": store.Closed, "waking": store.Waking, "open": store.Open, "draining": store.Draining,
-		"barred": store.Barred, "moving": store.Moving, "removed": store.Removed, "reported": store.Closed,
+		"barred": store.Barred, "moving": store.Moving, "standby": store.Standby, "removed": store.Removed, "reported": store.Closed,
 	}
 	for host, state := range want {
 		if row := left[host+".example"]; row.State != state || row.Reported != (host == "reported") {
@@ -913,7 +914,7 @@ func TestADaemonIsKilledInEveryStateOfItsHomes(t *testing.T) {
 		t.Error("it serves, and what the last one left is there still")
 	}
 	for host, status := range map[string]int{
-		"closed": 200, "waking": 200, "open": 200, "draining": 200, "barred": 503, "moving": 503, "reported": 503, "removed": 421,
+		"closed": 200, "waking": 200, "open": 200, "draining": 200, "barred": 503, "moving": 503, "standby": 503, "reported": 503, "removed": 421,
 	} {
 		is, got := d.ask(host + ".example")
 		if got != status {

@@ -2,8 +2,9 @@
 // Copyright 2026 CYFR Works Inc.
 
 // Package store is hostd.db: a row for each home of this node, and in it the
-// state the home is in. A row is on the disk before cyfr-hostd acts on it. It
-// names no person and nothing of what is in a home.
+// state the home is in; one for each node of its hosting group; and one for
+// each move of a home between two of them. A row is on the disk before
+// cyfr-hostd acts on it. It names no person and nothing of what is in a home.
 package store
 
 import (
@@ -28,6 +29,7 @@ const (
 	Draining State = "draining"
 	Barred   State = "barred"
 	Moving   State = "moving"
+	Standby  State = "standby"
 	Removed  State = "removed"
 )
 
@@ -62,18 +64,21 @@ type Home struct {
 	// Declared is a home whose restore is declared, and that has not opened
 	// since: its next opening is the one that runs the restore.
 	Declared bool
+	// Replicated is a home that is kept in the group's object storage as well.
+	Replicated bool
 }
 
 // layout is the version of the schema, which the file carries.
-const layout = 3
+const layout = 4
 
 // node_id and witness_authority_rev are written by nothing yet: they are of
-// a node that is one of several, and of the rollback witness.
+// a node that is one of several, and of the rollback witness. A home is in one
+// transfer at a time, which one_transfer holds whoever writes the rows.
 const schema = `
 CREATE TABLE homes (
 	id TEXT PRIMARY KEY CHECK (length(id) = 16),
 	host TEXT NOT NULL UNIQUE CHECK (host <> ''),
-	state TEXT NOT NULL CHECK (state IN ('closed', 'waking', 'open', 'draining', 'barred', 'moving', 'removed')),
+	state TEXT NOT NULL CHECK (state IN ('closed', 'waking', 'open', 'draining', 'barred', 'moving', 'standby', 'removed')),
 	uid_cyfrd INTEGER NOT NULL UNIQUE CHECK (uid_cyfrd BETWEEN 1000 AND 4294967293 AND uid_cyfrd NOT IN (65534, 65535)),
 	uid_teller INTEGER NOT NULL UNIQUE CHECK (uid_teller BETWEEN 1000 AND 4294967293 AND uid_teller NOT IN (65534, 65535, uid_cyfrd)),
 	folder TEXT NOT NULL UNIQUE,
@@ -83,6 +88,7 @@ CREATE TABLE homes (
 	leased INTEGER NOT NULL DEFAULT 0,
 	island INTEGER UNIQUE,
 	declared INTEGER NOT NULL DEFAULT 0 CHECK (declared IN (0, 1)),
+	replicated INTEGER NOT NULL DEFAULT 0 CHECK (replicated IN (0, 1)),
 	node_id TEXT,
 	witness_generation INTEGER NOT NULL DEFAULT 0,
 	witness_authority_rev INTEGER NOT NULL DEFAULT 0
@@ -92,7 +98,35 @@ CREATE TABLE users (
 	last INTEGER NOT NULL
 ) STRICT;
 INSERT INTO users VALUES (1, 0);
-PRAGMA user_version = 3;`
+CREATE TABLE nodes (
+	id TEXT PRIMARY KEY,
+	address TEXT NOT NULL,
+	kvm INTEGER NOT NULL CHECK (kvm IN (0, 1)),
+	capacity_bytes INTEGER NOT NULL,
+	available_bytes INTEGER NOT NULL,
+	cpu_capacity INTEGER NOT NULL,
+	active_vms INTEGER NOT NULL,
+	reserved_bytes INTEGER NOT NULL,
+	hibernated_vms INTEGER NOT NULL,
+	disk_free_bytes INTEGER NOT NULL,
+	state TEXT NOT NULL,
+	report_epoch INTEGER NOT NULL,
+	reported_at INTEGER NOT NULL
+) STRICT;
+CREATE TABLE transfers (
+	id TEXT PRIMARY KEY,
+	home_id TEXT NOT NULL,
+	host TEXT NOT NULL,
+	from_node TEXT NOT NULL,
+	to_node TEXT NOT NULL,
+	state TEXT NOT NULL CHECK (state IN ('preparing', 'draining', 'shipped', 'handed_off', 'claimed', 'routed', 'done', 'abandoned')),
+	predecessor_generation INTEGER NOT NULL DEFAULT 0,
+	claimed_generation INTEGER NOT NULL DEFAULT 0,
+	kid TEXT NOT NULL DEFAULT '',
+	started_at INTEGER NOT NULL
+) STRICT;
+CREATE UNIQUE INDEX one_transfer ON transfers (home_id) WHERE state NOT IN ('done', 'abandoned');
+PRAGMA user_version = 4;`
 
 // ErrTaken is of a home whose id, name, folder or user another has.
 var ErrTaken = errors.New("another home has its id, its name, its folder, one of its users or its island")
@@ -142,7 +176,7 @@ func New(path string) (*Store, error) {
 	return s, nil
 }
 
-// prepare makes the table in a file that is new, and refuses one that
+// prepare makes the tables in a file that is new, and refuses one that
 // another release made.
 func (s *Store) prepare() error {
 	return s.write(func(tx *sql.Tx) error {
@@ -198,7 +232,7 @@ func (s *Store) write(change func(*sql.Tx) error) error {
 
 // Homes are all there are, the oldest first.
 func (s *Store) Homes() ([]Home, error) {
-	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, island, declared
+	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, island, declared, replicated
 		FROM homes ORDER BY rowid`)
 	if err != nil {
 		return nil, err
@@ -207,7 +241,7 @@ func (s *Store) Homes() ([]Home, error) {
 	var homes []Home
 	for rows.Next() {
 		var h Home
-		if err := rows.Scan(&h.ID, &h.Host, &h.State, &h.UIDCyfrd, &h.UIDTeller, &h.Folder, &h.NextWake, &h.Activation, &h.Generation, &h.Reported, &h.Leased, &h.Island, &h.Declared); err != nil {
+		if err := rows.Scan(&h.ID, &h.Host, &h.State, &h.UIDCyfrd, &h.UIDTeller, &h.Folder, &h.NextWake, &h.Activation, &h.Generation, &h.Reported, &h.Leased, &h.Island, &h.Declared, &h.Replicated); err != nil {
 			return nil, err
 		}
 		homes = append(homes, h)
@@ -237,24 +271,30 @@ func (s *Store) Add(h Home) error {
 		if _, err := tx.Exec("UPDATE users SET last = ?", h.UIDCyfrd); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`INSERT INTO homes (id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, island, declared)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, h.ID, h.Host, h.State, h.UIDCyfrd, h.UIDTeller, h.Folder, h.NextWake, h.Activation, h.Generation, h.Reported, h.Leased, h.Island, h.Declared)
+		_, err = tx.Exec(`INSERT INTO homes (id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, island, declared, replicated)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, h.ID, h.Host, h.State, h.UIDCyfrd, h.UIDTeller, h.Folder, h.NextWake, h.Activation, h.Generation, h.Reported, h.Leased, h.Island, h.Declared, h.Replicated)
 		return err
 	})
 }
 
-// change writes one row anew, which is there.
-func (s *Store) change(id, set string, values ...any) error {
+// one changes or deletes one row, which is there: what is said to be missing
+// where it is not.
+func (s *Store) one(what, change string, values ...any) error {
 	return s.write(func(tx *sql.Tx) error {
-		done, err := tx.Exec("UPDATE homes SET "+set+" WHERE id = ?", append(values, id)...)
+		done, err := tx.Exec(change, values...)
 		if err != nil {
 			return err
 		}
 		if rows, err := done.RowsAffected(); err != nil || rows != 1 {
-			return errors.Join(fmt.Errorf("there is no home %s", id), err)
+			return errors.Join(fmt.Errorf("there is no %s", what), err)
 		}
 		return nil
 	})
+}
+
+// change writes the row of a home anew.
+func (s *Store) change(id, set string, values ...any) error {
+	return s.one("home "+id, "UPDATE homes SET "+set+" WHERE id = ?", append(values, id)...)
 }
 
 // Move writes down the state a home is in.
@@ -272,6 +312,12 @@ func (s *Store) Settle(id string, island int64) error {
 	return s.change(id, "island = ?", island)
 }
 
+// Replicate writes down that a home is kept in the group's object storage as
+// well from now on.
+func (s *Store) Replicate(id string) error {
+	return s.change(id, "replicated = 1")
+}
+
 // Declared writes down that the restore of a home that was barred is
 // declared: it is closed, and its next opening runs the restore.
 func (s *Store) Declared(id string) error {
@@ -286,16 +332,7 @@ func (s *Store) Opened(id, activation string) error {
 
 // Remove takes the row of a home away, of which nothing else is left.
 func (s *Store) Remove(id string) error {
-	return s.write(func(tx *sql.Tx) error {
-		done, err := tx.Exec("DELETE FROM homes WHERE id = ? AND state = ?", id, Removed)
-		if err != nil {
-			return err
-		}
-		if rows, err := done.RowsAffected(); err != nil || rows != 1 {
-			return errors.Join(fmt.Errorf("there is no home %s that was removed", id), err)
-		}
-		return nil
-	})
+	return s.one("home "+id+" that was removed", "DELETE FROM homes WHERE id = ? AND state = ?", id, Removed)
 }
 
 // Release writes down that a home its operator had to see to may be opened.

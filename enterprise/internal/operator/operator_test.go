@@ -631,7 +631,7 @@ func TestANodeSaysHowItStands(t *testing.T) {
 		}
 		Unknown *int64 `json:"unknown_host_requests"`
 	}
-	if err := json.Unmarshal([]byte(stands(stopped, true)), &read); err != nil || read.Serving || read.Homes["closed"] != 2 || len(read.Homes) != 7 ||
+	if err := json.Unmarshal([]byte(stands(stopped, true)), &read); err != nil || read.Serving || read.Homes["closed"] != 2 || len(read.Homes) != 8 ||
 		read.Directory.Answers != nil || read.Directory.Since != nil || read.Unknown == nil || *read.Unknown != 0 {
 		t.Errorf("%+v, %v", read, err)
 	}

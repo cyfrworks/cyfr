@@ -272,7 +272,7 @@ func size(bytes int64) string {
 }
 
 // states are the states a home may be in, as a status counts them.
-var states = []store.State{store.Closed, store.Waking, store.Open, store.Draining, store.Barred, store.Moving, store.Removed}
+var states = []store.State{store.Closed, store.Waking, store.Open, store.Draining, store.Barred, store.Moving, store.Standby, store.Removed}
 
 // standing is what a node says of itself, as a program reads it.
 type standing struct {

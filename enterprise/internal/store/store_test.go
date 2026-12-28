@@ -98,6 +98,27 @@ func TestWhatIsWrittenIsThereAfterTheFileIsOpenedAgain(t *testing.T) {
 	}
 }
 
+// A home that stands by, and one that is kept in the object storage too, are
+// so whoever reads the file, and whatever becomes of them.
+func TestAStandbyAndAReplicatedHomeAreSoAfterTheFileIsOpenedAgain(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hostd.db")
+	s := open(t, path)
+	standby, one := home(1), home(2)
+	standby.State, standby.Replicated = Standby, true
+	must(t, s.Add(standby))
+	must(t, s.Add(one))
+	must(t, s.Replicate(one.ID))
+	must(t, s.Move(one.ID, Waking))
+	must(t, s.Opened(one.ID, "act_1"))
+	must(t, s.Closed(one.ID, Said{}))
+	must(t, s.Move(one.ID, Standby))
+	must(t, s.Close())
+	one.State, one.Activation, one.Replicated = Standby, "act_1", true
+	if got := rows(t, open(t, path)); !reflect.DeepEqual(got, []Home{standby, one}) {
+		t.Errorf("opened again, it holds %+v", got)
+	}
+}
+
 // What an operator has to see to is so until one has, whoever reads the file.
 func TestAHomeThatIsReportedIsSoUntilItIsReleased(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hostd.db")
@@ -125,7 +146,7 @@ func TestTheRowOfAHomeThatWasRemovedGoes(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
 	must(t, s.Add(home(1)))
 	must(t, s.Add(home(2)))
-	for _, state := range []State{Closed, Waking, Open, Draining, Barred, Moving} {
+	for _, state := range []State{Closed, Waking, Open, Draining, Barred, Moving, Standby} {
 		must(t, s.Move(home(1).ID, state))
 		if err := s.Remove(home(1).ID); err == nil {
 			t.Fatalf("the row of a home that is %s went", state)
@@ -285,7 +306,7 @@ func TestAHomeThatIsNotThereIsNotChanged(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
 	for what, err := range map[string]error{
 		"Move": s.Move("nobody", Waking), "Opened": s.Opened("nobody", "act"),
-		"Closed": s.Closed("nobody", Said{Generation: 1}), "Due": s.Due("nobody", sql.Null[int64]{}), "Settle": s.Settle("nobody", 1), "Release": s.Release("nobody"),
+		"Closed": s.Closed("nobody", Said{Generation: 1}), "Due": s.Due("nobody", sql.Null[int64]{}), "Settle": s.Settle("nobody", 1), "Release": s.Release("nobody"), "Replicate": s.Replicate("nobody"),
 	} {
 		if err == nil {
 			t.Errorf("%s said nothing", what)
@@ -337,16 +358,16 @@ func TestADeclaredRestoreIsWrittenDownUntilTheHomeOpens(t *testing.T) {
 func TestAFileOfAnotherReleaseIsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hostd.db")
 	s := open(t, path)
-	for _, earlier := range []string{"1", "2"} {
+	for _, earlier := range []string{"1", "2", "3"} {
 		_, err := s.db.Exec("PRAGMA user_version = " + earlier)
 		must(t, errors.Join(err, s.Close()))
-		if s, err = New(path); err == nil || !strings.Contains(err.Error(), "layout is "+earlier+", and this release reads 3") {
+		if s, err = New(path); err == nil || !strings.Contains(err.Error(), "layout is "+earlier+", and this release reads 4") {
 			t.Fatalf("it opened: %v", err)
 		}
 		// Refused, and as it was: the release that made it reads it still.
 		db, err := sql.Open("sqlite", path)
 		must(t, err)
-		_, err = db.Exec("PRAGMA user_version = 3")
+		_, err = db.Exec("PRAGMA user_version = 4")
 		must(t, errors.Join(err, db.Close()))
 		s = open(t, path)
 	}
