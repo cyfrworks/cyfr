@@ -1264,8 +1264,8 @@ async fn a_copy_counts_on_no_piece_that_went_missing() {
     };
     let copies = || {
         let base = record(&storage).get("base").cloned();
-        clock.advance_ms(week);
         storage.age(week / 1_000);
+        clock.advance_ms(week);
         eventually("the next copy", || {
             record(&storage).get("base") != base.as_ref()
         });
@@ -1414,8 +1414,8 @@ async fn a_home_says_when_its_next_copy_is_due() {
     assert_eq!(upkeep(&opening).due.0, opening.store.now().0 + DAY);
     opening.lease.release().await.unwrap();
     for day in 1..7 {
-        clock.advance_ms(DAY);
         storage.age(DAY / 1_000);
+        clock.advance_ms(DAY);
         let opening = opened(&folder, &clock, &replica).unwrap();
         eventually("the end of it", || !upkeep(&opening).goes_on);
         assert_eq!(upkeep(&opening).due.0, made_at + 7 * DAY, "day {day}");
@@ -1541,8 +1541,8 @@ async fn erases(
     let (ages, passes) = (storage.clone(), clock.clone());
     storage.fails(move |asked| {
         if asked.op == "delete" {
-            passes.advance_ms(takes);
             ages.age(takes / 1_000);
+            passes.advance_ms(takes);
         }
         while asked.key.starts_with("base/") && !lets.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(1));
@@ -1579,9 +1579,11 @@ fn next_look(opening: &Opening) -> u64 {
     opening.store.upkeep().unwrap().due.0
 }
 
+/// Time passes for both. What is there is older first: a home that is open looks
+/// as soon as its clock says so, and would find all of it too young still.
 fn passes(storage: &Storage, clock: &Clock, hours: u64) {
-    clock.advance_ms(hours * HOUR);
     storage.age(hours * HOUR / 1_000);
+    clock.advance_ms(hours * HOUR);
 }
 
 /// A home opens so often within a day that another copy is due. What the first
@@ -1678,12 +1680,12 @@ async fn a_sweep_that_takes_long_has_nothing_wait_that_is_young() {
     assert_eq!(made_at(&storage), made + 23 * HOUR);
     assert_eq!(opening.store.now().0, made + 23 * HOUR + 10 * MINUTE);
     // Nothing of it is gone a moment before.
-    clock.advance_ms(50 * MINUTE - 1_000);
     storage.age(50 * 60 - 1);
+    clock.advance_ms(50 * MINUTE - 1_000);
     std::thread::sleep(Duration::from_millis(100));
     assert!(!keys_of(&storage, &blob).is_empty());
-    clock.advance_ms(1_000);
     storage.age(1);
+    clock.advance_ms(1_000);
     eventually("the end of it", || keys_of(&storage, &blob).is_empty());
 }
 
