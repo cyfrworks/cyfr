@@ -339,6 +339,10 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 		if err != nil {
 			return err
 		}
+		if sealed.Generation < held {
+			// The other node would find that out once there is no way back.
+			return fmt.Errorf("what the home's teller keeps is of opening %d, and the home was open by %d since: it was put back", sealed.Generation, held)
+		}
 		next.Predecessor = max(held, sealed.Generation)
 		if err := e.says(ctx, row, bundle, said{KID: row.KID, Bundle: sealed.Bundle, Generation: next.Predecessor}); err != nil {
 			return err

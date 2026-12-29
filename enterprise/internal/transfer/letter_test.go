@@ -226,3 +226,103 @@ func TestANodeSendsNoHomeButItsOwn(t *testing.T) {
 	}
 	a.is(host)
 }
+
+// speaks has the node say something of the transfer, whatever it did.
+func speaks(t *testing.T, bucket *replicatest.Bucket, by *side, to, id, kind string, body said) {
+	t.Helper()
+	bucket.Put("group/transfers/"+id+"/"+kind, signed(t, by.key, identity.Message{From: by.key.ID(), To: to, Kind: kind, About: id}, body))
+}
+
+// A trusted node that says what its home's claim does not is not believed: the
+// claim alone has a home be somebody's, and no copy is deleted against it.
+func TestTheClaimIsBelievedAndNoNodeAgainstIt(t *testing.T) {
+	t.Parallel()
+	t.Run("handed over, by one that did not", func(t *testing.T) {
+		t.Parallel()
+		bucket, a, b, home := two(t)
+		was := a.is(host)
+		free := holds(bucket, offers)
+		id := begins(t, a, b, home, false)
+		a.comes(id, store.TransferShipped)
+		row := a.transfer(id)
+		speaks(t, bucket, a, b.key.ID(), id, handedOff, said{Home: home, Host: host, KID: row.KID, Generation: row.Predecessor})
+		eventually(t, "it is not believed", func() bool { return strings.Contains(b.why(id), "does not hand it to this node") }, b)
+		if state := b.transfer(id).State; state != store.TransferPreparing {
+			t.Errorf("it is %s", state)
+		}
+		b.refuses("nobody handed it over")
+		free()
+		arrives(t, bucket, a, b, home, id, was)
+	})
+	t.Run("not coming, by one that handed it over", func(t *testing.T) {
+		t.Parallel()
+		bucket, a, b, home := two(t)
+		was := a.is(host)
+		free := holds(bucket, puts(handedOff))
+		id := begins(t, a, b, home, false)
+		a.comes(id, store.TransferHandedOff)
+		speaks(t, bucket, a, b.key.ID(), id, abandon, said{Home: home, Host: host})
+		eventually(t, "it is not believed", func() bool { return strings.Contains(b.why(id), "the home's claim that it does") }, b)
+		if rows, err := b.rows.Homes(); err != nil || len(rows) != 1 || rows[0].State != store.Moving {
+			t.Errorf("there is %+v, %v", rows, err)
+		}
+		free()
+		arrives(t, bucket, a, b, home, id, was)
+	})
+	t.Run("open there, by one that never had it", func(t *testing.T) {
+		t.Parallel()
+		bucket, a, b, home := two(t)
+		free := holds(bucket, puts(handedOff))
+		id := begins(t, a, b, home, false)
+		a.comes(id, store.TransferHandedOff)
+		b.stops()
+		free()
+		for _, kind := range []string{claimed, routed} {
+			speaks(t, bucket, b, a.key.ID(), id, kind, said{Home: home, Host: host, Generation: 1000})
+		}
+		eventually(t, "it is not believed", func() bool { return strings.Contains(a.why(id), "nothing of the home is deleted here") }, a)
+		if rows, err := a.rows.Homes(); err != nil || len(rows) != 1 || rows[0].State != store.Moving {
+			t.Errorf("there is %+v, %v", rows, err)
+		}
+	})
+	t.Run("claimed, by an opening from before", func(t *testing.T) {
+		t.Parallel()
+		bucket, a, b, home := two(t)
+		free := holds(bucket, puts(handedOff))
+		id := begins(t, a, b, home, false)
+		a.comes(id, store.TransferHandedOff)
+		b.stops()
+		free()
+		speaks(t, bucket, b, a.key.ID(), id, claimed, said{Home: home, Host: host, Generation: a.transfer(id).Predecessor})
+		eventually(t, "it is not believed", func() bool { return strings.Contains(a.why(id), "the last one here was") }, a)
+		if state := a.transfer(id).State; state != store.TransferHandedOff {
+			t.Errorf("it is %s", state)
+		}
+	})
+}
+
+// What the teller keeps was put back from before the home's last opening: the home
+// does not go with that, and stays once it is abandoned.
+func TestAKeyringThatWasPutBackDoesNotGo(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	free := holds(bucket, puts(importKey))
+	id := begins(t, a, b, home, false)
+	b.comes(id, store.TransferPreparing)
+	if err := a.Node.Close(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.rows.Closed(home, store.Closed, store.Said{Generation: 1000}); err != nil {
+		t.Fatal(err)
+	}
+	free()
+	eventually(t, "it waits", func() bool { return strings.Contains(a.why(id), "it was put back") }, a)
+	if state := a.transfer(id).State; state != store.TransferDraining {
+		t.Errorf("it is %s", state)
+	}
+	if err := a.Abandon(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	b.comes(id, store.TransferAbandoned)
+	a.is(host)
+}
