@@ -106,9 +106,11 @@ impl Provider {
         }
     }
 
-    /// Whether a model is asked by a request with this path, past the
-    /// provider's base address: a key is for nothing else its account can do.
-    pub(crate) fn is_asked_at(self, path: &str) -> bool {
+    /// Whether a model is asked, or the models are read, by a request with
+    /// this method and path, past the provider's base address: a key is for
+    /// nothing else its account can do. Read where it is posted to, a path may
+    /// list what was asked with the same account before.
+    pub(crate) fn is_asked_at(self, method: relay::Verb, path: &str) -> bool {
         let (models, asks): (&str, &[&str]) = match self {
             Self::Anthropic => ("/v1/models", &["/v1/messages", "/v1/messages/count_tokens"]),
             Self::Openai | Self::Xai => {
@@ -116,8 +118,13 @@ impl Provider {
                 ("/models", asks)
             }
         };
-        let of_models = path.strip_prefix(models);
-        asks.contains(&path) || of_models.is_some_and(|of| of.is_empty() || of.starts_with('/'))
+        match method {
+            relay::Verb::Post => asks.contains(&path),
+            relay::Verb::Get => {
+                let of_models = path.strip_prefix(models);
+                of_models.is_some_and(|of| of.is_empty() || of.starts_with('/'))
+            }
+        }
     }
 }
 

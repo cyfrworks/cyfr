@@ -53,14 +53,14 @@ use opus::testkit::Outside;
 use opus::testkit::locus::backends::{Does, FakeBackends, Heard, Start};
 use opus::{EgressPolicy, LocusClient, LocusEndpoint, Opus};
 use prima::locus::worker::Root;
-use prima::task::{BoxFuture, Canceller, Computing, Tasks, Work};
+use prima::task::{BoxFuture, Canceller, Computing, Exit, Tasks, Work};
 use prima::{
     AthanorId, Catalog, Class, EntryId, GateRejection, Generation, PersonId, Refusal, RunId, Seq,
     StandingId, TurnId, b64,
 };
 use sanctum::testing::{
     AllowGate, Directory, FakeCustody, Inline, LiveGate, NoQuota, Parts, alice, athanor_kept,
-    athanor_of, people, person,
+    athanor_of, bob, people, person,
 };
 use sanctum::{
     Caller, Event, Execution, ExecutionFences, Foundation, RawCall, RawSubject, Sanctum, Source,
@@ -125,7 +125,10 @@ impl ExecutionFences for Open {
 /// with by goes on by itself, as in any home, and so does whatever passes on
 /// what a program asks its providers, and a test goes on with the rest
 /// where it says so.
-struct Started(Arc<Inline>, Arc<Mutex<Vec<Canceller>>>);
+struct Started(Arc<Inline>, Arc<Mutex<Vec<Speaks>>>);
+
+/// What goes on by itself, and what cancels it.
+type Speaks = (Canceller, tokio::task::JoinHandle<Exit>);
 
 impl Tasks for Started {
     fn effect(&self, name: &'static str, work: BoxFuture<'static, ()>) {
@@ -140,8 +143,8 @@ impl Tasks for Started {
         self.0.run(name, work);
         if matches!(name, "opus.tools_program" | "opus.program_keys") {
             let (cancel, work) = self.0.take(name).expect("it was started now");
-            self.1.lock().unwrap().push(cancel);
-            tokio::spawn(work);
+            let goes_on = tokio::spawn(work);
+            self.1.lock().unwrap().push((cancel, goes_on));
         }
     }
 }
@@ -158,8 +161,9 @@ struct Home {
     turns: Turns,
     clock: Clock,
     tasks: Arc<Inline>,
-    /// What cancels each task a server of tools was started by.
-    speaking: Arc<Mutex<Vec<Canceller>>>,
+    /// Each task that a server of tools was started by, or that passes on what
+    /// a program asks.
+    speaking: Arc<Mutex<Vec<Speaks>>>,
     who: Caller,
     me: PersonId,
     /// What keeps the home its own, for one that is in a folder.
@@ -268,7 +272,7 @@ impl Home {
             custody,
             fences: Arc::new(Open(turns.clone())),
             tools: Arc::new(opus::ports::ToolTable),
-            directory: Arc::new(Directory::holding(&[&alice()])),
+            directory: Arc::new(Directory::holding(&[&alice(), &bob()])),
             ..Parts::default()
         };
         let parts = parts.with_domains(&[compendium::DOMAIN, opus::DOMAIN]);

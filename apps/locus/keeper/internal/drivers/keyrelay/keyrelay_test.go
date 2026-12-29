@@ -55,6 +55,13 @@ func (h *holder) Body(id string, data []byte) error {
 func (h *holder) More(id string, n int) error { return h.say(fmt.Sprintf("more %s %d", id, n)) }
 func (h *holder) Dropped(id string) error     { return h.say("dropped " + id) }
 
+// goes has it take nothing more, as one that is no longer spoken to.
+func (h *holder) goes() {
+	h.mu.Lock()
+	h.closed = true
+	h.mu.Unlock()
+}
+
 func (h *holder) hears(t *testing.T, want string) {
 	t.Helper()
 	select {
@@ -279,6 +286,41 @@ func TestWhatCameToNothingIsSaid(t *testing.T) {
 	}
 	if got := within(t, done); got.err == nil {
 		t.Fatalf("a part is taken for the whole: %+v", got)
+	}
+}
+
+// A holder that goes in the middle of a request leaves its answer broken off
+// as well, whichever way its bytes went, and one that had not begun an error.
+func TestAnAnswerBreaksOffWithItsHolder(t *testing.T) {
+	for name, c := range map[string]struct {
+		begun bool
+		next  func(r *Relay) error
+	}{
+		"as more of the answer is asked for": {true, func(r *Relay) error { return r.Body("r1", []byte("half")) }},
+		"as more of the request is given":    {true, func(r *Relay) error { return r.More("r1", 1) }},
+		"before there is an answer":          {false, func(r *Relay) error { return r.More("r1", 1) }},
+	} {
+		r, h := listening(t, "openai")
+		done := asks(asking(t, "POST", r.Keys()[0].At()+"/responses", "{}"))
+		h.hears(t, "request r1")
+		h.hears(t, fmt.Sprintf("more r1 %d", window))
+		if c.begun {
+			if err := errors.Join(r.Response("r1", 200, nil), r.Body("r1", []byte("a "))); err != nil {
+				t.Fatal(err)
+			}
+			h.hears(t, "more r1 2")
+		}
+		h.goes()
+		if err := c.next(r); err != nil {
+			t.Fatal(err)
+		}
+		got := within(t, done)
+		if c.begun && got.err == nil {
+			t.Errorf("%s, a part is taken for the whole: %+v", name, got)
+		}
+		if !c.begun && got.status != words[Unreached].status {
+			t.Errorf("%s, it is answered %+v", name, got)
+		}
 	}
 }
 

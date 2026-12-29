@@ -200,6 +200,15 @@ impl Live {
         self.over.get()
     }
 
+    /// How it ended, once it did or what it was opened by may act no more.
+    pub(super) async fn is_done(&self) -> Over {
+        tokio::select! {
+            biased;
+            () = self.ended.cancelled() => self.over().cloned().unwrap_or(Over::CLOSED),
+            () = self.right.cancelled() => Over::RIGHT_ENDED,
+        }
+    }
+
     pub(super) fn uses(&self, now: u64) {
         self.used_at.fetch_max(now, Ordering::Relaxed);
     }

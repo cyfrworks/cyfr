@@ -619,6 +619,22 @@ async fn a_definition_is_given_nothing_its_signature_showed_as_something_else() 
     let refused = two.defines_by(unnamed(BUNDLE), &of_a_bundle).await;
     assert_eq!(refused, Err(not_signed()));
 
+    // What was shown as a variable is attached nowhere, though it is called
+    // by an address, and what was shown at an address is no variable's.
+    let shown = |environment, keys| Program {
+        environment,
+        keys,
+        ..coder()
+    };
+    let variable = shown(vec![field(KEY, PROVIDER)], Vec::new());
+    let attached = shown(Vec::new(), vec![key(KEY, PROVIDER)]);
+    let as_a_field = shown(vec![field(KEY, "anthropic")], Vec::new());
+    for (signed, other) in [(&variable, &attached), (&attached, &as_a_field)] {
+        let other = program(other.clone());
+        let refused = two.defines_by(adds(signed), &other).await;
+        assert_eq!(refused, Err(not_signed()));
+    }
+
     // Another text of the card is not what it is of.
     let variable = program(Program {
         name: "V0".to_owned(),

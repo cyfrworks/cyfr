@@ -19,11 +19,12 @@ use opus::{Brain, BrainAccount, BrainAnswer};
 use prima::dest::{Destination, Method};
 use prima::teller::{Answer, CredentialKind, Job, Placement};
 use sanctum::VaultEntry;
-use sanctum::testing::{enters_anew, revokes, store};
+use sanctum::testing::{enters_anew, lets_in, revokes, store};
 
 use super::brain::{hears, over, saying, starting};
 use super::definitions::destination;
 use super::*;
+use crate::support::{signs_as, signs_in};
 
 const PROVIDER: &str = "https://api.example/llm";
 /// What the teller has for the key, which nothing here ever sees.
@@ -31,6 +32,20 @@ const SENTINEL: &str = "the-drivers-own-token";
 
 fn key() -> EntryId {
     EntryId::mint(1, [7; 10])
+}
+
+/// The key a test's person keeps by that id.
+fn kept(entry: EntryId, to: Destination) -> VaultEntry {
+    VaultEntry {
+        entry,
+        revision: 1,
+        name: entry.to_string(),
+        destination: to,
+        disclosable: false,
+        live: true,
+        entered: 1,
+        expires_at: None,
+    }
 }
 
 fn keyed(command: &str, provider: &str) -> Value {
@@ -92,12 +107,23 @@ impl Keyed {
         to: Destination,
         script: impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static,
     ) -> Self {
+        Self::of((brain::COMMAND, "anthropic"), to, script).await
+    }
+
+    /// The same of another program and its provider.
+    async fn of(
+        its: (&str, &str),
+        to: Destination,
+        script: impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static,
+    ) -> Self {
         let address: IpAddr = "93.184.215.14".parse().unwrap();
-        Self::at(Hosts::default().at("api.example", address), to, script).await
+        let hosts = Hosts::default().at("api.example", address);
+        Self::at(hosts, its, to, script).await
     }
 
     async fn at(
         hosts: Hosts,
+        (command, provider): (&str, &str),
         to: Destination,
         script: impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static,
     ) -> Self {
@@ -113,20 +139,10 @@ impl Keyed {
             opus: Arc::new(opus),
             ..home
         };
-        let program = FakeBrain::scripted(&home.backends, brain::COMMAND, script);
-        let entry = VaultEntry {
-            entry: key(),
-            revision: 1,
-            name: "Anthropic".to_owned(),
-            destination: to,
-            disclosable: false,
-            live: true,
-            entered: 1,
-            expires_at: None,
-        };
+        let program = FakeBrain::scripted(&home.backends, command, script);
+        let entry = kept(key(), to);
         store(&home.sanctum, home.me, CredentialKind::ApiKey, entry).await;
-        home.signs_for(&keyed(brain::COMMAND, "anthropic"), false)
-            .await;
+        home.signs_for(&keyed(command, provider), false).await;
         Self {
             home,
             custody,
@@ -316,6 +332,12 @@ async fn a_key_is_for_what_a_model_is_asked_alone() {
             "unfit",
         ),
         (anywhere(), request("r1", "/", 0), "unfit"),
+        // Neither is read where it is posted to, nor posted to where it is
+        // read, though its credential goes by both.
+        (anywhere(), get("/v1/messages"), "unfit"),
+        (anywhere(), get("/v1/messages/count_tokens"), "unfit"),
+        (anywhere(), request("r1", "/v1/models", 0), "unfit"),
+        (anywhere(), request("r1", "/v1/models/x", 0), "unfit"),
         (anywhere(), get("/v1/models/../../other"), "refused"),
         (anywhere(), get("/v1/models/%2e%2e/files"), "refused"),
         (anywhere(), others, "unfit"),
@@ -336,6 +358,36 @@ async fn a_key_is_for_what_a_model_is_asked_alone() {
     }
 }
 
+/// The same of a provider that keeps what it was asked, and lists it to
+/// whoever reads where a model is asked.
+#[tokio::test]
+async fn a_key_reads_nothing_that_was_asked_with_it_before() {
+    for (method, path, is_asked) in [
+        ("POST", "/responses", true),
+        ("POST", "/responses/compact", true),
+        ("POST", "/chat/completions", true),
+        ("GET", "/models", true),
+        ("GET", "/models/x", true),
+        ("GET", "/chat/completions", false),
+        ("GET", "/chat/completions?limit=9", false),
+        ("GET", "/responses", false),
+        ("GET", "/responses/compact", false),
+        ("POST", "/models", false),
+        ("POST", "/models/x", false),
+    ] {
+        let mut asks = request("r1", path, 0);
+        asks["provider"] = json!("openai");
+        asks["method"] = json!(method);
+        let its = ("cyfr-opencode", "openai");
+        let of = Keyed::of(its, anywhere(), asking(vec![asks])).await;
+        let _ = of.custody.clone().answers(Ok(answers(200)));
+        let _brain = of.asks().await;
+        let why = (!is_asked).then(|| "unfit".to_owned());
+        assert_eq!(of.why().await, why, "{method} {path}");
+        assert_eq!(!of.custody.asked().is_empty(), is_asked, "{method} {path}");
+    }
+}
+
 /// A provider that is nowhere, or at an address nothing may reach, is not
 /// reached, and no answer of one is taken for another address's or a part's.
 #[tokio::test]
@@ -347,7 +399,8 @@ async fn a_request_that_does_not_get_there_says_so() {
         Hosts::default().at("api.example", "169.254.169.254".parse().unwrap()),
         Hosts::default().at("api.example", "10.0.0.1".parse().unwrap()),
     ] {
-        let of = Keyed::at(hosts, anywhere(), ask()).await;
+        let its = (brain::COMMAND, "anthropic");
+        let of = Keyed::at(hosts, its, anywhere(), ask()).await;
         let _brain = of.asks().await;
         assert_eq!(of.why().await.unwrap(), "unreached");
         assert!(of.custody.asked().is_empty());
@@ -473,16 +526,7 @@ async fn a_key_that_is_entered_anew_is_confirmed_before_it_is_used() {
 #[tokio::test]
 async fn what_is_taken_from_another_ends_no_request() {
     let of = Keyed::new(anywhere(), asking(vec![request("r1", "/v1/messages", 0)])).await;
-    let other = VaultEntry {
-        entry: EntryId::mint(1, [8; 10]),
-        revision: 1,
-        name: "Another".to_owned(),
-        destination: destination(),
-        disclosable: false,
-        live: true,
-        entered: 1,
-        expires_at: None,
-    };
+    let other = kept(EntryId::mint(1, [8; 10]), destination());
     let entry = other.entry;
     let home = &of.home;
     store(&home.sanctum, home.me, CredentialKind::ApiKey, other).await;
@@ -527,13 +571,158 @@ async fn a_request_that_is_dropped_is_let_go_of() {
     assert_eq!(of.program.heard("response")[1]["status"], 529);
 }
 
+/// As many as may go on at once do. Another goes in the place of one as soon as
+/// its driver is told that it is over, or says that nobody waits for it.
+#[tokio::test]
+async fn another_request_takes_the_place_of_one_that_is_over() {
+    let asks = |n: usize| request(&format!("r{n}"), "/v1/messages", 0);
+    let of = Keyed::new(anywhere(), move |told| match told["t"].as_str()? {
+        "post" => {
+            let accepted = json!({ "t": "accepted", "id": told["id"] });
+            let more: Vec<_> = match told["id"].as_str()? {
+                "p1" => (1..8).map(asks).chain([request("r8", "/", 0)]).collect(),
+                _ => vec![json!({ "t": "dropped", "id": "r1" }), asks(10)],
+            };
+            Some([vec![accepted], more].concat())
+        }
+        "over" => Some(vec![asks(9)]),
+        _ => None,
+    })
+    .await;
+    let _stalls: Vec<_> = (0..9).map(|_| of.custody.clone().stalls(None)).collect();
+    let mut brain = of.asks().await;
+    let asked = async |most: usize| {
+        let all = async {
+            while of.custody.asked().len() < most {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let all = tokio::time::timeout(Duration::from_secs(10), all).await;
+        all.unwrap_or_else(|_| panic!("{} of {most} go on", of.custody.asked().len()));
+    };
+    asked(8).await;
+    brain.post(saying("p2", "Go on.")).await.unwrap();
+    asked(9).await;
+    let over = json!({ "t": "over", "id": "r8", "why": "unfit" });
+    assert_eq!(of.program.heard("over"), [over]);
+}
+
+/// A session that ends while nobody hears its program, which has said more
+/// than is kept for whoever does, takes its request with it, and all that is
+/// kept for it.
+#[tokio::test]
+async fn a_session_ends_what_it_asks_though_nobody_hears_its_program() {
+    const LINES: usize = 9;
+    let line = || json!({ "t": "said", "message": "m", "text": "x".repeat(1_000_000) });
+    let next = move |n: usize| [line(), request(&format!("w{n}"), "/", 0)];
+    let of = Keyed::new(anywhere(), move |told| match told["t"].as_str()? {
+        "post" => {
+            let accepted = json!({ "t": "accepted", "id": told["id"] });
+            Some(vec![accepted, request("r1", "/v1/messages", 0)])
+        }
+        "response" => Some(next(1).to_vec()),
+        "over" => {
+            let n: usize = told["id"].as_str()?.strip_prefix('w')?.parse().ok()?;
+            Some(next(n + 1).to_vec())
+        }
+        _ => None,
+    })
+    .await;
+    let (_, let_go) = of.custody.clone().stalls(Some((answers(200), Vec::new())));
+    let brain = of.asks().await;
+    // The request after the line there is no room past is not read.
+    of.told("over", LINES - 1).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(of.program.heard("over").len(), LINES - 1);
+    let (_cancel, reads) = of.home.speaking.lock().unwrap().pop().unwrap();
+    assert!(!reads.is_finished() && !let_go.is_cancelled());
+
+    drop(brain);
+    let soon = Duration::from_secs(5);
+    let gone = tokio::time::timeout(soon, let_go.cancelled()).await;
+    gone.expect("its request is let go of");
+    let done = tokio::time::timeout(soon, reads).await;
+    done.expect("nothing reads for it any more").unwrap();
+}
+
+impl Keyed {
+    /// The home as another person of it has it, who keeps a key of their own
+    /// and signed for a program of the same name.
+    async fn anothers(&self) -> Home {
+        let home = &self.home;
+        lets_in(&home.sanctum, &bob()).await;
+        let (who, me, _) = signs_in(&home.sanctum, &bob()).await;
+        let theirs = Home {
+            sanctum: home.sanctum.clone(),
+            compendium: home.compendium.clone(),
+            opus: home.opus.clone(),
+            backends: home.backends.of(home.backends.home()),
+            locus: home.locus.clone(),
+            turns: home.turns.clone(),
+            clock: home.clock.clone(),
+            tasks: home.tasks.clone(),
+            speaking: home.speaking.clone(),
+            who,
+            me,
+            lease: None,
+            teller: None,
+        };
+        let entry = kept(EntryId::mint(1, [9; 10]), anywhere());
+        let mut program = keyed(brain::COMMAND, "anthropic");
+        program["keys"][0]["entry"] = json!(entry.entry);
+        store(&home.sanctum, me, CredentialKind::ApiKey, entry).await;
+        let card = theirs.creates(&program).await.unwrap_err().card().unwrap();
+        signs_as(&home.sanctum, (&theirs.who, &bob()), card).await;
+        let signed = RawCall {
+            confirmation: Some(card),
+            ..raw(&program)
+        };
+        theirs.create(signed).await.unwrap();
+        theirs
+    }
+}
+
+/// A person whose program says that the longest bodies are to come, and sends
+/// none of them, has room for no more of their own. Anybody else's go.
+#[tokio::test]
+async fn bodies_that_never_come_keep_nobody_else_waiting() {
+    let of = Keyed::new(anywhere(), |told| {
+        let id = told["id"].as_str().unwrap_or_default();
+        match told["t"].as_str()? {
+            "post" => {
+                let accepted = json!({ "t": "accepted", "id": id });
+                let long = |n| request(&format!("long{n}"), "/v1/messages", 32 << 20);
+                let asks = match id {
+                    "p1" => (1..=8).map(long).collect(),
+                    _ => vec![request("short", "/v1/messages", 2)],
+                };
+                Some([vec![accepted], asks].concat())
+            }
+            "more" if id == "short" => Some(vec![body(id, b"{}")]),
+            _ => None,
+        }
+    })
+    .await;
+    let theirs = of.anothers().await;
+    let _ = of.custody.clone().answers(Ok(answers(200)));
+    let _brain = of.asks().await;
+    of.told("more", 1).await;
+    let mut other = theirs.thinks(&theirs.turn(2, 1), starting()).await.unwrap();
+    other.post(saying("p2", "Hello.")).await.unwrap();
+    let over = of.told("over", 1).await;
+    assert_eq!(over, [json!({ "t": "over", "id": "short" })]);
+    let more = of.program.heard("more").into_iter();
+    let long = more.filter(|it| it["id"] != "short").count();
+    assert_eq!(long, 1, "each has their share, and no more");
+}
+
 /// A driver that sends what was not asked for, or asks for one thing twice,
 /// has the wire broken, and its session is over.
 #[tokio::test]
 async fn a_driver_that_does_not_keep_to_the_wire_is_ended() {
     let first = || request("r1", "/v1/messages", 4);
     let long = request("r1", "/v1/messages", (32 << 20) + 1);
-    let many = (1..=17).map(|n| request(&format!("r{n}"), "/v1/messages", 4));
+    let many = (1..=9).map(|n| request(&format!("r{n}"), "/v1/messages", 4));
     for asks in [
         vec![first(), body("r1", b"12345")],
         vec![first(), first()],

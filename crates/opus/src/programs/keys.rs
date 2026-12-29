@@ -32,7 +32,7 @@ use prima::digest::Digest;
 use prima::net;
 use prima::task::{BoxFuture, Canceller, Exit, Token};
 use prima::teller::{Placement, RequestHead, SendLimits, Template};
-use prima::{Class, Refusal};
+use prima::{Class, PersonId, Refusal};
 use sanctum::cards::Allowed;
 use sanctum::{AUTHORITY_REDUCED, Attach, Attached, Execution};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
@@ -55,15 +55,17 @@ use crate::locus::brain::relay::{
 };
 use crate::locus::brain::value::Id;
 use crate::ops::program::Key;
-use crate::places::{Place, SESSION_WAITS, Use};
+use crate::places::{Place, SESSION_WAITS, Shares, Use};
 use crate::runs::undecided;
 
 /// How much of a request's body is asked for ahead of what came of it.
 const AHEAD_BYTES: u64 = 1 << 20;
 /// The most bytes of the bodies of requests that the home holds for all of its
-/// people at once, the pieces they are counted by, and how long a request
-/// waits for its part of them.
+/// people at once, and for one of them, the pieces they are counted by, and
+/// how long a request waits for its part of them. Whoever says that a body is
+/// to come and sends none keeps room from their own requests alone.
 const ROOM_BYTES: u64 = 4 * MAX_REQUEST_BYTES;
+const SHARE_BYTES: u64 = MAX_REQUEST_BYTES;
 const PIECE_BYTES: u64 = 64 << 10;
 const ROOM_WAITS: Duration = Duration::from_secs(20);
 /// How long a driver is waited for that said a body is to come.
@@ -86,22 +88,40 @@ const MAX_WAITING_BYTES: usize = 256 << 10;
 /// somebody does.
 const MAX_KEPT_BYTES: usize = 8 << 20;
 
-/// The room the bodies of requests have at once.
-pub(super) struct Room(Arc<Semaphore>);
+/// The room the bodies of requests have at once: the home's, and each
+/// person's share of it.
+pub(super) struct Room {
+    home: Arc<Semaphore>,
+    people: Shares<Semaphore>,
+}
+
+/// So many bytes, in pieces.
+fn room_of(bytes: u64) -> Semaphore {
+    let pieces = usize::try_from(bytes / PIECE_BYTES);
+    Semaphore::new(pieces.unwrap_or(Semaphore::MAX_PERMITS))
+}
 
 impl Default for Room {
     fn default() -> Self {
-        let pieces = usize::try_from(ROOM_BYTES / PIECE_BYTES);
-        Self(Arc::new(Semaphore::new(pieces.unwrap_or(usize::MAX >> 3))))
+        Self {
+            home: Arc::new(room_of(ROOM_BYTES)),
+            people: Shares::default(),
+        }
     }
 }
 
 impl Room {
-    /// Room for `bytes`, or none in time.
-    async fn takes(&self, bytes: u64) -> Option<OwnedSemaphorePermit> {
+    /// Room for `bytes` of `whose`, or none in time: of their own first, so
+    /// that nobody has more than their share waiting for the home's.
+    async fn takes(&self, whose: PersonId, bytes: u64) -> Option<[OwnedSemaphorePermit; 2]> {
         let pieces = u32::try_from(bytes.div_ceil(PIECE_BYTES)).ok()?;
-        let room = self.0.clone().acquire_many_owned(pieces);
-        timeout(ROOM_WAITS, room).await.ok()?.ok()
+        let own = self.people.of(whose, || room_of(SHARE_BYTES));
+        let both = async {
+            let own = own.acquire_many_owned(pieces).await.ok()?;
+            let home = self.home.clone().acquire_many_owned(pieces).await.ok()?;
+            Some([own, home])
+        };
+        timeout(ROOM_WAITS, both).await.ok()?
     }
 }
 
@@ -195,6 +215,9 @@ struct Of {
     asked: u64,
     /// How much more of its answer is taken.
     takes: u64,
+    /// Whether its driver may be done with it, as it is told of its end or
+    /// said that nobody waits for it.
+    is_over: bool,
 }
 
 impl Came {
@@ -203,6 +226,11 @@ impl Came {
         let is_so = what(&mut lock(&self.of));
         self.more.notify_one();
         is_so
+    }
+
+    /// Its driver may have another in its place from here on.
+    fn ends(&self) {
+        lock(&self.of).is_over = true;
     }
 
     /// What `what` finds in it, once there is something.
@@ -271,12 +299,14 @@ impl Relay {
         let mut going = BTreeMap::<Id, Going>::new();
         let mut each = Vec::<BoxFuture<'static, Id>>::new();
         loop {
+            // It may be over while there is no room, and nobody makes any then.
             let line = async {
                 kept.has_room().await;
                 written.line().await
             };
             let line = tokio::select! {
                 line = line => line,
+                over = self.live.is_done() => Line::Over(over),
                 id = any(&mut each) => {
                     going.remove(&id);
                     continue;
@@ -296,9 +326,14 @@ impl Relay {
                 },
             };
             if let Asked::Request(request) = asked {
-                // As many may be over there that are not yet here.
-                let is_new = !going.contains_key(&request.id) && going.len() < 2 * MAX_REQUESTS;
-                if is_new && let Some((goes, next)) = self.goes(request) {
+                // Another may come in the place of each that is over there and
+                // not yet here.
+                let on = going.values().filter(|it| !lock(&it.came.of).is_over);
+                let has_room = on.count() < MAX_REQUESTS && going.len() < 2 * MAX_REQUESTS;
+                if has_room
+                    && !going.contains_key(&request.id)
+                    && let Some((goes, next)) = self.goes(request)
+                {
                     each.push(next);
                     going.insert(goes.0, goes.1);
                     continue;
@@ -336,6 +371,7 @@ impl Relay {
                 () = left.cancelled() => return request.id,
                 answered = relay.answers(&request, &of) => answered,
             };
+            of.ends();
             let end = End {
                 id: request.id.clone(),
                 why: answered.err(),
@@ -385,10 +421,15 @@ impl Relay {
         let page = path.split_once('?').map_or(path, |(page, _)| page);
         let is_its = |it: &&Key| it.provider.wire() == request.provider;
         let key = self.live.asks.iter().find(is_its).ok_or(Unsent::Unfit)?;
-        if !key.provider.is_asked_at(page) {
+        if !key.provider.is_asked_at(request.method, page) {
             return Err(Unsent::Unfit);
         }
-        let room = self.opus.held.room.takes(request.bytes).await;
+        let room = self
+            .opus
+            .held
+            .room
+            .takes(self.live.person, request.bytes)
+            .await;
         let room = room.ok_or(Unsent::Busy)?;
         let body = timeout(BODY_WITHIN, self.body(request, came)).await;
         let body = body.map_err(|_| Unsent::Broken)??;
@@ -661,6 +702,7 @@ fn takes(going: &BTreeMap<Id, Going>, asked: Asked) -> bool {
         Asked::Request(_) => false,
         Asked::Dropped(id) => {
             if let Some(it) = going.get(&id) {
+                it.came.ends();
                 it.leaves.cancel();
             }
             true

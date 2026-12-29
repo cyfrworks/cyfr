@@ -422,6 +422,14 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, q *http.Request) {
 // answer as it comes.
 func (r *Relay) answers(gone context.Context, w http.ResponseWriter, id string, q *request, body []byte) {
 	begun := false
+	// broke ends a request whose answer did not come whole. The program is to
+	// take neither a part of one for the whole, nor nothing for an answer.
+	broke := func(why string) {
+		if begun {
+			panic(http.ErrAbortHandler)
+		}
+		fail(w, why)
+	}
 	for {
 		q.mu.Lock()
 		give := min(len(body), q.credit, r.bounds.Piece)
@@ -452,23 +460,22 @@ func (r *Relay) answers(gone context.Context, w http.ResponseWriter, id string, 
 			_ = http.NewResponseController(w).Flush()
 		}
 		switch {
-		case over && begun && why != "":
-			// The program is not to take a part for the whole.
-			panic(http.ErrAbortHandler)
-		case over && begun:
+		case over && why != "":
+			broke(why)
 			return
 		case over:
-			fail(w, why)
 			return
 		}
 		if took > 0 {
 			q.says(func() bool { q.asked += took; return true })
 			if r.holder.More(id, took) != nil {
+				broke(Unreached)
 				return
 			}
 		}
 		if give > 0 {
 			if r.holder.Body(id, body[:give]) != nil {
+				broke(Unreached)
 				return
 			}
 			body = body[give:]
