@@ -11,7 +11,6 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::task::{Context, Poll, Wake, Waker};
 
 use aqua::Aqua;
-use aqua::consumers::AthanorSeeder;
 use aqua::ops::thread::{Author, ThreadEvent, TurnChange};
 use aqua::ops::{
     MessageHandlers, MessageSend, MessageSendAnswer, ThreadEvents, ThreadHandlers, ThreadStop,
@@ -384,16 +383,16 @@ pub(crate) fn home_of(runs: Scripted, parts: Parts, open: impl FnOnce(Parts) -> 
     home_seeded(runs, parts, open, None)
 }
 
-/// The same, whose new athanors are given what `seeder` brings.
+/// The same, whose athanors are given what is `shipped` of Aqua.
 pub(crate) fn home_seeded(
     runs: Scripted,
     parts: Parts,
     open: impl FnOnce(Parts) -> Sanctum,
-    seeder: Option<Arc<dyn AthanorSeeder>>,
+    shipped: Option<aqua::seed::Shipped>,
 ) -> Home {
     let scripted = runs.clone();
     let opus = move |sanctum, compendium| scripted.opus(sanctum, compendium);
-    home_built(runs, parts, open, seeder, opus)
+    home_built(runs, parts, open, shipped, opus)
 }
 
 /// A home whose people's programs run at `backends`, and whose Opus speaks
@@ -410,14 +409,12 @@ pub(crate) fn home_with_programs(at: opus::BackendsEndpoint) -> Home {
     };
     let opus = move |sanctum, compendium| {
         let locus = Arc::new(opus::LocusClient::new(Some(endpoint)));
-        let packs = Arc::new(aqua::ports::Packs);
         let outward = Arc::new(opus::testkit::Outside::default());
         let egress = opus::EgressPolicy::default();
         Opus::new(
             sanctum,
             compendium,
             locus,
-            packs,
             egress,
             outward,
             Arc::new(NoQuota),
@@ -438,7 +435,7 @@ fn home_built(
     runs: Scripted,
     parts: Parts,
     open: impl FnOnce(Parts) -> Sanctum,
-    seeder: Option<Arc<dyn AthanorSeeder>>,
+    shipped: Option<aqua::seed::Shipped>,
     opus: impl FnOnce(Arc<Sanctum>, Arc<Compendium>) -> Opus,
 ) -> Home {
     let (owners, tasks) = (Arc::new(Owners::default()), Arc::new(Handed::default()));
@@ -468,10 +465,7 @@ fn home_built(
         canvas.clone(),
         Arc::new(NoQuota),
     );
-    let aqua = match seeder {
-        Some(seeder) => aqua.seeded_by(seeder),
-        None => aqua,
-    };
+    let aqua = aqua.shipping(shipped);
     Home {
         sanctum,
         aqua: Arc::new(aqua),

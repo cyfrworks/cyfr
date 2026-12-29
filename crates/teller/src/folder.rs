@@ -6,10 +6,10 @@
 //! Every file is reached from the folder's own descriptor, so what was
 //! checked when it was opened is what is read and written after.
 
-use std::fs::File;
+use std::fs::{DirEntry, File};
 use std::io::{self, Read as _, Write as _};
-use std::os::fd::OwnedFd;
-use std::path::Path;
+use std::os::fd::{AsRawFd as _, OwnedFd};
+use std::path::{Path, PathBuf};
 
 use rustix::fs::{AtFlags, FlockOperation, Mode, OFlags};
 use rustix::io::Errno;
@@ -18,12 +18,14 @@ use zeroize::Zeroizing;
 use crate::{Refused, Stop};
 
 /// More than any file here holds.
-const MAX_FILE_BYTES: u64 = 1024 * 1024;
+pub(crate) const MAX_FILE_BYTES: u64 = 1024 * 1024;
 
 /// The one mode the folder has.
 const MODE: u32 = 0o700;
 
+/// What is no file or folder is opened too, and is waited for by nobody.
 const READ: OFlags = OFlags::RDONLY
+    .union(OFlags::NONBLOCK)
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
 
@@ -33,6 +35,15 @@ impl Folder {
     /// The folder at `path`, which must be the user `own`'s, whole, and
     /// nobody else's to read: 0700 and no other mode.
     pub(crate) fn open(path: &Path, own: u32) -> Result<Self, Stop> {
+        match Self::reach(path, own)? {
+            (folder, true) => Ok(folder),
+            (_, false) => Err(Stop::Failed("another teller holds --dir".to_owned())),
+        }
+    }
+
+    /// `open`, and whether this process holds it. Where it does not, another
+    /// teller does, and nothing in it is this one's to read or to change.
+    pub(crate) fn reach(path: &Path, own: u32) -> Result<(Self, bool), Stop> {
         let folder = rustix::fs::open(path, READ | OFlags::DIRECTORY, Mode::empty())
             .map_err(|why| Refused::Folder(format!("cannot be opened: {why}")))?;
         let stat = rustix::fs::fstat(&folder).map_err(Stop::failed("reading --dir"))?;
@@ -43,19 +54,48 @@ impl Folder {
         if mode != MODE {
             return Err(Refused::Folder(format!("is {mode:04o}: it must be 0700")).into());
         }
-        rustix::fs::flock(&folder, FlockOperation::NonBlockingLockExclusive)
-            .map_err(Stop::failed("another teller holds --dir"))?;
-        Ok(Self(folder))
+        match rustix::fs::flock(&folder, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok((Self(folder), true)),
+            Err(Errno::WOULDBLOCK) => Ok((Self(folder), false)),
+            Err(why) => Err(Stop::failed("holding --dir")(why)),
+        }
     }
 
-    /// What `name` holds, or none when there is no such file.
+    /// Where `name` is, for what takes a path: by the folder's own descriptor,
+    /// and so short enough for a socket's wherever the folder is.
+    pub(crate) fn at(&self, name: &str) -> PathBuf {
+        format!("/proc/self/fd/{}/{name}", self.0.as_raw_fd()).into()
+    }
+
+    /// The name of everything in it.
+    pub(crate) fn names(&self) -> Result<Vec<String>, Stop> {
+        let name = |it: io::Result<DirEntry>| Ok(it?.file_name().to_string_lossy().into_owned());
+        let all = std::fs::read_dir(self.at("")).and_then(|all| all.map(name).collect());
+        all.map_err(Stop::failed("listing --dir"))
+    }
+
+    /// Takes `name` away, if it is there, for good once this answers.
+    pub(crate) fn remove(&self, name: &str) -> io::Result<()> {
+        match rustix::fs::unlinkat(&self.0, name, AtFlags::empty()) {
+            Ok(()) => Ok(rustix::fs::fsync(&self.0)?),
+            Err(Errno::NOENT) => Ok(()),
+            Err(why) => Err(why.into()),
+        }
+    }
+
+    /// What `name` holds, or none when there is nothing of that name. What is
+    /// no file is refused.
     pub(crate) fn read(&self, name: &str) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
         let file = match rustix::fs::openat(&self.0, name, READ, Mode::empty()) {
             Ok(file) => File::from(file),
             Err(Errno::NOENT) => return Ok(None),
             Err(why) => return Err(why.into()),
         };
-        let length = file.metadata()?.len();
+        let about = file.metadata()?;
+        if !about.is_file() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let length = about.len();
         if length > MAX_FILE_BYTES {
             return Err(io::ErrorKind::FileTooLarge.into());
         }
@@ -70,10 +110,7 @@ impl Folder {
     /// and answers once they would survive a power cut.
     pub(crate) fn replace(&self, name: &str, bytes: &[u8], mode: u32) -> io::Result<()> {
         let new = format!("{name}.new");
-        match rustix::fs::unlinkat(&self.0, &new, AtFlags::empty()) {
-            Ok(()) | Err(Errno::NOENT) => {}
-            Err(why) => return Err(why.into()),
-        }
+        self.remove(&new)?;
         let flags =
             OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let file = rustix::fs::openat(&self.0, &new, flags, Mode::from_raw_mode(mode))?;
@@ -129,6 +166,24 @@ mod tests {
         ));
         drop(held);
         scratch.folder();
+    }
+
+    /// Nobody writes to it, and nobody waits until somebody does.
+    #[test]
+    fn what_is_no_file_is_refused_at_once() {
+        use rustix::fs::{CWD, FileType, mknodat};
+        let scratch = Scratch::new();
+        let folder = scratch.folder();
+        let at = |name: &str| scratch.path().join(name);
+        mknodat(CWD, at("policy.json"), FileType::Fifo, Mode::RUSR, 0).unwrap();
+        std::fs::create_dir(at("floor")).unwrap();
+        std::os::unix::fs::symlink("/dev/null", at("import.json")).unwrap();
+        let _socket = std::os::unix::net::UnixListener::bind(at("keyring.json")).unwrap();
+        let began = std::time::Instant::now();
+        for name in ["policy.json", "floor", "import.json", "keyring.json"] {
+            assert!(folder.read(name).is_err(), "{name}");
+        }
+        assert!(began.elapsed() < std::time::Duration::from_secs(1));
     }
 
     #[test]

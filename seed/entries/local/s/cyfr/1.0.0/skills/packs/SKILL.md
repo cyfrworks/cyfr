@@ -14,10 +14,12 @@ it. A scroll is named `<pack>:<scroll>`. A pack may also hold `agents/`,
 `.cursor-plugin/plugin.json`. A folder with one `SKILL.md` and no `skills/`
 is a pack of one scroll.
 
-CYFR gives each of the person's programs that loads packs the packs the
-person has here, which none of them can change. CYFR's own, `cyfr`, is one.
-**You cannot bring another in**: say so plainly when you are asked to, and
-offer to look it over. Never run a pack's own installer (`install.sh`,
+A pack that CYFR holds is an entry, `s:<publisher>.<name>`, and CYFR gives
+each of the person's programs that loads packs those the person uses here,
+which none of them can change. CYFR's own, `s:local.cyfr`, is one.
+`entry.pull` gets one from a registry, and never from GitHub: **you cannot
+bring in a repository**. Say so plainly when you are asked to, and offer to
+look it over. Never run a pack's own installer (`install.sh`,
 `npx skills add`, a marketplace's install command), never tell the person to,
 and never copy its files into a program's folders such as `~/.claude/skills`
 or `~/.codex/skills`: an installer runs what you have not read.
@@ -57,9 +59,10 @@ A private repository, or another forge, may not answer: say so.
 
 ## 3. Check the bounds
 
-A program is given at most 8,192 files and 128 MiB of packs, 2,048 files in
-one pack, each file at most 20,000,000 bytes and each path inside its pack at
-most 255 bytes. Say it when a pack is past them.
+CYFR holds a pack of at most 1,024 files and 16 MiB, each file at most 1 MiB
+and each path inside its pack at most 255 bytes and eight names deep. A
+program is given at most 8,192 files and 128 MiB of all the person uses. Say
+it when a pack is past them.
 
 ## 4. Say what it is
 

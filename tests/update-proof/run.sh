@@ -38,9 +38,9 @@
 #
 # `cyfr up` then starts it and tells its setup link. A person sets the home up
 # by it, and has (person.mjs): their session, a note, a file, a message in a
-# thread, what their Aqua remembers of it, a credential, a run of a reagent and
-# the file that wrote, a reagent of theirs, built, and a program with a kept
-# folder and a file in it. Then `cyfr update`, whose report is followed as a
+# thread, what their Aqua remembers of it, one of their crew, a credential, a run
+# of a reagent and the file that wrote, a reagent of theirs, built, and a program
+# with a kept folder and a file in it. Then `cyfr update`, whose report is followed as a
 # person follows it. What must hold after it:
 #
 #   - every service the new file declares runs, healthy where it has a health
@@ -52,8 +52,9 @@
 #     removed is what was there and is gone; .env has what its person set;
 #   - the person is signed in by the same cookie, and the home answers each of
 #     their things as it did before, whole; a run begun now does what they
-#     allowed for good before it and asks nothing; their reagent is built at
-#     its next version; and the program finds its file in its folder, each
+#     allowed for good before it and asks nothing; the scroll that ships is in
+#     use, and their Aqua is told what the release tells it; their reagent is
+#     built at its next version; and the program finds its file in its folder, each
 #     whose it was;
 #   - the update's snapshot is whole (lib.sh snapshot_whole), with the keys
 #     the home had, which it has still.
@@ -570,7 +571,7 @@ uid="$(jget "$kept" uid)" folder="$(jget "$kept" home)"
 [[ $uid =~ ^[0-9]+$ ]] && [ "$uid" -ne 0 ] || fail "the program runs under no user of its own: $kept"
 why="$(kept_home "$kept" "$folder" "$mark" "$uid")" || fail "before the update, $why"
 had="$(person reads "$PORT")" || exit 1
-ok "the person $WHO set it up and has a note, a file, a thread, a memory of it, a credential, a run, a reagent of their own and a program with $mark in its folder"
+ok "the person $WHO set it up and has a note, a file, a thread, a memory of it, one of their crew, a credential, a run, a reagent of their own and a program with $mark in its folder"
 
 step "cyfr update to $NEW_VERSION, as that person"
 KEYS="$(keyring)"
@@ -591,10 +592,11 @@ has="$(person reads "$PORT")" || exit 1
 why="$(as_before "$had" "$has")" || fail "after the update $why"
 ok "the person is signed in by the cookie from before the update, and has each thing whole as it was"
 person runs "$PORT" "$mark"
+person follows "$PORT"
 person builds "$PORT" 1.0.1
 kept="$(person program "$PORT")" || exit 1
 why="$(kept_home "$kept" "$folder" "$mark" "$uid")" || fail "after the update, $why"
-ok "a run begun now does what they allowed for good before it, unasked, their reagent is built again, and the program finds its file in $folder, both the user $uid's as before"
+ok "a run begun now does what they allowed for good before it, unasked, the scroll that ships is in use, their reagent is built again, and the program finds its file in $folder, both the user $uid's as before"
 
 snapshots="$(find "$WORK/backups" -mindepth 1 -maxdepth 1 -type d)"
 [ "$(grep -c . <<<"$snapshots")" = 1 ] || fail "the update left $(grep -c . <<<"$snapshots") snapshots, not one"

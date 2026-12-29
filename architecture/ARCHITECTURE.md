@@ -28,7 +28,7 @@ Alongside the Rust control plane (`cyfrd` and `cyfr-teller`), the one client (`P
 - **Execution island (`apps/locus/`):** `cyfr-locus` (keeper, build and backend roles, VM manager, brain and browser drivers), `locus-guard` (sole holder of `NET_ADMIN`), and `cyfr-runner` (Wasmtime reagent host with no network access).
 - **Client (`apps/prism/`, `web/prism/`):** Prism is one TypeScript application and canvas renderer (`web/prism/app/`) run by one of two trusted hosts through the `HostBridge` seam: the Tauri 2 native host for macOS, Windows, Linux, iOS, and Android (`apps/prism/`, a Cargo workspace of its own), and the thin static browser host a home serves at its own origin (`web/prism/kernel/`). Both hosts run the same application bundle, and one application realm serves one home ([prism.md](modules/prism.md)).
 - **Server-operations CLI and tunnel (`apps/codex/`):** the headless `cyfr` CLI (`up`, `down`, `update`, `backup`, `restore`, `access`, `link`) and the `cyfr-link` tunnel service. It has no window and holds no device key.
-- **Shared contracts and assets:** the immutable reagent WIT world (`wit/host.wit`, `cyfr:host@1.0.0`), the language-neutral operation catalog and wire vectors (`contracts/`), the shipped seed reagents, soul, and scrolls (`seed/`), and the standalone account pages (`web/account/`).
+- **Shared contracts and assets:** the immutable reagent WIT world (`wit/host.wit`, `cyfr:host@1.0.0`), the language-neutral operation catalog and wire vectors (`contracts/`), the shipped seed entries and what Aqua is told (`seed/`), and the standalone account pages (`web/account/`).
 - **Compact, clear operation surface:** Each crate owns an explicit set of catalog families, kept compact and unambiguous around what users and programs actually do rather than capped by an artificial numeric operation limit ([contracts.md](modules/contracts.md) §4.6).
 
 ## 2. System shape
@@ -195,7 +195,6 @@ Every upward dependency is inverted through an explicit trait port:
 | What kind of own thread a canvas belongs to, and whether it is archived | `canvas::OwnThreads` | `aqua::ports::Threads` | Stateless (uses caller's `AthanorRead`) |
 | Reading one person's file at one revision when bringing a canvas asset | `canvas::Files` | `cyfrd` adapter over `opus::Files::at` | Stateless (uses caller's `AthanorRead`) |
 | Executing a build order on Locus | `compendium::BuildRunner` | `opus::ports::BuildClient` | Locus client |
-| Mounting read-only packs for a program session | `opus::PackSource` | `aqua::ports::Packs` | Stateless (scoped strictly by the passed `AthanorGrant`, never a bare person ID) |
 | Reading committed Aqua messages and turns for Memory capture | `aqua_memory::CaptureSource` | `cyfrd::CaptureBridge` forwarding to `aqua::ports::Capture` | Stateless (uses caller's `WriteTx<'x>` and `CaptureScope<'_, 'x>`, preserving zero Cargo dependency between `aqua` and `aqua-memory`) |
 | Speaking a chat platform protocol | `prima::chat::ChatBridge` | Each crate under `crates/bridges/` | Attach orders via Sanctum |
 | Spawning supervised background tasks | `prima::task::Tasks` | `cyfrd`'s `Scope` | Tokio runtimes |
@@ -213,15 +212,15 @@ Port rules:
 
 - **Ports are required constructor arguments.** Missing a required port fails compilation; there are no setters, globals, runtime registrations, or silent defaults.
 - **Deferred dispatch via `Handlers`.** Because one operation can invoke another by name, `Handlers` wraps the sending half of a bounded mailbox constructed up front. The roster—built last with all handlers and the receiving half—spawns a task per incoming call so nested operations never deadlock on a full queue. Nothing sends before the Gate opens: execution starts after boot, while channel wiring is fixed at construction.
-- **Data-reading ports take a transaction-branded witness, never a bare ID.** `EntryFacts`, `ToolProxy`, `PackSource`, `CaptureSource`, and `OwnThreads` are synchronous, execute inside the caller's transaction, and hold no store handle of their own. Access scope comes solely from Sanctum's witness minted in that same transaction; a bare `PersonId` authorizes nothing:
+- **Data-reading ports take a transaction-branded witness, never a bare ID.** `EntryFacts`, `ToolProxy`, `CaptureSource`, and `OwnThreads` are synchronous, execute inside the caller's transaction, and hold no store handle of their own. Access scope comes solely from Sanctum's witness minted in that same transaction; a bare `PersonId` authorizes nothing:
 
   ```rust
-  pub trait PackSource: Send + Sync {
-      fn packs<'x>(&self, tx: &ReadTx<'x>, grant: &AthanorGrant<'x>) -> Result<Vec<PackMount>, Refusal>;
+  pub trait CaptureSource: Send + Sync {
+      fn message<'x>(&self, tx: &WriteTx<'x>, scope: CaptureScope<'_, 'x>, id: MessageId) -> Result<Option<CapturedMessage>, Refusal>;
   }
   ```
 
-  Sharing the invariant lifetime `'x` ensures that a grant from another transaction fails compilation. `PackMount` identifies files by `BlobRef`; Opus reads the blob bytes after the transaction finishes.
+  Sharing the invariant lifetime `'x` ensures that a grant from another transaction fails compilation.
 - **Async ports are object-safe.** Async trait methods used behind `dyn` return `prima::task::BoxFuture` rather than `async fn`.
 
 ### 4.3 Events

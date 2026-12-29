@@ -21,7 +21,7 @@ use crate::request::Ready;
 use crate::teller::Teller;
 use crate::websocket::Guard;
 use crate::wire::Home;
-use crate::{Config, Stop, process};
+use crate::{Config, Stop, process, transfer};
 
 /// All that was logged in this process, a line after another.
 static LOGGED: Mutex<Vec<u8>> = Mutex::new(Vec::new());
@@ -75,6 +75,7 @@ impl Handed {
 
 fn teller(dir: &Path, upstream: Option<SocketAddr>) -> Result<(Teller, Left), Stop> {
     let folder = Folder::open(dir, rustix::process::geteuid().as_raw())?;
+    transfer::is_over(&folder)?;
     let policy = Policy::load(&folder)?;
     let (leave, left) = leaving::places();
     let mut teller = Teller::new(folder, policy, leave);

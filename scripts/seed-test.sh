@@ -26,6 +26,8 @@ put seed/entries/local/t/plain/1.0.0/app.js 'app();'
 put seed/entries/local/t/built/2.0.0/cyfr-manifest.json '{"tincture":{"entry":"dist/index.html","build":{}}}'
 put seed/entries/local/t/built/2.0.0/dist/index.html '<link href="main.css">'
 put seed/entries/local/t/built/2.0.0/dist/main.css 'a{}'
+put seed/entries/local/s/kit/1.0.0/cyfr-manifest.json '{"name":"kit","publisher":"local","version":"1.0.0","scroll":{}}'
+put seed/entries/local/s/kit/1.0.0/skills/one/SKILL.md One.
 for name in test-reagents build-seed-guest check-seed-canvas; do
   put "scripts/$name.sh" "#!/usr/bin/env bash
 [ ! -e fails-$name ] || { echo \"$name says no\"; exit 1; }"
@@ -105,5 +107,31 @@ seed 1 "$entry/built/2.0.0/dist/more.js" touch "$entry/built/2.0.0/dist/more.js"
 seed 1 "is not in its folder" says "$entry/plain/1.0.0/cyfr-manifest.json" '{"tincture":{"entry":"../1.0.0/index.html"}}'
 seed 1 "not one in dist/" says "$entry/plain/1.0.0/cyfr-manifest.json" '{"tincture":{"build":{}}}'
 seed 1 'there is no tincture' rm -r "$entry"
+scroll=seed/entries/local/s/kit/1.0.0
+seed 0 'scrolls: ok' true
+seed 1 'there is no scroll' rm -r seed/entries/local/s
+seed 1 "$scroll/cyfr-manifest.json does not name the scroll it is beside" says "$scroll/cyfr-manifest.json" '{"name":"kit","publisher":"local","version":"1.0.1","scroll":{}}'
+seed 1 "$scroll/cyfr-manifest.json does not name the scroll it is beside" says "$scroll/cyfr-manifest.json" '{"name":"kit","publisher":"local","version":"1.0.0"}'
+seed 1 "$scroll/skills/one/SKILL.md is no tracked file" git mv "$scroll/skills/one/SKILL.md" "$scroll/skills/one/README.md"
+seed 1 "$scroll/skills/one/SKILL.md is no tracked file" rm "$scroll/skills/one/SKILL.md"
+# deeper FILE: it is tracked in a folder further down, and nowhere else.
+deeper() { mkdir "${1%/*}/deeper" && git mv "$1" "${1%/*}/deeper/"; }
+seed 1 "$scroll/skills/one/SKILL.md is no tracked file" deeper "$scroll/skills/one/SKILL.md"
+# One of two is no reason to pass the other.
+put "$scroll/skills/two/SKILL.md" Two.
+put "$scroll/skills/two/more.md" More.
+git -C "$sound" add -A
+seed 0 'scrolls: ok' true
+seed 1 "$scroll/skills/two/SKILL.md is no tracked file" deeper "$scroll/skills/two/SKILL.md"
+seed 1 'these are tracked and not there' rm "$scroll/skills/two/more.md"
+# hidden: a folder of skills/ is held to it whatever it is called.
+hidden() { mkdir "$scroll/skills/.other" && echo Other. >"$scroll/skills/.other/README.md" && git add -A; }
+seed 1 "$scroll/skills/.other/SKILL.md is no tracked file" hidden
+# One with no skills/ has its own at the top.
+alone() { mv "$scroll/skills/one/SKILL.md" "$scroll/SKILL.md" && rm -r "$scroll/skills" && git add -A; }
+seed 0 'scrolls: ok' alone
+none() { alone && git rm -q --cached "$scroll/SKILL.md"; }
+seed 1 "$scroll/SKILL.md is no tracked file" none
+seed 1 "$scroll/skills/one/more.md" touch "$scroll/skills/one/more.md"
 [ "$failed" = 0 ] || exit 1
 echo 'every case held'

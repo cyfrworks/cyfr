@@ -119,7 +119,7 @@ Prism is one page at CYFR's address. The strip on its left holds your threads, a
 
 **Pages**
 
-- **Entries** holds your reagents. You look one up, read its functions, run one, choose the version that runs, get one from a registry, or write and build your own.
+- **Entries** holds your reagents, tinctures and scrolls. You look one up, choose the version you use or switch it off, get one from a registry, or write and build your own. A reagent's functions are read and run there too.
 - **Automation** shows every run and what it returned. Below it are schedules, feeds, webhooks and programs.
 - **Files** holds your files. You can offer a copy to someone you share a thread with.
 - **Settings** holds how Prism looks, credentials, shares, paired chats, devices, your Aqua with its crew, memory and notes, tool servers, registries and usage. An administrator also has **People** and the limits of this CYFR.
@@ -147,7 +147,7 @@ A program that Aqua thinks with also has its own tools. CYFR's cards do not cove
 
 ### Reagents
 
-A CYFR ships five: `r:local.http` reads the web, `r:local.files` works with your files, `r:local.github-actions` says how a build on GitHub stands, and `r:local.openai` and `r:local.openrouter` ask models. Aqua can build you others: ask for one in a thread. [reagent-guide.md](reagent-guide.md) is the full guide.
+A CYFR ships five: `r:local.http` reads the web, `r:local.files` works with your files, `r:local.github-actions` says how a build on GitHub stands, and `r:local.openai` and `r:local.openrouter` ask models. Aqua can build you others: ask for one in a thread. [The reagent guide](seed/entries/local/s/cyfr/1.0.0/skills/builder/references/reagent-guide.md) is the full guide.
 
 ### Tool servers
 
@@ -351,14 +351,14 @@ The commands, on the same machine as root:
 | `apps/prism/` | Prism's native client, in Rust. No release ships it |
 | `web/prism/`, `web/account/` | Prism in the browser, and the account pages |
 | `contracts/`, `wit/` | What the parts say to each other, written once, and what CYFR offers a reagent |
-| `seed/` | What ships with CYFR: reagents, and what Aqua is told |
+| `seed/` | What ships with CYFR: reagents, tinctures, a scroll, and what Aqua is told |
 | `enterprise/` | The hosting daemon. Fair Source |
 | `scripts/`, `tests/` | The checks, the release, and the proofs on real containers |
 | `architecture/` | How CYFR is built, and why |
 
 | Document | For |
 |---|---|
-| [reagent-guide.md](reagent-guide.md) | Building a reagent |
+| [The reagent guide](seed/entries/local/s/cyfr/1.0.0/skills/builder/references/reagent-guide.md) | Building a reagent |
 | [architecture/README.md](architecture/README.md) | The design: what each part owns, how the parts talk, and what is not built yet |
 | [architecture/SECURITY.md](architecture/SECURITY.md) | What CYFR protects, how, and what it does not |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Working on CYFR: building it, checking it, sending a change |

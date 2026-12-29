@@ -1,32 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! A person's crew: the soul, the rules, each member, and the files of
-//! their scrolls and packs. Every edit is a revision of its own, and none is
-//! changed after: a turn that began with one goes on with it.
+//! A person's crew: the soul, the rules and each member. Every edit is a
+//! revision of its own, and none is changed after: a turn that began with one
+//! goes on with it.
 
-use std::collections::BTreeMap;
-
-use arca::{AthanorTx, BlobRef, Charge, HolderId, ScopedRead, ScopedTx, StagedBlob, Value};
+use arca::{AthanorTx, ScopedRead, ScopedTx, Value};
 use prima::digest::Digest;
 use prima::{Class, EntryRef, Reason, Refusal};
 
 use crate::ops::crew::{Brain, Member, Model};
 use crate::ops::{CrewSetAnswer, CrewSetArgs};
+use crate::seed::Shipped;
 use crate::tables::{
-    ADD_CREW, ADD_REVISION, CREW, CREW_AT, CREW_ONE, CrewRow, DROP_CREW, LAST_REVISION, Pinned,
-    RevisionRow, SET_CREW, integer, json, maybe,
+    ADD_CREW, ADD_REVISION, CREW, CREW_AT, CREW_ONE, CrewRow, LAST_REVISION, Pinned, RevisionRow,
+    SET_CREW, integer, json, maybe,
 };
 
 /// The name of a person's Aqua itself among their crew.
 pub const SOUL: &str = "aqua";
 /// The name of what every one of the crew is told besides.
 pub const RULES: &str = "rules";
-/// What every file of a scroll or a pack is kept under, before its path.
-const FILES: &str = "files/";
-/// The folder of a pack its scrolls are in, each in one of its own.
-const SCROLLS: &str = "skills/";
-
 const REAGENT: &str = "r:local.openai:2.0.3";
 const MODEL: &str = "gpt-5.2";
 
@@ -37,7 +31,7 @@ const AS_SHIPPED: &str = "You are Aqua, the assistant of one person. You answer 
 
 /// What a person's Aqua may use before they said otherwise: every operation
 /// that what ships tells it of.
-const OF_THE_SOUL: [&str; 34] = [
+const OF_THE_SOUL: [&str; 35] = [
     "run.start",
     "run.list",
     "run.get",
@@ -46,6 +40,7 @@ const OF_THE_SOUL: [&str; 34] = [
     "entry.inspect",
     "entry.pull",
     "entry.activate",
+    "entry.deactivate",
     "entry.fork",
     "source.write",
     "build.toolchains",
@@ -135,13 +130,6 @@ const UNREADABLE: Refusal = Refusal::new(
     Reason::new("crew_unreadable"),
     "Something went wrong.",
 );
-/// A row was to take bytes that nobody had staged for it.
-pub(crate) const NOT_STAGED: Refusal = Refusal::new(
-    Class::Conflict,
-    Reason::new("aqua_seed_not_staged"),
-    "What is to be stored is not there yet.",
-);
-
 fn default_brain() -> Brain {
     Brain::Model(Model {
         model: MODEL.to_owned(),
@@ -159,39 +147,17 @@ pub struct Crewed {
     pub brain: Brain,
 }
 
-/// What a release brings to an athanor: the soul, the rules and the files
-/// of its scrolls.
-pub struct Seeding {
-    pub soul: String,
-    pub rules: String,
-    /// The digest of every file it ships, by its path.
-    pub ships: BTreeMap<String, Digest>,
-    /// Those the athanor lacks (`Crew::lacks`), each staged before the
-    /// transaction that writes it.
-    pub files: Vec<SeedFile>,
-}
-
-pub struct SeedFile {
-    /// Where a session finds it: its pack, then its path within.
-    pub path: String,
-    pub staged: StagedBlob,
-    pub charge: Charge,
-}
-
 /// What a revision is, for writing one.
-enum Content<'a> {
-    Text {
-        text: &'a str,
-        tools: Option<&'a [String]>,
-        brain: Option<&'a Brain>,
-    },
-    File(StagedBlob, Charge),
+struct Content<'a> {
+    text: &'a str,
+    tools: Option<&'a [String]>,
+    brain: Option<&'a Brain>,
 }
 
 impl<'a> Content<'a> {
     /// The soul or the rules, of which a release says nothing but the text.
     const fn told(text: &'a str) -> Self {
-        Self::Text {
+        Self {
             text,
             tools: None,
             brain: None,
@@ -200,14 +166,10 @@ impl<'a> Content<'a> {
 
     /// Of all of it: two revisions that are the same have the same.
     fn digest(&self) -> Result<Digest, Refusal> {
-        Ok(match self {
-            Self::Text { text, tools, brain } => {
-                let brain = brain.map(serde_json::to_value).transpose();
-                let all = serde_json::json!([text, tools, brain.map_err(|_| UNREADABLE)?]);
-                Digest::of(all.to_string().as_bytes())
-            }
-            Self::File(staged, _) => staged.blob().digest,
-        })
+        let brain = self.brain.map(serde_json::to_value).transpose();
+        let brain = brain.map_err(|_| UNREADABLE)?;
+        let all = serde_json::json!([self.text, self.tools, brain]);
+        Ok(Digest::of(all.to_string().as_bytes()))
     }
 }
 
@@ -238,7 +200,7 @@ fn crewed(
 ) -> Result<Crewed, Refusal> {
     let soul = soul.map_or_else(|| Ok(unwritten()), |row| member(&row))?;
     let mut text = soul.text.clone();
-    let rules = rules.and_then(|row| row.text);
+    let rules = rules.map(|row| row.text);
     for more in rules.iter().filter(|it| !it.trim().is_empty()) {
         text.push_str("\n\n");
         text.push_str(more);
@@ -260,10 +222,6 @@ fn crewed(
         tools: answers.tools,
         brain: answers.brain,
     })
-}
-
-fn of_kind(rows: &impl ScopedRead, kind: &str, most: u64) -> Result<Vec<CrewRow>, Refusal> {
-    after(rows, kind, "", most)
 }
 
 /// Those of `kind` whose name is after `name`, by name.
@@ -302,7 +260,7 @@ fn member(row: &CrewRow) -> Result<Member, Refusal> {
         retired: row.retired,
         revision: row.revision,
         shipped: is_as_shipped(row),
-        text: row.text.clone().unwrap_or_default(),
+        text: row.text.clone(),
         tools: said_tools(row)?.unwrap_or_else(|| unsaid_tools(&row.name)),
     })
 }
@@ -339,7 +297,7 @@ fn unwritten() -> Member {
 fn revise(
     rows: &AthanorTx<'_, '_>,
     (name, kind): (&str, &str),
-    content: Content<'_>,
+    content: &Content<'_>,
     stands: Option<&CrewRow>,
     set: Set<'_>,
 ) -> Result<u64, Refusal> {
@@ -379,51 +337,18 @@ fn revise(
         ];
         rows.run(ADD_CREW, row)?;
     }
-    let (tools, brain, file) = match &content {
-        Content::Text { tools, brain, .. } => (
-            tools.map(json).transpose()?,
-            brain.map(json).transpose()?,
-            None,
-        ),
-        Content::File(staged, _) => {
-            let held_by = HolderId(format!("aqua.crew:{name}:{revision}"));
-            let blob = staged.blob();
-            (
-                None,
-                None,
-                Some((blob.digest.to_string(), held_by, blob.size)),
-            )
-        }
-    };
-    let text = match &content {
-        Content::Text { text, .. } => Some(*text),
-        Content::File(..) => None,
-    };
+    let tools = content.tools.map(json).transpose()?;
+    let brain = content.brain.map(json).transpose()?;
     let row = [
         ("name", Value::Text(name)),
         ("revision", integer(revision)),
-        ("text", maybe(text)),
+        ("text", Value::Text(content.text)),
         ("tools", maybe(tools.as_deref())),
         ("brain", maybe(brain.as_deref())),
-        (
-            "digest",
-            maybe(file.as_ref().map(|(digest, ..)| digest.as_str())),
-        ),
-        (
-            "holder",
-            maybe(file.as_ref().map(|(_, held_by, _)| held_by.0.as_str())),
-        ),
-        (
-            "size",
-            file.as_ref().map_or(Value::Null, |it| integer(it.2)),
-        ),
         ("content", Value::Text(&digest)),
         ("at", integer(at.0)),
     ];
     rows.run(ADD_REVISION, row)?;
-    if let (Content::File(staged, charge), Some((_, held_by, _))) = (content, file) {
-        rows.publish_blob(staged, held_by, charge)?;
-    }
     Ok(revision)
 }
 
@@ -524,7 +449,7 @@ impl Crew {
         if args.seen.is_some_and(|seen| seen != at) {
             return Ok(CrewSetAnswer::Changed { revision: at });
         }
-        if before.is_none() && of_kind(rows, "member", MOST)?.len() as u64 >= MOST {
+        if before.is_none() && after(rows, "member", "", MOST)?.len() as u64 >= MOST {
             return Err(TOO_MANY);
         }
         let retired = args
@@ -547,7 +472,7 @@ impl Crew {
         {
             return Err(BAD_BRAIN);
         }
-        let content = Content::Text {
+        let content = Content {
             text: &text,
             tools: tools.as_deref(),
             brain: brain.as_ref(),
@@ -558,267 +483,55 @@ impl Crew {
             shipped: stands.as_ref().and_then(|row| row.shipped.as_deref()),
             offered: false,
         };
-        revise(rows, (name, kind), content, stands.as_ref(), set)?;
+        revise(rows, (name, kind), &content, stands.as_ref(), set)?;
         let now = one(rows, name)?.ok_or(UNREADABLE)?;
         Ok(CrewSetAnswer::Set {
             member: member(&now)?,
         })
     }
 
-    /// Brings what a release ships to this athanor. What nobody changed
-    /// follows the release, and is retired once a release ships it no more,
-    /// until one does again. What its person changed is kept, and the new one
-    /// is offered beside it. What this release brought before is left alone.
-    pub fn seed(rows: &AthanorTx<'_, '_>, seeding: Seeding) -> Result<(), Refusal> {
-        let Seeding {
-            soul,
-            rules,
-            ships,
-            files,
-        } = seeding;
-        let shipped = shipping(&soul, &rules, &ships)?;
-        let told = [(SOUL, &soul), (RULES, &rules)];
-        let told = told.map(|(name, text)| (name.to_owned(), Content::told(text)));
-        let mut brought = BTreeMap::from(told);
-        for file in files {
-            let name = format!("{FILES}{}", file.path);
-            brought.insert(name, Content::File(file.staged, file.charge));
-        }
-        let stands = held(rows)?;
-        for (name, change) in changed(&stands, &shipped) {
-            match change {
-                Change::Brings { stands, shipped } => {
-                    let content = brought.remove(name).ok_or(NOT_STAGED)?;
-                    let set = Set {
-                        // Another release brings back what one had dropped.
-                        retired: stands.is_some_and(|row| row.retired && !row.dropped),
-                        shipped: Some(shipped),
-                        offered: stands.is_some_and(|row| !is_as_shipped(row)),
-                    };
-                    // An older revision keeps its bytes, as every one does.
-                    revise(rows, (name, kind_of(name)), content, stands, set)?;
-                }
-                Change::Restores => dropped(rows, name, false)?,
-                Change::Drops => dropped(rows, name, true)?,
+    /// Brings the soul and the rules a release ships to this athanor. What
+    /// nobody changed follows the release. What its person changed is kept, and
+    /// the new one is offered beside it. What this release brought before is
+    /// left alone, whatever became of it since.
+    pub fn seed(rows: &AthanorTx<'_, '_>, shipped: &Shipped) -> Result<(), Refusal> {
+        for (name, kind, text) in [
+            (SOUL, "soul", shipped.soul()),
+            (RULES, "rules", shipped.rules()),
+        ] {
+            let content = Content::told(text);
+            let (stands, digest) = (one(rows, name)?, content.digest()?.to_string());
+            let brought = stands.as_ref().and_then(|row| row.shipped.as_ref());
+            if brought == Some(&digest) {
+                continue;
             }
+            let set = Set {
+                retired: false,
+                shipped: Some(&digest),
+                offered: stands.as_ref().is_some_and(|row| !is_as_shipped(row)),
+            };
+            revise(rows, (name, kind), &content, stands.as_ref(), set)?;
         }
         Ok(())
     }
-
-    /// The files of a release whose bytes `Crew::seed` takes from what is
-    /// staged, by their paths. What stands as it was shipped, and what is
-    /// retired or comes back as it was, needs none. None is where it would
-    /// write nothing at all: the athanor has all of this, and nothing an
-    /// earlier release brought is still to be retired.
-    pub fn lacks(
-        rows: &impl ScopedRead,
-        soul: &str,
-        rules: &str,
-        files: &BTreeMap<String, Digest>,
-    ) -> Result<Option<Vec<String>>, Refusal> {
-        let (stands, shipped) = (held(rows)?, shipping(soul, rules, files)?);
-        let changes = changed(&stands, &shipped);
-        if changes.is_empty() {
-            return Ok(None);
-        }
-        let brings = changes.iter().filter_map(|(name, change)| match change {
-            Change::Brings { .. } => name.strip_prefix(FILES).map(str::to_owned),
-            Change::Restores | Change::Drops => None,
-        });
-        Ok(Some(brings.collect()))
-    }
-
-    /// Every file of the person's scrolls and packs, by its path.
-    pub fn files(rows: &impl ScopedRead) -> Result<Vec<(String, BlobRef)>, Refusal> {
-        let mut files = Vec::new();
-        for row in of_kind(rows, "file", u64::from(u32::MAX))? {
-            let path = row.name.strip_prefix(FILES).ok_or(UNREADABLE)?.to_owned();
-            let (Some(digest), Some(size)) = (&row.digest, row.size) else {
-                return Err(UNREADABLE);
-            };
-            let blob = BlobRef {
-                scope: rows.scope(),
-                digest: Digest::parse(digest).map_err(|_| UNREADABLE)?,
-                size,
-            };
-            if !row.retired {
-                files.push((path, blob));
-            }
-        }
-        Ok(files)
-    }
 }
 
-/// What a person does to the rules and to the files of their packs, which no
-/// operation does yet.
+/// What a person does to the rules, which no operation does yet.
 #[cfg(feature = "testkit")]
 impl Crew {
     pub(crate) fn changes_rules(rows: &AthanorTx<'_, '_>, text: &str) -> Result<u64, Refusal> {
-        changes(rows, RULES, Content::told(text), false)
-    }
-
-    /// Whether it is retired by it as well, as `Crew::set` retires a member.
-    pub(crate) fn changes_file(
-        rows: &AthanorTx<'_, '_>,
-        file: SeedFile,
-        retired: bool,
-    ) -> Result<u64, Refusal> {
-        let name = format!("{FILES}{}", file.path);
-        let content = Content::File(file.staged, file.charge);
-        changes(rows, &name, content, retired)
-    }
-
-    /// Of the soul, the rules and each file there ever was, how many revisions
-    /// were written and whether it is retired.
-    pub(crate) fn written(
-        rows: &impl ScopedRead,
-    ) -> Result<BTreeMap<String, (u64, bool)>, Refusal> {
-        let mut written = BTreeMap::new();
-        for (name, row) in held(rows)? {
-            let last: Option<RevisionRow> =
-                rows.one(LAST_REVISION, [("name", Value::Text(&name))])?;
-            let RevisionRow(last) = last.ok_or(UNREADABLE)?;
-            written.insert(name, (last, row.retired));
-        }
-        Ok(written)
-    }
-}
-
-#[cfg(feature = "testkit")]
-fn changes(
-    rows: &AthanorTx<'_, '_>,
-    name: &str,
-    content: Content<'_>,
-    retired: bool,
-) -> Result<u64, Refusal> {
-    let stands = one(rows, name)?;
-    let set = Set {
-        retired,
-        shipped: stands.as_ref().and_then(|row| row.shipped.as_deref()),
-        offered: false,
-    };
-    revise(rows, (name, kind_of(name)), content, stands.as_ref(), set)
-}
-
-/// What a seeding goes by in an athanor: the soul, the rules and every file
-/// there ever was, by their names.
-fn held(rows: &impl ScopedRead) -> Result<BTreeMap<String, CrewRow>, Refusal> {
-    let mut found = of_kind(rows, "file", u64::from(u32::MAX))?;
-    for name in [SOUL, RULES] {
-        found.extend(one(rows, name)?);
-    }
-    let named = found.into_iter().map(|row| (row.name.clone(), row));
-    Ok(named.collect())
-}
-
-/// The digest of each thing a release ships, by the name it goes by in an
-/// athanor.
-fn shipping(
-    soul: &str,
-    rules: &str,
-    files: &BTreeMap<String, Digest>,
-) -> Result<BTreeMap<String, String>, Refusal> {
-    let mut shipped = BTreeMap::new();
-    for (name, text) in [(SOUL, soul), (RULES, rules)] {
-        shipped.insert(name.to_owned(), Content::told(text).digest()?.to_string());
-    }
-    let files = files.iter();
-    shipped.extend(files.map(|(path, digest)| (format!("{FILES}{path}"), digest.to_string())));
-    Ok(shipped)
-}
-
-fn kind_of(name: &str) -> &'static str {
-    match name {
-        SOUL => "soul",
-        RULES => "rules",
-        _ => "file",
+        let stands = one(rows, RULES)?;
+        let set = Set {
+            retired: false,
+            shipped: stands.as_ref().and_then(|row| row.shipped.as_deref()),
+            offered: false,
+        };
+        let content = Content::told(text);
+        revise(rows, (RULES, "rules"), &content, stands.as_ref(), set)
     }
 }
 
 /// Whether nobody changed it since a release brought it.
 fn is_as_shipped(row: &CrewRow) -> bool {
     row.shipped.as_deref() == Some(&row.content)
-}
-
-/// What a seeding does to one thing of an athanor's.
-enum Change<'a> {
-    /// It is another than was `shipped` before, or the first: it takes the
-    /// place of what `stands`, or is offered beside what its person changed.
-    Brings {
-        stands: Option<&'a CrewRow>,
-        shipped: &'a str,
-    },
-    /// It is the very one that a release dropped, and is back as it was.
-    Restores,
-    /// The release ships it no more, and it is retired.
-    Drops,
-}
-
-/// Everything there is to change where these `stand` once a release ships
-/// what is `shipped`, each by its name and with the digest of its content.
-/// Once `Crew::seed` has done it, there is nothing more.
-fn changed<'a>(
-    stand: &'a BTreeMap<String, CrewRow>,
-    shipped: &'a BTreeMap<String, String>,
-) -> Vec<(&'a str, Change<'a>)> {
-    let mut changes = Vec::new();
-    for (name, shipped) in shipped {
-        let stands = stand.get(name);
-        let change = if stands.and_then(|row| row.shipped.as_ref()) != Some(shipped) {
-            Change::Brings { stands, shipped }
-        } else if stands.is_some_and(|row| row.dropped) {
-            Change::Restores
-        } else {
-            // It was brought before, whatever became of it since.
-            continue;
-        };
-        changes.push((name.as_str(), change));
-    }
-    for (name, row) in stand {
-        let Some(path) = name.strip_prefix(FILES) else {
-            continue;
-        };
-        if row.retired || shipped.contains_key(name) {
-            continue;
-        }
-        // While the release ships anything of its folder, each file goes by
-        // itself. A folder that goes does so whole, or not at all: not where
-        // its person changed or added anything in it.
-        let folder = format!("{FILES}{}", folder(path));
-        let goes = if shipped.keys().any(|it| it.starts_with(&folder)) {
-            is_as_shipped(row)
-        } else {
-            let mut within = stand.iter().filter(|(it, _)| it.starts_with(&folder));
-            within.all(|(_, row)| is_as_shipped(row))
-        };
-        if goes {
-            changes.push((name, Change::Drops));
-        }
-    }
-    changes
-}
-
-/// The folder what is at `path` comes and goes with: that of its scroll,
-/// `<pack>/skills/<scroll>/`, or that of its pack if it is of none.
-fn folder(path: &str) -> &str {
-    let mut parts = path.split_inclusive('/');
-    let pack = parts.next().unwrap_or_default();
-    let within = (parts.next(), parts.next());
-    let scroll = match within {
-        (Some(SCROLLS), Some(scroll)) if scroll.ends_with('/') => SCROLLS.len() + scroll.len(),
-        _ => 0,
-    };
-    &path[..pack.len() + scroll]
-}
-
-/// Retires `name` for a release that ships it no more, or takes that back
-/// for one that does. It is at the revision it was.
-fn dropped(rows: &AthanorTx<'_, '_>, name: &str, dropped: bool) -> Result<(), Refusal> {
-    let row = [
-        ("name", Value::Text(name)),
-        ("dropped", integer(dropped.into())),
-        ("at", integer(rows.now().0)),
-    ];
-    rows.run(DROP_CREW, row)?;
-    Ok(())
 }

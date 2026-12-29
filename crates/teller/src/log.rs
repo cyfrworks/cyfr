@@ -15,6 +15,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::request;
+use crate::transfer::Why;
 
 /// What came of a job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,9 +137,16 @@ pub(crate) fn broke(why: WireRefusal) {
     line(&json!({ "job": null, "outcome": why.name() }));
 }
 
-/// A connection of a user who is not the home's.
-pub(crate) fn stranger(uid: Option<u32>) {
-    line(&json!({ "job": null, "outcome": "not_the_home", "uid": uid }));
+/// A connection of a user who is not the one there is for it: `not_the_home`,
+/// or `not_the_teller`, of whom no more is said.
+pub(crate) fn stranger(outcome: &str, uid: Option<u32>) {
+    line(&json!({ "job": null, "outcome": outcome, "uid": uid }));
+}
+
+/// Its files, sealed for another machine or not.
+pub(crate) fn exported(why: Option<&Why>) {
+    let outcome = why.map_or("done", |why| why.0);
+    line(&json!({ "job": "export", "outcome": outcome }));
 }
 
 /// A file of the teller's own that cannot be used.

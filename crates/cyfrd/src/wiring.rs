@@ -211,12 +211,10 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
         quota.clone(),
         shipped,
     ));
-    let packs = Arc::new(aqua::ports::Packs);
     let opus = Arc::new(Opus::new(
         sanctum.clone(),
         compendium.clone(),
         locus,
-        packs,
         prepared.egress,
         prepared.outward,
         quota.clone(),

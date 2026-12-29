@@ -1,48 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! A new secret as a browser seals it: HPKE's base mode (RFC 9180) under
-//! one suite, DHKEM(P-256, HKDF-SHA256), HKDF-SHA256 and AES-256-GCM, which
-//! every browser's WebCrypto can speak.
+//! A new secret as a browser seals it, by HPKE (`hybrid.rs`): its suite is
+//! one that every browser's WebCrypto can speak.
 //!
 //! What is sealed is a credential's document (`document.rs`).
 
-use hpke::aead::AesGcm256;
-use hpke::kdf::HkdfSha256;
-use hpke::kem::DhP256HkdfSha256;
-use hpke::{Deserializable as _, Kem, OpModeR, single_shot_open};
 use prima::teller::{Binding, Sealed};
 use prima::{Secret, b64};
 
-use crate::keyring::{IntakePrivate, Keyring};
-
-/// What the intake key's name follows in HPKE's `info`.
-const INFO: &str = "cyfr-teller/v1/intake";
+use crate::hybrid::{self, Use};
+use crate::keyring::Keyring;
 
 /// A secret that was sealed to another key or for other facts, or bytes
 /// that are none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Unopened;
-
-fn unseal(
-    private: &IntakePrivate,
-    info: &[u8],
-    enc: &[u8],
-    ciphertext: &[u8],
-    aad: &[u8],
-) -> Result<Secret<Vec<u8>>, Unopened> {
-    let enc = <DhP256HkdfSha256 as Kem>::EncappedKey::from_bytes(enc).map_err(|_| Unopened)?;
-    single_shot_open::<AesGcm256, HkdfSha256, DhP256HkdfSha256>(
-        &OpModeR::Base,
-        private,
-        &enc,
-        info,
-        ciphertext,
-        aad,
-    )
-    .map(Secret::new)
-    .map_err(|_| Unopened)
-}
 
 /// What `sealed` holds, if it was sealed for `binding` to a key that still
 /// opens at `now`.
@@ -54,64 +27,21 @@ pub(crate) fn open(
 ) -> Result<Secret<Vec<u8>>, Unopened> {
     let intake = keyring.intake_of(&sealed.kid, now).ok_or(Unopened)?;
     let aad = binding.canonical().map_err(|_| Unopened)?;
-    unseal(
-        &intake.private,
-        [INFO, &intake.kid].concat().as_bytes(),
-        &b64::decode_url(&sealed.enc).ok_or(Unopened)?,
-        &b64::decode_url(&sealed.ciphertext).ok_or(Unopened)?,
-        aad.as_bytes(),
-    )
+    let enc = b64::decode_url(&sealed.enc).ok_or(Unopened)?;
+    let ciphertext = b64::decode_url(&sealed.ciphertext).ok_or(Unopened)?;
+    let info = Use::Intake.info(&intake.kid);
+    let sealed = (&enc[..], &ciphertext[..]);
+    hybrid::open(&intake.private, &info, aad.as_bytes(), sealed).ok_or(Unopened)
 }
 
 #[cfg(test)]
 mod tests {
-    use hpke::aead::Aead as _;
-    use hpke::kdf::Kdf as _;
-    use hpke::{Serializable as _, single_shot_seal_with_rng};
-
     use super::*;
     use crate::document::Document;
+    use crate::hybrid::draws;
+    use crate::hybrid::tests::{Drawn, pair, suite};
     use crate::keyring;
-    use crate::testing::{Draws, Scratch, binding, seal_as_a_browser};
-
-    /// The one pair of keys a sender of the vectors drew.
-    struct Drawn(Vec<u8>);
-
-    impl hpke::rand_core::TryRng for Drawn {
-        type Error = std::convert::Infallible;
-
-        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
-            panic!("a sender draws the input of its key alone")
-        }
-
-        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
-            panic!("a sender draws the input of its key alone")
-        }
-
-        fn try_fill_bytes(&mut self, bytes: &mut [u8]) -> Result<(), Self::Error> {
-            bytes.copy_from_slice(&std::mem::take(&mut self.0));
-            Ok(())
-        }
-    }
-
-    impl hpke::rand_core::TryCryptoRng for Drawn {}
-
-    /// The suite's own case in the vectors RFC 9180 was published with.
-    #[test]
-    fn rfc_9180() {
-        let vectors = prima::testkit::own_vectors("teller_intake");
-        let case = vectors.section("rfc_9180");
-        let hex = |name: &str| prima::testkit::unhex(&case[name]);
-        let (private, public) = DhP256HkdfSha256::derive_keypair(&hex("ikm_r"));
-        assert_eq!(private.to_bytes().to_vec(), hex("private_key_r"));
-        assert_eq!(public.to_bytes().to_vec(), hex("public_key_r"));
-        let open =
-            |info: &[u8], aad: &[u8]| unseal(&private, info, &hex("enc"), &hex("ciphertext"), aad);
-        let opened = open(&hex("info"), &hex("aad")).unwrap();
-        assert!(*opened.expose_secret() == hex("plaintext"));
-        assert!(open(&hex("info"), b"Count-1").is_err());
-        assert!(open(b"Ode", &hex("aad")).is_err());
-    }
+    use crate::testing::{Scratch, binding, seal_as_a_browser};
 
     /// One secret of each kind, as another implementation sealed it: each
     /// opens, is one of its kind, and is sealed to the same bytes here from
@@ -124,20 +54,11 @@ mod tests {
             &["suite", "rfc_9180", "keyring", "intake", "cases", "refused"],
             &[],
         );
-        assert_eq!(
-            *vectors.section("suite"),
-            serde_json::json!({
-                "kem": DhP256HkdfSha256::KEM_ID,
-                "kdf": HkdfSha256::KDF_ID,
-                "aead": AesGcm256::AEAD_ID,
-                "info": INFO,
-            })
-        );
+        assert_eq!(*vectors.section("suite"), suite(Use::Intake));
         let keyring = crate::testing::vectors_keyring();
         let intake = serde_json::to_value(keyring.intake().public()).unwrap();
         assert_eq!(intake, *vectors.section("intake"));
         let public = b64::decode_url(text(&intake["public_key"])).unwrap();
-        let public = <DhP256HkdfSha256 as Kem>::PublicKey::from_bytes(&public).unwrap();
         for case in vectors.cases("cases") {
             let binding: Binding = serde_json::from_value(case["binding"].clone()).unwrap();
             assert_eq!(binding.canonical().unwrap(), case["aad"], "{}", case["why"]);
@@ -150,21 +71,13 @@ mod tests {
 
             let ephemeral = &case["ephemeral"];
             let ikm = b64::decode_url(text(&ephemeral["ikm"])).unwrap();
-            let (private, _) = DhP256HkdfSha256::derive_keypair(&ikm);
-            let private = b64::encode_url(&private.to_bytes());
+            let private = b64::encode_url(&hpke::Serializable::to_bytes(&pair(&ikm).0));
             assert_eq!(private, text(&ephemeral["private_key"]));
-            let (enc, ciphertext) =
-                single_shot_seal_with_rng::<AesGcm256, HkdfSha256, DhP256HkdfSha256>(
-                    &hpke::OpModeS::Base,
-                    &public,
-                    [INFO, &sealed.kid].concat().as_bytes(),
-                    document,
-                    text(&case["aad"]).as_bytes(),
-                    &mut Drawn(ikm),
-                )
-                .unwrap();
-            assert_eq!(b64::encode_url(&enc.to_bytes()), sealed.enc);
-            assert_eq!(b64::encode_url(&ciphertext), sealed.ciphertext);
+            let info = Use::Intake.info(&sealed.kid);
+            let aad = text(&case["aad"]).as_bytes();
+            let made = hybrid::seal(&mut Drawn(ikm), &public, &info, aad, document).unwrap();
+            assert_eq!(b64::encode_url(&made.0), sealed.enc);
+            assert_eq!(b64::encode_url(&made.1), sealed.ciphertext);
         }
         for case in vectors.cases("refused") {
             let binding: Binding = serde_json::from_value(case["binding"].clone()).unwrap();
@@ -213,21 +126,18 @@ mod tests {
         let keyring = Keyring::load(&Scratch::new().folder(), true).unwrap();
         let intake = keyring.intake();
         let public = b64::decode_url(&intake.public().public_key).unwrap();
-        let (enc, ciphertext) =
-            single_shot_seal_with_rng::<AesGcm256, HkdfSha256, DhP256HkdfSha256>(
-                &hpke::OpModeS::Base,
-                &<DhP256HkdfSha256 as Kem>::PublicKey::from_bytes(&public).unwrap(),
-                INFO.as_bytes(),
-                b"{\"value\":\"sk-1\"}",
-                binding().canonical().unwrap().as_bytes(),
-                &mut Draws,
-            )
-            .unwrap();
-        let sealed = Sealed {
-            kid: intake.kid.clone(),
-            enc: b64::encode_url(&enc.to_bytes()),
-            ciphertext: b64::encode_url(&ciphertext),
-        };
-        assert!(open(&keyring, keyring::now(), &binding(), &sealed).is_err());
+        let aad = binding().canonical().unwrap();
+        for (name, opens) in [("", false), (&*intake.kid, true)] {
+            let info = Use::Intake.info(name);
+            let secret = b"{\"value\":\"sk-1\"}";
+            let made = hybrid::seal(&mut draws(), &public, &info, aad.as_bytes(), secret).unwrap();
+            let sealed = Sealed {
+                kid: intake.kid.clone(),
+                enc: b64::encode_url(&made.0),
+                ciphertext: b64::encode_url(&made.1),
+            };
+            let opened = open(&keyring, keyring::now(), &binding(), &sealed);
+            assert_eq!(opened.is_ok(), opens, "{name:?}");
+        }
     }
 }

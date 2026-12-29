@@ -14,6 +14,7 @@ use compendium::ports::Facts;
 use compendium::testkit::{FakeBuilds, seed_folder};
 use compendium::{Compendium, SHIPPED, Shipped};
 use prima::digest::Digest;
+use prima::entry::EntryKind;
 use prima::task::Exit;
 use prima::teller::Placement;
 use prima::{AthanorId, Class, Ingress, Refusal};
@@ -67,10 +68,10 @@ fn in_the_folder() -> Vec<String> {
 }
 
 #[tokio::test]
-async fn every_entry_the_release_ships_is_read_whole_and_runs_in_a_new_athanor() {
-    let reagents = in_the_folder().into_iter();
-    let reagents: Vec<_> = reagents.filter(|it| it.starts_with("r:")).collect();
-    assert_eq!(reagents, SHIPPED);
+async fn every_entry_the_release_ships_is_read_whole_and_used_in_a_new_athanor() {
+    let shipped = in_the_folder().into_iter();
+    let shipped: Vec<_> = shipped.filter(|it| !it.starts_with("t:")).collect();
+    assert_eq!(shipped, SHIPPED);
     let shipped = Shipped::all(&seed_folder()).unwrap();
     let athanor = athanor(15);
     let home = Home::new();
@@ -84,15 +85,25 @@ async fn every_entry_the_release_ships_is_read_whole_and_runs_in_a_new_athanor()
             let view = entries.inspect(rows, &unversioned)?;
             assert_eq!(view.entry, named);
             assert_eq!(view.manifest, one.manifest());
-            let runnable = entries.runnable(rows, &unversioned)?;
-            assert_eq!(runnable.entry, named);
-            assert_eq!(runnable.artifact.digest, one.artifact());
+            if named.kind == EntryKind::Reagent {
+                let runnable = entries.runnable(rows, &unversioned)?;
+                assert_eq!(runnable.entry, named);
+                assert_eq!(runnable.artifact.digest, one.artifact());
+            }
             // The Gate is told the same of it.
             assert_eq!(Facts.manifest(rows, &unversioned)?, Some(one.manifest()));
             Ok(())
         });
         read.await.unwrap();
     }
+    // Its programs find the scroll by its name.
+    let used = home.sanctum.store().read(move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor);
+        compendium::ports::Scrolls.active(tx, &grant)
+    });
+    let used = used.await.unwrap().into_iter();
+    let used: Vec<_> = used.map(|it| (it.entry.to_string(), it.mount)).collect();
+    assert_eq!(used, [("s:local.cyfr:1.0.0".to_owned(), "cyfr".to_owned())]);
 }
 
 #[tokio::test]

@@ -11,7 +11,6 @@ mod fill;
 mod pressed;
 mod purge;
 mod seat;
-pub mod seed_hook;
 mod standing;
 mod wake;
 mod work;
@@ -20,11 +19,8 @@ use std::sync::Arc;
 
 use arca::{Consumer, ConsumerSpec};
 
-pub use seed_hook::AthanorSeeder;
-#[cfg(feature = "testkit")]
-pub use seed_hook::NoSeed;
-
 use crate::engine::Engine;
+use crate::seed::Shipped;
 
 /// Every consumer of this crate, as the home's outbox is held to them.
 pub(crate) const SPECS: [ConsumerSpec; 7] = [
@@ -38,12 +34,12 @@ pub(crate) const SPECS: [ConsumerSpec; 7] = [
 ];
 
 /// Starts every consumer, each as a task of its own name.
-pub(crate) fn start(engine: &Engine, seeder: Option<Arc<dyn AthanorSeeder>>) {
+pub(crate) fn start(engine: &Engine, shipped: Option<Arc<Shipped>>) {
     let sanctum = &engine.sanctum;
-    // With nobody to bring what a release ships, every athanor that is made
-    // stays owed it: `aqua.fill` begins with whoever brings it.
-    if let Some(seeder) = seeder {
-        fill::Fill::start(sanctum, seeder);
+    // A home that is given no release leaves every athanor that is made owed
+    // one: `aqua.fill` begins with the first it is given.
+    if let Some(shipped) = shipped {
+        sanctum.consumes(fill::Fill::new(sanctum, shipped));
     }
     sanctum.consumes(wake::Wake(engine.clone()));
     sanctum.consumes(work::Work(engine.clone()));
@@ -57,13 +53,16 @@ pub(crate) fn start(engine: &Engine, seeder: Option<Arc<dyn AthanorSeeder>>) {
 #[cfg(feature = "testkit")]
 pub(crate) async fn deliver(
     engine: &Engine,
-    seeder: Option<Arc<dyn AthanorSeeder>>,
+    shipped: Option<Arc<Shipped>>,
     name: &str,
 ) -> Result<arca::Delivery, arca::StoreError> {
     let (store, engine) = (engine.store().clone(), engine.clone());
     match name {
-        "aqua.fill" => match seeder {
-            Some(seeder) => fill::Fill::deliver(&engine.sanctum, seeder).await,
+        "aqua.fill" => match shipped {
+            Some(shipped) => {
+                let fill = fill::Fill::new(&engine.sanctum, shipped);
+                store.deliver(&Arc::new(fill)).await
+            }
             None => Ok(arca::Delivery::Idle),
         },
         "aqua.wake" => store.deliver(&Arc::new(wake::Wake(engine))).await,

@@ -395,6 +395,14 @@ async fn what_a_description_names_and_is_not_there_opens_nothing() {
     );
 }
 
+/// In how many athanors `home` follows its release, of its entries and of what
+/// it tells of Aqua: what `Home::follow` says of those it is short in.
+pub(crate) async fn follows(home: &Home) -> [Followed; 2] {
+    let owed = home.compendium.seed().owes().await.unwrap();
+    let entries = home.compendium.seed().brings(&owed).await.unwrap();
+    [entries, home.aqua.brings(&owed).await.unwrap()]
+}
+
 /// Both ends of a connection from this machine, which nobody answers yet.
 fn somebody() -> (DuplexStream, AcceptedIngress<DuplexStream>) {
     let (ours, theirs) = tokio::io::duplex(1024);

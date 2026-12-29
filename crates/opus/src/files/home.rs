@@ -35,7 +35,6 @@ use crate::ops::{
     FileOfferArgs, FileWrite, ScheduleDelete, ScheduleHandlers, ScheduleSet, ToolserverCall,
     ToolserverHandlers, WebhookDelete, WebhookHandlers,
 };
-use crate::testkit::NoPacks;
 use crate::triggers::tests::shipped;
 use crate::{EgressPolicy, LocusClient, Opus};
 
@@ -212,7 +211,6 @@ fn of(sanctum: impl FnOnce(Parts) -> Sanctum) -> Home {
         sanctum,
         compendium,
         locus,
-        Arc::new(NoPacks),
         EgressPolicy::default(),
         outward,
         quota,

@@ -39,8 +39,8 @@ regex=-E
 if [ "$(uname -s)" = Darwin ]; then regex=-P; fi
 
 paths='apps wit scripts tests .github Caddyfile docker-compose.yml Dockerfile Dockerfile.dockerignore Dockerfile.locus
-  .env.example .env.locus.example .gitignore .dockerignore README.md CONTRIBUTING.md reagent-guide.md architecture
-  Cargo.lock Cargo.toml clippy.toml deny.toml rust-toolchain.toml web/account web/prism seed/aqua
+  .env.example .env.locus.example .gitignore .dockerignore README.md CONTRIBUTING.md architecture
+  Cargo.lock Cargo.toml clippy.toml deny.toml rust-toolchain.toml web/account web/prism seed/aqua seed/entries/local/s
   contracts/admission.json contracts/authority.json contracts/catalog contracts/gen contracts/generated contracts/schema contracts/vectors
   crates/aqua crates/aqua-core crates/aqua-memory crates/arca crates/bridges crates/build crates/canvas crates/compendium
   crates/opus crates/prima crates/sanctum crates/teller crates/workspace-check'
@@ -359,7 +359,7 @@ def found(where, text, markdown=True):
                 print(f"::error::{where} says {name}: {line.strip()}")
                 bad = True
     return bad
-files = ["README.md", "reagent-guide.md"]
+files = ["README.md", "seed/entries/local/s/cyfr/1.0.0/skills/builder/references/reagent-guide.md"]
 files += subprocess.run(["git", "ls-files", "apps/codex/internal/desktop/assets"],
                         capture_output=True, text=True, check=True).stdout.split()
 bad = False
