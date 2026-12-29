@@ -669,8 +669,16 @@ func TestAWordFromBeforeAnUnplugIsNotTaken(t *testing.T) {
 		f.plugsTo = f.plugged
 		f.keepsPlugged = f.plugged
 	})
+	// One look, whether by the wake below or by one still on its way as the
+	// clock moves: another comes only with the next second.
 	moveClock(t, admission.QuietAfter)
-	k.second(t, f)
+	k.s.admitTick()
+	vmEventually(t, "a look at the balloon", func() bool {
+		looks := 0
+		f.set(func(f *fakeVM) { looks = f.looks })
+		return looks > 0
+	})
+	k.idle(t, f)
 	f.set(func(f *fakeVM) { f.says.Free -= 2000 * mib; f.says.Available -= 2000 * mib; f.keepsPlugged = 0 })
 	k.second(t, f)
 	f.set(func(f *fakeVM) { f.mute = true })

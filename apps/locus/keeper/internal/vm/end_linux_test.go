@@ -238,6 +238,110 @@ func TestAVMMPastItsBoundIsKilled(t *testing.T) {
 	}
 }
 
+// unwaited is a stage's stand-in whose end its waiter learns of only once it was
+// signalled, as one that ends just before is.
+type unwaited struct {
+	proc.Process
+	once     sync.Once
+	signaled chan struct{}
+	done     chan struct{}
+}
+
+func (u *unwaited) Done() <-chan struct{} { return u.done }
+func (u *unwaited) Signal(sig unix.Signal) bool {
+	defer u.once.Do(func() { close(u.signaled) })
+	return u.Process.Signal(sig)
+}
+
+// A VMM that was saved is said to have ended for that where it ran until it was
+// asked to and ended by the asking alone. One that had ended already, which its
+// waiter had yet to learn, however it did, ended by itself; and one that does not
+// end when asked is killed.
+func TestASavedVMMThatEndedByItselfIsSaidSo(t *testing.T) {
+	saved := reapWait
+	reapWait = 500 * time.Millisecond
+	t.Cleanup(func() { reapWait = saved })
+	for name, c := range map[string]struct {
+		script string
+		// before says that it ends before it is asked to.
+		before bool
+		want   Ended
+	}{
+		"it runs":                     {"echo; exec sleep 60", false, EndSaved},
+		"it exited 23":                {"exit 23", true, EndOwnExit},
+		"it exited 0":                 {"exit 0", true, EndOwnExit},
+		"it crashed":                  {"kill -SEGV $$", true, EndOwnExit},
+		"the kernel killed it":        {"kill -KILL $$", true, EndOwnExit},
+		"another had asked it to end": {"kill -TERM $$", true, EndOwnExit},
+		"it exits 23 when it is told": {"trap 'exit 23' TERM; echo; while :; do sleep 0.01; done", false, EndOwnExit},
+		"it does not end":             {"trap '' TERM; echo; while :; do sleep 0.01; done", false, EndKilled},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			p, err := proc.Own("/bin/sh", []string{"sh", "-c", c.script}, []string{"PATH=/usr/bin:/bin"}, []uintptr{0, w.Fd(), 2}, "/", nil)
+			_ = w.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { p.Kill(false); <-p.Done() })
+			if c.before {
+				<-p.Done()
+			} else if _, err := r.Read(make([]byte, 1)); err != nil {
+				t.Fatal(err)
+			}
+			u := &unwaited{Process: p, signaled: make(chan struct{}), done: make(chan struct{})}
+			go func() { <-u.signaled; <-p.Done(); close(u.done) }()
+			m, _ := fakeMachine(t, u)
+			m.Reap()
+			if got := m.HowEnded(); got != c.want {
+				ws, err := p.Status()
+				t.Fatalf("it ended %q, not %q: %v, %v", got, c.want, ws, err)
+			}
+		})
+	}
+}
+
+// A stage that has ended and is not reaped yet takes a signal and ends by none: one
+// that ended by the very signal a saved VMM is asked to end with, and which Reap
+// finds so, ended by itself.
+func TestASavedVMMWhoseEndIsNotReapedYetEndedByItself(t *testing.T) {
+	pid, err := syscall.ForkExec("/bin/sh", []string{"sh", "-c", "kill -TERM $$"}, &syscall.ProcAttr{Files: []uintptr{0, 1, 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var end unix.Siginfo
+	if err := unix.Waitid(unix.P_PID, pid, &end, unix.WEXITED|unix.WNOWAIT, nil); err != nil {
+		t.Fatal(err)
+	}
+	c := &reapedChild{pid: pid, done: make(chan struct{}), mu: &sync.Mutex{}}
+	u := &unwaited{Process: c, signaled: make(chan struct{}), done: make(chan struct{})}
+	reaped := make(chan error, 1)
+	go func() {
+		<-u.signaled
+		c.mu.Lock()
+		_, err := unix.Wait4(pid, &c.status, 0, nil)
+		close(c.done)
+		c.mu.Unlock()
+		reaped <- err
+		close(u.done)
+	}()
+	m, _ := fakeMachine(t, u)
+	m.Reap()
+	if err := <-reaped; err != nil {
+		t.Fatal(err)
+	}
+	if ws, _ := m.Status(); !ws.Signaled() || ws.Signal() != reapSignal {
+		t.Fatalf("it ended %v, so the case proves nothing", ws)
+	}
+	if got := m.HowEnded(); got != EndOwnExit {
+		t.Fatalf("it ended %q, not %q", got, EndOwnExit)
+	}
+}
+
 // A VMM that exits by itself is cleared by its own waiter, with no End or
 // Kill: its folder is gone, its hold on the device's lock released, and its
 // end recorded as its own exit.
@@ -432,6 +536,16 @@ func (c *reapedChild) Kill(group bool) {
 		pid = -pid
 	}
 	_ = unix.Kill(pid, unix.SIGKILL)
+}
+func (c *reapedChild) Signal(sig unix.Signal) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	select {
+	case <-c.done:
+		return false
+	default:
+		return proc.SignalChild(c.pid, sig)
+	}
 }
 
 // folderGroup is a machine's group in a folder laid out as cgroup2's: the

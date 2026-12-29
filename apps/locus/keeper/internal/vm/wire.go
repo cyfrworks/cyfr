@@ -31,6 +31,13 @@
 //     space, and resets the machine, on which its VMM ends.
 //   - MemoryPort, once: the first process and the host's keeper settle
 //     what the machine may hold (MemoryLine).
+//   - RestPort, as often as the machine is put to rest and woken: the host
+//     asks the first process to hold every program where it is and to stand
+//     ready to be saved, and, on a connection made after, to go on
+//     (RestAsk). Between the two, and only then, the ends of the control,
+//     memory and attach connections are not their ends: the machine is
+//     saved and resumed, which resets every vsock connection, and the host
+//     makes each again, where what it carried goes on.
 //   - AttachPort, once for each spawn: the host's first frame is the
 //     spawn's attach token (frame.StreamAttach), the relay pairs it with
 //     the spawn's relay that presented the same token on GuestAttachPath,
@@ -48,6 +55,8 @@ package vm
 
 import (
 	"bufio"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,6 +75,7 @@ const (
 	AttachPort  uint32 = 1025
 	EndPort     uint32 = 1026
 	MemoryPort  uint32 = 1027
+	RestPort    uint32 = 1028
 	// EndAck is the first process's answer on EndPort, the machine's end
 	// acknowledged: what follows is the VMM's exit.
 	EndAck = "ending\n"
@@ -331,4 +341,103 @@ func (l *MemoryLines) Next() (int, error) {
 		return 0, errors.New("a line that is no count of MiB")
 	}
 	return int(mib), nil
+}
+
+// What the host asks of the guest's first process over RestPort, in this order,
+// each once and answered before the next, but AskStreams, asked until the two
+// sides agree.
+const (
+	// AskHold holds every program of the guest where it is, its groups
+	// frozen, and stops what they write from leaving: nothing the guest has
+	// yet to send is on its way after.
+	AskHold = "hold"
+	// AskStreams asks what each connection carried, so the host knows that
+	// all of it came.
+	AskStreams = "streams"
+	// AskStand syncs and freezes the person's disk and has the guest expect
+	// its connections to end and be made again.
+	AskStand = "stand"
+	// AskSeed, the first after a resume, seeds the guest's generator anew,
+	// sets its clock and gives its card its address, while its programs are
+	// held still.
+	AskSeed = "seed"
+	// AskTell, after a seed, has the person's disk take writes and the guest's
+	// keeper speak with the host again, the programs held still: one the host
+	// has it end now never runs again. It ends the streams it names (Over), and
+	// may be asked again for more of them.
+	AskTell = "tell"
+	// AskGo has everything go on, once every connection is made again. Asked
+	// before the machine was saved it takes back what was asked of it.
+	AskGo = "go"
+)
+
+// SeedBytes is how much entropy a seed is, and how much a guest draws to show
+// it took it.
+const SeedBytes = 64
+
+// maxRestLine bounds a line on RestPort: each of the guest's streams is one
+// entry of it.
+const maxRestLine = 256 << 10
+
+// RestAsk is one line of the host's on RestPort, and RestAnswer the guest's to
+// it, naming the same. ID is this rest's own, in every line of it: a guest
+// resumed answers for the rest it was saved in and no other.
+type RestAsk struct {
+	Ask string `json:"ask"`
+	ID  string `json:"id"`
+	// Again says, of AskGo, that every connection ended since AskStand and
+	// is made again: the machine was saved, whether or not it was resumed.
+	Again   bool   `json:"again,omitempty"`
+	Entropy []byte `json:"entropy,omitempty"`
+	Now     int64  `json:"now,omitempty"`
+	Inner   string `json:"inner,omitempty"`
+	Gateway string `json:"gateway,omitempty"`
+	// Over are, of AskTell, the tokens of the streams the host has ended: no
+	// connection comes for one, and what it still holds is let go, so whoever
+	// writes to it is not held up by it.
+	Over []string `json:"over,omitempty"`
+}
+
+type RestAnswer struct {
+	Ask string `json:"ask"`
+	ID  string `json:"id"`
+	// Refused says why the guest did not, "" where it did, and None that it
+	// refused because it knows of no rest ID: nothing of it is held for one.
+	Refused string `json:"refused,omitempty"`
+	None    bool   `json:"none,omitempty"`
+	// Streams are what its connections carried (AskStreams), and Proof and
+	// Drawn what shows that it was seeded (AskSeed).
+	Streams []Stream `json:"streams,omitempty"`
+	Proof   []byte   `json:"proof,omitempty"`
+	Drawn   []byte   `json:"drawn,omitempty"`
+}
+
+// Stream is one connection to the host by its attach token, "" for the control
+// connection: how many bytes the guest has read of it, and written to it.
+type Stream struct {
+	Token string `json:"token"`
+	In    uint64 `json:"in"`
+	Out   uint64 `json:"out"`
+}
+
+// SeedProof is what a guest shows for entropy taken in the rest id, over drawn,
+// what its generator gave it after.
+func SeedProof(entropy []byte, id string, drawn []byte) []byte {
+	h := hmac.New(sha256.New, entropy)
+	_, _ = h.Write([]byte("cyfr guest seeded 1\x00" + id + "\x00"))
+	_, _ = h.Write(drawn)
+	return h.Sum(nil)
+}
+
+// NewRestReader reads RestPort's lines of r, and ReadRestAsk the host's next of
+// them, in the guest.
+func NewRestReader(r io.Reader) *bufio.Reader { return bufio.NewReaderSize(r, maxRestLine) }
+
+func ReadRestAsk(r *bufio.Reader) (RestAsk, error) {
+	var q RestAsk
+	line, err := r.ReadSlice('\n')
+	if err == nil {
+		err = json.Unmarshal(line, &q)
+	}
+	return q, err
 }

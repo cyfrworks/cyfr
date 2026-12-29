@@ -73,6 +73,9 @@ const (
 
 var personPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// incarnationPattern is an image's incarnation: 16 bytes in hex.
+var incarnationPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
 // keeperUID owns the records' folder and every record: the keeper's, uid
 // 0. A variable so a test runs as its own uid.
 var keeperUID uint32
@@ -120,6 +123,19 @@ type Disk struct {
 	// for good (With); a record without it, any made before it was
 	// written, is never retired so.
 	Unkept bool `json:"unkept,omitempty"`
+	// Incarnation is an image's own identity, the uuid its filesystem was
+	// made with, drawn at random then (ImageIncarnation): what stands at the
+	// image's path and has another is another disk, which no VM of the person
+	// is started on. An image recorded before it was has none until its next
+	// VM, which records the one it has.
+	Incarnation string `json:"incarnation,omitempty"`
+	// Checkpoint is the sequence of the last checkpoint of the person's VM
+	// (package checkpoint), each its disk's own and one more than the last,
+	// 0 before any. Resumable says that one may be resumed: it is written
+	// once the checkpoint is whole, and taken back before anything of it
+	// runs, so none is resumed twice whatever is left of its files.
+	Checkpoint uint64 `json:"checkpoint,omitempty"`
+	Resumable  bool   `json:"resumable,omitempty"`
 	// Removing says the disk is being removed whole: written before
 	// anything of it is touched, so from then on nothing of the person
 	// starts on it, and a keeper killed part way finishes the removal at
@@ -332,8 +348,10 @@ func (k Kept) readRecord(a string) (*Disk, error) {
 // to be written, as an ErrBadRecord: a form other than the three; a disk's
 // uid outside the range, or a record of no disk (FormNone) that has a uid,
 // a home, the never-kept mark or no Removing mark; its homes out of order,
-// past MaxDiskHomes, twice or by an invalid id; or the never-kept mark on a
-// disk that holds homes or is of the directory form.
+// past MaxDiskHomes, twice or by an invalid id; the never-kept mark on a
+// disk that holds homes or is of the directory form; an incarnation of no
+// image; or a checkpoint of a disk that has none, or resumable of none or of a
+// disk being removed.
 func (k Kept) checkRecord(d Disk) error {
 	switch {
 	case d.Form != FormDirectory && d.Form != FormImage && d.Form != FormNone:
@@ -342,6 +360,10 @@ func (k Kept) checkRecord(d Disk) error {
 		return fmt.Errorf("records no disk with a uid, a home, the never-kept mark or no removal: %w", ErrBadRecord)
 	case d.Form != FormNone && !k.Contains(d.UID):
 		return fmt.Errorf("records uid %d, outside %d-%d: %w", d.UID, k.First, k.Last, ErrBadRecord)
+	case d.Incarnation != "" && (d.Form != FormImage || !incarnationPattern.MatchString(d.Incarnation)):
+		return fmt.Errorf("has incarnation %q: %w", d.Incarnation, ErrBadRecord)
+	case d.Checkpoint > 0 && d.Incarnation == "" || d.Resumable && (d.Checkpoint == 0 || d.Removing):
+		return fmt.Errorf("records checkpoint %d, resumable %t, of a disk with no incarnation, of none, or being removed: %w", d.Checkpoint, d.Resumable, ErrBadRecord)
 	case d.Homes == nil || len(d.Homes) > MaxDiskHomes || !slices.IsSorted(d.Homes):
 		return fmt.Errorf("records its homes out of order or past %d: %w", MaxDiskHomes, ErrBadRecord)
 	case d.Unkept && (d.Form != FormImage || len(d.Homes) > 0):

@@ -25,6 +25,7 @@ import (
 
 	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/pool"
+	"github.com/cyfr/locus/keeper/internal/residue"
 	"github.com/cyfr/locus/keeper/internal/scrolls"
 )
 
@@ -73,12 +74,6 @@ const (
 // it says bye, is not overtaken. A SIGKILL ends the waiter, and the space
 // with it.
 var passedSignals = []os.Signal{unix.SIGTERM, unix.SIGINT, unix.SIGHUP, unix.SIGQUIT, unix.SIGUSR1, unix.SIGUSR2}
-
-// keptOut are the root's entries a space is never given from its
-// container: each is made fresh, or left out. /var holds every home and
-// kept home, and a space's own is bound back alone.
-var keptOut = map[string]bool{"proc": true, "sys": true, "dev": true, "tmp": true, "run": true, "var": true,
-	"mnt": true, "root": true, "home": true, "media": true, "srv": true, "boot": true, "lost+found": true}
 
 // devices are the nodes bound from the container's /dev into a space's.
 var devices = []string{"null", "zero", "full", "random", "urandom", "tty"}
@@ -402,6 +397,34 @@ func bind(source string, writable bool) error {
 	return bindAt(source, filepath.Join(Root, source), writable)
 }
 
+// bindOne is bind of the one folder that at names (FolderAt), with nothing
+// mounted in it: what was bound is looked at, not what stands at the path, so
+// nothing mounted there, or over a file of it, since the keeper looked is in the
+// space. The bind brings what is mounted below its source with it, as the
+// profile allows no other onto the space, and takes nothing up after.
+func bindOne(source, at string, writable bool) error {
+	if err := bind(source, writable); err != nil {
+		return err
+	}
+	var st unix.Stat_t
+	if err := unix.Stat(filepath.Join(Root, source), &st); err != nil {
+		return err
+	}
+	if is := FolderAt(uint64(st.Dev), st.Ino); is != at {
+		return fmt.Errorf("%s is another folder than the keeper gave the space: %s, not %s", source, is, at)
+	}
+	mounts, _, err := residue.ReadRoots()
+	if err != nil {
+		return err
+	}
+	for _, m := range mounts {
+		if strings.HasPrefix(m.Point, filepath.Join(Root, source)+"/") {
+			return fmt.Errorf("something is mounted in %s, at %s", source, strings.TrimPrefix(m.Point, Root))
+		}
+	}
+	return nil
+}
+
 // bindAt binds source and every mount below it at target, read-only unless
 // writable, and never with setuid: a recursive bind, as the profile allows
 // one onto the space (apps/codex/internal/apparmor/cyfr-locus), made read
@@ -436,15 +459,16 @@ func bindWith(source, target string, set uint64) error {
 // home.WorkPath: nothing else of the kept homes' root, so no other home,
 // no other disk and no record; given packs, its person's pack generation
 // read only at scrolls.Path in its own /run; and a machine's space also its
-// device, read only at its path, and /dev/kvm. The root itself is
-// read-only once pivoted. The kept homes' root is a folder of the
+// device, read only at its path, /dev/kvm and the folders of its own
+// checkpoints (Spec.Save, Spec.Resume). The root itself is read-only once
+// pivoted. The kept homes' root is a folder of the
 // container's wherever its operator put it: where the container's
 // directories would bind it (outside keptOut), an empty read-only tmpfs
 // covers it before the home and /work are bound, so whatever its location
 // the space holds of it only the path to its own home.
 func buildFiles(spec Spec) error {
 	own, work, packs, machine := spec.Home, spec.Work, spec.Packs, spec.Machine
-	covered := spec.KeptRoot != "" && !keptOut[strings.SplitN(strings.TrimPrefix(spec.KeptRoot, "/"), "/", 2)[0]]
+	covered := spec.KeptRoot != "" && !Covered(spec.KeptRoot)
 	sys := -1
 	steps := []func() error{
 		func() error { return mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, "") },
@@ -545,6 +569,18 @@ func buildFiles(spec Spec) error {
 				return nil
 			}
 			return bindFile(spec.Disk, true)
+		},
+		func() error {
+			if spec.Save == "" {
+				return nil
+			}
+			return bindOne(spec.Save, spec.SaveAt, true)
+		},
+		func() error {
+			if spec.Resume == "" {
+				return nil
+			}
+			return bindOne(spec.Resume, spec.ResumeAt, false)
 		},
 		func() error {
 			if !covered {

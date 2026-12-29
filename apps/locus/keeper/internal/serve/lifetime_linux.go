@@ -19,7 +19,9 @@ import (
 // every later turn. It ends once no session has been at work in it for
 // machineIdleFor, or sooner where a start needs its room: a VM with none at
 // work is work at rest, which gives way before any start is refused, as idle
-// runners do (admission's giveWay), the sessions that wait in it first; a VM
+// runners do (admission's giveWay), the sessions that wait in it first, or,
+// where the keeper has somewhere to save it, asleep with them
+// (machine_sleep_linux.go); a VM
 // that holds a session is never ended. Every VM
 // ends at the keeper's end too, once its sessions are retired
 // (endMachines). Its end is asked of the guest's first process, which
@@ -47,6 +49,7 @@ func (s *server) endMachine(m *machine, why string) {
 	idle := m.vm != nil && !m.ending && s.ledger.Rests(m.entry) && s.ledger.Sessions(m.entry) == 0
 	if idle {
 		m.ending, m.asked = true, why
+		m.wake()
 	}
 	g := m.vm
 	s.mu.Unlock()
@@ -74,6 +77,9 @@ func (s *server) endMachines() {
 	type ending struct {
 		g     guestVM
 		asked bool
+		// gone closes at the end of one whose VMM is ended or begun for its
+		// sleep or its waking, which its VMM's end is not; nil for any other.
+		gone chan struct{}
 	}
 	var all []ending
 	s.mu.Lock()
@@ -83,6 +89,14 @@ func (s *server) endMachines() {
 		// person's entry again once that one went unbooted (forgetUnbooted).
 		for _, m := range []*machine{last, last.prev} {
 			if m == nil || m.vm == nil {
+				continue
+			}
+			if m.handing != nil {
+				// It neither sleeps nor runs on: what is under way finds
+				// that its end has begun (rester).
+				m.ending = true
+				m.wake()
+				all = append(all, ending{g: m.vm, gone: m.gone})
 				continue
 			}
 			select {
@@ -95,6 +109,7 @@ func (s *server) endMachines() {
 				m.asked = "the keeper ends"
 			}
 			m.ending = true
+			m.wake()
 		}
 	}
 	s.mu.Unlock()
@@ -104,6 +119,15 @@ func (s *server) endMachines() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			if e.gone != nil {
+				e.g.Kill()
+				select {
+				case <-e.gone:
+				case <-time.After(within):
+					s.log.Warn("a person's VM on its way to or from its sleep had not ended within %s", within)
+				}
+				return
+			}
 			if e.asked {
 				s.log.Info("a person's VM ends: the keeper ends")
 				if how := e.g.End(within); how != vm.EndAcknowledged {
@@ -122,9 +146,11 @@ func (s *server) endMachines() {
 	wg.Wait()
 }
 
-// giveWay ends an idle VM the admission asked room of.
+// giveWay ends an idle VM the admission asked room of, or has one that a
+// session waits in put to sleep (tendMemory).
 func (s *server) giveWay(m *machine) {
 	s.endMachine(m, "it held no session, and other work needs its room")
+	m.wake()
 }
 
 // endIdleMachines ends every VM at rest for machineIdleFor (endMachine

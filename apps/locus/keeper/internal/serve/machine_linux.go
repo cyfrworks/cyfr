@@ -51,7 +51,8 @@ import (
 // VM what the person's live sessions together may reach, changed at each
 // admission and each release, and never trusts the guest to tell one
 // session from another. The host is charged once for the VM, by its
-// reading (admission.NewMachine).
+// reading (admission.NewMachine). One left alone may sleep, its VMM ended and
+// its sessions still in it (machine_sleep_linux.go).
 //
 // Every loss has its path, and the VM's place is released on one
 // condition: the VMM's group is empty, its route withdrawn on the guard's
@@ -104,7 +105,7 @@ var vmEndWait = 2 * time.Second
 // guestVM is a person's VM as the keeper drives it: a *vm.Machine in
 // production (startVM), a stand-in in tests.
 type guestVM interface {
-	ConnectWithin(left time.Duration) (guestControl, error)
+	ConnectWithin(left time.Duration) (*vm.Control, error)
 	Dial(port uint32, within time.Duration) (net.Conn, error)
 	// End asks the guest's first process to end the VM, and kills the VMM
 	// past within (vm.Machine.End).
@@ -130,15 +131,15 @@ type guestVM interface {
 	// (vm.Machine.Inflate).
 	Inflate(ctx context.Context, mib int) error
 	Balloon(ctx context.Context) (vm.Balloon, error)
-}
-
-// guestControl is a VM's control connection: the relay's Hello, then the
-// guest keeper's channel, line by line.
-type guestControl interface {
-	BootID() string
-	Send(v any) error
-	Next(deadline time.Time) ([]byte, error)
-	Close() error
+	// Pause and Go stop and start the guest where it is, Snapshot writes the
+	// paused one into its folder (vmBoot.Save), and Reap ends the VMM of one
+	// that was written (vm.Machine).
+	Pause(ctx context.Context) error
+	Go(ctx context.Context) error
+	Snapshot(ctx context.Context) error
+	Reap()
+	// Rest is a connection to what puts the guest's programs to rest.
+	Rest(within time.Duration) (*vm.Rest, error)
 }
 
 // vmBoot is what a person's VM is started with (startVM).
@@ -149,6 +150,10 @@ type vmBoot struct {
 	BootMiB        int
 	VCPUs          int
 	Groups         *cgroup.Manager
+	// Save is the folder its VMM may write a checkpoint into, and Resume the
+	// one it is resumed from in place of a boot, "" for none (vm.Config).
+	Save, Resume     string
+	SaveAt, ResumeAt string
 	// Route makes the VM's route, as the VMM's uid's, from its space's
 	// four descriptors (vm.Config.Route).
 	Route func(uid int, netns, udp, tcp, nl *os.File) (vm.Network, error)
@@ -161,20 +166,8 @@ type vmBoot struct {
 // machineOf is the production *vm.Machine as a guestVM.
 type machineOf struct{ *vm.Machine }
 
-func (m machineOf) ConnectWithin(left time.Duration) (guestControl, error) {
-	c, err := m.Machine.ConnectWithin(left)
-	if err != nil {
-		return nil, err
-	}
-	return controlOf{c}, nil
-}
-
 // Used reads the VMM's group, by the reader's seam.
 func (m machineOf) Used() (cgroup.Use, error) { return readUse(m.Group()) }
-
-type controlOf struct{ *vm.Control }
-
-func (c controlOf) BootID() string { return c.Hello.BootID }
 
 // startVM starts a person's VM (vm.Start), with the image's programs'
 // device, which it holds from here to its end.
@@ -184,7 +177,7 @@ func startVM(b vmBoot) (guestVM, error) {
 		return nil, err
 	}
 	m, err := vm.Start(vm.Config{Device: device, VCPUs: b.VCPUs, MemoryMiB: b.MemoryMiB, BootMiB: b.BootMiB, Groups: b.Groups,
-		Disk: b.Disk, KeptRoot: b.KeptRoot, UID: b.UID, Route: b.Route, Start: b.Start})
+		Disk: b.Disk, KeptRoot: b.KeptRoot, UID: b.UID, Route: b.Route, Start: b.Start, Save: b.Save, SaveAt: b.SaveAt, Resume: b.Resume, ResumeAt: b.ResumeAt})
 	if err != nil {
 		return nil, err
 	}
@@ -216,10 +209,16 @@ type machine struct {
 	prev *machine
 	// bootMu holds one boot at a time; booted closes once vm is set, or
 	// bootErr says why none is.
-	bootMu  sync.Mutex
-	vm      guestVM
+	bootMu sync.Mutex
+	vm     guestVM
+	// turn counts what vm was: another at each sleep and each waking.
+	turn    int
 	bootID  string
 	booting bool
+	// booted is what its VMM was last started with, and network its card's
+	// address there.
+	booted  vmBoot
+	network vm.Network
 	// route is its route at the guard, held until withdrawn, routeID the id
 	// it was admitted under, which its withdrawal names, a later boot's id
 	// aside; reach and addrs are what it allows now, the union of its live
@@ -230,6 +229,9 @@ type machine struct {
 	addrs   []netip.Addr
 	// reachMu orders the changes of its route.
 	reachMu sync.Mutex
+	// shut says that its route, where it has one, is held closed while it is
+	// saved and asleep, whatever its sessions may reach.
+	shut bool
 	// narrowing is since when a narrowing of its route has been refused,
 	// zero for none: while it stands no session joins.
 	narrowing time.Time
@@ -253,16 +255,44 @@ type machine struct {
 	// more was there to take when it was last looked at.
 	whole   chan struct{}
 	drained bool
+	// checkpoint is its checkpoint while it sleeps, nil for a VM that runs,
+	// whose vm is a sleeper then; owed are the sessions released meanwhile,
+	// which end in the guest as it wakes.
+	checkpoint *checkpointed
+	owed       []*spawn
+	// owes says that a session released is owed so: from when its VMM is ended
+	// for its sleep, while it sleeps, and as it wakes until its programs are
+	// about to go on.
+	owes bool
+	// undropped is the sequence of a checkpoint of it that could not be removed
+	// when it was to be, 0 for none: its end tries again.
+	undropped uint64
+	// handing stands while it is written to be put to sleep and its VMM ended for
+	// that, or another is started for its waking: until it closes no end of vm is
+	// the machine's.
+	// waking is told whether it is let have what it takes to run, and refused
+	// closes where it is not: what waited for it (awaitWhole) goes unserved.
+	handing chan struct{}
+	waking  chan bool
+	refused chan struct{}
 	// reading says a read of its VMM's group is out.
 	reading atomic.Bool
 	// ending says its end has begun: no session joins it; done closes at
-	// its release. asked is why the keeper asked its guest to end it
+	// its release, and gone once its VM has ended for good. cleared says that
+	// its end went as far as removing what it has on the checkpoint volume,
+	// before which nothing releases it. lost says that it
+	// was told to end (loseMachine), whichever VMM runs it. asked is why the
+	// keeper asked its guest to end it
 	// (endMachine, endMachines), empty for any other end. left is what its
-	// VMM's end could not clear, which holds its release.
-	ending bool
-	asked  string
-	left   error
-	done   chan struct{}
+	// VMM's end could not clear, or why a checkpoint of it is not removed,
+	// which holds its release.
+	ending  bool
+	cleared bool
+	lost    bool
+	asked   string
+	left    error
+	gone    chan struct{}
+	done    chan struct{}
 }
 
 // machineFor is the VM a session place of athanor's names, made for it
@@ -276,7 +306,8 @@ func (s *server) machineFor(r *role, athanor string, most *uint64) *machine {
 		return m
 	}
 	m := &machine{athanor: athanor, id: randomHex(16), sessions: map[string]*spawn{}, reach: guard.ReachNone,
-		done: make(chan struct{}), prev: s.vms[athanor], ceiling: s.machineCeiling(most), tend: make(chan struct{}, 1)}
+		done: make(chan struct{}), gone: make(chan struct{}), refused: make(chan struct{}),
+		prev: s.vms[athanor], ceiling: s.machineCeiling(most), tend: make(chan struct{}, 1)}
 	m.entry = admission.NewMachine(r.spec.Name, athanor, machineRef{m: m})
 	s.vms[athanor] = m
 	return m
@@ -392,46 +423,16 @@ func (s *server) bootMachine(m *machine, at keptAt, r *role, what string) string
 		s.log.Error("the VM of a person's disk of uid %d is not started: %v", at.uid, err)
 		return protocol.CodeUnavailable
 	}
-	boot := s.bootVM
-	if boot == nil {
-		boot = startVM
-	}
-	// Each boot's route has an id of its own at the guard, so a clear still
-	// owed for an earlier boot's route is asked for that route alone, never
-	// for this one (retryClears).
-	s.mu.Lock()
-	m.id = randomHex(16)
-	s.mu.Unlock()
-	routeCode := ""
-	g, err := boot(vmBoot{Disk: image, KeptRoot: s.keptRoot(), UID: at.uid, MemoryMiB: m.ceiling, BootMiB: vm.BootMiB(m.ceiling), VCPUs: s.machineVCPUs(r),
-		Groups: r.groups, Start: s.startTool, Route: func(uid int, netns, udp, tcp, nl *os.File) (vm.Network, error) {
-			mr, err := s.guard.AdmitMachine(m.id, uid, guard.ReachNone, nil, netns, udp, tcp, nl)
-			if err != nil {
-				routeCode = protocol.CodeGuardUnavailable
-				return vm.Network{}, err
-			}
-			// Admitted, the route is the VM's to withdraw, whatever follows;
-			// it counts only while its connection is the live one, decided
-			// under s.mu, which the guard's loss takes too.
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			route := mr.Route
-			m.route, m.routeID = &route, m.id
-			if s.lostRoutes[mr.Conn] || !s.guard.Live(mr.Route) {
-				routeCode = protocol.CodeGuardUnavailable
-				return vm.Network{}, errors.New("the guard's connection ended as the VM's route was admitted")
-			}
-			return vm.Network{Inner: mr.Inner, Gateway: mr.Gateway}, nil
-		}})
+	known, err := s.incarnate(at.athanor, image, at.uid)
 	if err != nil {
-		// A start that failed after its route was made holds it here: it
-		// is withdrawn now, as at the VM's end.
-		s.withdrawRoute(m.routeID, &m.route)
-		s.log.Error("the VM of a person's disk of uid %d did not start: %v", at.uid, err)
-		if routeCode != "" {
-			return routeCode
-		}
+		s.log.Error("the VM of a person's disk of uid %d is not started: %v", at.uid, err)
 		return protocol.CodeUnavailable
+	}
+	g, code, err := s.startMachine(m, vmBoot{Disk: image, KeptRoot: s.keptRoot(), UID: at.uid, MemoryMiB: m.ceiling, BootMiB: vm.BootMiB(m.ceiling),
+		VCPUs: s.machineVCPUs(r), Groups: r.groups, Start: s.startTool}, known)
+	if err != nil {
+		s.log.Error("the VM of a person's disk of uid %d did not start: %v", at.uid, err)
+		return code
 	}
 	// The guard's loss kills the VMs it finds routed over its connection
 	// (machineRoutes), and m.vm is set under the same lock: one that came
@@ -443,6 +444,7 @@ func (s *server) bootMachine(m *machine, at keptAt, r *role, what string) string
 	s.mu.Lock()
 	m.vm = g
 	s.ledger.Spawned(m.entry, now())
+	s.ledger.Sleeps(m.entry, m.booted.Save != "")
 	lost := m.route == nil || s.lostRoutes[m.route.Conn]
 	removed = s.removing(m.athanor)
 	s.mu.Unlock()
@@ -461,6 +463,76 @@ func (s *server) bootMachine(m *machine, at keptAt, r *role, what string) string
 	}
 	s.log.Info("the VM of a person's disk of uid %d booted for %s, its VMM pid %d", at.uid, what, g.PID())
 	return ""
+}
+
+// startMachine starts m's VMM with b, its route the guard's, which allows
+// nothing yet, and, where may says that it may be saved and there is somewhere
+// to, with a folder of its own for that. It answers the code a start that
+// failed is refused with: what it had made is let go again.
+func (s *server) startMachine(m *machine, b vmBoot, may bool) (guestVM, string, error) {
+	boot := s.bootVM
+	if boot == nil {
+		boot = startVM
+	}
+	if may && s.checkpoints != nil {
+		var err error
+		b.SaveAt = ""
+		if b.Save, err = s.checkpoints.Folder(b.UID); err == nil {
+			b.SaveAt, err = s.checkpoints.At(b.Save)
+		}
+		if err != nil {
+			s.log.Warn("a person's VM will not be put to sleep: %v", err)
+			s.dropFolder(b.Save)
+			b.Save, b.SaveAt = "", ""
+		}
+	}
+	if b.Resume != "" {
+		var err error
+		if b.ResumeAt, err = s.checkpoints.At(b.Resume); err != nil {
+			s.dropFolder(b.Save)
+			return nil, protocol.CodeUnavailable, err
+		}
+	}
+	// Each boot's route has an id of its own at the guard, so a clear still
+	// owed for an earlier boot's route is asked for that route alone, never
+	// for this one (retryClears).
+	s.mu.Lock()
+	m.id = randomHex(16)
+	s.mu.Unlock()
+	code := protocol.CodeUnavailable
+	b.Route = func(uid int, netns, udp, tcp, nl *os.File) (vm.Network, error) {
+		mr, err := s.guard.AdmitMachine(m.id, uid, guard.ReachNone, nil, netns, udp, tcp, nl)
+		if err != nil {
+			code = protocol.CodeGuardUnavailable
+			return vm.Network{}, err
+		}
+		// Admitted, the route is the VM's to withdraw, whatever follows;
+		// it counts only while its connection is the live one, decided
+		// under s.mu, which the guard's loss takes too.
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		route := mr.Route
+		m.route, m.routeID, m.reach, m.addrs = &route, m.id, guard.ReachNone, nil
+		m.network = vm.Network{Inner: mr.Inner, Gateway: mr.Gateway}
+		if s.lostRoutes[mr.Conn] || !s.guard.Live(mr.Route) {
+			code = protocol.CodeGuardUnavailable
+			return vm.Network{}, errors.New("the guard's connection ended as the VM's route was admitted")
+		}
+		return m.network, nil
+	}
+	g, err := boot(b)
+	if err != nil {
+		// A start that failed after its route was made holds it here: it
+		// is withdrawn now, as at the VM's end.
+		s.withdrawRoute(m.routeID, &m.route)
+		s.dropFolder(b.Save)
+		return nil, code, err
+	}
+	b.Resume, b.ResumeAt = "", ""
+	s.mu.Lock()
+	m.booted = b
+	s.mu.Unlock()
+	return g, "", nil
 }
 
 // machineVCPUs is a person's VM's processors: as many as its role's work
@@ -497,7 +569,7 @@ func (s *server) machineLink(m *machine) (*guestLink, string) {
 		s.loseMachine(m, fmt.Sprintf("its relay did not greet it: %v", err))
 		return nil, protocol.CodeUnavailable
 	}
-	if bootID != "" && c.BootID() != bootID {
+	if bootID != "" && c.Hello.BootID != bootID {
 		// A guest that answers from another boot is no VM this keeper
 		// started: what it says settles nothing.
 		_ = c.Close()
@@ -505,23 +577,47 @@ func (s *server) machineLink(m *machine) (*guestLink, string) {
 		return nil, protocol.CodeUnavailable
 	}
 	l = &guestLink{s: s, m: m, ctl: c, waiters: map[string]chan []byte{}, spawns: map[string]*spawn{},
-		pending: map[string]*spawn{}, ended: make(chan struct{}), guestWait: guestWait, endWait: vmEndWait}
+		pending: map[string]*spawn{}, left: make(chan struct{}), ended: make(chan struct{}), guestWait: guestWait, endWait: vmEndWait}
+	c.Conn().Waits = func() bool { return s.awaitWhole(m) }
 	s.mu.Lock()
 	if m.ending {
 		s.mu.Unlock()
 		_ = c.Close()
 		return nil, protocol.CodeUnavailable
 	}
-	m.bootID, m.link = c.BootID(), l
+	m.bootID, m.link = c.Hello.BootID, l
 	s.mu.Unlock()
 	go l.read()
 	return l, ""
 }
 
-// watchMachine waits for m's VMM to end, by any cause, and ends m.
+// watchMachine waits for m's VMM to end, by any cause, and ends m, but where
+// that VMM was ended for m's sleep, or another runs m since.
 func (s *server) watchMachine(m *machine) {
-	<-m.vm.Done()
-	s.machineEnded(m)
+	for {
+		s.mu.Lock()
+		g, turn := m.vm, m.turn
+		s.mu.Unlock()
+		<-g.Done()
+		s.mu.Lock()
+		for m.handing != nil {
+			handed := m.handing
+			s.mu.Unlock()
+			<-handed
+			s.mu.Lock()
+		}
+		same := m.turn == turn
+		if same {
+			// In the step that finds nothing of it handed: none is from here on
+			// (takeOver).
+			m.ending = true
+		}
+		s.mu.Unlock()
+		if same {
+			s.machineEnded(m)
+			return
+		}
+	}
 }
 
 // loseMachine ends m at once: its VMM is killed, and its end follows
@@ -529,6 +625,8 @@ func (s *server) watchMachine(m *machine) {
 func (s *server) loseMachine(m *machine, why string) {
 	s.mu.Lock()
 	g := m.vm
+	m.lost = true
+	m.wake()
 	s.mu.Unlock()
 	s.log.Warn("a person's VM ends: %s", why)
 	if g != nil {
@@ -542,6 +640,7 @@ func (s *server) loseMachine(m *machine, why string) {
 // finds its guest gone; every other is retired by its follower
 // (followGuest), each in its own time, and the last to go releases m.
 func (s *server) machineEnded(m *machine) {
+	close(m.gone)
 	s.mu.Lock()
 	m.ending = true
 	if s.vmsEnding == nil {
@@ -574,10 +673,21 @@ func (s *server) machineEnded(m *machine) {
 		s.mu.Unlock()
 		s.log.Error("a person's VM is not released, its place still charged and their next VM refused until the keeper starts again: its end left %v", left)
 	}
+	// Before its last session goes, which may release it.
+	kept := s.dropCheckpoint(m)
+	s.mu.Lock()
+	if m.cleared = true; kept != nil {
+		m.left = errors.Join(m.left, kept)
+	}
+	s.mu.Unlock()
+	if kept != nil {
+		s.log.Error("a person's VM is not released, and their next VM refused until the keeper starts again: a checkpoint of it is not removed: %v", kept)
+	}
 	if l != nil {
 		l.end(memory)
 	}
 	for _, sp := range sessions {
+		sp.unheld()
 		sp.gone(memory)
 	}
 	s.withdrawRoute(m.routeID, &m.route)
@@ -586,6 +696,9 @@ func (s *server) machineEnded(m *machine) {
 
 // vmmEnd says how an ended VM's VMM ended: its exit status or its signal.
 func vmmEnd(g guestVM) string {
+	if _, asleep := g.(*sleeper); asleep {
+		return "ended before, as it went to sleep"
+	}
 	ws, err := g.Status()
 	if err != nil {
 		return "ended, how unknown: " + err.Error()
@@ -611,16 +724,16 @@ func memoryOf(cause cgroup.Cause, err error) *string {
 	return &memory
 }
 
-// finishMachine releases an ended m once its VMM's end cleared all it held
-// (m.left), its route is withdrawn on the guard's word and every session of
-// it has gone: its place leaves the
-// ledger, and the person's next session boots a VM again. One whose route
+// finishMachine releases an ended m once its VMM's end cleared all it held and
+// no checkpoint of it stays (m.cleared, m.left), its route
+// is withdrawn on the guard's word and every session of it has gone: its place
+// leaves the ledger, and the person's next session boots a VM again. One whose route
 // is not yet withdrawn is released by the sweep that withdraws it
 // (retryClears lets m.route go, then finishMachines).
 func (s *server) finishMachine(m *machine) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !m.ending || m.left != nil || m.route != nil || len(m.sessions) > 0 {
+	if !m.cleared || m.left != nil || m.route != nil || len(m.sessions) > 0 {
 		return
 	}
 	select {
@@ -745,7 +858,7 @@ func (s *server) routeToSessions(m *machine) error {
 		live = append(live, sp)
 	}
 	reach, addrs := unionOf(live)
-	same := reach == m.reach && slices.Equal(addrs, m.addrs)
+	same := reach == m.reach && slices.Equal(addrs, m.addrs) || m.shut
 	r, ending := m.route, m.ending
 	s.mu.Unlock()
 	if same {
@@ -826,6 +939,7 @@ func (s *server) leaveMachine(sp *spawn, left removal) {
 	s.mu.Lock()
 	s.leave(sp, true, left)
 	s.mu.Unlock()
+	s.endUnused(m)
 	s.finishMachine(m)
 }
 
@@ -907,6 +1021,10 @@ func (s *server) startMachineSpawn(c *client, req *protocol.Request, at keptAt, 
 	}
 	if code := s.bootMachine(m, at, c.role, "a session"); code != "" {
 		return nil, code
+	}
+	// One that sleeps has no route a session could join before it wakes.
+	if !s.awaitWhole(m) {
+		return nil, protocol.CodeUnavailable
 	}
 	sp := &spawn{id: randomHex(16), client: c, kept: req.HomeMode == protocol.HomeKept, machine: m, account: KeptAccount(at.uid), keptHome: req.Home,
 		home: at.path, work: at.work, disk: at.disk, reach: reach, egress: e, limits: limits,
@@ -999,7 +1117,7 @@ func (s *server) guestStart(l *guestLink, sp *spawn, req *protocol.Request, at k
 			return protocol.CodeBadRequest
 		}
 		s.mu.Lock()
-		sp.packs = release
+		sp.packs, sp.packsDigest = release, req.Packs.Digest
 		s.mu.Unlock()
 		if !empty {
 			if code := s.guestPacks(l, sp, req.Packs, path); code != "" {
@@ -1069,7 +1187,12 @@ func (s *server) guestStart(l *guestLink, sp *spawn, req *protocol.Request, at k
 		s.log.Error("spawn %s: its role's attach socket: %v", sp.id, err)
 		return protocol.CodeInternal
 	}
-	sp.splice(roleEnd, guestEnd, func() bool { return s.awaitWhole(l.m) })
+	stream := vm.NewConn(guestEnd)
+	stream.Waits = func() bool { return s.awaitWhole(l.m) }
+	s.mu.Lock()
+	sp.token, sp.stream = token, stream
+	s.mu.Unlock()
+	sp.splice(roleEnd, stream)
 	return ""
 }
 
@@ -1363,23 +1486,24 @@ func (s *server) putGuestPacks(l *guestLink, sp *spawn, packs *protocol.SpawnPac
 // splice joins a session's two halves of its standard streams, the role's
 // and the guest's, byte for byte both ways, each written as it was read:
 // the frames are the relay's on either side. What the role sends is work, or
-// may be: each write of it waits for ready, whose false ends the join. As a
+// may be: each write of it waits until the VM is ready for it (Conn.Waits),
+// and one that is not to be ends the join. As a
 // relay on the host ends once the space's streams have, the join ends once
 // the guest's half does, its last byte handed to the role, or once the role
 // closes its own; then both close, and spliced closes.
-func (sp *spawn) splice(roleEnd, guestEnd net.Conn, ready func() bool) {
+func (sp *spawn) splice(roleEnd net.Conn, guestEnd *vm.Conn) {
 	sp.spliceMu.Lock()
-	sp.ends = []net.Conn{roleEnd, guestEnd}
+	sp.ends = []io.Closer{roleEnd, guestEnd}
 	sp.spliced = make(chan struct{})
 	done := sp.spliced
 	sp.spliceMu.Unlock()
 	ended := make(chan struct{}, 2)
-	copyOne := func(to io.Writer, from net.Conn) {
+	copyOne := func(to io.Writer, from io.Reader) {
 		_, _ = io.Copy(to, from)
 		ended <- struct{}{}
 	}
 	go copyOne(roleEnd, guestEnd)
-	go copyOne(readied{guestEnd, ready}, roleEnd)
+	go copyOne(readied{guestEnd, guestEnd.Waits}, roleEnd)
 	go func() {
 		<-ended
 		_ = roleEnd.Close()
@@ -1419,6 +1543,16 @@ func (sp *spawn) drainSplice() {
 			_ = c.Close()
 		}
 		<-done
+	}
+}
+
+// unheld ends sp's standard streams where they waited for its VM to wake,
+// which it does no more.
+func (sp *spawn) unheld() {
+	sp.spliceMu.Lock()
+	defer sp.spliceMu.Unlock()
+	if len(sp.ends) > 0 {
+		sp.ends[1].(*vm.Conn).GoOn()
 	}
 }
 
@@ -1544,8 +1678,8 @@ func (s *server) retireGuest(sp *spawn, grace time.Duration, notify bool) {
 					break
 				}
 				ms := grace.Milliseconds()
-				if err := l.ctl.Send(protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: guest, GraceMs: &ms}); err != nil {
-					s.loseMachine(sp.machine, fmt.Sprintf("spawn %s's release could not be sent: %v", sp.id, err))
+				if s.releaseGuest(l, sp, protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: guest, GraceMs: &ms}) {
+					break
 				}
 				select {
 				case <-sp.guestEnded:
@@ -1610,7 +1744,7 @@ func (s *server) readGuest(sp *spawn, clock func() time.Time) {
 		return
 	}
 	at := clock()
-	answer, err := l.ask(protocol.Request{V: protocol.Version, Type: protocol.TypeMeasure, ID: randomHex(16), Place: place, Rests: &rests}, readEvery*3)
+	answer, err := l.asked(protocol.Request{V: protocol.Version, Type: protocol.TypeMeasure, ID: randomHex(16), Place: place, Rests: &rests}, readEvery*3, l.ctl.Offer)
 	if err != nil || answer.Type != "measured" {
 		return
 	}
@@ -1634,7 +1768,7 @@ func (s *server) readGuest(sp *spawn, clock func() time.Time) {
 type guestLink struct {
 	s   *server
 	m   *machine
-	ctl guestControl
+	ctl *vm.Control
 	mu  sync.Mutex
 	// waiters wait for the answer naming their id; pending are spawns sent
 	// whose answer will name the guest's spawn id; spawns are the
@@ -1642,6 +1776,8 @@ type guestLink struct {
 	waiters map[string]chan []byte
 	pending map[string]*spawn
 	spawns  map[string]*spawn
+	// left closes, and another is made, as the guest says it released one.
+	left chan struct{}
 	// told are the lines tell has yet to write, the first one being written.
 	told    []func()
 	ended   chan struct{}
@@ -1697,11 +1833,17 @@ func parseAnswer(line []byte) (guestAnswer, error) {
 
 // ask sends req and waits within d for the answer naming its id.
 func (l *guestLink) ask(req protocol.Request, d time.Duration) (guestAnswer, error) {
+	return l.asked(req, d, l.ctl.Send)
+}
+
+// asked is ask by send: what is asked of a VM only where it does not rest is
+// offered to it (vm.Control.Offer).
+func (l *guestLink) asked(req protocol.Request, d time.Duration, send func(any) error) (guestAnswer, error) {
 	ch := make(chan []byte, 1)
 	l.mu.Lock()
 	l.waiters[req.ID] = ch
 	l.mu.Unlock()
-	if err := l.ctl.Send(req); err != nil {
+	if err := send(req); err != nil {
 		l.unexpect(req.ID)
 		return guestAnswer{}, err
 	}
@@ -1790,13 +1932,14 @@ func (l *guestLink) read() {
 	if l.m.link == l {
 		l.m.link = nil
 	}
+	g := l.m.vm
 	l.s.mu.Unlock()
 	// A connection that ends with its VMM is the VM's end, said by the
 	// VMM's group's counters: the end is waited for briefly.
 	var memory *string
 	select {
-	case <-l.m.vm.Done():
-		memory = memoryOf(l.m.vm.KilledFor())
+	case <-g.Done():
+		memory = memoryOf(g.KilledFor())
 	case <-time.After(l.endWait):
 	}
 	l.end(memory)
@@ -1825,8 +1968,10 @@ func (l *guestLink) dispatch(line []byte) bool {
 	var sp *spawn
 	if a.ID == "" && a.SpawnID != "" {
 		sp = l.spawns[a.SpawnID]
-		if a.Type == "released" {
+		if a.Type == "released" && sp != nil {
 			delete(l.spawns, a.SpawnID)
+			close(l.left)
+			l.left = make(chan struct{})
 		}
 	}
 	l.mu.Unlock()
