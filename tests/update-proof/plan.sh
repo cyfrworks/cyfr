@@ -8,7 +8,8 @@
 #   tests/update-proof/plan.sh
 #
 # It prints two lines, as GITHUB_OUTPUT takes them, and why on stderr:
-#   old=COMMIT             the commit the old side is, for run.sh --old
+#   old=COMMIT             the commit the old side is, which its images are
+#                          tagged with for run.sh
 #   same_locus=true|false  whether its Locus is made of the same as this
 #                          tree's, so that one image is both sides'
 #

@@ -94,7 +94,7 @@ jobs:
           [ -n "$channel" ] || { echo "::error::rust-toolchain.toml names no channel" >&2; exit 1; }
           rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
 
-      # What main last built of this lockfile with this release of Rust.
+      # What the workspace depends on, as main built it (fast-product.yml).
       - &cargo-cache
         name: Set out Cargo's cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -103,8 +103,10 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: v2-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
-          restore-keys: v2-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+          key: v3-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'contracts/gen/Cargo.toml') }}
+          restore-keys: |
+            v3-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+            v3-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-
 
       - name: Check the generated files and what the workspace is held to
         run: |
@@ -633,6 +635,7 @@ jobs:
         uses: ./.github/actions/built-image
         with:
           image: cyfr
+          tag: cyfr:ci
 
       - name: Test that it holds what a release does, and nothing else
         run: python3 -I tests/release-boot/test_seams.py --image cyfr:ci
@@ -1243,6 +1246,7 @@ jobs:
     steps:
       - *checkout
       - *rust
+      - *cargo-cache
 
       - &backend-node
         name: Set up Node
@@ -1258,6 +1262,7 @@ jobs:
         run: tests/teller-proof/run.sh
         env:
           RELEASE_BOOT_IMAGE: cyfr:ci
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
 
   shared-thread:
     name: Sharing a thread
@@ -1268,6 +1273,7 @@ jobs:
     steps:
       - *checkout
       - *rust
+      - *cargo-cache
       - *backend-node
 
       - *home-image-here
@@ -1277,6 +1283,7 @@ jobs:
         run: tests/shared-thread-proof/run.sh
         env:
           RELEASE_BOOT_IMAGE: cyfr:ci
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
 
   chat:
     name: Four chat platforms
@@ -1287,6 +1294,7 @@ jobs:
     steps:
       - *checkout
       - *rust
+      - *cargo-cache
       - *backend-node
 
       - *home-image-here
@@ -1296,6 +1304,7 @@ jobs:
         run: tests/chat-proof/run.sh
         env:
           RELEASE_BOOT_IMAGE: cyfr:ci
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
 
   card:
     name: System cards and restore
@@ -1306,6 +1315,7 @@ jobs:
     steps:
       - *checkout
       - *rust
+      - *cargo-cache
       - *backend-node
 
       - *home-image-here
@@ -1315,6 +1325,7 @@ jobs:
         run: tests/card-proof/run.sh
         env:
           RELEASE_BOOT_IMAGE: cyfr:ci
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
 
   # tests/handle-proof is another of them. It runs cyfr.run itself, whose source
   # nothing here may read, so the host's nightly has it.
@@ -1445,7 +1456,7 @@ jobs:
 
   # Which commit an older home is of, and its two images, each built from that
   # commit by its own definition (its own .github/actions/image-build) while
-  # this tree's are.
+  # this tree's are, and tagged with it, which the proof holds them to.
   update-plan:
     name: An older home, chosen
     if: contains(format(' {0} ', inputs.suites), ' update ')
@@ -1454,6 +1465,10 @@ jobs:
     outputs:
       old: ${{ steps.plan.outputs.old }}
       same_locus: ${{ steps.plan.outputs.same_locus }}
+      # A change of the schema has itself for its older side, which on a pull
+      # request is the very commit home-image builds, and one that is fetched by
+      # no name. main builds it all the same, for what comes after to read.
+      is_this: ${{ github.event_name == 'pull_request' && steps.plan.outputs.old == github.sha }}
     steps:
       # The whole history: the older side is a commit of it, built from a
       # worktree, and the pinned base is held to main's own line.
@@ -1471,6 +1486,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
+  # Nothing where it is this tree's own.
   update-old-home:
     name: An older home's image
     needs: update-plan
@@ -1481,33 +1497,37 @@ jobs:
       # The commit stays the same from one change of the schema to the next.
       - name: Set out the image main built of that commit
         id: cache
+        if: needs.update-plan.outputs.is_this != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/cyfr-old
           key: v2-update-old-home-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}-${{ needs.update-plan.outputs.old }}
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: needs.update-plan.outputs.is_this != 'true' && steps.cache.outputs.cache-hit != 'true'
         with:
           ref: ${{ needs.update-plan.outputs.old }}
           persist-credentials: false
 
       - name: Compile the older home's image
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: needs.update-plan.outputs.is_this != 'true' && steps.cache.outputs.cache-hit != 'true'
         uses: ./.github/actions/image-build
         with:
           image: cyfr
           write: 'false'
 
       - name: Set the image in an archive
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: needs.update-plan.outputs.is_this != 'true' && steps.cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/cyfr-old"
-          docker tag cyfr:ci cyfr:old
-          docker save cyfr:old | zstd -T0 -3 -o "$RUNNER_TEMP/cyfr-old/image.tar.zst"
+          docker tag cyfr:ci "cyfr:old-$OLD"
+          docker save "cyfr:old-$OLD" | zstd -T0 -3 -o "$RUNNER_TEMP/cyfr-old/image.tar.zst"
+        env:
+          OLD: ${{ needs.update-plan.outputs.old }}
 
       - name: Set the archive out for the update
+        if: needs.update-plan.outputs.is_this != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: image-cyfr-old-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
@@ -1519,7 +1539,7 @@ jobs:
 
       # A pull request reads main's and leaves none.
       - name: Set aside the older home's image
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && needs.update-plan.outputs.is_this != 'true' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/cyfr-old
@@ -1551,8 +1571,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/locus-old"
-          docker tag cyfr-locus:ci cyfr-locus:old
-          docker save cyfr-locus:old | zstd -T0 -3 -o "$RUNNER_TEMP/locus-old/image.tar.zst"
+          docker tag cyfr-locus:ci "cyfr-locus:old-$OLD"
+          docker save "cyfr-locus:old-$OLD" | zstd -T0 -3 -o "$RUNNER_TEMP/locus-old/image.tar.zst"
+        env:
+          OLD: ${{ needs.update-plan.outputs.old }}
 
       - name: Set the archive out for the update
         if: needs.update-plan.outputs.same_locus != 'true'
@@ -1585,15 +1607,24 @@ jobs:
       - *home-image-here
 
       - name: Set out the older home's image
+        if: needs.update-plan.outputs.is_this != 'true'
         uses: ./.github/actions/built-image
         with:
           image: cyfr-old
+          tag: cyfr:old-${{ needs.update-plan.outputs.old }}
+
+      - name: Set this tree's home out as the older one
+        if: needs.update-plan.outputs.is_this == 'true'
+        run: docker tag cyfr:ci "cyfr:old-$OLD"
+        env:
+          OLD: ${{ needs.update-plan.outputs.old }}
 
       - name: Set out the older home's Locus
         if: needs.update-plan.outputs.same_locus != 'true'
         uses: ./.github/actions/built-image
         with:
           image: locus-old
+          tag: cyfr-locus:old-${{ needs.update-plan.outputs.old }}
 
       - name: Compile Locus's image
         uses: ./.github/actions/image-build
@@ -1617,8 +1648,8 @@ jobs:
       - name: Test that a home of the older side has what its person had after cyfr update
         run: |
           set -euo pipefail
-          old=(--old "$OLD" --old-image cyfr:old)
-          [ "$SAME_LOCUS" = true ] || old+=(--old-locus cyfr-locus:old)
+          old=(--old-image "cyfr:old-$OLD")
+          [ "$SAME_LOCUS" = true ] || old+=(--old-locus "cyfr-locus:old-$OLD")
           tests/update-proof/run.sh --image cyfr:ci --locus cyfr-locus:ci "${old[@]}"
         env:
           OLD: ${{ needs.update-plan.outputs.old }}

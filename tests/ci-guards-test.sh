@@ -4,8 +4,8 @@
 #
 # Regression cases for scripts/ci/seed-guard.sh, scripts/build-seed-guest.sh's
 # stamp check, scripts/ci/retry.sh, scripts/ci/world-checks.sh,
-# scripts/ci/codeql-languages.sh, scripts/ci/vocabulary.sh (against a
-# worktree of the checkout's HEAD),
+# scripts/ci/cargo-cache-prune.py, scripts/ci/codeql-languages.sh,
+# scripts/ci/vocabulary.sh (against a worktree of the checkout's HEAD),
 # scripts/ci/main-run.py and scripts/ci/reds.py (each against a stand-in gh),
 # scripts/ci/release-binary-check.sh (against real builds of the command
 # line, so it needs go and the module's dependencies), for
@@ -451,6 +451,43 @@ GITHUB_EVENT_NAME=pull_request GITHUB_OUTPUT="$scratch/output" bash "$world_chec
 code=$?
 if [ "$code" -eq 64 ] && [ ! -e "$scratch/output" ]; then pass "$label"; else fail "$label"; fi
 
+# --- what Cargo's cache keeps ---
+
+# cargo_tree: a workspace that has the crate `own` and depends on `third` and
+# on `both`, whose name a crate of its own has too, and what it left built.
+cargo_tree() {
+  new_repo
+  printf '[[package]]\nname = "%s"\nversion = "1.0.0"\n' own both > Cargo.lock
+  printf '[[package]]\nname = "%s"\nversion = "1.0.0"\nsource = "registry+https://example.invalid"\n' third both >> Cargo.lock
+  local profile path
+  for profile in debug x86_64-unknown-linux-gnu/release tests/trybuild/debug; do
+    mkdir -p target/$profile/{incremental/own-1,examples}
+    for path in third own both own-tests; do
+      mkdir -p "target/$profile/build/$path/0a1b/out" && echo built > "target/$profile/build/$path/0a1b/out/lib"
+    done
+    touch target/$profile/{own,own.d,.cargo-lock}
+  done
+  mkdir -p target/tests/trybuild/own target/tmp && touch target/tests/trybuild/own/main.rs target/links.log
+  ln -s "$PWD/Cargo.lock" target/debug/a-link
+  touch target/CACHEDIR.TAG target/.rustc_info.json
+}
+prunes() { python3 -I "$root/scripts/ci/cargo-cache-prune.py" target > "$scratch/out" 2> "$scratch/err"; code=$?; }
+label="cargo-cache-prune: what is left is each profile's dependencies, whole, and what Cargo knows of rustc"
+cargo_tree
+prunes
+want=$(printf '%s\n' .rustc_info.json CACHEDIR.TAG {debug,tests/trybuild/debug,x86_64-unknown-linux-gnu/release}/build/third/0a1b/out/lib)
+if [ "$code" -eq 0 ] && [ "$(cd target && find . ! -type d | cut -c3- | LC_ALL=C sort)" = "$want" ] && [ -s Cargo.lock ]; then pass "$label"; else fail "$label"; fi
+label="cargo-cache-prune: a layout it does not read is an error, and not an empty cache"
+cargo_tree
+find target -name build -prune -exec rm -r {} + && mkdir -p target/debug/deps && touch target/debug/deps/libthird.rlib
+prunes
+check refused "Cargo's layout is not the one this reads"
+label="cargo-cache-prune: a folder that is not Cargo's is left as it is"
+cargo_tree
+rm target/CACHEDIR.TAG
+prunes
+if refused 'is no target folder' && [ -e target/debug/build/own ]; then pass "$label"; else fail "$label"; fi
+
 # --- the languages CodeQL analyzes ---
 
 codeql_languages="$root/scripts/ci/codeql-languages.sh"
@@ -473,7 +510,11 @@ done <<'CASES'
 enterprise/main.go|go:autobuild
 apps/codex/go.mod|go:autobuild
 go.sum|go:autobuild
+go.work|go:autobuild
 web/app/page.tsx|javascript-typescript:none
+web/app/old.jsx|javascript-typescript:none
+web/app/module.mts|javascript-typescript:none
+web/app/common.cts|javascript-typescript:none
 tests/proof.mjs|javascript-typescript:none
 web/kernel/index.html|javascript-typescript:none
 web/package-lock.json|javascript-typescript:none

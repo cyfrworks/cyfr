@@ -65,7 +65,7 @@ jobs:
 
       - &rust
         name: Set up the Rust release rust-toolchain.toml names
-        run: |
+        run: &rust-release |
           set -euo pipefail
           channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
           [ -n "$channel" ] || { echo "::error::rust-toolchain.toml names no channel" >&2; exit 1; }
@@ -73,7 +73,8 @@ jobs:
 
       # The two programs as main built them from these sources: Cargo's cache is
       # read, which takes over a minute, only where they have to be built.
-      - name: Set out contracts-gen and workspace-check
+      - &tools
+        name: Set out contracts-gen and workspace-check
         id: tools
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -82,9 +83,12 @@ jobs:
             target/debug/workspace-check
           key: v2-lane-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock', 'contracts/gen/**', 'crates/workspace-check/**') }}
 
-      # What main last built of this lockfile with this release of Rust, or else
-      # of another: a change of either builds again what it changes alone.
-      - name: Set out Cargo's cache
+      # What the workspace depends on, as main built it of this lockfile with
+      # this release of Rust, or else of another: a change of either builds again
+      # what it changes alone. main takes no other's, since what it leaves would
+      # then hold both.
+      - &tools-cargo
+        name: Set out Cargo's cache
         if: steps.tools.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: &cargo-cached
@@ -92,12 +96,13 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: v2-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
+          key: v3-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'contracts/gen/Cargo.toml') }}
           restore-keys: |
-            v2-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
-            v2-cargo-${{ runner.os }}-
+            ${{ github.ref != 'refs/heads/main' && format('v3-cargo-{0}-{1}-', runner.os, hashFiles('rust-toolchain.toml', 'Cargo.lock')) || '' }}
+            ${{ github.ref != 'refs/heads/main' && format('v3-cargo-{0}-', runner.os) || '' }}
 
-      - name: Compile contracts-gen and workspace-check
+      - &tools-built
+        name: Compile contracts-gen and workspace-check
         if: steps.tools.outputs.cache-hit != 'true'
         run: |
           mkdir -p target
@@ -168,10 +173,14 @@ jobs:
       - name: Check that no shipped seed version changed
         run: scripts/ci/seed-guard.sh "$BASE"
 
-      - name: Compile what the stage chooses its rows by
-        run: |
-          mkdir -p target
-          cargo build --locked -p contracts-gen -p workspace-check
+      # What the stage chooses its rows by, which it builds where they are not
+      # marked as newer than their sources.
+      - *tools
+      - *tools-cargo
+      - *tools-built
+
+      - name: Set the two programs as built of this checkout
+        run: touch target/debug/.stage-tools
 
       - name: Test the stage, the measurements and the release's parts
         run: scripts/scripts-test.sh
@@ -180,7 +189,7 @@ jobs:
 
   # Each builds the same crates and tests its own shard of them
   # (scripts/ci/crate-shard.sh). The first lints them all too, and on main it
-  # leaves the cache.
+  # leaves the cache where there is none of its key.
   crates:
     name: The changed crates (${{ matrix.shard }})
     needs: classify
@@ -193,14 +202,19 @@ jobs:
     env: *linker
     steps:
       - *checkout
-      - *rust
+
+      - name: Set up the Rust release rust-toolchain.toml names
+        if: needs.classify.outputs.packages != ''
+        run: *rust-release
 
       - name: Set out Cargo's cache
         id: cache
+        if: needs.classify.outputs.packages != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: *cargo-cached
 
-      # main's run builds every crate, and the cache it leaves holds them.
+      # main's run builds every crate, and so the cache it leaves is of all they
+      # depend on.
       - name: Check which crates to build
         id: crates
         if: needs.classify.outputs.packages != ''
@@ -228,11 +242,16 @@ jobs:
 
       - *links
 
-      # Under a key of this commit's own, since a cache that is saved is never
-      # written again. A change of no crate leaves the last one as it is, and
-      # a pull request's would be read by no other.
+      # A key that is saved is never written again, so it is of all that chooses
+      # what is built of a dependency: the lockfile, the release of Rust and the
+      # features the crates' manifests ask for. A pull request's would be read by
+      # no other.
+      - name: Set Cargo's cache to what the workspace depends on
+        if: &saves matrix.shard == 'first' && github.ref == 'refs/heads/main' && needs.classify.outputs.packages != '' && steps.cache.outputs.cache-hit != 'true'
+        run: python3 -I scripts/ci/cargo-cache-prune.py target
+
       - name: Set aside Cargo's cache
-        if: matrix.shard == 'first' && github.ref == 'refs/heads/main' && needs.classify.outputs.packages != ''
+        if: *saves
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |

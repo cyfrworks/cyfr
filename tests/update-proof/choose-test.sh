@@ -67,11 +67,9 @@ check "it leaves no worktree" "$(git -C "$ROOT" worktree list | grep -c cyfr-upd
 printf '#!/bin/sh\nexit 1\n' >"$scratch/bin/gh"
 check "without the published releases there is no plan" "$(PATH="$scratch/bin:$PATH" bash "$HERE/plan.sh" 2>/dev/null || echo "exit $?")" "exit 1"
 
-check "images of the commit chosen are the old side's" "$(given_is_chosen "$old" "$old")" ""
-check "and those of another are not" "$(given_is_chosen "$main" "$old" || echo refused)" \
-  "the old side's images were built from $main, and the old side is $old"$'\n'refused
-for given in --old-image --old-locus; do
-  check "$given says of which commit it is" "$(bash "$HERE/run.sh" "$given" an-image 2>/dev/null; echo $?)" 64
+check "an image tagged with the commit chosen is the old side's" "$(given_is_chosen "cyfr:old-$old" "$old")" ""
+for given in cyfr:old cyfr:ci "cyfr:$old" "cyfr:old-${old:0:12}" "cyfr:old-0000000000000000000000000000000000000000" "cyfr:old-$old-2"; do
+  check "$given is not" "$(given_is_chosen "$given" "$old" || echo refused)" "$given is not tagged old-$old, the commit the old side is"$'\n'refused
 done
 
 # ---------------------------------------------------------------------------

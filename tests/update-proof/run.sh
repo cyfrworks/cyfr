@@ -7,7 +7,7 @@
 # person had.
 #
 #   tests/update-proof/run.sh [--image IMAGE] [--locus IMAGE]
-#                             [--old COMMIT [--old-image IMAGE] [--old-locus IMAGE]]
+#                             [--old-image IMAGE] [--old-locus IMAGE]
 #
 # The old side is what choose.sh chooses: the newest published release whose
 # schema is this tree's, or else the pinned base. Its first
@@ -18,8 +18,8 @@
 # same), its scaffold and its release.json by its release scripts, and its
 # `cyfr`. The new side is this tree, made the same way. --image and --locus are this tree's two images where they are built
 # already; the old side has --locus too where its Locus is the same.
-# --old-image and --old-locus are the old side's where they are, built from the
-# commit --old, which has to be the one chosen (plan.sh says it beforehand). Each
+# --old-image and --old-locus are the old side's where they are, each tagged
+# old-<commit> with the one chosen, which plan.sh says beforehand. Each
 # image is labelled with its release's version, so that no image of the one
 # release is taken for the other's. Nothing signs either release, and each
 # `cyfr` is built to read releases from a folder (cmd/release_proof.go). A
@@ -91,21 +91,19 @@ ROOT=$(cd "$HERE/../.." && pwd)
 # shellcheck source=tests/update-proof/lib.sh
 . "$HERE/lib.sh"
 
-usage="usage: $0 [--image IMAGE] [--locus IMAGE] [--old COMMIT [--old-image IMAGE] [--old-locus IMAGE]]"
-GIVEN_IMAGE="" GIVEN_LOCUS="" GIVEN_OLD="" GIVEN_OLD_IMAGE="" GIVEN_OLD_LOCUS=""
+usage="usage: $0 [--image IMAGE] [--locus IMAGE] [--old-image IMAGE] [--old-locus IMAGE]"
+GIVEN_IMAGE="" GIVEN_LOCUS="" GIVEN_OLD_IMAGE="" GIVEN_OLD_LOCUS=""
 while [ "$#" -gt 0 ]; do
   [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "$usage" >&2; exit 64; }
   case "$1" in
     --image) GIVEN_IMAGE="$2" ;;
     --locus) GIVEN_LOCUS="$2" ;;
-    --old) GIVEN_OLD="$2" ;;
     --old-image) GIVEN_OLD_IMAGE="$2" ;;
     --old-locus) GIVEN_OLD_LOCUS="$2" ;;
     *) echo "$usage" >&2; exit 64 ;;
   esac
   shift 2
 done
-[ -n "$GIVEN_OLD" ] || [ -z "$GIVEN_OLD_IMAGE$GIVEN_OLD_LOCUS" ] || { echo "$usage" >&2; exit 64; }
 
 for name in $(compgen -e); do
   case "$name" in COMPOSE_*) unset "$name" ;; esac
@@ -496,9 +494,10 @@ choice="$(old_side "$ROOT" HEAD $published)" || fail "the old side could not be 
 read -r OLD_KIND OLD_REF <<<"$(head -n 1 <<<"$choice")"
 echo "update proof: $(sed -n 2p <<<"$choice")"
 [ "$OLD_KIND" = base ] || OLD_REF="refs/tags/$OLD_REF"
-if [ -n "$GIVEN_OLD" ]; then
-  why="$(given_is_chosen "$GIVEN_OLD" "$(git -C "$ROOT" rev-parse "$OLD_REF^{commit}")")" || fail "$why"
-fi
+old_commit="$(git -C "$ROOT" rev-parse "$OLD_REF^{commit}")" || fail "$OLD_REF is no commit here"
+for given in "$GIVEN_OLD_IMAGE" "$GIVEN_OLD_LOCUS"; do
+  [ -z "$given" ] || why="$(given_is_chosen "$given" "$old_commit")" || fail "$why"
+done
 git -C "$ROOT" worktree add -q --detach "$OLD_TREE" "$OLD_REF" || fail "no worktree of $OLD_REF"
 
 tree_layout "$OLD_TREE"

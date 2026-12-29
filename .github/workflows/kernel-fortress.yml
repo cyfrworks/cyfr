@@ -61,8 +61,7 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
 
       # The two programs as main built them from these sources
-      # (fast-product.yml), or else Cargo's cache to build them with: what main
-      # last built of this lockfile with this release of Rust.
+      # (fast-product.yml), or else Cargo's cache to build them with.
       - name: Set out contracts-gen and workspace-check
         id: tools
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -80,8 +79,10 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: v2-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
-          restore-keys: v2-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+          key: v3-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'contracts/gen/Cargo.toml') }}
+          restore-keys: |
+            v3-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+            v3-cargo-${{ runner.os }}-
 
       - name: Compile contracts-gen and workspace-check
         if: steps.tools.outputs.cache-hit != 'true'

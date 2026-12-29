@@ -23,9 +23,9 @@ set -euo pipefail
 of_language() {
   case "$1" in
     actions) echo ':(glob).github/**' ;;
-    go) printf '%s\n' '*.go' ':(glob)**/go.mod' ':(glob)**/go.sum' ;;
+    go) printf '%s\n' '*.go' ':(glob)**/go.mod' ':(glob)**/go.sum' ':(glob)**/go.work' ;;
     # A page's inline script is read too.
-    javascript-typescript) printf '%s\n' '*.js' '*.mjs' '*.cjs' '*.ts' '*.tsx' '*.html' ':(glob)**/package*.json' ;;
+    javascript-typescript) printf '%s\n' '*.js' '*.jsx' '*.mjs' '*.cjs' '*.ts' '*.tsx' '*.mts' '*.cts' '*.html' ':(glob)**/package*.json' ;;
     python) echo '*.py' ;;
     rust) printf '%s\n' '*.rs' ':(glob)**/Cargo.toml' ':(glob)**/Cargo.lock' ':(glob)**/rust-toolchain.toml' ;;
   esac
