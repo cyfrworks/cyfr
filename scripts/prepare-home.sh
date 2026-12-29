@@ -12,12 +12,14 @@
 #   data/home     user 10001's, 0700, with the home's description, 0400
 #   data/teller   user 10002's, 0700
 #   data/run      the machine's, 1770 and group 10001's
+#   data/locus    root's: homes/, 0700, what its Locus knows the home by, and
+#                 public/, where that Locus says who it is
 #   .cyfr/tailscale-serve   what Tailscale forwards, from the name it has
-#   .env          what the compose file reads, 0600: the image, the name and
-#                 the key its Locus is known by
+#   .env          what the compose file reads, 0600: the image and the name
 #
-# The description has the secret that key is made of, so that both are drawn
-# here, together. CYFR_NET is as docker-compose.yml says.
+# The home and its Locus know each other by one secret, which is drawn here and
+# is in the description and in data/locus/homes. CYFR_NET is as
+# docker-compose.yml says.
 #
 # A home that is there already is left as it is, and that is exit 1; 64 on
 # usage. It needs Docker, which gives the folders to their users, and python3.
@@ -49,21 +51,22 @@ done
 apparmor=$(cat "$here/apps/codex/internal/apparmor/name")
 
 umask 077
-# The description on stdout, and the settings in .env.
+# On stdout the home's id, what its Locus knows it by and its description, one
+# a line, and the settings in .env.
 make() {
   python3 -I - "$here/.env" "$image" "$host" "$directory" "$net" "$apparmor" <<'PY'
-import base64, hashlib, hmac, json, os, secrets, sys
+import base64, json, os, secrets, sys
 
 settings, image, host, directory, net, apparmor = sys.argv[1:]
-service = "wrk_locus"
-secret = secrets.token_bytes(32)
-key = hmac.new(secret, f"cyfr-locus/v1/runtime\n{service}".encode(), hashlib.sha256).hexdigest()
+secret, home = secrets.token_hex(32), base64.b32encode(os.urandom(10)).decode().lower()
 with open(settings, "x") as file:
     file.write(f"CYFRD_IMAGE={image}\nCYFR_HOST={host}\nCYFR_NET={net}\n"
-               f"CYFR_LOCUS_APPARMOR={apparmor}\nLOCUS_RUNTIME_KEY={key}\n")
-json.dump({
+               f"CYFR_LOCUS_APPARMOR={apparmor}\n")
+print(home)
+print(json.dumps({"memory_bytes": None, "processors": None, "secret": secret, "v": 1}, separators=(",", ":")))
+print(json.dumps({
     "version": 1,
-    "home_id": base64.b32encode(os.urandom(10)).decode().lower(),
+    "home_id": home,
     "folder": "/srv/cyfr/home",
     "teller": "/run/cyfr/teller.sock",
     "directory": directory,
@@ -74,19 +77,18 @@ json.dump({
     "prism": "/usr/share/cyfr/prism",
     "seed": "/usr/share/cyfr/seed",
     "locus": {
-        "worker": "http://locus:4200",
-        "service": service,
-        "host_api": f"http://{net}.2:4300",
-        "host_bind": f"{net}.2:4300",
-        "secret": secret.hex(),
+        "address": "locus:4200",
+        "service": "wrk_locus",
+        "identities": "/run/cyfr-locus/locus.json",
+        "secret": secret,
     },
-}, sys.stdout)
+}))
 PY
 }
 
 # Only root gives a folder to another user, and Docker has one. The parent is
 # the machine's, and each program goes through it to its own.
-description=$(make)
+told=$(make)
 (
   umask 022
   mkdir -p "$here/.cyfr/tailscale-serve"
@@ -102,9 +104,16 @@ docker run --rm --interactive --network none --user 0:0 --cap-drop ALL \
     install -d -m 0700 -o 10001 -g 10001 /data/home
     install -d -m 0700 -o 10002 -g 10001 /data/teller
     install -d -m 1770 -o 0 -g 10001 /data/run
+    install -d -m 0711 -o 0 -g 0 /data/locus
+    install -d -m 0700 -o 0 -g 0 /data/locus/homes
+    install -d -m 0755 -o 0 -g 0 /data/locus/public
+    read -r home
+    read -r known
+    printf %s "$known" >"/data/locus/homes/$home.json"
+    chmod 0400 "/data/locus/homes/$home.json"
     cat >/data/home/home.json
     chown 10001:10001 /data/home/home.json
     chmod 0400 /data/home/home.json
     chown 0:0 /data
-    chmod 0711 /data' <<<"$description"
+    chmod 0711 /data' <<<"$told"
 echo "a home is made in $here/data; its settings are in $here/.env"

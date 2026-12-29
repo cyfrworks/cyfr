@@ -11,9 +11,9 @@
 # others (compose.yml, the project's overlay). Its cases:
 #
 #   bind     in each browser address kind, switched with the stack stopped:
-#            cyfrd binds its port and its host API each to its fixed address
-#            on that one network, and the edge's socket in domain and tailnet
-#            alone; Docker publishes what the kind publishes and no more; no
+#            cyfrd binds its port to its fixed address on that one network
+#            alone, nothing for its Locus, and the edge's socket in domain and
+#            tailnet alone; Docker publishes what the kind publishes and no more; no
 #            other network and no other address of the host reaches cyfrd; the
 #            kind's proxy serves the browser address alone; and cyfrd, the
 #            teller and the proxy run under the container seccomp profile. A
@@ -496,33 +496,25 @@ for line in sys.stdin.read().replace("\r", "").splitlines():
         print(value.strip())'
 }
 
-# Listening IPv4 addresses on port `$2` inside container `$1`'s network
-# namespace (cyfrd is FROM scratch, so a helper joins its network namespace).
-listening() {
-  local cid="$1" port="$2"
-  docker run --rm --name "$(one_off_name tcp)" --network "container:$cid" "$CHOWN_IMAGE" cat /proc/net/tcp /proc/net/tcp6 2>/dev/null |
+# Where whoever is in container `$1`'s network namespace listens over TCP, each
+# as address:port, but for Docker's own resolver there (cyfrd is FROM scratch,
+# so a helper joins its network namespace).
+listens_at() {
+  docker run --rm --name "$(one_off_name tcp)" --network "container:$1" "$CHOWN_IMAGE" cat /proc/net/tcp /proc/net/tcp6 2>/dev/null |
     python3 -I -c '
 import socket, sys
-want = int(sys.argv[1])
-seen = []
+seen = set()
 for line in sys.stdin:
     parts = line.split()
     if len(parts) < 4 or parts[3] != "0A":
         continue
     addr_hex, port_hex = parts[1].split(":")
-    if int(port_hex, 16) != want:
-        continue
-    if len(addr_hex) == 8:
-        ip = socket.inet_ntop(socket.AF_INET, bytes.fromhex(addr_hex)[::-1])
-    elif len(addr_hex) == 32:
-        raw = b"".join(bytes.fromhex(addr_hex[i:i+8])[::-1] for i in range(0, 32, 8))
-        ip = socket.inet_ntop(socket.AF_INET6, raw)
-    else:
-        continue
-    if ip not in seen:
-        seen.append(ip)
-print(" ".join(seen))
-' "$port"
+    raw = b"".join(bytes.fromhex(addr_hex[i:i+8])[::-1] for i in range(0, len(addr_hex), 8))
+    ip = socket.inet_ntop(socket.AF_INET if len(raw) == 4 else socket.AF_INET6, raw)
+    if ip != "127.0.0.11":
+        seen.add(f"{ip}:{int(port_hex, 16)}")
+print(" ".join(sorted(seen)))
+'
 }
 
 # Whether Unix socket path `$2` is bound and listening in container `$1`'s
@@ -889,7 +881,7 @@ for old, new, times in [
     ("seccomp=./apps/locus/keeper/seccomp/keeper.json", "seccomp=./keeper.seccomp.json", 1),
     ("name: cyfr-checkout\n\n", "", 1),
     ('    profiles: ["locus"]\n', "", 2),
-    ("${CYFR_NET:-172.16.241}", sys.argv[3], 10),
+    ("${CYFR_NET:-172.16.241}", sys.argv[3], 9),
     ("${CYFRD_IMAGE:?names the image, which docker build -f Dockerfile makes}", "${PROOF_APP_IMAGE:?set PROOF_APP_IMAGE}", 1),
 ]:
     assert text.count(old) == times, (old, text.count(old), times)
@@ -1167,16 +1159,16 @@ bind_checks() {
   step "$kind: listeners bind their fixed addresses and sockets alone"
   bound="$(listening "$cyfr_id" "$port")"
   [ "$bound" = "${PROOF_NET}.130" ] || fail "cyfrd listens on '$bound:$port', not ${PROOF_NET}.130 alone"
-  bound="$(listening "$cyfr_id" 4300)"
-  [ "$bound" = "${PROOF_NET}.2" ] || fail "cyfrd host API listens on '$bound:4300', not ${PROOF_NET}.2 alone"
+  bound="$(listens_at "$cyfr_id")"
+  [ "$bound" = "${PROOF_NET}.130:$port" ] || fail "cyfrd listens at '$bound', not at ${PROOF_NET}.130:$port alone"
   case "$kind" in
     domain | tailnet)
       listening_unix "$cyfr_id" /run/cyfr-edge/http.sock || fail "in $kind cyfrd is not listening on /run/cyfr-edge/http.sock"
-      ok "cyfrd listens on ${PROOF_NET}.130:$port, ${PROOF_NET}.2:4300 and /run/cyfr-edge/http.sock"
+      ok "cyfrd listens on ${PROOF_NET}.130:$port and /run/cyfr-edge/http.sock, and nowhere else"
       ;;
     *)
       ! listening_unix "$cyfr_id" /run/cyfr-edge/http.sock || fail "in $kind cyfrd still listens on /run/cyfr-edge/http.sock"
-      ok "cyfrd listens on ${PROOF_NET}.130:$port and ${PROOF_NET}.2:4300, with no edge socket"
+      ok "cyfrd listens on ${PROOF_NET}.130:$port and nowhere else, with no edge socket"
       ;;
   esac
 
@@ -1240,9 +1232,9 @@ bind_checks() {
   local st=0
   curl -sS -o /dev/null -w '%{http_code}' -m 5 "http://$hostip:$port/api/health" >/dev/null 2>&1 || st=$?
   [ "$st" -eq 7 ] || fail "host address $hostip:$port did not refuse (curl $st)"
-  answer="$(fetched "$(from_network locus "http://${PROOF_NET}.2:4300/")")"
-  [[ "$(jget "$answer" status)" =~ ^[0-9]{3}$ ]] || fail "locus network did not reach host API ${PROOF_NET}.2:4300: $answer"
-  ok "isolation holds and locus reaches host API ${PROOF_NET}.2:4300"
+  answer="$(fetched "$(from_network locus "http://${PROOF_NET}.2:$port/api/health")")"
+  case "$(jget "$answer" error)" in refused | timeout) ;; *) fail "locus reached cyfrd at ${PROOF_NET}.2:$port: $answer" ;; esac
+  ok "isolation holds, and nobody on the locus network reaches cyfrd at either address"
 
   step "$kind: readiness through active proxy and 421 on foreign Host"
   case "$kind" in
@@ -2124,17 +2116,18 @@ kept_folder_round_trip() {
 }
 
 runtime_case() {
-  local shipped project host_api runtime_id health kvm_node tun_node why m port out
+  local shipped project wired runtime_id health kvm_node tun_node why m port out
   port="$(env_value CYFR_PORT)"
   step "runtime: Locus wiring matches docker-compose.yml"
   shipped="$(cd "$WORK" && docker compose --project-name "$RUN-shipped" -f "$WORK/docker-compose.yml" config --format json)"
   project="$(compose config --format json)"
-  host_api="$(service_env "$project" LOCUS_RUNTIME_HOST_API_URL locus)"
-  [ -n "$host_api" ] && [ "$host_api" = "$(service_env "$shipped" LOCUS_RUNTIME_HOST_API_URL locus)" ] ||
-    fail "Locus host API URL '$host_api' differs from shipped"
-  [ -n "$(env_value CYFR_LOCUS_RUNTIME_ROOT)" ] && [ -n "$(env_value LOCUS_RUNTIME_KEY)" ] ||
-    fail "first run wrote no runtime root or derived key"
-  ok "Locus host API URL $host_api and runtime keys verified"
+  wired="$(service_env "$project" CYFR_GUARD_CONTROL_PLANE locus-guard)"
+  [ "$wired" = "${PROOF_NET}.130,${PROOF_NET}.2" ] || fail "Locus's guard keeps it from '$wired', not from both of cyfrd's addresses"
+  [ "$(service_env "$project" LOCUS_RUNTIME_SERVICE_ID locus)" = "$(service_env "$shipped" LOCUS_RUNTIME_SERVICE_ID locus)" ] ||
+    fail "Locus's service differs from shipped"
+  [ -n "$(env_value CYFR_LOCUS_RUNTIME_ROOT)" ] || fail "first run wrote no runtime root"
+  ! grep -qF -- "$(env_value CYFR_LOCUS_RUNTIME_ROOT)" <<<"$project" || fail "a container is given the runtime root in its configuration"
+  ok "Locus is kept from both of cyfrd's addresses, and no container is given the runtime root"
 
   step "runtime: waiting for Locus healthy"
   health="" runtime_id=""

@@ -83,7 +83,7 @@ other_ports='{"4000/tcp":[{"HostIp":"127.0.0.1","HostPort":"4000"},{"HostIp":"12
 wide_ports='{"4000/tcp":[{"HostIp":"127.0.0.1","HostPort":"4000"},{"HostIp":"0.0.0.0","HostPort":"4001"}],"4300/tcp":null}'
 thrice_ports='{"4000/tcp":[{"HostIp":"127.0.0.1","HostPort":"4000"},{"HostIp":"127.0.0.1","HostPort":"4001"},{"HostIp":"::1","HostPort":"4001"}],"4300/tcp":null}'
 alone_ports='{"4000/tcp":[{"HostIp":"127.0.0.1","HostPort":"4001"}],"4300/tcp":null}'
-host_api_ports='{"4000/tcp":[{"HostIp":"127.0.0.1","HostPort":"4000"}],"4300/tcp":[{"HostIp":"127.0.0.1","HostPort":"4300"}]}'
+second_ports='{"4000/tcp":[{"HostIp":"127.0.0.1","HostPort":"4000"}],"4300/tcp":[{"HostIp":"127.0.0.1","HostPort":"4300"}]}'
 refused='{"refused":true}'
 answered='{"status":200}'
 at=127.0.0.1:4001
@@ -91,7 +91,7 @@ for kind in none tailnet domain; do
   expect pass "$kind publishes CYFR_PORT alone, and nothing answers where proxy would" proxy_publication_holds "$kind" "" "$none_ports" 4000 "$refused" "$at"
   expect fail "$kind with a second binding" proxy_publication_holds "$kind" "" "$proxy_ports" 4000 "$refused" "$at"
   expect fail "$kind with something answering where proxy publishes" proxy_publication_holds "$kind" "" "$none_ports" 4000 "$answered" "$at"
-  expect fail "$kind with the host API published" proxy_publication_holds "$kind" "" "$host_api_ports" 4000 "$refused" "$at"
+  expect fail "$kind with a second port published" proxy_publication_holds "$kind" "" "$second_ports" 4000 "$refused" "$at"
 done
 expect pass "proxy publishes at the head's address too, and it answers" proxy_publication_holds proxy "$at" "$proxy_ports" 4000 "$answered" "$at"
 expect pass "proxy, its bindings read in the other order" proxy_publication_holds proxy "$at" "$swapped_ports" 4000 "$answered" "$at"
@@ -116,7 +116,7 @@ node=nProofB1CNTRL
 tailnet_head='{"browser":"tailnet","host":"cyfr-1.proof.ts.net","port":4123,"public_url":"https://cyfr-1.proof.ts.net","node_id":"'"$node"'","profiles":["tailnet"]}'
 cat >"$scratch/env" <<ENV
 # a comment
-LOCUS_RUNTIME_KEY='kept'
+CYFR_LOCUS_BUILDS_KEY='kept'
 CYFR_BROWSER=tailnet
 CYFR_HOST=cyfr-1.proof.ts.net
 CYFR_PORT=4123

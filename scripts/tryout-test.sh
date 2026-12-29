@@ -67,7 +67,7 @@ home() {
   mkdir -p "$S/home/data/home"
   touch "$S/home/cyfr-tryout"
   echo mine >"$S/home/data/home/home.json"
-  printf 'CYFRD_IMAGE=%s\nCYFR_HOST=home.example\nLOCUS_RUNTIME_KEY=k|&\n' "$old" >"$S/home/.env"
+  printf 'CYFRD_IMAGE=%s\nCYFR_HOST=home.example\nCYFR_LOCUS_BUILDS_KEY=k|&\n' "$old" >"$S/home/.env"
 }
 # deploys WANT [ARGS...]: a run of it, which exits WANT.
 deploys() {
@@ -92,7 +92,7 @@ deploys 0 "$new"
 [ ! -e "$S/home/.env.next" ] || fail 'its next settings were left behind'
 [ "$(cat "$S/home/.env")" = "CYFRD_IMAGE=$new
 CYFR_HOST=home.example
-LOCUS_RUNTIME_KEY=k|&" ] || fail "its settings: $(cat "$S/home/.env")"
+CYFR_LOCUS_BUILDS_KEY=k|&" ] || fail "its settings: $(cat "$S/home/.env")"
 [ "$(stat -c %a "$S/home/.env")" = 600 ] || fail 'others can read its settings'
 [ "$(cat "$S/home/data/home/home.json")" = mine ] || fail 'its description was changed'
 while IFS= read -r file; do

@@ -5,8 +5,8 @@
 
 The stack is tests/locus-runtime-image's: docker-compose.yml's services with
 the image named, the guard's port published on the loopback and a stand-in for
-the home's host API. It is given the other two roles' keys beside the
-runtime's, so every role runs, and each setting that compose file asks for at
+the home. It is given the other two roles' keys beside the home's file, so
+every role runs, and each setting that compose file asks for at
 what the runtime takes when nobody sets it. No device is given it, as on a
 machine that runs no VM: an idle home has none of those either.
 

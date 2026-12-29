@@ -28,8 +28,9 @@
 #   people.json   who the proof signed in, and by which cookie (fixture.mjs)
 #   boot.log      what both programs wrote, the home's status among it
 #   directory/    the account directory's stand-in (`cell_directory_start`)
-#   locus/        of a cell with a Locus: its settings, and `locus.log` beside
-#                 it what it wrote (`cell_locus`)
+#   locus/        of a cell with a Locus: its settings, the folder it and the
+#                 home find each other in, and `locus.log` beside it what it
+#                 wrote (`cell_locus`)
 #   outside/      of a cell that is told of a world outside: who is where, and
 #                 who vouches for them (`cell_outside`)
 #
@@ -488,30 +489,37 @@ PY
 }
 
 # Gives cell `$1`, whose home is not open, a Locus of its own, which starts and
-# stops with it. The two find each other on this machine's loopback, at ports
-# picked here, and hold one secret, drawn here: the home has it, and Locus the
-# key of its role, which is made of it.
+# stops with it. The home dials it on this machine's loopback, at a port picked
+# here. The two find each other in one folder, of which the home has `public`:
+# Locus knows the home by the secret drawn here, and says there who it is.
 cell_locus() {
-  local cell="$1" worker host_api told
+  local cell="$1" port told
   locus_build
-  cell_pick_port worker || fail "could not pick the port of CYFR $cell's Locus"
-  cell_pick_port host_api || fail "could not pick CYFR $cell's host API port"
+  cell_pick_port port || fail "could not pick the port of CYFR $cell's Locus"
   mkdir -p -m 700 "$cell/locus"
-  told="$(python3 -I - "$cell/locus/env" "$worker" "$host_api" <<'PY'
-import hashlib, hmac, json, os, secrets, sys
-env, worker, host_api = sys.argv[1:]
-service, secret = "wrk_proof", secrets.token_bytes(32)
-key = hmac.new(secret, f"cyfr-locus/v1/runtime\n{service}".encode(), hashlib.sha256).hexdigest()
+  told="$(python3 -I - "$cell" "$port" <<'PY'
+import json, os, secrets, sys
+cell, port = sys.argv[1:]
+service, secret, found = "wrk_proof", secrets.token_hex(32), f"{cell}/locus/found"
 settings = {
-    "LOCUS_RUNTIME_SERVICE_ID": service, "LOCUS_RUNTIME_KEY": key, "LOCUS_RUNTIME_HOST_API_URL": f"http://127.0.0.1:{host_api}",
-    "LOCUS_RUNTIME_BIND": "127.0.0.1", "LOCUS_RUNTIME_PORT": worker, "LOCUS_LOG_LEVEL": "warning", "LOCUS_LOG_FORMAT": "json", "TMPDIR": "/tmp",
+    "LOCUS_RUNTIME_SERVICE_ID": service, "LOCUS_RUNTIME_BIND": "127.0.0.1", "LOCUS_RUNTIME_PORT": port,
+    "LOCUS_LOG_LEVEL": "warning", "LOCUS_LOG_FORMAT": "json", "TMPDIR": "/tmp",
 }
-with os.fdopen(os.open(env, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as file:
-    file.writelines(f"{name}={value}\n" for name, value in settings.items())
-print(json.dumps({"locus": {"worker": f"http://127.0.0.1:{worker}", "service": service, "host_api": f"http://127.0.0.1:{host_api}", "host_bind": f"127.0.0.1:{host_api}", "secret": secret.hex()}}))
+for folder, mode in {"": 0o711, "/homes": 0o700, "/public": 0o755}.items():
+    os.mkdir(found + folder)
+    os.chmod(found + folder, mode)
+known = json.dumps({"memory_bytes": None, "processors": None, "secret": secret, "v": 1}, separators=(",", ":"))
+home = json.load(open(f"{cell}/home.json"))["home_id"]
+for path, mode, text in (
+    (f"{cell}/locus/env", 0o600, "".join(f"{name}={value}\n" for name, value in settings.items())),
+    (f"{found}/homes/{home}.json", 0o400, known),
+):
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "w") as file:
+        file.write(text)
+print(json.dumps({"locus": {"address": f"127.0.0.1:{port}", "service": service, "identities": f"{found}/public/locus.json", "secret": secret}}))
 PY
 )" || fail "CYFR $cell was given no Locus"
-  LOG_SECRETS+=("$(field "$told" locus secret)" "$(sed -n 's/^LOCUS_RUNTIME_KEY=//p' "$cell/locus/env")")
+  LOG_SECRETS+=("$(field "$told" locus secret)")
   cell_describe "$cell" "$told"
 }
 
@@ -676,13 +684,14 @@ home_folders() {
   local cell="$1" home="$1/home"
   [ ! -f "$cell/home-volume" ] || home="$(cat "$cell/home-volume")"
   RUNS_WITH+=(--volume "$home:$cell/home" --volume "$cell/run:$cell/run" --volume "$cell/home.json:$cell/home.json:ro")
+  [ ! -d "$cell/locus" ] || RUNS_WITH+=(--volume "$cell/locus/found/public:$cell/locus/found/public:ro")
 }
 
-# Gives cell `$1`'s teller's folder to the user `$2`, which only root can.
-teller_folder_to() {
+# Gives the folder `$2` of cell `$1` to the user `$3`, which only root can.
+folder_to() {
   docker run --rm --network none --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
-    --volume "$1/teller:/teller" "$RUNS_IN" chown -R "$2" /teller >/dev/null ||
-    fail "the teller's folder of CYFR $1 could not be given to $2"
+    --volume "$1/$2:/$2" "$RUNS_IN" chown -R "$3" "/$2" >/dev/null ||
+    fail "the folder $2 of CYFR $1 could not be given to $3"
 }
 
 # `cyfrd admin $2...` of cell `$1`, as its operator runs it: beside the home
@@ -713,7 +722,7 @@ cell_cyfr() {
 cell_teller_start() {
   local cell="$1"
   local -a RUNS_WITH=()
-  teller_folder_to "$cell" "$TELLER_UID:$(id -g)"
+  folder_to "$cell" teller "$TELLER_UID:$(id -g)"
   runs_as "$cell" "$TELLER_UID:$(id -g)"
   docker run --detach --name "$(cell_container "$cell" teller)" --restart unless-stopped --memory 128m --memory-swap 128m \
     "${RUNS_WITH[@]}" --volume "$cell/teller:$cell/teller" --volume "$cell/run:$cell/run" "$RUNS_IN" \
@@ -728,11 +737,12 @@ cell_locus_start() {
   local -a RUNS_WITH=() trusts=()
   [ -d "$cell/locus" ] || return 0
   container="$(cell_container "$cell" locus)"
+  folder_to "$cell" locus/found "$LOCUS_UID:$LOCUS_UID"
   runs_as "$cell" "$LOCUS_UID:$LOCUS_UID"
   [ ! -d "$cell/outside" ] || trusts=(--volume "$cell/outside/authority.pem:/authority.pem:ro" --env SSL_CERT_FILE=/authority.pem)
   docker run --detach --interactive --name "$container" --env-file "$cell/locus/env" ${trusts[@]+"${trusts[@]}"} \
-    "${RUNS_WITH[@]}" --tmpfs /tmp:mode=1777 --volume "$LOCUS_BINS:/locus:ro" "$LOCUS_RUNS_IN" \
-    /locus/role role runtime --runner /locus/runner >/dev/null || fail "the Locus of CYFR $cell did not start"
+    "${RUNS_WITH[@]}" --tmpfs /tmp:mode=1777 --volume "$LOCUS_BINS:/locus:ro" --volume "$cell/locus/found:/found" "$LOCUS_RUNS_IN" \
+    /locus/role role runtime --runner /locus/runner --locus /found >/dev/null || fail "the Locus of CYFR $cell did not start"
   until docker logs "$container" 2>&1 | grep -qF 'runtime ready'; do
     if [ "$(docker inspect --format '{{.State.Running}}' "$container" 2>/dev/null)" != true ] || [ "$SECONDS" -ge "$closes" ]; then
       docker logs "$container" 2>&1 | tail -n 20 | redact_log "$cell" >&2 || true
@@ -749,6 +759,7 @@ cell_locus_stop() {
   docker stop "$container" >/dev/null 2>&1 || true
   docker logs "$container" >>"$1/locus.log" 2>&1 || true
   docker rm --force "$container" >/dev/null 2>&1 || true
+  (folder_to "$1" locus/found "$(id -u):$(id -g)") || true
 }
 
 # Counts cell `$1` among the servers of the run, before anything of it is
@@ -875,7 +886,7 @@ cell_teller_stop() {
   docker logs "$container" >>"$1/boot.log" 2>&1 || true
   docker rm --force "$container" >/dev/null 2>&1 || true
   # Whoever removes the cell is this user.
-  (teller_folder_to "$1" "$(id -u):$(id -g)") || true
+  (folder_to "$1" teller "$(id -u):$(id -g)") || true
 }
 
 # ---------------------------------------------------------------------------

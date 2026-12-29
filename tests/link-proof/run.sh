@@ -382,7 +382,7 @@ for old, new, times in [
     ("seccomp=./apps/locus/keeper/seccomp/keeper.json", "seccomp=./keeper.seccomp.json", 1),
     ("name: cyfr-checkout\n\n", "", 1),
     ('    profiles: ["locus"]\n', "", 2),
-    ("${CYFR_NET:-172.16.241}", sys.argv[3], 10),
+    ("${CYFR_NET:-172.16.241}", sys.argv[3], 9),
     ("${CYFRD_IMAGE:?names the image, which docker build -f Dockerfile makes}", "${PROOF_APP_IMAGE:?set PROOF_APP_IMAGE}", 1),
 ]:
     assert text.count(old) == times, (old, text.count(old), times)
