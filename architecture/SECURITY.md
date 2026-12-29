@@ -454,7 +454,7 @@ All untrusted execution runs inside Locus, completely isolated from `cyfrd` and 
 
 ## 12. Supply chain
 
-- **Locked Rust builds.** Single `Cargo.lock`, exact versions, `--locked` builds, and `cargo-deny` blocking advisories, unapproved licenses, non-crates.io sources, and unexplained duplicate major versions (matching `cyfr-runner`'s `deny.toml`).
+- **Locked Rust builds.** Each Rust workspace pins exact versions in `Cargo.lock` and builds with `--locked`. The [runner's `deny.toml`](../apps/locus/runner/deny.toml) applies advisory, ban, license, and source checks to the dependency graphs for its two shipped Linux GNU targets, `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`. Dependencies reachable only on other targets are outside those graphs.
 - **Restricted Teller dependency list.** `teller` enforces its own minimal `deny.toml`; adding any crate requires an explicit decision.
 - **No hidden build-time behavior.** Zero link-time registration tricks, zero network access in `build.rs`, and zero environment-reading proc macros.
 - **Zero-dependency kernel.** `web/prism/kernel/` has no runtime dependency. It is built purely via type-check and concatenation, embedded in `cyfrd` (covered by the `cyfr` image digest), and published as its own digest line in signed `checksums.txt` for independent verification.
