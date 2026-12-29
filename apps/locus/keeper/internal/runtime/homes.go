@@ -37,6 +37,10 @@ const (
 	// looksEvery is how often an opening's silence is looked at at the most:
 	// a machine that slept shows by then.
 	looksEvery = time.Second
+	// maxUntaken is how many refusals of a hello are known at once to have
+	// been said, and untakenKept how long one is after it was last met.
+	maxUntaken  = 64
+	untakenKept = 10 * time.Minute
 )
 
 // errUnknownHome is a home this Locus has not, or no more.
@@ -68,7 +72,14 @@ type Homes struct {
 	homes     map[string]*home
 	strangers map[string]int // by address
 	stranger  int
+	// untaken are the refusals the log was told of, by when each was last
+	// met, and unnamed that it was told there are more than it names.
+	untaken map[refusal]time.Duration
+	unnamed bool
 }
+
+// refusal is why hellos of home, as they say, are not taken.
+type refusal struct{ home, why string }
 
 // home is one that said a hello which was taken.
 type home struct {
@@ -107,7 +118,7 @@ func NewHomes(ctx context.Context, service *Service, keeper Keeper, log Logger) 
 		return nil, fmt.Errorf("runtime: %w", err)
 	}
 	h := &Homes{service: service, keeper: keeper, tls: config, log: log, clock: sinceStart, knownEvery: knownEvery, serve: service.Serve, ctx: ctx,
-		homes: map[string]*home{}, strangers: map[string]int{}}
+		homes: map[string]*home{}, strangers: map[string]int{}, untaken: map[refusal]time.Duration{}}
 	if service.o.homes != nil {
 		service.o.homes(h)
 	}
@@ -168,10 +179,49 @@ func (h *Homes) entered(from string) {
 	}
 }
 
+// news is whether the log is to be told that a hello of home is not taken for
+// why. A home dials again and again, and anybody can name one: each reason is
+// told once for each home, for as long as it is met, over maxUntaken of them,
+// and past those once that there are more.
+func (h *Homes) news(home, why string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.clock()
+	for it, met := range h.untaken {
+		if now-met >= untakenKept {
+			delete(h.untaken, it)
+			h.unnamed = false
+		}
+	}
+	it := refusal{home, why}
+	_, told := h.untaken[it]
+	if !told && len(h.untaken) >= maxUntaken {
+		if !h.unnamed {
+			h.unnamed = true
+			h.log.Warn("hellos are refused of more homes than are named here")
+		}
+		return false
+	}
+	h.untaken[it] = now
+	return !told
+}
+
+// taken forgets what was told of home, whose hello was taken.
+func (h *Homes) taken(home string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for it := range h.untaken {
+		if it.home == home {
+			delete(h.untaken, it)
+			h.unnamed = false
+		}
+	}
+}
+
 // take takes one connection: it is a stranger's until its hello is taken,
 // and its home's stream until it is over. Anybody who reaches the port can
 // make one, so what is wrong with a stranger's is not logged but where it
-// names a home and does not prove it.
+// names a home and does not prove it (news).
 func (h *Homes) take(raw net.Conn, from string) {
 	defer raw.Close()
 	greeted := sync.OnceFunc(func() { h.entered(from) })
@@ -193,7 +243,9 @@ func (h *Homes) take(raw net.Conn, from string) {
 	}
 	hello := *f.Says.Hello
 	refuse := func(why locusstream.Unwelcome) {
-		h.log.Warn("the hello of %s, opening %d, was refused: %s", hello.Home, hello.Generation, why)
+		if h.news(hello.Home, string(why)) {
+			h.log.Warn("the hello of %s, opening %d, was refused: %s", hello.Home, hello.Generation, why)
+		}
 		_ = stream.Say(conn, locusstream.Control{Refused: why})
 	}
 	if hello.V != locusstream.Version {
@@ -206,7 +258,9 @@ func (h *Homes) take(raw net.Conn, from string) {
 		refuse(locusstream.UnknownHome)
 		return
 	case err != nil:
-		h.log.Error("the hello of %s was not judged: %v", hello.Home, err)
+		if h.news(hello.Home, "not judged") {
+			h.log.Error("the hello of %s was not judged: %v", hello.Home, err)
+		}
 		return
 	case !hello.IsOf(key, exporter):
 		refuse(locusstream.BadMAC)
@@ -216,12 +270,15 @@ func (h *Homes) take(raw net.Conn, from string) {
 	o, why, err := h.welcomed(ctx, hello, key)
 	switch {
 	case err != nil:
-		h.log.Warn("%s, opening %d, was not welcomed in time: what its opening before runs is still ending", hello.Home, hello.Generation)
+		if h.news(hello.Home, "not in time") {
+			h.log.Warn("%s, opening %d, was not welcomed in time: what its opening before runs is still ending", hello.Home, hello.Generation)
+		}
 		return
 	case why != "":
 		refuse(why)
 		return
 	}
+	h.taken(hello.Home)
 	h.stream(conn, o)
 }
 

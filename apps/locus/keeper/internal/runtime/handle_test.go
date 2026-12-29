@@ -375,7 +375,10 @@ func TestARunnersEventsAreForwardedForItsSubtreeWithinItsBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := "head -n 1 <&3 >/dev/null; cat " + file + " >&3; exec sleep 60"
-	h := r.start(fakeRunner(script))
+	// The budget's clock stands still: however long the lines take to be
+	// read, none of it comes back.
+	began := time.Now()
+	h := r.start(fakeRunner(script), func(o *HandleOptions) { o.Clock = func() time.Time { return began } })
 	r.until(h, RunnerReady)
 	if err := h.Assign(r.work(a)); err != nil {
 		t.Fatal(err)

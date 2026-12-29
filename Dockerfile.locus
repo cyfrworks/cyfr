@@ -2,14 +2,15 @@
 # The Locus container: the untrusted things CYFR runs, and nothing else.
 # Three roles, each by what starts it and each as a process of its own that
 # cyfr-locus starts: given the folder its homes have their files in,
-# /srv/locus, cyfr-locus's own `role runtime` is the runtime, the WASM
-# runner's worker service, which each home dials and reaches, and is reached
-# by, over that one stream (contracts/vectors/locus_stream.json, worker_api.json
-# and host_api.json); holding LOCUS_BUILDS_KEY, its own `role builds` compiles reagents and tinctures over
-# the build wire (contracts/vectors/locus_builds.json), sources in a signed
-# request and artifacts in its answer; holding LOCUS_BACKENDS_KEY, its own
-# `role backends` runs the stdio MCP servers CYFR registers over the backends
-# wire (contracts/vectors/locus_backends.json).
+# /srv/locus, its own `role runtime` is the runtime, the WASM runner's worker
+# service, which each home reaches, and which reaches each home, over the one
+# stream the home makes to it (contracts/vectors/locus_stream.json,
+# worker_api.json and host_api.json); holding LOCUS_BUILDS_KEY, its own `role
+# builds` compiles reagents and tinctures over the build wire
+# (contracts/vectors/locus_builds.json), sources in a signed request and
+# artifacts in its answer; holding LOCUS_BACKENDS_KEY, its own `role
+# backends` runs the stdio MCP servers CYFR registers over the backends wire
+# (contracts/vectors/locus_backends.json).
 # No role sees another's key, variables, processes, files, port or spawns.
 # The home's image (Dockerfile) carries no compilers, engine or backend; this
 # one carries no endpoint of the product's, no database and no tenant state.
@@ -469,16 +470,15 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
 # `security_opt: [no-new-privileges, writable-cgroups=true,
 # seccomp=keeper.json]`, a read-only root, `ipc: none`, the homes and
 # /run/locus tmpfs mounts, the kept homes' volume, the folder its homes have
-# their files in at /srv/locus, and the guard's control mounted read-only at /run/cyfr-guard-control, behind that guard
-# (docker-compose.yml's locus service). cyfr-locus starts a role process
-# for each `--role <name>:<uid>:<port>:<pool>[:private][:kept|:floor]`
-# whose key (LOCUS_<NAME>_KEY) is set, or, for the one that serves homes
-# (--homes), whose homes' folder is there: the runtime's, private, whose
-# runners the warm floor keeps, cyfr-locus's own `role runtime`
-# (--self-role); the builds', cyfr-locus's own `role
-# builds` (--self-role); and the backends', cyfr-locus's own `role
-# backends` (--self-role), whose programs keep their homes under
-# --kept-homes, each uid of 40001-49999 a person's disk's for its life,
-# shared by all that person's homes and given to no pool and to no other
-# person's disk. Every role is a self role, so no command follows.
+# their files in at /srv/locus, and the guard's control mounted read-only at
+# /run/cyfr-guard-control, behind that guard (docker-compose.yml's locus
+# service). cyfr-locus starts a role process for each `--role
+# <name>:<uid>:<port>:<pool>[:private][:kept|:floor]` whose key
+# (LOCUS_<NAME>_KEY) is set, or, for the one that serves homes (--homes),
+# whose homes' folder is there: the runtime's, private, whose runners the
+# warm floor keeps; the builds'; and the backends', whose programs keep their
+# homes under --kept-homes, each uid of 40001-49999 a person's disk's for its
+# life, shared by all that person's homes and given to no pool and to no
+# other person's disk. Every role is cyfr-locus's own `role <name>`
+# (--self-role), so no command follows.
 ENTRYPOINT ["cyfr-locus", "serve", "--role", "runtime:10011:4200:runner:private:floor", "--role", "builds:10012:4100:build", "--role", "backends:10013:4101:backends:kept", "--pool", "runner:30101-30196:relay", "--pool", "build:30001-30016:routed", "--pool", "backends:20001-20032:routed", "--home-root", "/var/lib/locus/homes", "--kept-homes", "/var/lib/locus/kept:40001-49999", "--homes", "runtime:/srv/locus", "--guard", "/run/cyfr-guard-control/guard.sock", "--self-role", "runtime", "--self-role", "builds", "--self-role", "backends"]

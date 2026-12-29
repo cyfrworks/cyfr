@@ -292,6 +292,58 @@ func releasesWithoutGrace(log []string) []string {
 	return out
 }
 
+// A home that is not taken dials again and again, and a stranger may name any
+// home: the log is told each reason once for each, until it is met no more or
+// the home is taken, and of no more homes than maxUntaken.
+func TestAHelloThatIsRefusedAgainAndAgainIsSaidOnce(t *testing.T) {
+	var clock testClock
+	r := startService(t, clock.shapes)
+	home := runtimetest.Start(t)
+	said := func(home string) int { return r.log.count("the hello of " + home) }
+	is := func(when string, want int) {
+		t.Helper()
+		if n := said(home.Home); n != want {
+			t.Fatalf("%s, its refusal was said %d times; want %d: %v", when, n, want, r.log.all())
+		}
+	}
+	for range 3 {
+		if why := r.refusedAs(home); why != locusstream.UnknownHome {
+			t.Fatalf("a home without a file was refused %q", why)
+		}
+	}
+	is("after three hellos", 1)
+	// Another reason is said too, and neither again as they take turns.
+	home.Known(r.folder)
+	masked := home.Again()
+	masked.Secret = r.host.Secret
+	for range 2 {
+		if why := r.refusedAs(masked); why != locusstream.BadMAC {
+			t.Fatalf("a hello under another key was refused %q", why)
+		}
+		home.Forgotten(r.folder)
+		r.refusedAs(home)
+		home.Known(r.folder)
+	}
+	is("for two reasons in turn", 2)
+	// Once it was here, it is news again.
+	_, s := r.dials(home)
+	s.Close()
+	r.refusedAs(masked)
+	is("after it was taken", 3)
+	// Names past the bound are not said, but once that there are more.
+	for range maxUntaken + 5 {
+		stranger := runtimetest.Start(t)
+		r.refusedAs(stranger)
+	}
+	if named, more := said(""), r.log.count("hellos are refused of more homes"); named != 3+maxUntaken-1 || more != 1 {
+		t.Fatalf("%d refusals were said, and %d times that there are more", named, more)
+	}
+	// One that was not met for long is forgotten.
+	clock.goes(untakenKept)
+	r.refusedAs(masked)
+	is("long after", 4)
+}
+
 // A home that was not heard for endsAfter has nothing here from then on,
 // a machine's sleep among that time: its runners end with no grace, at work
 // or at rest, and it begins anew when it is back.
