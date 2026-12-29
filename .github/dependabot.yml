@@ -1,18 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-# Weekly proposals for every pinned dependency: the Dockerfiles' base
-# images and compose's caddy (by digest), the workflows' and the composite
-# actions' actions (by commit), the Go modules, the npm packages,
-# the crates of the workspace, of the native client and of the runner, and the
-# Rust release rust-toolchain.toml names.
-# Minor and patch updates of one ecosystem arrive as one pull request; a
-# major update arrives as a pull request of its own. Nothing here merges
-# anything: every proposal is reviewed and merged by hand.
+# Weekly proposals cover pinned base images for builds, hosting and the
+# install screen proof, the Compose Caddy image, workflow and composite
+# actions, Go modules including the link proof, npm packages, the Rust
+# workspace, the native client, the WASM runner and the pinned Rust toolchain.
+# Groups collect minor and patch updates by ecosystem. The Wasmtime group
+# also collects major updates. A person reviews and merges each proposal.
 version: 2
 updates:
   - package-ecosystem: docker
-    directory: /
+    directories:
+      - /
+      - /scripts/release
+      - /scripts/measure/hosting
+      - /tests/install-screen-proof
     schedule:
       interval: weekly
     groups:
@@ -49,6 +51,7 @@ updates:
       - /apps/codex
       - /apps/locus/keeper
       - /enterprise
+      - /tests/link-proof
     schedule:
       interval: weekly
     groups:
@@ -66,10 +69,9 @@ updates:
     schedule:
       interval: weekly
     groups:
-      # Released together and pinned to one version, which none builds beside
-      # another of: whatever the step, they arrive as one.
-      wasm-tools:
-        patterns: [wasmparser, wit-component, wit-parser]
+      # Wasmtime and its wasm-tools crates update together at every version level.
+      wasmtime:
+        patterns: [wasmtime, wasmtime-wasi, wasmparser, wit-component, wit-parser]
       cargo:
         update-types: [minor, patch]
 
