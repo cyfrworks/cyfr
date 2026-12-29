@@ -12,6 +12,7 @@ use prima::digest::{Digest, encode_hex};
 use prima::json::{self, Members};
 
 use super::question::Outcome;
+use super::relay::{Providers, Told};
 use super::value::{Id, message};
 use super::{STATUS_WAIT_MS, UPDATE_WAIT_MS, Unread, VERSION_WAIT_MS};
 use crate::locus::members::{Made, Record, Taken, Typed, records, texts, unsaid, words};
@@ -39,13 +40,16 @@ pub(crate) enum Command {
     Answer(Answer),
     Reply(Reply),
     /// Asks which models and which access the program has.
-    Models(Id),
+    Models(Query),
     Forget(Forget),
     /// Runs the program's own updater, or its vendor's installer where the
     /// program is missing.
     Update(Id),
     /// Asks how the program stands, its version and its account.
-    Status(Id),
+    Status(Query),
+    /// Something of a request the program made with a provider's key. It is
+    /// answered by nothing, and waits for no answer of another command.
+    Relay(Told),
 }
 
 records! {
@@ -66,6 +70,14 @@ records! {
         /// with: `started` names those its transcript holds.
         pending: Option<Vec<Id>>,
         tools: Option<Vec<Tool>>,
+        keys: Option<Providers>,
+    }
+
+    /// What is asked of a program with no session of its own.
+    Query {
+        id: Id,
+        /// The providers the program has a key for. It is never told one.
+        keys: Option<Providers>,
     }
 
     /// The program's own settings. One left out is the program's default,
@@ -214,6 +226,7 @@ impl Command {
             Self::Forget(_) => "forget",
             Self::Update(_) => "update",
             Self::Status(_) => "status",
+            Self::Relay(told) => told.name(),
         }
     }
 
@@ -227,7 +240,12 @@ impl Command {
             Self::Answer(answer) => answer.give(made),
             Self::Reply(reply) => reply.give(made),
             Self::Forget(forget) => forget.give(made),
-            Self::Models(id) | Self::Update(id) | Self::Status(id) => made.with("id", id),
+            Self::Models(query) | Self::Status(query) => query.give(made),
+            Self::Update(id) => made.with("id", id),
+            Self::Relay(Told::More(more)) => more.give(made),
+            Self::Relay(Told::Response(response)) => response.give(made),
+            Self::Relay(Told::Body(piece)) => piece.give(made),
+            Self::Relay(Told::Over(end)) => end.give(made),
         };
         let line = made.line();
         Self::read(line.as_bytes()).map(|_| line)
@@ -244,10 +262,13 @@ impl Command {
             "answer" => members.record().map(Self::Answer),
             "reply" => members.record().map(Self::Reply),
             "forget" => members.record().map(Self::Forget),
-            "models" => members.one("id").map(Self::Models),
+            "models" => members.record().map(Self::Models),
             "update" => members.one("id").map(Self::Update),
-            "status" => members.one("id").map(Self::Status),
-            _ => return Err(Unread::Unknown),
+            "status" => members.record().map(Self::Status),
+            name => {
+                let told = Told::read(name, members).ok_or(Unread::Unknown)?;
+                told.map(Self::Relay)
+            }
         };
         read.ok_or(Unread::Unreadable)
     }
@@ -265,7 +286,8 @@ impl Command {
             | Self::Answer(_)
             | Self::Reply(_)
             | Self::Models(_)
-            | Self::Forget(_) => None,
+            | Self::Forget(_)
+            | Self::Relay(_) => None,
         }
     }
 }

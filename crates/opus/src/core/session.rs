@@ -171,6 +171,7 @@ impl Over {
                 "unfit"
                     | "dropped"
                     | "too_many_tools"
+                    | "signed_in"
                     | "asked"
                     | "uncertain"
                     | "outdated"
@@ -232,6 +233,10 @@ impl Over {
             "driver:unrunnable" => "The program could not be started.",
             "driver:unfit" => {
                 "The program does not take the model, the effort or the access it was given."
+            }
+            "driver:signed_in" => {
+                "The program is signed in, and uses that before the key you gave it. Sign it out at \
+                 its terminal, or take the key off it."
             }
             "driver:too_many_tools" => "The program does not take this many tools.",
             "driver:uncertain" => {

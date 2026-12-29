@@ -83,10 +83,7 @@ impl Pulls {
             };
             let asked = tokio::select! {
                 biased;
-                () = self.live.ended.cancelled() => {
-                    return Next::Over(self.live.over().cloned().unwrap_or(Over::CLOSED));
-                }
-                () = self.live.right.cancelled() => return Next::Over(Over::RIGHT_ENDED),
+                over = self.live.is_done() => return Next::Over(over),
                 asked = self.ask(after) => asked,
             };
             match asked {

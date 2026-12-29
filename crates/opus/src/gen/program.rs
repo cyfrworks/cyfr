@@ -23,6 +23,12 @@ pub mod program {
             skip_serializing_if = "Option::is_none"
         )]
         pub hosts: Option<Vec<String>>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub keys: Option<Vec<Key>>,
         pub program: String,
         pub way: Way,
     }
@@ -46,6 +52,12 @@ pub mod program {
                 ::prima::op::check_len("hosts", value.len(), 0, 12)?;
                 for item in value {
                     ::prima::op::check_text("hosts", item, 1, 255)?;
+                }
+            }
+            if let Some(value) = &self.keys {
+                ::prima::op::check_len("keys", value.len(), 0, 3)?;
+                for item in value {
+                    ::prima::op::Bounded::check(item)?;
                 }
             }
             ::prima::op::check_text("program", &self.program, 1, 40)?;
@@ -89,6 +101,7 @@ pub mod program {
                 ("environment", "Environment"),
                 ("folder", "Folder"),
                 ("hosts", "May reach"),
+                ("keys", "Provider keys"),
                 ("program", "Called"),
                 ("way", "Used as"),
             ],
@@ -317,6 +330,12 @@ pub mod program {
             skip_serializing_if = "Option::is_none"
         )]
         pub hosts: Option<Vec<String>>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub keys: Option<Vec<Key>>,
         pub program: String,
         pub seen: u64,
     }
@@ -340,6 +359,12 @@ pub mod program {
                 ::prima::op::check_len("hosts", value.len(), 0, 12)?;
                 for item in value {
                     ::prima::op::check_text("hosts", item, 1, 255)?;
+                }
+            }
+            if let Some(value) = &self.keys {
+                ::prima::op::check_len("keys", value.len(), 0, 3)?;
+                for item in value {
+                    ::prima::op::Bounded::check(item)?;
                 }
             }
             ::prima::op::check_text("program", &self.program, 1, 40)?;
@@ -389,6 +414,7 @@ pub mod program {
                 ("environment", "Environment"),
                 ("folder", "Folder"),
                 ("hosts", "May reach"),
+                ("keys", "Provider keys"),
                 ("program", "Called"),
                 ("seen", "Changed from"),
             ],
@@ -593,6 +619,26 @@ pub mod program {
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Key {
+        pub entry: ::prima::EntryId,
+        pub provider: Provider,
+        pub url: String,
+    }
+    ::prima::object_only!(Key);
+    impl ::std::fmt::Debug for Key {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Key")
+        }
+    }
+    impl ::prima::op::Bounded for Key {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_written("entry", &self.entry, 40, 40)?;
+            ::prima::op::check_text("url", &self.url, 9, 200)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Made {
         pub program: String,
         pub revision: u64,
@@ -666,6 +712,7 @@ pub mod program {
         pub environment: Vec<String>,
         pub folder: Folder,
         pub hosts: Vec<String>,
+        pub keys: Vec<Provider>,
         pub program: String,
         pub revision: u64,
         pub sessions: Vec<Session>,
@@ -693,6 +740,7 @@ pub mod program {
             for item in &self.hosts {
                 ::prima::op::check_text("hosts", item, 1, 255)?;
             }
+            ::prima::op::check_len("keys", self.keys.len(), 0, 3)?;
             ::prima::op::check_text("program", &self.program, 1, 40)?;
             ::prima::op::check_integer(
                 "revision",
@@ -707,6 +755,25 @@ pub mod program {
             Ok(())
         }
     }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum Provider {
+        #[serde(rename = "anthropic")]
+        Anthropic,
+        #[serde(rename = "openai")]
+        Openai,
+        #[serde(rename = "xai")]
+        Xai,
+    }
+    ::prima::name_only!(Provider);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Resize {

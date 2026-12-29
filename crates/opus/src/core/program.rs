@@ -12,9 +12,11 @@ use prima::teller;
 use prima::{Class, EntryId, Reason, Refusal};
 use serde::{Deserialize, Serialize};
 
+use crate::core::Url;
 use crate::locus::backends::LITERAL_ENV_NAMES;
 use crate::locus::backends::message::{self, Unread, Why};
-use crate::ops::program::{Folder, Variable, VariableIs, Way};
+use crate::locus::brain::relay;
+use crate::ops::program::{Folder, Key, Provider, Variable, VariableIs, Way};
 
 /// What the backends service calls the one program of each owner.
 pub(crate) const PROGRAM: &str = "program";
@@ -44,6 +46,23 @@ const TEXT: Refusal = refused(
     "program_variable_text",
     "Only NODE_ENV, LOG_LEVEL, TZ, LANG, LC_ALL, NO_COLOR and DEBUG are given as a text. Give any other from your vault.",
 );
+const KEYS_OF_A_BRAIN: Refusal = refused(
+    "program_keys_way",
+    "A provider's key is for a program your Aqua thinks with. Give any other one from your vault, in its environment.",
+);
+const NO_KEY_OF_ITS: Refusal = refused(
+    "program_key_provider",
+    "The program does not ask that provider with a key CYFR attaches.",
+);
+const KEY_TWICE: Refusal = refused("program_key_twice", "Give one key for each provider.");
+const KEY_ADDRESS: Refusal = refused(
+    "program_key_address",
+    "Name a provider's base address as https://host or https://host/path, with nothing after it, not even a slash.",
+);
+const KEY_VARIABLE: Refusal = refused(
+    "program_key_variable",
+    "One of these variables says where the program asks its provider, or with what, which the key you gave it does.",
+);
 const HOSTS: Refusal = refused(
     "program_hosts",
     "Name each host once and exactly: no wildcard, address, scheme or port. Without any it may reach every public one.",
@@ -61,8 +80,62 @@ const fn refused(reason: &'static str, sentence: &'static str) -> Refusal {
 pub(crate) struct Definition {
     pub(crate) command: String,
     pub(crate) environment: Vec<Variable>,
+    /// The keys it asks its providers with, one for each. Of a program with
+    /// none nothing is written, and it is the same one it was signed for as.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) keys: Vec<Key>,
     pub(crate) folder: Folder,
     pub(crate) hosts: Option<Vec<String>>,
+}
+
+impl Provider {
+    /// It as the brain wire has it.
+    pub(crate) const fn wire(self) -> relay::Provider {
+        match self {
+            Self::Anthropic => relay::Provider::Anthropic,
+            Self::Openai => relay::Provider::OpenAi,
+            Self::Xai => relay::Provider::Xai,
+        }
+    }
+
+    /// The header its API takes a key in, and what the header says around it.
+    pub(crate) const fn placed(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Anthropic => ("x-api-key", "{}"),
+            Self::Openai | Self::Xai => ("authorization", "Bearer {}"),
+        }
+    }
+
+    /// Whether a model is asked, or the models are read, by a request with
+    /// this method and path, past the provider's base address: a key is for
+    /// nothing else its account can do. Read where it is posted to, a path may
+    /// list what was asked with the same account before.
+    pub(crate) fn is_asked_at(self, method: relay::Verb, path: &str) -> bool {
+        let (models, asks): (&str, &[&str]) = match self {
+            Self::Anthropic => ("/v1/models", &["/v1/messages", "/v1/messages/count_tokens"]),
+            Self::Openai | Self::Xai => {
+                let asks = &["/responses", "/responses/compact", "/chat/completions"];
+                ("/models", asks)
+            }
+        };
+        match method {
+            relay::Verb::Post => asks.contains(&path),
+            relay::Verb::Get => {
+                let of_models = path.strip_prefix(models);
+                of_models.is_some_and(|of| of.is_empty() || of.starts_with('/'))
+            }
+        }
+    }
+}
+
+/// Whether `text` is a provider's base address, spelled as it is sent: what is
+/// asked there is that and a path after it.
+fn is_base(text: &str) -> bool {
+    Url::parse(text).is_some_and(|url| {
+        let spelled = url.form();
+        let spelled = spelled.strip_suffix('/').unwrap_or(&spelled);
+        url.scheme == "https" && url.query().is_none() && spelled == text && !text.ends_with('/')
+    })
 }
 
 /// Whether `name` is one a program may have.
@@ -85,6 +158,30 @@ impl Definition {
             {
                 return Err(TEXT);
             }
+        }
+        self.check_keys(way)
+    }
+
+    fn check_keys(&self, way: Way) -> Result<(), Refusal> {
+        if self.keys.is_empty() {
+            return Ok(());
+        }
+        let driver = Driver::of(&self.command).filter(|_| way == Way::Brain);
+        let driver = driver.ok_or(KEYS_OF_A_BRAIN)?;
+        for (at, key) in self.keys.iter().enumerate() {
+            if !driver.asks.contains(&key.provider) {
+                return Err(NO_KEY_OF_ITS);
+            }
+            if self.keys[..at].iter().any(|it| it.provider == key.provider) {
+                return Err(KEY_TWICE);
+            }
+            if !is_base(&key.url) {
+                return Err(KEY_ADDRESS);
+            }
+        }
+        let is_its = |it: &Variable| driver.sets.contains(&it.name.as_str());
+        if self.environment.iter().any(is_its) {
+            return Err(KEY_VARIABLE);
         }
         Ok(())
     }
@@ -136,6 +233,11 @@ impl Definition {
 
     pub(crate) fn is_kept(&self) -> bool {
         matches!(self.folder, Folder::Kept(_))
+    }
+
+    /// The providers it asks with a key.
+    pub(crate) fn providers(&self) -> impl Iterator<Item = Provider> {
+        self.keys.iter().map(|key| key.provider)
     }
 
     /// What of its person's vault its environment holds, in its order.
@@ -250,6 +352,10 @@ pub(crate) struct Driver {
     /// units, and the most bytes of all of a turn's tools.
     pub(crate) max_description: Option<usize>,
     pub(crate) max_tools: Option<usize>,
+    /// The providers its program asks with a key it is never shown,
+    pub(crate) asks: &'static [Provider],
+    /// and the variables the driver sets to have it do so.
+    pub(crate) sets: &'static [&'static str],
 }
 
 impl Driver {
@@ -259,30 +365,44 @@ impl Driver {
             packs: true,
             max_description: Some(16_384),
             max_tools: None,
+            asks: &[Provider::Anthropic],
+            sets: &[
+                "ANTHROPIC_BASE_URL",
+                "ANTHROPIC_AUTH_TOKEN",
+                "ANTHROPIC_API_KEY",
+            ],
         },
         Self {
             word: "cyfr-codex",
             packs: true,
             max_description: None,
             max_tools: None,
+            asks: &[Provider::Openai],
+            sets: &[],
         },
         Self {
             word: "cyfr-antigravity",
             packs: false,
             max_description: None,
             max_tools: Some(57_000),
+            asks: &[],
+            sets: &[],
         },
         Self {
             word: "cyfr-opencode",
             packs: false,
             max_description: None,
             max_tools: None,
+            asks: &[Provider::Anthropic, Provider::Openai, Provider::Xai],
+            sets: &["OPENCODE_CONFIG_CONTENT"],
         },
         Self {
             word: "cyfr-grok",
             packs: false,
             max_description: None,
             max_tools: None,
+            asks: &[Provider::Xai],
+            sets: &["GROK_XAI_API_BASE_URL", "XAI_API_KEY"],
         },
     ];
 
@@ -509,9 +629,10 @@ mod tests {
                     tools[name] = json!(most);
                 }
             }
-            json!([it.word, it.packs, tools])
+            let keys = json!({ "providers": it.asks, "sets": it.sets });
+            json!([it.word, it.packs, tools, keys])
         });
-        let of = |it: &Value| json!([it["driver"], it["packs"], it["tools"]]);
+        let of = |it: &Value| json!([it["driver"], it["packs"], it["tools"], it["keys"]]);
         let shipped = shipped["drivers"].as_array().unwrap().iter().map(of);
         assert_eq!(shipped.collect::<Vec<_>>(), ours);
     }

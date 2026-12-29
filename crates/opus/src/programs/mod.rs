@@ -8,7 +8,8 @@
 //! it, written down before it is asked for, held by one at a time, and ended
 //! in one place (`sessions`). It is used at its terminal (`terminal`), as a
 //! server of tools (`server`), as what a person's Aqua thinks with (`brain`)
-//! or as the browser it uses (`browser`).
+//! or as the browser it uses (`browser`). What it asks a provider with a key
+//! goes from here, and the program never has the key (`keys`).
 //!
 //! One opening of the home speaks for its programs to the service
 //! (`controller`), which believes nobody else. A program that waits may sleep
@@ -23,6 +24,7 @@ mod controller;
 mod definitions;
 mod environment;
 mod held;
+mod keys;
 mod output;
 mod packs;
 mod resume;

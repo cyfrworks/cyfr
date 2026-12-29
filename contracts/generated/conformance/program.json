@@ -82,6 +82,18 @@
                 12
               ]
             },
+            "keys": {
+              "$repeat": [
+                [
+                  {
+                    "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                    "provider": "xai",
+                    "url": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                ],
+                3
+              ]
+            },
             "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "way": "browser"
           },
@@ -136,6 +148,18 @@
                   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                 ],
                 12
+              ]
+            },
+            {
+              "$repeat": [
+                [
+                  {
+                    "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                    "provider": "xai",
+                    "url": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                ],
+                3
               ]
             },
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -1504,6 +1528,476 @@
             "folder": {
               "scratch": {}
             },
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "accepted",
+          "why": "keys left out"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": null,
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "refused",
+          "why": "keys null"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [],
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "accepted",
+          "why": "keys empty"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": {
+              "$repeat": [
+                [
+                  {
+                    "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                    "provider": "anthropic",
+                    "url": "aaaaaaaaa"
+                  }
+                ],
+                4
+              ]
+            },
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "refused",
+          "why": "keys one item past its most"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": {},
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "refused",
+          "why": "keys an object"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "provider": "anthropic",
+                "url": "aaaaaaaaa",
+                "x_unknown": 1
+              }
+            ],
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "refused",
+          "why": "keys with an item with a member it does not have"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              [
+                "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "xai",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              ]
+            ],
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "refused",
+          "why": "keys with an item as a list of its members"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "provider": "anthropic",
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "refused",
+          "why": "keys with an item entry left out"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": null,
+                "provider": "anthropic",
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "refused",
+          "why": "keys with an item entry null"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "",
+                "provider": "anthropic",
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "refused",
+          "why": "keys with an item entry empty"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "provider": "anthropic",
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "refused",
+          "why": "keys with an item entry one character past its most"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2a",
+                "provider": "anthropic",
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "refused",
+          "why": "keys with an item entry its example drawn out past its most"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "x",
+                "provider": "anthropic",
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "refused",
+          "why": "keys with an item entry of another kind"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": 1,
+                "provider": "anthropic",
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "refused",
+          "why": "keys with an item entry a number"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "refused",
+          "why": "keys with an item provider left out"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "provider": null,
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "refused",
+          "why": "keys with an item provider null"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "provider": "",
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "refused",
+          "why": "keys with an item provider empty"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "provider": "x_other",
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "refused",
+          "why": "keys with an item provider none of its words"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "provider": {
+                  "anthropic": null
+                },
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "refused",
+          "why": "keys with an item provider an object of its word"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "provider": "anthropic"
+              }
+            ],
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "refused",
+          "why": "keys with an item url left out"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "provider": "anthropic",
+                "url": null
+              }
+            ],
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "refused",
+          "why": "keys with an item url null"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "provider": "anthropic",
+                "url": ""
+              }
+            ],
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "refused",
+          "why": "keys with an item url empty"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "provider": "anthropic",
+                "url": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "refused",
+          "why": "keys with an item url one character past its most"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "provider": "anthropic",
+                "url": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "accepted",
+          "why": "keys with an item url at its most"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "provider": "anthropic",
+                "url": 1
+              }
+            ],
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "refused",
+          "why": "keys with an item url a number"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              "x"
+            ],
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "refused",
+          "why": "keys with an item a text"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
             "way": "terminal"
           },
           "expect": "refused",
@@ -1770,6 +2264,14 @@
                             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                           ],
                           12
+                        ]
+                      },
+                      "keys": {
+                        "$repeat": [
+                          [
+                            "xai"
+                          ],
+                          3
                         ]
                       },
                       "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -3164,6 +3666,18 @@
                 12
               ]
             },
+            "keys": {
+              "$repeat": [
+                [
+                  {
+                    "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                    "provider": "xai",
+                    "url": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                ],
+                3
+              ]
+            },
             "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "seen": 9007199254740991
           },
@@ -3218,6 +3732,18 @@
                   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                 ],
                 12
+              ]
+            },
+            {
+              "$repeat": [
+                [
+                  {
+                    "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                    "provider": "xai",
+                    "url": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                ],
+                3
               ]
             },
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -4579,6 +5105,476 @@
           },
           "expect": "refused",
           "why": "hosts with an item a number"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "accepted",
+          "why": "keys left out"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": null,
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "keys null"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [],
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "accepted",
+          "why": "keys empty"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": {
+              "$repeat": [
+                [
+                  {
+                    "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                    "provider": "anthropic",
+                    "url": "aaaaaaaaa"
+                  }
+                ],
+                4
+              ]
+            },
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "keys one item past its most"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": {},
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "keys an object"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "provider": "anthropic",
+                "url": "aaaaaaaaa",
+                "x_unknown": 1
+              }
+            ],
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "keys with an item with a member it does not have"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              [
+                "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "xai",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              ]
+            ],
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "keys with an item as a list of its members"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "provider": "anthropic",
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "keys with an item entry left out"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": null,
+                "provider": "anthropic",
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "keys with an item entry null"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "",
+                "provider": "anthropic",
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "keys with an item entry empty"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "provider": "anthropic",
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "keys with an item entry one character past its most"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2a",
+                "provider": "anthropic",
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "keys with an item entry its example drawn out past its most"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "x",
+                "provider": "anthropic",
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "keys with an item entry of another kind"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": 1,
+                "provider": "anthropic",
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "keys with an item entry a number"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "keys with an item provider left out"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "provider": null,
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "keys with an item provider null"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "provider": "",
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "keys with an item provider empty"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "provider": "x_other",
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "keys with an item provider none of its words"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "provider": {
+                  "anthropic": null
+                },
+                "url": "aaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "keys with an item provider an object of its word"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "provider": "anthropic"
+              }
+            ],
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "keys with an item url left out"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "provider": "anthropic",
+                "url": null
+              }
+            ],
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "keys with an item url null"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "provider": "anthropic",
+                "url": ""
+              }
+            ],
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "keys with an item url empty"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "provider": "anthropic",
+                "url": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "keys with an item url one character past its most"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "provider": "anthropic",
+                "url": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ],
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "accepted",
+          "why": "keys with an item url at its most"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              {
+                "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                "provider": "anthropic",
+                "url": 1
+              }
+            ],
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "keys with an item url a number"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "keys": [
+              "x"
+            ],
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "keys with an item a text"
         },
         {
           "args": {

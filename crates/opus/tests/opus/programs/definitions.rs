@@ -39,7 +39,7 @@ async fn a_program_is_added_listed_changed_and_removed() {
         github,
         json!({
             "program": "github", "way": "mcp", "revision": 1, "command": "run --token $TOKEN",
-            "folder": { "scratch": {} }, "environment": ["TOKEN", "TZ"],
+            "folder": { "scratch": {} }, "environment": ["TOKEN", "TZ"], "keys": [],
             "hosts": ["api.github.com"], "sessions": [], "ended": [],
         })
     );

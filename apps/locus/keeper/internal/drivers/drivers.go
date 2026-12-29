@@ -28,6 +28,14 @@ type Driver struct {
 	Packs   bool   `json:"packs"`
 	Beside  string `json:"beside"`
 	Tools   Tools  `json:"tools"`
+	Keys    Keys   `json:"keys"`
+}
+
+// Keys are the providers a program asks with a key that never reaches it, and
+// the variables its driver sets to have it do so.
+type Keys struct {
+	Providers []string `json:"providers"`
+	Sets      []string `json:"sets"`
 }
 
 // Tools are what a program takes of a turn's tools beyond the wire's own

@@ -104,23 +104,33 @@ func openCodeAccount(p *brainwire.Probe) (brainwire.Account, error) {
 	return account, nil
 }
 
-// grokAccount is what `grok whoami --format json` answers of the account
-// signed in. It says nothing of a key, which Grok takes from XAI_API_KEY where
-// nobody is signed in, or from the person's own settings, so without an
-// account and with that key set the key is what stands.
-func grokAccount(p *brainwire.Probe) (brainwire.Account, error) {
+// grokSignedIn is whether `grok whoami --format json` names an account. Grok
+// uses that one before XAI_API_KEY, its authentication page says, and names no
+// way to have it do otherwise but signing out.
+func grokSignedIn(p *brainwire.Probe) (bool, error) {
 	ran, err := p.Run("whoami", "--format", "json")
 	if err != nil {
-		return brainwire.Account{}, err
+		return false, err
 	}
 	var said struct {
 		SignedIn *bool `json:"isAuthenticated"`
 	}
 	if ran.Status != 0 || json.Unmarshal(ran.Out, &said) != nil || said.SignedIn == nil {
-		return brainwire.Account{}, fmt.Errorf("it gave no answer the driver reads, and status %d", ran.Status)
+		return false, fmt.Errorf("it gave no answer the driver reads, and status %d", ran.Status)
 	}
+	return *said.SignedIn, nil
+}
+
+// grokAccount is what `grok whoami --format json` answers of the account
+// signed in. It says nothing of a key, which Grok takes from XAI_API_KEY where
+// nobody is signed in, or from the person's own settings, so without an
+// account and with that key set the key is what stands.
+func grokAccount(p *brainwire.Probe) (brainwire.Account, error) {
+	signedIn, err := grokSignedIn(p)
 	switch {
-	case *said.SignedIn:
+	case err != nil:
+		return brainwire.Account{}, err
+	case signedIn:
 		return brainwire.Account{Standing: brainwire.SignedIn}, nil
 	case os.Getenv("XAI_API_KEY") != "":
 		return brainwire.Account{Standing: brainwire.KeySet, Connections: []string{"xAI"}}, nil

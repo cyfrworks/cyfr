@@ -17,13 +17,14 @@ use prima::{AthanorId, Generation, RunId};
 use tokio::sync::{MappedMutexGuard, MutexGuard, Notify, OnceCell};
 
 use super::brain::Rests;
+use super::keys::{Kept, Room};
 use super::output::{Tail, Written};
 use super::resume::Resumes;
 use super::server::{Slot, Talks};
 use crate::Opus;
 use crate::core::session::Over;
 use crate::locus::backends::message::{Process, Size};
-use crate::ops::program::Way;
+use crate::ops::program::{Key, Way};
 
 pub(super) fn lock<T>(held: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     // Nothing panics while it holds one of these.
@@ -57,8 +58,11 @@ pub(crate) struct Live {
     pub(crate) way: Way,
     /// Whether its program is given a credential,
     pub(super) is_shown: bool,
-    /// and whether it is run with its person's packs.
+    /// whether it is run with its person's packs,
     pub(super) loads_packs: bool,
+    /// and the providers it asks with a key it is shown nothing of. A program
+    /// that is given others is another version, which ends this.
+    pub(super) asks: Vec<Key>,
     pub(crate) folder: Option<String>,
     pub(crate) process_key: String,
     /// The words after its program's command, and its terminal's size as it
@@ -90,6 +94,9 @@ pub(crate) struct Live {
     reader: tokio::sync::Mutex<Option<Written>>,
     /// The end of it, for everyone who reads a terminal.
     pub(super) tail: Tail,
+    /// What of it is for whoever has the session, where its requests to those
+    /// providers are read from among it.
+    pub(super) kept: Option<Kept>,
 }
 
 /// How a session is asked for.
@@ -102,6 +109,7 @@ pub(super) struct New {
     pub(super) way: Way,
     pub(super) is_shown: bool,
     pub(super) loads_packs: bool,
+    pub(super) asks: Vec<Key>,
     pub(super) folder: Option<String>,
     pub(super) process_key: String,
     pub(super) argv: Vec<String>,
@@ -122,6 +130,8 @@ impl Live {
             way: new.way,
             is_shown: new.is_shown,
             loads_packs: new.loads_packs,
+            kept: (!new.asks.is_empty()).then(Kept::default),
+            asks: new.asks,
             folder: new.folder,
             process_key: new.process_key,
             argv: new.argv,
@@ -188,6 +198,15 @@ impl Live {
     /// How it ended, if anyone found that it did.
     pub(crate) fn over(&self) -> Option<&Over> {
         self.over.get()
+    }
+
+    /// How it ended, once it did or what it was opened by may act no more.
+    pub(super) async fn is_done(&self) -> Over {
+        tokio::select! {
+            biased;
+            () = self.ended.cancelled() => self.over().cloned().unwrap_or(Over::CLOSED),
+            () = self.right.cancelled() => Over::RIGHT_ENDED,
+        }
     }
 
     pub(super) fn uses(&self, now: u64) {
@@ -330,6 +349,8 @@ pub(crate) struct Held {
     /// The brains that wait for their next turn.
     pub(super) rests: Rests,
     pub(super) resumes: Resumes,
+    /// The room there is for what programs ask their providers.
+    pub(super) room: Room,
 }
 
 /// Marks its program as it goes.
@@ -360,6 +381,7 @@ impl Default for Held {
             talks: Talks::default(),
             rests: Rests::default(),
             resumes: Resumes::default(),
+            room: Room::default(),
         }
     }
 }
@@ -619,6 +641,7 @@ pub(super) mod tests {
             way,
             is_shown,
             loads_packs: false,
+            asks: Vec::new(),
             folder: None,
             process_key: "one".to_owned(),
             argv: Vec::new(),

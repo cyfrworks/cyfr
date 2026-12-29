@@ -126,11 +126,17 @@ impl Opus {
         let Ok(backends) = locus.backends() else {
             return false;
         };
+        let told = backends.send(&asked.owner.of, &named, Vec::new(), waits);
         if waits {
             self.held.resumes.doubts(live.id);
         }
-        let told = backends.send(&asked.owner.of, &named, Vec::new(), waits);
-        told.await.is_ok()
+        let is_told = told.await.is_ok();
+        // Whatever is passed on to it meanwhile may have found it again before
+        // the service knew that it waits.
+        if waits {
+            self.held.resumes.doubts(live.id);
+        }
+        is_told
     }
 
     /// The process of `live` was started and runs in what `said` says. What an

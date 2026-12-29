@@ -13,10 +13,14 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/cyfr/locus/keeper/internal/drivers/keyrelay"
 )
 
 // Fatal ends the driver with a status: the protocol was broken (2), or the
@@ -90,6 +94,9 @@ var (
 	// WhyTooManyTools: the start's tools are past what the program takes
 	// whole, as its driver measures them.
 	WhyTooManyTools = Why{"too_many_tools"}
+	// WhySignedIn: the program has a sign-in of its own, which it uses before
+	// a provider's key, so nothing ran.
+	WhySignedIn = Why{"signed_in"}
 	// WhyBroken: the driver and its holder did not read each other: a
 	// command the wire does not read or does not allow, or an output that
 	// could not be written.
@@ -98,7 +105,7 @@ var (
 
 // Whys are the codes an `ending` may name, in the wire's order.
 var Whys = []Why{WhyUnanswered, WhyUncertain, WhyAsked, WhyServersUnlisted, WhyRefused, WhyOutdated, WhyUnsupported,
-	WhyEnded, WhyUnrunnable, WhyUnreadable, WhyUnfit, WhyTooManyTools, WhyBroken}
+	WhyEnded, WhyUnrunnable, WhyUnreadable, WhyUnfit, WhyTooManyTools, WhySignedIn, WhyBroken}
 
 func whyCodes() []string {
 	codes := make([]string, len(Whys))
@@ -110,9 +117,15 @@ func whyCodes() []string {
 
 // Conn is a driver's side of the wire: the holder's events go out on it.
 type Conn struct {
-	name   string
-	out    io.Writer
-	ErrOut io.Writer
+	name string
+	// writing is held for each line written to out, and keysOver, set under it,
+	// says that nothing more of a request of the program's is (keys.go).
+	writing  sync.Mutex
+	keysOver bool
+	out      io.Writer
+	ErrOut   io.Writer
+	// relay is where the program asks the providers it was given a key for.
+	relay atomic.Pointer[keyrelay.Relay]
 	// Env is set for each process of the program Spawn starts, over the
 	// driver's own of the same names.
 	Env []string
@@ -168,6 +181,8 @@ func (c *Conn) Emit(e *Event) error {
 }
 
 func (c *Conn) write(line []byte) error {
+	c.writing.Lock()
+	defer c.writing.Unlock()
 	if _, err := c.out.Write(append(line, '\n')); err != nil {
 		return Fail(1, WhyBroken, "its output: "+err.Error())
 	}
@@ -330,8 +345,9 @@ func Serve(c *Conn, d Driver, in io.Reader, stop <-chan os.Signal) int {
 	if err := c.Emit(NewEvent("hello").Set("v", Version).Set("driver", c.name).Set("boot", c.Boot)); err != nil {
 		return 1
 	}
+	defer c.closeKeys()
 	commands := make(chan []byte)
-	go readLines(in, MaxLineBytes, commands)
+	go c.commands(in, commands)
 	for {
 		var lines chan []byte
 		var exited chan struct{}
@@ -399,6 +415,7 @@ func Serve(c *Conn, d Driver, in io.Reader, stop <-chan os.Signal) int {
 			// before its harness is closed, however long that takes; an
 			// output that no longer takes it ends the driver the same.
 			c.stopAside()
+			c.closeKeys()
 			_ = c.Emit(NewEvent("ending").Set("why", end.why.code))
 			d.Close()
 			return end.status
@@ -444,6 +461,12 @@ func (c *Conn) command(d Driver, line []byte) error {
 	}
 	if c.aside != nil {
 		return Fail(2, WhyBroken, "a command before the last was answered")
+	}
+	switch t {
+	case "start", "models", "status":
+		if err := c.takeKeys(members); err != nil {
+			return err
+		}
 	}
 	switch t {
 	case "update":

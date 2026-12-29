@@ -397,6 +397,19 @@ async fn a_node_that_is_gone_takes_nothing_from_another() {
         .expect("it is ended though the other node says nothing");
 }
 
+/// What a program on a node asks its provider goes there and back like any
+/// other's.
+#[tokio::test]
+async fn a_program_on_a_node_asks_its_provider_from_there() {
+    let group = Group::new().await;
+    let asks = keys::request("r1", "/v1/messages", 2);
+    let of = keys::Keyed::placed(group.at(ONE), Arc::new(group.clone()), asks).await;
+    of.is_answered(b"{}");
+    let _brain = of.asks().await;
+    assert_eq!(of.why().await, None);
+    assert_eq!(group.at(ONE).running().len(), 1);
+}
+
 /// What an erased athanor had on a node is removed there, also where the node is
 /// not to be had at first. Nothing is written down of whose it was.
 #[tokio::test]

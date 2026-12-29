@@ -26,7 +26,7 @@ use sanctum::{Admitted, CallKey, Repeat, Sanctum};
 use crate::ops::RunStart;
 use crate::ports::Names;
 use crate::runs::{Engine, Origin, RunEnd, RunState, RunView};
-use crate::{EgressPolicy, LocusClient, LocusEndpoint, Opus};
+use crate::{EgressPolicy, Loci, LocusClient, LocusEndpoint, Opus};
 
 pub use host::{Papers, Tools, held_to, starts, with_places};
 pub use locus::{FakeLocus, Guest};
@@ -284,22 +284,32 @@ impl Hosts {
         let endpoint = endpoint.into();
         let is_on_one = endpoint.is_some();
         let locus = Arc::new(LocusClient::new(sanctum.store().home(), endpoint));
-        let built = Opus::new(
-            sanctum,
-            compendium,
-            locus,
-            self.egress.clone(),
-            Arc::new(self.outside.clone()),
-            Arc::new(NoQuota),
-        );
-        let opus = Opus {
-            names: Arc::new(self),
-            ..built
-        };
+        let opus = self.opus_at(sanctum, compendium, locus);
         if is_on_one {
             locus::runtime::keeps(&opus);
         }
         opus
+    }
+
+    /// The same on these Loci, with no stream to any.
+    pub fn opus_at(
+        self,
+        sanctum: Arc<Sanctum>,
+        compendium: Arc<Compendium>,
+        loci: impl Into<Loci>,
+    ) -> Opus {
+        let built = Opus::new(
+            sanctum,
+            compendium,
+            loci,
+            self.egress.clone(),
+            Arc::new(self.outside.clone()),
+            Arc::new(NoQuota),
+        );
+        Opus {
+            names: Arc::new(self),
+            ..built
+        }
     }
 }
 
