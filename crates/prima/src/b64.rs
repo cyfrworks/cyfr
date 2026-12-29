@@ -3,7 +3,8 @@
 
 //! Base64, both alphabets.
 //!
-//! `decode_url` and `decode` refuse what does not re-encode to itself.
+//! `decode_url`, `decode_url_slice` and `decode` refuse what does not re-encode
+//! to itself.
 //! `decode_url_carried` and `decode_carried` read as the carried Locus wires
 //! do (`wire_json.json`): bits past the last byte ignored, and the URL
 //! alphabet padded or not.
@@ -33,6 +34,14 @@ pub fn encode_url(bytes: &[u8]) -> String {
 /// The bytes unpadded `text` spells in the URL alphabet.
 pub fn decode_url(text: &str) -> Option<Vec<u8>> {
     URL_SAFE_NO_PAD.decode(text).ok()
+}
+
+/// The bytes unpadded `text` spells in the URL alphabet, written into `out`,
+/// and how many they are. `out` may have to be up to 3 bytes longer than they
+/// are, or none is written. Where `text` is refused, what was read before that
+/// stays in `out`: whoever reads a secret wipes it either way.
+pub fn decode_url_slice(text: &str, out: &mut [u8]) -> Option<usize> {
+    URL_SAFE_NO_PAD.decode_slice(text, out).ok()
 }
 
 /// The bytes `text` spells as a carried Locus wire reads it.
@@ -95,5 +104,29 @@ mod tests {
         assert_eq!(decode("+/8="), Some(vec![0xfb, 0xff]));
         assert_eq!(decode_url("-_8"), Some(vec![0xfb, 0xff]));
         assert_eq!(encode_url(&[0xfb, 0xff]), "-_8");
+    }
+
+    #[test]
+    fn a_slice_is_given_what_a_text_spells_and_no_other_text_is_read() {
+        for length in 0..=33 {
+            let bytes: Vec<u8> = (1..=length).collect();
+            let mut out = [0; 36];
+            let read = decode_url_slice(&encode_url(&bytes), &mut out);
+            assert_eq!(read, Some(bytes.len()));
+            assert_eq!(out[..bytes.len()], bytes);
+            assert!(out[bytes.len()..].iter().all(|byte| *byte == 0));
+        }
+        for text in ["YR", "YQ==", "YQ=", "+/8", "Y"] {
+            assert_eq!(decode_url_slice(text, &mut [0; 36]), None, "{text}");
+        }
+        // What does not fit writes nothing, and what is refused at its end has
+        // written what stands before that.
+        let whole = encode_url(&[7; 32]);
+        let mut out = [0; 16];
+        assert_eq!((decode_url_slice(&whole, &mut out), out), (None, [0; 16]));
+        let mut out = [0; 36];
+        let broken = format!("{}!", &whole[..42]);
+        assert_eq!(decode_url_slice(&broken, &mut out), None);
+        assert_eq!(out[..24], [7; 24]);
     }
 }

@@ -97,9 +97,19 @@ pub(crate) fn now() -> u64 {
     now.unwrap_or_default().as_secs()
 }
 
+/// The 32 bytes a key's `text` spells. Whatever was read of it is zeroed, also
+/// where the text is no key's.
+fn bytes(text: &str) -> Option<Zeroizing<[u8; 32]>> {
+    // What 48 characters come to, for a decoder that asks for whole blocks.
+    let mut read = Zeroizing::new([0; 36]);
+    let length = b64::decode_url_slice(text, read.as_mut_slice())?;
+    let mut key = Zeroizing::new([0; 32]);
+    (length == key.len()).then(|| key.copy_from_slice(&read[..length]))?;
+    Some(key)
+}
+
 fn key(text: &str) -> Option<mac::Key> {
-    let bytes = Zeroizing::new(b64::decode_url(text)?);
-    <[u8; 32]>::try_from(bytes.as_slice()).ok().map(Secret::new)
+    bytes(text).map(|key| Secret::new(*key))
 }
 
 /// What `text` says, a file that holds keys. None has an escape: serde would
@@ -121,8 +131,8 @@ impl Intake {
         let (Some((kid, private)), None) = (pairs.next(), pairs.next()) else {
             return None;
         };
-        let private = Zeroizing::new(b64::decode_url(private)?);
-        let intake = Self::new(IntakePrivate::from_bytes(&private).ok()?);
+        let private = bytes(private)?;
+        let intake = Self::new(IntakePrivate::from_bytes(private.as_slice()).ok()?);
         (intake.kid == *kid).then_some(intake)
     }
 
@@ -357,6 +367,43 @@ mod tests {
             );
         }
     }
+
+    /// A key is 32 bytes and spelt one way, whichever it is of.
+    #[test]
+    fn a_text_that_is_no_key_s_is_read_as_none() {
+        let intake = Intake::drawn();
+        let written = intake.write();
+        let private = |text: &str| {
+            let pair = BTreeMap::from([(intake.kid.as_str(), text)]);
+            Intake::read(&pair).map(|read| read.public())
+        };
+        assert_eq!(private(&written), Some(intake.public()));
+        let master = b64::encode_url(&[7; 32]);
+        assert_eq!(key(&master).unwrap().expose_secret(), &[7; 32]);
+
+        for whole in [written.as_str(), &master] {
+            // Of the last of 43 characters two bits are of no byte.
+            let (most, last) = whole.split_at(42);
+            let next = char::from(last.as_bytes()[0] + 1);
+            for text in [
+                String::new(),
+                format!("{most}!"),
+                format!("{most}{next}"),
+                format!("{whole}="),
+                format!("{whole}A"),
+                most.to_owned(),
+                b64::encode_url(&[7; 31]),
+                b64::encode_url(&[7; 33]),
+                b64::encode_url(&[7; 36]),
+                b64::encode_url(&[7; 37]),
+                b64::encode_url(&[7; 4096]),
+            ] {
+                assert!(key(&text).is_none(), "{text}");
+                assert!(private(&text).is_none(), "{text}");
+            }
+        }
+    }
+
     #[test]
     fn an_intake_key_is_replaced_after_30_days_and_opens_for_a_day_more() {
         const DAY: u64 = 24 * 60 * 60;
