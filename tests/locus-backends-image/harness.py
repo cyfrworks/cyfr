@@ -972,6 +972,37 @@ const net = require("net");
 """
 REFUSED = ("EHOSTUNREACH", "EACCES")
 
+# One TLS connection to each target, NAME@HOST:PORT, which asks for NAME at
+# HOST's first IPv4 address: `served` once the server has shown a certificate
+# of NAME's own that Node's authorities sign, or the error that ended it. A
+# NAME of `-` is no TLS: an HTTP request in the clear, `answered` or ended.
+TLS_PROBE = r"""
+const net = require("net"), tls = require("tls"), dns = require("dns");
+(async () => {
+  for (const target of process.argv.slice(process.argv.indexOf("targets") + 1)) {
+    const [name, at] = target.split("@");
+    const cut = at.lastIndexOf(":");
+    const code = await new Promise((resolve) => {
+      dns.lookup(at.slice(0, cut), { family: 4 }, (unnamed, host) => {
+        if (unnamed) return resolve(unnamed.code);
+        const to = { host, port: Number(at.slice(cut + 1)), timeout: 8000 };
+        const clear = name === "-";
+        const socket = clear ? net.connect(to, () => socket.write("GET / HTTP/1.1\r\nHost: x\r\n\r\n"))
+          : tls.connect({ ...to, servername: name }, () => { socket.destroy(); resolve("served"); });
+        if (clear) socket.on("data", () => { socket.destroy(); resolve("answered"); });
+        socket.on("error", (error) => resolve(error.code || String(error)));
+        socket.on("timeout", () => { socket.destroy(); resolve("ETIMEDOUT"); });
+        socket.on("close", () => resolve("closed"));
+      });
+    });
+    console.log(`${target}=${code}`);
+  }
+})();
+"""
+# What the guard ends a connection to a host's address with that asks for
+# another name, and one that is no TLS.
+UNNAMED, NO_TLS = "ERR_SSL_TLSV1_UNRECOGNIZED_NAME", "ECONNRESET"
+
 
 def build_canary():
     """Builds tests/fixtures/residue-canary.go for Linux on this host's architecture."""

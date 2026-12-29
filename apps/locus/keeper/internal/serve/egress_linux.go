@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -50,14 +51,15 @@ func resolverAt(addr string) func(context.Context, string) ([]netip.Addr, error)
 	return func(ctx context.Context, host string) ([]netip.Addr, error) { return r.LookupNetIP(ctx, "ip", host) }
 }
 
-// resolveHosts answers the addresses a spawn's hosts name, at this moment
-// and only now: every host must resolve to an address, and an address is
-// taken unmapped and without a zone, once. It answers the code a spawn is
-// refused with when it cannot.
-func resolveHosts(hosts []string) ([]netip.Addr, string, error) {
+// resolveHosts answers a spawn's hosts with the addresses each names, at
+// this moment and only now, both in order: every host must resolve to an
+// address, and an address is taken unmapped and without a zone, once for
+// each host that names it. It answers the code a spawn is refused with when
+// it cannot.
+func resolveHosts(hosts []string) ([]guard.Host, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), resolveTimeout)
 	defer cancel()
-	var out []netip.Addr
+	out, total := make([]guard.Host, 0, len(hosts)), 0
 	for _, host := range hosts {
 		addrs, err := lookupHost(ctx, host)
 		if err == nil && len(addrs) == 0 {
@@ -66,14 +68,18 @@ func resolveHosts(hosts []string) ([]netip.Addr, string, error) {
 		if err != nil {
 			return nil, protocol.CodeHostsUnresolved, fmt.Errorf("host %s resolves to no address: %w", host, err)
 		}
+		h := guard.Host{Name: host}
 		for _, a := range addrs {
-			out = append(out, a.Unmap().WithZone(""))
+			h.Addresses = append(h.Addresses, a.Unmap().WithZone("").String())
 		}
+		slices.Sort(h.Addresses)
+		h.Addresses = slices.Compact(h.Addresses)
+		total += len(h.Addresses)
+		out = append(out, h)
 	}
-	slices.SortFunc(out, func(a, b netip.Addr) int { return a.Compare(b) })
-	out = slices.Compact(out)
-	if len(out) > guard.MaxAddresses {
-		return nil, protocol.CodeBadRequest, fmt.Errorf("the hosts resolve to %d addresses, more than the guard admits (%d)", len(out), guard.MaxAddresses)
+	slices.SortFunc(out, func(a, b guard.Host) int { return strings.Compare(a.Name, b.Name) })
+	if total > guard.MaxAddresses {
+		return nil, protocol.CodeBadRequest, fmt.Errorf("the hosts resolve to %d addresses, more than the guard admits (%d)", total, guard.MaxAddresses)
 	}
 	return out, "", nil
 }
@@ -81,13 +87,13 @@ func resolveHosts(hosts []string) ([]netip.Addr, string, error) {
 // routeGuard is the island's guard as the keeper speaks to it:
 // *guard.Client in production.
 type routeGuard interface {
-	Admit(spawnID, reach string, addrs []netip.Addr, netns, udp, tcp *os.File) (guard.Route, error)
+	Admit(spawnID, reach string, hosts []guard.Host, netns, udp, tcp *os.File) (guard.Route, error)
 	AdmitRole(spawnID string, port uint16, private bool, netns, udp, tcp *os.File) (guard.Route, error)
 	// AdmitMachine and Change are a person's VM's route's
 	// (machine_linux.go): its admit, from its VMM's space's four
 	// descriptors, and a change of what it allows.
-	AdmitMachine(spawnID string, uid int, reach string, addrs []netip.Addr, netns, udp, tcp, nl *os.File) (guard.Machine, error)
-	Change(spawnID string, r guard.Route, reach string, addrs []netip.Addr) error
+	AdmitMachine(spawnID string, uid int, reach string, hosts []guard.Host, netns, udp, tcp, nl *os.File) (guard.Machine, error)
+	Change(spawnID string, r guard.Route, reach string, hosts []guard.Host) error
 	Clear(spawnID string, r guard.Route) error
 	// Live reports whether r's connection is the live one at this instant,
 	// with no end waiting unread on it.
@@ -99,10 +105,10 @@ type routeGuard interface {
 }
 
 // egress is what a routed spawn may reach, read from its request before it
-// starts: the island's rule, or exactly its hosts' addresses.
+// starts: the island's rule, or exactly its hosts, each with its addresses.
 type egress struct {
 	listed bool
-	addrs  []netip.Addr
+	hosts  []guard.Host
 }
 
 // spawnEgress resolves a routed spawn's hosts, or answers the code it is
@@ -111,22 +117,22 @@ func (s *server) spawnEgress(req *protocol.Request) (egress, string, error) {
 	if req.Hosts == nil {
 		return egress{}, "", nil
 	}
-	addrs, code, err := resolveHosts(req.Hosts)
+	hosts, code, err := resolveHosts(req.Hosts)
 	if err != nil {
 		return egress{}, code, err
 	}
-	return egress{listed: true, addrs: addrs}, "", nil
+	return egress{listed: true, hosts: hosts}, "", nil
 }
 
 // admitSpawn has the guard make a routed spawn's route (admitRoute): the
-// island's rule, or exactly its hosts' addresses.
+// island's rule, or exactly its hosts.
 func (s *server) admitSpawn(sp *spawn, route *os.File, e egress) (string, error) {
 	reach := guard.ReachIsland
 	if e.listed {
 		reach = guard.ReachHosts
 	}
 	return s.admitRoute(route, &sp.route, sp.client, func(netns, udp, tcp *os.File) (guard.Route, error) {
-		return s.guard.Admit(sp.id, reach, e.addrs, netns, udp, tcp)
+		return s.guard.Admit(sp.id, reach, e.hosts, netns, udp, tcp)
 	})
 }
 

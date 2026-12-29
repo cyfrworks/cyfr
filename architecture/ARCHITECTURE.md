@@ -342,7 +342,7 @@ Stored credentials are HPKE-sealed by Prism's trusted host—the browser kernel 
 
 ### 5.7 Untrusted code
 
-Untrusted code never runs inside `cyfrd` or `cyfr-teller`—neither process embeds a WASM runtime, template engine, or plugin loader. All untrusted execution runs inside Locus, isolated in namespaces, seccomp filters, `locus-guard` egress rules (with TLS SNI splicing *(Not built yet)*), and, where KVM is available, per-person Firecracker VMs that give idle memory back through a balloon, with hibernation and KVM pool placement *(Not built yet)*.
+Untrusted code never runs inside `cyfrd` or `cyfr-teller`—neither process embeds a WASM runtime, template engine, or plugin loader. All untrusted execution runs inside Locus, isolated in namespaces, seccomp filters, `locus-guard` egress rules that hold a program or build with named hosts to those hosts by TLS SNI, splicing without terminating TLS, and, where KVM is available, per-person Firecracker VMs that give idle memory back through a balloon, with hibernation and KVM pool placement *(Not built yet)*.
 
 **One stream per home, under its own credential.** Locus knows each home by a file of that home's, `homes/<home id>.json`, and a home knows its Locus by the public keys in `public/locus.json`. The home dials; Locus never opens a connection to a home, and its egress guard refuses every address of `cyfrd`'s. The credential a stream was opened under decides whose runs it starts, ends, and counts, never what a message says. Removing the file ends the stream and everything the home runs there within 5 seconds, its programs and builds among it, and a file that cannot be read for 15 seconds is as good as gone. One Locus that a node's homes share is *(Not built yet)* ([opus.md](modules/opus.md) §4.11, [enterprise.md](modules/enterprise.md) §4.6).
 
@@ -490,7 +490,6 @@ These architectural seams exist for current needs and naturally accommodate plan
 | Program provider keys through Teller *(Not built yet)* | Teller's `Send` job exposed via the program driver |
 | Shared node Locus *(Not built yet)* | Locus scopes everything of a run by its home's credential; `public/locus.json` names any number of Loci |
 | Firecracker VM hibernation and KVM pool *(Not built yet)* | Every call to a Locus goes through `opus::locus`'s one client, which can choose its endpoint by athanor and kind of work |
-| TLS SNI splicing at the egress guard *(Not built yet)* | `locus-guard` owns all program and build egress |
 | Home transfer and standby hubs; automatic promotion *(Not built yet)* | Single SQLite file, single lease, single generation; WAL ships under an exclusive conditional claim |
 | Containerless laptop homes | Static `cyfrd` and `cyfr-teller` binaries boot without Locus and refuse only reagent/program runs |
 | Cross-home collaboration *(Not built yet)* | Account identity lives in the directory, and runs already carry their single owner and `read_scopes` |
