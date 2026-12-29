@@ -269,6 +269,19 @@ misconfigurations:
       - "tests/compose-proof/tailscale-standin/Dockerfile"
     statement: a test's stand-in, never shipped, runs as the image it stands in for; see the comment above.
 
+  # USER 0:0: the tools that make the backends image suites' encrypted volume
+  # are root on purpose. losetup, cryptsetup, dmsetup and mkfs make a loop
+  # device, a real dm-crypt mapping and its filesystem
+  # (tests/locus-backends-image/checkpoints.py), which the kernel lets root
+  # alone do. It is built for a test and is in nothing CYFR ships. Lift if the
+  # suites are given an encrypted volume that they do not make themselves.
+  - id: DS-0002
+    # owner: @moonmoon69
+    expired_at: 2027-04-15
+    paths:
+      - "tests/locus-backends-image/checkpoints.Dockerfile"
+    statement: a test's tools, never shipped, make a dm-crypt volume, which takes root; see the comment above.
+
   # apt-get install without --no-install-recommends, in stages of the image.
   # Lift by adding the flag to those `apt-get install` lines and checking that
   # the image still builds and passes its suites.
