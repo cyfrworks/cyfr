@@ -301,6 +301,8 @@ cyfr update
 
 It updates `cyfr` to the newest release, then your CYFR to the same one. It shows what changes and asks. `--yes` does not ask, and without a terminal it changes nothing unless you give it. It verifies the release's signature, pulls the images while CYFR still runs, stops CYFR, takes a snapshot and starts the new release. `--version <version>` chooses a release.
 
+At the switch, `cyfr update` removes settings declared by the old release's verified `.env.example` and omitted by the new one. It lists the names it removes and keeps the original `.env` in the snapshot. Use the old release's `cyfr` to restore a snapshot with settings the new release does not read. An unknown `CYFR_*` name with no verified retirement still causes a refusal.
+
 A release runs only on a database that its own version of the database's layout made. Where the new release has another layout, `cyfr update` says so and refuses before anything stops. `docker-compose.yml` is replaced by the release's; yours is in the snapshot. If the new release does not start, the command says how to put the snapshot back.
 
 ### Uninstalling

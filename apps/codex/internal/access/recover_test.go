@@ -397,7 +397,7 @@ func TestRecoveryResolvesAHeadCorrectedAfterAcceptance(t *testing.T) {
 				h.fake.startStack(t, h.head())
 			}
 			fixed := h.env()
-			incoherent := fixed + "CYFR_BIND_ADDRESS=not-an-address\n"
+			incoherent := fixed + "CYFR_HTTP_PORT=not-a-port\n"
 			writeFile(t, h.e.envPath(), []byte(incoherent))
 			r := h.request(id(1), domainTarget, "")
 			if r.OldDigest != "" {
