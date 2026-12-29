@@ -51,23 +51,33 @@ type said struct {
 	// Generation is the last of the home on the node it leaves, or the first on
 	// the one it comes to.
 	Generation int64 `json:"generation,omitempty"`
+	// AuthorityRev is how often authority was taken away in the home by then, as the
+	// witness of the node it leaves has it: with Generation, how far the home had
+	// come. One that lacks it says nothing of that, which is not the same as none.
+	AuthorityRev *int64 `json:"authority_rev,omitempty"`
 	// Why is why the home is not taken.
 	Why string `json:"why,omitempty"`
+}
+
+// mark is how far the home had come, of a body that says so.
+func (s said) mark() store.Mark {
+	return store.Mark{Generation: s.Generation, AuthorityRev: *s.AuthorityRev}
 }
 
 // Has is whether the body has what one of the kind has, and nothing else.
 func (s said) Has(kind string) bool {
 	only := said{Home: s.Home, Host: s.Host}
 	is := homes.IsID(s.Home) && homes.IsName(s.Host)
+	marked := s.Generation > 0 && s.AuthorityRev != nil && *s.AuthorityRev >= 0
 	switch kind {
 	case prepare:
 		only.Bytes, is = s.Bytes, is && s.Bytes >= 0
 	case importKey:
 		only.Key, is = s.Key, is && s.Key != nil && s.Key.Whole()
 	case bundle:
-		only.KID, only.Bundle, only.Generation, is = s.KID, s.Bundle, s.Generation, is && s.KID != "" && len(s.Bundle) > 0 && s.Generation > 0
+		only.KID, only.Bundle, only.Generation, only.AuthorityRev, is = s.KID, s.Bundle, s.Generation, s.AuthorityRev, is && marked && s.KID != "" && len(s.Bundle) > 0
 	case handedOff:
-		only.KID, only.Generation, is = s.KID, s.Generation, is && s.KID != "" && s.Generation > 0
+		only.KID, only.Generation, only.AuthorityRev, is = s.KID, s.Generation, s.AuthorityRev, is && marked && s.KID != ""
 	case claimed, routed:
 		only.Generation, is = s.Generation, is && s.Generation > 0
 	case refused:

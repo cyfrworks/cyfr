@@ -402,6 +402,11 @@ whatever it is at. That is counted anew each time cyfr-hostd is started. And onl
 with what the home's teller kept last: where that has not come here, or may not
 have, nothing is done. Why is said each time, and nothing is changed by asking.
 
+Nor is the home opened with less than its own node knew it to have: where something
+was taken away in it that its copy in the object storage lacks, it is refused with
+78 and stays the other node's. That is so where the other node was lost in the
+second after. Start it again: it has all of it, and sends it.
+
 What the home committed in the last seconds, and 15 at the most, is lost where the
 other node had not sent it yet, and so is what the home's programs kept there. That
 node never opens the home again: it is told that the home is another's, and

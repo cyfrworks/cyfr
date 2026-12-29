@@ -28,10 +28,12 @@ import (
 // contract.
 type description struct {
 	HomeID, Folder, Teller string
-	Host                   string // at the home's socket
-	ListenerFD, StatusFD   int    // 0 where it is told of none
-	Connections            int
-	PeerConnections        int
+	// Witness is where its rollback witness is, or nothing where its teller is that.
+	Witness              string
+	Host                 string // at the home's socket
+	ListenerFD, StatusFD int    // 0 where it is told of none
+	Connections          int
+	PeerConnections      int
 	// Locus is where its runs are, and Builds and Backends where its builds and its
 	// programs are, if it has any.
 	Locus, Builds, Backends string
@@ -372,6 +374,10 @@ func reads(contract *controltest.Contract, top members, cameBy int) (d descripti
 		d.Replica.Takeover, _ = may(m, "takeover", text)
 		m.end()
 		places = append(places, place{"replica.socket", d.Replica.Socket})
+	}
+	if at, there := may(top, "witness", socket); there {
+		d.Witness = at
+		places = append(places, place{"witness", at})
 	}
 	d.Opens = true
 	if value, there := may(top, "blobs", anything); there {

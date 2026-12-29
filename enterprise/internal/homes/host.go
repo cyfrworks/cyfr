@@ -88,6 +88,18 @@ type Group interface {
 	Forget(ctx context.Context, home string) error
 }
 
+// Witness keeps how far each home has come, where a home has no way to put that
+// back with its files.
+type Witness interface {
+	// Answer answers the home at the socket, which is the user's and the group's of
+	// those numbers, until that is closed.
+	Answer(home, socket string, user, group int) (io.Closer, error)
+}
+
+// errNoWitness is of a machine whose homes have nobody to tell how far they have
+// come: none opens there.
+var errNoWitness = errors.New("the home has no rollback witness, and does not open without one")
+
 // errNoGroup is of a home that is kept in object storage, where this node was
 // started with none.
 var errNoGroup = errors.New("the home is kept in object storage as well, and this cyfr-hostd is started with none: `cyfr-hostd serve --replica-bucket` names it")
@@ -111,6 +123,8 @@ type Host struct {
 	Groups                   *cgroup.Tree
 	Earlier                  []*cgroup.Tree
 	HomeLimits, TellerLimits cgroup.Limits
+	// Witness is this node's, which no home opens without.
+	Witness Witness
 	// Locus is the node's, or nil for homes that run nothing.
 	Locus Locus
 	// Group is the object storage, or nil where no home is kept in one, and
@@ -298,12 +312,35 @@ func (h *Host) Part(ctx context.Context, row store.Home) (Part, error) {
 // it is given one. takeover is as Start has it.
 func (h *Host) describe(row store.Home, locus *control.Locus, takeover string) ([]byte, error) {
 	at := place(row.Folder)
-	told := control.Hosted(row.ID, row.Host, at.home(), at.tellerSocket(), h.Directory)
+	told := control.Hosted(row.ID, row.Host, at.home(), at.tellerSocket(), at.witnessSocket(), h.Directory)
 	told.Prism, told.Seed, told.Locus = h.Prism, h.Seed, locus
 	if row.Replicated {
 		told.Replica = &control.Replica{Socket: at.replicaSocket(), Node: h.Node, Standby: row.Standby, Takeover: takeover}
 	}
 	return told.Encode()
+}
+
+// attends has this node be at the sockets that a home asks it at, each of them the
+// home's alone, until ends is called: as its witness, and as its relay.
+func (h *Host) attends(row store.Home) (ends func(), err error) {
+	if h.Witness == nil {
+		return nil, errNoWitness
+	}
+	at, by := place(row.Folder).witnessSocket(), h.owners(row)
+	witness, err := h.Witness.Answer(row.ID, at, by.cyfrd, by.group)
+	if err != nil {
+		return nil, fmt.Errorf("its rollback witness: %w", err)
+	}
+	unwitnessed := func() { _ = errors.Join(witness.Close(), os.Remove(at)) }
+	unrelayed, err := h.relays(row)
+	if err != nil {
+		unwitnessed()
+		return nil, err
+	}
+	return func() {
+		unrelayed()
+		unwitnessed()
+	}, nil
 }
 
 // relays has the home be relayed to its object storage, if it is kept in one,
@@ -403,13 +440,13 @@ func (h *Host) Start(row store.Home, takeover string) (_ Process, err error) {
 	for fd, file := range map[int]*os.File{control.DescriptionFD: description, control.ListenerFD: listener, control.StatusFD: said} {
 		cmd.ExtraFiles[fd-3] = file
 	}
-	relayed, err := h.relays(row)
+	unattended, err := h.attends(row)
 	if err != nil {
 		return nil, errors.Join(err, tell.Close(), status.Close(), os.Remove(at.httpSocket()))
 	}
 	last := func() {
 		_ = os.Remove(at.httpSocket())
-		relayed()
+		unattended()
 		leaves()
 	}
 	program, err := h.start(row, by.cyfrd, cyfrdGroup, h.HomeLimits, last, cmd)
@@ -449,13 +486,13 @@ func (h *Host) admin(ctx context.Context, row store.Home, what string) ([]byte, 
 	cmd := exec.Command(h.Cyfrd, "admin", what, "--description", fmt.Sprintf("fd:%d", control.DescriptionFD))
 	cmd.ExtraFiles = []*os.File{description}
 	cmd.Stdout = theirs
-	relayed, err := h.relays(row)
+	unattended, err := h.attends(row)
 	if err != nil {
 		return nil, errors.Join(err, tell.Close())
 	}
-	program, err := h.start(row, by.cyfrd, cyfrdGroup, h.HomeLimits, relayed, cmd)
+	program, err := h.start(row, by.cyfrd, cyfrdGroup, h.HomeLimits, unattended, cmd)
 	if err != nil {
-		relayed()
+		unattended()
 		return nil, errors.Join(err, tell.Close())
 	}
 	go func() {

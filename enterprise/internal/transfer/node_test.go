@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -28,6 +29,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica/replicatest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
+	"github.com/cyfrworks/cyfr/enterprise/internal/witness"
 )
 
 // These tests are of nodes as they are, each with a hosting root, its hostd.db,
@@ -50,12 +52,16 @@ type side struct {
 	key  *identity.Key
 	host homes.Host
 	rows *store.Store
-	log  *hosttest.Log
+	// witness is its rollback witness, each time that it starts another.
+	witness *witness.Witness
+	log     *hosttest.Log
 	// change is how it is another than the usual, each time it starts.
 	change func(*homes.Config, *homes.Host)
 	// wraps has something be done as its rows are written, or is nil.
 	wraps func(Rows) Rows
-	runs  bool
+	// forgets has nothing be known of how far a home was.
+	forgets bool
+	runs    bool
 }
 
 // group is the storage as a node has it.
@@ -105,6 +111,8 @@ func (s *side) starts() {
 	if err != nil {
 		s.Fatal(err)
 	}
+	s.witness = &witness.Witness{Rows: rows, Log: log}
+	s.host.Witness = s.witness
 	config := homes.Config{
 		Root: s.root, Rows: rows, Machine: &s.host, Users: homes.DefaultUsers, Known: homes.Known, MostOpen: 8,
 		WakeWithin: homes.WakeWithin, DrainWithin: homes.DrainWithin, Quiet: homes.Quiet, Log: log,
@@ -120,7 +128,11 @@ func (s *side) starts() {
 	if s.wraps != nil {
 		written = s.wraps(rows)
 	}
-	s.Transfers, err = Start(Config{Key: s.key, Homes: s.Node, Rows: written, Group: s.host.Group.(*replica.Group), Log: log, Listens: 20 * time.Millisecond, Looks: 10 * time.Millisecond})
+	var kept Witness = s.witness
+	if s.forgets {
+		kept = forgets{}
+	}
+	s.Transfers, err = Start(Config{Key: s.key, Homes: s.Node, Rows: written, Witness: kept, Group: s.host.Group.(*replica.Group), Log: log, Listens: 20 * time.Millisecond, Looks: 10 * time.Millisecond})
 	if err != nil {
 		s.Fatal(err)
 	}
@@ -211,6 +223,15 @@ func (s *side) is(host string) fakehome.Answer {
 	return is
 }
 
+// reduces takes something away in the home on this node, which has its witness know.
+func (s *side) reduces() {
+	s.Helper()
+	// It says nothing where that is done.
+	if _, err := s.asks(host, "/reduce"); !errors.Is(err, io.EOF) {
+		s.Fatalf("nothing is taken away: %v", err)
+	}
+}
+
 // refuses fails unless nobody reaches the home on this node.
 func (s *side) refuses(when string) {
 	s.Helper()
@@ -289,6 +310,18 @@ func claimOf(t *testing.T, bucket *replicatest.Bucket, home string) replica.Clai
 		t.Fatal(err)
 	}
 	return claim
+}
+
+// heard is what a letter says.
+func heard(t *testing.T, text []byte) (is said) {
+	t.Helper()
+	var whole struct {
+		Message struct{ Body []byte } `json:"message"`
+	}
+	if err := errors.Join(json.Unmarshal(text, &whole), json.Unmarshal(whole.Message.Body, &is)); err != nil {
+		t.Errorf("%s: %v", text, err)
+	}
+	return is
 }
 
 // letters are the keys of all that the nodes said and that is there still.

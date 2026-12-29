@@ -17,7 +17,8 @@ Enterprise is the multi-home hosting daemon: `cyfr-hostd`, the single long-lived
 - The operator commands for creating, managing, and removing hosted homes.
 - The relay between a home and the hosting group's object storage, and the operator's key to that storage.
 - Moving a home from one node of the hosting group to another, having one node stand by for a home of another, and which nodes this one trusts.
-- VM placement on the KVM pool and the external rollback witness *(Not built yet)*.
+- Being the external rollback witness of each hosted home (§4.8).
+- VM placement on the KVM pool *(Not built yet)*.
 
 **Never owns**
 
@@ -54,7 +55,8 @@ enterprise/
   internal/letters/    what one node tells another by the bucket: signed, and read by a pinned key
   internal/transfer/   a home's way from one node to another, and what the two say to each other
   internal/standby/    a node that stands by for another's home: custody, the watch, the takeover
-  internal/place/  internal/witness/   *(Not built yet)*
+  internal/witness/    the rollback witness of each home: its socket, and how far the home has come
+  internal/place/      *(Not built yet)*
   locus.compose.yml    how an operator runs the node's Locus
 ```
 
@@ -80,10 +82,10 @@ enterprise/
 
 | Table | Columns | Holds |
 |---|---|---|
-| `homes` | `id`, `host` (unique), `state`, `uid_cyfrd`, `uid_teller`, `folder`, `next_wake`, `activation`, `node_id`, `reported`, `leased`, `declared`, `replicated`, `witness_generation`, `witness_authority_rev` | One row per home on this node; `reported` holds an operator-only fault hold across restarts; `leased` is how long a lease the home did not give back may stand, `declared` a restore its next opening runs, and `replicated` a home kept in object storage as well (§4.8); the last two columns store the external witness counters *(Not built yet)*. |
+| `homes` | `id`, `host` (unique), `state`, `uid_cyfrd`, `uid_teller`, `folder`, `next_wake`, `activation`, `node_id`, `reported`, `leased`, `declared`, `replicated`, `witness_generation`, `witness_authority_rev` | One row per home on this node; `reported` holds an operator-only fault hold across restarts; `leased` is how long a lease the home did not give back may stand, `declared` a restore its next opening runs, and `replicated` a home kept in object storage as well (§4.8); the last two are how far the home has come, as this node knows it as the home's rollback witness: two numbers, none below zero, that no statement lowers. |
 | `nodes` | `id`, `public_key`, `address`, `kvm`, `capacity_bytes`, `available_bytes`, `cpu_capacity`, `active_vms`, `reserved_bytes`, `hibernated_vms`, `hibernated_bytes`, `kept_disks`, `disk_free_bytes`, `state` (`ready`, `draining`, `offline`), `report_epoch`, `reported_at` | One row per node of the hosting group that this node's operator trusts. `public_key` is the 32-byte Ed25519 key pinned by `node trust`, and `id` is worked out of it. The rest is what the node last reported of its own capacity, as totals, none below zero. A report that arrives after a later one is passed over, and so is one of the same moment that says something else. A report makes no row and changes no key. No node reports yet *(Not built yet)*. |
 | `transfers` | `id`, `home_id`, `host`, `from_node`, `to_node`, `state` (`preparing`, `draining`, `shipped`, `handed_off`, `claimed`, `routed`, `done`, `abandoned`), `predecessor_generation`, `claimed_generation`, `kid`, `without_programs`, `started_at` | One row per home transfer, on each of its two nodes (§4.8); a unique index holds each home to one that is neither `done` nor `abandoned`, and neither of those is ever left. A row is never deleted. `kid` names the import key the keyring is sealed to, and `without_programs` is the operator's word that retained program directories stay behind. Where a home's state and its transfer's change together, one transaction writes both. An unfinished transfer resumes from its recorded step after a restart. |
-| `standbys` | `id`, `home_id`, `host`, `primary_node`, `standby_node`, `state` (`naming`, `named`, `clearing`, `standing`, `taking`, `taken`, `cleared`), `kid`, `holds_generation`, `holds_revision`, `now_generation`, `now_revision`, `covers_generation`, `seq`, `pinned_version`, `started_at` | One row per home that a node stands by for, on each of the two nodes (§4.8); a unique index holds each home to one that is neither `taken` nor `cleared`, and neither of those is ever left. A row is never deleted. `holds_*` is what the standby has imported of the home's Teller and `now_*` what that Teller keeps, each by its floor and its revision; `covers_generation` is the last opening of the home's claim that `now_*` was so after, and `seq` counts each change of the two. `pinned_version` is the version of the claim that a takeover replaces, and is there exactly while the row is `taking`. `kid` names the import key the standby waits by. No sealed byte is in it. |
+| `standbys` | `id`, `home_id`, `host`, `primary_node`, `standby_node`, `state` (`naming`, `named`, `clearing`, `standing`, `taking`, `taken`, `cleared`), `kid`, `holds_generation`, `holds_revision`, `now_generation`, `now_revision`, `covers_generation`, `seq`, `witness_seq`, `pinned_version`, `started_at` | One row per home that a node stands by for, on each of the two nodes (§4.8); a unique index holds each home to one that is neither `taken` nor `cleared`, and neither of those is ever left. A row is never deleted. `holds_*` is what the standby has imported of the home's Teller and `now_*` what that Teller keeps, each by its floor and its revision; `covers_generation` is the last opening of the home's claim that `now_*` was so after, and `seq` counts each change of the two. `witness_seq` counts in the same way what was said of how far the home has come. `pinned_version` is the version of the claim that a takeover replaces, and is there exactly while the row is `taking`. `kid` names the import key the standby waits by. No sealed byte is in it. |
 
 **The node's identity is not in it.** A node is known to the others of its group by an Ed25519 key in `<root>/node.key`: a file of mode `0400` that is made once, whole or not at all, is refused under any other mode, owner, or content, and is never replaced. A snapshot carries `hostd.db` and never `node.key`, so a copy of a node's database is not that node. A message between nodes is signed whole (sender, recipient, kind, subject, and body) in one canonical form, and is refused unless the key pinned for the sender it names signed it for this node. Nodes speak so while a home moves and while one stands by for another's (§4.8). The node's id, by which a home's claim names it, is the first 16 bytes of a SHA-256 over its public key.
 
@@ -101,7 +103,7 @@ Each home gets an isolated directory tree whose permissions separate `cyfrd` fro
     run/                       home group, 1770: admin.sock (cyfrd, 0600),
                                http.sock (hostd's listener, handed to cyfrd),
                                teller.sock (the teller's), replica.sock (hostd's, 0600, given to
-                               uid_cyfrd), witness.sock (hostd's, *(Not built yet)*)
+                               uid_cyfrd), witness.sock (hostd's, 0600, given to uid_cyfrd)
 ```
 
 Each home receives two dedicated UIDs used by nothing else on the node and a separate cgroup for each of its two processes (constraining memory, process count, and CPU weight).
@@ -112,7 +114,7 @@ The process-control protocol is defined in [cyfr-host.md](cyfr-host.md) (§3.2 t
 
 | Descriptor | Content |
 |---|---|
-| 3 | The home description as a single JSON document read once: home ID, directory path, hostname, Teller socket path, where its Locus has its runs, its builds and its programs, with the file that says who that is and the secret the two share, resource limits, for a home kept in object storage the relay's socket, this node's id, the id of the node that stands by, and, where this node takes the home over, the version of the claim in whose place it does; and the witness endpoint *(Not built yet)*. Never passed via environment variables or CLI arguments. |
+| 3 | The home description as a single JSON document read once: home ID, directory path, hostname, Teller socket path, where its Locus has its runs, its builds and its programs, with the file that says who that is and the secret the two share, resource limits, for a home kept in object storage the relay's socket, this node's id, the id of the node that stands by, and, where this node takes the home over, the version of the claim in whose place it does; and the socket of its rollback witness, which every hosted home is told of. Never passed via environment variables or CLI arguments. |
 | 4 | The `HomeSocket` listener (`http.sock`), bound by `cyfr-hostd` before spawn so requests arriving during wake queue in the socket backlog. |
 | 5 | The status pipe, carrying one JSON object per line from home to `cyfr-hostd` only: `ready` (with activation), `busy`, `idle` (with next wake), and `exit` (with next wake and highest generation). |
 
@@ -305,8 +307,8 @@ Backup, restore, and update remain host-level `cyfr` commands. Each stops the st
 |---|---|---|
 | `prepare` | Source | How many bytes the home has on disk |
 | `import_key`, or `refused` | Target | The public half of its Teller's import key, or why it does not take the home |
-| `bundle` | Source | The Teller's files, sealed to that key, and the predecessor generation |
-| `handed_off` | Source | The same key's name and generation again |
+| `bundle` | Source | The Teller's files, sealed to that key, and how far the home had come: the predecessor generation, and the `authority_rev` that the source has as its rollback witness |
+| `handed_off` | Source | The same key's name and the same two numbers again |
 | `claimed`, `routed` | Target | The generation it claimed |
 | `abandon` | Source | That nothing comes of it |
 
@@ -315,7 +317,7 @@ Teller's seal does not say who sealed it ([teller.md](teller.md) §4.8). The sig
 1. *Prepare.* The source refuses a home that is not kept in object storage, is held or reported, or is another node's by its claim. The target takes the home only if the claim names the source as its owner, no home there has its id or its hostname, and there are users and disk for it. It writes the home down as `moving` with its transfer in one transaction, makes the directories, and has `cyfr-teller import-key` make the key.
 2. *Drain.* The source closes the home and looks at the claim: it says `open: false` only if everything was acknowledged, and it has to name a whole copy. If either is missing, or a restore of the home is declared, the home is opened once more, sends what is missing, and is closed again. Then the home becomes `moving` and the transfer `draining` in one transaction. Until then the source serves the home.
 3. *Ship.* `cyfr-teller export` seals `keyring.json`, `floor`, and `policy.json` to the target's import key, and the source relays the sealed bytes. The predecessor generation is the greater of the home's and the exported floor's; a floor below the home's is refused here, while the transfer can still be abandoned.
-4. *Hand off, then claim.* The source's last act is one conditional write of the claim that sets `offered_to`. The very claim it replaces may not be of an earlier opening than the predecessor's: the target's Teller would refuse such a home for good. A bucket that was put back is found out here, while the transfer can still be abandoned. A claim or an offer that names the target from an earlier stay of the home there is not taken for this one: it is of no later opening than the predecessor's, and neither node goes on by it. The target reads `handed_off`, finds the claim says so too, and runs `cyfr-teller import`, whose generation may not be below the predecessor's. Then it starts the home, whose `cyfrd` claims it before it opens its file, and at a generation past the predecessor's.
+4. *Hand off, then claim.* The source's last act is one conditional write of the claim that sets `offered_to`. The very claim it replaces may not be of an earlier opening than the predecessor's: the target's Teller would refuse such a home for good. A bucket that was put back is found out here, while the transfer can still be abandoned. A claim or an offer that names the target from an earlier stay of the home there is not taken for this one: it is of no later opening than the predecessor's, and neither node goes on by it. The target reads `handed_off`, finds the claim says so too, and runs `cyfr-teller import`, whose generation may not be below the predecessor's. It raises its own witness for the home to the two numbers that both messages name, which is on its disk before the transfer is `handed_off` there. Messages that differ in them are not acted on. Then it starts the home, whose `cyfrd` claims it before it opens its file, and at a generation past the predecessor's.
 5. *Route.* The home is `moving` on the target until it answers there. The target says `routed` and is done, whether or not the source is there to read it. The source deletes its directories, what its programs kept, and its row, and then the messages. It leaves the home's objects alone, and deletes nothing while the claim still names it.
 
 Each Teller command runs as the home's Teller does: under `uid_teller` in its cgroup, with no new privileges and an empty environment. Neither `cyfr-hostd` opens `teller/`, and the sealed bytes are in no log and not in `hostd.db`.
@@ -348,9 +350,10 @@ Each Teller command runs as the home's Teller does: under `uid_teller` in its cg
 | Message | From | Carries |
 |---|---|---|
 | `appoint` | Primary | How many bytes the home has on disk |
-| `import_key`, or `refused` | Standby | The public half of its Teller's next import key, which files it has by now, and the last `seq` it heard; or why it does not stand by |
+| `import_key`, or `refused` | Standby | The public half of its Teller's next import key, which files it has by now, and the last `seq` it heard of those and of `witness`; or why it does not stand by |
 | `current` | Primary | Which files the primary's Teller keeps, the last opening of the claim that this was so after, and its `seq` |
 | `bundle` | Primary | Those files, sealed to that key |
+| `witness` | Primary | How far the home has come, as the primary has it on its disk as the rollback witness: `(generation, authority_rev)`, and a `seq` of its own |
 | `dismiss` | Primary | That the node stands by no more |
 
 **The primary.**
@@ -358,12 +361,14 @@ Each Teller command runs as the home's Teller does: under `uid_teller` in its cg
 - `standby set` is refused for this node itself, a node that is not trusted, and a home that is not kept in object storage, is held or reported, is in a transfer, has a standby, or is another node's by its claim. The transaction that writes the row checks all of this but the claim. The home is then closed, its claim is written anew with `standby` set, and every opening from then on writes the same, because the home's description says so. `standby clear` takes it out in the same way, and only then tells the standby.
 - **Custody is followed.** While the home is open the primary runs `cyfr-teller follow` beside its Teller, and hears of each change of the keyring, the generation in the floor, or the policy at once ([teller.md](teller.md) §4.8). Once the home has closed it asks `cyfr-teller custody` one time. It says `current` first, then exports to the standby's key and sends `bundle`, unless the standby already has that revision. If the files changed before they were sealed, nothing is sent: what follows the Teller says so first, and they are sealed again. Following ends as soon as the standby is over. While a restore of the home is under way or has yet to run, its Teller is asked for nothing.
 - **What is old is known by its `seq`.** It rises with each change and is on the primary's disk before it is said. The standby takes only a higher one, of no earlier opening. A primary whose `hostd.db` was put back counts on from the `seq` the standby says it heard.
+- **How far the home has come is said at once.** Each time the primary's witness acknowledges an opening or a reduction, the primary says `witness` anew, usually within a second, whether or not the object storage has that commit yet. Its `seq` is counted as that of `current` is.
 - A setup link raises the claim's generation and tells the Teller nothing, so the floor alone cannot say whether a standby has everything. `current` therefore names the claim's generation that was read before the Teller was asked.
 
 **The standby.**
 
 - It takes the home only if the claim names the sender as owner and this node as `standby`, no home here has its id or hostname, and there are users and disk for it. It makes the home's directories and never starts its Teller or its `cyfrd`.
 - **Each bundle arrives in `incoming/`,** an empty folder with a fresh import key, because Teller imports into no folder that has a keyring. `cyfr-teller import` fills it, and only if it then holds exactly the revision the message named does it take the place of `teller/`, in one rename that exchanges the two. The standby has the last whole set at every moment. The one before is deleted as the next key is made. A bundle is imported only while it is what `current` named last. The empty folder has no floor of its own, so a bundle of an earlier opening than what `teller/` holds is refused before it is imported, and again before the exchange.
+- **It raises its own witness.** Each `witness` it hears is on its disk, in the home's row, before its `seq` is. A message with an earlier `seq`, or with less in either number than this node knows, changes nothing: `standby list` says that it is behind, and the home is not taken over by it. A primary that was put back is believed again once the home has come past what was known. If it was restored to before that for good, `standby clear` and `standby set` begin anew.
 - **It watches the claim.** It reads the claim every 5 s and keeps, in memory, since when the exact version has stood, by its own monotonic clock. The time a read took is not counted. A `cyfr-hostd` that starts has seen nothing stand yet.
 
 **Taking over.** `standby takeover` reads the claim and `current` once more, and does nothing unless all of this holds. Each refusal says which does not:
@@ -377,22 +382,30 @@ Each Teller command runs as the home's Teller does: under `uid_teller` in its cg
 | `current` is of exactly the claim's generation | A later claim may have come with other keys; an earlier one was put back. |
 | `teller/` on this node still holds that revision | Its own Teller is asked, not `hostd.db`. |
 | No restore of the home is declared on this node | `cyfrd` refuses it (`78`), and what was restored is not written over. |
-| The rollback witness agrees *(Not built yet)* | `Config.Witness` in `internal/standby/` is where its `(generation, authority_rev)` check goes, and automatic promotion will ask the same list. |
+| `witness` can be read now, is the primary's own, is no older and no less than what this node knows, and is of no later opening than the claim | It is loaded into this node's own witness (`Config.Witness`) before the row is `taking`, so the home's files are held to it before anything is written. |
 
 The row then becomes `taking`, with that version pinned, and is on the disk before `cyfrd` is started with it as `replica.takeover`. `cyfrd` claims the home by a conditional write in its place: whatever the primary wrote meanwhile, one of the two writes fails. The home is `standby` until it answers. Afterwards the messages are deleted.
 
 - **Only a takeover that was asked for opens the home.** While the row is `taking` and the claim names this node by a later opening, the standby opens the home by itself, also after a restart. A claim that names it while the row is `standing` is not its doing: whoever has the bucket's key can write that. Nothing is opened, taken over, or deleted by it, and `standby list` says so.
 - **A takeover that failed is not over.** Its write may still land for as long as the claim is of the pinned version. Until then the standby is not cleared, by its operator or by `dismiss`, and `standby takeover` goes on with it. Once the claim is of another version and not this node's, the write can no longer land, and the row is `standing` again.
 
+- **A copy that has less than the witness knew is not opened.** If the primary was lost after its witness acknowledged a reduction and before the object storage had that commit (about a second), the copy would give somebody back what was taken from them. `cyfrd` finds that out before it writes a file or the claim, and exits `78`. `standby takeover` prints why. `standby list` shows the row as `taking` with that reason, until the claim changes or `cyfr-hostd` is started again. To recover, start the primary again: its own file has the reduction and the claim still names it, so it opens the home and sends what was missing. The standby is then `standing` again by itself, and can take the home over as before. No command lowers what a witness knows, so while the primary's disk cannot be had the home stays shut.
 - **A returning primary** is the owner of nothing. A home of it that was cut off while open ends by its own deadline (`75`) or by its next write of the claim (`76`). Each opening after that exits `76`, the home stays closed, and its standby row becomes `taken`. `home remove` there deletes what it has and leaves the bucket alone.
 - **A home that is closed writes no claim,** so its claim stands unchanged on a healthy primary too. Taking it over is safe, and is the operator's to decide: the primary finds out as it next opens the home.
-- **What a takeover can lack.** What was committed and not acknowledged, 15 seconds at most. A key that Teller made in the moment before the primary was lost, if `current` had not left yet: neither node can know of that. If the home was opened in that moment, the claim shows it and the takeover is refused until the primary is back. What the home's programs keep is in no object storage and is lost with the primary.
+- **What a takeover can lack.** What was committed and not acknowledged, 15 seconds at most. A reduction whose `witness` message had not left when the primary was lost: neither node can know of that. Whoever has the bucket's key can also keep back a message that the standby has not read yet, for which it looks every 5 s. A key that Teller made in the moment before the primary was lost, if `current` had not left yet: neither node can know of that. If the home was opened in that moment, the claim shows it and the takeover is refused until the primary is back. What the home's programs keep is in no object storage and is lost with the primary.
 - Pointing the hostname at the standby is the operator's to do, as after a transfer.
 
-**Placement and the witness *(Not built yet)*.** The rest of this section describes them.
+**The rollback witness** (`internal/witness/`). `cyfr-hostd` keeps, outside of everything a home has, how far that home has come: `(generation, authority_rev)`, in the home's row of `hostd.db` ([arca.md](arca.md) §4.8–§4.9 has what a home does with it). `witness_wire.json` pins the wire.
 
-- **KVM pool placement.** The `nodes` table tracks which nodes provide KVM and available capacity. A home requests placement using an opaque handle of its own making; `cyfr-hostd` selects a node by capacity and tracks aggregate counts per node without storing per-handle rows.
-- **The witness.** `cyfr-hostd` acts as the hosted home's external rollback witness ([arca.md](arca.md) §4.9). Over `witness.sock` (which a home may reconnect to at any time), the home's `sanctum.witness` consumer reports `(home, generation, authority_rev)`. `cyfr-hostd` persists the greater of each counter in `homes` and syncs before replying. On boot, the home reads both values before taking its lease and refuses to open (exit `78`, unwritten) if its database falls below either counter without a declared restore. Both values are monotonic counters revealing no content; during a transfer, the target witness receives them and retains the greater of each. Before a takeover, the standby's `cyfr-hostd` reads the pair last acknowledged by the primary's witness from object storage and loads it into its own.
+- **One socket for each home.** Beside each home, and beside each `cyfrd admin` command, it serves `run/witness.sock`: mode `0600`, given to `uid_cyfrd`, made before the process starts and gone with it. The kernel is asked for each connection's user (`SO_PEERCRED`), and only the home's own is answered, never root. A question that names another home is answered `refused`. So no home reads or raises another's numbers.
+- **No home opens without it.** If the socket cannot be made, the home is not started. A home connects anew for each question, so a `cyfr-hostd` that was started again answers the next.
+- **Both numbers only rise.** A report raises each to the greater of what it says and what is kept. It is acknowledged once SQLite has it on the disk. If that takes over 5 seconds or fails, the answer is `unknown` and the home asks again.
+- **It is paced.** A home that comes further more than ten times at once has its reports written once a second from then on, since every home's row is in one file. What was written already is answered at once.
+- **It holds no content.** Two counters say neither what was taken away nor whose it was. No log line has them.
+- **They go where the home goes:** in a transfer's `bundle` and `handed_off`, and in a standby's `witness`. The target and the standby each keep the greater of what they are told and what they have, on their disk, before they start the home.
+- **A restore of the whole machine puts them back too,** with the rest of `hostd.db`. Every home is barred then, and its declared restore comes past both numbers.
+
+**KVM pool placement *(Not built yet)*.** The `nodes` table tracks which nodes provide KVM and available capacity. A home requests placement using an opaque handle of its own making; `cyfr-hostd` selects a node by capacity and tracks aggregate counts per node without storing per-handle rows.
 
 ## 5. Security rules
 
@@ -408,6 +421,7 @@ The following isolation and fail-closed invariants hold across every hosting nod
 | Only a trusted node's word moves a home, or has one stood by for | Each message between nodes is signed for one node, one sort of thing, one transfer or standby, and one kind, and read by the key an operator pinned. Whoever has the bucket's key can delay either or make it fail, and can neither send a home nor receive its keyring. |
 | No takeover while the primary may be at work | The claim has to stand unchanged for longer than a primary goes on without writing it, by the standby's own monotonic clock, and is replaced only in the place of that very version. |
 | No takeover with a stale keyring | The standby's Teller has to hold the revision that the primary named last, for the claim's own generation, as read at that moment. Old messages are known by a signed count, and no import lowers a floor. |
+| No home is opened with less than it was known to have | `cyfr-hostd` is each home's rollback witness, at a socket that only the home's own user is answered at, and no home starts without it. What it knows goes ahead of the home to another node, signed, and is on that node's disk before the home starts there. |
 | No takeover by the bucket's word | A home on standby opens only once this node's operator asked for it, which is in `hostd.db` first. |
 | No home reaches what nodes say | Messages are outside `homes/`, the only prefix a relay has. |
 | Per-home Locus credentials | Drawn for one opening of one home and taken away as it closes; never logged, never stored in `hostd.db`, and never placed in another home's description or in a container's configuration. |
@@ -432,9 +446,10 @@ Verification for `enterprise/` splits into fast pure-rule checks, full race-chec
 | Level | Scope | Command | Budget |
 |---|---|---|---|
 | Rules | State machine as a pure function, hostname routing, header stripping, backoff, and exit codes | `go test ./internal/homes/... ./internal/route/...` in `enterprise/` | Under 1 s |
-| Module | Full daemon behavior against a fake home and a fake Teller, and an S3 stand-in that checks signatures, digests, and conditions, or ignores one of them; a home's transfer between two nodes, and its takeover by one that stands by, each node ended at every step | `go test ./... -race` in `enterprise/` | Under 60 s |
+| Module | Full daemon behavior against a fake home and a fake Teller, and an S3 stand-in that checks signatures, digests, and conditions, or ignores one of them; a home's transfer between two nodes, its takeover by one that stands by, each node ended at every step; and every case of `witness_wire.json` at a home's own socket | `go test ./... -race` in `enterprise/` | Under 60 s |
 | Benchmark | 20-home private RSS and wake latency benchmarks | `enterprise/bench/` | Reported, then enforced as a ceiling |
 | License boundary | Confirms no Apache-licensed component depends on `enterprise/` | `tests/license_boundary_test.py` | — |
+| Real programs | A home of the real `cyfrd` and `cyfr-teller`: opened, killed, moved, taken over, and refused with files that were put back | `enterprise/test/boot.sh PROGRAMS` | About a minute |
 | Parity proof | Create home, open setup link, sign in, close, wake on request, and remove | `tests/release-boot/enterprise.sh`, CI job `release-enterprise` | — |
 
 CI lane: `kernel-fortress.yml` ([VERIFICATION.md](../VERIFICATION.md)).
@@ -451,7 +466,7 @@ Sibling modules build and test against frozen wire fixtures and fakes without bl
 | Opus | The description's `locus` field (identical hosted and self-hosted) | `cyfr-hostd`'s Locus folder |
 | The `cyfr` CLI (`apps/codex`) | Operator command names, flags, and printed CLI golden output | A running node |
 
-**Frozen contracts:** `host_control.json` pins the description fields, descriptor numbers, status lines, and exit codes; `replica_wire.json` pins the relay's frames, keys, answers, and claims; CLI golden fixtures pin the operator commands.
+**Frozen contracts:** `host_control.json` pins the description fields, descriptor numbers, status lines, and exit codes; `replica_wire.json` pins the relay's frames, keys, answers, and claims; `witness_wire.json` pins what a home and its witness say; CLI golden fixtures pin the operator commands.
 
 **Cross-module contract requirements:**
 

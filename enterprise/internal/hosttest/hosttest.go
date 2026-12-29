@@ -31,6 +31,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/route"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
+	"github.com/cyfrworks/cyfr/enterprise/internal/witness"
 )
 
 // Home is one home of a node's.
@@ -177,7 +178,7 @@ func StartIn(t testing.TB, in string, count int, change func(*homes.Config, *hom
 	log := slog.New(slog.NewJSONHandler(n.Log, nil))
 	program := Program(t, n.Root)
 	host := &homes.Host{
-		Cyfrd: program, CyfrTeller: program, Directory: "https://accounts.example", OneUser: os.Geteuid() != 0,
+		Cyfrd: program, CyfrTeller: program, Directory: "https://accounts.example", OneUser: os.Geteuid() != 0, Witness: &witness.Witness{Rows: rows, Log: log},
 		Groups: Groups(t), HomeLimits: homes.HomeLimits, TellerLimits: homes.TellerLimits, DrainWithin: homes.DrainWithin,
 	}
 	config := homes.Config{
@@ -236,6 +237,12 @@ func (n *Node) Again(change func(*homes.Config)) *homes.Node {
 	}
 	config := n.config
 	config.Rows = rows
+	if host, is := config.Machine.(*homes.Host); is {
+		// The witness writes where the homes are written down.
+		next := *host
+		next.Witness = &witness.Witness{Rows: rows, Log: config.Log}
+		config.Machine = &next
+	}
 	if change != nil {
 		change(&config)
 	}
