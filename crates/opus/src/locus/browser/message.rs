@@ -111,7 +111,7 @@ records! {
     }
 
     /// The next bytes of the screen's connection, either way.
-    Drawn {
+    DrawnId {
         id: u64,
         seq: u64,
         bytes: Bytes,
@@ -185,7 +185,7 @@ pub(crate) enum FromDriver {
     Chunk(Chunk),
     /// It holds no answer to the request of this id, and will not.
     Gone(u64),
-    Drawn(Drawn),
+    DrawnId(DrawnId),
     /// The screen took the home's bytes up to this one.
     ScreenTook(Numbered),
     /// The screen's connection of this id is over.
@@ -212,7 +212,7 @@ pub(crate) enum ToDriver {
     Ack(Numbered),
     /// The answer is to be sent again from this chunk on.
     Again(Numbered),
-    Drawn(Drawn),
+    DrawnId(DrawnId),
     /// The home took the screen's bytes up to this one.
     ScreenTook(Numbered),
     ScreenSize(u64, Size),
@@ -251,7 +251,7 @@ impl FromDriver {
             "hello" => members.record().map(Self::Hello),
             "res" => members.record().map(Self::Chunk),
             "gone" => members.one("id").map(Self::Gone),
-            "screen" => members.record().map(Self::Drawn),
+            "screen" => members.record().map(Self::DrawnId),
             "screenack" => members.record().map(Self::ScreenTook),
             "screenend" => members.one("id").map(Self::ScreenEnded),
             "call" => {
@@ -276,7 +276,7 @@ impl FromDriver {
             Self::Hello(hello) => hello.give(made("hello")),
             Self::Chunk(chunk) => chunk.give(made("res")),
             Self::Gone(id) => made("gone").with("id", id),
-            Self::Drawn(drawn) => drawn.give(made("screen")),
+            Self::DrawnId(drawn) => drawn.give(made("screen")),
             Self::ScreenTook(took) => took.give(made("screenack")),
             Self::ScreenEnded(id) => made("screenend").with("id", id),
             Self::Called(id, asked) => {
@@ -304,7 +304,7 @@ impl ToDriver {
             Self::Part(part) => part.give(made("part")),
             Self::Ack(chunk) => chunk.give(made("ack")),
             Self::Again(chunk) => chunk.give(made("again")),
-            Self::Drawn(drawn) => drawn.give(made("screen")),
+            Self::DrawnId(drawn) => drawn.give(made("screen")),
             Self::ScreenTook(took) => took.give(made("screenack")),
             Self::ScreenSize(id, size) => size.give(made("screensize").with("id", id)),
             Self::ScreenEnd(id) => made("screenend").with("id", id),
@@ -326,7 +326,7 @@ impl ToDriver {
             "part" => members.record().map(Self::Part),
             "ack" => members.record().map(Self::Ack),
             "again" => members.record().map(Self::Again),
-            "screen" => members.record().map(Self::Drawn),
+            "screen" => members.record().map(Self::DrawnId),
             "screenack" => members.record().map(Self::ScreenTook),
             "screensize" => {
                 let id = members.take("id")?;

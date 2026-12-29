@@ -12,7 +12,7 @@ use std::fmt;
 use prima::b64;
 use prima::digest::Digest;
 use prima::json::{self, Members, Value};
-use prima::locus::attested::Drawn;
+use prima::locus::attested::DrawnId;
 use prima::locus::recipient::Disclosed;
 use prima::mac::is_value;
 use prima::teller::Variable;
@@ -197,9 +197,9 @@ pub(super) fn text(value: &Value) -> Option<String> {
     value.as_text().map(str::to_owned)
 }
 
-/// What somebody drew, as `Drawn` has it.
-pub(super) fn drawn(value: &Value) -> Option<Drawn> {
-    Drawn::read(value.as_text()?)
+/// What somebody drew, as `DrawnId` has it.
+pub(super) fn drawn(value: &Value) -> Option<DrawnId> {
+    DrawnId::read(value.as_text()?)
 }
 
 /// A text a header or a seal could carry, as every name of an owner is.
@@ -680,7 +680,7 @@ pub enum Control {
     Status {
         owners: Vec<Owner>,
         /// What the home drew for this question alone.
-        nonce: Drawn,
+        nonce: DrawnId,
     },
     /// Changes one kept home, ending what runs in it.
     Home {
@@ -981,7 +981,7 @@ pub struct Open {
     /// The packs it has, as the service said that it holds them for it.
     pub packs: Option<Digest>,
     /// What the home drew for this question alone.
-    pub nonce: Drawn,
+    pub nonce: DrawnId,
 }
 
 /// What it asks for, and never the words it is started with.

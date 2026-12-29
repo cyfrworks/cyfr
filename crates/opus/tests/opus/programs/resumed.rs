@@ -10,7 +10,7 @@ use std::time::Duration;
 use opus::testkit::locus::backends::Operation;
 use opus::testkit::programs::brain::FakeBrain;
 use opus::{Brain, BrainPosted};
-use prima::locus::attested::{Drawn, Vm};
+use prima::locus::attested::{DrawnId, Vm};
 
 use super::brain::{COMMAND, going_on, hears, saying, starting, thinker};
 use super::*;
@@ -20,9 +20,9 @@ const CHANGED: &str = "What it runs in could not be shown to be as it was left."
 /// The machine `id` with the disk `n`, at so many checkpoints.
 fn vm(n: u8, checkpoint: u64, id: u8) -> Vm {
     Vm {
-        disk: Drawn::of([n; 16]),
+        disk: DrawnId::of([n; 16]),
         checkpoint,
-        id: Drawn::of([0x10 + id; 16]),
+        id: DrawnId::of([0x10 + id; 16]),
     }
 }
 

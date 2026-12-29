@@ -23,9 +23,9 @@ pub(super) const VM: &str = "cyfr-locus/v1/backends/vm";
 /// 16 bytes that somebody drew, in lowercase hexadecimal: what a disk, a VM and
 /// a question about one are each known by.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Drawn(String);
+pub struct DrawnId(String);
 
-impl Drawn {
+impl DrawnId {
     pub fn of(bytes: [u8; 16]) -> Self {
         Self(encode_hex(&bytes))
     }
@@ -44,13 +44,13 @@ impl Drawn {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Vm {
     /// Which disk it has.
-    pub disk: Drawn,
+    pub disk: DrawnId,
     /// The sequence of the last checkpoint that was made with that disk, 0
     /// before any. It only rises.
     pub checkpoint: u64,
     /// Which VM it is. The keeper draws it as the VM boots, and it stays the
     /// VM's own however often that sleeps.
-    pub id: Drawn,
+    pub id: DrawnId,
 }
 
 /// Whom it is said of, and to.
@@ -66,7 +66,7 @@ pub struct Of<'a> {
     /// The opening of the home it asked for.
     pub generation: u64,
     /// What that home drew for this one question.
-    pub nonce: &'a Drawn,
+    pub nonce: &'a DrawnId,
 }
 
 /// What the Locus signs of `vm`.
@@ -102,7 +102,7 @@ mod tests {
         let key = VerifyingKey::from_bytes(key).unwrap();
         let backends = vectors("locus_backends");
         let its = backends.section("vm");
-        let read = |name: &serde_json::Value| Drawn::read(text(name)).unwrap();
+        let read = |name: &serde_json::Value| DrawnId::read(text(name)).unwrap();
         let nonce = read(&its["said"][0]["nonce"]);
         let of = Of {
             home: HomeId::parse(text(&its["home"])).unwrap(),
@@ -144,10 +144,10 @@ mod tests {
     #[test]
     fn what_was_drawn_has_one_way_to_be_written() {
         let one = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
-        assert_eq!(Drawn::read(one).unwrap().as_str(), one);
-        assert_eq!(Drawn::of([0xa7; 16]).as_str(), "a7".repeat(16));
+        assert_eq!(DrawnId::read(one).unwrap().as_str(), one);
+        assert_eq!(DrawnId::of([0xa7; 16]).as_str(), "a7".repeat(16));
         for none in ["", &one[2..], &one.to_uppercase(), &one.replace('f', "g")] {
-            assert_eq!(Drawn::read(none), None, "{none}");
+            assert_eq!(DrawnId::read(none), None, "{none}");
         }
     }
 }

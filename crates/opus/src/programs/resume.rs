@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use arca::Lane;
-use prima::locus::attested::{Drawn, Of, Vm, statement};
+use prima::locus::attested::{DrawnId, Of, Vm, statement};
 use prima::teller::SessionOwner;
 use prima::{AthanorId, Refusal, RunId, b64};
 
@@ -173,8 +173,8 @@ impl Reached {
 }
 
 /// What is asked about a machine is asked for by this, and once.
-pub(super) fn nonce() -> Result<Drawn, Refusal> {
-    random().map(Drawn::of)
+pub(super) fn nonce() -> Result<DrawnId, Refusal> {
+    random().map(DrawnId::of)
 }
 
 impl Opus {
@@ -228,7 +228,7 @@ impl Opus {
         live: &Live,
         of: &SessionOwner,
         opened: Opened,
-        nonce: &Drawn,
+        nonce: &DrawnId,
     ) -> Result<(), Refusal> {
         let resumes = &self.held.resumes;
         let said = match opened.vm {
@@ -326,7 +326,7 @@ impl Opus {
 
     /// Whether `said` is the word of the Locus that greeted the home, for this
     /// athanor, this opening and what was asked by `nonce`.
-    fn is_vouched(&self, of: &SessionOwner, said: &Attested, nonce: &Drawn) -> bool {
+    fn is_vouched(&self, of: &SessionOwner, said: &Attested, nonce: &DrawnId) -> bool {
         let Ok(locus) = self.loci.programs_now(of.athanor) else {
             return false;
         };
@@ -400,7 +400,7 @@ impl Opus {
     }
 
     /// What `said` says of the machine of `owner`'s sessions.
-    async fn sees(&self, owner: &Arc<Owner>, said: &Attested, nonce: &Drawn) {
+    async fn sees(&self, owner: &Arc<Owner>, said: &Attested, nonce: &DrawnId) {
         let is_vouched = self.is_vouched(&owner.of, said, nonce);
         for live in self.held.of_owner(owner) {
             let Some(last) = self.held.resumes.vm(live.id) else {
@@ -425,7 +425,7 @@ mod tests {
     use super::*;
 
     fn vm(disk: char, checkpoint: u64, id: char) -> Vm {
-        let drawn = |of: char| Drawn::read(&of.to_string().repeat(32)).unwrap();
+        let drawn = |of: char| DrawnId::read(&of.to_string().repeat(32)).unwrap();
         Vm {
             disk: drawn(disk),
             checkpoint,

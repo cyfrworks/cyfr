@@ -215,7 +215,7 @@ async fn its_person_sees_the_screen_and_types_there() {
     let messages = 1;
     assert_eq!(
         hears.next().await,
-        Some(BrowserSaid::Drawn {
+        Some(BrowserSaid::DrawnId {
             screen,
             messages,
             bytes

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use prima::digest::Digest;
 use prima::json;
-use prima::locus::attested::{self, Drawn, Vm};
+use prima::locus::attested::{self, DrawnId, Vm};
 use prima::locus::recipient::{session_context, session_statement};
 use prima::mac::{Unverified, WINDOW_MS};
 use prima::teller::SessionOwner;
@@ -841,7 +841,7 @@ impl State {
         &mut self,
         home: HomeId,
         of: &OwnerVersion,
-        nonce: &Drawn,
+        nonce: &DrawnId,
     ) -> Refusal<Option<Attested>> {
         if let Some(said) = self.attests.pop_front() {
             return said.ok_or(Code::Unavailable.into());
@@ -850,7 +850,7 @@ impl State {
         if self.gives_vms && !self.vms.contains_key(athanor) {
             let [disk, id] = [1, 2].map(|what| {
                 let own = Digest::of(format!("{what} {athanor}").as_bytes());
-                Drawn::read(&own.hex()[..32]).expect("it is hexadecimal")
+                DrawnId::read(&own.hex()[..32]).expect("it is hexadecimal")
             });
             let vm = Vm {
                 disk,

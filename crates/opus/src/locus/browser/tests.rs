@@ -755,7 +755,7 @@ fn the_screen_s_bytes_come_in_order_and_as_fast_as_they_are_taken() {
     let ahead = 64 - SCREEN_IN_FLIGHT;
     for seq in 0..ahead {
         let heard = driven.says(drawn(id, seq, b"RFB"));
-        let expected = Heard::Drawn {
+        let expected = Heard::DrawnId {
             id,
             messages: seq + 1,
             bytes: b"RFB".to_vec(),

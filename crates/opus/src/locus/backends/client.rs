@@ -12,7 +12,7 @@ use std::time::Duration;
 use prima::HomeId;
 use prima::b64;
 use prima::digest::Digest;
-use prima::locus::attested::Drawn;
+use prima::locus::attested::DrawnId;
 use prima::locus::envelope::AUTH_HEADER;
 use prima::mac::InvalidField;
 use prima::teller::SessionOwner;
@@ -230,7 +230,7 @@ impl Backends {
         &self,
         by: &Controller,
         owners: Vec<Owner>,
-        nonce: Drawn,
+        nonce: DrawnId,
     ) -> Asked<Vec<OwnerReport>> {
         let status = Control::Status { owners, nonce };
         let statuses: Statuses = self.said(by, &status).await?;

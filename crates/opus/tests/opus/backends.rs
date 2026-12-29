@@ -24,7 +24,7 @@ use opus::testkit::locus::homes::{Homes, home};
 use opus::testkit::locus::runtime::Runtime;
 use opus::{LocusClient, LocusEndpoint};
 use prima::digest::Digest;
-use prima::locus::attested::Drawn;
+use prima::locus::attested::DrawnId;
 use prima::locus::pool::{Held, HolderKind, Holding};
 use prima::teller::{Recipient, SessionOwner, Variable};
 use prima::{AthanorId, Class, HomeId};
@@ -171,7 +171,7 @@ fn in_lines(process: Process) -> Open {
         argv: Vec::new(),
         size: None,
         packs: None,
-        nonce: Drawn::of([7; 16]),
+        nonce: DrawnId::of([7; 16]),
     }
 }
 
@@ -360,7 +360,7 @@ async fn what_an_older_version_says_is_refused_by_name() {
     assert_eq!(renewal.unknown, [epoch_of(&second)]);
     let owner = epoch_of(&second).owner;
     let status = client
-        .status(&by, vec![owner], Drawn::of([8; 16]))
+        .status(&by, vec![owner], DrawnId::of([8; 16]))
         .await
         .unwrap();
     assert_eq!(status[0].state, OwnerState::Draining);
@@ -645,7 +645,7 @@ async fn a_kept_home_is_emptied_taken_away_and_goes_with_its_disk() {
     assert_eq!(refused(full), Code::HomeOverCap);
     let owner = epoch_of(&of).owner;
     let status = client
-        .status(&by, vec![owner], Drawn::of([8; 16]))
+        .status(&by, vec![owner], DrawnId::of([8; 16]))
         .await
         .unwrap();
     let report = &status[0].programs[0];
