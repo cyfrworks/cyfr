@@ -107,13 +107,20 @@ docker run --rm --interactive --network none --user 0:0 --cap-drop ALL \
     install -d -m 0711 -o 0 -g 0 /data/locus
     install -d -m 0700 -o 0 -g 0 /data/locus/homes
     install -d -m 0755 -o 0 -g 0 /data/locus/public
+    # What the standard input has is there at its name, its owner alone to
+    # read, whole and written down, or not at all. This sync is of every file.
+    put() { # PATH OWNER
+      cat >"$1.new"
+      chown "$2" "$1.new"
+      chmod 0400 "$1.new"
+      sync
+      mv -T "$1.new" "$1"
+      sync
+    }
     read -r home
     read -r known
-    printf %s "$known" >"/data/locus/homes/$home.json"
-    chmod 0400 "/data/locus/homes/$home.json"
-    cat >/data/home/home.json
-    chown 10001:10001 /data/home/home.json
-    chmod 0400 /data/home/home.json
+    printf %s "$known" | put "/data/locus/homes/$home.json" 0:0
+    put /data/home/home.json 10001:10001
     chown 0:0 /data
     chmod 0711 /data' <<<"$told"
 echo "a home is made in $here/data; its settings are in $here/.env"

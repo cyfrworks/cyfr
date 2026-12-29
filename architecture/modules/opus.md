@@ -47,7 +47,7 @@ opus::locus    the wires: the home's stream, host calls, builds, backends, brain
 opus::{runs, host, builds, schedules, webhooks, feeds, toolservers, programs, files, usage}   drivers: commit, then act
 ```
 
-`opus::locus` is `pub(crate)`. Inside it, every call routes through a single trait, `LocusRouter`, which resolves the endpoint and per-home credential for `(athanor, workload_kind)`—supporting a node-shared Locus *(Not built yet)*, a hoster's KVM cluster *(Not built yet)*, or a user-supplied endpoint over a pinned or Tailscale transport without modifying any other crate.
+`opus::locus` is `pub(crate)`, and a home has one Locus. `LocusEndpoint` is where that is and what the two know each other by, from the home's description: what dials its runtime (`ports::LocusDial`, which `cyfrd` implements), the runtime's id and the home's secret, and the addresses and keys of the builds and the programs role. `LocusClient` holds it with the stream there is now, and every call to a Locus goes through it. A Locus chosen by athanor and kind of work, on a hoster's KVM pool or of a person's own, is *(Not built yet)*.
 
 ## 3. Public contracts and owned state
 
@@ -282,7 +282,8 @@ A home running without Locus starts normally and refuses `run`, `build`, and `pr
 
 **The stream.** Opus speaks TLS to nobody: `ports::LocusDial`, which `cyfrd` implements ([cyfr-host.md](cyfr-host.md) §4.10), makes the connection and hands over its bytes and the 32 bytes TLS exports for it alone. `locus::keep` says hello under the home's runtime key and those bytes, and `locus::stream` carries the stream on:
 
-- **Both ways at once.** The home asks `start`, `kill`, and `pool`; the runtime asks each host call and reports `runner_exited` and `report_events`. Each is an exchange of its own, with credit of its own (256 KiB, 4 MiB for all). What one sends goes out in turn with the others, so one that nobody reads holds up no other, and an answer reaches only who asked.
+- **Both ways at once.** The home asks `start`, `kill`, and `pool`; the runtime asks each host call and reports `runner_exited` and `report_events`. Each is an exchange of its own, and an answer reaches only who asked. What one sends goes out in turn with the others.
+- **Nothing here outgrows its credit.** Either end holds at most 4 MiB that nobody has read. Each of the exchanges that may be open (512 of either end's) has 2 KiB of that to itself, so one that nobody reads holds up no other however many stand still; one that is read on is lent more, up to 256 KiB, out of what is left. Credit is given back as bytes are read. No more is answered at once than may be open, a frame is heard whole within 10 seconds, and an end that takes nothing of what it is sent for 15 seconds, or for which 1 MiB of answers and questions waits, loses the stream.
 - **Silence and return.** The home pings every 5 s, gives up a stream it hears nothing on for 10 s, and dials again after 100 ms to 5 s with jitter. A start or a kill waits for a dial that is under way, and is refused at once where the last one failed.
 - **What is lost with it.** Every open exchange. A start whose answer is lost ends its run as uncertain; one that was never sent, as unavailable. A runner that waits for no answer, or whose stream is over, has its call let go of (`Call::gone`).
 - **What a returning Locus no longer has.** Its welcome names the attempts it holds. An attempt that a runner had before, and whose runner has none among them, ends at once as `runner_exited` with all that runner had, rather than at the end of its lease. Where no Locus takes the home for 15 s, all of them end so: by then a Locus has ended whatever it ran for a home it does not hear.

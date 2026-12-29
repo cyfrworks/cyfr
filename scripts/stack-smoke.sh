@@ -160,6 +160,11 @@ stands=$(docker run --rm --network none --volume "$tree/data:/data:ro" "$tools" 
 660 10002:10001 /data/run/teller.sock
 711 0:0 /data/locus
 700 0:0 /data/locus/homes" ] || fail "the folders are not as they were made: $stands"
+# What the home and its Locus know each other by is each its reader's alone, and
+# nothing is left of how it was put there.
+held=$(docker run --rm --network none --volume "$tree/data:/data:ro" "$tools" sh -c 'cd /data && stat -c "%a %u:%g %n" locus/homes/* home/home.json && ls -A locus/homes home | grep -c "\.new$"' || true)
+grep -qxE '400 0:0 locus/homes/[a-z2-7]{16}\.json' <<<"$held" && [ "$(sed 1d <<<"$held")" = '400 10001:10001 home/home.json
+0' ] || fail "what they know each other by is not as it was put: $held"
 as 10001 'cat /data/home/home.db >/dev/null && ls /data/teller; ls /data/locus/homes; touch /data/teller/x; rm -f /data/run/teller.sock; test -S /data/run/teller.sock && echo there' >"$tree/home" || true
 as 10002 'cat /data/teller/keyring.json >/dev/null && ls /data/home; cat /data/home/home.json; touch /data/home/x' >"$tree/teller" || true
 [ "$(grep -c 'Permission denied' "$tree/home")" = 3 ] && grep -q 'Operation not permitted' "$tree/home" && grep -qx there "$tree/home" ||
