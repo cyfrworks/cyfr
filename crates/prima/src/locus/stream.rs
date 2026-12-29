@@ -42,10 +42,20 @@ const COUNTED: usize = HEAD_BYTES - 4;
 pub const MAX_CONTROL_BYTES: usize = 64 * 1024;
 pub const MAX_DATA_BYTES: usize = 32 * 1024;
 
-/// How many bytes either end may send in one exchange, and in all of them,
-/// before the other has taken any.
+/// How many bytes either end may send in one exchange before the other has
+/// taken any, the most it ever may, and the most in all of them. Credit is
+/// given back as what came is taken, so that no end holds more than the last
+/// that nobody took.
+pub const EXCHANGE_FIRST: u64 = 2 * 1024;
 pub const EXCHANGE_CREDIT: u64 = 256 * 1024;
 pub const CONNECTION_CREDIT: u64 = 4 * 1024 * 1024;
+/// How much of the connection's credit an end keeps back before it gives it
+/// all back at once, in a frame.
+pub const CONNECTION_OWED: u64 = CONNECTION_CREDIT / 8;
+/// What an end may lend exchanges beyond their first: what of the connection's
+/// is left once each that may be open, of either end's, has its own.
+pub const SPARE: u64 =
+    CONNECTION_CREDIT - CONNECTION_OWED - 2 * MAX_EXCHANGES as u64 * EXCHANGE_FIRST;
 /// How many exchanges of one end's may be open at once, and how many of
 /// Locus's are for `is_reserved` alone.
 pub const MAX_EXCHANGES: usize = 512;
@@ -508,7 +518,7 @@ pub enum Took {
         is_whole: bool,
     },
     /// It is of an exchange that is over here, and was on its way. Of data the
-    /// connection's credit is still to be given back.
+    /// connection's credit is to be given back at once.
     Late,
 }
 
@@ -640,8 +650,8 @@ impl Ledger {
         let it = Exchange {
             asked: open.bytes,
             answered: Answered::Not,
-            ours: EXCHANGE_CREDIT,
-            theirs: EXCHANGE_CREDIT,
+            ours: EXCHANGE_FIRST,
+            theirs: EXCHANGE_FIRST,
         };
         self.open.insert(exchange, it);
         Ok(Took::Its {

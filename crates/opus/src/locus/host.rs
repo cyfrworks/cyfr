@@ -365,7 +365,7 @@ mod tests {
 
     use super::*;
     use crate::locus::stream::Heard;
-    use crate::locus::stream::tests::Raw;
+    use crate::locus::stream::tests::{Answerers, Raw};
     use crate::testkit::locus::runtime::Pair;
 
     #[test]
@@ -397,10 +397,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "a test starts work of its own, under no home's scope"
-    )]
     async fn a_response_that_stalls_is_ended_as_a_timeout_at_its_deadline() {
         let keys = Arc::new(AttemptKeys {
             call: prima::Secret::new(random().unwrap()),
@@ -410,21 +406,20 @@ mod tests {
         let began = Instant::now();
         let until = began + Duration::from_secs(180);
         let (its_keys, its_id) = (keys.clone(), call_id.clone());
-        let pair = Pair::new(
-            move |asked| {
-                let (keys, call_id) = (its_keys.clone(), its_id.clone());
-                tokio::spawn(async move {
-                    let response = Attached {
-                        status: 200,
-                        headers: Vec::new(),
-                        body: sanctum::Source::new(Stalls(Some(b"half".to_vec()))),
-                    };
-                    let told = frames(&asked.exchange, &keys, &call_id, Ok(response), until);
-                    assert!(told.await.is_ok());
-                });
-            },
-            drop,
-        );
+        let answers = Answerers::default();
+        let sends = move |asked: Asked| {
+            let (keys, call_id) = (its_keys.clone(), its_id.clone());
+            async move {
+                let response = Attached {
+                    status: 200,
+                    headers: Vec::new(),
+                    body: sanctum::Source::new(Stalls(Some(b"half".to_vec()))),
+                };
+                let told = frames(&asked.exchange, &keys, &call_id, Ok(response), until);
+                assert!(told.await.is_ok());
+            }
+        };
+        let pair = Pair::new(answers.by(sends), drop);
         let asked = pair.locus.opens("attached_fetch", None, Vec::new());
         let mut asked = asked.unwrap();
         let answer = asked.next().await;
@@ -435,6 +430,7 @@ mod tests {
         assert_eq!(answer, Some(Heard::Answer(expected)));
         let sent = asked.whole(usize::MAX).await.unwrap();
         assert_eq!(began.elapsed().as_secs(), 180);
+        answers.are_through().await;
 
         // What was sent is a head, the piece that came, and the error that
         // says the rest did not.
@@ -458,17 +454,12 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "a test starts work of its own, under no home's scope"
-    )]
     async fn a_body_that_does_not_come_is_waited_for_so_long_and_no_longer() {
-        let mut raw = Raw::new(|asked| {
-            tokio::spawn(async move {
-                let mut exchange = asked.exchange;
-                assert!(body(&mut exchange).await.is_err());
-            });
-        });
+        let answers = Answerers::default();
+        let mut raw = Raw::new(answers.by(|asked| async move {
+            let mut exchange = asked.exchange;
+            assert!(body(&mut exchange).await.is_err());
+        }));
         let began = Instant::now();
         raw.opens(2, 10).await;
         raw.sends(2, 9).await;
@@ -486,5 +477,6 @@ mod tests {
         };
         assert_eq!(heard, cancelled);
         assert_eq!(began.elapsed(), BODY_WITHIN);
+        answers.are_through().await;
     }
 }

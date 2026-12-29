@@ -59,9 +59,10 @@ fn locus_stream_sections() {
     assert_eq!(vectors.section("label"), HELLO);
     let bounds = serde_json::json!({
         "head_bytes": HEAD_BYTES, "max_control_bytes": MAX_CONTROL_BYTES,
-        "max_data_bytes": MAX_DATA_BYTES, "exchange_credit": EXCHANGE_CREDIT,
-        "connection_credit": CONNECTION_CREDIT, "max_exchanges": MAX_EXCHANGES,
-        "reserved_exchanges": RESERVED_EXCHANGES, "max_welcomed": MAX_WELCOMED,
+        "max_data_bytes": MAX_DATA_BYTES, "exchange_first": EXCHANGE_FIRST,
+        "exchange_credit": EXCHANGE_CREDIT, "connection_credit": CONNECTION_CREDIT,
+        "max_exchanges": MAX_EXCHANGES, "reserved_exchanges": RESERVED_EXCHANGES,
+        "max_welcomed": MAX_WELCOMED,
     });
     assert_eq!(*vectors.section("bounds"), bounds);
     let timers = serde_json::json!({
@@ -254,12 +255,12 @@ fn what_may_be_sent_is_never_more_than_either_credit() {
     assert_eq!(home.next(), Some(1));
     home.sends(&open(1, 1 << 40)).unwrap();
     assert_eq!(home.next(), Some(3));
-    assert_eq!(home.may_send(1), EXCHANGE_CREDIT);
+    assert_eq!(home.may_send(1), EXCHANGE_FIRST);
     let data = |bytes: u64| Frame::Data {
         exchange: 1,
         bytes: vec![0; bytes as usize],
     };
-    home.sends(&data(EXCHANGE_CREDIT)).unwrap();
+    home.sends(&data(EXCHANGE_FIRST)).unwrap();
     assert_eq!(home.may_send(1), 0);
     assert_eq!(home.sends(&data(1)), Err(Broken::PastCredit));
     let credit = |exchange, bytes| Frame::Control {

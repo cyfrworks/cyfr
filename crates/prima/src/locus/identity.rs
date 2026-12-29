@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use crate::b64;
-use crate::json;
+use crate::{jcs, json};
 
 /// The version of the file.
 const VERSION: u64 = 1;
@@ -55,8 +55,12 @@ fn is_name(text: &str) -> bool {
 
 impl Identities {
     pub fn read(text: &[u8]) -> Result<Self, Unread> {
-        // A name given twice is refused before it is read as any document.
-        json::read(text).map_err(|_| Unread)?;
+        // It is written one way, in its canonical form, which names nothing
+        // twice.
+        let canonical = json::read(text)
+            .ok()
+            .and_then(|it| jcs::canonical(&it).ok());
+        canonical.filter(|it| it.as_bytes() == text).ok_or(Unread)?;
         let said: Said = serde_json::from_slice(text).map_err(|_| Unread)?;
         if said.v != VERSION || !(1..=MAX_LOCI).contains(&said.loci.len()) {
             return Err(Unread);
