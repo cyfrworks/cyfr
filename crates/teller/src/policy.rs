@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::folder::Folder;
 use crate::{Refused, Stop};
 
-const FILE: &str = "policy.json";
+pub(crate) const FILE: &str = "policy.json";
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(remote = "Self", default, deny_unknown_fields)]
@@ -54,11 +54,17 @@ impl Policy {
     }
 
     pub(crate) fn load(folder: &Folder) -> Result<Self, Stop> {
-        let stored = match folder
+        let text = folder
             .read(FILE)
-            .map_err(Stop::failed("reading policy.json"))?
-        {
-            Some(text) => serde_json::from_slice(&text)
+            .map_err(Stop::failed("reading policy.json"))?;
+        Self::read(text.as_ref().map(|text| text.as_slice()))
+    }
+
+    /// The policy a file's `text` spells, or that of an operator who says
+    /// nothing.
+    pub(crate) fn read(text: Option<&[u8]>) -> Result<Self, Stop> {
+        let stored = match text {
+            Some(text) => serde_json::from_slice(text)
                 .map_err(|_| refused("is not a policy: private_hosts and certificate_roots"))?,
             None => Stored::default(),
         };
