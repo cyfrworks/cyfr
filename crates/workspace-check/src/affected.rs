@@ -235,6 +235,8 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             // secret; and with the image's own file, what it is built from.
             ".trivyignore.yaml",
             "trivy-secret.yaml",
+            // How it is given the image that home-image built.
+            ".github/actions/built-image/",
             "Cargo.lock",
             "Dockerfile",
             "Dockerfile.dockerignore",
@@ -1167,6 +1169,7 @@ mod tests {
             (".github/workflows/suites.yml", "tooling"),
             (".github/dependabot.yml", "tooling"),
             (".github/actions/locus-bins/action.yml", "runner tooling"),
+            (".github/actions/built-image/action.yml", "stack tooling"),
             ("scripts/janitor.sh", "tooling"),
             ("scripts/runner.sh", "runner tooling"),
             ("scripts/wac.sh", "runner tooling"),

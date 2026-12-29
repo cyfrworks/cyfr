@@ -7,7 +7,9 @@ name: Suites
 # here once. kernel-fortress.yml calls it with those a change needs, and
 # full.yml with every one, on both architectures. A job runs when its word
 # is one of `suites`, whole: a word that is part of another starts nothing of
-# that one's.
+# that one's. A job that others take something from, by `needs`, runs by each
+# of their words (tests/ci-guards-test.sh holds it): one that was passed over
+# would have them passed over too.
 #
 #   workspace   every crate, and a release's own build of them
 #   enterprise  the hosting daemon, with the race detector and then as root
@@ -68,7 +70,7 @@ env:
 
 jobs:
   workspace:
-    name: The whole workspace
+    name: The whole workspace, its rules, its lints and a release of it
     if: contains(format(' {0} ', inputs.suites), ' workspace ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
@@ -92,7 +94,7 @@ jobs:
           [ -n "$channel" ] || { echo "::error::rust-toolchain.toml names no channel" >&2; exit 1; }
           rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
 
-      # What main last built of this lockfile with this release of Rust.
+      # What the workspace depends on, as main built it (fast-product.yml).
       - &cargo-cache
         name: Set out Cargo's cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -101,8 +103,10 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: v2-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
-          restore-keys: v2-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+          key: v3-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'contracts/gen/Cargo.toml') }}
+          restore-keys: |
+            v3-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+            v3-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-
 
       - name: Check the generated files and what the workspace is held to
         run: |
@@ -128,17 +132,34 @@ jobs:
       - name: Lint every crate
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
-      - name: Compile every test
-        run: cargo test --locked --workspace --no-run
-
-      - name: Test every crate
-        run: cargo test --locked --workspace
-
       - name: Compile what a release has
         run: cargo check --locked --release -p cyfrd -p teller
 
       - name: Check that no crate builds for a release with its test doubles
         run: scripts/release-guards.sh
+
+  # Every crate's tests, on two machines (scripts/ci/crate-shard.sh).
+  workspace-tests:
+    name: The whole workspace's tests (${{ matrix.shard }})
+    if: contains(format(' {0} ', inputs.suites), ' workspace ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [first, second]
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
+    steps:
+      - *checkout
+      - *rust
+      - *cargo-cache
+
+      - name: Compile every test
+        run: cargo test --locked --workspace --no-run
+
+      - name: Test this shard's crates
+        run: scripts/ci/crate-shard.sh ${{ matrix.shard }} --workspace
 
   enterprise:
     name: The hosting daemon
@@ -196,11 +217,41 @@ jobs:
       - name: Test the keeper
         run: go test -count=1 ./...
 
+  # The home's image, built once for every suite below that runs it.
+  home-image:
+    name: The home's image
+    if: contains(format(' {0} ', inputs.suites), ' stack ') || contains(format(' {0} ', inputs.suites), ' locus ') || contains(format(' {0} ', inputs.suites), ' teller ') || contains(format(' {0} ', inputs.suites), ' shared-thread ') || contains(format(' {0} ', inputs.suites), ' chat ') || contains(format(' {0} ', inputs.suites), ' card ') || contains(format(' {0} ', inputs.suites), ' consent ') || contains(format(' {0} ', inputs.suites), ' hosting ') || contains(format(' {0} ', inputs.suites), ' homes ') || contains(format(' {0} ', inputs.suites), ' update ') || contains(format(' {0} ', inputs.suites), ' link ') || contains(format(' {0} ', inputs.suites), ' compose ') || contains(format(' {0} ', inputs.suites), ' backends ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - *checkout
+
+      - name: Compile the home's image
+        uses: ./.github/actions/image-build
+        with:
+          image: cyfr
+          write: 'false'
+
+      - name: Set the image in an archive
+        run: |
+          set -euo pipefail
+          docker save cyfr:ci | zstd -T0 -3 -o "$RUNNER_TEMP/image.tar.zst"
+
+      - name: Set the archive out for the jobs that run it
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: image-cyfr-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
+          path: ${{ runner.temp }}/image.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
   # What each job below runs is what ships: the runner as a release builds it,
   # and the test build of the role that starts it, built once here.
   locus-bins:
     name: The runner's binaries
-    if: contains(format(' {0} ', inputs.suites), ' runner ')
+    if: contains(format(' {0} ', inputs.suites), ' runner ') || contains(format(' {0} ', inputs.suites), ' teller ') || contains(format(' {0} ', inputs.suites), ' shared-thread ') || contains(format(' {0} ', inputs.suites), ' chat ') || contains(format(' {0} ', inputs.suites), ' card ') || contains(format(' {0} ', inputs.suites), ' consent ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     steps:
@@ -254,16 +305,26 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
   runner:
-    name: The runner
-    needs: locus-bins
+    name: The runner (${{ matrix.of }})
     if: contains(format(' {0} ', inputs.suites), ' runner ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - of: its tests
+            parts: test
+          # It leaves the cache, having built for both the lints and the tests.
+          - of: its lints, and its posts on one processor
+            parts: lint single
+            saves: true
     steps:
       - *checkout
       - *rust
 
-      - name: Set out the runner's cache
+      - &runner-cache
+        name: Set out the runner's cache
         id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -273,8 +334,35 @@ jobs:
             _build/runner
           key: ${{ runner.os }}-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}-runner-${{ hashFiles('rust-toolchain.toml', 'apps/locus/runner/Cargo.lock') }}
 
+      # Together they are what `scripts/runner.sh check` does.
       - name: Test the runner
-        run: scripts/runner.sh check
+        run: |
+          set -euo pipefail
+          for part in $PARTS; do scripts/runner.sh "$part"; done
+        env:
+          PARTS: ${{ matrix.parts }}
+
+      - name: Set aside the runner's cache
+        if: matrix.saves && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            _build/runner
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  # Of what ships, and not only of the test build.
+  runner-release:
+    name: The runner as it ships
+    needs: locus-bins
+    if: contains(format(' {0} ', inputs.suites), ' runner ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *rust
+      - *runner-cache
 
       - &locus-bins-here
         name: Set out the runner's binaries
@@ -282,7 +370,6 @@ jobs:
         with:
           arch: ${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
 
-      # Of what ships, and not only of the test build.
       - name: Test what the release binary imports, and that it leaves no key in memory
         working-directory: apps/locus/runner
         run: >-
@@ -292,16 +379,6 @@ jobs:
 
       - name: Test that a pair built from other sources is refused
         run: bash tests/runner-pair-test.sh
-
-      - name: Set aside the runner's cache
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            _build/runner
-          key: ${{ steps.cache.outputs.cache-primary-key }}
 
   # Every test program that is checked in as it was built, and the pinned tools
   # they and each reagent are made with.
@@ -546,17 +623,19 @@ jobs:
 
   stack:
     name: A home's image, and its two users
+    needs: home-image
     if: contains(format(' {0} ', inputs.suites), ' stack ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     steps:
       - *checkout
 
-      - name: Compile the image
-        uses: ./.github/actions/image-build
+      - &home-image-here
+        name: Set out the home's image
+        uses: ./.github/actions/built-image
         with:
           image: cyfr
-          write: 'false'
+          tag: cyfr:ci
 
       - name: Test that it holds what a release does, and nothing else
         run: python3 -I tests/release-boot/test_seams.py --image cyfr:ci
@@ -631,7 +710,7 @@ jobs:
         run: scripts/rings.sh
 
   locus:
-    name: Locus's image
+    name: Locus's image, and its runtime role
     if: contains(format(' {0} ', inputs.suites), ' locus ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
@@ -650,12 +729,6 @@ jobs:
           image: locus
           write: 'false'
 
-      - name: Compile the home's image
-        uses: ./.github/actions/image-build
-        with:
-          image: cyfr
-          write: 'false'
-
       - name: Test the runtime role's kills, bounds, settlement and cleanup
         run: python3 tests/locus-runtime-image/runners.py cyfr-locus:ci
 
@@ -664,9 +737,6 @@ jobs:
 
       - name: Test that no runner keeps a credential
         run: python3 tests/locus-runtime-image/canary.py cyfr-locus:ci
-
-      - name: Test a home with its Locus and its guard
-        run: scripts/stack-smoke.sh --image cyfr:ci --locus cyfr-locus:ci
 
       - *world
 
@@ -682,8 +752,32 @@ jobs:
           ignore-unfixed: true
           trivyignores: .trivyignore.yaml
 
+  locus-home:
+    name: Locus's image, beside a home
+    needs: home-image
+    if: contains(format(' {0} ', inputs.suites), ' locus ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - *checkout
+
+      - name: Set up the Locus containers' AppArmor profile
+        run: scripts/ci/apparmor-profile.sh
+
+      - name: Compile Locus's image
+        uses: ./.github/actions/image-build
+        with:
+          image: locus
+          write: 'false'
+
+      - *home-image-here
+
+      - name: Test a home with its Locus and its guard
+        run: scripts/stack-smoke.sh --image cyfr:ci --locus cyfr-locus:ci
+
   link:
     name: The link proof
+    needs: home-image
     if: contains(format(' {0} ', inputs.suites), ' link ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
@@ -707,11 +801,7 @@ jobs:
           node-version: 26
           package-manager-cache: false
 
-      - name: Compile the home's image
-        uses: ./.github/actions/image-build
-        with:
-          image: cyfr
-          write: 'false'
+      - *home-image-here
 
       - name: Test cyfr-link and tunnel admission on cyfrd
         env:
@@ -720,6 +810,7 @@ jobs:
 
   compose-core-a:
     name: The Compose proof (bind, restore-identity, restore, enterprise)
+    needs: home-image
     if: contains(format(' {0} ', inputs.suites), ' compose ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
@@ -741,11 +832,7 @@ jobs:
           node-version: 26
           package-manager-cache: false
 
-      - name: Compile the home's image
-        uses: ./.github/actions/image-build
-        with:
-          image: cyfr
-          write: 'false'
+      - *home-image-here
 
       - name: Test Compose bind
         env:
@@ -773,6 +860,7 @@ jobs:
 
   compose-core-b:
     name: The Compose proof (modes, interrupt, shutdown, restore-person)
+    needs: home-image
     if: contains(format(' {0} ', inputs.suites), ' compose ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
@@ -794,11 +882,7 @@ jobs:
           node-version: 26
           package-manager-cache: false
 
-      - name: Compile the home's image
-        uses: ./.github/actions/image-build
-        with:
-          image: cyfr
-          write: 'false'
+      - *home-image-here
 
       - name: Test Compose modes
         env:
@@ -826,6 +910,7 @@ jobs:
 
   compose-locus:
     name: The Compose proof (runtime and candidate updates)
+    needs: home-image
     if: contains(format(' {0} ', inputs.suites), ' compose ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 50
@@ -865,11 +950,7 @@ jobs:
           image: locus
           write: 'false'
 
-      - name: Compile the home's image
-        uses: ./.github/actions/image-build
-        with:
-          image: cyfr
-          write: 'false'
+      - *home-image-here
 
       - name: Test Compose runtime and kept homes
         env:
@@ -1045,10 +1126,23 @@ jobs:
         run: python3 tests/locus-backends-image/pipe.py cyfr-locus:ci
 
   backends-machine:
-    name: Locus's backends role (a person's machine)
+    name: Locus's backends role (a person's machine, ${{ matrix.of }})
     if: contains(format(' {0} ', inputs.suites), ' backends ')
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 50
+    timeout-minutes: 30
+    # Each case of vm.py in one leg, which take about as long as each other.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - of: its boot, disk and sessions
+            cases: machine_boots disk_and_boot boot_identity routes_and_names shared_in_vm packs_in_vm scratch_in_vm vmm_killed folders_in_vm removal_in_vm
+          - of: its memory and the pool
+            cases: ledger_one_vm ledger_pressure cache_given_back memory_follows_need quiet_vm_gives_back two_write_at_once
+          - of: its sleep
+            cases: sleeps_and_wakes sleeps_for_anothers_room ends_with_its_homes_secret unencrypted_saves_nothing
+          - of: its losses and its measurements
+            cases: guard_lost_at_start keeper_lost keeper_stopped measurements
     steps:
       - *checkout
 
@@ -1068,14 +1162,12 @@ jobs:
           image: locus
           write: 'false'
 
-      - name: Test a person's machine sessions
-        run: python3 tests/locus-backends-image/vm.py cyfr-locus:ci
-
-      - name: Test a person's machine measurements
-        run: python3 tests/locus-backends-image/vm.py cyfr-locus:ci measurements
+      - name: Test a person's machine
+        run: python3 tests/locus-backends-image/vm.py cyfr-locus:ci ${{ matrix.cases }}
 
   backends-e2e:
     name: Locus's backends role beside cyfrd
+    needs: home-image
     if: contains(format(' {0} ', inputs.suites), ' backends ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
@@ -1104,11 +1196,7 @@ jobs:
           image: locus
           write: 'false'
 
-      - name: Compile the home's image
-        uses: ./.github/actions/image-build
-        with:
-          image: cyfr
-          write: 'false'
+      - *home-image-here
 
       - name: Test backends end to end with cyfrd and teller
         env:
@@ -1146,21 +1234,19 @@ jobs:
       - name: Test a home of the release proofs with a Locus beside it
         run: tests/release-boot/locus.sh
 
+  # Each takes the programs out of the home's image, and Locus's runner and role
+  # from locus-bins. What writes a home before it is opened is built here, since
+  # it is in no image.
   teller:
     name: Credential custody in a running home
+    needs: [home-image, locus-bins]
     if: contains(format(' {0} ', inputs.suites), ' teller ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 40
     steps:
       - *checkout
       - *rust
-
-      - &backend-go
-        name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: apps/locus/keeper/go.mod
-          cache-dependency-path: apps/locus/keeper/go.sum
+      - *cargo-cache
 
       - &backend-node
         name: Set up Node
@@ -1169,55 +1255,83 @@ jobs:
           node-version: 26
           package-manager-cache: false
 
+      - *home-image-here
+      - *locus-bins-here
+
       - name: Test credential custody in a running home
         run: tests/teller-proof/run.sh
+        env:
+          RELEASE_BOOT_IMAGE: cyfr:ci
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
 
   shared-thread:
     name: Sharing a thread
+    needs: [home-image, locus-bins]
     if: contains(format(' {0} ', inputs.suites), ' shared-thread ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 40
     steps:
       - *checkout
       - *rust
-      - *backend-go
+      - *cargo-cache
       - *backend-node
+
+      - *home-image-here
+      - *locus-bins-here
 
       - name: Test sharing a thread
         run: tests/shared-thread-proof/run.sh
+        env:
+          RELEASE_BOOT_IMAGE: cyfr:ci
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
 
   chat:
     name: Four chat platforms
+    needs: [home-image, locus-bins]
     if: contains(format(' {0} ', inputs.suites), ' chat ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 40
     steps:
       - *checkout
       - *rust
-      - *backend-go
+      - *cargo-cache
       - *backend-node
+
+      - *home-image-here
+      - *locus-bins-here
 
       - name: Test four chat platforms
         run: tests/chat-proof/run.sh
+        env:
+          RELEASE_BOOT_IMAGE: cyfr:ci
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
 
   card:
     name: System cards and restore
+    needs: [home-image, locus-bins]
     if: contains(format(' {0} ', inputs.suites), ' card ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 40
     steps:
       - *checkout
       - *rust
-      - *backend-go
+      - *cargo-cache
       - *backend-node
+
+      - *home-image-here
+      - *locus-bins-here
 
       - name: Test system cards and restore
         run: tests/card-proof/run.sh
+        env:
+          RELEASE_BOOT_IMAGE: cyfr:ci
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
 
   # tests/handle-proof is another of them. It runs cyfr.run itself, whose source
   # nothing here may read, so the host's nightly has it.
   consent:
     name: The consent proofs (${{ matrix.of }})
+    needs: [home-image, locus-bins]
     if: contains(format(' {0} ', inputs.suites), ' consent ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
@@ -1234,29 +1348,23 @@ jobs:
     steps:
       - *checkout
 
-      - name: Compile the image
-        uses: ./.github/actions/image-build
-        with:
-          image: cyfr
-          write: 'false'
+      - *home-image-here
 
-      # What writes a home before it is opened, which is in no image, and
-      # Locus's runner and role.
+      # What writes a home before it is opened, which is in no image.
       - *rust
       - *cargo-cache
-
-      - name: Set up Go
-        if: matrix.locus
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: apps/locus/keeper/go.mod
-          cache-dependency-path: apps/locus/keeper/go.sum
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           package-manager-cache: false
+
+      - name: Set out the runner's binaries
+        if: matrix.locus
+        uses: ./.github/actions/locus-bins
+        with:
+          arch: ${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
 
       - name: Test each proof on the image's programs
         run: |
@@ -1273,17 +1381,14 @@ jobs:
 
   hosting:
     name: The hosting daemon, with real homes
+    needs: home-image
     if: contains(format(' {0} ', inputs.suites), ' hosting ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     steps:
       - *checkout
 
-      - name: Compile the home's image
-        uses: ./.github/actions/image-build
-        with:
-          image: cyfr
-          write: 'false'
+      - *home-image-here
 
       - &hosting-go
         name: Set up Go
@@ -1331,17 +1436,14 @@ jobs:
 
   homes:
     name: Two homes under one hosting daemon
+    needs: home-image
     if: contains(format(' {0} ', inputs.suites), ' homes ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     steps:
       - *checkout
 
-      - name: Compile the home's image
-        uses: ./.github/actions/image-build
-        with:
-          image: cyfr
-          write: 'false'
+      - *home-image-here
 
       - *hosting-go
       - *hosting-node
@@ -1352,19 +1454,147 @@ jobs:
           RELEASE_BOOT_IMAGE: cyfr:ci
           PROOF_OUT: ${{ runner.temp }}/proofs/multi-home-smoke
 
-  update:
-    name: An older home, updated
+  # Which commit an older home is of, and its two images, each built from that
+  # commit by its own definition (its own .github/actions/image-build) while
+  # this tree's are, and tagged with it, which the proof holds them to.
+  update-plan:
+    name: An older home, chosen
     if: contains(format(' {0} ', inputs.suites), ' update ')
     runs-on: ${{ inputs.runner }}
-    # Two images are compiled, and the older side's two beside them.
-    timeout-minutes: 45
+    timeout-minutes: 10
+    outputs:
+      old: ${{ steps.plan.outputs.old }}
+      same_locus: ${{ steps.plan.outputs.same_locus }}
+      # A change of the schema has itself for its older side, which on a pull
+      # request is the very commit home-image builds, and one that is fetched by
+      # no name. main builds it all the same, for what comes after to read.
+      is_this: ${{ github.event_name == 'pull_request' && steps.plan.outputs.old == github.sha }}
     steps:
       # The whole history: the older side is a commit of it, built from a
       # worktree, and the pinned base is held to main's own line.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &whole-history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Check what the older side is
+        id: plan
+        run: |
+          set -euo pipefail
+          tests/update-proof/plan.sh | tee -a "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # Nothing where it is this tree's own.
+  update-old-home:
+    name: An older home's image
+    needs: update-plan
+    if: contains(format(' {0} ', inputs.suites), ' update ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      # The commit stays the same from one change of the schema to the next.
+      - name: Set out the image main built of that commit
+        id: cache
+        if: needs.update-plan.outputs.is_this != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cyfr-old
+          key: v2-update-old-home-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}-${{ needs.update-plan.outputs.old }}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.update-plan.outputs.is_this != 'true' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          ref: ${{ needs.update-plan.outputs.old }}
+          persist-credentials: false
+
+      - name: Compile the older home's image
+        if: needs.update-plan.outputs.is_this != 'true' && steps.cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/image-build
+        with:
+          image: cyfr
+          write: 'false'
+
+      - name: Set the image in an archive
+        if: needs.update-plan.outputs.is_this != 'true' && steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/cyfr-old"
+          docker tag cyfr:ci "cyfr:old-$OLD"
+          docker save "cyfr:old-$OLD" | zstd -T0 -3 -o "$RUNNER_TEMP/cyfr-old/image.tar.zst"
+        env:
+          OLD: ${{ needs.update-plan.outputs.old }}
+
+      - name: Set the archive out for the update
+        if: needs.update-plan.outputs.is_this != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: image-cyfr-old-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
+          path: ${{ runner.temp }}/cyfr-old/image.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
+      # A pull request reads main's and leaves none.
+      - name: Set aside the older home's image
+        if: github.ref == 'refs/heads/main' && needs.update-plan.outputs.is_this != 'true' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cyfr-old
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  # Nothing where one Locus is both sides'.
+  update-old-locus:
+    name: An older home's Locus
+    needs: update-plan
+    if: contains(format(' {0} ', inputs.suites), ' update ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.update-plan.outputs.same_locus != 'true'
+        with:
+          ref: ${{ needs.update-plan.outputs.old }}
+          persist-credentials: false
+
+      - name: Compile the older home's Locus
+        if: needs.update-plan.outputs.same_locus != 'true'
+        uses: ./.github/actions/image-build
+        with:
+          image: locus
+          write: 'false'
+
+      - name: Set the image in an archive
+        if: needs.update-plan.outputs.same_locus != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/locus-old"
+          docker tag cyfr-locus:ci "cyfr-locus:old-$OLD"
+          docker save "cyfr-locus:old-$OLD" | zstd -T0 -3 -o "$RUNNER_TEMP/locus-old/image.tar.zst"
+        env:
+          OLD: ${{ needs.update-plan.outputs.old }}
+
+      - name: Set the archive out for the update
+        if: needs.update-plan.outputs.same_locus != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: image-locus-old-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
+          path: ${{ runner.temp }}/locus-old/image.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
+  update:
+    name: An older home, updated
+    needs: [home-image, update-plan, update-old-home, update-old-locus]
+    if: contains(format(' {0} ', inputs.suites), ' update ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - *whole-history
 
       - name: Set up the Locus containers' AppArmor profile
         run: scripts/ci/apparmor-profile.sh
@@ -1374,11 +1604,27 @@ jobs:
       - name: Set Docker's image store
         run: sudo scripts/ci/containerd-image-store.sh
 
-      - name: Compile the home's image
-        uses: ./.github/actions/image-build
+      - *home-image-here
+
+      - name: Set out the older home's image
+        if: needs.update-plan.outputs.is_this != 'true'
+        uses: ./.github/actions/built-image
         with:
-          image: cyfr
-          write: 'false'
+          image: cyfr-old
+          tag: cyfr:old-${{ needs.update-plan.outputs.old }}
+
+      - name: Set this tree's home out as the older one
+        if: needs.update-plan.outputs.is_this == 'true'
+        run: docker tag cyfr:ci "cyfr:old-$OLD"
+        env:
+          OLD: ${{ needs.update-plan.outputs.old }}
+
+      - name: Set out the older home's Locus
+        if: needs.update-plan.outputs.same_locus != 'true'
+        uses: ./.github/actions/built-image
+        with:
+          image: locus-old
+          tag: cyfr-locus:old-${{ needs.update-plan.outputs.old }}
 
       - name: Compile Locus's image
         uses: ./.github/actions/image-build
@@ -1400,6 +1646,12 @@ jobs:
           bash tests/update-proof/lib-test.sh
 
       - name: Test that a home of the older side has what its person had after cyfr update
-        run: tests/update-proof/run.sh --image cyfr:ci --locus cyfr-locus:ci
+        run: |
+          set -euo pipefail
+          old=(--old-image "cyfr:old-$OLD")
+          [ "$SAME_LOCUS" = true ] || old+=(--old-locus "cyfr-locus:old-$OLD")
+          tests/update-proof/run.sh --image cyfr:ci --locus cyfr-locus:ci "${old[@]}"
         env:
+          OLD: ${{ needs.update-plan.outputs.old }}
+          SAME_LOCUS: ${{ needs.update-plan.outputs.same_locus }}
           GH_TOKEN: ${{ github.token }}

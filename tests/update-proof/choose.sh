@@ -2,8 +2,8 @@
 # Copyright 2026 CYFR Works Inc.
 # shellcheck shell=bash
 #
-# What the update proof (run.sh) updates a home from, sourced by it and by
-# choose-test.sh.
+# What the update proof (run.sh) updates a home from, sourced by it, by
+# plan.sh and by choose-test.sh.
 #
 #   schema_of REPO COMMIT
 #       Which schema the tree of COMMIT gives a home: the SHA-256, in lowercase
@@ -34,9 +34,28 @@
 #       the first after it on HEAD's first-parent line from which every commit
 #       to HEAD has HEAD's schema. It chooses nothing where the pin does not
 #       hold for HEAD and main, which is UPDATE_PROOF_MAIN or origin/main.
+#   published_releases
+#       Their tags, newest first, as GitHub lists them (gh).
+#   locus_name TREE
+#       The name scripts/image.sh of the checkout TREE has for its Locus image,
+#       which is one name for two trees whose Locus is made of the same.
+#   given_is_chosen IMAGE COMMIT
+#       Fails, saying why, unless IMAGE's tag is `old-` and COMMIT, the one the
+#       old side is: an image that is given for it names what it was built from.
 
 BASE_PIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/base"
 OPENING=crates/cyfrd/src/opening.rs
+
+published_releases() {
+  gh release list --repo cyfrworks/cyfr --exclude-drafts --limit 50 --json tagName,publishedAt \
+    -q 'sort_by(.publishedAt) | reverse | .[].tagName'
+}
+
+locus_name() { (cd "$1" && scripts/image.sh --undated --tag-only locus); }
+
+given_is_chosen() {
+  [ "${1##*:}" = "old-$2" ] || { echo "$1 is not tagged old-$2, the commit the old side is"; return 1; }
+}
 
 migrations_of() {
   local domains

@@ -83,6 +83,7 @@ fn the_fast_product_verdict_requires_every_selected_job() {
         include_str!("../../../../.github/workflows/fast-product.yml"),
         &[
             ("classify", "CLASSIFY"),
+            ("rules", "RULES"),
             ("crates", "CRATES"),
             ("dependency-policy", "DEPENDENCY_POLICY"),
         ],
@@ -266,8 +267,14 @@ fn the_fortress_selects_only_suites_it_can_run() {
 
     let reusable: Value =
         serde_yaml_ng::from_str(include_str!("../../../../.github/workflows/suites.yml")).unwrap();
-    for job in reusable["jobs"].as_mapping().unwrap().values() {
-        let condition = job["if"].as_str().unwrap();
+    // A job runs by its suite's word, and one that several suites take something
+    // from by each of theirs.
+    let words = reusable["jobs"]
+        .as_mapping()
+        .unwrap()
+        .values()
+        .flat_map(|job| job["if"].as_str().unwrap().split(" || "));
+    for condition in words {
         let suite = condition
             .strip_prefix("contains(format(' {0} ', inputs.suites), ' ")
             .and_then(|text| text.strip_suffix(" ')"))
