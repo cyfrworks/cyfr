@@ -27,6 +27,8 @@ use std::io::{self, ErrorKind};
 use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 
+use prima::digest::Digest;
+
 use crate::replica::segment::is_page_size;
 
 const HEAD: usize = 32;
@@ -117,15 +119,22 @@ pub(crate) struct Tail {
     reached: Reached,
 }
 
-/// What a look found: where the last image is of each page that a commit
-/// changed, and how the file ends after the last of them.
+/// Where the frame of a page is, and what all of that hashed to as it was
+/// found to be committed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Image {
+    place: u64,
+    digest: Digest,
+}
+
+/// What a look found: the last image of each page that a commit changed, and
+/// how the file ends after the last of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Changes {
-    /// Where the frame is, by the page's number.
-    frames: BTreeMap<u32, u64>,
+    /// By the page's number.
+    frames: BTreeMap<u32, Image>,
     pub(crate) page_size: u32,
     pub(crate) pages: u32,
-    salts: [u8; 8],
 }
 
 impl Tail {
@@ -217,7 +226,8 @@ impl Tail {
             if !counts {
                 break;
             }
-            pending.push((page, place));
+            let digest = Digest::of(&frame);
+            pending.push((page, Image { place, digest }));
             at += 1;
             // How many pages the file has, in the frame that ends a commit.
             let ends = word(&frame, 4);
@@ -231,7 +241,6 @@ impl Tail {
             frames: found,
             page_size: head.page_size,
             pages,
-            salts: head.salts,
         });
         Ok((changes, reached))
     }
@@ -240,6 +249,9 @@ impl Tail {
 fn place_of(frame: u64, page_size: u32) -> u64 {
     HEAD as u64 + frame * (FRAME as u64 + u64::from(page_size))
 }
+
+/// Pages, each by its number.
+type Images = Vec<(u32, Vec<u8>)>;
 
 impl Changes {
     /// The numbers of its pages, `most` bytes of them at a time or one page.
@@ -250,20 +262,33 @@ impl Changes {
         numbers.chunks(each).map(<[_]>::to_vec).collect()
     }
 
-    /// The images of `numbers`, from the journal at `path`. Nobody writes over
-    /// them before they are acknowledged, which their salts are held to all
-    /// the same.
-    pub(crate) fn images(&self, path: &Path, numbers: &[u32]) -> Result<Vec<(u32, Vec<u8>)>, Torn> {
-        let journal = File::open(path)?;
-        let mut frame = vec![0; FRAME + self.page_size as usize];
-        let image = |number: &u32| {
-            let place = self.frames.get(number).ok_or(Torn)?;
-            journal.read_exact_at(&mut frame, *place)?;
-            if word(&frame, 0) != *number || frame[8..16] != self.salts {
-                return Err(Torn);
+    /// The images of `numbers`, from the journal at `path`: each as it was found
+    /// to be committed, however often it is read, or none of them where one is
+    /// not that any more. Nobody writes over them before they are acknowledged,
+    /// but a disk may change what it has.
+    pub(crate) fn images(&self, path: &Path, numbers: &[u32]) -> io::Result<Option<Images>> {
+        let read = || -> io::Result<Option<Images>> {
+            let journal = File::open(path)?;
+            let mut images = Vec::with_capacity(numbers.len());
+            for number in numbers {
+                let Some(image) = self.frames.get(number) else {
+                    return Ok(None);
+                };
+                let mut frame = vec![0; FRAME + self.page_size as usize];
+                journal.read_exact_at(&mut frame, image.place)?;
+                if Digest::of(&frame) != image.digest {
+                    return Ok(None);
+                }
+                images.push((*number, frame.split_off(FRAME)));
             }
-            Ok((*number, frame[FRAME..].to_vec()))
+            Ok(Some(images))
         };
-        numbers.iter().map(image).collect()
+        match read() {
+            // It is not as long any more, or not there.
+            Err(why) if matches!(why.kind(), ErrorKind::UnexpectedEof | ErrorKind::NotFound) => {
+                Ok(None)
+            }
+            read => read,
+        }
     }
 }

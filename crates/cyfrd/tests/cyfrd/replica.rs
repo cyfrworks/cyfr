@@ -134,6 +134,16 @@ fn a_setup_link_does_not_hide_that_a_home_was_put_back() {
         came.said
     );
     assert!(file() == declared && storage.get("claim").unwrap() == last_claim);
+    // Nor where another node gives it the home, whose files would take the place
+    // of what was restored.
+    let mut offered: Value = serde_json::from_slice(&last_claim).unwrap();
+    offered["offered_to"] = "a".into();
+    offered["owner"] = "b".into();
+    storage.put("claim", offered.to_string().as_bytes());
+    let came = asks("setup-link", &ours);
+    assert_eq!((came.code, &*came.out), (78, ""), "{}", came.said);
+    assert!(came.said.contains("a restore of this home is declared"));
+    assert!(file() == declared && claim(&storage) == offered);
 }
 
 /// Whoever supervises a home closes it once it rests. It does not while a copy
@@ -165,8 +175,12 @@ fn a_home_does_not_rest_before_its_copy_is_there_and_says_when_the_next_is_due()
         let next = said["next_wake"].as_u64().unwrap();
         next - claim(&storage)["base"]["made_at"].as_u64().unwrap()
     };
-    // The log that the copy took the place of is to go a day later.
-    assert!((day..day + 60_000).contains(&since(&idle)), "{idle}");
+    // The log that the copy took the place of is to go within a day.
+    assert!(
+        (day - 60_000..=day).contains(&since(&idle)),
+        "{idle}, {}",
+        claim(&storage)
+    );
     started.tells(Signal::TERM);
     let exit = started.line().unwrap();
     assert_eq!(

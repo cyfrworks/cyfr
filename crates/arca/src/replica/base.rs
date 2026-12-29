@@ -55,8 +55,10 @@ const LEFT_S: u64 = 24 * 60 * 60;
 /// How long after a sweep the next is.
 const SWEEPS_EACH: Duration = Duration::from_secs(LEFT_S);
 /// How long after a copy or a sweep that failed a home opens for the next try,
-/// if it closed meanwhile. While it is open it tries again sooner.
-const PUT_OFF_MS: u64 = 60 * 60 * 1_000;
+/// if it closed meanwhile. While it is open it tries again sooner at first, and
+/// later each time until it is as long: a home that never stopped trying would
+/// never rest.
+const PUT_OFF: Duration = Duration::from_secs(60 * 60);
 /// How long the log is before a copy is due: as long as the file, or this.
 const SHORTEST_LOG: u64 = 16 * 1024 * 1024;
 /// And how many segments it has, by how many openings: each is to be fetched by
@@ -142,7 +144,7 @@ impl Copier {
         let Some(home) = shared.home() else {
             return;
         };
-        let (mut swept, mut failed) = (None::<Instant>, false);
+        let (mut swept, mut fails) = (None::<Instant>, 0_u32);
         let mut wait = shared.pace.again;
         loop {
             // Once something was acknowledged there is something to copy.
@@ -154,23 +156,29 @@ impl Copier {
             if record.at.is_none() {
                 continue;
             }
-            let copies = is_due(&record, home.size(), shared.machine.wall().0);
-            if copies || swept.is_none_or(|swept| swept.elapsed() >= SWEEPS_EACH) {
-                // The home stays at work for this, and not for what failed: that
-                // is tried again for as long as it is open, and once it opens
-                // next.
-                shared.signals(|signals| signals.tends = !failed);
+            let now = shared.machine.wall().0;
+            let copies = is_due(&record, home.size(), now);
+            let left = shared.signals(|signals| signals.sweeps_at);
+            let sweeps = swept.is_none_or(|swept| swept.elapsed() >= SWEEPS_EACH)
+                || left.is_some_and(|at| now >= at);
+            if copies || sweeps {
+                // The home is at work for as long as this goes on, whichever try
+                // it is, and rests until the next.
+                shared.signals(|signals| signals.tends = true);
                 let copied = if copies { self.copies(&home) } else { Ok(()) };
-                failed = copied.and_then(|()| self.sweeps(&home)).is_err();
+                let failed = copied.and_then(|()| self.sweeps(&home)).is_err();
+                fails = if failed { fails.saturating_add(1) } else { 0 };
                 swept = (!failed).then(Instant::now);
                 let now = shared.machine.wall().0;
                 shared.signals(|signals| {
                     let put_off = signals.put_off.filter(|at| *at > now);
-                    signals.put_off = failed.then(|| put_off.unwrap_or(now + PUT_OFF_MS));
+                    let next = now + PUT_OFF.as_millis() as u64;
+                    signals.put_off = failed.then(|| put_off.unwrap_or(next));
                 });
             }
             shared.signals(|signals| signals.tends = false);
-            wait = shared.pace.look;
+            let times = 1 << fails.saturating_sub(1).min(16);
+            wait = shared.pace.look.saturating_mul(times).min(PUT_OFF);
         }
     }
 
@@ -273,20 +281,28 @@ impl Copier {
 
     /// The pieces that are there and stay there, with the mark of each: those of
     /// the copy the record names, and those that are too young for anybody to
-    /// have swept them. A copy that was begun is among these.
+    /// have swept them. A copy that was begun is among these. One that is named
+    /// and went missing is not: it is put there anew.
     fn pieces_there(&self) -> Result<HashMap<Digest, String>, Undone> {
         let mut there = HashMap::new();
-        for Listed { key, age_s } in self.lists(BASE)? {
-            let (place, mark) = marked(&key);
+        let listed = self.lists(BASE)?;
+        for Listed { key, age_s } in &listed {
+            let (place, mark) = marked(key);
             let digest = place.strip_prefix(BASE).and_then(|it| it.strip_suffix('/'));
             let digest = digest.and_then(|hex| Digest::parse(&format!("sha256:{hex}")).ok());
-            if let Some(digest) = digest.filter(|_| age_s < LEFT_S) {
+            if let Some(digest) = digest.filter(|_| *age_s < LEFT_S) {
                 there.insert(digest, mark.to_owned());
             }
         }
         if let Some(base) = self.shared.record().base {
             match pull::pieces(&self.shared.bucket, &base) {
-                Ok(pieces) => there.extend(pieces.each),
+                Ok(pieces) => {
+                    let listed: HashSet<&str> = listed.iter().map(|it| &*it.key).collect();
+                    let is_there = |(digest, mark): &(Digest, String)| {
+                        listed.contains(&*piece_key(digest, mark))
+                    };
+                    there.extend(pieces.each.into_iter().filter(is_there));
+                }
                 // That one is no copy any more, and all of it is put there anew.
                 Err(OpenError::Unrestorable) => {}
                 Err(_) => return Err(Undone),
@@ -395,8 +411,16 @@ impl Copier {
             self.goes_on()?;
             shared.bucket.delete(key).then_some(()).ok_or(Undone)?;
         }
-        let next = shared.machine.wall().0 + LEFT_S * 1_000;
-        shared.signals(|signals| signals.sweeps_at = (!young.is_empty()).then_some(next));
+        // What was too young goes once the youngest of it is old enough, all of it
+        // at once. What the copy took the place of was there before that: it is
+        // gone a day after the copy, whatever was left since.
+        let (now, day) = (shared.machine.wall().0, LEFT_S * 1_000);
+        let youngest = young.iter().map(|it| it.age_s).min();
+        let next = youngest.map(|age_s| now + day - age_s * 1_000);
+        let copied = record.base.map(|base| base.made_at.saturating_add(day));
+        let copied = copied.filter(|at| *at > now && *at < now + day);
+        let next = next.map(|next| copied.map_or(next, |copied| next.min(copied)));
+        shared.signals(|signals| signals.sweeps_at = next);
         Ok(())
     }
 

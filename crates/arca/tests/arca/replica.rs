@@ -888,6 +888,50 @@ async fn a_commit_that_the_disk_changed_is_not_taken_for_sent() {
     assert_eq!(there(&last.store).await, [1]);
 }
 
+/// A disk changes what was committed after it was read, while the storage does
+/// not take it. It is sent as it was committed or not at all, however often it
+/// is tried.
+#[tokio::test]
+async fn a_commit_that_the_disk_changes_between_two_tries_is_not_sent() {
+    let (storage, clock, folder) = (storage(), testkit::clock(), Folder::new());
+    let replica = storage.replica("node-a");
+    let mut opening = kept(&folder, &clock, &replica).await;
+    eventually("a copy", || !opening.store.upkeep().unwrap().goes_on);
+    assert!(is_shipped(&opening.store, LONG));
+    let had = record(&storage).get("at").cloned();
+    takes_no_log(&storage);
+    let before = storage.asked().len();
+    adds(&opening.store, 1).await.unwrap();
+    let tries = || {
+        let asked = storage.asked();
+        let of_the_log = asked[before..]
+            .iter()
+            .filter(|it| it.key.starts_with("log/"));
+        of_the_log.count()
+    };
+    eventually("a second try", || tries() > 1);
+    // The note as it is in the journal, in a page that SQLite would still take.
+    let path = folder.join("home.db-wal");
+    let mut journal = std::fs::read(&path).unwrap();
+    let note = b"note 1";
+    let found = journal.windows(note.len()).rposition(|it| it == note);
+    journal[found.unwrap() + 5] = b'7';
+    // In its place, and not as another file.
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    std::os::unix::fs::FileExt::write_all_at(&file, &journal, 0).unwrap();
+    storage.fails(|_| Fault::None);
+    let read = || opening.store.read(|_| Ok::<_, StoreError>(()));
+    let began = Instant::now();
+    while read().await.is_ok() {
+        assert!(began.elapsed() < LONG, "it goes on without what it lost");
+    }
+    assert_eq!(opening.lease.renew().await, Err(LeaseLost::Unshipped));
+    assert_eq!(record(&storage).get("at").cloned(), had);
+    killed(opening).await;
+    let (_folder, next) = pulled(&storage, &clock);
+    assert_eq!(there(&next.store).await, [] as [i64; 0]);
+}
+
 /// A commit is sent in the last moment, and that it is there is heard of once
 /// its time is over, by a claim that was written all along. It is over then,
 /// though nobody looked at the clock in between.
@@ -1126,6 +1170,20 @@ async fn a_restore_that_is_declared_is_not_claimed_by_whoever_has_the_home_aside
     assert_eq!(aside.err(), Some(OpenError::RestoreDeclared));
     assert_eq!(storage.version("claim"), version);
     assert_eq!(std::fs::read(folder.join("home.db")).unwrap(), file);
+    // Nor where another node has the home to give: what that has would take the
+    // place of what was restored. Nobody is even asked.
+    let mut offered = record(&storage).as_object().unwrap().clone();
+    offered.insert("offered_to".to_owned(), "node-a".into());
+    offered.insert("owner".to_owned(), "node-b".into());
+    storage.put("claim", json::write(&Json::Object(offered)).as_bytes());
+    let (version, asked) = (storage.version("claim"), storage.asked().len());
+    let aside = testkit::opening_claimed_aside(&folder, None, DOMAINS, &clock, &replica);
+    assert_eq!(aside.err(), Some(OpenError::RestoreDeclared));
+    assert_eq!(std::fs::read(folder.join("home.db")).unwrap(), file);
+    assert_eq!(
+        (storage.version("claim"), storage.asked().len()),
+        (version, asked)
+    );
     let (_folder, next) = pulled(&storage, &clock);
     assert_eq!(there(&next.store).await, [1]);
 }
@@ -1165,6 +1223,53 @@ async fn a_copy_that_lacks_a_blob_is_none() {
         let blobs = next.store.blobs(Arc::new(Unlimited));
         assert_eq!(blobs.read(&blob).await.unwrap(), b"the bytes");
     }
+}
+
+/// A piece of the copy that the claim names is gone from the storage. The next
+/// copy, whose piece is the same, puts it there again and is whole.
+#[tokio::test]
+async fn a_copy_counts_on_no_piece_that_went_missing() {
+    let (storage, clock, folder) = (storage(), testkit::clock(), Folder::new());
+    let opening = kept(&folder, &clock, &storage.replica("node-a")).await;
+    // Some pieces of the file stay as they are.
+    let long = opening.store.write(Lane::Normal, |tx| {
+        let grant = testkit::athanor(tx, ids().0);
+        add(&tx.athanor(&grant), 1, &"x".repeat(9 * 1024 * 1024))
+    });
+    long.await.unwrap();
+    assert!(is_shipped(&opening.store, LONG));
+    let week = 7 * 24 * 60 * 60 * 1_000;
+    let named = || {
+        let base = record(&storage).get("base").cloned().unwrap();
+        let list = base.get("pieces").unwrap().as_text().unwrap().to_owned();
+        let list = format!("base/{}", list.strip_prefix("sha256:").unwrap());
+        let list = json::read(&storage.get(&list).unwrap()).unwrap();
+        let each = list.get("pieces").unwrap().as_list().unwrap().iter();
+        each.map(|it| format!("base/{}", it.as_text().unwrap()))
+            .collect::<Vec<_>>()
+    };
+    let copies = || {
+        let base = record(&storage).get("base").cloned();
+        clock.advance_ms(week);
+        storage.age(week / 1_000);
+        eventually("the next copy", || {
+            record(&storage).get("base") != base.as_ref()
+        });
+        named()
+    };
+    eventually("a copy", || has_base(&storage));
+    let first = copies();
+    // The control: what stayed as it was is not sent again.
+    let second = copies();
+    let stayed: Vec<_> = first.iter().filter(|it| second.contains(it)).collect();
+    assert!(!stayed.is_empty());
+    storage.delete(stayed[0]);
+    let third = copies();
+    assert!(!third.contains(stayed[0]));
+    assert!(third.iter().all(|key| storage.get(key).is_some()));
+    killed(opening).await;
+    let (_folder, next) = pulled(&storage, &clock);
+    assert_eq!(there(&next.store).await, [1]);
 }
 
 /// Nobody knows whether something was deleted, and it is, long after. By then
@@ -1317,6 +1422,105 @@ async fn a_home_says_when_its_next_copy_is_due() {
         .get("made_at")
         .cloned();
     assert_eq!(base.unwrap().as_integer(), Some(made_at + 7 * DAY));
+}
+
+/// A copy that failed is tried again, and the home is at work for that as it was
+/// the first time: it is not to be closed in the middle of it. Between two tries
+/// it rests, and each comes later than the one before.
+#[tokio::test]
+async fn a_home_is_at_work_for_every_try_of_a_copy() {
+    let (storage, clock, folder) = (storage(), testkit::clock(), Folder::new());
+    let opening = admitted(testkit::opening_in(&folder, None, DOMAINS, &clock).unwrap()).await;
+    let blob = attaches(&opening.store, 1, b"the bytes").await.unwrap();
+    opening.lease.release().await.unwrap();
+    let place = folder.join("blobs").join(blob.scope.to_string());
+    let place = place.join(blob.digest.hex());
+    std::fs::remove_file(&place).unwrap();
+    let flag = || Arc::new(AtomicBool::new(false));
+    let (is_let, is_held) = (flag(), flag());
+    let (lets, holds) = (is_let.clone(), is_held.clone());
+    storage.fails(move |asked| {
+        if asked.op == "put" && asked.key.starts_with("blobs/") {
+            holds.store(true, Ordering::SeqCst);
+            while !lets.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        Fault::None
+    });
+    let opening = opened(&folder, &clock, &storage.replica("node-a")).unwrap();
+    let goes_on = || opening.store.upkeep().unwrap().goes_on;
+    let tried = || {
+        let asked = storage.asked().into_iter();
+        asked.filter(|it| it.key == "blobs/").count()
+    };
+    eventually("a try", || tried() > 0);
+    let mut waits = Vec::new();
+    while waits.len() < 4 {
+        eventually("the end of one", || !goes_on());
+        let (ended, tries) = (Instant::now(), tried());
+        eventually("the next", || tried() > tries);
+        waits.push(ended.elapsed());
+    }
+    assert!(waits[3] > 3 * waits[0], "{waits:?}");
+    written(&place, b"the bytes");
+    eventually("one that sends it", || is_held.load(Ordering::SeqCst));
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(goes_on() && !has_base(&storage));
+    is_let.store(true, Ordering::SeqCst);
+    eventually("the end of it", || !goes_on());
+    assert!(has_base(&storage));
+}
+
+/// What a copy took the place of is gone a day after it, however often the home
+/// opened since and whatever was left by then: what is left later goes a day
+/// after that.
+#[tokio::test]
+async fn what_a_copy_left_goes_a_day_later_whatever_comes_between() {
+    const HOUR: u64 = 60 * 60 * 1_000;
+    let (storage, clock, folder) = (storage(), testkit::clock(), Folder::new());
+    let replica = storage.replica("node-a");
+    let passes = |hours: u64| {
+        clock.advance_ms(hours * HOUR);
+        storage.age(hours * HOUR / 1_000);
+    };
+    let due = |opening: &Opening| {
+        eventually("the end of it", || !opening.store.upkeep().unwrap().goes_on);
+        opening.store.upkeep().unwrap().due.0
+    };
+    let opening = kept(&folder, &clock, &replica).await;
+    let made = due(&opening) - 24 * HOUR;
+    let base = record(&storage)
+        .get("base")
+        .unwrap()
+        .get("made_at")
+        .cloned();
+    assert_eq!(base.unwrap().as_integer(), Some(made));
+    opening.lease.release().await.unwrap();
+    let left = storage.keys();
+    passes(23);
+    let opening = opened(&folder, &clock, &replica).unwrap();
+    assert_eq!(due(&opening), made + 24 * HOUR);
+    opening.lease.release().await.unwrap();
+    // Something is left that is younger, and does not have the rest wait.
+    let orphan = format!("blobs/{}/{}/0", athanor_scope(), Digest::of(b"no").hex());
+    storage.put(&orphan, b"no");
+    let opening = opened(&folder, &clock, &replica).unwrap();
+    assert_eq!(due(&opening), made + 24 * HOUR);
+    // It stays open, and looks again by itself then.
+    passes(1);
+    eventually("the end of the first", || {
+        opening.store.upkeep().unwrap().due.0 != made + 24 * HOUR
+    });
+    let gone = left.iter().filter(|it| !storage.keys().contains(it));
+    assert!(gone.count() > 0);
+    assert!(storage.keys().contains(&orphan));
+    assert_eq!(due(&opening), made + 47 * HOUR);
+    opening.lease.release().await.unwrap();
+    passes(23);
+    let opening = opened(&folder, &clock, &replica).unwrap();
+    assert_eq!(due(&opening), made + 7 * 24 * HOUR);
+    assert!(!storage.keys().contains(&orphan));
 }
 
 /// What nothing refers to goes once it is old, and nothing that anything does.

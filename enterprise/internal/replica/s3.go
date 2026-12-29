@@ -133,9 +133,6 @@ func (s *S3) ask(ctx context.Context, method, address string, header http.Header
 	}
 	request, err := http.NewRequestWithContext(ctx, method, address, reads)
 	if err != nil {
-		if body != nil {
-			_ = body.Close() // As whoever sends it does, whatever comes of that.
-		}
 		return nil, err
 	}
 	request.ContentLength = size
@@ -147,16 +144,30 @@ func (s *S3) ask(ctx context.Context, method, address string, header http.Header
 }
 
 // sent is a body that is on its way. An answer may come before all of it was
-// read, and it is read on after that until it is closed.
+// read, and whoever sends it may read on after that, also once they closed it:
+// so it is ends that has them read no more.
 type sent struct {
 	Body
-	once sync.Once
-	over chan struct{}
+	mu   sync.Mutex
+	over bool
 }
 
-func (s *sent) Close() error {
-	s.once.Do(func() { close(s.over) })
-	return nil
+func (s *sent) Read(into []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.over {
+		return 0, io.ErrClosedPipe
+	}
+	return s.Body.Read(into)
+}
+
+func (*sent) Close() error { return nil }
+
+// ends answers once nobody reads the body and nobody will.
+func (s *sent) ends() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.over = true
 }
 
 // came is what a status says of what was asked. A write that met another at
@@ -213,17 +224,13 @@ func (s *S3) Put(ctx context.Context, key string, body Body, when If) (Is, strin
 	case when.Is != "":
 		header.Set("If-Match", when.Is)
 	}
-	ctx, ends := context.WithCancel(ctx)
-	defer ends()
+	ctx, done := context.WithCancel(ctx)
 	var sends *sent
 	if body.Size > 0 { // Of none there is nothing to be sent.
-		sends = &sent{Body: body, over: make(chan struct{})}
-		defer func() {
-			// What was answered early is sent no further.
-			ends()
-			<-sends.over
-		}()
+		sends = &sent{Body: body}
+		defer sends.ends()
 	}
+	defer done() // Before that: what was answered early is sent no further.
 	answer, err := s.ask(ctx, http.MethodPut, s.address(key, nil), header, sends)
 	if err != nil {
 		return Unknown, ""

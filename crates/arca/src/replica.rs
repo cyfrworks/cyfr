@@ -440,6 +440,13 @@ pub(crate) fn claims(
     names: &Arc<Names>,
     replica: &Replica,
 ) -> Result<(Kept, Generation), OpenError> {
+    if !terms.serves {
+        // A restore that is declared here is found before anybody else is asked:
+        // where the home is this node's to have back, what the storage has would
+        // take the place of what was restored.
+        let path = place.join("home.db");
+        open::seen(&path, open::site(&path), names, terms, |_| Ok(()))?;
+    }
     let until = Instant::now() + SETTLES_WITHIN;
     loop {
         // Somebody wrote the claim since it was read. It may have been this

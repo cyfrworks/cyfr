@@ -328,7 +328,8 @@ fn follows(tail: &mut Tail, frames: &Frames, journal: &Path, to: &Path) -> Resul
     let copy = std::fs::OpenOptions::new().write(true).open(to).unwrap();
     let mut count = 0;
     for numbers in changes.parts(3 * 4_096) {
-        for (number, page) in changes.images(journal, &numbers)? {
+        let images = changes.images(journal, &numbers).map_err(Torn::from)?;
+        for (number, page) in images.ok_or(Torn)? {
             let at = u64::from(number - 1) * u64::from(changes.page_size);
             copy.write_all_at(&page, at).unwrap();
             count += 1;
@@ -493,12 +494,24 @@ fn a_frame_is_held_to_its_checksum_and_to_its_salts() {
         );
     }
     std::fs::write(&journal, &was).unwrap();
-    assert!(whole.images(&journal, &all(&whole)).is_ok());
+    // What was read once is the same each time it is read again, or is not
+    // there: whether its place was taken, or a byte of the page is another.
+    let images = || whole.images(&journal, &all(&whole)).unwrap();
+    let is = images().unwrap();
+    assert_eq!(is.len(), all(&whole).len());
     let last_frame = was.len() - (24 + 4_096);
-    let mut wrong = was;
-    wrong[last_frame + 8] ^= 1;
-    std::fs::write(&journal, &wrong).unwrap();
-    assert_eq!(whole.images(&journal, &all(&whole)).err(), Some(Torn));
+    for at in [last_frame, last_frame + 8, last_frame + 24, was.len() - 1] {
+        let mut wrong = was.clone();
+        wrong[at] ^= 1;
+        std::fs::write(&journal, &wrong).unwrap();
+        assert_eq!(images(), None, "{at}");
+    }
+    std::fs::write(&journal, &was[..was.len() - 1]).unwrap();
+    assert_eq!(images(), None);
+    std::fs::remove_file(&journal).unwrap();
+    assert_eq!(images(), None);
+    std::fs::write(&journal, &was).unwrap();
+    assert_eq!(images(), Some(is));
 }
 
 /// One node of two, and what it knows of the home.

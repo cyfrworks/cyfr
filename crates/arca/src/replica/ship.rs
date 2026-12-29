@@ -185,12 +185,18 @@ impl Shipper {
         };
         for numbers in &pending.parts[pending.sent..] {
             let images = changes.images(&home.journal, numbers);
+            let Some(changed) = images.map_err(|_| Unwritten::Unsettled)? else {
+                // What was committed is not there any more, and nothing else is
+                // sent for it. The next opening begins from what is.
+                self.shared.standing.loses(LeaseLost::Unshipped);
+                return Err(Unwritten::Unsettled);
+            };
             let segment = Segment {
                 generation,
                 seq: pending.at.seq + 1,
                 page_size: changes.page_size,
                 pages: changes.pages,
-                changed: images.map_err(|_| Unwritten::Unsettled)?,
+                changed,
             };
             let bytes = segment.write();
             let (bucket, key) = (&self.held.bucket, segment_key(generation, segment.seq));

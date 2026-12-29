@@ -156,14 +156,15 @@ func Read(from io.Reader, most int) (head []byte, body int64, err error) {
 
 // Write writes a frame, whose body is the next so many bytes of from.
 func Write(to io.Writer, head []byte, from io.Reader, body int64) error {
-	long := len(head)
-	if long > mostHead || body < 0 {
+	if len(head) > mostHead || body < 0 {
 		return ErrFrame
 	}
-	whole := make([]byte, 0, prefix+long)
-	whole = binary.BigEndian.AppendUint32(whole, uint32(long))
-	whole = binary.BigEndian.AppendUint64(whole, uint64(body))
-	if _, err := to.Write(append(whole, head...)); err != nil {
+	var lengths [prefix]byte
+	binary.BigEndian.PutUint32(lengths[:4], uint32(len(head)))
+	binary.BigEndian.PutUint64(lengths[4:], uint64(body))
+	// Both in one write, where that is a socket.
+	both := net.Buffers{lengths[:], head}
+	if _, err := both.WriteTo(to); err != nil {
 		return err
 	}
 	if body == 0 {

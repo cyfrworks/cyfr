@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -470,6 +471,58 @@ func TestAnAnswerMayComeBeforeAllOfTheBodyIsRead(t *testing.T) {
 		t.Errorf("it is %s", is)
 	}
 	ended.Store(true)
+}
+
+// The same of a storage that is spoken to by HTTP/2: whoever sends the body
+// there reads on for a while after it was answered, also once it is closed.
+func TestNobodyReadsTheBodyOnceItIsAnswered(t *testing.T) {
+	bucket := replicatest.New(t)
+	server := httptest.NewUnstartedServer(bucket)
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	bucket.Breaks(func(r *http.Request) int {
+		if r.ProtoMajor != 2 {
+			t.Errorf("it is asked by %s", r.Proto)
+		}
+		return http.StatusPreconditionFailed
+	})
+	storage := storageOf(bucket, t)
+	storage.Endpoint, storage.Client = server.URL, server.Client()
+	text := strings.Repeat("0123456789abcdef", 1<<18) // 4 MiB
+	for range 20 {
+		var reading, ended atomic.Bool
+		body := body(text)
+		from := body.Reader
+		body.Reader = reader(func(into []byte) (int, error) {
+			if reading.Swap(true) || ended.Load() {
+				t.Error("two read it at once, or one does after it was answered")
+			}
+			defer reading.Store(false)
+			time.Sleep(time.Millisecond)
+			return from.Read(into)
+		})
+		is, _ := storage.Put(t.Context(), "log/a", body, replica.If{Absent: true})
+		if ended.Store(true); is != replica.Unmet || reading.Load() {
+			t.Fatalf("it is %s, and read on: %v", is, reading.Load())
+		}
+	}
+	// And as a home asks, which is read to its end then by whoever answers it.
+	group := groupOf(bucket, t)
+	bucket.Breaks(nil)
+	if err := group.Ready(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	bucket.Breaks(func(*http.Request) int { return http.StatusPreconditionFailed })
+	group.Storage = storage
+	socket := relays(t, group, home)
+	of := sha256.Sum256([]byte(text))
+	put := fmt.Sprintf(`{"if":"absent","key":"log/a","op":"put","sha256":"%x"}`, of)
+	for range 20 {
+		if head, _, err := asks(t, socket, framed(put, text)); err != nil || head != `{"is":"unmet"}` {
+			t.Fatalf("%s, %v", head, err)
+		}
+	}
 }
 
 type reader func([]byte) (int, error)
