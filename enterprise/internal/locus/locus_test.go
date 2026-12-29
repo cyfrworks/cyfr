@@ -625,7 +625,7 @@ func TestAHomeWhoseProgramsKeepSomethingIsKnown(t *testing.T) {
 	engine.Volumes = t.TempDir()
 	keeps := func(what string, want, fails bool) {
 		t.Helper()
-		if is, err := l.Keeps(t.Context(), home); is != want || (err != nil) != fails {
+		if is, err := l.Keeps(t.Context(), home, false); is != want || (err != nil) != fails {
 			t.Errorf("%s: %v, %v", what, is, err)
 		}
 	}
@@ -669,4 +669,40 @@ func TestAHomeWhoseProgramsKeepSomethingIsKnown(t *testing.T) {
 	if did := engine.Did(); len(did) != 0 {
 		t.Errorf("it did %q", did)
 	}
+}
+
+// A keeper has something to write until it has ended: of a home that is closed it
+// is ended first, and what it wrote as it ended is known.
+func TestWhatAKeeperWritesAsItEndsIsKnown(t *testing.T) {
+	l, engine, home, _ := loci(t)
+	engine.Volumes = t.TempDir()
+	if err := l.Make(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(engine.Volumes, "cyfr-"+id+"-homes")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l.Begin(home)
+	l.settles(t)
+	engine.Ends(func(name string) {
+		if name == "cyfr-"+id+"-keeper" {
+			if err := os.WriteFile(filepath.Join(folder, "person.img"), nil, 0o600); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if is, err := l.Keeps(t.Context(), home, false); err != nil || is || len(engine.Containers()) != 2 {
+		t.Errorf("while it runs: %v, %v, beside %v", is, err, engine.Containers())
+	}
+	// It is not taken for ended where the engine does not end it.
+	engine.Fail("POST /containers/", 1)
+	if is, err := l.Keeps(t.Context(), home, true); err == nil {
+		t.Errorf("it runs still, and what it keeps is known: %v", is)
+	}
+	if is, err := l.Keeps(t.Context(), home, true); err != nil || !is || len(engine.Containers()) != 0 {
+		t.Errorf("once it is closed: %v, %v, beside %v", is, err, engine.Containers())
+	}
+	l.End(home)
+	l.settles(t)
 }

@@ -16,7 +16,7 @@ import (
 var unfinished = []TransferState{TransferPreparing, TransferDraining, TransferShipped, TransferHandedOff, TransferClaimed, TransferRouted}
 
 func transfer(id, home string) Transfer {
-	return Transfer{ID: id, Home: home, Host: home + ".example", From: "node-1", To: "node-2", State: TransferPreparing, Without: home == "one", Started: 1789305249602}
+	return Transfer{ID: id, Home: home, Host: home + ".example", From: node("one").ID, To: node("two").ID, State: TransferPreparing, Without: home == "one", Started: 1789305249602}
 }
 
 func transfers(t *testing.T, s *Store) []Transfer {
@@ -163,31 +163,33 @@ func TestAHomeAndItsTransferMoveTogether(t *testing.T) {
 			t.Fatalf("it holds %+v and %+v", homes, moves)
 		}
 	}
+	trusts(t, s, "one")
 	coming, by := home(1), transfer("t1", home(1).ID)
 	coming.State, coming.Replicated = Moving, true
 	must(t, s.Add(home(2)))
 	other := transfer("t0", home(1).ID)
 	must(t, s.AddTransfer(other))
-	if err := s.Expect(coming, by); !errors.Is(err, ErrTransferring) || len(rows(t, s)) != 1 {
+	if err := s.Expect(coming, by, public("one")); !errors.Is(err, ErrTransferring) || len(rows(t, s)) != 1 {
 		t.Fatalf("one of a home that is in another: %v, and it holds %+v", err, rows(t, s))
 	}
 	other.State = TransferAbandoned
 	must(t, s.MoveTransfer(other))
 	taken := coming
 	taken.Host = home(2).Host
-	if err := s.Expect(taken, by); !errors.Is(err, ErrTaken) || len(transfers(t, s)) != 1 {
+	if err := s.Expect(taken, by, public("one")); !errors.Is(err, ErrTaken) || len(transfers(t, s)) != 1 {
 		t.Fatalf("one of a name that is another's: %v", err)
 	}
-	must(t, s.Expect(coming, by))
+	must(t, s.Expect(coming, by, public("one")))
 	if got := rows(t, s); len(got) != 2 || !reflect.DeepEqual(got[1], coming) {
 		t.Errorf("it holds %+v", got)
 	}
 
 	s = open(t, filepath.Join(t.TempDir(), "hostd.db"))
+	trusts(t, s, "two")
 	one := home(1)
 	one.Replicated = true
 	must(t, s.Add(one))
-	must(t, s.Send(by))
+	must(t, s.Send(by, public("two")))
 	is(Closed, TransferPreparing)
 	by.State = TransferDraining
 	// Of a home that is not as it is to be, neither moves.
@@ -218,20 +220,22 @@ func TestAHomeThatIsHeldIsNotSent(t *testing.T) {
 		"removed": func(h *Home) { h.State = Removed }, "nowhere": func(h *Home) { h.ID = home(2).ID },
 	} {
 		s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
+		trusts(t, s, "two")
 		one := home(1)
 		one.Replicated = true
 		change(&one)
 		must(t, s.Add(one))
-		if s.Send(transfer("t1", home(1).ID)) == nil || len(transfers(t, s)) != 0 {
+		if s.Send(transfer("t1", home(1).ID), public("two")) == nil || len(transfers(t, s)) != 0 {
 			t.Errorf("one that is %s is sent", what)
 		}
 	}
 	for _, state := range []State{Closed, Waking, Open, Draining} {
 		s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
+		trusts(t, s, "two")
 		one := home(1)
 		one.Replicated, one.State = true, state
 		must(t, s.Add(one))
-		must(t, s.Send(transfer("t1", one.ID)))
+		must(t, s.Send(transfer("t1", one.ID), public("two")))
 	}
 }
 
@@ -241,7 +245,6 @@ func TestWhatATransferIsOfStaysUntilItIsOver(t *testing.T) {
 	trusts(t, s, "one", "two")
 	must(t, s.Add(home(1)))
 	by := transfer("t1", home(1).ID)
-	by.From, by.To = node("one").ID, node("two").ID
 	must(t, s.AddTransfer(by))
 	for _, state := range unfinished {
 		by.State = state
@@ -266,5 +269,56 @@ func TestWhatATransferIsOfStaysUntilItIsOver(t *testing.T) {
 	must(t, s.Delete(home(1).ID))
 	if got := rows(t, s); got[0].State != Removed {
 		t.Errorf("it holds %+v", got)
+	}
+}
+
+// Whether the other node is trusted is asked as the transfer is written down, and
+// not before: whoever ends the trust meanwhile has no transfer begin, or waits.
+func TestATransferBeginsWithANodeThatIsTrustedAlone(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
+	one, coming := home(1), home(2)
+	one.Replicated, coming.State = true, Moving
+	must(t, s.Add(one))
+	goes, comes := transfer("t1", one.ID), transfer("t2", coming.ID)
+	begins := func() (error, error) {
+		return s.Send(goes, public("two")), s.Expect(coming, comes, public("one"))
+	}
+	nothing := func(what string, errs ...error) {
+		t.Helper()
+		for _, err := range errs {
+			if !errors.Is(err, ErrUntrusted) {
+				t.Errorf("%s: %v", what, err)
+			}
+		}
+		if len(transfers(t, s)) != 0 || len(rows(t, s)) != 1 {
+			t.Errorf("%s: it holds %+v and %+v", what, transfers(t, s), rows(t, s))
+		}
+	}
+	first, second := begins()
+	nothing("nobody is trusted", first, second)
+	trusts(t, s, "one", "two")
+	nothing("by another key", s.Send(goes, public("one")), s.Expect(coming, comes, public("two")), s.Send(goes, nil))
+	must(t, s.Untrust(node("one").ID))
+	must(t, s.Untrust(node("two").ID))
+	first, second = begins()
+	nothing("not any more", first, second)
+
+	// Both at once: one of the two is done, whichever it is, and not both.
+	for i := range 50 {
+		trusts(t, s, "two")
+		goes.ID = fmt.Sprint("both", i)
+		var sent, ended error
+		var all sync.WaitGroup
+		all.Go(func() { sent = s.Send(goes, public("two")) })
+		all.Go(func() { ended = s.Untrust(node("two").ID) })
+		all.Wait()
+		if (sent == nil) == (ended == nil) || sent != nil && !errors.Is(sent, ErrUntrusted) || ended != nil && !errors.Is(ended, ErrMoves) {
+			t.Fatalf("it is sent with %v, and trusted no more with %v", sent, ended)
+		}
+		if sent == nil {
+			over := goes
+			over.State = TransferAbandoned
+			must(t, s.MoveTransfer(over))
+		}
 	}
 }

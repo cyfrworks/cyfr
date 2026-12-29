@@ -228,3 +228,30 @@ func TestAHomeIsWithdrawnFromThisMachineAlone(t *testing.T) {
 		b.did()
 	}, lives)
 }
+
+// The last look at what the home's programs keep is of a home that is closed for
+// good, and after it nothing but that the home is moving is written.
+func TestWhatProgramsKeepIsLookedAtOnceNothingKeepsMore(t *testing.T) {
+	goes(t, store.Closed, settled, func(b bench) {
+		b.enter().Leave()
+		b.take()
+		late := true
+		b.machine.keeps = func(closed bool) (bool, error) {
+			b.deeds.did("look, closed %v", closed)
+			return closed && late, nil // What a keeper has as it ends is there then.
+		}
+		if _, err := b.node.Leaves(b.Context(), "one", false); err != nil {
+			t.Error(err)
+		}
+		if err := b.node.HandOver(b.Context(), "one", false, func() error { return b.rows.write("moving") }); !errors.Is(err, ErrPrograms) {
+			t.Errorf("it goes: %v", err)
+		}
+		b.is(store.Closed)
+		b.did("look, closed false", "row draining", "terminate", "row closed 7, not due", "look, closed true")
+		late = false
+		if err := b.node.HandOver(b.Context(), "one", false, func() error { return b.rows.write("moving") }); err != nil {
+			t.Error(err)
+		}
+		b.did("look, closed true", "moving")
+	}, lives)
+}

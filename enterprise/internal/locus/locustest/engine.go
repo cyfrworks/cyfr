@@ -37,6 +37,7 @@ type Engine struct {
 	// unwell is how often a container says it is starting before it is
 	// healthy.
 	unwell int
+	ends   func(name string)
 }
 
 // Container is one that it was asked to make.
@@ -113,6 +114,14 @@ func (e *Engine) Unwell(times int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.unwell = times
+}
+
+// Ends has ends be called for each container that is stopped, by its name, before
+// it has stopped: as what runs in it does something yet.
+func (e *Engine) Ends(ends func(name string)) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.ends = ends
 }
 
 // Exit has every container end.
@@ -248,6 +257,9 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e.did = append(e.did, "start "+e.containers[one].Name)
 		w.WriteHeader(http.StatusNoContent)
 	case kind == "containers" && does == "stop":
+		if e.ends != nil && e.containers[one].State == "running" {
+			e.ends(e.containers[one].Name)
+		}
 		e.did = append(e.did, "stop "+e.containers[one].Name+" "+r.URL.Query().Get("t"))
 		status := map[bool]int{true: http.StatusNoContent, false: http.StatusNotModified}[e.containers[one].State == "running"]
 		e.containers[one].State = "exited"

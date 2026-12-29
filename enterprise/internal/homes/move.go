@@ -49,7 +49,7 @@ func (n *Node) Leaves(ctx context.Context, id string, without bool) (is Leaving,
 	case !home.told().Replicated:
 		return is, errors.New("the home is not kept in object storage, by which it goes to another node: `cyfr-hostd home replicate` has it be")
 	}
-	if err := home.programs(ctx, without); err != nil {
+	if err := home.programs(ctx, without, false); err != nil {
 		return is, err
 	}
 	bytes, err := n.Machine.Usage(home.row)
@@ -57,12 +57,12 @@ func (n *Node) Leaves(ctx context.Context, id string, without bool) (is Leaving,
 }
 
 // programs fails where the home's programs keep something here that nobody said
-// may be left behind.
-func (h *Home) programs(ctx context.Context, without bool) error {
+// may be left behind. closed is a home that is, and stays so.
+func (h *Home) programs(ctx context.Context, without, closed bool) error {
 	if without {
 		return nil
 	}
-	keeps, err := h.node.Machine.Programs(ctx, h.row)
+	keeps, err := h.node.Machine.Programs(ctx, h.row, closed)
 	if err != nil {
 		return fmt.Errorf("%w; --without-programs has the home go without it, whatever it is", err)
 	}
@@ -98,8 +98,9 @@ func (n *Node) HandOver(ctx context.Context, id string, without bool, written fu
 			if err != nil || declared || !stored.Settled {
 				return err
 			}
-			// What was not there as the transfer began may be by now.
-			if err := home.programs(ctx, without); err != nil {
+			// What was not there as the transfer began may be by now, and is there
+			// for sure only once its Locus has ended.
+			if err := home.programs(ctx, without, true); err != nil {
 				return err
 			}
 			goes = true
@@ -195,9 +196,6 @@ func (n *Node) Expect(ctx context.Context, is Leaving, written func(store.Home) 
 	default:
 		return &Declined{err} // The name, the users or the islands are others'.
 	}
-	n.mu.Lock()
-	n.byHost[is.Host] = home
-	n.mu.Unlock()
 	home.back()
 	return nil
 }

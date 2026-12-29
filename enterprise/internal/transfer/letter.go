@@ -39,8 +39,9 @@ const (
 )
 
 // kinds are all of them, in the order in which they are taken away: the one that
-// begins a transfer goes first, and the one that ends it last.
-var kinds = []string{prepare, importKey, bundle, handedOff, claimed, routed, refused, abandon}
+// begins a transfer goes before all that comes of it, but for a refusal, which
+// nobody looks for once that is gone, and the one that ends it goes last.
+var kinds = []string{refused, prepare, importKey, bundle, handedOff, claimed, routed, abandon}
 
 // said is the body of each. Which members one has is of its kind.
 type said struct {

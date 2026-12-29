@@ -158,7 +158,7 @@ type machine struct {
 	// lacks is a home that has no file here, and keeps one whose programs keep
 	// something. free is how much room there is.
 	lacks bool
-	keeps func() (bool, error)
+	keeps func(closed bool) (bool, error)
 	free  int64
 	// custody is what the teller does as a home moves, or nil where it does it all.
 	custody func(ctx context.Context, what string) error
@@ -166,11 +166,11 @@ type machine struct {
 
 func (m *machine) Free(string) (int64, error) { return m.free, nil }
 
-func (m *machine) Programs(context.Context, store.Home) (bool, error) {
+func (m *machine) Programs(_ context.Context, _ store.Home, closed bool) (bool, error) {
 	if m.keeps == nil {
 		return false, nil
 	}
-	return m.keeps()
+	return m.keeps(closed)
 }
 
 func (m *machine) moves(ctx context.Context, what string) error {

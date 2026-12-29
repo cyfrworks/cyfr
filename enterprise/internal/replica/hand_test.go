@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
@@ -53,7 +54,7 @@ func TestAHomeIsHandedOverByItsOwnerOnce(t *testing.T) {
 	bucket := replicatest.New(t)
 	group := groupOf(bucket, t)
 	puts(t, bucket, settled())
-	if err := group.Offer(t.Context(), home, there); err != nil {
+	if err := group.Offer(t.Context(), home, there, 7); err != nil {
 		t.Fatal(err)
 	}
 	first := claimIn(t, bucket)
@@ -63,10 +64,10 @@ func TestAHomeIsHandedOverByItsOwnerOnce(t *testing.T) {
 		t.Errorf("its claim is %+v, and is to be %+v", first, want)
 	}
 	// Asked again it is as it was, and also once the other node has it.
-	if err := group.Offer(t.Context(), home, there); err != nil || claimIn(t, bucket).Write != first.Write {
+	if err := group.Offer(t.Context(), home, there, 7); err != nil || claimIn(t, bucket).Write != first.Write {
 		t.Errorf("again: %v, by %+v", err, claimIn(t, bucket))
 	}
-	if err := group.Offer(t.Context(), home, elsenow); !errors.Is(err, replica.ErrElsewhere) {
+	if err := group.Offer(t.Context(), home, elsenow, 7); !errors.Is(err, replica.ErrElsewhere) {
 		t.Errorf("to another one: %v", err)
 	}
 	// It is not taken back.
@@ -76,7 +77,7 @@ func TestAHomeIsHandedOverByItsOwnerOnce(t *testing.T) {
 	theirs := settled()
 	theirs.Owner, theirs.Generation, theirs.Open = there, 8, true
 	puts(t, bucket, theirs)
-	if err := group.Offer(t.Context(), home, there); err != nil {
+	if err := group.Offer(t.Context(), home, there, 7); err != nil {
 		t.Errorf("once it is there: %v", err)
 	}
 	if err := group.Keep(t.Context(), home, there); !errors.Is(err, replica.ErrHanded) {
@@ -109,20 +110,55 @@ func TestAHomeThatIsNotItsOwnersToGiveIsNotGiven(t *testing.T) {
 		if group.Settled(&claim) {
 			t.Errorf("%s: it is settled", what)
 		}
-		if err := group.Offer(t.Context(), home, there); !errors.Is(err, one.why) || !reflect.DeepEqual(claimIn(t, bucket), claim) {
+		if err := group.Offer(t.Context(), home, there, 7); !errors.Is(err, one.why) || !reflect.DeepEqual(claimIn(t, bucket), claim) {
 			t.Errorf("%s: %v, by %+v", what, err, claimIn(t, bucket))
 		}
 		err := group.Keep(t.Context(), home, there)
-		if after := claimIn(t, bucket); one.keeps && (err != nil || after.Generation != claim.Generation+1 || after.Open) || !one.keeps && (!errors.Is(err, one.why) || !reflect.DeepEqual(after, claim)) {
+		if after := claimIn(t, bucket); one.keeps && (err != nil || after.Generation != claim.Generation || after.Write == claim.Write || after.Open) || !one.keeps && (!errors.Is(err, one.why) || !reflect.DeepEqual(after, claim)) {
 			t.Errorf("%s: it is kept: %v, by %+v", what, err, after)
 		}
 	}
 	bucket := replicatest.New(t)
 	group := groupOf(bucket, t)
-	for _, err := range []error{group.Offer(t.Context(), home, there), group.Keep(t.Context(), home, there)} {
+	for _, err := range []error{group.Offer(t.Context(), home, there, 7), group.Keep(t.Context(), home, there)} {
 		if !errors.Is(err, replica.ErrElsewhere) || len(bucket.Keys()) != 0 {
 			t.Errorf("one with no claim: %v, and there is %q", err, bucket.Keys())
 		}
+	}
+}
+
+// The storage was put back to before the home's last opening. No node would open
+// the home by that claim, so it is not handed over: the one that is there is what
+// counts, and not the one that was read before.
+func TestAClaimFromBeforeTheLastOpeningIsNotHandedOver(t *testing.T) {
+	bucket := replicatest.New(t)
+	group := groupOf(bucket, t)
+	puts(t, bucket, settled())
+	if err := group.Offer(t.Context(), home, there, 8); !errors.Is(err, replica.ErrPutBack) || !reflect.DeepEqual(claimIn(t, bucket), settled()) {
+		t.Errorf("it is handed over: %v, by %+v", err, claimIn(t, bucket))
+	}
+	// It stays this node's, and is not made to look later than it is.
+	if err := group.Keep(t.Context(), home, there); err != nil || claimIn(t, bucket).Generation != 7 {
+		t.Errorf("it is kept: %v, by %+v", err, claimIn(t, bucket))
+	}
+	// The claim is put back between the look and the write.
+	later := settled()
+	later.Generation, later.Write = 8, "later"
+	puts(t, bucket, later)
+	var once sync.Once
+	bucket.Breaks(func(r *http.Request) int {
+		if r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/claim") {
+			once.Do(func() { puts(t, bucket, settled()) })
+		}
+		return 0
+	})
+	if err := group.Offer(t.Context(), home, there, 8); err == nil || !reflect.DeepEqual(claimIn(t, bucket), settled()) {
+		t.Errorf("it is handed over: %v, by %+v", err, claimIn(t, bucket))
+	}
+	bucket.Breaks(nil)
+	puts(t, bucket, later)
+	if err := group.Offer(t.Context(), home, there, 8); err != nil || claimIn(t, bucket).OfferedTo != there {
+		t.Errorf("one of the last opening is not: %v, by %+v", err, claimIn(t, bucket))
 	}
 }
 
@@ -144,7 +180,7 @@ func TestAWriteFromBeforeTheHomeWasKeptIsNotDoneAfter(t *testing.T) {
 		text = read.Bytes()
 		return http.StatusGatewayTimeout
 	})
-	if err := group.Offer(t.Context(), home, there); !errors.Is(err, replica.ErrSilent) {
+	if err := group.Offer(t.Context(), home, there, 7); !errors.Is(err, replica.ErrSilent) {
 		t.Fatalf("nobody heard of it: %v", err)
 	}
 	bucket.Breaks(nil)

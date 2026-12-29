@@ -4,6 +4,7 @@
 package store
 
 import (
+	"crypto/ed25519"
 	"database/sql"
 	"errors"
 
@@ -108,11 +109,26 @@ func moveTransfer(tx *sql.Tx, t Transfer) error {
 		WHERE id = ?1 AND state NOT IN ('done', 'abandoned')`, t.ID, t.State, t.Predecessor, t.Claimed, t.KID)
 }
 
+// isTrusted fails unless the node is trusted, by that key: a transfer begins with
+// one that is, or not at all, and Untrust waits for its end from then on.
+func isTrusted(tx *sql.Tx, id string, public ed25519.PublicKey) error {
+	var is bool
+	err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM nodes WHERE id = ? AND public_key = ?)", id, []byte(public)).Scan(&is)
+	if err == nil && !is {
+		err = ErrUntrusted
+	}
+	return err
+}
+
 // Send writes a transfer down that takes a home of this node's away, if the home
 // may go: it is kept in object storage as well, its operator has nothing to see
-// to, and nothing holds it here. Whether it is awake is no matter.
-func (s *Store) Send(t Transfer) error {
+// to, and nothing holds it here. Whether it is awake is no matter. The node it
+// goes to is known by the key to, or it is ErrUntrusted.
+func (s *Store) Send(t Transfer, to ed25519.PublicKey) error {
 	return s.write(func(tx *sql.Tx) error {
+		if err := isTrusted(tx, t.To, to); err != nil {
+			return err
+		}
 		var may bool
 		err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM homes WHERE id = ? AND replicated = 1 AND reported = 0 AND state IN ('closed', 'waking', 'open', 'draining'))", t.Home).Scan(&may)
 		if err != nil {
@@ -127,9 +143,13 @@ func (s *Store) Send(t Transfer) error {
 
 // Expect writes down, in one step, a home that is to come to this node and the
 // transfer it comes by. Its users, its name and its folder are its own by that,
-// and nobody opens it.
-func (s *Store) Expect(h Home, t Transfer) error {
+// and nobody opens it. The node it comes from is known by the key from, or it is
+// ErrUntrusted.
+func (s *Store) Expect(h Home, t Transfer, from ed25519.PublicKey) error {
 	return s.write(func(tx *sql.Tx) error {
+		if err := isTrusted(tx, t.From, from); err != nil {
+			return err
+		}
 		if err := add(tx, h); err != nil {
 			return err
 		}

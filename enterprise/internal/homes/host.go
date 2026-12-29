@@ -70,9 +70,10 @@ type Islands interface {
 	End(store.Home)
 	// Kept is the folder of what the programs of a home that is closed keep,
 	// once nothing can change it, or nothing where it has none. Keeps is whether
-	// there is anything in it now, whatever the home does.
+	// there is anything in it: now, whatever the home does, or of one that is
+	// closed, once nothing can change it.
 	Kept(context.Context, store.Home) (string, error)
-	Keeps(context.Context, store.Home) (bool, error)
+	Keeps(ctx context.Context, home store.Home, closed bool) (bool, error)
 }
 
 // Group is the object storage of the hosting group, in which a home may be kept

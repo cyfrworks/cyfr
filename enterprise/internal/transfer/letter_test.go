@@ -218,9 +218,7 @@ func TestANodeSendsNoHomeButItsOwn(t *testing.T) {
 	for what, one := range map[string]struct{ id, home string }{"another's": {drawn(), home}, "nobody's": {drawn(), "abcdefghijklmnop"}} {
 		bucket.Put("group/transfers/"+one.id+"/"+prepare, signed(t, third.key, identity.Message{From: third.key.ID(), To: b.key.ID(), Kind: prepare, About: one.id}, said{Home: one.home, Host: host}))
 		eventually(t, what+" is refused", func() bool { return bucket.Get("group/transfers/"+one.id+"/"+refused) != nil }, b)
-		if row := b.transfer(one.id); row.ID != "" {
-			t.Errorf("%s: it holds %+v", what, row)
-		}
+		eventually(t, what+" is over", func() bool { return b.transfer(one.id).State == store.TransferAbandoned }, b)
 	}
 	// What is there by an id that none is, is nothing.
 	bucket.Put("group/transfers/..x/"+prepare, []byte("{}"))

@@ -132,7 +132,8 @@ func (c Claim) whole() bool {
 }
 
 // anew is the claim as its owner writes it again: no version of it is one that
-// was there before.
+// was there before, and whatever the owner wrote in the place of an earlier one is
+// not done any more. Its generation is as it was: only an opening has another.
 func (c Claim) anew() Claim {
 	var random [16]byte
 	_, _ = rand.Read(random[:])
@@ -153,15 +154,6 @@ func (c Claim) removed() Claim {
 func (c Claim) offered(to string) Claim {
 	c = c.anew()
 	c.OfferedTo = to
-	return c
-}
-
-// kept is the claim of a home that stays its owner's after all, one opening
-// later: whatever the owner wrote before in the place of this version is not
-// done any more.
-func (c Claim) kept() Claim {
-	c = c.anew()
-	c.Generation++
 	return c
 }
 

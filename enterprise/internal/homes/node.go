@@ -75,9 +75,10 @@ type Machine interface {
 	Usage(store.Home) (int64, error)
 	Part(context.Context, store.Home) (Part, error)
 	// Free is how many bytes there is room for at the hosting root, and Programs
-	// whether the home's programs keep something on this machine.
+	// whether the home's programs keep something on this machine: for now, or of a
+	// home that is closed for good, once none of them can keep anything more.
 	Free(root string) (int64, error)
-	Programs(context.Context, store.Home) (bool, error)
+	Programs(ctx context.Context, home store.Home, closed bool) (bool, error)
 	// These have the home's teller, while nobody else has it, move what it keeps
 	// from one machine to another: ImportKey makes the key there that it comes
 	// sealed to, Export seals it here, and Import has it there, and is the last

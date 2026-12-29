@@ -53,7 +53,9 @@ type side struct {
 	log  *hosttest.Log
 	// change is how it is another than the usual, each time it starts.
 	change func(*homes.Config, *homes.Host)
-	runs   bool
+	// wraps has something be done as its rows are written, or is nil.
+	wraps func(Rows) Rows
+	runs  bool
 }
 
 // group is the storage as a node has it.
@@ -114,7 +116,11 @@ func (s *side) starts() {
 		s.Fatal(err)
 	}
 	s.rows = rows
-	s.Transfers, err = Start(Config{Key: s.key, Homes: s.Node, Rows: rows, Group: s.host.Group.(*replica.Group), Log: log, Listens: 20 * time.Millisecond, Looks: 10 * time.Millisecond})
+	var written Rows = rows
+	if s.wraps != nil {
+		written = s.wraps(rows)
+	}
+	s.Transfers, err = Start(Config{Key: s.key, Homes: s.Node, Rows: written, Group: s.host.Group.(*replica.Group), Log: log, Listens: 20 * time.Millisecond, Looks: 10 * time.Millisecond})
 	if err != nil {
 		s.Fatal(err)
 	}

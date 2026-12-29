@@ -152,12 +152,8 @@ func (s *Store) Report(n Node) (written bool, err error) {
 		return false, err
 	}
 	err = s.write(func(tx *sql.Tx) error {
-		var known bool
-		if err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM nodes WHERE id = ? AND public_key = ?)", n.ID, []byte(n.Public)).Scan(&known); err != nil {
+		if err := isTrusted(tx, n.ID, n.Public); err != nil {
 			return err
-		}
-		if !known {
-			return ErrUntrusted
 		}
 		const values = "(?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"
 		done, err := tx.Exec("UPDATE nodes SET ("+said+") = "+values+" WHERE id = ?1 AND ((?14, ?15) > (report_epoch, reported_at) OR ("+said+") = "+values+")",

@@ -363,12 +363,12 @@ type islands struct {
 	keeps func() (bool, error)
 }
 
-func (i islands) Make(context.Context, store.Home) error          { return nil }
-func (i islands) Unmake(context.Context, store.Home) error        { return nil }
-func (i islands) Endpoint(store.Home) *control.Locus              { return nil }
-func (i islands) Begin(store.Home)                                {}
-func (i islands) End(store.Home)                                  {}
-func (i islands) Keeps(context.Context, store.Home) (bool, error) { return i.keeps() }
+func (i islands) Make(context.Context, store.Home) error                { return nil }
+func (i islands) Unmake(context.Context, store.Home) error              { return nil }
+func (i islands) Endpoint(store.Home) *control.Locus                    { return nil }
+func (i islands) Begin(store.Home)                                      {}
+func (i islands) End(store.Home)                                        {}
+func (i islands) Keeps(context.Context, store.Home, bool) (bool, error) { return i.keeps() }
 
 // What the home's programs keep stays behind only by its operator's word, also
 // where it is there only once the transfer has begun.
@@ -461,8 +461,8 @@ func TestAHomeStaysThatTheOtherNodeDoesNotTake(t *testing.T) {
 			}
 			a.is(host)
 			eventually(t, "nothing is left of what was said", func() bool { return len(lettersIn(bucket)) == 0 })
-			if has, err := b.rows.Homes(); err != nil || len(has) != len(had) || b.transfer(id).ID != "" {
-				t.Errorf("there is %+v, %v", has, err)
+			if has, err := b.rows.Homes(); err != nil || len(has) != len(had) || b.transfer(id).State != store.TransferAbandoned {
+				t.Errorf("there is %+v, %v, by %+v", has, err, b.transfer(id))
 			}
 		})
 	}

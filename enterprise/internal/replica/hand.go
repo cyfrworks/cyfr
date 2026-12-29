@@ -24,6 +24,9 @@ var (
 	// ErrUnsettled is of a home of which the storage may lack something that is
 	// here, or has no whole copy.
 	ErrUnsettled = errors.New("the object storage may lack something of the home yet")
+	// ErrPutBack is of a home whose claim is from before its last opening. The
+	// other node would refuse it, and nobody could open it any more.
+	ErrPutBack = errors.New("the home's claim in the object storage is from before its last opening: the storage was put back")
 )
 
 // Settled is whether the storage has all there is of the home, by a claim that
@@ -40,10 +43,12 @@ func (g *Group) handed(c *Claim, to string) bool {
 }
 
 // Offer hands the home to the node to, as the last this node does with it, and
-// is nil once that is there: it may be from before. What it wrote and did not
+// is nil once that is there: it may be from before. least is the last generation
+// that the home's teller served: the very claim that this takes the place of is
+// of that opening or a later one, or it is ErrPutBack and nothing is written. What it wrote and did not
 // hear of may be done yet, so it is never settled by a look alone. Asked again,
 // it writes in the place of whatever is there, and one of the two is done.
-func (g *Group) Offer(ctx context.Context, home, to string) error {
+func (g *Group) Offer(ctx context.Context, home, to string, least int64) error {
 	return g.rewrites(ctx, home, "handing the home over", func(c *Claim) (next Claim, done bool, err error) {
 		switch {
 		case g.handed(c, to):
@@ -52,6 +57,8 @@ func (g *Group) Offer(ctx context.Context, home, to string) error {
 			return next, false, ErrElsewhere
 		case !g.Settled(c):
 			return next, false, ErrUnsettled
+		case c.Generation < least:
+			return next, false, ErrPutBack
 		}
 		return c.offered(to), false, nil
 	})
@@ -68,7 +75,7 @@ func (g *Group) Keep(ctx context.Context, home, to string) error {
 		case c.Owner != g.Node || c.OfferedTo != "" || c.Retired:
 			return next, false, ErrElsewhere
 		}
-		return c.kept(), false, nil
+		return c.anew(), false, nil
 	})
 }
 

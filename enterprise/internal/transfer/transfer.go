@@ -67,8 +67,11 @@ type Homes interface {
 // trusted: hostd.db.
 type Rows interface {
 	Transfers() ([]store.Transfer, error)
-	Send(store.Transfer) error
-	Expect(store.Home, store.Transfer) error
+	// Send and Expect are of a node that is trusted by the key as they are written.
+	Send(t store.Transfer, to ed25519.PublicKey) error
+	Expect(home store.Home, t store.Transfer, from ed25519.PublicKey) error
+	// AddTransfer is of one that is over before anything was made by it.
+	AddTransfer(store.Transfer) error
 	MoveTransfer(store.Transfer) error
 	Shift(t store.Transfer, from, to store.State) error
 	Generation(home string) (int64, error)
@@ -141,13 +144,22 @@ func Start(config Config) (*Transfers, error) {
 		return nil, err
 	}
 	for _, row := range rows {
-		if !row.State.Finished() {
+		switch {
+		case row.State.Finished():
+		case e.own(row):
 			e.goes(row)
+		default:
+			e.Log.Error("a transfer is of two other nodes, and stays as it is: hostd.db is another node's", "transfer", row.ID, "home", row.Home, "from", row.From, "to", row.To, "state", row.State)
 		}
 	}
 	e.work.Go(e.listens)
 	return e, nil
 }
+
+// own is whether this node is one of the transfer's two. hostd.db may be a copy of
+// another node's, whose key is not in it: what that node has to say is not this
+// one's to say, and nothing is done of such a transfer or taken away.
+func (e *Transfers) own(row store.Transfer) bool { return row.From == e.self || row.To == e.self }
 
 // Stop has nothing be done any more, and answers once nothing is. Each transfer
 // is where its row has it.
@@ -357,7 +369,7 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 		return e.is(t, next, e.Rows.MoveTransfer)
 	case store.TransferShipped:
 		// The last that this node does with the home.
-		if err := e.Group.Offer(ctx, row.Home, row.To); err != nil {
+		if err := e.Group.Offer(ctx, row.Home, row.To, row.Predecessor); err != nil {
 			return err
 		}
 		next.State = store.TransferHandedOff
@@ -409,12 +421,14 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 func (e *Transfers) gives(ctx context.Context, t *under, why string, heard bool) error {
 	next := e.row(t)
 	next.State = store.TransferAbandoned
-	if err := e.is(t, next, e.Rows.MoveTransfer); err != nil {
-		return err
-	}
+	// Whoever reads that it is over reads why: this is there first, and is of no
+	// transfer that is not.
 	e.mu.Lock()
 	e.lately[next.ID] = why
 	e.mu.Unlock()
+	if err := e.is(t, next, e.Rows.MoveTransfer); err != nil {
+		return err
+	}
 	e.Log.Warn("a home does not go to another node", "transfer", next.ID, "home", next.Home, "why", why)
 	if heard {
 		return e.Group.Letters().Delete(ctx, next.ID, kinds...)
@@ -598,6 +612,8 @@ func (e *Transfers) looks() error {
 		switch {
 		case !is:
 			err = e.begins(id, said)
+		case !e.own(row):
+			err = nil
 		case row.State.Finished():
 			err = e.clears(row, said)
 		default:
@@ -621,6 +637,8 @@ func (e *Transfers) clears(row store.Transfer, there []string) error {
 		return nil // The other node takes it away once it has heard.
 	case !sent && row.State == store.TransferDone:
 		return nil // The node the home left does once it has heard.
+	case !sent && slices.Contains(there, refused) && !slices.Contains(there, abandon):
+		return nil // That node does once it has heard why.
 	}
 	return e.Group.Letters().Delete(e.ctx, row.ID, kinds...)
 }
@@ -629,8 +647,13 @@ func (e *Transfers) clears(row store.Transfer, there []string) error {
 // it, or to another node of the group.
 func (e *Transfers) begins(id string, there []string) error {
 	if slices.Contains(there, abandon) {
-		// Nothing was made here by it, and nothing will be.
-		if _, over, err := e.reads(e.ctx, id, abandon); err != nil || over == nil {
+		// Nothing was made here by it, and nothing will be: that it is over is written
+		// down before it is taken away, since what asks for a place may come later.
+		from, over, err := e.reads(e.ctx, id, abandon)
+		if err != nil || over == nil {
+			return err
+		}
+		if err := e.ends(store.Transfer{ID: id, Home: over.Home, Host: over.Host, From: from, To: e.self}); err != nil {
 			return err
 		}
 		return e.Group.Letters().Delete(e.ctx, id, kinds...)
@@ -640,6 +663,13 @@ func (e *Transfers) begins(id string, there []string) error {
 	}
 	from, asked, err := e.reads(e.ctx, id, prepare)
 	if err != nil || asked == nil {
+		return err
+	}
+	key, err := e.Rows.Trusted(from)
+	if errors.Is(err, store.ErrUntrusted) {
+		return nil // Not any more, since it was read: it is heard no more either.
+	}
+	if err != nil {
 		return err
 	}
 	row := store.Transfer{ID: id, Home: asked.Home, Host: asked.Host, From: from, To: e.self, State: store.TransferPreparing, Started: time.Now().UnixMilli()}
@@ -652,10 +682,13 @@ func (e *Transfers) begins(id string, there []string) error {
 		return e.declines(row, errors.New("the home's claim does not name the node that sends it"))
 	}
 	err = e.Homes.Expect(e.ctx, homes.Leaving{ID: row.Home, Host: row.Host, Bytes: asked.Bytes}, func(home store.Home) error {
-		return e.Rows.Expect(home, row)
+		return e.Rows.Expect(home, row, key)
 	})
 	if no := new(homes.Declined); errors.As(err, &no) {
 		return e.declines(row, no)
+	}
+	if errors.Is(err, store.ErrUntrusted) {
+		return nil
 	}
 	if err != nil {
 		return err
@@ -667,7 +700,17 @@ func (e *Transfers) begins(id string, there []string) error {
 
 func (e *Transfers) declines(row store.Transfer, why error) error {
 	e.Log.Warn("a home of another node is not taken", "transfer", row.ID, "home", row.Home, "from", row.From, "why", why)
-	return e.says(e.ctx, row, refused, said{Why: printed(why.Error())})
+	if err := e.says(e.ctx, row, refused, said{Why: printed(why.Error())}); err != nil {
+		return err
+	}
+	return e.ends(row)
+}
+
+// ends writes down that a transfer is over by which no home came, so that none
+// comes by it later, whatever is said again.
+func (e *Transfers) ends(row store.Transfer) error {
+	row.State, row.Started = store.TransferAbandoned, time.Now().UnixMilli()
+	return e.Rows.AddTransfer(row)
 }
 
 // Begin has a home of this node go to another, and is the transfer's id once
@@ -676,7 +719,8 @@ func (e *Transfers) Begin(ctx context.Context, home, to string, without bool) (i
 	if to == e.self {
 		return "", errors.New("the home is on that node: it is this one")
 	}
-	if _, err := e.Rows.Trusted(to); err != nil {
+	key, err := e.Rows.Trusted(to)
+	if err != nil {
 		return "", fmt.Errorf("the node %s: %w", to, err)
 	}
 	if err := e.Group.Ready(ctx); err != nil {
@@ -702,7 +746,7 @@ func (e *Transfers) Begin(ctx context.Context, home, to string, without bool) (i
 		ID: hex.EncodeToString(random[:]), Home: is.ID, Host: is.Host, From: e.self, To: to,
 		State: store.TransferPreparing, Without: without, Started: time.Now().UnixMilli(),
 	}
-	if err := e.Rows.Send(row); err != nil {
+	if err := e.Rows.Send(row, key); err != nil {
 		return "", err
 	}
 	e.goes(row)
@@ -713,6 +757,8 @@ var (
 	errStopping = errors.New("the node is stopping")
 	// ErrNone is of an id that no transfer of this node has.
 	ErrNone = errors.New("no transfer has this id")
+	// errOthers is of one that this node is neither end of.
+	errOthers = errors.New("the transfer is of two other nodes, and stays as it is here: hostd.db is another node's")
 )
 
 // Abandon has nothing come of a transfer that was begun here, and the home be
@@ -799,6 +845,9 @@ func (e *Transfers) over(id string) error {
 		return err
 	}
 	for _, row := range rows {
+		if row.ID == id && !row.State.Finished() {
+			return errOthers
+		}
 		if row.ID == id {
 			return fmt.Errorf("the transfer is %s by now", row.State)
 		}
@@ -840,10 +889,13 @@ func (e *Transfers) List() ([]Listed, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for i, one := range all {
-		if t := e.under[one.ID]; t != nil {
-			all[i].Why = t.why
-		} else {
+		// By the state that was read, which may be another by now.
+		if one.State.Finished() {
 			all[i].Why = e.lately[one.ID]
+		} else if t := e.under[one.ID]; t != nil {
+			all[i].Why = t.why
+		} else if !e.own(one.Transfer) {
+			all[i].Why = errOthers.Error()
 		}
 	}
 	return all, nil

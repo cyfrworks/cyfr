@@ -491,10 +491,22 @@ func (l *Loci) Kept(ctx context.Context, home store.Home) (string, error) {
 
 // Keeps is whether the home's programs keep anything: the volume of that has
 // something in it beside the folder a keeper makes for its own records, or has a
-// record there. It is asked of the disk, and nothing is ended for it.
-func (l *Loci) Keeps(ctx context.Context, home store.Home) (bool, error) {
+// record there. It is asked of the disk. Of a home that is closed its Locus ends
+// first, which may keep something until then; of any other nothing is ended for it,
+// and there may be something a moment later.
+func (l *Loci) Keeps(ctx context.Context, home store.Home, closed bool) (bool, error) {
 	if !home.Island.Valid {
 		return false, nil
+	}
+	if closed {
+		done, err := l.of(home).takes(ctx)
+		if err != nil {
+			return false, err
+		}
+		defer done()
+		if err := l.stop(ctx, home); err != nil {
+			return false, fmt.Errorf("its Locus is there still: %w", err)
+		}
 	}
 	var volume struct{ Mountpoint string }
 	if err := gone(l.Engine.call(ctx, http.MethodGet, "/volumes/"+name(home, kept), nil, nil, &volume)); err != nil {
