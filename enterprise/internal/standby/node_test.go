@@ -218,13 +218,25 @@ type sides struct {
 	home   string
 }
 
-// keeps waits until the node that stands by has what the home's teller keeps.
+// keeps waits until the node that stands by has what the home's teller keeps, and
+// waits for the next of it by a key, which it makes once it has the last.
 func keeps(t *testing.T, a, b *side, home string) {
 	t.Helper()
 	eventually(t, "it has what the teller keeps", func() bool {
 		is, its := a.stand(home), b.stand(home)
-		return is.State == store.StandbyNamed && its.State == store.StandbyStanding && its.Current() && its.Holds.Generation > 0 &&
+		return is.State == store.StandbyNamed && its.State == store.StandbyStanding && its.Current() && its.KID != "" && its.Holds.Generation > 0 &&
 			is.Current() && is.Holds == its.Holds && is.Covers == its.Covers && a.keyring(home) == b.keyring(home)
+	}, a, b)
+}
+
+// hearsOf waits until the node that stands by has all that the home's teller keeps
+// since that opening, and waits for the next of it. It is so of one look at its row: of two, the one may be from
+// before it heard of the opening, and the other from after.
+func hearsOf(t *testing.T, a, b *side, home string, generation int64) {
+	t.Helper()
+	eventually(t, "it has what the teller keeps since the opening", func() bool {
+		row := b.stand(home)
+		return row.Current() && row.Holds.Generation == generation && row.Covers == generation && row.KID != ""
 	}, a, b)
 }
 

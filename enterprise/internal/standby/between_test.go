@@ -83,7 +83,7 @@ func TestAHomeThatWasClaimedOpensByItself(t *testing.T) {
 			t.Parallel()
 			bucket, a, b, home := pair(t)
 			was := a.is()
-			eventually(t, "it hears of the opening", func() bool { return b.stand(home).Holds.Generation == was.Generation }, a, b)
+			hearsOf(t, a, b, home, was.Generation)
 			a.stops()
 			b.stands(bucket, home, SilentFor)
 			fault := map[bool]string{true: "once silent-claimed", false: "once end-claimed"}[ends]
@@ -120,12 +120,15 @@ func TestWhatTheTellerKeepsIsTakenWhole(t *testing.T) {
 			bucket, a, b, home := pair(t)
 			before := b.keyring(home)
 			was := a.is()
-			eventually(t, "it hears of the opening", func() bool { return b.stand(home).Holds.Generation == was.Generation }, a, b)
+			hearsOf(t, a, b, home, was.Generation)
 			free := holds(bucket, puts(bundle))
 			if err := fakehome.Rotates(filepath.Join(a.root, "homes", home, "teller")); err != nil {
 				t.Fatal(err)
 			}
-			eventually(t, "it knows that there is more", func() bool { return b.stand(home).Now == a.stand(home).Now && !b.stand(home).Current() }, a, b)
+			eventually(t, "it knows that there is more", func() bool {
+				row := b.stand(home)
+				return row.Now == a.stand(home).Now && !row.Current()
+			}, a, b)
 			key := b.stand(home).KID
 			plants(t, filepath.Join(b.root, "homes", home, "incoming", "custody-fault"), fault)
 			if b.keyring(home) != before {
@@ -431,7 +434,7 @@ func TestWhatIsPutBackIsNotTakenForNew(t *testing.T) {
 		t.Fatalf("it is %+v, and was %+v", is, was)
 	}
 	last := claimOf(t, bucket, home).Generation
-	eventually(t, "it hears of the last opening", func() bool { return b.stand(home).Covers == last && b.stand(home).Current() }, a, b)
+	hearsOf(t, a, b, home, last)
 	a.stops()
 	known := b.stand(home)
 	bucket.Put(key, old)
@@ -475,10 +478,7 @@ func TestWhatIsPutBackIsNotTakenForNew(t *testing.T) {
 func TestAHomeIsNotOpenedByAClaimThatNobodyHereAskedFor(t *testing.T) {
 	t.Parallel()
 	bucket, a, b, home := pair(t)
-	a.is()
-	eventually(t, "it has all there is", func() bool {
-		return b.stand(home).Current() && b.stand(home).Covers == claimOf(t, bucket, home).Generation
-	}, a, b)
+	hearsOf(t, a, b, home, a.is().Generation)
 	keyring := b.keyring(home)
 	a.stops()
 	now := bytes.Clone(bucket.Get(claimKey(home)))
@@ -590,7 +590,7 @@ func TestWhatWasSaidBeforeInOneOpeningIsOld(t *testing.T) {
 			t.Parallel()
 			bucket, a, b, home := pair(t)
 			was := a.is()
-			eventually(t, "it hears of the opening", func() bool { return b.stand(home).Holds.Generation == was.Generation && b.stand(home).Current() }, a, b)
+			hearsOf(t, a, b, home, was.Generation)
 			key := saidAt + a.stand(home).ID + "/" + current
 			first := bytes.Clone(bucket.Get(key))
 			free := func() {}
@@ -633,7 +633,7 @@ func TestWhatWasSaidLastIsAskedForAtTheTakeover(t *testing.T) {
 	t.Parallel()
 	bucket, a, b, home := pair(t)
 	was := a.is()
-	eventually(t, "it hears of the opening", func() bool { return b.stand(home).Holds.Generation == was.Generation && b.stand(home).Current() }, a, b)
+	hearsOf(t, a, b, home, was.Generation)
 	id := a.stand(home).ID
 	reads := func(method, key string, _ []byte) bool {
 		return method == http.MethodGet && strings.HasSuffix(key, "/"+current)
@@ -694,7 +694,7 @@ func TestWhatIsOlderDoesNotTakeThePlaceOfWhatIsHere(t *testing.T) {
 		t.Fatal(err)
 	}
 	was := a.is()
-	eventually(t, "it hears of the opening", func() bool { return b.stand(home).Holds.Generation == was.Generation && b.stand(home).Current() }, a, b)
+	hearsOf(t, a, b, home, was.Generation)
 	if err := a.Node.Close(t.Context(), home); err != nil {
 		t.Fatal(err)
 	}

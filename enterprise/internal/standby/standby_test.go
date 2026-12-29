@@ -47,7 +47,7 @@ func TestAHomeIsTakenOverByTheNodeThatStoodBy(t *testing.T) {
 	if claim := claimOf(t, bucket, home); claim.Standby != b.key.ID() || !claim.Open || claim.Generation != was.Generation {
 		t.Errorf("open, its claim is %+v", claim)
 	}
-	eventually(t, "it hears of the opening", func() bool { return b.stand(home).Holds.Generation == was.Generation }, a, b)
+	hearsOf(t, a, b, home, was.Generation)
 	keeps(t, a, b, home)
 	// What the teller keeps changes while the home is open.
 	before := a.keyring(home)
@@ -215,8 +215,7 @@ func TestAHomeIsNotTakenOverUnlessAllIsAsItHasToBe(t *testing.T) {
 		"the claim was put back": {func(t *testing.T, s *sides) {
 			old := bytes.Clone(s.bucket.Get(claimKey(s.home)))
 			s.a.starts()
-			is := s.a.is()
-			eventually(t, "it hears of the opening", func() bool { return s.b.stand(s.home).Covers == is.Generation && s.b.stand(s.home).Current() }, s.a, s.b)
+			hearsOf(t, s.a, s.b, s.home, s.a.is().Generation)
 			s.a.stops()
 			s.bucket.Put(claimKey(s.home), old)
 		}, replica.ErrPutBack.Error()},
@@ -285,11 +284,14 @@ func TestAHomeIsNotTakenOverWithoutWhatItsTellerKeptLast(t *testing.T) {
 	keeps(t, a, b, home)
 	first := b.keyring(home)
 	free = holds(bucket, puts(bundle))
-	a.is()
+	was := a.is()
 	if err := fakehome.Rotates(filepath.Join(a.root, "homes", home, "teller")); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "it knows that there is more", func() bool { return b.stand(home).Now == a.stand(home).Now && !b.stand(home).Current() }, a, b)
+	eventually(t, "it knows that there is more", func() bool {
+		row := b.stand(home)
+		return row.Now == a.stand(home).Now && row.Now.Generation == was.Generation && !row.Current()
+	}, a, b)
 	a.stops()
 	b.stands(bucket, home, SilentFor)
 	b.tries(bucket, home, "with the one before", "kept something else since")

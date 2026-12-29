@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -129,7 +130,12 @@ func TestAHomeIsTakenOverFromADaemonThatIsKilled(t *testing.T) {
 	if _, status := b.ask("home.example"); status != http.StatusServiceUnavailable {
 		t.Errorf("it answers %d where it is on standby", status)
 	}
-	eventually(t, "it hears of the last opening", func() bool { return claimOf(t, bucket, home).Generation == was.Generation })
+	// What was current may have been so before the last opening, of which the teller's
+	// own floor says whether it has come.
+	eventually(t, "it hears of the last opening", func() bool {
+		floor, _ := os.ReadFile(filepath.Join(second, "homes", home, "teller", "floor"))
+		return string(floor) == strconv.FormatInt(was.Generation, 10)
+	})
 	current(t, first, second)
 
 	a.kill()
