@@ -7,6 +7,7 @@ package serve
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -123,8 +124,12 @@ type guestVM interface {
 	PID() int
 	// Plug and Plugged ask and read what memory it has beside its boot's
 	// (vm.Machine.Plug).
-	Plug(mib int) error
-	Plugged() (int, error)
+	Plug(ctx context.Context, mib int) error
+	Plugged(ctx context.Context) (int, error)
+	// Inflate and Balloon ask and read what of its memory its balloon holds
+	// (vm.Machine.Inflate).
+	Inflate(ctx context.Context, mib int) error
+	Balloon(ctx context.Context) (vm.Balloon, error)
 }
 
 // guestControl is a VM's control connection: the relay's Hello, then the
@@ -242,6 +247,12 @@ type machine struct {
 	// tend wakes what answers them (tendMemory).
 	settled int
 	tend    chan struct{}
+	// whole is nil while it has all the memory it is to have. From the step
+	// that finds it quiet, and before anything is taken from it, it is what
+	// closes once it has it all again (awaitWhole). drained is that nothing
+	// more was there to take when it was last looked at.
+	whole   chan struct{}
+	drained bool
 	// reading says a read of its VMM's group is out.
 	reading atomic.Bool
 	// ending says its end has begun: no session joins it; done closes at
@@ -912,6 +923,9 @@ func (s *server) startMachineSpawn(c *client, req *protocol.Request, at keptAt, 
 	s.mu.Lock()
 	sp.link = l
 	s.mu.Unlock()
+	if !s.awaitWhole(m) {
+		return sp, protocol.CodeUnavailable
+	}
 	if code := s.guestStart(l, sp, req, at); code != "" {
 		return sp, code
 	}
@@ -1055,7 +1069,7 @@ func (s *server) guestStart(l *guestLink, sp *spawn, req *protocol.Request, at k
 		s.log.Error("spawn %s: its role's attach socket: %v", sp.id, err)
 		return protocol.CodeInternal
 	}
-	sp.splice(roleEnd, guestEnd)
+	sp.splice(roleEnd, guestEnd, func() bool { return s.awaitWhole(l.m) })
 	return ""
 }
 
@@ -1083,6 +1097,10 @@ func (s *server) measureInMachine(c *client, req *protocol.Request, at keptAt) {
 	l, code := s.machineLink(m)
 	if code != "" {
 		s.send(c, protocol.NewError(req.ID, "", code))
+		return
+	}
+	if !s.awaitWhole(m) {
+		s.send(c, protocol.NewError(req.ID, "", protocol.CodeUnavailable))
 		return
 	}
 	answer, err := l.ask(protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMake, ID: randomHex(16), Home: req.Home,
@@ -1136,6 +1154,10 @@ func (s *server) homeInMachine(c *client, req *protocol.Request, at keptAt) {
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeInternal))
 		return
 	}
+	if !s.awaitWhole(m) {
+		s.send(c, protocol.NewError(req.ID, "", protocol.CodeUnavailable))
+		return
+	}
 	answer, err := l.ask(protocol.Request{V: protocol.Version, Type: req.Type, ID: randomHex(16), Home: req.Home,
 		Athanor: at.athanor}, l.guestWait)
 	switch {
@@ -1175,7 +1197,7 @@ func (s *server) holdMachine(r *role, at keptAt, req *protocol.Request) (*machin
 	s.mu.Lock()
 	m := s.machineFor(r, at.athanor, req.AthanorMax)
 	m.places++
-	s.ledger.Hold(m.entry)
+	s.ledger.Hold(m.entry, now())
 	if m.entry.Admitted() {
 		s.mu.Unlock()
 		return m, ""
@@ -1340,23 +1362,24 @@ func (s *server) putGuestPacks(l *guestLink, sp *spawn, packs *protocol.SpawnPac
 
 // splice joins a session's two halves of its standard streams, the role's
 // and the guest's, byte for byte both ways, each written as it was read:
-// the frames are the relay's on either side. As a relay on the host ends
-// once the space's streams have, the join ends once the guest's half does,
-// its last byte handed to the role, or once the role closes its own; then
-// both close, and spliced closes.
-func (sp *spawn) splice(roleEnd, guestEnd net.Conn) {
+// the frames are the relay's on either side. What the role sends is work, or
+// may be: each write of it waits for ready, whose false ends the join. As a
+// relay on the host ends once the space's streams have, the join ends once
+// the guest's half does, its last byte handed to the role, or once the role
+// closes its own; then both close, and spliced closes.
+func (sp *spawn) splice(roleEnd, guestEnd net.Conn, ready func() bool) {
 	sp.spliceMu.Lock()
 	sp.ends = []net.Conn{roleEnd, guestEnd}
 	sp.spliced = make(chan struct{})
 	done := sp.spliced
 	sp.spliceMu.Unlock()
 	ended := make(chan struct{}, 2)
-	copyOne := func(to, from net.Conn) {
+	copyOne := func(to io.Writer, from net.Conn) {
 		_, _ = io.Copy(to, from)
 		ended <- struct{}{}
 	}
 	go copyOne(roleEnd, guestEnd)
-	go copyOne(guestEnd, roleEnd)
+	go copyOne(readied{guestEnd, ready}, roleEnd)
 	go func() {
 		<-ended
 		_ = roleEnd.Close()
@@ -1364,6 +1387,20 @@ func (sp *spawn) splice(roleEnd, guestEnd net.Conn) {
 		<-ended
 		close(done)
 	}()
+}
+
+// readied is a writer each of whose writes waits for ready, and is not made
+// where that answers false.
+type readied struct {
+	to    io.Writer
+	ready func() bool
+}
+
+func (r readied) Write(p []byte) (int, error) {
+	if !r.ready() {
+		return 0, io.ErrClosedPipe
+	}
+	return r.to.Write(p)
 }
 
 // drainSplice waits up to attachDrain for sp's streams' last bytes, and

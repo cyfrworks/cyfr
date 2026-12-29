@@ -343,7 +343,7 @@ Stored credentials are HPKE-sealed by Prism's trusted host—the browser kernel 
 
 ### 5.7 Untrusted code
 
-Untrusted code never runs inside `cyfrd` or `cyfr-teller`—neither process embeds a WASM runtime, template engine, or plugin loader. All untrusted execution runs inside Locus, isolated in namespaces, seccomp filters, `locus-guard` egress rules (with TLS SNI splicing *(Not built yet)*), and per-person Firecracker VMs with hibernation, memory ballooning, and KVM pool placement where KVM is available *(Not built yet)*.
+Untrusted code never runs inside `cyfrd` or `cyfr-teller`—neither process embeds a WASM runtime, template engine, or plugin loader. All untrusted execution runs inside Locus, isolated in namespaces, seccomp filters, `locus-guard` egress rules (with TLS SNI splicing *(Not built yet)*), and, where KVM is available, per-person Firecracker VMs that give idle memory back through a balloon, with hibernation and KVM pool placement *(Not built yet)*.
 
 **Shared node Locus with per-home credentials *(Not built yet)*.** Each home holds its own Locus credential and dials Locus over an authenticated stream so homes on a hosting node share one Locus without being able to forge one another's attempts ([opus.md](modules/opus.md) §4.11, [enterprise.md](modules/enterprise.md) §4.6).
 
@@ -490,7 +490,7 @@ These architectural seams exist for current needs and naturally accommodate plan
 |---|---|
 | Program provider keys through Teller *(Not built yet)* | Teller's `Send` job exposed via the program driver |
 | Inverted Locus wire and shared node Locus *(Not built yet)* | Only `opus::locus` speaks the Locus wire, routed through `LocusRouter` |
-| Firecracker VM hibernation, ballooning, and KVM pool *(Not built yet)* | `LocusRouter` resolves `(athanor, workload_kind)` endpoints from `enterprise/internal/place/` |
+| Firecracker VM hibernation and KVM pool *(Not built yet)* | `LocusRouter` resolves `(athanor, workload_kind)` endpoints from `enterprise/internal/place/` |
 | TLS SNI splicing at the egress guard *(Not built yet)* | `locus-guard` owns all program and build egress |
 | Standby hubs and live home transfer *(Not built yet)* | Single SQLite file, single lease, single generation; WAL ships under an exclusive conditional claim |
 | Containerless laptop homes | Static `cyfrd` and `cyfr-teller` binaries boot without Locus and refuse only reagent/program runs |

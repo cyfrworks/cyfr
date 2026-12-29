@@ -4,6 +4,7 @@
 package serve
 
 import (
+	"context"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -24,7 +25,7 @@ const mib = 1 << 20
 // shown is the memory f's programs see, in MiB: its boot's and what it has
 // plugged.
 func (f *fakeVM) shown() int {
-	plugged, _ := f.Plugged()
+	plugged, _ := f.Plugged(context.Background())
 	return f.boot.BootMiB + plugged
 }
 
@@ -226,13 +227,12 @@ func TestThePoolsBoundFollowsWhatItsVMsMayHoldAndHold(t *testing.T) {
 // slowVM is a VM whose group's reading, once taken, is held.
 type slowVM struct {
 	guestVM
-	taken, let chan struct{}
+	afterRead func()
 }
 
 func (v slowVM) Used() (cgroup.Use, error) {
 	use, err := v.guestVM.Used()
-	v.taken <- struct{}{}
-	<-v.let
+	v.afterRead()
 	return use, err
 }
 
@@ -246,7 +246,7 @@ func TestAReadingBegunBeforeAGrantDoesNotUndoIt(t *testing.T) {
 	boot := k.s.bootVM
 	k.s.bootVM = func(b vmBoot) (guestVM, error) {
 		v, err := boot(b)
-		return slowVM{v, taken, let}, err
+		return slowVM{v, func() { taken <- struct{}{}; <-let }}, err
 	}
 	k.disk(t, "ath_a", "vlt_a1")
 	k.session(t, "s1", "ath_a", "vlt_a1", nil)

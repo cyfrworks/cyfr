@@ -3,7 +3,14 @@
 
 package main
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/cyfr/locus/keeper/internal/vm"
+)
 
 const (
 	mib = uint64(1) << 20
@@ -238,5 +245,78 @@ func TestTheKernelsLimitsFollowTheCeiling(t *testing.T) {
 	}
 	if got, err := scaled("17000\t22000\t34000\n", 2*gib, 8*gib); err != nil || got != "68000 88000 136000" {
 		t.Fatalf("%q %v", got, err)
+	}
+}
+
+// meminfoWith is a guest's /proc/meminfo of 1600 MiB, 1000 of them free but
+// for what its balloon holds.
+func meminfoWith(balloon uint64) []byte {
+	return fmt.Appendf(nil, "MemTotal: %d kB\nMemFree: %d kB\nBuffers: 0 kB\nCached: 51200 kB\nMapped: 20480 kB\nShmem: 0 kB\nBalloon: %d kB\n",
+		1600*mib>>10, (1000*mib-balloon)>>10, balloon>>10)
+}
+
+// What the balloon takes is no memory the machine's programs hold: nothing
+// more is asked of the host for it, and none of it is counted as plugged.
+func TestWhatTheBalloonHoldsIsNotAskedForAgain(t *testing.T) {
+	var before held
+	for _, balloon := range []uint64{0, 512 * mib} {
+		h, err := heldOf(meminfoWith(balloon), 400*mib)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.total != 1600*mib-balloon || h.used() != 600*mib {
+			t.Fatalf("with %d MiB in the balloon the machine has %d MiB and holds %d", balloon/mib, h.total/mib, h.used()/mib)
+		}
+		if balloon == 0 {
+			before = h
+		} else if h.needs() != before.needs() {
+			t.Fatalf("its programs need %d MiB, and %d with a full balloon", before.needs()/mib, h.needs()/mib)
+		}
+		m := machine(1 * gib)
+		if _, ask, plugging := m.step(h, true); ask != 0 || plugging {
+			t.Fatalf("with %d MiB in the balloon it asks for %d MiB, waits for memory %t", balloon/mib, ask/mib, plugging)
+		}
+	}
+	if _, err := heldOf([]byte("MemTotal: 1 kB\nMemFree: 1 kB\nBuffers: 0 kB\nCached: 0 kB\nMapped: 0 kB\nShmem: 0 kB\n"), 0); err == nil {
+		t.Fatal("a kernel that does not say what its balloon holds was read")
+	}
+}
+
+// The host tells a guest that runs from one whose word stands still by this.
+func TestAFaultIsCounted(t *testing.T) {
+	faults := func() int64 {
+		var u unix.Rusage
+		if err := unix.Getrusage(unix.RUSAGE_SELF, &u); err != nil {
+			t.Fatal(err)
+		}
+		return u.Minflt
+	}
+	for range 3 {
+		before := faults()
+		if err := fault(); err != nil {
+			t.Fatal(err)
+		}
+		if faults() == before {
+			t.Fatal("no minor fault was counted")
+		}
+	}
+}
+
+// Under a balloon, programs that hold less than the machine may are slowed,
+// with nothing asked of the host, once less is free than vm.GuestFree: the
+// host goes by that bound to give the balloon back before it.
+func TestProgramsUnderABalloonAreSlowedAtTheHostsBound(t *testing.T) {
+	for _, balloon := range []uint64{0, 640 * mib} {
+		has := 1500*mib - balloon
+		for _, c := range []struct {
+			free   uint64
+			slowed bool
+		}{{vm.GuestFree(has), false}, {vm.GuestFree(has) - mib, true}} {
+			m := machine(4 * gib)
+			_, ask, plugging := m.step(held{total: has, free: c.free, group: has - c.free - 100*mib}, false)
+			if plugging != c.slowed || ask != 0 {
+				t.Fatalf("with %d MiB in the balloon and %d free: waits for memory %t, asks for %d", balloon/mib, c.free/mib, plugging, ask/mib)
+			}
+		}
 	}
 }

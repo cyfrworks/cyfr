@@ -46,12 +46,14 @@ var ErrNoKVM = errors.New("this container was given no " + KVM)
 // shorten.
 var stageWait = 10 * time.Second
 
+// apiWait bounds the VMM's API socket's appearing, and each request there: a
+// variable its tests shorten.
+var apiWait = 2 * time.Second
+
 // Bounds of a machine's start and end.
 const (
 	// sendWait bounds one line's write on a control connection.
 	sendWait = 10 * time.Second
-	// apiWait bounds the VMM's API socket's appearing.
-	apiWait = 2 * time.Second
 	// ReadyWait bounds a cold boot to the relay's Hello: P12's boots took
 	// 0.67 s, so this is a guest that is not coming.
 	ReadyWait = 10 * time.Second
@@ -162,7 +164,10 @@ type Machine struct {
 	started time.Time
 	// network is a person's VM's route, its zero for none.
 	network Network
-	device  *Device
+	// plugs is that the guest boots with less than it may have, so its VMM
+	// has the device by which the rest is plugged (puts).
+	plugs  bool
+	device *Device
 	// console closes when the console's copier has read its last byte.
 	console chan struct{}
 	// clear ends what is left of the machine's uid and removes its folder
@@ -301,7 +306,7 @@ func start(cfg Config) (*Machine, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &Machine{uid: uid, allotted: allotted, gid: int(st.Gid), device: cfg.Device, done: make(chan struct{})}
+	m := &Machine{uid: uid, allotted: allotted, gid: int(st.Gid), device: cfg.Device, done: make(chan struct{}), plugs: cfg.MemoryMiB > cfg.BootMiB}
 	m.group, err = cfg.Groups.Create(cgroup.Name(uid), uint64(cfg.MemoryMiB+groupSlackMiB)<<20,
 		uint64(cfg.VCPUs)*cgroup.CPUPeriod)
 	if err != nil {
@@ -714,9 +719,11 @@ func (m *Machine) puts(cfg Config) []put {
 	}
 	return append(ps,
 		put{"/vsock", map[string]any{"guest_cid": GuestCID, "uds_path": m.vsock()}},
-		// The balloon is there for free-page reporting alone: it is never
-		// inflated.
-		put{"/balloon", map[string]any{"amount_mib": 0, "deflate_on_oom": true, "free_page_reporting": true}},
+		// The balloon is empty until the host takes memory from a guest at
+		// rest (Inflate). The guest takes it back before it would end a
+		// process for want of it, gives the pages it frees to the host by
+		// itself, and says what its memory holds.
+		put{balloon, map[string]any{"amount_mib": 0, "deflate_on_oom": true, "free_page_reporting": true, "stats_polling_interval_s": balloonStatsSeconds}},
 		put{"/actions", map[string]any{"action_type": "InstanceStart"}})
 }
 
@@ -729,13 +736,20 @@ type put struct {
 // hotplug is the VMM's API's own path of the guest's plugged memory.
 const hotplug = "/hotplug/memory"
 
-// call is one request of the VMM's API, within apiWait, and its answer.
-func (m *Machine) call(method, path string, body any) ([]byte, error) {
-	conn, err := m.dialAs(m.api(), apiWait)
+// call is one request of the VMM's API, within ctx and apiWait, and its answer.
+func (m *Machine) call(ctx context.Context, method, path string, body any) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, apiWait)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	left := time.Until(deadline)
+	if left <= 0 {
+		return nil, fmt.Errorf("vm: %s: %w", path, context.DeadlineExceeded)
+	}
+	conn, err := m.dialAs(m.api(), left)
 	if err != nil {
 		return nil, fmt.Errorf("vm: %s: %w", path, err)
 	}
-	client := &http.Client{Timeout: apiWait, Transport: &http.Transport{DisableKeepAlives: true,
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true,
 		DialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil }}}
 	var sent io.Reader
 	if body != nil {
@@ -746,7 +760,7 @@ func (m *Machine) call(method, path string, body any) ([]byte, error) {
 		}
 		sent = bytes.NewReader(data)
 	}
-	req, err := http.NewRequest(method, "http://vmm"+path, sent)
+	req, err := http.NewRequestWithContext(ctx, method, "http://vmm"+path, sent)
 	if err != nil {
 		_ = conn.Close()
 		return nil, err
@@ -791,7 +805,7 @@ func (m *Machine) configure(cfg Config) error {
 		if put.path == "/actions" {
 			m.started = time.Now()
 		}
-		if _, err := m.call(http.MethodPut, put.path, put.body); err != nil {
+		if _, err := m.call(context.Background(), http.MethodPut, put.path, put.body); err != nil {
 			return err
 		}
 	}
@@ -801,15 +815,26 @@ func (m *Machine) configure(cfg Config) error {
 // Plug asks the guest to have mib of memory plugged beside what it booted
 // with, a multiple of PlugMiB: more is there within milliseconds, less as
 // soon as the guest has moved what it holds there, and what is unplugged
-// is the host's at once. The guest never has more than was asked.
-func (m *Machine) Plug(mib int) error {
-	_, err := m.call(http.MethodPatch, hotplug, map[string]any{"requested_size_mib": mib})
+// is the host's at once. The guest never has more than was asked. One that
+// booted with all it may have takes 0 alone.
+func (m *Machine) Plug(ctx context.Context, mib int) error {
+	if !m.plugs {
+		if mib == 0 {
+			return nil
+		}
+		return fmt.Errorf("vm: %s: %d MiB for a guest that booted with all it may have", hotplug, mib)
+	}
+	_, err := m.call(ctx, http.MethodPatch, hotplug, map[string]any{"requested_size_mib": mib})
 	return err
 }
 
-// Plugged is what the guest has plugged, in MiB.
-func (m *Machine) Plugged() (int, error) {
-	answer, err := m.call(http.MethodGet, hotplug, nil)
+// Plugged is what the guest has plugged, in MiB: 0 for one that booted with
+// all it may have, whose VMM knows of no such memory.
+func (m *Machine) Plugged(ctx context.Context) (int, error) {
+	if !m.plugs {
+		return 0, nil
+	}
+	answer, err := m.call(ctx, http.MethodGet, hotplug, nil)
 	if err != nil {
 		return 0, err
 	}
