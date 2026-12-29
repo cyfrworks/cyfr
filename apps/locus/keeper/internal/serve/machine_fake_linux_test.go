@@ -5,6 +5,7 @@ package serve
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -83,26 +84,95 @@ type fakeVM struct {
 	memory  net.Conn
 	holds   chan int
 	plugged int
+	// balloon is its balloon, filled and emptied as asked at once unless
+	// lazy says it is not, and says is what its guest says of its memory,
+	// new at each reading unless mute, which says again what it last did
+	// (said); by did, each ask of the two, in order.
+	balloon    vm.Balloon
+	says, said vm.GuestMemory
+	lazy, mute bool
+	apiErr     error
+	// keeps is what its balloon holds on to of what is asked back; plugsTo,
+	// where set, is the most it plugs, keepsPlugged the least it has plugged,
+	// and plugErr what a reading of that fails with.
+	keeps                 uint64
+	plugsTo, keepsPlugged int
+	plugErr               error
+	// onPlugged, where set, runs before each reading of what is plugged.
+	onPlugged func()
+	did       []string
+	// looks counts its balloon's readings, and onInflate, where set, runs
+	// before each ask of it.
+	looks     int
+	onInflate func(mib int)
+}
+
+// Inflate has the balloon hold what it is asked, from what the guest has
+// available.
+func (f *fakeVM) Inflate(_ context.Context, mib int) error {
+	if f.onInflate != nil {
+		f.onInflate(mib)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.did = append(f.did, fmt.Sprintf("balloon %d", mib))
+	if f.apiErr != nil {
+		return f.apiErr
+	}
+	f.balloon.TargetMiB = mib
+	if !f.lazy {
+		f.holdNow()
+	}
+	return nil
+}
+
+// holdNow has the balloon hold what it was last asked; f.mu is held.
+func (f *fakeVM) holdNow() {
+	want := max(uint64(f.balloon.TargetMiB)<<20, min(f.keeps, f.balloon.HeldBytes))
+	f.says.Available += f.balloon.HeldBytes - want
+	f.says.Free += f.balloon.HeldBytes - want
+	f.balloon.HeldBytes = want
+}
+
+func (f *fakeVM) Balloon(context.Context) (vm.Balloon, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.looks++
+	if !f.mute {
+		f.says.MinorFaults++
+		f.said = f.says
+	}
+	b := f.balloon
+	b.Guest = f.said
+	return b, f.apiErr
 }
 
 // Plug plugs what it is asked at once.
-func (f *fakeVM) Plug(mib int) error {
+func (f *fakeVM) Plug(_ context.Context, mib int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.did = append(f.did, fmt.Sprintf("plug %d", mib))
 	if !f.g.noPlug {
 		f.plugged = mib
 	}
 	return nil
 }
 
-func (f *fakeVM) Plugged() (int, error) {
+func (f *fakeVM) Plugged(context.Context) (int, error) {
+	if f.onPlugged != nil {
+		f.onPlugged()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.g.slowPlug > 0 {
 		f.g.slowPlug--
 		return 0, nil
 	}
-	return f.plugged, nil
+	got := max(f.plugged, f.keepsPlugged)
+	if f.plugsTo > 0 {
+		got = min(got, f.plugsTo)
+	}
+	return got, f.plugErr
 }
 
 // ask has the guest ask to hold mib, as its first process does.
@@ -344,6 +414,9 @@ type fakeGuest struct {
 	noPlug bool
 	// slowPlug is how often what is plugged is read before any is there.
 	slowPlug int
+	// input, where set, is given each read of what the role sends a session,
+	// whose streams then stay open.
+	input chan []byte
 	// attached are the tokens the host presented on the attach port.
 	attached []string
 }
@@ -514,7 +587,15 @@ func (g *fakeGuest) attach(conn net.Conn) {
 	}
 	g.mu.Lock()
 	g.attached = append(g.attached, string(token))
+	input := g.input
 	g.mu.Unlock()
+	for input != nil {
+		n, err := conn.Read(buf)
+		if err != nil {
+			return
+		}
+		input <- append([]byte{}, buf[:n]...)
+	}
 	_ = frame.Write(conn, frame.StreamStdout, []byte("from the guest\n"))
 	_ = frame.Write(conn, frame.StreamStdout, nil)
 	_ = frame.Write(conn, frame.StreamStderr, nil)
@@ -534,6 +615,8 @@ type vmKeeper struct {
 	ln      net.Listener
 	// roleEnds are the role's halves of each session's streams, accepted.
 	roleEnds chan net.Conn
+	// most, where set, is the operator's ceiling on each person's sessions.
+	most uint64
 }
 
 func newVMKeeper(t *testing.T) *vmKeeper {
@@ -750,7 +833,11 @@ func (k *vmKeeper) expect(t *testing.T, typ string) map[string]any {
 // place places a session of athanor's, answered placed.
 func (k *vmKeeper) place(t *testing.T, id, athanor string) {
 	t.Helper()
-	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypePlace, ID: id, Kind: "program", Athanor: athanor, Subject: "mcp_" + id})
+	req := &protocol.Request{V: protocol.Version, Type: protocol.TypePlace, ID: id, Kind: "program", Athanor: athanor, Subject: "mcp_" + id}
+	if k.most > 0 {
+		req.AthanorMax = &k.most
+	}
+	k.s.handle(k.c, req)
 	if m := k.next(t); m["type"] != "placed" || m["id"] != id {
 		t.Fatalf("the place answered %v", m)
 	}

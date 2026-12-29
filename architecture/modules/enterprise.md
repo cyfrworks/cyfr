@@ -211,7 +211,7 @@ In `terminate` mode, decrypted request bytes transit `cyfr-hostd`'s memory: keep
 Hosted homes share a node-level Locus service rather than running one keeper and egress guard per home. Each home holds its own Locus credential and dials Locus directly over the outbound wire, never sharing credentials across homes; one home cannot forge or inspect another home's attempts ([ARCHITECTURE.md](../ARCHITECTURE.md) §5.7).
 
 - **Routing and placement:** Neither `cyfr-hostd` nor `cyfrd` assumes a single Locus address per home. `opus::locus` queries a `LocusRouter` for the endpoint handling `(athanor, workload_kind)` ([opus.md](opus.md) §2). On a hosting node, `internal/place/` feeds that router from the hoster's KVM pool; the same seam accepts a user-supplied remote endpoint for an athanor over a pinned or Tailscale transport.
-- **VM density and scaling:** Per-person workloads run on Firecracker microVMs placed across the KVM pool, combining VM hibernation and `virtio-balloon` memory reclamation with capacity-based KVM pool scaling so idle workloads consume minimal host RAM.
+- **VM density and scaling:** Per-person workloads run on Firecracker microVMs placed across the KVM pool, combining VM hibernation and the keeper's `virtio-balloon` memory reclamation (built, on every Locus with KVM) with capacity-based KVM pool scaling so idle workloads consume minimal host RAM.
 - **Egress protection:** Outbound TLS SNI splicing lives in `locus-guard`, keeping traffic inspection and egress enforcement inside the Locus boundary rather than `cyfr-hostd`.
 - A home without a running Locus still opens normally and refuses runs, builds, and programs.
 

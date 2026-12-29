@@ -454,7 +454,7 @@ func TestAHeldVMIsNotAtRestAndRestsFromItsLetGo(t *testing.T) {
 	if !l.Rests(a) || !l.Rests(b) {
 		t.Fatalf("two VMs whose sessions left: a at rest %t, b %t", l.Rests(a), l.Rests(b))
 	}
-	l.Hold(a)
+	l.Hold(a, at(22.5))
 	if l.Rests(a) {
 		t.Fatal("a VM a folder's operation holds is at rest")
 	}
