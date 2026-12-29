@@ -56,6 +56,11 @@ begin 'a part of its own is tested by its own row, and what a merge or a home is
 [ "$(planned scripts/stack-files)" = "$every scripts-test" ] || fail "the stack: $(cat "$S/out")"
 [ "$(planned scripts/ci/world-checks.sh)" = "$every scripts-test" ] || fail "what blocks a scan: $(cat "$S/out")"
 
+begin 'a file at the root, which a row names with no slash, selects that row'
+[ "$(planned docker-compose.yml)" = "$every scripts-test tailnet-guard" ] || fail "the stack's services: $(cat "$S/out")"
+[ "$(planned Caddyfile)" = "$every scripts-test" ] || fail "the proxy: $(cat "$S/out")"
+[ "$(planned .env.example)" = "$every scripts-test" ] || fail "the settings: $(cat "$S/out")"
+
 begin 'the account pages and the seed are each checked by a row of their own'
 [ "$(planned web/account/build.mjs web/account/src/main.js)" = "$every account" ] || fail "the pages: $(cat "$S/out")"
 [ "$(planned scripts/test-reagents.sh)" = "$every seed scripts-test" ] || fail "the seed: $(cat "$S/out")"
@@ -251,6 +256,11 @@ stage 65 handoff
 grep -q 'two rows named format' "$S/err" || fail "$(cat "$S/err")"
 printf 'handoff\tx\t-\tsoon\tcrates\ttrue\n' >"$repo/scripts/stages.tsv"
 stage 65 handoff
+for when in 'crates,' ',crates' 'crates,,seed'; do
+  printf 'handoff\tx\t-\t60\t%s\ttrue\n' "$when" >"$repo/scripts/stages.tsv"
+  stage 65 handoff
+  grep -q 'a word of when is empty' "$S/err" || fail "$when: $(cat "$S/err")"
+done
 echo '# nothing' >"$repo/scripts/stages.tsv"
 stage 65 handoff
 grep -q 'no row for handoff' "$S/err" || fail "$(cat "$S/err")"
