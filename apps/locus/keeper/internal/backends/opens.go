@@ -7,11 +7,13 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
+	"github.com/cyfr/locus/keeper/internal/listener"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 )
@@ -40,9 +42,10 @@ type heldOpen struct{ _ byte } // not of size zero: each is its own
 // holding nothing, for its key's last process to be gone, then is opened
 // again from the start; its whole wait is lb.CloseWaitMs from its arrival.
 // A caller that leaves withdraws a held open, and leaves a start it waits
-// for to go on. The id of a session it admits is minted with the lock let
-// go, and the checks are made again with it.
-func (t *table) open(ctx context.Context, w *word, inv lb.Invoke, m *lb.Open) answer {
+// for to go on, which has held, the request's room, until its process is asked
+// for. The id of a session it admits is minted with the lock let go, and the
+// checks are made again with it.
+func (t *table) open(ctx context.Context, w *word, inv lb.Invoke, m *lb.Open, held *listener.Held) answer {
 	defer fatal("table.open")
 	heldUntil := t.clock.Now().Add(ms(lb.CloseWaitMs))
 	var queued *heldOpen
@@ -55,7 +58,7 @@ func (t *table) open(ctx context.Context, w *word, inv lb.Invoke, m *lb.Open) an
 	for {
 		var fx later
 		t.mu.Lock()
-		step := t.openLocked(w, inv, m, &queued, &id, &fx)
+		step := t.openLocked(w, inv, m, held, &queued, &id, &fx)
 		t.mu.Unlock()
 		fx.run()
 		switch {
@@ -91,7 +94,7 @@ func (t *table) open(ctx context.Context, w *word, inv lb.Invoke, m *lb.Open) an
 	}
 }
 
-func (t *table) openLocked(w *word, inv lb.Invoke, m *lb.Open, queued **heldOpen, id *string, fx *later) openStep {
+func (t *table) openLocked(w *word, inv lb.Invoke, m *lb.Open, held *listener.Held, queued **heldOpen, id *string, fx *later) openStep {
 	own, code := t.ownerLocked(w, inv.Owner, fx)
 	if code != "" {
 		return openStep{answer: refuse(code)}
@@ -114,9 +117,12 @@ func (t *table) openLocked(w *word, inv lb.Invoke, m *lb.Open, queued **heldOpen
 		return openStep{answer: refuse("lifetime_over")}
 	}
 	lk := lifeKey{gk, own.v, m.Lifetime}
+	if t.spent.has(lk) {
+		return openStep{answer: refuse("lifetime_over")}
+	}
 	if lt := t.lifetimes[lk]; lt != nil {
 		switch {
-		case lt.over || lt.s == nil:
+		case lt.over:
 			return openStep{answer: refuse("lifetime_over")}
 		case lt.s.stage == stageRunning:
 			t.usedLocked(lt.s)
@@ -162,7 +168,7 @@ func (t *table) openLocked(w *word, inv lb.Invoke, m *lb.Open, queued **heldOpen
 	if len(own.sessions) >= lb.MaxSessions {
 		t.forgetOldestLocked(own)
 	}
-	s := t.admitLocked(own, p, gk, lk, m, *id)
+	s := t.admitLocked(own, p, gk, lk, m, *id, held)
 	*id = ""
 	fx.add(func() {
 		t.running.Add(1)
@@ -207,23 +213,23 @@ func (own *owner) program(name string) (lb.Program, bool) {
 // canForgetLocked is whether own holds an ended session whose process is
 // gone, which a new one may take the place of.
 func (t *table) canForgetLocked(own *owner) bool {
-	return slices.ContainsFunc(own.sessions, func(s *session) bool { return s.stage == stageReleased || s.stage == stageRefused })
+	return slices.ContainsFunc(own.sessions, func(s *session) bool { return !s.holds() })
 }
 
 // forgetOldestLocked forgets own's oldest ended session whose process is
 // gone, whose later messages are unknown_session.
 func (t *table) forgetOldestLocked(own *owner) {
 	for _, s := range own.sessions {
-		if s.stage == stageReleased || s.stage == stageRefused {
+		if !s.holds() {
 			t.forgetLocked(s)
 			return
 		}
 	}
 }
 
-func (t *table) admitLocked(own *owner, p lb.Program, gk gateKey, lk lifeKey, m *lb.Open, id string) *session {
-	s := &session{t: t, id: id, owner: own, program: p, gate: gk, life: lk, open: *m,
-		stopped: make(chan struct{}), started: make(chan struct{}), released: make(chan struct{})}
+func (t *table) admitLocked(own *owner, p lb.Program, gk gateKey, lk lifeKey, m *lb.Open, id string, held *listener.Held) *session {
+	s := &session{t: t, id: id, owner: own, program: p, gate: gk, life: lk, open: *m, asked: held.Keep(),
+		turn: make(chan struct{}, 1), stopped: make(chan struct{}), started: make(chan struct{}), released: make(chan struct{})}
 	s.ctx, s.cancel = context.WithCancel(t.ctx)
 	s.out = t.bufs.open(t.homeID, s.id, m.Mode == "terminal", own.secrets)
 	if wait := t.backoffLocked(own, gk); wait > 0 {
@@ -233,15 +239,30 @@ func (t *table) admitLocked(own *owner, p lb.Program, gk gateKey, lk lifeKey, m 
 	}
 	own.sessions = append(own.sessions, s)
 	ps := own.progs[p.Name]
-	ps.last = s
+	t.showsLocked(own, ps, s)
 	if m.HomeID != "" {
-		ps.homes[m.HomeID] = true
-		t.homeOfLocked(m.HomeID, own.athanor) // the home is its athanor's from its first naming
+		own.ranIn(ps, m.HomeID)
+		s.home = t.homeOfLocked(m.HomeID, own.athanor) // the home is its athanor's from its first naming
+		s.home.sessions++
 	}
 	t.live[s] = struct{}{}
 	t.gate[gk] = s
 	t.lifetimes[lk] = &lifetime{s: s}
 	return s
+}
+
+// ranIn has a session of the program ps of own's be in the kept home id.
+func (own *owner) ranIn(ps *programState, id string) {
+	if len(ps.homes) >= maxProgramHomes && !ps.homes[id] {
+		in := map[string]bool{}
+		for _, s := range own.sessions {
+			if ps.homes[s.open.HomeID] {
+				in[s.open.HomeID] = true
+			}
+		}
+		ps.homes = in
+	}
+	ps.homes[id] = true
 }
 
 // openOutcome is the answer of an open that waited for s's start.
@@ -388,13 +409,17 @@ func (t *table) refusedLocked(s *session) {
 }
 
 // settledLocked is s holding nothing more: its key free for the next
-// lifetime, its closes, removal and home changes told, its lifetime's
-// record its identity alone, and a retired owner's session forgotten.
+// lifetime, its closes, removal and home changes told, its lifetime spent,
+// and a retired owner's session forgotten.
 func (t *table) settledLocked(s *session, st stage) {
-	if s.stage == stageReleased || s.stage == stageRefused {
+	if !s.holds() {
 		return
 	}
 	s.stage = st
+	s.askedLocked()
+	if s.home != nil {
+		s.home.sessions--
+	}
 	if t.gate[s.gate] == s {
 		delete(t.gate, s.gate)
 	}
@@ -406,11 +431,19 @@ func (t *table) settledLocked(s *session, st stage) {
 	}
 	delete(t.live, s)
 	if lt := t.lifetimes[s.life]; lt != nil && lt.s == s {
-		lt.s, lt.over = nil, true
+		delete(t.lifetimes, s.life)
+		t.spent.add(s.life)
 	}
 	if s.owner.retired {
 		t.forgetLocked(s)
 	}
+}
+
+// askedLocked is the end of s's need of what its open said: the arguments of its
+// process, and the room its request had for them.
+func (s *session) askedLocked() {
+	s.open.Argv = nil
+	s.asked()
 }
 
 // placed is the keeper's answer to s's place: a session the service
@@ -455,7 +488,9 @@ func (t *table) spawning(s *session) (protocol.Request, bool) {
 	}
 	s.stage = stageSpawning
 	env := s.owner.env[s.program.Name]
-	return lb.Spawn(s.program, &s.open, env, s.id, s.owner.athanor), true
+	req := lb.Spawn(s.program, &s.open, env, s.id, s.owner.athanor)
+	s.askedLocked()
+	return req, true
 }
 
 // spawnAsked is the spawn the client asked for: an ending that came while
@@ -591,13 +626,19 @@ func (t *table) crashLocked(s *session, why string) {
 	ps := own.progs[s.program.Name]
 	ps.restarts++
 	ps.lastError = why
+	now := t.clock.Now()
+	window := now.Add(-ms(lb.CrashWindowMs))
 	c := own.crashes[s.gate]
 	if c == nil {
+		if len(own.crashes) >= maxCrashKeys {
+			maps.DeleteFunc(own.crashes, func(_ gateKey, c *crashRecord) bool { return !c.failed && !c.at[len(c.at)-1].After(window) })
+		}
+		if len(own.crashes) >= maxCrashKeys {
+			clear(own.crashes)
+		}
 		c = &crashRecord{}
 		own.crashes[s.gate] = c
 	}
-	now := t.clock.Now()
-	window := now.Add(-ms(lb.CrashWindowMs))
 	c.at = slices.DeleteFunc(c.at, func(at time.Time) bool { return !at.After(window) })
 	c.at = append(c.at, now)
 	if len(c.at) >= lb.MaxCrashes {
@@ -711,11 +752,11 @@ func (t *table) reach(w *word, inv lb.Invoke, id, mode string) (*session, string
 // work where rests says so, else is at work. A session ended for room has
 // taken nothing and takes no more (Prima's text,
 // "A program that waits").
-func (t *table) send(ctx context.Context, s *session, lines []byte, rests bool) answer {
+func (t *table) send(ctx context.Context, s *session, lines []byte, rests bool, held *listener.Held) answer {
 	if !t.sending(s, rests) {
 		return refuse("unknown_session")
 	}
-	return t.write(ctx, s, lines)
+	return t.write(ctx, s, lines, held)
 }
 
 // sending is whether s takes lines, after which its program waits or works,
@@ -758,9 +799,9 @@ func (t *table) giveWay(s *session) {
 
 // write writes data to s's stdin within ctx, and answers the session's
 // state then.
-func (t *table) write(ctx context.Context, s *session, data []byte) answer {
+func (t *table) write(ctx context.Context, s *session, data []byte, held *listener.Held) answer {
 	if ended, _ := t.bufs.state(s.out); !ended {
-		_ = s.write(ctx, data)
+		_ = s.write(ctx, data, held)
 	}
 	return t.sessionStatus(s)
 }
@@ -797,7 +838,7 @@ func (t *table) resize(s *session, rows, cols uint64) answer {
 // close ends the lifetime m names, whether its open has come or not and
 // whatever its version's standing, and answers closed once nothing of it
 // is held, or unavailable at lb.CloseWaitMs from its arrival with its
-// place still held. Its record stays over for the boot (lifetime).
+// place still held. It is over from then on, or spent (lifetime).
 func (t *table) close(ctx context.Context, w *word, inv lb.Invoke, m lb.Close) answer {
 	defer fatal("table.close")
 	if !lb.LifetimeOf(m.Lifetime, t.boot) {
@@ -814,16 +855,13 @@ func (t *table) close(ctx context.Context, w *word, inv lb.Invoke, m lb.Close) a
 		t.mu.Unlock()
 		return refuse(code)
 	}
-	lt := t.lifetimes[lk]
-	if lt == nil {
-		lt = &lifetime{}
-		t.lifetimes[lk] = lt
-	}
-	lt.over = true
 	var gone <-chan struct{}
-	if s := lt.s; s != nil && s.stage != stageReleased && s.stage != stageRefused {
-		t.endLocked(s, causeClose, lb.StopGraceMs, &fx)
-		gone = s.released
+	if lt := t.lifetimes[lk]; lt != nil {
+		lt.over = true
+		t.endLocked(lt.s, causeClose, lb.StopGraceMs, &fx)
+		gone = lt.s.released
+	} else {
+		t.spent.add(lk)
 	}
 	t.gateChangedLocked(gk)
 	t.mu.Unlock()
@@ -850,8 +888,9 @@ type keeperReply struct {
 	err   error
 }
 
-// packs answers a packs_hold or a packs_put.
-func (t *table) packs(ctx context.Context, w *word, inv lb.Invoke, m lb.SessionMessage) answer {
+// packs answers a packs_hold or a packs_put. The keeper's answer to it is waited
+// for when its caller has left, and held, its request's room, is held as long.
+func (t *table) packs(ctx context.Context, w *word, inv lb.Invoke, m lb.SessionMessage, held *listener.Held) answer {
 	defer fatal("table.packs")
 	var program, homeID, key, mode, life, digest string
 	put := false
@@ -874,7 +913,10 @@ func (t *table) packs(ctx context.Context, w *word, inv lb.Invoke, m lb.SessionM
 		} else if !lb.LifetimeOf(life, t.boot) {
 			code = "lifetime_over"
 		} else {
-			lt = t.lifetimes[lifeKey{gateKey{own.athanor, own.server, program, homeID, key, mode}, own.v, life}]
+			lk := lifeKey{gateKey{own.athanor, own.server, program, homeID, key, mode}, own.v, life}
+			if lt = t.lifetimes[lk]; t.spent.has(lk) {
+				code = "lifetime_over"
+			}
 		}
 	}
 	var athanor, liveDigest string
@@ -903,10 +945,11 @@ func (t *table) packs(ctx context.Context, w *word, inv lb.Invoke, m lb.SessionM
 		seq, last, data := pm.Seq, pm.Last, base64.StdEncoding.EncodeToString(pm.Part)
 		req.Type, req.Seq, req.Last, req.Data = protocol.TypePacksPut, &seq, &last, &data
 	}
-	done := make(chan keeperReply, 1)
+	done, over := make(chan keeperReply, 1), held.Keep()
 	t.running.Add(1)
 	go func() { // a job on the word's context; its waiter ends with its request
 		defer t.running.Done()
+		defer over()
 		reply, err := t.keeper.Ask(w.ctx, req)
 		done <- keeperReply{reply, err}
 	}()

@@ -53,14 +53,24 @@ type Role struct {
 	Memory Memory `json:"memory"`
 }
 
-// Memory is a role's own holdings: its counted bounds (Unread, none for a
-// role that keeps none, and Answering, the one count its answers draw on)
-// and the runtime's uncounted figures, none for another role (one pinned
-// fetch's transport read, the larger read a fetch takes with its count's
-// room, the most of a fetch's head the HTTP client reads).
+// Memory is a role's own holdings: its counted bounds and the runtime's
+// uncounted figures, none for another role (one pinned fetch's transport read,
+// the larger read a fetch takes with its count's room, the most of a fetch's
+// head the HTTP client reads).
+//
+// Of the bounds, Unread is what the role keeps of its sessions' output, none for
+// a role that keeps none; Answering is the one count its answers draw on; and
+// Bodies is what its homes' requests hold (listener.TakeBody), none for a role
+// whose homes send it none. A share is the most of its bound that one home's
+// hold together, so that a home that takes all it may leaves the others room:
+// AnsweringShare, none for a role whose answers are no home's to hold for long,
+// and BodiesShare.
 type Memory struct {
 	Unread              *uint64 `json:"unread"`
 	Answering           uint64  `json:"answering"`
+	AnsweringShare      *uint64 `json:"answering_share"`
+	Bodies              *uint64 `json:"bodies"`
+	BodiesShare         *uint64 `json:"bodies_share"`
 	FetchReadBytes      *uint64 `json:"fetch_read_bytes"`
 	FetchReadAheadBytes *uint64 `json:"fetch_read_ahead_bytes"`
 	FetchHeadBytes      *uint64 `json:"fetch_head_bytes"`
@@ -114,7 +124,7 @@ var Builds = Role{
 	FirstUID:   30001,
 	LastUID:    30016,
 	Reach:      "routed",
-	Memory:     Memory{Answering: 8388608},
+	Memory:     Memory{Answering: 8388608, Bodies: figure(33554432), BodiesShare: figure(16777216)},
 }
 
 // Backends is the backends role: the only role with kept folders and
@@ -142,7 +152,13 @@ var Backends = Role{
 	KeptGID:      number(10001),
 	GuestRoot:    text("/var/lib/locus/guest"),
 	GuestVolume:  text("guest"),
-	Memory:       Memory{Unread: figure(67108864), Answering: 27262976},
+	Memory: Memory{
+		Unread:         figure(67108864),
+		Answering:      27262976,
+		AnsweringShare: figure(8388608),
+		Bodies:         figure(67108864),
+		BodiesShare:    figure(25165824),
+	},
 }
 
 func text(s string) *string { return &s }

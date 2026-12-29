@@ -16,6 +16,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 	"github.com/cyfr/locus/keeper/internal/wire/locuspool"
+	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 )
 
@@ -46,10 +47,12 @@ type ServiceOptions struct {
 	Cap       int
 	// CargoSeed is the Cargo home a Rust build starts from, "" for none.
 	CargoSeed string
-	// Keeper runs the builds, Count is the role's answering count, and
-	// Nonces the listener's table.
+	// Keeper runs the builds, Count is the role's answering count, Bodies its
+	// count of what the homes' requests say, each home within its share, nil for
+	// the role's own (locusroles.Builds), and Nonces the listener's table.
 	Keeper Keeper
 	Count  *count.Count
+	Bodies *count.Count
 	Nonces Nonces
 	Log    Logger
 	// Now is the listener's clock, which a header's window and a build's
@@ -74,6 +77,9 @@ type Service struct {
 func NewService(o ServiceOptions) *Service {
 	if o.Now == nil {
 		o.Now = time.Now
+	}
+	if o.Bodies == nil {
+		o.Bodies = count.Shared(int64(*locusroles.Builds.Memory.Bodies), int64(*locusroles.Builds.Memory.BodiesShare))
 	}
 	return &Service{o: o, slots: slots{cap: o.Cap}}
 }

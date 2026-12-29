@@ -6,9 +6,11 @@ package backends
 import (
 	"context"
 	"errors"
+	"maps"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
+	"github.com/cyfr/locus/keeper/internal/listener"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 )
@@ -31,7 +33,12 @@ type home struct {
 	measure     *uint64
 	overCap     bool
 	era         uint64
+	sessions    int // how many of the table's are in it
 }
+
+// idle is whether nobody is in h and nothing of it is under way, so that it may
+// be forgotten: the keeper is asked again once it is named.
+func (h *home) idle() bool { return h.sessions == 0 && h.making == nil && !h.change }
 
 // removal is a disk's removal under way: opens of its athanor are refused
 // unavailable until it has answered.
@@ -39,8 +46,9 @@ type removal struct{}
 
 // A kept home's id belongs, this boot, to the athanor that first named it
 // in an open or a home message, until the home is retired, its disk
-// removed, or the keeper refused it to that athanor (its entry forgotten
-// while not made). Every ask of the keeper of a home names its athanor,
+// removed, the keeper refused it to that athanor (its entry forgotten
+// while not made), or it is forgotten idle (maxHomes). Every ask of the keeper of
+// a home names its athanor,
 // and the keeper refuses one whose home another athanor's disk holds;
 // another athanor's message naming a home this boot holds for one is
 // refused here, asking the keeper nothing.
@@ -49,6 +57,9 @@ type removal struct{}
 func (t *table) homeOfLocked(id, athanor string) *home {
 	h := t.homes[id]
 	if h == nil {
+		if len(t.homes) >= maxHomes {
+			maps.DeleteFunc(t.homes, func(_ string, h *home) bool { return h.idle() })
+		}
 		h = &home{id: id, athanor: athanor}
 		t.homes[id] = h
 	}
@@ -98,7 +109,7 @@ func (t *table) endHomeLocked(h *home, c cause, fx *later) []<-chan struct{} {
 
 // ————— the home message —————
 
-func (t *table) homeLocked(m *lb.Home, fx *later) (answer, <-chan answer) {
+func (t *table) homeLocked(m *lb.Home, held *listener.Held, fx *later) (answer, <-chan answer) {
 	h := t.homes[m.HomeID]
 	if h != nil && h.athanor != m.Athanor || t.removals[m.Athanor] != nil || t.preparingLocked(m.Athanor, m.HomeID) ||
 		h != nil && (h.making != nil || h.change) {
@@ -108,7 +119,7 @@ func (t *table) homeLocked(m *lb.Home, fx *later) (answer, <-chan answer) {
 	h.change = true
 	h.era++
 	gone := t.endHomeLocked(h, causeHome, fx)
-	return answer{}, t.job(fx, func(ctx context.Context) answer { return t.changeHome(ctx, h, m, gone) })
+	return answer{}, t.job(fx, held, func(ctx context.Context) answer { return t.changeHome(ctx, h, m, gone) })
 }
 
 // changeHome resets or retires h once every session in it is released,
@@ -181,7 +192,7 @@ func (t *table) listHomes(ctx context.Context) ([]lb.KeptHome, bool) {
 
 // ————— a disk's removal —————
 
-func (t *table) removeDiskLocked(m *lb.RemoveDisk, fx *later) (answer, <-chan answer) {
+func (t *table) removeDiskLocked(m *lb.RemoveDisk, held *listener.Held, fx *later) (answer, <-chan answer) {
 	athanor := m.Athanor
 	if t.removals[athanor] != nil || t.preparingLocked(athanor, "") {
 		return refuse("conflict"), nil
@@ -212,7 +223,7 @@ func (t *table) removeDiskLocked(m *lb.RemoveDisk, fx *later) (answer, <-chan an
 			h.era++
 		}
 	}
-	return answer{}, t.job(fx, func(context.Context) answer {
+	return answer{}, t.job(fx, held, func(context.Context) answer {
 		defer cancel()
 		defer bound.Stop()
 		return t.removeDisk(ctx, athanor, gone)

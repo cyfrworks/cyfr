@@ -263,21 +263,22 @@ func TestOnlyALifetimesIDIsKeptOfSessionsOpenedAndReleased(t *testing.T) {
 		map[string]map[string]string{"fetch": {"API_TOKEN": canary}})
 	tab := r.table(t)
 	tab.mu.Lock()
-	lifetimes, owners, live := len(tab.lifetimes), len(tab.owners), len(tab.live)
-	for _, lt := range tab.lifetimes {
-		if lt.s != nil || !lt.over {
-			t.Errorf("a lifetime's record holds its session (over %v)", lt.over)
-			break
-		}
+	lifetimes, spent, owners, live := len(tab.lifetimes), len(tab.spent.of), len(tab.owners), len(tab.live)
+	var weight int64
+	for _, own := range tab.owners {
+		weight += own.weigh()
+	}
+	if tab.kept != weight {
+		t.Errorf("the definitions of %d owners are held as %d bytes, not %d", owners, tab.kept, weight)
 	}
 	tab.mu.Unlock()
 	b := r.svc.bufs
 	b.mu.Lock()
 	outs, total := len(b.outs), b.total
 	b.mu.Unlock()
-	if lifetimes != versions || owners != 1 || live != 0 || outs != 0 || total != 0 {
-		t.Fatalf("after %d versions each of one session: %d lifetimes, %d owners, %d live, %d outputs holding %d bytes",
-			versions, lifetimes, owners, live, outs, total)
+	if lifetimes != 0 || spent != versions || owners != 1 || live != 0 || outs != 0 || total != 0 {
+		t.Fatalf("after %d versions each of one session: %d lifetimes, %d spent, %d owners, %d live, %d outputs holding %d bytes",
+			versions, lifetimes, spent, owners, live, outs, total)
 	}
 	spawns := r.keeper.saw()["spawns"]
 	if a := r.openOf(t, r.c.Owner("ath_a", "mcp_a", 1), 1, nil); a.Code() != "stale_epoch" || r.keeper.saw()["spawns"] != spawns {
@@ -518,10 +519,9 @@ func TestARetiredOwnerLeavesNothingOnceItsSessionsAreReleased(t *testing.T) {
 		t.Errorf("the unread count still holds %d outputs, %d bytes", outs, total)
 	}
 	tab.mu.Lock()
-	for _, lt := range tab.lifetimes {
-		if lt.s != nil || !lt.over {
-			t.Errorf("a lifetime of the retired owner holds its session (over %v)", lt.over)
-		}
+	if len(tab.lifetimes) != 0 || len(tab.spent.of) != 2 || tab.kept != 0 {
+		t.Errorf("of a retired owner of two lifetimes %d are held with their sessions, %d as spent, and %d bytes of its definition",
+			len(tab.lifetimes), len(tab.spent.of), tab.kept)
 	}
 	tab.mu.Unlock()
 	for i := 0; i < 10 && (gone.Value() != nil || out.Value() != nil); i++ {
@@ -568,7 +568,7 @@ func TestAPacksRequestWhoseCallerLeftStopsWaiting(t *testing.T) {
 	go func() {
 		defer close(done)
 		tab.packs(ctx, tab.goesBy(), lb.Invoke{Owner: o}, &lb.PacksHold{Program: "fetch", Mode: "run", Key: "k",
-			Lifetime: r.c.Lifetime(1), Digest: "sha256:" + strings.Repeat("a", 64)})
+			Lifetime: r.c.Lifetime(1), Digest: "sha256:" + strings.Repeat("a", 64)}, nil)
 	}()
 	<-k.entered
 	cancel()

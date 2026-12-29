@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -588,6 +589,36 @@ func TestANonceIsFreshOnceForTwoHeaderWindows(t *testing.T) {
 		if got := n.Fresh(c.home, c.nonce, c.now); got != c.fresh {
 			t.Errorf("case %d: %s's %s at %d is fresh %t", i, c.home, c.nonce, c.now-at, got)
 		}
+	}
+}
+
+// A home that has as many nonces as one may is told of no other that it is fresh
+// until its oldest are let go of, and another home's are taken meanwhile.
+func TestTheNoncesOfAHomeAreBoundedForThatHomeAlone(t *testing.T) {
+	const window, at = 30_000, int64(1_789_305_250_000)
+	n := NewNonces(window)
+	for i := range maxHomeNonces {
+		if !n.Fresh("h", fmt.Sprint("n_", i), at+int64(i/2)) {
+			t.Fatalf("nonce %d is not fresh", i)
+		}
+	}
+	if n.Fresh("h", "one_more", at+2*window) {
+		t.Error("a home at its bound was told that one more nonce is fresh")
+	}
+	if !n.Fresh("i", "n_0", at+2*window) || n.Fresh("i", "n_0", at+2*window) {
+		t.Error("another home's nonce is not taken once while the first is at its bound")
+	}
+	if n.Fresh("h", "n_9", at+2*window) {
+		t.Error("a nonce of the home at its bound is fresh again")
+	}
+	// The first two are past their windows: the home has room for as many.
+	for i, fresh := range []bool{true, true, false} {
+		if got := n.Fresh("h", fmt.Sprint("more_", i), at+2*window+1); got != fresh {
+			t.Errorf("nonce %d past the bound, once two were let go of, is fresh %t", i, got)
+		}
+	}
+	if !n.Fresh("j", "n", at+10*window) || len(n.until) != 1 || len(n.held) != 1 || len(n.seen) != 1 {
+		t.Errorf("long after, %d nonces of %d homes are held", len(n.until), len(n.held))
 	}
 }
 

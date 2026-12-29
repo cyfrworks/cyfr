@@ -130,6 +130,132 @@ func TestAnAskThatLeavesRoomIsGrantedOnlyWhileThatMuchStaysFree(t *testing.T) {
 	}
 }
 
+// waiting is an ask that waits on a goroutine of its own, in the queue once this
+// answers: its grant comes on the channel.
+func waiting(t *testing.T, c *Count, home string, bytes int64) <-chan *Grant {
+	t.Helper()
+	c.mu.Lock()
+	before := len(c.queue)
+	c.mu.Unlock()
+	grants := make(chan *Grant, 1)
+	go func() { g, _ := c.AskOf(context.Background(), home, bytes); grants <- g }()
+	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.queue) == before+1 })
+	return grants
+}
+
+func notYet(t *testing.T, what string, grants <-chan *Grant) {
+	t.Helper()
+	select {
+	case <-grants:
+		t.Fatalf("%s was granted", what)
+	default:
+	}
+}
+
+// One home's grants together never pass its share. An ask of its that waits for
+// that alone holds up the asks of its own behind it, in their order, and no
+// other home's, whatever came first; and an ask past a share is refused at once.
+func TestAHomeAtItsShareHoldsUpNobodyElse(t *testing.T) {
+	c := Shared(100, 40)
+	if c.Share() != 40 {
+		t.Fatalf("a home's share is %d", c.Share())
+	}
+	if _, ok := c.AskOf(context.Background(), "a", 41); ok {
+		t.Fatal("an ask past its home's share was granted")
+	}
+	first, ok := c.AskOf(context.Background(), "a", 30)
+	if !ok {
+		t.Fatal("an ask within its home's share was not granted")
+	}
+	large, small := waiting(t, c, "a", 20), waiting(t, c, "a", 5)
+	ctx, cancel := context.WithTimeout(context.Background(), bounded)
+	defer cancel()
+	other, ok := c.AskOf(ctx, "b", 40)
+	if !ok || c.Held() != 70 {
+		t.Fatalf("another home's ask beside a home at its share: %v, holding %d", ok, c.Held())
+	}
+	nobodys, ok := c.Ask(ctx, 30)
+	if !ok || c.Held() != 100 {
+		t.Fatalf("an ask of no home's beside a home at its share: %v, holding %d", ok, c.Held())
+	}
+	notYet(t, "an ask past its home's share", large)
+	notYet(t, "an ask behind one of its own home's", small)
+	first.Return()
+	granted(t, large).Return()
+	granted(t, small).Return()
+	other.Return()
+	nobodys.Return()
+	if c.Held() != 0 || len(c.homes) != 0 {
+		t.Fatalf("every grant given back leaves %d, of %v", c.Held(), c.homes)
+	}
+}
+
+// Once its home has room of its share an ask waits for the count's room in the
+// order it came, and holds up whoever came after it, whose ever they are.
+func TestAnAskThatWaitsForTheCountsRoomKeepsItsTurnWhoeverIsBehind(t *testing.T) {
+	c := Shared(100, 60)
+	held, _ := c.AskOf(context.Background(), "a", 60)
+	other, _ := c.AskOf(context.Background(), "b", 40)
+	of, behind := waiting(t, c, "a", 50), waiting(t, c, "b", 20)
+	other.Return() // "a" is at its share: what is behind its ask goes ahead
+	small := granted(t, behind)
+	rest, _ := c.AskOf(context.Background(), "b", 20)
+	held.Return() // "a" has its share, and 60 are free of the 100
+	its := granted(t, of)
+	after, last := waiting(t, c, "c", 20), waiting(t, c, "b", 5)
+	small.Return() // 30 are free
+	granted(t, after).Return()
+	granted(t, last).Return()
+	its.Return()
+	rest.Return()
+	if c.Held() != 0 {
+		t.Fatalf("every grant given back leaves %d", c.Held())
+	}
+
+	// The head waits for the count's own room, so a small one behind it does too.
+	all, _ := c.Ask(context.Background(), 90)
+	head, tail := waiting(t, c, "a", 30), waiting(t, c, "b", 5)
+	notYet(t, "an ask behind one that waits for the count's room", tail)
+	all.Return()
+	granted(t, head).Return()
+	granted(t, tail).Return()
+}
+
+// A home's grant given back twice gives its share back once, and an ask whose
+// context ends as it waits for its share takes nothing of it and leaves its turn
+// to the next.
+func TestAHomesShareIsGivenBackOnce(t *testing.T) {
+	c := Shared(100, 40)
+	first, _ := c.AskOf(context.Background(), "a", 30)
+	second, _ := c.AskOf(context.Background(), "a", 10)
+	first.Return()
+	first.Return()
+	if g, ok := c.AskOf(ended(), "a", 31); ok || g != nil || c.Held() != 10 {
+		t.Fatalf("a grant given back twice gave its home's share back twice: holding %d", c.Held())
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	left := make(chan bool, 1)
+	go func() { _, ok := c.AskOf(ctx, "a", 35); left <- ok }()
+	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.queue) == 1 })
+	next := waiting(t, c, "a", 30)
+	cancel()
+	if <-left {
+		t.Fatal("an ask past its home's share was granted")
+	}
+	granted(t, next).Return()
+	second.Return()
+	if c.Held() != 0 || len(c.homes) != 0 {
+		t.Fatalf("every grant given back leaves %d, of %v", c.Held(), c.homes)
+	}
+}
+
+// ended is a context that is over.
+func ended() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
+}
+
 // granted is the grant an ask waiting on its own goroutine hands back,
 // bounded for a loaded host.
 func granted(t *testing.T, grants <-chan *Grant) *Grant {

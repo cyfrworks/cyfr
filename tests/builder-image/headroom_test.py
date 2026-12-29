@@ -52,6 +52,15 @@ class CgroupFiles(unittest.TestCase):
             headroom.events(Exec(0, "oom 0\n"), "memory.events")
 
 
+class Allowance(unittest.TestCase):
+    def test_it_is_twice_what_the_role_holds_a_count_freed_and_the_queues(self):
+        own, shared = headroom.ROLE["memory"], headroom.RELEASE["memory"]
+        request = headroom.WIRE["bounds"]["max_request_bytes"]
+        self.assertLess(request, own["bodies_share"])
+        self.assertEqual(headroom.allowance(), 3 * own["answering"] + 2 * (request + shared["keeper_read_bytes"])
+                         + shared["relay_queue_bytes"] + shared["socket_queue_bytes"] + headroom.BUILDS_SLACK)
+
+
 class Concurrency(unittest.TestCase):
     """The builds the role runs at once: the setting given, else its default in the settings vector, which the role reads."""
 

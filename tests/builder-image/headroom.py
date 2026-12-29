@@ -18,8 +18,9 @@ build's output is asked of its count, whose bound is the role table's
 `answering`, as stack.py reads it. So the largest result the wire allows
 (locus_builds.json's `max_output_bytes`) raises the service's memory by no
 more than its allowance, `allowance()`, made of the figures the Go role has:
-what its count lets it hold and the one keeper frame it reads at a time, which
-Go's collector may let grow to GO_HEAP_GROWTH times before it collects, a
+what its count lets it hold, what the build's request says, no more than its
+bound for all of them, and the one keeper frame it reads at a time, which Go's
+collector may let grow to GO_HEAP_GROWTH times before it collects, a
 count's worth of freed heap not yet given back, the kernel's queues of the
 build's relay and of the answer's connection, and BUILDS_SLACK, measured.
 This measures it, in one container, the kernel's own high-water marks read
@@ -69,6 +70,8 @@ CLOSE = 0.85
 # The builds role's own memory and the figures every role shares, by the role
 # table.
 MEMORY, SHARED = ROLE["memory"], RELEASE["memory"]
+# The most the role holds of what one build's request says.
+ASKED = min(MEMORY["bodies"], WIRE["bounds"]["max_request_bytes"])
 # The role sets no GOGC and no memory limit, so under Go's default its heap
 # may grow to twice what is live before a collection.
 GO_HEAP_GROWTH = 2
@@ -111,6 +114,7 @@ def allowance():
     """What one largest result may raise the service's group by over idle.
 
     What the role holds at once is what its count lets it hold, its bound,
+    what the one build's request says, which it has until the build is over,
     and the one keeper frame it reads at a time. Its heap may grow to
     GO_HEAP_GROWTH times that before a collection, and once the lines are
     taken a count's worth of freed heap stays resident until Go's scavenger
@@ -123,7 +127,7 @@ def allowance():
     whatever its heap does; a memory limit or a lower GOGC set in the role
     needs this case measured again.
     """
-    held = MEMORY["answering"] + SHARED["keeper_read_bytes"]
+    held = MEMORY["answering"] + ASKED + SHARED["keeper_read_bytes"]
     return (GO_HEAP_GROWTH * held + MEMORY["answering"] + SHARED["relay_queue_bytes"]
             + SHARED["socket_queue_bytes"] + BUILDS_SLACK)
 
@@ -239,7 +243,7 @@ def main(image, settings):
         allowed = allowance()
         print(f"one largest result: the service leaf's peak {mib(single)}, {mib(single - idle)} over idle "
               f"({single - idle} bytes) of the {allowed} allowed: {GO_HEAP_GROWTH} x ({MEMORY['answering']} "
-              f"answering + {SHARED['keeper_read_bytes']} keeper frame) + {MEMORY['answering']} freed + "
+              f"answering + {ASKED} asked + {SHARED['keeper_read_bytes']} keeper frame) + {MEMORY['answering']} freed + "
               f"{SHARED['relay_queue_bytes']} relay queue + {SHARED['socket_queue_bytes']} send queue + "
               f"{BUILDS_SLACK} slack")
         expect(single - idle <= allowed,

@@ -206,9 +206,18 @@ func (b *Buffer) push(data []byte) {
 func charge(data []byte) uint64 { return uint64(len(data)) + LineChargeBytes }
 
 func (b *Buffer) dropOldest() {
-	b.bytes -= charge(b.entries[0].Data)
-	b.entries = b.entries[1:]
+	b.letGo()
 	b.dropped++
+}
+
+// letGo lets go of the oldest entry, and of the list itself with the last: what
+// the list still held of either would be held uncharged.
+func (b *Buffer) letGo() {
+	b.bytes -= charge(b.entries[0].Data)
+	b.entries[0] = Entry{}
+	if b.entries = b.entries[1:]; len(b.entries) == 0 {
+		b.entries = nil
+	}
 }
 
 // costOf is what an entry costs an answer: a line its text as JSON writes
@@ -239,8 +248,7 @@ func (b *Buffer) costOf(data []byte) uint64 {
 // same after, it answers the same entries.
 func (b *Buffer) Take(after, bound uint64) (taken []Entry, cost, dropped uint64) {
 	for len(b.entries) > 0 && b.entries[0].Seq <= after {
-		b.bytes -= charge(b.entries[0].Data)
-		b.entries = b.entries[1:]
+		b.letGo()
 	}
 	first := b.nextSeq
 	if len(b.entries) > 0 {
@@ -278,6 +286,10 @@ func (b *Buffer) Dropped() uint64 { return b.dropped }
 // Held is what the buffer holds of the role's unread count: its entries'
 // charges and the stderr it keeps.
 func (b *Buffer) Held() uint64 { return b.bytes + uint64(len(b.stderr)) }
+
+// KeepStderr lets go of every entry, none of which is read any more, and keeps
+// the stderr, which a status still shows.
+func (b *Buffer) KeepStderr() { b.entries, b.bytes = nil, 0 }
 
 // DropTo drops the oldest entries, counted as the bounds count them, until
 // the buffer holds at most bytes, and with none left drops the stderr kept

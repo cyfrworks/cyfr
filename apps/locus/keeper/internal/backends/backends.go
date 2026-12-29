@@ -10,13 +10,16 @@
 //
 // It serves every home the keeper knows, each in a part of its own (parts.go):
 // what one home says, holds or ends is nothing to another, and what a home has
-// here lasts no longer than the keeper knows it by the key it said so under. A
+// here lasts no longer than the keeper knows it by the key it said so under. What
+// one home may take of what all share, and what it may hold of its own, are
+// bounded (bounds.go). A
 // part knows its home's athanors by what the home calls them, and asks the
 // keeper of no other's (ofHome).
 //
 // What owns what:
 //   - the service (service.go) answers every request in the listener's
-//     order, holding the homes' doors, the boot, the answering count;
+//     order, holding the homes' doors, the boot, the answering count and the
+//     count of what requests hold;
 //   - a home's part (parts.go) holds its keys, its nonces and its table for as
 //     long as its key is the same;
 //   - the table (table.go, opens.go, homes.go) holds the state of every owner
@@ -67,9 +70,11 @@ type Options struct {
 	Keeper Keeper
 	// Clock is the role's time; nil is the machine's.
 	Clock Clock
-	// Count is the role's answering count; Unread the bound of its unread
-	// output (locusroles.Backends).
+	// Count is the role's answering count, Bodies its count of what the homes'
+	// requests hold, each home within its share of each, and Unread the bound of
+	// its unread output (locusroles.Backends, which nil Bodies stands for).
 	Count  *count.Count
+	Bodies *count.Count
 	Unread uint64
 	// Log is the role's log.
 	Log Logger

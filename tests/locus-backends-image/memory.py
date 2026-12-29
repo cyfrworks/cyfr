@@ -89,12 +89,16 @@ HOG, SIBLING = owner_of("hog"), owner_of("sibling")
 
 MIB = 1024 * 1024
 # The backends role's own memory and the figures every role shares, by the
-# role table: what the service keeps unread over every session and
-# answers at once, and what each spawn holds beside them; and the most one
-# session keeps unread, by the wire's bounds.
+# role table: what the service keeps unread over every session, answers at
+# once and holds of what it is asked, and what each spawn holds beside them; and
+# the most one session keeps unread, by the wire's bounds.
 MEMORY, SHARED = ROLE["memory"], RELEASE["memory"]
 UNREAD_BOUND = MEMORY["unread"]
 ANSWERING_BOUND = MEMORY["answering"]
+BODIES_BOUND = MEMORY["bodies"]
+# How many ask the service at once here: the case itself, and the one that asks
+# after its health and its owners throughout (`Answering`).
+ASKING = 2
 SESSION_UNREAD = BOUNDS["max_buffer_bytes"]
 # The role sets no GOGC and no memory limit, so under Go's default its heap
 # may grow to twice what is live before a collection.
@@ -131,10 +135,13 @@ def held(spawns):
     """What the role's counts let it hold with `spawns` sessions open.
 
     The unread count, no more than each session's own bound together; the
-    answering count; and the one keeper frame each session's spawn is read
-    by at a time, its next handed only once the session took it.
+    answering count; the count of what its requests say, no more than
+    those who ask at once here say together, none of it more than a control
+    message; and the one keeper frame each session's spawn is read by at a
+    time, its next handed only once the session took it.
     """
-    return min(UNREAD_BOUND, spawns * SESSION_UNREAD) + ANSWERING_BOUND + spawns * SHARED["keeper_read_bytes"]
+    return (min(UNREAD_BOUND, spawns * SESSION_UNREAD) + ANSWERING_BOUND
+            + min(BODIES_BOUND, ASKING * BOUNDS["max_control_bytes"]) + spawns * SHARED["keeper_read_bytes"])
 
 
 def allowance(spawns):
@@ -420,7 +427,7 @@ def bounds_the_service(stack):
           f"{after_flood['current'] // MIB} MiB, its peak {after_flood['peak'] // MIB} MiB "
           f"({(after_flood['peak'] - idle['peak']) // MIB} MiB past idle, {after_flood['peak'] - idle['peak']} bytes, "
           f"of the {allowed} allowed: {GO_HEAP_GROWTH + 1} x {held(len(floods) + 1)} held (the unread and answering "
-          f"counts and {len(floods) + 1} keeper frames) + {len(floods) + 1} x {SHARED['relay_queue_bytes']} relay "
+          f"counts, what it is asked and {len(floods) + 1} keeper frames) + {len(floods) + 1} x {SHARED['relay_queue_bytes']} relay "
           f"queues + {BACKENDS_SLACK} measured); keeper events {after_flood['events']}, "
           f"container events {container}; {answering.asked} health asks, {rounds + 1} rounds read as they came")
 

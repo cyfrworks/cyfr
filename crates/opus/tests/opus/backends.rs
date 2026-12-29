@@ -286,6 +286,36 @@ async fn a_reader_waits_for_what_is_written() {
     assert_eq!(reading.unwrap().entries[0].of, "at last");
 }
 
+/// A process may end with more unread than one answer has, where what it wrote is
+/// longer as an answer writes it. Its end is told with the last of it, so that
+/// whoever stops there has all it wrote.
+#[tokio::test]
+async fn a_process_is_over_once_all_it_wrote_is_read() {
+    const LINES: usize = 14;
+    let home = Beside::new().await;
+    let (client, of) = (home.client(), home.owner(1));
+    home.syncs(&of, vec![program(Folder::Scratch)]).await;
+    let session = home.opens(&of, 1).await;
+    let long = "\"".repeat(500_000);
+    let mut does = vec![Does::line(&long); LINES];
+    does.push(Does::Exits(0));
+    home.backends.has(&session, does);
+    let (mut after, mut read, mut answers) = (0, 0, 0);
+    loop {
+        let reading = client.recv(&of, &session, after, 0).await.unwrap();
+        (after, read, answers) = (
+            reading.past(after),
+            read + reading.entries.len(),
+            answers + 1,
+        );
+        if reading.ended.is_some() {
+            break;
+        }
+        assert!(!reading.entries.is_empty(), "it has more, and gives none");
+    }
+    assert_eq!((read, answers), (LINES, 2));
+}
+
 #[tokio::test]
 async fn what_an_older_version_says_is_refused_by_name() {
     let home = Beside::new().await;

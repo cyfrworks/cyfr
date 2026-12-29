@@ -7,6 +7,9 @@ about whether a home is there: the listing and the probe fail the
 observation. Docker's refusal that the container is not running, or is
 restarting, is the one exception to the listing, and it is read from the call.
 
+A stalled client sends its signed messages whole but for the last's body, and
+reads nothing.
+
 The session client signs every session message as the wire's vectors do,
 writes an absent optional member as absent, and its MCP client, against a
 service stood in for here, initializes once, opens the session again and
@@ -22,6 +25,7 @@ import json
 import os
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -505,6 +509,46 @@ class Places(unittest.TestCase):
                              (f"{root}/{person}", f"{root}/{person}/programs/mcp_row", f"{root}/.disks/{person}.json"))
         self.assertEqual(stack.disk_of(OWNER), stack.disk_of(OWNER, stack.served[0]))
         self.assertEqual(harness.home_of(OWNER, "mcp_row"), f"{harness.KEPT_ROOT}/{person}/programs/mcp_row")
+
+
+class Stalled(unittest.TestCase):
+    """A client that reads nothing: what it sends, and how little it lets the service send it."""
+
+    def setUp(self):
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(self.listener.close)
+        self.url = f"http://127.0.0.1:{self.listener.getsockname()[1]}/locus/v1/backends/session"
+
+    def test_it_sends_each_request_whole_and_the_last_as_far_as_it_is_told(self):
+        first = harness.Request(self.url, {"content-type": "application/json", harness.AUTH_HEADER: "v1 one"}, b'{"a":1}')
+        last = harness.Request(self.url, {harness.AUTH_HEADER: "v1 two"}, b"x" * 5000)
+        with harness.stalled([first, last], sent=10):
+            service, _ = self.listener.accept()
+            with service:
+                service.settimeout(10)
+                heard = b""
+                while not heard.endswith(b"\r\n\r\n" + b"x" * 10):
+                    came = service.recv(65_536)
+                    self.assertTrue(came, heard)
+                    heard += came
+                self.assertEqual(heard.split(b"\r\n"), [
+                    b"POST /locus/v1/backends/session HTTP/1.1", b"host: 127.0.0.1", b"content-type: application/json",
+                    harness.AUTH_HEADER.encode() + b": v1 one", b"content-length: 7", b"",
+                    b'{"a":1}POST /locus/v1/backends/session HTTP/1.1', b"host: 127.0.0.1",
+                    harness.AUTH_HEADER.encode() + b": v1 two", b"content-length: 5000", b"", b"x" * 10])
+
+    def test_it_takes_little_of_what_it_is_sent(self):
+        with harness.stalled([harness.Request(self.url, {}, b"{}")]) as sock:
+            service, _ = self.listener.accept()
+            with service:
+                service.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65_536)
+                service.settimeout(0.3)
+                sent = 0
+                with self.assertRaises(TimeoutError):
+                    while sent < 8 << 20:
+                        sent += service.send(b"y" * 65_536)
+                self.assertLess(sent, 1 << 20)
+            self.assertGreater(sock.fileno(), 0)
 
 
 class Sessions(unittest.TestCase):

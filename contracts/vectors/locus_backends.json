@@ -10120,13 +10120,13 @@
           "advance_ms": 1000
         },
         {
-          "answer": "{\"dropped\":0,\"exit_code\":0,\"lines\":[],\"running\":false,\"version\":10}",
+          "answer": "{\"dropped\":0,\"lines\":[],\"running\":true,\"version\":10}",
           "answer_of": "w1",
           "closes": false,
           "status": 200
         }
       ],
-      "why": "a recv given no room to answer by the end of its wait answers no lines and the session as it stands then: a process that ended while it waited is answered ended, with its exit_code"
+      "why": "a recv given no room to answer by the end of its wait answers no lines and the session as its reader has it then: one whose process ended with lines its reader was not given runs on, its end told with the last of them, since a reader told of the end reads no more"
     },
     {
       "given": {

@@ -13,8 +13,10 @@ import (
 // nonces are the nonces the session messages and closes of each owner
 // version of one home carried (Prima's text, "Nonces"): one seen at that
 // version within its window is replay, and a version holding lb.MaxNonces
-// live nonces refuses another nonce_cache_full. A version's nonces outlive
-// its owner, since a close asks nothing of its owner's standing.
+// live nonces refuses another nonce_cache_full, as does a home holding
+// maxHomeNonces over all its versions, which it may name as many of as it likes.
+// A version's nonces outlive its owner, since a close asks nothing of its
+// owner's standing.
 //
 // One instant judges a request: the one it came at or, where one that came
 // later was judged before it, that one's. At it admit, under the nonces'
@@ -33,9 +35,9 @@ import (
 // lb.NonceWindowMs (at that last millisecond it is still replay), and a
 // header verifies only while its ts is within lb.WindowMs of the clock, so
 // every nonce is let go at most two windows after it was claimed, and at
-// most lb.MaxNonces of one version are live at once. The set is bounded
-// by time: every admission lets go of each nonce past its end, oldest end
-// first, whatever its version.
+// most maxHomeNonces are live at once, lb.MaxNonces of one version. Every
+// admission lets go of each nonce past its end first, oldest end first, whatever
+// its version.
 type nonces struct {
 	mu   sync.Mutex
 	live map[lb.Owner]map[string]*nonceRec // each version's live nonces
@@ -88,7 +90,7 @@ func (n *nonces) admit(now int64, judge func(now int64) (lb.Invoke, string)) (lb
 	if _, seen := held[inv.Nonce]; seen {
 		return inv, nil, "replay"
 	}
-	if len(held) >= lb.MaxNonces {
+	if len(held) >= lb.MaxNonces || n.n >= maxHomeNonces {
 		return inv, nil, "nonce_cache_full"
 	}
 	if held == nil {

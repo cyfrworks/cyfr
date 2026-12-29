@@ -56,6 +56,15 @@ func TestEachGoRoleIsTheTablesRow(t *testing.T) {
 	if Backends.Memory.Unread == nil || Backends.KeptRoot == nil || Backends.GuestRoot == nil {
 		t.Errorf("the backends role keeps an unread bound, kept folders and machines: %+v", Backends)
 	}
+	for _, role := range []Role{Builds, Backends} {
+		m := role.Memory
+		if m.Bodies == nil || m.BodiesShare == nil || 2**m.BodiesShare > *m.Bodies || m.AnsweringShare != nil && 2**m.AnsweringShare > m.Answering {
+			t.Errorf("one home may hold more than half of what %s has for every home: %+v", role.Name, m)
+		}
+	}
+	if Backends.Memory.AnsweringShare == nil || Runtime.Memory.AnsweringShare != nil || Runtime.Memory.Bodies != nil || Runtime.Memory.BodiesShare != nil {
+		t.Error("the backends role bounds a home's answers, and the runtime's homes send it no requests")
+	}
 	if Builds.Memory.FetchReadBytes != nil || Backends.Memory.FetchReadBytes != nil || Runtime.Memory.FetchReadBytes == nil {
 		t.Error("only the runtime has the fetch's figures")
 	}

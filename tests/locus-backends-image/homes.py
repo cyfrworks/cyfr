@@ -19,6 +19,11 @@ home of the same id.
   a home that names the other's session is answered as one that never was.
 - A home is told of its own alone: `homes` lists the kept homes of its people,
   and the pool report counts what its people's programs use.
+- A home that asks for large answers and reads none of them, and one that
+  begins large messages and never sends them, has its own share of what the
+  service holds and no more: the other home's `recv`, `send` and `status` are
+  answered meanwhile, and what the first held is given back once its time has
+  passed, its connections open all the while.
 - One home's `reconcile` that keeps nothing ends its own sessions, and the
   other's goes on, the same process.
 - One home's file removed, its sessions are over within 5 seconds with every
@@ -40,14 +45,15 @@ import json
 import os
 import secrets
 import sys
+import threading
 import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
-    KEPT_FIRST, KEPT_LAST, KEPT_ROOT, STATUSES, VERSION, Stack, eventually, expect, home_of, owner_of, probe,
-    require_docker,
+    BOUNDS, KEPT_FIRST, KEPT_LAST, KEPT_ROOT, ROLE, STATUSES, VERSION, Stack, eventually, expect, home_of, owner_of, probe,
+    require_docker, stalled,
 )
 import imagesuite  # noqa: E402
 from kept_home import sh, whoami  # noqa: E402
@@ -62,6 +68,15 @@ GIVEN = {word: secrets.token_hex(16) for word in ("one", "other")}
 HELD = 96 * MIB
 # How soon nothing of a home whose file is gone is left.
 GONE_WITHIN_S = 5
+# A person of each home's whose program pours out what one answer may carry of a
+# home's share of them, and one whose program says a line; neither reads.
+POURS = owner_of("pours")
+POURED_LINES, POURED_TEXT = 7000, 991
+POURING = f"yes \"$(printf '%0{POURED_TEXT}d' 0)\" | head -n {POURED_LINES}; exec sleep 3600"
+SAYING = "echo hello; exec sleep 3600"
+# How long the service gives an answer to be taken and a body to come (its listener's own figures), and how soon what
+# the other home asks meanwhile is answered.
+OWN_TIME_S, MEANWHILE_S = 15, 5
 # A program that writes as it goes, in a process of its own that outlives the command that starts it.
 TICKING = "setsid sh -c 'while echo . >> \"$HOME/ticks\"; do sleep 0.2; done' > /dev/null 2>&1 &"
 
@@ -150,6 +165,84 @@ def told_of_its_own(stack, one, other, mine, theirs):
            [peaks(one), peaks(other)])
 
 
+def takes_its_share_alone(mine, theirs):
+    """The one home reads none of its answers, then sends none of its messages, and the other is served as ever."""
+    sessions = []
+    for c, program in ((mine, POURING), (theirs, SAYING)):
+        status, answer, _ = c.sync(POURS, [{"name": "says", "command": program, "env": {}}], lease_ms=60_000)
+        expect(status == 200, "each home has a program that writes", answer)
+        status, answer = c.open(POURS, "says")
+        expect(status == 200, "and it runs", answer)
+        sessions.append(answer["session"])
+    poured, said = sessions
+
+    def poured_out():
+        status, answer = mine.recv(POURS, poured, 0, 0)
+        return status == 200 and bool(answer["lines"]) and answer["lines"][-1]["seq"] == POURED_LINES
+
+    eventually(poured_out, "the first home's program to have written all it does", timeout_s=30)
+    eventually(lambda: theirs.recv(POURS, said, 0, 0)[1]["lines"], "the other's to have written its line")
+    # Each on a connection of its own, enough to take all the service has for every home's answers, were they let.
+    count = ROLE["memory"]["answering"] // (POURED_LINES * POURED_TEXT) + 2
+    expect(ROLE["memory"]["answering_share"] < 2 * POURED_LINES * POURED_TEXT, "two answers of it are more than a home's share")
+
+    def goes_on(while_it):
+        began = time.monotonic()
+        status, answer = theirs.recv(POURS, said, 0, 0)
+        expect(status == 200 and [line["text"] for line in answer["lines"]] == ["hello"], f"the other home's recv is answered while {while_it}",
+               [status, answer])
+        status, answer = theirs.send(POURS, said, ["{}"])
+        expect((status, answer["status"]) == (200, "running"), f"its send is taken while {while_it}", [status, answer])
+        expect(theirs.report(POURS)["state"] == "running", f"and its status is answered while {while_it}")
+        took = time.monotonic() - began
+        expect(took < MEANWHILE_S, f"all three in {took:.1f} s, within {MEANWHILE_S} s", took)
+
+    def again():
+        renewed(mine, theirs)
+        renewed(mine, theirs, owner=POURS)
+
+    # On each connection so many answers one after another that no buffer between takes them all.
+    asks = {"type": "recv", "session": poured, "after": 0, "max_wait_ms": BOUNDS["max_recv_wait_ms"]}
+    readers = [stalled([mine.sign_session(POURS, asks) for _ in range(8)]) for _ in range(count)]
+    try:
+        eventually(lambda: mine.recv(POURS, poured, 0, 0)[1]["lines"] == [],
+                   "the first home's share to be taken by the answers it does not read", timeout_s=OWN_TIME_S)
+        for _ in range(3):
+            goes_on("the first reads none of its answers")
+        again()
+        # One stays, which is not waited for longer than an answer has.
+        for reader in readers[1:]:
+            reader.close()
+        eventually(poured_out, "what an answer nobody reads held to be given back once its time has passed",
+                   timeout_s=2 * OWN_TIME_S + MEANWHILE_S)
+    finally:
+        for reader in readers:
+            reader.close()
+
+    again()
+    large = {"type": "send", "session": poured, "lines": ["x" * BOUNDS["max_line_bytes"]] * 15}
+    senders = [stalled([mine.sign_session(POURS, large)], sent=1000) for _ in range(3)]
+    try:
+        began = time.monotonic()
+        # It has the turn after them, in its own home's order, and is answered once their time has passed.
+        waits = threading.Thread(target=lambda: mine.recv(POURS, poured, 0, 0))
+        waits.start()
+        time.sleep(1)
+        for _ in range(3):
+            goes_on("the first sends none of its messages")
+        expect(waits.is_alive(), "the first home's own next message waits for what they hold")
+        waits.join(OWN_TIME_S + 10)
+        expect(not waits.is_alive(), f"and is answered {time.monotonic() - began:.1f} s later, once their time has passed")
+        eventually(poured_out, "the first home to be served as before", timeout_s=OWN_TIME_S)
+    finally:
+        for sender in senders:
+            sender.close()
+    again()
+    for c in (mine, theirs):
+        status, answer, _ = c.release([{"athanor": POURS["athanor"], "server": POURS["server"], "e": POURS["e"]}])
+        expect(status == 200 and len(answer["released"]) == 1, "each home lets go of its program", answer)
+
+
 def reconciled_alone(stack, mine, theirs, a, b):
     """The one home keeps nothing, and the other's session is the one it was."""
     status, answer, _ = mine.reconcile([])
@@ -225,6 +318,8 @@ def main():
         nobody_elses_word(stack, one, other, mine, theirs)
         renewed(mine, theirs)
         told_of_its_own(stack, one, other, mine, theirs)
+        renewed(mine, theirs)
+        takes_its_share_alone(mine, theirs)
         renewed(mine, theirs)
         reconciled_alone(stack, mine, theirs, a, b)
         renewed(theirs)

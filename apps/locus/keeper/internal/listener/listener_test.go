@@ -6,6 +6,7 @@ package listener
 import (
 	"bufio"
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -57,17 +58,17 @@ func raw(t *testing.T, addr, request string) (answered, error) {
 }
 
 // The server waits ReadTimeout for a request's head and for a
-// connection's next request, bounds the head at MaxHeaderBytes, and lets
-// the handler answer every request: the values a role's listener is made
-// with (no test waits out 60 s).
+// connection's next request, bounds the head at MaxHeaderBytes and what is
+// written from each head on by AnswerTimeout, and lets the handler answer every
+// request: the values a role's listener is made with (no test waits out 60 s).
 func TestTheListenersServerIsMadeWithItsHeadsAndIdleWaitsAndItsHeadsBound(t *testing.T) {
 	srv := NewServer(nil, nil)
 	if srv.ReadHeaderTimeout != 60*time.Second || srv.IdleTimeout != 60*time.Second || srv.ReadTimeout != 0 ||
-		srv.WriteTimeout != 0 || srv.MaxHeaderBytes != 510_000 || !srv.DisableGeneralOptionsHandler {
+		srv.WriteTimeout != 15*time.Second || srv.MaxHeaderBytes != 510_000 || !srv.DisableGeneralOptionsHandler {
 		t.Fatalf("the server is made with %+v", srv)
 	}
-	if ReadTimeout != 60*time.Second || BodyTimeout != 15*time.Second {
-		t.Fatalf("the timings are %v and %v", ReadTimeout, BodyTimeout)
+	if ReadTimeout != 60*time.Second || BodyTimeout != 15*time.Second || AnswerTimeout != 15*time.Second {
+		t.Fatalf("the timings are %v, %v and %v", ReadTimeout, BodyTimeout, AnswerTimeout)
 	}
 }
 
@@ -130,27 +131,22 @@ func TestARequestsAuthHeaderIsItsOneHeader(t *testing.T) {
 
 // A body within its bound is read whole, declared or chunked; one that
 // declares more is refused by its length with none of it read; one that
-// runs past the bound as it is read, whatever its declared length, is over
-// once a byte past it is read; and one whose framing breaks cannot be read.
+// declares none and runs past the bound as it is read is over once a byte past it
+// is read; and one whose framing breaks cannot be read.
 func TestABodyIsReadWithinItsBoundOrRefusedByItsLengthOrAsItRunsPast(t *testing.T) {
 	const max = 16
 	addr := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		// At /left a refusal by the declared length reads on, to show every
-		// byte left; at /read the body is read whatever its declared length.
+		body, err := ReadBody(context.Background(), w, r, max)
 		switch {
-		case r.URL.Path == "/left" && DeclaredPast(r, max):
+		case errors.Is(err, ErrDeclared) && r.URL.Path == "/left":
+			// It reads on, to show every byte left.
 			left, _ := io.ReadAll(r.Body)
 			fmt.Fprintf(w, "declared past, %q left", left)
-			return
-		case r.URL.Path != "/read" && DeclaredPast(r, max):
+		case errors.Is(err, ErrDeclared):
 			w.Header().Set("Connection", "close")
 			_, _ = io.WriteString(w, "declared past")
 			CloseAfter(w)
-			return
-		}
-		body, over, err := ReadBody(w, r, max)
-		switch {
-		case over:
+		case errors.Is(err, ErrOver):
 			w.Header().Set("Connection", "close")
 			_, _ = io.WriteString(w, "read past")
 			Drain(w, r, max)
@@ -178,7 +174,6 @@ func TestABodyIsReadWithinItsBoundOrRefusedByItsLengthOrAsItRunsPast(t *testing.
 		{"a chunked body past the bound", chunked(at + "x"), "read past", true, ""},
 		{"a chunk that does not parse", "Transfer-Encoding: chunked\r\n\r\nnot a chunk\r\n", "unread", true, ""},
 		{"a declared length past the bound, every byte of it left unread", past, `declared past, "` + at + `x" left`, false, "/left"},
-		{"a declared body that runs past the bound as it is read", past, "read past", true, "/read"},
 	} {
 		a, err := raw(t, addr, "POST "+cmp.Or(c.path, "/")+" HTTP/1.1\r\nHost: l\r\n"+c.framing)
 		if err != nil || a.body != c.want || a.close != c.closes {
@@ -194,7 +189,7 @@ func TestABodyIsReadWithinItsBoundOrRefusedByItsLengthOrAsItRunsPast(t *testing.
 func TestADrainedRefusalIsReadByAClientThatWritesItsWholeBodyFirst(t *testing.T) {
 	const max = 64 << 10
 	addr := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		if _, over, _ := ReadBody(w, r, max); over {
+		if _, err := ReadBody(context.Background(), w, r, max); errors.Is(err, ErrOver) {
 			w.Header().Set("Connection", "close")
 			w.Header().Set("Content-Length", "7")
 			_, _ = io.WriteString(w, "refused")
@@ -206,10 +201,10 @@ func TestADrainedRefusalIsReadByAClientThatWritesItsWholeBodyFirst(t *testing.T)
 		t.Fatal(err)
 	}
 	defer c.Close()
-	if _, err := fmt.Fprintf(c, "POST / HTTP/1.1\r\nHost: l\r\nContent-Length: %d\r\n\r\n", 2*max); err != nil {
+	if _, err := fmt.Fprintf(c, "POST / HTTP/1.1\r\nHost: l\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n", 2*max); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Write([]byte(strings.Repeat("x", 2*max))); err != nil {
+	if _, err := c.Write([]byte(strings.Repeat("x", 2*max) + "\r\n0\r\n\r\n")); err != nil {
 		t.Fatalf("the body was not all taken: %v", err)
 	}
 	br := bufio.NewReader(c)
@@ -233,11 +228,11 @@ func TestADrainedRefusalIsReadByAClientThatWritesItsWholeBodyFirst(t *testing.T)
 func TestABodyThatDoesNotArriveWholeWithinItsTimeIsNotReadOn(t *testing.T) {
 	t.Parallel()
 	addr := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		if body, over, err := ReadBody(w, r, 1024); err == nil {
-			t.Errorf("a trickled body was read: %q (over %v)", body, over)
+		if body, err := ReadBody(context.Background(), w, r, 1024); err == nil {
+			t.Errorf("a trickled body was read: %q", body)
 		}
 		w.Header().Set("Connection", "close")
-		w.WriteHeader(http.StatusRequestTimeout)
+		_ = Answer(context.Background(), w, http.StatusRequestTimeout, "text/plain", nil)
 	})
 	c, err := net.Dial("tcp4", addr)
 	if err != nil {

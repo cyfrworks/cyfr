@@ -366,7 +366,7 @@ func TestNoMessageIsTakenOnAWordThatIsOver(t *testing.T) {
 		t.Fatal("a word asked for before the keeper said the home is not known has it known again")
 	}
 	above := lb.Control{Generation: 3, Seq: 1 << 30, Boot: a.boot}
-	if got, wait := p.t.control(w, above, &lb.Reconcile{}); got.code != "unauthorized" || wait != nil {
+	if got, wait := p.t.control(w, above, &lb.Reconcile{}, nil); got.code != "unauthorized" || wait != nil {
 		t.Fatalf("a control message on a word that is over was answered %+v", got)
 	}
 	if got := p.t.close(context.Background(), w, lb.Invoke{Owner: a.theOwner()}, lb.Close{Program: "fetch", Key: "k", Mode: "run",
@@ -384,7 +384,7 @@ func TestNoMessageIsTakenOnAWordThatIsOver(t *testing.T) {
 	if next.refusal() != "" {
 		t.Fatal("the end of the word before ended the one the table goes by")
 	}
-	if got, _ := p.t.control(w, above, &lb.Reconcile{}); got.code != "unauthorized" {
+	if got, _ := p.t.control(w, above, &lb.Reconcile{}, nil); got.code != "unauthorized" {
 		t.Fatalf("a control message on the word before was answered %+v", got)
 	}
 }

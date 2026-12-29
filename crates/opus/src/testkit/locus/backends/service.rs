@@ -33,8 +33,8 @@ use crate::locus::backends::message::{
 };
 use crate::locus::backends::{
     BackendsKey, CLOSE_WAIT_MS, CONTROL, Code, ControlHeader, INVOKE, InvokeHeader,
-    LITERAL_ENV_NAMES, MAX_SESSION_BYTES, MAX_STATUS_ANSWER_BYTES, NO_BOOT, Operation,
-    OwnerVersion, REMOVE_DISK_WAIT_MS, Route, TERMINAL_TYPE,
+    LITERAL_ENV_NAMES, MAX_STATUS_ANSWER_BYTES, NO_BOOT, Operation, OwnerVersion,
+    REMOVE_DISK_WAIT_MS, Route, TERMINAL_TYPE,
 };
 
 /// The most processes of one owner, running or ended.
@@ -357,6 +357,10 @@ pub(super) struct State {
 /// Each program's part, by its command.
 pub(super) type Parts =
     BTreeMap<String, Arc<dyn Fn() -> Box<dyn Plays> + Send + std::marker::Sync>>;
+
+/// The most one answer has of what a process wrote: a home's share of all that
+/// the service answers with at once.
+const ANSWERS: usize = 8 * 1024 * 1024;
 
 /// What the service has of one home.
 pub(super) struct Service {
@@ -1745,12 +1749,19 @@ impl Service {
         let is_ready = ready.await?.is_ok();
         let mut state = self.state();
         let running = &mut state.running[at];
-        let (entries, _, dropped) = running.output.take(after, MAX_SESSION_BYTES);
-        Some(Ok(Reading {
+        let (entries, _, dropped) = running.output.take(after, ANSWERS);
+        let mut reading = Reading {
             entries: if is_ready { entries } else { Vec::new() },
             dropped,
-            ended: (running.stage >= Stage::Ended).then_some(running.ended),
-        }))
+            ended: None,
+        };
+        // Its end is told with the last of what it wrote, and not before: who is
+        // told of it reads no more.
+        let is_over = running.stage >= Stage::Ended;
+        if is_over && !running.output.is_past(reading.past(after)) {
+            reading.ended = Some(running.ended);
+        }
+        Some(Ok(reading))
     }
 
     async fn packs_hold(

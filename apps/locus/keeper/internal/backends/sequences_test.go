@@ -221,7 +221,7 @@ func newRig(t *testing.T, v vectors, g given) *rig {
 	}
 	ids := append([]string{}, g.SessionIDs...)
 	var idMu sync.Mutex
-	r.count = count.New(int64(locusroles.Backends.Memory.Answering))
+	r.count = count.Shared(int64(locusroles.Backends.Memory.Answering), int64(*locusroles.Backends.Memory.AnsweringShare))
 	ctx, cancel := context.WithCancel(context.Background())
 	r.svc = New(ctx, Options{Keys: r.homes.keys(), Boot: boot, Keeper: r.asked, Clock: r.clock, Count: r.count,
 		Unread: *locusroles.Backends.Memory.Unread, Log: testLog{t},

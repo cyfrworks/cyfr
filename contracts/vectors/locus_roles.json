@@ -1,5 +1,5 @@
 {
-  "comment": "The table of Locus's roles, Prima.LocusRoles, for the readers that cannot call it: the image suites' harnesses (tests/builder-image/stack.py, tests/locus-backends-image/harness.py, tests/locus-runtime-image/stack.py) read their role and the release here, so no suite spells a fact of either. The Go roles' reader (apps/locus/keeper/internal/wire/locusroles) holds each row, every member of it. release is what every role shares: the compose service and container that run the one Locus, its egress guard's service and container, whose network namespace the service shares, the one network the guard and cyfr join (its subnet and dynamic range) with cyfr's fixed address there, which no role reaches, the root of the role folders of every spawn's home, the run directory and the size of its tmpfs, and the endpoint network's and the edge network's names, subnets and dynamic ranges with the fixed addresses of cyfr's loopback listener, its proxy listener, Caddy and Tailscale on them. Each role, in the module's order, names the folder its homes have their files in, which starts it (homes: a role has no key of its own), the user and uid its process runs as (its gid the same), its listener's port, whether its space reaches private addresses (private), whether its runners are the warm floor's, its spawns' groups beside the pool's rest (floor), its run folder and the size of its tmpfs, its spawns' homes' root and the size of their tmpfs, its uid pool, the prefix of its pooled users' names, its first and last pooled uid and the reach of its spawns' spaces (relay or routed, the keeper's --pool suffix). A role whose programs keep their folders names their root, the compose volume mounted there, the uid range the keeper's --kept-homes flag draws from and the group the root is shared with and its gid (kept_root, kept_volume, kept_first_uid, kept_last_uid, kept_group, kept_gid); every other role names none (null). The role whose sessions run in a person's machine names the machines' folder and the compose volume mounted there (guest_root, guest_volume); every other role names none (null). Each role's memory and the release's are what a role's process holds of its own (Prima.LocusRoles): a role's counted bounds (unread, null for a role that keeps none, and answering) and the runtime's uncounted figures (one pinned fetch's transport read, the larger read a fetch takes with its count's room, the most of a fetch's head the HTTP client reads; null for every other role), and the release's one held keeper frame and the kernel's queues of a relay connection and of a TCP connection's sends, from which each image suite computes its allowance.",
+  "comment": "The table of Locus's roles, Prima.LocusRoles, for the readers that cannot call it: the image suites' harnesses (tests/builder-image/stack.py, tests/locus-backends-image/harness.py, tests/locus-runtime-image/stack.py) read their role and the release here, so no suite spells a fact of either. The Go roles' reader (apps/locus/keeper/internal/wire/locusroles) holds each row, every member of it. release is what every role shares: the compose service and container that run the one Locus, its egress guard's service and container, whose network namespace the service shares, the one network the guard and cyfr join (its subnet and dynamic range) with cyfr's fixed address there, which no role reaches, the root of the role folders of every spawn's home, the run directory and the size of its tmpfs, and the endpoint network's and the edge network's names, subnets and dynamic ranges with the fixed addresses of cyfr's loopback listener, its proxy listener, Caddy and Tailscale on them. Each role, in the module's order, names the folder its homes have their files in, which starts it (homes: a role has no key of its own), the user and uid its process runs as (its gid the same), its listener's port, whether its space reaches private addresses (private), whether its runners are the warm floor's, its spawns' groups beside the pool's rest (floor), its run folder and the size of its tmpfs, its spawns' homes' root and the size of their tmpfs, its uid pool, the prefix of its pooled users' names, its first and last pooled uid and the reach of its spawns' spaces (relay or routed, the keeper's --pool suffix). A role whose programs keep their folders names their root, the compose volume mounted there, the uid range the keeper's --kept-homes flag draws from and the group the root is shared with and its gid (kept_root, kept_volume, kept_first_uid, kept_last_uid, kept_group, kept_gid); every other role names none (null). The role whose sessions run in a person's machine names the machines' folder and the compose volume mounted there (guest_root, guest_volume); every other role names none (null). Each role's memory and the release's are what a role's process holds of its own (Prima.LocusRoles): a role's counted bounds (unread, null for a role that keeps none; answering, and answering_share, the most of it one home's answers hold together, null where a home's answers are bounded by no share; bodies, what the homes' requests hold from before their bodies are read until they are done with, and bodies_share, the most of it one home's hold together, both null for a role whose homes send it none) and the runtime's uncounted figures (one pinned fetch's transport read, the larger read a fetch takes with its count's room, the most of a fetch's head the HTTP client reads; null for every other role), and the release's one held keeper frame and the kernel's queues of a relay connection and of a TCP connection's sends, from which each image suite computes its allowance.",
   "release": {
     "service": "locus",
     "container": "cyfr-locus",
@@ -57,6 +57,9 @@
       "memory": {
         "unread": null,
         "answering": 16777216,
+        "answering_share": null,
+        "bodies": null,
+        "bodies_share": null,
         "fetch_read_bytes": 65536,
         "fetch_read_ahead_bytes": 262144,
         "fetch_head_bytes": 262144
@@ -90,6 +93,9 @@
       "memory": {
         "unread": null,
         "answering": 8388608,
+        "answering_share": null,
+        "bodies": 33554432,
+        "bodies_share": 16777216,
         "fetch_read_bytes": null,
         "fetch_read_ahead_bytes": null,
         "fetch_head_bytes": null
@@ -123,6 +129,9 @@
       "memory": {
         "unread": 67108864,
         "answering": 27262976,
+        "answering_share": 8388608,
+        "bodies": 67108864,
+        "bodies_share": 25165824,
         "fetch_read_bytes": null,
         "fetch_read_ahead_bytes": null,
         "fetch_head_bytes": null

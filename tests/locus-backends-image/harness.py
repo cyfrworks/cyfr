@@ -1414,6 +1414,28 @@ def raw_head(base, route, header, declared):
     return int(head.split(b" ")[1])
 
 
+def stalled(requests, sent=None):
+    """A connection that sends the signed `requests` one after another and reads nothing, its receive buffer as small
+    as the kernel makes one: of the last's body only the first `sent` bytes, all of it by default. Its caller closes it."""
+    host, port = requests[0].url.removeprefix("http://").split("/", 1)[0].rsplit(":", 1)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        # Before it connects, so the service is never told of more room than this.
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        sock.settimeout(10)
+        sock.connect((host, int(port)))
+        for request in requests:
+            body = request.body if request is not requests[-1] else request.body[:sent]
+            path = "/" + request.url.removeprefix("http://").split("/", 1)[1]
+            headers = "".join(f"{name}: {value}\r\n" for name, value in request.headers.items())
+            sock.sendall(f"POST {path} HTTP/1.1\r\nhost: {host}\r\n{headers}content-length: {len(request.body)}\r\n\r\n".encode()
+                         + body)
+    except BaseException:
+        sock.close()
+        raise
+    return sock
+
+
 def probe(name="probe", env=None, **program):
     """The probe program, an MCP server; `program` adds a home, bounds or hosts."""
     return {"name": name, "command": PROBE, "env": env or {}, **program}

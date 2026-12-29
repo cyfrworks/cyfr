@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/homekeys"
@@ -97,12 +96,11 @@ func ServePool(w http.ResponseWriter, r *http.Request, now time.Time, o PoolOpti
 	if err != nil {
 		return refused(locuspool.Unauthorized, headerReason(err), true)
 	}
-	if DeclaredPast(r, locuspool.MaxRequestBytes) {
-		return refused(locuspool.TooLarge, locuspool.ErrDeclared, true)
-	}
-	body, over, err := ReadBody(w, r, locuspool.MaxRequestBytes)
+	body, err := ReadBody(r.Context(), w, r, locuspool.MaxRequestBytes)
 	switch {
-	case over:
+	case errors.Is(err, ErrDeclared):
+		return refused(locuspool.TooLarge, locuspool.ErrDeclared, true)
+	case errors.Is(err, ErrOver):
 		return refused(locuspool.TooLarge, locuspool.ErrRead, true)
 	case err != nil:
 		p := refused(locuspool.BadBody, locuspool.ErrMalformed, true)
@@ -126,11 +124,7 @@ func ServePool(w http.ResponseWriter, r *http.Request, now time.Time, o PoolOpti
 		p.Unencodable = err
 		return p
 	}
-	h := w.Header()
-	h.Set("Content-Type", "application/json")
-	h.Set("Content-Length", strconv.Itoa(len(answer)))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(answer)
+	_ = Answer(r.Context(), w, http.StatusOK, "application/json", answer)
 	return nil
 }
 

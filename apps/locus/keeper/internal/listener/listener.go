@@ -4,16 +4,26 @@
 // Package listener is what the Locus roles' listeners share: the server a
 // role's listener is served by, the checks each service makes before it
 // reads a request as its own (one auth header, a body within its bound,
-// the end of a body refused), and the pool wire's one route (pool.go). It
-// answers nothing of its own but the pool route's report: each service
-// answers a refusal in its own words.
+// the end of a body refused), the room a request's body has of its role
+// (held.go), how long a body may be read and an answer written (this file and
+// answer.go), and the pool wire's one route (pool.go). It says nothing of its
+// own but the pool route's report: each service answers a refusal in its own
+// words.
+//
+// What is held for a request is held no longer for what its client leaves undone:
+// a body has BodyTimeout to come, room for it included, and an answer
+// AnswerTimeout to be taken. Each ends at once, too, when the context it is given
+// does, which for a request of a home is over with what the home is known by.
 package listener
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"io"
 	"log"
+	"net"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -28,24 +38,39 @@ const (
 	ReadTimeout = 60 * time.Second
 	// BodyTimeout is how long a request's whole body may take to arrive
 	// once its head is read (Bandit's read_body, 15,000 ms, which reads a
-	// declared body in one receive).
+	// declared body in one receive), the wait for room to hold it included.
 	BodyTimeout = 15 * time.Second
+	// AnswerTimeout is how long an answer may take to be taken whole: as long
+	// as a body may to come, and longer than CYFR waits for one once it is
+	// due (10,000 ms).
+	AnswerTimeout = 15 * time.Second
 	// MaxHeaderBytes bounds a request's line and headers together: Bandit's
 	// request line of 10,000 bytes and its 50 headers of 10,000 each.
 	MaxHeaderBytes = 10_000 + 50*10_000
 )
 
-// NewServer is the http.Server a role's listener is served by: HTTP/1.1
+// Server is the server a role's listener is served by.
+type Server struct{ *http.Server }
+
+// Serve serves ln until it fails or is closed, and answers why.
+func (s *Server) Serve(ln net.Listener) error { return s.Server.Serve(accepting{ln}) }
+
+// NewServer is the server a role's listener is served by: HTTP/1.1
 // alone, a request's head and a connection's wait for its next request
 // each within ReadTimeout, its line and headers within MaxHeaderBytes,
 // every request its handler's (an OPTIONS * among them, which net/http
 // would otherwise answer itself), and net/http's own lines, a handler's
 // recovered panic among them, written to errorLog.
-func NewServer(h http.Handler, errorLog *log.Logger) *http.Server {
-	return &http.Server{
-		Handler: h, ReadHeaderTimeout: ReadTimeout, IdleTimeout: ReadTimeout, MaxHeaderBytes: MaxHeaderBytes,
+//
+// What is written on a connection is bounded from each request's head, by
+// AnswerTimeout, so that an answer of net/http's own has its time too. A
+// handler's has a time of its own from when it is written (Answer, Writing), and
+// neither is left for the next request.
+func NewServer(h http.Handler, errorLog *log.Logger) *Server {
+	return &Server{&http.Server{
+		Handler: h, ReadHeaderTimeout: ReadTimeout, IdleTimeout: ReadTimeout, WriteTimeout: AnswerTimeout, MaxHeaderBytes: MaxHeaderBytes,
 		DisableGeneralOptionsHandler: true, ErrorLog: errorLog,
-	}
+	}}
 }
 
 // Preface closes an h2c preface unanswered, nothing written, and says
@@ -79,31 +104,44 @@ func AuthHeader(r *http.Request) (string, bool) {
 	return headers[0], true
 }
 
-// DeclaredPast is whether r declares a body of more than max bytes, which
-// a route that refuses it unread refuses before any of it is read.
-func DeclaredPast(r *http.Request, max int) bool {
-	declared := r.Header.Get("Content-Length")
-	if declared == "" {
-		return false
-	}
-	n, err := strconv.ParseInt(declared, 10, 64)
-	return err == nil && n > int64(max)
+// Why a body was not read whole, beside one that could not be read: its time or
+// its context over, or its framing broken.
+var (
+	// ErrDeclared is a body that declares more than its bound, of which nothing
+	// was read.
+	ErrDeclared = errors.New("listener: the body declares more than its bound")
+	// ErrOver is one that ran past its bound as it was read, whatever its
+	// declared length, of which its bound and one bytes were read.
+	ErrOver = errors.New("listener: the body runs past its bound")
+)
+
+// ReadBody is r's body read to max bytes, the whole of it within BodyTimeout and
+// no longer than ctx lasts. It is asked no room for, so it is for a body of no
+// more than its connection's own buffers hold: any other is taken (TakeBody).
+func ReadBody(ctx context.Context, w http.ResponseWriter, r *http.Request, max int) ([]byte, error) {
+	return readBody(ctx, w, r, max, time.Now().Add(BodyTimeout))
 }
 
-// ReadBody is r's body read to max bytes, the whole of it within
-// BodyTimeout: over is a body that runs past max as it is read, whatever
-// its declared length, of which max and one bytes were read; err is a body
-// that could not be read, its time run out or its framing broken.
-func ReadBody(w http.ResponseWriter, r *http.Request, max int) (body []byte, over bool, err error) {
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(BodyTimeout))
-	body, err = io.ReadAll(io.LimitReader(r.Body, int64(max)+1))
-	if err != nil {
-		return nil, false, err
+func readBody(ctx context.Context, w http.ResponseWriter, r *http.Request, max int, by time.Time) ([]byte, error) {
+	if r.ContentLength > int64(max) {
+		return nil, ErrDeclared
 	}
-	if len(body) > max {
-		return nil, true, nil
+	rc := http.NewResponseController(w)
+	// A client that asks whether to go on (100-continue) is told so as its body
+	// is first read, which is a write.
+	_ = rc.SetWriteDeadline(by)
+	settled, _ := until(ctx, rc.SetReadDeadline, by)
+	defer settled()
+	// Made as large as the body says it is, so that no growth copies it; one that
+	// declares no length says -1.
+	in := bytes.NewBuffer(make([]byte, 0, r.ContentLength+1+bytes.MinRead))
+	if _, err := in.ReadFrom(io.LimitReader(r.Body, int64(max)+1)); err != nil {
+		return nil, err
 	}
-	return body, false, nil
+	if in.Len() > max {
+		return nil, ErrOver
+	}
+	return in.Bytes(), nil
 }
 
 // CloseAfter ends the read of a request refused before its body was read,

@@ -68,6 +68,15 @@ func (b *buffers) open(home, id string, terminal bool, secrets []string) *output
 	return o
 }
 
+// keepStderr lets go of all o buffered for its readers, who are gone, and keeps
+// its stderr, counted.
+func (b *buffers) keepStderr(o *output) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	o.buf.KeepStderr()
+	b.chargeLocked(o)
+}
+
 // forget takes a forgotten session's output out of the count for good: a
 // read or a write that still holds it charges nothing.
 func (b *buffers) forget(o *output) {
@@ -213,7 +222,11 @@ func (o *output) wakeLocked() {
 	o.wake = make(chan struct{})
 }
 
-// reading is what a recv or an output answers at one instant.
+// reading is what a recv or an output answers at one instant: some of the
+// entries, their cost to the answer, how many before them were dropped, and the
+// session's end. The end is told with the last entry and not before, since a
+// reader that is told of it reads no more: a session that ended with entries its
+// reader has not been given runs on, as its reader sees it.
 type reading struct {
 	entries  []lb.Entry
 	cost     uint64
@@ -230,13 +243,27 @@ func (b *buffers) read(o *output, after, bound uint64) (r reading, ready bool, w
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	ready = o.buf.Past(after) || o.ended
-	r.entries, r.cost, r.dropped = o.buf.Take(after, bound)
-	if !ready {
-		r.entries, r.cost = nil, 0
+	if r.entries, r.cost, r.dropped = o.buf.Take(after, bound); len(r.entries) > 0 {
+		after = r.entries[len(r.entries)-1].Seq
 	}
-	r.running, r.exitCode, r.endedBy = !o.ended, o.exitCode, o.endedBy
+	if r.running = !o.ended || o.buf.Past(after); !r.running {
+		r.exitCode, r.endedBy = o.exitCode, o.endedBy
+	}
 	b.chargeLocked(o)
 	return r, ready, o.wake
+}
+
+// stands is what o answers a reader past after that there is no room to give an
+// entry to.
+func (b *buffers) stands(o *output, after uint64) (r reading) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	_, _, r.dropped = o.buf.Take(after, 0)
+	if r.running = !o.ended || o.buf.Past(after); !r.running {
+		r.exitCode, r.endedBy = o.exitCode, o.endedBy
+	}
+	b.chargeLocked(o)
+	return r
 }
 
 // state is whether o's process ended and what ended it for memory.

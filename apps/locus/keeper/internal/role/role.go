@@ -273,13 +273,14 @@ func buildsService(_ context.Context, s roleSettings, k keeperOf, log *Log) (ser
 
 // backendsService is the backends role's service (package backends): a boot of
 // its own, its sessions on its keeper for the homes the keeper knows, and its
-// answering and unread counts' bounds. Its jobs and sessions run on the role's
-// context.
+// answering and unread counts' bounds, one home's answers within its share. Its
+// jobs and sessions run on the role's context.
 func backendsService(ctx context.Context, _ roleSettings, k keeperOf, log *Log) (serving, error) {
 	return overHTTP(backends.New(ctx, backends.Options{
 		Keys: homekeys.New(k.backends, ""), Boot: backends.NewBoot(), Keeper: k.backends,
-		Count: count.New(int64(locusroles.Backends.Memory.Answering)), Unread: *locusroles.Backends.Memory.Unread,
-		Log: log,
+		Count:  count.Shared(int64(locusroles.Backends.Memory.Answering), int64(*locusroles.Backends.Memory.AnsweringShare)),
+		Unread: *locusroles.Backends.Memory.Unread,
+		Log:    log,
 	}).Handler(), log), nil
 }
 
