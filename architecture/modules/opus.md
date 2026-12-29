@@ -285,7 +285,7 @@ A home running without Locus starts normally and refuses `run`, `build`, and `pr
 - **Both ways at once.** The home asks `start`, `kill`, and `pool`; the runtime asks each host call and reports `runner_exited` and `report_events`. Each is an exchange of its own, with credit of its own (256 KiB, 4 MiB for all). What one sends goes out in turn with the others, so one that nobody reads holds up no other, and an answer reaches only who asked.
 - **Silence and return.** The home pings every 5 s, gives up a stream it hears nothing on for 10 s, and dials again after 100 ms to 5 s with jitter. A start or a kill waits for a dial that is under way, and is refused at once where the last one failed.
 - **What is lost with it.** Every open exchange. A start whose answer is lost ends its run as uncertain; one that was never sent, as unavailable. A runner that waits for no answer, or whose stream is over, has its call let go of (`Call::gone`).
-- **What a returning Locus no longer has.** Its welcome names the attempts it holds. An attempt that a runner had before, and whose runner has none among them, ends at once as `runner_exited` with all that runner had, rather than at the end of its lease.
+- **What a returning Locus no longer has.** Its welcome names the attempts it holds. An attempt that a runner had before, and whose runner has none among them, ends at once as `runner_exited` with all that runner had, rather than at the end of its lease. Where no Locus takes the home for 15 s, all of them end so: by then a Locus has ended whatever it ran for a home it does not hear.
 - **No answer is an answer.** A call that may have acted and cannot say so cancels its exchange, and its runner tells its guest that nobody knows.
 
 ### 4.12 Builds

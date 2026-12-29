@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use arca::Lane;
 use prima::locus::stream::{
-    AGAIN_AFTER_MS, End, GREETED_WITHIN_MS, Hello, MAX_WELCOMED, Unwelcome, Welcome,
+    AGAIN_AFTER_MS, ENDS_AFTER_MS, End, GREETED_WITHIN_MS, Hello, MAX_WELCOMED, Unwelcome, Welcome,
 };
 use prima::task::{Exit, Tasks, Work};
 use prima::{HomeId, Refusal, RunId};
@@ -25,6 +25,8 @@ use crate::tables::OpusTables;
 use crate::{Opus, rows};
 
 const GREETED_WITHIN: Duration = Duration::from_millis(GREETED_WITHIN_MS);
+/// How long a Locus that hears nothing of a home goes on with what it runs.
+const ENDS_AFTER: Duration = Duration::from_millis(ENDS_AFTER_MS);
 
 /// How long to wait before the next dial: something between the least and
 /// `most`, so that the homes of a Locus that comes back do not all ask it at
@@ -85,8 +87,9 @@ impl Opus {
         };
         let (least, most) = AGAIN_AFTER_MS;
         let mut wait = least;
-        // What its runners had as the stream before was over.
-        let mut held = Vec::new();
+        // What its runners had as the stream before was over, and when that
+        // was.
+        let (mut held, mut over) = (Vec::new(), Instant::now());
         loop {
             let greeted = timeout(GREETED_WITHIN, self.arrives(endpoint)).await;
             let greeted = greeted.unwrap_or(Err(NoLocus::Silent));
@@ -113,13 +116,23 @@ impl Opus {
                         () = lost => {}
                     }
                     self.locus.is(At::Dialing);
+                    over = Instant::now();
                     held = self.held_there().await.unwrap_or_default();
                     // One that is over as soon as it began was none.
                     if since.elapsed() > Duration::from_millis(most) {
                         wait = least;
                     }
                 }
-                Err(_) => self.locus.is(At::Nowhere),
+                Err(_) => {
+                    self.locus.is(At::Nowhere);
+                    // Whether or not it is there, it has ended them by now.
+                    if over.elapsed() > ENDS_AFTER {
+                        let ended = self.runs_no_more(&held, &[]).await;
+                        if ended.is_ok() {
+                            held.clear();
+                        }
+                    }
+                }
             }
             sleep(again_after(wait)).await;
             wait = (wait * 2).min(most);

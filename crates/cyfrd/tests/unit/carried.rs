@@ -64,6 +64,7 @@ struct Role {
     process: Child,
     address: String,
     folder: Folder,
+    home: HomeId,
 }
 
 impl Role {
@@ -123,11 +124,17 @@ impl Role {
             process,
             address: address.expect("the runtime role is ready within 30 s"),
             folder,
+            home,
         }
     }
 
     fn identities(&self) -> PathBuf {
         self.folder.0.join("public/locus.json")
+    }
+
+    /// What the role knows its home by.
+    fn home_file(&self) -> PathBuf {
+        self.folder.0.join(format!("homes/{}.json", self.home))
     }
 }
 
@@ -212,8 +219,11 @@ async fn a_run_of_a_shipped_reagent_goes_on_the_carried_locus() {
         "entry": "r:local.http", "function": "api#fetch",
         "input": { "url": format!("http://{page}/weather") },
     });
-    let started = alice.does("run.start", start).await;
-    let run: RunId = started["started"]["run"].as_str().unwrap().parse().unwrap();
+    let starts = async || -> RunId {
+        let started = alice.does("run.start", start.clone()).await;
+        started["started"]["run"].as_str().unwrap().parse().unwrap()
+    };
+    let run = starts().await;
     // It waits at the card of the address it asks for, which its person
     // answers.
     let waits = |state: &RunState| !matches!(state, RunState::Admitted | RunState::Running);
@@ -241,6 +251,18 @@ async fn a_run_of_a_shipped_reagent_goes_on_the_carried_locus() {
     let body = b64::decode(output["ok"]["body"].as_str().unwrap()).unwrap();
     assert_eq!(body, PAGE.as_bytes());
     assert_eq!(asked.load(Ordering::Relaxed), 1);
+
+    // Whoever runs the machine takes the home from its Locus: what it runs
+    // there is over, and nothing more is started.
+    let running = starts().await;
+    until(&world.home, (athanor, running), waits).await;
+    std::fs::remove_file(role.home_file()).unwrap();
+    let ends = async |run: RunId| match until(&world.home, (athanor, run), is_over).await {
+        RunState::Ended(RunEnd::Failed(why)) => why.reason.as_str().to_owned(),
+        other => panic!("the run is {other:?}"),
+    };
+    assert_eq!(ends(running).await, "runner_exited");
+    assert_eq!(ends(starts().await).await, "locus_unavailable");
 
     world.closes().await;
     drop(role.process.stdin.take());

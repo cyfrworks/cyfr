@@ -138,3 +138,16 @@ async fn a_home_its_locus_does_not_take_asks_again_and_not_without_end_at_once()
     let taken = timeout(Duration::from_secs(6), worker.runtime.has_welcomed(2));
     taken.await.expect("it asks again");
 }
+
+/// A Locus ends what it runs for a home that it hears nothing of, and the
+/// home knows by when: nobody waits for the end of an attempt's own lease.
+#[tokio::test(start_paused = true)]
+async fn what_runs_on_a_locus_that_stays_away_is_over_in_time() {
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    let (run, _, _) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+    worker.runtime.goes_down();
+    sleep(Duration::from_secs(14)).await;
+    assert_eq!(ended(&home, run).await, None);
+    sleep(Duration::from_secs(8)).await;
+    is_gone(&home, run).await;
+}
