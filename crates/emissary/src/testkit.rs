@@ -153,7 +153,7 @@ pub fn prism() -> Folder {
             r#"{
               "kernel": {
                 "document": "index.html", "account_directory": "{{account_directory}}",
-                "script": "_k/0123456789abcdef.js", "gzip_bytes": 1, "source_lines": 1
+                "script": "_k/0123456789abcdef.js", "gzip_bytes": 1
               },
               "app": {
                 "hash": "a1b2c3d4e5f60718", "root": "_app/a1b2c3d4e5f60718/",

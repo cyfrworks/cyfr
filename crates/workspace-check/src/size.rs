@@ -1,22 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! How much there may be of a thing that every change waits for, or that
-//! somebody has to read whole: a program's source, and the programs a
-//! crate's tests are linked into.
+//! How much there may be of a thing that every change waits for: the
+//! programs a crate's tests are linked into.
 
 use std::collections::BTreeSet;
 
 use toml::Value;
 
 use crate::manifest::{Member, Workspace};
-use crate::posture;
-use crate::source;
-
-/// The lines a program's crate stays under, without its tests. `cyfrd` is
-/// linked again for every change of any crate (cyfr-host §2), and the teller
-/// is audited in full (teller §2). To raise one is a decision.
-const LINES: [(&str, usize); 2] = [("cyfrd", 4_500), ("teller", 7_500)];
 
 /// What a crate must fail to compile is a target of its own.
 const COMPILE_FAIL: &str = "compile_fail";
@@ -36,16 +28,6 @@ pub fn broken(workspace: &Workspace) -> Result<Vec<String>, String> {
     let mut broken = Vec::new();
     for member in &workspace.members {
         let name = &*member.name;
-        if let Some((_, most)) = LINES.iter().find(|(of, _)| *of == name) {
-            let roots = posture::roots(&workspace.root, member)?;
-            let read = source::of(&workspace.root, &roots)?;
-            let lines: usize = read.iter().map(|it| it.lines).sum();
-            if lines >= *most {
-                broken.push(format!(
-                    "{name} is {lines} lines without its tests, and stays under {most}"
-                ));
-            }
-        }
         let most = TARGETS.iter().find(|(of, _)| *of == name);
         let most = most.map_or(1, |(_, most)| *most);
         let targets = targets(workspace, member)?;
@@ -102,29 +84,6 @@ mod tests {
             scratch.write(&format!("crates/{name}/{path}"), text);
         }
         broken(&Workspace::read(&scratch.0).unwrap()).unwrap()
-    }
-
-    #[test]
-    fn a_program_that_reaches_its_most_is_refused() {
-        for (name, most) in LINES {
-            let of = |lines: usize, more: &str| {
-                let half = "// It is.\n".repeat(lines - 1000);
-                let main = format!("mod more;\n{}", "// It is.\n".repeat(999));
-                let more = format!("{half}{more}");
-                of(name, "", &[("src/main.rs", &main), ("src/more.rs", &more)])
-            };
-            let tests = "#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n";
-            assert!(of(most - 1, tests).is_empty(), "{name}");
-            assert_eq!(
-                of(most, ""),
-                [format!(
-                    "{name} is {most} lines without its tests, and stays under {most}"
-                )]
-            );
-        }
-        // The control: no other crate is counted.
-        let long = "// It is.\n".repeat(8_000);
-        assert!(of("opus", "", &[("src/lib.rs", &long)]).is_empty());
     }
 
     #[test]

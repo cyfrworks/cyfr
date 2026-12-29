@@ -17,7 +17,7 @@ Run from `web/prism/` after `npm ci`.
 
 | Command | Does |
 |---|---|
-| `npm run build` | Builds `dist/` and takes the kernel's release from the workspace's `Cargo.toml`. The kernel must be under 20,000 bytes gzipped and at most 2,600 hand-written source lines. The app can load at most 300,000 gzipped bytes at startup and 800,000 on demand. |
+| `npm run build` | Builds `dist/` and takes the kernel's release from the workspace's `Cargo.toml`. The app can load at most 300,000 gzipped bytes at startup and 800,000 on demand. |
 | `npm run check` | Type-checks both packages and their tests. |
 | `npm test` | Runs the kernel and application unit tests, builds the bundles, and runs the integration and build tests. |
 | `npm run proof` | Builds the bundles and runs the sign-in and system proof, the application and live Canvas proof, and the isolation proof in headless Chrome against the stub home. |

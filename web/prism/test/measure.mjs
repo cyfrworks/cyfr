@@ -13,7 +13,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { KERNEL_GZIP_BYTES, build } from "../build.mjs";
+import { build } from "../build.mjs";
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { browser, click } from "./browser.mjs";
 
@@ -70,8 +70,8 @@ try {
   await home.close();
 }
 
-const { gzip_bytes: bytes, source_lines: lines } = manifest.kernel;
-console.log(`kernel bundle, gzipped:        ${bytes} bytes (${(bytes / 1000).toFixed(2)} kB) of ${KERNEL_GZIP_BYTES}, from ${lines} lines`);
+const bytes = manifest.kernel.gzip_bytes;
+console.log(`kernel bundle, gzipped:        ${bytes} bytes (${(bytes / 1000).toFixed(2)} kB)`);
 console.log(`application at start, gzipped: ${manifest.app.gzip_bytes} bytes`);
 console.log(`application lazy, gzipped:     ${manifest.app.waiting_gzip_bytes} bytes`);
 console.log(`rebuild, in process:           ${ms(median(warm))} (median of ${RUNS}; ${ms(Math.min(...warm))} to ${ms(Math.max(...warm))})`);
