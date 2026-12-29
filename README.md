@@ -247,7 +247,7 @@ Settings are lines of `.env` in CYFR's folder. Each start reads them, so change 
 | `LOCUS_CORE_RESERVE_BYTES`, `LOCUS_SERVICE_BYTES` | The memory kept for CYFR, and for Locus's own services |
 | `LOCUS_RUNTIME_CPU_LIMIT`, `LOCUS_BUILDS_CPU_LIMIT` | The processors reagents and builds may use. 4 and 2 |
 
-`data/home/home.json` and `data/teller/policy.json` are written from `.env` at each start. An edit of either does not last.
+`data/home/home.json`, `data/teller/policy.json` and what is in `data/locus/homes` are written from `.env` at each start. An edit of any of them does not last.
 
 **What stops CYFR from starting.** `cyfr up` says which it is, and starts nothing:
 

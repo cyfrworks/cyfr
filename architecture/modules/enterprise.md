@@ -6,14 +6,14 @@
 
 ## 1. Purpose and non-goals
 
-Enterprise is the multi-home hosting daemon: `cyfr-hostd`, the single long-lived process on a hosting node. One machine hosts many homes, and each home has the same isolation footprint it would on a private server: one `cyfrd` process, one `cyfr-teller` process, and one dedicated directory tree on disk, connecting to a shared node Locus with per-home credentials *(Not built yet)*.
+Enterprise is the multi-home hosting daemon: `cyfr-hostd`, the single long-lived process on a hosting node. One machine hosts many homes, and each home has the same isolation footprint it would on a private server: one `cyfrd` process, one `cyfr-teller` process, and one dedicated directory tree on disk, beside a Locus that knows it by a credential of its own. Each home has a Locus to itself; one that a node's homes share is *(Not built yet)*.
 
 **Owns**
 
 - Routing from hostname to a home's socket, plus TLS termination for those hostnames.
 - Each home's lifecycle: waking on demand, draining when idle, and restarting after a fault.
 - Each home's host isolation boundary: directories, two dedicated UIDs, cgroups, and sockets.
-- Starting each home's `cyfr-teller` on demand and provisioning per-home credentials for the shared node Locus *(Not built yet)*.
+- Starting each home's `cyfr-teller` on demand, and its Locus beside it, with the credential the home and that Locus know each other by.
 - The operator commands for creating, managing, and removing hosted homes.
 - Replication, inter-node transfer, VM placement on the KVM pool, and the external rollback witness *(Not built yet)*.
 
@@ -59,7 +59,7 @@ enterprise/
 **Deployment mode:**
 
 - **Default:** `cyfr-hostd` runs as a host service installed from the image by `cyfr up --enterprise`, with access to the machine's container engine.
-- **Override:** Run `cyfr-hostd` inside the `cyfr-enterprise` container with the container engine's socket mounted.
+- **Override:** Run `cyfr-hostd` inside the `cyfr-enterprise` container with the container engine's socket mounted, and its root at the same path as on the machine: the engine mounts each home's `locus/` from there.
 - In either mode, `cyfr-hostd` retains only the capabilities needed to bind its ports, change a child's UID, own home directories, and manage cgroups, and it never runs home code inside its own process.
 
 ## 3. Public contracts and owned state
@@ -79,13 +79,18 @@ enterprise/
 Each home gets an isolated directory tree whose permissions separate `cyfrd` from `cyfr-teller`:
 
 ```
-<root>/homes/<home_id>/        owned by root, mode 0711: three siblings, as cyfr-host.md §4.1,
+<root>/homes/<home_id>/        owned by root, mode 0711: siblings, as cyfr-host.md §4.1,
                                so neither uid passes through a folder of the other's
     home/                      uid_cyfrd, 0700: home.db and its log, blobs/, reserve, lock
     teller/                    uid_teller, 0700: keyring.json, floor, policy.json
     run/                       home group, 1770: admin.sock (cyfrd, 0600),
                                http.sock (hostd's listener, handed to cyfrd),
                                teller.sock (the teller's), witness.sock (hostd's, *(Not built yet)*)
+    locus/                     root, 0711: what the home and its Locus know each other by, the
+                               one folder of the home's that its keeper is given
+        homes/<home_id>.json   0700/0400: the home's secret, written whole or not at all
+        identity/              0700: the keeper's own seed
+        public/locus.json      0755/0444: the keys the home takes for its Locus's
 ```
 
 Each home receives two dedicated UIDs used by nothing else on the node and a separate cgroup for each of its two processes (constraining memory, process count, and CPU weight).
@@ -96,7 +101,7 @@ The process-control protocol is defined in [cyfr-host.md](cyfr-host.md) (§3.2 t
 
 | Descriptor | Content |
 |---|---|
-| 3 | The home description as a single JSON document read once: home ID, directory path, hostname, Teller socket path, Locus addresses and credentials, resource limits, and the witness endpoint *(Not built yet)*. Never passed via environment variables or CLI arguments. |
+| 3 | The home description as a single JSON document read once: home ID, directory path, hostname, Teller socket path, the address of its Locus with the file of its identities and the secret the two share, resource limits, and the witness endpoint *(Not built yet)*. Never passed via environment variables or CLI arguments. |
 | 4 | The `HomeSocket` listener (`http.sock`), bound by `cyfr-hostd` before spawn so requests arriving during wake queue in the socket backlog. |
 | 5 | The status pipe, carrying one JSON object per line from home to `cyfr-hostd` only: `ready` (with activation), `busy`, `idle` (with next wake), and `exit` (with next wake and highest generation). |
 
@@ -125,7 +130,7 @@ These subcommands expose host-level home management directly and through `cyfr`.
 
 | Command | Action | Guard |
 |---|---|---|
-| `cyfr-hostd home create --address https://<name>` | Allocates UIDs and directories, provisions the home's Locus credential *(Not built yet)*, inserts the row as `closed`, and prints the home ID and a setup link. | Hostname is unused; node has capacity. |
+| `cyfr-hostd home create --address https://<name>` | Allocates UIDs and directories, makes the home's Locus credential, network and volumes where homes have a Locus, inserts the row as `closed`, and prints the home ID and a setup link. | Hostname is unused; node has capacity. |
 | `cyfr-hostd home setup-link <id>` | Prints a fresh setup link and invalidates the previous one. | State is not `removed`. |
 | `cyfr-hostd home open <id>` | Wakes the home. | State is not `barred` or `removed`. |
 | `cyfr-hostd home close <id>` | Drains the home; the next request or due wake reopens it. | — |
@@ -203,20 +208,28 @@ Each node runs in one of two TLS modes:
 
 In `terminate` mode, decrypted request bytes transit `cyfr-hostd`'s memory: keeping `cyfr-hostd` content-free is therefore an invariant enforced by its code, and a typed secret is sealed to Teller by Prism's trusted host before it leaves the device ([prism.md](prism.md) §4.7). TLS SNI splicing *(Not built yet)* belongs to the Locus egress guard, not `cyfr-hostd`.
 
-### 4.6 Shared Locus and workload placement *(Not built yet)*
+### 4.6 Each home's Locus
 
-Hosted homes share a node-level Locus service rather than running one keeper and egress guard per home. Each home holds its own Locus credential and dials Locus directly over the outbound wire, never sharing credentials across homes; one home cannot forge or inspect another home's attempts ([ARCHITECTURE.md](../ARCHITECTURE.md) §5.7).
+A node started with `--locus` gives each home a keeper and its egress guard, on a network of eight addresses that nobody else is on. The two containers run while the home is open, started and ended beside it, and the home waits for neither.
+
+- **The home dials.** `cyfrd` keeps one TLS 1.3 stream to its guard's address and takes nobody there for its Locus whose key `locus/public/locus.json` does not name. The machine listens for no Locus, and the guard keeps every run from the machine's own address.
+- **The credential decides.** The keeper knows the home by `locus/homes/<home_id>.json`, which it alone is given, by a bind mount. No secret is in a container's configuration.
+- A network that is gone, as on an engine that was made anew, is made again as the Locus is started.
+- A home without a running Locus still opens normally and refuses runs, builds, and programs.
+
+#### A shared Locus and workload placement *(Not built yet)*
+
+Hosted homes share a node-level Locus service rather than running one keeper and egress guard per home. Each home keeps the credential it has and dials the shared Locus over the same stream; one home cannot forge or inspect another home's attempts ([ARCHITECTURE.md](../ARCHITECTURE.md) §5.7).
 
 - **Routing and placement:** Neither `cyfr-hostd` nor `cyfrd` assumes a single Locus address per home. `opus::locus` queries a `LocusRouter` for the endpoint handling `(athanor, workload_kind)` ([opus.md](opus.md) §2). On a hosting node, `internal/place/` feeds that router from the hoster's KVM pool; the same seam accepts a user-supplied remote endpoint for an athanor over a pinned or Tailscale transport.
 - **VM density and scaling:** Per-person workloads run on Firecracker microVMs placed across the KVM pool, combining VM hibernation and `virtio-balloon` memory reclamation with capacity-based KVM pool scaling so idle workloads consume minimal host RAM.
 - **Egress protection:** Outbound TLS SNI splicing lives in `locus-guard`, keeping traffic inspection and egress enforcement inside the Locus boundary rather than `cyfr-hostd`.
-- A home without a running Locus still opens normally and refuses runs, builds, and programs.
 
 ### 4.7 Backup, restore, and update
 
 Backup, restore, and update remain host-level `cyfr` commands. Each stops the stack cleanly: `cyfr-hostd` drains every home, waits for every process to exit, and stops.
 
-- A snapshot captures each home's complete `home/` and `teller/` directories along with the retained program directories from its Locus volume. The snapshot is as sensitive as the homes it contains.
+- A snapshot captures each home's complete `home/` and `teller/` directories along with the retained program directories from its Locus volume. The snapshot is as sensitive as the homes it contains. It has no Locus credential: a home that is put back is given another as it opens.
 - `cyfr restore` places the restore barrier on the machine before the first snapshot part lands, as pinned by `contracts/vectors/restore_barrier.json`. A barred `cyfrd` exits `78`, and `cyfr-hostd` holds every home `barred` until its restore is declared (`cyfrd admin restore-declare`).
 
 ### 4.8 Replication, transfer, standby hubs, and rollback witness *(Not built yet)*
@@ -259,7 +272,7 @@ The following isolation and fail-closed invariants hold across every hosting nod
 | Fail closed on routing | Unknown hostnames, `barred` homes, and capacity-exceeded nodes are refused; nothing falls through to a default home. |
 | No ambient authority to a home | The home description and listeners arrive strictly as file descriptors; the child environment is empty. |
 | The keyring belongs to Teller | `teller/` is owned by `uid_teller`; neither `cyfrd` nor `cyfr-hostd` ever opens it, including during transfers (Teller seals its own export). |
-| Per-home Locus credentials *(Not built yet)* | Scoped to one home, never logged, never stored in `hostd.db`, and never placed in another home's description. |
+| Per-home Locus credentials | Scoped to one home, never logged, never stored in `hostd.db`, and never placed in another home's description or in a container's configuration. |
 | Homes share nothing | Each home has dedicated processes, memory, UIDs, directories, and sockets, shared with no other home. |
 
 Visibility boundary exposed by `cyfr-hostd` to a node operator:
