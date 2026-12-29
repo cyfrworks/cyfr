@@ -1514,11 +1514,22 @@ async fn what_a_copy_left_goes_a_day_later_whatever_comes_between() {
 const HOUR: u64 = 60 * 60 * 1_000;
 
 /// A home whose first copy is made now, just after a blob of it was erased, and
-/// the blob. What is there of that is to be gone a day from now.
-async fn erases(storage: &Storage, clock: &Clock, folder: &Path) -> (Opening, u64, BlobRef) {
+/// the blob. What is there of that is to be gone a day from now. Each deletion
+/// takes `takes`, in milliseconds.
+async fn erases(
+    storage: &Storage,
+    clock: &Clock,
+    folder: &Path,
+    takes: u64,
+) -> (Opening, u64, BlobRef) {
     let is_let = Arc::new(AtomicBool::new(false));
     let lets = is_let.clone();
+    let (ages, passes) = (storage.clone(), clock.clone());
     storage.fails(move |asked| {
+        if asked.op == "delete" {
+            passes.advance_ms(takes);
+            ages.age(takes / 1_000);
+        }
         while asked.key.starts_with("base/") && !lets.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -1535,9 +1546,9 @@ async fn erases(storage: &Storage, clock: &Clock, folder: &Path) -> (Opening, u6
     done.await.unwrap();
     opening.store.collect().await.unwrap();
     assert!(is_shipped(&opening.store, LONG));
-    is_let.store(true, Ordering::SeqCst);
     let made = opening.store.now().0;
-    assert_eq!(next_look(&opening), made + 24 * HOUR);
+    is_let.store(true, Ordering::SeqCst);
+    eventually("a copy", || has_base(storage));
     assert_eq!(made_at(storage), made);
     (opening, made, blob)
 }
@@ -1564,7 +1575,8 @@ fn passes(storage: &Storage, clock: &Clock, hours: u64) {
 #[tokio::test]
 async fn a_second_copy_by_many_openings_has_nothing_wait_that_the_first_left() {
     let (storage, clock, folder) = (storage(), testkit::clock(), Folder::new());
-    let (opening, made, blob) = erases(&storage, &clock, &folder).await;
+    let (opening, made, blob) = erases(&storage, &clock, &folder, 0).await;
+    assert_eq!(next_look(&opening), made + 24 * HOUR);
     opening.lease.release().await.unwrap();
     passes(&storage, &clock, 23);
     let opens = || opened(&folder, &clock, &storage.replica("node-a")).unwrap();
@@ -1594,7 +1606,8 @@ async fn a_second_copy_by_many_openings_has_nothing_wait_that_the_first_left() {
 #[tokio::test]
 async fn a_second_copy_by_a_long_log_has_nothing_wait_that_the_first_left() {
     let (storage, clock, folder) = (storage(), testkit::clock(), Folder::new());
-    let (opening, made, blob) = erases(&storage, &clock, &folder).await;
+    let (opening, made, blob) = erases(&storage, &clock, &folder, 0).await;
+    assert_eq!(next_look(&opening), made + 24 * HOUR);
     passes(&storage, &clock, 23);
     let mut number = 10;
     while made_at(&storage) == made {
@@ -1616,6 +1629,68 @@ async fn a_second_copy_by_a_long_log_has_nothing_wait_that_the_first_left() {
     passes(&storage, &clock, 1);
     eventually("the end of it", || keys_of(&storage, &blob).is_empty());
     eventually("the next look", || next_look(&opening) == made + 47 * HOUR);
+}
+
+/// Something that is no home's, and was put there `hours` ago.
+fn leaves(storage: &Storage, count: u64, hours: u64) {
+    for number in 0..count {
+        storage.put(&format!("log/0000000000000000/{number:016x}"), b"old");
+    }
+    storage.age(hours * HOUR / 1_000);
+}
+
+/// A second copy is made within a day of the first, and deletes for a while what
+/// is old by then. What the first left is as old at the end of that as it is: it
+/// goes a day after the first, and not that much later.
+#[tokio::test]
+async fn a_sweep_that_takes_long_has_nothing_wait_that_is_young() {
+    const MINUTE: u64 = 60 * 1_000;
+    let (storage, clock, folder) = (storage(), testkit::clock(), Folder::new());
+    leaves(&storage, 5, 1);
+    let (opening, made, blob) = erases(&storage, &clock, &folder, 2 * MINUTE).await;
+    next_look(&opening);
+    opening.lease.release().await.unwrap();
+    passes(&storage, &clock, 23);
+    // The log is long enough by what the claim says of it.
+    let mut claim = record(&storage).as_object().unwrap().clone();
+    let at = record(&storage).get("at").cloned().unwrap();
+    let long = at.get("bytes").unwrap().as_integer().unwrap() + 64 * 1024 * 1024;
+    let mut at = at.as_object().unwrap().clone();
+    at.insert("bytes".to_owned(), long.into());
+    claim.insert("at".to_owned(), Json::Object(at));
+    storage.put("claim", json::write(&Json::Object(claim)).as_bytes());
+    let opening = opened(&folder, &clock, &storage.replica("node-a")).unwrap();
+    assert_eq!(next_look(&opening), made + 24 * HOUR);
+    assert_eq!(made_at(&storage), made + 23 * HOUR);
+    assert_eq!(opening.store.now().0, made + 23 * HOUR + 10 * MINUTE);
+    // Nothing of it is gone a moment before.
+    clock.advance_ms(50 * MINUTE - 1_000);
+    storage.age(50 * 60 - 1);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!keys_of(&storage, &blob).is_empty());
+    clock.advance_ms(1_000);
+    storage.age(1);
+    eventually("the end of it", || keys_of(&storage, &blob).is_empty());
+}
+
+/// One takes so long that what was young is old by its end. That goes at once
+/// then, and the home does not look again and again after.
+#[tokio::test]
+async fn what_grew_old_during_a_sweep_goes_with_the_next_at_once() {
+    let (storage, clock, folder) = (storage(), testkit::clock(), Folder::new());
+    leaves(&storage, 1, 24);
+    let (opening, made, blob) = erases(&storage, &clock, &folder, 25 * HOUR).await;
+    eventually("the end of it", || keys_of(&storage, &blob).is_empty());
+    eventually("the next look", || {
+        next_look(&opening) == made + 7 * 24 * HOUR
+    });
+    let looks = || {
+        let asked = storage.asked().into_iter();
+        asked.filter(|it| it.key == "blobs/").count()
+    };
+    let before = looks();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(looks(), before);
 }
 
 /// What nothing refers to goes once it is old, and nothing that anything does.

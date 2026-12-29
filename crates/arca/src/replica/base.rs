@@ -376,6 +376,8 @@ impl Copier {
     fn sweeps(&self, home: &Home) -> Result<(), Undone> {
         let shared = &self.shared;
         let is_old = |listed: &Listed| listed.age_s >= LEFT_S;
+        // What is listed is so old by then, however long all of this takes.
+        let (listed_at, day) = (shared.machine.wall().0, LEFT_S * 1_000);
         let mut all = Vec::new();
         for under in [LOG, BASE, BLOBS] {
             all.extend(self.lists(under)?);
@@ -414,11 +416,10 @@ impl Copier {
         // Each that was too young goes as soon as it is old enough, the oldest of
         // them first: nothing that is left later, by another copy too, has it
         // wait. One that is old enough is deleted above, and is none of these.
-        let (now, day) = (shared.machine.wall().0, LEFT_S * 1_000);
         let oldest = young.iter().map(|it| it.age_s).max();
-        let next = oldest.map(|age_s| now + day - age_s * 1_000);
+        let next = oldest.map(|age_s| listed_at + day - age_s * 1_000);
         let copied = record.base.map(|base| base.made_at.saturating_add(day));
-        let copied = copied.filter(|at| *at > now && *at < now + day);
+        let copied = copied.filter(|at| *at > listed_at && *at < listed_at + day);
         let next = next.map(|next| copied.map_or(next, |copied| next.min(copied)));
         shared.signals(|signals| signals.sweeps_at = next);
         Ok(())
