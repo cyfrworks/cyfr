@@ -23,6 +23,9 @@ scripts/
 _tools/
 Dockerfile*
 docker-compose*.yml
+# A hosting machine's image carries this one, which its operator starts the
+# machine's Locus by.
+!docker-compose.yml
 *.md
 !FAIR_SOURCE.md
 architecture/

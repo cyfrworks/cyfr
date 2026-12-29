@@ -158,6 +158,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
         "seed",
         false,
         &[
+            ".dockerignore",
             "Dockerfile.locus",
             "apps/locus/keeper/internal/builds/",
             "rust-toolchain.toml",
@@ -381,6 +382,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             ".trivyignore.yaml",
             "trivy-secret.yaml",
             "Cargo.lock",
+            ".dockerignore",
             "Dockerfile",
             "Dockerfile.dockerignore",
             "apps/codex/go.mod",
@@ -447,6 +449,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             ".env.locus.example",
             "Dockerfile",
             "Dockerfile.dockerignore",
+            ".dockerignore",
             "Dockerfile.locus",
             "apps/codex/",
             "apps/locus/",
@@ -483,6 +486,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
         &[
             ".trivyignore.yaml",
             "trivy-secret.yaml",
+            ".dockerignore",
             "Dockerfile.locus",
             "rust-toolchain.toml",
             "apps/codex/internal/apparmor/",
@@ -508,6 +512,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
         "builder",
         false,
         &[
+            ".dockerignore",
             "Dockerfile.locus",
             "apps/codex/internal/apparmor/",
             "apps/locus/",
@@ -532,6 +537,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
         &[
             "Dockerfile",
             "Dockerfile.dockerignore",
+            ".dockerignore",
             "Dockerfile.locus",
             "apps/codex/internal/apparmor/",
             "apps/locus/",
@@ -581,6 +587,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             ".env.locus.example",
             "Dockerfile",
             "Dockerfile.dockerignore",
+            ".dockerignore",
             "Dockerfile.locus",
             "apps/codex/",
             "apps/locus/",
@@ -912,6 +919,10 @@ mod tests {
             (
                 "Dockerfile.locus",
                 "backends builder compose locus seed tooling update",
+            ),
+            (
+                ".dockerignore",
+                "backends builder compose hosting locus seed update",
             ),
             (
                 "scripts/ci/apparmor-profile.sh",
