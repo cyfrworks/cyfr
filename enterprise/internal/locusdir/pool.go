@@ -74,6 +74,15 @@ func (l *Locus) Take(id string) error {
 	return l.dismiss(store.Home{ID: id})
 }
 
+// Ends has the home of that id, which another node has, be known here no more, and
+// answers once the Locus can have nothing of it that runs.
+func (l *Locus) Ends(ctx context.Context, id string) error {
+	if !homes.IsID(id) {
+		return errors.New("it is no home's id")
+	}
+	return l.over(ctx, store.Home{ID: id})
+}
+
 // Shut has no home be known here from now on that is not yet, or lets homes in
 // again. Whatever was on its way in is in once this answers.
 func (l *Locus) Shut(is bool) {
@@ -144,10 +153,12 @@ func (l *Locus) Own(id string) (*control.Locus, error) {
 
 // loci is who a home takes for its Locus, as public/locus.json has it.
 type loci struct {
-	Loci map[string]struct {
-		Key string `json:"tls_key"`
-	} `json:"loci"`
-	Version int `json:"v"`
+	Loci    map[string]locus `json:"loci"`
+	Version int              `json:"v"`
+}
+
+type locus struct {
+	Key string `json:"tls_key"`
 }
 
 // mostLoci is how many one file names at the most.
@@ -273,6 +284,26 @@ func (l *Locus) KeepsOf(id string) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// Erase takes away what the programs of a home of another node kept here, and answers
+// once that is so after a power cut too. Whoever asks knows that the Locus has ended all
+// it had of the home (GoneWithin): of one that is known to it still nothing is taken.
+func (l *Locus) Erase(id string) error {
+	if !homes.IsID(id) {
+		return errors.New("it is no home's id")
+	}
+	known, err := l.enter(homesPart.name)
+	if err != nil {
+		return err
+	}
+	_, err = known.Lstat(credential(id))
+	if err = errors.Join(err, known.Close()); err == nil {
+		return errors.New("its Locus knows the home still")
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return l.erases(id)
 }
 
 // Free is how many bytes there is room for where disks are kept.

@@ -4,11 +4,13 @@
 //! The home's Loci, whose word it is that a key is a recipient's own
 //! (`prima::locus::recipient`).
 //!
-//! Who they are is in the file that `--locus-identities` names, which the
-//! Locus writes and whoever runs the machine shows this teller. It is read for
-//! each disclosure, so a Locus that is another by now vouches for nothing. The
-//! home says neither whose the file is nor what is in it: what a home that is
-//! not itself any more says of its Locus is worth nothing.
+//! Who they are is in the file that `--locus-identities` names, which whoever
+//! runs the machine shows this teller: the Locus's own, or, of a home that may
+//! be placed on other nodes, one that names each node's where it is placed. It
+//! is read for each disclosure, so a Locus that is another by now, or that the
+//! home has left, vouches for nothing. The home says neither whose the file is
+//! nor what is in it: what a home that is not itself any more says of its Locus
+//! is worth nothing.
 
 use std::fs::File;
 use std::io::{self, Read as _};
@@ -180,6 +182,75 @@ mod tests {
             assert!(loci.vouch_for(&its.vouches_for(to.clone())));
             assert_eq!(loci.vouch_for(&another.vouches_for(to)), !is_services);
         }
+    }
+
+    /// A home that is placed on other nodes than its own has those nodes' Loci
+    /// in its file for as long, beside the one of its own node.
+    #[test]
+    fn a_locus_elsewhere_is_taken_at_its_word_while_the_home_is_placed_there() {
+        let scratch = Scratch::new();
+        let path = scratch.path().join("loci.json");
+        let (own, placed, unplaced) = (Locus::new(1), Locus::new(2), Locus::new(3));
+        let key = |locus: &Locus| {
+            let public: serde_json::Value = serde_json::from_str(&locus.public()).unwrap();
+            public["loci"][Locus::NAME].clone()
+        };
+        let named = |loci: &[(&str, &Locus)]| {
+            let loci = loci
+                .iter()
+                .map(|(name, its)| ((*name).to_owned(), key(its)));
+            let loci: serde_json::Map<_, _> = loci.collect();
+            serde_json::json!({ "loci": loci, "v": 1 }).to_string()
+        };
+        // Whoever writes it puts another file in its place, and changes none.
+        let says = |loci: &[(&str, &Locus)]| {
+            let next = scratch.path().join("loci.json.next");
+            std::fs::write(&next, named(loci)).unwrap();
+            std::fs::rename(&next, &path).unwrap();
+        };
+        let loci = Loci::at(Some(path.clone()));
+        // Whether each kind of recipient is taken on the word of `by`, a
+        // session's service being the Locus that is called `name`.
+        let takes = |name: &str, by: &Locus| {
+            recipients().map(|mut to| {
+                if let Recipient::Session { service, .. } = &mut to {
+                    name.clone_into(service);
+                }
+                loci.vouch_for(&by.vouches_for(to))
+            })
+        };
+        assert!(matches!(
+            recipients(),
+            [Recipient::Runner { .. }, Recipient::Session { .. }]
+        ));
+        says(&[("loc_own", &own)]);
+        assert_eq!(takes("loc_own", &own), [true; 2]);
+        assert_eq!(takes("loc_placed", &placed), [false; 2], "not placed yet");
+
+        says(&[("loc_own", &own), ("loc_placed", &placed)]);
+        assert_eq!(takes("loc_own", &own), [true; 2]);
+        assert_eq!(takes("loc_placed", &placed), [true; 2]);
+        // Neither signs for a session of the other's service, and no node that
+        // the home is not at signs for anything, whatever it calls itself.
+        assert_eq!(takes("loc_own", &placed), [true, false]);
+        assert_eq!(takes("loc_placed", &own), [true, false]);
+        for name in ["loc_own", "loc_placed", "loc_unplaced"] {
+            assert_eq!(takes(name, &unplaced), [false; 2], "{name}");
+        }
+
+        // It has left there: what that Locus signed before is worth nothing.
+        says(&[("loc_own", &own)]);
+        assert_eq!(takes("loc_placed", &placed), [false; 2]);
+        assert_eq!(takes("loc_own", &own), [true; 2]);
+        // On a node with no Locus of its own, the one elsewhere is the only one.
+        says(&[("loc_placed", &placed)]);
+        assert_eq!(takes("loc_placed", &placed), [true; 2]);
+        assert_eq!(takes("loc_own", &own), [false; 2]);
+        // Where there is none left there is no file, and one of nobody is none.
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(takes("loc_placed", &placed), [false; 2]);
+        says(&[]);
+        assert_eq!(takes("loc_placed", &placed), [false; 2]);
     }
 
     /// Nobody writes to what is no file, and nobody waits until somebody does.

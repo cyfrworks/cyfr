@@ -75,6 +75,13 @@ type Rows interface {
 	MoveTransfer(store.Transfer) error
 	Shift(t store.Transfer, from, to store.State) error
 	Trusted(node string) (ed25519.PublicKey, error)
+	// Credentials say at which nodes a home may keep something, Inherit that one that
+	// came here may at these, and Unbind and Rebind that one which was placed here is
+	// another node's to place from now on.
+	Credentials() ([]store.Credential, error)
+	Inherit(home, by string, nodes []string) error
+	Unbind(home, node, to string) (store.Credential, error)
+	Rebind(home, node, to string) error
 }
 
 // Witness is this node's rollback witness: how far each home has come, and that
@@ -390,7 +397,11 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 		if err != nil {
 			return err
 		}
-		if err := e.tells(ctx, t, handedOff, said{KID: row.KID, Generation: row.Predecessor, AuthorityRev: &held.AuthorityRev}); err != nil {
+		nodes, err := e.keepers(row.Home)
+		if err != nil {
+			return err
+		}
+		if err := e.tells(ctx, t, handedOff, said{KID: row.KID, Generation: row.Predecessor, AuthorityRev: &held.AuthorityRev, Nodes: nodes}); err != nil {
 			return err
 		}
 		has, err := e.hears(ctx, row, claimed)
@@ -422,6 +433,15 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 		if err := e.Homes.Withdraw(ctx, row.Home); err != nil {
 			return err
 		}
+		// Where another node had it be placed here before it came, that was that node's
+		// to say, and is whose the home is now. Nothing of it is kept here any more.
+		_, err = e.Rows.Unbind(row.Home, e.self, row.To)
+		if err == nil {
+			err = e.Rows.Rebind(row.Home, e.self, row.To)
+		}
+		if err != nil && !errors.Is(err, store.ErrUnknown) {
+			return err
+		}
 		if err := e.box.Delete(ctx, row.ID, kinds...); err != nil {
 			return err
 		}
@@ -429,6 +449,20 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 		return e.is(t, next, e.Rows.MoveTransfer)
 	}
 	return nil
+}
+
+// keepers are the nodes at which a home of this one's may keep something, each once and
+// in their order. This node hands each on by itself once the other one has claimed the
+// home (internal/place), and only by then has it forgotten any.
+func (e *Transfers) keepers(home string) (nodes []string, err error) {
+	all, err := e.Rows.Credentials()
+	for _, c := range all {
+		if c.Home == home && c.By == e.self && c.Node != e.self {
+			nodes = append(nodes, c.Node)
+		}
+	}
+	slices.Sort(nodes)
+	return nodes, err
 }
 
 // gives has nothing come of a transfer that is preparing: the home is this
@@ -564,6 +598,11 @@ func (e *Transfers) imports(ctx context.Context, t *under, row store.Transfer, h
 	}
 	if _, err := e.Witness.Keep(row.Home, handed.mark()); err != nil {
 		return fmt.Errorf("how far the home had come is not written down here: %w", err)
+	}
+	// What the home keeps at other nodes is this one's to have deleted, once it removes
+	// the home. That is written down while the other node says it still.
+	if err := e.Rows.Inherit(row.Home, e.self, handed.Nodes); err != nil {
+		return fmt.Errorf("where the home keeps something is not written down here: %w", err)
 	}
 	next := row
 	next.State, next.Predecessor = store.TransferHandedOff, handed.Generation

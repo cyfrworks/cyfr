@@ -78,6 +78,10 @@ type Rows interface {
 	Withdraw(home, node string, after int64) (epoch int64, err error)
 	Ended(home, node string) error
 	Heed(c store.Credential, key ed25519.PublicKey) error
+	Forgot(home, node, by string) error
+	Handed(by string) ([]store.Handed, error)
+	Hand(c store.Credential, key ed25519.PublicKey, to string) error
+	Binding
 	Drain() (store.Drain, error)
 	SetDrain(store.Drain) error
 	NextEpoch(least int64) (int64, error)
@@ -116,8 +120,11 @@ type Pool struct {
 	mu sync.Mutex
 	// fresh is when each node was asked for what it said last.
 	fresh map[string]time.Time
-	// seats are the homes at the nodes, by both.
-	seats map[seat]*seated
+	// seats are the homes at the nodes, by both, and openings those that may ask.
+	seats    map[seat]*seated
+	openings []*opening
+	// after is when a node is told again whose a home is by now, where it was told in vain.
+	after map[seat]time.Time
 	// saidOnce is what was written down and is not again before it was otherwise.
 	saidOnce map[string]bool
 	// strangers are the nodes that were written down as not trusted.
@@ -141,17 +148,29 @@ type seated struct {
 type opening struct {
 	home string
 	pace homesock.Pace
+	// loci is by what its teller knows whose word to take.
+	loci *locusdir.Loci
 }
 
-func opens(home string) *opening {
-	return &opening{home: home, pace: homesock.Pace{Ahead: ahead, Each: each}}
+// begin is the opening of a home, whose folder that is. Its teller knows the node's own Locus
+// alone, whatever it knew before.
+func (p *Pool) begin(home, folder string) (*opening, error) {
+	loci, err := locusdir.BeginLoci(folder, p.who, p.Log)
+	if err != nil {
+		return nil, err
+	}
+	o := &opening{home: home, pace: homesock.Pace{Ahead: ahead, Each: each}, loci: loci}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.openings = append(p.openings, o)
+	return o, nil
 }
 
 // New is the pool as the node that serves its homes has it. Homes may be answered from
 // here on, and nothing is asked of any node before Start. Whether the Locus lets any home
 // in is said before that (Hold).
 func New(config Config) (*Pool, error) {
-	p := &Pool{Config: config, self: config.Key.ID(), owes: make(chan struct{}, 1), fresh: map[string]time.Time{}, seats: map[seat]*seated{}, saidOnce: map[string]bool{}, strangers: map[string]bool{}}
+	p := &Pool{Config: config, self: config.Key.ID(), owes: make(chan struct{}, 1), fresh: map[string]time.Time{}, seats: map[seat]*seated{}, after: map[seat]time.Time{}, saidOnce: map[string]bool{}, strangers: map[string]bool{}}
 	if p.Now == nil {
 		p.Now = time.Now
 	}
@@ -159,7 +178,7 @@ func New(config Config) (*Pool, error) {
 	if p.shows, err = p.Key.Certificate(); err != nil || p.Gauge == nil {
 		return p, err
 	}
-	p.runs = &runs{Pool: p, gauge: p.Gauge, host: p.Host, since: p.Now(), turn: make(chan struct{}, 1), promised: map[string][]promise{}}
+	p.runs = &runs{Pool: p, gauge: p.Gauge, host: p.Host, since: p.Now(), turn: make(chan struct{}, 1), ended: map[string]time.Time{}, promised: map[string][]promise{}}
 	// Later than any before, also where hostd.db was put back.
 	p.runs.epoch, err = p.Rows.NextEpoch(p.runs.since.Unix())
 	return p, err
@@ -180,6 +199,7 @@ func (p *Pool) Start(listener net.Listener) {
 	}
 	if p.Places {
 		p.all.Go(func() { p.looks(ctx) })
+		p.all.Go(func() { p.owns(ctx) })
 		p.all.Go(func() { p.settles(ctx) })
 	}
 }
@@ -316,14 +336,20 @@ func (p *Pool) isFresh(node string) bool {
 var errRoot = errors.New("a home that is root's is given no place anywhere")
 
 // Answer answers the home at the socket, which its own user alone reaches, until that
-// is closed. Nothing of the home is to be known at any other node from then on.
-func (p *Pool) Answer(home, socket string, user, group int) (io.Closer, error) {
+// is closed. Nothing of the home is to be known at any other node from then on. The file
+// in the home's folder, which is root's, says for as long who its Loci are
+// (locusdir.Loci).
+func (p *Pool) Answer(home, socket, folder string, user, group int) (io.Closer, error) {
 	if user == 0 {
 		return nil, errRoot
 	}
-	o := opens(home)
+	o, err := p.begin(home, folder)
+	if err != nil {
+		return nil, err
+	}
 	at, err := homesock.Open(socket, user, group, homeAtOnce, func(ctx context.Context, conn net.Conn) { p.answersHome(ctx, conn, o) })
 	if err != nil {
+		p.over(o)
 		return nil, err
 	}
 	return closes(func() error {
@@ -339,7 +365,12 @@ func (c closes) Close() error { return c() }
 
 // over is that the opening of a home has ended.
 func (p *Pool) over(o *opening) {
+	if err := o.loci.End(); err != nil {
+		p.Log.Error("who the Loci of a home that has closed were is there still, and goes before it opens again", "home", o.home, "why", err)
+	}
 	p.mu.Lock()
+	p.openings = slices.DeleteFunc(p.openings, func(one *opening) bool { return one == o })
+	delete(p.saidOnce, "Loci of "+o.home)
 	for _, one := range p.seats {
 		if one.by == o {
 			one.by, one.secret, one.epoch = nil, "", 0
@@ -492,12 +523,16 @@ func (p *Pool) gives(ctx context.Context, o *opening, node string, q ask) (*cont
 		var drawn [32]byte
 		_, _ = rand.Read(drawn[:]) // It never fails.
 		had, secret = false, control.Secret(hex.EncodeToString(drawn[:]))
-		p.forgets(o, one)
+		p.forgets(o, node, one)
 		q.Secret = secret
 		is, epoch, err = p.tells(ctx, o.home, node, asksProvision, q, func(after int64) (int64, error) { return p.Rows.Draw(o.home, node, p.self, after) })
 	}
 	if err == nil && is.Is == done && (!locusdir.IsHost(is.Host) || !locusdir.IsIdentities(is.Identities)) {
 		err = errors.New("it does not say where or who its Locus is")
+	}
+	if err == nil && is.Is == done {
+		// Its teller knows whose word to take before the home is told of a place there.
+		err = o.loci.Place(node, is.Identities)
 	}
 	refused := "refused " + o.home + " at " + node
 	if err != nil || is.Is != done {
@@ -515,8 +550,16 @@ func (p *Pool) gives(ctx context.Context, o *opening, node string, q ask) (*cont
 	}
 	p.news(refused)
 	p.mu.Lock()
-	one.by, one.secret, one.epoch = o, secret, epoch
+	still := p.seats[of] == one
+	if still {
+		one.by, one.secret, one.epoch = o, secret, epoch
+	}
 	p.mu.Unlock()
+	if !still {
+		// Nobody trusts the node any more, since it was asked (Untrust).
+		p.knows(o, o.loci.Leave(node))
+		return nil, failed
+	}
 	return locusdir.At(is.Host, is.Identities, string(secret)), done
 }
 
@@ -564,6 +607,11 @@ func (p *Pool) givesHere(ctx context.Context, o *opening, q ask) (*control.Locus
 	if locus == nil {
 		return nil, failed
 	}
+	// Who that is may be another by now than it was a moment ago.
+	if err := o.loci.Own(p.who); err != nil {
+		p.knows(o, err)
+		return nil, failed
+	}
 	p.runs.promises(o.home, q.Memory)
 	return locus, done
 }
@@ -600,12 +648,17 @@ func (p *Pool) enters(ctx context.Context, of seat) (one *seated, left func(), e
 	}
 }
 
-// forgets has nothing of the opening be there any more, by what is known here.
-func (p *Pool) forgets(o *opening, one *seated) {
+// forgets has nothing of the opening be at the node any more, by what is known here. Its
+// teller takes that node's word for nothing from then on.
+func (p *Pool) forgets(o *opening, node string, one *seated) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if one != nil && one.by == o {
+	is := one != nil && one.by == o
+	if is {
 		one.by, one.secret, one.epoch = nil, "", 0
+	}
+	p.mu.Unlock()
+	if is {
+		p.knows(o, o.loci.Leave(node))
 	}
 }
 
@@ -627,7 +680,7 @@ func (p *Pool) isAt(o *opening, node string) bool {
 // leaves has nothing of the opening be at the node any more.
 func (p *Pool) leaves(o *opening, node string) {
 	if p.isAt(o, node) {
-		p.forgets(o, p.at(seat{o.home, node}))
+		p.forgets(o, node, p.at(seat{o.home, node}))
 		p.settlesSoon()
 	}
 }
@@ -654,17 +707,23 @@ func (p *Pool) settles(ctx context.Context) { again(ctx, p.owes, p.settle) }
 
 // settle has each home of this node's be known at no node where nothing of its opening
 // is: after it has closed, after it has left there, after a node did not say what came
-// of it, and after another cyfr-hostd than this one had it be known.
+// of it, and after another cyfr-hostd than this one had it be known. And it has each node
+// where a home was that has gone to another node by now know that one for whose it is.
 func (p *Pool) settle(ctx context.Context) {
 	all, err := p.Rows.Credentials()
 	if err != nil {
 		p.once("credentials", "where homes are known is not to be had", "why", err)
 		return
 	}
+	handed, err := p.handed()
+	if err != nil {
+		p.once("credentials", "which homes are other nodes' by now is not to be had", "why", err)
+		return
+	}
 	p.news("credentials")
 	owed := map[string][]string{}
 	for _, c := range all {
-		if c.By == p.self && c.Live {
+		if c.By == p.self && (c.Live || handed[seat{c.Home, c.Node}] != "") {
 			owed[c.Node] = append(owed[c.Node], c.Home)
 		}
 	}
@@ -673,13 +732,20 @@ func (p *Pool) settle(ctx context.Context) {
 		waits.Go(func() {
 			var failed error
 			for _, home := range homes {
-				err := p.takesBack(ctx, seat{home, node})
+				of := seat{home, node}
+				says := "a home that has left a node may be known to its Locus still, and it is told so again"
+				does := func() error { return p.takesBack(ctx, of) }
+				if to := handed[of]; to != "" {
+					says = "a node does not know yet that a home is another node's by now, and it is told so again"
+					does = func() error { return p.hands(ctx, of, to) }
+				}
+				err := does()
 				if err == nil {
 					continue
 				}
 				failed = err
 				if ctx.Err() == nil {
-					p.once("owed "+node, "a home that has left a node may be known to its Locus still, and it is told so again", "home", home, "node", node, "why", letters.Printed(err.Error()))
+					p.once("owed "+node, says, "home", home, "node", node, "why", letters.Printed(err.Error()))
 				}
 				// What it says of one home it says of no other.
 				if errors.As(err, new(unanswered)) {
@@ -763,7 +829,16 @@ func (p *Pool) Drained(ctx context.Context, node string) error {
 	if has := is.Report.has(); has != "" {
 		return fmt.Errorf("the node %s is not drained: %s", node, has)
 	}
-	return nil
+	if node == p.self {
+		return nil
+	}
+	// It is the last that is known of it, should it be trusted no more after that: no
+	// home of this node's has anything there (store.Untrust).
+	public, err := p.Rows.Trusted(node)
+	if err == nil {
+		_, err = p.Rows.Report(is.Report.node(node, public))
+	}
+	return err
 }
 
 func (p *Pool) seals(ctx context.Context) error {
@@ -782,12 +857,15 @@ func (p *Pool) Untrust(ctx context.Context, node string) error {
 		return err
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	delete(p.fresh, node)
 	delete(p.saidOnce, "silent "+node)
 	delete(p.saidOnce, "owed "+node)
 	// Whoever is at one of these still finds the node untrusted, or the seat forgotten.
 	maps.DeleteFunc(p.seats, func(of seat, _ *seated) bool { return of.node == node })
+	p.mu.Unlock()
+	for _, o := range p.opened() {
+		p.knows(o, o.loci.Leave(node))
+	}
 	return nil
 }
 

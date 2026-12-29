@@ -50,6 +50,9 @@ type runs struct {
 	// turn is whoever changes what homes are known here, or how the node stands, one
 	// at a time.
 	turn chan struct{}
+	// ended is since when each home that is removed is known here no more, as far as this
+	// process knows. It is of whoever has the turn.
+	ended map[string]time.Time
 
 	mu sync.Mutex
 	// promised is what is held for each home, and until when. For what of the home's it
@@ -198,7 +201,7 @@ func (r *runs) does(ctx context.Context, kind, about, from string, public ed2551
 		if about != r.self {
 			return nothing
 		}
-	case asksProvision, asksReserve, asksRevoke, asksRelease:
+	case asksProvision, asksReserve, asksRevoke, asksRelease, asksForget, asksHandoff:
 		if !homes.IsID(about) {
 			return nothing
 		}
@@ -226,6 +229,10 @@ func (r *runs) does(ctx context.Context, kind, about, from string, public ed2551
 		return r.reserves(about, from, q)
 	case asksRevoke:
 		return r.revokes(store.Credential{Home: about, Node: r.self, By: from, Epoch: q.Epoch}, public)
+	case asksForget:
+		return r.erases(store.Credential{Home: about, Node: r.self, By: from, Epoch: q.Epoch}, public)
+	case asksHandoff:
+		return r.binds(store.Credential{Home: about, Node: r.self, By: from, Epoch: q.Epoch}, public, q.To)
 	case asksRelease:
 		if c, is, err := r.Rows.Known(about, r.self); err != nil || !is || !c.Live || c.By != from || q.Memory <= 0 || q.Memory > homesock.Greatest {
 			return reply{Is: unknown}
@@ -284,17 +291,10 @@ func (r *runs) provisions(c store.Credential, public ed25519.PublicKey, q ask) r
 	if err != nil {
 		return r.refuses(c.Home, c.By, err)
 	}
-	var last *store.Behind
-	switch err := r.Rows.Heed(c, public); {
-	case errors.As(err, &last):
-		return reply{Is: behind, Epoch: last.Epoch}
-	case errors.Is(err, store.ErrOther):
-		return r.isAnothers(c)
-	case errors.Is(err, store.ErrOwn):
-		return reply{Is: own}
-	case err != nil:
-		return r.refuses(c.Home, c.By, err)
+	if is := r.heeds(c, public, func(err error) reply { return r.refuses(c.Home, c.By, err) }); is.Is != done {
+		return is
 	}
+	delete(r.ended, c.Home)
 	if err := r.Locus.Give(c.Home, string(q.Secret)); err != nil {
 		return r.refuses(c.Home, c.By, err)
 	}

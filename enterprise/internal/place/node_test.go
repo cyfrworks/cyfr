@@ -208,10 +208,10 @@ func trust(t *testing.T, a, b *node) {
 // has makes the home be one of the node's.
 func (n *node) has(homes ...string) {
 	n.Helper()
-	all, err := n.rows.Homes()
+	last, err := n.rows.LastUser()
 	must(n.T, err)
 	for i, id := range homes {
-		user := 50_000 + 2*(len(all)+i)
+		user := max(last+2, 50_000) + 2*i
 		must(n.T, n.rows.Add(store.Home{ID: id, Host: id + ".example", State: store.Closed, UIDCyfrd: user, UIDTeller: user + 1, Folder: "/srv/" + id}))
 	}
 }
@@ -259,7 +259,26 @@ type asking struct {
 	*opening
 }
 
-func (n *node) opened(home string) asking { return asking{n, opens(home)} }
+func (n *node) opened(home string) asking {
+	n.Helper()
+	at := filepath.Join(n.root, "homes", home)
+	must(n.T, os.MkdirAll(at, 0o711))
+	o, err := n.begin(home, at)
+	must(n.T, err)
+	return asking{n, o}
+}
+
+// lociOf is who the teller of the home takes for its Loci, or nothing where there is no
+// file that says so.
+func (n *node) lociOf(home string) string {
+	n.Helper()
+	text, err := os.ReadFile(filepath.Join(n.root, "homes", home, "loci.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return ""
+	}
+	must(n.T, err)
+	return string(text)
+}
 
 func (a asking) place(q question) told {
 	a.Helper()

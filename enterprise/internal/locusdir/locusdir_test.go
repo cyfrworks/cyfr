@@ -415,7 +415,7 @@ func TestWhatAHomeKeepsIsSureOnceItsLocusHasEndedIt(t *testing.T) {
 		t.Errorf("it went while its Locus may have it: %v", err)
 	}
 	// It counts from the end of the credential, and no longer than that takes.
-	l.ago(t, goneWithin-200*time.Millisecond)
+	l.ago(t, GoneWithin-200*time.Millisecond)
 	began := time.Now()
 	if kept, err := l.Kept(t.Context(), one); err != nil || kept != l.kept(one) || time.Since(began) < 100*time.Millisecond {
 		t.Errorf("%q, %v, after %s", kept, err, time.Since(began))
@@ -464,10 +464,10 @@ func TestNoClockThatIsSetShortensTheEndOfAHome(t *testing.T) {
 	// Another home's end is not this one's, nor is one that was taken away before.
 	l.stamped(t, time.Hour)
 	began := time.Now()
-	if _, err := l.Kept(t.Context(), other); err != nil || time.Since(began) > goneWithin/2 {
+	if _, err := l.Kept(t.Context(), other); err != nil || time.Since(began) > GoneWithin/2 {
 		t.Errorf("another waits for it: %v, after %s", err, time.Since(began))
 	}
-	l.ended[one.ID] = time.Now().Add(-goneWithin)
+	l.ended[one.ID] = time.Now().Add(-GoneWithin)
 	if keeps, err := l.Keeps(t.Context(), one, true); err != nil || !keeps {
 		t.Errorf("%v, %v", keeps, err)
 	}

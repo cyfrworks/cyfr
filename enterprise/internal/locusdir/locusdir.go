@@ -25,7 +25,7 @@
 //
 // A home that opens is given a credential drawn for that opening, and one that
 // has closed has none, so nothing of it is in the Locus then: that ends whatever
-// it has of a home within goneWithin of the credential's end, and nothing of any
+// it has of a home within GoneWithin of the credential's end, and nothing of any
 // other home's. The files are as contracts/vectors/locus_homes.json has them.
 package locusdir
 
@@ -57,9 +57,9 @@ const (
 	service = "wrk_locus"
 	// The Locus's three roles, each at its own port, as its image has them.
 	runtimePort, buildsPort, backendsPort = 4200, 4100, 4101
-	// goneWithin is how long the Locus takes at the most to end all it has of a
+	// GoneWithin is how long the Locus takes at the most to end all it has of a
 	// home that it knows no more.
-	goneWithin = 5 * time.Second
+	GoneWithin = 5 * time.Second
 )
 
 // What a Locus makes in the folder of what a home's programs keep before there is
@@ -335,7 +335,7 @@ func (l *Locus) endsNow(home store.Home) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for id, at := range l.ended {
-		if time.Since(at) > goneWithin {
+		if time.Since(at) > GoneWithin {
 			delete(l.ended, id)
 		}
 	}
@@ -352,12 +352,12 @@ func (l *Locus) endsNow(home store.Home) {
 // later than something in that was changed last. The longest of these holds.
 func (l *Locus) left(changed time.Time, of func(id string) bool) time.Duration {
 	// A clock that was put back says nothing of how long ago that was.
-	left := min(goneWithin-time.Since(changed), goneWithin)
+	left := min(GoneWithin-time.Since(changed), GoneWithin)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for id, at := range l.ended {
 		if of(id) {
-			left = max(left, goneWithin-time.Since(at))
+			left = max(left, GoneWithin-time.Since(at))
 		}
 	}
 	return left
@@ -458,12 +458,17 @@ func (l *Locus) Forget(ctx context.Context, home store.Home) error {
 	if err := l.over(ctx, home); err != nil {
 		return err
 	}
+	return l.erases(home.ID)
+}
+
+// erases takes away whatever is kept at the home's name.
+func (l *Locus) erases(id string) error {
 	kept, err := l.enter(privatePart.name, keptPart.name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err == nil {
-		err = errors.Join(kept.RemoveAll(home.ID), kept.Close())
+		err = errors.Join(kept.RemoveAll(id), synced(kept), kept.Close())
 	}
 	if err != nil {
 		return fmt.Errorf("what the home's programs keep: %w", err)

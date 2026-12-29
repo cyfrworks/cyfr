@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/control"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -306,5 +307,119 @@ func TestAHomesSocketIsThisUsersAloneAndListensBeforeAnybodyServesIt(t *testing.
 	}
 	if _, err := listen(filepath.Dir(path)); err == nil {
 		t.Error("it took the place of a folder with something in it")
+	}
+}
+
+// claims is an object storage that has one claim of a home.
+type claims struct {
+	Group
+	is    *replica.Claim
+	fails error
+}
+
+func (c claims) Claim(context.Context, string) (*replica.Claim, string, error) {
+	return c.is, "", c.fails
+}
+
+// elsewhere counts what is asked of other nodes.
+type elsewhere int
+
+func (e *elsewhere) Forget(context.Context, string) error { *e++; return nil }
+
+// What a home keeps on other nodes is deleted by the node that has the home alone.
+func TestWhatAHomeKeepsElsewhereIsItsOwnNodesToDelete(t *testing.T) {
+	silent := errors.New("the storage does not answer")
+	for what, one := range map[string]struct {
+		group      Group
+		replicated bool
+		asked      elsewhere
+		err        error
+	}{
+		"kept here alone":               {nil, false, 1, nil},
+		"this node's":                   {claims{is: &replica.Claim{Owner: "here"}}, true, 1, nil},
+		"removed from the storage":      {claims{}, true, 1, nil},
+		"another's":                     {claims{is: &replica.Claim{Owner: "there"}}, true, 0, nil},
+		"on its way to another":         {claims{is: &replica.Claim{Owner: "here", OfferedTo: "there"}}, true, 0, nil},
+		"nobody knows whose":            {claims{fails: silent}, true, 0, silent},
+		"in a storage that is not here": {nil, true, 0, errNoGroup},
+	} {
+		asked := new(elsewhere)
+		h := &Host{Group: one.group, Node: "here", Elsewhere: asked}
+		if err := h.Recall(t.Context(), store.Home{ID: "one", Replicated: one.replicated}); !errors.Is(err, one.err) || *asked != one.asked {
+			t.Errorf("%s: it was asked for %d times, %v", what, *asked, err)
+		}
+	}
+}
+
+// Neither of a home's users has a hand in who its teller takes for its Loci: while there
+// is such a file, and while there is none.
+func TestNoUserOfAHomeSaysWhoItsLociAre(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("only root runs something as another user")
+	}
+	h, home := here(t)
+	h.OneUser = false
+	if err := errors.Join(h.Make(t.Context(), home), os.Chmod(filepath.Dir(filepath.Dir(home.Folder)), 0o711)); err != nil {
+		t.Fatal(err)
+	}
+	at := place(home.Folder)
+	as := func(user int, script string) error {
+		cmd := exec.Command("/bin/sh", "-c", script)
+		cmd.Dir, cmd.Env = "/", []string{"PATH=/usr/bin:/bin", "AT=" + at.loci(), "RUN=" + at.run()}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(user), Gid: uint32(home.UIDCyfrd)}}
+		return cmd.Run()
+	}
+	for _, there := range []bool{false, true} {
+		if there {
+			if err := errors.Join(os.WriteFile(at.loci(), []byte("{}"), 0o444), os.Chmod(at.loci(), 0o444)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, user := range []int{home.UIDCyfrd, home.UIDTeller} {
+			if err := as(user, `: > "$RUN/x" && mv "$RUN/x" "$RUN/y" && rm "$RUN/y"`); err != nil {
+				t.Fatalf("user %d does nothing at all: %v", user, err)
+			}
+			if err := as(user, `cat "$AT"`); (err == nil) != there {
+				t.Errorf("user %d reads it: %v", user, err)
+			}
+			for _, script := range []string{`echo x > "$AT"`, `rm "$AT"`, `: > "$RUN/z"; mv -f "$RUN/z" "$AT"`, `ln -s /etc/passwd "$AT"`, `mkdir "$AT.0"`, `chmod 0666 "$AT"`} {
+				if as(user, script) == nil {
+					t.Errorf("user %d: %s", user, script)
+				}
+			}
+		}
+		if text, err := os.ReadFile(at.loci()); there != (err == nil) || there && string(text) != "{}" {
+			t.Errorf("it is %q, %v", text, err)
+		}
+	}
+	if err := h.Clear(t.Context(), home); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Lstat(at.loci()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a node that starts leaves it: %v", err)
+	}
+}
+
+// What an earlier node said of a home's Loci is gone before anything of the home starts.
+func TestWhoAHomesLociWereIsGoneAsANodeStarts(t *testing.T) {
+	h, home := here(t)
+	if err := h.Clear(t.Context(), home); err != nil {
+		t.Errorf("of a home that has no folder: %v", err)
+	}
+	if err := h.Make(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	at := place(home.Folder)
+	for _, name := range []string{at.loci(), at.loci() + ".0011223344556677"} {
+		if err := os.WriteFile(name, []byte("{}"), 0o444); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.Clear(t.Context(), home); err != nil {
+		t.Error(err)
+	}
+	left, err := os.ReadDir(home.Folder)
+	if err != nil || len(left) != 3 {
+		t.Errorf("there is %v, %v", left, err)
 	}
 }
