@@ -132,7 +132,8 @@ func Of(athanor string) (home, local string) {
 }
 
 // Identity is who a Locus is to its homes: its name, and the seed of the
-// key its TLS certificate is of.
+// key its TLS certificate is of, which signs for whom a home's teller may seal
+// to as well (Sign).
 type Identity struct {
 	Name string
 	seed [ed25519.SeedSize]byte
@@ -158,6 +159,14 @@ func (i Identity) Seed() [ed25519.SeedSize]byte { return i.seed }
 
 // Key is its TLS key.
 func (i Identity) Key() ed25519.PrivateKey { return ed25519.NewKeyFromSeed(i.seed[:]) }
+
+// Sign is this Locus's word for a statement of package recipient, in base64url,
+// under the key its homes know it by. What TLS signs with that key begins with 64
+// spaces (RFC 8446, 4.4.3), and no statement begins with one: neither is ever
+// taken for the other.
+func (i Identity) Sign(statement string) string {
+	return macenvelope.EncodeURL(ed25519.Sign(i.Key(), []byte(statement)))
+}
 
 // String is its name: no format shows the seed.
 func (i Identity) String() string { return i.Name }

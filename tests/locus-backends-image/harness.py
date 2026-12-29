@@ -22,8 +22,9 @@ A Controller is the control plane's side of the backends wire as one home,
 whose id every header names and from whose secret every key comes
 (`imagesuite.Home`), reimplemented here from its vector file,
 contracts/vectors/locus_backends.json: control messages signed under the
-control key with a rising sequence, program environments sealed to the
-owner and the service lifetime `hello` learned, and session messages
+control key with a rising sequence, program environments sealed as the home's
+teller seals them, to the key of the service lifetime `hello` learned
+(tests/recipient.py), and session messages
 (open, send and recv of a `run` session; input, output and resize of
 a `terminal` one, its bytes in padded base64) and closes, on their own
 route, signed as invokes under each owner's key. An open names a lifetime
@@ -73,6 +74,7 @@ if os.path.join(ROOT, "tests") not in sys.path:
     sys.path.append(os.path.join(ROOT, "tests"))
 
 import imagesuite  # noqa: E402
+import recipient  # noqa: E402
 from imagesuite import PROJECT_PREFIX, listing, read_output, run  # noqa: E402
 
 imagesuite.stop_on_signals()
@@ -175,10 +177,6 @@ def b64url(data):
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def unb64url(text):
-    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
-
-
 def b64(data):
     """A terminal's bytes as the wire carries them: standard base64 with padding."""
     return base64.b64encode(data).decode()
@@ -189,7 +187,7 @@ def unb64(text):
     return base64.b64decode(text, validate=True)
 
 
-# ————— AES-256-GCM, as the seal is (crates/prima/src/seal.rs) —————
+# ————— AES-256-GCM, which a sealed environment is under —————
 #
 # The standard library has no AES, and the suites take no third-party
 # package, so the block cipher and GCM are written out here and held to the
@@ -295,16 +293,6 @@ def aes_gcm_encrypt(key, iv, plaintext, aad):
     return ciphertext, bytes(a ^ b for a, b in zip(s, j0))
 
 
-def aes_gcm_decrypt(key, iv, ciphertext, aad, tag):
-    round_keys = _expand_key(key)
-    h = int.from_bytes(_encrypt_block(round_keys, b"\x00" * 16), "big")
-    s = _ghash(h, aad, ciphertext)
-    j0 = _encrypt_block(round_keys, iv + b"\x00\x00\x00\x01")
-    if not hmac.compare_digest(bytes(a ^ b for a, b in zip(s, j0)), tag):
-        raise ValueError("unsealable")
-    return _gcm_ctr(round_keys, iv, ciphertext)
-
-
 # ————— the wire's keys, signatures and seals —————
 
 
@@ -315,10 +303,6 @@ def derive(key, *lines):
 
 def control_key(key):
     return derive(key, f"{LABEL}/control")
-
-
-def seal_key(key):
-    return derive(key, f"{LABEL}/seal")
 
 
 def owner_key(key, athanor, server, generation, epoch):
@@ -355,22 +339,6 @@ def invoke_header(signing_key, fields, body):
             f"nonce={fields['nonce']} body={hashlib.sha256(body).hexdigest()} mac={signature}")
 
 
-def seal(sealing_key, owner, boot, plaintext, iv=None):
-    """A sync's environment sealed to its owner (athanor, server, generation, epoch) and the service lifetime."""
-    iv = iv or secrets.token_bytes(12)
-    aad = "\n".join([f"{LABEL}/seal", owner["athanor"], owner["server"], str(owner["generation"]),
-                     str(owner["epoch"]), boot]).encode()
-    ciphertext, tag = aes_gcm_encrypt(sealing_key, iv, plaintext, aad)
-    return b64url(iv + tag + ciphertext)
-
-
-def open_sealed(sealing_key, owner, boot, sealed):
-    data = unb64url(sealed)
-    aad = "\n".join([f"{LABEL}/seal", owner["athanor"], owner["server"], str(owner["generation"]),
-                     str(owner["epoch"]), boot]).encode()
-    return aes_gcm_decrypt(sealing_key, data[:12], data[28:], aad, data[12:28])
-
-
 def program_wire(program):
     """A program as a sync defines it, from {name, command, env} and the optional home, its disk bound, hosts, packs and
     whether its sessions share with the person's others.
@@ -403,11 +371,10 @@ def check_vectors():
             wrong[name] = {"ours": ours, "vector": theirs}
 
     compare("control_key", control_key(key).hex(), WIRE["control_key_hex"])
-    compare("seal_key", seal_key(key).hex(), WIRE["seal_key_hex"])
     compare("owner_key", owner_key(key, owner["athanor"], owner["server"], owner["generation"],
                                    owner["epoch"]).hex(), WIRE["owner_key_hex"])
 
-    compare("version", VERSION, 10)
+    compare("version", VERSION, 11)
     compare("routes", sorted(ROUTES), ["close", "control", "health", "session"])
     for kind in ["hello", "reconcile", "sync", "renew", "release", "status", "home", "homes", "remove_disk"]:
         vector = WIRE[kind]
@@ -471,15 +438,13 @@ def check_vectors():
                                           "hosts": sync_program.get("hosts")}), sync_program)
     compare("sync.program.hosts", sync_program.get("hosts"), ["api.example.com", "registry.npmjs.org"])
 
-    vector = WIRE["seal"]
-    sealed = seal(seal_key(key), owner, vector["boot"], vector["plaintext"].encode(), bytes.fromhex(vector["iv_hex"]))
-    compare("seal", sealed, vector["sealed"])
-    compare("open", open_sealed(seal_key(key), owner, vector["boot"], vector["sealed"]).decode(), vector["plaintext"])
-    try:
-        open_sealed(seal_key(key), {**owner, "epoch": owner["epoch"] + 1}, vector["boot"], vector["sealed"])
-        wrong["open.another_owner"] = "a seal opened for another owner"
-    except ValueError:
-        pass
+    to, vector = WIRE["recipient"], WIRE["seal"]
+    with open(os.path.join(ROOT, "contracts", "vectors", "locus_homes.json"), encoding="utf-8") as homes:
+        public = json.load(homes)["public"][0]["text"]
+    statement = recipient.session_statement(to["public_key"], to["service"], to["boot"])
+    context = recipient.session_context(WIRE["sync"]["fields"]["home"], owner, vector["service"], vector["boot"])
+    compare("seal", recipient.check(aes_gcm_encrypt, public, statement, to, recipient.SESSION, context, vector), [])
+    compare("sync.sealed", json.loads(WIRE["sync"]["body"])["sealed"], {name: vector[name] for name in ["ciphertext", "enc"]})
 
     for code, status in STATUSES.items():
         refusal = next((r for r in WIRE["refusals"] if r["code"] == code), None)
@@ -534,7 +499,8 @@ class Controller:
         self.generation = generation
         self.cyfr_boot = cyfr_boot or f"boot_{secrets.token_hex(8)}"
         self.seq = 0
-        self.boot = None
+        # The service's start, and the key that reads by, as it greeted this.
+        self.boot = self.recipient = None
         self._clients = {}
         # What a close names of each session opened here.
         self._opened = {}
@@ -562,20 +528,29 @@ class Controller:
         answer = self.control({"type": "hello", "g": options.get("generation") or self.generation,
                                "cyfr_boot": self.cyfr_boot}, **options)
         if answer[0] == 200:
-            self.boot = answer[1]["boot"]
+            self.boot, self.recipient = answer[1]["boot"], answer[1]["recipient"]
         return answer
 
     def reconcile(self, keep, **options):
         return self.control({"type": "reconcile", "keep": keep}, **options)
 
-    def sync(self, owner, programs, lease_ms=30_000, idle_ms=900_000, sealed=None, **options):
-        """Syncs `owner` ({athanor, server, e}); `programs` are [{name, command, env, ...}], their env sealed here."""
-        generation = options.get("generation") or self.generation
+    def sealed(self, owner, programs, generation=None, boot=None):
+        """The environment of `programs`, as this home's teller seals it for `owner` to the service that greeted it."""
         env = {p["name"]: p.get("env") or {} for p in programs}
-        if sealed is None:
-            sealed = seal(seal_key(self.key), {"athanor": owner["athanor"], "server": owner["server"],
-                                               "generation": generation, "epoch": owner["e"]},
-                          options.get("boot") or self.boot, wire_json(env))
+        version = {"athanor": owner["athanor"], "server": owner["server"], "generation": generation or self.generation,
+                   "epoch": owner["e"]}
+        to = self.recipient
+        context = recipient.session_context(self.as_home.id, version, to["service"], boot or self.boot)
+        return recipient.seal(aes_gcm_encrypt, to["public_key"], recipient.SESSION, context, wire_json(env))
+
+    def sync(self, owner, programs, lease_ms=30_000, idle_ms=900_000, sealed=None, **options):
+        """Syncs `owner` ({athanor, server, e}); `programs` are [{name, command, env, ...}], whose env is sealed here where
+        `sealed` is not given, and sent as it is where none of them has a variable."""
+        if sealed or any(p.get("env") for p in programs):
+            named = {name: options.get(name) for name in ["generation", "boot"]}
+            given = {"sealed": sealed or self.sealed(owner, programs, **named)}
+        else:
+            given = {"environment": {p["name"]: {} for p in programs}}
         return self.control({
             "type": "sync",
             "owner": {"athanor": owner["athanor"], "server": owner["server"]},
@@ -583,7 +558,7 @@ class Controller:
             "lease_ms": lease_ms,
             "idle_ms": idle_ms,
             "programs": [program_wire(p) for p in programs],
-            "sealed": sealed,
+            **given,
         }, **options)
 
     def renew(self, owners, lease_ms=30_000, **options):
@@ -1465,5 +1440,5 @@ def home_of(owner, row):
 if __name__ == "__main__":
     if sys.argv[1:] != ["--self-check"]:
         sys.exit("usage: harness.py --self-check")
-    print("ok: harness.py derives the keys, signs every control and session message, and seals and opens "
+    print("ok: harness.py derives the keys, signs every control and session message, and seals "
           "the environment as contracts/vectors/locus_backends.json says")

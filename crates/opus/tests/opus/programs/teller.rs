@@ -11,16 +11,15 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use prima::teller::{
-    Answer, Control, Envelope, FRAME_HEAD_BYTES, Flow, Frame, FrameKind, Grant, Job, Recipient,
-    TellerRefusal, Variable,
+    Answer, Control, Disclosing, Envelope, FRAME_HEAD_BYTES, Flow, Frame, FrameKind, Grant, Job,
+    Recipient, TellerRefusal, Variable,
 };
 use sanctum::Custody;
+use sanctum::testing::recipient::seal;
 use serde_json::{Map, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::task::AbortHandle;
-
-use crate::support::nonce;
 
 /// What the teller has for the credential at `revision`.
 pub fn secret(revision: u64) -> String {
@@ -135,7 +134,16 @@ async fn serves(mut stream: UnixStream, said: Arc<Said>) {
         return;
     };
     match *control {
-        Control::Job(Job::Disclose { values, to, .. }) => {
+        Control::Job(Job::Disclose {
+            generation,
+            values,
+            to,
+        }) => {
+            let its = |it: &Disclosing| {
+                let of = &it.binding;
+                to.is_of(of.home, of.athanor, generation)
+            };
+            assert!(values.iter().all(its));
             let Recipient::Session { programs, .. } = &to else {
                 panic!("it is asked for a program");
             };
@@ -149,8 +157,8 @@ async fn serves(mut stream: UnixStream, said: Arc<Said>) {
                 (name.clone(), Value::Object(variables.collect()))
             });
             let environment = Value::Object(programs.collect::<Map<_, _>>()).to_string();
-            let sealed = to.seal(environment.as_bytes(), &nonce()).unwrap();
-            says(&mut stream, Answer::Disclosed { sealed }).await;
+            let sealed = seal(values[0].binding.home, &to, environment.as_bytes());
+            says(&mut stream, Answer::Disclosed(sealed)).await;
         }
         Control::Job(Job::Exchange {
             grant: Grant::Refresh { account, .. },

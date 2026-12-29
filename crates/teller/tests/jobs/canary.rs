@@ -11,16 +11,16 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use prima::b64;
+use prima::dest::Method;
 use prima::locus::host_api::CallFields;
 use prima::locus::worker::Attempt;
 use prima::teller::{
     Answer, Binding, Control, CredentialKind, Disclosing, Flow, Frame, Grant, GrantCode, Held, Job,
-    MacScheme, Placement, Recipient, RecipientKey, RequestHead, TellerRefusal, Template,
+    MacScheme, Placement, Recipient, RequestHead, TellerRefusal, Template,
 };
-use prima::{Secret, dest::Method};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-use crate::support::{Authority, binding_of, header, opening, path, send_job};
+use crate::support::{Authority, Reads, binding_of, header, opening, path, send_job};
 use crate::{Rig, Upstream, request, run, upstream, with};
 
 const HOST: &str = "canary.example.com";
@@ -142,11 +142,9 @@ async fn repeating(authority: &Authority, seen: &Seen, tokens: [String; 2]) -> U
 }
 
 fn recipient(binding: &Binding) -> Recipient {
-    let mut key = [0; 32];
-    getrandom::fill(&mut key).unwrap();
     let text = |text: &str| text.to_owned();
     Recipient::Runner {
-        key: RecipientKey::new(&Secret::new(key)),
+        key: Reads::new().key(),
         call: Box::new(CallFields {
             attempt: Attempt {
                 athanor_id: format!("{}/{}", binding.home, binding.athanor),
@@ -307,7 +305,8 @@ fn no_secret_leaves_by_any_job() {
         secrets.push(verifier);
         jobs.insert("exchange");
 
-        // Disclosed, or not.
+        // Disclosed, or absent, or of a kind that never is.
+        let mut sealed = BTreeSet::new();
         for (held, field) in held.iter().flat_map(|held| {
             let fields = [
                 "value",
@@ -319,17 +318,29 @@ fn no_secret_leaves_by_any_job() {
             ];
             fields.map(|field| (held, field))
         }) {
-            rig.ask(Job::Disclose {
-                generation: opening(1),
-                values: vec![Disclosing {
-                    binding: held.binding.clone(),
-                    envelope: held.envelope.clone(),
-                    field: field.to_owned(),
-                }],
-                to: recipient(&held.binding),
-            })
-            .await;
+            let disclosed = rig
+                .ask(Job::Disclose {
+                    generation: opening(1),
+                    values: vec![Disclosing {
+                        binding: held.binding.clone(),
+                        envelope: held.envelope.clone(),
+                        field: field.to_owned(),
+                    }],
+                    to: rig.locus.vouches_for(recipient(&held.binding)),
+                })
+                .await;
+            match disclosed {
+                Answer::Disclosed(_) => {
+                    sealed.insert(format!("{:?}", held.binding.kind));
+                }
+                Answer::Refused {
+                    why: TellerRefusal::FieldAbsent | TellerRefusal::NotDisclosable,
+                    ..
+                } => {}
+                other => panic!("{field}: {other:?}"),
+            }
         }
+        assert_eq!(Vec::from_iter(sealed), ["ApiKey", "Bundle", "Oauth"]);
         jobs.insert("disclose");
 
         // Masked, whatever a program writes of it.

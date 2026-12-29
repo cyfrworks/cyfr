@@ -27,6 +27,11 @@ pub(crate) enum Use {
     Intake,
     /// A teller's files, on their way to the next machine's.
     Transfer,
+    /// A value disclosed to a run, on its way to the runner that asked.
+    Runner,
+    /// The environment of a person's programs, on its way to the service that
+    /// runs them.
+    Session,
 }
 
 /// HPKE's `info`, which a use alone makes.
@@ -37,10 +42,13 @@ impl Use {
         match self {
             Self::Intake => "cyfr-teller/v1/intake",
             Self::Transfer => "cyfr-teller/v1/transfer",
+            Self::Runner => "cyfr-teller/v1/runner",
+            Self::Session => "cyfr-teller/v1/session",
         }
     }
 
-    /// Its label, and the name of the key after that.
+    /// Its label, and the name of the key after that. A recipient's own key
+    /// has none: it is drawn for one attempt, or one start of a service.
     pub(crate) fn info(self, kid: &str) -> Info {
         Info([self.label(), kid].concat().into_bytes())
     }
@@ -153,11 +161,55 @@ pub(crate) mod tests {
     }
 
     /// Every use there is: one that is added and not here does not compile.
-    const ALL: [Use; 2] = {
+    const ALL: [Use; 4] = {
         match Use::Intake {
-            Use::Intake | Use::Transfer => [Use::Intake, Use::Transfer],
+            Use::Intake | Use::Transfer | Use::Runner | Use::Session => {
+                [Use::Intake, Use::Transfer, Use::Runner, Use::Session]
+            }
         }
     };
+
+    /// What another implementation sealed to each recipient of the carried
+    /// wires, to the byte: a runner reads the first and Locus the second.
+    #[test]
+    fn what_is_disclosed_is_sealed_as_the_carried_wires_have_it() {
+        let host = prima::testkit::vectors("host_api");
+        let guarded = host.section("guarded_cases")["secret"].as_array().unwrap();
+        let shown = host.cases("calls").iter().chain(guarded);
+        let shown = shown.filter_map(|case| {
+            let of = |key: &&serde_json::Value| key["attempt"] == case["fields"]["attempt"];
+            let key = host.cases("recipients").iter().find(of)?;
+            Some((Use::Runner, key, case.get("disclosed")?))
+        });
+        let backends = prima::testkit::vectors("locus_backends");
+        let environment = (
+            Use::Session,
+            backends.section("recipient"),
+            backends.section("seal"),
+        );
+        let mut seen = 0;
+        for (of, key, sealed) in shown.chain([environment]) {
+            let text = |name: &str| prima::testkit::text(&sealed[name]);
+            let bytes = |text: &str| prima::b64::decode_url(text).unwrap();
+            let public = bytes(prima::testkit::text(&key["public_key"]));
+            let private = prima::testkit::unhex(&key["private_key_hex"]);
+            let private = IntakePrivate::from_bytes(&private).unwrap();
+            let (info, aad) = (of.info(""), text("context").as_bytes());
+            let ikm = prima::testkit::unhex(&sealed["ikm_hex"]);
+            let plaintext = text("plaintext").as_bytes();
+            let made = seal(&mut Drawn(ikm), &public, &info, aad, plaintext).unwrap();
+            assert_eq!(made, (bytes(text("enc")), bytes(text("ciphertext"))));
+            let opened = open(&private, &info, aad, (&made.0, &made.1)).unwrap();
+            assert!(opened.expose_secret() == plaintext);
+            // Another use, and the place of another value.
+            for other in ALL.into_iter().filter(|other| *other != of) {
+                assert!(open(&private, &other.info(""), aad, (&made.0, &made.1)).is_none());
+            }
+            assert!(open(&private, &info, &aad[1..], (&made.0, &made.1)).is_none());
+            seen += 1;
+        }
+        assert_eq!(seen, 4);
+    }
 
     #[test]
     fn no_label_is_empty_or_begins_another() {

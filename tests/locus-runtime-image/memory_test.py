@@ -306,7 +306,7 @@ class Witness(unittest.TestCase):
             if admitted_at_once:
                 # Sent with the others, its delivery half a second behind theirs.
                 plane.late.append((witness, 0.5))
-            return 200, {"v": 4, "ok": True}
+            return 200, {"v": 5, "ok": True}
 
         def close(*_args):
             ops = document["args"]["ops"]

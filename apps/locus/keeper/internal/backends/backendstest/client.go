@@ -3,8 +3,8 @@
 
 // Package backendstest is a client of the backends wire for tests, one home's,
 // signing as CYFR signs (Prima.LocusBackends): control messages under the control
-// key, session messages and closes under their owner version's key, and a
-// sync's environment sealed to its owner and the service's boot.
+// key, session messages and closes under their owner version's key; and of its
+// teller, which seals a sync's environment to the key the service's hello named.
 package backendstest
 
 import (
@@ -22,6 +22,8 @@ import (
 
 	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
+	"github.com/cyfr/locus/keeper/internal/wire/recipient"
+	"github.com/cyfr/locus/keeper/internal/wire/recipient/recipienttest"
 )
 
 var (
@@ -29,7 +31,6 @@ var (
 		{Name: "athanor", Type: macenvelope.String}, {Name: "server", Type: macenvelope.String},
 		{Name: "generation", Type: macenvelope.Integer}, {Name: "epoch", Type: macenvelope.Integer},
 	}
-	sealFields     = append(append([]macenvelope.Field{}, ownerFields...), macenvelope.Field{Name: "boot", Type: macenvelope.String})
 	homeField      = macenvelope.Field{Name: "home", Type: macenvelope.String}
 	invokeEnvelope = macenvelope.Envelope{Prefix: lb.Label, Kind: "invoke", Fields: []macenvelope.Field{
 		homeField, ownerFields[0], ownerFields[1], {Name: "generation", Type: macenvelope.Integer, Header: "gen"}, ownerFields[3],
@@ -51,7 +52,9 @@ type Client struct {
 	G        uint64
 	CyfrBoot string
 	Boot     string // the service's, once a hello named it
-	Now      func() int64
+	// Reads is who the service's environments are sealed to, as its hello says.
+	Reads lb.Recipient
+	Now   func() int64
 
 	seq   atomic.Uint64
 	nonce atomic.Uint64
@@ -118,12 +121,15 @@ func (c *Client) Control(t testing.TB, typ string, members map[string]any) Answe
 	return c.Post(t, lb.ControlRoute, header, body)
 }
 
-// Hello says hello and takes the service's boot.
+// Hello says hello and takes the service's boot, and the key it reads by.
 func (c *Client) Hello(t testing.TB) Answer {
 	t.Helper()
 	a := c.Control(t, "hello", map[string]any{"g": c.G, "cyfr_boot": c.CyfrBoot})
 	if boot, ok := a.Body["boot"].(string); ok {
 		c.Boot = boot
+		reads, _ := a.Body["recipient"].(map[string]any)
+		text := func(name string) string { s, _ := reads[name].(string); return s }
+		c.Reads = lb.Recipient{PublicKey: text("public_key"), Service: text("service"), Signature: text("signature")}
 	}
 	return a
 }
@@ -141,13 +147,11 @@ func (c *Client) Sync(t testing.TB, o lb.Owner, leaseMs, idleMs uint64, programs
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := macenvelope.Message{"athanor": o.Athanor, "server": o.Server, "generation": o.Generation, "epoch": o.Epoch, "boot": c.Boot}
-	sealed, err := macenvelope.Seal(lb.NewKeys(c.Root).Seal(), lb.Label+"/seal", sealFields, m, plain)
-	if err != nil {
-		t.Fatal(err)
-	}
+	sealed := recipienttest.Seal(t, c.Reads.PublicKey, recipienttest.Session, recipienttest.Context(recipient.Environment{Home: c.Home,
+		Athanor: o.Athanor, Server: o.Server, Generation: o.Generation, Epoch: o.Epoch, Service: c.Reads.Service, Boot: c.Boot}), plain)
 	return c.Control(t, "sync", map[string]any{"owner": map[string]any{"athanor": o.Athanor, "server": o.Server},
-		"e": o.Epoch, "lease_ms": leaseMs, "idle_ms": idleMs, "programs": programs, "sealed": sealed})
+		"e": o.Epoch, "lease_ms": leaseMs, "idle_ms": idleMs, "programs": programs,
+		"sealed": map[string]any{"enc": sealed.Enc, "ciphertext": sealed.Ciphertext}})
 }
 
 // Session signs and sends a session message of type typ of o with members.

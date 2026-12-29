@@ -106,6 +106,7 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 		if err := locus.Make(); err != nil {
 			return nil, fmt.Errorf("--locus-dir: %w", err)
 		}
+		o.host.Identities = locus.Identities()
 	}
 	h.locus = locus
 	// Before there is a home that wakes, which is given a credential then.

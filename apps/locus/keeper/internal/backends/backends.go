@@ -51,12 +51,18 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"os"
 	"runtime"
 	"runtime/debug"
+	"time"
 
 	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/homekeys"
+	"github.com/cyfr/locus/keeper/internal/protocol"
+	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
+	"github.com/cyfr/locus/keeper/internal/wire/recipient"
 )
 
 // Options are what the service runs on.
@@ -66,6 +72,8 @@ type Options struct {
 	Keys *homekeys.Keys
 	// Boot is the service's lifetime, which every answer names (NewBoot).
 	Boot string
+	// Reads is what opens the environments sealed to this lifetime (Reads).
+	Reads Reader
 	// Keeper runs the sessions.
 	Keeper Keeper
 	// Clock is the role's time; nil is the machine's.
@@ -100,6 +108,42 @@ func randomHex() string {
 
 // randomSessionID is a session's id: ss_ and 32 hexadecimal digits.
 func randomSessionID() string { return "ss_" + randomHex() }
+
+// Reader is the key pair the service drew as it started, which alone opens the
+// environments of its boot, and the Locus's word for its public half, which a
+// hello is answered with. The home's teller seals to no key without it.
+type Reader struct {
+	Own                recipient.Own
+	Service, Signature string
+}
+
+// vouchWait is how long the keeper has to vouch for a key.
+const vouchWait = 10 * time.Second
+
+// Reads draws the key pair of the service's start boot, and has the keeper vouch
+// for it. The keeper signs: this role has no key of the Locus's.
+func Reads(ctx context.Context, keeper Keeper, boot string) (Reader, error) {
+	own, err := recipient.Draw()
+	if err != nil {
+		return Reader{}, fmt.Errorf("backends: its key pair: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, vouchWait)
+	defer cancel()
+	reply, err := keeper.Ask(ctx, protocol.Request{Type: protocol.TypeVouch, Boot: boot, PublicKey: own.Public()})
+	if err != nil {
+		return Reader{}, fmt.Errorf("backends: the keeper did not vouch for its key: %w", err)
+	}
+	vouched, ok := reply.(protocol.Vouched)
+	if !ok {
+		return Reader{}, errors.New("backends: the keeper answered with another reply")
+	}
+	return Reader{Own: own, Service: vouched.Name, Signature: vouched.Signature}, nil
+}
+
+// word is what a hello says of it.
+func (r Reader) word() lb.Recipient {
+	return lb.Recipient{PublicKey: r.Own.Public(), Service: r.Service, Signature: r.Signature}
+}
 
 // fatal ends the process for a panic raised inside entry, deferred first
 // in it: the panic is raised again on a goroutine of its own, where nothing

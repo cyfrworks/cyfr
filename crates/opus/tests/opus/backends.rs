@@ -10,10 +10,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use opus::testkit::locus::backends::answer::{
-    DiskState, Ended, EndedBy, HomeState, KeptHome, OwnerState, PacksHeld, PacksTaken, Refused,
-    Written,
+    DiskState, Ended, EndedBy, Greeting, HomeState, KeptHome, OwnerState, PacksHeld, PacksTaken,
+    Refused, Written,
 };
-use opus::testkit::locus::backends::client::{Asked, Backends, Controller, Sealing, Undone};
+use opus::testkit::locus::backends::client::{Asked, Backends, Controller, Undone};
 use opus::testkit::locus::backends::message::{
     Environment, Folder, HomeChange, Mode, Open, Owner, OwnerEpoch, Process, Program, Size, Sync,
 };
@@ -25,11 +25,9 @@ use opus::testkit::locus::runtime::Runtime;
 use opus::{LocusClient, LocusEndpoint};
 use prima::digest::Digest;
 use prima::locus::pool::{Held, HolderKind, Holding};
-use prima::teller::{SessionOwner, Variable};
+use prima::teller::{Recipient, SessionOwner, Variable};
 use prima::{AthanorId, Class, HomeId};
-use sanctum::Disclosed;
-
-use crate::support::nonce;
+use sanctum::testing::recipient::seal;
 
 const GENERATION: u64 = 3;
 const SECRET: &str = "sk-canary-0123456789";
@@ -90,11 +88,7 @@ impl Beside {
     /// Has `programs` run for `of`, none of which is given a secret.
     async fn syncs(&self, of: &SessionOwner, programs: Vec<Program>) {
         let texts = |program: &Program| (program.name.clone(), BTreeMap::new());
-        let named = programs.iter().map(texts).collect();
-        let sealing = self.client().sealing(of.clone(), named).unwrap();
-        let Sealing::Sealed(environment) = sealing else {
-            panic!("nobody's secret is in it")
-        };
+        let environment = Environment::Texts(programs.iter().map(texts).collect());
         let sync = sync(of, programs, environment);
         let synced = self.client().sync(&self.controller(), sync).await;
         assert_eq!(synced.unwrap().state, OwnerState::Running);
@@ -115,6 +109,21 @@ fn sync(of: &SessionOwner, programs: Vec<Program>, environment: Environment) -> 
         idle_ms: 600_000,
         programs,
         environment,
+    }
+}
+
+/// The service that greeted the home with `greeting`, as who reads the
+/// environment of `of`.
+fn reader(
+    greeting: &Greeting,
+    of: &SessionOwner,
+    programs: BTreeMap<String, BTreeMap<String, Variable>>,
+) -> Recipient {
+    Recipient::Session {
+        key: greeting.recipient.key.clone(),
+        service: greeting.recipient.service.clone(),
+        owner: of.clone(),
+        programs,
     }
 }
 
@@ -392,6 +401,7 @@ async fn a_service_that_started_again_knows_nothing_of_before() {
     let home = Beside::new().await;
     let client = home.client();
     let (before, by) = (home.owner(1), home.controller());
+    let greeted = client.hello(GENERATION, "opening_3").await.unwrap();
     home.syncs(&before, vec![program(Folder::Scratch)]).await;
     let session = home.opens(&before, 1).await;
     // Whoever was waiting is told nothing, as by a service that is gone.
@@ -408,17 +418,29 @@ async fn a_service_that_started_again_knows_nothing_of_before() {
     assert_eq!(refused(client.homes(&by).await), Code::StaleBoot);
     let greeting = client.hello(GENERATION, "opening_3").await.unwrap();
     assert_ne!(greeting.boot, by.boot);
+    assert_ne!(greeting.recipient.key, greeted.recipient.key);
 
-    // The version is the same and its environment is sealed anew: one of the
-    // start before opens to nobody.
+    // The version is the same and its environment is sealed anew: one that was
+    // sealed to the start before opens to nobody.
     let after = home.owner(1);
     let none = BTreeMap::from([("program".to_owned(), BTreeMap::new())]);
-    let Sealing::Sealed(old) = client.sealing(before.clone(), none).unwrap() else {
-        panic!("nobody's secret is in it")
-    };
-    let stale = sync(&after, vec![program(Folder::Scratch)], old);
-    let synced = client.sync(&home.controller(), stale).await;
-    assert_eq!(refused(synced), Code::BadRequest);
+    let plain = br#"{"program":{}}"#;
+    for (to, of, opens) in [
+        (&greeted, &before, false),
+        (&greeted, &after, false),
+        (&greeting, &before, false),
+        (&greeting, &after, true),
+    ] {
+        let to = reader(to, of, none.clone());
+        let environment = Environment::Sealed(seal(home.backends.home(), &to, plain));
+        let sync = sync(&after, vec![program(Folder::Scratch)], environment);
+        let synced = client.sync(&home.controller(), sync).await;
+        if opens {
+            assert_eq!(synced.unwrap().state, OwnerState::Running);
+        } else {
+            assert_eq!(refused(synced), Code::BadRequest);
+        }
+    }
     home.syncs(&after, vec![program(Folder::Scratch)]).await;
     // A lifetime of the start before is over at this one, and holds nothing.
     let of_before = in_lines(process(&before, 1));
@@ -550,14 +572,16 @@ async fn a_secret_reaches_its_process_and_no_line_of_it_comes_back() {
         ("NODE_ENV".to_owned(), Variable::Text("test".to_owned())),
     ]);
     let programs = BTreeMap::from([(one.name.clone(), variables)]);
-    let Sealing::Disclose(to) = client.sealing(of.clone(), programs).unwrap() else {
-        panic!("the teller is asked")
-    };
-    assert!(to.is_of(prima::HomeId::mint([1; 10]), of.athanor));
+    assert_eq!(
+        Environment::of_texts(&programs),
+        None,
+        "the teller is asked"
+    );
+    let greeting = client.hello(GENERATION, "opening_3").await.unwrap();
+    let to = reader(&greeting, &of, programs);
     // The teller's part.
     let plain = format!(r#"{{"program":{{"API_TOKEN":"{SECRET}","NODE_ENV":"test"}}}}"#);
-    let sealed = to.seal(plain.as_bytes(), &nonce()).unwrap();
-    let environment = Environment::disclosed(Disclosed { sealed });
+    let environment = Environment::Sealed(seal(home.backends.home(), &to, plain.as_bytes()));
 
     let sync = sync(&of, vec![one], environment);
     client.sync(&home.controller(), sync).await.unwrap();

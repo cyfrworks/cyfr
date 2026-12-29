@@ -24,7 +24,10 @@
 //! run at once, as many as one `exit` can name; a child past them is not
 //! started, and is given back. An execution the subtree runs already,
 //! admitted again, is not started again, and the running child is left as
-//! it is. A `cancel_child` naming a running child stops it: its
+//! it is. An attempt whose guest asks for a credential's value has the
+//! service vouch for the key it drew (`Tree::vouched_for`), and a `vouched`
+//! is handed to the attempt it names; one for no attempt here is dropped.
+//! A `cancel_child` naming a running child stops it: its
 //! reagent's call is dropped and it closes `abandoned`. So does a child
 //! whose waiter is gone (its parent's call or store), which is how
 //! nothing of a reagent's children outlives it. A cancel naming the root,
@@ -66,6 +69,10 @@ use crate::control::{Environment, Lines, Message, Received, Writer};
 use crate::engine::Engine;
 use crate::relay::Relay;
 use crate::wire::read;
+
+/// How long the service has to vouch for an attempt's key: it signs at once,
+/// in the order the channel brings what it is asked.
+pub const VOUCHED_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A signal that stops one attempt: once given it stays given, and every
 /// copy of it gives the same one.
@@ -172,6 +179,8 @@ struct State {
 /// One attempt of the subtree, by its execution.
 struct Entry {
     attempt: String,
+    /// The Locus's word for the attempt's key, once the service gave it.
+    vouched: tokio::sync::watch::Sender<Option<String>>,
     stop: Stop,
     task: Option<tokio::task::AbortHandle>,
     cancelled: bool,
@@ -181,6 +190,7 @@ impl Entry {
     fn new(attempt: &str, stop: Stop) -> Entry {
         Entry {
             attempt: attempt.to_owned(),
+            vouched: tokio::sync::watch::channel(None).0,
             stop,
             task: None,
             cancelled: false,
@@ -318,6 +328,50 @@ impl Tree {
         if let Some(entry) = state.entries.get_mut(&execution_id) {
             entry.task = Some(task.abort_handle());
         }
+    }
+
+    /// The Locus's word that `public_key` is the attempt's of `execution_id`,
+    /// which the service gives once it is asked on `control`: the same word
+    /// each time, for the attempt has one key. None where the subtree runs no
+    /// such attempt, or the service answers nothing within `VOUCHED_WITHIN`.
+    pub async fn vouched_for(
+        &self,
+        control: &Writer,
+        execution_id: &str,
+        public_key: &str,
+    ) -> Option<String> {
+        let (attempt, mut vouched) = {
+            let state = self.lock();
+            let entry = state.entries.get(execution_id)?;
+            (entry.attempt.clone(), entry.vouched.subscribe())
+        };
+        let told = vouched.borrow_and_update().clone();
+        if told.is_some() {
+            return told;
+        }
+        let ask = Message::Recipient {
+            execution_id: execution_id.to_owned(),
+            attempt,
+            public_key: public_key.to_owned(),
+        };
+        let told = async {
+            control.send_flushed(&ask).await.ok()?;
+            let told = vouched.wait_for(Option::is_some).await.ok()?;
+            told.clone()
+        };
+        tokio::time::timeout(VOUCHED_WITHIN, told).await.ok()?
+    }
+
+    /// Hand `signature` to the attempt it is the word for: whether the
+    /// subtree runs it.
+    pub fn vouch(&self, execution_id: &str, attempt: &str, signature: &str) -> bool {
+        let state = self.lock();
+        let entry = state.entries.get(execution_id);
+        let Some(entry) = entry.filter(|entry| entry.attempt == attempt) else {
+            return false;
+        };
+        entry.vouched.send_replace(Some(signature.to_owned()));
+        true
     }
 
     /// Record a doubt about the subtree that no attempt's end carries (a
@@ -575,6 +629,14 @@ where
                         _ => {
                             crate::log_line!("cyfr-runner: cancel_child names no child here ({execution_id}); ignored");
                         }
+                    }
+                }
+                Received::Message(Message::Vouched { execution_id, attempt, signature }) => {
+                    let is_here = running
+                        .as_ref()
+                        .is_some_and(|running| running.tree.vouch(&execution_id, &attempt, &signature));
+                    if !is_here {
+                        crate::log_line!("cyfr-runner: vouched names no attempt here ({execution_id}); ignored");
                     }
                 }
                 Received::Message(other) => {

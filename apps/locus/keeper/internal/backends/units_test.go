@@ -217,7 +217,7 @@ func TestASessionsOwnPanicEndsItAlone(t *testing.T) {
 	ids := []string{"ss_" + strings.Repeat("0", 31) + "1", "ss_" + strings.Repeat("0", 31) + "2", "ss_" + strings.Repeat("0", 31) + "3"}
 	r := newRig(t, v, given{SessionIDs: ids})
 	root, _ := macenvelope.DecodeRoot(v.KeyHex)
-	c := &backendstest.Client{Home: vectorHome, Root: root, Base: "http://" + r.addr, G: 3, CyfrBoot: "boot_k2", Boot: r.boot,
+	c := &backendstest.Client{Home: vectorHome, Root: root, Base: "http://" + r.addr, G: 3, CyfrBoot: "boot_k2", Boot: r.boot, Reads: v.reads(t).word(),
 		Now: func() int64 { return r.clock.Now().UnixMilli() }}
 	programs := []map[string]any{{"name": "fetch", "command": "true", "env_names": []string{}, "home": "scratch"}}
 	env := map[string]map[string]string{"fetch": {}}

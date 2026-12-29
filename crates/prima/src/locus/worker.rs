@@ -803,6 +803,7 @@ mod tests {
                 "body_checks",
                 "open_attempt_keys",
                 "open_call",
+                "recipient",
             ],
             // What a worker service reads otherwise than its home.
             &["assignment_service_reads"],
@@ -1020,7 +1021,7 @@ mod tests {
 
     #[test]
     fn a_report_of_memory_that_does_not_read_is_a_lost_answer() {
-        let answer = |held: &str| format!(r#"{{"v":4,"error":"no_memory","held":{held}}}"#);
+        let answer = |held: &str| format!(r#"{{"v":5,"error":"no_memory","held":{held}}}"#);
         let holding = r#"{"free":1,"mine":[HOLDING],"need":2,"others_bytes":3}"#;
         let mine = answer(&holding.replace("HOLDING", r#"{"kind":"run","bytes":4}"#));
         assert!(matches!(

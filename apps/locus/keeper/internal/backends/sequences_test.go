@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -29,6 +30,7 @@ import (
 	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
+	"github.com/cyfr/locus/keeper/internal/wire/recipient"
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
 )
 
@@ -44,6 +46,29 @@ type vectors struct {
 	Control []json.RawMessage `json:"control_sequences"`
 	Session []json.RawMessage `json:"session_sequences"`
 	Fences  []json.RawMessage `json:"fence_rejected"`
+	// Reads is the key pair every case's service has.
+	Reads struct {
+		Boot       string `json:"boot"`
+		Service    string `json:"service"`
+		PrivateHex string `json:"private_key_hex"`
+		Public     string `json:"public_key"`
+		Statement  string `json:"statement"`
+		Signature  string `json:"signature"`
+	} `json:"recipient"`
+}
+
+// reads is the vectors' key pair as the service holds its own.
+func (v vectors) reads(t *testing.T) Reader {
+	t.Helper()
+	raw, err := hex.DecodeString(v.Reads.PrivateHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := recipient.OwnOf(raw)
+	if err != nil || own.Public() != v.Reads.Public {
+		t.Fatalf("the vectors' key pair is %q, %v", own.Public(), err)
+	}
+	return Reader{Own: own, Service: v.Reads.Service, Signature: v.Reads.Signature}
 }
 
 type seqCase struct {
@@ -223,7 +248,7 @@ func newRig(t *testing.T, v vectors, g given) *rig {
 	var idMu sync.Mutex
 	r.count = count.Shared(int64(locusroles.Backends.Memory.Answering), int64(*locusroles.Backends.Memory.AnsweringShare))
 	ctx, cancel := context.WithCancel(context.Background())
-	r.svc = New(ctx, Options{Keys: r.homes.keys(), Boot: boot, Keeper: r.asked, Clock: r.clock, Count: r.count,
+	r.svc = New(ctx, Options{Keys: r.homes.keys(), Boot: boot, Reads: v.reads(t), Keeper: r.asked, Clock: r.clock, Count: r.count,
 		Unread: *locusroles.Backends.Memory.Unread, Log: testLog{t},
 		SessionID: func() string {
 			idMu.Lock()

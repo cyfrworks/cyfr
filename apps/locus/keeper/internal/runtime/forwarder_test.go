@@ -301,7 +301,7 @@ func TestABatchRefusedUnavailableGoesAgainWholeAndFirst(t *testing.T) {
 		defer mu.Unlock()
 		calls++
 		if calls == 1 {
-			return runtimetest.Hold(release, runtimetest.Status(503, []byte(`{"v":4,"error":"unavailable"}`)))
+			return runtimetest.Hold(release, runtimetest.Status(503, []byte(`{"v":5,"error":"unavailable"}`)))
 		}
 		return runtimetest.Ok(true)
 	})
@@ -324,7 +324,7 @@ func TestABatchRefusedUnavailableGoesAgainWholeAndFirst(t *testing.T) {
 // A batch the home refuses is not sent again, and is logged once.
 func TestABatchTheHomeRefusesIsNotSentAgain(t *testing.T) {
 	host, f, log := eventsHost(t)
-	host.Answer("report_events", runtimetest.Status(400, []byte(`{"v":4,"error":"malformed"}`)))
+	host.Answer("report_events", runtimetest.Status(400, []byte(`{"v":5,"error":"malformed"}`)))
 	f.Forward(event(1))
 	f.Forward(event(2))
 	waitFor(t, func() bool { return len(host.Requests("report_events")) == 1 })

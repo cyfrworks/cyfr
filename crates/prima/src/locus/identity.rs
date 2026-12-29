@@ -3,7 +3,9 @@
 
 //! Who a home takes for its Locus (`locus_homes.json`). Each Locus draws a
 //! key once, for itself, and says its public half in a file that whoever runs
-//! the machine shows the home. The home takes the certificate of nobody else.
+//! the machine shows the home. The home takes the certificate of nobody else,
+//! and its teller, which is shown the same file, seals a credential's value to
+//! nobody that one of these keys does not vouch for (`recipient`).
 
 use std::collections::BTreeMap;
 
@@ -80,6 +82,11 @@ impl Identities {
         let its = self.0.iter().find(|(_, its)| its.as_slice() == key);
         its.map(|(name, _)| name.as_str())
     }
+
+    /// Each Locus's name and its Ed25519 public key.
+    pub fn keys(&self) -> impl Iterator<Item = (&str, &[u8; 32])> {
+        self.0.iter().map(|(name, key)| (name.as_str(), key))
+    }
 }
 
 #[cfg(test)]
@@ -101,10 +108,10 @@ mod tests {
         for case in vectors.cases("public") {
             let read = Identities::read(text(&case["text"]).as_bytes()).unwrap();
             let loci = case["loci"].as_object().unwrap();
-            let read: BTreeMap<_, _> = read.0.iter().map(|(name, key)| (name, hex(key))).collect();
+            let read: BTreeMap<_, _> = read.keys().map(|(name, key)| (name, hex(key))).collect();
             assert_eq!(read.len(), loci.len());
             for (name, key) in loci {
-                assert_eq!(read[name], text(key), "{}", case["why"]);
+                assert_eq!(read[name.as_str()], text(key), "{}", case["why"]);
             }
         }
         for case in vectors.cases("public_refused") {

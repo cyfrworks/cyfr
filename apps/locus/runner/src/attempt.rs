@@ -61,6 +61,7 @@ use crate::control::{Event, Meta, Writer};
 use crate::engine::{Engine, Failure};
 use crate::host::{self, Caller, Op, Outcome, Post, Reading};
 use crate::imports::{Run, Ticket};
+use crate::recipient::Recipient;
 use crate::relay::Relay;
 use crate::wire::{Json, decode_base64, read};
 use crate::words;
@@ -579,6 +580,7 @@ fn caller(start: &Start, runner: &Runner) -> Caller {
         boot: runner.boot.clone(),
         runner: runner.runner_id.clone(),
         member: start.assignment.member.clone(),
+        recipient: Recipient::default(),
     }
 }
 

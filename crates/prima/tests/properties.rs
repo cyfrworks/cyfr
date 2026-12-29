@@ -17,19 +17,19 @@ use prima::flow::{Reader, wider};
 use prima::form::{Function, Type};
 use prima::json::{self, Document, Float, MAX_SAFE_INTEGER, Value};
 use prima::locus::host_api::CallFields;
+use prima::locus::recipient::{Disclosed, Vouched};
 use prima::locus::worker::Attempt;
 use prima::mask::{Forms, MASK};
 use prima::net::{self, Blocked, Reach, Verdict};
 use prima::teller::{
     Answer, Binding, Control, CredentialKind, Disclosing, Envelope, FRAME_HEAD_BYTES, Flow, Frame,
     FrameKind, Grant, GrantCode, Held, IntakeKey, Job, MAX_DATA_BYTES, MAX_FRAME_BYTES, MacScheme,
-    OauthBinding, Opening, Placement, Recipient, RecipientKey, RequestHead, Sealed, SendLimits,
-    SessionOwner, TellerRefusal, Template, VERSION, Variable, WireRefusal,
+    OauthBinding, Opening, Placement, Recipient, RequestHead, Sealed, SendLimits, SessionOwner,
+    TellerRefusal, Template, VERSION, Variable, WireRefusal,
 };
 use prima::{
     Activation, AthanorId, CardId, EntryId, EntryRef, Generation, HomeId, Mark, PersonId, RunId,
-    ScopeId, ScopeSet, Secret, SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId, b64, jcs,
-    secret,
+    ScopeId, ScopeSet, SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId, b64, jcs, secret,
 };
 use proptest::collection::{btree_map, vec};
 use proptest::prelude::*;
@@ -524,7 +524,12 @@ fn held() -> BoxedStrategy<Held> {
 }
 
 fn recipient() -> BoxedStrategy<Recipient> {
-    let key = || any::<[u8; 32]>().prop_map(|key| RecipientKey::new(&Secret::new(key)));
+    let key = || {
+        (said(), said()).prop_map(|(public_key, signature)| Vouched {
+            public_key,
+            signature,
+        })
+    };
     let runner = (key(), vec(said(), 8), vec(count(), 3)).prop_map(|(key, text, number)| {
         Recipient::Runner {
             key,
@@ -552,6 +557,7 @@ fn recipient() -> BoxedStrategy<Recipient> {
     let programs = btree_map(said(), btree_map(said(), variable, 0..3), 0..3);
     let session = (
         key(),
+        said(),
         any::<[u8; 10]>(),
         said(),
         said(),
@@ -560,16 +566,19 @@ fn recipient() -> BoxedStrategy<Recipient> {
         programs,
     )
         .prop_map(
-            |(key, athanor, server, boot, generation, epoch, programs)| Recipient::Session {
-                key,
-                owner: SessionOwner {
-                    athanor: AthanorId::mint(1, athanor),
-                    server,
-                    generation,
-                    epoch,
-                    boot,
-                },
-                programs,
+            |(key, service, athanor, server, boot, generation, epoch, programs)| {
+                Recipient::Session {
+                    key,
+                    service,
+                    owner: SessionOwner {
+                        athanor: AthanorId::mint(1, athanor),
+                        server,
+                        generation,
+                        epoch,
+                        boot,
+                    },
+                    programs,
+                }
             },
         );
     prop_oneof![runner, session].boxed()
@@ -701,7 +710,8 @@ fn answer() -> impl Strategy<Value = Answer> {
                 expires_at,
                 scopes,
             }),
-        said().prop_map(|sealed| Answer::Disclosed { sealed }),
+        (said(), said())
+            .prop_map(|(enc, ciphertext)| Answer::Disclosed(Disclosed { enc, ciphertext })),
         Just(Answer::Masking),
         any::<bool>().prop_map(|valid| Answer::Verified { valid }),
         (why, any::<bool>()).prop_map(|(why, sent)| Answer::Refused { why, sent }),

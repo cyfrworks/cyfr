@@ -448,11 +448,11 @@ impl Opus {
     /// of the process that is about to be asked for.
     async fn prepares(&self, live: &Live) -> Result<Asked, Refusal> {
         for _ in 0..TRIES {
-            let boot = self.greeted().await?;
-            let Some(owner) = self.synced(live, &boot).await? else {
+            let greeting = self.greeted().await?;
+            let Some(owner) = self.synced(live, &greeting).await? else {
                 continue;
             };
-            let lifetime = Lifetime::new(&boot, random()?);
+            let lifetime = Lifetime::new(&greeting.boot, random()?);
             let process = Process {
                 program: PROGRAM.to_owned(),
                 home_id: live.folder.clone(),

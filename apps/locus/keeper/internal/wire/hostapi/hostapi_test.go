@@ -52,6 +52,10 @@ type guardedCase struct {
 	Answer       *string         `json:"answer"`
 	AnswerIVHex  *string         `json:"answer_iv_hex"`
 	AnswerSealed *string         `json:"answer_sealed"`
+	// Disclosed is the value its answer carries, as it was sealed to the
+	// runner's own key: the runner's and the teller's to hold (vectors.rs,
+	// hybrid.rs).
+	Disclosed json.RawMessage `json:"disclosed" wire:"optional"`
 }
 
 func hostVectors(t *testing.T) hostSections {
@@ -64,7 +68,7 @@ func hostVectors(t *testing.T) hostSections {
 func load(t *testing.T) hostSections {
 	t.Helper()
 	top := hostVectors(t)
-	if top.Version != 4 {
+	if top.Version != 5 {
 		t.Fatalf("the vector file's version: %d", top.Version)
 	}
 	return top
@@ -533,7 +537,7 @@ func TestEveryAnswerOutcomeIsAReportsAsTheVectorsSay(t *testing.T) {
 // 503 unavailable is answered so and posted once: its forwarder keeps it.
 // An exit report so refused is lost, asked once more as its class allows.
 func TestAnUnavailableRefusalAnswersABatchAndLosesAnExitReport(t *testing.T) {
-	refusal := []byte(`{"v":4,"error":"unavailable"}`)
+	refusal := []byte(`{"v":5,"error":"unavailable"}`)
 	for _, c := range []struct {
 		report  string
 		outcome Outcome
@@ -551,7 +555,7 @@ func TestAnUnavailableRefusalAnswersABatchAndLosesAnExitReport(t *testing.T) {
 	}
 	// Another refusal of a batch is no answer, and is never asked again.
 	r, _ := Report("report_events", func() (macenvelope.Message, Sent) {
-		return nil, Sent{Arrived: true, Status: 400, Body: []byte(`{"v":4,"error":"malformed"}`)}
+		return nil, Sent{Arrived: true, Status: 400, Body: []byte(`{"v":5,"error":"malformed"}`)}
 	})
 	if r.Outcome != Uncertain || r.Posted != 1 {
 		t.Errorf("a batch refused 400: %+v", r)

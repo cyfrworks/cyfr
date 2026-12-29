@@ -32,6 +32,7 @@ package backends
 import (
 	"context"
 	"crypto/sha256"
+	"github.com/cyfr/locus/keeper/internal/wire/recipient"
 	"slices"
 	"sort"
 	"sync"
@@ -138,6 +139,7 @@ type table struct {
 	homeID   string          // the home's own id
 	ctx      context.Context // the role's: every session runs on it
 	boot     string
+	reads    Reader
 	keeper   Keeper // the role's, as the home may ask it (ofHome)
 	homeKeys *homekeys.Keys
 	clock    Clock
@@ -173,7 +175,7 @@ type table struct {
 // yet (knows), holding nothing.
 func newTable(ctx context.Context, o Options, homeID string, bufs *buffers) *table {
 	return &table{
-		homeID: homeID, ctx: ctx, boot: o.Boot, keeper: ofHome{o.Keeper, homeID}, homeKeys: o.Keys, clock: o.Clock, bufs: bufs, log: o.Log,
+		homeID: homeID, ctx: ctx, boot: o.Boot, reads: o.Reads, keeper: ofHome{o.Keeper, homeID}, homeKeys: o.Keys, clock: o.Clock, bufs: bufs, log: o.Log,
 		mintID: o.SessionID, parked: o.parked, word: noWord(ctx), unknownSince: o.Clock.Now(),
 		owners: map[route]*owner{}, live: map[*session]struct{}{}, gate: map[gateKey]*session{}, gateWake: map[gateKey]chan struct{}{},
 		held: map[gateKey][]*heldOpen{}, heldKey: map[*heldOpen]gateKey{},
@@ -326,15 +328,15 @@ func (t *table) job(fx *later, held *listener.Held, work func(ctx context.Contex
 	return done
 }
 
-// hello answers the service's boot and the backends pool as the keeper
-// reports it.
+// hello answers the service's boot, the backends pool as the keeper reports it and
+// the key this boot's environments are sealed to.
 func (t *table) hello(ctx context.Context) answer {
 	reply, err := t.keeper.Ask(ctx, protocol.Request{Type: protocol.TypePool, Pool: lb.Pool})
 	pool, ok := reply.(protocol.PoolReply)
 	if err != nil || !ok {
 		return refuse("unavailable")
 	}
-	return written(lb.WriteHello(lb.HelloAnswer{Boot: t.boot, Pool: lb.PoolStat{Size: uint64(pool.Size), Free: uint64(pool.Free)}}))
+	return written(lb.WriteHello(lb.HelloAnswer{Boot: t.boot, Pool: lb.PoolStat{Size: uint64(pool.Size), Free: uint64(pool.Free)}, Recipient: t.reads.word()}))
 }
 
 // written is an answer a writer wrote, or the refusal its error names.
@@ -377,9 +379,14 @@ func (t *table) syncLocked(w *word, h lb.Control, m *lb.Sync, fx *later) answer 
 			return t.syncAnswerLocked(own)
 		}
 	}
-	plain, err := w.keys.Open(lb.Owner{Athanor: r.athanor, Server: r.server, Generation: v.g, Epoch: v.e}, t.boot, m.Sealed)
-	if err != nil {
-		return refuse("bad_request")
+	plain := m.Environment
+	if m.Sealed != nil {
+		opened, err := t.reads.Own.Open(recipient.Environment{Home: t.homeID, Athanor: r.athanor, Server: r.server,
+			Generation: v.g, Epoch: v.e, Service: t.reads.Service, Boot: t.boot}, *m.Sealed)
+		if err != nil {
+			return refuse("bad_request")
+		}
+		plain = opened
 	}
 	env, ok := lb.ReadEnvironment(plain, m.Programs)
 	if !ok {

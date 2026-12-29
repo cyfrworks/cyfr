@@ -6,17 +6,15 @@
 //! of the service it knows, and hears whether what it asked was done, was
 //! refused by name, or is known by nobody to have been either.
 
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use prima::HomeId;
 use prima::b64;
 use prima::digest::Digest;
-use prima::json::{self, Value};
 use prima::locus::envelope::AUTH_HEADER;
 use prima::mac::InvalidField;
-use prima::teller::{Recipient, RecipientKey, SessionOwner, Variable};
-use prima::{Class, HomeId, Reason, Refusal};
+use prima::teller::SessionOwner;
 
 use super::answer::{
     Answer, Closed, DiskAnswer, DiskState, Greeting, Healthy, HomeAnswer, HomeState, KeptHome,
@@ -24,8 +22,8 @@ use super::answer::{
     Statuses, Synced, Written, read_answer,
 };
 use super::message::{
-    Close, Control, Environment, HomeChange, Open, Owner, OwnerEpoch, Process, Say, Session, Size,
-    Sync, Unread, health_body,
+    Close, Control, HomeChange, Open, Owner, OwnerEpoch, Process, Say, Session, Size, Sync, Unread,
+    health_body,
 };
 use super::{
     BackendsKey, Code, ControlHeader, InvokeHeader, MAX_RECV_WAIT_MS, NO_BOOT, Operation,
@@ -76,23 +74,6 @@ impl From<InvalidField> for Undone {
     fn from(_: InvalidField) -> Self {
         Code::BadRequest.into()
     }
-}
-
-/// An environment for an owner whose name no seal carries.
-const UNSEALED: Refusal = Refusal::new(
-    Class::Internal,
-    Reason::new("environment_unsealed"),
-    "Something went wrong.",
-);
-
-/// How the environment of an owner's programs comes to be sealed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Sealing {
-    /// Nobody's secret is in it, so nobody is asked: it is sealed.
-    Sealed(Environment),
-    /// The teller seals it for this recipient, with the values it is shown
-    /// for it. The home is shown neither.
-    Disclose(Recipient),
 }
 
 /// How often a control message is numbered anew once a later one was applied
@@ -437,29 +418,6 @@ impl Backends {
         let closed = self.signed(of, Route::Close, &body, within).await;
         closed.map(|Closed| ())
     }
-
-    /// How the environment of `programs` is sealed, for the start of the
-    /// service `of` names and no other: each program, and what each variable
-    /// of its environment holds.
-    pub fn sealing(
-        &self,
-        of: SessionOwner,
-        programs: BTreeMap<String, BTreeMap<String, Variable>>,
-    ) -> Result<Sealing, Refusal> {
-        let texts = texts(&programs);
-        let key = self.key.seal().map_err(|_| UNSEALED)?;
-        let to = Recipient::Session {
-            key: RecipientKey::new(&key),
-            owner: of,
-            programs,
-        };
-        let Some(texts) = texts else {
-            return Ok(Sealing::Disclose(to));
-        };
-        let sealed = to.seal(json::write(&texts).as_bytes(), &random()?);
-        let sealed = sealed.map_err(|_| UNSEALED)?;
-        Ok(Sealing::Sealed(Environment::sealed(sealed)))
-    }
 }
 
 fn epoch_of(of: &SessionOwner) -> OwnerEpoch {
@@ -467,23 +425,6 @@ fn epoch_of(of: &SessionOwner) -> OwnerEpoch {
         owner: OwnerVersion::from(of).owner,
         epoch: of.epoch,
     }
-}
-
-/// The environment of `programs` where all of it is texts, nobody's secret
-/// among them.
-fn texts(programs: &BTreeMap<String, BTreeMap<String, Variable>>) -> Option<Value> {
-    let text = |variable: &Variable| match variable {
-        Variable::Text(text) => Some(Value::Text(text.clone())),
-        Variable::Value(_) => None,
-    };
-    let environment = |variables: &BTreeMap<String, Variable>| {
-        let texts = variables.iter();
-        let texts = texts.map(|(name, variable)| Some((name.clone(), text(variable)?)));
-        texts.collect::<Option<_>>().map(Value::Object)
-    };
-    let each = programs.iter();
-    let each = each.map(|(program, variables)| Some((program.clone(), environment(variables)?)));
-    each.collect::<Option<_>>().map(Value::Object)
 }
 
 /// What the answer `body` at `status` says of what was asked. A refusal at a
@@ -504,9 +445,9 @@ mod tests {
     #[test]
     fn an_answer_is_done_refused_by_name_or_nobodys() {
         let closed = |status, body: &str| heard::<Closed>(status, body.as_bytes());
-        let done = r#"{"status":"closed","version":10}"#;
+        let done = r#"{"status":"closed","version":11}"#;
         assert_eq!(closed(200, done), Ok(Closed));
-        let refused = r#"{"error":"unavailable","version":10}"#;
+        let refused = r#"{"error":"unavailable","version":11}"#;
         assert_eq!(closed(503, refused), Err(Code::Unavailable.into()));
         for (status, body) in [
             // The right word, of somebody else.
@@ -514,7 +455,7 @@ mod tests {
             (200, refused),
             (503, done),
             (503, r#"{"error":"unavailable","version":9}"#),
-            (503, r#"{"error":"out_of_order","version":10}"#),
+            (503, r#"{"error":"out_of_order","version":11}"#),
             (503, "<html>unavailable</html>"),
             (200, r#"{"status":"closed","version":9}"#),
             (200, r#"{"status":"closed"}"#),

@@ -29,7 +29,7 @@
 # Beside them is what the home and its Locus know each other by, root's:
 #   data/locus    homes/, 0700, a file for each home its Locus runs for;
 #                 identity/, 0700, by which that Locus is who it is; and
-#                 public/, how the home knows it
+#                 public/, how the home and its teller know it
 #
 # Without `cyfr`, scripts/prepare-home.sh makes such folders in a checkout, for
 # the try-out home and the tests: Caddy is then the way in, and
@@ -99,10 +99,13 @@ services:
     <<: *program
     user: "10002:10001"
     entrypoint: ["/usr/local/bin/cyfr-teller"]
-    command: ["--dir", "/srv/cyfr/teller", "--socket", "/run/cyfr/teller.sock", "--home-uid", "10001"]
+    command: ["--dir", "/srv/cyfr/teller", "--socket", "/run/cyfr/teller.sock", "--home-uid", "10001", "--locus-identities", "/run/cyfr-locus/locus.json"]
     volumes:
       - ./data/teller:/srv/cyfr/teller
       - ./data/run:/run/cyfr
+      # Who the Locus is, by which it knows whose key it seals a secret to. It
+      # reads that itself: the home could tell it anything.
+      - ./data/locus/public:/run/cyfr-locus:ro
     networks:
       - teller
     restart: always

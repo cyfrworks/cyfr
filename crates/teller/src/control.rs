@@ -227,6 +227,7 @@ mod tests {
     use std::os::unix::net::{UnixListener as StdListener, UnixStream as StdStream};
 
     use super::*;
+    use crate::loci::Loci;
     use crate::policy::Policy;
     use crate::testing::{Scratch, home};
     use crate::{leaving, process};
@@ -420,7 +421,12 @@ mod tests {
 
     fn teller(scratch: &Scratch) -> Teller {
         let policy = Policy::read(None).unwrap();
-        Teller::new(scratch.folder(), policy, leaving::places().0)
+        Teller::new(
+            scratch.folder(),
+            policy,
+            Loci::default(),
+            leaving::places().0,
+        )
     }
 
     /// What is answered to `text`, after which nothing more is asked.

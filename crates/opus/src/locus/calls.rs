@@ -7,6 +7,7 @@
 
 use prima::b64;
 use prima::json::{Members, Value};
+use prima::locus::recipient::Vouched;
 
 use crate::core::storage::Act;
 
@@ -38,16 +39,40 @@ fn ask_no(args: &Members) -> Option<u64> {
     number.filter(|number| *number > 0)
 }
 
+/// What a runner asks to be shown, and the key it reads that by.
+#[derive(Clone)]
+pub(crate) struct Showing {
+    pub(crate) ask_no: u64,
+    /// As its guest named it.
+    pub(crate) named: String,
+    /// Its own, with the word of its Locus. Neither is the home's to judge:
+    /// the teller does, before it seals to it.
+    pub(crate) to: Vouched,
+}
+
+fn showing(args: &Members, member: &str) -> Option<Showing> {
+    only(args, ["ask_no", member, "recipient"])?;
+    let to = args.get("recipient")?.as_object()?;
+    only(to, ["public_key", "signature"])?;
+    let part = |name| text(to, name).map(str::to_owned);
+    Some(Showing {
+        ask_no: ask_no(args)?,
+        named: name(args, member)?,
+        to: Vouched {
+            public_key: part("public_key")?,
+            signature: part("signature")?,
+        },
+    })
+}
+
 /// `secret_get`: a field of a declared need.
-pub(crate) fn read_secret_get(args: &Members) -> Option<(u64, String)> {
-    only(args, ["ask_no", "field"])?;
-    Some((ask_no(args)?, name(args, "field")?))
+pub(crate) fn read_secret_get(args: &Members) -> Option<Showing> {
+    showing(args, "field")
 }
 
 /// `oauth_token`: a provider's access token.
-pub(crate) fn read_oauth_token(args: &Members) -> Option<(u64, String)> {
-    only(args, ["ask_no", "provider"])?;
-    Some((ask_no(args)?, name(args, "provider")?))
+pub(crate) fn read_oauth_token(args: &Members) -> Option<Showing> {
+    showing(args, "provider")
 }
 
 /// `question_ask`: what a reagent asks its person leave for.

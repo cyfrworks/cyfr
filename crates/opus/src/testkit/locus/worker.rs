@@ -10,10 +10,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use prima::Secret;
 use prima::digest::Digest;
-use prima::json::{self, Members, Value};
+use prima::json::{self, Members, Value, object};
 use prima::locus::envelope::{self, Answer};
 use prima::locus::host_api::{CallFields, Callback, Frame, Frames, Half};
+use prima::locus::recipient::{Disclosed, runner_context, runner_statement};
 use prima::locus::worker::{Assignment, Attempt, AttemptKeys, Root, Token, open_attempt_keys};
+use sanctum::testing::recipient::{Locus, RUNNER, Reads};
 use tokio::sync::mpsc;
 
 use super::homes::{Homes, Shared};
@@ -181,13 +183,15 @@ pub fn value(text: &str) -> Value {
 }
 
 /// A runner as a home meets one: it holds its attempt's keys, and signs
-/// and seals each call as the shipped runner does.
+/// and seals each call as the shipped runner does. What it is shown of a
+/// credential is sealed to a key of its own, which its Locus signed for.
 pub struct Runner {
     pub attempt: Attempt,
     pub boot: String,
     pub runner: String,
     pub member: String,
     pub keys: AttemptKeys,
+    reads: Reads,
     /// The home it calls, each call on a stream of its own.
     opus: Arc<Opus>,
     /// Which of a test's runners it is: no two present one nonce.
@@ -225,6 +229,7 @@ impl Runner {
             runner: runner.to_owned(),
             member: started.assignment.member.clone(),
             keys,
+            reads: Reads::new(),
             opus: opus.clone(),
             id: MADE.fetch_add(1, Ordering::Relaxed),
             calls: 0,
@@ -253,6 +258,7 @@ impl Runner {
             runner: self.runner.clone(),
             member: assignment.member.clone(),
             keys,
+            reads: Reads::new(),
             opus: self.opus.clone(),
             id: MADE.fetch_add(1, Ordering::Relaxed),
             calls: 0,
@@ -272,7 +278,33 @@ impl Runner {
         }
     }
 
+    /// Its own key, and its Locus's word that it is its attempt's.
+    pub fn recipient(&mut self) -> Value {
+        let fields = self.fields();
+        let public_key = &self.reads.public_key;
+        let statement = runner_statement(public_key, &fields);
+        let signature = Locus::new(1).signs(&statement.unwrap());
+        object([
+            ("public_key", public_key.as_str().into()),
+            ("signature", signature.as_str().into()),
+        ])
+    }
+
+    /// What it was shown of a credential by `answer`, to the call `fields` is
+    /// of, if that was sealed to it as this.
+    pub fn opens(&self, fields: &CallFields, answer: &Value) -> Option<String> {
+        let part = |name: &str| Some(answer.get(name)?.as_text()?.to_owned());
+        let disclosed = Disclosed {
+            enc: part("enc")?,
+            ciphertext: part("ciphertext")?,
+        };
+        let context = runner_context(fields).ok()?;
+        String::from_utf8(self.reads.open(RUNNER, &context, &disclosed)?).ok()
+    }
+
     /// Asks for `callback` with `args`, a JSON object, and reads its answer.
+    /// Where it asks to be shown a credential and `args` name no recipient, it
+    /// names itself.
     pub async fn call(&mut self, callback: Callback, args: &str) -> Reply {
         let fields = self.fields();
         self.call_as(callback, args, fields, |_| {}).await
@@ -287,7 +319,14 @@ impl Runner {
         fields: CallFields,
         spoil: impl FnOnce(&mut String),
     ) -> Reply {
-        let args = value(args);
+        let mut args = value(args);
+        if matches!(callback, Callback::OauthToken | Callback::SecretGet)
+            && args.get("recipient").is_none()
+        {
+            let mut named = args.as_object().unwrap().clone();
+            named.insert("recipient".to_owned(), self.recipient());
+            args = Value::Object(named);
+        }
         let body = envelope::write_request(callback.name(), args.as_object().unwrap());
         let mut iv = [0; 12];
         getrandom::fill(&mut iv).unwrap();

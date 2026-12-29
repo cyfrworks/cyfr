@@ -7,11 +7,11 @@
 //!
 //! A frame is one JSON object on one line, ending in a newline, of at most
 //! `MAX_LINE_BYTES` before it: `v` (1), `type`, then the type's fields in
-//! order, always all of them and nothing else. The service sends `assign`
-//! and `cancel_child`; the runner sends `child`, `complete`, `exit` and
-//! `event`, one of its operator events (`EVENTS`), whose line is at most
-//! `MAX_EVENT_LINE_BYTES` and whose strings the encoder cuts to
-//! `MAX_EVENT_STRING_BYTES` on a character boundary. The runner writes an
+//! order, always all of them and nothing else. The service sends `assign`,
+//! `cancel_child` and `vouched`; the runner sends `child`, `recipient`,
+//! `complete`, `exit` and `event`, one of its operator events (`EVENTS`),
+//! whose line is at most `MAX_EVENT_LINE_BYTES` and whose strings the encoder
+//! cuts to `MAX_EVENT_STRING_BYTES` on a character boundary. The runner writes an
 //! event only within its events' budget (`EVENT_BURST`,
 //! `EVENTS_PER_SECOND`).
 //! `decode` answers the message or the first refusal, in this order: the
@@ -34,6 +34,7 @@ use serde_json::{Map, Value};
 use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::auth::{Attempt, AttemptKeys, Key};
+use crate::recipient::{is_public_key, is_signature};
 use crate::wire::{
     Integer, MAX_INTEGER, bounded, decode_base64, encode_base64, hex, hex_key, integer, is_id,
     is_text, json_string, parse,
@@ -65,10 +66,24 @@ pub enum Message {
     },
     /// End the child `execution_id` of the runner's subtree.
     CancelChild { execution_id: String },
+    /// The Locus's word for the key a `recipient` named: its signature that it
+    /// is that attempt's, in base64url.
+    Vouched {
+        execution_id: String,
+        attempt: String,
+        signature: String,
+    },
     /// The runner started the child `execution_id`, whose attempt is `attempt`.
     Child {
         execution_id: String,
         attempt: String,
+    },
+    /// The public half of the key pair the runner drew for an attempt it runs
+    /// (`crate::recipient`), in base64url: the service answers it `vouched`.
+    Recipient {
+        execution_id: String,
+        attempt: String,
+        public_key: String,
     },
     /// The subtree rooted at `execution_id` is closed; `clean` says every
     /// reagent call returned on its own.
@@ -178,6 +193,25 @@ impl std::fmt::Debug for Message {
                 .debug_struct("CancelChild")
                 .field("execution_id", execution_id)
                 .finish(),
+            Message::Vouched {
+                execution_id,
+                attempt,
+                ..
+            } => f
+                .debug_struct("Vouched")
+                .field("execution_id", execution_id)
+                .field("attempt", attempt)
+                .finish_non_exhaustive(),
+            Message::Recipient {
+                execution_id,
+                attempt,
+                public_key,
+            } => f
+                .debug_struct("Recipient")
+                .field("execution_id", execution_id)
+                .field("attempt", attempt)
+                .field("public_key", public_key)
+                .finish(),
             Message::Child {
                 execution_id,
                 attempt,
@@ -233,10 +267,12 @@ const ATTEMPT_FIELDS: [&str; 6] = [
 ];
 
 /// Every type's wire name and its fields, in wire order.
-const TYPES: [(&str, &[&str]); 6] = [
+const TYPES: [(&str, &[&str]); 8] = [
     ("assign", &["assignment", "input", "keys"]),
     ("cancel_child", &["execution_id"]),
+    ("vouched", &["execution_id", "attempt", "signature"]),
     ("child", &["execution_id", "attempt"]),
+    ("recipient", &["execution_id", "attempt", "public_key"]),
     ("complete", &["execution_id", "clean"]),
     ("exit", &["runner", "open"]),
     ("event", &["name", "measurements", "metadata"]),
@@ -248,7 +284,9 @@ impl Message {
         match self {
             Message::Assign { .. } => "assign",
             Message::CancelChild { .. } => "cancel_child",
+            Message::Vouched { .. } => "vouched",
             Message::Child { .. } => "child",
+            Message::Recipient { .. } => "recipient",
             Message::Complete { .. } => "complete",
             Message::Exit { .. } => "exit",
             Message::Event(_) => "event",
@@ -301,6 +339,34 @@ pub fn encode(message: &Message) -> Result<Vec<u8>, Invalid> {
         Message::CancelChild { execution_id } => {
             id(execution_id, "execution_id")?;
             members.push(format!("\"execution_id\":{}", json_string(execution_id)));
+        }
+        Message::Vouched {
+            execution_id,
+            attempt,
+            signature,
+        } => {
+            id(execution_id, "execution_id")?;
+            id(attempt, "attempt")?;
+            if !is_signature(signature) {
+                return Err(Invalid("signature"));
+            }
+            members.push(format!("\"execution_id\":{}", json_string(execution_id)));
+            members.push(format!("\"attempt\":{}", json_string(attempt)));
+            members.push(format!("\"signature\":{}", json_string(signature)));
+        }
+        Message::Recipient {
+            execution_id,
+            attempt,
+            public_key,
+        } => {
+            id(execution_id, "execution_id")?;
+            id(attempt, "attempt")?;
+            if !is_public_key(public_key) {
+                return Err(Invalid("public_key"));
+            }
+            members.push(format!("\"execution_id\":{}", json_string(execution_id)));
+            members.push(format!("\"attempt\":{}", json_string(attempt)));
+            members.push(format!("\"public_key\":{}", json_string(public_key)));
         }
         Message::Child {
             execution_id,
@@ -523,9 +589,19 @@ pub fn decode(line: &[u8]) -> Result<Message, Refusal> {
         "cancel_child" => Ok(Message::CancelChild {
             execution_id: reader.id("execution_id")?,
         }),
+        "vouched" => Ok(Message::Vouched {
+            execution_id: reader.id("execution_id")?,
+            attempt: reader.id("attempt")?,
+            signature: reader.that("signature", is_signature)?,
+        }),
         "child" => Ok(Message::Child {
             execution_id: reader.id("execution_id")?,
             attempt: reader.id("attempt")?,
+        }),
+        "recipient" => Ok(Message::Recipient {
+            execution_id: reader.id("execution_id")?,
+            attempt: reader.id("attempt")?,
+            public_key: reader.that("public_key", is_public_key)?,
         }),
         "complete" => Ok(Message::Complete {
             execution_id: reader.id("execution_id")?,
@@ -576,22 +652,22 @@ impl Reader<'_> {
             .ok_or_else(|| Refusal::WrongType(self.name(field)))
     }
 
-    fn id(&self, field: &str) -> Result<String, Refusal> {
+    // A text that `is` one of its field's.
+    fn that(&self, field: &str, is: fn(&str) -> bool) -> Result<String, Refusal> {
         let value = self.string(field)?;
-        if is_id(value) {
+        if is(value) {
             Ok(value.to_owned())
         } else {
             Err(Refusal::InvalidField(self.name(field)))
         }
     }
 
+    fn id(&self, field: &str) -> Result<String, Refusal> {
+        self.that(field, is_id)
+    }
+
     fn text(&self, field: &str) -> Result<String, Refusal> {
-        let value = self.string(field)?;
-        if is_text(value) {
-            Ok(value.to_owned())
-        } else {
-            Err(Refusal::InvalidField(self.name(field)))
-        }
+        self.that(field, is_text)
     }
 
     fn boolean(&self, field: &str) -> Result<bool, Refusal> {

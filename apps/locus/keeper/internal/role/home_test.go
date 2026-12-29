@@ -40,7 +40,7 @@ func statusOf(t *testing.T, home *runtimetest.Host, address string, folder locus
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	reply, err := s.Ask(ctx, "status", "", []byte(`{"v":4,"op":"status","args":{}}`))
+	reply, err := s.Ask(ctx, "status", "", []byte(`{"v":5,"op":"status","args":{}}`))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2000,7 +2000,7 @@
         "args": {
           "attempts": []
         },
-        "plaintext": "{\"v\":4,\"op\":\"renew\",\"op\":\"attach\",\"args\":{\"attempts\":[]}}",
+        "plaintext": "{\"v\":5,\"op\":\"renew\",\"op\":\"attach\",\"args\":{\"attempts\":[]}}",
         "reason": null
       },
       {
@@ -2367,7 +2367,7 @@
         "args": {
           "attempts": []
         },
-        "plaintext": "{\"v\":4,\"op\":\"renew\",\"args\":{\"attempts\":[]},\"more\":1}",
+        "plaintext": "{\"v\":5,\"op\":\"renew\",\"args\":{\"attempts\":[]},\"more\":1}",
         "reason": "malformed_call"
       },
       {
@@ -2377,7 +2377,7 @@
         "args": {
           "attempts": []
         },
-        "plaintext": "{\"v\":4,\"op\":\"renew\",\"args\":[]}",
+        "plaintext": "{\"v\":5,\"op\":\"renew\",\"args\":[]}",
         "reason": "malformed_call"
       },
       {
@@ -2387,7 +2387,7 @@
         "args": {
           "attempts": []
         },
-        "plaintext": "{\"v\":4,\"op\":\"no_such_op\",\"args\":{}}",
+        "plaintext": "{\"v\":5,\"op\":\"no_such_op\",\"args\":{}}",
         "reason": "malformed_call"
       },
       {

@@ -273,6 +273,7 @@ async fn it_stops_with_a_session_open() {
         dir: scratch.path().to_owned(),
         socket: socket(&scratch),
         home_uid: own_user(),
+        locus_identities: None,
     };
     // Every task is the runtime's own thread's, so each waits for the others.
     let ask = async |job: Job| {
@@ -359,6 +360,7 @@ async fn it_waits_cold_and_ends_once_it_was_warm_and_idle() {
         dir: scratch.path().to_owned(),
         socket: socket(&scratch),
         home_uid: own_user(),
+        locus_identities: None,
     };
     let idle = Duration::from_millis(200);
     let serving = testkit::serve_oneself(&config, None, idle, idle);
@@ -533,6 +535,7 @@ fn beside<F: Future<Output = ()>>(
             dir: scratch.path().to_owned(),
             socket: socket(&scratch),
             home_uid: own_user(),
+            locus_identities: None,
         };
         let (upstream, open) = trickling().await;
         let at = config.socket.clone();

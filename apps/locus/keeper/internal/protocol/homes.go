@@ -8,15 +8,23 @@ import (
 	"errors"
 
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
+	"github.com/cyfr/locus/keeper/internal/wire/recipient"
 )
 
-// HomesReply is the reply to req, an identity or a home_key of the role of
-// that name, of a keeper whose Locus is id and whose homes have their files in
+// HomesReply is the reply to req, an identity, a vouch or a home_key of the role
+// of that name, of a keeper whose Locus is id and whose homes have their files in
 // f, and why a file did not read, for the keeper's log.
 func HomesReply(f locushomes.Folder, id locushomes.Identity, role string, req *Request) (any, error) {
 	if req.Type == TypeIdentity {
 		seed := id.Seed()
 		return NewIdentified(req.ID, id.Name, hex.EncodeToString(seed[:])), nil
+	}
+	if req.Type == TypeVouch {
+		statement, err := recipient.SessionStatement(req.PublicKey, id.Name, req.Boot)
+		if err != nil {
+			return NewError(req.ID, "", CodeBadRequest), nil
+		}
+		return NewVouched(req.ID, id.Name, id.Sign(statement)), nil
 	}
 	secret, err := f.Home(req.HomeID)
 	switch {

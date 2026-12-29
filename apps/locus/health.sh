@@ -64,6 +64,6 @@ curl -fsS -o /dev/null -X POST -H 'content-type: application/json' -d '{"version
   "http://$address:4100/locus/v1/builds/health" \
   || { echo "locus: builds does not answer at $address:4100" >&2; exit 1; }
 
-curl -fsS -o /dev/null -X POST -H 'content-type: application/json' -d '{"version":10}' \
+curl -fsS -o /dev/null -X POST -H 'content-type: application/json' -d '{"version":11}' \
   "http://$address:4101/locus/v1/backends/health" \
   || { echo "locus: backends does not answer at $address:4101" >&2; exit 1; }

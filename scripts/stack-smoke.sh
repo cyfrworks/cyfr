@@ -144,7 +144,7 @@ ok 'the teller has 128 MiB, and no swap'
 
 mounts() { of "$1" '{{range .Mounts}}{{.Destination}} {{end}}' | tr ' ' '\n' | sed '/^$/d' | sort | paste -sd ' '; }
 [ "$(mounts cyfrd)" = '/run/cyfr /run/cyfr-edge /run/cyfr-link /run/cyfr-locus /srv/cyfr/home' ] || fail "cyfrd has $(mounts cyfrd)"
-[ "$(mounts teller)" = '/run/cyfr /srv/cyfr/teller' ] || fail "the teller has $(mounts teller)"
+[ "$(mounts teller)" = '/run/cyfr /run/cyfr-locus /srv/cyfr/teller' ] || fail "the teller has $(mounts teller)"
 
 # The same users, where all three folders are: what stops them is whose they
 # are. That each reads its own is the control.

@@ -251,7 +251,7 @@ func (p *people) placed(t *testing.T, req *protocol.Request) {
 // ask asks for the place req names, and given waits until it has room.
 func (p *people) ask(t *testing.T, req *protocol.Request) {
 	t.Helper()
-	p.s.handle(p.c, parsed(t, `{"v":15,"type":"place","id":"`+req.Place+`","kind":"`+p.kind()+`","athanor":"`+p.athanorOf(req.Home)+`"}`))
+	p.s.handle(p.c, parsed(t, `{"v":16,"type":"place","id":"`+req.Place+`","kind":"`+p.kind()+`","athanor":"`+p.athanorOf(req.Home)+`"}`))
 }
 
 func (p *people) given(t *testing.T, req *protocol.Request) {
@@ -611,7 +611,7 @@ func TestASessionThatWaitsSharesUntilItGivesItsPlace(t *testing.T) {
 	p.s.ledger = admission.New(2*admission.Allowance(admission.Session), false)
 	waits := func(place string) {
 		t.Helper()
-		p.s.handle(p.c, parsed(t, `{"v":15,"type":"rest","place":"`+place+`","rests":true}`))
+		p.s.handle(p.c, parsed(t, `{"v":16,"type":"rest","place":"`+place+`","rests":true}`))
 	}
 	a, b := p.open(t, "a", p.one), p.open(t, "b", p.two)
 	a.serve(t, 8123, "waiting")
@@ -1042,9 +1042,9 @@ func TestARolesEndDoesNotWaitForTemporaryFilesToGo(t *testing.T) {
 	alpha, beta := rk.roles["alpha"], rk.roles["beta"]
 	alphaSpawn, _, _ := alpha.spawn(t, "a1")
 	for _, step := range []struct{ request, want string }{
-		{`{"v":15,"type":"home_make","id":"m","athanor":"ath_one","home":"vlt_one"}`, protocol.TypeHomeMade},
-		{`{"v":15,"type":"place","id":"b1","kind":"program","athanor":"ath_one"}`, protocol.TypePlaced},
-		{`{"v":15,"type":"spawn","id":"b1","place":"b1","pool":"pbeta","argv":["/bin/sh","-c","exec sleep 600"],"env":{},"shared":true,"home_mode":"kept","home":"vlt_one","attach":{"path":"` +
+		{`{"v":16,"type":"home_make","id":"m","athanor":"ath_one","home":"vlt_one"}`, protocol.TypeHomeMade},
+		{`{"v":16,"type":"place","id":"b1","kind":"program","athanor":"ath_one"}`, protocol.TypePlaced},
+		{`{"v":16,"type":"spawn","id":"b1","place":"b1","pool":"pbeta","argv":["/bin/sh","-c","exec sleep 600"],"env":{},"shared":true,"home_mode":"kept","home":"vlt_one","attach":{"path":"` +
 			filepath.Join(beta.r.runDir, "attach.sock") + `","token":"` + testToken + `"}}`, protocol.TypeSpawned},
 	} {
 		if got := beta.ask(t, step.request); got["type"] != step.want {
@@ -1062,7 +1062,7 @@ func TestARolesEndDoesNotWaitForTemporaryFilesToGo(t *testing.T) {
 	rk.s.signalChild(first.proc, unix.SIGKILL)
 	beta.accept(t)
 	heldHelper(t, oneUID, 0)
-	if got := beta.ask(t, `{"v":15,"type":"place","id":"b1","kind":"program","athanor":"ath_one"}`); got["type"] != protocol.TypePlaced {
+	if got := beta.ask(t, `{"v":16,"type":"place","id":"b1","kind":"program","athanor":"ath_one"}`); got["type"] != protocol.TypePlaced {
 		t.Errorf("the role that started again asks for a place and is answered %v", got)
 	}
 	if leader.reaped() {
@@ -1086,7 +1086,7 @@ func TestADeepFolderGoes(t *testing.T) {
 	}
 	a.end(t)
 	p.nothingLeft(t)
-	p.s.handle(p.c, parsed(t, `{"v":15,"type":"disk_remove","id":"d","athanor":"ath_one"}`))
+	p.s.handle(p.c, parsed(t, `{"v":16,"type":"disk_remove","id":"d","athanor":"ath_one"}`))
 	if got := p.answer(t, "that the disk is removed", func(m map[string]any) bool { return m["id"] == "d" }); got["state"] != protocol.DiskRemoved {
 		t.Errorf("the disk's removal answered %v", got)
 	}

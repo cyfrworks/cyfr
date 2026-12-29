@@ -7,7 +7,8 @@
 //
 //	homes/<id>.json     what the Locus knows a home by, while the home is open:
 //	                    root's alone, and written by cyfr-hostd alone
-//	public/locus.json   who the Locus is, which it alone writes
+//	public/locus.json   who the Locus is, which it alone writes, and each home's
+//	                    cyfrd and teller reads
 //	identity/           the Locus's own
 //	private/kept/<id>/  what the home's programs keep, which the Locus has and
 //	                    which goes with the home
@@ -84,10 +85,12 @@ type Locus struct {
 	shut bool
 }
 
-// identities is the file in public/ that says who the Locus is.
+// identities is the name of the file in public/ that says who the Locus is.
 const identities = "locus.json"
 
-func (l *Locus) identities() string    { return filepath.Join(l.Folder, publicPart.name, identities) }
+// Identities is the file in which the Locus says who it is.
+func (l *Locus) Identities() string { return filepath.Join(l.Folder, publicPart.name, identities) }
+
 func (l *Locus) dials(port int) string { return net.JoinHostPort(l.At, strconv.Itoa(port)) }
 
 func credential(id string) string { return id + ".json" }
@@ -287,7 +290,7 @@ func (l *Locus) Admit(home store.Home) *control.Locus {
 		l.Log.Error("a home opens without a Locus", "home", home.ID, "why", err)
 		return nil
 	}
-	return At(l.At, l.identities(), secret)
+	return At(l.At, l.Identities(), secret)
 }
 
 func (l *Locus) admit(home store.Home, text []byte) error {

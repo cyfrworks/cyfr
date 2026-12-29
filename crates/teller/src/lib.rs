@@ -35,6 +35,7 @@ mod hybrid;
 mod intake;
 mod keyring;
 mod leaving;
+mod loci;
 mod log;
 mod masking;
 mod policy;
@@ -63,7 +64,7 @@ pub use self_test::self_test;
 pub use transfer::run;
 
 /// How it is started: `cyfr-teller --dir <folder> --socket <path>
-/// --home-uid <uid>`.
+/// --home-uid <uid> --locus-identities <file>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     /// Its own folder, which nobody else may read.
@@ -71,6 +72,9 @@ pub struct Config {
     pub socket: PathBuf,
     /// The one user whose jobs it does, and never the one it runs as.
     pub home_uid: u32,
+    /// The file that says who the home's Loci are. A teller that is given none
+    /// discloses nothing.
+    pub locus_identities: Option<PathBuf>,
 }
 
 /// A configuration it does not start under.
@@ -163,7 +167,8 @@ fn options<const N: usize>(
 impl Config {
     /// The configuration `args`, without the program's own name, spell.
     pub fn read(args: impl IntoIterator<Item = String>) -> Result<Self, Refused> {
-        let [dir, socket, home_uid] = options(["--dir", "--socket", "--home-uid"], args)?;
+        let names = ["--dir", "--socket", "--home-uid", "--locus-identities"];
+        let [dir, socket, home_uid, locus_identities] = options(names, args)?;
         let argument = |name: &str| Refused::Argument(name.to_owned());
         let need = |value: Option<String>, name: &str| value.ok_or_else(|| argument(name));
         let home_uid = need(home_uid, "--home-uid")?;
@@ -171,6 +176,7 @@ impl Config {
             dir: need(dir, "--dir")?.into(),
             socket: need(socket, "--socket")?.into(),
             home_uid: home_uid.parse().map_err(|_| argument("--home-uid"))?,
+            locus_identities: locus_identities.map(PathBuf::from),
         })
     }
 }
@@ -187,9 +193,12 @@ mod tests {
     fn it_starts_with_what_it_needs_and_nothing_else() {
         let config = read("--socket /run/cyfr/teller.sock --home-uid 1000 --dir /teller").unwrap();
         assert_eq!(
-            (config.home_uid, config.dir),
-            (1000, PathBuf::from("/teller"))
+            (config.home_uid, config.dir, config.locus_identities),
+            (1000, PathBuf::from("/teller"), None)
         );
+        let at = "--dir /t --socket /s --home-uid 1 --locus-identities /l/locus.json";
+        let named = read(at).unwrap().locus_identities;
+        assert_eq!(named, Some(PathBuf::from("/l/locus.json")));
         for (args, named) in [
             ("", "--home-uid"),
             ("--dir /t --home-uid 1", "--socket"),
@@ -197,6 +206,10 @@ mod tests {
             ("--dir /t --socket /s --home-uid 1 --dir /u", "--dir"),
             ("--dir /t --socket /s --home-uid", "--home-uid"),
             ("--dir /t --socket /s --home-uid 1 --debug", "--debug"),
+            (
+                "--dir /t --socket /s --home-uid 1 --locus-identities",
+                "--locus-identities",
+            ),
             (
                 "--dir /t --socket /s --home-uid 1 --idle-secs 2",
                 "--idle-secs",

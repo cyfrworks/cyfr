@@ -10,6 +10,7 @@ import (
 
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
+	"github.com/cyfr/locus/keeper/internal/wire/recipient"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 )
 
@@ -35,8 +36,18 @@ type PoolStat struct {
 
 // HelloAnswer answers a hello.
 type HelloAnswer struct {
-	Boot string   `json:"boot"`
-	Pool PoolStat `json:"pool"`
+	Boot      string    `json:"boot"`
+	Pool      PoolStat  `json:"pool"`
+	Recipient Recipient `json:"recipient"`
+}
+
+// Recipient is who a teller seals this service's environments to: the public key
+// it drew as it started, what its Locus is called, and that Locus's signature
+// that the key is its own (recipient.SessionStatement).
+type Recipient struct {
+	PublicKey string `json:"public_key"`
+	Service   string `json:"service"`
+	Signature string `json:"signature"`
 }
 
 // OwnerVersion is an owner at one generation and epoch, as an answer names
@@ -151,9 +162,18 @@ func WriteHello(a HelloAnswer) ([]byte, error) {
 	c.wantText(a.Boot, "boot")
 	c.wantCount(a.Pool.Size, "pool.size")
 	c.wantCount(a.Pool.Free, "pool.free")
+	c.wantText(a.Recipient.Service, "recipient.service")
+	if !recipient.PublicKey(a.Recipient.PublicKey) {
+		c.fail("invalid_field", "recipient.public_key")
+	}
+	if !recipient.Signature(a.Recipient.Signature) {
+		c.fail("invalid_field", "recipient.signature")
+	}
 	return c.write(map[string]any{
 		"boot": a.Boot,
 		"pool": map[string]any{"size": a.Pool.Size, "free": a.Pool.Free},
+		"recipient": map[string]any{"public_key": a.Recipient.PublicKey, "service": a.Recipient.Service,
+			"signature": a.Recipient.Signature},
 	}, "answer", MaxControlBytes)
 }
 
@@ -498,7 +518,7 @@ func WriteClosed() []byte {
 }
 
 // WriteRefusal writes the body a refusal is answered with,
-// {"version": 10, "error": code}, at its status (Status). code is one of
+// {"version": 11, "error": code}, at its status (Status). code is one of
 // the wire's codes; another is a fault of its caller, which Prima's
 // code/1 refuses too.
 func WriteRefusal(code string) []byte {
@@ -529,7 +549,7 @@ func WriteCapacity(held protocol.Held) ([]byte, error) {
 	return b, nil
 }
 
-// WriteHealth writes the health probe's answer, {"version": 10}: the
+// WriteHealth writes the health probe's answer, {"version": 11}: the
 // service's answer carries nothing else.
 func WriteHealth() []byte {
 	return mustWrite(map[string]any{"version": Version})
