@@ -69,7 +69,8 @@ if "$bench"; then
   within bench bench.test -test.v -test.timeout 4m
 fi
 if [ -n "$locus" ]; then
-  mkdir "$built/homes"
+  # Its homes' own users pass through it, whatever this shell's mask is.
+  mkdir -m 755 "$built/homes"
   more=(--network host --volume /var/run/docker.sock:/var/run/docker.sock --env "CYFR_LOCUS_IMAGE=$locus"
     --volume "$built/homes:$built/homes" --env "TMPDIR=$built/homes")
   within cmd/cyfr-hostd boot.test -test.v -test.timeout 4m -test.run '^TestARealHomeHasARealLocus$'
