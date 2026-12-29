@@ -284,7 +284,8 @@ type machine struct {
 	// was told to end (loseMachine), whichever VMM runs it. asked is why the
 	// keeper asked its guest to end it
 	// (endMachine, endMachines), empty for any other end. left is what its
-	// VMM's end could not clear, which holds its release.
+	// VMM's end could not clear, or why a checkpoint of it is not removed,
+	// which holds its release.
 	ending  bool
 	cleared bool
 	lost    bool
@@ -723,8 +724,8 @@ func memoryOf(cause cgroup.Cause, err error) *string {
 	return &memory
 }
 
-// finishMachine releases an ended m once its VMM's end cleared all it held
-// (m.left), what it had on the checkpoint volume is gone (m.cleared), its route
+// finishMachine releases an ended m once its VMM's end cleared all it held and
+// no checkpoint of it stays (m.cleared, m.left), its route
 // is withdrawn on the guard's word and every session of it has gone: its place
 // leaves the ledger, and the person's next session boots a VM again. One whose route
 // is not yet withdrawn is released by the sweep that withdraws it
