@@ -350,9 +350,9 @@ A home has a Locus of its own, or none. A home whose description has a `place` i
 
 - **A disk is on one node, and its athanor goes nowhere else.** The node is written to `opus_disks` before anything of the athanor runs there, and is named in every later question. If that node is full, is not to be had, or is no longer placed on, the program is refused, as `no_place` where it is only full, and nothing is begun elsewhere: there it would find an empty disk. An athanor whose folders the home's own Locus keeps stays with that one.
 - **Nobody is named.** The handle a place is asked for by is `h_` and random digits, drawn for each. Whose it is, only this process knows.
-- **A place is held while it is used.** It is let go of 60 seconds after the last of the athanor's programs, runs, and builds there ended, or at once where nothing could begin. The last of a node's goes with `last`, which ends what the home is known by there. A home that closes lets go of them all, within 2 seconds.
+- **A place is held while it is used.** It is let go of 60 seconds after the last of the athanor's programs, runs, and builds there ended, and so is one where nothing began. The last of a node's goes with `last`, which ends what the home is known by there. A home that closes lets go of them all, within 2 seconds.
 - **Each node has its own of everything.** Its own keys, stream, greeting, leases, and usage. One that is lost takes nothing of another's with it, and a Locus speaks only for the runs of athanors that are placed with it.
-- **What is nobody's is removed where it is.** A program that is deleted and an athanor that is erased leave their node in `opus_disks_left`, in the transaction that drops their rows. The home takes a place there, has the node remove it, and is asked again until the node has none.
+- **What is nobody's is removed where it is.** A program that is deleted and an athanor that is erased leave their node in `opus_disks_left`, in the transaction that drops their rows. The home takes a place there and has the node remove it, again until the node has none.
 
 ### 4.17 A program whose VM slept
 
