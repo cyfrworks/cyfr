@@ -78,6 +78,17 @@ func TestOwnKillsARunningProcess(t *testing.T) {
 	}
 }
 
+// A signal reaches the process alone, and none once it was reaped.
+func TestOwnSignalsARunningProcess(t *testing.T) {
+	p, _ := started(t, "read x")
+	p.Signal(unix.SIGTERM)
+	ended(t, p)
+	if ws, err := p.Status(); err != nil || !ws.Signaled() || ws.Signal() != unix.SIGTERM {
+		t.Fatalf("a process sent SIGTERM ended %v, %v", ws, err)
+	}
+	p.Signal(unix.SIGTERM)
+}
+
 // A signal is named as an `exited` reply names it: its SIG name, or Go's
 // spelling of one that has none.
 func TestASignalIsNamedAsAnExitedReplyNamesIt(t *testing.T) {

@@ -35,6 +35,8 @@ type Process interface {
 	// it leads, unless it has been reaped: then its pid and its group's id
 	// may be another's.
 	Kill(group bool)
+	// Signal sends sig to the process alone, as Kill does.
+	Signal(sig unix.Signal)
 }
 
 // Start forks and executes argv0 with argv, env, files and dir, as sys
@@ -89,18 +91,23 @@ func (p *own) Done() <-chan struct{}            { return p.done }
 func (p *own) Status() (unix.WaitStatus, error) { return p.status, p.err }
 
 func (p *own) Kill(group bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	select {
-	case <-p.done:
-		return
-	default:
-	}
 	pid := p.pid
 	if group {
 		pid = -pid
 	}
-	_ = unix.Kill(pid, unix.SIGKILL)
+	p.send(pid, unix.SIGKILL)
+}
+
+func (p *own) Signal(sig unix.Signal) { p.send(p.pid, sig) }
+
+func (p *own) send(pid int, sig unix.Signal) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	select {
+	case <-p.done:
+	default:
+		_ = unix.Kill(pid, sig)
+	}
 }
 
 // ErrDeadline is a Run past its deadline, whose group was killed.

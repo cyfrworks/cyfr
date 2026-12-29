@@ -184,11 +184,12 @@ type Machine struct {
 	// (runRetire), at its end.
 	clear func() error
 	// mu guards how the machine ended: exited is that the VMM's stage was
-	// reaped, acked that an End read EndAck, and how is what Kill or the
-	// waiter recorded first.
+	// reaped, acked that an End read EndAck, saved that Reap asked the VMM to
+	// end, and how is what Kill or the waiter recorded first.
 	mu     sync.Mutex
 	exited bool
 	acked  bool
+	saved  bool
 	how    Ended
 	// What the end found, once done has closed: what it could not clear,
 	// the processes left in the group, and the group's processor time.
@@ -498,17 +499,23 @@ func (m *Machine) route(conn *os.File, fn func(uid int, netns, udp, tcp, nl *os.
 // wait is the VMM's waiter: once its stage is reaped it records how the
 // machine ended, waiting for nothing, and clears what it held, whoever
 // ended it, before Done closes, so HowEnded is never empty once Done has:
-// killed where Kill came first, acknowledged where an End had read EndAck,
-// its own exit otherwise. An acknowledgement End reads only after the VMM
+// killed where Kill came first, saved where Reap asked and the VMM ended by
+// what it was asked with, acknowledged where an End had read EndAck, its own
+// exit otherwise. An acknowledgement End reads only after the VMM
 // was reaped reads as its own exit.
 func (m *Machine) wait() {
 	<-m.stage.Done()
 	m.mu.Lock()
 	m.exited = true
 	if m.how == "" {
-		m.how = EndOwnExit
-		if m.acked {
+		ws, err := m.stage.Status()
+		switch {
+		case m.saved && err == nil && ws.Signaled() && ws.Signal() == reapSignal:
+			m.how = EndSaved
+		case m.acked:
 			m.how = EndAcknowledged
+		default:
+			m.how = EndOwnExit
 		}
 	}
 	m.mu.Unlock()
@@ -567,20 +574,42 @@ func (m *Machine) HowEnded() Ended {
 
 // Kill ends the VMM, and with it the guest, at once, and waits for its
 // waiter to clear what it held.
-func (m *Machine) Kill() { m.endVMM(EndKilled) }
-
-// Reap ends the VMM of a machine that was paused and saved, and waits as Kill
-// does: its guest is what was saved.
-func (m *Machine) Reap() { m.endVMM(EndSaved) }
-
-func (m *Machine) endVMM(how Ended) {
+func (m *Machine) Kill() {
 	m.mu.Lock()
 	if !m.exited && m.how == "" {
-		m.how = how
+		m.how = EndKilled
 	}
 	m.mu.Unlock()
 	m.stage.Kill(false)
 	<-m.done
+}
+
+// reapSignal is what Reap asks a VMM to end with. The VMM's stage passes it to
+// the VMM alone and ends as that did (stage.Wait), so an end by it is Reap's, and
+// a VMM that ended by itself at any moment before says how. A SIGKILL would say
+// neither: it ends the stage whether or not its VMM still runs, and is what the
+// kernel ends a VMM with for memory.
+const reapSignal = unix.SIGTERM
+
+// reapWait bounds a VMM's end by reapSignal, past which it is killed: a variable
+// its tests shorten.
+var reapWait = 10 * time.Second
+
+// Reap ends the VMM of a machine that was paused and saved, and waits as Kill
+// does: its guest is what was saved. HowEnded says whether that was its end
+// (EndSaved), or one of its own came first.
+func (m *Machine) Reap() {
+	m.mu.Lock()
+	m.saved = true
+	m.mu.Unlock()
+	m.stage.Signal(reapSignal)
+	late := time.NewTimer(reapWait)
+	defer late.Stop()
+	select {
+	case <-m.done:
+	case <-late.C:
+		m.Kill()
+	}
 }
 
 // remove clears what the machine held, once, from its waiter (or from Start
@@ -940,8 +969,8 @@ const (
 	// EndKilled is a VMM that was still running past its bound and was
 	// killed.
 	EndKilled Ended = "killed"
-	// EndSaved is a machine whose state was saved: its VMM is ended with its
-	// guest standing still, and nothing in the guest ends with it.
+	// EndSaved is a machine whose state was saved: its VMM ran until Reap ended
+	// it with its guest standing still, and nothing in the guest ends with it.
 	EndSaved Ended = "saved"
 )
 
