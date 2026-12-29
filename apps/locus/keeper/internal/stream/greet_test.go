@@ -6,7 +6,9 @@ package stream
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net"
 	"testing"
@@ -75,6 +77,21 @@ func TestAHomeTakesNobodyButItsLoci(t *testing.T) {
 	other.NextProtos = []string{"h2"}
 	plain := config(its)
 	plain.NextProtos = nil
+	// Another key's certificate that the home's Locus signed, and its own with
+	// one more beside it: neither is the one certificate of its key.
+	leaf, err := x509.ParseCertificate(config(its).Certificates[0].Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	made, err := x509.CreateCertificate(rand.Reader, leaf, leaf, another.Key().Public(), its.Key())
+	if err != nil {
+		t.Fatal(err)
+	}
+	vouched := config(another)
+	vouched.Certificates[0].Certificate = [][]byte{made}
+	beside := config(its)
+	beside.Certificates[0].Certificate = append(beside.Certificates[0].Certificate, made)
+	misnamed := map[string]ed25519.PublicKey{another.Name: known(its)[its.Name]}
 	old := config(its)
 	old.MinVersion, old.MaxVersion = tls.VersionTLS12, tls.VersionTLS12
 	for name, c := range map[string]struct {
@@ -87,6 +104,9 @@ func TestAHomeTakesNobodyButItsLoci(t *testing.T) {
 		"another":                     {config(another), known(its), false},
 		"none known":                  {config(its), nil, false},
 		"a certificate without a key": {forged, known(its), false},
+		"another it vouches for":      {vouched, known(its), false},
+		"one more beside its own":     {beside, known(its), false},
+		"its key by another name":     {config(its), misnamed, false},
 		"another protocol":            {other, known(its), false},
 		"no protocol":                 {plain, known(its), false},
 		"TLS 1.2":                     {old, known(its), false},

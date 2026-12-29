@@ -4,12 +4,13 @@
 package locustest
 
 import (
-	"bytes"
 	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
@@ -33,32 +34,11 @@ func Welcomes(id string, told control.Locus) error {
 	if err != nil {
 		return err
 	}
-	var known struct {
-		Loci map[string]struct {
-			Key string `json:"tls_key"`
-		}
-	}
+	var known struct{ Loci map[string]locus }
 	if err := json.Unmarshal(text, &known); err != nil {
 		return err
 	}
-	connection, err := tls.DialWithDialer(&net.Dialer{Timeout: time.Second}, "tcp", told.Address, &tls.Config{
-		MinVersion: tls.VersionTLS13, NextProtos: []string{"cyfr-locus/5"},
-		// It has no name and nobody vouches for it: the key is who it is.
-		InsecureSkipVerify: true,
-		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
-			leaf, err := x509.ParseCertificate(raw[0])
-			if err != nil {
-				return err
-			}
-			key, _ := leaf.PublicKey.(ed25519.PublicKey)
-			for _, one := range known.Loci {
-				if held, err := base64.RawURLEncoding.DecodeString(one.Key); err == nil && len(held) > 0 && bytes.Equal(held, key) {
-					return nil
-				}
-			}
-			return errors.New("it is by a key that the home's identities have not")
-		},
-	})
+	connection, err := dials(told.Address, known.Loci)
 	if err != nil {
 		return err
 	}
@@ -92,7 +72,12 @@ func Welcomes(id string, told control.Locus) error {
 	if _, err := io.ReadFull(connection, head); err != nil {
 		return err
 	}
-	answered := make([]byte, min(binary.BigEndian.Uint32(head), 64<<10)-5)
+	// The length is of the kind and the exchange too, which head has.
+	length := binary.BigEndian.Uint32(head)
+	if length < 5 || length > 5+64<<10 {
+		return fmt.Errorf("it answered with a frame of %d bytes", length)
+	}
+	answered := make([]byte, length-5)
 	if _, err := io.ReadFull(connection, answered); err != nil {
 		return err
 	}
@@ -102,6 +87,50 @@ func Welcomes(id string, told control.Locus) error {
 	}
 	return nil
 }
+
+type locus struct {
+	Key string `json:"tls_key"`
+}
+
+// dials connects to whichever of loci is at the address. Its name and its key
+// are all there is to trust, as a trust anchor is no certificate (RFC 5280,
+// 6.1.1): the one it shows is its where that key signed it and is the key of it.
+func dials(address string, loci map[string]locus) (*tls.Conn, error) {
+	err := errors.New("the home's identities have no Locus")
+	for name, one := range loci {
+		var key, subject []byte
+		if key, err = base64.RawURLEncoding.DecodeString(one.Key); err != nil || len(key) != ed25519.PublicKeySize {
+			return nil, fmt.Errorf("%s has no key: %w", name, err)
+		}
+		if subject, err = asn1.Marshal(pkix.Name{CommonName: name}.ToRDNSequence()); err != nil {
+			return nil, err
+		}
+		roots := x509.NewCertPool()
+		roots.AddCert(&x509.Certificate{
+			Version: 3, RawSubject: subject, PublicKeyAlgorithm: x509.Ed25519, PublicKey: ed25519.PublicKey(key),
+			BasicConstraintsValid: true, IsCA: true, NotBefore: time.Unix(0, 0), NotAfter: time.Now().Add(time.Hour),
+		})
+		var connection *tls.Conn
+		connection, err = tls.DialWithDialer(&net.Dialer{Timeout: time.Second}, "tcp", address, &tls.Config{
+			MinVersion: tls.VersionTLS13, NextProtos: []string{protocol}, ServerName: name, RootCAs: roots,
+			VerifyConnection: func(c tls.ConnectionState) error {
+				if len(c.PeerCertificates) != 1 || !ed25519.PublicKey(key).Equal(c.PeerCertificates[0].PublicKey) {
+					return errors.New("it is by a key that the home's identities have not")
+				}
+				if c.NegotiatedProtocol != protocol {
+					return fmt.Errorf("it speaks %q", c.NegotiatedProtocol)
+				}
+				return nil
+			},
+		})
+		if err == nil {
+			return connection, nil
+		}
+	}
+	return nil, err
+}
+
+const protocol = "cyfr-locus/5"
 
 func mac(key []byte, of string) []byte {
 	by := hmac.New(sha256.New, key)

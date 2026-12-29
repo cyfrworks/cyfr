@@ -10,11 +10,14 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"net"
+	"slices"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
@@ -65,14 +68,19 @@ func Say(w io.Writer, c ls.Control) error {
 	return err
 }
 
+// The certificate of a Locus says nothing that is true of it alone but its key:
+// every one of them has been valid since ever and is for ever.
+var validFrom, validTo = time.Unix(0, 0), time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
+
 // ServerTLS is how the Locus id takes a home's connection: TLS 1.3 alone,
-// under a certificate that says nothing but its key, which is all a home
-// reads of it, and with no ticket, so that every connection is made anew.
+// under a certificate that says nothing but its name and its key, and with no
+// ticket, so that every connection is made anew. A home of cyfrd's reads the
+// key and no more of it.
 func ServerTLS(id locushomes.Identity) (*tls.Config, error) {
 	key := id.Key()
 	certificate := &x509.Certificate{
-		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: id.Name},
-		NotBefore: time.Unix(0, 0), NotAfter: time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC),
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: id.Name}, DNSNames: []string{id.Name},
+		NotBefore: validFrom, NotAfter: validTo,
 	}
 	made, err := x509.CreateCertificate(rand.Reader, certificate, certificate, key.Public(), key)
 	if err != nil {
@@ -84,41 +92,62 @@ func ServerTLS(id locushomes.Identity) (*tls.Config, error) {
 	}, nil
 }
 
-// clientTLS is how a home of loci dials: it takes the certificate of a key
-// one of them has, whatever else the certificate says, and of no other. That
-// whoever shows it has the key too is TLS's own proof, which is made before
-// this is asked.
-func clientTLS(loci map[string]ed25519.PublicKey) *tls.Config {
+// clientTLS is how a home dials the Locus name, whose key is key. The two are
+// all there is to trust, as a trust anchor is a name and a key and no
+// certificate (RFC 5280, 6.1.1): the one shown is that Locus's where the key
+// signed it, and is the key's own.
+func clientTLS(name string, key ed25519.PublicKey) (*tls.Config, error) {
+	subject, err := asn1.Marshal(pkix.Name{CommonName: name}.ToRDNSequence())
+	if err != nil {
+		return nil, err
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(&x509.Certificate{
+		Version: 3, RawSubject: subject, PublicKeyAlgorithm: x509.Ed25519, PublicKey: key,
+		BasicConstraintsValid: true, IsCA: true, NotBefore: validFrom, NotAfter: validTo,
+	})
 	return &tls.Config{
-		MinVersion: tls.VersionTLS13, NextProtos: []string{ls.ALPN},
-		// The certificate is judged by its key alone, below.
-		InsecureSkipVerify: true,
+		MinVersion: tls.VersionTLS13, NextProtos: []string{ls.ALPN}, ServerName: name, RootCAs: roots,
 		VerifyConnection: func(c tls.ConnectionState) error {
-			if len(c.PeerCertificates) != 1 {
+			if len(c.PeerCertificates) != 1 || !key.Equal(c.PeerCertificates[0].PublicKey) {
 				return ErrUnknownLocus
 			}
-			key, isEd25519 := c.PeerCertificates[0].PublicKey.(ed25519.PublicKey)
-			for _, its := range loci {
-				if isEd25519 && its.Equal(key) {
-					return nil
-				}
-			}
-			return ErrUnknownLocus
+			return nil
 		},
-	}
+	}, nil
 }
 
 // Connect makes the connection to the Locus at address, one of loci, and
-// answers it once TLS is done.
+// answers it once TLS is done. Each of them is asked for in turn, by its name.
 func Connect(ctx context.Context, address string, loci map[string]ed25519.PublicKey) (*tls.Conn, error) {
+	err := ErrUnknownLocus
+	for _, name := range slices.Sorted(maps.Keys(loci)) {
+		var conn *tls.Conn
+		if conn, err = connect(ctx, address, name, loci[name]); err == nil {
+			return conn, nil
+		}
+	}
+	return nil, err
+}
+
+func connect(ctx context.Context, address, name string, key ed25519.PublicKey) (*tls.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, GreetedWithin)
 	defer cancel()
+	config, err := clientTLS(name, key)
+	if err != nil {
+		return nil, err
+	}
 	raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
 	if err != nil {
 		return nil, err
 	}
-	conn := tls.Client(raw, clientTLS(loci))
-	if err := conn.HandshakeContext(ctx); err != nil {
+	conn := tls.Client(raw, config)
+	err = conn.HandshakeContext(ctx)
+	var unverified *tls.CertificateVerificationError
+	if errors.As(err, &unverified) {
+		err = fmt.Errorf("%w: %w", ErrUnknownLocus, err)
+	}
+	if err != nil {
 		_ = raw.Close()
 		return nil, err
 	}
