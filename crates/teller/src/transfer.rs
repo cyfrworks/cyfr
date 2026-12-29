@@ -155,7 +155,8 @@ fn import(folder: &Folder, of: Move<'_>, bundle: &[u8]) -> Result<Generation, St
     };
     let custody = Bundle::open(bundle, &key, of)?;
     let floor = Floor::load(folder).map_err(|_| Why::UNREADABLE)?;
-    if floor.probe(of.0).map_err(|_| Why::OTHER_HOME)? > Some(custody.generation) {
+    let mark = floor.probe(of.0).map_err(|_| Why::OTHER_HOME)?;
+    if mark.is_some_and(|mark| !custody.mark.covers(mark)) {
         return Err(Why::BUNDLE_OLDER.into());
     }
     let writes = |(name, text, mode): (&str, Option<&custody::Text>, u32)| match text {
@@ -170,7 +171,7 @@ fn import(folder: &Folder, of: Move<'_>, bundle: &[u8]) -> Result<Generation, St
     let written = order.into_iter().try_for_each(writes);
     let written = written.and_then(|()| folder.remove(PENDING));
     written.map_err(Stop::failed("writing --dir"))?;
-    Ok(custody.generation)
+    Ok(custody.mark.generation)
 }
 
 /// `CYFR_<name>=<what>`, as whoever runs this reads it.
@@ -181,7 +182,7 @@ fn line(name: &str, what: &impl Serialize) -> String {
 /// What is said of `custody`, a line each: which it is, and that sealed to
 /// whoever is to have it.
 pub(crate) fn said(custody: &Custody, asked: &Asked) -> Result<Vec<String>, Why> {
-    let (generation, revision) = (custody.generation, custody.revision());
+    let (generation, revision) = (custody.mark.generation, custody.revision());
     let which = json!({ "generation": generation, "revision": revision });
     let mut said = vec![line("CUSTODY", &which)];
     if let Some(to) = &asked.to {

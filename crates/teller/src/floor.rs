@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Which home this teller serves, and the highest generation of it that
-//! asked: both kept on disk, so that a database from before an opening is
-//! refused by a teller that started since.
+//! Which home this teller serves, the highest generation of it that asked and
+//! the most commits it said took authority away: all kept on disk, so that a
+//! database from before an opening is refused by a teller that started since.
+//! Nobody else is told of either number where no hosting daemon is, so a home
+//! that is served by itself has its rollback witness here.
 
 use prima::teller::TellerRefusal;
-use prima::{Generation, HomeId};
+use prima::{Generation, HomeId, Mark};
 use serde::{Deserialize, Serialize};
 
 use crate::folder::Folder;
@@ -18,6 +20,26 @@ pub(crate) const FILE: &str = "floor";
 struct Served {
     home: HomeId,
     generation: Generation,
+    /// Left out while the home told of none.
+    #[serde(default, skip_serializing_if = "is_none")]
+    authority_rev: u64,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde hands the member over so"
+)]
+fn is_none(authority_rev: &u64) -> bool {
+    *authority_rev == 0
+}
+
+impl Served {
+    fn mark(&self) -> Mark {
+        Mark {
+            generation: self.generation,
+            authority_rev: self.authority_rev,
+        }
+    }
 }
 
 /// None until a first opening said which home this is.
@@ -57,27 +79,34 @@ impl Floor {
     }
 
     /// The floor, for a home that only asks.
-    pub(crate) fn probe(&self, home: HomeId) -> Result<Option<Generation>, TellerRefusal> {
+    pub(crate) fn probe(&self, home: HomeId) -> Result<Option<Mark>, TellerRefusal> {
         match self.0 {
             Some(served) if home != served.home => Err(TellerRefusal::OtherHome),
-            served => Ok(served.map(|served| served.generation)),
+            served => Ok(served.map(|served| served.mark())),
         }
     }
 
-    /// Raises the floor to `generation`, on disk before anywhere else, and
-    /// answers where it was. The first opening says whose teller this is.
+    /// Raises the floor to `mark`, on disk before anywhere else, and answers
+    /// where it was. The first opening says whose teller this is. An opening
+    /// that says less of its reductions than was known is served: whether its
+    /// file is an old one is for the home to find, which may have declared it.
     pub(crate) fn raise(
         &mut self,
         folder: &Folder,
         home: HomeId,
-        generation: Generation,
-    ) -> Result<Option<Generation>, TellerRefusal> {
+        mark: Mark,
+    ) -> Result<Option<Mark>, TellerRefusal> {
         let before = self.probe(home)?;
-        if before.is_some_and(|floor| generation < floor) {
+        if before.is_some_and(|floor| mark.generation < floor.generation) {
             return Err(TellerRefusal::StaleGeneration);
         }
-        if before != Some(generation) {
-            let served = Served { home, generation };
+        let raised = before.map_or(mark, |floor| floor.furthest(mark));
+        if before != Some(raised) {
+            let served = Served {
+                home,
+                generation: raised.generation,
+                authority_rev: raised.authority_rev,
+            };
             let text = serde_json::to_vec(&served).map_err(|_| TellerRefusal::Internal)?;
             folder
                 .replace(FILE, &text, 0o600)
@@ -93,6 +122,13 @@ mod tests {
     use super::*;
     use crate::testing::{Scratch, home, opening};
 
+    fn at(generation: u64, authority_rev: u64) -> Mark {
+        Mark {
+            generation: opening(generation),
+            authority_rev,
+        }
+    }
+
     #[test]
     fn the_floor_only_rises_and_outlives_the_process() {
         let scratch = Scratch::new();
@@ -100,21 +136,15 @@ mod tests {
         let mut floor = Floor::load(&folder).unwrap();
         assert!(floor.never_served());
         assert_eq!(floor.probe(home()), Ok(None));
-        assert_eq!(floor.raise(&folder, home(), opening(7)), Ok(None));
-        assert_eq!(
-            floor.raise(&folder, home(), opening(7)),
-            Ok(Some(opening(7)))
-        );
-        assert_eq!(
-            floor.raise(&folder, home(), opening(9)),
-            Ok(Some(opening(7)))
-        );
+        assert_eq!(floor.raise(&folder, home(), at(7, 0)), Ok(None));
+        assert_eq!(floor.raise(&folder, home(), at(7, 0)), Ok(Some(at(7, 0))));
+        assert_eq!(floor.raise(&folder, home(), at(9, 0)), Ok(Some(at(7, 0))));
 
         let mut again = Floor::load(&folder).unwrap();
         assert_eq!(again, floor);
-        assert_eq!(again.probe(home()), Ok(Some(opening(9))));
+        assert_eq!(again.probe(home()), Ok(Some(at(9, 0))));
         assert_eq!(
-            again.raise(&folder, home(), opening(8)),
+            again.raise(&folder, home(), at(8, 0)),
             Err(TellerRefusal::StaleGeneration)
         );
         assert_eq!(
@@ -124,6 +154,49 @@ mod tests {
         assert_eq!(again.admits(home(), opening(9)), Ok(()));
         assert_eq!(again.admits(home(), opening(10)), Ok(()));
         assert_eq!(Floor::load(&folder).unwrap(), again);
+    }
+
+    /// Neither number takes the other down with it, and an opening's own
+    /// reductions are kept however often it tells of them.
+    #[test]
+    fn each_number_of_the_floor_rises_by_itself_and_is_on_the_disk_first() {
+        let scratch = Scratch::new();
+        let folder = scratch.folder();
+        let mut floor = Floor::load(&folder).unwrap();
+        for (told, before, is) in [
+            (at(3, 5), None, at(3, 5)),
+            (at(3, 4), Some(at(3, 5)), at(3, 5)),
+            (at(3, 9), Some(at(3, 5)), at(3, 9)),
+            // As one that was put back and declares it, before it is done.
+            (at(4, 2), Some(at(3, 9)), at(4, 9)),
+            (at(4, 10), Some(at(4, 9)), at(4, 10)),
+        ] {
+            assert_eq!(floor.raise(&folder, home(), told), Ok(before), "{told:?}");
+            let read = Floor::load(&folder).unwrap();
+            assert_eq!(read.probe(home()), Ok(Some(is)), "{told:?}");
+        }
+        // One that is no more is told of nothing.
+        let refused = floor.raise(&folder, home(), at(3, 11));
+        assert_eq!(refused, Err(TellerRefusal::StaleGeneration));
+        assert_eq!(floor.probe(home()), Ok(Some(at(4, 10))));
+    }
+
+    /// A home that never told of a reduction has a floor that says nothing of
+    /// any, in one form.
+    #[test]
+    fn a_floor_without_a_reduction_leaves_the_number_out() {
+        let scratch = Scratch::new();
+        let folder = scratch.folder();
+        let mut floor = Floor::load(&folder).unwrap();
+        floor.raise(&folder, home(), at(3, 0)).unwrap();
+        let text = |folder: &Folder| folder.read(FILE).unwrap().unwrap().to_vec();
+        assert_eq!(
+            text(&folder),
+            br#"{"home":"abcdefghijklmnop","generation":3}"#
+        );
+        floor.raise(&folder, home(), at(3, 1)).unwrap();
+        let told = br#"{"home":"abcdefghijklmnop","generation":3,"authority_rev":1}"#;
+        assert_eq!(text(&folder), told);
     }
 
     #[test]
@@ -136,7 +209,7 @@ mod tests {
             floor.admits(home(), opening(1)),
             Err(TellerRefusal::OtherHome)
         );
-        floor.raise(&folder, home(), opening(1)).unwrap();
+        floor.raise(&folder, home(), at(1, 0)).unwrap();
         let other = HomeId::parse("ponmlkjihgfedcba").unwrap();
         assert_eq!(floor.probe(other), Err(TellerRefusal::OtherHome));
         assert_eq!(
@@ -144,17 +217,23 @@ mod tests {
             Err(TellerRefusal::OtherHome)
         );
         assert_eq!(
-            floor.raise(&folder, other, opening(2)),
+            floor.raise(&folder, other, at(2, 0)),
             Err(TellerRefusal::OtherHome)
         );
-        assert_eq!(floor.probe(home()), Ok(Some(opening(1))));
+        assert_eq!(floor.probe(home()), Ok(Some(at(1, 0))));
     }
 
     #[test]
     fn a_floor_that_does_not_read_is_no_floor_of_none() {
         let scratch = Scratch::new();
         let folder = scratch.folder();
-        for text in ["", "7", "{\"generation\":0,\"home\":\"abcdefghijklmnop\"}"] {
+        for text in [
+            "",
+            "7",
+            "{\"generation\":0,\"home\":\"abcdefghijklmnop\"}",
+            "{\"generation\":1,\"home\":\"abcdefghijklmnop\",\"authority_rev\":-1}",
+            "{\"generation\":1,\"home\":\"abcdefghijklmnop\",\"authority_rev\":null}",
+        ] {
             folder.replace(FILE, text.as_bytes(), 0o600).unwrap();
             assert_eq!(Floor::load(&folder), Err(NoFloor), "{text}");
         }

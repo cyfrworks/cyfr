@@ -1598,7 +1598,7 @@ async fn every_operation_is_done_once_by_its_key_and_by_its_signature() {
 }
 
 /// While storage is depleted a home reads, and does what its declaration
-/// says only takes authority away. It asks nobody to sign for anything else,
+/// says only takes authority away, which is counted for its witness. It asks nobody to sign for anything else,
 /// and does nothing else that was signed for before.
 #[tokio::test]
 async fn a_depleted_home_does_what_only_takes_authority_away_and_reads() {
@@ -1618,6 +1618,7 @@ async fn a_depleted_home_does_what_only_takes_authority_away_and_reads() {
     home.depletes();
     let full = at(Class::Unavailable, "storage_depleted", Stage::Room);
     let mut done = BTreeMap::new();
+    let mut counted = home.counts().await;
     for (decl, caller, args, card, other) in all {
         let name = decl.name.as_str();
         // A denial is one of what a card's own answer decides. Of those
@@ -1640,9 +1641,77 @@ async fn a_depleted_home_does_what_only_takes_authority_away_and_reads() {
         home.helps(name);
         let came = home.asks(&caller, name, under(name, card, &args)).await;
         assert_eq!(why_not(&came), (!takes).then(|| full.clone()), "{name}");
+        // Whatever takes some away is counted once, with the record of it, in
+        // the commit that does, and nothing else is.
+        let now = home.counts().await;
+        let reduces = takes && decl.effect != Effect::Read;
+        assert_eq!(now, counted.map(|it| it + u64::from(reduces)), "{name}");
+        counted = now;
         *done.entry(takes).or_insert(0) += 1;
     }
     assert!(done[&true] > 15 && done[&false] > 10, "{done:?}");
+}
+
+/// Of the operations whose arguments decide, a call that takes some away is
+/// counted, and one that gives or leaves it as it is, is not.
+#[tokio::test]
+async fn what_an_operation_takes_by_its_arguments_is_counted_and_what_it_gives_is_not() {
+    let home = a_home();
+    let me = home.alice().await;
+    let things = home.things_for(&me, &me, "vault.update", 1).await;
+    let chat = |said: Value| {
+        let mut args = said;
+        args["channel"] = json!(things.channel);
+        ("channel.update", args)
+    };
+    // It may be sent below `/v1` as it is kept.
+    let sent = |path: &str| {
+        let to = json!({
+            "hosts": ["api.example.com"], "scheme": "https", "port": 443, "methods": ["POST"],
+            "paths": [path],
+        });
+        (
+            "vault.update",
+            json!({ "entry": things.entry, "destination": to }),
+        )
+    };
+    let mut counted = home.counts().await;
+    for ((name, args), takes) in [
+        (chat(json!({ "allow_once": true })), false),
+        (chat(json!({ "allow_once": false })), true),
+        (chat(json!({ "allow_once": false })), false),
+        (chat(json!({ "paused": true })), true),
+        (chat(json!({ "paused": false })), false),
+        (chat(json!({ "paused": true, "allow_once": true })), true),
+        (
+            (
+                "vault.update",
+                json!({ "entry": things.entry, "name": "Another" }),
+            ),
+            false,
+        ),
+        (sent("/v1"), false),
+        (sent("/v1/chat"), true),
+    ] {
+        answer(&home, &me, name, &args).await;
+        let now = home.counts().await;
+        assert_eq!(
+            now,
+            counted.map(|it| it + u64::from(takes)),
+            "{name} {args}"
+        );
+        counted = now;
+    }
+
+    /// What `name` is answered, whatever the teller is asked for it.
+    async fn answer(home: &Home, me: &Caller, name: &str, args: &Value) {
+        home.teller.forgets();
+        let sealed = Answer::Sealed {
+            envelope: Envelope(SEALED.to_owned()),
+        };
+        let _ = home.teller.clone().answers(Ok(sealed));
+        super::answer(home.asks(me, name, raw(args.clone())).await);
+    }
 }
 
 /// How a right ends between a call's admission and its owner's transaction.
@@ -2567,6 +2636,7 @@ async fn a_card_moves_as_its_machine_says_and_no_other_way() {
                 }
                 let what = format!("line {line}, {state}, {on}");
                 assert_eq!(card_state(sanctum, it.card).await, *state, "{what}");
+                let counted = home.counts().await;
                 let did = happens(&it, on).await;
                 let to = rules.moves("card", state, on);
                 // It is withdrawn by its asker, which is a run or a turn.
@@ -2575,6 +2645,11 @@ async fn a_card_moves_as_its_machine_says_and_no_other_way() {
                 assert_eq!(now, to.unwrap_or(state), "{what}");
                 let answered = ["settle", "use"].contains(on);
                 assert_eq!(did, answered && to.is_some(), "{what}");
+                // It is settled here by the answer that a depleted home takes
+                // always, which allows nothing (`settlements`).
+                let denied = *on == "settle" && did;
+                let now = home.counts().await;
+                assert_eq!(now, counted.map(|it| it + u64::from(denied)), "{what}");
                 moved.extend(to.map(|to| (*state, *on, to)));
             }
         }

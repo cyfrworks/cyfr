@@ -2172,7 +2172,9 @@ pub(crate) fn settle(
                 rows.put_answer(answer)?;
             }
         }
-        Verdict::Deny | Verdict::Cancel | Verdict::Dismiss => {}
+        // What was asked for is not to be had by it any more.
+        Verdict::Deny | Verdict::Cancel => rows.reduces()?,
+        Verdict::Dismiss => {}
     }
     close(&rows, &mut row)?;
     Ok(Ok(row.revision))

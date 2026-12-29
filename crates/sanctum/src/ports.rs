@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::custody::Custody;
 use crate::gate::{Caller, Execution, Outcome, RawCall, RawSubject, Subscription};
 use crate::people::Freshness;
+use crate::witness::Witness;
 
 pub struct Ports {
     /// Every operation and stream of the home, from the generated roster.
@@ -36,6 +37,8 @@ pub struct Ports {
     /// The chat platforms this home has a bridge to, and where each bridge
     /// sends the tokens of a chat.
     pub chats: Chats,
+    /// Who is told of what is taken away.
+    pub witness: Arc<dyn Witness>,
     pub tasks: Arc<dyn Tasks>,
 }
 

@@ -1,0 +1,78 @@
+{
+  "comment": "How a home tells whoever hosts it how far it has come, and asks for that before it opens: between cyfrd (crates/cyfrd/src/opening/witness.rs), which asks, and cyfr-hostd, which answers. This file was written by neither. The witness is a Unix stream socket of the home's own, run/witness.sock, of mode 0600 and the home's user, whom alone it answers; a home is told of it as `witness` in its description (host_control.json), and one that is not has its teller for a witness (teller_wire.json, hello). One connection has one question and its answer, and a home connects again for each: four bytes that say how long the text is, the greatest first, then the text, one closed JSON object of text_bytes at the most. Whoever writes one writes it in canonical JSON (RFC 8785), and nobody counts on that. Each says the wire's version as v. What is no question (asks_refused) is not answered, and the connection is closed; what is no answer (answers_refused) is as if none had come. within_ms is how long the witness takes at the most before it answers unknown. generation counts the openings of the home, from 1, and authority_rev the commits of it that took authority away, from 0: both only rise, and neither says what was done or whose it was. read asks what is kept, and report has the witness keep the greater of each number and what it had (keeps: what was kept before, what is told, and what is kept then). An answer's is says kept, with both numbers as they are on the witness's disk by then, synced before it is said, and never before; nothing, that no opening was ever told of; refused, that the socket is another home's than asks, which asking again does not change; or unknown, that they cannot be read, or that it is not known whether they are kept, and then they may be. answered are answers to a question, and whether the one who asked takes it for one: a report is acknowledged by numbers that are neither less than it told.",
+  "version": "cyfr-witness/v1",
+  "bounds": {"text_bytes": 1024, "within_ms": 5000},
+  "asks": [
+    {"why": "how far the home has come is asked for", "ask": {"v": "cyfr-witness/v1", "home": "abcdefghijklmnop", "op": "read"}, "bytes": "0000003d7b22686f6d65223a226162636465666768696a6b6c6d6e6f70222c226f70223a2272656164222c2276223a22637966722d7769746e6573732f7631227d"},
+    {"why": "an opening is told, of a home that took nothing away yet", "ask": {"v": "cyfr-witness/v1", "home": "abcdefghijklmnop", "op": "report", "generation": 1, "authority_rev": 0}, "bytes": "000000607b22617574686f726974795f726576223a302c2267656e65726174696f6e223a312c22686f6d65223a226162636465666768696a6b6c6d6e6f70222c226f70223a227265706f7274222c2276223a22637966722d7769746e6573732f7631227d"},
+    {"why": "a commit that took authority away is told", "ask": {"v": "cyfr-witness/v1", "home": "abcdefghijklmnop", "op": "report", "generation": 7, "authority_rev": 42}, "bytes": "000000617b22617574686f726974795f726576223a34322c2267656e65726174696f6e223a372c22686f6d65223a226162636465666768696a6b6c6d6e6f70222c226f70223a227265706f7274222c2276223a22637966722d7769746e6573732f7631227d"},
+    {"why": "the greatest there is of each number", "ask": {"v": "cyfr-witness/v1", "home": "abcdefghijklmnop", "op": "report", "generation": 9007199254740991, "authority_rev": 9007199254740991}, "bytes": "0000007e7b22617574686f726974795f726576223a393030373139393235343734303939312c2267656e65726174696f6e223a393030373139393235343734303939312c22686f6d65223a226162636465666768696a6b6c6d6e6f70222c226f70223a227265706f7274222c2276223a22637966722d7769746e6573732f7631227d"}
+  ],
+  "asks_refused": [
+    {"why": "no JSON", "text": "read"},
+    {"why": "no object", "text": "[]"},
+    {"why": "nothing", "text": ""},
+    {"why": "no version", "text": "{\"home\":\"abcdefghijklmnop\",\"op\":\"read\"}"},
+    {"why": "another version", "text": "{\"home\":\"abcdefghijklmnop\",\"op\":\"read\",\"v\":\"cyfr-witness/v2\"}"},
+    {"why": "no home", "text": "{\"op\":\"read\",\"v\":\"cyfr-witness/v1\"}"},
+    {"why": "what is no home's id", "text": "{\"home\":\"home\",\"op\":\"read\",\"v\":\"cyfr-witness/v1\"}"},
+    {"why": "nothing is asked", "text": "{\"home\":\"abcdefghijklmnop\",\"v\":\"cyfr-witness/v1\"}"},
+    {"why": "something else is", "text": "{\"home\":\"abcdefghijklmnop\",\"op\":\"lower\",\"v\":\"cyfr-witness/v1\"}"},
+    {"why": "a member it does not have", "text": "{\"athanor\":\"ath_1\",\"home\":\"abcdefghijklmnop\",\"op\":\"read\",\"v\":\"cyfr-witness/v1\"}"},
+    {"why": "a number where only reading is asked", "text": "{\"generation\":7,\"home\":\"abcdefghijklmnop\",\"op\":\"read\",\"v\":\"cyfr-witness/v1\"}"},
+    {"why": "a member twice", "text": "{\"home\":\"abcdefghijklmnop\",\"op\":\"read\",\"v\":\"cyfr-witness/v1\",\"op\":\"read\"}"},
+    {"why": "no generation", "text": "{\"authority_rev\":42,\"home\":\"abcdefghijklmnop\",\"op\":\"report\",\"v\":\"cyfr-witness/v1\"}"},
+    {"why": "no authority_rev", "text": "{\"generation\":7,\"home\":\"abcdefghijklmnop\",\"op\":\"report\",\"v\":\"cyfr-witness/v1\"}"},
+    {"why": "an opening before the first", "text": "{\"authority_rev\":42,\"generation\":0,\"home\":\"abcdefghijklmnop\",\"op\":\"report\",\"v\":\"cyfr-witness/v1\"}"},
+    {"why": "a number below none", "text": "{\"authority_rev\":-1,\"generation\":7,\"home\":\"abcdefghijklmnop\",\"op\":\"report\",\"v\":\"cyfr-witness/v1\"}"},
+    {"why": "a part of one", "text": "{\"authority_rev\":1.5,\"generation\":7,\"home\":\"abcdefghijklmnop\",\"op\":\"report\",\"v\":\"cyfr-witness/v1\"}"},
+    {"why": "a number in words", "text": "{\"authority_rev\":\"42\",\"generation\":7,\"home\":\"abcdefghijklmnop\",\"op\":\"report\",\"v\":\"cyfr-witness/v1\"}"},
+    {"why": "a number past what JSON spells exactly", "text": "{\"authority_rev\":9007199254740992,\"generation\":7,\"home\":\"abcdefghijklmnop\",\"op\":\"report\",\"v\":\"cyfr-witness/v1\"}"},
+    {"why": "null", "text": "{\"authority_rev\":null,\"generation\":7,\"home\":\"abcdefghijklmnop\",\"op\":\"report\",\"v\":\"cyfr-witness/v1\"}"},
+    {"why": "more after it", "text": "{\"home\":\"abcdefghijklmnop\",\"op\":\"read\",\"v\":\"cyfr-witness/v1\"}{}"}
+  ],
+  "answers": [
+    {"why": "this is on the disk", "answer": {"v": "cyfr-witness/v1", "is": "kept", "generation": 7, "authority_rev": 42}, "bytes": "000000457b22617574686f726974795f726576223a34322c2267656e65726174696f6e223a372c226973223a226b657074222c2276223a22637966722d7769746e6573732f7631227d"},
+    {"why": "so is this, of a home that took nothing away yet", "answer": {"v": "cyfr-witness/v1", "is": "kept", "generation": 1, "authority_rev": 0}, "bytes": "000000447b22617574686f726974795f726576223a302c2267656e65726174696f6e223a312c226973223a226b657074222c2276223a22637966722d7769746e6573732f7631227d"},
+    {"why": "nobody told of any opening", "answer": {"v": "cyfr-witness/v1", "is": "nothing"}, "bytes": "000000267b226973223a226e6f7468696e67222c2276223a22637966722d7769746e6573732f7631227d"},
+    {"why": "the socket is another home's", "answer": {"v": "cyfr-witness/v1", "is": "refused"}, "bytes": "000000267b226973223a2272656675736564222c2276223a22637966722d7769746e6573732f7631227d"},
+    {"why": "it cannot be read, or not be kept", "answer": {"v": "cyfr-witness/v1", "is": "unknown"}, "bytes": "000000267b226973223a22756e6b6e6f776e222c2276223a22637966722d7769746e6573732f7631227d"}
+  ],
+  "answers_refused": [
+    {"why": "no JSON", "text": "kept"},
+    {"why": "no object", "text": "[]"},
+    {"why": "nothing", "text": ""},
+    {"why": "no version", "text": "{\"authority_rev\":42,\"generation\":7,\"is\":\"kept\"}"},
+    {"why": "another version", "text": "{\"is\":\"nothing\",\"v\":\"cyfr-witness/v2\"}"},
+    {"why": "no word for what it is", "text": "{\"authority_rev\":42,\"generation\":7,\"v\":\"cyfr-witness/v1\"}"},
+    {"why": "another word", "text": "{\"is\":\"done\",\"v\":\"cyfr-witness/v1\"}"},
+    {"why": "no generation", "text": "{\"authority_rev\":42,\"is\":\"kept\",\"v\":\"cyfr-witness/v1\"}"},
+    {"why": "no authority_rev", "text": "{\"generation\":7,\"is\":\"kept\",\"v\":\"cyfr-witness/v1\"}"},
+    {"why": "an opening before the first", "text": "{\"authority_rev\":0,\"generation\":0,\"is\":\"kept\",\"v\":\"cyfr-witness/v1\"}"},
+    {"why": "a number where nothing is kept", "text": "{\"generation\":7,\"is\":\"nothing\",\"v\":\"cyfr-witness/v1\"}"},
+    {"why": "a member it does not have", "text": "{\"authority_rev\":42,\"generation\":7,\"home\":\"abcdefghijklmnop\",\"is\":\"kept\",\"v\":\"cyfr-witness/v1\"}"},
+    {"why": "a member twice", "text": "{\"is\":\"nothing\",\"v\":\"cyfr-witness/v1\",\"is\":\"nothing\"}"},
+    {"why": "a number past what JSON spells exactly", "text": "{\"authority_rev\":9007199254740992,\"generation\":7,\"is\":\"kept\",\"v\":\"cyfr-witness/v1\"}"},
+    {"why": "more after it", "text": "{\"is\":\"nothing\",\"v\":\"cyfr-witness/v1\"}{}"}
+  ],
+  "keeps": [
+    {"why": "the first there is", "kept": null, "told": {"generation": 1, "authority_rev": 0}, "then": {"generation": 1, "authority_rev": 0}},
+    {"why": "a later opening", "kept": {"generation": 1, "authority_rev": 4}, "told": {"generation": 2, "authority_rev": 4}, "then": {"generation": 2, "authority_rev": 4}},
+    {"why": "a reduction", "kept": {"generation": 2, "authority_rev": 4}, "told": {"generation": 2, "authority_rev": 5}, "then": {"generation": 2, "authority_rev": 5}},
+    {"why": "both", "kept": {"generation": 2, "authority_rev": 5}, "told": {"generation": 3, "authority_rev": 9}, "then": {"generation": 3, "authority_rev": 9}},
+    {"why": "the same again", "kept": {"generation": 3, "authority_rev": 9}, "told": {"generation": 3, "authority_rev": 9}, "then": {"generation": 3, "authority_rev": 9}},
+    {"why": "one that comes late", "kept": {"generation": 3, "authority_rev": 9}, "told": {"generation": 3, "authority_rev": 7}, "then": {"generation": 3, "authority_rev": 9}},
+    {"why": "an opening before the last", "kept": {"generation": 3, "authority_rev": 9}, "told": {"generation": 2, "authority_rev": 9}, "then": {"generation": 3, "authority_rev": 9}},
+    {"why": "neither takes the other down", "kept": {"generation": 3, "authority_rev": 9}, "told": {"generation": 4, "authority_rev": 2}, "then": {"generation": 4, "authority_rev": 9}},
+    {"why": "nor the other way", "kept": {"generation": 4, "authority_rev": 9}, "told": {"generation": 3, "authority_rev": 10}, "then": {"generation": 4, "authority_rev": 10}}
+  ],
+  "answered": [
+    {"why": "what was asked for", "op": "read", "told": null, "kept": {"generation": 7, "authority_rev": 42}, "takes": true},
+    {"why": "nothing was told yet", "op": "read", "told": null, "kept": null, "takes": true},
+    {"why": "all that was told", "op": "report", "told": {"generation": 7, "authority_rev": 42}, "kept": {"generation": 7, "authority_rev": 42}, "takes": true},
+    {"why": "more than was told", "op": "report", "told": {"generation": 7, "authority_rev": 42}, "kept": {"generation": 8, "authority_rev": 50}, "takes": true},
+    {"why": "fewer reductions than were told", "op": "report", "told": {"generation": 7, "authority_rev": 42}, "kept": {"generation": 7, "authority_rev": 41}, "takes": false},
+    {"why": "an earlier opening than was told", "op": "report", "told": {"generation": 7, "authority_rev": 42}, "kept": {"generation": 6, "authority_rev": 42}, "takes": false},
+    {"why": "nothing, of what was told", "op": "report", "told": {"generation": 7, "authority_rev": 42}, "kept": null, "takes": false}
+  ]
+}

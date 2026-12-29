@@ -47,6 +47,8 @@ var (
 		"of no home":               strings.Replace(scenarioFloor, `"home":"scenarioscenario",`, "", 1),
 		"of a home that is none":   strings.Replace(scenarioFloor, "scenarioscenario", "Scenario-1", 1),
 		"with a member of no name": strings.Replace(scenarioFloor, `"home"`, `"x":1,"home"`, 1),
+		"of reductions below none": strings.Replace(scenarioFloor, ":7", `:7,"authority_rev":-1`, 1),
+		"of no reductions at all":  strings.Replace(scenarioFloor, ":7", `:7,"authority_rev":null`, 1),
 		"with more after it":       scenarioFloor + scenarioFloor,
 		"that is not UTF-8":        strings.Replace(scenarioFloor, "scenarioscenario", "scenarioscenari\xff", 1),
 	}
@@ -92,8 +94,11 @@ func TestTheTellersFilesAreReadAsTheTellerReadsThem(t *testing.T) {
 			t.Errorf("%s: the refusal tells of it: %v", name, err)
 		}
 	}
-	if err := checkFloor([]byte(scenarioFloor), "scenarioscenario"); err != nil {
-		t.Errorf("a floor the teller writes is refused: %v", err)
+	reduced := strings.Replace(scenarioFloor, ":7", `:7,"authority_rev":42`, 1)
+	for _, floor := range []string{scenarioFloor, reduced} {
+		if err := checkFloor([]byte(floor), "scenarioscenario"); err != nil {
+			t.Errorf("a floor the teller writes is refused: %s: %v", floor, err)
+		}
 	}
 	for name, floor := range brokenFloors {
 		if floor == scenarioFloor {

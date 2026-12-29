@@ -6,7 +6,7 @@
 //! another machine's teller goes on from.
 
 use prima::digest::encode_hex;
-use prima::{Generation, HomeId};
+use prima::{HomeId, Mark};
 use sha2::{Digest as _, Sha256};
 use zeroize::Zeroizing;
 
@@ -28,7 +28,7 @@ pub(crate) struct Custody {
     /// Its operator's. It alone may be missing.
     pub(crate) policy: Option<Text>,
     /// The floor's own.
-    pub(crate) generation: Generation,
+    pub(crate) mark: Mark,
 }
 
 impl Custody {
@@ -56,13 +56,13 @@ impl Custody {
     ) -> Result<Self, Why> {
         let floor = floor.ok_or(Why::NEVER_SERVED)?;
         let served = floor::Floor::read(&floor).map_err(|_| Why::UNREADABLE)?;
-        let generation = served.probe(home).map_err(|_| Why::OTHER_HOME)?;
-        let generation = generation.ok_or(Why::NEVER_SERVED)?;
+        let mark = served.probe(home).map_err(|_| Why::OTHER_HOME)?;
+        let mark = mark.ok_or(Why::NEVER_SERVED)?;
         let custody = Self {
             floor,
             keyring: keyring.ok_or(Why::UNREADABLE)?,
             policy,
-            generation,
+            mark,
         };
         if custody
             .files()

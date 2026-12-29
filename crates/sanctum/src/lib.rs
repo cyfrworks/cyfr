@@ -58,6 +58,7 @@ mod tables;
 #[cfg(feature = "testkit")]
 pub mod testing;
 mod vault;
+mod witness;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -66,6 +67,7 @@ use arca::{AthanorGrant, Consumer, SeatCheck, SecurityCap, Store, Tx, WriteTx};
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Exit, Tasks, Token};
 use prima::{PersonId, Refusal, RestoreId, SharedThreadId, StandingId};
+use tokio::sync::watch;
 
 pub use channels::{CHANNELS, Channel, Channels, Paired, Posted, Writer, Written};
 pub use consumers::{
@@ -80,8 +82,8 @@ pub use custody::{
 pub use deck::{CARD_SETTLED, CardSettled};
 pub use devices::{Asking, Connection, DEVICES, Devices, Greeted, LetIn, Proving, Stands, Waits};
 pub use events::{
-    ATHANOR_FOLLOW, ATHANOR_PURGING, SEAT_CHANGED, SHARED_THREAD_PURGING, STANDING_CHANGED,
-    SeatChanged, StandingChange, StandingChanged,
+    ATHANOR_FOLLOW, ATHANOR_PURGING, AUTHORITY_REDUCED, SEAT_CHANGED, SHARED_THREAD_PURGING,
+    STANDING_CHANGED, SeatChanged, StandingChange, StandingChanged,
 };
 pub use flow::{Clearance, Cleared, Flow, Said};
 pub use follow::{Bringing, Followed, Following, Unfollowed};
@@ -109,6 +111,7 @@ pub use shares::{SHARE_USED_UP, SharedUse, Shares};
 pub use source::{Event, Items, Source};
 pub use standings::{StandingLive, Standings};
 pub use vault::{Vault, VaultEntry};
+pub use witness::{Notice, Witness};
 
 /// Sanctum's tables, the records its commits owe and its own consumer of
 /// them, for `Store::open`.
@@ -121,11 +124,13 @@ pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::SanctumTable
         SHARED_THREAD_PURGING,
         STANDING_CHANGED,
         SEAT_CHANGED,
+        AUTHORITY_REDUCED,
     ])
     .consuming(&[
         <purge::Purge as arca::Consumer>::SPEC,
         <consumers::EntryChanges as arca::Consumer>::SPEC,
         <consumers::EndedWork as arca::Consumer>::SPEC,
+        <witness::Reductions as arca::Consumer>::SPEC,
     ]);
 
 /// What every part of Sanctum reads and mints with.
@@ -162,6 +167,7 @@ struct Core {
     /// What this opening knows of the link: its control channels, the
     /// sockets peers hold and who is joining.
     link: Arc<link::Roster>,
+    witnessing: witness::Witnessing,
 }
 
 impl Core {
@@ -272,6 +278,7 @@ impl Sanctum {
             unlocking: devices::Unlocking::default(),
             installation: devices::Installation::default(),
             link: Arc::default(),
+            witnessing: witness::Witnessing::by(ports.witness),
         });
         let gate = Gate::new(core.clone(), ports.handlers);
         Self {
@@ -288,6 +295,12 @@ impl Sanctum {
 
     pub fn gate(&self) -> &Gate {
         &self.gate
+    }
+
+    /// What whoever looks after the home is to know of it, for as long as it is
+    /// so, and each time that changes. None while there is nothing.
+    pub fn notices(&self) -> watch::Receiver<Option<Notice>> {
+        self.core.witnessing.notices()
     }
 
     /// How many calls and subscriptions of nobody the Gate has refused since
@@ -437,6 +450,11 @@ impl Sanctum {
         });
         self.consumes(consumers::EntryChanges::of(self));
         self.consumes(consumers::EndedWork::of(self));
+        let reductions = Arc::new(witness::Reductions(self.core.clone()));
+        let tells =
+            move |token| -> BoxFuture<'static, Exit> { Box::pin(reductions.clone().run(token)) };
+        let name = <witness::Reductions as Consumer>::SPEC.name;
+        self.tasks.run(name, Box::new(tells));
         let core = self.core.clone();
         let sweeps = move |token| -> BoxFuture<'static, Exit> {
             Box::pin(purge::sweeps(core.clone(), token))

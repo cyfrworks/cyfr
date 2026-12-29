@@ -74,7 +74,7 @@ The wire protocol defines nine job kinds:
 
 | Job | Inputs | Answers |
 |---|---|---|
-| `hello` | `home`, `activation`, `generation`, or `probe` | `floor` before this call, current intake key (`kid`, public key), and wire version; raises the floor unless `probe` is set |
+| `hello` | `home`, and an `opening` (`activation`, `generation`, `authority_rev`), or none: a probe | `floor` (`generation`, `authority_rev`) before this call, current intake key (`kid`, public key), and wire version; raises the floor unless it is a probe |
 | `seal` | `binding`, a trusted host's HPKE message (`kid`, `enc`, `ciphertext`) | Envelope sealed under the current master key |
 | `rewrap` | Envelope, current `binding`, narrower or equal `binding` | New envelope under the updated binding |
 | `send` | Envelope and `binding`, request head, pinned IP address, placement, optional `field` (for a `bundle`), limits; then body as data frames | Masked response head, masked response body as data frames, then `end` |
@@ -116,7 +116,7 @@ All persistent state lives in the `teller/` directory, mode `0700`, owned by Tel
 | File | Holds |
 |---|---|
 | `keyring.json` | `{primary, keys: {label: 32 random bytes}, intake: {kid, since, private key, previous}}`, mode `0400`. One spelt with a JSON escape is refused, since a parser would copy it into memory that is not zeroed |
-| `floor` | Highest generation served, written via temporary file, `fsync`, and atomic rename |
+| `floor` | The home, the highest generation served, and the highest `authority_rev` told of (left out while it is 0), written via temporary file, `fsync`, and atomic rename |
 | `policy.json` | Operator's private host allowlist and added certificate roots (read-only to Teller) |
 | `import.json` | Only while the directory waits for a home's files (§4.8): the home, the transfer, and the private half of the import key, mode `0400`. No Teller serves from a directory that holds it |
 | `control.sock` | Only while a Teller serves (§4.8): the socket this program is asked for the three files above on, mode `0600`. Never part of a snapshot |
@@ -151,7 +151,7 @@ Teller persists a monotonic generation floor so a rolled-back database cannot re
 - The floor persists across Teller restarts, so a restarted process continues refusing older home generations.
 - Before acquiring the lease, `cyfrd` calls `hello` with `probe`, which reads the floor without raising it. If the database row is below that floor and no restore is declared, the file rolled back in time and startup aborts before writing anything ([cyfr-host](cyfr-host.md) §4.2). Otherwise `cyfrd` acquires the lease at `max(row, floor) + 1`.
 - If Teller fails to answer `hello` within `10 s`, home startup is refused.
-- For self-hosted homes, `teller/` also acts as the rollback witness *(Not built yet)* ([Arca](arca.md) §4.8–§4.9): `floor` stores the home's `authority_rev` beside the generation, updated via `hello` after every commit that reduces authority. Self-hosted deployments have no off-host store to detect both folders being restored simultaneously.
+- **The floor is also the rollback witness** of a home that is told of no other ([Arca](arca.md) §4.8–§4.9). `hello` carries the home's `authority_rev` beside its generation, and is said again after every commit that reduces authority. Each number rises by itself: `floor` keeps the greater of each, synced before the answer, and a lower `authority_rev` lowers nothing and is not refused, since only the home knows whether its file was put back and says so. A lower generation is `stale_generation`. Nothing off this machine detects both folders being restored simultaneously.
 
 ### 4.3 Intake
 

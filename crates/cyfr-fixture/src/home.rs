@@ -11,11 +11,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use arca::{AthanorRead, DomainSpec, LeaseKeeper, Store};
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Computing, Tasks, Work};
-use prima::{Catalog, Class, Operation, Reason, Refusal};
+use prima::{Catalog, Class, Mark, Operation, Reason, Refusal};
 use sanctum::{
     Admitted, Caller, Chats, Custody, DirectoryTransport, Dispatch, Foundation, Freshness,
     Handlers, Logged, Outcome, Ports, RawCall, Sanctum, Subscribe, Subscription, ToolFacts,
-    ToolProxy, unrepeatable,
+    ToolProxy, Witness, unrepeatable,
 };
 use serde_json::Value;
 
@@ -63,6 +63,18 @@ impl ToolProxy for Nobody {
         _tool: &str,
     ) -> Result<Option<ToolFacts>, Refusal> {
         Ok(None)
+    }
+}
+
+/// Whoever has a home aside counts nothing that is taken away in it, and has
+/// nothing to tell.
+impl Witness for Nobody {
+    fn kept(&self) -> Option<Mark> {
+        None
+    }
+
+    fn keeps(&self, _mark: Mark) -> BoxFuture<'_, Result<Mark, Refusal>> {
+        Box::pin(async { Err(ABSENT) })
     }
 }
 
@@ -140,6 +152,7 @@ impl Open {
             custody: Custody::new(&described.teller),
             // It carries no chat, and pairs none.
             chats: Chats::default(),
+            witness: Arc::new(Nobody),
             tasks: Arc::new(Later),
         }));
         let open = Self {

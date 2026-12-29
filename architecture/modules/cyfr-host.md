@@ -58,7 +58,7 @@ The binary exposes `serve` for running a home and `admin` subcommands for local 
 | `cyfrd admin dump` | Running home via its admin socket | Prints active scopes, queue depths, and lane waits |
 | `cyfrd admin link-text` | Running home via its admin socket | Prints the live link text as `CYFR_LINK_TEXT=` (empty line and exit `0` while `cyfr-link` has not reported a link yet; refused if no tunnel listener is configured; never logged or included in `roster`/`dump`) |
 | `cyfrd admin restore-declare` | Exclusive access to the database file (takes the OS lock and refuses if a home is running) | Writes the restore marker and prints `CYFR_RESTORE_ID=` and `CYFR_RESTORE_DECLARED=`, pinned by `restore_barrier.json` |
-| `cyfrd admin setup-link` | Exclusive access to the database file; for a home that is kept in object storage also its claim, and its Teller, which says the floor | Generates and prints a new setup link once. A home that is another node's (`76`), whose storage or Teller does not answer (`75`), that is older than what was served, whose restore is declared, or that was claimed before and is described without `replica` (`78`) gets none, and nothing of it changes |
+| `cyfrd admin setup-link` | Exclusive access to the database file; for a home that is kept in object storage also its claim, and its Teller and its witness, which say the floor | Generates and prints a new setup link once. A home that is another node's (`76`), whose storage, Teller, or witness does not answer (`75`), that is older than what was served, whose restore is declared, or that was claimed before and is described without `replica` (`78`) gets none, and nothing of it changes |
 | `cyfrd admin check` | Exclusive access to the database file | Verifies digests and invariants without modifying state |
 
 `schema`, `holders`, `roster`, `link-text`, and `restore-declare` serve the local `cyfr` CLI's lifecycle and update workflows using stable `CYFR_*=` line prefixes. Because `cyfr update` queries a *running* container for its schema before stopping anything, `schema` must require no database file or lock.
@@ -84,7 +84,7 @@ Home configuration is one closed, versioned JSON document pinned by `host_contro
 | `replica` | For a home kept in object storage as well: the relay's `socket`, the id of the `node` this is, optionally the `standby` that may take the home over, and `takeover`, the version of the claim in whose place this node may ([Arca](arca.md) §4.10) |
 | `private_hosts` | Private addresses allowed by the operator |
 | `limits` | Capacity ceilings |
-| `witness` | External rollback witness endpoint *(Not built yet)* |
+| `witness` | Path to the socket of whoever hosts the home and is its rollback witness (`witness_wire.json`), distinct from every other socket named; absent, Teller is the witness ([Arca](arca.md) §4.9). `cyfr-hostd` names none yet |
 
 Contradictions are refused by name: a `proxy` listener without trusted proxy addresses, a `loopback` listener on a public address, or a hostname served by two listeners. No environment variable overrides any field in the description.
 
@@ -96,9 +96,9 @@ Contradictions are refused by name: a `proxy` listener without trusted proxy add
 |---|---|---|
 | 0 | Closed cleanly | Leave it closed, or start it when requested |
 | 70 | Runtime fault: escalated panic, watchdog stall, unfollowed release (`release_unfollowed`), or detected corruption | Restart with backoff |
-| 75 | Transient failure: another opening holds the lease, Teller did not answer, or the object storage a home is kept in did not answer, or did not acknowledge a commit within 15 s | Retry |
+| 75 | Transient failure: another opening holds the lease, Teller or the rollback witness did not answer, or the object storage a home is kept in did not answer, or did not acknowledge a commit within 15 s | Retry |
 | 76 | Claim lost: the claim in object storage names another node ([Arca](arca.md) §4.10) | Leave it closed and report it—retrying is wrong because the home is or may be open elsewhere |
-| 78 | Refused configuration or barrier: invalid description, incompatible release schema, mutated shipped release (`release_changed`), restore bar set, generation below floor, a file behind its claim, a claimed home described without `replica` or with no whole copy to be had, or a restore that cannot commit | Do not restart; an operator must act |
+| 78 | Refused configuration or barrier: invalid description, incompatible release schema, mutated shipped release (`release_changed`), restore bar set, a file behind its floor or its witness, a witness of another home's, a file behind its claim, a claimed home described without `replica` or with no whole copy to be had, or a restore that cannot commit | Do not restart; an operator must act |
 
 Exit code `78` matches the code pinned by `restore_barrier.json`.
 
@@ -129,7 +129,7 @@ Home data, Teller key material, and runtime sockets live in three sibling folder
     admin.sock            cyfrd's, 0600
     http.sock             hosting only
     replica.sock          hosting only: cyfr-hostd's relay to object storage, 0600
-    witness.sock          hosting only *(Not built yet)*
+    witness.sock          hosting only: whoever hosts the home, as its rollback witness, 0600 (cyfr-hostd's is not built yet)
 ```
 
 `run/` maps to `/run/cyfr` inside the shipped image. Teller's user belongs to the home's group solely to reach this folder; because `home/` is mode `0700`, group membership exposes nothing else to Teller.
@@ -144,15 +144,15 @@ Startup runs 16 ordered steps; each step finishes before the next, and any failu
  1  limits: core 1, not dumpable, no new privileges; the panic hook that logs no text
  2  read the description; refuse unknown, contradictory or unsafe values
  3  refuse while the restore bar stands (CYFR_RESTORE_INCOMPLETE)
- 4  ask the teller for its floor (probe), and the external rollback witness for its numbers *(Not built yet)*
- 5  open the file and read its row. Below a floor with no restore declared → 78, and nothing is written
- 6  take the lease at max(row, floor) + 1; start renewal on the reserved runtime
+ 4  ask the teller for its floor (probe), and the rollback witness for its numbers
+ 5  open the file and read its row. Behind either in generation or authority_rev, with no restore declared → 78, and nothing is written
+ 6  take the lease at max(row, floor, witness) + 1; start renewal on the reserved runtime
  7  migrations, in layer order
- 8  teller hello(generation): the floor rises; older openings are refused from here on
-    the external rollback witness records this opening and answers before step 15 *(Not built yet)*
+ 8  teller hello(generation, authority_rev): the floor rises; older openings are refused from here on
  9  the storage reserve and its latch
 10  Foundation::new(store, cap)
 11  a restore is declared → Foundation::restore: one transaction, the marker cleared by its own commit
+    then the rollback witness records this opening and every reduction so far, and answers before the next step
 12  clients, then port adapters, then Foundation::open and the domains, the roster, Emissary (§4.6)
 13  settle what the last opening left: open attempts, turns, builds, cards, staged blobs
 14  outbox consumers, schedules; startup release follow (`sanctum.athanor.follow`) drains to quiescence before opening listeners (changed shipped bytes/WIT → `78`; parked fill consumer → `70`; quota/low-disk skips cleanly)
@@ -163,6 +163,7 @@ Startup runs 16 ordered steps; each step finishes before the next, and any failu
 - **No early exposure:** Until step 15, nothing outside can reach the home. A health probe finds no listener rather than a home reporting itself unhealthy.
 - **Floor check before lease (step 5 before step 6):** Taking the lease raises the generation; refusing a rolled-back file after raising it would let it pass on the next launch.
 - **Replication claim:** A home that is described with `replica` is claimed in object storage between steps 5 and 6 ([Arca](arca.md) §4.10). If the claim is another node's, it exits `76` with nothing written. A home with no file fetches it first. One whose commits stay unacknowledged for 15 s exits `75`, and claims again to reopen.
+- **Witness after restore (end of step 11):** A restore raises `authority_rev`, so the witness is told once, of all of it. Teller, where it is the witness, has it from step 8 and is greeted again only if a restore raised it since.
 - **Lease before Teller advance (step 8 after step 6):** Teller never serves a generation that the database file does not hold.
 - **Storage reserve before restore (step 9 before step 11):** Checking the reserve first lets a restore on a full disk detect the state. Because restore only reduces authority, the depleted latch allows it, and a `Depleted` home has already released its reserve file to free space. If its single transaction still cannot commit, the marker stands, nothing changes, and startup exits `78` naming the space required.
 - **Restore before wiring (step 11 before step 12):** No domain or port is ever built over authority that a restore is about to revoke. Because restore needs no outbound ports, Sanctum separates construction into `Foundation` and `open` ([Sanctum](sanctum.md) §3.3).

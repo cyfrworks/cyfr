@@ -131,9 +131,10 @@ async fn a_restore_ends_on_a_disk_that_is_nearly_full() {
     assert!(!folder.join("reserve").exists());
     assert_eq!(opening.store.reserve(), ReserveState::Depleted);
     let cap = opening.cap;
-    let restored = opening
-        .store
-        .write(Lane::Control, move |tx| tx.security(&cap).restored(restore));
+    let restored = opening.store.write(Lane::Control, move |tx| {
+        tx.security(&cap).reduces()?;
+        tx.security(&cap).restored(restore)
+    });
     assert_eq!(restored.await, Ok(()));
     opening.lease.release().await.unwrap();
     clock.leave_free(2 * MARK);

@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use prima::{Activation, Generation, HomeId, PersonId, RestoreId, ScopeId, Seq};
+use prima::{Activation, Generation, HomeId, Mark, PersonId, RestoreId, ScopeId, Seq};
 use rusqlite::types::ValueRef;
 use rusqlite::{ffi, params};
 use tokio::sync::watch;
@@ -158,6 +158,9 @@ pub(crate) struct Engine {
     /// Whether this opening holds the home for nobody any more, on every
     /// connection it has.
     pub(crate) ended: Arc<AtomicBool>,
+    /// How many commits took authority away by what was known outside the file
+    /// as it was opened. None of one that has the home aside, and counts none.
+    pub(crate) reduced_before: Option<u64>,
     pub(crate) faults: Faults,
 }
 
@@ -728,12 +731,47 @@ impl Engine {
         }
     }
 
+    /// Counts one more commit that takes authority away, past every one there
+    /// was: also past those a file that was put back does not have. It answers
+    /// how far the home comes with it.
+    ///
+    /// One that has the home aside counts none, as it raises no generation: a
+    /// number that rose there could hide that the file is old. Whoever serves
+    /// the home next tells of it as it finds it.
+    pub(crate) fn reduces(&self) -> Result<Option<Mark>, StoreError> {
+        let Some((known, generation)) = self.reduced_before.zip(self.claim.generation) else {
+            return Ok(None);
+        };
+        self.own("server_meta", |db| {
+            let raises = "UPDATE server_meta SET authority_rev = max(authority_rev, ?) + 1 \
+                          WHERE id = 1";
+            db.run(raises, [number(known)?])
+        })?;
+        let authority_rev = self.authority_rev()?;
+        Ok(Some(Mark {
+            generation,
+            authority_rev,
+        }))
+    }
+
+    /// How many commits took authority away, as the transaction that is open
+    /// has it.
+    pub(crate) fn authority_rev(&self) -> Result<u64, StoreError> {
+        let read = self.own("server_meta", |db| {
+            let counts = "SELECT authority_rev FROM server_meta WHERE id = 1";
+            db.row(counts, [], |row| unsigned(row, 0))
+        })?;
+        read.ok_or(StoreError::Corrupt {
+            statement: "server_meta",
+        })
+    }
+
     /// Takes the restore `id` for done.
     pub(crate) fn restored(&self, id: RestoreId) -> Result<(), StoreError> {
         let done = self.own("server_meta", |db| {
             db.run(
-                "UPDATE server_meta SET restore_marker = NULL, last_restore_id = ?1, \
-                 authority_rev = authority_rev + 1 WHERE id = 1 AND restore_marker = ?1",
+                "UPDATE server_meta SET restore_marker = NULL, last_restore_id = ?1 \
+                 WHERE id = 1 AND restore_marker = ?1",
                 [id.to_string()],
             )
         })?;

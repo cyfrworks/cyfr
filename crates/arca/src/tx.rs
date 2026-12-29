@@ -141,10 +141,10 @@
 //! }
 //! ```
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 
-use prima::{AthanorId, PersonId, RestoreId, ScopeId, Seq};
+use prima::{AthanorId, Mark, PersonId, RestoreId, ScopeId, Seq};
 
 use crate::blob::{BlobRef, Charge, HolderId, StagedBlob};
 use crate::domain::{Change, Domain, Query};
@@ -246,6 +246,9 @@ pub trait Tx<'x>: Opened {
     /// One person's rows as this transaction sees them, for whoever only
     /// reads them whichever transaction it is.
     fn read_athanor(&self, grant: &AthanorGrant<'x>) -> AthanorRead<'_, 'x>;
+
+    /// The writer's, for one that is.
+    fn writes(&self) -> Option<&WriteTx<'x>>;
 }
 
 /// What is told in memory of what was committed.
@@ -268,6 +271,8 @@ pub struct WriteTx<'x> {
     /// What it published and what it let go of. It commits if the rows say
     /// the same of each.
     claimed: RefCell<Vec<Claimed>>,
+    /// Whether it was counted among those that take authority away.
+    reduced: Cell<bool>,
     _brand: Brand<'x>,
 }
 
@@ -287,6 +292,7 @@ impl<'x> WriteTx<'x> {
             told: RefCell::default(),
             raised: RefCell::default(),
             claimed: RefCell::default(),
+            reduced: Cell::default(),
             _brand: PhantomData,
         }
     }
@@ -473,6 +479,10 @@ impl<'x> Tx<'x> for WriteTx<'x> {
     fn read_athanor(&self, grant: &AthanorGrant<'x>) -> AthanorRead<'_, 'x> {
         AthanorRead::of(self.engine, self.now, grant)
     }
+
+    fn writes(&self) -> Option<&WriteTx<'x>> {
+        Some(self)
+    }
 }
 
 impl<'x> Tx<'x> for ReadTx<'x> {
@@ -486,6 +496,10 @@ impl<'x> Tx<'x> for ReadTx<'x> {
 
     fn read_athanor(&self, grant: &AthanorGrant<'x>) -> AthanorRead<'_, 'x> {
         self.athanor(grant)
+    }
+
+    fn writes(&self) -> Option<&WriteTx<'x>> {
+        None
     }
 }
 
@@ -881,9 +895,27 @@ impl<'t, 'x> SecurityTx<'t, 'x> {
     /// is the last statement of the transaction that did that, so the next
     /// opening finds either all of it done or the restore still declared.
     ///
-    /// It fails unless the home declares this very restore.
+    /// It fails unless the home declares this very restore, and unless the
+    /// transaction is counted among those that take authority away
+    /// (`reduces`): what was put back is past every file there was before.
     pub fn restored(&self, id: RestoreId) -> Result<(), StoreError> {
+        if !self.tx.reduced.get() {
+            let why = "a restore takes authority away and was not counted";
+            return Err(crate::db::defect("server_meta", why));
+        }
         self.tx.engine.restored(id)
+    }
+
+    /// Counts this transaction among those that take authority away, and
+    /// answers how far the home comes with it, for the record that whoever
+    /// keeps that outside the file is owed. The number is past every one that
+    /// was known as the home was opened. None the second time in one
+    /// transaction, which is one reduction, and of a home that is had aside.
+    pub fn reduces(&self) -> Result<Option<Mark>, StoreError> {
+        if self.tx.reduced.replace(true) {
+            return Ok(None);
+        }
+        self.tx.engine.reduces()
     }
 }
 

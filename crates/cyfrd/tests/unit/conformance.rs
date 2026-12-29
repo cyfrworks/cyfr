@@ -8,14 +8,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use prima::op::ScopeClass;
+use arca::{Head, Lane};
+use prima::op::{Reduces, ScopeClass};
 use prima::testkit::contracts_json;
 use prima::{
     Class, GateRejection, Generation, Operation, Plane, RunId, SharedThreadId, Stage, Stream,
     TurnId,
 };
 use sanctum::testing::{AllowGate, Fences, Parts, people, person};
-use sanctum::{Caller, RawCall, RawSubject, RunClaim, Sanctum, TurnClaim};
+use sanctum::{
+    AUTHORITY_REDUCED, Admitted, Caller, RawCall, RawSubject, RunClaim, Sanctum, TurnClaim,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -118,6 +121,17 @@ fn written<T: DeserializeOwned + Serialize>(name: &str, sizes: &Value) {
     }
 }
 
+/// `args`, of the thread that everybody of a test's home sits in where they are
+/// of a shared one: nobody sits in the one an example names.
+fn in_a_seat(args: &Value) -> Value {
+    let mut args = args.clone();
+    let thread = args["thread"].as_str();
+    if thread.is_some_and(|it| SharedThreadId::parse(it).is_ok()) {
+        args["thread"] = people().thread.to_string().into();
+    }
+    args
+}
+
 /// Holds each operation and stream to its examples. The generated roster
 /// calls it for every one there is.
 pub(crate) struct Examples {
@@ -126,6 +140,8 @@ pub(crate) struct Examples {
     callers: Vec<Caller>,
     /// Each name, and how many calls were made of it.
     made: BTreeMap<String, usize>,
+    /// Those that were counted among what takes authority away.
+    reduced: BTreeSet<String>,
 }
 
 /// Somebody at home, an attempt of theirs and a step of theirs, and what says
@@ -155,6 +171,26 @@ fn offered<'a>(callers: &'a [Caller], planes: &[Plane]) -> Vec<&'a Caller> {
 }
 
 impl Examples {
+    /// Enters `call` in a transaction as its owner does, whichever crate that
+    /// is: no owner writes in one it did not. One that is declared to take
+    /// authority away is counted by that alone, with the record for the home's
+    /// witness, and no other is.
+    async fn counts<O: Operation>(&mut self, call: Admitted<O>) {
+        let store = self.sanctum.store();
+        let records = store.signal(Head::of(AUTHORITY_REDUCED));
+        let before = (store.mark().await.unwrap().authority_rev, *records.borrow());
+        let entered = store.write(Lane::Control, move |tx| call.enter(tx).map(drop));
+        entered.await.unwrap();
+        let after = (store.mark().await.unwrap().authority_rev, *records.borrow());
+        let reduces = O::DECL.reduces_authority == Reduces::Yes;
+        let by = u64::from(reduces);
+        let name = O::NAME.to_string();
+        assert_eq!(after, (before.0 + by, before.1 + by), "{name}");
+        if reduces {
+            self.reduced.insert(name);
+        }
+    }
+
     pub(crate) async fn operation<O: Operation>(&mut self)
     where
         O::Answer: DeserializeOwned,
@@ -162,12 +198,25 @@ impl Examples {
         let name = O::NAME.to_string();
         let examples = examples(&name, "operations");
         let calls = examples["calls"].as_array().unwrap();
-        for caller in offered(&self.callers, O::DECL.planes) {
+        let callers = self.callers.clone();
+        for caller in offered(&callers, O::DECL.planes) {
             for case in calls {
-                let raw = RawCall::new(raw(&case["args"]));
+                let args = if O::DECL.reduces_authority == Reduces::Yes {
+                    in_a_seat(&case["args"])
+                } else {
+                    case["args"].clone()
+                };
+                let raw = RawCall::new(raw(&args));
                 let admitted = self.sanctum.gate().admit::<O>(caller, raw).await;
                 let seated = seated(O::DECL.scope, &case["args"]);
-                held(&name, seated, case, admitted.map(drop));
+                let admitted = match admitted {
+                    Ok(call) => {
+                        self.counts(call).await;
+                        Ok(())
+                    }
+                    Err(why) => Err(why),
+                };
+                held(&name, seated, case, admitted);
             }
         }
         // What its owner answers is written as its declaration says.
@@ -210,11 +259,20 @@ async fn every_example_is_read_or_refused_as_it_says() {
         sanctum,
         callers,
         made: BTreeMap::new(),
+        reduced: BTreeSet::new(),
     };
     examples_of_all(&mut held).await;
     let (operations, streams) = names();
     let made: BTreeSet<_> = held.made.keys().cloned().collect();
     assert_eq!(made, operations.union(&streams).cloned().collect());
+    // Every operation that is declared to take authority away, whoever owns it.
+    let declared = catalog();
+    let declared = declared
+        .operations()
+        .filter(|it| it.reduces_authority == Reduces::Yes);
+    let declared: BTreeSet<_> = declared.map(|it| it.name.to_string()).collect();
+    assert_eq!(held.reduced, declared);
+    assert!(declared.len() > 15, "{declared:?}");
     assert!(
         held.made.values().all(|calls| *calls >= 4),
         "{:?}",

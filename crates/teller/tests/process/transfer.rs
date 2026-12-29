@@ -13,6 +13,7 @@
 use std::io::{BufRead as _, BufReader};
 use std::os::unix::fs::MetadataExt as _;
 
+use prima::Mark;
 use serde_json::Value;
 
 use super::*;
@@ -193,7 +194,7 @@ async fn a_home_goes_on_where_its_keys_were_moved_to() {
         };
         assert!(stale(&answers[0]) && stale(&answers[2]), "{answers:?}");
         assert!(matches!(answers[1], Answer::Sealed { .. }), "{answers:?}");
-        let floor = Some(opening(7));
+        let floor = Some(Mark::of(opening(7)));
         assert!(matches!(&answers[3], Answer::Hello { floor: is, .. } if *is == floor));
     })
     .await;

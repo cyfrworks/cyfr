@@ -7,6 +7,8 @@
 mod canvases;
 #[path = "carried.rs"]
 mod carried;
+#[path = "rollback.rs"]
+mod rollback;
 #[path = "whom.rs"]
 mod whom;
 #[path = "world.rs"]
@@ -16,13 +18,18 @@ use std::collections::BTreeSet;
 
 use prima::task::BoxFuture;
 use prima::{AcceptedIngress, Ingress, Peer, ScopeId};
-use sanctum::testing::{NoQuota, athanor_of, people};
+use sanctum::testing::{FakeWitness, NoQuota, athanor_of, people};
 use tokio::io::DuplexStream;
 use tokio::runtime::Handle;
 
 use super::*;
 use crate::conformance;
 use crate::description::tests::{described, least};
+
+/// A witness that answers at once, for a home that is opened without asking one.
+pub(crate) fn witness() -> Arc<dyn Witness> {
+    Arc::new(FakeWitness::default())
+}
 
 /// A home of the least description there is, over rows in memory.
 pub(crate) fn opened() -> (Home, Scope) {
@@ -33,7 +40,7 @@ pub(crate) fn opened() -> (Home, Scope) {
     let prepared = Prepared::of(&mut description).ok().unwrap();
     let base = Foundation::new(opening.store, opening.cap);
     let root = Scope::root(Handle::current());
-    (home(base, custody, prepared, &root), root)
+    (home(base, custody, witness(), prepared, &root), root)
 }
 
 #[tokio::test]
@@ -203,7 +210,7 @@ async fn a_home_whose_rows_say_nothing_does_not_rest() {
     let prepared = Prepared::of(&mut description).ok().unwrap();
     let root = Scope::root(Handle::current());
     let base = Foundation::new(opening.store.clone(), opening.cap);
-    let home = home(base, custody, prepared, &root);
+    let home = home(base, custody, witness(), prepared, &root);
     assert!(home.is_quiet() && !home.rests().await);
     assert_eq!(home.next_wake().await, Some(opening.store.now()));
 }

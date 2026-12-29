@@ -23,6 +23,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::authority::StandingKind;
+use crate::events::authority_reduced;
 use crate::ops::system::Verdict;
 use crate::rows::{
     AnswerRow, AthanorRow, AthanorState, Audience, Bridged, CardEvent, CardKind, CardRow,
@@ -31,6 +32,7 @@ use crate::rows::{
     RateRow, SeatRow, SessionRow, SettingsRow, SetupRow, ShareRow, ShareUse, SharedThreadRow,
     StandingRow, StandingState, Subject, ThreadKind, ThreadState,
 };
+use crate::witness::takes::{Takes, shuts};
 
 /// Marks a statement as Sanctum's.
 pub(crate) enum SanctumTables {}
@@ -1884,6 +1886,35 @@ impl RowsMut<'_, '_> {
     fn run(&self, change: &'static Change<SanctumTables>, binds: Binds) -> Kept<()> {
         self.tx.run(change, binds).map(drop)
     }
+
+    /// Runs one that drops what somebody was given, which takes that away where
+    /// there was any.
+    fn takes(&self, change: &'static Change<SanctumTables>, binds: Binds) -> Kept<()> {
+        match self.tx.run(change, binds)?.0 {
+            0 => Ok(()),
+            _ => self.reduces(),
+        }
+    }
+
+    /// Counts the transaction among those that take authority away, if `now`
+    /// takes some in the place of the row there `was`.
+    fn replaces<R: Takes>(&self, was: Option<R>, now: &R) -> Kept<()> {
+        match was {
+            Some(was) if now.takes_from(&was) => self.reduces(),
+            _ => Ok(()),
+        }
+    }
+
+    /// Counts the transaction among those that take authority away, and owes
+    /// the record of that, once however often it is said. Every change here
+    /// that takes some says so itself, and so does the Gate of every operation
+    /// that is declared to.
+    pub(crate) fn reduces(&self) -> Kept<()> {
+        match self.tx.reduces()? {
+            Some(mark) => self.tx.emit(None, authority_reduced(mark)?).map(drop),
+            None => Ok(()),
+        }
+    }
 }
 
 impl RowsMut<'_, '_> {
@@ -1892,6 +1923,7 @@ impl RowsMut<'_, '_> {
     }
 
     pub(crate) fn set_person(&self, row: &PersonRow) -> Kept<()> {
+        self.replaces(self.person(row.id)?, row)?;
         let names = [
             "person_id",
             "administrator",
@@ -1909,6 +1941,7 @@ impl RowsMut<'_, '_> {
     }
 
     pub(crate) fn set_athanor(&self, row: &AthanorRow) -> Kept<()> {
+        self.replaces(self.athanor(row.id)?, row)?;
         let names = ["athanor_id", "state", "security_rev", "archived_at"];
         self.run(SET_ATHANOR, athanor(row).only(&names))
     }
@@ -1964,6 +1997,7 @@ impl RowsMut<'_, '_> {
     }
 
     pub(crate) fn set_thread(&self, row: &SharedThreadRow) -> Kept<()> {
+        self.replaces(self.thread(row.id)?, row)?;
         let names = [
             "shared_thread_id",
             "title",
@@ -1989,32 +2023,40 @@ impl RowsMut<'_, '_> {
             ("shared_thread_id", text(thread)),
             ("person_id", text(person)),
         ]);
-        self.run(DROP_SEAT, binds)
+        self.takes(DROP_SEAT, binds)
     }
 
     /// Keeps `row` in the place of whatever the door had under its id.
     pub(crate) fn put_door(&self, row: &DoorRow) -> Kept<()> {
-        self.drop_door(&row.id)?;
+        self.changes_door(&row.id, Some(row))?;
         self.run(ADD_DOOR, door(row))
     }
 
     pub(crate) fn drop_door(&self, id: &str) -> Kept<()> {
+        self.changes_door(id, None)
+    }
+
+    /// Drops what the door has under `id`, where `now` is to be in its place.
+    fn changes_door(&self, id: &str, now: Option<&DoorRow>) -> Kept<()> {
+        if shuts(self.door(id)?.as_ref(), now) {
+            self.reduces()?;
+        }
         self.run(DROP_DOOR, Binds(vec![("door_id", text(id))]))
     }
 
     /// Lists no installation as `person`'s any more.
     pub(crate) fn drop_link_peers_of(&self, person: PersonId) -> Kept<()> {
-        self.run(DROP_LINK_PEERS_OF, Binds(vec![("person_id", text(person))]))
+        self.takes(DROP_LINK_PEERS_OF, Binds(vec![("person_id", text(person))]))
     }
 
     /// Lists no installation by the device `kid` any more.
     pub(crate) fn drop_link_peers_by(&self, kid: &Digest) -> Kept<()> {
-        self.run(DROP_LINK_PEERS_BY, Binds(vec![("device_kid", text(kid))]))
+        self.takes(DROP_LINK_PEERS_BY, Binds(vec![("device_kid", text(kid))]))
     }
 
     /// Drops every invitation of `by`'s that nobody has used.
     pub(crate) fn drop_invitations_of(&self, by: PersonId) -> Kept<()> {
-        self.run(DROP_INVITATIONS_OF, Binds(vec![("by_person", text(by))]))
+        self.takes(DROP_INVITATIONS_OF, Binds(vec![("by_person", text(by))]))
     }
 
     pub(crate) fn add_device(&self, row: &DeviceRow) -> Kept<()> {
@@ -2022,6 +2064,7 @@ impl RowsMut<'_, '_> {
     }
 
     pub(crate) fn set_device(&self, row: &DeviceRow) -> Kept<()> {
+        self.replaces(self.device(&row.kid)?, row)?;
         let names = [
             "device_kid",
             "name",
@@ -2038,6 +2081,7 @@ impl RowsMut<'_, '_> {
     }
 
     pub(crate) fn set_share(&self, row: &ShareRow) -> Kept<()> {
+        self.replaces(self.share(row.id)?, row)?;
         let names = [
             "share_id",
             "audience_kind",
@@ -2108,6 +2152,7 @@ impl RowsMut<'_, '_> {
 
     /// Keeps `row` as the home's setup token, in the place of any other.
     pub(crate) fn put_setup(&self, row: &SetupRow) -> Kept<()> {
+        self.replaces(self.setup()?, row)?;
         let mut binds = vec![
             ("token_hash", text(row.token)),
             ("spent_at", maybe(row.spent_at, number)),
@@ -2123,6 +2168,7 @@ impl RowsMut<'_, '_> {
     /// Keeps `row` in the place of whatever came through the link by its
     /// key before.
     pub(crate) fn put_link_peer(&self, row: &LinkPeerRow) -> Kept<()> {
+        self.replaces(self.link_peer(&row.key)?, row)?;
         if self.link_peer(&row.key)?.is_some() {
             return self.run(SET_LINK_PEER, link_peer(row));
         }
@@ -2159,6 +2205,7 @@ impl RowsMut<'_, '_> {
     }
 
     pub(crate) fn set_session(&self, row: &SessionRow) -> Kept<()> {
+        self.replaces(self.session(row.id)?, row)?;
         let binds = Binds(vec![
             ("session_id", text(row.id)),
             ("expires_at", number(row.expires_at)),
@@ -2172,6 +2219,7 @@ impl RowsMut<'_, '_> {
     }
 
     pub(crate) fn set_standing(&self, row: &StandingRow) -> Kept<()> {
+        self.replaces(self.standing(row.id)?, row)?;
         let names = [
             "standing_id",
             "state",
@@ -2187,6 +2235,7 @@ impl RowsMut<'_, '_> {
     }
 
     pub(crate) fn set_channel(&self, row: &ChannelRow) -> Kept<()> {
+        self.replaces(self.channel(row.standing)?, row)?;
         let names = [
             "standing_id",
             "chat",
@@ -2205,6 +2254,7 @@ impl RowsMut<'_, '_> {
     }
 
     pub(crate) fn set_entry(&self, row: &EntryRow) -> Kept<()> {
+        self.replaces(self.entry(row.id)?, row)?;
         // Everything but whose it is.
         let mut binds = entry(row)?;
         binds.0.retain(|(name, _)| *name != "athanor_id");
@@ -2284,7 +2334,10 @@ impl RowsMut<'_, '_> {
 
     /// Keeps `row` in the place of whatever answered the same before.
     pub(crate) fn put_answer(&self, row: &AnswerRow) -> Kept<()> {
-        self.drop_answer(row)?;
+        if !row.allow {
+            self.reduces()?;
+        }
+        self.run(DROP_ANSWER, Binds(answer_key(row)))?;
         let mut binds = answer_key(row);
         binds.extend([
             ("answer_id", text(&row.id)),
@@ -2309,7 +2362,7 @@ impl RowsMut<'_, '_> {
             ("athanor_id", text(athanor)),
             ("caller", text(caller)),
         ]);
-        self.run(DROP_ANSWERS_TO, binds)
+        self.takes(DROP_ANSWERS_TO, binds)
     }
 
     /// Drops every standing answer that was signed for with `definition`.
@@ -2318,35 +2371,38 @@ impl RowsMut<'_, '_> {
             ("athanor_id", text(athanor)),
             ("definition", text(definition)),
         ]);
-        self.run(DROP_ANSWERS_OF, binds)
+        self.takes(DROP_ANSWERS_OF, binds)
     }
 
     /// Drops every standing answer that was signed for with a tool server or
     /// a program of `athanor`'s.
     pub(crate) fn drop_answers_signed(&self, athanor: AthanorId) -> Kept<()> {
         let binds = Binds(vec![("athanor_id", text(athanor))]);
-        self.run(DROP_ANSWERS_SIGNED, binds)
+        self.takes(DROP_ANSWERS_SIGNED, binds)
     }
 
     pub(crate) fn drop_answer(&self, row: &AnswerRow) -> Kept<()> {
+        if row.allow {
+            self.reduces()?;
+        }
         self.run(DROP_ANSWER, Binds(answer_key(row)))
     }
 
     /// Drops every answer that names the credential, whoever gave it.
     pub(crate) fn drop_answers_by_entry(&self, entry: EntryId) -> Kept<()> {
-        self.run(DROP_ANSWERS_BY_ENTRY, Binds(vec![("entry", text(entry))]))
+        self.takes(DROP_ANSWERS_BY_ENTRY, Binds(vec![("entry", text(entry))]))
     }
 
     /// Drops every answer that names the share, whoever gave it.
     pub(crate) fn drop_answers_by_share(&self, share: ShareId) -> Kept<()> {
-        self.run(DROP_ANSWERS_BY_SHARE, Binds(vec![("share", text(share))]))
+        self.takes(DROP_ANSWERS_BY_SHARE, Binds(vec![("share", text(share))]))
     }
 
     /// Takes away everything a declared restore takes from the rows as they
     /// stand, but for the cards that wait or allowed what is not done: each of
     /// those changes on its own, and for the setup token, which is spent
     /// (`spend_setup`). Who the home lets in, its rules, and who sits where
-    /// stay.
+    /// stay. Whoever restores counts it (`reduces`).
     pub(crate) fn take_away(&self) -> Kept<()> {
         for change in [
             RAISE_PEOPLE,
@@ -2431,6 +2487,7 @@ mod tests {
 
     use super::SanctumTables;
     use crate::consumers::{EndedWork, EntryChanges};
+    use crate::witness::Reductions;
 
     #[test]
     fn a_home_opens_with_sanctums_tables_and_runs_every_statement() {
@@ -2441,5 +2498,6 @@ mod tests {
     fn each_consumer_keeps_its_place_in_the_homes_own_tables() {
         check_consumer::<EntryChanges>();
         check_consumer::<EndedWork>();
+        check_consumer::<Reductions>();
     }
 }

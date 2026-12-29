@@ -36,9 +36,9 @@ use prima::teller::{
     Template, VERSION,
 };
 use prima::{
-    Actor, CardId, Class, EntryId, GateRejection, Generation, HomeId, OpDecl, OpName, Operation,
-    Plane, Refusal, Revision, RunId, ScopeId, ScopeSet, Stage, StandingId, StreamName, ThreadRef,
-    TurnId,
+    Actor, CardId, Class, EntryId, GateRejection, Generation, HomeId, Mark, OpDecl, OpName,
+    Operation, Plane, Refusal, Revision, RunId, ScopeId, ScopeSet, Stage, StandingId, StreamName,
+    ThreadRef, TurnId,
 };
 use sanctum::cards::{Allowed, Checked, Confirmed, Line, LineKind, StorageAction, To};
 use sanctum::ops::{
@@ -948,7 +948,7 @@ async fn a_teller_is_greeted() {
     };
     let hello = |v: &str| Answer::Hello {
         v: v.to_owned(),
-        floor: Some(Generation::FIRST),
+        floor: Some(Mark::of(Generation::FIRST)),
         intake: intake.clone(),
     };
     let head = Answer::Head {
@@ -961,7 +961,7 @@ async fn a_teller_is_greeted() {
         .answers(Ok(head));
     let (custody, home) = (fake.custody(), HomeId::mint([0; 10]));
     let floor = custody.hello(home, None).await.unwrap();
-    assert_eq!(floor.floor, Some(Generation::FIRST));
+    assert_eq!(floor.floor, Some(Mark::of(Generation::FIRST)));
     // Another version, and an answer to another job, are none the wire has.
     for _ in 0..2 {
         let broken = custody.hello(home, None).await.unwrap_err();

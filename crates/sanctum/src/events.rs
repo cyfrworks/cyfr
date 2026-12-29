@@ -8,7 +8,7 @@
 //! signal: nobody owes a reaction to it.
 
 use arca::{OutboxRecord, RecordKind, StoreError};
-use prima::{AthanorId, PersonId, Revision, SharedThreadId, StandingId};
+use prima::{AthanorId, Mark, PersonId, Revision, SharedThreadId, StandingId};
 use serde::{Deserialize, Serialize};
 
 use crate::rows::Kept;
@@ -35,6 +35,10 @@ pub const STANDING_CHANGED: RecordKind = RecordKind::new("sanctum.standing.chang
 /// Owed when a seat in a shared thread is given or taken away, in the
 /// thread's scope.
 pub const SEAT_CHANGED: RecordKind = RecordKind::new("sanctum.seat.changed");
+
+/// Owed by every commit that takes authority away, in the home's own scope: how
+/// far the home came with it.
+pub const AUTHORITY_REDUCED: RecordKind = RecordKind::new("sanctum.authority.reduced");
 
 /// What became of a right to act.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,4 +99,15 @@ pub(crate) fn seat_changed(rows: &RowsMut<'_, '_>, changed: SeatChanged, rev: u6
         payload: serde_json::to_value(changed).map_err(|_| StoreError::Internal)?,
     };
     rows.emit_shared(changed.thread, record)
+}
+
+/// The record of a commit that takes authority away, by which
+/// the home came as far as `mark`: each such commit is one record.
+pub(crate) fn authority_reduced(mark: Mark) -> Kept<OutboxRecord> {
+    Ok(OutboxRecord {
+        kind: AUTHORITY_REDUCED,
+        source_id: "home".to_owned(),
+        source_revision: Revision(mark.authority_rev),
+        payload: serde_json::to_value(mark).map_err(|_| StoreError::Internal)?,
+    })
 }

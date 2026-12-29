@@ -30,7 +30,7 @@ use prima::teller::{
     TellerRefusal, Template, VERSION, Variable,
 };
 use prima::{
-    Activation, Actor, Class, EntryId, Generation, HomeId, Refusal, RunId, Secret, StandingId,
+    Activation, Actor, Class, EntryId, Generation, HomeId, Mark, Refusal, RunId, Secret, StandingId,
 };
 use sanctum::cards::{Allowed, Checked, Line, LineKind, To};
 use sanctum::testing::{AllowGate, FakeCustody, FakeKept, Parts, custody as jobs, people};
@@ -304,8 +304,9 @@ async fn a_teller_at_its_socket_is_greeted() {
     let opening = Opening {
         activation: Activation::mint(1, [1; 10]),
         generation: Generation::FIRST,
+        authority_rev: 3,
     };
-    let floor = Generation::new(6);
+    let floor = Generation::new(6).map(Mark::of);
     let served = tokio::spawn(async move {
         let mut connection = teller.accept().await;
         let job = connection.job().await;

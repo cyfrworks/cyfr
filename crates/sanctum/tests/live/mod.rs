@@ -7,12 +7,14 @@
 //! up is `teller_socket.rs`'s, which has one that does as it is told.
 
 mod account;
+mod browser;
 mod crowd;
 mod teller;
 
 use std::net::{SocketAddr, SocketAddrV4};
 use std::time::Duration;
 
+use browser::seal_as_a_browser;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::locus::host_api::{CallFields, Half};
 use prima::locus::worker::Attempt;
@@ -22,15 +24,15 @@ use prima::teller::{
     Opening, Placement, RecipientKey, RequestHead, SendLimits, SessionOwner, Template, Variable,
 };
 use prima::{
-    Activation, AthanorId, Class, EntryId, Generation, HomeId, Refusal, RunId, Secret, StandingId,
-    b64, seal,
+    Activation, AthanorId, Class, EntryId, Generation, HomeId, Mark, Refusal, RunId, Secret,
+    StandingId, b64, seal,
 };
 use sanctum::testing::{FakeKept, Listed, custody as jobs};
 use sanctum::{
     Attach, Custody, GrantCode, GrantStep, MacScheme, PresentedMac, Raw, Reader, Recipient, Source,
     Upgrade,
 };
-use teller::{Authority, Teller, UPSTREAM, own_address, seal_as_a_browser};
+use teller::{Authority, Teller, UPSTREAM, own_address};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -44,6 +46,7 @@ fn opening(generation: Generation) -> Option<Opening> {
     Some(Opening {
         activation: Activation::mint(1, [1; 10]),
         generation,
+        authority_rev: 0,
     })
 }
 
@@ -149,7 +152,7 @@ async fn a_floor_only_rises_and_is_one_homes() {
 
     assert_eq!(floor(home(), None).await, Ok(None));
     assert_eq!(floor(home(), opening(generation(7))).await, Ok(None));
-    assert_eq!(floor(home(), None).await, Ok(Some(generation(7))));
+    assert_eq!(floor(home(), None).await, Ok(Some(Mark::of(generation(7)))));
     let stale = because(Class::NotOwner, "stale_generation");
     assert_eq!(refused(floor(home(), opening(generation(6))).await), stale);
     let another = because(Class::Internal, "teller_of_another_home");

@@ -72,7 +72,8 @@ async fn a_home_tells_its_own_user_where_it_is_at_and_what_goes_on() {
     let no_link = json!({ "link": null }).to_string();
     assert_eq!(asked(&at, b"roster\n").await, as_said("opening"));
     assert_eq!(asked(&at, b"link-text\n").await, no_link);
-    view.opens(sanctum.link());
+    let (notes, notices) = watch::channel(None);
+    view.opens(sanctum.link(), notices);
     // The link lets whoever has it reach the home: it is told by itself, for
     // as long as there is one, and in nothing else.
     assert_eq!(asked(&at, b"link-text\n").await, no_link);
@@ -100,6 +101,13 @@ async fn a_home_tells_its_own_user_where_it_is_at_and_what_goes_on() {
         (&json!("closing"), &json!(false))
     );
     assert_eq!(told["at"], "2026-09-13T13:14:09.602Z");
+    // What whoever looks after the home is to know of it, for as long as it is
+    // so.
+    assert_eq!(told["unwitnessed_since"], Value::Null);
+    let since = opening.store.now();
+    notes.send_replace(Some(Notice::Unwitnessed { since }));
+    let told: Value = serde_json::from_str(&asked(&at, b"dump\n").await).unwrap();
+    assert_eq!(told["unwitnessed_since"], "2026-09-13T13:14:09.602Z");
     // Nothing else is anything it is asked, and it goes on.
     for unknown in [&b"\n"[..], b"erase\n", b"roster of others\n", &[0xff; 64]] {
         assert_eq!(asked(&at, unknown).await, "");

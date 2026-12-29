@@ -5,9 +5,9 @@ use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
-use prima::b64;
 use prima::teller::{Binding, Sealed};
 use prima::testkit::{integer, own_vectors, text};
+use prima::{Mark, b64};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
@@ -310,7 +310,9 @@ fn a_floor_that_is_there_already_is_not_lowered() {
     for (there, refused) in [(40, "done"), (41, "done"), (42, "bundle_older")] {
         let (scratch, folder) = waiting();
         let mut floor = Floor::load(&folder).unwrap();
-        floor.raise(&folder, home(), opening(there)).unwrap();
+        floor
+            .raise(&folder, home(), Mark::of(opening(there)))
+            .unwrap();
         let before = all(scratch.path());
         let done = import(&folder, (home(), MOVE), &bundle);
         assert_eq!(why(done), refused, "{there}");
@@ -459,7 +461,7 @@ fn no_more_is_sealed_or_opened_than_the_limit() {
             is_over(&folder).unwrap();
             assert_eq!(
                 Floor::load(&folder).unwrap().probe(home()),
-                Ok(Some(opening(41)))
+                Ok(Some(Mark::of(opening(41))))
             );
             assert!(Keyring::load(&folder, false).is_ok());
             policy::Policy::load(&folder).unwrap();

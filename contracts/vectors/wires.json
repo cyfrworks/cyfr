@@ -87,6 +87,7 @@
     "teller_transfer.json",
     "teller_wire.json",
     "transport_security.json",
-    "wires.json"
+    "wires.json",
+    "witness_wire.json"
   ]
 }

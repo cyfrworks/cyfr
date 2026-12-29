@@ -21,7 +21,7 @@ use arca::{Holder, Opening, ReserveState, Store, schema_fingerprint};
 use prima::secret::Secret;
 use prima::{Generation, Ingress};
 use rustix::process::geteuid;
-use sanctum::{Foundation, Link};
+use sanctum::{Foundation, Link, Notice};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
@@ -65,6 +65,7 @@ pub(crate) struct View {
     state: watch::Sender<State>,
     /// Once the home is open.
     link: OnceLock<Link>,
+    notices: OnceLock<watch::Receiver<Option<Notice>>>,
 }
 
 impl View {
@@ -74,11 +75,13 @@ impl View {
             root,
             state: watch::Sender::new(State::Opening),
             link: OnceLock::new(),
+            notices: OnceLock::new(),
         }
     }
 
-    pub(crate) fn opens(&self, link: Link) {
+    pub(crate) fn opens(&self, link: Link, notices: watch::Receiver<Option<Notice>>) {
         self.link.get_or_init(|| link);
+        self.notices.get_or_init(|| notices);
         self.comes_to(State::Open);
     }
 
@@ -94,8 +97,9 @@ impl View {
         })
     }
 
-    /// The same, with how many there are of each task by its scope, and what
-    /// waits in each queue of its file's.
+    /// The same, with how many there are of each task by its scope, what waits
+    /// in each queue of its file's, and what whoever looks after the home is to
+    /// know of it.
     fn dump(&self) -> Value {
         let mut scopes = BTreeMap::<String, usize>::new();
         for name in self.root.names() {
@@ -110,7 +114,16 @@ impl View {
         told["scopes"] = json!(scopes);
         told["queues"] = json!(waits.collect::<BTreeMap<_, _>>());
         told["depleted"] = (self.store.reserve() == ReserveState::Depleted).into();
+        told["unwitnessed_since"] = self.unwitnessed_since().into();
         told
+    }
+
+    /// Since when the home's rollback witness has not answered. None while it
+    /// has all that was taken away.
+    fn unwitnessed_since(&self) -> Option<String> {
+        let notice = *self.notices.get()?.borrow();
+        let Notice::Unwitnessed { since } = notice?;
+        Some(opus::utc(since.0))
     }
 
     /// The link that the link service brought, which lets whoever has it reach
@@ -292,10 +305,10 @@ fn setup_link(d: &Description) -> Result<(), Stop> {
     let own = own.map_err(|why| Stop::Faulted(format!("no runtime: {why}")))?;
     let token = own.block_on(async {
         // One that is kept in object storage as well is claimed for this, or
-        // nothing is changed: another node may have it. Its teller says whether
-        // it is old, which the claim would hide.
+        // nothing is changed: another node may have it. Its teller and its
+        // witness say whether it is old, which the claim would hide.
         let floor = match &d.replica {
-            Some(_) => floor(d.home_id, &d.teller).await?,
+            Some(_) => floor(d.home_id, &d.outside()).await?,
             None => None,
         };
         let aside = Store::open_aside(&d.folder, d.home_id, floor, DOMAINS, d.replica.as_ref());

@@ -49,6 +49,7 @@ const HEARD: &[(&str, &[&str])] = &[
         &["aqua.standing", "opus.standing", "opus.trigger"],
     ),
     ("sanctum.seat.changed", &["aqua.seat", "opus.offer"]),
+    ("sanctum.authority.reduced", &["sanctum.witness"]),
     ("sanctum.card.settled", &["aqua.card", "opus.card"]),
     ("compendium.entry.activated", &["sanctum.entry"]),
     (
@@ -139,11 +140,15 @@ async fn a_restore_is_done_on_a_full_disk_and_the_home_opens() {
             public_key: "p".repeat(87),
         },
     };
-    let teller = FakeCustody::default().answers(Ok(hello));
+    // Greeted as the home opens, and told again of what the restore took away.
+    let teller = FakeCustody::default()
+        .answers(Ok(hello.clone()))
+        .answers(Ok(hello));
     let opened = Opened {
         store: opening.store,
         cap: opening.cap,
         standing: opening.standing,
+        witness: Keeper::of_teller(teller.custody(), prima::HomeId::mint([0; 10])),
         custody: teller.custody(),
         patience: Patience::begins(),
     };
@@ -191,11 +196,13 @@ async fn a_home_is_at_work_before_it_is_listened_for() {
             public_key: "p".repeat(87),
         },
     };
+    let teller = FakeCustody::default().answers(Ok(hello));
     let opened = Opened {
         store: opening.store,
         cap: opening.cap,
         standing: opening.standing,
-        custody: FakeCustody::default().answers(Ok(hello)).custody(),
+        witness: Keeper::of_teller(teller.custody(), prima::HomeId::mint([0; 10])),
+        custody: teller.custody(),
         patience: Patience::begins(),
     };
     let root = Scope::root(tokio::runtime::Handle::current());
@@ -273,9 +280,10 @@ async fn an_opening_waits_so_long_for_its_teller_whatever_it_does_in_between() {
     let opening = Opening {
         activation: Activation::mint(1, [1; 10]),
         generation: first,
+        authority_rev: 0,
     };
     // Within its time, and past all of it.
-    for (opens_for, waited) in [(6, TELLER_WITHIN), (12, Duration::from_secs(12))] {
+    for (opens_for, waited) in [(6, ANSWERED_WITHIN), (12, Duration::from_secs(12))] {
         let teller = FakeCustody::default().answers(Ok(hello.clone()));
         let (teller, _let_go) = teller.stalls(None);
         let (custody, began) = (teller.custody(), Instant::now());
@@ -321,9 +329,11 @@ fn stop(end: &str) -> Option<Stop> {
         "denied" => OpenError::Denied.into(),
         "rolled_back" => OpenError::RolledBack {
             row: None,
-            floor: generation(2),
+            floor: Mark::of(generation(2)),
         }
         .into(),
+        "witness_silent" => unwitnessed(refusal(Class::Unavailable)),
+        "witness_refused" => unwitnessed(refusal(Class::NotOwner)),
         "unknown_migration" => {
             let (domain, name) = migration();
             OpenError::UnknownMigration { domain, name }.into()
@@ -455,11 +465,13 @@ fn opening(
             public_key: "p".repeat(87),
         },
     };
+    let teller = FakeCustody::default().answers(Ok(hello));
     let opened = Opened {
         store: opening.store,
         cap: opening.cap,
         standing: opening.standing,
-        custody: FakeCustody::default().answers(Ok(hello)).custody(),
+        witness: Keeper::of_teller(teller.custody(), prima::HomeId::mint([0; 10])),
+        custody: teller.custody(),
         patience: Patience::begins(),
     };
     let mut told = crate::description::tests::least();
@@ -784,7 +796,13 @@ async fn a_scroll_there_is_no_room_for_waits_for_the_opening_that_has_some() {
     let (lease, opened, _, prepared) = opening(&folder, &shipped);
     let root = Scope::root(tokio::runtime::Handle::current());
     let base = Foundation::new(opened.store, opened.cap);
-    let home = wiring::home(base, opened.custody, prepared, &root);
+    let home = wiring::home(
+        base,
+        opened.custody,
+        Arc::new(opened.witness),
+        prepared,
+        &root,
+    );
     home.settle().await.unwrap();
     let [entries, aqua] = wiring::tests::follows(&home).await;
     assert_eq!((entries.brought, entries.full, entries.unstored), (0, 2, 0));

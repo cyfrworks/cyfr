@@ -936,6 +936,13 @@ impl Core {
                 return Err(NOT_OPEN);
             }
         }
+        // Counted for whoever answers the call, whichever crate that is: none
+        // of them writes in a transaction it did not enter here.
+        if basis.reduces
+            && let Some(tx) = tx.writes()
+        {
+            self.rows_mut(tx).reduces()?;
+        }
         Ok(grant)
     }
 

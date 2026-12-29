@@ -32,7 +32,7 @@ use prima::teller::{
     FrameKind, Grant, Held, IntakeKey, Job, MAX_DATA_BYTES, Opening, Owed, Placement, RequestHead,
     Sealed, SendLimits, SessionOwner, TellerRefusal, Template, UPGRADED, VERSION,
 };
-use prima::{Class, EntryId, Generation, HomeId, Reason, Refusal, RunId, StandingId};
+use prima::{Class, EntryId, Generation, HomeId, Mark, Reason, Refusal, RunId, StandingId};
 use tokio::io::Interest;
 use tokio::net::UnixStream;
 use tokio::time::{Duration, Instant, sleep, timeout};
@@ -977,8 +977,8 @@ pub struct Custody {
 /// What the teller said when it was greeted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Floor {
-    /// The highest generation it had served, or none yet.
-    pub floor: Option<Generation>,
+    /// The highest of each number it had been told, or none yet.
+    pub floor: Option<Mark>,
     pub intake: IntakeKey,
 }
 

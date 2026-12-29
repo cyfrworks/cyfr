@@ -274,6 +274,7 @@ fn a_restore_is_declared_as_its_readers_read_it_and_the_next_opening_has_it() {
     teller.openings.lock().unwrap().push(Opening {
         activation: prima::Activation::mint(1, [1; 10]),
         generation: prima::Generation::new(9).unwrap(),
+        authority_rev: 0,
     });
     // The bar stands while it is declared, and only an opening minds it.
     let mut declares = Command::new(env!("CARGO_BIN_EXE_cyfrd"));

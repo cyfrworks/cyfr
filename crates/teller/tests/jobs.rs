@@ -35,7 +35,7 @@ use prima::teller::{
     Frame, FrameKind, Held, IntakeKey, Job, MAX_DATA_BYTES, MAX_FRAME_BYTES, Opening, Owed,
     Placement, Sealed, TellerRefusal, VERSION,
 };
-use prima::{Activation, Generation, HomeId};
+use prima::{Activation, Generation, HomeId, Mark};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::{TcpListener, UnixStream};
 use tokio::sync::oneshot;
@@ -399,12 +399,20 @@ fn with(job: Job, change: impl FnOnce(&mut Parts)) -> Job {
 }
 
 fn hello(home: HomeId, generation: Option<u64>) -> Job {
+    greeting(
+        home,
+        generation.map(|generation| Mark::of(opening(generation))),
+    )
+}
+
+fn greeting(home: HomeId, mark: Option<Mark>) -> Job {
     Job::Hello {
         v: VERSION.to_owned(),
         home,
-        opening: generation.map(|generation| Opening {
+        opening: mark.map(|mark| Opening {
             activation: Activation::mint(1, [0; 10]),
-            generation: opening(generation),
+            generation: mark.generation,
+            authority_rev: mark.authority_rev,
         }),
     }
 }
@@ -770,7 +778,7 @@ fn only_a_secret_sealed_for_this_binding_is_kept() {
 fn a_greeting_raises_the_floor_and_a_probe_does_not() {
     run(async {
         let rig = Rig::new(None, &Authority::new());
-        let floor = async |generation| match rig.ask(hello(home(), generation)).await {
+        let floor = async |mark| match rig.ask(greeting(home(), mark)).await {
             Answer::Hello { floor, .. } => Ok(floor),
             Answer::Refused { why, sent: false } => Err(why),
             other => panic!("{other:?}"),
@@ -779,10 +787,25 @@ fn a_greeting_raises_the_floor_and_a_probe_does_not() {
         assert_eq!(floor(None).await, Ok(None));
         assert!(rig.teller.is_warm());
         assert!(!rig.scratch.path().join("floor").exists());
-        assert_eq!(floor(Some(7)).await, Ok(None));
-        assert_eq!(floor(None).await, Ok(Some(opening(7))));
-        assert_eq!(floor(Some(6)).await, Err(TellerRefusal::StaleGeneration));
-        assert_eq!(floor(Some(8)).await, Ok(Some(opening(7))));
+        let at = |generation, authority_rev| Mark {
+            generation: opening(generation),
+            authority_rev,
+        };
+        assert_eq!(floor(Some(at(7, 0))).await, Ok(None));
+        assert_eq!(floor(None).await, Ok(Some(at(7, 0))));
+        let stale = floor(Some(at(6, 9))).await;
+        assert_eq!(stale, Err(TellerRefusal::StaleGeneration));
+        // An opening says it again after each reduction, and what it says is on
+        // the disk before it is answered.
+        assert_eq!(floor(Some(at(7, 4))).await, Ok(Some(at(7, 0))));
+        let kept = std::fs::read_to_string(rig.scratch.path().join("floor")).unwrap();
+        assert!(
+            kept.ends_with(r#""generation":7,"authority_rev":4}"#),
+            "{kept}"
+        );
+        assert_eq!(floor(Some(at(7, 3))).await, Ok(Some(at(7, 4))));
+        assert_eq!(floor(Some(at(8, 0))).await, Ok(Some(at(7, 4))));
+        assert_eq!(floor(None).await, Ok(Some(at(8, 4))));
     });
 }
 
