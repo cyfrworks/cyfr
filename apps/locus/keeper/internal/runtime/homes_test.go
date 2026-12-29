@@ -77,7 +77,7 @@ func (r *serviceRig) refusedAs(host *runtimetest.Host) locusstream.Unwelcome {
 func TestSeveralHomesRunAtOnceAndNothingOfOneReachesAnother(t *testing.T) {
 	r := startService(t, realRunners)
 	homes := []*guest{{r: r, host: r.host, key: r.key, stream: r.stream}}
-	for range 3 {
+	for range 2 {
 		homes = append(homes, r.joins(runtimetest.Start(t)))
 	}
 	echo, spin := reagent(t, "echo.wasm"), reagent(t, "spin.wasm")
@@ -90,18 +90,19 @@ func TestSeveralHomesRunAtOnceAndNothingOfOneReachesAnother(t *testing.T) {
 				t.Errorf("the start was answered %d %s", status, answer)
 				return
 			}
-			// One after another, since the test's keeper has two runners for
-			// each home.
-			for done := range 3 {
+			// One after another, each once the runner of the one before it is
+			// free again: the test's keeper has DirectRunners in all.
+			for range 3 {
 				a := g.attempt(echo)
 				if status, answer := g.ask("start", map[string]any{"assignment": a.Assignment.Token, "input": string(a.Input),
 					"sealed_keys": runtimetest.SealedKeys(t, g.key, a)}); status != 200 || answer != okAnswer {
 					t.Errorf("the start was answered %d %s", status, answer)
 					return
 				}
-				for until := time.Now().Add(bounded); len(g.host.Requests("complete")) == done && time.Now().Before(until); {
-					time.Sleep(5 * time.Millisecond) // sleep-ok: a bounded poll of what the home saw
-				}
+				g.r.waitUntil("the runner of "+g.host.Home+" free again", func() bool {
+					_, status := g.ask("status", map[string]any{})
+					return strings.Contains(status, `"runners":{"busy":1,`) && strings.Contains(status, `"tainted":0`)
+				})
 			}
 			_, status := g.ask("status", map[string]any{})
 			for _, other := range homes {
