@@ -223,14 +223,15 @@ CLIENT_DONE = "<<<client done "
 
 
 def keeper_run(image, client_script, seccomp=True, timeout=120, mounts=(), guard=None, pool_args=None,
-               apparmor=APPARMOR, guarded=True, on_start=None):
+               apparmor=APPARMOR, guarded=True, on_start=None, homes=None):
     """cyfr-locus from the image under the shipped service's options, serving the runtime's role, whose process is
     a shell running `client_script`, and the relay pool, in the network namespace of `guard` (an
     `imagesuite.Guard`), or of a guard of its own made for the run. `guarded=False` names a guard's control no
     guard serves. Without `seccomp` it runs under Docker's default seccomp profile, and with `apparmor` None under
-    Docker's default AppArmor profile. `on_start` is told the container's id once it runs. Answers the run as a
-    finished process: the keeper's status where it ended, else the client script's once it is done, and what the
-    container printed."""
+    Docker's default AppArmor profile. `on_start` is told the container's id once it runs. `homes` are the homes
+    that have their files there before the keeper starts, each with its secret. Answers the run as a finished
+    process: the keeper's status where it ended, else the client script's once it is done, and what the container
+    printed."""
     own = None
     if guard is None and guarded:
         own = guard = imagesuite.Guard(image, f"locus-keeper-run-{os.getpid()}-{secrets.token_hex(4)}", runner=run)
@@ -244,14 +245,17 @@ def keeper_run(image, client_script, seccomp=True, timeout=120, mounts=(), guard
                 "--cap-add", "SETGID", "--cap-add", "KILL", "--security-opt", "no-new-privileges:true",
                 "--security-opt", "writable-cgroups=true", "--read-only", "--ipc", "none", "--init",
                 *imagesuite.role_mounts(RELEASE, ROLE, home_size="64m"),
-                # A folder of homes, none of which has a file: that there is one starts the role.
+                # The folder of homes, whether or not any has a file there: that there is one starts the role.
                 "--tmpfs", f"{LOCUS_FOLDER}:mode=0711,size=1m", "--tmpfs", f"{ROLE['homes']}:mode=0700,size=1m"]
         if seccomp:
             args += ["--security-opt", f"seccomp={PROFILE}"]
         if apparmor:
             args += ["--security-opt", f"apparmor={apparmor}"]
         args += ["--security-opt", "systempaths=unconfined"]
-        args += ["--entrypoint", "cyfr-locus", image, "serve", "--role", imagesuite.role_spec(ROLE),
+        # Each home's file is root's alone, as whoever makes a home puts it.
+        knows = "".join(f"printf %s '{imagesuite.home_file(secret)}' >{ROLE['homes']}/{home}.json; "
+                        f"chmod 0400 {ROLE['homes']}/{home}.json; " for home, secret in (homes or {}).items())
+        args += ["--entrypoint", "sh", image, "-euc", f'umask 077; {knows}exec cyfr-locus "$@"', "sh", "serve", "--role", imagesuite.role_spec(ROLE),
                  "--homes", f"{ROLE['name']}:{LOCUS_FOLDER}", *(pool_args or ["--pool", POOL]), "--home-root", RELEASE["home_root"],
                  "--guard", imagesuite.Guard.CONTROL, "--", "/bin/sh", "-c", client]
         name = run(*args).stdout.strip()
@@ -690,7 +694,9 @@ RUNNER_ARGV = ["/usr/local/bin/cyfr-runner"]
 RUNNER = "runner_measured"
 RUNNER_ENV = {"RUNTIME_RUNNER_ID": RUNNER, "RUNTIME_SERVICE_ID": SERVICE, "RUNTIME_BOOT_ID": "boot_measured"}
 RELEASE_GRACE_MS = 2_000
-ATHANOR = "ath_measured"
+# The home that is known here, whose run it is: its id begins the id of everything of its.
+HOME = "abcdefghijklmnop"
+ATHANOR = f"{HOME}/ath_measured"
 # The runner's owners, one step each, read once the keeper has read its group: the place's own, then the owner an
 # `assign` sent before the step gives it where the step before's was another (`assigns`). `working` is read while the
 # runner does the work of the athanor its place was assigned to.
@@ -1040,7 +1046,9 @@ def held_until_measured(plane, attach):
 
 def test_measure(image):
     env = RUNNER_ENV
-    plane = ControlPlane(secrets.token_bytes(32), SERVICE).serve()
+    plane = ControlPlane(secrets.token_bytes(32), SERVICE)
+    plane.home = HOME
+    plane.serve()
     marks = ClientMarks()
     attach = Attach(marks)
     attempt = plane.mint(RUNNER_ENV["RUNTIME_BOOT_ID"], PROBE_REF, wasm(PROBE), holding(), ATHANOR, WORK_TIMEOUT_MS)
@@ -1048,7 +1056,7 @@ def test_measure(image):
     serving = threading.Thread(target=serve_work, args=(attach, plane, attempt), daemon=True)
     serving.start()
     try:
-        ran = keeper_run(image, places_client(env), timeout=180, mounts=[attach.mount],
+        ran = keeper_run(image, places_client(env), timeout=180, mounts=[attach.mount], homes={plane.home: plane.root.hex()},
                          on_start=lambda container: setattr(marks, "container", container))
         serving.join(60)
     finally:
