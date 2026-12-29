@@ -38,6 +38,8 @@ arca::domain! {
         opus_sessions: Athanor,
         opus_attached: Home,
         opus_folders: Home,
+        opus_disks: Home,
+        opus_disks_left: Home,
         opus_tool_servers: Athanor,
         opus_file_trees: Athanor,
         opus_tools: Athanor,
@@ -63,7 +65,7 @@ arca::statements! { OpusTables;
     // --- Runs ---
 
     // An open attempt, or one that ended of late, by its run's id alone.
-    LIVE = query "SELECT l.person_id, l.standing_id, l.generation, l.opening, l.runner,
+    LIVE = query "SELECT l.athanor_id, l.person_id, l.standing_id, l.generation, l.opening, l.runner,
         l.claim_until, l.lease_until, l.deadline, l.ended, l.closed_digest, l.closed_answer
         FROM opus_live l WHERE l.run_id = :run_id";
     ADD_LIVE = insert opus_live (run_id, athanor_id, person_id, standing_id, generation, opening,
@@ -91,9 +93,9 @@ arca::statements! { OpusTables;
     ORPHANED = query "SELECT l.run_id FROM opus_live l
         WHERE l.ended IS NULL AND l.opening <> :opening ORDER BY l.run_id LIMIT 64";
     // Every attempt of one opening that a runner has.
-    CLAIMED = query "SELECT l.run_id, l.generation, l.runner FROM opus_live l
+    CLAIMED = query "SELECT l.run_id, l.generation, l.runner, l.athanor_id FROM opus_live l
         WHERE l.ended IS NULL AND l.opening = :opening AND l.runner IS NOT NULL ORDER BY l.run_id";
-    OWED = query "SELECT l.run_id FROM opus_live l WHERE l.kill_owed = 1 ORDER BY l.run_id";
+    OWED = query "SELECT l.run_id, l.athanor_id, l.opening FROM opus_live l WHERE l.kill_owed = 1 ORDER BY l.run_id";
     TOLD = update opus_live set "kill_owed = 0" where "run_id = :run_id";
     OVER = delete opus_live where "ended IS NOT NULL AND written = 1 AND kill_owed = 0 AND kept_until <= :kept_until";
     // The ends of an athanor's runs that its own rows do not say yet. They
@@ -621,7 +623,30 @@ arca::statements! { OpusTables;
 
     ADD_FOLDER = insert opus_folders (folder_id, athanor_id);
     DROP_FOLDER = delete opus_folders where "folder_id = :folder_id";
+    FOLDER_OF = query "SELECT f.athanor_id FROM opus_folders f WHERE f.folder_id = :folder_id";
     FOLDERS = query "SELECT f.folder_id FROM opus_folders f ORDER BY f.folder_id";
+
+    // --- Where the disk of each athanor is ---
+
+    DISK = query "SELECT d.node_id FROM opus_disks d WHERE d.athanor_id = :athanor_id";
+    KEEPS_A_FOLDER = query "SELECT count(*) AS n FROM opus_folders f WHERE f.athanor_id = :athanor_id";
+    ADD_DISK = insert opus_disks (athanor_id, node_id, disk_incarnation, checkpoint_seq);
+    // One that is on a node stays there.
+    MOVE_DISK = update opus_disks set "node_id = :node_id, disk_incarnation = NULL, checkpoint_seq = NULL"
+        where "athanor_id = :athanor_id AND node_id IS NULL";
+    SAY_DISK = update opus_disks set "disk_incarnation = :disk_incarnation, checkpoint_seq = :checkpoint_seq"
+        where "athanor_id = :athanor_id";
+    // Neither another disk, nor the same as it was before.
+    SAY_DISK_ON = update opus_disks set "checkpoint_seq = :checkpoint_seq"
+        where "athanor_id = :athanor_id AND disk_incarnation = :disk_incarnation AND checkpoint_seq <= :checkpoint_seq";
+    IS_DISK_LEFT = query "SELECT count(*) AS n FROM opus_disks_left l WHERE l.node_id = :node_id";
+    ADD_DISK_LEFT = insert opus_disks_left (node_id);
+    DISKS_LEFT = query "SELECT l.node_id FROM opus_disks_left l ORDER BY l.node_id";
+    DROP_DISK_LEFT = delete opus_disks_left where "node_id = :node_id";
+    ATHANORS_AT_WORK = query "SELECT DISTINCT a.athanor_id FROM opus_attached a
+        WHERE a.ended IS NULL OR a.close_owed = 1";
+    ATHANORS_THAT_RUN = query "SELECT DISTINCT l.athanor_id FROM opus_live l
+        WHERE l.ended IS NULL OR l.kill_owed = 1";
 
     // --- What the home's own lists have of a scope that is erased ---
 
@@ -630,6 +655,7 @@ arca::statements! { OpusTables;
     DROP_SLUGS_OF = delete opus_slugs where "athanor_id = :scope";
     DROP_ATTACHED_OF = delete opus_attached where "athanor_id = :scope";
     DROP_FOLDERS_OF = delete opus_folders where "athanor_id = :scope";
+    DROP_DISK_OF = delete opus_disks where "athanor_id = :scope";
     DROP_USE_OF = delete opus_usage
         where "rowid IN (SELECT u.rowid FROM opus_usage u WHERE u.athanor_id = :scope LIMIT :most)";
     DROP_COUNTED_OF = delete opus_usage_athanors where "athanor_id = :scope";

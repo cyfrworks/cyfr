@@ -13,6 +13,7 @@ fn a_runner_that_a_locus_names_nothing_of_is_gone_with_all_it_had() {
         run: RunId::mint(1, [run; 10]),
         fence: Generation::FIRST,
         runner: runner.to_owned(),
+        athanor: prima::AthanorId::mint(1, [1; 10]),
     };
     // The second has a run that the first of its runs began.
     let held = [claimed(1, "one"), claimed(2, "two"), claimed(3, "two")];

@@ -20,7 +20,8 @@ use prima::json;
 use prima::locus::authority::{Limits, parse_duration};
 use prima::locus::host_api::Pin;
 use prima::{
-    CardId, EntryRef, Generation, PersonId, Refusal, RunId, ScopeId, ScopeSet, Seq, StandingId,
+    AthanorId, CardId, EntryRef, Generation, PersonId, Refusal, RunId, ScopeId, ScopeSet, Seq,
+    StandingId,
 };
 
 use crate::core::budget::{self, Kind, Taken};
@@ -41,6 +42,57 @@ use crate::tables::{
 pub(crate) const CORRUPT: StoreError = StoreError::Corrupt {
     statement: "opus_runs",
 };
+
+/// What reads the home's own lists, whether or not it may write there.
+pub(crate) trait HomeLooks {
+    fn look<R: Record>(
+        &self,
+        query: &'static Query<OpusTables>,
+        params: impl Params,
+    ) -> Result<Option<R>, StoreError>;
+
+    fn looks<R: Record>(
+        &self,
+        query: &'static Query<OpusTables>,
+        params: impl Params,
+    ) -> Result<Vec<R>, StoreError>;
+}
+
+impl<T: HomeRows> HomeLooks for T {
+    fn look<R: Record>(
+        &self,
+        query: &'static Query<OpusTables>,
+        params: impl Params,
+    ) -> Result<Option<R>, StoreError> {
+        self.one(query, params)
+    }
+
+    fn looks<R: Record>(
+        &self,
+        query: &'static Query<OpusTables>,
+        params: impl Params,
+    ) -> Result<Vec<R>, StoreError> {
+        self.many(query, params)
+    }
+}
+
+impl HomeLooks for HomeRead<'_, '_, OpusTables> {
+    fn look<R: Record>(
+        &self,
+        query: &'static Query<OpusTables>,
+        params: impl Params,
+    ) -> Result<Option<R>, StoreError> {
+        self.one(query, params)
+    }
+
+    fn looks<R: Record>(
+        &self,
+        query: &'static Query<OpusTables>,
+        params: impl Params,
+    ) -> Result<Vec<R>, StoreError> {
+        self.many(query, params)
+    }
+}
 
 /// The rows of the home itself, as whoever holds the writer reaches them:
 /// with no athanor entered, or beside the rows of one.
@@ -163,6 +215,7 @@ fn standing_id(row: &Row<'_>) -> Result<Option<StandingId>, StoreError> {
 
 /// An attempt that is open, or that ended of late.
 pub(crate) struct Live {
+    pub(crate) athanor: AthanorId,
     /// Who answers for the run, and the standing it was started by, if it
     /// was started by one.
     pub(crate) person: PersonId,
@@ -236,6 +289,7 @@ impl Record for Live {
             .into_iter()
             .find(|it| Some(it.name()) == answer.as_deref());
         Ok(Self {
+            athanor: athanor(row)?,
             person: id(row.text("person_id")?, |text| PersonId::parse(text).ok())?,
             standing: standing_id(row)?,
             generation: Generation::new(natural(row, "generation")?).ok_or(CORRUPT)?,
@@ -442,6 +496,7 @@ pub(crate) struct Claimed {
     pub(crate) run: RunId,
     pub(crate) fence: Generation,
     pub(crate) runner: String,
+    pub(crate) athanor: AthanorId,
 }
 
 impl Record for Claimed {
@@ -450,6 +505,29 @@ impl Record for Claimed {
             run: id(row.text("run_id")?, |text| RunId::parse(text).ok())?,
             fence: Generation::new(natural(row, "generation")?).ok_or(CORRUPT)?,
             runner: row.text("runner")?.to_owned(),
+            athanor: athanor(row)?,
+        })
+    }
+}
+
+fn athanor(row: &Row<'_>) -> Result<AthanorId, StoreError> {
+    id(row.text("athanor_id")?, |text| AthanorId::parse(text).ok())
+}
+
+/// A run whose worker service is still to be told to end it.
+pub(crate) struct Owed {
+    pub(crate) run: RunId,
+    pub(crate) athanor: AthanorId,
+    /// The opening of the home that gave it out.
+    pub(crate) opening: String,
+}
+
+impl Record for Owed {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self {
+            run: Named::read(row)?.0,
+            athanor: athanor(row)?,
+            opening: row.text("opening")?.to_owned(),
         })
     }
 }
@@ -460,8 +538,8 @@ pub(crate) fn claimed(home: &impl HomeRows, opening: &str) -> Result<Vec<Claimed
 }
 
 /// The runs whose worker service is still to be told to end them.
-pub(crate) fn owed(home: &impl HomeRows) -> Result<Vec<RunId>, StoreError> {
-    home.many(OWED, ()).map(named)
+pub(crate) fn owed(home: &impl HomeRows) -> Result<Vec<Owed>, StoreError> {
+    home.many(OWED, ())
 }
 
 /// The worker service of `run` was told.

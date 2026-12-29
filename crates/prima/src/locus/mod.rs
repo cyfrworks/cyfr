@@ -6,6 +6,7 @@
 //! Every wire here is the one the shipped Locus speaks, held to the vector
 //! files it is held to.
 
+pub mod attested;
 pub mod authority;
 pub mod envelope;
 pub mod host_api;
@@ -18,6 +19,7 @@ pub mod worker;
 
 #[cfg(test)]
 mod tests {
+    use super::attested::VM;
     use super::host_api::{CALL, FRAME_LABEL, Half};
     use super::recipient::{DISCLOSED, ENVIRONMENT, RUNNER, SESSION};
     use super::worker::{
@@ -75,6 +77,7 @@ mod tests {
             SESSION,
             DISCLOSED,
             ENVIRONMENT,
+            VM,
         ];
         let mut domains = vec![signed(&CALL)];
         domains.extend(sealed.map(|label| format!("{label}\n")));

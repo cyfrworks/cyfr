@@ -10,7 +10,6 @@
 //! each thing that is taken away. One connection has one question and its
 //! answer, so that a witness that was started again is found again by the next.
 
-use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -20,9 +19,9 @@ use prima::task::BoxFuture;
 use prima::teller::Opening;
 use prima::{Activation, Class, Generation, HomeId, Mark, Reason, Refusal, jcs};
 use sanctum::{Custody, Witness};
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::UnixStream;
 use tokio::time::timeout;
+
+use crate::homesock::{exchange, framed};
 
 /// The wire's version, which every question and every answer says.
 const VERSION: &str = "cyfr-witness/v1";
@@ -78,12 +77,6 @@ impl Asks {
     }
 }
 
-/// `text` behind how long it is, the greatest byte of that first.
-fn framed(text: &[u8]) -> Vec<u8> {
-    let length = u32::try_from(text.len()).unwrap_or(u32::MAX);
-    [&length.to_be_bytes(), text].concat()
-}
-
 /// What it answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Answer {
@@ -127,23 +120,14 @@ struct Host {
 }
 
 impl Host {
-    async fn exchange(&self, asked: &[u8]) -> io::Result<Vec<u8>> {
-        let mut stream = UnixStream::connect(&self.at).await?;
-        stream.write_all(asked).await?;
-        let length = stream.read_u32().await? as usize;
-        if length > MAX_BYTES {
-            return Err(ErrorKind::InvalidData.into());
-        }
-        let mut text = vec![0; length];
-        stream.read_exact(&mut text).await?;
-        Ok(text)
-    }
-
     /// The answer. What came too late, or is none, is as if nothing had come:
     /// it may be kept all the same, and is told again.
     async fn asks(&self, asks: Asks) -> Result<Answer, Refusal> {
         let asked = asks.written(self.home)?;
-        let answered = timeout(ANSWERS_WITHIN + WAITS_MORE, self.exchange(&asked));
+        let answered = timeout(
+            ANSWERS_WITHIN + WAITS_MORE,
+            exchange(&self.at, &asked, MAX_BYTES),
+        );
         let text = answered.await.map_err(|_| UNREACHED)?;
         let answer = text.ok().and_then(|text| Answer::read(&text));
         match (asks, answer) {

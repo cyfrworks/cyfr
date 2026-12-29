@@ -3,7 +3,7 @@
 
 // Package protocol defines the messages between `cyfr-locus serve` and its
 // clients, one role process each, over each one's inherited socket (fd 3):
-// one JSON object per line, each carrying `"v": 16` and a `type`.
+// one JSON object per line, each carrying `"v": 17` and a `type`.
 //
 // Each role's channel is its own. A request names only what is its role's:
 // a pool another role draws from is unknown (CodeUnknownPool), a spawn
@@ -15,50 +15,53 @@
 //
 // Client to keeper:
 //
-//	{"v":16,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
-//	{"v":16,"type":"drop","place":…}
-//	{"v":16,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
-//	{"v":16,"type":"rest","place":…,"rests":…}
-//	{"v":16,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
-//	{"v":16,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
-//	{"v":16,"type":"resize","spawn_id":…,"rows":…,"cols":…}
-//	{"v":16,"type":"release","spawn_id":…,"grace_ms":…}
-//	{"v":16,"type":"measure","id":…,"place":…,"rests":…}
-//	{"v":16,"type":"pool","id":…,"pool":…}
-//	{"v":16,"type":"home_make","id":…,"home":…,"athanor":…}
-//	{"v":16,"type":"home_measure","id":…,"home":…,"athanor":…}
-//	{"v":16,"type":"home_reset","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
-//	{"v":16,"type":"home_retire","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
-//	{"v":16,"type":"home_list","id":…,"after":…,"home_id":…}
-//	{"v":16,"type":"disk_remove","id":…,"athanor":…}
-//	{"v":16,"type":"report","id":…,"after":…,"home_id":…}
-//	{"v":16,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
-//	{"v":16,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
-//	{"v":16,"type":"identity","id":…}
-//	{"v":16,"type":"home_key","id":…,"home_id":…,"service":…}
-//	{"v":16,"type":"vouch","id":…,"boot":…,"public_key":…}
+//	{"v":17,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
+//	{"v":17,"type":"drop","place":…}
+//	{"v":17,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
+//	{"v":17,"type":"rest","place":…,"rests":…}
+//	{"v":17,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
+//	{"v":17,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
+//	{"v":17,"type":"resize","spawn_id":…,"rows":…,"cols":…}
+//	{"v":17,"type":"release","spawn_id":…,"grace_ms":…}
+//	{"v":17,"type":"measure","id":…,"place":…,"rests":…}
+//	{"v":17,"type":"pool","id":…,"pool":…}
+//	{"v":17,"type":"home_make","id":…,"home":…,"athanor":…}
+//	{"v":17,"type":"home_measure","id":…,"home":…,"athanor":…}
+//	{"v":17,"type":"home_reset","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
+//	{"v":17,"type":"home_retire","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
+//	{"v":17,"type":"home_list","id":…,"after":…,"home_id":…}
+//	{"v":17,"type":"disk_remove","id":…,"athanor":…}
+//	{"v":17,"type":"report","id":…,"after":…,"home_id":…}
+//	{"v":17,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
+//	{"v":17,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
+//	{"v":17,"type":"identity","id":…}
+//	{"v":17,"type":"home_key","id":…,"home_id":…,"service":…}
+//	{"v":17,"type":"vouch","id":…,"boot":…,"public_key":…}
+//	{"v":17,"type":"attest","id":…,"place":…,"boot":…,"generation":…,"wakes":…}
 //
 // Keeper to client:
 //
-//	{"v":16,"type":"placed","id":…,"memory_bytes":…}
-//	{"v":16,"type":"assigned","id":…}
-//	{"v":16,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
-//	{"v":16,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
-//	{"v":16,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
-//	{"v":16,"type":"give_way","place":…}
-//	{"v":16,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
-//	{"v":16,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"cpu_us":…,"age_ms":…}
-//	{"v":16,"type":"released","spawn_id":…}
-//	{"v":16,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
-//	{"v":16,"type":"home_made","id":…,"uid":…}
-//	{"v":16,"type":"home_measured","id":…,"bytes":…}
-//	{"v":16,"type":"home_retired","id":…}
-//	{"v":16,"type":"homes","id":…,"homes":[{"home":…,"athanor":…}],"next":…}
-//	{"v":16,"type":"disk","id":…,"state":"removed" | "removing"}
-//	{"v":16,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
-//	{"v":16,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
-//	{"v":16,"type":"identified","id":…,"name":…,"tls_seed":…}
-//	{"v":16,"type":"home_keyed","id":…,"key":…}
+//	{"v":17,"type":"placed","id":…,"memory_bytes":…}
+//	{"v":17,"type":"assigned","id":…}
+//	{"v":17,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
+//	{"v":17,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
+//	{"v":17,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
+//	{"v":17,"type":"give_way","place":…}
+//	{"v":17,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
+//	{"v":17,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"cpu_us":…,"age_ms":…}
+//	{"v":17,"type":"released","spawn_id":…}
+//	{"v":17,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
+//	{"v":17,"type":"home_made","id":…,"uid":…}
+//	{"v":17,"type":"home_measured","id":…,"bytes":…}
+//	{"v":17,"type":"home_retired","id":…}
+//	{"v":17,"type":"homes","id":…,"homes":[{"home":…,"athanor":…}],"next":…}
+//	{"v":17,"type":"disk","id":…,"state":"removed" | "removing"}
+//	{"v":17,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
+//	{"v":17,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
+//	{"v":17,"type":"identified","id":…,"name":…,"tls_seed":…}
+//	{"v":17,"type":"home_keyed","id":…,"key":…}
+//	{"v":17,"type":"vouched","id":…,"name":…,"signature":…}
+//	{"v":17,"type":"attested","id":…,"vm":{"disk_incarnation":…,"checkpoint_seq":…,"resumed":…,"signature":…}}
 //
 // A place follows one piece of work from before its preparation to its
 // release. The client names it with an `id` of its own minted before any
@@ -111,6 +114,14 @@
 // inherited, so the request names exactly the variables that reach the
 // command, and a reserved name (reservedEnv, reservedEnvPrefixes) is
 // refused.
+//
+// An `attest` asks what this Locus says of the VM that the session of a place
+// runs in (package attested), for the start of the backends service that asks and
+// the opening of the home it asks for. `wakes` has a VM that sleeps wake first,
+// and is work that comes to it; without it nothing of a VM that sleeps is said.
+// It is answered `attested`, whose `vm` is absent where the session runs in none,
+// or in one whose disk has no identity on record, and CodeUnavailable where the VM
+// does not run: it sleeps, found no room to wake, or has ended.
 //
 // The keeper is the one admission of all a machine's Locus work (package
 // admission, plan 2.9): every role's places are charged against one memory
@@ -401,7 +412,7 @@ import (
 )
 
 // Version is the protocol version every message carries as `v`.
-const Version = 16
+const Version = 17
 
 // A place's kinds: a runner at rest and one given a run, a build, and a
 // program's and a terminal's session.
@@ -492,6 +503,8 @@ const (
 	TypeHomeKeyed    = "home_keyed"
 	TypeVouch        = "vouch"
 	TypeVouched      = "vouched"
+	TypeAttest       = "attest"
+	TypeAttested     = "attested"
 )
 
 // A `report`'s `wall` values: the keeper gives each person a VM of their
@@ -867,10 +880,14 @@ type Request struct {
 	// home_key is for, where it has one.
 	HomeID  string `json:"home_id,omitempty"`
 	Service string `json:"service,omitempty"`
-	// Boot and PublicKey are a vouch's: the start of the backends service that
-	// asks, and the key it drew as it started.
+	// Boot is a vouch's and an attest's: the start of the backends service that
+	// asks. PublicKey is the key it drew as it started.
 	Boot      string `json:"boot,omitempty"`
 	PublicKey string `json:"public_key,omitempty"`
+	// Generation is the opening of the home that an attest is for, and Wakes
+	// whether a VM that sleeps is to wake for it.
+	Generation uint64 `json:"generation,omitempty"`
+	Wakes      *bool  `json:"wakes,omitempty"`
 
 	// part is a packs_put's data, decoded.
 	part []byte
@@ -1238,6 +1255,25 @@ func ParseRequest(line []byte) (*Request, *RequestError) {
 		}
 		if !recipient.PublicKey(req.PublicKey) {
 			return nil, refuse("public_key must be an uncompressed point of P-256 in base64url")
+		}
+	case TypeAttest:
+		if !req.only("id", "place", "boot", "generation", "wakes") {
+			return nil, refuse("attest carries only id, place, boot, generation and wakes")
+		}
+		if !idPattern.MatchString(req.ID) {
+			return nil, refuse("id must match " + idPattern.String())
+		}
+		if !idPattern.MatchString(req.Place) {
+			return nil, refuse("place must match " + idPattern.String())
+		}
+		if !startPattern.MatchString(req.Boot) {
+			return nil, refuse("boot must match " + startPattern.String())
+		}
+		if req.Generation == 0 || req.Generation > maxMeasuredBytes {
+			return nil, refuse(fmt.Sprintf("generation must be within 1..%d", uint64(maxMeasuredBytes)))
+		}
+		if req.Wakes == nil {
+			return nil, refuse("attest says whether its VM wakes")
 		}
 	default:
 		return nil, refuse("unknown type")
@@ -1838,6 +1874,29 @@ type Vouched struct {
 // NewVouched builds a `vouched` reply.
 func NewVouched(id, name, signature string) Vouched {
 	return Vouched{V: Version, Type: TypeVouched, ID: id, Name: name, Signature: signature}
+}
+
+// Attested answers an attest.
+type Attested struct {
+	V    int    `json:"v"`
+	Type string `json:"type"`
+	ID   string `json:"id"`
+	// VM is nil where nothing is said: there is none.
+	VM *AttestedVM `json:"vm,omitempty"`
+}
+
+// AttestedVM is what is said of a VM (attested.VM), and this Locus's signature of
+// the statement of it (attested.Statement), in base64url.
+type AttestedVM struct {
+	Incarnation string `json:"disk_incarnation"`
+	Checkpoint  uint64 `json:"checkpoint_seq"`
+	Resumed     bool   `json:"resumed"`
+	Signature   string `json:"signature"`
+}
+
+// NewAttested builds an `attested` reply.
+func NewAttested(id string, vm *AttestedVM) Attested {
+	return Attested{V: Version, Type: TypeAttested, ID: id, VM: vm}
 }
 
 // Secret is 32 bytes a reply carries as 64 lowercase hexadecimal digits,

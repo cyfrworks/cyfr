@@ -23,6 +23,7 @@ import (
 // openStep is what one pass of an open's checks found.
 type openStep struct {
 	answer answer
+	runs   *session        // the session that runs already, which the open is of
 	join   *session        // a session whose start the open waits for
 	admit  bool            // join is the session this open admitted
 	hold   <-chan struct{} // the key's change, or the session's end, the open waits for
@@ -71,7 +72,10 @@ func (t *table) open(ctx context.Context, w *word, inv lb.Invoke, m *lb.Open, he
 			case <-ctx.Done():
 				return answer{}
 			}
-			return t.openOutcome(step.join, !step.admit)
+			return t.openOutcome(ctx, step.join, inv.Generation, !step.admit)
+		case step.runs != nil:
+			t.park(ctx)
+			return t.opened(ctx, step.runs, inv.Generation, true)
 		case step.hold != nil:
 			left := heldUntil.Sub(t.clock.Now())
 			if left <= 0 {
@@ -126,7 +130,7 @@ func (t *table) openLocked(w *word, inv lb.Invoke, m *lb.Open, held *listener.He
 			return openStep{answer: refuse("lifetime_over")}
 		case lt.s.stage == stageRunning:
 			t.usedLocked(lt.s)
-			return openStep{answer: written(lb.WriteOpen(lb.OpenAnswer{Session: lt.s.id, Resumed: true}))}
+			return openStep{runs: lt.s}
 		default:
 			return openStep{join: lt.s}
 		}
@@ -265,18 +269,20 @@ func (own *owner) ranIn(ps *programState, id string) {
 	ps.homes[id] = true
 }
 
-// openOutcome is the answer of an open that waited for s's start.
-func (t *table) openOutcome(s *session, resumed bool) answer {
+// openOutcome is the answer of an open that waited for s's start, for the home's
+// opening g.
+func (t *table) openOutcome(ctx context.Context, s *session, g uint64, resumed bool) answer {
 	defer fatal("table.openOutcome")
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if s.refusal != "" {
+		defer t.mu.Unlock()
 		return answer{code: s.refusal, held: s.held}
 	}
 	if resumed {
 		t.usedLocked(s)
 	}
-	return written(lb.WriteOpen(lb.OpenAnswer{Session: s.id, Resumed: resumed}))
+	t.mu.Unlock()
+	return t.opened(ctx, s, g, resumed)
 }
 
 // unqueue takes a held open that ends out of its key's queue, the next

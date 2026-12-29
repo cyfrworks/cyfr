@@ -5,6 +5,7 @@ package protocol
 
 import (
 	"errors"
+	"github.com/cyfr/locus/keeper/internal/wire/attested"
 	"github.com/cyfr/locus/keeper/internal/wire/recipient"
 	"math"
 	"regexp"
@@ -50,6 +51,7 @@ const (
 	kLocusName
 	kSecret
 	kSignature
+	kAttestedVM
 )
 
 // replyMember is one member of a reply: its name, its kind, whether null
@@ -85,6 +87,7 @@ var replyMembers = map[string][]replyMember{
 	TypeIdentified:   {{name: "id", kind: kID}, {name: "name", kind: kLocusName}, {name: "tls_seed", kind: kSecret}},
 	TypeHomeKeyed:    {{name: "id", kind: kID}, {name: "key", kind: kSecret}},
 	TypeVouched:      {{name: "id", kind: kID}, {name: "name", kind: kLocusName}, {name: "signature", kind: kSignature}},
+	TypeAttested:     {{name: "id", kind: kID}, {name: "vm", kind: kAttestedVM, optional: true}},
 }
 
 const (
@@ -111,8 +114,8 @@ var errReply = errors.New("not a reply of this protocol")
 // ParseReply reads one line the keeper sent a client into the reply its
 // type names, as a value: Spawned, ErrorReply, Placed, Assigned, GiveWay,
 // Exited, Measured, Released, PoolReply, HomeMade, HomeMeasured,
-// HomeRetired, Homes, Reported, PacksReply, DiskReply, Identified or
-// HomeKeyed. Every line Prima's reader
+// HomeRetired, Homes, Reported, PacksReply, DiskReply, Identified, HomeKeyed,
+// Vouched or Attested. Every line Prima's reader
 // refuses is refused, and the error names neither the line nor a value of
 // it: a reading not made (a measure without its bytes, or of none) is an
 // error, never a zero; an `exited` carries exactly one of a code and a
@@ -235,8 +238,23 @@ func readValue(kind valueKind, v any) (any, bool) {
 		return r, err == nil
 	case kHeld:
 		return readHeld(v)
+	case kAttestedVM:
+		return readAttested(v)
 	}
 	return nil, false
+}
+
+// readAttested reads what an `attested` says of a VM: exactly its four members.
+func readAttested(v any) (*AttestedVM, bool) {
+	o, isObject := v.(map[string]any)
+	incarnation, isText := o["disk_incarnation"].(string)
+	checkpoint, isCount := wirejson.Uint(o["checkpoint_seq"], maxMeasuredBytes)
+	resumed, isBool := o["resumed"].(bool)
+	signature, isSignature := o["signature"].(string)
+	if !isObject || len(o) != 4 || !isText || !attested.Incarnation(incarnation) || !isCount || !isBool || !isSignature || !recipient.Signature(signature) {
+		return nil, false
+	}
+	return &AttestedVM{Incarnation: incarnation, Checkpoint: checkpoint, Resumed: resumed, Signature: signature}, true
 }
 
 // readHeld reads a `held` as Prima.LocusPool.read_held/1 does: exactly
@@ -392,6 +410,9 @@ func reply(typ string, read map[string]any) (any, error) {
 		return NewHomeKeyed(text("id"), text("key")), nil
 	case TypeVouched:
 		return NewVouched(text("id"), text("name"), text("signature")), nil
+	case TypeAttested:
+		vm, _ := read["vm"].(*AttestedVM)
+		return NewAttested(text("id"), vm), nil
 	case TypeReported:
 		r, _ := read["report"].(locuspool.Report)
 		return NewReported(text("id"), reportOf(r)), nil

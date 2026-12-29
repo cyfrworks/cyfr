@@ -22,6 +22,10 @@ mod homes;
 mod looped;
 #[path = "programs/packs.rs"]
 mod packs;
+#[path = "programs/placed.rs"]
+mod placed;
+#[path = "programs/resumed.rs"]
+mod resumed;
 #[path = "programs/server.rs"]
 mod server;
 #[path = "programs/service.rs"]
@@ -49,7 +53,7 @@ use opus::ops::{
 };
 use opus::testkit::Outside;
 use opus::testkit::locus::backends::{Does, FakeBackends, Heard, Start};
-use opus::{EgressPolicy, LocusClient, LocusEndpoint, Opus};
+use opus::{EgressPolicy, Loci, LocusClient, LocusEndpoint, LocusPlaces, Opus};
 use prima::locus::worker::Root;
 use prima::task::{BoxFuture, Canceller, Computing, Tasks, Work};
 use prima::{
@@ -126,7 +130,12 @@ struct Started(Arc<Inline>, Arc<Mutex<Vec<Canceller>>>);
 
 impl Tasks for Started {
     fn effect(&self, name: &'static str, work: BoxFuture<'static, ()>) {
-        self.0.effect(name, work);
+        // Whoever asks for a place waits for it, and may stop.
+        if name == "opus.place" {
+            tokio::spawn(work);
+        } else {
+            self.0.effect(name, work);
+        }
     }
 
     fn computes(&self, name: &'static str, work: Computing) {
@@ -240,6 +249,18 @@ impl Home {
         teller: Option<Teller>,
         gate: impl FnOnce(Parts) -> (Sanctum, Option<LeaseKeeper>),
     ) -> Self {
+        let own = endpoint(backends.root(), at);
+        Self::at(backends, (Some(own), None), teller, gate)
+    }
+
+    /// One with this Locus of its own, or none, which is given places by
+    /// whoever hosts it. What a test looks at is `backends`.
+    fn at(
+        backends: FakeBackends,
+        (own, places): (Option<LocusEndpoint>, Option<Arc<dyn LocusPlaces>>),
+        teller: Option<Teller>,
+        gate: impl FnOnce(Parts) -> (Sanctum, Option<LeaseKeeper>),
+    ) -> Self {
         let (tasks, turns) = (Arc::new(Inline::default()), Turns::default());
         let speaking = Arc::default();
         let custody = match &teller {
@@ -264,13 +285,12 @@ impl Home {
         let builds = Arc::new(FakeBuilds::default());
         let compendium = Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), Vec::new());
         let compendium = Arc::new(compendium);
-        let endpoint = endpoint(backends.root(), at);
-        let locus = LocusClient::new(backends.home(), Some(endpoint));
+        let locus = LocusClient::new(backends.home(), own);
         let locus = Arc::new(locus);
         let opus = Opus::new(
             sanctum.clone(),
             compendium.clone(),
-            locus.clone(),
+            Loci::new(sanctum.clone(), locus.clone(), places),
             EgressPolicy::default(),
             Arc::new(Outside::default()),
             Arc::new(NoQuota),

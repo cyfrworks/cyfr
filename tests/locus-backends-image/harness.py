@@ -374,7 +374,7 @@ def check_vectors():
     compare("owner_key", owner_key(key, owner["athanor"], owner["server"], owner["generation"],
                                    owner["epoch"]).hex(), WIRE["owner_key_hex"])
 
-    compare("version", VERSION, 11)
+    compare("version", VERSION, 12)
     compare("routes", sorted(ROUTES), ["close", "control", "health", "session"])
     for kind in ["hello", "reconcile", "sync", "renew", "release", "status", "home", "homes", "remove_disk"]:
         vector = WIRE[kind]
@@ -393,7 +393,7 @@ def check_vectors():
         signing = owner_key(key, fields["athanor"], fields["server"], fields["generation"], fields["epoch"])
         message = json.loads(vector["body"])
         compare(f"{kind}.body", wire_json(message).decode(), vector["body"])
-        for answer in ["answer", "answer_ended", "answer_held", "answer_memory"]:
+        for answer in ["answer", "answer_ended", "answer_held", "answer_memory", "answer_vm"]:
             if answer in vector:
                 compare(f"{kind}.{answer}", wire_json(json.loads(vector[answer])).decode(), vector[answer])
         compare(f"{kind}.owner", [message["owner"], message["e"]],
@@ -444,6 +444,12 @@ def check_vectors():
     statement = recipient.session_statement(to["public_key"], to["service"], to["boot"])
     context = recipient.session_context(WIRE["sync"]["fields"]["home"], owner, vector["service"], vector["boot"])
     compare("seal", recipient.check(aes_gcm_encrypt, public, statement, to, recipient.SESSION, context, vector), [])
+    told = WIRE["vm"]
+    for said in told["said"]:
+        vm = {name: said[name] for name in ["disk_incarnation", "checkpoint_seq", "resumed"]}
+        stated = recipient.vm_statement(told["home"], told["athanor"], vm, told["service"], told["boot"], told["generation"])
+        compare(f"vm.{said['why']}", [stated, recipient.is_signed(public, stated, said["signature"])],
+                [said["statement"], True])
     compare("sync.sealed", json.loads(WIRE["sync"]["body"])["sealed"], {name: vector[name] for name in ["ciphertext", "enc"]})
 
     for code, status in STATUSES.items():

@@ -111,7 +111,7 @@ impl Pulls {
                 if refused.code == Code::StaleBoot
                     && let Some(asked) = self.live.asked()
                 {
-                    self.opus.held.restarted(&asked.owner.of.boot);
+                    self.opus.restarted(&asked.owner.of.boot);
                 }
                 over_by(refused.code)
             }
@@ -120,7 +120,9 @@ impl Pulls {
         let Ok(named) = named else {
             return Err(self.live.over().cloned());
         };
-        let backends = self.opus.locus.backends().map_err(|_| None)?;
+        let locus = self.opus.loci.programs_now(self.live.athanor);
+        let locus = locus.map_err(|_| None)?;
+        let backends = locus.backends().map_err(|_| None)?;
         let asked = self.live.asked().ok_or(None)?;
         let of = &asked.owner.of;
         let wait = MAX_RECV_WAIT_MS;

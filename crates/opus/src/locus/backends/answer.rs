@@ -10,6 +10,7 @@ use std::fmt;
 use prima::b64;
 use prima::digest::Digest;
 use prima::json::Value;
+use prima::locus::attested::{Incarnation, Vm};
 use prima::locus::pool::Held;
 use prima::locus::recipient::Vouched;
 
@@ -311,6 +312,36 @@ impl ProgramReport {
     }
 }
 
+/// What the Locus says of the VM a session runs in, and its signature of that
+/// (`prima::locus::attested`), unpadded base64url. Whose it is, whoever has the
+/// home's Loci says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attested {
+    pub vm: Vm,
+    pub signature: String,
+}
+
+impl Attested {
+    /// The member `vm`, where something is said of one.
+    fn may(fields: Fields<'_>) -> Read<Option<Self>> {
+        let Some(vm) = fields.may("vm", Some)? else {
+            return Ok(None);
+        };
+        let names = ["disk_incarnation", "checkpoint_seq", "resumed", "signature"];
+        let said = Fields::of(vm, "vm")?.exactly(&names, &[])?;
+        Ok(Some(Self {
+            vm: Vm {
+                disk: said.field("disk_incarnation", |disk| {
+                    Incarnation::read(disk.as_text()?)
+                })?,
+                checkpoint: said.field("checkpoint_seq", Value::as_integer)?,
+                resumed: said.field("resumed", Value::as_bool)?,
+            },
+            signature: said.field("signature", signed)?,
+        }))
+    }
+}
+
 /// An owner as the service runs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnerReport {
@@ -318,6 +349,9 @@ pub struct OwnerReport {
     pub state: OwnerState,
     pub lease_ms_left: u64,
     pub programs: Vec<ProgramReport>,
+    /// What is said of the VM its sessions run in. None where they run in none,
+    /// or it sleeps.
+    pub vm: Option<Attested>,
 }
 
 /// Each owner asked for that the service runs. One it does not know is not
@@ -344,12 +378,13 @@ impl Answer for Statuses {
                 "lease_ms_left",
                 "programs",
             ];
-            let entry = Fields::of(entry, "owners")?.exactly(&names, &[])?;
+            let entry = Fields::of(entry, "owners")?.exactly(&names, &["vm"])?;
             Ok(OwnerReport {
                 of: version(entry)?,
                 state: entry.field("state", OwnerState::read)?,
                 lease_ms_left: entry.field("lease_ms_left", Value::as_integer)?,
                 programs: programs(entry, ProgramReport::of)?,
+                vm: Attested::may(entry)?,
             })
         })?;
         Ok(Self(owners))
@@ -441,11 +476,15 @@ pub struct Opened {
     pub session: String,
     /// Whether it ran already.
     pub resumed: bool,
+    /// What is said of the VM it runs in, once that runs. None where it runs in
+    /// none.
+    pub vm: Option<Attested>,
 }
 
 impl Answer for Opened {
     const KIND: Kind = Kind::Session;
     const NAMES: &'static [&'static str] = &["status", "session", "resumed"];
+    const OPTIONAL: &'static [&'static str] = &["vm"];
 
     fn of(fields: Fields<'_>) -> Read<Self> {
         fields.field("status", |status| {
@@ -454,6 +493,7 @@ impl Answer for Opened {
         Ok(Self {
             session: fields.field("session", session_name)?,
             resumed: fields.field("resumed", Value::as_bool)?,
+            vm: Attested::may(fields)?,
         })
     }
 }

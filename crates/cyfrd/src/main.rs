@@ -21,6 +21,7 @@ mod fences;
 mod files;
 #[path = "gen.rs"]
 mod generated;
+mod homesock;
 #[cfg(test)]
 #[path = "../tests/unit/kills.rs"]
 mod kills;
@@ -28,6 +29,7 @@ mod listen;
 mod locus;
 mod opening;
 mod outward;
+mod place;
 mod process;
 mod roster;
 mod scope;

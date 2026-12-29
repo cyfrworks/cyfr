@@ -16,6 +16,7 @@
 //! athanor first, and reads that one's alone.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use arca::{
@@ -136,10 +137,11 @@ fn has(home: &Home<'_, '_>, athanor: AthanorId) -> Result<bool, StoreError> {
 }
 
 /// Writes down how far the report of `role` was read.
-fn read_to(home: &Home<'_, '_>, role: Role, place: &Place) -> Result<(), StoreError> {
+fn read_to(home: &Home<'_, '_>, of: impl Into<Told>, place: &Place) -> Result<(), StoreError> {
+    let Told { name, .. } = of.into();
     let read = || {
         [
-            ("role", Value::Text(role.name())),
+            ("role", Value::Text(&name)),
             ("boot", Value::Text(&place.boot)),
             ("seen", stored(place.seen)),
         ]
@@ -229,6 +231,31 @@ pub(crate) fn writes(
     used.try_for_each(|used| counting.count(home, &used))
 }
 
+/// Whose report it is, as how far it was read is written down.
+#[derive(Clone)]
+struct Told {
+    role: Role,
+    name: Arc<str>,
+}
+
+impl Told {
+    /// That of `role` at the home's own Locus, or at a node's: each counts by
+    /// itself.
+    fn at(node: Option<&str>, role: Role) -> Self {
+        let name = match node {
+            None => role.name().into(),
+            Some(node) => format!("{}@{node}", role.name()).into(),
+        };
+        Self { role, name }
+    }
+}
+
+impl From<Role> for Told {
+    fn from(role: Role) -> Self {
+        Self::at(None, role)
+    }
+}
+
 /// How far a role's report is read once a page of it is written down.
 #[derive(Debug, PartialEq, Eq)]
 struct Went {
@@ -238,11 +265,12 @@ struct Went {
 }
 
 impl Usage<'_> {
-    /// How far the report of `role` was read, if it ever was.
-    async fn place(&self, role: Role) -> Result<Option<Place>, StoreError> {
+    /// How far the report of `of` was read, if it ever was.
+    async fn place(&self, of: impl Into<Told>) -> Result<Option<Place>, StoreError> {
+        let Told { name, .. } = of.into();
         let read = self.opus.sanctum.store().read(move |tx| {
             let home = tx.home::<OpusTables>();
-            home.one(READ_TO, [("role", Value::Text(role.name()))])
+            home.one(READ_TO, [("role", Value::Text(&name))])
         });
         read.await
     }
@@ -252,7 +280,7 @@ impl Usage<'_> {
     /// meanwhile: they wrote down what is in it, and nothing is written.
     async fn keep(
         &self,
-        role: Role,
+        of: impl Into<Told>,
         asked: Option<Place>,
         report: Report,
     ) -> Result<Option<Went>, StoreError> {
@@ -271,17 +299,17 @@ impl Usage<'_> {
             return Ok(Some(Went { place, more: false }));
         }
         let store = self.opus.sanctum.store();
-        let this = store.home();
+        let (this, of) = (store.home(), of.into());
         let written = store.write(Lane::Normal, move |tx| {
             let home = tx.home::<OpusTables>();
-            let there: Option<Place> = home.one(READ_TO, [("role", Value::Text(role.name()))])?;
+            let there: Option<Place> = home.one(READ_TO, [("role", Value::Text(&of.name))])?;
             if there != asked {
                 return Ok(None);
             }
             let days = Days::kept(day_at(tx.now().0));
             let used = counters.iter().filter_map(|it| kept(it, this, days));
-            writes(&home, role, &boot, used)?;
-            read_to(&home, role, &place)?;
+            writes(&home, of.role, &boot, used)?;
+            read_to(&home, of, &place)?;
             Ok::<_, StoreError>(Some(Went { place, more }))
         });
         written.await
@@ -291,8 +319,9 @@ impl Usage<'_> {
     /// has no more or as much as one turn reads. What is not read is read at
     /// the next: from a role that does not answer, and in a home that cannot
     /// write.
-    async fn read_on(&self, role: Role, by: &By<'_>) {
-        let Ok(mut place) = self.place(role).await else {
+    async fn read_on(&self, node: Option<&str>, role: Role, by: &By<'_>) {
+        let of = Told::at(node, role);
+        let Ok(mut place) = self.place(of.clone()).await else {
             return;
         };
         for _ in 0..MAX_PAGES {
@@ -300,19 +329,19 @@ impl Usage<'_> {
             let Some(report) = by.ask(role, after).await else {
                 return;
             };
-            match self.keep(role, place, report).await {
+            match self.keep(of.clone(), place, report).await {
                 Ok(Some(Went { place: to, more })) if more => place = Some(to),
                 Ok(_) | Err(_) => return,
             }
         }
     }
 
-    /// Asks each of `reporters` once for all it counted since it was last
-    /// asked: a role, and how it is.
-    pub(crate) async fn poll(&self, reporters: &[(Role, By<'_>)]) {
+    /// Asks each of `reporters`, of the Locus of `node` or the home's own, once
+    /// for all it counted since it was last asked: a role, and how it is.
+    pub(crate) async fn poll(&self, node: Option<&str>, reporters: &[(Role, By<'_>)]) {
         for (role, by) in reporters {
             // Every page is a commit of its own, so nothing is undone.
-            let read = self.read_on(*role, by);
+            let read = self.read_on(node, *role, by);
             drop(tokio::time::timeout(POLL_WITHIN, read).await);
         }
     }
@@ -333,7 +362,7 @@ impl Usage<'_> {
 }
 
 impl Opus {
-    /// Asks every role of the home's Locus for what it counted, every so
+    /// Asks every role of each Locus of the home for what it counted, every so
     /// often until `token` is cancelled, and lets go of old days as each day
     /// begins.
     pub(crate) fn reads_usage(&self) -> Work {
@@ -348,7 +377,9 @@ impl Opus {
                         if swept != Some(today) && opus.usage().sweep(today).await.is_ok() {
                             swept = Some(today);
                         }
-                        opus.usage().poll(&opus.locus.reporters()).await;
+                        for locus in opus.loci.all() {
+                            opus.usage().poll(locus.node(), &locus.reporters()).await;
+                        }
                         tokio::time::sleep(POLL_EVERY).await;
                     };
                     tokio::select! {

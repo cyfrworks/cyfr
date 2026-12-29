@@ -3,7 +3,8 @@
 
 """To whom a secret is sealed, as a home's teller does it, for a suite that
 stands in for a home: whether the Locus said that a key is its runner's or its
-backends service's own, and a value sealed to that key.
+backends service's own, and a value sealed to that key. And what else a home's
+Locus signs for: which VM a program is in.
 
 A value is sealed by HPKE's base mode (RFC 9180) with DHKEM(P-256,
 HKDF-SHA256), HKDF-SHA256 and AES-256-GCM; what is said of a key is signed with
@@ -56,6 +57,14 @@ def session_context(home, owner, service, boot):
     """What the environment of `owner` (athanor, server, generation, epoch) of `home` is bound to there."""
     named = [owner[name] for name in ["athanor", "server", "generation", "epoch"]]
     return _lines("cyfr-locus/v1/backends/environment", home, *named, service, boot)
+
+
+def vm_statement(home, athanor, vm, service, boot, generation):
+    """What the Locus `service` signs of the VM that `athanor` of `home` has, as an answer's `vm` says it, for its
+    backends service's start `boot` and that opening of the home."""
+    resumed = "true" if vm["resumed"] else "false"
+    return _lines("cyfr-locus/v1/backends/vm", home, athanor, vm["disk_incarnation"], vm["checkpoint_seq"], resumed,
+                  service, boot, generation)
 
 
 def _lines(*fields):

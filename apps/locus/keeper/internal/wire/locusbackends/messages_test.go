@@ -89,6 +89,7 @@ type codecCase struct {
 	AnswerMemory   string          `json:"answer_memory" wire:"optional"`
 	AnswerKept     string          `json:"answer_kept" wire:"optional"`
 	AnswerHeld     string          `json:"answer_held" wire:"optional"`
+	AnswerVM       string          `json:"answer_vm" wire:"optional"`
 	InvalidAnswers json.RawMessage `json:"invalid_answers" wire:"optional"`
 	Canonical      json.RawMessage `json:"canonical"`
 	Fields         json.RawMessage `json:"fields"`
@@ -386,10 +387,10 @@ func TestTheHealthBodyIsTheVersionAloneAndAnyOtherIsRefused(t *testing.T) {
 	for body, want := range map[string]ReadError{
 		`{"version":1}`:           {Kind: "version"},
 		`{}`:                      {Kind: "version"},
-		`{"version":11.0}`:        {Kind: "version"},
-		`{"version":11,"x":1}`:    {Kind: "unknown_field", Name: "x"},
+		`{"version":12.0}`:        {Kind: "version"},
+		`{"version":12,"x":1}`:    {Kind: "unknown_field", Name: "x"},
 		`[]`:                      {Kind: "not_json"},
-		`{"version":11,"version"`: {Kind: "not_json"},
+		`{"version":12,"version"`: {Kind: "not_json"},
 	} {
 		if err := ReadHealth([]byte(body)); err == nil || *err != want {
 			t.Errorf("%s: %v, not %v", body, err, &want)
@@ -432,7 +433,7 @@ func TestABodyAtAnotherVersionIsRefusedBeforeItsTypeIsRead(t *testing.T) {
 		{`{"version":1,"type":"nope"}`, func(b []byte) *ReadError { _, e := ReadControl(b); return e }},
 		{`{"type":"hello"}`, func(b []byte) *ReadError { _, e := ReadControl(b); return e }},
 		{`{"version":"9","type":"hello","g":3,"cyfr_boot":"b"}`, func(b []byte) *ReadError { _, e := ReadControl(b); return e }},
-		{`{"version":11.0,"type":"hello","g":3,"cyfr_boot":"b"}`, func(b []byte) *ReadError { _, e := ReadControl(b); return e }},
+		{`{"version":12.0,"type":"hello","g":3,"cyfr_boot":"b"}`, func(b []byte) *ReadError { _, e := ReadControl(b); return e }},
 		{`{"version":1,"type":"open"}`, func(b []byte) *ReadError { _, e := ReadSession(b); return e }},
 		{`{"version":1,"type":"close"}`, func(b []byte) *ReadError { _, e := ReadClose(b); return e }},
 	} {

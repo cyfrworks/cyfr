@@ -99,7 +99,8 @@ impl Programs<'_> {
                 }
                 let live = self.reaches(&write.session, program, enter).await?;
                 let (named, of) = self.opus.runs_as(&live).await?;
-                let backends = self.opus.locus.backends()?;
+                let locus = self.opus.loci.programs_now(live.athanor)?;
+                let backends = locus.backends()?;
                 let _changes = self.opus.held.changes(&live.server);
                 let given = backends.input(&of, &named, bytes).await;
                 self.opus.given(&live, given).await?;
@@ -112,7 +113,8 @@ impl Programs<'_> {
                     rows: resize.rows,
                     cols: resize.columns,
                 };
-                let backends = self.opus.locus.backends()?;
+                let locus = self.opus.loci.programs_now(live.athanor)?;
+                let backends = locus.backends()?;
                 let given = backends.resize(&of, &named, size).await;
                 self.opus.given(&live, given).await?;
                 Ok(Acted::Done(live.id))
@@ -198,16 +200,6 @@ impl Programs<'_> {
 }
 
 impl Opus {
-    /// The session's process as it is spoken to.
-    pub(super) async fn runs_as(
-        &self,
-        live: &Live,
-    ) -> Result<(String, prima::teller::SessionOwner), Refusal> {
-        let named = self.process(live).await?;
-        let asked = live.asked().ok_or(NO_SESSION)?;
-        Ok((named, asked.owner.of.clone()))
-    }
-
     /// What `given` says of something the session's process was handed. A
     /// program that has ended is found to have by whoever reads on: what it
     /// wrote last is still there for them.

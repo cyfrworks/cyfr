@@ -30,11 +30,12 @@ mod tests;
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use prima::digest::Digest;
+use prima::locus::attested::Vm;
 use prima::locus::envelope::AUTH_HEADER;
 use prima::locus::worker::Root;
 use prima::{HomeId, Refusal};
@@ -159,20 +160,22 @@ struct Serving {
     parts: Arc<Mutex<Parts>>,
     /// What it has of each home, and what it knew that home by as it came to.
     of: Mutex<BTreeMap<HomeId, (Known, Arc<Service>)>>,
-    /// How often it started, and the last of those.
-    began: Mutex<(u64, Arc<Began>)>,
+    /// The start it is at.
+    began: Mutex<Arc<Began>>,
     is_down: AtomicBool,
 }
 
 impl Serving {
-    /// Starts it, for the `nth` time.
-    fn starts(nth: u64) -> (u64, Arc<Began>) {
-        (nth, Arc::new(Began::new(format!("bb_{nth:032x}"))))
+    /// Starts it, by a name that no other start has, of this service or another.
+    fn starts() -> Arc<Began> {
+        static STARTS: AtomicU64 = AtomicU64::new(1);
+        let nth = STARTS.fetch_add(1, Ordering::Relaxed);
+        Arc::new(Began::new(format!("bb_{nth:032x}")))
     }
 
     /// The start it is at.
     fn began(&self) -> Arc<Began> {
-        lock(&self.began).1.clone()
+        lock(&self.began).clone()
     }
 
     fn made(&self, known: Option<Known>) -> Arc<Service> {
@@ -254,7 +257,7 @@ impl FakeBackends {
             homes,
             parts: Arc::default(),
             of: Mutex::default(),
-            began: Mutex::new(Serving::starts(1)),
+            began: Mutex::new(Serving::starts()),
             is_down: AtomicBool::new(false),
         });
         let serves = serving.clone();
@@ -391,6 +394,29 @@ impl FakeBackends {
         self.service().state().measures(home_id, bytes);
     }
 
+    /// The programs of `athanor` run in this VM from here on, as its Locus says
+    /// wherever a process is started or found again. Without one they run in
+    /// none.
+    pub fn has_vm(&self, athanor: &str, vm: Option<Vm>) {
+        let service = self.service();
+        let mut state = service.state();
+        match vm {
+            Some(vm) => drop(state.vms.insert(athanor.to_owned(), vm)),
+            None => drop(state.vms.remove(athanor)),
+        }
+    }
+
+    /// What it says of a VM from here on is somebody else's word than its
+    /// Locus's.
+    pub fn is_forged(&self) {
+        self.service().state().signs = 9;
+    }
+
+    /// How often a process that runs was asked for again.
+    pub fn found_again(&self) -> usize {
+        self.service().state().found_again
+    }
+
     /// How many identities it has for processes that keep no home.
     pub fn has_uids(&self, size: u64) {
         self.service().state().uids = Uids { size, free: size };
@@ -444,10 +470,7 @@ impl FakeBackends {
     /// Starts again: another boot, which knows no owner of any home's and has
     /// no process. What was asked of it and not answered yet never is.
     pub fn starts_again(&self) {
-        {
-            let mut began = lock(&self.serving.began);
-            *began = Serving::starts(began.0 + 1);
-        }
+        *lock(&self.serving.began) = Serving::starts();
         for (_, service) in lock(&self.serving.of).values() {
             service.restart(self.serving.began());
         }

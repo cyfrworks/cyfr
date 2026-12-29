@@ -58,7 +58,7 @@ import (
 
 const (
 	// Version is the protocol every body and answer carries.
-	Version = 11
+	Version = 12
 	// Service is the service's name within the MAC domain.
 	Service = "backends"
 	// Label is the label every key derives over and every signature's

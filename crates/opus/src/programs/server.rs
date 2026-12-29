@@ -568,7 +568,8 @@ impl Opus {
     /// Hands one line to the process of `live`, for its own session.
     async fn tells(&self, live: &Live, line: String) -> Result<(), Refusal> {
         let (named, of) = self.runs_as(live).await?;
-        let backends = self.locus.backends()?;
+        let locus = self.loci.programs_now(live.athanor)?;
+        let backends = locus.backends()?;
         match backends.send(&of, &named, vec![line], false).await {
             // It may have ended by what it read, and have answered first:
             // whoever reads on finds which.
@@ -707,7 +708,9 @@ impl AsServer {
             return Err(Unanswered::Forgotten);
         }
         let (named, of) = self.opus.runs_as(live).await.map_err(not_left)?;
-        let backends = self.opus.locus.backends().map_err(Unanswered::Refused)?;
+        let locus = self.opus.loci.programs_now(live.athanor);
+        let locus = locus.map_err(Unanswered::Refused)?;
+        let backends = locus.backends().map_err(Unanswered::Refused)?;
         match backends.send(&of, &named, Vec::new(), false).await {
             // One that ended while nobody asked it anything is given nothing.
             // How it did is with what it wrote last, and found by whoever

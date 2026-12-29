@@ -1491,6 +1491,8 @@ func (s *server) handle(c *client, req *protocol.Request) {
 		s.handlePacks(c, req)
 	case protocol.TypeIdentity, protocol.TypeHomeKey, protocol.TypeVouch:
 		s.handleHomes(c, req)
+	case protocol.TypeAttest:
+		s.handleAttest(c, req)
 	}
 }
 

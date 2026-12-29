@@ -85,7 +85,7 @@ Home configuration is one closed, versioned JSON document pinned by `host_contro
 | `private_hosts` | Private addresses allowed by the operator |
 | `limits` | Capacity ceilings |
 | `witness` | Path to the socket of whoever hosts the home and is its rollback witness (`witness_wire.json`), distinct from every other socket named; absent, Teller is the witness ([Arca](arca.md) §4.9). `cyfr-hostd` names one for every home |
-| `place` | Path to the socket at which whoever hosts the home gives it a place on a node that runs virtual machines (`place_wire.json`), distinct from every other socket named; absent, the home has the one Locus of `locus` alone. No home asks there yet *(Not built yet)* |
+| `place` | Path to the socket at which whoever hosts the home gives it a place on a node that runs virtual machines (`place_wire.json`), distinct from every other socket named; absent, the home has the one Locus of `locus` alone (§4.10) |
 
 Contradictions are refused by name: a `proxy` listener without trusted proxy addresses, a `loopback` listener on a public address, or a hostname served by two listeners. No environment variable overrides any field in the description.
 
@@ -131,6 +131,7 @@ Home data, Teller key material, and runtime sockets live in three sibling folder
     http.sock             hosting only
     replica.sock          hosting only: cyfr-hostd's relay to object storage, 0600
     witness.sock          hosting only: whoever hosts the home, as its rollback witness, 0600
+    place.sock            hosting only, on a node that places homes: where the home asks for a place, 0600
 ```
 
 `run/` maps to `/run/cyfr` inside the shipped image. Teller's user belongs to the home's group solely to reach this folder; because `home/` is mode `0700`, group membership exposes nothing else to Teller.
@@ -300,6 +301,7 @@ Structured logs write via `tracing` to standard error as JSON lines, with spans 
 - **Pinned.** The file `identities` names (`locus_homes.json`) says each Locus's Ed25519 key. It is read at every dial, since a Locus writes it as it starts; without it nothing is dialed. A certificate is taken only for a key that is named. Its names, dates, and issuer mean nothing and are not read.
 - **Proved.** TLS 1.3 alone, ALPN `cyfr-locus/5`, Ed25519 as the only signature scheme. `rustls` verifies the handshake's signature under the certificate's key, so whoever shows a Locus's certificate without its private key is refused before the home has said anything.
 - **Fresh.** No session is resumed and no early data is sent. The hello is made over the bytes TLS exports for this connection, and is worth nothing on another.
+- **Placed.** `place.rs` implements `opus::ports::LocusPlaces` where the description has a `place`: it asks at that socket, a connection for each question, for a place and for its end ([enterprise.md](enterprise.md) §4.9). An answer is taken only for the handle and the node that were asked for. The Locus of a place is dialed in the same way, by the key that the answer names instead of the file's. What it is known by is dropped with the place, and `cyfrd` tells its Teller nothing of it: whose word a Teller takes is root's to say.
 - **Said once.** Why no Locus is reached goes to standard error when it changes, not at every dial.
 
 ## 5. Security rules

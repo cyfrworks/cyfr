@@ -255,7 +255,7 @@ impl Opus {
         match synced.await {
             Ok(()) => Ok(Some(owner.clone())),
             Err(Unsynced::Stale) => {
-                self.held.restarted(&greeting.boot);
+                self.restarted(&greeting.boot);
                 Ok(None)
             }
             Err(Unsynced::Unsaid(why)) => Err(why),
@@ -314,7 +314,8 @@ impl Opus {
             programs: vec![program.definition.wire(program.way)],
             environment,
         };
-        let backends = self.locus.backends()?;
+        let locus = self.loci.programs_now(of.athanor)?;
+        let backends = locus.backends()?;
         let by = self.controller(&of.boot);
         let mut synced = backends.sync(&by, sync.clone()).await;
         // One whose lease ran out is run at that version again only once it

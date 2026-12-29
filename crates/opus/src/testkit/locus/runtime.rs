@@ -10,8 +10,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use prima::HomeId;
 use prima::json::Members;
 use prima::locus::envelope;
+use prima::locus::host_api::{CallFields, CallRefusal, Standing};
 use prima::locus::stream::{Control, End, Frame, Refused, Unwelcome, Welcome};
+use prima::mac::Unverified;
 use prima::task::BoxFuture;
+use sanctum::testing::recipient::Locus as Signs;
 use tokio::io::{AsyncWriteExt, DuplexStream};
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
@@ -20,7 +23,7 @@ use super::homes::{Homes, Unheard};
 use super::worker::{BOOT, SERVICE};
 use crate::Opus;
 use crate::locus::stream::{self, Asked, Line};
-use crate::locus::{host, random};
+use crate::locus::{LocusClient, host, now_ms, random};
 use crate::ports::{DialedLocus, LocusDial, NoLocus};
 use crate::testkit::Spawns;
 
@@ -73,14 +76,41 @@ impl Pair {
         }
     }
 
-    /// One at whose home's end `opus` answers.
+    /// One at whose home's end `opus` answers: its own Locus's, or that of the
+    /// one node it has a place on.
     pub(crate) fn of(opus: &Arc<Opus>) -> Self {
         let opus = opus.clone();
+        let has_runs = |locus: &Arc<LocusClient>| locus.has_runs();
         Self::new(
-            move |asked| drop(spawn(host::answers(opus.clone(), asked))),
+            move |asked| {
+                // A call comes from the Locus whose keys it is signed with. What
+                // is said under none comes from the first there is.
+                let mut loci = opus.loci.all().into_iter().filter(has_runs);
+                let header = asked.open.header.as_deref();
+                let signed = |it: &Arc<LocusClient>| header.is_none_or(|by| has_signed(it, by));
+                let locus = loci.find(signed);
+                let locus = locus.unwrap_or_else(|| opus.locus.clone());
+                drop(spawn(host::answers(opus.clone(), locus, asked)));
+            },
             drop,
         )
     }
+}
+
+/// Whether `header` is of a call that is signed with what `locus` and the home
+/// share.
+fn has_signed(locus: &LocusClient, header: &str) -> bool {
+    let Ok(endpoint) = locus.endpoint() else {
+        return false;
+    };
+    let nobodys = Standing {
+        generation: 0,
+        member: "",
+    };
+    let keys_of = |attempt: &_| endpoint.root.attempt_keys(attempt);
+    let verified = CallFields::verify(header, now_ms(), nobodys, keys_of);
+    let bad_mac = CallRefusal::Header(Unverified::BadMac);
+    verified.map(drop) != Err(bad_mac)
 }
 
 /// What a home asks its Locus's runtime.
@@ -317,6 +347,11 @@ impl LocusDial for Runtime {
         })
     }
 
+    fn vouches(&self, name: &str, statement: &str, signature: &[u8]) -> bool {
+        let signed = prima::b64::decode_url(&Signs::new(1).signs(statement));
+        name == Signs::NAME && signed.as_deref() == Some(signature)
+    }
+
     fn comes_to(&self, told: Result<(), &NoLocus>) {
         self.state().came_to.push(told.map_err(NoLocus::clone));
     }
@@ -325,6 +360,7 @@ impl LocusDial for Runtime {
 /// Keeps `opus` on its Locus, as its home would.
 pub(crate) fn keeps(opus: &Opus) {
     let opus = Arc::new(opus.clone());
-    let work = opus.keeps_on_locus(Arc::new(Spawns));
+    let (locus, for_good) = (opus.locus.clone(), prima::task::Token::default());
+    let work = opus.keeps_on_locus(locus, for_good, Arc::new(Spawns));
     spawn(async move { drop(work(prima::task::Token::default()).await) });
 }

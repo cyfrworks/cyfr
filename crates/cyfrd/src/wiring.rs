@@ -4,6 +4,7 @@
 //! A home's parts, each made from those before it. Nothing is made later,
 //! and a part that lacks one it needs does not compile.
 
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -19,7 +20,7 @@ use canvas::Canvas;
 use compendium::{Compendium, Shipped};
 use emissary::{Emissary, Release, ShellBundle, Site};
 use opus::ports::{BuildClient, ToolTable};
-use opus::{EgressPolicy, LocusClient, LocusEndpoint, Opus};
+use opus::{EgressPolicy, Loci, LocusClient, LocusEndpoint, LocusPlaces, Opus};
 use prima::chat::{Base, ChatBridge};
 use prima::task::{Exit, Tasks, Token};
 use prima::{Reason, Refusal};
@@ -41,6 +42,7 @@ use crate::listen::{self, Answers, Listeners};
 use crate::locus::Dial;
 use crate::opening::Stop;
 use crate::outward::{Outward, Sockets};
+use crate::place::Places;
 use crate::roster::{Roster, mailbox};
 use crate::scope::{Policy, Scope, work};
 
@@ -52,6 +54,8 @@ pub(crate) struct Prepared {
     /// What the release ships, where one is given: entries, and of Aqua.
     seed: Option<(Vec<Shipped>, OfAqua)>,
     locus: Option<LocusEndpoint>,
+    /// Where whoever hosts the home gives it places on nodes.
+    place: Option<PathBuf>,
     egress: EgressPolicy,
     outward: Arc<Outward>,
     /// One for each chat platform.
@@ -114,6 +118,7 @@ impl Prepared {
             },
             outward,
             egress: d.egress.clone(),
+            place: d.place.take(),
             locus: d.locus.take().map(|its| LocusEndpoint {
                 dial: Arc::new(Dial::new(its.address, its.identities)),
                 service: its.service,
@@ -211,7 +216,12 @@ pub(crate) fn home(
         tasks: tasks.clone(),
     }));
     let locus = Arc::new(LocusClient::new(sanctum.store().home(), prepared.locus));
-    let builds = Arc::new(BuildClient::new(locus.clone()));
+    let places = prepared.place.map(|at| {
+        let places = Places::new(sanctum.store().home(), at);
+        Arc::new(places) as Arc<dyn LocusPlaces>
+    });
+    let loci = Loci::new(sanctum.clone(), locus, places);
+    let builds = Arc::new(BuildClient::new(loci.clone()));
     let (shipped, of_aqua) = prepared.seed.unzip();
     let shipped = shipped.unwrap_or_default();
     let compendium = Arc::new(Compendium::new(
@@ -223,7 +233,7 @@ pub(crate) fn home(
     let opus = Arc::new(Opus::new(
         sanctum.clone(),
         compendium.clone(),
-        locus,
+        loci,
         prepared.egress,
         prepared.outward,
         quota.clone(),

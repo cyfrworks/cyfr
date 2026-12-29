@@ -76,6 +76,7 @@ fn every_section_has_its_reader() {
         "terminal_type",
         "valid_fields",
         "version",
+        "vm",
         "window_ms",
     ];
     let beside_the_stand_in = [
@@ -352,6 +353,9 @@ fn every_control_message_is_signed_read_and_written_as_the_vectors_say() {
                 let program = &owners[0].programs[0];
                 assert!(matches!(program.errors, Reported::Kept { .. }));
                 assert_eq!(program.home_bytes, Some(1_048_576));
+                assert_eq!(owners[0].vm, None);
+                let Statuses(owners) = answers(&case["answer_vm"]);
+                assert!(owners[0].vm.as_ref().is_some_and(|it| it.vm.resumed));
             }
             Operation::Home => drop(answers::<HomeAnswer>(answer)),
             Operation::Homes => {
@@ -371,6 +375,20 @@ fn unread<A: Answer>(cases: &Json) {
         let why = read.map(|unread| unread.why.name());
         assert_eq!(why, Some(text(&case["error"])), "{}", case["name"]);
     }
+}
+
+/// What is said of a VM is read whole or the answer is none: a session whose
+/// home could not tell would go on with it.
+#[test]
+fn what_is_said_of_a_vm_reads_whole_or_not_at_all() {
+    let vectors = vectors("locus_backends");
+    let opened: Opened = answers(&vectors.section("open")["answer_vm"]);
+    let (vm, said) = (opened.vm.unwrap(), &vectors.section("vm")["said"][1]);
+    assert!(opened.resumed && vm.vm.resumed);
+    assert_eq!(vm.vm.checkpoint, integer(&said["checkpoint_seq"]));
+    assert_eq!(vm.vm.disk.as_str(), text(&said["disk_incarnation"]));
+    assert_eq!(vm.signature, text(&said["signature"]));
+    unread::<Opened>(&vectors.section("vm")["invalid"]);
 }
 
 #[test]
@@ -403,7 +421,7 @@ fn every_session_message_is_signed_read_and_written_as_the_vectors_say() {
         match read.say {
             Say::Open(open) => {
                 let opened: Opened = answers(answer);
-                assert!(!opened.resumed);
+                assert!(!opened.resumed && opened.vm.is_none());
                 let terminal = Size {
                     rows: 40,
                     cols: 120,

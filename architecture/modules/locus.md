@@ -129,9 +129,18 @@ Outside a rest the host asked for, the end of the control or memory connection e
 
 A session that ends with its VM exits by `SIGKILL` with no memory cause. The reason is in the keeper's log alone: the keeper protocol carries no word for it.
 
-*(Not built yet)* A session does not outlive the keeper. Opus resumes no session from an attestation of its VM ([Opus](opus.md)).
+A session does not outlive the keeper.
 
-## 9. Verification
+## 9. What is said of a VM
+
+A home that finds a session of its where it left it cannot tell by that whether the VM is the one it was. So the Locus signs what each VM is, with the Ed25519 key its homes know it by (§1), and the home goes by that ([Opus](opus.md) §4.17).
+
+- **What is signed** is a label and the facts, one on each line (`internal/wire/attested`, `locus_backends.json`): the home, the athanor as that home knows it, the disk's identity, the sequence of its last checkpoint, whether that checkpoint is of the very VM that runs, what the Locus is called, the start of the backends service that asked, and the opening of the home it asked for.
+- **The keeper alone can.** It holds the key, reads the disk's identity and sequence from its own record, and knows by the sequence the VM booted at whether that VM went on from the last checkpoint. The backends service asks for a session or for a person's VM, names itself and the opening, and carries the answer. It can make none.
+- **It is of a VM that runs.** The answer to an `open` has it as `vm`, once the VM is awake. The report of an owner in a `status` has it where the VM runs, and wakes none: of one asleep, or on its way there or back, nothing is said. Where there is no VM there is no `vm`. If the keeper cannot say, the `open` is refused as `unavailable` and nothing ends.
+- **No signature is good for another.** One for another home, athanor, start of the service, or opening does not verify, so nothing that was said once can be told again after a restart.
+
+## 10. Verification
 
 | Claim | Where |
 |---|---|
@@ -144,8 +153,10 @@ A session that ends with its VM exits by `SIGKILL` with no memory cause. The rea
 | Sleep, waking, single use, tampering, releases, room | `internal/serve/machine_sleep_linux_test.go` |
 | The order of seed, connections and thaw in the guest; streams byte for byte across rests | `cmd/cyfr-guest/rest_linux_test.go` |
 | A VM's end with the credential it was made under: asleep, being saved, waking, booting and running | `internal/serve/homes_machine_linux_test.go` |
+| What is signed of a VM, as both ends have it | `internal/wire/attested`, `internal/wire/locusbackends`, `locus_backends.json` |
+| Whose VM is attested, when it is, and that asking wakes none | `internal/serve/attest_linux_test.go`, `internal/backends/attest_test.go` |
 | The ledger's reservations | `internal/admission/sleep_test.go` |
-| A real VM on a real dm-crypt volume: no process or group while asleep, no plaintext under the volume, programs where they were | `tests/locus-backends-image/vm.py sleeps_and_wakes` |
-| The same for another's room, and a tampered checkpoint refused | `tests/locus-backends-image/vm.py sleeps_for_anothers_room` |
+| A real VM on a real dm-crypt volume: no process or group while asleep, no plaintext under the volume, programs where they were, and the Locus's word for it before and after | `tests/locus-backends-image/vm.py sleeps_and_wakes` |
+| The same for another's room, a tampered checkpoint refused, and the next VM said to be another | `tests/locus-backends-image/vm.py sleeps_for_anothers_room` |
 | A real VM asleep and one that runs, over within 5 seconds of the credential's end, the disk whole | `tests/locus-backends-image/vm.py ends_with_its_homes_secret` |
 | A volume that is not encrypted | `tests/locus-backends-image/vm.py unencrypted_saves_nothing` |

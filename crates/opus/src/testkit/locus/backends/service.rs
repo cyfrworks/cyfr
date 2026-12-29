@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use prima::digest::Digest;
 use prima::json;
+use prima::locus::attested::{self, Vm};
 use prima::locus::recipient::{session_context, session_statement};
 use prima::mac::{Unverified, WINDOW_MS};
 use prima::teller::SessionOwner;
@@ -25,10 +26,10 @@ use super::answers::Told;
 use super::buffer::{MAX_BUFFER_BYTES, Output, TooLong};
 use super::{Does, Heard, Plays, Start};
 use crate::locus::backends::answer::{
-    Closed, DiskAnswer, DiskState, Ended, EndedBy, Entry, Greeting, Healthy, HomeAnswer, HomeState,
-    KeptHome, KeptHomes, Opened, OwnerReport, OwnerState, PacksHeld, PacksTaken, ProgramReport,
-    ProgramState, ProgramSummary, ReadBy, Reading, Refused, Released, Renewal, Reported, Statuses,
-    Synced, Uids, Written,
+    Attested, Closed, DiskAnswer, DiskState, Ended, EndedBy, Entry, Greeting, Healthy, HomeAnswer,
+    HomeState, KeptHome, KeptHomes, Opened, OwnerReport, OwnerState, PacksHeld, PacksTaken,
+    ProgramReport, ProgramState, ProgramSummary, ReadBy, Reading, Refused, Released, Renewal,
+    Reported, Statuses, Synced, Uids, Written,
 };
 use crate::locus::backends::message::{
     Close, Control, Environment, Folder, HomeChange, Mode, Open, Owner, OwnerEpoch, Process,
@@ -412,6 +413,15 @@ pub(super) struct State {
     pub(super) loses: Vec<Operation>,
     /// What was heard whole and is not answered yet.
     pub(super) under_way: Vec<Operation>,
+    /// What its keeper says of a person's VM as it is asked, in order, before
+    /// what `vms` has. None is that it refuses.
+    pub(super) attests: VecDeque<Option<Option<Attested>>>,
+    /// The VM of each person that runs their programs in one, by athanor.
+    pub(super) vms: BTreeMap<String, Vm>,
+    /// Whose word for one it gives: the Locus the home has, or another's.
+    pub(super) signs: u8,
+    /// How often it was asked of one for a process that is found again.
+    pub(super) found_again: usize,
     /// The most bytes it keeps of what a process wrote.
     pub(super) keeps: usize,
     pub(super) asked: Asked,
@@ -475,6 +485,10 @@ impl State {
             let_go: BTreeMap::new(),
             loses: Vec::new(),
             under_way: Vec::new(),
+            attests: VecDeque::new(),
+            vms: BTreeMap::new(),
+            signs: 1,
+            found_again: 0,
             keeps: MAX_BUFFER_BYTES,
             asked: Asked::default(),
         }
@@ -802,7 +816,31 @@ impl State {
             },
             lease_ms_left: routed.lease_end.saturating_sub(now) * u64::from(!routed.lapsed),
             programs: routed.sync.programs.iter().map(program).collect(),
+            vm: None,
         })
+    }
+
+    /// What the keeper says of the VM that `of`, of `home`, runs in.
+    fn attested(&mut self, home: HomeId, of: &OwnerVersion) -> Refusal<Option<Attested>> {
+        if let Some(said) = self.attests.pop_front() {
+            return said.ok_or(Code::Unavailable.into());
+        }
+        let athanor = &of.owner.athanor;
+        let Some(vm) = self.vms.get(athanor) else {
+            return Ok(None);
+        };
+        let said = attested::Of {
+            home,
+            athanor,
+            service: &self.began.read_by.service,
+            boot: &self.began.boot,
+            generation: of.generation,
+        };
+        let statement = attested::statement(vm, said).expect("its facts have lines");
+        Ok(Some(Attested {
+            vm: vm.clone(),
+            signature: Locus::new(self.signs).signs(&statement),
+        }))
     }
 
     /// Whether `bytes` measured of a home are as many as a program's may be.
@@ -866,6 +904,7 @@ impl State {
             return Ok(Step::Opened(Opened {
                 session: running.session.clone(),
                 resumed: true,
+                vm: None,
             }));
         }
         let waits = |state: &mut Self, ticket: &mut Option<u64>| {
@@ -1421,9 +1460,18 @@ impl Service {
                 Ok(Answered::done(&Released(released)))
             }
             Control::Status { owners } => {
-                let (state, now) = (self.state(), self.now());
-                let reports = owners.iter().filter_map(|owner| state.report(owner, now));
-                let answered = Answered::done(&Statuses(reports.collect()));
+                let (mut state, now) = (self.state(), self.now());
+                let mut reports = Vec::new();
+                for owner in &owners {
+                    let Some(mut report) = state.report(owner, now) else {
+                        continue;
+                    };
+                    if report.programs.iter().any(|it| it.sessions > 0) {
+                        report.vm = state.attested(header.home, &report.of).unwrap_or(None);
+                    }
+                    reports.push(report);
+                }
+                let answered = Answered::done(&Statuses(reports));
                 if answered.body.len() > MAX_STATUS_ANSWER_BYTES {
                     return Some(refused(Code::StatusTooLarge));
                 }
@@ -1585,10 +1633,11 @@ impl Service {
             return Some((operation, refused(Code::BadRequest)));
         }
         self.hears(operation);
-        Some((operation, self.say(&header.of, session.say).await?))
+        let said = self.say(header.home, &header.of, session.say).await?;
+        Some((operation, said))
     }
 
-    async fn say(&self, of: &OwnerVersion, say: Say) -> Option<Refusal<Answered>> {
+    async fn say(&self, home: HomeId, of: &OwnerVersion, say: Say) -> Option<Refusal<Answered>> {
         let operation = say.operation();
         if operation != Operation::Open
             && !matches!(say, Say::PacksHold { .. } | Say::PacksPut { .. })
@@ -1599,7 +1648,12 @@ impl Service {
         Some(match say {
             Say::Open(open) => {
                 let opened = self.open(of, &open).await?;
-                opened.map(|opened| Answered::done(&opened))
+                opened.and_then(|mut opened| {
+                    let mut state = self.state();
+                    state.found_again += usize::from(opened.resumed);
+                    opened.vm = state.attested(home, of)?;
+                    Ok(Answered::done(&opened))
+                })
             }
             Say::Send {
                 session,
@@ -1705,6 +1759,7 @@ impl Service {
                 Ok(Opened {
                     session: running.session.clone(),
                     resumed,
+                    vm: None,
                 })
             })
         });

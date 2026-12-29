@@ -143,6 +143,7 @@ type scriptKeeper struct {
 	resizes     [][2]uint64
 	packs       int
 	diskRemoves int
+	attests     []protocol.Request
 	rests       []string // each word of a place's rest, in order: its id and what it said
 }
 
@@ -440,6 +441,24 @@ func (k *scriptKeeper) Ask(ctx context.Context, req protocol.Request) (any, erro
 			return nil, refused(state)
 		}
 		return protocol.NewDiskReply(req.ID, state), nil
+	case protocol.TypeAttest:
+		k.mu.Lock()
+		k.attests = append(k.attests, req)
+		k.mu.Unlock()
+		raw, err := k.next(ctx, "attests")
+		if err != nil {
+			return nil, err
+		}
+		if code, _ := text(raw); code != "" {
+			return nil, refused(code)
+		}
+		var vm *protocol.AttestedVM // no person's VM, unless the script says one
+		if raw != nil {
+			if err := json.Unmarshal(raw, &vm); err != nil {
+				k.t.Errorf("an attest's script: %s", raw)
+			}
+		}
+		return protocol.NewAttested(req.ID, vm), nil
 	case protocol.TypePacksHold, protocol.TypePacksPut:
 		k.mu.Lock()
 		k.packs++

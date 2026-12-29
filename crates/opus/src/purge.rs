@@ -7,11 +7,12 @@ use arca::{Consumer, ConsumerSpec, Delivered, PurgeCap, Purged, Reaction, Value,
 use prima::{Refusal, ScopeId};
 use sanctum::{ATHANOR_PURGING, SHARED_THREAD_PURGING};
 
-use crate::Opus;
 use crate::tables::{
-    CURSORS, DROP_ATTACHED_OF, DROP_COUNTED_OF, DROP_DUE_OF, DROP_FOLDERS_OF, DROP_LIVE_OF,
-    DROP_SLUGS_OF, DROP_SWEEPS_OF, DROP_TOOL_ASKS_OF, DROP_USE_OF, GIVEN_UP, OpusTables,
+    CURSORS, DROP_ATTACHED_OF, DROP_COUNTED_OF, DROP_DISK_OF, DROP_DUE_OF, DROP_FOLDERS_OF,
+    DROP_LIVE_OF, DROP_SLUGS_OF, DROP_SWEEPS_OF, DROP_TOOL_ASKS_OF, DROP_USE_OF, GIVEN_UP,
+    OpusTables,
 };
+use crate::{Opus, loci};
 
 /// How many rows go in one commit: nobody else writes while they do.
 const BATCH: u32 = 500;
@@ -57,12 +58,17 @@ pub(crate) fn batch<'x>(
 ) -> Result<Reaction, Refusal> {
     let scope = gone.scope().to_string();
     let home = tx.home::<OpusTables>();
+    if let ScopeId::Athanor(athanor) = gone.scope() {
+        // Whose disk its node is to be rid of, that says nothing.
+        loci::rows::leaves(&home, athanor)?;
+    }
     for lists in [
         DROP_LIVE_OF,
         DROP_DUE_OF,
         DROP_SLUGS_OF,
         DROP_ATTACHED_OF,
         DROP_FOLDERS_OF,
+        DROP_DISK_OF,
         DROP_COUNTED_OF,
         DROP_TOOL_ASKS_OF,
         DROP_SWEEPS_OF,
@@ -97,8 +103,14 @@ mod tests {
     use super::*;
 
     /// The home's own lists that are of nobody: where each consumer stands,
-    /// what it gave up on, and how far each role's report was read.
-    const NOBODYS: [&str; 3] = ["opus_cursors", "opus_parked", "opus_usage_reports"];
+    /// what it gave up on, how far each role's report was read, and which nodes
+    /// may have what is nobody's.
+    const NOBODYS: [&str; 4] = [
+        "opus_cursors",
+        "opus_parked",
+        "opus_usage_reports",
+        "opus_disks_left",
+    ];
 
     /// A home's folder, which goes with the test however it ends.
     struct Folder(PathBuf);

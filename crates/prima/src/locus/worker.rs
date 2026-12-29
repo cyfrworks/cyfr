@@ -92,6 +92,11 @@ impl Root {
         Self(key)
     }
 
+    /// Whether `other` is the same secret.
+    pub fn is(&self, other: &Self) -> bool {
+        self.0.eq_ct(&other.0)
+    }
+
     fn named(&self, label: &str) -> Key {
         mac::derive(&self.0, label, &[]).expect("a label alone derives a key")
     }

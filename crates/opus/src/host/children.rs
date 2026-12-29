@@ -242,7 +242,9 @@ impl Opus {
         deadline: u64,
     ) -> Step<Answer> {
         let input = call_document(&child.function, &child.args);
+        let endpoint = of.locus.endpoint()?;
         let assigned = self.assign(&Given {
+            endpoint,
             id: run.id,
             scope: of.scope,
             person: live.attempt.person,
@@ -255,7 +257,7 @@ impl Opus {
             deadline,
         })?;
         let unsealed = |_| Halt::Failed(UNASSIGNABLE);
-        let root = &self.locus.endpoint()?.root;
+        let root = &endpoint.root;
         let own = root.attempt_keys(&of.call.attempt).map_err(unsealed)?;
         let iv = random()?;
         let sealed = seal_attempt_keys(&own.seal, &assigned.attempt, &assigned.keys, &iv);

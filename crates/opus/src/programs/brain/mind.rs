@@ -401,6 +401,7 @@ impl Mind {
         let (id, by) = (self.live.id, Some(self.generation));
         opus.admits(id, by, enter.clone(), is_brain).await?;
         let (named, of) = opus.runs_as(&self.live).await?;
+        let locus = opus.loci.programs_now(self.live.athanor)?;
         let now = self.now();
         let line = self.session.write(command, now).map_err(unwritten)?;
         self.out = Out::of(command);
@@ -408,9 +409,8 @@ impl Mind {
             self.later = Some(command.clone());
         }
         self.waits_there = false;
-        let sends = opus.clone();
         self.sending = Some(Box::pin(async move {
-            match sends.locus.backends() {
+            match locus.backends() {
                 Ok(backends) => backends.send(&of, &named, vec![line], false).await,
                 Err(_) => Err(Undone::Refused(Code::Unavailable.into())),
             }
@@ -532,14 +532,9 @@ impl Mind {
     }
 
     async fn tells(&mut self, opus: &Opus, waits: bool) {
-        if let (Ok((named, of)), Ok(backends)) =
-            (opus.runs_as(&self.live).await, opus.locus.backends())
-        {
-            // One that is not told of so is let go of as any other is.
-            let told = backends.send(&of, &named, Vec::new(), waits).await;
-            if told.is_ok() {
-                self.waits_there = waits;
-            }
+        // One that is not told of so is let go of as any other is.
+        if opus.says_it_waits(&self.live, waits).await {
+            self.waits_there = waits;
         }
     }
 }
