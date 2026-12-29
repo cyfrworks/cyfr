@@ -191,7 +191,7 @@ func TestAMachinesRouteLetsOnlyAWholeIPv4PacketIn(t *testing.T) {
 	// fragments, tagged frames (judged by their tag), ARP and router
 	// advertisements.
 	const fragments, whole, other = 8, 16, 6 + 4 + 7 + ingressARP + ingressAdverts
-	for _, reach := range []string{ReachNone, ReachHosts} {
+	for _, reach := range []string{ReachNone, ReachIsland} {
 		cmd := exec.Command(os.Args[0], "-test.run=^$")
 		cmd.Env = append(os.Environ(), forgedGuardMode+"="+reach+"+ingress")
 		cmd.SysProcAttr = userNetAttr()
@@ -201,7 +201,7 @@ func TestAMachinesRouteLetsOnlyAWholeIPv4PacketIn(t *testing.T) {
 			t.Fatalf("reach %s: the stand-in guard: %v\n%s", reach, err, out)
 		}
 		left := "guard: nothing left the island's link"
-		if reach == ReachHosts {
+		if reach == ReachIsland {
 			left = "guard: the guest's own packet alone left the island's link"
 		}
 		for _, want := range []string{left, "guard: nothing reached the reassembly or IPv6", "guard: the reassembly holds no memory"} {

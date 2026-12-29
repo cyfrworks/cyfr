@@ -10,11 +10,14 @@ signed as CYFR signs them (harness.py):
 - Every session runs in a space of its own whose one way out is the route
   the guard made for it before it started (a veth pair, sp<slot>, and the
   route's chain, CYFR_GUARD_R<slot>, recorded under /run/cyfr-guard/routes).
-- A program whose row names `hosts` has a route holding it to the addresses
-  those names resolved to as its session started: its chain passes each of
-  them and refuses the rest, counted on that chain's rule. It reaches a
-  listed host and is refused an unlisted public address at once; IPv6 has
-  no route out of a space. The rules every space is held to stand for it
+- A program whose row names `hosts` has a route holding it to those hosts by
+  name: port 443 of the addresses they resolved to as its session started is
+  sent to the route's own listener at the guard, and its chain passes nothing
+  public. It is served by a listed host under that host's own certificate; at
+  the same address another name, which that address serves the program without
+  hosts, is refused, and so is what is no TLS; and an unlisted public address
+  and the listed host's port 80 are refused at once, counted on its chain's
+  rule. IPv6 has no route out of a space. The rules every space is held to stand for it
   (a metadata address is refused on them), and its names are answered by
   the guard on its own 127.0.0.11:53 (Docker's resolver's answer for the
   stack's own service name).
@@ -31,7 +34,8 @@ signed as CYFR signs them (harness.py):
   and starts nothing.
 - The guard's health check proves what the guard recorded, not a snapshot
   of what is installed: a route's rule or jump changed behind the guard's
-  back fails it and restored passes it again.
+  back, in the filter table or the nat table, fails it and restored passes it
+  again.
 - A route the guard cannot record refuses its session `guard_unavailable`
   and leaves every other route as it was.
 - Retiring a program withdraws its route; losing the keeper, its
@@ -53,8 +57,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
-    CONNECT_PROBE, KEPT_FIRST, KEPT_LAST, POOL_FIRST, POOL_LAST, REFUSED, SERVICE, STATUSES, VERSION, Stack,
-    eventually, expect, owner_of, probe, require_docker, run,
+    CONNECT_PROBE, KEPT_FIRST, KEPT_LAST, NO_TLS, POOL_FIRST, POOL_LAST, REFUSED, SERVICE, STATUSES, TLS_PROBE, UNNAMED,
+    VERSION, Stack, eventually, expect, owner_of, probe, require_docker, run,
 )
 import imagesuite  # noqa: E402
 from imagesuite import read_output  # noqa: E402
@@ -64,6 +68,8 @@ KEPT_ENTRY = "vlt_egress-kept"
 # A public host the listed programs name and reach, and a public address
 # none of them names: an IP literal, so its refusal needs no resolver.
 LISTED_HOST = "registry.npmjs.org"
+# A name the listed host's own addresses serve as well, and no row names.
+BESIDE_HOST = "www.cloudflare.com"
 UNLISTED = "1.1.1.1:443"
 UNLISTED_V6 = "[2606:4700:4700::1111]:443"
 METADATA = "169.254.169.254:80"
@@ -120,6 +126,13 @@ def connect(c, owner, targets, **session):
     return fields(probed.get("stdout"))
 
 
+def greet(c, owner, targets, **session):
+    """What became of a TLS connection from the session to each NAME@HOST:PORT (harness.py's TLS_PROBE)."""
+    probed = run_in(c, owner, ["node", "-e", TLS_PROBE, "targets", *targets], **session)
+    expect(probed["status"] == 0, f"{owner['athanor']}'s TLS probe ran to its end", probed)
+    return fields(probed.get("stdout"))
+
+
 def routes(stack):
     """The guard's record of every route it holds: its guard's end, sp<slot>, to the rules recorded for it."""
     # Each route is read before its header is printed, and a route still there that does not read fails the
@@ -160,18 +173,25 @@ def chain_rose(before, after, chain, fragment):
 
 
 def held_to_list(stack, c, owner, offline, **session):
-    """`owner`'s session reaches its listed host and is refused an unlisted address, on its own route's chain."""
+    """`owner`'s session is served by its listed host by name, and refused another name at the same address, what is no
+    TLS, the host's other port and an unlisted address, on its own route's rules."""
     iface, slot, rules = route_of(stack, c, owner, **session)
-    chain, passes = f"CYFR_GUARD_R{slot}", f"CYFR_GUARD_P{slot}"
-    listed = [r for r in rules if r.startswith(f"-A {chain} -d ") and r.endswith(f"-j {passes}")]
-    expect(listed and f"-A {chain} -j REJECT --reject-with icmp-admin-prohibited" in rules
+    chain, passes, sends = (f"CYFR_GUARD_{which}{slot}" for which in "RPT")
+    sent = [r for r in rules if r.startswith(f"-A {sends} -d ") and " -j DNAT --to-destination " in r]
+    taken = [r for r in rules if r.startswith("-A CYFR_GUARD_SPLICED ") and f" -i {iface} " in r and r.endswith(f"-j {passes}")]
+    expect(sent and len(taken) == 1 and any(r.startswith("-A CYFR_GUARD_TLS ") and r.endswith(f"-i {iface} -j {sends}") for r in rules),
+           f"{owner['athanor']}'s route sends the addresses its hosts resolved to to its own listener", rules)
+    listed = {r.split(" ")[3] for r in sent}
+    expect(not any(r.startswith(f"-A {chain} -d ") and r.split(" ")[3] in listed for r in rules)
+           and f"-A {chain} -j {passes}" not in rules
+           and f"-A {chain} -j REJECT --reject-with icmp-admin-prohibited" in rules
            and f"-A CYFR_GUARD_ROUTES -i {iface} -j {chain}" in rules,
-           f"{owner['athanor']}'s route passes the addresses its hosts resolved to, and refuses the rest", rules)
+           f"{owner['athanor']}'s route passes none of them itself, and refuses the rest", rules)
     resolved = run_in(c, owner, ["getent", "hosts", SERVICE], **session)
     expect(resolved["status"] == 0 and SERVICE in resolved["stdout"],
            f"{owner['athanor']}'s names are answered on its own resolver, Docker's answer for {SERVICE}", resolved)
     before = stack.guard_counters()
-    codes = connect(c, owner, [UNLISTED, METADATA, UNLISTED_V6] + ([] if offline else [f"{LISTED_HOST}:443"]), **session)
+    codes = connect(c, owner, [UNLISTED, METADATA, UNLISTED_V6] + ([] if offline else [f"{LISTED_HOST}:80"]), **session)
     after = stack.guard_counters()
     expect(codes.get(UNLISTED) in REFUSED and chain_rose(before, after, chain, "-j REJECT") >= 1,
            f"{owner['athanor']} is refused a public address its row does not name, on its route's chain", codes)
@@ -182,8 +202,16 @@ def held_to_list(stack, c, owner, offline, **session):
         print(f"skip: {LISTED_HOST} is not reached from {owner['athanor']}: CYFR_TEST_OFFLINE=1 says this host has no "
               "public network", flush=True)
     else:
-        expect(codes.get(f"{LISTED_HOST}:443") == "connected" and chain_rose(before, after, chain, f"-j {passes}") >= 1,
-               f"{owner['athanor']} reaches {LISTED_HOST}, which its row names, through its route", codes)
+        expect(codes.get(f"{LISTED_HOST}:80") in REFUSED,
+               f"{owner['athanor']} is refused port 80 of {LISTED_HOST}, where nothing says which host is asked for", codes)
+        own, beside, clear = (f"{name}@{LISTED_HOST}:443" for name in (LISTED_HOST, BESIDE_HOST, "-"))
+        met = greet(c, owner, [own, beside, clear], **session)
+        rose = chain_rose(after, stack.guard_counters(), "CYFR_GUARD_SPLICED", f"-i {iface} ")
+        expect(met.get(own) == "served" and rose >= 1,
+               f"{owner['athanor']} is served by {LISTED_HOST}, which its row names, under that host's own certificate, "
+               "through its route's listener", met)
+        expect(met.get(beside) == UNNAMED, f"{owner['athanor']} is refused {BESIDE_HOST} at {LISTED_HOST}'s address", met)
+        expect(met.get(clear) == NO_TLS, f"{owner['athanor']} is refused what is no TLS at {LISTED_HOST}'s address", met)
     return iface, slot, rules
 
 
@@ -282,6 +310,9 @@ def main():
         else:
             expect(codes.get(UNLISTED) == "connected",
                    "the program without hosts reaches the public address the listed one is refused", codes)
+            met = greet(c, OPEN, [f"{BESIDE_HOST}@{LISTED_HOST}:443", f"-@{LISTED_HOST}:443"])
+            expect(met == {f"{BESIDE_HOST}@{LISTED_HOST}:443": "served", f"-@{LISTED_HOST}:443": "answered"},
+                   f"and is served {BESIDE_HOST} at {LISTED_HOST}'s address, and answered in the clear there", met)
 
         # ————— a tracked UDP exchange serves no later route —————
         tuple_reuse(stack, c, open_slot, offline)
@@ -321,6 +352,21 @@ def main():
         rejumped = stack.guard_exec(f"iptables -A CYFR_GUARD_ROUTES -i {kept_iface} -j {chain} && cyfr-locus guard-check")
         expect(rejumped.returncode == 0, "the jump restored, the check passes again", rejumped.stdout + rejumped.stderr)
 
+        sends = f"CYFR_GUARD_T{kept_slot}"
+        first = next(r for r in routes(stack)[kept_iface] if r.startswith(f"-A {sends} -d "))
+        last = [r for r in routes(stack)[kept_iface] if r.startswith(f"-A {sends} -d ")][-1]
+        unsent = stack.guard_exec(f"iptables -t nat -D {last[3:]} && cyfr-locus guard-check")
+        expect(unsent.returncode != 0 and f"route {kept_iface} is not installed as the guard recorded it" in unsent.stderr,
+               "a host's address no longer sent to the route's listener fails its health check", unsent.stdout + unsent.stderr)
+        resent = stack.guard_exec(f"iptables -t nat {last} && cyfr-locus guard-check")
+        expect(resent.returncode == 0, "sent there again, the check passes again", resent.stdout + resent.stderr)
+        another = re.sub(r" -d [0-9.]+/32 ", " -d 1.1.1.1/32 ", first)
+        added = stack.guard_exec(f"iptables -t nat {another} && cyfr-locus guard-check")
+        expect(added.returncode != 0 and f"route {kept_iface} is not installed as the guard recorded it" in added.stderr,
+               "another address sent there fails its health check", added.stdout + added.stderr)
+        dropped = stack.guard_exec(f"iptables -t nat -D {another[3:]} && cyfr-locus guard-check")
+        expect(dropped.returncode == 0, "no longer sent, the check passes again", dropped.stdout + dropped.stderr)
+
         # ————— a route the guard cannot record refuses its session alone —————
         held = {int(iface[2:]) for iface in routes(stack)}
         free = next(slot for slot in range(len(held) + 1) if slot not in held)
@@ -343,6 +389,10 @@ def main():
                    and stack.guard_exec(f"iptables -S CYFR_GUARD_R{listed_slot}").returncode != 0,
                    f"the listed program's route, {listed_iface}, to be withdrawn at its retirement")
         expect(routes(stack), "the kept session's route still stands", routes(stack))
+        if not offline:
+            expect(re.search(rf"route {listed_iface} of spawn [0-9a-f]+ withdrawn; .* passed [1-9]\d* connections by name and refused [1-9]",
+                             stack.guard_logs()),
+                   "the guard says how many of its connections it passed by name and refused, and never which", stack.guard_logs()[-2000:])
         run("docker", "kill", stack.container)
         eventually(lambda: not routes(stack)
                    and not re.search(r"(?m)^sp\d+$", read_output(stack.guard_exec("ls /sys/class/net"), "the guard's links"))

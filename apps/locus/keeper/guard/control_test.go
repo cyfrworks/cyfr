@@ -6,9 +6,9 @@ package guard
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -93,16 +93,36 @@ func TestTheGuardTakesEveryRequestOfTheVectorsAndRefusesTheRest(t *testing.T) {
 			t.Errorf("%s was accepted: %s", r.Why, r.Message)
 		}
 	}
-	many := make([]string, MaxAddresses+1)
-	for i := range many {
-		many[i] = `"10.0.` + strconv.Itoa(i/256) + `.` + strconv.Itoa(i%256) + `"`
+	// The largest a request may be is taken and fits a message; one host or
+	// one address past it is refused.
+	label := strings.Repeat("a", 63)
+	largest := func(hosts, addresses int) []byte {
+		m := Message{Type: TypeAdmit, SpawnID: "00112233445566778899aabbccddeeff", Reach: ReachHosts}
+		for i := range hosts {
+			m.Hosts = append(m.Hosts, Host{Name: fmt.Sprintf("%s.%s.%s.%061d", label, label, label, i)[:252] + "a"})
+			m.Hosts[i].Name = fmt.Sprintf("a%03d", i) + m.Hosts[i].Name[4:]
+		}
+		for i := range addresses {
+			h := &m.Hosts[i%hosts]
+			h.Addresses = append(h.Addresses, fmt.Sprintf("2001:db8:1111:1111:1111:1111:1111:%x", 0x1000+i))
+		}
+		packet, err := Encode(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return packet
 	}
-	packet := `{"v":4,"type":"admit","spawn_id":"00112233445566778899aabbccddeeff","reach":"hosts","addresses":[` + strings.Join(many, ",") + `]}`
-	if _, err := ParseRequest([]byte(packet), AdmitDescriptors); err == nil {
-		t.Error("an admit of more than MaxAddresses was accepted")
+	packet := largest(MaxHosts, MaxAddresses)
+	if _, err := ParseRequest(packet, AdmitDescriptors); err != nil {
+		t.Errorf("an admit of MaxHosts and MaxAddresses was refused: %v", err)
 	}
 	if len(packet) > MaxMessageBytes {
-		t.Errorf("an admit of MaxAddresses does not fit a message: %d bytes", len(packet))
+		t.Errorf("an admit of MaxHosts and MaxAddresses does not fit a message: %d bytes", len(packet))
+	}
+	for name, packet := range map[string][]byte{"MaxHosts": largest(MaxHosts+1, MaxAddresses), "MaxAddresses": largest(MaxHosts, MaxAddresses+1)} {
+		if _, err := ParseRequest(packet, AdmitDescriptors); err == nil {
+			t.Errorf("an admit of more than %s was accepted", name)
+		}
 	}
 }
 
