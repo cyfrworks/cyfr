@@ -179,6 +179,7 @@ PY
       --tmpfs /run/locus/builds:uid=10012,gid=10012,mode=0700,size=16m \
       --tmpfs /run/locus/backends:uid=10013,gid=10013,mode=0700,size=16m \
       --tmpfs /srv/locus:mode=0711,size=1m --tmpfs /srv/locus/homes:mode=0700,size=1m \
+      --env LOCUS_RUNTIME_BIND=0.0.0.0 \
       "$image" >/dev/null
     # The image's probe runs every 10 s from its start: healthy comes within
     # a minute of a good boot; three minutes bound a slow runner.

@@ -1722,6 +1722,7 @@ def ends_with_its_homes_secret(image):
             renewed()
             said = len(released(stack))
             change()
+            began = time.monotonic()
             eventually(lambda: len(released(stack)) == said + 2, f"both VMs to be over once {what}", timeout_s=30)
             changed = answer_of(stack.observe(f"stat -c %.Y {imagesuite.LocusFolder.PATH}/homes"), "when the homes' files changed")
             took = released(stack)[-1] - float(changed)
@@ -1730,7 +1731,9 @@ def ends_with_its_homes_secret(image):
                    [vmms(stack), saved_files(stack)])
             expect(not disk_record(stack, a).get("resumable") and AWAKE_SAID not in stack.logs(), "the one asleep was not resumed",
                    stack.logs()[-2000:])
-            expect(c.recv(a, session, 0, 0)[0] == 401, "and what is signed as before says nothing")
+            # The service may go by what it last heard of the home until those seconds are over.
+            eventually(lambda: c.recv(a, session, 0, 0)[0] == 401, "what is signed as before to say nothing",
+                       timeout_s=5 - (time.monotonic() - began))
             return took
 
         session, a_boot, b_boot = two("k")
@@ -1739,7 +1742,8 @@ def ends_with_its_homes_secret(image):
         renewal = imagesuite.Home(home.id)
         rotated = over(session, lambda: stack.folder.knows(home.id, renewal.secret.hex()), "the home's file says another secret")
         # The home greets the role anew, as it does under every secret.
-        c = synced(stack, programs, home=renewal, generation=2)
+        stack.home = renewal
+        c = synced(stack, programs, generation=2)
         # One after the other: the pool holds one VM at work.
         renewed()
         a_new = boot_id(c, a, "k2")
@@ -1788,11 +1792,15 @@ def two_homes_in_vm(image):
         theirs.running(owner, lease_ms=60_000)
         said = len(released(stack))
         stack.folder.forgets(one.id)
+        began = time.monotonic()
         eventually(lambda: len(released(stack)) > said, "the VM of the home whose file is gone to be over", timeout_s=30)
         changed = answer_of(stack.observe(f"stat -c %.Y {imagesuite.LocusFolder.PATH}/homes"), "when the homes' files changed")
         took = released(stack)[-1] - float(changed)
         expect(0 < took <= 5 and group_gone(stack, uids[0]), f"it is over {took:.1f} s after its home's file is gone, within 5 s", took)
-        expect(mine.hello()[0] == 401, "nothing more of that home is taken")
+        # The service may go by what it last heard of the home until those seconds are over, and the keeper starts nothing.
+        asked = mine.open(owner, "probe", home_id=row_of(owner))
+        expect(asked[0] != 200 and list(vmms(stack).values()) == [uids[1]], "no VM of that home is started meanwhile", asked)
+        eventually(lambda: mine.hello()[0] == 401, "the service to know the home no more", timeout_s=5 - (time.monotonic() - began))
         written = ticks()
         eventually(lambda: ticks() > written, "the other home's program to go on writing")
         expect(boot_id(theirs, owner) == boots[1] and list(vmms(stack).values()) == [uids[1]],

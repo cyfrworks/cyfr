@@ -22,8 +22,8 @@ home of the same id.
 - One home's `reconcile` that keeps nothing ends its own sessions, and the
   other's goes on, the same process.
 - One home's file removed, its sessions are over within 5 seconds with every
-  process of theirs, and nothing more of it is taken, while the other home's
-  program goes on writing. What the first kept stays: with its file back it is
+  process of theirs, none is started from then on, and by then nothing more of
+  it is taken, while the other home's program goes on writing. What the first kept stays: with its file back it is
   greeted again, and its program finds its folder as it was, under the uid it
   had.
 - An administrator's removal of the one person's disk leaves the other home's
@@ -179,8 +179,13 @@ def gone_and_back(stack, one, other, mine, theirs, b):
     eventually(lambda: not stack.under_uid(a["uid"]), "every process of the home whose file is gone to end", timeout_s=30)
     took = time.monotonic() - began
     expect(took <= GONE_WITHIN_S, f"they are over {took:.1f} s after the home's file is gone, within {GONE_WITHIN_S} s", took)
-    for asked in (mine.hello()[:2], mine.open(owner, "probe", home_id=ROW)):
-        expect(asked == refusal("unauthorized"), "nothing more of that home is taken", asked)
+    # The service may go by what it last heard of the home until those seconds are over, and the keeper starts nothing.
+    asked = mine.open(owner, "probe", home_id=ROW)
+    expect(asked[0] != 200 and not stack.under_uid(a["uid"]), "no program of that home is started meanwhile", asked)
+    eventually(lambda: mine.hello()[:2] == refusal("unauthorized"), "the service to know the home no more",
+               timeout_s=GONE_WITHIN_S - (time.monotonic() - began))
+    asked = mine.open(owner, "probe", home_id=ROW)
+    expect(asked == refusal("unauthorized"), f"and within {GONE_WITHIN_S} s nothing more of it is taken", asked)
     stopped, going = ticks(one), ticks(other)
     eventually(lambda: ticks(other) > going + 2, "the other home's program to go on writing")
     expect(ticks(one) == stopped and whoami(theirs, OWNER, home_id=ROW)["pid"] == b["pid"],

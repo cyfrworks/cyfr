@@ -382,9 +382,7 @@ server.listen(attach, () => {
     }
   });
   for (const s of spawns) {
-    const place = { v, type: "place", id: s.place, kind: "build" };
-    if (s.athanor) place.athanor = s.athanor;
-    channel.write(JSON.stringify(place) + "\n");
+    channel.write(JSON.stringify({ v, type: "place", id: s.place, kind: "build", athanor: s.athanor }) + "\n");
   }
 });
 
@@ -536,18 +534,20 @@ BOUNDED = ("sibling", "process", "tree", "home", "build")
 
 
 def scenario():
+    """The spawns, each at a place of ATHANOR's: the keeper makes none for nobody."""
     holders = (f"for i in $(seq 1 {TREE_PROCESSES}); do perl -e '$held = \"x\" x {TREE_EACH}; sleep 120' & done\n"
                "wait\n")
     sibling = "const held = Buffer.alloc(64 << 20, 1); setTimeout(() => console.log('held ' + held[5]), 8000);"
-    return [
+    spawns = [
         {"name": REFUSED[0], "argv": ["true"], "extra": {"memory_bytes": BOUND}},
         {"name": REFUSED[1], "argv": ["true"], "extra": {"cpu_quota": 100_000}},
         {"name": "sibling", "argv": bounded('exec node -e "$0"', sibling)},
         {"name": "process", "argv": bounded(DAEMON + f"exec node -e '{NODE_ALLOCATOR}'")},
         {"name": "tree", "argv": bounded(holders)},
         {"name": "home", "argv": bounded(FILL_HOME)},
-        {"name": "build", "athanor": ATHANOR, "measure": True, "argv": bounded(MEASURED_BUILD, "measured-build")},
+        {"name": "build", "measure": True, "argv": bounded(MEASURED_BUILD, "measured-build")},
     ]
+    return [dict(spawn, athanor=ATHANOR) for spawn in spawns]
 
 
 def reading(entry, athanor):
