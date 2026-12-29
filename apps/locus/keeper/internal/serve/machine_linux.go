@@ -193,8 +193,8 @@ type machineRef struct{ m *machine }
 // its own locks guard.
 type machine struct {
 	athanor string
-	// known is what the homes its athanor may be of were known by here as the
-	// first of its sessions was placed (knownBy).
+	// known is what the homes its athanor may be of were known by here as it was
+	// made (machineFor), nil where homes have no files here.
 	known map[string]macenvelope.Key
 	// id names its route at the guard, its spawn id there: each boot's own.
 	id string
@@ -301,17 +301,27 @@ type machine struct {
 
 // machineFor is the VM a session place of athanor's names, made for it
 // under the ceiling most (machineCeiling) where the person has none
-// standing, or only one that ends; s.mu is held.
-func (s *server) machineFor(r *role, athanor string, most *uint64) *machine {
+// standing, or only one that ends. known is what the homes athanor may be of
+// are known by now (admits): a VM that is of none of them as they are known
+// ends, and is given to nobody (endUnknownMachine). s.mu is held.
+func (s *server) machineFor(r *role, athanor string, most *uint64, known map[string]macenvelope.Key) *machine {
 	if s.vms == nil {
 		s.vms = map[string]*machine{}
 	}
-	if m := s.vms[athanor]; m != nil && !m.ending {
-		return m
+	prev := s.vms[athanor]
+	if prev != nil && !prev.ending {
+		if !s.servesHomes() || isKnown(prev.known, known) {
+			return prev
+		}
+		s.endUnknownMachine(prev)
+	}
+	if prev != nil && prev.vm == nil && !prev.booting {
+		// Never booted, it holds nothing the next is to wait for.
+		prev = prev.prev
 	}
 	m := &machine{athanor: athanor, id: randomHex(16), sessions: map[string]*spawn{}, reach: guard.ReachNone,
 		done: make(chan struct{}), gone: make(chan struct{}), refused: make(chan struct{}),
-		prev: s.vms[athanor], ceiling: s.machineCeiling(most), tend: make(chan struct{}, 1)}
+		prev: prev, known: known, ceiling: s.machineCeiling(most), tend: make(chan struct{}, 1)}
 	m.entry = admission.NewMachine(r.spec.Name, athanor, machineRef{m: m})
 	s.vms[athanor] = m
 	return m
@@ -450,12 +460,16 @@ func (s *server) bootMachine(m *machine, at keptAt, r *role, what string) string
 	s.ledger.Spawned(m.entry, now())
 	s.ledger.Sleeps(m.entry, m.booted.Save != "")
 	lost := m.route == nil || s.lostRoutes[m.route.Conn]
-	removed = s.removing(m.athanor)
+	removed, ending = s.removing(m.athanor), m.ending
 	s.mu.Unlock()
 	go s.watchMachine(m)
 	go s.tendMemory(m)
 	if removed {
 		s.loseMachine(m, "its person's disk is being removed")
+		return protocol.CodeUnavailable
+	}
+	if ending {
+		s.loseMachine(m, unknownHome)
 		return protocol.CodeUnavailable
 	}
 	if lost {
@@ -1321,8 +1335,13 @@ func (s *server) homeInMachine(c *client, req *protocol.Request, at keptAt) {
 // refuses this one as no room. It answers the code the operation is refused
 // with.
 func (s *server) holdMachine(r *role, at keptAt, req *protocol.Request) (*machine, string) {
+	known, is := s.admits(at.athanor)
+	if !is {
+		s.log.Warn("%s %s refused: no home that its person's VM could be of is known here", req.Type, req.ID)
+		return nil, protocol.CodeUnknownHome
+	}
 	s.mu.Lock()
-	m := s.machineFor(r, at.athanor, req.AthanorMax)
+	m := s.machineFor(r, at.athanor, req.AthanorMax, known)
 	m.places++
 	s.ledger.Hold(m.entry, now())
 	if m.entry.Admitted() {

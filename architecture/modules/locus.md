@@ -99,6 +99,7 @@ Outside a rest the host asked for, the end of the control or memory connection e
 |---|---|
 | A checkpoint that is corrupt, spent, or not of what is there now | The VM ends, and every session in it. The keeper's log says why, and the next session boots the disk |
 | A disk's removal, or the keeper's end | The VM ends and its checkpoint is removed. No VMM is started |
+| The end of the home's credential it was made under, gone or changed ([Security](../SECURITY.md)) | The VM ends and its checkpoint is removed, on its way to sleep or back too, before a program of it goes on. The next session boots the disk |
 | A session's release | That session ends at once and its programs never run again. The last one's release ends the VM |
 | The guard's loss | Nothing: a VM asleep has no route |
 
@@ -113,6 +114,7 @@ A session that ends with its VM exits by `SIGKILL` with no memory cause. The rea
 | Which volumes are taken as encrypted | `internal/checkpoint` |
 | Sleep, waking, single use, tampering, releases, room | `internal/serve/machine_sleep_linux_test.go` |
 | The order of seed, connections and thaw in the guest; streams byte for byte across rests | `cmd/cyfr-guest/rest_linux_test.go` |
+| A VM's end with the credential it was made under: asleep, being saved, waking, booting and running | `internal/serve/homes_machine_linux_test.go` |
 | The ledger's reservations | `internal/admission/sleep_test.go` |
 | A real VM on a real dm-crypt volume: no process or group while asleep, no plaintext under the volume, programs where they were | `tests/locus-backends-image/vm.py sleeps_and_wakes` |
 | The same for another's room, and a tampered checkpoint refused | `tests/locus-backends-image/vm.py sleeps_for_anothers_room` |

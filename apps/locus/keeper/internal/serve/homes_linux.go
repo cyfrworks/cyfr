@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/vm"
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 )
@@ -177,8 +178,9 @@ func (s *server) watchHomes(stop <-chan struct{}) {
 // endUnknown ends, with no grace, every spawn whose home is known here no more,
 // or by another secret than when its place was made, of each role but the one
 // that serves homes, and has no place of its that waits for a spawn be named by
-// one. Its person's VM ends once the last session in it has. A spawn that is
-// being made as this looks is met the next time.
+// one. A person's VM that was made for such a home ends with them
+// (endUnknownMachine). A spawn that is being made as this looks is met the next
+// time.
 func (s *server) endUnknown() {
 	if !s.servesHomes() {
 		return
@@ -216,7 +218,6 @@ func (s *server) endUnknown() {
 	for home, w := range all {
 		here := s.knownBy(home)
 		var ended []*spawn
-		var idle []*machine
 		s.mu.Lock()
 		for _, p := range w.places {
 			if isKnown(p.known, here) {
@@ -228,8 +229,8 @@ func (s *server) endUnknown() {
 			}
 		}
 		for _, m := range w.machines {
-			if m.known == nil && len(here) == 0 || m.known != nil && !isKnown(m.known, here) {
-				idle = append(idle, m)
+			if !m.ending && !isKnown(m.known, here) {
+				s.endUnknownMachine(m)
 			}
 		}
 		s.mu.Unlock()
@@ -239,8 +240,51 @@ func (s *server) endUnknown() {
 		for _, sp := range ended {
 			s.retire(sp, 0, true)
 		}
-		for _, m := range idle {
-			s.endMachine(m, "its home is known here no more")
+	}
+}
+
+// unknownHome is why a VM ends that was made for a home that is known here no
+// more, or by another secret.
+const unknownHome = "the home it was made for is known here no more, or by another secret"
+
+// endUnknownMachine ends m, made for a home that is known here no more, whatever
+// is in it or holds it: nothing joins it, wakes it or has it sleep from here on.
+// One asleep, or on its way there or back, is gone at once and its checkpoint
+// with it: none of its programs runs, and its disk was whole before it was saved.
+// One that runs has its sessions released with no grace, and is then asked to
+// end, so that its person's disk is whole too. One that boots is ended by its
+// boot (bootMachine). s.mu is held.
+func (s *server) endUnknownMachine(m *machine) {
+	m.ending, m.asked = true, unknownHome
+	m.wake()
+	g := m.vm
+	if g == nil {
+		return
+	}
+	s.log.Warn("a person's VM ends: %s", unknownHome)
+	if m.checkpoint != nil || m.handing != nil {
+		go g.Kill()
+		return
+	}
+	var sessions []*spawn
+	for _, sp := range s.spawns {
+		if sp.machine == m {
+			sessions = append(sessions, sp)
 		}
 	}
+	within := machineCloseWait
+	go func() {
+		for _, sp := range sessions {
+			s.retire(sp, 0, true)
+		}
+		// Its guest's word that nothing of a session is left is enough: what it
+		// wrote last is read in its role's time, which is not waited for.
+		deadline := time.Now().Add(within)
+		for _, sp := range sessions {
+			until(sp.guestEnded, deadline)
+		}
+		if how := g.End(within); how != vm.EndAcknowledged {
+			s.log.Warn("a person's VM's end was not acknowledged within %s: %s", within, how)
+		}
+	}()
 }
