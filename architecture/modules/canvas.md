@@ -870,7 +870,7 @@ An **offline generator** is one whose manifest says so, and needs no trust in wh
 
 | Threat | Defence | Verified by |
 |---|---|---|
-| A prompt injection draws a fake approval | Drawing carries no authority; a press is a `canvas.act`; the trusted surface is elsewhere | Rule tests; Prism's trusted-path proof |
+| A prompt injection draws a fake approval | Drawing carries no authority; a press is a `canvas.act`; the trusted surface is elsewhere | Rule tests; `web/prism/test/isolation.mjs` and `web/prism/test/proof.mjs` (browser host); Prism's `trusted-path-proof` *(Not built yet)* |
 | A turn acts in, or reads an old answer from, another thread its person sits in | Its place, read under its fence in the transaction, for a first call and a repeat alike | The destination cases of §6 |
 | A button's label hides what it does | A button has nothing but its label, and `seen` is a digest of all the person was shown | `canvas_ops.json` |
 | A model reaches out through a drawing | No address is fetched; assets are inspected copies; no `uri` in glTF | Inspector tests |
@@ -887,10 +887,10 @@ An **offline generator** is one whose manifest says so, and needs no trust in wh
 |---|---|---|---|
 | Rules | Every kind's needs and bounds, what a batch touches, who wins, undo, layout, `face` and `source`, sources, disclosure, pointing, the asset inspector (pure) | under 1 s | `cargo test -p canvas --lib` |
 | Crate | Handlers on `arca::testkit`, `sanctum::testing`, and `opus::testkit` (cases below) | under 10 s | `cargo test -p canvas` |
-| Compile-fail | The cases of §5.1 | in the crate's budget | `cargo test -p canvas --test trybuild` |
-| Conformance | Catalog examples of the `canvas` family, in-process | under 10 s, the single-family budget of [contracts.md](contracts.md) §6 | `cargo test -p canvas --test conformance` |
-| Vectors | `canvas_ops.json`, `canvas_scene.json`, `canvas_pointing.json`, `canvas_layout.json` | in the rules run | same |
-| Real stack | `tests/canvas-proof`: two seated people and an Aqua on one canvas, a generated model, a pick, a seat removed mid-run | CI | Fortress |
+| Compile-fail | The cases of §5.1 | in the crate's budget | `cargo test -p canvas --test compile_fail` |
+| Conformance | Catalog examples of the `canvas` family, in-process | under 10 s, the single-family budget of [contracts.md](contracts.md) §6 | `cargo test -p canvas --test canvas canvas::conformance` |
+| Vectors | `canvas_ops.json`, `canvas_scene.json`, `canvas_pointing.json`, `canvas_layout.json` (all four in `--lib`; non-fixture `canvas_ops.json` cases also replayed against handlers in `canvas::double`) | in the rules and crate runs | `cargo test -p canvas --lib`; `cargo test -p canvas --test canvas canvas::double` |
+| Real stack | `tests/slice-proof` (builds `cyfrd`, `cyfr-teller`, Locus, and Prism on the host and mounts them into `node:22-slim` containers; in Chrome on one person's own thread, Aqua draws a canvas form, the person submits `canvas.act`, Aqua wakes with the answer, and the recorded answer persists across restart); shared-canvas real-stack coverage (two seated people and an Aqua on one canvas, a generated model, a pick, and mid-run seat removal) is *(Not built yet)* | CI | Post-merge `full.yml` (and pre-merge Fortress when `slice-proof` paths change) |
 
 **Cases the crate suite holds**, each with a control that succeeds:
 
@@ -917,7 +917,7 @@ An **offline generator** is one whose manifest says so, and needs no trust in wh
 - No answer passes the size of §3.7, at any bound of §4.4, and every page but the last names a node.
 - A pick resolves the same before and after all history is trimmed.
 
-**Speed** (**Default**), asserted at the bounds of §4.4 by `cargo test -p canvas --test bounds`:
+**Speed** (**Default**), asserted at the bounds of §4.4 by ignored optimized tests—`CARGO_PROFILE_TEST_OPT_LEVEL=3 cargo test -p canvas --test canvas bounds -- --ignored --nocapture` for the batch, read, asset-piece, and propagation budgets, `CARGO_PROFILE_TEST_OPT_LEVEL=3 cargo test -p canvas --lib -- --ignored --nocapture a_full_file` for 20 MB model inspection, and `CARGO_PROFILE_TEST_OPT_LEVEL=3 cargo test -p canvas --lib speed -- --ignored --nocapture` for pure scene batch/undo/layout speed:
 
 | Step | Budget |
 |---|---|

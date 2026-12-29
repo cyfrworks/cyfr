@@ -104,6 +104,7 @@ func TestAHomeThatIsHeldIsNotWokenWhenItIsDue(t *testing.T) {
 			{ID: "one", Host: host, State: store.Barred, NextWake: at},
 			{ID: "two", Host: "two.example", State: store.Moving, NextWake: at},
 			{ID: "six", Host: "six.example", State: store.Removed, NextWake: at},
+			{ID: "new", Host: "new.example", State: store.Standby, NextWake: at},
 			{ID: "ten", Host: "ten.example", State: store.Closed, Reported: true, NextWake: at},
 		}, lives)
 		time.Sleep(24 * time.Hour)

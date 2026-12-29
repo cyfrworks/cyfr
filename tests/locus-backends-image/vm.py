@@ -134,6 +134,19 @@ which hold nothing of the container's /probe mount.
   renewed every 5 s all the while, which wakes nothing. A message then finds
   the balloon empty and the 4 GiB there before the program answers it, the
   program and what it holds the same, and the kernel has ended nothing.
+- A VM left alone, on a volume that is a real dm-crypt device made for the
+  run (checkpoints.py): once 180 s have passed, its lease renewed all the
+  while, it has no VMM, no process of its uid, no group and no route, the
+  pool is charged nothing for it, and what it is stands on the volume, its
+  memory's words among it and none of them in the file under the volume. Its
+  program's next message finds the same guest, the program holding what it
+  held, processes that stood still meanwhile, its files, its names and the
+  host's clock, and nothing left on the volume; how long both took is
+  printed. Where another person's start needs the room it sleeps for that at
+  once, no program of it ended. One byte changed in what was saved, nothing
+  is resumed: the session ends, and the next boots the disk, whole. On a
+  volume that is no dm-crypt device nothing is written, and the program ends
+  for the other's start as with none.
 - A removal: an administrator's removal of a person's disk kills their
   VM, which stood, before anything else, its group gone, then their image
   and record go; another person's session is the same session after it,
@@ -1492,11 +1505,11 @@ def sleeps_and_wakes(image):
     them where they were."""
     volume = checkpoints.Volume()
     stack = wall_stack("sleep", image, checkpoints=volume.name)
-    a, b = owner_of("vm-sleep-a"), owner_of("vm-sleep-b")
+    a = owner_of("vm-sleep")
     waits = json.dumps({"jsonrpc": "2.0", "method": "notifications/waits"})
     try:
         up_wall(stack, TIGHT_WORK)
-        c = synced(stack, [(a, [vm_probe()]), (b, [vm_probe()])])
+        c = synced(stack, [(a, [vm_probe()])])
         a_boot = boot_id(c, a)
         uid = disk_record(stack, a)["uid"]
         routes = set(guard_routes(stack))
@@ -1571,12 +1584,35 @@ def sleeps_and_wakes(image):
         expect(5 * (slept - 10) * 0.8 < int(lines[0]) <= 5 * (ran + 1) and int(lines[0]) < int(lines[5]),
                "its processes stood still while it slept and go on where they were", [lines, ran, wakes_at - sleeps_at])
         expect(saved_files(stack) == [] and LEFT_SAID not in logs, "awake, the volume holds nothing of it", [saved_files(stack), logs[-2000:]])
-        expect(disk_record(stack, a)["resumable"] is False, "its disk's record says the checkpoint is spent")
+        expect(not disk_record(stack, a).get("resumable"), "its disk's record says the checkpoint is spent")
         print(f"a VM left alone slept after {slept:.0f} s, its checkpoint {sizes[2]} MiB of {sizes[0]}, and answered its program's next "
               f"message in {took * 1000:.0f} ms; the keeper: " + "; ".join(
                   line.split(": ", 2)[-1] for line in logs.splitlines() if SLEEPS_SAID in line or AWAKE_SAID in line), flush=True)
 
-        # Another's start needs the room: it sleeps for it, no program of it asked to end, and both are there after.
+    finally:
+        stack.down()
+        volume.remove()
+
+
+def sleeps_for_anothers_room(image):
+    """Where another person's start needs the room, a VM whose program waits sleeps for it and wakes after; and a
+    checkpoint someone wrote to resumes nothing."""
+    volume = checkpoints.Volume()
+    stack = wall_stack("yield", image, checkpoints=volume.name)
+    a, b = owner_of("vm-yield-a"), owner_of("vm-yield-b")
+    waits = json.dumps({"jsonrpc": "2.0", "method": "notifications/waits"})
+    try:
+        up_wall(stack, TIGHT_WORK)
+        c = synced(stack, [(a, [vm_probe()]), (b, [vm_probe()])])
+        a_boot = boot_id(c, a)
+        uid = disk_record(stack, a)["uid"]
+        expect(hog(c, a, 64 * MIB, "k") == 64 * MIB, "a program holds 64 MiB")
+        expect(sh(c, a, "echo kept > kept")["status"] == 0, "the session writes a file")
+        session = c.mcp(a, "probe", key="k", home_id=row_of(a)).session
+
+        def rest():
+            expect(c.send(a, session, [waits], rests=True)[0] == 200, "the program waits")
+
         asked = stack.logs().count(GIVE_WAY_SAID)
         charged_at_reading(stack, uid, "the VM to be charged its reading")
         rest()
@@ -1585,10 +1621,12 @@ def sleeps_and_wakes(image):
                and stack.logs().count(GIVE_WAY_SAID) == asked,
                "another person's start has the room of a VM put to sleep for it, whose session lives", vmms(stack))
         closed(c, b, "b")
-        took = answered("woken again")
-        print(f"put to sleep for another's start, it answered its next message in {took * 1000:.0f} ms", flush=True)
+        began = time.monotonic()
+        expect(hog(c, a, 0, "k") == 64 * MIB and boot_id(c, a) == a_boot, "woken, it is where it was")
+        print(f"put to sleep for another's start, it answered its next messages in {(time.monotonic() - began) * 1000:.0f} ms",
+              flush=True)
 
-        # A checkpoint someone wrote to resumes nothing: the session ends, and the next boots the disk.
+        # A checkpoint someone wrote to: the session ends, and the next boots the disk.
         rest()
         boot_id(c, b, "b2")
         expect(vmms(stack) and uid not in vmms(stack).values(), "it sleeps again", vmms(stack))
@@ -1599,7 +1637,7 @@ def sleeps_and_wakes(image):
         eventually(lambda: ended(c, a, session), "the session of a checkpoint that is not what was saved to end")
         expect("its vmstate differs" in stack.logs(), "the keeper says why", stack.logs()[-2000:])
         new_boot = boot_id(c, a, "k2")
-        expect(new_boot not in (a_boot, b_boot) and sh(c, a, "cat kept", "k2")["stdout"].splitlines() == ["kept", "more"],
+        expect(new_boot not in (a_boot, b_boot) and sh(c, a, "cat kept", "k2")["stdout"].splitlines() == ["kept"],
                "the next session boots the disk, whole")
         expect(saved_files(stack) == [] and LEFT_SAID not in stack.logs(), "nothing of the checkpoint stays",
                [saved_files(stack), stack.logs()[-2000:]])
@@ -2292,7 +2330,7 @@ def measurements(image):
 
 # A person's sessions in their VM, in order, the default run's but APART's; then the cases a run names alone.
 CASES = (disk_and_boot, boot_identity, routes_and_names, shared_in_vm, packs_in_vm, scratch_in_vm, ledger_one_vm, ledger_pressure,
-         cache_given_back, memory_follows_need, quiet_vm_gives_back, sleeps_and_wakes, unencrypted_saves_nothing,
+         cache_given_back, memory_follows_need, quiet_vm_gives_back, sleeps_and_wakes, sleeps_for_anothers_room, unencrypted_saves_nothing,
          two_write_at_once, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start,
          keeper_lost, keeper_stopped, measurements)
 NAMED = {case.__name__: case for case in (*CASES, replay)}

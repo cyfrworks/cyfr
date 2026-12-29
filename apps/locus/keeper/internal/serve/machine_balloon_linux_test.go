@@ -9,6 +9,8 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -138,6 +140,130 @@ func TestAQuietVMGivesMemoryBackAStepAtATimeToItsMargin(t *testing.T) {
 	k.s.read()()
 	if got := k.usedNow(); got != 400*mib {
 		t.Fatalf("its group read at 400 MiB, the VM is charged %d", got/mib)
+	}
+}
+
+// gateVMReading lets a test hold one reading after the VM samples it.
+func gateVMReading(t *testing.T, k *vmKeeper) func() func() {
+	t.Helper()
+	var armed atomic.Bool
+	sampled, release := make(chan struct{}), make(chan struct{})
+	boot := k.s.bootVM
+	k.s.bootVM = func(b vmBoot) (guestVM, error) {
+		v, err := boot(b)
+		return slowVM{v, func() {
+			if armed.CompareAndSwap(true, false) {
+				close(sampled)
+				<-release
+			}
+		}}, err
+	}
+	return func() func() {
+		armed.Store(true)
+		wait := k.s.read()
+		finish := sync.OnceFunc(func() { close(release); wait() })
+		t.Cleanup(finish)
+		select {
+		case <-sampled:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the VM's memory was not sampled")
+		}
+		return finish
+	}
+}
+
+func TestAVMReadingThatCrossesAWakeKeepsTheLoanCharged(t *testing.T) {
+	k := newVMKeeper(t)
+	k.s.ledger = admission.New(1400*mib, false)
+	hold := gateVMReading(t, k)
+	f, _ := k.resting(t, "ath_a")
+	f.set(func(f *fakeVM) { f.used = 1000 * mib })
+	k.s.read()()
+	k.inflated(t, f)
+	f.set(func(f *fakeVM) { f.used = 450 * mib })
+	deliver := hold()
+	m := k.machineOfAthanor("ath_a")
+	if !k.s.awaitWhole(m) {
+		t.Fatal("the VM did not have its memory back")
+	}
+	deliver()
+	k.checkRefillBlocksStart(t, m)
+}
+
+func TestAVMReadingThatCrossesInflationKeepsTheEarlierLoanCharged(t *testing.T) {
+	k := newVMKeeper(t)
+	k.s.ledger = admission.New(1400*mib, false)
+	hold := gateVMReading(t, k)
+	f, _ := k.resting(t, "ath_a")
+	f.set(func(f *fakeVM) { f.used, f.lazy = 1000*mib, true })
+	k.s.read()()
+	moveClock(t, admission.QuietAfter)
+	step := func(target int) {
+		ask := fmt.Sprintf("balloon %d", target)
+		for range 8 {
+			if slices.Contains(f.asks(0), ask) {
+				return
+			}
+			k.second(t, f)
+		}
+		if !slices.Contains(f.asks(0), ask) {
+			t.Fatalf("the VM was asked for %q, want %q", f.asks(0), ask)
+		}
+	}
+	step(64)
+	f.set(func(f *fakeVM) {
+		f.holdNow()
+		f.used = 962 * mib
+	})
+	deliver := hold()
+	step(128)
+	f.set(func(f *fakeVM) {
+		f.holdNow()
+		f.lazy = false
+	})
+	deliver()
+	m := k.machineOfAthanor("ath_a")
+	if !k.s.awaitWhole(m) {
+		t.Fatal("the VM did not have its memory back")
+	}
+	k.checkRefillBlocksStart(t, m)
+}
+
+func (k *vmKeeper) checkRefillBlocksStart(t *testing.T, m *machine) {
+	t.Helper()
+	moveClock(t, admission.AllowanceFor+time.Second)
+	used := k.usedNow()
+
+	k.s.mu.Lock()
+	// Probe admission without leaving a keeper request for teardown to service.
+	start := &admission.Entry{Role: "backends", Kind: "program", Athanor: "ath_a", Subject: "mcp_2", Machine: m.entry}
+	at := now()
+	ev := k.s.ledger.Place(start, at)
+	k.s.ledger.Drop(start, at)
+	k.s.mu.Unlock()
+	if used != 1026*mib || len(ev.Admitted)+len(ev.Refused) != 0 {
+		t.Fatalf("after refill expiry the VM is charged %d MiB, want 1026 and the start waiting for room; got %+v", used/mib, ev)
+	}
+}
+
+func TestAVMReadingThatCrossesInflationCreditsOnlyTheEarlierLoan(t *testing.T) {
+	k := newVMKeeper(t)
+	hold := gateVMReading(t, k)
+	k.resting(t, "ath_a")
+	deliver := hold()
+	m := k.machineOfAthanor("ath_a")
+	k.s.mu.Lock()
+	k.s.ledger.Lend(m.entry, 64*mib)
+	k.s.mu.Unlock()
+	deliver()
+
+	k.s.mu.Lock()
+	k.s.ledger.Stir(m.entry, now())
+	k.s.ledger.Restored(m.entry, now())
+	k.s.mu.Unlock()
+	moveClock(t, admission.AllowanceFor+time.Second)
+	if got := k.usedNow(); got != 900*mib {
+		t.Fatalf("after refill expiry the VM is charged %d MiB, want 900", got/mib)
 	}
 }
 

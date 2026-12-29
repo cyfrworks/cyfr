@@ -131,7 +131,8 @@ A barred home is not removed: ` + "`node unbar`" + ` ends that.`,
 on the disk, and when it wakes next.
 
 STATE is closed, waking, open, draining, barred (held for a restore), moving,
-or removed (not all of it is gone yet: ` + "`home remove`" + ` takes the rest away).
+standby (a copy, for when the home's own node fails), or removed (not all of
+it is gone yet: ` + "`home remove`" + ` takes the rest away).
 "reported" beside it is a home that ended in a way its operator has to see
 to: it stays shut for everybody until ` + "`home open`" + ` releases it.
 

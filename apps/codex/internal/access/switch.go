@@ -51,7 +51,10 @@ func (e *Engine) readState() (envState, error) {
 	if env != nil {
 		values = env.values()
 	}
-	st.head, st.headErr = headOf(values)
+	e.mu.Lock()
+	retired := e.updateRetirements
+	e.mu.Unlock()
+	st.head, st.headErr = headOf(values, env.singleAssignments(retired)...)
 	st.link, st.linkErr = linkOf(values[link.PublicVar])
 	if st.headErr == nil && st.head.Browser == BrowserProxy {
 		st.cur.Publish = st.head.Publish
@@ -75,13 +78,27 @@ func (e *Engine) readState() (envState, error) {
 	return st, nil
 }
 
+// readChangeState lets an access change repair an incoherent head while
+// refusing unknown setting names.
+func (e *Engine) readChangeState() (envState, error) {
+	st, err := e.readState()
+	if err == nil && st.env != nil {
+		err = unknownSettings(st.env.values(), nil)
+	}
+	return st, err
+}
+
 // headOf is the head a .env's own read holds, as a start would take it: no
 // setting that nothing reads (checkSettings), its access settings, then the
 // tunnel key that names its link, whose refusal comes after any of theirs.
-func headOf(values map[string]string) (Head, error) {
-	if err := checkSettings(values); err != nil {
+func headOf(values map[string]string, retired ...string) (Head, error) {
+	if err := checkSettings(values, retired); err != nil {
 		return Head{}, err
 	}
+	return bootEnvHead(values)
+}
+
+func bootEnvHead(values map[string]string) (Head, error) {
 	b, err := ResolveBoot(BootInput{File: values, Process: values, Release: true})
 	if err != nil {
 		return Head{}, err
@@ -176,7 +193,7 @@ func (e *Engine) tailnetActive(ctx context.Context, st envState) bool {
 }
 
 func (e *Engine) preview(ctx context.Context, t Target, joinID string) (Preview, error) {
-	st, err := e.readState()
+	st, err := e.readChangeState()
 	if err != nil {
 		return Preview{}, err
 	}
@@ -361,7 +378,7 @@ func (e *Engine) doSwitch(ctx context.Context, r SwitchRequest) (Receipt, error)
 		}
 		return Receipt{}, err
 	}
-	st, err := e.readState()
+	st, err := e.readChangeState()
 	if err != nil {
 		return refuse(err)
 	}

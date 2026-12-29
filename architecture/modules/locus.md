@@ -114,5 +114,6 @@ A session that ends with its VM exits by `SIGKILL` with no memory cause. The rea
 | Sleep, waking, single use, tampering, releases, room | `internal/serve/machine_sleep_linux_test.go` |
 | The order of seed, connections and thaw in the guest; streams byte for byte across rests | `cmd/cyfr-guest/rest_linux_test.go` |
 | The ledger's reservations | `internal/admission/sleep_test.go` |
-| A real VM on a real dm-crypt volume: no process or group while asleep, no plaintext under the volume, programs where they were, a tampered checkpoint refused | `tests/locus-backends-image/vm.py sleeps_and_wakes` |
+| A real VM on a real dm-crypt volume: no process or group while asleep, no plaintext under the volume, programs where they were | `tests/locus-backends-image/vm.py sleeps_and_wakes` |
+| The same for another's room, and a tampered checkpoint refused | `tests/locus-backends-image/vm.py sleeps_for_anothers_room` |
 | A volume that is not encrypted | `tests/locus-backends-image/vm.py unencrypted_saves_nothing` |

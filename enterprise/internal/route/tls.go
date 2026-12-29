@@ -106,7 +106,9 @@ func (a *ACME) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, err
 }
 
 // held is whether nobody opens a home in the state, for as long as it takes.
-func held(state store.State) bool { return state == store.Barred || state == store.Moving }
+func held(state store.State) bool {
+	return state == store.Barred || state == store.Moving || state == store.Standby
+}
 
 // had is the certificate that a home which is held has from before, by which
 // whoever asks for it is told to come back. There may be two, as autocert

@@ -518,33 +518,36 @@ func (s *server) read() (wait func()) {
 	for sp := range s.unremoved {
 		due = append(due, sp)
 	}
-	machines := map[*machine]guestVM{}
+	type vmRead struct {
+		machine *machine
+		vm      guestVM
+		sample  admission.Sample
+		at      time.Time
+	}
+	var machines []vmRead
 	for _, m := range s.vms {
-		if m.vm != nil && !m.ending {
-			machines[m] = m.vm
+		if m.vm != nil && !m.ending && m.reading.CompareAndSwap(false, true) {
+			machines = append(machines, vmRead{machine: m, vm: m.vm, sample: s.ledger.Sample(m.entry), at: clock()})
 		}
 	}
 	s.mu.Unlock()
 	var reads sync.WaitGroup
 	// A person's VM is read by its VMM's group: the host's one charge for
 	// it, whose counter is its charge less its sessions' readings.
-	for m, g := range machines {
-		if !m.reading.CompareAndSwap(false, true) {
-			continue
-		}
+	for _, read := range machines {
+		m := read.machine
 		reads.Add(1)
 		go func() {
 			defer reads.Done()
 			defer m.reading.Store(false)
-			at := clock()
-			got, err := g.Used()
+			got, err := read.vm.Used()
 			if err != nil {
 				return
 			}
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if !m.ending {
-				s.ledger.Read(m.entry, got.Bytes, got.Lesser, got.CPUUsec, at)
+				s.ledger.ReadSample(m.entry, read.sample, got.Bytes, got.Lesser, got.CPUUsec, read.at)
 				s.heldChanged()
 			}
 		}()

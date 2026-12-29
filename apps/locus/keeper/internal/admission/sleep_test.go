@@ -178,3 +178,23 @@ func TestSleepIsCountedAsNothing(t *testing.T) {
 		t.Fatalf("%d ms of processor time are counted, want 4 before and 6 after", cpu-startCPU)
 	}
 }
+
+// A reading begun before the VM slept says nothing of the one that runs since,
+// however late it comes: not its bytes, nor its processor time, which that one's
+// group counts from nothing.
+func TestAReadingFromBeforeASleepIsNoneOfTheNextVMMs(t *testing.T) {
+	l := New(4096*mib, false)
+	m, _ := resting(t, l, "ath_a", 5, 1000*mib)
+	before := l.Sample(m)
+	l.Slept(m, 900*mib, at(200))
+	l.Stir(m, at(210))
+	l.Wake(m, at(210))
+	l.Woke(m, at(211))
+	l.Restored(m, at(212))
+	l.Read(m, 300*mib, false, 5_000, at(230))
+	charged, seen := used(l, 230), m.cpuSeen
+	l.ReadSample(m, before, 1000*mib, false, 9_000_000, at(231))
+	if got := used(l, 231); got != charged || m.cpuSeen != seen {
+		t.Fatalf("it is charged %d MiB of %d, its processor time %d of %d", got/mib, charged/mib, m.cpuSeen, seen)
+	}
+}

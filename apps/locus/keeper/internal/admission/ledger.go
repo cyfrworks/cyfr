@@ -65,6 +65,10 @@ type Entry struct {
 	sleeps, asleep                  bool
 	refill, refillBase, refillFloor uint64
 	refillAt                        time.Time
+	// epoch tracks changes to the loan and its return. wake
+	// distinguishes the return of memory from changes to the loan alone.
+	// slept counts its sleeps: each VMM's group reads from nothing.
+	epoch, wake, slept uint64
 	// base is, for a session in a VM, the VM's reading at the session's
 	// admission, or the lowest whole one since: while its allowance's time
 	// runs, the VM is charged at least that and the allowances of its
@@ -760,6 +764,10 @@ func (l *Ledger) Phase(m *Entry, now time.Time) Phase {
 // none; a start that is still to be admitted waits for it with its own
 // (startNeed). A VM asleep has given its room up: it waits for it anew (Wake).
 func (l *Ledger) Stir(m *Entry, now time.Time) {
+	if m.taken && !m.wakes {
+		m.epoch++
+		m.wake++
+	}
 	m.stirredAt, m.wakes = now, m.taken
 	if !m.asleep {
 		l.reserve(m, now)
@@ -782,6 +790,9 @@ func (l *Ledger) reserve(m *Entry, now time.Time) {
 // says what m may take once it is stirred and lowers no charge: what was
 // asked back is free once a reading of m's group shows it gone.
 func (l *Ledger) Lend(m *Entry, bytes uint64) {
+	if !m.taken || bytes != m.lent {
+		m.epoch++
+	}
 	if !m.taken {
 		m.shown = 0
 	}
@@ -793,6 +804,10 @@ func (l *Ledger) Lend(m *Entry, bytes uint64) {
 // work it was given back for goes on from now, so it is quiet no sooner than
 // QuietAfter from here.
 func (l *Ledger) Restored(m *Entry, now time.Time) {
+	if m.taken {
+		m.epoch++
+		m.wake++
+	}
 	m.stirredAt, m.taken, m.wakes, m.lent = now, false, false, 0
 }
 
@@ -835,6 +850,7 @@ func (l *Ledger) Slept(m *Entry, bytes uint64, now time.Time) Events {
 	m.reading, m.lesser, m.readAt, m.last, m.measured, m.shown = 0, false, now, 0, 0, bytes
 	m.roomAt, m.asks, m.asked, m.askedAt = time.Time{}, 0, false, time.Time{}
 	m.asleep, m.taken, m.lent, m.refill = true, true, bytes, 0
+	m.slept++
 	return l.step(now, false)
 }
 
@@ -885,7 +901,25 @@ func (l *Ledger) Pressed(now time.Time) bool {
 // Spawned starts e's allowance's time.
 func (l *Ledger) Spawned(e *Entry, now time.Time) { e.spawnedAt = now }
 
-// Read stores e's reading, its bytes and cpu, its group's processor time
+// Sample records the VM's balloon state when a group read begins.
+type Sample struct{ epoch, wake, lent, slept uint64 }
+
+// Sample is taken under the ledger's lock before reading a VM's group.
+func (l *Ledger) Sample(e *Entry) Sample {
+	lent := e.lent
+	if e.wakes {
+		// A read begun during deflation can already include the memory.
+		lent = 0
+	}
+	return Sample{epoch: e.epoch, wake: e.wake, lent: lent, slept: e.slept}
+}
+
+// Read records a reading made under the ledger's lock.
+func (l *Ledger) Read(e *Entry, bytes uint64, lesser bool, cpu uint64, now time.Time) {
+	l.ReadSample(e, l.Sample(e), bytes, lesser, cpu, now)
+}
+
+// ReadSample stores e's reading, its bytes and cpu, its group's processor time
 // in microseconds since the group was made, and counts it: the time since
 // its last reading is measured where it is within ReadingGap, and a first
 // reading measures none. A VM's reading is its charge's, and its counter
@@ -900,9 +934,9 @@ func (l *Ledger) Spawned(e *Entry, now time.Time) { e.spawnedAt = now }
 // its sessions were not, which leaves them a reading's time to be read;
 // at the VM's Drop, the rest of its VMM's last. So a person's counters of
 // a VM together hold its VMM's processor time, none of it twice.
-func (l *Ledger) Read(e *Entry, bytes uint64, lesser bool, cpu uint64, now time.Time) {
-	if e.asleep || e.Machine != nil && e.Machine.asleep {
-		return // begun before it slept
+func (l *Ledger) ReadSample(e *Entry, sample Sample, bytes uint64, lesser bool, cpu uint64, now time.Time) {
+	if e.asleep || e.Machine != nil && e.Machine.asleep || sample.slept != e.slept {
+		return // begun before it slept, of a group that is gone
 	}
 	var gap time.Duration
 	if !e.readAt.IsZero() {
@@ -914,10 +948,23 @@ func (l *Ledger) Read(e *Entry, bytes uint64, lesser bool, cpu uint64, now time.
 		ran := sub(e.cpuSeen, e.cpuSessions+e.cpuOwn)
 		e.cpuOwn += ran
 		e.cpuSeen = max(e.cpuSeen, cpu)
-		e.reading, e.lesser, e.readAt = bytes, lesser, now
+		crossed := sample.epoch != e.epoch
+		e.reading, e.lesser, e.readAt = bytes, lesser || crossed, now
 		e.measured = max(e.measured, bytes)
-		if !lesser {
-			e.measured, e.shown = bytes, e.lent
+		switch {
+		case !lesser && crossed && sample.wake != e.wake:
+			// The sample omits memory the VM could have taken back since.
+			implied := bytes + sample.lent
+			e.measured = max(e.measured, implied)
+			if e.refilling(now) {
+				e.refillFloor = max(e.refillFloor, implied)
+			}
+		case !lesser && crossed:
+			// The earlier step can show memory gone, but the wake already
+			// accounts for what a whole reading previously showed.
+			e.measured = max(e.measured, sub(bytes+sample.lent, e.shown))
+		case !e.lesser:
+			e.measured, e.shown = bytes, sample.lent
 			for _, o := range l.admitted {
 				if o.Machine == e {
 					o.base = min(o.base, bytes)
@@ -932,7 +979,7 @@ func (l *Ledger) Read(e *Entry, bytes uint64, lesser bool, cpu uint64, now time.
 		if !e.ending {
 			// What is reserved of what it takes again lasts as long as that.
 			last := l.machineHolds(e, false, now)
-			if lesser {
+			if e.lesser {
 				last = max(last, e.last)
 			}
 			e.last = last
