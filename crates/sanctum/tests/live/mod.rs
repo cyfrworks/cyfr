@@ -230,7 +230,7 @@ async fn a_secret_is_kept_and_read_by_nobody_it_was_not_sealed_for() {
             athanor_id: format!("{}/{}", wide.home, wide.athanor),
             execution_id: format!("{}/{}", wide.home, RunId::mint(1, [1; 10])),
             attempt: "att_1".to_owned(),
-            fence: 2,
+            fence: OPENING.get(),
             generation: OPENING.get(),
             service: "wrk_1".to_owned(),
         },
