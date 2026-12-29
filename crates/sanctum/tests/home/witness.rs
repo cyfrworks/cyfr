@@ -84,9 +84,13 @@ async fn whatever_takes_authority_away_is_counted_though_no_operation_asked_for_
 #[tokio::test]
 async fn a_key_that_its_account_took_away_is_counted_though_nothing_ends_with_it() {
     let home = home();
-    let me = home.alice().await;
+    let (me, token) = home.signs_in(&alice()).await.unwrap();
     let person = me.person().unwrap();
-    home.clock.advance_ms(15 * 24 * 60 * MINUTE_MS);
+    home.sanctum
+        .people()
+        .sign_out(&token, ORIGIN)
+        .await
+        .unwrap();
     assert!(home.probe(&me, raw(json!({}))).await.is_err());
     testing::reading_arrives(&home.sanctum, person, &alice().log).await;
     let counted = home.counts().await;
