@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -26,6 +27,7 @@ import (
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/repotest"
 )
 
 // bootSentence is the sentence the access settings of the .env text env are
@@ -83,6 +85,19 @@ func TestUpSurfacesTheBootRefusal(t *testing.T) {
 	want := []string{"ENGINE lock up", "ENGINE resume", "ENGINE check-stack", "ENGINE start up", profiles + "up -d", profiles + "logs --no-color --no-log-prefix --tail 200"}
 	if log := s.log(); !slices.Equal(log, want) {
 		t.Errorf("cyfr up ran\n%s\nwant\n%s", strings.Join(log, "\n"), strings.Join(want, "\n"))
+	}
+
+	// What a home that is open says of its Locus is no refusal, whichever way
+	// it says so: Locus's own is what is told.
+	ofLocus := regexp.MustCompile(`eprintln!\(\s*"(cyfrd: [^"]*)"`).FindAllSubmatch(repotest.File(t, "crates/cyfrd/src/locus.rs"), -1)
+	if len(ofLocus) == 0 {
+		t.Fatal("crates/cyfrd/src/locus.rs says nothing of a home's Locus")
+	}
+	for _, line := range ofLocus {
+		s.answer("logs.out", "[Locus] FATAL: its own words\n"+string(line[1])+"\n")
+		if err := runUp(context.Background(), &bytes.Buffer{}, false); err == nil || !strings.HasSuffix(err.Error(), "\n  [Locus] FATAL: its own words") {
+			t.Errorf("beside %q cyfr up answered %v", line[1], err)
+		}
 	}
 
 	s.answer("logs.out", "starting\n")

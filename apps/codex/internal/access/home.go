@@ -796,6 +796,14 @@ func TellsUnread(text string) bool {
 	return unreadIn.MatchString(text) || strings.Contains(text, DatabaseUnread)
 }
 
+// ofItsLocus begins what cyfrd says of its Locus while it is open, which it is
+// whether or not it has one (crates/cyfrd/src/locus.rs).
+var ofItsLocus = regexp.MustCompile(`^` + CyfrService + `: (the home is on its Locus$|no Locus is reached: |its Locus )`)
+
+// SaysOfItsLocus is whether a line of cyfrd's log tells of its Locus, and so is
+// never why it ended.
+func SaysOfItsLocus(line string) bool { return ofItsLocus.MatchString(line) }
+
 // lastFault is what the container name of cyfrd ended with in its run from began
 // to ended, as its log has it, without the program's name; "" where the log says
 // nothing of that run. A run that Docker has begun since is another.
@@ -806,7 +814,8 @@ func (e *Engine) lastFault(ctx context.Context, name, began, ended string) strin
 	}
 	said := ""
 	for line := range strings.Lines(string(res.Stdout) + "\n" + string(res.Stderr)) {
-		if why, ok := strings.CutPrefix(strings.TrimSpace(line), CyfrService+": "); ok {
+		line = strings.TrimSpace(line)
+		if why, ok := strings.CutPrefix(line, CyfrService+": "); ok && !SaysOfItsLocus(line) {
 			said = why
 		}
 	}

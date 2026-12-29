@@ -1320,7 +1320,7 @@ func bootFatal(ctx context.Context, e stackEngine, head access.Head) string {
 	}
 	fatal := ""
 	for _, line := range strings.Split(string(res.Stdout)+"\n"+string(res.Stderr), "\n") {
-		if loc := bootFatalMarker.FindStringIndex(line); loc != nil {
+		if loc := bootFatalMarker.FindStringIndex(line); loc != nil && !access.SaysOfItsLocus(strings.TrimSpace(line)) {
 			fatal = strings.TrimSpace(line[loc[0]:])
 		}
 	}
