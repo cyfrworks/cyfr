@@ -3,16 +3,36 @@
 
 // The kernel's own page: what lets something act for its person, and only
 // the kernel may change. Which devices sign in as them, what they answered
-// for good, what a restore suspended, and who is invited. It is opened
-// from the kernel's bar, or as the application asks, which learns no more
-// of it than how it ended.
+// for good, which chats reach their Aqua and what each may allow, what a
+// restore suspended, and who is invited. It is opened from the kernel's
+// bar, or as the application asks, which learns no more of it than how it
+// ended.
 
 import type { Confirmations } from "./confirm.ts";
 import { button, el } from "./dom.ts";
-import type { Filled, Forms } from "./forms.ts";
+import { CHATS, type Filled, type Forms } from "./forms.ts";
 import { isObject } from "./wire/port.ts";
 
 type Act = [label: string, op: string, args: Record<string, unknown>];
+
+/** How a chat that does not reach its Aqua stands, by why it is suspended. */
+const SUSPENDED: Record<string, string> = {
+  unpaired: "waits for its code",
+  paused: "paused",
+  restore: "suspended by a restore",
+  person_denied: "suspended while you were kept out",
+  athanor_archived: "suspended while its athanor was archived",
+};
+
+/** What stops a chat, or has it reach its Aqua again. */
+function turns(channel: unknown, state: unknown, reason: unknown): Act[] {
+  if (state === "active") return [["Pause", "channel.update", { channel, paused: true }]];
+  // Only its code has a chat act that never sent it.
+  if (reason === "unpaired") return [];
+  // What a restore suspended is given back under a signature.
+  if (reason === "restore") return [["Use again", "system.reenable", { item: channel }]];
+  return [["Go on", "channel.update", { channel, paused: false }]];
+}
 
 const part = (title: string, rows: HTMLElement[], none = ""): HTMLElement[] => [el("h3", {}, title), ...(rows.length > 0 ? rows : [el("p", {}, none)])];
 
@@ -56,15 +76,18 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     const broaden: Act[] = verdict === "allow" && String(caller).startsWith("r:") ? [["Allow for any reagent", "system.broaden", { answer }]] : [];
     return row(caller, `${verdict === "allow" ? "always allowed" : "always denied"}: ${about}`, ["Forget", "system.forget", { answer }], ...broaden);
   });
-  const suspended = [
-    ...(entries ?? []).filter(({ state }) => state === "suspended").map(({ entry, name }) => row(name, "a credential", ["Use again", "system.reenable", { item: entry }])),
-    ...(chats ?? []).filter(({ state, reason }) => state === "suspended" && reason === "restore").map(({ channel, label, platform }) => row(label ?? platform, "a chat", ["Use again", "system.reenable", { item: channel }])),
-  ];
+  const reaching = (chats ?? []).filter(({ state }) => state !== "revoked").map(({ channel, platform, label, chat, state, reason, allow_once }) => {
+    const once: Act = allow_once === true ? ["Stop allowing from it", "channel.update", { channel, allow_once: false }] : ["Let it allow once", "channel.update", { channel, allow_once: true }];
+    const stands = state === "active" ? "active" : (SUSPENDED[String(reason)] ?? "suspended");
+    return row(label ?? CHATS[String(platform)]?.[0] ?? "Another chat app", [chat, stands, allow_once === true && "may allow something once"].filter(Boolean).join(", "), once, ...turns(channel, state, reason));
+  });
+  const suspended = (entries ?? []).filter(({ state }) => state === "suspended").map(({ entry, name }) => row(name, "suspended", ["Use again", "system.reenable", { item: entry }]));
   const isAdministrator = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) && me.ok.athanor.administrator === true;
   const filled = forms.ask("Security", "What may act for you here. Only this page of your CYFR can change it.", [
     ...part("Devices", devices, "None waits."),
     ...part("Answered for good", answered, "Nothing: you are asked each time."),
-    ...part("Credentials and chats a restore suspended", suspended, "None."),
+    ...part("Chats", reaching, "None reaches your Aqua."),
+    ...part("Credentials a restore suspended", suspended, "None."),
     ...(isAdministrator ? part("People", [gives("Invite someone", () => forms.invite())]) : []),
   ], undefined, called);
   // What could not be read is said, and never shown as nothing.

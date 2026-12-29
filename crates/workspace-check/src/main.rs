@@ -36,11 +36,11 @@ usage: workspace-check <check>
   deps
       fail if the workspace is not built as it has to be: a crate depends on
       what it may not, does not forbid unsafe code or lets a release have its
-      test doubles; a file does what only others may; a program or a crate's
-      tests are more than they may be; something is of the hosting
-      application; the native client's own workspace reaches the home's by
-      another way than its one, or is held to less; a home's image or stack is not two users'; a document
-      links to nothing
+      test doubles; a file does what only others may; a crate's tests are
+      more than they may be; something is of the hosting application; the
+      native client's own workspace reaches the home's by another way than
+      its one, or is held to less; a home's image or stack is not two
+      users'; a document links to nothing
   lane <change> [--contracts-gen <path>]
       print `fast` or `fortress`, the lane a change runs in, and on stderr
       why; fail if a generated file is not what the catalog says

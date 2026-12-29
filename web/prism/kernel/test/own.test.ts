@@ -21,10 +21,14 @@ const HELD: Record<string, Json> = {
   "channel.list": {
     channels: {
       channels: [
-        { channel: "std_1", platform: "telegram", state: "suspended", reason: "restore" },
-        { channel: "std_2", platform: "external", label: "Matrix", state: "suspended", reason: "restore" },
-        { channel: "std_3", platform: "slack", state: "suspended", reason: "paused" },
-        { channel: "std_4", platform: "discord", state: "active" },
+        { channel: "std_1", platform: "telegram", state: "suspended", reason: "restore", allow_once: false, chat: "4729" },
+        { channel: "std_2", platform: "external", label: "Matrix", state: "suspended", reason: "restore", allow_once: true },
+        { channel: "std_3", platform: "slack", state: "suspended", reason: "paused", allow_once: true },
+        { channel: "std_4", platform: "discord", state: "active", allow_once: false, chat: "<i>general" },
+        { channel: "std_5", platform: "whatsapp", state: "suspended", reason: "unpaired", allow_once: false },
+        { channel: "std_6", platform: "external", state: "suspended", reason: "person_denied", allow_once: false },
+        { channel: "std_7", platform: "telegram", label: "Old bot", state: "suspended", reason: "athanor_archived", allow_once: false },
+        { channel: "std_8", platform: "telegram", label: "Ended", state: "revoked", allow_once: true },
       ],
       more: false,
     },
@@ -92,9 +96,14 @@ test("the page says who acts for its person and how each stands, every page of i
       ["Old laptop removed", ["Let back in"]],
       ["r:local.http always allowed: https://wttr.in", ["Forget", "Allow for any reagent"]],
       ["Your Aqua always denied: OpenAI", ["Forget"]],
-      ["OpenAI a credential", ["Use again"]],
-      ["telegram a chat", ["Use again"]],
-      ["Matrix a chat", ["Use again"]],
+      ["Telegram 4729, suspended by a restore", ["Let it allow once", "Use again"]],
+      ["Matrix suspended by a restore, may allow something once", ["Stop allowing from it", "Use again"]],
+      ["Slack paused, may allow something once", ["Stop allowing from it", "Go on"]],
+      ["Discord <i>general, active", ["Let it allow once", "Pause"]],
+      ["WhatsApp waits for its code", ["Let it allow once"]],
+      ["Another chat app suspended while you were kept out", ["Let it allow once", "Go on"]],
+      ["Old bot suspended while its athanor was archived", ["Let it allow once", "Go on"]],
+      ["OpenAI suspended", ["Use again"]],
     ],
   );
   button("Close").click();
@@ -109,7 +118,17 @@ test("each thing is done by the one operation it says, on that thing", async () 
     ["r:local.http", "Forget", ["system.forget", { answer: "a1" }]],
     ["r:local.http", "Allow for any reagent", ["system.broaden", { answer: "a1" }]],
     ["OpenAI", "Use again", ["system.reenable", { item: "ent_1" }]],
+    ["Telegram", "Use again", ["system.reenable", { item: "std_1" }]],
+    ["Telegram", "Let it allow once", ["channel.update", { channel: "std_1", allow_once: true }]],
     ["Matrix", "Use again", ["system.reenable", { item: "std_2" }]],
+    ["Matrix", "Stop allowing from it", ["channel.update", { channel: "std_2", allow_once: false }]],
+    ["Slack", "Go on", ["channel.update", { channel: "std_3", paused: false }]],
+    ["Slack", "Stop allowing from it", ["channel.update", { channel: "std_3", allow_once: false }]],
+    ["Discord", "Pause", ["channel.update", { channel: "std_4", paused: true }]],
+    ["Discord", "Let it allow once", ["channel.update", { channel: "std_4", allow_once: true }]],
+    ["WhatsApp", "Let it allow once", ["channel.update", { channel: "std_5", allow_once: true }]],
+    ["Another chat app", "Go on", ["channel.update", { channel: "std_6", paused: false }]],
+    ["Old bot", "Go on", ["channel.update", { channel: "std_7", paused: false }]],
   ];
   for (const [row, label, asked] of cases) assert.deepEqual(await (await shown()).press(row, label), [asked], label);
 });
@@ -132,6 +151,31 @@ test("what was done is said, what was refused says why, and what waits for a sig
   const signs = await shown({ "pairing.readmit": { refusal: { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: CARD } } });
   await signs.press("Old laptop", "Let back in");
   assert.deepEqual([signs.status(), signs.page.open], ["", true]);
+});
+
+test("a chat that ended is not there, one that waits for its code is not had to go on, and with no chat the page says so", async () => {
+  const { rows } = await shown();
+  const of = (name: string) => rows().find((row) => row.textContent.startsWith(name))?.querySelectorAll("button").map((made) => made.textContent);
+  assert.deepEqual([of("Ended"), of("WhatsApp")], [undefined, ["Let it allow once"]]);
+  const none = await shown({ "channel.list": { ok: { channels: { channels: [{ channel: "std_8", platform: "telegram", state: "revoked", allow_once: false }], more: false } } } });
+  assert.ok(none.page.querySelectorAll("p").some((made) => made.textContent === "None reaches your Aqua."));
+});
+
+test("a chat's change is said when it is done, says why when it is refused, and is left to its card when it waits for a signature", async () => {
+  const done = await shown();
+  await done.press("Discord", "Pause");
+  assert.equal(done.rows().find((row) => row.textContent.startsWith("Discord"))?.textContent, "Discord: done.");
+  const refusal = { class: "conflict", reason: "chat_ended", message: "That chat has ended.", stage: "handler" };
+  const refused = await shown({ "channel.update": { refusal } });
+  await refused.press("Slack", "Stop allowing from it");
+  const slack = refused.rows().find((row) => row.textContent.startsWith("Slack"));
+  assert.deepEqual([refused.status(), slack?.querySelectorAll("button").map((made) => [made.textContent, made.disabled])], ["That chat has ended.", [["Stop allowing from it", false], ["Go on", false]]]);
+  const card = { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: CARD };
+  for (const [row, label, op] of [["Discord", "Let it allow once", "channel.update"], ["Telegram", "Use again", "system.reenable"]] as const) {
+    const signs = await shown({ [op]: { refusal: card } });
+    await signs.press(row, label);
+    assert.deepEqual([signs.status(), signs.page.open, signs.rows().some((made) => made.textContent.endsWith(": done."))], ["", true, false], label);
+  }
 });
 
 test("what could not be read is said, and is not shown as nothing", async () => {

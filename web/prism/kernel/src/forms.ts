@@ -16,7 +16,7 @@ import { isObject } from "./wire/port.ts";
 import { refused } from "./wire/rejection.ts";
 
 /** The chat apps a bot may be in, and what else some need to pair with one: the credential's name in `channel.pair`, its person's word for it, and its kind. */
-const CHATS: Record<string, [name: string, beside?: [arg: string, label: string, kind: Credential["kind"]]]> = {
+export const CHATS: Record<string, [name: string, beside?: [arg: string, label: string, kind: Credential["kind"]]]> = {
   telegram: ["Telegram"],
   slack: ["Slack", ["opened_with", "Connects with", "chat"]],
   discord: ["Discord"],
