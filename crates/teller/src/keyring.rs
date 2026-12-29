@@ -20,9 +20,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use zeroize::Zeroizing;
 
+use crate::disclose::written;
 use crate::folder::Folder;
 
-const FILE: &str = "keyring.json";
+pub(crate) const FILE: &str = "keyring.json";
 
 /// The label a new home's master key has.
 const FIRST_LABEL: &str = "k1";
@@ -35,9 +36,6 @@ const PREVIOUS_LASTS: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The bytes of a public key's digest its name is made of.
 const KID_BYTES: usize = 9;
-
-/// More than the file's text takes, so that writing it moves no buffer.
-const FILE_ROOM: usize = 4096;
 
 pub(crate) type IntakePrivate = <DhP256HkdfSha256 as Kem>::PrivateKey;
 
@@ -52,7 +50,8 @@ pub(crate) struct Keyring {
     previous: Option<Intake>,
 }
 
-/// The key pair new secrets are sealed to.
+/// A key pair others seal to: new secrets, or a teller's files on their way
+/// here.
 pub(crate) struct Intake {
     pub(crate) kid: String,
     pub(crate) private: IntakePrivate,
@@ -98,40 +97,61 @@ pub(crate) fn now() -> u64 {
     now.unwrap_or_default().as_secs()
 }
 
+/// The 32 bytes a key's `text` spells. Whatever was read of it is zeroed, also
+/// where the text is no key's.
+fn bytes(text: &str) -> Option<Zeroizing<[u8; 32]>> {
+    // What 48 characters come to, for a decoder that asks for whole blocks.
+    let mut read = Zeroizing::new([0; 36]);
+    let length = b64::decode_url_slice(text, read.as_mut_slice())?;
+    let mut key = Zeroizing::new([0; 32]);
+    (length == key.len()).then(|| key.copy_from_slice(&read[..length]))?;
+    Some(key)
+}
+
 fn key(text: &str) -> Option<mac::Key> {
-    let bytes = Zeroizing::new(b64::decode_url(text)?);
-    <[u8; 32]>::try_from(bytes.as_slice()).ok().map(Secret::new)
+    bytes(text).map(|key| Secret::new(*key))
+}
+
+/// What `text` says, a file that holds keys. None has an escape: serde would
+/// spell that out in memory that nothing zeroes, and borrow no key from it.
+pub(crate) fn borrowed<'a, T: Deserialize<'a>>(text: &'a [u8]) -> Option<T> {
+    let is_plain = !text.contains(&b'\\');
+    is_plain.then(|| serde_json::from_slice(text).ok())?
 }
 
 impl Intake {
-    fn drawn() -> Self {
+    pub(crate) fn drawn() -> Self {
         let (private, _) = DhP256HkdfSha256::derive_keypair(random::<32>().as_slice());
         Self::new(private)
     }
 
     /// The one pair `stored` has, if it is under its own name.
-    fn read(stored: &BTreeMap<&str, &str>) -> Option<Self> {
+    pub(crate) fn read(stored: &BTreeMap<&str, &str>) -> Option<Self> {
         let mut pairs = stored.iter();
         let (Some((kid, private)), None) = (pairs.next(), pairs.next()) else {
             return None;
         };
-        let private = Zeroizing::new(b64::decode_url(private)?);
-        let intake = Self::new(IntakePrivate::from_bytes(&private).ok()?);
+        let private = bytes(private)?;
+        let intake = Self::new(IntakePrivate::from_bytes(private.as_slice()).ok()?);
         (intake.kid == *kid).then_some(intake)
     }
 
-    fn write(&self) -> Zeroizing<String> {
+    pub(crate) fn write(&self) -> Zeroizing<String> {
         let mut private = Zeroizing::new([0; 32]);
         self.private.write_exact(private.as_mut_slice());
         Zeroizing::new(b64::encode_url(private.as_slice()))
     }
 
     fn new(private: IntakePrivate) -> Self {
-        let digest = Sha256::digest(Self::point(&private));
         Self {
-            kid: b64::encode_url(&digest[..KID_BYTES]),
+            kid: Self::name(&Self::point(&private)),
             private,
         }
+    }
+
+    /// What the key with this public half is called.
+    pub(crate) fn name(point: &[u8]) -> String {
+        b64::encode_url(&Sha256::digest(point)[..KID_BYTES])
     }
 
     /// The public half: the uncompressed point.
@@ -176,8 +196,9 @@ impl Keyring {
         }
     }
 
-    fn read(text: &[u8]) -> Option<Self> {
-        let stored: Stored<'_> = serde_json::from_slice(text).ok()?;
+    /// The keyring a file's `text` holds.
+    pub(crate) fn read(text: &[u8]) -> Option<Self> {
+        let stored: Stored<'_> = borrowed(text)?;
         let mut keys = BTreeMap::new();
         for (label, text) in stored.keys {
             keys.insert(label.to_owned(), key(text)?);
@@ -219,9 +240,7 @@ impl Keyring {
                 .as_ref()
                 .map(|(kid, private)| BTreeMap::from([(*kid, private.as_str())])),
         };
-        let mut out = Zeroizing::new(Vec::with_capacity(FILE_ROOM));
-        serde_json::to_writer(&mut *out, &stored).expect("a keyring is written to memory");
-        out
+        written(&stored, usize::MAX).expect("a keyring is written to memory")
     }
 
     /// The master key new envelopes are wrapped under, and its label.
@@ -324,6 +343,11 @@ mod tests {
         assert_eq!(Keyring::load(&folder, false).err(), Some(NoKeyring::Lost));
         let whole = Keyring::new().write();
         let whole = std::str::from_utf8(&whole).unwrap();
+        let of = |name: &str| whole.split_once(name).unwrap().1.split('"').next().unwrap();
+        let escaped = |text: &str| {
+            let first = format!("\"\\u{:04x}", text.as_bytes()[0]);
+            whole.replacen(&format!("\"{text}"), &(first + &text[1..]), 1)
+        };
         for broken in [
             "",
             "{}",
@@ -332,6 +356,9 @@ mod tests {
             &whole.replacen("\"intake\":{", "\"intake\":{\"x\":\"AA\",", 1),
             &whole.replacen("\"primary\"", "\"x\":1,\"primary\"", 1),
             &whole.replacen("\"since\"", "\"previous\":{},\"since\"", 1),
+            // The same keyring, a key or a name of it spelt with an escape.
+            &escaped(of("\"k1\":\"")),
+            &escaped("primary"),
         ] {
             folder.replace(FILE, broken.as_bytes(), 0o400).unwrap();
             assert_eq!(
@@ -340,6 +367,43 @@ mod tests {
             );
         }
     }
+
+    /// A key is 32 bytes and spelt one way, whichever it is of.
+    #[test]
+    fn a_text_that_is_no_key_s_is_read_as_none() {
+        let intake = Intake::drawn();
+        let written = intake.write();
+        let private = |text: &str| {
+            let pair = BTreeMap::from([(intake.kid.as_str(), text)]);
+            Intake::read(&pair).map(|read| read.public())
+        };
+        assert_eq!(private(&written), Some(intake.public()));
+        let master = b64::encode_url(&[7; 32]);
+        assert_eq!(key(&master).unwrap().expose_secret(), &[7; 32]);
+
+        for whole in [written.as_str(), &master] {
+            // Of the last of 43 characters two bits are of no byte.
+            let (most, last) = whole.split_at(42);
+            let next = char::from(last.as_bytes()[0] + 1);
+            for text in [
+                String::new(),
+                format!("{most}!"),
+                format!("{most}{next}"),
+                format!("{whole}="),
+                format!("{whole}A"),
+                most.to_owned(),
+                b64::encode_url(&[7; 31]),
+                b64::encode_url(&[7; 33]),
+                b64::encode_url(&[7; 36]),
+                b64::encode_url(&[7; 37]),
+                b64::encode_url(&[7; 4096]),
+            ] {
+                assert!(key(&text).is_none(), "{text}");
+                assert!(private(&text).is_none(), "{text}");
+            }
+        }
+    }
+
     #[test]
     fn an_intake_key_is_replaced_after_30_days_and_opens_for_a_day_more() {
         const DAY: u64 = 24 * 60 * 60;
