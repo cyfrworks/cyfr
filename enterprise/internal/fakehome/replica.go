@@ -13,6 +13,9 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homesock"
@@ -88,13 +91,23 @@ func (h *home) claims() (*claimed, string, error) {
 		if c.claim, err = replica.ReadClaim(text); err != nil {
 			return nil, "unrestorable", err
 		}
-		if c.version = version; c.claim.Owner != h.told.Replica.Node || c.claim.OfferedTo != "" || c.claim.Retired {
+		own, right := h.told.Replica.Node, c.claim.Owner
+		if c.claim.OfferedTo != "" {
+			right = c.claim.OfferedTo
+		}
+		if c.version = version; right != own || c.claim.Retired {
 			return nil, "claim_lost", errors.New("the home is another node's")
 		}
+		if c.claim.Owner != own && c.claim.Base == nil {
+			return nil, "unrestorable", errors.New("there is no whole copy of it")
+		}
 	}
+	// One more than the file's last too, as cyfrd has it.
+	last, _ := os.ReadFile(filepath.Join(h.told.Folder, "generation"))
+	had, _ := strconv.ParseInt(string(last), 10, 64)
 	err = c.writes(func(claim *replica.Claim) {
-		claim.Owner, claim.Standby, claim.Open = h.told.Replica.Node, h.told.Replica.Standby, true
-		claim.Generation++
+		claim.Owner, claim.Standby, claim.Open, claim.OfferedTo = h.told.Replica.Node, h.told.Replica.Standby, true, ""
+		claim.Generation = max(claim.Generation, had) + 1
 	})
 	if err != nil {
 		return nil, "claim_unknown", err

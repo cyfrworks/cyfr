@@ -12,7 +12,9 @@
 # It proves that the operator who makes a home is given the link that sets it
 # up, and that the home opens when it is asked for, drains and closes, opens
 # again after it was killed, ends by itself when its daemon does, and is
-# reported with its own words when it refuses. With --bench it says what
+# reported with its own words when it refuses. A home that is kept in object
+# storage is had back from there, and goes to another node and back with its
+# keyring. With --bench it says what
 # twenty homes take to wake and have of memory, on a volume of the container
 # engine's disk.
 #

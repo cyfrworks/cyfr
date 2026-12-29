@@ -133,7 +133,7 @@ Three-browser ring isolation runs via `scripts/rings.sh`; the native client proo
 | `WKWebView`, iOS simulator; Android emulator *(Not built yet)* | XCUITest; UI Automator | After merge |
 | iOS and Android hardware (biometrics, key-store level, real context loss, memory pressure, process death) *(Not built yet)* | By hand, recorded | Before a release (§8.1) |
 
-Replication is proven in the fortress lane: Arca's own replication and crash suites ([arca.md](modules/arca.md) §6), and `enterprise/` against an S3 stand-in that enforces conditional writes, with the real `cyfrd` in `enterprise/test/boot.sh`. Transfer, standby-hub, and rollback-witness proofs join the fortress lane alongside those capabilities *(Not built yet)*.
+Replication is proven in the fortress lane: Arca's own replication and crash suites ([arca.md](modules/arca.md) §6), and `enterprise/` against an S3 stand-in that enforces conditional writes, with the real `cyfrd` in `enterprise/test/boot.sh`. A home's transfer is proven there too: between two nodes, each stopped and killed at every step, and with the real `cyfrd` and `cyfr-teller`. Standby-hub and rollback-witness proofs join the fortress lane alongside those capabilities *(Not built yet)*.
 
 ### 4.7 Preparing a home, and proving the shipped one
 

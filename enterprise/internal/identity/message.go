@@ -99,3 +99,14 @@ func Verify(text []byte, to string, known func(from string) (ed25519.PublicKey, 
 	}
 	return s.Message, nil
 }
+
+// Addressed is the node that a text says it is to, by nobody's word but its own,
+// or nothing: it is for saying that a message came which is not to be heeded, and
+// for nothing else.
+func Addressed(text []byte) string {
+	var s signed
+	if json.Unmarshal(text, &s) != nil {
+		return ""
+	}
+	return s.Message.To
+}

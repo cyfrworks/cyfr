@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: FSL-1.1-Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package homes
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/cyfrworks/cyfr/enterprise/internal/store"
+)
+
+// goes is a test of a node with one home that is kept in object storage, which
+// has all of it as stored says.
+func goes(t *testing.T, state store.State, stored func() (Stored, error), test func(bench), starts ...func(*fake)) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		b := with(t, []store.Home{{ID: "one", Host: host, State: state, Replicated: true}}, starts...)
+		b.machine.stored = stored
+		test(b)
+		if err := b.node.Stop(t.Context()); err != nil {
+			t.Error(err)
+		}
+		if len(b.node.places) != 0 {
+			t.Error("a home that is closed has a place")
+		}
+	})
+}
+
+func settled() (Stored, error) { return Stored{Claimed: true, Copied: true, Settled: true}, nil }
+
+// It is written down as moving once it has closed, and nobody opens it from then
+// on: not a request, not a wake that is due, not its operator and not a restart.
+func TestAHomeThatIsHandedOverOpensForNobody(t *testing.T) {
+	goes(t, store.Closed, settled, func(b bench) {
+		b.enter().Leave()
+		b.take()
+		if err := b.node.HandOver(b.Context(), "one", false, func() error { return b.rows.write("row moving, and its transfer") }); err != nil {
+			t.Error(err)
+		}
+		b.is(store.Moving)
+		b.did("row draining", "terminate", "row closed 7, not due", "row moving, and its transfer")
+		if after := b.refused(); after != later {
+			t.Errorf("a request is to come again after %s", after)
+		}
+		for what, err := range map[string]error{
+			"open": b.node.Open(b.Context(), "one"), "remove": b.node.Remove(b.Context(), "one"), "replicate": b.node.Replicate(b.Context(), "one"),
+		} {
+			if err == nil || !strings.Contains(err.Error(), errMoving.Error()) {
+				t.Errorf("%s: %v", what, err)
+			}
+		}
+		if _, err := b.node.SetupLink(b.Context(), "one"); !errors.Is(err, errMoving) {
+			t.Errorf("a link: %v", err)
+		}
+		if held, err := b.node.Bar(b.Context()); err != nil || len(held) != 0 {
+			t.Errorf("%v is barred, %v", held, err)
+		}
+		time.Sleep(24 * time.Hour)
+		b.is(store.Moving)
+		b.did()
+		if err := b.node.Reclaim(b.Context(), "one", func() error { return b.rows.write("row closed, and its transfer") }); err != nil {
+			t.Error(err)
+		}
+		b.enter().Leave()
+		b.did("row closed, and its transfer", "row waking", "start replicated", "row open act")
+	}, lives)
+}
+
+// What cannot be written down has not happened.
+func TestAHomeIsWhereItWasWhereAStepIsNotWritten(t *testing.T) {
+	broken := errors.New("the disk is full")
+	goes(t, store.Closed, settled, func(b bench) {
+		if err := b.node.HandOver(b.Context(), "one", false, func() error { return broken }); !errors.Is(err, broken) {
+			t.Errorf("it is handed over: %v", err)
+		}
+		b.is(store.Closed)
+		b.enter().Leave()
+	}, lives)
+	goes(t, store.Moving, settled, func(b bench) {
+		if err := b.node.Reclaim(b.Context(), "one", func() error { return broken }); !errors.Is(err, broken) {
+			t.Errorf("it is reclaimed: %v", err)
+		}
+		b.is(store.Moving)
+	}, lives)
+}
+
+// The storage lacks something: the home is opened for that and closed again, and
+// is not handed over where it is lacking still.
+func TestAHomeIsOpenedToSendWhatIsMissing(t *testing.T) {
+	asked := 0
+	goes(t, store.Closed, func() (Stored, error) {
+		asked++
+		return Stored{Claimed: true, Copied: true, Settled: asked > 2}, nil
+	}, func(b bench) {
+		if err := b.node.HandOver(b.Context(), "one", false, func() error { return b.rows.write("moving") }); err != nil {
+			t.Error(err)
+		}
+		b.did("row waking", "start replicated", "row open act", "row draining", "terminate", "row closed 7, not due", "moving")
+	}, lives)
+	goes(t, store.Closed, func() (Stored, error) { return Stored{Claimed: true, Copied: true}, nil }, func(b bench) {
+		if err := b.node.HandOver(b.Context(), "one", false, func() error { return b.rows.write("moving") }); err == nil || !strings.Contains(err.Error(), "does not close with all of it") {
+			t.Errorf("it is handed over: %v", err)
+		}
+		b.is(store.Closed)
+	}, lives)
+	// One that does not open says why, and stays.
+	goes(t, store.Closed, func() (Stored, error) { return Stored{Claimed: true}, nil }, func(b bench) {
+		if err := b.node.HandOver(b.Context(), "one", false, func() error { return b.rows.write("moving") }); err == nil || !strings.Contains(err.Error(), "ended with 78") {
+			t.Errorf("it is handed over: %v", err)
+		}
+		b.is(store.Closed)
+	}, ends(78))
+}
+
+// A restore was declared of the home since the storage had all of it: the home
+// opens once to run that, whatever the storage says, and goes as it is then.
+func TestARestoreThatIsDeclaredGoesWithTheHome(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed, Replicated: true, Declared: true}}, lives)
+		b.machine.stored = settled
+		if err := b.node.HandOver(t.Context(), "one", false, func() error { return b.rows.write("moving") }); err != nil {
+			t.Error(err)
+		}
+		b.did("row waking", "start replicated", "row open act", "row draining", "terminate", "row closed 7, not due", "moving")
+		if err := b.node.Stop(t.Context()); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// A home that comes to this node is moving until it is open here, however often
+// it ends before, and is its operator's to see to by no end of those.
+func TestAHomeThatArrivesIsMovingUntilItIsOpen(t *testing.T) {
+	goes(t, store.Moving, settled, func(b bench) {
+		for _, says := range []string{"ended with 78", "ended with 75", "ended with 76"} {
+			if err := b.node.Arrive(b.Context(), "one"); err == nil || !strings.Contains(err.Error(), says) {
+				t.Errorf("it is open: %v", err)
+			}
+			b.is(store.Moving)
+			b.did("start replicated", "row moving 0")
+			b.refused()
+		}
+		// It is not begun again before it may be, which is longer each time.
+		began := time.Now()
+		if err := b.node.Arrive(b.Context(), "one"); err != nil {
+			t.Error(err)
+		}
+		if waited := time.Since(began); waited != 4*time.Second {
+			t.Errorf("it is begun again after %s", waited)
+		}
+		b.is(store.Open)
+		b.did("start replicated", "row open act")
+		b.enter().Leave()
+		// Open or closed since, there is nothing left to do.
+		for range 2 {
+			if err := b.node.Arrive(b.Context(), "one"); err != nil {
+				t.Error(err)
+			}
+			b.did()
+			if err := b.node.Close(b.Context(), "one"); err != nil {
+				t.Error(err)
+			}
+			b.take()
+		}
+		b.is(store.Closed)
+	}, ends(78), ends(75), ends(76), lives)
+}
+
+// The node stops while a home arrives: the home is moving for the next one.
+func TestAHomeThatArrivesAsTheNodeStopsIsMovingStill(t *testing.T) {
+	goes(t, store.Moving, settled, func(b bench) {
+		arrived := make(chan error)
+		go func() { arrived <- b.node.Arrive(b.Context(), "one") }()
+		synctest.Wait()
+		b.did("start replicated")
+		if err := b.node.Stop(b.Context()); err != nil {
+			t.Error(err)
+		}
+		if err := <-arrived; err == nil {
+			t.Error("it is open")
+		}
+		b.is(store.Moving)
+		b.did("terminate", "row moving 0")
+	}, silent)
+}
+
+// What is taken away here of a home that is another node's, or that does not
+// come, is what is here: what the storage has of it stays.
+func TestAHomeIsWithdrawnFromThisMachineAlone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Moving, Replicated: true}}, lives)
+		storage := false
+		b.machine.unmakesOf = func(home store.Home) { storage = storage || home.Replicated }
+		b.machine.unmakes = func(context.Context) error {
+			if b.home.now() != store.Removed {
+				t.Error("it is taken away before that is written down")
+			}
+			return nil
+		}
+		b.rows.breaks("row gone")
+		if err := b.node.Withdraw(t.Context(), "one"); err == nil {
+			t.Error("its row is there and it is gone")
+		}
+		b.rows.breaks()
+		for range 2 {
+			if err := b.node.Withdraw(t.Context(), "one"); err != nil {
+				t.Error(err)
+			}
+		}
+		b.did("row removed", "unmake", "row gone", "unmake", "row gone")
+		if storage {
+			t.Error("what the storage has of it is taken away")
+		}
+		if _, err := b.node.Enter(t.Context(), host); !errors.Is(err, ErrUnknown) {
+			t.Errorf("its name leads somewhere: %v", err)
+		}
+	})
+	goes(t, store.Closed, settled, func(b bench) {
+		if err := b.node.Withdraw(b.Context(), "one"); err == nil {
+			t.Error("a home that goes nowhere is withdrawn")
+		}
+		b.is(store.Closed)
+		b.did()
+	}, lives)
+}
+
+// The last look at what the home's programs keep is of a home that is closed for
+// good, and after it nothing but that the home is moving is written.
+func TestWhatProgramsKeepIsLookedAtOnceNothingKeepsMore(t *testing.T) {
+	goes(t, store.Closed, settled, func(b bench) {
+		b.enter().Leave()
+		b.take()
+		late := true
+		b.machine.keeps = func(closed bool) (bool, error) {
+			b.deeds.did("look, closed %v", closed)
+			return closed && late, nil // What a keeper has as it ends is there then.
+		}
+		if _, err := b.node.Leaves(b.Context(), "one", false); err != nil {
+			t.Error(err)
+		}
+		if err := b.node.HandOver(b.Context(), "one", false, func() error { return b.rows.write("moving") }); !errors.Is(err, ErrPrograms) {
+			t.Errorf("it goes: %v", err)
+		}
+		b.is(store.Closed)
+		b.did("look, closed false", "row draining", "terminate", "row closed 7, not due", "look, closed true")
+		late = false
+		if err := b.node.HandOver(b.Context(), "one", false, func() error { return b.rows.write("moving") }); err != nil {
+			t.Error(err)
+		}
+		b.did("look, closed true", "moving")
+	}, lives)
+}

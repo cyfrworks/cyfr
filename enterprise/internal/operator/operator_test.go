@@ -23,7 +23,10 @@ import (
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
+	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
+	"github.com/cyfrworks/cyfr/enterprise/internal/transfer"
 )
 
 const (
@@ -133,6 +136,65 @@ func (n *node) Parts(context.Context) ([]homes.Part, error) {
 		{ID: one, Host: "home.example", Home: "/srv/homes/one/home", Teller: "/srv/homes/one/teller", Kept: "/srv/volumes/one"},
 		{ID: two, Host: "refuses.example", Home: "/srv/homes/two/home", Teller: "/srv/homes/two/teller"},
 	}, nil
+}
+
+// The fixture's own nodes and transfers.
+const (
+	otherNode   = "0123456789abcdef0123456789abcdef"
+	unknownNode = "ffffffffffffffffffffffffffffffff"
+	otherKey    = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+	underWay    = "11111111111111111111111111111111"
+	handedOver  = "22222222222222222222222222222222"
+)
+
+func (n *node) Identity() (Identity, error) { return Identity{otherNode, otherKey}, nil }
+
+func (n *node) Nodes() ([]store.Node, error) {
+	key, err := identity.ReadPublic(otherKey)
+	return []store.Node{
+		{ID: otherNode, Public: key, State: store.NodeOffline},
+		{ID: unknownNode, Public: key, State: store.NodeReady, At: since.UnixMilli()},
+	}, err
+}
+
+func (n *node) Trust(id, _ string) error {
+	if id == unknownNode {
+		return errors.New("the key is not that of the node")
+	}
+	return n.do("trust", id)
+}
+
+func (n *node) Untrust(id string) error {
+	if id == unknownNode {
+		return store.ErrMoves
+	}
+	return n.do("untrust", id)
+}
+
+func (n *node) Transfer(_ context.Context, id, to string, without bool) (string, error) {
+	switch {
+	case to == unknownNode:
+		return "", fmt.Errorf("the node %s: %w", to, store.ErrUntrusted)
+	case !without:
+		return "", homes.ErrPrograms
+	}
+	return underWay, n.do("transfer "+to, id)
+}
+
+func (n *node) Transfers() ([]transfer.Listed, error) {
+	row := func(id, home, host string, state store.TransferState, why string) transfer.Listed {
+		return transfer.Listed{Transfer: store.Transfer{ID: id, Home: home, Host: host, From: otherNode, To: unknownNode, State: state, Started: since.UnixMilli()}, Why: why}
+	}
+	return []transfer.Listed{
+		row(underWay, one, "home.example", store.TransferPreparing, "the object storage does not answer"), row(handedOver, two, "refuses.example", store.TransferHandedOff, ""),
+	}, nil
+}
+
+func (n *node) Abandon(_ context.Context, id string) error {
+	if id == handedOver {
+		return replica.ErrHanded
+	}
+	return n.do("abandon", id)
 }
 
 // pinned is a case of testdata/commands.json: what is typed after
@@ -327,6 +389,8 @@ func TestWhatIsNoCommandIsRefused(t *testing.T) {
 		{Do: "node stop", JSON: true}, {Do: "home open", Homes: []string{one}, JSON: true}, {Do: "home create", Host: "home.example", JSON: true},
 		// A home is deleted by nobody who does not say that it is meant, and by its own name alone.
 		{Do: "home remove", Homes: []string{one}}, {Do: "home remove", Homes: []string{one}, Confirm: "refuses.example"},
+		{Do: "home open", Homes: []string{one}, Node: otherNode}, {Do: "home close", Homes: []string{one}, Without: true}, {Do: "home transfer", Homes: []string{one}, Transfer: underWay},
+		{Do: "home transfer", Homes: []string{one}}, {Do: "node trust", Node: otherNode}, {Do: "node trust", Node: otherNode, Key: "../" + otherKey}, {Do: "transfer abandon", Transfer: "../../claim"}, {Do: "transfer abandon", Transfer: unknownNode},
 		{Do: "home open", Homes: []string{one}, Yes: true}, {Do: "home close", Homes: []string{one}, Confirm: "home.example"},
 		{Do: "home create", Host: "home"}, {Do: "home open", Homes: []string{"aaaaaaaaaaaaaaaa"}}, {Do: "home open", Homes: []string{"nobody.example"}},
 	} {
@@ -541,7 +605,8 @@ func TestWhatIsDoneIsWrittenDownByTheHomesIDs(t *testing.T) {
 	did := make(chan string, 8)
 	for typed, want := range map[string]string{
 		"home open home.example": "open " + one, "home close home.example": "close " + one, "home setup-link home.example": "setup-link " + one,
-		"home remove home.example --yes": "remove " + one, "node bar home.example " + one: "bar " + one + " " + one, "node unbar home.example": "unbar " + one,
+		"home remove home.example --yes": "remove " + one, "node bar home.example " + one: "bar " + one + " " + one,
+		"home transfer --without-programs home.example --to " + otherNode: "transfer " + otherNode + " " + one, "node unbar home.example": "unbar " + one,
 	} {
 		c, _, err := Read(strings.Fields(typed))
 		if err != nil {
@@ -582,6 +647,7 @@ func TestWhatIsDoneIsWrittenDownByTheHomesIDs(t *testing.T) {
 		}
 	}
 	for command, changes := range map[string]bool{"home create": true, "home setup-link": true, "home open": true, "home close": true, "home remove": true,
+		"home transfer": true, "node trust": true, "node untrust": true, "transfer abandon": true, "transfer list": false, "node identity": false, "node list": false,
 		"node bar": true, "node unbar": true, "home list": false, "node status": false, "node parts": false, "node stop": false} {
 		if (Command{Do: command}).Changes() != changes {
 			t.Errorf("`%s` changes something: %v", command, !changes)
@@ -663,6 +729,9 @@ func TestAMistakeIsToldInTwoLines(t *testing.T) {
 	for _, args := range [][]string{
 		nil, {"home"}, {"nodes"}, {"home", "rename"}, {"home", "open"}, {"home", "open", "a b"}, {"home", "create", "--address", "home.example"},
 		{"home", "list", "-all"}, {"node", "parts", "--json=maybe"}, {"home", "list", "--root"}, {"help", "home", "rename"}, {"node", "bar", "--yes"},
+		{"home", "transfer", one}, {"home", "transfer", "--to", otherNode}, {"home", "transfer", one, "--to", "node-2"}, {"home", "transfer", one, "--to", otherNode, "--yes"}, {"home", "open", one, "--without-programs"},
+		{"node", "trust", otherNode}, {"node", "trust", otherNode, otherKey, otherKey}, {"node", "trust", otherKey, otherNode}, {"node", "trust", otherNode, strings.ToUpper(otherKey)}, {"node", "untrust"},
+		{"transfer"}, {"transfer", "abandon"}, {"transfer", "abandon", one}, {"transfer", "list", one},
 	} {
 		_, _, err := Read(args)
 		answer := Misuse(err)
