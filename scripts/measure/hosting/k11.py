@@ -90,8 +90,6 @@ class Locus(stack.Stack):
         until("started", runs)
         until("answers", lambda: run("docker", "exec", self.container, "locus-health", check=False).returncode == 0)
         self.guard = container(stack.GUARD)
-        # The runtime says how many runners it has to its home alone.
-        self.wait_listener()
         until("warm", self.is_warm)
         until("healthy", lambda: inspect(self.container)["State"]["Health"]["Status"] == "healthy")
         making.join()
@@ -112,11 +110,9 @@ class Locus(stack.Stack):
         super().down()
 
     def is_warm(self):
-        """Every runner of the floor is counted, and runs its program: one is
-        counted from its spawn."""
-        counts = self.runners()
-        if not counts or counts["fresh"] < FLOOR_RUNNERS:
-            return False
+        """Every runner of the floor runs its program, as the machine has it: the
+        runtime tells its home alone how many it has, and to be that home takes
+        time of its own."""
         return sum(process["cmd"] == RUNNER for process in self.host_processes()) >= FLOOR_RUNNERS
 
 
