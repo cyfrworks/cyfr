@@ -117,27 +117,42 @@ var settings = slices.Concat(headKeys(), []string{
 })
 
 // checkSettings refuses a CYFR_* setting no part of the stack reads
-// (settings), and a keyring in .env, whatever it holds.
-func checkSettings(values map[string]string) error {
+// (settings), except a setting the update removes. A keyring is always refused.
+func checkSettings(values map[string]string, retired []string) error {
 	if _, set := values[KeyringVar]; set {
 		return fmt.Errorf("%s is set in .env, and a keyring is never kept there: CYFR's is in data/teller, which its teller alone reads. Nothing started. Take the line out of .env; a CYFR of a release that kept its keyring there is not carried over to this one", KeyringVar)
-	}
-	var unknown []string
-	for name := range values {
-		if strings.HasPrefix(name, "CYFR_") && !slices.Contains(settings, name) {
-			unknown = append(unknown, name)
-		}
 	}
 	for _, name := range []string{HTTPPortVar, HTTPSPortVar} {
 		if value := strings.TrimSpace(values[name]); value != "" && portOf(value) == "" {
 			return fmt.Errorf("%s in .env is no port: it is a number from 1 to 65535, with an address of this machine and a colon before it where a domain is served on that address alone. Nothing started", name)
 		}
 	}
+	return unknownSettings(values, retired)
+}
+
+func unknownSettings(values map[string]string, retired []string) error {
+	var unknown []string
+	for name := range values {
+		if strings.HasPrefix(name, "CYFR_") && !slices.Contains(settings, name) && !slices.Contains(retired, name) {
+			unknown = append(unknown, name)
+		}
+	}
 	if len(unknown) == 0 {
 		return nil
 	}
 	slices.Sort(unknown)
-	return fmt.Errorf("nothing of CYFR reads %s, which .env sets. Nothing started. Take the line out, or correct the name (.env.example has every one)", strings.Join(unknown, ", "))
+	return &UnknownSettingsError{names: unknown}
+}
+
+// UnknownSettingsError names settings absent from this release. An update
+// checks the two releases' scaffolds before accepting a retirement.
+type UnknownSettingsError struct{ names []string }
+
+// Names lists the settings this release does not read.
+func (e *UnknownSettingsError) Names() []string { return slices.Clone(e.names) }
+
+func (e *UnknownSettingsError) Error() string {
+	return fmt.Sprintf("nothing of CYFR reads %s, which .env sets. Nothing started. If this home is on an older release than this cyfr, run 'cyfr update' before removing any settings. For a misspelled or unused setting, correct the name or take the line out", strings.Join(e.names, ", "))
 }
 
 // privateAddress is the address the server has on this computer, at port. The

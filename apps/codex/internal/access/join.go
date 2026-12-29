@@ -187,7 +187,7 @@ func (e *Engine) doJoin(ctx context.Context, r JoinRequest) (Receipt, error) {
 	if !hostnameGrammar.MatchString(hostname) {
 		return refuse(invalid(hostname, "tailnet_name", hostnameRule))
 	}
-	st, err := e.readState()
+	st, err := e.readChangeState()
 	if err != nil {
 		return refuse(err)
 	}

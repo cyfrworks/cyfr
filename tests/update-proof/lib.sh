@@ -259,14 +259,29 @@ print("\n".join(sorted({b + " " + a for b, a in zip(before, after) if b != a})))
 }
 
 # Every setting of the file `$2`, a .env as its person left it, stands in the
-# file `$1`, its last assignment as Compose reads it, but those named after.
+# file `$1`, its last assignment as Compose reads it, except for settings
+# the update report (`$3`) says it removes and the names given after it.
 settings_stand() {
   python3 -I - "$@" <<'PY'
 import re, sys
 def read(path):
     return dict(line.rstrip("\n").split("=", 1) for line in open(path) if re.match(r"[A-Za-z_][A-Za-z0-9_]*=", line))
-now, left, but = read(sys.argv[1]), read(sys.argv[2]), sys.argv[3:]
-other = sorted(name for name in left if name not in but and now.get(name) != left[name])
+now, left, but = read(sys.argv[1]), read(sys.argv[2]), set(sys.argv[4:])
+key = r"[A-Za-z_][A-Za-z0-9_]*"
+removal = re.compile(
+    r"Removed from \.env the settings release [0-9][A-Za-z0-9.+-]* shipped and release "
+    + r"[0-9][A-Za-z0-9.+-]* no longer reads: (" + key + r"(?:, " + key + r")*)\."
+)
+with open(sys.argv[3]) as report:
+    retired = {
+        name for line in report if (match := removal.fullmatch(line.rstrip("\n")))
+        for name in match[1].split(", ")
+    }
+def stands(name, value):
+    if name not in now:
+        return name in retired
+    return name in but or now[name] == value
+other = sorted(name for name, value in left.items() if not stands(name, value))
 if other:
     print(f".env no longer has what its person left in {', '.join(other)}")
     sys.exit(1)

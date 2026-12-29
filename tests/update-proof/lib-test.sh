@@ -267,12 +267,24 @@ red "nothing read before the update is red" "nothing was read" as_before '{}' '{
 # 13. .env, as its person left it.
 printf '# mine\nCYFR_PORT=20001\nCYFR_LINK=\nCYFR_INSTANCE_ID=aaaabbbbccccdddd\n' >"$S/env"
 printf '# theirs\nCYFR_LINK=\nCYFR_PORT=20001\nCYFR_NEW=1\nCYFR_INSTANCE_ID=aaaabbbbccccdddd\n' >"$S/env-now"
-passes ".env with each of their settings passes" settings_stand "$S/env-now" "$S/env"
+report="$S/env-report"
+: >"$report"
+passes ".env with each of their settings passes" settings_stand "$S/env-now" "$S/env" "$report"
 sed 's/20001/4000/' "$S/env-now" >"$S/env-other"
-red "a setting that was put back is red" "CYFR_PORT" settings_stand "$S/env-other" "$S/env"
-passes "but one that the report had them change" settings_stand "$S/env-other" "$S/env" CYFR_PORT
+red "a setting that was put back is red" "CYFR_PORT" settings_stand "$S/env-other" "$S/env" "$report"
+passes "but one that the report had them change" settings_stand "$S/env-other" "$S/env" "$report" CYFR_PORT
 grep -v CYFR_LINK "$S/env-now" >"$S/env-less"
-red "a setting that is gone is red" "CYFR_LINK" settings_stand "$S/env-less" "$S/env"
+red "a setting that is gone is red" "CYFR_LINK" settings_stand "$S/env-less" "$S/env" "$report"
+red "permission to edit a setting does not excuse its removal" "CYFR_LINK" settings_stand "$S/env-less" "$S/env" "$report" CYFR_LINK
+removed="Removed from .env the settings release 0.8.0 shipped and release 0.9.0-alpha.1 no longer reads"
+printf '%s: CYFR_LINK, CYFR_PORT.\n' "$removed" >"$report"
+grep -Ev '^CYFR_(LINK|PORT)=' "$S/env-now" >"$S/env-retired"
+passes "a report accounts for each retired setting" settings_stand "$S/env-retired" "$S/env" "$report"
+red "a report of removal does not permit changing a retained setting" "CYFR_PORT" settings_stand "$S/env-other" "$S/env" "$report"
+printf '%s: CYFR_LINK_KEY, CYFR_PORT.\n' "$removed" >"$report"
+red "only exact reported names excuse missing settings" "CYFR_LINK" settings_stand "$S/env-retired" "$S/env" "$report"
+printf '%s: CYFR_LINK, CYFR_PORT. extra words\n' "$removed" >"$report"
+red "a lookalike line does not excuse missing settings" "CYFR_LINK" settings_stand "$S/env-retired" "$S/env" "$report"
 
 # 14. The snapshot.
 echo 'services: {}' >"$S/compose"

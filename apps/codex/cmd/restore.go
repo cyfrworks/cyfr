@@ -22,6 +22,7 @@ import (
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/apparmor"
 	"github.com/cyfr/codex/internal/link"
+	"github.com/cyfr/codex/internal/release"
 	"github.com/cyfr/codex/internal/scaffold"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -126,7 +127,7 @@ func readSnapshot(dir string) (*snapshotFiles, error) {
 	var env badEnv
 	switch {
 	case errors.As(err, &env):
-		return nil, snapshotEnvRefused(dir, env.error)
+		return nil, snapshotEnvRefused(dir, m.Version, env.error)
 	case err != nil:
 		return nil, refuse("%v", err)
 	}
@@ -139,7 +140,7 @@ type badEnv struct{ error }
 
 // checkSnapshot is readSnapshot of the parts in dir as the record m names
 // them, whether or not it is written there yet.
-func checkSnapshot(dir string, m snapshotManifest) (*snapshotFiles, error) {
+func checkSnapshot(dir string, m snapshotManifest, retired ...string) (*snapshotFiles, error) {
 	s := &snapshotFiles{dir: dir, manifest: m, parts: map[string]bool{}}
 	switch {
 	case !m.Complete:
@@ -167,7 +168,11 @@ func checkSnapshot(dir string, m snapshotManifest) (*snapshotFiles, error) {
 	}
 	// Which parts it is to hold is its .env's to say, which is refused here
 	// as below where it does not read.
-	values, err := access.ReadEnvValues(s.path(".env"))
+	env, err := os.ReadFile(s.path(".env"))
+	if err != nil {
+		return nil, badEnv{err}
+	}
+	values, err := access.EnvValues(env)
 	if err != nil {
 		return nil, badEnv{err}
 	}
@@ -219,9 +224,9 @@ func checkSnapshot(dir string, m snapshotManifest) (*snapshotFiles, error) {
 	}
 	// The snapshot's .env becomes the project's, so it is refused before
 	// anything stops as the engine refuses a home's .env before anything
-	// starts: a COMPOSE_* setting in any form, then a head that does not
-	// boot.
-	if err := access.CheckEnvFile(s.path(".env")); err != nil {
+	// starts. While taking an update's snapshot, verified retirements are
+	// still valid for the old release's CLI.
+	if err := access.CheckUpdateEnv(env, retired); err != nil {
 		return nil, badEnv{err}
 	}
 	return s, nil
@@ -229,12 +234,26 @@ func checkSnapshot(dir string, m snapshotManifest) (*snapshotFiles, error) {
 
 // snapshotEnvRefused is the refusal of the snapshot at dir whose .env the
 // engine refuses (err).
-func snapshotEnvRefused(dir string, err error) error {
+func snapshotEnvRefused(dir, version string, err error) error {
+	var unknown *access.UnknownSettingsError
+	if errors.As(err, &unknown) && release.IsVersion(version) {
+		return fmt.Errorf("%s cannot be restored with this release of cyfr because its .env sets %s. Nothing was changed.\n  %s", dir, strings.Join(unknown.Names(), ", "), restoreWithRelease(dir, version))
+	}
 	var r *access.Refusal
 	if !errors.As(err, &r) {
 		return fmt.Errorf("%s cannot be restored: its .env does not read (%v); nothing was changed", dir, err)
 	}
 	return fmt.Errorf("%s cannot be restored, and nothing was changed: its .env would become this CYFR's, and %w", dir, refusalError{r})
+}
+
+// restoreWithRelease gives the same recovery instructions at update and restore.
+func restoreWithRelease(dir, version string) string {
+	install := putBack(version)
+	from := ""
+	if strings.HasPrefix(install, "cyfr update ") {
+		from = " For that command, set CYFR_FOLDER to an empty folder so it only changes the CLI. Select your home folder again before restoring."
+	}
+	return fmt.Sprintf("Use release %s of cyfr to read the snapshot's .env. Install it with %s.%s Then run:\n  %s", version, install, from, restoreCommand(dir))
 }
 
 // checkScaffoldPart checks snapshot.json's scaffold list against the
@@ -417,7 +436,7 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 	if err := refuseUnfinished(receipts); err != nil {
 		return err
 	}
-	head, err := e.Head()
+	head, err := e.HeadForRestore()
 	if err != nil {
 		return engineFailure(err)
 	}
@@ -461,7 +480,7 @@ func confirmRestore(ctx context.Context, snap *snapshotFiles, out io.Writer) err
 		return engineFailure(err)
 	}
 	unlock()
-	if _, err := e.Head(); err != nil {
+	if _, err := e.HeadForRestore(); err != nil {
 		return engineFailure(err)
 	}
 	if _, err := e.Runs(ctx); err != nil {

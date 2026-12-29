@@ -315,7 +315,7 @@ func TestANodeSaysHowItStandsAndWhatCameForNoHome(t *testing.T) {
 	}
 	eventually(t, "the account directory is asked", func() bool { return stands(t, root).Directory.Answers != nil })
 	is := stands(t, root)
-	if !is.Serving || is.Homes["open"] != 1 || is.Homes["closed"] != 1 || len(is.Homes) != 7 || is.Reported != 0 || is.Unknown != 3 ||
+	if !is.Serving || is.Homes["open"] != 1 || is.Homes["closed"] != 1 || len(is.Homes) != 8 || is.Reported != 0 || is.Unknown != 3 ||
 		is.Directory.URL != accounts.URL || !*is.Directory.Answers || is.Directory.Why != "" || asked.Load() != 1 {
 		t.Errorf("it stands as %+v, having asked %d times", is, asked.Load())
 	}

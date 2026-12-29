@@ -1124,7 +1124,7 @@ func TestAHomeIsGivenNoMoreConnectionsThanItTakes(t *testing.T) {
 }
 
 func TestAHomeThatIsHeldIsNotOpened(t *testing.T) {
-	for _, state := range []store.State{store.Barred, store.Moving} {
+	for _, state := range []store.State{store.Barred, store.Moving, store.Standby} {
 		synctest.Test(t, func(t *testing.T) {
 			b := with(t, []store.Home{{ID: "one", Host: host, State: state}}, lives)
 			if after := b.refused(); after <= 0 {
