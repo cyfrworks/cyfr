@@ -10,7 +10,6 @@ package witness
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"io"
 	"log/slog"
@@ -116,16 +115,8 @@ func (w *Witness) Answer(home, socket string, user, group int) (io.Closer, error
 func (a *answers) answer(ctx context.Context, conn net.Conn) {
 	within := time.Now().Add(answersWithin)
 	_ = conn.SetReadDeadline(within)
-	var length [prefix]byte
-	if _, err := io.ReadFull(conn, length[:]); err != nil {
-		return
-	}
-	long := binary.BigEndian.Uint32(length[:])
-	if long > mostText {
-		return
-	}
-	text := make([]byte, long)
-	if _, err := io.ReadFull(conn, text); err != nil {
+	text, err := homesock.ReadText(conn, mostText)
+	if err != nil {
 		return
 	}
 	question, err := reads(text)
@@ -163,7 +154,7 @@ func (a *answers) keeps(ctx context.Context, told *store.Mark) []byte {
 		}
 		is, err = a.Keep(a.home, *told)
 	}
-	if err == nil && (is.Generation > mostNumber || is.AuthorityRev > mostNumber) {
+	if err == nil && (is.Generation > homesock.Greatest || is.AuthorityRev > homesock.Greatest) {
 		err = errors.New("it is more than anybody spells")
 	}
 	a.mu.Lock()
