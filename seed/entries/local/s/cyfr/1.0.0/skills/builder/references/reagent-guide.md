@@ -146,10 +146,12 @@ A crate may have dependencies of its own. The build fetches them from crates.io.
 
 ### An HTTP call with a key
 
+This is `src/weather.rs`, the module above. What `generate!` made is at the crate's root, so a module names it from there.
+
 ```rust
-use cyfr::host::http::{self, Method, Request};
-use cyfr::host::types::Error;
-use exports::api::{Failure, Report};
+use crate::cyfr::host::http::{self, Method, Request};
+use crate::cyfr::host::types::Error;
+use crate::exports::api::{Failure, Report};
 use wit_bindgen::StreamResult;
 
 pub async fn forecast(city: &str, days: u32) -> Result<Report, Failure> {
@@ -201,7 +203,7 @@ fn failure_of(error: Error) -> Failure {
 Every import is async, so a reagent can wait for several calls together with `futures::join!`, `join_all` or `select`. This runs two other reagents side by side:
 
 ```rust
-use cyfr::host::invoke::{self, Child};
+use crate::cyfr::host::invoke::{self, Child};
 use futures::future::join_all;
 use serde_json::json;
 

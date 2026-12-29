@@ -107,6 +107,8 @@ tracked() {
 
 scrolls() {
   local version name kept skill skills read=0 bad=0
+  # A folder whose name begins with a dot ships as any other.
+  shopt -s dotglob
   for version in seed/entries/*/s/*/*/; do
     version=${version%/} read=1
     name=${version%/*} kept=${version#seed/entries/}

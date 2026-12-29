@@ -124,6 +124,9 @@ git -C "$sound" add -A
 seed 0 'scrolls: ok' true
 seed 1 "$scroll/skills/two/SKILL.md is no tracked file" deeper "$scroll/skills/two/SKILL.md"
 seed 1 'these are tracked and not there' rm "$scroll/skills/two/more.md"
+# hidden: a folder of skills/ is held to it whatever it is called.
+hidden() { mkdir "$scroll/skills/.other" && echo Other. >"$scroll/skills/.other/README.md" && git add -A; }
+seed 1 "$scroll/skills/.other/SKILL.md is no tracked file" hidden
 # One with no skills/ has its own at the top.
 alone() { mv "$scroll/skills/one/SKILL.md" "$scroll/SKILL.md" && rm -r "$scroll/skills" && git add -A; }
 seed 0 'scrolls: ok' alone
