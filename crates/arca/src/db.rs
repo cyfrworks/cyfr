@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use rusqlite::config::DbConfig;
 use rusqlite::functions::FunctionFlags;
-use rusqlite::hooks::Authorization;
+use rusqlite::hooks::{Authorization, Wal};
 use rusqlite::wal::CheckpointMode;
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension as _, Statement, ffi};
 
@@ -59,6 +59,8 @@ struct Wires {
     since: Instant,
     /// In microseconds after `since`, when what runs is stopped.
     deadline: AtomicU64,
+    /// How many frames the journal had after the last commit.
+    frames: AtomicU64,
 }
 
 const NO_DEADLINE: u64 = u64::MAX;
@@ -151,6 +153,7 @@ impl Db {
             scope: Mutex::default(),
             since: Instant::now(),
             deadline: AtomicU64::new(NO_DEADLINE),
+            frames: AtomicU64::new(0),
         });
         let on = wires.clone();
         let pure = FunctionFlags::SQLITE_UTF8
@@ -160,6 +163,12 @@ impl Db {
         let on = wires.clone();
         let late = move || on.micros() >= on.deadline.load(Ordering::Relaxed);
         conn.progress_handler(STEPS, Some(late))?;
+        let on = wires.clone();
+        conn.wal_hook(Some(move |_: &mut Wal, frames| {
+            let frames = u64::try_from(frames).unwrap_or_default();
+            on.frames.store(frames, Ordering::Relaxed);
+            Ok(())
+        }))?;
         let (on, known) = (wires.clone(), names.clone());
         conn.authorizer(Some(move |asked: rusqlite::hooks::AuthContext<'_>| {
             if known.allows(&lock(&on.mode), &asked) {
@@ -224,6 +233,25 @@ impl Db {
         });
         self.conn.busy_timeout(PATIENCE)?;
         folded.map(drop)
+    }
+
+    /// How many frames of the journal are committed, by SQLite's own word as
+    /// this connection last committed, with all that were there before. It says
+    /// so still once they are folded, until the next commit.
+    pub(crate) fn committed(&self) -> u64 {
+        self.wires.frames.load(Ordering::Relaxed)
+    }
+
+    /// How many rows this connection ever changed.
+    pub(crate) fn changed(&self) -> u64 {
+        self.conn.total_changes()
+    }
+
+    /// Whether the last connection to close folds the journal into the file,
+    /// as SQLite has it unless it is told not to.
+    pub(crate) fn folds_as_it_closes(&self, folds: bool) -> rusqlite::Result<()> {
+        let config = DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE;
+        self.conn.set_db_config(config, !folds).map(drop)
     }
 
     /// Whether a transaction is open. SQLite ends one by itself when a

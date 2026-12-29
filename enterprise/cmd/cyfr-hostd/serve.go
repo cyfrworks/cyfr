@@ -19,8 +19,10 @@ import (
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/cgroup"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
+	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/locus"
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/route"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
@@ -90,6 +92,9 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 		return nil, err
 	}
 	o.host.Islands = h.loci
+	if err := o.stores(ctx, alone, says); err != nil {
+		return nil, err
+	}
 	h.made = &route.ACME{Folder: filepath.Join(o.root, "certs"), Directory: o.acme, Email: o.email, Names: h, Log: says}
 	if err := o.finds(alone); err != nil {
 		return nil, err
@@ -110,6 +115,37 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 		}
 	}
 	return h, nil
+}
+
+// stores has the homes be kept in the object storage that is named, if one is.
+// One that does not hold a write to what is to be so for it is refused, before
+// any home is served that is in it. One that does not answer now may later, and
+// the homes that are in none are served meanwhile.
+func (o *options) stores(ctx context.Context, alone bool, says *slog.Logger) error {
+	if o.bucket.Bucket == "" {
+		return nil
+	}
+	key, err := replica.ReadKey(o.credentials)
+	if err != nil {
+		return fmt.Errorf("--replica-credentials: %w", err)
+	}
+	own, err := identity.Load(o.root)
+	if err != nil {
+		return err
+	}
+	bucket := o.bucket
+	bucket.Key, bucket.Client, bucket.Now = key, replica.NewClient(), time.Now
+	group := &replica.Group{Storage: &bucket, Node: own.ID(), Prefix: o.prefix, Log: says}
+	o.host.Group, o.host.Node = group, own.ID()
+	if alone {
+		return nil // It is asked where a home is in it, and by no other command.
+	}
+	if err := group.Ready(ctx); errors.Is(err, replica.ErrUnheld) {
+		return err
+	} else if err != nil {
+		says.Error("the object storage is not to be used yet, and no home opens that is kept there", "bucket", bucket.Bucket, "why", err.Error())
+	}
+	return nil
 }
 
 // finds has the homes' processes be in groups: of a node that serves in its

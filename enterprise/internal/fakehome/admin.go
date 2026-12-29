@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 )
 
 // admin does one thing that a home's operator asks of it while nobody has it
@@ -66,6 +68,21 @@ func (h *home) admin() (why string, err error) {
 	declared := filepath.Join(h.told.Folder, declaredFile)
 	if _, err := os.Stat(declared); err == nil && os.Args[2] == "setup-link" {
 		return "denied", errors.New("a restore of this home is declared, and takes away what is made before the home has opened once")
+	}
+	// What is made in a home that is kept in object storage as well is of a home
+	// that is claimed, once its teller has said whether it is old. A restore is
+	// declared of its files as they are here.
+	if h.told.Replica != nil && os.Args[2] != "restore-declare" {
+		if _, err := asks(h.told.Teller, tellerWithin); err != nil {
+			return "teller_absent", err
+		}
+		claim, why, err := h.claims()
+		if err != nil {
+			return why, err
+		}
+		if err := claim.writes(func(claim *replica.Claim) { claim.Open = false }); err != nil {
+			return "unshipped", err
+		}
 	}
 	made, err := counts(filepath.Join(h.told.Folder, os.Args[2]))
 	if err != nil {

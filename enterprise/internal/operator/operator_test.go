@@ -99,8 +99,9 @@ func (n *node) Close(ctx context.Context, id string) error {
 	}
 	return n.do("close", id)
 }
-func (n *node) Remove(_ context.Context, id string) error { return n.do("remove", id) }
-func (n *node) Stop(context.Context) error                { return n.do("stop", "") }
+func (n *node) Replicate(_ context.Context, id string) error { return n.do("replicate", id) }
+func (n *node) Remove(_ context.Context, id string) error    { return n.do("remove", id) }
+func (n *node) Stop(context.Context) error                   { return n.do("stop", "") }
 
 func (n *node) List() ([]homes.Listed, error) {
 	due := int64(1798761600000)

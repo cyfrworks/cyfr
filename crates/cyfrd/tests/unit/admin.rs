@@ -153,18 +153,16 @@ async fn a_home_is_given_a_token_before_it_is_set_up_and_after() {
 
     // One that a declared restore would take away is not made.
     let folder = place.0.join("restored");
-    let aside = || arca::testkit::opening_aside(&folder, domains, &clock).unwrap();
-    aside().lease.release().await.unwrap();
+    let aside = || arca::testkit::opening_aside(&folder, domains, &clock);
+    aside().unwrap().lease.release().await.unwrap();
     arca::testkit::declare_restore_in(&folder, domains, &clock).unwrap();
-    let Err(Stop::Refused(why)) = setup_token(aside()).await else {
+    let Stop::Refused(why) = aside().map(drop).unwrap_err().into() else {
         panic!("the restore would take it away")
     };
     assert!(
         why.starts_with("a restore of this home is declared"),
         "{why}"
     );
-    // The home was let go of all the same.
-    drop(aside());
 }
 
 #[test]

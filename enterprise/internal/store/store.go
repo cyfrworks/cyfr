@@ -374,10 +374,10 @@ func (s *Store) Settle(id string, island int64) error {
 	return s.change(id, "island = ?", island)
 }
 
-// Replicate writes down that a home is kept in the group's object storage as
-// well from now on.
-func (s *Store) Replicate(id string) error {
-	return s.change(id, "replicated = 1")
+// Replicate writes down whether a home is kept in the group's object storage
+// as well from now on.
+func (s *Store) Replicate(id string, is bool) error {
+	return s.change(id, "replicated = ?", is)
 }
 
 // Declared writes down that the restore of a home that was barred is

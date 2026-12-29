@@ -112,10 +112,29 @@ for its name opens it again, and so does work of its own that is due: ` + "`home
 shows when.`,
 	},
 	{
+		name: "home replicate", typed: "home replicate HOME", least: 1, most: 1, changes: true,
+		does: "keep the home in object storage as well, from now on",
+		more: `Keeps the home in the object storage that serve --replica-bucket names, as
+well as on this machine, and answers once a whole copy of it is there. From
+then on what the home commits is sent there within a second or so, and the
+home is claimed there: only the node that the claim names opens it.
+
+A home that cannot reach the storage for 15 seconds stops, and opens again once
+it can: another node might have it by then. A node that takes a home over has
+all but what was committed in those last seconds.
+
+Whoever can read the bucket reads all of the home but the secrets in its
+vault, which its teller alone opens. What is erased from the home is gone from
+the bucket within eight days or so.
+
+The home is closed for this once, and goes on while it is copied. Interrupted,
+the copy goes on by itself. It takes a cyfr-hostd that serves the homes.`,
+	},
+	{
 		name: "home remove", typed: "home remove HOME [--yes]", least: 1, most: 1, sure: true, changes: true,
 		does: "delete the home and all it has",
-		more: `Deletes the home with all it has: its folders, what its programs kept, its
-users and its certificate. Nothing but a snapshot brings it back. A home that
+		more: `Deletes the home with all it has: its folders, what its programs kept, what
+object storage has of it, its users and its certificate. Nothing but a snapshot brings it back. A home that
 is open is closed for it first.
 
 At a terminal it asks for the home's hostname before anything is deleted.
