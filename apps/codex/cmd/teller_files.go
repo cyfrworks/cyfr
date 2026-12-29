@@ -21,7 +21,8 @@ import (
 
 // The teller's files without which nothing its home keeps is read again, as
 // crates/teller writes them (keyring.rs, floor.rs): the home's keys, and which
-// home it serves with the last opening of it.
+// home it serves with the last opening of it and how often authority was taken
+// away in it.
 const (
 	keyringFile = "keyring.json"
 	floorFile   = "floor"
@@ -120,11 +121,16 @@ func isIntake(text json.RawMessage) bool {
 var homeIDPattern = regexp.MustCompile(`^[a-z2-7]{16}$`)
 
 // checkFloor refuses a text that is no floor, and the floor of another home
-// than home.
+// than home. How often authority was taken away is left out while it never was.
 func checkFloor(text []byte, home string) error {
 	served, ok := members(text)
-	if !ok || !only(served, "home", "generation") {
+	if !ok || !only(served, "home", "generation", "authority_rev") {
 		return errNoFloor
+	}
+	if reduced, there := served["authority_rev"]; there {
+		if _, err := strconv.ParseUint(string(reduced), 10, 64); err != nil {
+			return errNoFloor
+		}
 	}
 	id, ok := said(served["home"])
 	generation, err := strconv.ParseUint(string(served["generation"]), 10, 64)

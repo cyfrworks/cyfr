@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use arca::testkit::{Fault, Point, Storage, is_shipped};
 use arca::{BlobRef, FileStanding, HolderId, LeaseLost, OpenError, Replica};
+use prima::Mark;
 use prima::digest::Digest;
 use prima::json::{self, Value as Json};
 
@@ -1062,14 +1063,14 @@ async fn a_home_that_lost_its_file_before_a_copy_is_not_made_anew() {
     killed(opening).await;
     assert!(record(&storage).get("at").is_none() && record(&storage).get("fresh").is_none());
     let version = storage.version("claim");
-    for floor in [None, Some(served)] {
+    for floor in [None, Some(Mark::of(served))] {
         let refused = claimed(&Folder::new(), floor);
         assert_eq!(refused.err(), Some(OpenError::Unrestorable), "{floor:?}");
     }
     assert_eq!(storage.version("claim"), version);
     // With its file it goes on.
     storage.fails(|_| Fault::None);
-    let next = claimed(&folder, Some(served)).unwrap();
+    let next = claimed(&folder, Some(Mark::of(served))).unwrap();
     assert_eq!(there(&next.store).await, [1]);
     drop(next);
 
@@ -1085,9 +1086,12 @@ async fn a_home_that_lost_its_file_before_a_copy_is_not_made_anew() {
     // Somebody served it since by its teller's word: then it was not nothing.
     let gone = OpenError::RolledBack {
         row: None,
-        floor: served,
+        floor: Mark::of(served),
     };
-    assert_eq!(claimed(&Folder::new(), Some(served)).err(), Some(gone));
+    assert_eq!(
+        claimed(&Folder::new(), Some(Mark::of(served))).err(),
+        Some(gone)
+    );
     let next = claimed(&Folder::new(), None).unwrap();
     assert_eq!(next.standing, FileStanding::Fresh);
 }
@@ -1112,7 +1116,7 @@ async fn neither_the_storage_nor_the_file_may_be_older_than_what_was_served() {
     let second = opened(&folder, &clock, &replica).unwrap();
     adds(&second.store, 2).await.unwrap();
     let served = second.store.generation();
-    let floor = Some(served);
+    let floor = Some(Mark::of(served));
     killed(second).await;
     let (file, claim) = (Was::of(&folder), storage.get("claim").unwrap());
     storage.fails(|_| Fault::None);
@@ -1122,8 +1126,8 @@ async fn neither_the_storage_nor_the_file_may_be_older_than_what_was_served() {
     storage.put("claim", &old_claim);
     let rolled_back = |row: u64| {
         Some(OpenError::RolledBack {
-            row: prima::Generation::new(row),
-            floor: served,
+            row: prima::Generation::new(row).map(Mark::of),
+            floor: Mark::of(served),
         })
     };
     let elsewhere = Folder::new();
@@ -1154,7 +1158,42 @@ async fn neither_the_storage_nor_the_file_may_be_older_than_what_was_served() {
     assert_eq!(aside.err(), rolled_back(1));
     unchanged(&claim);
     // One that has what was acknowledged, all of it and no more, is what any
-    // node has from the storage, which this one does too.
+    // node has from the storage, which this one does too. It is an old one all
+    // the same if authority was taken away since, and somebody was told of it.
+    old.is_put_back(&folder);
+    let told = Mark {
+        generation: served,
+        authority_rev: 1,
+    };
+    for folder in [&folder, &elsewhere] {
+        let refused = claimed(folder, Some(told)).err();
+        assert!(matches!(
+            refused,
+            Some(OpenError::RolledBack { row: Some(row), floor })
+                if (row.authority_rev, floor) == (0, told)
+        ));
+        unchanged(&claim);
+    }
+    assert!(!elsewhere.join("home.db").exists());
+    // Nor is it put in the place of one that has more than it, where this node
+    // is to have another's: what is here stays, to the byte.
+    file.is_put_back(&folder);
+    let mut offered = record(&storage).as_object().unwrap().clone();
+    offered.insert("offered_to".to_owned(), "node-a".into());
+    offered.insert("owner".to_owned(), "node-b".into());
+    let offered = json::write(&Json::Object(offered));
+    storage.put("claim", offered.as_bytes());
+    let all = || ["home.db", "home.db-wal"].map(|name| std::fs::read(folder.join(name)).ok());
+    let had = all();
+    assert!(had[0].is_some());
+    let refused = claimed(&folder, Some(told)).err();
+    assert!(
+        matches!(refused, Some(OpenError::RolledBack { floor, .. }) if floor == told),
+        "{refused:?}"
+    );
+    assert!(all() == had, "the file that was here is another");
+    unchanged(offered.as_bytes());
+    storage.put("claim", &claim);
     old.is_put_back(&folder);
     for folder in [&folder, &elsewhere] {
         let next = claimed(folder, floor).unwrap();
@@ -1882,14 +1921,14 @@ async fn a_home_that_is_enrolled_brings_its_blobs() {
     let (storage, clock, folder) = (storage(), testkit::clock(), Folder::new());
     let opening = admitted(testkit::opening_in(&folder, None, DOMAINS, &clock).unwrap()).await;
     let blob = attaches(&opening.store, 1, b"from before").await.unwrap();
-    let floor = opening.store.generation();
+    let floor = Mark::of(opening.store.generation());
     opening.lease.release().await.unwrap();
     let replica = storage.replica("node-a");
     let opening = testkit::opening_claimed(&folder, Some(floor), DOMAINS, &clock, &replica);
     let opening = opening.unwrap();
     assert_eq!(opening.standing, FileStanding::Continued);
     eventually("a copy", || has_base(&storage));
-    let floor = opening.store.generation();
+    let floor = Mark::of(opening.store.generation());
     opening.lease.release().await.unwrap();
     // The teller of a node whose disk is gone knows of the last opening too.
     let elsewhere = Folder::new();

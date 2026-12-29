@@ -36,7 +36,7 @@ use crate::opening::DOMAINS;
     clippy::disallowed_methods,
     reason = "a test starts work of its own, under no home's scope"
 )]
-mod teller;
+pub(crate) mod teller;
 
 use teller::{Does, HOME, Teller, WITHIN};
 

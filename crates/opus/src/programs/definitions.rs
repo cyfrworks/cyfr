@@ -161,6 +161,9 @@ impl Programs<'_> {
             if !rows::set_program(&rows, &program, args.seen, &key)? {
                 return Err(CHANGED_SINCE);
             }
+            if program.definition.takes_from(&was.definition) {
+                op.takes_away(tx)?;
+            }
             opus.programs().gives(tx, &op, signed, &program)?;
             opus.programs()
                 .ends_all(tx, &rows, &was.server, &Over::CHANGED)?;

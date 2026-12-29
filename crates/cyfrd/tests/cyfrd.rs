@@ -29,6 +29,8 @@ use serde_json::{Value, json};
 mod admin;
 #[path = "cyfrd/ends.rs"]
 mod ends;
+#[path = "cyfrd/host.rs"]
+mod host;
 #[path = "cyfrd/hosted.rs"]
 mod hosted;
 #[path = "cyfrd/replica.rs"]
@@ -39,6 +41,8 @@ mod rests;
 mod steps;
 #[path = "cyfrd/teller.rs"]
 mod teller;
+#[path = "cyfrd/witness.rs"]
+mod witness;
 
 use teller::{Does, HOME, Teller, WITHIN};
 

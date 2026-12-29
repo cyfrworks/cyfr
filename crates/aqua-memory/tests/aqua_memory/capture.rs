@@ -224,8 +224,9 @@ async fn what_is_gone_or_is_nobodys_any_more_is_passed() {
     // A person the home lets in no more has nothing written down.
     sanctum::testing::deny(&home.sanctum, me()).await;
     home.says(own(), [message_id(5)]).await;
-    // The denial is a record too, and none of Memory's.
-    assert_eq!(memory.captures().await, Ok(Delivery::Passed(Seq(7))));
+    // The denial is a record too, and so is that it took authority away. Neither
+    // is Memory's.
+    assert_eq!(memory.captures().await, Ok(Delivery::Passed(Seq(8))));
     memory.publishes().await.unwrap();
     home.rights.seat_again(people().seated[1], studio());
     let there = home.texts(&memory, people().seated[1], "studio").await;

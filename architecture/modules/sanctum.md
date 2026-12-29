@@ -217,16 +217,16 @@ For the complete list of outbox records and subscribers across the home, see [Ar
 | `sanctum.standing.changed` | A person's own standing in the home, or one of their derived standings, is suspended, re-enabled, or revoked |
 | `sanctum.seat.changed` | A seat is granted or removed in a shared thread |
 | `sanctum.card.settled` | A card is settled, expires, or is withdrawn |
-| `sanctum.authority.reduced` *(Not built yet)* | Any commit that reduces authority |
+| `sanctum.authority.reduced` | Any commit that reduces authority (§4.15), in the home's own scope, with `(generation, authority_rev)` |
 
 | Consumer | Subscribes to | Reaction |
 |---|---|---|
 | `sanctum.entry` | `compendium.entry.activated`, `compendium.entry.deactivated`, `compendium.entry.removed` | Withdraws open cards and drops standing answers bound to a digest that is no longer active |
 | `sanctum.run` | `opus.run.ended`, `opus.session.ended`, `aqua.turn.ended` | Withdraws open cards owned by the ended run, session, or turn; drops envelope revisions no active attempt references |
 | `sanctum.purge` | `sanctum.athanor.purging`, `sanctum.shared_thread.purging` | Runs last. It waits until every other purge consumer of the record has passed it: `compendium.purge`, `opus.purge`, `canvas.purge`, `aqua.purge`, and `aqua.memory.purge` for an athanor, and the last four for a shared thread, where Compendium keeps nothing. Only then does it delete Sanctum's own rows and remove the athanor or shared thread. A consumer that parked the record has not passed it, and holds the barrier ([Arca](arca.md) §4.4) |
-| `sanctum.witness` *(Not built yet)* | `sanctum.authority.reduced` | Records the authority reduction outside the database and advances once acknowledged ([Arca](arca.md) §4.9) |
+| `sanctum.witness` | `sanctum.authority.reduced` | Tells the home's witness how far the home has come and passes the record once the witness has it (§4.15) |
 
-All other Sanctum mutations emit signals rather than durable outbox records—including changes to athanors, shared threads, shares, vault entries, raised cards, and notices—because no domain owes an asynchronous reaction to them. Dependent state that must terminate atomically with its cause is removed in the same transaction: when an entry is removed, its owner calls into Sanctum to end its shares before committing.
+All other Sanctum mutations emit signals rather than durable outbox records—including changes to athanors, shared threads, shares, vault entries, and raised cards—because no domain owes an asynchronous reaction to them. Dependent state that must terminate atomically with its cause is removed in the same transaction: when an entry is removed, its owner calls into Sanctum to end its shares before committing.
 
 ## 4. Core mechanics and invariants
 
@@ -505,13 +505,13 @@ A live seat says that a person may be in a thread. It does not say that this tur
 - revokes every share and deletes every standing allow answer (standing denials stay);
 - marks every vault entry `suspended`, so credential attachment refuses until its owner re-enables it with fresh confirmation;
 - **leaves people, door rules, shared threads, and seats exactly as recorded in the snapshot;**
-- raises every `security_rev` and advances the home's `authority_rev` past both its stored value and the external witness's value *(Not built yet)* (the lease generation was already raised past everything known when the lease was taken);
+- raises every `security_rev` and advances the home's `authority_rev` past both its stored value and the witness's value (the lease generation was already raised past everything known when the lease was taken);
 - raises one `RestoreChecklist` for each person who has suspended items to review, visible to that person alone (an administrator's checklist also lists everyone currently admitted to the restored home);
 - records the restore ID **and clears the restore marker as its final statement.**
 
 **All or nothing.** Because the restore marker is a row in the same database file, it clears in the same commit as everything above, or not at all. If the transaction cannot commit—for example, on a full disk even after releasing the reserve file—the marker stands, nothing changes, and startup fails with remediation steps so the next opening retries cleanly.
 
-**What a restore cannot know.** Someone removed after the snapshot was taken is a member again in the restored file. Restore leaves them with no session, key, device, share, or channel, but the restored door still admits them if they sign in again, and their seats remain intact when they do. Without an external membership log—the external rollback witness *(Not built yet)* records *that* authority was reduced since the snapshot, not *from whom*—the home cannot detect post-snapshot removals automatically. Consequently, the administrator is shown everyone currently admitted so they can remove anyone who should no longer have access. An optional override suspending every non-administrator account until explicitly re-admitted is deferred *(Not built yet)*.
+**What a restore cannot know.** Someone removed after the snapshot was taken is a member again in the restored file. Restore leaves them with no session, key, device, share, or channel, but the restored door still admits them if they sign in again, and their seats remain intact when they do. Without an external membership log—the rollback witness records *that* authority was reduced since the snapshot, not *from whom*—the home cannot detect post-snapshot removals automatically. Consequently, the administrator is shown everyone currently admitted so they can remove anyone who should no longer have access. An optional override suspending every non-administrator account until explicitly re-admitted is deferred *(Not built yet)*.
 
 ### 4.14 Edge cases
 
@@ -530,6 +530,18 @@ Sanctum handles concurrent revocations, races, and outages according to the foll
 | A keyed call is repeated by another turn of the same person, after its turn ended, or after its seat was lost | The repeat is refused as a first call would be, and reads nothing of the kept answer (§4.12) |
 | A provider's return is posted under another session than the one that asked | Refused; the grant stays pending until it expires (§4.9) |
 | A card's disclosure does not fit the card | No card is raised; the raiser is refused and writes nothing (§4.11) |
+
+### 4.15 Counting what is taken away
+
+Every commit that takes authority away counts itself once and emits `sanctum.authority.reduced` in the same transaction (`RowsMut::reduces`), so that no older file can bring it back once the witness was told ([Arca](arca.md) §4.8–§4.9). Three rules say which commits those are, and the first two rely on nobody who writes a handler:
+
+- **By operation.** `Core::enter` counts every transaction that a call enters whose arguments and declaration only take authority away (`room::only_takes_away`). An owner writes only in a transaction it entered so, whichever crate it is in: `run.stop` and `entry.deactivate` are counted as `door.deny` is.
+- **By row.** Each change of Sanctum's own rows is compared with the row it replaces (`witness/takes.rs`): a person let in, an administrator, a session, a device, a standing, a chat's *allow once*, a credential's destination, a share, a seat, a door rule, an invitation, a setup token, a link installation, a standing answer, a card that allows something once, a cap of the home's settings. So what no operation asked for is counted too: an account that its directory closed, a key that is gone from it, a code that was used, an answer to code that is no longer active. A key that an account no longer lists is counted as the home reads that, though nothing the key had opened is left to end. A card is counted where it is denied or canceled, and where what it allowed once is used or its time is cut short: an older file would allow it once more.
+- **By owner.** What an operation takes from an owner's own rows is seen by that owner alone, where the declaration does not say it. It says so in its transaction (`Admitted::takes_away`), which changes nothing of how the call is admitted: Compendium for an entry that is removed while it is on, and Opus for a program with another command, fewer hosts, or less of a kept folder, and for a tool server at another address or with fewer tools.
+
+What ends at its own time (a session, a code, a card) is no reduction: an older file has the same time in it.
+
+`sanctum.witness` tells the `Witness` port that `cyfrd` supplies, and passes a record once the witness has it. While the witness does not take it, `Sanctum::notices` says since when, and whether it does not answer or refuses this home. Nothing waits for it.
 
 ## 5. Security rules
 

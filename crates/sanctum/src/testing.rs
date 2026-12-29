@@ -29,7 +29,7 @@ use prima::teller::{
     MAX_DATA_BYTES, Sealed, WireRefusal,
 };
 use prima::{
-    AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress,
+    AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress, Mark,
     OpDecl, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, ScopeSet, SessionId,
     ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
 };
@@ -58,6 +58,7 @@ use crate::rows::{AthanorState, StandingState};
 use crate::source::{Items, Source};
 use crate::standings::{PAUSED, Turn};
 use crate::tables::Rows;
+use crate::witness::{Next, Reductions, Witness};
 
 use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription, VaultEntry};
 
@@ -1260,6 +1261,19 @@ pub async fn sweep(sanctum: &Sanctum) -> usize {
     swept.expect("the threads are looked for")
 }
 
+/// Tells the home's witness of what was taken away, as an open home does, until
+/// it has all of it or does not answer, and says which.
+pub async fn tells(sanctum: &Sanctum) -> bool {
+    let reductions = Arc::new(Reductions(sanctum.core.clone()));
+    loop {
+        match reductions.once().await {
+            Next::Again => {}
+            Next::Wait => return true,
+            Next::Later | Next::Over => return false,
+        }
+    }
+}
+
 /// Looks once for the decisions that were kept long enough, and says how many
 /// it dropped.
 pub async fn forget(sanctum: &Sanctum) -> usize {
@@ -1289,6 +1303,8 @@ pub struct Parts {
     /// Every platform has a bridge, which needs nothing of a token until a
     /// test says what.
     pub chats: Chats,
+    /// One that answers at once, until a test says otherwise.
+    pub witness: Arc<dyn Witness>,
     pub tasks: Arc<dyn Tasks>,
 }
 
@@ -1306,6 +1322,7 @@ impl Default for Parts {
             freshness: Freshness::default(),
             custody: FakeCustody::default().custody(),
             chats: Platform::ALL.map(|platform| (platform, Vec::new())).into(),
+            witness: Arc::new(FakeWitness::default()),
             tasks: Arc::new(Inline::default()),
         }
     }
@@ -1338,6 +1355,7 @@ impl Parts {
             freshness: self.freshness,
             custody: self.custody,
             chats: self.chats,
+            witness: self.witness,
             tasks: self.tasks,
         }
     }
@@ -1392,6 +1410,66 @@ impl ToolProxy for Nothing {
 impl DirectoryTransport for Nothing {
     fn log(&self, _account: &str, _from: u64) -> BoxFuture<'_, Result<Logged, Refusal>> {
         Box::pin(async { Err(ABSENT) })
+    }
+}
+
+const NOT_ITS_OWN: Refusal = Refusal::new(
+    Class::NotOwner,
+    Reason::new("witness_refused"),
+    "The witness is another home's.",
+);
+
+/// A witness that keeps what it is told in memory, and says nothing or that
+/// this home is none of its own while a test has it do so.
+#[derive(Default)]
+pub struct FakeWitness {
+    kept: Mutex<Option<Mark>>,
+    told: Mutex<Vec<Mark>>,
+    fails: Mutex<Option<Refusal>>,
+}
+
+impl FakeWitness {
+    /// One that has `mark` already, as an opening leaves it.
+    pub fn having(mark: Mark) -> Self {
+        Self {
+            kept: Mutex::new(Some(mark)),
+            ..Self::default()
+        }
+    }
+
+    pub fn is_silent(&self) {
+        *self.fails.lock().unwrap() = Some(ABSENT);
+    }
+
+    pub fn refuses(&self) {
+        *self.fails.lock().unwrap() = Some(NOT_ITS_OWN);
+    }
+
+    pub fn answers(&self) {
+        *self.fails.lock().unwrap() = None;
+    }
+
+    /// Everything it was told, whether or not it answered.
+    pub fn told(&self) -> Vec<Mark> {
+        self.told.lock().unwrap().clone()
+    }
+}
+
+impl Witness for FakeWitness {
+    fn kept(&self) -> Option<Mark> {
+        *self.kept.lock().unwrap()
+    }
+
+    fn keeps(&self, mark: Mark) -> BoxFuture<'_, Result<Mark, Refusal>> {
+        self.told.lock().unwrap().push(mark);
+        let answer = if let Some(why) = self.fails.lock().unwrap().clone() {
+            Err(why)
+        } else {
+            let mut kept = self.kept.lock().unwrap();
+            let has = kept.map_or(mark, |kept| kept.furthest(mark));
+            Ok(*kept.insert(has))
+        };
+        Box::pin(async { answer })
     }
 }
 

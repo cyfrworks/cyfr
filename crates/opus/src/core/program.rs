@@ -114,6 +114,26 @@ impl Definition {
         }
     }
 
+    /// Whether it takes something away from the program that `was`, beside what
+    /// it was given of its person's vault: what it ran, a host it could reach,
+    /// or room in a folder that was kept.
+    pub(crate) fn takes_from(&self, was: &Self) -> bool {
+        let reaches = |host: &String| {
+            let hosts = self.hosts.as_ref();
+            hosts.is_none_or(|hosts| hosts.contains(host))
+        };
+        // Without a list it is every public one.
+        let is_narrower = match &was.hosts {
+            Some(hosts) => !hosts.iter().all(reaches),
+            None => self.hosts.is_some(),
+        };
+        let room = |of: &Self| match &of.folder {
+            Folder::Scratch(_) => 0,
+            Folder::Kept(kept) => kept.megabytes,
+        };
+        self.command != was.command || is_narrower || room(self) < room(was)
+    }
+
     pub(crate) fn is_kept(&self) -> bool {
         matches!(self.folder, Folder::Kept(_))
     }
@@ -306,6 +326,40 @@ mod tests {
         for name in ["", "-", "-a", "a-", "A", "a_b", "a b", "é", "a.b"] {
             assert_eq!(check_name(name), Err(NAME), "{name:?}");
         }
+    }
+
+    #[test]
+    fn a_program_that_may_do_less_takes_from_the_one_it_was() {
+        let of = |command: &str, folder: Value, hosts: Value| {
+            let said = json!({
+                "command": command, "environment": [], "folder": folder, "hosts": hosts,
+            });
+            serde_json::from_value::<Definition>(said).unwrap()
+        };
+        let kept = |megabytes: u64| json!({"kept": {"megabytes": megabytes}});
+        let scratch = || json!({"scratch": {}});
+        let was = of("run", kept(64), json!(["a", "b"]));
+        for (is, takes) in [
+            (was.clone(), false),
+            (of("run", kept(64), json!(["b", "a", "c"])), false),
+            (of("run", kept(65), json!(null)), false),
+            (of("run", kept(64), json!(["a"])), true),
+            (of("run", kept(64), json!(["a", "c"])), true),
+            (of("run", kept(63), json!(["a", "b"])), true),
+            (of("run", scratch(), json!(["a", "b"])), true),
+            (of("other", kept(64), json!(["a", "b"])), true),
+        ] {
+            assert_eq!(is.takes_from(&was), takes, "{:?}", json!(is));
+        }
+        let every = of("run", scratch(), json!(null));
+        assert!(of("run", scratch(), json!(["a"])).takes_from(&every));
+        assert!(!of("run", kept(1), json!(null)).takes_from(&every));
+        // What it was given of a vault is the vault's to say.
+        let given = Definition {
+            environment: said("run", json!([shown("A")])).environment,
+            ..every.clone()
+        };
+        assert!(!every.takes_from(&given));
     }
 
     #[test]

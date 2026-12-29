@@ -16,7 +16,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use prima::{Activation, Generation, HomeId, RestoreId};
+use prima::{Activation, Generation, HomeId, Mark, RestoreId};
 use rusqlite::{ErrorCode, params};
 use tokio::sync::watch;
 
@@ -26,7 +26,7 @@ use crate::disk::{self, Lock};
 use crate::domain::DomainSpec;
 use crate::engine::{
     Engine, Faults, Folder, Heads, Machine, ending, here, read_back, read_home, read_lease,
-    write_lease,
+    unsigned, write_lease,
 };
 use crate::error::StoreError;
 use crate::guard::Names;
@@ -73,7 +73,9 @@ const SENDERS: usize = 4;
 pub(crate) struct Terms<'d> {
     /// Which home is opened. A file that is made is this one's.
     pub(crate) home: HomeId,
-    pub(crate) floor: Option<Generation>,
+    /// How far it is known to have come by whoever is told of it outside its
+    /// file.
+    pub(crate) floor: Option<Mark>,
     pub(crate) domains: &'d [DomainSpec],
     pub(crate) machine: Arc<dyn Machine>,
     /// How long a transaction may run.
@@ -392,6 +394,9 @@ impl Parts {
             fence: Cell::default(),
             had_changed: Cell::default(),
             ended,
+            reduced_before: terms
+                .serves
+                .then(|| terms.floor.map_or(0, |floor| floor.authority_rev)),
             faults: Faults::default(),
         }
     }
@@ -460,8 +465,9 @@ pub(crate) fn fit(
     let here = here(&*terms.machine, locked);
     let fits = |found: Option<&Found>| {
         let row = found.map(|found| &found.lease);
+        let authority_rev = found.map_or(0, |found| found.authority_rev);
         let restored = found.is_some_and(|found| found.marker.is_some());
-        Ok(lease::admit(row, terms.floor, restored, &here).map(drop)?)
+        Ok(lease::admit(row, authority_rev, terms.floor, restored, &here).map(drop)?)
     };
     seen(path, look, names, terms, fits).map(drop)
 }
@@ -512,8 +518,21 @@ pub(crate) fn known(db: &Db, terms: &Terms<'_>) -> Result<(), OpenError> {
 /// What a home's file says of itself.
 pub(crate) struct Found {
     pub(crate) lease: Lease,
+    /// How many commits of it took authority away.
+    pub(crate) authority_rev: u64,
     /// The restore it declares.
     pub(crate) marker: Option<RestoreId>,
+}
+
+impl Found {
+    /// How far it came. None of one that nobody served.
+    pub(crate) fn mark(&self) -> Option<Mark> {
+        let mark = |generation| Mark {
+            generation,
+            authority_rev: self.authority_rev,
+        };
+        self.lease.generation.map(mark)
+    }
 }
 
 /// What the file says. One with nothing in it says nothing, and one with
@@ -534,12 +553,13 @@ pub(crate) fn found(db: &Db, terms: &Terms<'_>) -> Result<Option<Found>, OpenErr
         }
     }
     let lease = read_lease(db).and_then(|lease| read_back(lease.ok_or(())));
-    let marker = db.row(
-        "SELECT restore_marker FROM server_meta WHERE id = 1",
+    let meta = db.row(
+        "SELECT restore_marker, authority_rev FROM server_meta WHERE id = 1",
         [],
         |row| {
             let marker: Option<String> = row.get(0)?;
-            read_back(marker.map(|text| RestoreId::parse(&text)).transpose())
+            let marker = marker.map(|text| RestoreId::parse(&text)).transpose();
+            Ok((read_back(marker)?, unsigned(row, 1)?))
         },
     );
     let lease = lease.map_err(stopped("leases"))?;
@@ -547,8 +567,13 @@ pub(crate) fn found(db: &Db, terms: &Terms<'_>) -> Result<Option<Found>, OpenErr
     if home.map_err(stopped("server_meta"))? != terms.home {
         return Err(OpenError::AnotherHome);
     }
-    let marker = marker.map_err(stopped("server_meta"))?.flatten();
-    Ok(Some(Found { lease, marker }))
+    let meta = meta.map_err(stopped("server_meta"))?;
+    let (marker, authority_rev) = meta.unwrap_or_default();
+    Ok(Some(Found {
+        lease,
+        authority_rev,
+        marker,
+    }))
 }
 
 /// Takes the home in one commit: Arca's tables where there are none, and
@@ -599,7 +624,8 @@ fn take_open(
         // was, and nobody else's: so one that has the home aside has it too.
         Some(claimed) => Some(claimed),
         None => {
-            let next = lease::admit(row, terms.floor, marker.is_some(), &here)?;
+            let authority_rev = found.as_ref().map_or(0, |found| found.authority_rev);
+            let next = lease::admit(row, authority_rev, terms.floor, marker.is_some(), &here)?;
             let last = row.and_then(|row| row.generation);
             if terms.serves { Some(next) } else { last }
         }

@@ -57,7 +57,7 @@ pub struct Opening {            // answered once per process by Store::open
     pub lease: LeaseKeeper,     // cyfrd runs its renewal on the reserved runtime
     pub standing: FileStanding, // Fresh | Continued | RestoreDeclared(id)
 }
-pub enum OpenError { Held, RolledBack { row: Generation, floor: Generation }, UnknownMigration,
+pub enum OpenError { Held, RolledBack { row: Option<Mark>, floor: Mark }, UnknownMigration,
                      Elsewhere, Unreached, Unclaimed, Behind, Unrestorable, /* … */ }   // the last five: §4.10
 pub enum LeaseLost { RanOut, Claimed, Unshipped }                                     // §4.1, §4.10
 
@@ -72,6 +72,7 @@ impl Store {
     pub fn blobs(&self, quota: Arc<dyn Quota>) -> Blobs;
     pub fn signal(&self, head: Head) -> watch::Receiver<u64>;
     pub fn generation(&self) -> Generation;
+    pub async fn mark(&self) -> Result<Mark, StoreError>;   // (generation, authority_rev), as committed (§4.9)
     pub fn reserve(&self) -> ReserveState;      // Ok | Depleted, from memory
 }
 
@@ -118,6 +119,7 @@ impl<'x> ReadTx<'x> {                            // the same doors, for reading
     pub fn security(&self, cap: &SecurityCap) -> SecurityRead<'_, 'x>;
     pub fn now(&self) -> WallTime;               // read once per transaction
 }
+// `SecurityTx::reduces()` counts its transaction as one that takes authority away (§4.9): once, however often it is said.
 // Outbox `Delivered<'x>` records are Arca-issued (private constructor, not Clone) and share the consumer transaction's invariant lifetime `'x` (`Consumer::react<'x>(&WriteTx<'x>, &Delivered<'x>)`) so consumer reactions cannot be spoofed or cached past commit. `ConsumerSpec { name, subscribes, cursors, parked }` freezes each domain's consumer metadata.
 
 /// Sealed: `AthanorTx`, `SharedTx` and their reading twins. Code that serves a person's own
@@ -257,7 +259,7 @@ Lease acquisition, renewal, clean release, and terminal loss follow a one-way fa
                                                    Lost ──► the process exits. It never renews again
 ```
 
-- **Monotonic generation on every opening.** Every opening—including a clean restart—advances `generation` to `max(row.generation, floor) + 1`, where `floor` is the highest generation recorded outside the database: Teller's floor ([teller.md](teller.md) §4.2) and the external rollback witness's floor *(Not built yet)* (§4.9).
+- **Monotonic generation on every opening.** Every opening—including a clean restart—advances `generation` to `max(row.generation, floor) + 1`, where `floor` is the highest generation recorded outside the database: Teller's floor ([teller.md](teller.md) §4.2) and the rollback witness's (§4.9).
 - **Fast dead-holder takeover.** A holder is proven dead when the claimant acquires the OS lock on `<home>/lock` and the lease row's `boot_id` matches the current kernel boot. In that case, takeover proceeds immediately without waiting for expiry. On another host, or without the OS lock, only expiry authorizes takeover.
 - **In-transaction lease verification.** `WriteTx` begins `IMMEDIATE`, reads the lease row, verifies its activation and generation match, and checks that the lease has not reached the 1-second belief margin before expiry (`SECURITY.md` §14). Reads (`ReadTx`) and renewals stop at the same belief margin, anchored to the persisted lease expiry. Any mismatch or margin crossing rolls back and returns `NotOwner`. Because verification lives inside the transaction boundary, unverified writes cannot exist.
 - **Belief is an optimization, never the guarantee.** Checking in-memory lease standing lets the Gate reject requests early, but only the SQLite transaction decides whether a write commits.
@@ -327,7 +329,7 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 
 **Closed build-time registry.** A record kind with no registered consumer fails to build, and a consumer subscribing to an unemitted kind fails to build. `cyfrd` validates both sides from each domain's `ConsumerSpec`.
 
-**Durable outbox records.** The table below is the complete catalog of all 18 durable outbox record kinds. Each domain spec describes its internal handler; this table pins who must react:
+**Durable outbox records.** The table below is the complete catalog of all 19 durable outbox record kinds. Each domain spec describes its internal handler; this table pins who must react:
 
 | Kind | Committed when | Consumers and required actions |
 |---|---|---|
@@ -349,11 +351,11 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 | `canvas.acted` | On an own thread's canvas, a person presses a button, sends a form, or moves a slider or toggle that tells (an act on a shared canvas emits no record) | `aqua.wake` takes what was done, posts it as a home note, and starts the turn |
 | `aqua.message.posted` | A message commits | `aqua.memory` captures it · `aqua.memory.publish` publishes it |
 | `aqua.turn.ended` | A turn reaches a terminal state | `sanctum.run` withdraws its open cards · `aqua.memory` captures it · `aqua.memory.publish` publishes it |
-| `sanctum.authority.reduced` *(Not built yet)* | A commit removes or narrows authority | `sanctum.witness` records the reduction outside the database (§4.9) |
+| `sanctum.authority.reduced` | A commit removes or narrows authority | `sanctum.witness` tells the home's witness how far the home has come, and passes the record once the witness has it (§4.9) |
 
 **Build-time outbox completeness.** `cyfrd` enforces the complete closed outbox graph at build time against every domain's `ConsumerSpec`: every emitted record kind must have its registered consumers, and every consumer subscription must match an emitted kind. Any unconsumed record or unemitted subscription fails the build.
 
-**In-memory signals.** Streams, UI pages, and chat bridges watch 13 dedicated head counters—`sanctum.athanor.changed`, `sanctum.shared_thread.changed`, `sanctum.share.changed`, `sanctum.vault.changed`, `sanctum.card.raised`, `sanctum.notice`, `compendium.entry.published`, `opus.run.started`, `opus.run.events`, `opus.offer.changed`, `opus.schedule.changed`, `canvas.changed`, and `aqua.card.changed`—plus the head counter for every outbox record kind listed above.
+**In-memory signals.** Streams, UI pages, and chat bridges watch 12 dedicated head counters—`sanctum.athanor.changed`, `sanctum.shared_thread.changed`, `sanctum.share.changed`, `sanctum.vault.changed`, `sanctum.card.raised`, `compendium.entry.published`, `opus.run.started`, `opus.run.events`, `opus.offer.changed`, `opus.schedule.changed`, `canvas.changed`, and `aqua.card.changed`—plus the head counter for every outbox record kind listed above.
 
 **Synchronous same-transaction effects.** Effects that must occur atomically with their cause execute directly in the same transaction via a call to the lower-layer owner rather than through the outbox or signals: removing an entry ends its shares, and ending a turn stops its runs.
 
@@ -420,14 +422,14 @@ Schema evolution is strictly forward-only and verified by digest at every openin
 `Store::open` executes a fixed startup sequence so rollback detection runs before any write touches the database:
 
 ```
- open the file, take the OS lock → read the row → below the floor, no marker: refuse, nothing written
+ open the file, take the OS lock → read the row → behind the floor, no marker: refuse, nothing written
    → take the lease, raise the generation (commit) → run migrations
    → integrity check of Arca's own tables → derive the reserve latch → Opening
 ```
 
-`Store::open` receives the external generation floor and returns `FileStanding` (`Fresh`, `Continued`, or `RestoreDeclared` when a restore marker is present). For `RestoreDeclared`, `cyfrd` executes Sanctum's restore transition before the Gate opens ([cyfr-host.md](cyfr-host.md) §4.2). A lease row below the floor with no restore marker returns `OpenError::RolledBack` **before writing anything**, because acquiring the lease would advance the generation past the floor and hide the rollback on the next attempt. Arca detects and reports rollback; it never alters anyone's rights itself.
+`Store::open` receives the floor—the greatest `generation` and the greatest `authority_rev` that Teller and the witness know of—and returns `FileStanding` (`Fresh`, `Continued`, or `RestoreDeclared` when a restore marker is present). For `RestoreDeclared`, `cyfrd` executes Sanctum's restore transition before the Gate opens ([cyfr-host.md](cyfr-host.md) §4.2). A file that trails the floor in **either** number, with no restore marker, returns `OpenError::RolledBack` **before writing anything**, because acquiring the lease would advance the generation past the floor and hide the rollback on the next attempt. Arca detects and reports rollback; it never alters anyone's rights itself.
 
-**Rollback detection coverage.** Teller's floor records opening generations, which change at startup. The external rollback witness *(Not built yet)* (§4.9) adds coverage for acknowledged authority reductions:
+**Rollback detection coverage.** The generation changes only at startup. `authority_rev` adds coverage within one opening, for every reduction the witness (§4.9) has acknowledged. *Hosted* is a home that is told of a `witness`:
 
 | Restored state (without a declared restore) | Hosted | Self-hosted |
 |---|---|---|
@@ -439,25 +441,26 @@ Schema evolution is strictly forward-only and verified by digest at every openin
 | Anything, when no authority was reduced since and no new opening occurred | Not seen (and nothing is revived) | Not seen (and nothing is revived) |
 | Everything, including the witness | Not seen | Not seen |
 
-A *reduction* is any commit that takes authority away. Verification tests cover every row of this table—including the **Not seen** rows—so later changes never assume guarantees that do not exist.
+A *reduction* is any commit that takes authority away. `crates/cyfrd/tests/unit/rollback.rs` opens a home for every row of this table—including the **Not seen** rows—with a hosting witness and with `cyfr-teller` itself, so later changes never assume guarantees that do not exist.
 
-### 4.9 The witness *(Not built yet)*
+### 4.9 The witness
 
-The rollback witness stores two monotonically non-decreasing numbers per home: the highest opening **generation** and the highest acknowledged **`authority_rev`** (a `server_meta` counter incremented inside every authority-reduction commit):
+The rollback witness stores two monotonically non-decreasing numbers per home (`prima::Mark`): the highest opening **generation** and the highest acknowledged **`authority_rev`**, a `server_meta` counter raised once in every commit that takes authority away.
 
-- **Every opening.** Before acquiring the lease, the home reads both numbers from the witness and refuses startup without writing if the file trails either value. Otherwise it takes the lease at `max(own, floor, witness) + 1`, reports `(generation, authority_rev)`, and waits for acknowledgment **before the Gate opens**, ensuring the witness tracks every opening independently of reductions.
-- **Every reduction.** Each authority-reduction commit emits `sanctum.authority.reduced`. `sanctum.witness` (a standard outbox consumer) sends the pair to the witness, which durably stores the maximum of each value and acknowledges; the consumer advances its cursor only after receiving that acknowledgment.
+- **Every opening.** Before acquiring the lease, the home reads both numbers and refuses startup without writing if the file trails either value. Otherwise it takes the lease at `max(own, floor, witness) + 1`, reports `(generation, authority_rev)`, and waits for acknowledgment **before the Gate opens**, ensuring the witness tracks every opening independently of reductions.
+- **Every reduction.** `SecurityTx::reduces` raises `authority_rev` inside the commit that takes something away, and Sanctum emits `sanctum.authority.reduced` with it ([sanctum.md](sanctum.md) §4.15). `sanctum.witness` tells the witness how far the home is by now, which the witness stores durably as the greater of each value before it acknowledges; the consumer passes a record only once the witness has it. One acknowledgment passes every record that was owed by then.
 - **Acknowledgment boundary.** Between a reduction's local commit and the witness's acknowledgment (normally milliseconds), the reduction is active locally but not yet protected against rollback.
-- **Crash recovery of pending reductions.** If the home crashes before acknowledgment, the file's `authority_rev` exceeds the witness's stored value. This is not a rollback: the next opening reports the higher `authority_rev` and waits for acknowledgment before opening the Gate, leaving nothing pending when service resumes; `sanctum.witness` then skips already-covered records.
+- **Crash recovery of pending reductions.** If the home crashes before acknowledgment, the file's `authority_rev` exceeds the witness's stored value. This is not a rollback: the next opening reports the higher `authority_rev` and waits for acknowledgment before opening the Gate, and `sanctum.witness` then passes the covered records without asking again.
 - **Declared restores.** A declared restore advances both counters past all prior values: the lease takes `max(own, floor, witness) + 1` for `generation`, and the restore transaction sets `authority_rev` to `max(own, witness) + 1`. Startup reports both and waits for acknowledgment so the restored database is accepted going forward while any older snapshot is refused.
-- **User visibility and availability.** A revocation is *done* at local commit and *protected against rollback* upon witness acknowledgment. If the witness becomes unreachable while the home is running, CYFR raises a home notice without blocking revocations. If the witness is unreachable during startup, opening waits and then exits `75`.
+- **A home that is had aside** (`Store::open_aside`) counts no reduction, as it raises no generation by itself: a number that rose there could hide that the file is old.
+- **User visibility and availability.** A revocation is *done* at local commit and *protected against rollback* upon witness acknowledgment. If the witness becomes unreachable while the home is running, no revocation waits for it. The home raises a home notice for as long as it is so (`Sanctum::notices`): `cyfrd` logs its beginning and its end, and `cyfrd admin dump` says since when (`unwitnessed_since`). A home that owes its witness something does not rest. If the witness is unreachable during startup, opening waits up to 10 s, together with all it asks of Teller, and then exits `75`.
 
-The witness implementation depends on how the home is deployed:
+The witness depends on how the home is described:
 
-| Installation | Witness backend |
+| Description | Witness |
 |---|---|
-| Hosted | `cyfr-hostd`, backed by its own database over `witness.sock` ([enterprise.md](enterprise.md) §4.8) |
-| Self-hosted | Teller's folder via `hello`, which already tracks every opening's generation; self-hosted deployments have no off-host store to detect both folders being restored simultaneously, and state that limit explicitly |
+| With `witness` | Whoever hosts the home, over `run/witness.sock`; `witness_wire.json` pins the wire. `cyfr-hostd`'s end of it, backed by its own database, is *(Not built yet)* ([enterprise.md](enterprise.md) §4.8), and it describes no home so |
+| Without | Teller's folder via `hello`. There is no off-host store to detect both folders being restored simultaneously, and the table above states that limit explicitly |
 
 ### 4.10 The claim and the log
 
@@ -487,13 +490,13 @@ It is the only fence. S3 conditions apply to one key, so no claim can keep a sta
 | Offered | `offered_to` | Nothing more: the owner handed it over, and cannot open it again. `cyfr-hostd` writes it for a home that has closed ([enterprise.md](enterprise.md) §4.8) |
 | Takes over | `standby` | It was told that this very version of the claim has stood unchanged for longer than an owner goes on without writing it. A copy that is being made does not matter: the one before stays whole until the record names the next. `cyfr-hostd` watches the claim and says so (`replica.takeover`), and names the `standby` that each opening writes ([enterprise.md](enterprise.md) §4.8) |
 
-Any other node opens nothing, writes nothing, and exits `76`. An opening takes `max(file, floor, claim) + 1` as its generation; the rollback witness (§4.9) will be one more such bound.
+Any other node opens nothing, writes nothing, and exits `76`. An opening takes `max(file, floor, claim) + 1` as its generation, where the floor is the greater of Teller's and the witness's (§4.9).
 
 **Opening a home that is kept there.** `Store::open` and `Store::open_aside` do this under the OS lock, before the file changes:
 
 1. Read the claim. If it cannot be read in 10 s, exit `75`; it is never taken for won.
-2. Where this node has no `home.db`, or has the home by *offered* or *takes over*, fetch the copy and the log up to `at`, hold every piece to its digest and the log to its chain, fetch every live blob, and rename the file into place. A fetch that was cut short goes on where it was. A claim below Teller's floor is refused first, so nothing here is written over with less than was served.
-3. Refuse, with nothing written, a claim or a file below Teller's floor, a file behind `at`, and whoever has the home aside while a restore of it is declared, which is looked for on this disk before the claim is even read. A node that has the home by *offered* or *takes over* is refused in the same way (`RestoreDeclared`) before anything is fetched: what was restored here is not written over by what another node hands on. A declared restore lifts the first two for the opening that serves it. A file that is exactly at `at` may be below the floor: the opening that was served last may have had nothing acknowledged, and any node would have the same from the storage.
+2. Where this node has no `home.db`, or has the home by *offered* or *takes over*, fetch the copy and the log up to `at`, hold every piece to its digest and the log to its chain, fetch every live blob, and rename the file into place. A fetch that was cut short goes on where it was. A claim below the floor is refused before anything is fetched, and a fetched file that is, before a blob is written, a journal is removed or the file is renamed: whatever is here stays as it is, and nothing is put where nothing was.
+3. Refuse, with nothing written, a claim or a file below Teller's floor, a file behind `at`, and whoever has the home aside while a restore of it is declared, which is looked for on this disk before the claim is even read. A node that has the home by *offered* or *takes over* is refused in the same way (`RestoreDeclared`) before anything is fetched: what was restored here is not written over by what another node hands on. A declared restore lifts the first two for the opening that serves it. A file that is exactly at `at` may be of an earlier generation than the floor: the opening that was served last may have had nothing acknowledged, and any node would have the same from the storage. It may not have a lower `authority_rev`: what was taken away and told of is given back to nobody for having been lost.
 4. Write the claim with the new generation, then take the lease at exactly that generation, whatever lease a dead holder left in the file. If the claim changed since it was read, start again from step 1: the change may be this node's own last write, sent by an opening that was killed and landed late.
 
 **A home with no file is new only where its claim says so.** `fresh` is set by the claim of an opening that found no file and no claim, and is gone once anything is acknowledged. Without it, a home that has neither a file nor a copy has lost them, and is refused (`Unrestorable`): one that was populated before it was first claimed never comes back empty.
@@ -575,7 +578,7 @@ Key persistence threats and their structural mitigations:
 | A removed member continues reading or writing a shared thread | `SeatCheck` is lifetime-branded to the single transaction or read snapshot that minted it |
 | A domain queries security tables | SQLite authorizer blocks access, and `SecurityCap` is unreachable |
 | SQL injection | Compile-time constant SQL and bound parameters exclusively |
-| Rollback to an older database snapshot | Refused below the generation floor within the guarantees of §4.8, and by a single commit behind the claim (§4.10) |
+| Rollback to an older database snapshot | Refused below the generation floor or the acknowledged `authority_rev` within the guarantees of §4.8, and by a single commit behind the claim (§4.10) |
 | A node commits after another took the home over | Two deadlines checked in every transaction, both shorter than a takeover waits (§4.10) |
 
 ## 6. Testing and speed budget

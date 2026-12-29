@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use prima::digest::Digest;
-use prima::{Activation, Generation, HomeId, RestoreId, ScopeId};
+use prima::{Activation, Generation, HomeId, Mark, RestoreId, ScopeId};
 use rusqlite::params;
 
 use crate::db::{Db, Site};
@@ -105,7 +105,7 @@ impl Store {
     pub async fn open_aside(
         folder: &Path,
         home: HomeId,
-        floor: Option<Generation>,
+        floor: Option<Mark>,
         domains: &'static [DomainSpec],
         replica: Option<&Replica>,
     ) -> Result<Opening, OpenError> {

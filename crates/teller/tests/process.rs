@@ -306,6 +306,7 @@ async fn it_stops_with_a_session_open() {
             opening: Some(Opening {
                 activation: prima::Activation::mint(1, [0; 10]),
                 generation: support::opening(1),
+                authority_rev: 0,
             }),
         };
         let (_, Answer::Hello { intake, .. }) = ask(greeting).await else {
@@ -477,6 +478,7 @@ fn greeting(opening: Option<u64>) -> Job {
         opening: opening.map(|generation| Opening {
             activation: prima::Activation::mint(1, [0; 10]),
             generation: support::opening(generation),
+            authority_rev: 0,
         }),
     }
 }

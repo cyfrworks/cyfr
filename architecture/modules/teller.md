@@ -74,7 +74,7 @@ The wire protocol defines nine job kinds:
 
 | Job | Inputs | Answers |
 |---|---|---|
-| `hello` | `home`, `activation`, `generation`, or `probe` | `floor` before this call, current intake key (`kid`, public key), and wire version; raises the floor unless `probe` is set |
+| `hello` | `home`, and an `opening` (`activation`, `generation`, `authority_rev`), or none: a probe | `floor` (`generation`, `authority_rev`) before this call, current intake key (`kid`, public key), and wire version; raises the floor unless it is a probe |
 | `seal` | `binding`, a trusted host's HPKE message (`kid`, `enc`, `ciphertext`) | Envelope sealed under the current master key |
 | `rewrap` | Envelope, current `binding`, narrower or equal `binding` | New envelope under the updated binding |
 | `send` | Envelope and `binding`, request head, pinned IP address, placement, optional `field` (for a `bundle`), limits; then body as data frames | Masked response head, masked response body as data frames, then `end` |
@@ -116,7 +116,7 @@ All persistent state lives in the `teller/` directory, mode `0700`, owned by Tel
 | File | Holds |
 |---|---|
 | `keyring.json` | `{primary, keys: {label: 32 random bytes}, intake: {kid, since, private key, previous}}`, mode `0400`. One spelt with a JSON escape is refused, since a parser would copy it into memory that is not zeroed |
-| `floor` | Highest generation served, written via temporary file, `fsync`, and atomic rename |
+| `floor` | The home, the highest generation served, and the highest `authority_rev` told of (left out while it is 0), written via temporary file, `fsync`, and atomic rename |
 | `policy.json` | Operator's private host allowlist and added certificate roots (read-only to Teller) |
 | `import.json` | Only while the directory waits for a home's files (§4.8): the home, the transfer, and the private half of the import key, mode `0400`. No Teller serves from a directory that holds it |
 | `control.sock` | Only while a Teller serves (§4.8): the socket this program is asked for the three files above on, mode `0600`. Never part of a snapshot |
@@ -151,7 +151,7 @@ Teller persists a monotonic generation floor so a rolled-back database cannot re
 - The floor persists across Teller restarts, so a restarted process continues refusing older home generations.
 - Before acquiring the lease, `cyfrd` calls `hello` with `probe`, which reads the floor without raising it. If the database row is below that floor and no restore is declared, the file rolled back in time and startup aborts before writing anything ([cyfr-host](cyfr-host.md) §4.2). Otherwise `cyfrd` acquires the lease at `max(row, floor) + 1`.
 - If Teller fails to answer `hello` within `10 s`, home startup is refused.
-- For self-hosted homes, `teller/` also acts as the rollback witness *(Not built yet)* ([Arca](arca.md) §4.8–§4.9): `floor` stores the home's `authority_rev` beside the generation, updated via `hello` after every commit that reduces authority. Self-hosted deployments have no off-host store to detect both folders being restored simultaneously.
+- **The floor is also the rollback witness** of a home that is told of no other ([Arca](arca.md) §4.8–§4.9). `hello` carries the home's `authority_rev` beside its generation, and is said again after every commit that reduces authority. Each number rises by itself: `floor` keeps the greater of each, synced before the answer, and a lower `authority_rev` lowers nothing and is not refused, since only the home knows whether its file was put back and says so. A lower generation is `stale_generation`. Nothing off this machine detects both folders being restored simultaneously.
 
 ### 4.3 Intake
 
@@ -276,7 +276,7 @@ Each takes `--dir`, `--home-uid`, and `--home`, and the first three also take `-
 - **What `follow` promises:** Teller first says that it takes the follower on. Until it has, a connection that ends, or says anything else first, is tried again. From then on each change is one whole line; the command exits `0` only if Teller ends between two of them, and `1` if a line is cut off or does not read.
 - **Policy:** `policy.json` belongs to the operator, who replaces it whole (a rename). An export holds the file as it is on disk, which a Teller that is already running takes up only when it next starts. A policy that does not parse is refused, never moved. Anything in the place of one of the three that is no regular file, a FIFO above all, is refused at once and waited for by nobody.
 
-**The change signal.** `revision` is a 128-bit digest over the three files. It changes whenever any of them does and is the same for as long as none does, across restarts and whichever process computes it. It reveals nothing about them: a master key's random bytes are among its input. `follow` prints a changed floor or keyring at once and a changed policy within a second. The policy it watches is the one it last printed, and files that do not read are looked at again each second until they do. Whoever keeps a sealed copy current learns when to export again.
+**The change signal.** `revision` is a 128-bit digest over the three files, all but the `authority_rev` in `floor`. It changes whenever anything else of them does and is the same for as long as nothing does, across restarts and whichever process computes it. An `authority_rev` that rises is in `floor` and is held to like any other, but no secret is lost with it and it rises as often as anybody is refused something, so nobody is to export again for it: a copy that is kept elsewhere may say less of it. It reveals nothing about them: a master key's random bytes are among its input. `follow` prints a changed generation or keyring at once and a changed policy within a second. The policy it watches is the one it last printed, and files that do not read are looked at again each second until they do. Whoever keeps a sealed copy current learns when to export again.
 
 **The bundle.** `export` seals the exact text of `floor`, `keyring.json`, and `policy.json` (if there is one), each up to the 1 MiB Teller reads of a file and up to 2 MiB together, to the import key:
 

@@ -351,6 +351,39 @@ impl Generation {
     }
 }
 
+/// How far a home has come, by the two of its numbers that only rise: which
+/// opening of it this is, and how many commits took authority away. A home's
+/// file that is behind what somebody outside it was told is an old one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mark {
+    pub generation: Generation,
+    pub authority_rev: u64,
+}
+
+impl Mark {
+    /// Where the opening `generation` is of which nothing more is known.
+    pub const fn of(generation: Generation) -> Self {
+        Self {
+            generation,
+            authority_rev: 0,
+        }
+    }
+
+    /// The greater of each number.
+    pub fn furthest(self, other: Self) -> Self {
+        Self {
+            generation: self.generation.max(other.generation),
+            authority_rev: self.authority_rev.max(other.authority_rev),
+        }
+    }
+
+    /// Whether neither number is less than `other`'s.
+    pub fn covers(self, other: Self) -> bool {
+        self.furthest(other) == self
+    }
+}
+
 /// How many times one row changed. A writer names the one it read.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,

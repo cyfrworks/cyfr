@@ -291,6 +291,35 @@ async fn an_entry_that_is_new_in_a_release_arrives_and_runs_and_follows_the_next
     open.closes().await;
 }
 
+/// What runs by its name is taken from its person as it is removed, as it is
+/// when it is switched off. One that is off already ran nothing.
+#[tokio::test]
+async fn an_entry_that_is_removed_while_it_is_on_is_counted_as_taken_away() {
+    let all = [
+        "r:local.on:1.0.0",
+        "s:local.on:1.0.0",
+        "r:local.off:1.0.0",
+        "s:local.off:1.0.0",
+    ];
+    let place = Place::made(&ships(&all)).await;
+    let (open, alice) = place.followed(&ships(&all)).await;
+    let count = async || open.sanctum.store().mark().await.unwrap().authority_rev;
+    let mut counted = count().await;
+    for named in ["r:local.off", "s:local.off"] {
+        open.switches_off(&alice, named).await;
+        assert_eq!(count().await, counted + 1, "{named} is switched off");
+        open.removes(&alice, named).await;
+        assert_eq!(count().await, counted + 1, "{named}");
+        counted += 1;
+    }
+    for named in ["r:local.on", "s:local.on"] {
+        open.removes(&alice, named).await;
+        assert_eq!(count().await, counted + 1, "{named}");
+        counted += 1;
+    }
+    open.closes().await;
+}
+
 /// Nor does a newer version of it, nor is anything staged or charged for it,
 /// nor does one of their own that has its name since.
 #[tokio::test]

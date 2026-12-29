@@ -13,7 +13,7 @@ use prima::teller::{
     Answer, Binding, Control, CredentialKind, Envelope, Frame, Held, IntakeKey, Job, Sealed,
     TellerRefusal, VERSION, WireRefusal,
 };
-use prima::{Generation, HomeId};
+use prima::{Generation, HomeId, Mark};
 use tokio::net::UnixStream;
 use tokio::sync::{Semaphore, SemaphorePermit, watch};
 use tokio::time::{Instant, timeout};
@@ -283,14 +283,14 @@ impl Teller {
     fn hello(
         &self,
         home: HomeId,
-        opening: Option<Generation>,
-    ) -> Result<(Option<Generation>, IntakeKey), TellerRefusal> {
+        opening: Option<Mark>,
+    ) -> Result<(Option<Mark>, IntakeKey), TellerRefusal> {
         self.with_keys(|folder, warm| {
             let floor = match opening {
-                Some(generation) => {
-                    let floor = warm.floor.raise(folder, home, generation)?;
+                Some(mark) => {
+                    let floor = warm.floor.raise(folder, home, mark)?;
                     // Under the lock, so that no earlier one is told last.
-                    self.served.send_replace(Some(generation));
+                    self.served.send_replace(Some(mark.generation));
                     floor
                 }
                 None => warm.floor.probe(home)?,
@@ -395,8 +395,8 @@ impl Teller {
             Job::Hello {
                 home: id, opening, ..
             } => {
-                let generation = opening.map(|opening| opening.generation);
-                let (floor, intake) = self.hello(id, generation)?;
+                let mark = opening.map(|opening| opening.mark());
+                let (floor, intake) = self.hello(id, mark)?;
                 home.say(Answer::Hello {
                     v: VERSION.to_owned(),
                     floor,
@@ -541,7 +541,7 @@ mod tests {
             Policy::nothing_more(),
             crate::leaving::places().0,
         );
-        teller.hello(home(), Some(opening(1))).unwrap();
+        teller.hello(home(), Some(Mark::of(opening(1)))).unwrap();
         let since = |keyring: &[u8]| {
             let keyring: serde_json::Value = serde_json::from_slice(keyring).unwrap();
             keyring["since"].as_u64().unwrap()
@@ -553,7 +553,7 @@ mod tests {
                 let mut seen = std::collections::BTreeSet::new();
                 while !is_over.load(Ordering::SeqCst) {
                     let custody = teller.custody(home()).unwrap();
-                    let step = custody.generation.get() - 1;
+                    let step = custody.mark.generation.get() - 1;
                     assert_eq!(since(&custody.keyring), began + step * STEP, "{step}");
                     seen.insert((step, custody.revision()));
                 }
@@ -562,7 +562,8 @@ mod tests {
             let readers = [scope.spawn(reads), scope.spawn(reads)];
             for step in 1..=STEPS {
                 let changed = teller.with_keys(|folder, warm| {
-                    warm.floor.raise(folder, home(), opening(step + 1))?;
+                    warm.floor
+                        .raise(folder, home(), Mark::of(opening(step + 1)))?;
                     let tended = warm.keyring.tend(folder, began + step * STEP);
                     tended.map_err(|_| TellerRefusal::Internal)
                 });
@@ -591,7 +592,11 @@ mod tests {
             Policy::nothing_more(),
             crate::leaving::places().0,
         );
-        let greeted = |generation| teller.hello(home(), Some(opening(generation))).unwrap();
+        let greeted = |generation| {
+            teller
+                .hello(home(), Some(Mark::of(opening(generation))))
+                .unwrap()
+        };
         let endless = || std::future::pending::<Result<(), Ended>>();
         let within = Duration::from_secs(5);
         let ended = |it| matches!(it, Ok(Err(Ended::Refused(TellerRefusal::StaleGeneration))));
@@ -607,7 +612,7 @@ mod tests {
         let a_while = Duration::from_millis(20);
         // A greeting that raises nothing, and one that is refused.
         greeted(2);
-        assert!(teller.hello(home(), Some(opening(1))).is_err());
+        assert!(teller.hello(home(), Some(Mark::of(opening(1)))).is_err());
         assert!(timeout(a_while, &mut session).await.is_err());
         greeted(3);
         assert!(ended(timeout(within, session).await));
