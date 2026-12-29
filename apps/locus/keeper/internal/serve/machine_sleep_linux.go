@@ -276,7 +276,7 @@ func (r *rester) untilWork() (context.Context, func()) {
 			s.mu.Lock()
 			// What it was asked to give way for may have gone since: it goes
 			// to sleep all the same.
-			if s.ledger.Phase(m.entry, now()) != admission.Quiet || m.ending || m.lost {
+			if s.ledger.Called(m.entry) || m.ending || m.lost {
 				cancel()
 			}
 			s.mu.Unlock()
@@ -458,7 +458,7 @@ func (r *rester) publish(ctx context.Context) error {
 func (r *rester) end() bool {
 	s, m, g := r.s, r.m, r.t.vm
 	s.mu.Lock()
-	if m.ending || m.lost || s.removing(m.athanor) || s.ledger.Phase(m.entry, now()) != admission.Quiet {
+	if m.ending || m.lost || s.removing(m.athanor) || s.ledger.Called(m.entry) {
 		s.mu.Unlock()
 		return false
 	}
@@ -480,6 +480,7 @@ func (r *rester) end() bool {
 	}
 	kept := r.checkpointed
 	m.vm, m.checkpoint = &sleeper{guestVM: g, ended: make(chan struct{})}, &kept
+	m.turn++
 	s.admit(s.ledger.Slept(m.entry, r.bytes, now()))
 	return true
 }
@@ -611,6 +612,7 @@ func (r *rester) resume() error {
 	lost := m.lost || m.ending || s.removing(m.athanor) || m.route == nil || s.lostRoutes[m.route.Conn]
 	if !lost {
 		m.vm, m.checkpoint = g, nil
+		m.turn++
 	}
 	s.mu.Unlock()
 	if lost {

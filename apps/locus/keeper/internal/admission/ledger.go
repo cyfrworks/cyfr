@@ -819,11 +819,15 @@ const SleepAfter = 3 * time.Minute
 // of them asked to end.
 func (l *Ledger) Sleeps(m *Entry, may bool) { m.sleeps = may }
 
-// MaySleep says that the VM m is to be put to sleep at now: it may be, it is
-// quiet, a session waits in it and none is ending, and nothing came to it for
+// Called says that work came to the VM m, or waits for it, since something was
+// taken of it (Lend).
+func (l *Ledger) Called(m *Entry) bool { return m.wakes || !l.Rests(m) }
+
+// MaySleep says that the VM m is to be put to sleep at now: it may be, it is at
+// rest, a session waits in it and none is ending, and nothing came to it for
 // SleepAfter or it was asked to give way.
 func (l *Ledger) MaySleep(m *Entry, now time.Time) bool {
-	if !m.sleeps || m.asleep || l.Phase(m, now) != Quiet || l.sessionsIn(m) == 0 ||
+	if !m.sleeps || m.asleep || m.ending || l.Called(m) || l.sessionsIn(m) == 0 ||
 		slices.ContainsFunc(l.admitted, func(e *Entry) bool { return e.Machine == m && e.ending }) {
 		return false
 	}

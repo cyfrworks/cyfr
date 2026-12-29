@@ -208,8 +208,10 @@ type machine struct {
 	prev *machine
 	// bootMu holds one boot at a time; booted closes once vm is set, or
 	// bootErr says why none is.
-	bootMu  sync.Mutex
-	vm      guestVM
+	bootMu sync.Mutex
+	vm     guestVM
+	// turn counts what vm was: another at each sleep and each waking.
+	turn    int
 	bootID  string
 	booting bool
 	// booted is what its VMM was last started with, and network its card's
@@ -569,7 +571,7 @@ func (s *server) machineLink(m *machine) (*guestLink, string) {
 func (s *server) watchMachine(m *machine) {
 	for {
 		s.mu.Lock()
-		g := m.vm
+		g, turn := m.vm, m.turn
 		s.mu.Unlock()
 		<-g.Done()
 		s.mu.Lock()
@@ -579,7 +581,7 @@ func (s *server) watchMachine(m *machine) {
 			<-handed
 			s.mu.Lock()
 		}
-		same := m.vm == g
+		same := m.turn == turn
 		s.mu.Unlock()
 		if same {
 			s.machineEnded(m)

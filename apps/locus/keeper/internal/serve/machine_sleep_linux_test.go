@@ -299,7 +299,7 @@ func TestWorkThatComesWhileAVMIsSavedFindsItRunning(t *testing.T) {
 						vmEventually(t, "the work to be the VM's", func() bool {
 							k.s.mu.Lock()
 							defer k.s.mu.Unlock()
-							return k.s.ledger.Phase(k.s.vms["ath_a"].entry, now()) == admission.Active
+							return k.s.ledger.Called(k.s.vms["ath_a"].entry)
 						})
 						close(came)
 					}
@@ -692,7 +692,8 @@ func TestAVMSleepsForAnothersRoomAndWakesInItsTurn(t *testing.T) {
 	k.s.ledger = admission.New(2048*mib, false)
 	f, conn := k.waits(t, "ath_a")
 	k.settled(t, 1800*mib)
-	moveClock(t, admission.QuietAfter)
+	k.rests("p-s-ath_a", false)
+	k.rests("p-s-ath_a", true) // at rest from just now
 	k.disk(t, "ath_b", "vlt_b1")
 	k.formatted(t, "ath_b", 'b')
 	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypePlace, ID: "p-b", Kind: "program", Athanor: "ath_b", Subject: "mcp_b"})
