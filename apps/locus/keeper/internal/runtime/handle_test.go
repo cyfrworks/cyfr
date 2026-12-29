@@ -493,34 +493,44 @@ func TestARunnersKeyIsVouchedForItsOwnAttemptsAlone(t *testing.T) {
 // the place of one it holds, its root's above all, and as many of another home's as
 // one report could name leave a child of its own the room it has.
 func TestARunnersWordPutsNoAttemptInTheWayOfItsOwn(t *testing.T) {
+	const theirs = "bbbbbbbbbbbbbbbb/"
 	r := newRig(t)
-	a := r.attempt(reagent(t, "echo.wasm"))
-	root, attempt := a.Assignment.ExecutionID, a.Assignment.Attempt
-	child, childs, other := r.host.ID("exec_child"), r.host.ID("att_child"), r.host.ID("att_other")
-	keys := drawn(t, 3)
-	ofRoot := runnerwire.Recipient{ExecutionID: root, Attempt: attempt, PublicKey: keys[0]}
-	ofChild := runnerwire.Recipient{ExecutionID: child, Attempt: childs, PublicKey: keys[1]}
-	says := []runnerwire.Message{
-		runnerwire.Child{ExecutionID: root, Attempt: other},
-		runnerwire.Recipient{ExecutionID: root, Attempt: other, PublicKey: keys[2]},
+	for name, named := range map[string]func(nth string) runnerwire.Child{
+		"both another home's": func(nth string) runnerwire.Child {
+			return runnerwire.Child{ExecutionID: theirs + "exec_" + nth, Attempt: theirs + "att_1"}
+		},
+		"its execution another's": func(nth string) runnerwire.Child {
+			return runnerwire.Child{ExecutionID: theirs + "exec_" + nth, Attempt: r.host.ID("att_1")}
+		},
+		"its attempt another's": func(nth string) runnerwire.Child {
+			return runnerwire.Child{ExecutionID: r.host.ID("exec_" + nth), Attempt: theirs + "att_1"}
+		},
+		"its execution of no home's": func(nth string) runnerwire.Child {
+			return runnerwire.Child{ExecutionID: "exec_" + nth, Attempt: r.host.ID("att_1")}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := r.attempt(reagent(t, "echo.wasm"))
+			root, attempt := a.Assignment.ExecutionID, a.Assignment.Attempt
+			child, childs, other := r.host.ID("exec_child"), r.host.ID("att_child"), r.host.ID("att_other")
+			keys := drawn(t, 3)
+			ofRoot := runnerwire.Recipient{ExecutionID: root, Attempt: attempt, PublicKey: keys[0]}
+			ofChild := runnerwire.Recipient{ExecutionID: child, Attempt: childs, PublicKey: keys[1]}
+			says := []runnerwire.Message{
+				runnerwire.Child{ExecutionID: root, Attempt: other},
+				runnerwire.Recipient{ExecutionID: root, Attempt: other, PublicKey: keys[2]},
+			}
+			for i := range workerwire.MaxReportAttempts {
+				says = append(says, named(strconv.Itoa(i)))
+			}
+			says = append(says,
+				runnerwire.Child{ExecutionID: child, Attempt: childs},
+				runnerwire.Child{ExecutionID: child, Attempt: other},
+				runnerwire.Recipient{ExecutionID: child, Attempt: other, PublicKey: keys[2]},
+				ofChild, ofRoot)
+			r.vouched(t, a, says, []runnerwire.Message{ofChild, ofRoot})
+		})
 	}
-	for i := range workerwire.MaxReportAttempts {
-		theirs, its := "bbbbbbbbbbbbbbbb/", r.host.ID("exec_"+strconv.Itoa(i))
-		switch i % 3 {
-		case 0:
-			says = append(says, runnerwire.Child{ExecutionID: theirs + "exec_" + strconv.Itoa(i), Attempt: theirs + "att_1"})
-		case 1:
-			says = append(says, runnerwire.Child{ExecutionID: its, Attempt: theirs + "att_1"})
-		case 2:
-			says = append(says, runnerwire.Child{ExecutionID: "exec_" + strconv.Itoa(i), Attempt: r.host.ID("att_1")})
-		}
-	}
-	says = append(says,
-		runnerwire.Child{ExecutionID: child, Attempt: childs},
-		runnerwire.Child{ExecutionID: child, Attempt: other},
-		runnerwire.Recipient{ExecutionID: child, Attempt: other, PublicKey: keys[2]},
-		ofChild, ofRoot)
-	r.vouched(t, a, says, []runnerwire.Message{ofChild, ofRoot})
 }
 
 // A line that is no frame, or a frame the runner may not send, fails the
