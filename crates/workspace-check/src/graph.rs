@@ -94,7 +94,7 @@ const FEATURE_ALONE: (&str, &str, &str) = ("serde_json", "arbitrary_precision", 
 
 /// The crates of others that the runner is built of two versions of. Cranelift
 /// is of sha2 0.10 and what that is made of, beside the 0.11 of everybody
-/// else's; gimli, under it, of hashbrown 0.16; and one macro of syn 2, beside
+/// else's; gimli, under it, of hashbrown 0.16; and two macros of syn 2, beside
 /// the others' syn 3. Of every other it has one.
 const TWICE: [&str; 7] = [
     "block-buffer",

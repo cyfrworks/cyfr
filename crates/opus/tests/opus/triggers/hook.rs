@@ -8,7 +8,9 @@ use std::path::Path;
 
 use compendium::Shipped;
 use prima::EntryRef;
-use wit_component::{ComponentEncoder, StringEncoding, dummy_module, embed_component_metadata};
+use wit_component::{
+    ComponentEncoder, IndexType, StringEncoding, dummy_module, embed_component_metadata,
+};
 use wit_parser::{LiftLowerAbi, ManglingAndAbi, Resolve};
 
 use super::super::support::{Folder, Home};
@@ -64,7 +66,7 @@ pub async fn held(home: &Home, manifest: &str) {
     let (package, _) = resolve.push_dir(version.join("wit")).unwrap();
     let world = resolve.select_world(&[package], Some("hook")).unwrap();
     let mangling = ManglingAndAbi::Legacy(LiftLowerAbi::Sync);
-    let mut module = dummy_module(&resolve, world, mangling);
+    let mut module = dummy_module(&resolve, world, mangling, IndexType::I32);
     embed_component_metadata(&mut module, &resolve, world, StringEncoding::UTF8, false).unwrap();
     let mut encoder = ComponentEncoder::default();
     encoder.module(&module).unwrap().validate(true);

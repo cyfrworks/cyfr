@@ -74,17 +74,17 @@ tests/wasm/hostile/build.sh --check   # compare only
 
 ```text
 extra_memory.wat           sha256:fe1be2d0a2b99eaa0703da0e7132e3f8042f8c4335082ae84402217020a2fc2e
-extra_memory.wasm          sha256:a261a6d9cbc54ba708d1deb12ac9417c41ebe74157a3d9afef56b92115c383b3
+extra_memory.wasm          sha256:c961460de6b04dc89b8968d5dd288a56a64e5d71453c7c3a8a2b1ef6d7f477d0
 wide_table.wat             sha256:181fd487ea4a651cdb84ab91769444808b7d3998d8d5a6179d3ee76c87f0a3ed
-wide_table.wasm            sha256:bbf277c5f2a55e1196b2b67acd2ec0fce1a9466ad7ce55fba414becfbc34e583
+wide_table.wasm            sha256:d4450f85d6e72772dc13ced4917c3c4a22fd5c3023f714b2f860c90294256ca5
 grower.wat                 sha256:fcd6d7789348b0211516e2154121aa03777726c2416de47e43628b2c7b2dc200
-grower.wasm                sha256:51974defa71534766e4c38711ec9aa890c0d1563aa8b98618a30ba72f37ef622
+grower.wasm                sha256:6633127ed8aeecdcaab9735492f80d75e2dd416ff22f61631948ba5c95407b3e
 trapper.wat                sha256:9cea5c84161950aa25ee424753c547681286e19b4e6453a60fa11465681eb23a
-trapper.wasm               sha256:aeb3994a89ad1a31ed1768fae7ce6be8b7c3f5957691b6a8af8af431dbd98b93
+trapper.wasm               sha256:1e2e6b36733f5c03e1f66ab63aa6731f19393e7fb33f645dcc90589edb43ab46
 exhaust.wat                sha256:9bd14ca2036359eabccc766c6abe522716a15ebfad5cb582f18e588fb3b12ff4
-exhaust.wasm               sha256:2ddaa95a8b7d63f53eccdbef96213125071d5c631e3128c660279e73910e4b23
+exhaust.wasm               sha256:a4f33527c26548b55bcf9bc995d9fb8a355035d2a7319866a384de608a0cdc2d
 exhaust_declared.wat       sha256:a7ccdd76baffca3e38063a07e2aeee1a12ed8d5184d8d3d95a0fe6160069cddb
-exhaust_declared.wasm      sha256:f11801e1d051ac2c70599a50d12abf7b1867326ab7cae543a5bb07309ad960d4
+exhaust_declared.wasm      sha256:5e81540944eea53ebefe2e26e384820aef654d17615572415122642ca9f9773e
 async_lift.wat             sha256:fb518c1e50f5cc2506b9f10e2496943aea37b3b5d0d382a69f79ab187c6548c9
 async_lift.wasm            sha256:c056a72598e8b9d4fc57a4684dcf2098b91b9e254e84cabf3e0baceea1fe804b
 sync_lift.wat              sha256:ad4fab183de63c9ed57b4018d80ba4bbd5451bc71b95d678145bbca6c39685dd

@@ -18,6 +18,22 @@
 //! reaches it, so no budget could end it. Fuel is off, since epochs bound
 //! the wall clock the contract states; hostcall fuel bounds each crossing
 //! instead (below).
+//!
+//! Epochs alone interrupt a guest: MMU interruption is off by name. It has
+//! compiled code load from a page of the store's at each loop and call,
+//! withdraws the page when the guest is to yield, and has Wasmtime's SIGSEGV
+//! handler tell that load from a crash and switch away from the guest. Here
+//! a fault is a guest's trap or the end of the process, never a step of a
+//! run that goes on. The filter would not stop it (`crate::filter`):
+//! withdrawing a page is an `mprotect` that adds no execute, which the
+//! runner needs for its own. The page is the host's, so the store's limiter
+//! would not count it. And in Wasmtime 52 the switch is taken and does
+//! nothing: no such load is compiled and nothing withdraws a page, so a
+//! guest held to it in place of epochs would never yield, and no budget
+//! could end it. Guest debugging, with its watchpoints, and record and
+//! replay are not built in: the workspace takes neither `debug` nor `rr` of
+//! Wasmtime's features.
+//!
 //! Cranelift compiles at `OptLevel::None`, on one thread of the runner's
 //! own (`Compiler`), with no parallel compilation. Backtraces are off, so
 //! no error carries a guest's own function names. `tests/runner/engine.rs`
@@ -418,6 +434,7 @@ pub fn config() -> Config {
         .wasm_component_model_accessors(false)
         .wasm_compact_imports(false)
         .epoch_interruption(true)
+        .mmu_interruption(false)
         .wasm_wide_arithmetic(true)
         .wasm_gc(false)
         .wasm_features(WasmFeatures::THREADS, false)
