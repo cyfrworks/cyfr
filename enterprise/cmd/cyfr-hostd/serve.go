@@ -24,6 +24,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/route"
+	"github.com/cyfrworks/cyfr/enterprise/internal/standby"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 	"github.com/cyfrworks/cyfr/enterprise/internal/transfer"
 )
@@ -70,10 +71,12 @@ type hosting struct {
 	told string
 	// root is the hosting root, and group the object storage of a node that is
 	// started with one. transfers are the homes that go from one node to another
-	// by that, and nil of a command's, or while a restore is under way.
+	// by that, and standbys those that one stands by for: both are nil of a
+	// command's, or while a restore is under way.
 	root      string
 	group     *replica.Group
 	transfers *transfer.Transfers
+	standbys  *standby.Standbys
 }
 
 // opens is the homes under the root, once nothing is left running of them.
@@ -207,19 +210,26 @@ func (h *hosting) Remove(ctx context.Context, id string) error {
 }
 
 // moves has the homes go on that go from one node to another, and those come
-// that are sent here. None does while a restore is under way on this machine: what
-// is written down of them may be put back.
+// that are sent here, and has each node stand by that does. None does while a restore
+// is under way on this machine: what is written down of them may be put back.
 func (h *hosting) moves(says *slog.Logger) error {
 	if h.group == nil || h.Barred {
 		rows, err := h.rows.Transfers()
 		if waits := slices.ContainsFunc(rows, func(row store.Transfer) bool { return !row.State.Finished() }); waits {
 			says.Error("homes are on their way between this node and another, and none goes on before cyfr-hostd is started with --replica-bucket and no restore is under way")
 		}
-		return err
+		stands, failed := h.rows.Standbys()
+		if waits := slices.ContainsFunc(stands, func(row store.Stand) bool { return !row.State.Finished() }); waits {
+			says.Error("this node stands by for homes, or another does for its own, and neither is kept up before cyfr-hostd is started with --replica-bucket and no restore is under way")
+		}
+		return errors.Join(err, failed)
 	}
 	own, err := identity.Load(h.root)
 	if err == nil {
 		h.transfers, err = transfer.Start(transfer.Config{Key: own, Homes: h, Rows: h.rows, Group: h.group, Log: says})
+	}
+	if err == nil {
+		h.standbys, err = standby.Start(standby.Config{Key: own, Homes: h, Rows: h.rows, Group: h.group, Log: says})
 	}
 	return err
 }
@@ -260,33 +270,60 @@ func (h *hosting) Trust(id, key string) error {
 	return h.rows.Trust(id, public)
 }
 
-// going are the transfers of a node that has them go on, or why it does not.
-func (h *hosting) going() (*transfer.Transfers, error) {
+// going is why this node has no home go from one node to another, and stands by for
+// none, or nil where it does.
+func (h *hosting) going() error {
 	switch {
-	case h.transfers != nil:
-		return h.transfers, nil
+	case h.transfers != nil && h.standbys != nil:
+		return nil
 	case h.Alone:
-		return nil, errors.New("no cyfr-hostd serves the homes, and one that does has a home go from a node to another: start cyfr-hostd first, and ask again")
+		return errors.New("no cyfr-hostd serves the homes, and one that does has a home go from a node to another, or be stood by for: start cyfr-hostd first, and ask again")
 	case h.group == nil:
-		return nil, errors.New("this cyfr-hostd is started with no object storage, by which a home goes from a node to another: `cyfr-hostd serve --replica-bucket` names it")
+		return errors.New("this cyfr-hostd is started with no object storage, by which two nodes have to do with one home: `cyfr-hostd serve --replica-bucket` names it")
 	}
-	return nil, errors.New("a restore is under way on this machine, and no home goes from a node to another before it is over")
+	return errors.New("a restore is under way on this machine, and no other node has to do with its homes before it is over")
 }
 
 func (h *hosting) Transfer(ctx context.Context, id, to string, without bool) (string, error) {
-	going, err := h.going()
-	if err != nil {
+	if err := h.going(); err != nil {
 		return "", err
 	}
-	return going.Begin(ctx, id, to, without)
+	return h.transfers.Begin(ctx, id, to, without)
 }
 
 func (h *hosting) Abandon(ctx context.Context, id string) error {
-	going, err := h.going()
-	if err != nil {
+	if err := h.going(); err != nil {
 		return err
 	}
-	return going.Abandon(ctx, id)
+	return h.transfers.Abandon(ctx, id)
+}
+
+func (h *hosting) Appoint(ctx context.Context, id, node string) error {
+	if err := h.going(); err != nil {
+		return err
+	}
+	return h.standbys.Appoint(ctx, id, node)
+}
+
+func (h *hosting) Clear(ctx context.Context, id string) error {
+	if err := h.going(); err != nil {
+		return err
+	}
+	return h.standbys.Clear(ctx, id)
+}
+
+func (h *hosting) TakeOver(ctx context.Context, id string) error {
+	if err := h.going(); err != nil {
+		return err
+	}
+	return h.standbys.TakeOver(ctx, id)
+}
+
+func (h *hosting) Standbys() ([]standby.Listed, error) {
+	if h.standbys != nil {
+		return h.standbys.List()
+	}
+	return standby.List(h.rows)
 }
 
 func (h *hosting) Transfers() ([]transfer.Listed, error) {
@@ -321,6 +358,9 @@ func (h *hosting) Stop(ctx context.Context) error {
 	})
 	if h.transfers != nil {
 		h.transfers.Stop()
+	}
+	if h.standbys != nil {
+		h.standbys.Stop()
 	}
 	err := h.Node.Stop(ctx)
 	h.ends.Do(func() {

@@ -186,12 +186,31 @@ func (m *machine) ImportKey(ctx context.Context, _ store.Home, transfer string) 
 }
 
 func (m *machine) Export(ctx context.Context, _ store.Home, transfer string, to Recipient) (Sealed, error) {
-	return Sealed{7, []byte("sealed to " + to.KID)}, m.moves(ctx, "export "+transfer)
+	return Sealed{store.Custody{Generation: 7, Revision: "first"}, []byte("sealed to " + to.KID)}, m.moves(ctx, "export "+transfer)
 }
 
 func (m *machine) Import(ctx context.Context, _ store.Home, transfer string, bundle []byte) (int64, error) {
 	return 7, m.moves(ctx, "import "+transfer+" "+string(bundle))
 }
+
+func (m *machine) Custody(ctx context.Context, _ store.Home) (store.Custody, error) {
+	return store.Custody{Generation: 7, Revision: "first"}, m.moves(ctx, "custody")
+}
+
+func (m *machine) Follow(ctx context.Context, _ store.Home, heard func(store.Custody)) error {
+	heard(store.Custody{Generation: 7, Revision: "first"})
+	return m.moves(ctx, "follow")
+}
+
+func (m *machine) Awaits(ctx context.Context, _ store.Home, standby string, anew bool) (Recipient, error) {
+	return Recipient{"kid", "key"}, m.moves(ctx, fmt.Sprintf("awaits %s %v", standby, anew))
+}
+
+func (m *machine) Receives(ctx context.Context, _ store.Home, standby string, bundle []byte, is store.Custody) error {
+	return m.moves(ctx, fmt.Sprintf("receives %s %s %s", standby, bundle, is.Revision))
+}
+
+func (m *machine) Settles(store.Home) error { return m.moves(context.Background(), "settles") }
 
 func (m *machine) Lacks(store.Home) bool { return m.lacks }
 
@@ -269,12 +288,18 @@ func (m *machine) Teller(store.Home) (Program, error) {
 	return p, nil
 }
 
-func (m *machine) Start(home store.Home) (Process, error) {
+func (m *machine) Start(home store.Home, takeover string) (Process, error) {
+	what := "start"
 	if home.Replicated {
-		m.did("start replicated")
-	} else {
-		m.did("start")
+		what += " replicated"
 	}
+	if home.Standby != "" {
+		what += ", " + home.Standby + " stands by"
+	}
+	if takeover != "" {
+		what += ", in the place of " + takeover
+	}
+	m.did("%s", what)
 	time.Sleep(m.slow)
 	if m.fails != nil {
 		return nil, m.fails

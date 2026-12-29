@@ -1,0 +1,323 @@
+// SPDX-License-Identifier: FSL-1.1-Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/cyfrworks/cyfr/enterprise/internal/hosttest"
+	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica/replicatest"
+)
+
+// stood is the one standby that a node lists, as a program reads it.
+type stood struct {
+	State, Keys, Why, Primary, Standby string
+	Unchanged                          *int64 `json:"unchanged_ms"`
+}
+
+// standsBy is the last standby of the node at root, or none.
+func standsBy(t *testing.T, root string) (last stood) {
+	t.Helper()
+	var all []stood
+	if err := json.Unmarshal([]byte(does(t, root, "standby", "list", "--json")), &all); err != nil {
+		t.Fatal(err)
+	}
+	if len(all) > 0 {
+		last = all[len(all)-1]
+	}
+	return last
+}
+
+// current waits until the node at second has what the teller at first keeps.
+func current(t *testing.T, first, second string) {
+	t.Helper()
+	for until := time.Now().Add(40 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		has, stands := standsBy(t, first), standsBy(t, second)
+		if has.State == "named" && has.Keys == "current" && stands.State == "standing" && stands.Keys == "current" {
+			return
+		}
+		if time.Now().After(until) {
+			t.Fatalf("it has %+v, and %+v", has, stands)
+		}
+	}
+}
+
+// takesOver has the node at root take the home over, as soon as that may be, and is how
+// long that was after the home's own node was gone: it is refused until then, and
+// is told each time how long it is yet.
+func takesOver(t *testing.T, root, home string, gone time.Time) time.Duration {
+	t.Helper()
+	refused := 0
+	for {
+		out, said, exit := types(t, root, "standby", "takeover", home)
+		if exit == operator.Done {
+			if out != "took over "+home+" home.example\n" || !strings.Contains(said, "has to lead here") || refused == 0 {
+				t.Errorf("it printed %q and %q, after it was refused %d times", out, said, refused)
+			}
+			return time.Since(gone)
+		}
+		refused++
+		if !strings.Contains(said, "may be at work on the home still") || time.Since(gone) > 50*time.Second {
+			t.Fatalf("it is not taken over after %s: %s", time.Since(gone), said)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+// Two daemons, by what their operators type: the first is killed as it stands, and
+// the other has the home 20 seconds later and no sooner, by its own time. Each was
+// killed before at every step, and it came to the same.
+func TestAHomeIsTakenOverFromADaemonThatIsKilled(t *testing.T) {
+	t.Parallel()
+	bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+	args, _ := keeps(t, first, bucket)
+	others, _ := keeps(t, second, bucket)
+	a, b := must(t, first, args...), must(t, second, others...)
+	home, _ := creates(t, first, "home.example")
+	refused := func(root, says string, args ...string) {
+		t.Helper()
+		if _, said, exit := types(t, root, args...); exit != operator.NotDone || !strings.Contains(said, says) {
+			t.Errorf("%q ended with %d: %s", args, exit, said)
+		}
+	}
+	to := knows(t, first, second)
+	refused(first, "home replicate", "standby", "set", home, "--to", to)
+	does(t, first, "home", "replicate", home)
+	from := knows(t, second, first)
+	// It stops at each thing that is said, and each daemon is killed there.
+	for _, kind := range []string{"appoint", "import_key", "current", "bundle"} {
+		bucket.Breaks(func(r *http.Request) int {
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/group/standby/") && strings.HasSuffix(r.URL.Path, "/"+kind) {
+				return http.StatusServiceUnavailable
+			}
+			return 0
+		})
+		if kind == "appoint" {
+			if out := does(t, first, "standby", "set", "home.example", "--to", to); out != "set: "+to+" stands by for "+home+" home.example\n" {
+				t.Errorf("it printed %q", out)
+			}
+		}
+		a.kill()
+		b.kill()
+		a, b = must(t, first, args...), must(t, second, others...)
+	}
+	bucket.Breaks(nil)
+	was, _ := a.ask("home.example")
+	current(t, first, second)
+	if is := standsBy(t, second); is.Primary != from || is.Standby != to || is.Unchanged == nil {
+		t.Errorf("it is listed as %+v", is)
+	}
+	refused(first, "standby clear", "home", "remove", home, "--yes")
+	refused(first, "stands by for a home", "node", "untrust", to)
+	refused(first, "a node stands by for the home", "home", "transfer", home, "--to", to)
+	refused(first, "is this node's", "standby", "takeover", home)
+	refused(second, "stands by for", "home", "open", home)
+	if _, status := b.ask("home.example"); status != http.StatusServiceUnavailable {
+		t.Errorf("it answers %d where it is on standby", status)
+	}
+	// What was current may have been so before the last opening, of which the teller's
+	// own floor says whether it has come.
+	eventually(t, "it hears of the last opening", func() bool {
+		floor, _ := os.ReadFile(filepath.Join(second, "homes", home, "teller", "floor"))
+		return string(floor) == strconv.FormatInt(was.Generation, 10)
+	})
+	current(t, first, second)
+
+	a.kill()
+	took := takesOver(t, second, home, time.Now())
+	if took < 14*time.Second || took > 40*time.Second {
+		t.Errorf("it is taken over %s after", took)
+	}
+	is, status := b.ask("home.example")
+	if status != http.StatusOK || is.Home != home || is.Generation <= was.Generation {
+		t.Errorf("it answers %d as %+v", status, is)
+	}
+	a = must(t, first, args...)
+	refused(first, "76", "home", "open", home)
+	if _, status := a.ask("home.example"); status != http.StatusServiceUnavailable {
+		t.Errorf("it answers %d where it was", status)
+	}
+	eventually(t, "it is known", func() bool { return standsBy(t, first).State == "taken" && standsBy(t, second).State == "taken" })
+	does(t, first, "home", "remove", home, "--yes")
+	if claim := claimOf(t, bucket, home); claim == nil || claim.Owner != to || claim.Standby != "" {
+		t.Errorf("its claim is %+v", claim)
+	}
+	for _, key := range bucket.Keys() {
+		if strings.HasPrefix(key, "group/standby/") {
+			t.Errorf("there is %s still", key)
+		}
+	}
+	a.ends(a.terminate)
+	if said := b.ends(b.terminate); !strings.Contains(said, `"do":"standby takeover","homes":["`+home+`"],"exit":0`) {
+		t.Errorf("it wrote down\n%s", said)
+	}
+	// With nobody serving, what is known is told, and nothing is done.
+	if is := standsBy(t, second); is.State != "taken" {
+		t.Errorf("it is %+v", is)
+	}
+	refused(second, "start cyfr-hostd first", "standby", "clear", home)
+}
+
+// frozen stops the process and all that it started, and is what has them go on: a
+// machine that is cut off, and comes back as it was.
+func frozen(t *testing.T, pids ...int) (thaw func()) {
+	t.Helper()
+	all := func(signal syscall.Signal) {
+		for _, pid := range pids {
+			if err := syscall.Kill(pid, signal); err != nil && !errors.Is(err, syscall.ESRCH) {
+				t.Error(err)
+			}
+		}
+	}
+	all(syscall.SIGSTOP)
+	t.Cleanup(func() { all(syscall.SIGCONT) })
+	return func() { all(syscall.SIGCONT) }
+}
+
+// The same with the real programs. What the real teller says of itself as it serves
+// is what is sent, the real cyfrd takes the home over in the place of the claim that
+// stood, with its files and its keys, and the one that comes back as if nothing had
+// been is told so by its next write, and ends.
+func TestAHomeOfTheRealProgramsIsTakenOver(t *testing.T) {
+	t.Parallel()
+	bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+	args, _ := keeps(t, first, bucket)
+	others, _ := keeps(t, second, bucket)
+	a := realIn(t, apart(t, first), first, args...)
+	b := realIn(t, apart(t, second), second, append(others, "--first-user", "52000", "--last-user", "52999")...)
+	home := makes(t, first, "home.example")
+	if !a.reaches("home.example") {
+		t.Fatalf("it does not open; the daemon wrote down\n%s", a.ends(a.terminate))
+	}
+	does(t, first, "home", "replicate", home)
+	to := knows(t, first, second)
+	knows(t, second, first)
+	does(t, first, "standby", "set", home, "--to", to)
+	if claim := claimOf(t, bucket, home); claim.Standby != to || claim.Open {
+		t.Errorf("its claim is %+v", claim)
+	}
+	current(t, first, second)
+	folder := func(root string) string { return filepath.Join(root, "homes", home, "teller") }
+	same := func(what string) {
+		t.Helper()
+		current(t, first, second)
+		for _, name := range []string{"keyring.json", "floor", "policy.json"} {
+			had, _ := os.ReadFile(filepath.Join(folder(first), name))
+			has, _ := os.ReadFile(filepath.Join(folder(second), name))
+			if !bytes.Equal(had, has) || name != "policy.json" && len(has) == 0 {
+				t.Errorf("%s: its %s is another", what, name)
+			}
+		}
+	}
+	same("closed")
+	// It opens, by which its floor rises, and its claim names the other still.
+	if !a.reaches("home.example") {
+		t.Fatal("it does not open")
+	}
+	last := claimOf(t, bucket, home)
+	if last.Standby != to || !last.Open {
+		t.Errorf("open, its claim is %+v", last)
+	}
+	floor := func() string { text, _ := os.ReadFile(filepath.Join(folder(second), "floor")); return string(text) }
+	before := floor()
+	eventually(t, "its floor comes as it opens", func() bool {
+		had, _ := os.ReadFile(filepath.Join(folder(first), "floor"))
+		return floor() == string(had)
+	})
+	same("open")
+	if floor() == "" {
+		t.Errorf("its floor is %q, and was %q", floor(), before)
+	}
+	// Its operator changes what the teller may reach, while that serves.
+	teller, err := os.Stat(folder(first))
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := filepath.Join(folder(first), "policy.json")
+	if err := errors.Join(os.WriteFile(policy+".new", []byte(`{"private_hosts":["printer.example"]}`), 0o600),
+		os.Chown(policy+".new", int(teller.Sys().(*syscall.Stat_t).Uid), -1), os.Rename(policy+".new", policy)); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the policy comes", func() bool {
+		has, _ := os.ReadFile(filepath.Join(folder(second), "policy.json"))
+		return bytes.Contains(has, []byte("printer.example"))
+	})
+	same("with a policy")
+
+	// The first is cut off as it stands, its home open.
+	cyfrd := hosttest.Running(home, "cyfrd")
+	if cyfrd == 0 {
+		t.Fatal("no process of it runs")
+	}
+	thaw := frozen(t, cyfrd, a.cmd.Process.Pid)
+	stopped := time.Now()
+	took := takesOver(t, second, home, stopped)
+	t.Logf("it is open %s after its node was cut off", took.Round(time.Millisecond))
+	if took < 15*time.Second {
+		t.Error("the first may have had it still")
+	}
+	if !b.reaches("home.example") {
+		t.Errorf("it does not open there; the daemon wrote down\n%s", b.ends(b.terminate))
+	}
+	taken := claimOf(t, bucket, home)
+	if taken.Owner != to || taken.Standby != "" || taken.Generation <= last.Generation || taken.Base == nil || taken.At.Seq < last.At.Seq {
+		t.Errorf("its claim is %+v, after %+v", taken, last)
+	}
+	// It comes back as if nothing had been, and has the home no more.
+	thaw()
+	gone(t, cyfrd)
+	// Its own time was over, by which it ended. As it opens next it is told whose it is.
+	eventually(t, "it is told", func() bool {
+		_, said, exit := types(t, first, "home", "open", home)
+		if exit != operator.NotDone {
+			t.Fatalf("it opens where it was: %d, %s", exit, said)
+		}
+		return strings.Contains(said, "76")
+	})
+	if state, reported := listed(t, first, "home.example"); state != "closed" || !reported {
+		t.Errorf("it is %s, and reported: %v", state, reported)
+	}
+	eventually(t, "it is known", func() bool { return standsBy(t, first).State == "taken" })
+	if claim := claimOf(t, bucket, home); claim.Owner != to || claim.Generation < taken.Generation {
+		t.Errorf("its claim is %+v", claim)
+	}
+	// What it did not give back is waited out.
+	removed := false
+	for until := time.Now().Add(30 * time.Second); !removed && time.Now().Before(until); time.Sleep(500 * time.Millisecond) {
+		_, said, exit := types(t, first, "home", "remove", home, "--yes")
+		if removed = exit == operator.Done; !removed && !strings.Contains(said, "its lease may stand") {
+			t.Fatalf("it is not removed: %s", said)
+		}
+	}
+	if claim := claimOf(t, bucket, home); !removed || claim == nil || claim.Owner != to {
+		t.Errorf("it is removed there: %v, and its claim is %+v", removed, claim)
+	}
+	// It is a home as any where it is now.
+	does(t, second, "home", "close", home)
+	if out := does(t, second, "home", "setup-link", home); !setupLink.MatchString(out) {
+		t.Error("it is given no link there")
+	}
+	if !b.reaches("home.example") {
+		t.Error("it does not open there again")
+	}
+	for _, one := range []*daemon{a, b} {
+		if said := one.ends(one.terminate); strings.Contains(said, "ciphertext") || strings.Contains(said, "came, and is not what") {
+			t.Errorf("it wrote down\n%s", said)
+		}
+	}
+}

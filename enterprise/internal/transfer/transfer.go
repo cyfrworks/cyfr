@@ -26,13 +26,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
+	"github.com/cyfrworks/cyfr/enterprise/internal/letters"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
@@ -54,7 +54,7 @@ const (
 type Homes interface {
 	Leaves(ctx context.Context, id string, without bool) (homes.Leaving, error)
 	HandOver(ctx context.Context, id string, without bool, written func() error) error
-	Expect(ctx context.Context, is homes.Leaving, written func(store.Home) error) error
+	Expect(ctx context.Context, is homes.Leaving, as store.State, written func(store.Home) error) error
 	Prepare(ctx context.Context, id, transfer string, anew bool) (homes.Recipient, error)
 	Export(ctx context.Context, id, transfer string, to homes.Recipient) (homes.Sealed, error)
 	Import(ctx context.Context, id, transfer string, bundle []byte) (int64, error)
@@ -95,6 +95,7 @@ type Config struct {
 type Transfers struct {
 	Config
 	self string
+	box  *letters.Box
 
 	ctx  context.Context
 	end  context.CancelFunc
@@ -105,9 +106,6 @@ type Transfers struct {
 	// were given up since this process began were.
 	under  map[string]*under
 	lately map[string]string
-	// doubted are the kinds of what is there about each and is not heeded, so that
-	// it is said once.
-	doubted map[string][]string
 }
 
 // under is a transfer that is under way.
@@ -131,7 +129,8 @@ type under struct {
 // Start has every transfer that is not over go on, and those that come to this
 // node begin, until Stop.
 func Start(config Config) (*Transfers, error) {
-	e := &Transfers{Config: config, self: config.Key.ID(), under: map[string]*under{}, lately: map[string]string{}, doubted: map[string][]string{}}
+	e := &Transfers{Config: config, self: config.Key.ID(), under: map[string]*under{}, lately: map[string]string{}}
+	e.box = &letters.Box{Key: e.Key, Trusted: e.Rows.Trusted, Kept: e.Group.Letters(replica.Transfers), Of: "transfer", Log: e.Log}
 	if e.Listens == 0 {
 		e.Listens = listensEach
 	}
@@ -247,7 +246,7 @@ func (e *Transfers) once(t *under) error {
 	}
 	why := ""
 	if err != nil {
-		why = printed(err.Error())
+		why = letters.Printed(err.Error())
 	}
 	e.mu.Lock()
 	news := why != "" && why != t.why
@@ -316,7 +315,7 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 		if no, err := e.hears(ctx, row, refused); err != nil {
 			return err
 		} else if no != nil {
-			return e.gives(ctx, t, "the other node does not take the home: "+printed(no.Why), true)
+			return e.gives(ctx, t, "the other node does not take the home: "+letters.Printed(no.Why), true)
 		}
 		key, err := e.hears(ctx, row, importKey)
 		if err != nil || key == nil {
@@ -407,7 +406,7 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 		if err := e.Homes.Withdraw(ctx, row.Home); err != nil {
 			return err
 		}
-		if err := e.Group.Letters().Delete(ctx, row.ID, kinds...); err != nil {
+		if err := e.box.Delete(ctx, row.ID, kinds...); err != nil {
 			return err
 		}
 		next.State = store.TransferDone
@@ -434,7 +433,7 @@ func (e *Transfers) gives(ctx context.Context, t *under, why string, heard bool)
 	}
 	e.Log.Warn("a home does not go to another node", "transfer", next.ID, "home", next.Home, "why", why)
 	if heard {
-		return e.Group.Letters().Delete(ctx, next.ID, kinds...)
+		return e.box.Delete(ctx, next.ID, kinds...)
 	}
 	return e.says(ctx, next, abandon, said{})
 }
@@ -566,7 +565,7 @@ func (e *Transfers) leaves(ctx context.Context, t *under, row store.Transfer) er
 	if err := e.is(t, next, e.Rows.MoveTransfer); err != nil {
 		return err
 	}
-	return e.Group.Letters().Delete(ctx, row.ID, kinds...)
+	return e.box.Delete(ctx, row.ID, kinds...)
 }
 
 // listens looks for homes that are to come to this node, now and then.
@@ -575,7 +574,7 @@ func (e *Transfers) listens() {
 	for {
 		why := ""
 		if err := e.looks(); err != nil && e.ctx.Err() == nil {
-			why = printed(err.Error())
+			why = letters.Printed(err.Error())
 		}
 		if why != "" && why != last {
 			e.Log.Warn("other nodes are not heard of", "why", why)
@@ -592,7 +591,7 @@ func (e *Transfers) listens() {
 // looks looks at all that the nodes of the group say. What is of a transfer that
 // is under way here is for whoever is at that.
 func (e *Transfers) looks() error {
-	there, err := e.Group.Letters().List(e.ctx)
+	there, err := e.box.List(e.ctx)
 	if err != nil {
 		return err
 	}
@@ -604,14 +603,8 @@ func (e *Transfers) looks() error {
 	for _, row := range rows {
 		known[row.ID] = row
 	}
-	e.mu.Lock()
-	maps.DeleteFunc(e.doubted, func(id string, _ []string) bool { return there[id] == nil })
-	e.mu.Unlock()
 	var failed error
 	for id, said := range there {
-		if !IsID(id) {
-			continue
-		}
 		row, is := known[id]
 		switch {
 		case !is:
@@ -649,7 +642,7 @@ func (e *Transfers) clears(row store.Transfer, there []string) error {
 		// It asks still: it was not told, or that did not arrive, or it asks late.
 		return e.refuses(row)
 	}
-	return e.Group.Letters().Delete(e.ctx, row.ID, kinds...)
+	return e.box.Delete(e.ctx, row.ID, kinds...)
 }
 
 // begins is of a transfer that this node knows nothing of: a home is to come to
@@ -665,7 +658,7 @@ func (e *Transfers) begins(id string, there []string) error {
 		if err := e.ends(store.Transfer{ID: id, Home: over.Home, Host: over.Host, From: from, To: e.self}); err != nil {
 			return err
 		}
-		return e.Group.Letters().Delete(e.ctx, id, kinds...)
+		return e.box.Delete(e.ctx, id, kinds...)
 	}
 	if !slices.Contains(there, prepare) || slices.Contains(there, refused) {
 		return nil
@@ -690,7 +683,7 @@ func (e *Transfers) begins(id string, there []string) error {
 	if claim == nil || claim.Owner != from || claim.Retired || claim.OfferedTo != "" {
 		return e.declines(row, errors.New("the home's claim does not name the node that sends it"))
 	}
-	err = e.Homes.Expect(e.ctx, homes.Leaving{ID: row.Home, Host: row.Host, Bytes: asked.Bytes}, func(home store.Home) error {
+	err = e.Homes.Expect(e.ctx, homes.Leaving{ID: row.Home, Host: row.Host, Bytes: asked.Bytes}, store.Moving, func(home store.Home) error {
 		return e.Rows.Expect(home, row, key)
 	})
 	if no := new(homes.Declined); errors.As(err, &no) {
@@ -713,7 +706,7 @@ func (e *Transfers) declines(row store.Transfer, why error) error {
 	// whenever, and no place is given after. What it is told is told again (clears)
 	// until it has heard.
 	e.mu.Lock()
-	e.lately[row.ID] = printed(why.Error())
+	e.lately[row.ID] = letters.Printed(why.Error())
 	e.mu.Unlock()
 	if err := e.ends(row); err != nil {
 		e.mu.Lock()

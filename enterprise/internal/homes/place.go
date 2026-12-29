@@ -18,9 +18,14 @@ import (
 // each that the other cannot enter, and one between them for their sockets.
 type place string
 
-func (p place) home() string         { return filepath.Join(string(p), "home") }
-func (p place) teller() string       { return filepath.Join(string(p), "teller") }
-func (p place) run() string          { return filepath.Join(string(p), "run") }
+func (p place) home() string   { return filepath.Join(string(p), "home") }
+func (p place) teller() string { return filepath.Join(string(p), "teller") }
+func (p place) run() string    { return filepath.Join(string(p), "run") }
+
+// incoming is where what the teller of a home that this node stands by for keeps
+// comes to, and takes the place of the teller's folder from, once all of it is there.
+func (p place) incoming() string { return filepath.Join(string(p), "incoming") }
+
 func (p place) httpSocket() string   { return filepath.Join(p.run(), "http.sock") }
 func (p place) tellerSocket() string { return filepath.Join(p.run(), "teller.sock") }
 
@@ -48,11 +53,14 @@ func (p place) folders(by owners) []folder {
 		// Its users pass through it, and do not list it.
 		{string(p), 0o711, by.machine, by.machineGroup},
 		{p.home(), 0o700, by.cyfrd, by.group},
-		{p.teller(), 0o700, by.teller, by.group},
+		tellers(p.teller(), by),
 		// Each makes its own socket there, and takes nobody else's away.
 		{p.run(), fs.ModeSticky | 0o770, by.machine, by.group},
 	}
 }
+
+// tellers is a folder at the path that the home's teller alone enters.
+func tellers(path string, by owners) folder { return folder{path, 0o700, by.teller, by.group} }
 
 // make makes the folders, of which there is none yet. It leaves nothing
 // behind when it fails.
@@ -104,16 +112,24 @@ func (p place) check(by owners) error {
 				return err
 			}
 		}
-		about, err := os.Lstat(one.path)
-		if err != nil {
+		if err := one.check(); err != nil {
 			return err
 		}
-		if about.Mode() != fs.ModeDir|one.mode {
-			return fmt.Errorf("%s has mode %v and not %v", one.path, about.Mode(), fs.ModeDir|one.mode)
-		}
-		if is := about.Sys().(*syscall.Stat_t); int(is.Uid) != one.uid || int(is.Gid) != one.group {
-			return fmt.Errorf("%s is of user %d and group %d, and not of %d and %d", one.path, is.Uid, is.Gid, one.uid, one.group)
-		}
+	}
+	return nil
+}
+
+// check fails unless the folder is there, and as it is to be.
+func (f folder) check() error {
+	about, err := os.Lstat(f.path)
+	if err != nil {
+		return err
+	}
+	if about.Mode() != fs.ModeDir|f.mode {
+		return fmt.Errorf("%s has mode %v and not %v", f.path, about.Mode(), fs.ModeDir|f.mode)
+	}
+	if is := about.Sys().(*syscall.Stat_t); int(is.Uid) != f.uid || int(is.Gid) != f.group {
+		return fmt.Errorf("%s is of user %d and group %d, and not of %d and %d", f.path, is.Uid, is.Gid, f.uid, f.group)
 	}
 	return nil
 }

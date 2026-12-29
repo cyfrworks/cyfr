@@ -25,6 +25,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
+	"github.com/cyfrworks/cyfr/enterprise/internal/standby"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 	"github.com/cyfrworks/cyfr/enterprise/internal/transfer"
 )
@@ -195,6 +196,28 @@ func (n *node) Abandon(_ context.Context, id string) error {
 		return replica.ErrHanded
 	}
 	return n.do("abandon", id)
+}
+
+func (n *node) Appoint(_ context.Context, id, node string) error {
+	if node == unknownNode {
+		return fmt.Errorf("the node %s: %w", node, store.ErrUntrusted)
+	}
+	return n.do("appoint "+node, id)
+}
+
+func (n *node) Clear(_ context.Context, id string) error    { return n.do("clear", id) }
+func (n *node) TakeOver(_ context.Context, id string) error { return n.do("take over", id) }
+
+func (n *node) Standbys() ([]standby.Listed, error) {
+	first, second := store.Custody{Generation: 7, Revision: "first"}, store.Custody{Generation: 8, Revision: "second"}
+	row := func(home, host, primary, node string, state store.StandbyState, holds, now store.Custody, stood time.Duration, why string) standby.Listed {
+		return standby.Listed{Stand: store.Stand{ID: underWay, Home: home, Host: host, Primary: primary, Node: node, State: state, Holds: holds, Now: now, Started: since.UnixMilli()}, Stood: stood, Why: why}
+	}
+	return []standby.Listed{
+		row(one, "home.example", otherNode, unknownNode, store.StandbyNamed, first, second, 0, ""),
+		row(two, "refuses.example", unknownNode, otherNode, store.StandbyStanding, second, second, 12345*time.Millisecond, ""),
+		row(two, "refuses.example", unknownNode, otherNode, store.StandbyCleared, store.Custody{}, store.Custody{}, 0, "no room"),
+	}, nil
 }
 
 // pinned is a case of testdata/commands.json: what is typed after
@@ -391,6 +414,7 @@ func TestWhatIsNoCommandIsRefused(t *testing.T) {
 		{Do: "home remove", Homes: []string{one}}, {Do: "home remove", Homes: []string{one}, Confirm: "refuses.example"},
 		{Do: "home open", Homes: []string{one}, Node: otherNode}, {Do: "home close", Homes: []string{one}, Without: true}, {Do: "home transfer", Homes: []string{one}, Transfer: underWay},
 		{Do: "home transfer", Homes: []string{one}}, {Do: "node trust", Node: otherNode}, {Do: "node trust", Node: otherNode, Key: "../" + otherKey}, {Do: "transfer abandon", Transfer: "../../claim"}, {Do: "transfer abandon", Transfer: unknownNode},
+		{Do: "standby set", Homes: []string{one}}, {Do: "standby set", Homes: []string{one}, Node: otherNode, Without: true}, {Do: "standby clear"}, {Do: "standby takeover", Homes: []string{one}, Node: otherNode}, {Do: "standby list", Homes: []string{one}},
 		{Do: "home open", Homes: []string{one}, Yes: true}, {Do: "home close", Homes: []string{one}, Confirm: "home.example"},
 		{Do: "home create", Host: "home"}, {Do: "home open", Homes: []string{"aaaaaaaaaaaaaaaa"}}, {Do: "home open", Homes: []string{"nobody.example"}},
 	} {
@@ -607,6 +631,7 @@ func TestWhatIsDoneIsWrittenDownByTheHomesIDs(t *testing.T) {
 		"home open home.example": "open " + one, "home close home.example": "close " + one, "home setup-link home.example": "setup-link " + one,
 		"home remove home.example --yes": "remove " + one, "node bar home.example " + one: "bar " + one + " " + one,
 		"home transfer --without-programs home.example --to " + otherNode: "transfer " + otherNode + " " + one, "node unbar home.example": "unbar " + one,
+		"standby set home.example --to " + otherNode: "appoint " + otherNode + " " + one, "standby clear home.example": "clear " + one, "standby takeover home.example": "take over " + one,
 	} {
 		c, _, err := Read(strings.Fields(typed))
 		if err != nil {
@@ -648,6 +673,7 @@ func TestWhatIsDoneIsWrittenDownByTheHomesIDs(t *testing.T) {
 	}
 	for command, changes := range map[string]bool{"home create": true, "home setup-link": true, "home open": true, "home close": true, "home remove": true,
 		"home transfer": true, "node trust": true, "node untrust": true, "transfer abandon": true, "transfer list": false, "node identity": false, "node list": false,
+		"standby set": true, "standby clear": true, "standby takeover": true, "standby list": false,
 		"node bar": true, "node unbar": true, "home list": false, "node status": false, "node parts": false, "node stop": false} {
 		if (Command{Do: command}).Changes() != changes {
 			t.Errorf("`%s` changes something: %v", command, !changes)
@@ -732,6 +758,7 @@ func TestAMistakeIsToldInTwoLines(t *testing.T) {
 		{"home", "transfer", one}, {"home", "transfer", "--to", otherNode}, {"home", "transfer", one, "--to", "node-2"}, {"home", "transfer", one, "--to", otherNode, "--yes"}, {"home", "open", one, "--without-programs"},
 		{"node", "trust", otherNode}, {"node", "trust", otherNode, otherKey, otherKey}, {"node", "trust", otherKey, otherNode}, {"node", "trust", otherNode, strings.ToUpper(otherKey)}, {"node", "untrust"},
 		{"transfer"}, {"transfer", "abandon"}, {"transfer", "abandon", one}, {"transfer", "list", one},
+		{"standby"}, {"standby", "set", one}, {"standby", "set", one, "--to", otherNode, "--without-programs"}, {"standby", "clear"}, {"standby", "takeover", one, "--yes"}, {"standby", "list", one},
 	} {
 		_, _, err := Read(args)
 		answer := Misuse(err)

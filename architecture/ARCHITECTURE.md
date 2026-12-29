@@ -419,7 +419,7 @@ Each domain ships ordered SQL migrations. Arca executes pending migrations under
 - **Declared restores revoke autonomous authority.** On startup, a declared restore consumes its marker under the lease before the Gate opens and executes one atomic transaction that ends all sessions, device certificates, and shares; suspends all standings (including paired channels) and vault entries; drops all standing approvals; and creates a personal `RestoreChecklist` for each member. If that transaction fails, the home refuses to open. Restored authority never re-enables itself.
 - **Membership stays at snapshot state.** Restores preserve the snapshot's people, shared threads, and seats. Anyone removed after the snapshot was taken can sign in again until re-removed by an administrator, since nothing outside the snapshot records removals ([sanctum.md](modules/sanctum.md) §4.13).
 - **Undeclared rollback detection.** Teller tracks the highest lease generation it has served, rejecting any database older than the previous opening. An external rollback witness records every opening and acknowledged authority-reducing commit *(Not built yet)*; its coverage and acknowledgment boundary are tabulated in [arca.md](modules/arca.md) §4.8–§4.9.
-- **Replication.** A hosted home can be kept in object storage as well: it is claimed there by a conditional write before it opens, ships each commit within about a second, and stops when nothing is acknowledged for 15 seconds ([arca.md](modules/arca.md) §4.10). A home moves to another node by the same claim, handed over by its owner; standby hubs build on it *(Not built yet)* ([enterprise.md](modules/enterprise.md) §4.8).
+- **Replication.** A hosted home can be kept in object storage as well: it is claimed there by a conditional write before it opens, ships each commit within about a second, and stops when nothing is acknowledged for 15 seconds ([arca.md](modules/arca.md) §4.10). A home moves to another node by the same claim, handed over by its owner, and a node that stands by can take it over once that claim has stood unchanged for 20 seconds, by an operator's word; automatic promotion is *(Not built yet)* ([enterprise.md](modules/enterprise.md) §4.8).
 
 ### 6.9 Configuration
 
@@ -490,7 +490,7 @@ These architectural seams exist for current needs and naturally accommodate plan
 | Program provider keys through Teller *(Not built yet)* | Teller's `Send` job exposed via the program driver |
 | Shared node Locus *(Not built yet)* | Locus scopes everything of a run by its home's credential; `public/locus.json` names any number of Loci |
 | Firecracker VM hibernation and KVM pool *(Not built yet)* | Every call to a Locus goes through `opus::locus`'s one client, which can choose its endpoint by athanor and kind of work |
-| Home transfer, and standby hubs *(Not built yet)* | Single SQLite file, single lease, single generation; WAL ships under an exclusive conditional claim |
+| Home transfer and standby hubs; automatic promotion *(Not built yet)* | Single SQLite file, single lease, single generation; WAL ships under an exclusive conditional claim |
 | Containerless laptop homes | Static `cyfrd` and `cyfr-teller` binaries boot without Locus and refuse only reagent/program runs |
 | Cross-home collaboration *(Not built yet)* | Account identity lives in the directory, and runs already carry their single owner and `read_scopes` |
 

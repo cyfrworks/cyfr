@@ -251,7 +251,7 @@ Slack's Socket Mode does not require `socket`: its token rides in an ordinary `s
 
 ### 4.8 Moving a home
 
-A hosted home that moves to another machine takes its `teller/` directory with it, and neither machine's `cyfr-hostd` reads key material ([Enterprise](enterprise.md) §4.8). `cyfr-teller` itself does the work, in five subcommands that run under Teller's own UID. None is a socket job: `cyfrd` cannot ask for any of them. `cyfr-hostd` runs `import-key`, `export`, `import`, and `custody` as a home moves, on whichever machine each belongs, while no Teller serves the home; it runs `follow` for nothing yet *(Not built yet)*.
+A hosted home that moves to another machine takes its `teller/` directory with it, and neither machine's `cyfr-hostd` reads key material ([Enterprise](enterprise.md) §4.8). `cyfr-teller` itself does the work, in five subcommands that run under Teller's own UID. None is a socket job: `cyfrd` cannot ask for any of them. `cyfr-hostd` runs `import-key`, `export`, `import`, and `custody` as a home moves, on whichever machine each belongs, while no Teller serves the home. For a home that another node stands by for it runs `follow` beside the home's Teller, and `export` each time that says something else.
 
 | Command | Run where | Reads and prints |
 |---|---|---|

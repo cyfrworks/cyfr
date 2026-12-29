@@ -92,6 +92,17 @@ type Home struct {
 	due     sql.Null[int64]
 	last    time.Time
 
+	// standby is the node that the home is told stands by for it, or empty.
+	standby string
+
+	// stirs is closed as the home comes to another state, or was somebody's who had
+	// it aside, and is another then.
+	stirs chan struct{}
+
+	// asking has room for one at a time: whoever asks the home's teller what it
+	// keeps, while that may serve.
+	asking chan struct{}
+
 	// aside is closed once an operator is done with the home, and nil while
 	// none has it. Nobody opens it meanwhile.
 	aside chan struct{}
@@ -112,6 +123,9 @@ type life struct {
 	// waited until when whoever asks for it meanwhile is kept waiting.
 	fetches bool
 	waited  time.Time
+	// takeover is the version of the home's claim that this life takes the home over
+	// by, from the node that has it, or empty.
+	takeover string
 
 	// These are the home's mu's. process is there once the home is open.
 	process Process
@@ -169,7 +183,7 @@ func (h *Home) enter(ctx context.Context) (Visit, error) {
 		case state == store.Barred:
 			refused = &Refused{errBarred.Error(), later}
 		case state == store.Standby:
-			refused = &Refused{"the home is another node's, which this one stands by for, and is not opened here", later}
+			refused = &Refused{errStandby.Error(), later}
 		case now != nil && now.gone:
 			refused = errUnwritten
 		case state == store.Open:
@@ -306,6 +320,9 @@ var errBarred = errors.New("the home is barred: `cyfr-hostd node unbar` ends tha
 // this one from another, whatever is asked of it meanwhile.
 var errMoving = errors.New("the home is moving from one node to another, and is not opened here: `cyfr-hostd transfer list` says how far it is")
 
+// errStandby is of a home that this node stands by for.
+var errStandby = errors.New("the home is another node's, which this one stands by for, and is not opened here: `cyfr-hostd standby list` says how that is")
+
 // shut is why no request opens the home, which is closed. It is called with
 // mu.
 func (h *Home) shut() *Refused {
@@ -329,18 +346,18 @@ func (h *Home) wake() *Refused {
 		h.notBefore = time.Now().Add(soon)
 		return &Refused{"the home cannot be written down as awake", soon}
 	}
-	h.begin()
+	h.begin("")
 	return nil
 }
 
-// begin begins a life of the home, which has a place for that. It is called with
-// mu.
-func (h *Home) begin() {
+// begin begins a life of the home, which has a place for that. takeover is the
+// life's. It is called with mu.
+func (h *Home) begin(takeover string) {
 	h.quieten()
 	h.life = &life{
 		opened: make(chan struct{}), dismissed: make(chan struct{}), over: make(chan struct{}),
 		stirred: make(chan struct{}, 1), waited: time.Now().Add(h.node.WakeWithin),
-		fetches: h.replicated && h.node.Machine.Lacks(h.row),
+		fetches: h.replicated && h.node.Machine.Lacks(h.row), takeover: takeover,
 	}
 	go h.live(h.life)
 }
@@ -416,7 +433,15 @@ func (h *Home) to(event Event, write func(store.State) error) error {
 		return fmt.Errorf("that the home is %s was not written: %w", next, err)
 	}
 	h.state = next
+	h.stir()
 	return nil
+}
+
+// stir tells whoever waits for that that the home is not as it was. It is called
+// with mu.
+func (h *Home) stir() {
+	close(h.stirs)
+	h.stirs = make(chan struct{})
 }
 
 // told is the home as whoever starts something of it is to have it.
@@ -424,7 +449,7 @@ func (h *Home) told() store.Home {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	row := h.row
-	row.Replicated = h.replicated
+	row.Replicated, row.Standby = h.replicated, h.standby
 	return row
 }
 
@@ -586,8 +611,9 @@ func (h *Home) live(now *life) {
 // it, and is heeded here, or after it, and undoes what is done here.
 func (h *Home) ended(now *life) error {
 	end := now.end
-	if h.state == store.Moving && end.then == control.Report {
-		// It has nowhere else to go, and whoever has it come tries it again.
+	if (h.state == store.Moving || h.state == store.Standby) && end.then == control.Report {
+		// It has nowhere else to go, and whoever has it come tries it again. One that
+		// this node did not get is another's as it was.
 		end.then, end.said.Reported = control.BackOff, false
 	}
 	// One that had its lease and gave it back has none, and one that did not
@@ -799,7 +825,7 @@ func (h *Home) run(now *life) ending {
 // serves starts the home's process and answers once it is gone.
 func (h *Home) serves(now *life, began time.Time, lost <-chan loss) (end ending) {
 	node, id := h.node, h.row.ID
-	process, err := node.Machine.Start(h.told())
+	process, err := node.Machine.Start(h.told(), now.takeover)
 	if err != nil {
 		return ending{then: control.BackOff, why: fmt.Errorf("it did not start: %w", err)}
 	}

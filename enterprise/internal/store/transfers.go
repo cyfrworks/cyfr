@@ -55,13 +55,14 @@ type Transfer struct {
 var ErrTransferring = errors.New("the home is in a transfer that is not over: `cyfr-hostd transfer list` says which")
 
 // notUnique is SQLite's code for a row that a unique index refuses, of which
-// transfers has one beside its key.
+// transfers and standbys each have one beside their key.
 const notUnique = 2067
 
-func transferring(err error) error {
-	var is *sqlite.Error
-	if errors.As(err, &is) && is.Code() == notUnique {
-		return ErrTransferring
+// unique is err, or is where that is of such an index.
+func unique(err, is error) error {
+	var of *sqlite.Error
+	if errors.As(err, &of) && of.Code() == notUnique {
+		return is
 	}
 	return err
 }
@@ -94,7 +95,7 @@ func (s *Store) AddTransfer(t Transfer) error {
 func addTransfer(tx *sql.Tx, t Transfer) error {
 	_, err := tx.Exec(`INSERT INTO transfers (id, home_id, host, from_node, to_node, state, predecessor_generation, claimed_generation, kid, without_programs, started_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, t.ID, t.Home, t.Host, t.From, t.To, t.State, t.Predecessor, t.Claimed, t.KID, t.Without, t.Started)
-	return transferring(err)
+	return unique(err, ErrTransferring)
 }
 
 // MoveTransfer writes down the state a transfer is in, and with it, in one
@@ -121,24 +122,48 @@ func isTrusted(tx *sql.Tx, id string, public ed25519.PublicKey) error {
 }
 
 // Send writes a transfer down that takes a home of this node's away, if the home
-// may go: it is kept in object storage as well, its operator has nothing to see
-// to, and nothing holds it here. Whether it is awake is no matter. The node it
-// goes to is known by the key to, or it is ErrUntrusted.
+// may go: it is this node's to give, and no node stands by for it. Whether it is
+// awake is no matter. The node it goes to is known by the key to, or it is
+// ErrUntrusted.
 func (s *Store) Send(t Transfer, to ed25519.PublicKey) error {
 	return s.write(func(tx *sql.Tx) error {
 		if err := isTrusted(tx, t.To, to); err != nil {
 			return err
 		}
-		var may bool
-		err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM homes WHERE id = ? AND replicated = 1 AND reported = 0 AND state IN ('closed', 'waking', 'open', 'draining'))", t.Home).Scan(&may)
-		if err != nil {
+		if err := isFree(tx, t.Home); err != nil {
 			return err
 		}
-		if !may {
-			return errors.New("the home is held here, waits for its operator, or is not kept in object storage")
+		if err := isAlone(tx, t.Home); err != nil {
+			return err
 		}
 		return addTransfer(tx, t)
 	})
+}
+
+// isFree fails unless the home is this node's to give to another: it is kept in
+// object storage, its operator has nothing to see to, and nothing holds it here.
+func isFree(tx *sql.Tx, home string) error {
+	var is bool
+	err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM homes WHERE id = ? AND replicated = 1 AND reported = 0 AND state IN ('closed', 'waking', 'open', 'draining'))", home).Scan(&is)
+	if err == nil && !is {
+		err = errors.New("the home is held here, waits for its operator, or is not kept in object storage")
+	}
+	return err
+}
+
+// staysPut fails while a transfer of the home is not over.
+func staysPut(tx *sql.Tx, home string) error {
+	return isNone(tx, ErrTransferring, "SELECT 1 FROM transfers WHERE home_id = ? AND state NOT IN ('done', 'abandoned')", home)
+}
+
+// isNone is why where there is any such row.
+func isNone(tx *sql.Tx, why error, rows string, values ...any) error {
+	var is bool
+	err := tx.QueryRow("SELECT EXISTS ("+rows+")", values...).Scan(&is)
+	if err == nil && is {
+		err = why
+	}
+	return err
 }
 
 // Expect writes down, in one step, a home that is to come to this node and the
