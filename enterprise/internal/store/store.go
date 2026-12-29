@@ -2,8 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 // Package store is hostd.db: a row for each home of this node, and in it the
-// state the home is in; one for each node of its hosting group; and one for
-// each move of a home between two of them. A row is on the disk before
+// state the home is in; one for each node of its hosting group that its operator
+// trusts; and one for each move of a home between two of them. A row is on the disk before
 // cyfr-hostd acts on it. It names no person and nothing of what is in a home.
 package store
 
@@ -58,10 +58,6 @@ type Home struct {
 	// Leased is how long, in Unix milliseconds, a lease of the home's may
 	// stand that it did not give back, or 0.
 	Leased int64
-	// Island is the number of the network that the home's Locus is on, which no
-	// other home's is, if it has one or ever had: what there is of a Locus is
-	// found by that.
-	Island sql.Null[int64]
 	// Declared is a home whose restore is declared, and that has not opened
 	// since: its next opening is the one that runs the restore.
 	Declared bool
@@ -70,11 +66,12 @@ type Home struct {
 }
 
 // layout is the version of the schema, which the file carries.
-const layout = 4
+const layout = 5
 
 // node_id and witness_authority_rev are written by nothing yet: they are of
 // a node that is one of several, and of the rollback witness. A home is in one
-// transfer at a time, which one_transfer holds whoever writes the rows.
+// transfer at a time, which one_transfer holds whoever writes the rows. A node
+// has a row once its operator trusts it, and by nothing it says itself.
 const schema = `
 CREATE TABLE homes (
 	id TEXT PRIMARY KEY CHECK (length(id) = 16),
@@ -87,7 +84,6 @@ CREATE TABLE homes (
 	activation TEXT NOT NULL DEFAULT '',
 	reported INTEGER NOT NULL DEFAULT 0 CHECK (reported IN (0, 1)),
 	leased INTEGER NOT NULL DEFAULT 0,
-	island INTEGER UNIQUE,
 	declared INTEGER NOT NULL DEFAULT 0 CHECK (declared IN (0, 1)),
 	replicated INTEGER NOT NULL DEFAULT 0 CHECK (replicated IN (0, 1)),
 	node_id TEXT,
@@ -101,18 +97,21 @@ CREATE TABLE users (
 INSERT INTO users VALUES (1, 0);
 CREATE TABLE nodes (
 	id TEXT PRIMARY KEY CHECK (id <> ''),
+	public_key BLOB NOT NULL CHECK (length(public_key) = 32),
 	address TEXT NOT NULL,
 	kvm INTEGER NOT NULL CHECK (kvm IN (0, 1)),
-	capacity_bytes INTEGER NOT NULL,
-	available_bytes INTEGER NOT NULL,
-	cpu_capacity INTEGER NOT NULL,
-	active_vms INTEGER NOT NULL,
-	reserved_bytes INTEGER NOT NULL,
-	hibernated_vms INTEGER NOT NULL,
-	disk_free_bytes INTEGER NOT NULL,
-	state TEXT NOT NULL,
-	report_epoch INTEGER NOT NULL,
-	reported_at INTEGER NOT NULL
+	capacity_bytes INTEGER NOT NULL CHECK (capacity_bytes >= 0),
+	available_bytes INTEGER NOT NULL CHECK (available_bytes >= 0),
+	cpu_capacity INTEGER NOT NULL CHECK (cpu_capacity >= 0),
+	active_vms INTEGER NOT NULL CHECK (active_vms >= 0),
+	reserved_bytes INTEGER NOT NULL CHECK (reserved_bytes >= 0),
+	hibernated_vms INTEGER NOT NULL CHECK (hibernated_vms >= 0),
+	hibernated_bytes INTEGER NOT NULL DEFAULT 0 CHECK (hibernated_bytes >= 0),
+	kept_disks INTEGER NOT NULL DEFAULT 0 CHECK (kept_disks >= 0),
+	disk_free_bytes INTEGER NOT NULL CHECK (disk_free_bytes >= 0),
+	state TEXT NOT NULL CHECK (state IN ('ready', 'draining', 'offline')),
+	report_epoch INTEGER NOT NULL CHECK (report_epoch >= 0),
+	reported_at INTEGER NOT NULL CHECK (reported_at >= 0)
 ) STRICT;
 CREATE TABLE transfers (
 	id TEXT PRIMARY KEY CHECK (id <> ''),
@@ -124,13 +123,14 @@ CREATE TABLE transfers (
 	predecessor_generation INTEGER NOT NULL DEFAULT 0,
 	claimed_generation INTEGER NOT NULL DEFAULT 0,
 	kid TEXT NOT NULL DEFAULT '',
+	without_programs INTEGER NOT NULL DEFAULT 0 CHECK (without_programs IN (0, 1)),
 	started_at INTEGER NOT NULL
 ) STRICT;
 CREATE UNIQUE INDEX one_transfer ON transfers (home_id) WHERE state NOT IN ('done', 'abandoned');
-PRAGMA user_version = 4;`
+PRAGMA user_version = 5;`
 
 // ErrTaken is of a home whose id, name, folder or user another has.
-var ErrTaken = errors.New("another home has its id, its name, its folder, one of its users or its island")
+var ErrTaken = errors.New("another home has its id, its name, its folder or one of its users")
 
 // ErrLocked is of a file that another process has open.
 var ErrLocked = errors.New("another cyfr-hostd has it open, or a command of one: it is locked")
@@ -294,7 +294,7 @@ func (s *Store) write(change func(*sql.Tx) error) error {
 
 // Homes are all there are, the oldest first.
 func (s *Store) Homes() ([]Home, error) {
-	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, island, declared, replicated
+	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, declared, replicated
 		FROM homes ORDER BY rowid`)
 	if err != nil {
 		return nil, err
@@ -303,12 +303,17 @@ func (s *Store) Homes() ([]Home, error) {
 	var homes []Home
 	for rows.Next() {
 		var h Home
-		if err := rows.Scan(&h.ID, &h.Host, &h.State, &h.UIDCyfrd, &h.UIDTeller, &h.Folder, &h.NextWake, &h.Activation, &h.Generation, &h.Reported, &h.Leased, &h.Island, &h.Declared, &h.Replicated); err != nil {
+		if err := rows.Scan(&h.ID, &h.Host, &h.State, &h.UIDCyfrd, &h.UIDTeller, &h.Folder, &h.NextWake, &h.Activation, &h.Generation, &h.Reported, &h.Leased, &h.Declared, &h.Replicated); err != nil {
 			return nil, err
 		}
 		homes = append(homes, h)
 	}
 	return homes, rows.Err()
+}
+
+// Generation is the highest a home is known to have held.
+func (s *Store) Generation(id string) (generation int64, err error) {
+	return generation, s.db.QueryRow("SELECT witness_generation FROM homes WHERE id = ?", id).Scan(&generation)
 }
 
 // LastUser is the first of the two users that were given last, whatever has
@@ -319,39 +324,43 @@ func (s *Store) LastUser() (last int, err error) {
 
 // Add writes a new home down, and that its users were given.
 func (s *Store) Add(h Home) error {
-	return s.write(func(tx *sql.Tx) error {
-		var taken bool
-		// The users too, whichever of another home's one of them is.
-		err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM homes WHERE id = ?1 OR host = ?2 OR folder = ?3
-			OR uid_cyfrd IN (?4, ?5) OR uid_teller IN (?4, ?5) OR island = ?6)`, h.ID, h.Host, h.Folder, h.UIDCyfrd, h.UIDTeller, h.Island).Scan(&taken)
-		if err != nil {
-			return err
-		}
-		if taken {
-			return ErrTaken
-		}
-		if _, err := tx.Exec("UPDATE users SET last = ?", h.UIDCyfrd); err != nil {
-			return err
-		}
-		_, err = tx.Exec(`INSERT INTO homes (id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, island, declared, replicated)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, h.ID, h.Host, h.State, h.UIDCyfrd, h.UIDTeller, h.Folder, h.NextWake, h.Activation, h.Generation, h.Reported, h.Leased, h.Island, h.Declared, h.Replicated)
+	return s.write(func(tx *sql.Tx) error { return add(tx, h) })
+}
+
+func add(tx *sql.Tx, h Home) error {
+	var taken bool
+	// The users too, whichever of another home's one of them is.
+	err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM homes WHERE id = ?1 OR host = ?2 OR folder = ?3
+		OR uid_cyfrd IN (?4, ?5) OR uid_teller IN (?4, ?5))`, h.ID, h.Host, h.Folder, h.UIDCyfrd, h.UIDTeller).Scan(&taken)
+	if err != nil {
 		return err
-	})
+	}
+	if taken {
+		return ErrTaken
+	}
+	if _, err := tx.Exec("UPDATE users SET last = ?", h.UIDCyfrd); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO homes (id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, declared, replicated)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, h.ID, h.Host, h.State, h.UIDCyfrd, h.UIDTeller, h.Folder, h.NextWake, h.Activation, h.Generation, h.Reported, h.Leased, h.Declared, h.Replicated)
+	return err
 }
 
 // one changes or deletes one row, which is there: what is said to be missing
 // where it is not.
 func (s *Store) one(what, change string, values ...any) error {
-	return s.write(func(tx *sql.Tx) error {
-		done, err := tx.Exec(change, values...)
-		if err != nil {
-			return err
-		}
-		if rows, err := done.RowsAffected(); err != nil || rows != 1 {
-			return errors.Join(fmt.Errorf("there is no %s", what), err)
-		}
-		return nil
-	})
+	return s.write(func(tx *sql.Tx) error { return one(tx, what, change, values...) })
+}
+
+func one(tx *sql.Tx, what, change string, values ...any) error {
+	done, err := tx.Exec(change, values...)
+	if err != nil {
+		return err
+	}
+	if rows, err := done.RowsAffected(); err != nil || rows != 1 {
+		return errors.Join(fmt.Errorf("there is no %s", what), err)
+	}
+	return nil
 }
 
 // change writes the row of a home anew.
@@ -364,14 +373,26 @@ func (s *Store) Move(id string, to State) error {
 	return s.change(id, "state = ?", to)
 }
 
+// Delete writes down that a home which is closed is removed. It is
+// ErrTransferring while a transfer of the home is not over: what the home has is
+// what is moved, or came by that.
+func (s *Store) Delete(id string) error {
+	return s.write(func(tx *sql.Tx) error {
+		var moves bool
+		err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM transfers WHERE home_id = ? AND state NOT IN ('done', 'abandoned'))", id).Scan(&moves)
+		if err != nil {
+			return err
+		}
+		if moves {
+			return ErrTransferring
+		}
+		return one(tx, "home "+id+" that is closed", "UPDATE homes SET state = ? WHERE id = ? AND state = ?", Removed, id, Closed)
+	})
+}
+
 // Due writes down when something of a home's own is due, if anything is.
 func (s *Store) Due(id string, at sql.Null[int64]) error {
 	return s.change(id, "next_wake = ?", at)
-}
-
-// Settle writes down which island a home that had none has from now on.
-func (s *Store) Settle(id string, island int64) error {
-	return s.change(id, "island = ?", island)
 }
 
 // Replicate writes down whether a home is kept in the group's object storage
@@ -415,13 +436,13 @@ type Said struct {
 	Leased   int64
 }
 
-// Closed writes down that a home is closed, and what it said last. Of the
-// generations the row keeps the highest of all, and of when the home is due
-// what it has where nothing was said.
-func (s *Store) Closed(id string, said Said) error {
+// Closed writes down that nothing of a home runs, that it is in the state to by
+// that, and what it said last. Of the generations the row keeps the highest of
+// all, and of when the home is due what it has where nothing was said.
+func (s *Store) Closed(id string, to State, said Said) error {
 	const set = "state = ?, reported = ?, leased = ?, witness_generation = max(witness_generation, ?)"
 	if said.NextWake == nil {
-		return s.change(id, set, Closed, said.Reported, said.Leased, said.Generation)
+		return s.change(id, set, to, said.Reported, said.Leased, said.Generation)
 	}
-	return s.change(id, set+", next_wake = ?", Closed, said.Reported, said.Leased, said.Generation, *said.NextWake)
+	return s.change(id, set+", next_wake = ?", to, said.Reported, said.Leased, said.Generation, *said.NextWake)
 }

@@ -252,7 +252,7 @@ Slack's Socket Mode does not require `socket`: its token rides in an ordinary `s
 
 ### 4.8 Moving a home
 
-A hosted home that moves to another machine takes its `teller/` directory with it, and neither machine's `cyfr-hostd` reads key material ([Enterprise](enterprise.md) §4.8). `cyfr-teller` itself does the work, in five subcommands that the machine's operator runs under Teller's own UID. None is a socket job: `cyfrd` cannot ask for any of them. `cyfr-hostd` runs none of them yet *(Not built yet)*.
+A hosted home that moves to another machine takes its `teller/` directory with it, and neither machine's `cyfr-hostd` reads key material ([Enterprise](enterprise.md) §4.8). `cyfr-teller` itself does the work, in five subcommands that run under Teller's own UID. None is a socket job: `cyfrd` cannot ask for any of them. `cyfr-hostd` runs `import-key`, `export`, `import`, and `custody` as a home moves, on whichever machine each belongs, while no Teller serves the home; it runs `follow` for nothing yet *(Not built yet)*.
 
 | Command | Run where | Reads and prints |
 |---|---|---|
@@ -290,7 +290,7 @@ Each takes `--dir`, `--home-uid`, and `--home`, and the first three also take `-
 
 `export` seals only files a Teller would start on, for the home it was asked about, and changes nothing. The storage claim alone decides which machine owns a home ([Arca](arca.md) §4.10), so an abandoned move goes on where it was.
 
-**Base mode does not say who sealed.** Anyone who knows an import key can seal a bundle that opens under it. Whoever carries keys and bundles between machines vouches for where each came from.
+**Base mode does not say who sealed.** Anyone who knows an import key can seal a bundle that opens under it. Whoever carries keys and bundles between machines vouches for where each came from: between two `cyfr-hostd`, each is in a message its node signed ([Enterprise](enterprise.md) §4.8).
 
 **The new directory.**
 

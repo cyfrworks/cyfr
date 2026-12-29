@@ -75,8 +75,9 @@ type Answer struct {
 	Groups         []int
 	// Status is its /proc/self/status, by name.
 	Status map[string]string
-	// Locus is where it was told that its runs are.
-	Locus string
+	// Locus, Builds and Backends are where it was told that its runs, its builds and
+	// its programs are.
+	Locus, Builds, Backends string
 	// Teller is its teller, where that is asked for and it answers.
 	Teller *Teller
 
@@ -117,11 +118,11 @@ type home struct {
 // Main is the fake home, or its teller, where this process was started as
 // one, and does nothing where it was not.
 func Main() {
-	if len(os.Args) < 2 || !slices.Contains([]string{"serve", "admin", "--dir"}, os.Args[1]) {
+	if len(os.Args) < 2 || !slices.Contains([]string{"serve", "admin", "--dir", "import-key", "export", "import", "custody"}, os.Args[1]) {
 		return
 	}
-	if os.Args[1] == "--dir" {
-		code, err := teller()
+	if does := map[string]func() (int, error){"--dir": teller, "import-key": moves, "export": moves, "import": moves, "custody": moves}[os.Args[1]]; does != nil {
+		code, err := does()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "faketeller:", err)
 		}
@@ -190,7 +191,7 @@ func (h *home) run() (why string, err error) {
 			return "supervisor_gone", nil
 		}
 	}
-	if _, err := asks(h.told.Teller, tellerWithin); err != nil {
+	if _, err := asks(h.told.Teller, 0, tellerWithin); err != nil {
 		return "teller_absent", err
 	}
 	held, err := locks(h.told.Folder)
@@ -204,8 +205,11 @@ func (h *home) run() (why string, err error) {
 			return why, err
 		}
 	}
-	if err := h.opens(); err != nil {
+	if err := h.opens(claim); err != nil {
 		return "corrupt", err
+	}
+	if _, err := asks(h.told.Teller, h.generation, tellerWithin); err != nil {
+		return "teller_absent", err
 	}
 	// A restore that was declared is run by this opening.
 	if err := os.Remove(filepath.Join(h.told.Folder, declaredFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -430,11 +434,19 @@ func barred(value *string) bool { return value != nil && *value != "" }
 // letIn is whether a home that runs as the user home lets in the user uid.
 func letIn(uid, home int) bool { return uid == 0 || uid == home }
 
-// opens begins the home's next generation, one more than its last.
-func (h *home) opens() error {
+// opens begins the home's next generation, one more than its last, or the one it
+// is claimed for.
+func (h *home) opens(claim *claimed) error {
+	path := filepath.Join(h.told.Folder, "generation")
 	var err error
-	if h.generation, err = counts(filepath.Join(h.told.Folder, "generation")); err != nil {
+	if h.generation, err = counts(path); err != nil {
 		return err
+	}
+	if claim != nil {
+		h.generation = claim.claim.Generation
+		if err := os.WriteFile(path, []byte(strconv.FormatInt(h.generation, 10)), 0o600); err != nil {
+			return err
+		}
 	}
 	random, err := os.ReadFile("/proc/sys/kernel/random/uuid")
 	if err != nil {
@@ -590,12 +602,12 @@ func (h *home) answer(w http.ResponseWriter, r *http.Request) {
 	session, _ := unix.Getsid(0)
 	var beside *Teller
 	if r.URL.Path == "/teller" {
-		beside, _ = asks(h.told.Teller, tellerWithin)
+		beside, _ = asks(h.told.Teller, h.generation, tellerWithin)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(Answer{
 		Home: h.told.HomeID, PID: os.Getpid(), Activation: h.activation, Generation: h.generation,
-		UID: os.Getuid(), GID: os.Getgid(), Session: session, Group: unix.Getpgrp(), Groups: groups, Status: status(), Locus: h.told.Locus, Teller: beside,
+		UID: os.Getuid(), GID: os.Getgid(), Session: session, Group: unix.Getpgrp(), Groups: groups, Status: status(), Locus: h.told.Locus, Builds: h.told.Builds, Backends: h.told.Backends, Teller: beside,
 		Method: r.Method, Host: r.Host, URI: r.RequestURI, Header: r.Header, Body: string(body),
 	})
 }

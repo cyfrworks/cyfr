@@ -109,7 +109,7 @@ func TestWhatIsWrittenIsThereAfterTheFileIsOpenedAgain(t *testing.T) {
 		t.Errorf("it holds %+v", got)
 	}
 	due := sql.Null[int64]{V: 1789305249602, Valid: true}
-	must(t, s.Closed(one.ID, Said{Generation: 7, NextWake: &due}))
+	must(t, s.Closed(one.ID, Closed, Said{Generation: 7, NextWake: &due}))
 	must(t, s.Close())
 
 	s = open(t, path)
@@ -120,12 +120,12 @@ func TestWhatIsWrittenIsThereAfterTheFileIsOpenedAgain(t *testing.T) {
 	// The generation is the highest of all, whatever is said last, and where
 	// nothing is said the home is due when it was.
 	for _, generation := range []int64{0, 6} {
-		must(t, s.Closed(one.ID, Said{Generation: generation}))
+		must(t, s.Closed(one.ID, Closed, Said{Generation: generation}))
 	}
 	if got := rows(t, s); !reflect.DeepEqual(got, []Home{one, other}) {
 		t.Errorf("it holds %+v", got)
 	}
-	must(t, s.Closed(one.ID, Said{NextWake: new(sql.Null[int64]), Reported: true}))
+	must(t, s.Closed(one.ID, Closed, Said{NextWake: new(sql.Null[int64]), Reported: true}))
 	one.NextWake, one.Reported = sql.Null[int64]{}, true
 	if got := rows(t, s); !reflect.DeepEqual(got, []Home{one, other}) {
 		t.Errorf("it holds %+v", got)
@@ -146,7 +146,7 @@ func TestAStandbyAndAReplicatedHomeAreSoAfterTheFileIsOpenedAgain(t *testing.T) 
 	must(t, s.Replicate(one.ID, true))
 	must(t, s.Move(one.ID, Waking))
 	must(t, s.Opened(one.ID, "act_1"))
-	must(t, s.Closed(one.ID, Said{}))
+	must(t, s.Closed(one.ID, Closed, Said{}))
 	must(t, s.Move(one.ID, Standby))
 	must(t, s.Close())
 	one.State, one.Activation, one.Replicated = Standby, "act_1", true
@@ -161,7 +161,7 @@ func TestAHomeThatIsReportedIsSoUntilItIsReleased(t *testing.T) {
 	s := open(t, path)
 	one := home(1)
 	must(t, s.Add(one))
-	must(t, s.Closed(one.ID, Said{Reported: true}))
+	must(t, s.Closed(one.ID, Closed, Said{Reported: true}))
 	must(t, s.Close())
 	s = open(t, path)
 	must(t, s.Move(one.ID, Closed)) // As a node does that finds it running.
@@ -208,17 +208,16 @@ func TestTheFileIsWholeOnceItIsClosed(t *testing.T) {
 	s := open(t, path)
 	one := home(1)
 	must(t, s.Add(one))
-	due, island := sql.Null[int64]{V: 5, Valid: true}, sql.Null[int64]{V: 7, Valid: true}
-	must(t, s.Closed(one.ID, Said{Leased: 9}))
+	due := sql.Null[int64]{V: 5, Valid: true}
+	must(t, s.Closed(one.ID, Closed, Said{Leased: 9}))
 	must(t, s.Due(one.ID, due))
-	must(t, s.Settle(one.ID, island.V))
 	must(t, s.Move(one.ID, Barred))
 	must(t, s.Close())
 	text, err := os.ReadFile(path)
 	must(t, err)
 	copied := filepath.Join(t.TempDir(), "hostd.db")
 	must(t, os.WriteFile(copied, text, 0o600))
-	one.State, one.NextWake, one.Leased, one.Island = Barred, due, 9, island
+	one.State, one.NextWake, one.Leased = Barred, due, 9
 	if got := rows(t, open(t, copied)); !reflect.DeepEqual(got, []Home{one}) {
 		t.Errorf("a copy holds %+v", got)
 	}
@@ -288,15 +287,11 @@ func TestNoOtherProcessOpensTheFile(t *testing.T) {
 
 func TestTwoHomesShareNothing(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
-	island := sql.Null[int64]{V: 0, Valid: true}
-	first := home(1)
-	first.Island = island
-	must(t, s.Add(first))
+	must(t, s.Add(home(1)))
 	for what, change := range map[string]func(*Home){
 		"id":                             func(h *Home) { h.ID = home(1).ID },
 		"name":                           func(h *Home) { h.Host = home(1).Host },
 		"folder":                         func(h *Home) { h.Folder = home(1).Folder },
-		"island":                         func(h *Home) { h.Island = island },
 		"cyfrd's user":                   func(h *Home) { h.UIDCyfrd = home(1).UIDCyfrd },
 		"teller's user":                  func(h *Home) { h.UIDTeller = home(1).UIDTeller },
 		"cyfrd's user, for its teller":   func(h *Home) { h.UIDTeller = home(1).UIDCyfrd },
@@ -328,9 +323,6 @@ func TestTwoHomesShareNothing(t *testing.T) {
 		}
 	}
 	must(t, s.Add(home(2)))
-	if s.Settle(home(2).ID, island.V) == nil {
-		t.Error("two are on one island")
-	}
 	if got := rows(t, s); len(got) != 2 {
 		t.Errorf("it holds %+v", got)
 	}
@@ -340,7 +332,7 @@ func TestAHomeThatIsNotThereIsNotChanged(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
 	for what, err := range map[string]error{
 		"Move": s.Move("nobody", Waking), "Opened": s.Opened("nobody", "act"),
-		"Closed": s.Closed("nobody", Said{Generation: 1}), "Due": s.Due("nobody", sql.Null[int64]{}), "Settle": s.Settle("nobody", 1), "Release": s.Release("nobody"), "Replicate": s.Replicate("nobody", true),
+		"Closed": s.Closed("nobody", Closed, Said{Generation: 1}), "Due": s.Due("nobody", sql.Null[int64]{}), "Release": s.Release("nobody"), "Replicate": s.Replicate("nobody", true),
 	} {
 		if err == nil {
 			t.Errorf("%s said nothing", what)
@@ -372,7 +364,7 @@ func TestADeclaredRestoreIsWrittenDownUntilTheHomeOpens(t *testing.T) {
 	is(Closed, true)
 	// Closed and moved, it is declared still: it has not opened.
 	must(t, s.Move(one.ID, Waking))
-	must(t, s.Closed(one.ID, Said{}))
+	must(t, s.Closed(one.ID, Closed, Said{}))
 	must(t, s.Close())
 	s = open(t, path)
 	is(Closed, true)
@@ -392,16 +384,16 @@ func TestADeclaredRestoreIsWrittenDownUntilTheHomeOpens(t *testing.T) {
 func TestAFileOfAnotherReleaseIsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hostd.db")
 	s := open(t, path)
-	for _, earlier := range []string{"1", "2", "3"} {
+	for _, earlier := range []string{"1", "2", "3", "4"} {
 		_, err := s.db.Exec("PRAGMA user_version = " + earlier)
 		must(t, errors.Join(err, s.Close()))
-		if s, err = New(path); err == nil || !strings.Contains(err.Error(), "layout is "+earlier+", and this release reads 4") {
+		if s, err = New(path); err == nil || !strings.Contains(err.Error(), "layout is "+earlier+", and this release reads 5") {
 			t.Fatalf("it opened: %v", err)
 		}
 		// Refused, and as it was: the release that made it reads it still.
 		db, err := sql.Open("sqlite", path)
 		must(t, err)
-		_, err = db.Exec("PRAGMA user_version = 4")
+		_, err = db.Exec("PRAGMA user_version = 5")
 		must(t, errors.Join(err, db.Close()))
 		s = open(t, path)
 	}

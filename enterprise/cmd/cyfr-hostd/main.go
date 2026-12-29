@@ -6,7 +6,10 @@
 //
 //	cyfr-hostd serve --directory URL [...]   serves the homes: serve --help
 //	cyfr-hostd home ...                      has something done with one
-//	cyfr-hostd node ...                      or with all of them: help
+//	cyfr-hostd node ...                      or with all of them, or says which
+//	                                         other nodes this one trusts: help
+//	cyfr-hostd transfer ...                  says how far a home is that goes
+//	                                         from one node to another
 //	cyfr-hostd version                       says which cyfr-hostd it is
 //
 // It serves its homes' names by one of two modes. Behind a proxy it listens
@@ -22,8 +25,8 @@
 // are to end by themselves, and not with it.
 //
 // serve exits 0 once told to stop (SIGTERM, SIGINT, `cyfr-hostd node stop`)
-// and every home has closed, and its Locus with it, 1 when it could not serve
-// or one of them did not end well, and 64 on usage. A command exits 0 when it
+// and every home has closed, 1 when it could not serve or one of them did not
+// end well, and 64 on usage. A command exits 0 when it
 // is done, 1 when it is not, and 64 on usage.
 package main
 

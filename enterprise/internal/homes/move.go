@@ -1,0 +1,351 @@
+// SPDX-License-Identifier: FSL-1.1-Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package homes
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/cyfrworks/cyfr/enterprise/internal/store"
+)
+
+// What is done with a home that goes from one node to another, on the one it
+// leaves and on the one it comes to. In what order, and what each node hears of
+// the other, is internal/transfer's: here each step is one that may be done
+// again, and that leaves the home as it was where it fails.
+
+// ErrPrograms is of a home whose programs keep something on this machine, which
+// stays behind where the home goes.
+var ErrPrograms = errors.New("the home's programs keep something on this machine, which does not go with the home and is deleted here once the home is gone: --without-programs says that it may be")
+
+// Leaving is a home that may go to another node, and how many bytes it has.
+type Leaving struct {
+	ID, Host string
+	Bytes    int64
+}
+
+// Leaves is whether the home may go to another node, as it is now, and fails
+// where it may not. without is whether what its programs keep may be left behind.
+func (n *Node) Leaves(ctx context.Context, id string, without bool) (is Leaving, err error) {
+	home, err := n.home(id)
+	if err != nil {
+		return is, err
+	}
+	if n.Alone {
+		return is, errors.New("no cyfr-hostd serves the homes, and a home goes to another node from one that does: start cyfr-hostd first, and ask again")
+	}
+	switch listed := home.listed(); {
+	case listed.State == store.Barred:
+		return is, errBarred
+	case listed.State == store.Moving:
+		return is, errMoving
+	case listed.State == store.Standby || listed.State == store.Removed:
+		return is, fmt.Errorf("the home is %s", listed.State)
+	case listed.Reported:
+		return is, errors.New("the home ended in a way that its operator has to see to first: `cyfr-hostd home open` says why, and opens it")
+	case !home.told().Replicated:
+		return is, errors.New("the home is not kept in object storage, by which it goes to another node: `cyfr-hostd home replicate` has it be")
+	}
+	if err := home.programs(ctx, without, false); err != nil {
+		return is, err
+	}
+	bytes, err := n.Machine.Usage(home.row)
+	return Leaving{id, home.row.Host, bytes}, err
+}
+
+// programs fails where the home's programs keep something here that nobody said
+// may be left behind. closed is a home that is, and stays so.
+func (h *Home) programs(ctx context.Context, without, closed bool) error {
+	if without {
+		return nil
+	}
+	keeps, err := h.node.Machine.Programs(ctx, h.row, closed)
+	if err != nil {
+		return fmt.Errorf("%w; --without-programs has the home go without it, whatever it is", err)
+	}
+	if keeps {
+		return ErrPrograms
+	}
+	return nil
+}
+
+// HandOver has the home be moving, once it has closed and object storage has all
+// there is of it. written writes that down, and nobody opens the home here from
+// then on. A home that did not close well, or of which something is not there
+// yet, is opened once more and closed again: that is how it is sent.
+func (n *Node) HandOver(ctx context.Context, id string, without bool, written func() error) error {
+	home, err := n.home(id)
+	if err != nil {
+		return err
+	}
+	ctx, done, err := n.works(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	for opened := false; ; opened = true {
+		goes := false
+		err := home.put(ctx, []store.State{store.Closed}, func(ctx context.Context) error {
+			home.mu.Lock()
+			declared := home.declared
+			home.mu.Unlock()
+			stored, err := n.Machine.Stored(ctx, home.row)
+			// A restore that is declared of it is run by its next opening, and what
+			// is there until then is from before.
+			if err != nil || declared || !stored.Settled {
+				return err
+			}
+			// What was not there as the transfer began may be by now, and is there
+			// for sure only once its Locus has ended.
+			if err := home.programs(ctx, without, true); err != nil {
+				return err
+			}
+			goes = true
+			return home.move(HandedOver, func(store.State) error { return written() })
+		})
+		if err != nil || goes {
+			return err
+		}
+		if opened {
+			return errors.New("the home does not close with all of it in object storage")
+		}
+		if err := home.sends(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+// sends opens the home, as whoever asks for it does, for as long as it takes to
+// have a whole copy of it be in object storage.
+func (h *Home) sends(ctx context.Context) error {
+	visit, err := h.enter(ctx)
+	if err != nil {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.why != nil {
+			err = fmt.Errorf("%w: %w", err, h.why)
+		}
+		return fmt.Errorf("the home has yet to send something, and does not open for it: %w", err)
+	}
+	defer visit.Leave()
+	return h.copied(ctx, visit)
+}
+
+// errSameHome is of a home that would come to this node, where it is.
+var errSameHome = errors.New("the home is on this node by now, or something is left of it: `cyfr-hostd home list` shows it")
+
+// Declined is why a home does not come to this node, which asking again will not
+// change by itself.
+type Declined struct{ Why error }
+
+func (d *Declined) Error() string { return d.Why.Error() }
+func (d *Declined) Unwrap() error { return d.Why }
+
+// Expect has a home that is another node's have a place here: its name, its
+// users, and room for so many bytes. It is moving until it opens here, and there
+// is nothing of it but what written writes down. It is a *Declined where this
+// node does not take it.
+func (n *Node) Expect(ctx context.Context, is Leaving, written func(store.Home) error) error {
+	ctx, done, err := n.works(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	select {
+	case n.making <- struct{}{}:
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	}
+	defer func() { <-n.making }()
+	if !IsID(is.ID) {
+		return &Declined{errors.New("it is no home's id")}
+	}
+	if err := NewName(is.Host); err != nil {
+		return &Declined{err}
+	}
+	if n.Barred {
+		return &Declined{errRestoring}
+	}
+	if _, err := n.home(is.ID); err == nil {
+		return &Declined{errSameHome}
+	}
+	free, err := n.Machine.Free(n.Root)
+	if err != nil {
+		return err
+	}
+	if free < is.Bytes {
+		return &Declined{fmt.Errorf("the home has %d MiB, and there is room for %d here", is.Bytes>>20, free>>20)}
+	}
+	if left := n.leftAt(is.Host); left != "" {
+		if err := n.Remove(ctx, left); err != nil {
+			return fmt.Errorf("what is left of the last home at %s: %w", is.Host, err)
+		}
+	}
+	var failed error
+	home, err := n.begins(is.ID, is.Host, store.Moving, func(row store.Home) error {
+		failed = written(row)
+		return failed
+	})
+	switch {
+	case err == nil:
+	case failed != nil && !errors.Is(failed, store.ErrTaken):
+		return err // Which may be written the next time.
+	default:
+		return &Declined{err} // The name or the users are others'.
+	}
+	home.back()
+	return nil
+}
+
+// moving does something with a home that is moving, and that nobody else has
+// meanwhile.
+func (n *Node) moving(ctx context.Context, id string, do func(context.Context, *Home) error) error {
+	home, err := n.home(id)
+	if err != nil {
+		return err
+	}
+	return home.put(ctx, []store.State{store.Moving}, func(ctx context.Context) error { return do(ctx, home) })
+}
+
+// Prepare makes all there is of a home that is to come here, and is the key that
+// what its teller keeps comes sealed to. anew is one that was never told of
+// before: what an earlier try has made is taken away first, which nobody counts
+// on. Else it is the same key as then.
+func (n *Node) Prepare(ctx context.Context, id, transfer string, anew bool) (to Recipient, err error) {
+	err = n.moving(ctx, id, func(ctx context.Context, home *Home) error {
+		if anew {
+			if err := n.Machine.Unmake(ctx, home.here()); err != nil {
+				return err
+			}
+			if err := n.Machine.Make(ctx, home.row); err != nil {
+				return err
+			}
+		}
+		to, err = n.Machine.ImportKey(ctx, home.row, transfer)
+		return err
+	})
+	return to, err
+}
+
+// here is the home as this machine alone has it: taken away so, it stays in the
+// object storage as it is.
+func (h *Home) here() store.Home {
+	row := h.told()
+	row.Replicated = false
+	return row
+}
+
+// Export is what the teller of a home that is moving keeps, sealed to the key.
+func (n *Node) Export(ctx context.Context, id, transfer string, to Recipient) (sealed Sealed, err error) {
+	err = n.moving(ctx, id, func(ctx context.Context, home *Home) error {
+		sealed, err = n.Machine.Export(ctx, home.told(), transfer, to)
+		return err
+	})
+	return sealed, err
+}
+
+// Import has the teller of a home that is to come here have what is in the
+// bundle, and is the last generation that it served where it was.
+func (n *Node) Import(ctx context.Context, id, transfer string, bundle []byte) (generation int64, err error) {
+	err = n.moving(ctx, id, func(ctx context.Context, home *Home) error {
+		generation, err = n.Machine.Import(ctx, home.told(), transfer, bundle)
+		return err
+	})
+	return generation, err
+}
+
+// Reclaim has a home that was to go to another node be closed here again, once
+// written has that on the disk, and anybody may open it.
+func (n *Node) Reclaim(ctx context.Context, id string, written func() error) error {
+	return n.moving(ctx, id, func(_ context.Context, home *Home) error {
+		return home.move(Reclaimed, func(store.State) error { return written() })
+	})
+}
+
+// Arrive opens a home that came to this node, for the first time here, and
+// answers once it is open: only then does its name lead to it. One that was open
+// here since it came is as it is.
+func (n *Node) Arrive(ctx context.Context, id string) error {
+	home, err := n.home(id)
+	if err != nil {
+		return err
+	}
+	ctx, done, err := n.works(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	for {
+		now, wait, err := home.arrives()
+		if err != nil || now == nil && wait == 0 {
+			return err
+		}
+		if now == nil {
+			select {
+			case <-time.After(wait):
+				continue
+			case <-ctx.Done():
+				return context.Cause(ctx)
+			}
+		}
+		select {
+		case <-now.opened:
+			return nil
+		case <-now.over:
+			if now.end.why != nil {
+				return fmt.Errorf("the home did not open: %w", now.end.why)
+			}
+			return errors.New("the home was closed before it had opened")
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		}
+	}
+}
+
+// arrives is the life of a home that is moving by which it opens here, begun if
+// there is none, or how long it is before one may. There is neither where the
+// home has opened here before.
+func (h *Home) arrives() (now *life, wait time.Duration, err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	switch {
+	case h.state == store.Removed:
+		return nil, 0, ErrNoID
+	case h.state != store.Moving:
+		return nil, 0, nil
+	case h.aside != nil || h.life != nil && h.life.gone:
+		return nil, soon, nil
+	case h.life == nil && time.Until(h.notBefore) > 0:
+		return nil, time.Until(h.notBefore), nil
+	case h.life == nil:
+		if refused := h.node.place(); refused != nil {
+			return nil, 0, refused
+		}
+		h.begin()
+	}
+	return h.life, 0, nil
+}
+
+// Withdraw takes a home away that is moving, with all there is of it here, and
+// leaves what the object storage has of it, whosever that is. Nothing is left to
+// do where there is no such home any more.
+func (n *Node) Withdraw(ctx context.Context, id string) error {
+	home, err := n.home(id)
+	if errors.Is(err, ErrNoID) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return home.put(ctx, []store.State{store.Moving, store.Removed}, func(ctx context.Context) error {
+		if home.listed().State == store.Moving {
+			if err := home.move(Arrived, home.written); err != nil {
+				return err
+			}
+		}
+		return n.takesAway(ctx, home, home.here())
+	})
+}

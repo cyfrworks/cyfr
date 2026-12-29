@@ -173,7 +173,7 @@ All inter-module and inter-process communication uses one of these defined chann
 | External surface acting | Declared operation routed through the Gate, or a listed `AdmissionEntry` (§5.3) |
 | External surface reading live | Declared stream opened through the Gate under a revocable grant |
 | `cyfrd` ↔ `cyfr-teller` | `cyfr-teller/v1` over Unix socket ([teller.md](modules/teller.md) §3.1) |
-| `cyfrd` ↔ Locus | One TLS 1.3 stream the home dials, pinned to its Locus's key and opened under the home's own credential, which carries both ends' calls; the home listens for nothing from Locus. Builds and program sessions are asked over HTTP under a key each ([opus.md](modules/opus.md) §4.11) |
+| `cyfrd` ↔ Locus | One TLS 1.3 stream the home dials, pinned to its Locus's key and opened under the home's own credential, which carries both ends' calls; the home listens for nothing from Locus. Builds and program sessions are asked over HTTP, each request signed for the home that asks, under a key each role has of that home ([opus.md](modules/opus.md) §4.11) |
 | `cyfrd` ↔ `cyfr-hostd` | HTTP over the home's Unix socket plus the compact home-control protocol ([cyfr-host.md](modules/cyfr-host.md) §3.2–§3.4) |
 | `cyfrd` ↔ `cyfr-link` | `cyfr-link-control/v1` over the tunnel Unix socket |
 | Prism trusted host ↔ application | `HostBridge`: one `MessagePort` in the browser host, one command and one channel in the native host, the same messages on both, pinned by `host_bridge.json` ([prism.md](modules/prism.md) §3.1) |
@@ -344,7 +344,9 @@ Stored credentials are HPKE-sealed by Prism's trusted host—the browser kernel 
 
 Untrusted code never runs inside `cyfrd` or `cyfr-teller`—neither process embeds a WASM runtime, template engine, or plugin loader. All untrusted execution runs inside Locus, isolated in namespaces, seccomp filters, `locus-guard` egress rules (with TLS SNI splicing *(Not built yet)*), and, where KVM is available, per-person Firecracker VMs that give idle memory back through a balloon, with hibernation and KVM pool placement *(Not built yet)*.
 
-**One stream per home, under its own credential.** Locus knows each home by a file of that home's, `homes/<home id>.json`, and a home knows its Locus by the public keys in `public/locus.json`. The home dials; Locus never opens a connection to a home, and its egress guard refuses every address of `cyfrd`'s. The credential a stream was opened under decides whose runs it starts, ends, and counts, never what a message says. Removing the file ends the stream and everything the home runs there within 5 seconds, its programs and builds among it, and a file that cannot be read for 15 seconds is as good as gone. One Locus that a node's homes share is *(Not built yet)* ([opus.md](modules/opus.md) §4.11, [enterprise.md](modules/enterprise.md) §4.6).
+**Many homes, one Locus, a credential each.** A self-hosted machine has one home and its Locus; a hosting node has one Locus for all its homes. Locus knows each home by a file of that home's, `homes/<home id>.json`, which whoever makes the home writes, and a home knows its Locus by the public key in `public/locus.json`, which the Locus alone writes. The home dials; Locus never opens a connection to a home, and its egress guard refuses every address of `cyfrd`'s.
+
+Everything in Locus belongs to one home by the credential it was asked for with, never by what a message says. Each role is given one key made from a home's secret, and none of another role's. A run, a build, a program session, a kept disk, a UID, and a VM are of one `(home, person)`, and what one home asks for lists, ends, and counts its own alone. Removing the file, or writing another secret in it, ends everything the home runs there within 5 seconds, its programs, builds, and VMs among it, and nothing of any other home's; a file that cannot be read for 15 seconds is as good as gone ([locus.md](modules/locus.md), [opus.md](modules/opus.md) §4.11, [enterprise.md](modules/enterprise.md) §4.6).
 
 ### 5.8 Separate meanings
 
@@ -419,7 +421,7 @@ Each domain ships ordered SQL migrations. Arca executes pending migrations under
 - **Declared restores revoke autonomous authority.** On startup, a declared restore consumes its marker under the lease before the Gate opens and executes one atomic transaction that ends all sessions, device certificates, and shares; suspends all standings (including paired channels) and vault entries; drops all standing approvals; and creates a personal `RestoreChecklist` for each member. If that transaction fails, the home refuses to open. Restored authority never re-enables itself.
 - **Membership stays at snapshot state.** Restores preserve the snapshot's people, shared threads, and seats. Anyone removed after the snapshot was taken can sign in again until re-removed by an administrator, since nothing outside the snapshot records removals ([sanctum.md](modules/sanctum.md) §4.13).
 - **Undeclared rollback detection.** Teller tracks the highest lease generation it has served, rejecting any database older than the previous opening. An external rollback witness records every opening and acknowledged authority-reducing commit *(Not built yet)*; its coverage and acknowledgment boundary are tabulated in [arca.md](modules/arca.md) §4.8–§4.9.
-- **Replication.** A hosted home can be kept in object storage as well: it is claimed there by a conditional write before it opens, ships each commit within about a second, and stops when nothing is acknowledged for 15 seconds ([arca.md](modules/arca.md) §4.10). Live transfer and standby hubs build on the same claim *(Not built yet)* ([enterprise.md](modules/enterprise.md) §4.8).
+- **Replication.** A hosted home can be kept in object storage as well: it is claimed there by a conditional write before it opens, ships each commit within about a second, and stops when nothing is acknowledged for 15 seconds ([arca.md](modules/arca.md) §4.10). A home moves to another node by the same claim, handed over by its owner; standby hubs build on it *(Not built yet)* ([enterprise.md](modules/enterprise.md) §4.8).
 
 ### 6.9 Configuration
 
@@ -488,10 +490,10 @@ These architectural seams exist for current needs and naturally accommodate plan
 | Capability | Enabling seam |
 |---|---|
 | Program provider keys through Teller *(Not built yet)* | Teller's `Send` job exposed via the program driver |
-| Shared node Locus *(Not built yet)* | Locus scopes everything of a run by its home's credential; `public/locus.json` names any number of Loci |
+| Homes in several Loci *(Not built yet)* | A home reads who its Loci are from one file, which names any number of them |
 | Firecracker VM hibernation and KVM pool *(Not built yet)* | Every call to a Locus goes through `opus::locus`'s one client, which can choose its endpoint by athanor and kind of work |
 | TLS SNI splicing at the egress guard *(Not built yet)* | `locus-guard` owns all program and build egress |
-| Standby hubs and live home transfer *(Not built yet)* | Single SQLite file, single lease, single generation; WAL ships under an exclusive conditional claim |
+| Home transfer, and standby hubs *(Not built yet)* | Single SQLite file, single lease, single generation; WAL ships under an exclusive conditional claim |
 | Containerless laptop homes | Static `cyfrd` and `cyfr-teller` binaries boot without Locus and refuse only reagent/program runs |
 | Cross-home collaboration *(Not built yet)* | Account identity lives in the directory, and runs already carry their single owner and `read_scopes` |
 

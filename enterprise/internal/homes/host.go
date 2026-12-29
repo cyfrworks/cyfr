@@ -54,23 +54,22 @@ const (
 	mostAnswer  = 64 << 10
 )
 
-// Islands are where each home's own Locus is: one that no other home has.
-type Islands interface {
-	// Make makes what of it is there for as long as the home is, and Unmake
-	// takes that away.
-	Make(context.Context, store.Home) error
-	Unmake(context.Context, store.Home) error
-	// Endpoint is what the home is told of it, and made ready to be there.
-	Endpoint(store.Home) *control.Locus
-	// It may be none, and that is no reason for the home not to open.
-	// Begin starts it and End ends it, one that an earlier node left too.
-	// None of the three waits for the engine, which has as long as it takes: a
-	// home opens without one, and is closed before it is gone.
-	Begin(store.Home)
-	End(store.Home)
+// Locus is the node's, which every home has its runs, its builds and its programs
+// in, each by a credential of its own.
+type Locus interface {
+	// Admit gives a home that opens a credential there, and is what the home is
+	// told: nothing where it has no Locus, and that is no reason for it not to
+	// open. Dismiss takes the credential away, whoever gave it, and with it all
+	// that the Locus has of the home. Neither waits for the Locus.
+	Admit(store.Home) *control.Locus
+	Dismiss(store.Home)
 	// Kept is the folder of what the programs of a home that is closed keep,
-	// once nothing can change it, or nothing where it has none.
+	// once nothing can change it, or nothing where it has none. Keeps is whether
+	// there is anything in it: now, whatever the home does, or of one that is
+	// closed, once nothing can change it. Forget takes it away.
 	Kept(context.Context, store.Home) (string, error)
+	Keeps(ctx context.Context, home store.Home, closed bool) (bool, error)
+	Forget(context.Context, store.Home) error
 }
 
 // Group is the object storage of the hosting group, in which a home may be kept
@@ -83,6 +82,8 @@ type Group interface {
 	Relay(home, socket string, user, group int) (io.Closer, error)
 	// Claim is whose the home is by it, or nil where nobody claimed it.
 	Claim(ctx context.Context, home string) (*replica.Claim, string, error)
+	// Settled is whether the storage has all there is of a home by its claim.
+	Settled(*replica.Claim) bool
 	// Forget takes all there is of a home of this node's away.
 	Forget(ctx context.Context, home string) error
 }
@@ -110,8 +111,8 @@ type Host struct {
 	Groups                   *cgroup.Tree
 	Earlier                  []*cgroup.Tree
 	HomeLimits, TellerLimits cgroup.Limits
-	// Islands are the homes' Loci, or nil for homes that run nothing.
-	Islands Islands
+	// Locus is the node's, or nil for homes that run nothing.
+	Locus Locus
 	// Group is the object storage, or nil where no home is kept in one, and
 	// Node this node's id there.
 	Group Group
@@ -150,9 +151,9 @@ func (h *Host) owners(row store.Home) owners {
 	return owners{uid, gid, row.UIDCyfrd, row.UIDTeller, row.UIDCyfrd}
 }
 
-// Make makes the home's folders, and its island. What it has made where it
-// fails is for Unmake to take away.
-func (h *Host) Make(ctx context.Context, row store.Home) error {
+// Make makes the home's folders. What it has made where it fails is for Unmake
+// to take away.
+func (h *Host) Make(_ context.Context, row store.Home) error {
 	homes := filepath.Dir(row.Folder)
 	if err := os.Mkdir(homes, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
@@ -161,17 +162,11 @@ func (h *Host) Make(ctx context.Context, row store.Home) error {
 	if err := os.Chmod(homes, 0o711); err != nil {
 		return err
 	}
-	if err := place(row.Folder).make(h.owners(row)); err != nil {
-		return err
-	}
-	if h.Islands == nil {
-		return nil
-	}
-	return h.Islands.Make(ctx, row)
+	return place(row.Folder).make(h.owners(row))
 }
 
-// Unmake takes the home's groups, island and folders away with what is in them,
-// and what object storage has of it: that first, since what is left of a home
+// Unmake takes the home's groups and folders away with what is in them, what its
+// programs keep in the node's Locus, and what object storage has of it: that first, since what is left of a home
 // is found by its row, and nobody opens one of which something is gone.
 func (h *Host) Unmake(ctx context.Context, row store.Home) error {
 	if err := h.clearGroups(ctx, row.ID, true); err != nil {
@@ -185,8 +180,8 @@ func (h *Host) Unmake(ctx context.Context, row store.Home) error {
 			return err
 		}
 	}
-	if h.Islands != nil {
-		if err := h.Islands.Unmake(ctx, row); err != nil {
+	if h.Locus != nil {
+		if err := h.Locus.Forget(ctx, row); err != nil {
 			return err
 		}
 	}
@@ -200,8 +195,8 @@ func (h *Host) Clear(ctx context.Context, row store.Home) error {
 	if err := h.clearGroups(ctx, row.ID, false); err != nil {
 		return err
 	}
-	if h.Islands != nil {
-		h.Islands.End(row)
+	if h.Locus != nil {
+		h.Locus.Dismiss(row)
 	}
 	return nil
 }
@@ -289,8 +284,8 @@ func (h *Host) Usage(row store.Home) (bytes int64, err error) {
 func (h *Host) Part(ctx context.Context, row store.Home) (Part, error) {
 	at := place(row.Folder)
 	part := Part{ID: row.ID, Host: row.Host, Home: at.home(), Teller: at.teller()}
-	if h.Islands != nil {
-		kept, err := h.Islands.Kept(ctx, row)
+	if h.Locus != nil {
+		kept, err := h.Locus.Kept(ctx, row)
 		if err != nil {
 			return Part{}, err
 		}
@@ -299,20 +294,16 @@ func (h *Host) Part(ctx context.Context, row store.Home) (Part, error) {
 	return part, nil
 }
 
-// describe is the document that tells the home of itself, and whether it has
-// a Locus by that.
-func (h *Host) describe(row store.Home) (text []byte, locus bool, err error) {
+// describe is the document that tells the home of itself, and of its Locus where
+// it is given one.
+func (h *Host) describe(row store.Home, locus *control.Locus) ([]byte, error) {
 	at := place(row.Folder)
 	told := control.Hosted(row.ID, row.Host, at.home(), at.tellerSocket(), h.Directory)
-	told.Prism, told.Seed = h.Prism, h.Seed
-	if h.Islands != nil {
-		told.Locus = h.Islands.Endpoint(row)
-	}
+	told.Prism, told.Seed, told.Locus = h.Prism, h.Seed, locus
 	if row.Replicated {
 		told.Replica = &control.Replica{Socket: at.replicaSocket(), Node: h.Node}
 	}
-	text, err = told.Encode()
-	return text, told.Locus != nil, err
+	return told.Encode()
 }
 
 // relays has the home be relayed to its object storage, if it is kept in one,
@@ -333,7 +324,7 @@ func (h *Host) relays(row store.Home) (ends func(), err error) {
 }
 
 // Stored is what object storage has of the home: whether anybody claimed it
-// there, and whether a whole copy of it is there.
+// there, whether a whole copy of it is there, and whether that is all of it.
 func (h *Host) Stored(ctx context.Context, row store.Home) (is Stored, err error) {
 	if h.Group == nil {
 		return is, errNoGroup
@@ -345,7 +336,7 @@ func (h *Host) Stored(ctx context.Context, row store.Home) (is Stored, err error
 	if err != nil || claim == nil {
 		return is, err
 	}
-	return Stored{Claimed: true, Copied: claim.Base != nil}, nil
+	return Stored{Claimed: true, Copied: claim.Base != nil, Settled: h.Group.Settled(claim)}, nil
 }
 
 // Teller starts the home's teller, as its own user.
@@ -362,12 +353,26 @@ func (h *Host) Teller(row store.Home) (Program, error) {
 // Start starts the home's cyfrd: as the home's user, with an empty
 // environment, and with nothing open but its description, its listener, its
 // status pipe and what it writes of itself to.
-func (h *Host) Start(row store.Home) (Process, error) {
+func (h *Host) Start(row store.Home) (_ Process, err error) {
 	at, by := place(row.Folder), h.owners(row)
 	if err := at.check(by); err != nil {
 		return nil, err
 	}
-	text, locus, err := h.describe(row)
+	// Its Locus knows it before it dials, and no more before anybody hears that it
+	// has ended: the next one's credential is there after that.
+	var locus *control.Locus
+	leaves := func() {}
+	if h.Locus != nil {
+		if locus = h.Locus.Admit(row); locus != nil {
+			leaves = sync.OnceFunc(func() { h.Locus.Dismiss(row) })
+		}
+	}
+	defer func() {
+		if err != nil {
+			leaves()
+		}
+	}()
+	text, err := h.describe(row, locus)
 	if err != nil {
 		return nil, err
 	}
@@ -396,24 +401,14 @@ func (h *Host) Start(row store.Home) (Process, error) {
 	for fd, file := range map[int]*os.File{control.DescriptionFD: description, control.ListenerFD: listener, control.StatusFD: said} {
 		cmd.ExtraFiles[fd-3] = file
 	}
-	// Its Locus begins before it does, which may be over at once, and ends
-	// before anybody hears that it has: the next one's begins after that.
-	if locus {
-		h.Islands.Begin(row)
-	}
 	relayed, err := h.relays(row)
 	if err != nil {
-		if locus {
-			h.Islands.End(row)
-		}
 		return nil, errors.Join(err, tell.Close(), status.Close(), os.Remove(at.httpSocket()))
 	}
 	last := func() {
 		_ = os.Remove(at.httpSocket())
 		relayed()
-		if locus {
-			h.Islands.End(row)
-		}
+		leaves()
 	}
 	program, err := h.start(row, by.cyfrd, cyfrdGroup, h.HomeLimits, last, cmd)
 	if err != nil {
@@ -434,7 +429,7 @@ func (h *Host) admin(ctx context.Context, row store.Home, what string) ([]byte, 
 	if err := at.check(by); err != nil {
 		return nil, err
 	}
-	text, _, err := h.describe(row)
+	text, err := h.describe(row, nil) // It runs nothing.
 	if err != nil {
 		return nil, err
 	}
@@ -466,17 +461,24 @@ func (h *Host) admin(ctx context.Context, row store.Home, what string) ([]byte, 
 		_ = tell.Close()
 	}()
 	_ = theirs.Close()
+	return answered(ctx, "`cyfrd admin "+what+"`", program, tell, answer, mostAnswer)
+}
+
+// answered is what the program answers, of most bytes at the most, once it has
+// done the one thing it was started for and nothing of it is left. tell is what
+// it is told by, and answer what it answers by, each this process's end.
+func answered(ctx context.Context, what string, program Program, tell, answer *os.File, most int) ([]byte, error) {
 	type heard struct {
 		said []byte
 		err  error
 	}
 	read := make(chan heard, 1)
 	go func() {
-		said, err := io.ReadAll(io.LimitReader(answer, mostAnswer+1))
-		if err == nil && len(said) > mostAnswer {
+		said, err := io.ReadAll(io.LimitReader(answer, int64(most)+1))
+		if err == nil && len(said) > most {
 			// It may say all it has to, and end, and is not listened to.
 			_, err = io.Copy(io.Discard, answer)
-			err = errors.Join(fmt.Errorf("`cyfrd admin %s` answered with more than %d bytes", what, mostAnswer), err)
+			err = errors.Join(fmt.Errorf("%s answered with more than %d bytes", what, most), err)
 		}
 		read <- heard{said, err}
 	}()
@@ -489,7 +491,7 @@ func (h *Host) admin(ctx context.Context, row store.Home, what string) ([]byte, 
 		<-program.Ended()
 		// It may have been done by then all the same.
 		if program.Exit() != (control.Exit{}) {
-			return nil, errors.Join(fmt.Errorf("`cyfrd admin %s` was ended: %w", what, context.Cause(ctx)), program.Left())
+			return nil, errors.Join(fmt.Errorf("%s was ended: %w", what, context.Cause(ctx)), program.Left())
 		}
 	}
 	if left := program.Left(); left != nil {
@@ -499,7 +501,7 @@ func (h *Host) admin(ctx context.Context, row store.Home, what string) ([]byte, 
 	_ = answer.SetReadDeadline(time.Now().Add(lastSaidWithin))
 	answered := <-read
 	if exit := program.Exit(); exit != (control.Exit{}) {
-		return nil, fmt.Errorf("`cyfrd admin %s` ended %s%s", what, exit, quoted(program.Said()))
+		return nil, fmt.Errorf("%s ended %s%s", what, exit, quoted(program.Said()))
 	}
 	// Half of an answer may read as another.
 	return answered.said, answered.err

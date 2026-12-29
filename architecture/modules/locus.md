@@ -4,9 +4,30 @@
 >
 > **Related:** [README](../README.md) · [Architecture](../ARCHITECTURE.md) · [Security](../SECURITY.md) · [Verification](../VERIFICATION.md) · [Opus](opus.md) · [Enterprise](enterprise.md)
 
-This document covers a person's VM on a Locus with KVM: what holds it, what it gives back while its programs wait, and how it sleeps on an encrypted volume and wakes. The service's roles, pools, wires and egress rules are described in [ARCHITECTURE.md](../ARCHITECTURE.md) and in the package comments of `apps/locus/keeper`.
+This document covers what a Locus holds of each home and person, and a person's VM on a Locus with KVM: what holds it, what it gives back while its programs wait, and how it sleeps on an encrypted volume and wakes. The service's roles, pools, wires and egress rules are described in [ARCHITECTURE.md](../ARCHITECTURE.md) and in the package comments of `apps/locus/keeper`.
 
-## 1. A person's VM
+## 1. Homes and their people
+
+One Locus runs for any number of homes. Everything it holds is one home's, and most of it one person's of that home.
+
+| What | How it is one home's |
+|---|---|
+| Its credential | `homes/<home id>.json` in the folder the keeper is given (`--homes`). The keeper alone reads it, and answers a role's `home_key` with the one key made for that role (`internal/wire/locushomes`) |
+| An athanor | Called `<home id>/<athanor id>` by the keeper. A home sends only its own half; the role that verified its request puts the home before it |
+| A build, a program session, a runner | Placed for that athanor, and refused where its home is not known |
+| A person's disk | `<kept root>/<home id>/<person>`, a folder or an `.img`, with a UID no other disk of any home has |
+| The disks' records, the packs | `<kept root>/<home id>/.disks` and `.packs`: that one folder is all a Locus keeps of a home |
+| A person's VM and its checkpoints | One for each `(home, person)`, made under the credential the home had |
+| The list of kept folders, the counters of use | Asked for by home, and answered with that home's alone |
+
+- **How long a home is known.** `internal/homekeys` is one role's knowledge of its homes. A role asks the keeper after a home when a request names it, and again every 4 seconds while the home has anything there. The keeper looks at each file every 2 seconds itself. Whichever sees first that a file is gone or another ends that home's part, with no grace, and leaves every other home's as it is.
+- **The programs role holds a home apart.** Each home has its own table of owners, sessions, generations, and nonces there, so one home's opening, reconcile, or release says nothing of another's.
+- **Unread output is one bound for all homes.** Past it, the home whose sessions hold most together loses its oldest lines. A home that floods its own sessions drops nothing of a home that holds less.
+- **What a program sees** does not name its home: its folder is at `<kept root>/<person>/programs/<id>` in its space.
+- **A kept root of one home.** Where disks stand directly in the kept root, they are of the one home that is known here. The keeper moves them into its folder as it starts, and refuses to start where more than one home, or none, could have them.
+- **Room is shared.** Homes draw on one pool. The ledger (`internal/admission`) bounds each runner, build, and person, and no home's share as a whole *(Not built yet)*.
+
+## 2. A person's VM
 
 Where the host has KVM, every session of a person runs in one Firecracker VM of their own (`internal/serve/machine_linux.go`, `internal/vm`). Three processes matter:
 
@@ -23,7 +44,7 @@ Rules that hold throughout:
 - **Reserve first.** Memory is reserved in the ledger (`internal/admission`) before a VM is given it.
 - **The guest's word decides nothing about others.** It is clamped to what the VM may hold.
 
-## 2. What a VM left alone gives back
+## 3. What a VM left alone gives back
 
 A VM is *at rest* while every program in it waits for its next message, as Opus says of each (`rest`). Work of any kind makes it active again.
 
@@ -35,7 +56,7 @@ A VM is *at rest* while every program in it waits for its next message, as Opus 
 
 A VM that holds no session is never saved: there is nothing in it to come back to. Nor is any VM of a keeper with no encrypted checkpoint volume; there a program that waits is asked to end where its room is needed.
 
-## 3. The checkpoint volume
+## 4. The checkpoint volume
 
 A saved VM's memory holds whatever its programs held, their keys among it. The VMM maps that file directly, so it cannot be encrypted by the keeper: the volume under it must be.
 
@@ -52,7 +73,7 @@ A saved VM's memory holds whatever its programs held, their keys among it. The V
 
 The keeper holds no capability over files, so what the VMM writes is the VMM's uid's. The VMM's space is given its own folder of `machines/` and nothing else of the volume. The keeper trusts nothing of what a VMM left there: it follows no link, waits for no pipe, reads no file past the size it may be, and removes whatever stands there but what is mounted, which it neither changes nor empties.
 
-## 4. What a checkpoint is bound to
+## 5. What a checkpoint is bound to
 
 `manifest.json` is authenticated under a random key drawn at the keeper's start and kept nowhere. Nothing of a checkpoint is given to a VMM until its code verifies and every line equals what the keeper finds at that moment:
 
@@ -66,7 +87,7 @@ The incarnation, the sequence and whether the checkpoint may still be resumed ar
 
 **A checkpoint is resumed once.** The record says it is spent before any VMM is started with it, and its files are removed once that VMM has mapped them. Whatever fails after that, it is never tried again. Removing one is tried again a few times where it fails. A VM that runs on while its checkpoint may still be resumed, or is still signed, sleeps no more; one that ended is not released, and its person's next VM waits until the keeper starts again. An image whose incarnation is not the record's starts no VM.
 
-## 5. To sleep
+## 6. To sleep
 
 One goroutine per VM takes it to sleep and back (`internal/serve/machine_sleep_linux.go`), so one VM is never saved and woken at once.
 
@@ -81,7 +102,7 @@ One goroutine per VM takes it to sleep and back (`internal/serve/machine_sleep_l
 
 A session's streams to its role stay open while its VM sleeps. The session is told nothing.
 
-## 6. To wake
+## 7. To wake
 
 1. All the memory the VM may hold is reserved, in its turn among the starts that wait. Where there is none within a start's wait, the work that came is refused and the VM sleeps on.
 2. The manifest, every digest and the record are verified, and the record says the checkpoint is spent.
@@ -93,13 +114,13 @@ A session's streams to its role stay open while its VM sleeps. The session is to
 
 Outside a rest the host asked for, the end of the control or memory connection ends what it always did.
 
-## 7. What ends a VM asleep
+## 8. What ends a VM asleep
 
 | What | Outcome |
 |---|---|
 | A checkpoint that is corrupt, spent, or not of what is there now | The VM ends, and every session in it. The keeper's log says why, and the next session boots the disk |
 | A disk's removal, or the keeper's end | The VM ends and its checkpoint is removed. No VMM is started |
-| The end of the home's credential it was made under, gone or changed ([Security](../SECURITY.md)) | The VM ends and its checkpoint is removed, on its way to sleep or back too, before a program of it goes on. The next session boots the disk |
+| The end of the home's credential it was made under, gone or changed (§1, [Security](../SECURITY.md)) | The VM ends and its checkpoint is removed, on its way to sleep or back too, before a program of it goes on. The next session boots the disk |
 | A session's release | That session ends at once and its programs never run again. The last one's release ends the VM |
 | The guard's loss | Nothing: a VM asleep has no route |
 
@@ -107,10 +128,15 @@ A session that ends with its VM exits by `SIGKILL` with no memory cause. The rea
 
 *(Not built yet)* A session does not outlive the keeper. Opus resumes no session from an attestation of its VM ([Opus](opus.md)).
 
-## 8. Verification
+## 9. Verification
 
 | Claim | Where |
 |---|---|
+| What a home is known by, how soon that is over, and who is asked meanwhile | `internal/homekeys` |
+| Two homes whose people have one id: a disk, a VM, packs, a report and an end each | `internal/serve/homes_apart_linux_test.go`, `internal/home/homes_linux_test.go` |
+| Two homes at the builds and the backends role: keys, nonces, sessions, output, and an end that is one's alone | `internal/builds/homes_test.go`, `internal/backends/parts_test.go` |
+| Two homes' programs on one real Locus: apart in all they keep and are told, and one's end within 5 seconds with the other's going on | `tests/locus-backends-image/homes.py` |
+| The same of two homes' builds, and of two people's VMs | `tests/builder-image/isolation.py`, `tests/locus-backends-image/vm.py two_homes_in_vm` |
 | Which volumes are taken as encrypted | `internal/checkpoint` |
 | Sleep, waking, single use, tampering, releases, room | `internal/serve/machine_sleep_linux_test.go` |
 | The order of seed, connections and thaw in the guest; streams byte for byte across rests | `cmd/cyfr-guest/rest_linux_test.go` |

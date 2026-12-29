@@ -171,3 +171,32 @@ func TestTheKeyIsNotPrinted(t *testing.T) {
 		t.Errorf("the public key has %d bytes", len(key.Public()))
 	}
 }
+
+// A node is called by its key alone, and an operator types that in one spelling.
+func TestANodeIsCalledByItsKey(t *testing.T) {
+	seed := make([]byte, ed25519.SeedSize)
+	public := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
+	const text = "3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29"
+	// By `printf 'cyfr-hostd/v1/node\n' | cat - key | sha256sum`.
+	const id = "ed453456df38ea9829a61a8f1710eb57"
+	if WritePublic(public) != text || IDOf(public) != id || !IsID(id) {
+		t.Errorf("it is %s, of %s", IDOf(public), WritePublic(public))
+	}
+	if read, err := ReadPublic(text); err != nil || !read.Equal(public) {
+		t.Errorf("it reads %x, %v", read, err)
+	}
+	key := load(t, t.TempDir())
+	if key.ID() != IDOf(key.Public()) {
+		t.Errorf("it is %s, and its key is of %s", key.ID(), IDOf(key.Public()))
+	}
+	for _, wrong := range []string{"", text[:63], text + "0", strings.ToUpper(text), " " + text[1:], text[:62] + "zz", id, base64.StdEncoding.EncodeToString(public)} {
+		if read, err := ReadPublic(wrong); err == nil {
+			t.Errorf("%q is read as %x", wrong, read)
+		}
+	}
+	for _, wrong := range []string{"", id[:31], id + "0", strings.ToUpper(id), text, "../" + id[3:]} {
+		if IsID(wrong) {
+			t.Errorf("%q is a node's id", wrong)
+		}
+	}
+}

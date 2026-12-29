@@ -20,11 +20,11 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/cgroup"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
-	"github.com/cyfrworks/cyfr/enterprise/internal/locus"
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/route"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
+	"github.com/cyfrworks/cyfr/enterprise/internal/transfer"
 )
 
 // prepare makes the hosting root, and refuses one that somebody else could
@@ -53,10 +53,6 @@ type hosting struct {
 	// made are the certificates that a CA makes, or made while this node's
 	// homes had them by it.
 	made *route.ACME
-	// loci are the homes' Loci, which end once, with the node.
-	loci  *locus.Loci
-	ends  sync.Once
-	ended error
 	// awake is how many homes had a process as the node was first told to
 	// stop, whoever told it.
 	stops sync.Once
@@ -67,12 +63,18 @@ type hosting struct {
 	seen      *route.Seen
 	// told is the account directory that every home is told of.
 	told string
+	// root is the hosting root, and group the object storage of a node that is
+	// started with one. transfers are the homes that go from one node to another
+	// by that, and nil of a command's, or while a restore is under way.
+	root      string
+	group     *replica.Group
+	transfers *transfer.Transfers
 }
 
 // opens is the homes under the root, once nothing is left running of them.
 // alone is an operator's command, and not a node that serves.
 func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *hosting, err error) {
-	h := &hosting{told: o.host.Directory}
+	h := &hosting{told: o.host.Directory, root: o.root}
 	if h.rows, err = store.New(databaseOf(o.root)); err != nil {
 		return nil, err
 	}
@@ -81,18 +83,18 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 			err = errors.Join(err, h.rows.Close())
 		}
 	}()
-	if o.locus.Image != "" {
-		if err := o.locus.Read(o.profiles); err != nil {
-			return nil, err
+	if o.locus.Folder == "" {
+		o.locus.Folder = filepath.Join(o.root, "locus")
+	}
+	if o.locus.At != "" {
+		if err := o.locus.Make(); err != nil {
+			return nil, fmt.Errorf("--locus-dir: %w", err)
 		}
 	}
-	// Without an image too: a home may have had a Locus before.
+	// Where homes have no Locus too: they may have had one before.
 	o.locus.Log = says
-	if h.loci, err = locus.New(o.locus); err != nil {
-		return nil, err
-	}
-	o.host.Islands = h.loci
-	if err := o.stores(ctx, alone, says); err != nil {
+	o.host.Locus = &o.locus
+	if h.group, err = o.stores(ctx, alone, says); err != nil {
 		return nil, err
 	}
 	h.made = &route.ACME{Folder: filepath.Join(o.root, "certs"), Directory: o.acme, Email: o.email, Names: h, Log: says}
@@ -100,12 +102,19 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 		return nil, err
 	}
 	h.Node, err = homes.New(ctx, homes.Config{
-		Root: o.root, Rows: h.rows, Machine: &o.host, Users: o.users, Known: homes.Known, Islands: h.loci.Islands(), MostOpen: o.open,
+		Root: o.root, Rows: h.rows, Machine: &o.host, Users: o.users, Known: homes.Known, MostOpen: o.open,
 		WakeWithin: homes.WakeWithin, DrainWithin: homes.DrainWithin, Quiet: o.quiet,
 		Barred: os.Getenv(homes.RestoreBar) != "", Alone: alone, Log: says,
 	})
 	if err != nil {
 		return nil, err
+	}
+	all, err := h.rows.Homes()
+	if err == nil {
+		err = o.locus.Sweep(all)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("what the node's Locus knows homes by that are not here: %w", err)
 	}
 	// Nothing is left where nodes before this one had it, and nobody is to
 	// look there again.
@@ -121,31 +130,31 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 // One that does not hold a write to what is to be so for it is refused, before
 // any home is served that is in it. One that does not answer now may later, and
 // the homes that are in none are served meanwhile.
-func (o *options) stores(ctx context.Context, alone bool, says *slog.Logger) error {
+func (o *options) stores(ctx context.Context, alone bool, says *slog.Logger) (*replica.Group, error) {
 	if o.bucket.Bucket == "" {
-		return nil
+		return nil, nil
 	}
 	key, err := replica.ReadKey(o.credentials)
 	if err != nil {
-		return fmt.Errorf("--replica-credentials: %w", err)
+		return nil, fmt.Errorf("--replica-credentials: %w", err)
 	}
 	own, err := identity.Load(o.root)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	bucket := o.bucket
 	bucket.Key, bucket.Client, bucket.Now = key, replica.NewClient(), time.Now
 	group := &replica.Group{Storage: &bucket, Node: own.ID(), Prefix: o.prefix, Log: says}
 	o.host.Group, o.host.Node = group, own.ID()
 	if alone {
-		return nil // It is asked where a home is in it, and by no other command.
+		return group, nil // It is asked where a home is in it, and by no other command.
 	}
 	if err := group.Ready(ctx); errors.Is(err, replica.ErrUnheld) {
-		return err
+		return nil, err
 	} else if err != nil {
 		says.Error("the object storage is not to be used yet, and no home opens that is kept there", "bucket", bucket.Bucket, "why", err.Error())
 	}
-	return nil
+	return group, nil
 }
 
 // finds has the homes' processes be in groups: of a node that serves in its
@@ -199,6 +208,96 @@ func (h *hosting) Remove(ctx context.Context, id string) error {
 	return h.made.Forget()
 }
 
+// moves has the homes go on that go from one node to another, and those come
+// that are sent here. None does while a restore is under way on this machine: what
+// is written down of them may be put back.
+func (h *hosting) moves(says *slog.Logger) error {
+	if h.group == nil || h.Barred {
+		rows, err := h.rows.Transfers()
+		if waits := slices.ContainsFunc(rows, func(row store.Transfer) bool { return !row.State.Finished() }); waits {
+			says.Error("homes are on their way between this node and another, and none goes on before cyfr-hostd is started with --replica-bucket and no restore is under way")
+		}
+		return err
+	}
+	own, err := identity.Load(h.root)
+	if err == nil {
+		h.transfers, err = transfer.Start(transfer.Config{Key: own, Homes: h, Rows: h.rows, Group: h.group, Log: says})
+	}
+	return err
+}
+
+// Withdraw takes the certificate of a home that is gone away with it, as Remove
+// does.
+func (h *hosting) Withdraw(ctx context.Context, id string) error {
+	if err := h.Node.Withdraw(ctx, id); err != nil {
+		return err
+	}
+	return h.made.Forget()
+}
+
+// Identity is what the other nodes of the group know this one by.
+func (h *hosting) Identity() (operator.Identity, error) {
+	own, err := identity.Load(h.root)
+	if err != nil {
+		return operator.Identity{}, err
+	}
+	return operator.Identity{ID: own.ID(), Key: identity.WritePublic(own.Public())}, nil
+}
+
+func (h *hosting) Nodes() ([]store.Node, error) { return h.rows.Nodes() }
+func (h *hosting) Untrust(id string) error      { return h.rows.Untrust(id) }
+
+func (h *hosting) Trust(id, key string) error {
+	own, err := h.Identity()
+	if err != nil {
+		return err
+	}
+	if id == own.ID {
+		return errors.New("that is this node itself: `node identity` is typed at the one that is to be trusted")
+	}
+	public, err := identity.ReadPublic(key)
+	if err != nil {
+		return err
+	}
+	return h.rows.Trust(id, public)
+}
+
+// going are the transfers of a node that has them go on, or why it does not.
+func (h *hosting) going() (*transfer.Transfers, error) {
+	switch {
+	case h.transfers != nil:
+		return h.transfers, nil
+	case h.Alone:
+		return nil, errors.New("no cyfr-hostd serves the homes, and one that does has a home go from a node to another: start cyfr-hostd first, and ask again")
+	case h.group == nil:
+		return nil, errors.New("this cyfr-hostd is started with no object storage, by which a home goes from a node to another: `cyfr-hostd serve --replica-bucket` names it")
+	}
+	return nil, errors.New("a restore is under way on this machine, and no home goes from a node to another before it is over")
+}
+
+func (h *hosting) Transfer(ctx context.Context, id, to string, without bool) (string, error) {
+	going, err := h.going()
+	if err != nil {
+		return "", err
+	}
+	return going.Begin(ctx, id, to, without)
+}
+
+func (h *hosting) Abandon(ctx context.Context, id string) error {
+	going, err := h.going()
+	if err != nil {
+		return err
+	}
+	return going.Abandon(ctx, id)
+}
+
+func (h *hosting) Transfers() ([]transfer.Listed, error) {
+	if h.transfers != nil {
+		return h.transfers.List()
+	}
+	return transfer.List(h.rows)
+}
+
 // Status is what the node says of itself: whether it serves, its homes by
 // the state each is in, and, of one that serves, whether the account
 // directory answers it and how much came for no home.
@@ -211,24 +310,16 @@ func (h *hosting) Status() operator.Status {
 	return is
 }
 
-// settleWithin is how long the homes' Loci have to end once every home has:
-// as long as one of them may take, and a while.
-const settleWithin = time.Minute
-
-// Stop stops the node, and ends every home's Locus once the homes have. One
-// that is there still is an error each time: the next node finds it.
+// Stop stops the node.
 func (h *hosting) Stop(ctx context.Context) error {
 	h.stops.Do(func() {
 		in, _ := h.States()
 		h.awake = in[store.Waking] + in[store.Open] + in[store.Draining]
 	})
-	err := h.Node.Stop(ctx)
-	h.ends.Do(func() {
-		within, done := context.WithTimeout(ctx, settleWithin)
-		defer done()
-		h.ended = h.loci.Settle(within)
-	})
-	return errors.Join(err, h.ended)
+	if h.transfers != nil {
+		h.transfers.Stop()
+	}
+	return h.Node.Stop(ctx)
 }
 
 // close is the end of it, once the node has stopped.
@@ -259,6 +350,9 @@ func serve(told context.Context, o options, says *slog.Logger, listening func(ne
 	}
 	if o.mode == terminate && certificates == nil {
 		certificates = h.made
+	}
+	if err := h.moves(says); err != nil {
+		return errors.Join(err, h.Stop(context.Background()))
 	}
 	commands, err := operator.Listen(socketOf(o.root))
 	if err != nil {
@@ -355,8 +449,7 @@ func alone(ctx context.Context, root string, c operator.Command, oneUser bool) (
 		operator.Record(slog.New(slog.NewJSONHandler(os.Stderr, nil)), c, of, answer.Exit)
 	}
 	// What was done is, and is answered, whatever else goes wrong: a link is
-	// made once. That a Locus of a home's is there still is what is wrong of
-	// ending the node, and of nothing else that is asked for.
+	// made once.
 	if err := h.Stop(ctx); err != nil && answer.Exit == operator.Done {
 		answer.Err += operator.Refusal(err).Err
 	}

@@ -7,9 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
-	"net/http"
-	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,8 +22,6 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/fakehome"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/hosttest"
-	"github.com/cyfrworks/cyfr/enterprise/internal/locus"
-	"github.com/cyfrworks/cyfr/enterprise/internal/locus/locustest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -276,74 +271,76 @@ func TestAHomeThatIsRemovedLeavesNothing(t *testing.T) {
 	}
 }
 
-// islands are Loci that are written down and not there.
-type islands struct {
+// locus is a Locus that is written down and not there.
+type locus struct {
 	mu   sync.Mutex
 	did  []string
 	none bool
-	// fails is a Locus that cannot be made, and late how long it takes to say
-	// that one is to end.
+	// fails is what its programs kept that does not go, and late how long it
+	// takes to say that a home is known no more.
 	fails error
 	late  time.Duration
 }
 
-const islandSecret = "0f0e0d0c0b0a09080706050403020100000102030405060708090a0b0c0d0e0f"
+const locusSecret = "0f0e0d0c0b0a09080706050403020100000102030405060708090a0b0c0d0e0f"
 
-func (i *islands) does(what string) error {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	i.did = append(i.did, what)
-	return nil
+func (l *locus) does(what string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.did = append(l.did, what)
 }
 
-// take is what they did since it was asked last.
-func (i *islands) take() []string {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	did := i.did
-	i.did = nil
+// take is what it did since it was asked last.
+func (l *locus) take() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	did := l.did
+	l.did = nil
 	return did
 }
 
-func (i *islands) are(change func()) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
+func (l *locus) is(change func()) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	change()
 }
 
-func (i *islands) Make(context.Context, store.Home) error {
-	i.mu.Lock()
-	fails := i.fails
-	i.mu.Unlock()
-	return errors.Join(i.does("make"), fails)
-}
-func (i *islands) Unmake(context.Context, store.Home) error { return i.does("unmake") }
-func (i *islands) Begin(store.Home)                         { _ = i.does("begin") }
-func (i *islands) End(store.Home) {
-	i.mu.Lock()
-	late := i.late
-	i.mu.Unlock()
-	time.Sleep(late)
-	_ = i.does("end")
-}
-func (i *islands) Kept(_ context.Context, home store.Home) (string, error) {
-	return "/volumes/" + home.ID, nil
-}
-func (i *islands) Endpoint(store.Home) *control.Locus {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	if i.none {
+func (l *locus) Admit(store.Home) *control.Locus {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.none {
 		return nil
 	}
+	l.did = append(l.did, "admit")
 	return &control.Locus{
-		Address: "10.212.0.2:4200", Service: "wrk_locus", Identities: "/islands/locus.json", Secret: islandSecret,
+		Address: "locus.example:4200", Builds: "locus.example:4100", Backends: "locus.example:4101",
+		Service: "wrk_locus", Identities: "/locus/public/locus.json", Secret: locusSecret,
 	}
 }
 
-func TestAHomesLocusIsThereWhileItIsOpen(t *testing.T) {
+func (l *locus) Dismiss(store.Home) {
+	l.mu.Lock()
+	late := l.late
+	l.mu.Unlock()
+	time.Sleep(late)
+	l.does("dismiss")
+}
+
+func (l *locus) Forget(context.Context, store.Home) error {
+	l.does("forget")
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.fails
+}
+func (l *locus) Keeps(context.Context, store.Home, bool) (bool, error) { return false, nil }
+func (l *locus) Kept(_ context.Context, home store.Home) (string, error) {
+	return "/locus/kept/" + home.ID, nil
+}
+
+func TestAHomeIsKnownToItsLocusWhileItIsOpen(t *testing.T) {
 	t.Parallel()
-	is := new(islands)
-	n := start(t, 1, func(_ *homes.Config, h *homes.Host) { h.Islands = is })
+	is := new(locus)
+	n := start(t, 1, func(_ *homes.Config, h *homes.Host) { h.Locus = is })
 	home := n.Homes[0]
 	did := func(want ...string) {
 		t.Helper()
@@ -351,60 +348,62 @@ func TestAHomesLocusIsThereWhileItIsOpen(t *testing.T) {
 			t.Errorf("it did %v, and not %v", did, want)
 		}
 	}
-	if got := n.ask(home.Host, "/"); got.Locus != "10.212.0.2:4200" {
-		t.Errorf("it is told that its Locus is at %q", got.Locus)
+	if got := n.ask(home.Host, "/"); got.Locus != "locus.example:4200" || got.Builds != "locus.example:4100" || got.Backends != "locus.example:4101" {
+		t.Errorf("it is told that its Locus is at %q, %q and %q", got.Locus, got.Builds, got.Backends)
 	}
+	did("admit")
 	if err := n.close(home); err != nil {
 		t.Error(err)
 	}
-	did("make", "begin", "end")
+	did("dismiss")
 	// Without one it opens too.
-	is.are(func() { is.none = true })
+	is.is(func() { is.none = true })
 	if got := n.ask(home.Host, "/"); got.Locus != "" {
 		t.Errorf("it is told that its Locus is at %q", got.Locus)
 	}
-	// Its operator asks it for a link, and nothing of it is started for that.
+	// Its operator asks it for a link, and it is known to nobody for that.
+	is.is(func() { is.none = false })
 	if _, err := n.SetupLink(t.Context(), home.ID); err != nil {
 		t.Error(err)
 	}
 	did()
-	if strings.Contains(n.Log.String(), islandSecret) {
+	if strings.Contains(n.Log.String(), locusSecret) {
 		t.Error("its secret is written down")
 	}
-	// One whose Locus cannot be made is not, and leaves nothing.
-	is.are(func() { is.fails = errors.New("there is no room") })
-	if _, err := n.Create(t.Context(), "other.example"); err == nil {
-		t.Error("it was made without its Locus")
-	}
-	did("make", "unmake")
-	if left, err := os.ReadDir(filepath.Join(n.Root, "homes")); err != nil || len(left) != 1 {
-		t.Errorf("there is %v, %v", left, err)
-	}
 	for _, name := range []string{"hostd.db", "hostd.db-wal"} {
-		if text, err := os.ReadFile(filepath.Join(n.Root, name)); err != nil || strings.Contains(string(text), islandSecret) {
+		if text, err := os.ReadFile(filepath.Join(n.Root, name)); err != nil || strings.Contains(string(text), locusSecret) {
 			t.Errorf("its secret is in %s, %v", name, err)
 		}
 	}
-	// The next node ends what this one may have left, and one that is removed
-	// has none.
+	// The next node has no home be known that this one may have left so, and one
+	// that is removed goes with what its programs kept, or is there still.
 	n.Halt()
 	next := n.Again(func(c *homes.Config) { c.Alone = true })
-	if parts, err := next.Parts(t.Context()); err != nil || parts[0].Kept != "/volumes/"+home.ID {
+	if parts, err := next.Parts(t.Context()); err != nil || parts[0].Kept != "/locus/kept/"+home.ID {
 		t.Errorf("a snapshot is of %+v, %v", parts, err)
 	}
+	did("dismiss")
+	is.is(func() { is.fails = errors.New("a disk that does not go") })
+	if err := next.Remove(t.Context(), home.ID); err == nil || !strings.Contains(err.Error(), "does not go") {
+		t.Errorf("it was removed with %v", err)
+	}
+	if rows, err := next.Rows.Homes(); err != nil || len(rows) != 1 {
+		t.Error("something of it is there, and nothing says so")
+	}
+	is.is(func() { is.fails = nil })
 	if err := next.Remove(t.Context(), home.ID); err != nil {
 		t.Error(err)
 	}
-	did("end", "unmake")
+	did("forget", "forget")
 }
 
-// However long it takes to say that a Locus is to end, that is said before
-// the home has ended: before the next one of it begins, and before the node
+// However long it takes to say that a home is known no more, that is said before
+// the home has ended: before the next opening of it is known, and before the node
 // has stopped.
-func TestALocusEndsBeforeItsHomeHas(t *testing.T) {
+func TestAHomeIsKnownNoMoreBeforeItHasEnded(t *testing.T) {
 	t.Parallel()
-	is := &islands{late: 150 * time.Millisecond}
-	n := start(t, 1, func(_ *homes.Config, h *homes.Host) { h.Islands = is })
+	is := &locus{late: 150 * time.Millisecond}
+	n := start(t, 1, func(_ *homes.Config, h *homes.Host) { h.Locus = is })
 	home := n.Homes[0]
 	for range 2 {
 		n.ask(home.Host, "/")
@@ -418,44 +417,15 @@ func TestALocusEndsBeforeItsHomeHas(t *testing.T) {
 	if err := n.Stop(t.Context()); err != nil {
 		t.Error(err)
 	}
-	if did, want := is.take(), []string{"make", "begin", "end", "begin", "end", "begin", "end"}; !slices.Equal(did, want) {
+	if did, want := is.take(), []string{"admit", "dismiss", "admit", "dismiss", "admit", "dismiss"}; !slices.Equal(did, want) {
 		t.Errorf("it did %v, and not %v", did, want)
 	}
 	// One whose process does not start is as over.
-	is = new(islands)
-	n = start(t, 1, func(_ *homes.Config, h *homes.Host) { h.Islands, h.Cyfrd = is, "/none" })
+	is = new(locus)
+	n = start(t, 1, func(_ *homes.Config, h *homes.Host) { h.Locus, h.Cyfrd = is, "/none" })
 	n.refused(n.Homes[0])
-	if did, want := is.take(), []string{"make", "begin", "end"}; !slices.Equal(did, want) {
+	if did, want := is.take(), []string{"admit", "dismiss"}; !slices.Equal(did, want) {
 		t.Errorf("it did %v, and not %v", did, want)
-	}
-}
-
-// A home is woken by the clock whatever the container engine does.
-func TestAHomeWakesWhileTheEngineAnswersNobody(t *testing.T) {
-	engine := locustest.New(t)
-	loci, err := locus.New(locus.Config{
-		Engine: locus.Engine{Socket: engine.Socket}, Image: "locus", Net: netip.MustParsePrefix("10.212.0.0/16"), Log: slog.New(slog.DiscardHandler),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	n := start(t, 1, func(c *homes.Config, h *homes.Host) { h.Islands, c.Islands = loci, loci.Islands() })
-	home := n.Homes[0]
-	n.ask(home.Host, "/")
-	if err := n.close(home); err != nil {
-		t.Error(err)
-	}
-	engine.Hang(true)
-	// Whoever waited for it would for as long as it is asked, which is many
-	// times that.
-	const within = time.Second
-	took, got, _, err := n.Times(home.Host, "/")
-	if err != nil || got.StatusCode != http.StatusOK || took > within {
-		t.Errorf("%v, %v, after %s", got, err, took)
-	}
-	began := time.Now()
-	if err := n.close(home); err != nil || time.Since(began) > within {
-		t.Errorf("it closed with %v, after %s", err, time.Since(began))
 	}
 }
 

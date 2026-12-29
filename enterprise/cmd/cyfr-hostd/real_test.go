@@ -4,8 +4,10 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -19,9 +21,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfrworks/cyfr/enterprise/internal/control"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/hosttest"
-	"github.com/cyfrworks/cyfr/enterprise/internal/locus/locustest"
+	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir/locustest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
@@ -31,11 +34,21 @@ import (
 // and this be root.
 func real(t *testing.T, root string, more ...string) *daemon {
 	t.Helper()
+	return realIn(t, "", root, more...)
+}
+
+// realIn is real, in a cgroup of its own where one is named.
+func realIn(t *testing.T, group, root string, more ...string) *daemon {
+	t.Helper()
 	programs := os.Getenv("CYFR_PROGRAMS")
 	if programs == "" {
 		t.Skip("CYFR_PROGRAMS names no folder of the real programs: test/boot.sh does")
 	}
-	return must(t, root, append([]string{"--cyfrd", filepath.Join(programs, "cyfrd"), "--cyfr-teller", filepath.Join(programs, "cyfr-teller")}, more...)...)
+	d, err := startsIn(t, group, root, append([]string{"--cyfrd", filepath.Join(programs, "cyfrd"), "--cyfr-teller", filepath.Join(programs, "cyfr-teller")}, more...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
 }
 
 // setupLink is the one line that says the link by which a home of the real
@@ -170,44 +183,73 @@ func TestTheRealProgramsEndWithTheirDaemon(t *testing.T) {
 	d.ends(d.terminate)
 }
 
-// A real home and a real Locus of its own, of the image that CYFR_LOCUS_IMAGE
-// names, by this machine's own engine and on its own network: the home has its
-// one stream there, and does not wait for it.
-func TestARealHomeHasARealLocus(t *testing.T) {
-	image := os.Getenv("CYFR_LOCUS_IMAGE")
-	if image == "" {
-		t.Skip("CYFR_LOCUS_IMAGE names none: test/boot.sh --locus does")
+// Two real homes and the one Locus of their machine, which test/boot.sh runs and
+// names by CYFR_LOCUS and CYFR_LOCUS_DIR: each has its own stream there and does
+// not wait for it, and what ends of the one ends nothing of the other.
+func TestRealHomesShareOneRealLocus(t *testing.T) {
+	at, folder := os.Getenv("CYFR_LOCUS"), os.Getenv("CYFR_LOCUS_DIR")
+	if at == "" {
+		t.Skip("CYFR_LOCUS names none: test/boot.sh --locus does")
 	}
 	root := daemons(t)
-	d := real(t, root, "--locus", image, "--locus-profiles", locustest.Profiles(t), "--locus-memory", "2048", "--locus-processors", "1")
-	id := makes(t, root, "home.example")
-	defer func() { does(t, root, "home", "remove", id, "--yes") }()
+	d := real(t, root, "--locus", at, "--locus-dir", folder)
+	ids := map[string]string{}
 	began := time.Now()
-	if !d.reaches("home.example") {
-		t.Fatalf("it does not open; the daemon wrote down\n%s", d.ends(d.terminate))
+	for _, host := range []string{"first.example", "second.example"} {
+		ids[host] = makes(t, root, host)
+		if !d.reaches(host) {
+			t.Fatalf("%s does not open; the daemon wrote down\n%s", host, d.ends(d.terminate))
+		}
 	}
-	t.Logf("the home answers %s after it was asked for", time.Since(began).Round(time.Millisecond))
-	// The first home has the first island. One whose hello was refused would
-	// have hung up, and dialled again.
-	eventually(t, "the home has a stream to its Locus", func() bool {
-		had := dialled(t, "10.212.0.2:4200")
+	t.Logf("both answer %s after the first was asked for", time.Since(began).Round(time.Millisecond))
+	runtime := net.JoinHostPort(at, "4200")
+	// One whose hello was refused would have hung up, and dialled again.
+	var had []string
+	eventually(t, "each home has a stream to the Locus", func() bool {
+		had = dialled(t, runtime)
 		time.Sleep(time.Second)
-		return had != "" && dialled(t, "10.212.0.2:4200") == had
+		return len(had) == 2 && slices.Equal(dialled(t, runtime), had)
 	})
-	t.Logf("its stream is there %s after it was asked for", time.Since(began).Round(time.Millisecond))
-	does(t, root, "home", "close", id)
-	eventually(t, "its Locus is gone", func() bool { return dialled(t, "10.212.0.2:4200") == "" })
+	t.Logf("their streams are there %s after the first was asked for", time.Since(began).Round(time.Millisecond))
+	// Nobody else is a home there, and neither is the other.
+	told := func(id string) control.Locus {
+		t.Helper()
+		var known struct{ Secret control.Secret }
+		text, err := os.ReadFile(filepath.Join(folder, "homes", id+".json"))
+		if err := errors.Join(err, json.Unmarshal(text, &known)); err != nil {
+			t.Fatal(err)
+		}
+		return control.Locus{Address: runtime, Service: "wrk_locus", Identities: filepath.Join(folder, "public", "locus.json"), Secret: known.Secret}
+	}
+	first, second := ids["first.example"], ids["second.example"]
+	if err := locustest.Welcomes(first, told(second)); err == nil || !strings.Contains(err.Error(), "bad_mac") {
+		t.Errorf("one home by the other's credential is answered with %v", err)
+	}
+	if err := locustest.Welcomes("smoke33333333333", told(first)); err == nil || !strings.Contains(err.Error(), "unknown_home") {
+		t.Errorf("another home is answered with %v", err)
+	}
+	does(t, root, "home", "close", first)
+	eventually(t, "the first home's stream is over", func() bool { return len(dialled(t, runtime)) == 1 })
+	if left := dialled(t, runtime); len(left) != 1 || !slices.Contains(had, left[0]) {
+		t.Errorf("the second home's stream was %v, and is %v", had, left)
+	}
+	if known, err := os.ReadDir(filepath.Join(folder, "homes")); err != nil || len(known) != 1 || known[0].Name() != second+".json" {
+		t.Errorf("the Locus knows %v, %v", known, err)
+	}
+	for _, id := range []string{first, second} {
+		does(t, root, "home", "remove", id, "--yes")
+	}
+	if left := dialled(t, runtime); len(left) != 0 {
+		t.Errorf("there is %v still", left)
+	}
 	if said := d.ends(d.terminate); strings.Contains(said, "ERROR") {
 		t.Errorf("it wrote down\n%s", said)
 	}
-	if parts := does(t, root, "node", "parts"); !strings.Contains(parts, "cyfr-"+id+"-homes") {
-		t.Errorf("a snapshot is of\n%s", parts)
-	}
 }
 
-// dialled is where this machine's one connection to the address is from, as the
-// kernel writes it, or nothing where there is none, or more than one.
-func dialled(t *testing.T, at string) string {
+// dialled is where this machine's connections to the address are from, as the
+// kernel writes it.
+func dialled(t *testing.T, at string) (from []string) {
 	t.Helper()
 	to := netip.MustParseAddrPort(at)
 	four := to.Addr().As4()
@@ -218,16 +260,13 @@ func dialled(t *testing.T, at string) string {
 		t.Fatal(err)
 	}
 	const established = "01"
-	var from []string
 	for line := range strings.Lines(string(table)) {
 		if of := strings.Fields(line); len(of) > 3 && of[2] == wanted && of[3] == established {
 			from = append(from, of[1])
 		}
 	}
-	if len(from) != 1 {
-		return ""
-	}
-	return from[0]
+	slices.Sort(from)
+	return from
 }
 
 // What the real programs refuse is their operator's to see to, who is told
