@@ -654,7 +654,7 @@ def group_gone(stack, uid):
 
 def pool_report(stack):
     """One page of the backends role's pool report: its used, work and counters at one instant."""
-    status, answer = imagesuite.pool_ask(stack.base, "backends", stack.home)
+    status, answer = imagesuite.pool_asks(stack.base, "backends", stack.home)(0)
     if status != 200 or not isinstance(answer, dict):
         sys.exit(f"FAIL: the pool route answers {status}: {answer}")
     report = answer["report"]
