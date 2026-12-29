@@ -133,11 +133,13 @@ func (c Claim) whole() bool {
 
 // anew is the claim as its owner writes it again: no version of it is one that
 // was there before, and whatever the owner wrote in the place of an earlier one is
-// not done any more. Its generation is as it was: only an opening has another.
+// not done any more. All else is as it was: only an opening has another
+// generation, and only the home itself says that all it had was acknowledged, by
+// a claim that is not open.
 func (c Claim) anew() Claim {
 	var random [16]byte
 	_, _ = rand.Read(random[:])
-	c.Open, c.Write = false, hex.EncodeToString(random[:])
+	c.Write = hex.EncodeToString(random[:])
 	return c
 }
 
@@ -145,7 +147,7 @@ func (c Claim) anew() Claim {
 // owner to write: nobody opens the home by it, this node among them.
 func (c Claim) removed() Claim {
 	c = c.anew()
-	c.Retired = true
+	c.Retired, c.Open = true, false
 	return c
 }
 

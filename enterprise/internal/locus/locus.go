@@ -380,12 +380,12 @@ func (l *Loci) turn(home store.Home, there bool) {
 func (l *Loci) sees(one *island) {
 	for wait := tryAgain; ; {
 		l.mu.Lock()
-		there, turns := one.there, one.turns
+		turns := one.turns
 		l.mu.Unlock()
 		last := l.isLast()
-		err := l.be(one, there)
+		err := l.be(one)
 		l.mu.Lock()
-		turned := one.turns != turns
+		there, turned := one.there, one.turns != turns
 		if !turned && (err == nil || last) {
 			one.busy = false
 			if err != nil {
@@ -420,14 +420,17 @@ func (l *Loci) isLast() bool {
 	}
 }
 
-func (l *Loci) be(one *island, there bool) error {
+// be has the island be as it is to be, by what was said last once nobody else is at
+// it: whoever was before this may have ended it for good, and looked at what it
+// left.
+func (l *Loci) be(one *island) error {
 	done, err := one.takes(l.ended)
 	if err != nil {
 		return err
 	}
 	defer done()
 	l.mu.Lock()
-	gone := one.gone
+	gone, there := one.gone, one.there
 	l.mu.Unlock()
 	if gone {
 		return nil

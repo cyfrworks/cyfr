@@ -427,6 +427,9 @@ func (e *Transfers) gives(ctx context.Context, t *under, why string, heard bool)
 	e.lately[next.ID] = why
 	e.mu.Unlock()
 	if err := e.is(t, next, e.Rows.MoveTransfer); err != nil {
+		e.mu.Lock()
+		delete(e.lately, next.ID)
+		e.mu.Unlock()
 		return err
 	}
 	e.Log.Warn("a home does not go to another node", "transfer", next.ID, "home", next.Home, "why", why)
@@ -468,16 +471,13 @@ func (e *Transfers) takesIn(ctx context.Context, t *under, row store.Transfer) e
 		}
 		return e.tells(ctx, t, importKey, said{Key: &key})
 	case store.TransferHandedOff:
-		claim, err := e.claim(ctx, row)
+		claim, err := e.claim(ctx, row, row.Predecessor)
 		if err != nil {
 			return err
 		}
 		if claim.Owner != e.self {
 			// It claims the home before it opens.
 			return e.Homes.Arrive(ctx, row.Home)
-		}
-		if claim.Generation <= row.Predecessor {
-			return fmt.Errorf("the home is claimed here by opening %d, and the last one of the other node was %d", claim.Generation, row.Predecessor)
 		}
 		next.State, next.Claimed = store.TransferClaimed, claim.Generation
 		return e.is(t, next, e.Rows.MoveTransfer)
@@ -503,14 +503,18 @@ func (e *Transfers) takesIn(ctx context.Context, t *under, row store.Transfer) e
 }
 
 // claim is the claim of a home that was handed to this node, and that is this
-// node's or is to be.
-func (e *Transfers) claim(ctx context.Context, row store.Transfer) (*replica.Claim, error) {
+// node's or is to be. least is the last opening of the home on the other node: a
+// claim from before is replica.ErrPutBack, though the home was this node's by it.
+func (e *Transfers) claim(ctx context.Context, row store.Transfer, least int64) (*replica.Claim, error) {
 	claim, _, err := e.Group.Claim(ctx, row.Home)
 	if err != nil {
 		return nil, err
 	}
 	if claim == nil || claim.Retired || claim.Owner != e.self && (claim.Owner != row.From || claim.OfferedTo != e.self) {
 		return nil, errors.New("the claim of the home does not hand it to this node")
+	}
+	if claim.Generation < least || claim.Owner == e.self && claim.Generation == least {
+		return nil, replica.ErrPutBack
 	}
 	return claim, nil
 }
@@ -528,7 +532,7 @@ func (e *Transfers) imports(ctx context.Context, t *under, row store.Transfer, h
 	if sealed.KID != row.KID || handed.KID != row.KID || sealed.Generation != handed.Generation {
 		return errOther
 	}
-	if _, err := e.claim(ctx, row); err != nil {
+	if _, err := e.claim(ctx, row, handed.Generation); err != nil {
 		return err
 	}
 	generation, err := e.Homes.Import(ctx, row.Home, row.ID, sealed.Bundle)
@@ -630,15 +634,20 @@ func (e *Transfers) looks() error {
 func (e *Transfers) clears(row store.Transfer, there []string) error {
 	sent := row.From == e.self
 	switch {
-	case sent && row.State == store.TransferAbandoned:
-		if slices.Contains(there, prepare) && !slices.Contains(there, abandon) {
-			return e.says(e.ctx, row, abandon, said{})
-		}
-		return nil // The other node takes it away once it has heard.
 	case !sent && row.State == store.TransferDone:
-		return nil // The node the home left does once it has heard.
-	case !sent && slices.Contains(there, refused) && !slices.Contains(there, abandon):
+		return nil // The node the home left takes it away once it has heard.
+	case sent && row.State == store.TransferDone:
+	case slices.Contains(there, abandon):
+		if sent {
+			return nil // The other node does once it has heard.
+		}
+	case sent && slices.Contains(there, prepare):
+		return e.says(e.ctx, row, abandon, said{})
+	case !sent && slices.Contains(there, refused):
 		return nil // That node does once it has heard why.
+	case !sent && slices.Contains(there, prepare):
+		// It asks still: it was not told, or that did not arrive, or it asks late.
+		return e.refuses(row)
 	}
 	return e.Group.Letters().Delete(e.ctx, row.ID, kinds...)
 }
@@ -700,10 +709,33 @@ func (e *Transfers) begins(id string, there []string) error {
 
 func (e *Transfers) declines(row store.Transfer, why error) error {
 	e.Log.Warn("a home of another node is not taken", "transfer", row.ID, "home", row.Home, "from", row.From, "why", why)
-	if err := e.says(e.ctx, row, refused, said{Why: printed(why.Error())}); err != nil {
+	// It is written down first, and by that for good: the other node may hear of it
+	// whenever, and no place is given after. What it is told is told again (clears)
+	// until it has heard.
+	e.mu.Lock()
+	e.lately[row.ID] = printed(why.Error())
+	e.mu.Unlock()
+	if err := e.ends(row); err != nil {
+		e.mu.Lock()
+		delete(e.lately, row.ID)
+		e.mu.Unlock()
 		return err
 	}
-	return e.ends(row)
+	return e.refuses(row)
+}
+
+// before is why a home is not taken where that is not known any more.
+const before = "it was refused before that node was started last, or its transfer is over there: why is in its log"
+
+// refuses tells the other node that the home is not taken, and why.
+func (e *Transfers) refuses(row store.Transfer) error {
+	e.mu.Lock()
+	why := e.lately[row.ID]
+	e.mu.Unlock()
+	if why == "" {
+		why = before
+	}
+	return e.says(e.ctx, row, refused, said{Why: why})
 }
 
 // ends writes down that a transfer is over by which no home came, so that none
@@ -805,8 +837,8 @@ func (e *Transfers) Abandon(ctx context.Context, id string) error {
 	case handed(next.State):
 		return replica.ErrHanded
 	}
-	before := next.State
-	if before != store.TransferPreparing {
+	was := next.State
+	if was != store.TransferPreparing {
 		// Whether it was handed over is the claim's to say: this process may have
 		// ended before it wrote down that it was.
 		if err := e.keeps(ctx, next); errors.Is(err, replica.ErrHanded) {
@@ -817,7 +849,7 @@ func (e *Transfers) Abandon(ctx context.Context, id string) error {
 		}
 	}
 	next.State = store.TransferAbandoned
-	if before == store.TransferPreparing {
+	if was == store.TransferPreparing {
 		err = e.is(t, next, e.Rows.MoveTransfer)
 	} else {
 		err = e.Homes.Reclaim(ctx, next.Home, func() error {
@@ -858,11 +890,17 @@ func (e *Transfers) over(id string) error {
 // keeps has the home stay this node's by its claim, and asks again for a while
 // where the storage does not say.
 func (e *Transfers) keeps(ctx context.Context, row store.Transfer) error {
+	// Before anything was sent the row has no predecessor yet, and the home's own
+	// says how far it was.
+	held, err := e.Rows.Generation(row.Home)
+	if err != nil {
+		return err
+	}
 	ctx, done := context.WithTimeout(ctx, keepsWithin)
 	defer done()
 	for {
-		err := e.Group.Keep(ctx, row.Home, row.To)
-		if err == nil || errors.Is(err, replica.ErrHanded) || errors.Is(err, replica.ErrElsewhere) {
+		err := e.Group.Keep(ctx, row.Home, row.To, max(held, row.Predecessor))
+		if err == nil || errors.Is(err, replica.ErrHanded) || errors.Is(err, replica.ErrElsewhere) || errors.Is(err, replica.ErrPutBack) {
 			return err
 		}
 		select {
@@ -890,8 +928,10 @@ func (e *Transfers) List() ([]Listed, error) {
 	defer e.mu.Unlock()
 	for i, one := range all {
 		// By the state that was read, which may be another by now.
-		if one.State.Finished() {
+		if one.State == store.TransferAbandoned {
 			all[i].Why = e.lately[one.ID]
+		} else if one.State == store.TransferDone {
+			continue
 		} else if t := e.under[one.ID]; t != nil {
 			all[i].Why = t.why
 		} else if !e.own(one.Transfer) {

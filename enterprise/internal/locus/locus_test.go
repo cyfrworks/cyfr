@@ -391,7 +391,10 @@ func TestALocusThatIsTakenAwayIsNotThereAgain(t *testing.T) {
 	}
 	engine.Did()
 	for _, there := range []bool{false, true} { // As whoever was late does.
-		if err := l.be(one, there); err != nil {
+		l.mu.Lock()
+		one.there = there
+		l.mu.Unlock()
+		if err := l.be(one); err != nil {
 			t.Error(err)
 		}
 	}
@@ -702,6 +705,39 @@ func TestWhatAKeeperWritesAsItEndsIsKnown(t *testing.T) {
 	}
 	if is, err := l.Keeps(t.Context(), home, true); err != nil || !is || len(engine.Containers()) != 0 {
 		t.Errorf("once it is closed: %v, %v, beside %v", is, err, engine.Containers())
+	}
+	l.End(home)
+	l.settles(t)
+}
+
+// The home is closed for good, and what its programs keep is looked at the last
+// time, while whoever was to start its Locus waits for the island: nothing is
+// started after that.
+func TestALocusThatIsEndedMeanwhileIsNotStarted(t *testing.T) {
+	l, engine, home, _ := loci(t)
+	if err := l.Make(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	engine.Did()
+	done, err := l.of(home).takes(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Begin(home)
+	// It is at the island's door by then. Where it is not yet, it finds what was
+	// said last all the same.
+	time.Sleep(50 * time.Millisecond)
+	l.End(home)
+	done()
+	l.settles(t)
+	if did := engine.Did(); len(did) != 0 || len(engine.Containers()) != 0 {
+		t.Errorf("it did %q, and there is %v", did, engine.Containers())
+	}
+	// The control: it is started where that is what was said last.
+	l.Begin(home)
+	l.settles(t)
+	if len(engine.Containers()) != 2 {
+		t.Errorf("there is %v", engine.Containers())
 	}
 	l.End(home)
 	l.settles(t)

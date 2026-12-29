@@ -37,22 +37,33 @@ func (g *Group) Settled(c *Claim) bool {
 }
 
 // handed is whether the home was given to the node to by the claim, or is that
-// node's already.
-func (g *Group) handed(c *Claim, to string) bool {
-	return c.Owner == to || c.Owner == g.Node && c.OfferedTo == to
+// node's already, since it was last open here by the opening least. The home may
+// have been that node's before, and come back from it: a claim from then is
+// ErrPutBack, and says nothing of whose the home is now. An offer keeps the
+// generation of what it takes the place of, and an opening there has a later one.
+func (g *Group) handed(c *Claim, to string, least int64) (bool, error) {
+	offered := c.Owner == g.Node && c.OfferedTo == to
+	switch {
+	case offered && c.Generation < least, c.Owner == to && c.Generation <= least:
+		return false, ErrPutBack
+	}
+	return offered || c.Owner == to, nil
 }
 
 // Offer hands the home to the node to, as the last this node does with it, and
-// is nil once that is there: it may be from before. least is the last generation
-// that the home's teller served: the very claim that this takes the place of is
-// of that opening or a later one, or it is ErrPutBack and nothing is written. What it wrote and did not
+// is nil once that is there: it may be from before. What it wrote and did not
 // hear of may be done yet, so it is never settled by a look alone. Asked again,
 // it writes in the place of whatever is there, and one of the two is done.
+//
+// least is the last generation that the home's teller served. The very claim that
+// this takes the place of, or finds done, is of that opening or a later one. Else
+// it is ErrPutBack, and nothing is written.
 func (g *Group) Offer(ctx context.Context, home, to string, least int64) error {
 	return g.rewrites(ctx, home, "handing the home over", func(c *Claim) (next Claim, done bool, err error) {
+		handed, err := g.handed(c, to, least)
 		switch {
-		case g.handed(c, to):
-			return next, true, nil
+		case handed || err != nil:
+			return next, handed, err
 		case c.Owner != g.Node || c.OfferedTo != "" || c.Retired:
 			return next, false, ErrElsewhere
 		case !g.Settled(c):
@@ -66,11 +77,16 @@ func (g *Group) Offer(ctx context.Context, home, to string, least int64) error {
 
 // Keep has the home stay this node's, which it was to hand to the node to. It is
 // nil once a claim is there that this wrote, which no earlier write of this
-// node's takes the place of, and ErrHanded where the home was handed over first.
-func (g *Group) Keep(ctx context.Context, home, to string) error {
+// node's takes the place of, and ErrHanded where the home was handed over first,
+// since its opening least. Where a claim from before that says so it is ErrPutBack:
+// whether it was handed over since is not known, and nothing is written.
+func (g *Group) Keep(ctx context.Context, home, to string, least int64) error {
 	return g.rewrites(ctx, home, "keeping the home", func(c *Claim) (next Claim, done bool, err error) {
+		handed, err := g.handed(c, to, least)
 		switch {
-		case g.handed(c, to):
+		case err != nil:
+			return next, false, err
+		case handed:
 			return next, false, ErrHanded
 		case c.Owner != g.Node || c.OfferedTo != "" || c.Retired:
 			return next, false, ErrElsewhere
