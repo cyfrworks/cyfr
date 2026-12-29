@@ -24,11 +24,13 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, mpsc};
 use tokio::task::AbortHandle;
 
+use super::http::{Chunked, read_head, write_answer};
+use super::runtime::Runtime;
 use crate::locus::builds::{
     BUILD, HEALTH, MAX_CHUNK_BYTES, MAX_INPUT_BYTES, MAX_REQUEST_BYTES, REQUEST, Unread, VERSION,
     bytes, entry, exact, pairing, path, positive, request_key, target, text, versioned, whole,
 };
-use crate::locus::http::{Broken, Chunked, read_exactly, read_head, write_answer};
+use crate::locus::http::{Broken, read_exactly};
 use crate::locus::now_ms;
 use crate::ports::BuildClient;
 use crate::{BuildsEndpoint, LocusClient, LocusEndpoint};
@@ -561,11 +563,9 @@ impl BuildsRole {
     /// The port Compendium has its orders run through, on a Locus with this
     /// role and none that answers beside it.
     pub fn client(&self, home: HomeId) -> Arc<BuildClient> {
-        let nowhere = "http://127.0.0.1:1";
         let endpoint = LocusEndpoint {
-            worker: nowhere.to_owned(),
+            dial: Arc::new(Runtime::nowhere()),
             service: "wrk_none".to_owned(),
-            host_api: nowhere.to_owned(),
             root: Root::new(Secret::new(KEY)),
             builds: Some(self.endpoint()),
             backends: None,

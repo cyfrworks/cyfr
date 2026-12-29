@@ -20,6 +20,7 @@ use compendium::{
 };
 use opus::ports::BuildClient;
 use opus::testkit::locus::builds::{BuildsRole, Reply};
+use opus::testkit::locus::runtime::Runtime;
 use opus::{BuildsEndpoint, LocusClient, LocusEndpoint};
 use prima::digest::Digest;
 use prima::entry::EntryKind;
@@ -82,9 +83,8 @@ fn order(kind: EntryKind) -> BuildOrder {
 /// A Locus whose builds role is `builds`, or that has none.
 fn locus(builds: Option<BuildsEndpoint>) -> LocusEndpoint {
     LocusEndpoint {
-        worker: "http://127.0.0.1:1".to_owned(),
+        dial: Arc::new(Runtime::nowhere()),
         service: support::SERVICE.to_owned(),
-        host_api: "http://127.0.0.1:1".to_owned(),
         root: support::root(),
         builds,
         backends: None,

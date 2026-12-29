@@ -16,10 +16,15 @@ use sanctum::testing::athanor_of;
 use tokio::io::BufReader;
 use tokio::net::TcpListener;
 
+use super::http::{read_head, write_answer};
+use super::runtime::Pair;
+use super::worker::BOOT;
 use crate::Opus;
 use crate::core::usage::Use;
-use crate::locus::pool::{MAX_COUNTERS, ROUTE, Role, VERSION};
-use crate::locus::{http, now_ms};
+use crate::locus::http::read_exactly;
+use crate::locus::pool::{By, MAX_COUNTERS, ROUTE, Role, VERSION};
+use crate::locus::stream::Asked;
+use crate::locus::{At, LocusClient, now_ms};
 
 /// The most bytes a request's body spans.
 const MAX_REQUEST_BYTES: usize = 1_024;
@@ -174,14 +179,26 @@ impl Pool {
 
     /// One turn of `opus` reading on what this role counted, answered here.
     pub async fn read_by(&self, opus: &Opus) {
+        let usage = opus.usage();
+        if self.role == Role::Runtime {
+            let counted = self.counted.clone();
+            let pair = Pair::new(drop, move |asked| drop(tells(counted.clone(), asked)));
+            let locus = LocusClient::new(None);
+            locus.is(At::On {
+                line: pair.home.clone(),
+                boot: BOOT.to_owned(),
+            });
+            usage.poll(&[(self.role, By::Stream(&locus))]).await;
+            return;
+        }
         let Ok(at) = self.listener.local_addr() else {
             return;
         };
-        let (base, usage) = (format!("http://{at}"), opus.usage());
+        let base = format!("http://{at}");
         let Some(key) = self.role.key(&held()) else {
             return;
         };
-        let reporters = [(self.role, base.as_str(), key)];
+        let reporters = [(self.role, By::Http(&base, key))];
         tokio::select! {
             () = usage.poll(&reporters) => {}
             () = self.answers() => {}
@@ -192,11 +209,11 @@ impl Pool {
     async fn answers(&self) {
         while let Ok((stream, _)) = self.listener.accept().await {
             let mut stream = BufReader::new(stream);
-            let Ok(Some(head)) = http::read_head(&mut stream).await else {
+            let Ok(Some(head)) = read_head(&mut stream).await else {
                 continue;
             };
             let length = head.body_bytes().unwrap_or_default();
-            let Ok(body) = http::read_exactly(&mut stream, length).await else {
+            let Ok(body) = read_exactly(&mut stream, length).await else {
                 continue;
             };
             let there = head.method == "POST" && head.path == ROUTE;
@@ -208,9 +225,30 @@ impl Pool {
                 refused(404, "not_found")
             };
             let body = answer.as_bytes();
-            let _ = http::write_answer(&mut stream, status, "application/json", body).await;
+            let _ = write_answer(&mut stream, status, "application/json", body).await;
         }
     }
+}
+
+/// Answers what a home asks the runtime over its stream.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test starts work of its own, under no home's scope"
+)]
+fn tells(counted: Arc<Mutex<Counted>>, asked: Asked) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let Asked { open, mut exchange } = asked;
+        assert_eq!((open.op.as_str(), open.header), ("pool", None));
+        let Some(body) = exchange.whole(MAX_REQUEST_BYTES).await else {
+            return;
+        };
+        let (status, answer) = {
+            let mut counted = counted.lock().unwrap_or_else(PoisonError::into_inner);
+            counted.tell(&body)
+        };
+        exchange.answers(status, Some(answer.len()));
+        let _ = exchange.sends(answer.into_bytes()).await;
+    })
 }
 
 fn refused(status: u16, error: &str) -> (u16, String) {
@@ -221,7 +259,7 @@ fn refused(status: u16, error: &str) -> (u16, String) {
 /// What the header of a request to `role` says its body hashes to, once it
 /// is signed with the role's `key` at about `now`.
 fn verified(role: Role, key: &Key, header: &str, now: u64) -> Result<Digest, Unverified> {
-    let envelope = role.envelope();
+    let envelope = role.envelope().ok_or(Unverified::Malformed)?;
     let read = envelope.parse(header)?;
     envelope.verify(key, &read, read.integer(0)?, now)?;
     Ok(read.body())
@@ -282,6 +320,11 @@ impl Counted {
         if over != Digest::of(body) {
             return refused(401, Unverified::BadMac.name());
         }
+        self.tell(body)
+    }
+
+    /// What `body` is answered, once whoever sent it is known.
+    fn tell(&mut self, body: &[u8]) -> (u16, String) {
         let after = match asked_after(body) {
             Ok(after) => after,
             Err("version") => return refused(400, "unknown_version"),
@@ -380,10 +423,10 @@ mod tests {
         vectors("locus_pool").section("wire")
     }
 
-    /// The runtime's key of the vector's headers.
+    /// The builds role's key, which the vector's headers are signed with.
     fn key() -> Key {
-        let given = unhex(&wire()["key_hex"]).try_into().unwrap();
-        Role::Runtime.key(&Secret::new(given)).unwrap()
+        let service = &wire()["services"]["builds"];
+        Secret::new(unhex(&service["pool_key_hex"]).try_into().unwrap())
     }
 
     fn named(case: &Json) -> Result<String, &str> {
@@ -403,7 +446,7 @@ mod tests {
         assert!(refused.iter().all(|case| named(case).is_err()));
         for case in [accepted, refused, verify].concat() {
             let now = integer(&case["now"]);
-            let read = verified(Role::Runtime, &key(), text(&case["header"]), now);
+            let read = verified(Role::Builds, &key(), text(&case["header"]), now);
             let read = read.map(|over| over.hex()).map_err(Unverified::name);
             assert_eq!(read, named(&case), "{}", case["why"]);
         }
@@ -442,7 +485,7 @@ mod tests {
             let (why, body) = (&case["why"], text(&case["body"]).as_bytes());
             let signed = |role: Role, key: &Key, ts: u64, body: &[u8]| {
                 let ts = [prima::mac::Field::Integer(ts)];
-                Some(role.envelope().sign(key, &ts, body).unwrap())
+                Some(role.envelope()?.sign(key, &ts, body).unwrap())
             };
             let own = role.key(&held()).unwrap();
             let header = match text(&case["header"]) {

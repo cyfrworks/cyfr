@@ -46,4 +46,4 @@ arca = { workspace = true, features = ["testkit"] }
 prima = { workspace = true, features = ["testkit"] }
 rcgen.workspace = true
 sanctum = { workspace = true, features = ["testkit"] }
-tokio = { workspace = true, features = ["io-util", "test-util"] }
+tokio = { workspace = true, features = ["io-util", "process", "test-util"] }

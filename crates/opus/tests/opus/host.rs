@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! A run of each shipped reagent as its two ends of a Locus see it: the
-//! worker service the home starts it on, and the runner that calls back.
+//! runtime the home starts it on, and the runner that calls back.
 
 #[path = "host/aloud.rs"]
 mod aloud;
@@ -26,6 +26,8 @@ mod questions;
 mod secrets;
 #[path = "host/storage.rs"]
 mod storage;
+#[path = "host/stream.rs"]
+mod stream;
 #[path = "host/tools.rs"]
 mod tools;
 #[path = "host/vectors.rs"]
@@ -43,12 +45,12 @@ use sanctum::testing::{FakeCustody, LineAnswer};
 use serde_json::json;
 
 use crate::support::{
-    BOOT, Home, Reply, Runner, SERVICE, Started, Worker, connection, listed, public, report, value,
+    BOOT, Home, Reply, Runner, Runtime, SERVICE, Started, Worker, asks, listed, public, report,
+    value,
 };
 
 const HTTP: &str = "r:local.http";
 const OPENAI: &str = "r:local.openai";
-const NOWHERE: &str = "http://127.0.0.1:1";
 
 fn card() -> CardId {
     CardId::mint(1, [9; 10])
@@ -57,7 +59,7 @@ fn card() -> CardId {
 /// A home whose guarded calls go as `lines` say, with the hosts a test
 /// names, and the worker service it starts runs on.
 async fn home(lines: Vec<LineAnswer>, custody: FakeCustody) -> (Home, Worker) {
-    let mut worker = Worker::serve().await;
+    let mut worker = Worker::serve();
     let home = beside(&mut worker, lines, custody).await;
     (home, worker)
 }
@@ -72,15 +74,7 @@ async fn beside(worker: &mut Worker, lines: Vec<LineAnswer>, custody: FakeCustod
         .at("api.openai.com", public())
         .at("example.com", public());
     let private = ["page.test", "loopback.test", "metadata.test"];
-    Home::open(
-        &worker.url,
-        NOWHERE,
-        lines,
-        hosts,
-        listed(&private),
-        custody,
-    )
-    .await
+    Home::open(&worker.runtime, lines, hosts, listed(&private), custody).await
 }
 
 /// A run of `entry`, started and attached by a runner.
@@ -119,7 +113,6 @@ async fn a_run_is_given_to_the_worker_service_as_one_attempt_of_one_reagent() {
     assert_eq!(assignment.attempt.service, SERVICE);
     assert_eq!(assignment.boot, BOOT);
     assert_eq!(assignment.member, store.activation().to_string());
-    assert_eq!(assignment.host_url.as_deref(), Some(NOWHERE));
     assert_eq!(
         assignment.root_execution_id,
         assignment.attempt.execution_id
@@ -211,7 +204,11 @@ async fn a_run_ended_by_its_key_is_ended_whether_or_not_it_was_given_out() {
     assert_eq!(home.run(others[2]).await.unwrap().state, RunState::Admitted);
     told.mark_unchanged();
 
-    // One whose start has committed, and which no worker service has yet.
+    // One whose start has committed, and which no worker service has yet: the
+    // home is off its Locus for the while.
+    worker.runtime.holds_dials();
+    worker.runtime.hangs_up();
+    worker.runtime.is_dialed().await;
     let mut starts = home.sanctum.store().signal(opus::RUN_STARTED);
     let starting = home.start_keyed(Some("k2"), HTTP, "api#fetch", json!({}));
     let mut starting = Box::pin(starting);
@@ -221,6 +218,7 @@ async fn a_run_ended_by_its_key_is_ended_whether_or_not_it_was_given_out() {
         started = starts.changed() => started.unwrap(),
     }
     ends("k2").await;
+    worker.runtime.lets_dials_go();
     let second = starting.await.unwrap();
     assert_eq!(home.run(second).await.unwrap().state, stopped);
     assert!(worker.started.try_recv().is_err());
@@ -231,8 +229,7 @@ async fn a_home_without_a_locus_refuses_to_run_and_one_whose_locus_is_gone_ends_
     // Nothing listens where its worker service should be.
     let hosts = Hosts::default();
     let gone = Home::open(
-        NOWHERE,
-        NOWHERE,
+        &Runtime::nowhere(),
         vec![],
         hosts,
         listed(&[]),
@@ -698,8 +695,7 @@ async fn a_call_is_its_attempt_s_only_under_its_keys_its_opening_and_its_runner(
         "lost"
     );
 
-    // Each refusal before the body is read is said in the clear, and ends
-    // the connection it came on.
+    // Each refusal before the body is read is said in the clear.
     let fields = |runner: &Runner, nonce: &str| prima::locus::host_api::CallFields {
         attempt: runner.attempt.clone(),
         boot: runner.boot.clone(),
@@ -738,8 +734,7 @@ async fn a_call_is_its_attempt_s_only_under_its_keys_its_opening_and_its_runner(
     let answered = changed.call_as(Callback::TakeRate, rate, fields(&changed, "n5"), spoil);
     assert_eq!(answered.await, plain("bad_mac"));
 
-    // A body that names another operation than its route is refused under
-    // its own keys.
+    // What its manifest does not declare is refused it under its own keys.
     let mut runner = Runner::of(&home.opus, &started, "run_one");
     let storage = runner.call(
         Callback::Storage,
@@ -919,8 +914,7 @@ async fn a_close_whose_answer_was_lost_is_answered_again_as_it_was() {
 async fn whoever_waits_for_a_run_is_told_when_it_could_not_be_dispatched() {
     let hosts = Hosts::default();
     let gone = Home::open(
-        NOWHERE,
-        NOWHERE,
+        &Runtime::nowhere(),
         vec![],
         hosts,
         listed(&[]),
@@ -1000,13 +994,13 @@ async fn a_credential_is_not_handed_over_for_a_run_that_ended_while_its_host_was
         headers: Vec::new(),
     };
     let custody = FakeCustody::default().answers(Ok(head));
-    let mut worker = Worker::serve().await;
+    let mut worker = Worker::serve();
     // The lookup waits until the test lets it go.
     let hosts = Hosts::default()
         .at("api.openai.com", public())
         .holding("api.openai.com");
     let lines = vec![LineAnswer::Allow];
-    let home = Home::open(&worker.url, NOWHERE, lines, hosts, listed(&[]), custody).await;
+    let home = Home::open(&worker.runtime, lines, hosts, listed(&[]), custody).await;
     let function = "model:chat/chat@1.0.0#models";
     let (run, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
     let request = models(1, CALL_ONE, "");
@@ -1054,7 +1048,7 @@ async fn a_request_the_teller_cannot_vouch_for_is_answered_lost_and_never_as_uns
 
 #[tokio::test]
 async fn a_call_whose_lookup_never_answers_is_answered_at_its_deadline() {
-    let mut worker = Worker::serve().await;
+    let mut worker = Worker::serve();
     let hosts = Hosts::default()
         .at("api.openai.com", public())
         .at("example.com", public())
@@ -1062,7 +1056,7 @@ async fn a_call_whose_lookup_never_answers_is_answered_at_its_deadline() {
         .holding("example.com");
     let lines = vec![LineAnswer::Allow; 2];
     let custody = FakeCustody::default();
-    let home = Home::open(&worker.url, NOWHERE, lines, hosts, listed(&[]), custody).await;
+    let home = Home::open(&worker.runtime, lines, hosts, listed(&[]), custody).await;
     let function = "model:chat/chat@1.0.0#models";
     let (run, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
     // From here on nothing waits on a socket, and the clock is the test's.
@@ -1122,13 +1116,13 @@ async fn reaching(
     own: &str,
     custody: FakeCustody,
 ) -> (Home, Worker) {
-    let worker = Worker::serve().await;
+    let worker = Worker::serve();
     let egress = opus::EgressPolicy {
         own: vec![own.parse().unwrap()],
         ..listed(private)
     };
     let lines = vec![LineAnswer::Allow; 8];
-    let home = Home::open(&worker.url, NOWHERE, lines, hosts, egress, custody).await;
+    let home = Home::open(&worker.runtime, lines, hosts, egress, custody).await;
     (home, worker)
 }
 
@@ -1218,91 +1212,25 @@ async fn a_credential_goes_to_a_private_address_only_of_a_host_the_operator_list
     assert!(home.custody.asked().is_empty());
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_call_that_stalls_is_ended_at_its_deadline() {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let hosts = Hosts::default();
-    let home = Home::open(
-        NOWHERE,
-        NOWHERE,
-        vec![],
-        hosts,
-        listed(&[]),
-        FakeCustody::default(),
-    )
-    .await;
-    let ended_after = async |sent: &str| {
-        let mut stream = connection(&home.opus);
-        stream.get_mut().write_all(sent.as_bytes()).await.unwrap();
-        let began = tokio::time::Instant::now();
-        // The test keeps its end open, and writes no more.
-        let mut answered = String::new();
-        stream.read_to_string(&mut answered).await.unwrap();
-        (began.elapsed().as_secs(), answered)
-    };
-    // Half a head, and a head whose header never ends.
-    for stalled in [
-        "POST /host/v1/renew HT",
-        "POST /host/v1/renew HTTP/1.1\r\nx-cyfr-auth: v1",
-    ] {
-        assert_eq!(
-            ended_after(stalled).await,
-            (10, String::new()),
-            "{stalled:?}"
-        );
-    }
-    // Nothing at all is given no longer.
-    assert_eq!(ended_after("").await, (10, String::new()));
-}
-
-/// What the home answers `request` on a connection of its own, to its end.
-async fn raw(home: &Home, request: &str) -> String {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let mut stream = connection(&home.opus);
-    stream
-        .get_mut()
-        .write_all(request.as_bytes())
-        .await
-        .unwrap();
-    let mut answered = String::new();
-    let read = stream.read_to_string(&mut answered);
-    let read = tokio::time::timeout(std::time::Duration::from_secs(5), read).await;
-    read.expect("the home ends the connection").unwrap();
-    answered
-}
-
 #[tokio::test]
-async fn a_call_whose_framing_says_two_things_is_refused_and_its_connection_ended() {
+async fn what_is_asked_as_no_call_is_refused_before_its_body_is_read() {
     let (home, _worker) = home(vec![], FakeCustody::default()).await;
-    let post = "POST /host/v1/renew HTTP/1.1\r\nx-cyfr-auth: v1 kind=call\r\n";
-    for framing in [
-        "content-length: 1\r\ncontent-length: 1\r\n",
-        "content-length: 1\r\ntransfer-encoding: chunked\r\n",
-        "transfer-encoding: chunked\r\n",
-        "transfer-encoding: gzip\r\n",
-        "content-length: 1 \r\ncontent-length: 2\r\n",
-        "",
+    let refused = |error: &str| format!(r#"{{"v":4,"error":"{error}"}}"#).into_bytes();
+    let long = vec![b'x'; prima::locus::envelope::MAX_BODY_BYTES + 1];
+    for (op, header, body, status, error) in [
+        ("nothing", Some("v1"), &b"x"[..], 404, "not_found"),
+        ("start", None, b"x", 404, "not_found"),
+        // A runner's call has a header, and what its service says has none.
+        ("renew", None, b"x", 401, "malformed"),
+        ("runner_exited", Some("v1"), b"{}", 401, "malformed"),
+        ("report_events", Some("v1"), b"{}", 401, "malformed"),
+        ("renew", Some("v1"), b"x", 401, "malformed"),
+        ("renew", Some("v1"), &long, 413, "too_large"),
+        ("runner_exited", None, &long, 413, "too_large"),
     ] {
-        let answered = raw(&home, &format!("{post}{framing}\r\nx")).await;
-        assert!(
-            answered.starts_with("HTTP/1.1 411 "),
-            "{framing:?}: {answered}"
-        );
-        assert!(answered.contains("connection: close"));
+        let answered = asks(&home.opus, op, header, body).await;
+        assert_eq!(answered, Some((status, refused(error), true)), "{op}");
     }
-    // What is no request is answered nothing at all.
-    for broken in [
-        "POST /host/v1/renew HTTP/1.0\r\n\r\n",
-        "POST /host/v1/renew HTTP/1.1\nx-cyfr-auth: v1\n\n",
-        "POST /host/v1/renew HTTP/1.1\r\nx cyfr auth: v1\r\n\r\n",
-        "POST /host/v1/renew HTTP/1.1\r\nx-cyfr-auth: v1\r\n folded\r\n\r\n",
-    ] {
-        assert_eq!(raw(&home, broken).await, "", "{broken:?}");
-    }
-    // One answer to a connection: what comes behind a call is never read.
-    let two = "POST /host/v1/nothing HTTP/1.1\r\ncontent-length: 0\r\n\r\n".repeat(2);
-    let answered = raw(&home, &two).await;
-    assert_eq!(answered.matches("HTTP/1.1 404 ").count(), 1);
 }
 
 #[tokio::test]
@@ -1324,7 +1252,7 @@ async fn a_pin_is_connected_to_once_however_many_ask_again_at_once() {
     let elsewhere = recheck(1, "https://example.com/other");
     let other = runner.call(Callback::EgressPin, &elsewhere).await;
     assert_eq!(other.refused().0, "call_mismatch");
-    // Two ask at once, each on a connection of its own.
+    // Two ask at once, each on a stream of its own.
     let mut beside = Runner::of(&home.opus, &started, "run_one");
     let asked = recheck(1, url);
     let (one, other) = tokio::join!(
@@ -1547,12 +1475,12 @@ async fn the_worker_service_is_told_to_end_a_run_only_once_its_end_has_committed
 /// A home whose lookup of the model's host waits until the test lets it go,
 /// with a run of the model reagent attached and its request allowed.
 async fn looking_up(custody: FakeCustody) -> (Home, Worker, prima::RunId, Runner) {
-    let mut worker = Worker::serve().await;
+    let mut worker = Worker::serve();
     let hosts = Hosts::default()
         .at("api.openai.com", public())
         .holding("api.openai.com");
     let lines = vec![LineAnswer::Allow; 2];
-    let home = Home::open(&worker.url, NOWHERE, lines, hosts, listed(&[]), custody).await;
+    let home = Home::open(&worker.runtime, lines, hosts, listed(&[]), custody).await;
     let function = "model:chat/chat@1.0.0#models";
     let (run, _, runner) = attached(&home, &mut worker, OPENAI, function).await;
     (home, worker, run, runner)
@@ -1711,9 +1639,8 @@ async fn an_attempt_past_its_time_opens_nothing_in_any_transaction_before_anythi
     // A home whose Gate decides by its own rows, as a home's does. Nothing
     // of Opus's own runs here: no upkeep, and no call of a runner after the
     // attempt's time.
-    let mut worker = Worker::serve().await;
-    let (home, browser) =
-        Home::open_live(&worker.url, NOWHERE, Hosts::default(), listed(&[])).await;
+    let mut worker = Worker::serve();
+    let (home, browser) = Home::open_live(&worker.runtime, Hosts::default(), listed(&[])).await;
     let start = || home.start_as(&browser, None, HTTP, "api#fetch", json!({}));
     let running = async |run| {
         let state = home.run(run).await.unwrap().state;
@@ -1778,9 +1705,9 @@ async fn answers(
 #[tokio::test]
 async fn an_answer_to_a_card_wakes_the_run_that_waits_there_and_no_other() {
     for (verdict, allowed) in [("allow_once", true), ("deny", false)] {
-        let mut worker = Worker::serve().await;
+        let mut worker = Worker::serve();
         let hosts = Hosts::default().at("wttr.in", public());
-        let (home, browser) = Home::open_live(&worker.url, NOWHERE, hosts, listed(&[])).await;
+        let (home, browser) = Home::open_live(&worker.runtime, hosts, listed(&[])).await;
         home.opus.start();
         let (_ends, told) = home.tasks.take("opus.card").expect("Opus hears of cards");
         tokio::spawn(told);

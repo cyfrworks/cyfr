@@ -24,7 +24,6 @@ use arca::{
 };
 use prima::json::MAX_SAFE_INTEGER;
 use prima::locus::pool::HolderKind;
-use prima::mac::Key;
 use prima::task::{Exit, Work};
 use prima::{AthanorId, PersonId, Refusal, ScopeId};
 use sanctum::{ATHANOR_MADE, AthanorMade};
@@ -33,7 +32,7 @@ use crate::Opus;
 use crate::core::usage::{
     Days, MAX_COUNTERS, Page, Place, Use, day_at, follow, kept, told_together, whole_days,
 };
-use crate::locus::pool::{self, Report, Role};
+use crate::locus::pool::{self, By, Report, Role};
 use crate::tables::{
     ADD_ATHANOR, ADD_REPORT, ADD_USE, CURSORS, GIVEN_UP, HAS_ATHANOR, OpusTables, RAISE_USE,
     READ_TO, SET_REPORT, SWEEP_USE, USE_OF_EACH, USE_OF_ONE, USE_OF_OTHERS, USES_OF_A_DAY,
@@ -288,17 +287,17 @@ impl Usage<'_> {
         written.await
     }
 
-    /// Reads on the report of the `role` at `base`, page after page, until it
+    /// Reads on the report of `role`, which is asked `by`, page after page, until it
     /// has no more or as much as one turn reads. What is not read is read at
     /// the next: from a role that does not answer, and in a home that cannot
     /// write.
-    async fn read_on(&self, role: Role, base: &str, key: &Key) {
+    async fn read_on(&self, role: Role, by: &By<'_>) {
         let Ok(mut place) = self.place(role).await else {
             return;
         };
         for _ in 0..MAX_PAGES {
             let after = place.as_ref().map_or(0, |place| place.seen);
-            let Some(report) = pool::ask(role, base, key, after).await else {
+            let Some(report) = by.ask(role, after).await else {
                 return;
             };
             match self.keep(role, place, report).await {
@@ -309,12 +308,11 @@ impl Usage<'_> {
     }
 
     /// Asks each of `reporters` once for all it counted since it was last
-    /// asked: a role, where it answers, and the key its requests are signed
-    /// with.
-    pub(crate) async fn poll(&self, reporters: &[(Role, &str, Key)]) {
-        for (role, base, key) in reporters {
+    /// asked: a role, and how it is.
+    pub(crate) async fn poll(&self, reporters: &[(Role, By<'_>)]) {
+        for (role, by) in reporters {
             // Every page is a commit of its own, so nothing is undone.
-            let read = self.read_on(*role, base, key);
+            let read = self.read_on(*role, by);
             drop(tokio::time::timeout(POLL_WITHIN, read).await);
         }
     }

@@ -10,7 +10,6 @@ use std::os::unix::fs::DirBuilderExt as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use prima::task::Canceller;
 use prima::testkit::{integer, own_vectors};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
@@ -52,9 +51,8 @@ impl Drop for Place {
     }
 }
 
-/// Who came: by which listener, and who the kernel says it is. None for a
-/// runner.
-type Came = Option<(Ingress, Peer)>;
+/// Who came: by which listener, and who the kernel says it is.
+type Came = (Ingress, Peer);
 
 /// Answers with one byte, and then waits for theirs.
 async fn greets(mut connection: Connection) {
@@ -67,8 +65,6 @@ struct Open {
     root: Scope,
     at: Vec<Option<SocketAddr>>,
     came: mpsc::UnboundedReceiver<Came>,
-    /// Has the runners be taken for gone.
-    leave: Canceller,
 }
 
 impl Open {
@@ -95,27 +91,14 @@ impl Open {
         let at = at.collect();
         let root = Scope::root(Handle::current());
         let (comes, came) = mpsc::unbounded_channel();
-        let answers: Answers = Arc::new(move |asked| {
-            let (who, connection) = match asked {
-                LetIn::Asker(sealed) => {
-                    let who = (sealed.ingress(), *sealed.peer());
-                    (Some(who), sealed.into_connection())
-                }
-                LetIn::Runner(connection) => (None, connection),
-            };
-            comes.send(who).unwrap();
-            answers(connection)
+        let answers: Answers = Arc::new(move |sealed| {
+            comes.send((sealed.ingress(), *sealed.peer())).unwrap();
+            answers(sealed.into_connection())
         });
         let connections = root.child("connections", Policy::Never);
         let accepts = root.child("listeners", Policy::Never);
-        let (leave, leaves) = Token::new();
-        listeners.serve((&accepts, &connections), &answers, &leaves);
-        Self {
-            root,
-            at,
-            came,
-            leave,
-        }
+        listeners.serve((&accepts, &connections), &answers);
+        Self { root, at, came }
     }
 
     fn port(&self, nth: usize) -> SocketAddr {
@@ -157,10 +140,6 @@ async fn each_connection_is_sealed_with_the_listener_that_took_it() {
             "home": { "fd": given.as_raw_fd(), "hosts": ["home-01.example"] },
         },
         "trusted_proxies": ["127.0.0.2"],
-        "locus": {
-            "worker": "http://127.0.0.1:1", "service": "wrk_home", "host_api": "http://127.0.0.1:1",
-            "host_bind": "127.0.0.1:0", "secret": "07".repeat(32),
-        },
     }))
     .await;
     // Whoever started the home holds its own of what it handed over.
@@ -175,7 +154,7 @@ async fn each_connection_is_sealed_with_the_listener_that_took_it() {
         let mut stream = from(at, open.port(nth)).await;
         assert!(is_in(&mut stream).await);
         let peer = Peer::Address(stream.local_addr().unwrap());
-        assert_eq!(open.came().await, Some((ingress, peer)));
+        assert_eq!(open.came().await, (ingress, peer));
     }
     for (name, ingress) in [
         ("cyfrd.sock", Ingress::Tunnel),
@@ -183,11 +162,8 @@ async fn each_connection_is_sealed_with_the_listener_that_took_it() {
     ] {
         let mut stream = UnixStream::connect(place.at(name)).await.unwrap();
         assert!(is_in(&mut stream).await);
-        assert_eq!(open.came().await, Some((ingress, own)));
+        assert_eq!(open.came().await, (ingress, own));
     }
-    let mut stream = from("127.0.0.1", open.port(4)).await;
-    assert!(is_in(&mut stream).await);
-    assert_eq!(open.came().await, None);
     // The socket it made is its user's and its group's.
     let made = std::fs::metadata(place.at("cyfrd.sock")).unwrap();
     assert_eq!(made.permissions().mode() & 0o777, 0o660);
@@ -209,7 +185,7 @@ async fn nobody_but_a_trusted_proxy_comes_by_the_proxys_listener() {
         let mut stream = from(at, open.port(0)).await;
         assert_eq!(is_in(&mut stream).await, trusted, "{at}");
         if trusted {
-            assert!(matches!(open.came().await, Some((Ingress::Proxy, _))));
+            assert!(matches!(open.came().await, (Ingress::Proxy, _)));
         }
     }
     assert!(open.came.try_recv().is_err());
@@ -219,10 +195,7 @@ async fn nobody_but_a_trusted_proxy_comes_by_the_proxys_listener() {
 fn who_may_come_by_each_listener_is_the_kernels_to_say() {
     let at = |text: &str| Peer::Address(format!("{text}:9").parse().unwrap());
     let user = |uid| Peer::Process { uid };
-    let way = |ingress, may| Way {
-        ingress: Some(ingress),
-        may,
-    };
+    let way = |ingress, may| Way { ingress, may };
     let vectors = own_vectors("host_control");
     for case in vectors.cases("home_socket") {
         let [home, uid] = ["home", "uid"].map(|name| integer(&case[name]).try_into().unwrap());
@@ -246,7 +219,8 @@ fn who_may_come_by_each_listener_is_the_kernels_to_say() {
         (&proxy, at("10.0.0.4"), false),
         (&proxy, user(0), false),
     ] {
-        assert_eq!(way.lets_in(&peer), may, "{}: {peer:?}", way.name());
+        let name = name_of(way.ingress);
+        assert_eq!(way.lets_in(&peer), may, "{name}: {peer:?}");
     }
 }
 
@@ -271,7 +245,7 @@ async fn a_peer_has_so_many_connections_and_the_rest_are_others() {
         again = from("127.0.0.1", at).await;
     }
     for _ in 0..4 {
-        assert!(open.came().await.is_some());
+        open.came().await;
     }
     assert!(open.came.try_recv().is_err());
 }
@@ -350,45 +324,6 @@ async fn a_connection_that_is_handed_on_takes_its_places_with_it() {
         }
         assert!(is_in(&mut second).await);
     }
-}
-
-/// A runner waits for its answer with its connection open, and is told so in
-/// no other way that the home closes. Whoever asks by another listener has
-/// been told by Emissary.
-#[tokio::test]
-async fn the_runners_are_taken_for_gone_and_nobody_else_is() {
-    let locus = json!({
-        "worker": "http://127.0.0.1:1", "service": "wrk_home", "host_api": "http://127.0.0.1:1",
-        "host_bind": "127.0.0.1:0", "secret": "07".repeat(32),
-    });
-    let (reads, mut read) = mpsc::unbounded_channel();
-    let told = json!({ "locus": locus });
-    let open = Open::by(&told, move |mut connection| {
-        let reads = reads.clone();
-        Box::pin(async move {
-            let _ = connection.write_all(b"!").await;
-            let _ = reads.send(connection.read_u8().await.ok());
-            // It says so as often as it is asked.
-            let again = connection.read_u8().await.ok();
-            let _ = reads.send(again);
-            // And is written to all the same.
-            let _ = connection.write_all(b"?").await;
-        })
-    });
-    let open = open.await;
-    let mut asker = from("127.0.0.1", open.port(0)).await;
-    let mut runner = from("127.0.0.1", open.port(1)).await;
-    assert!(is_in(&mut asker).await && is_in(&mut runner).await);
-    runner.write_all(b"1").await.unwrap();
-    assert_eq!(read.recv().await, Some(Some(b'1')));
-    assert!(timeout(NOTHING, read.recv()).await.is_err());
-    open.leave.cancel();
-    assert_eq!(read.recv().await, Some(None));
-    assert_eq!(runner.read_u8().await.unwrap(), b'?');
-    assert!(timeout(NOTHING, read.recv()).await.is_err());
-    asker.write_all(b"23").await.unwrap();
-    assert_eq!(read.recv().await, Some(Some(b'2')));
-    assert_eq!(read.recv().await, Some(Some(b'3')));
 }
 
 #[tokio::test]

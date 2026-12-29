@@ -51,7 +51,6 @@ use compendium::Compendium;
 use prima::Refusal;
 use prima::task::BoxFuture;
 use sanctum::Sanctum;
-use tokio::io::{AsyncRead, AsyncWrite};
 
 pub use core::egress::EgressPolicy;
 pub use core::fire::utc;
@@ -59,7 +58,7 @@ pub use feeds::Feeds;
 pub use files::{FileAt, Files, OFFER_CHANGED};
 pub use host::{Aloud, Spoken};
 pub use locus::{BackendsEndpoint, BackendsKey, BuildsEndpoint, LocusClient, LocusEndpoint};
-pub use ports::{OutwardHttp, PackMount, PackSource, Unattached};
+pub use ports::{DialedLocus, LocusDial, NoLocus, OutwardHttp, PackMount, PackSource, Unattached};
 pub use programs::{
     Acted, Brain, BrainAccount, BrainAnswer, BrainAsks, BrainBegan, BrainBlock, BrainCall,
     BrainChoice, BrainCounts, BrainFailure, BrainField, BrainFormat, BrainLeft, BrainModel,
@@ -94,10 +93,6 @@ pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::OpusTables>(
         <usage::Counted as arca::Consumer>::SPEC,
     ]);
 
-/// The entry a host call is answered under, which `serve_host` alone
-/// serves.
-pub const HOST_API: prima::AdmissionEntry = prima::AdmissionEntry::HostApi;
-
 /// Every part of Opus. Clones are the same one.
 #[derive(Clone)]
 pub struct Opus {
@@ -114,7 +109,7 @@ pub struct Opus {
     outward: Arc<dyn OutwardHttp>,
     /// Where a host's name is looked up.
     names: Arc<dyn ports::Names>,
-    /// What each caller of the host API presented of late.
+    /// What each runner that called the home presented of late.
     nonces: Arc<locus::host::Nonces>,
     /// The programs of its people that this opening runs.
     held: Arc<programs::Held>,
@@ -198,15 +193,6 @@ impl Opus {
         Usage { opus: self }
     }
 
-    /// Answers the host calls that come over one connection of the island's
-    /// network. Each is decided by its attempt's own keys.
-    pub async fn serve_host<C>(&self, connection: C)
-    where
-        C: AsyncRead + AsyncWrite + Send + Unpin + 'static,
-    {
-        locus::host::serve(self, connection).await;
-    }
-
     /// Settles what the last opening left undone. It runs before the Gate
     /// opens. An attempt is its opening's: one an earlier opening gave out
     /// and left open is ended here, its worker service is told so, and a
@@ -219,7 +205,7 @@ impl Opus {
         })
     }
 
-    /// Starts what Opus does by itself: ending each attempt nobody holds
+    /// Starts what Opus does by itself: keeping the home on its Locus, ending each attempt nobody holds
     /// any more, telling the worker service to end each run that was ended
     /// here, once that end has committed, telling the runs that wait at a card
     /// what its person answered, starting each schedule and each feed at its
@@ -229,6 +215,9 @@ impl Opus {
     /// them, and reading what the home's Locus counted.
     pub fn start(self: &Arc<Self>) {
         let tasks = self.sanctum.tasks();
+        if self.locus.endpoint().is_ok() {
+            tasks.run("opus.locus", self.keeps_on_locus(tasks.clone()));
+        }
         tasks.run("opus.upkeep", self.upkeep());
         tasks.run("opus.triggers", self.triggers());
         tasks.run("opus.files", self.sweeps());

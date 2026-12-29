@@ -409,9 +409,9 @@ async fn whoever_is_told_of_a_file_of_the_home_s_own_has_read_what_it_drew_on() 
 /// A home in `folder` that decides by its own rows, and whose person holds
 /// the same reagent, which reaches the files the home keeps.
 async fn live_keeper(folder: &Path) -> (Home, Worker, Caller) {
-    let worker = Worker::serve().await;
+    let worker = Worker::serve();
     let (hosts, custody) = (Hosts::default(), FakeCustody::default());
-    let (home, browser) = Home::within(folder, &worker.url, hosts, custody).await;
+    let (home, browser) = Home::within(folder, &worker.runtime, hosts, custody).await;
     let is_new = read_by_hand(folder, "SELECT 1 FROM opus_runs").is_empty();
     if is_new {
         holds_keeper(&home, &ALL).await;

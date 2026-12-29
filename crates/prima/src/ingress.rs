@@ -113,12 +113,10 @@ pub enum AdmissionEntry {
     Health,
     /// Counts and timings, on the listener of this machine alone.
     Telemetry,
-    /// A runner's host call, under its attempt's keys.
-    HostApi,
 }
 
 impl AdmissionEntry {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 13] = [
         Self::ShellAssets,
         Self::SignIn,
         Self::Setup,
@@ -132,7 +130,6 @@ impl AdmissionEntry {
         Self::LinkAdmit,
         Self::Health,
         Self::Telemetry,
-        Self::HostApi,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -150,7 +147,6 @@ impl AdmissionEntry {
             Self::LinkAdmit => "LinkAdmit",
             Self::Health => "Health",
             Self::Telemetry => "Telemetry",
-            Self::HostApi => "HostApi",
         }
     }
 
@@ -166,8 +162,7 @@ impl AdmissionEntry {
             Self::DeviceChannel
             | Self::WebhookSignature
             | Self::ChatSignature
-            | Self::LinkAdmit
-            | Self::HostApi => Some(OriginRule::Machine),
+            | Self::LinkAdmit => Some(OriginRule::Machine),
             Self::ShellAssets | Self::ChannelPairing | Self::Health | Self::Telemetry => None,
         }
     }

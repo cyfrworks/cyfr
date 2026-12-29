@@ -21,7 +21,7 @@ use emissary::{Emissary, Release, ShellBundle, Site};
 use opus::ports::{BuildClient, ToolTable};
 use opus::{EgressPolicy, LocusClient, LocusEndpoint, Opus};
 use prima::chat::{Base, ChatBridge};
-use prima::task::{Canceller, Exit, Tasks, Token};
+use prima::task::{Exit, Tasks, Token};
 use prima::{Reason, Refusal};
 use sanctum::{Custody, Followed, Foundation, Freshness, Ports, Sanctum, Unfollowed};
 use tokio::sync::watch;
@@ -35,7 +35,8 @@ use crate::fences::OwnersFences;
 use crate::files::PersonsFiles;
 use crate::generated::CATALOG_DIGEST;
 use crate::generated::roster::catalog;
-use crate::listen::{self, Answers, LetIn, Listeners};
+use crate::listen::{self, Answers, Listeners};
+use crate::locus::Dial;
 use crate::opening::Stop;
 use crate::outward::{Outward, Sockets};
 use crate::roster::{Roster, mailbox};
@@ -111,7 +112,13 @@ impl Prepared {
             },
             outward,
             egress: d.egress.clone(),
-            locus: d.locus.take(),
+            locus: d.locus.take().map(|its| LocusEndpoint {
+                dial: Arc::new(Dial::new(its.address, its.identities)),
+                service: its.service,
+                root: its.root,
+                builds: its.builds,
+                backends: its.backends,
+            }),
         })
     }
 }
@@ -128,8 +135,6 @@ pub(crate) struct Home {
     aqua_memory: Arc<AquaMemory>,
     emissary: Arc<Emissary>,
     scopes: Scopes,
-    /// Has the runners that are connected be taken for gone.
-    leaves: (Canceller, Token),
     /// How much the domains had begun once each had started what it does by
     /// itself. All they begin after that is work.
     began: OnceLock<u64>,
@@ -263,7 +268,6 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
         aqua_memory,
         emissary,
         scopes,
-        leaves: Token::new(),
         began: OnceLock::new(),
     }
 }
@@ -374,27 +378,21 @@ impl Home {
 
     /// Lets people in by `listeners`.
     pub(crate) fn lets_in(&self, listeners: Listeners) {
-        let (emissary, opus) = (self.emissary.clone(), self.opus.clone());
-        let answers: Answers = Arc::new(move |asked| {
-            let (emissary, opus) = (emissary.clone(), opus.clone());
-            Box::pin(async move {
-                match asked {
-                    LetIn::Asker(sealed) => emissary.serve(sealed).await,
-                    LetIn::Runner(connection) => opus.serve_host(connection).await,
-                }
-            })
+        let emissary = self.emissary.clone();
+        let answers: Answers = Arc::new(move |sealed| {
+            let emissary = emissary.clone();
+            Box::pin(async move { emissary.serve(sealed).await })
         });
         let scopes = (&self.scopes.listeners, &self.scopes.connections);
-        listeners.serve(scopes, &answers, &self.leaves.1);
+        listeners.serve(scopes, &answers);
     }
 
     /// Takes nothing new, and lets what was asked be answered by `deadline`.
-    /// It says what was not. A run that somebody waits for may still ask the
-    /// home for something, so the runners leave last.
+    /// It says what was not. The home is on its Locus all the while: a run
+    /// that somebody waits for may still ask it for something.
     pub(crate) async fn drains(&self, deadline: Instant) -> Vec<String> {
         self.scopes.listeners.close(deadline).await;
         self.emissary.drain(deadline.into_std()).await;
-        self.leaves.0.cancel();
         let deadline = deadline.max(Instant::now() + LEFT_WITHIN);
         self.scopes.connections.close(deadline).await
     }
@@ -411,8 +409,8 @@ impl Home {
     }
 
     /// Whether nothing goes on by what this process has in hand: no connection
-    /// is open and no chat carried, no runner calls back, nothing a call or a
-    /// time began is at work, and no turn or build is.
+    /// is open and no chat carried, nothing that a call, a runner or a time
+    /// began is at work, and no turn or build is.
     fn is_quiet(&self) -> bool {
         let began = self.began.get().copied().unwrap_or(0);
         *self.open().borrow() == 0

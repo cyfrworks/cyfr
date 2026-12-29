@@ -12,7 +12,6 @@
       "locus_roles": [],
       "locus_settings": [],
       "locus_stream": ["crates/opus", "crates/prima"],
-      "locus_test_control": [],
       "runner_control": ["crates/opus"],
       "runner_relay": [],
       "wire_json": ["crates/prima"],

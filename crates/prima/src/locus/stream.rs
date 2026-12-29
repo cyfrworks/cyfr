@@ -615,7 +615,13 @@ impl Ledger {
             }
             Control::End(_) if whose != by && it.answered == Answered::UntilEnd => is_whole = true,
             Control::Cancel(_) => is_whole = true,
-            _ => return Err(Broken::OutOfOrder),
+            Control::Hello(_)
+            | Control::Welcome(_)
+            | Control::Refused(_)
+            | Control::Ping(_)
+            | Control::Open(_)
+            | Control::Answer(_)
+            | Control::End(_) => return Err(Broken::OutOfOrder),
         }
         if is_whole {
             self.open.remove(&exchange);

@@ -394,8 +394,8 @@ async fn route<C: AsyncConn>(
         }
         (AdmissionEntry::Health, _) => Ok(health(home, route.path).await),
         (AdmissionEntry::Telemetry, _) => Ok(json(StatusCode::OK, home.counts.said(home))),
-        // Neither has a route of Emissary's (`routes::tests`).
-        (AdmissionEntry::ChannelPairing | AdmissionEntry::HostApi, _) => Err(NO_ROUTE.into()),
+        // It has no route (`routes::tests`).
+        (AdmissionEntry::ChannelPairing, _) => Err(NO_ROUTE.into()),
     }
 }
 

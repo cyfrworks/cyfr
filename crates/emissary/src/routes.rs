@@ -322,7 +322,6 @@ mod tests {
             "/_app//app.js",
             "/_t/frm_1/x.css",
             "/sync/x",
-            "/host/v1/attach",
             "/hooks/",
             "/hooks/a/b",
             "/chat/telegram",
@@ -388,11 +387,7 @@ mod tests {
             Admission::Entry(entry) => Some(entry),
             Admission::Door(_) => None,
         });
-        let named: BTreeSet<_> = routed
-            .chain(ROUTELESS)
-            .chain([opus::HOST_API])
-            .map(AdmissionEntry::name)
-            .collect();
+        let named: BTreeSet<_> = routed.chain(ROUTELESS).map(AdmissionEntry::name).collect();
         let all: BTreeSet<_> = AdmissionEntry::ALL.map(AdmissionEntry::name).into();
         assert_eq!(named, all);
     }

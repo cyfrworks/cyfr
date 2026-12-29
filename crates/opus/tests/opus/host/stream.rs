@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! A home on its Locus, off it, and on it again.
+
+use std::time::Duration;
+
+use opus::ports::NoLocus;
+use prima::locus::stream::Unwelcome;
+use tokio::time::{Instant, sleep, timeout};
+
+use super::children::{PARENT, child, family};
+use super::*;
+
+/// How `run` ended, if it did.
+async fn ended(home: &Home, run: prima::RunId) -> Option<RunEnd> {
+    match home.run(run).await.unwrap().state {
+        RunState::Ended(end) => Some(end),
+        _ => None,
+    }
+}
+
+/// Ready once `run` ended because its runner is gone.
+async fn is_gone(home: &Home, run: prima::RunId) {
+    let gone = async {
+        loop {
+            if let Some(end) = ended(home, run).await {
+                return end;
+            }
+            sleep(Duration::from_millis(1)).await;
+        }
+    };
+    let end = timeout(Duration::from_secs(10), gone).await;
+    let end = end.expect("the run ends");
+    assert!(matches!(&end, RunEnd::Failed(why) if why.reason.as_str() == "runner_exited"));
+}
+
+/// What its Locus has when the home comes back to it goes on, with all that
+/// is with the same runner, and what it has no more is over.
+#[tokio::test]
+async fn a_home_that_comes_back_ends_what_its_locus_has_no_more() {
+    let (home, mut worker) = family(vec![]).await;
+    let (stays, _, mut one) = attached(&home, &mut worker, PARENT, "api#go").await;
+    let (below, _, mut its) = child(&mut one, "ck_1", "r:local.child:1.0.0").await;
+    let goes = home.start(HTTP, "api#fetch", json!({})).await;
+    let started = worker.started.recv().await.unwrap();
+    let mut other = Runner::of(&home.opus, &started, "run_two");
+    assert_eq!(other.attach(&started).await, Reply::Ok(value("{}")));
+
+    let has = [one.attempt.attempt.clone()];
+    worker.runtime.comes_up("boot_again", &has);
+    worker.runtime.hangs_up();
+    is_gone(&home, goes).await;
+    let rate = r#"{"bucket":"http"}"#;
+    for runner in [&mut one, &mut its] {
+        let answered = runner.call(Callback::TakeRate, rate).await;
+        assert_eq!(answered.ok(), value("true"));
+    }
+
+    worker.runtime.comes_up("boot_once_more", &[]);
+    worker.runtime.hangs_up();
+    is_gone(&home, stays).await;
+    assert!(ended(&home, below).await.is_some());
+    // What is started now is addressed to the start that is there.
+    home.start(HTTP, "api#fetch", json!({})).await;
+    let started = worker.started.recv().await.unwrap();
+    assert_eq!(started.assignment.boot, "boot_once_more");
+}
+
+/// A run that no runner has claimed yet is not ended for that: it is given
+/// out, or about to be, and lapses by itself.
+#[tokio::test]
+async fn a_run_nobody_claimed_yet_is_not_taken_for_gone() {
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    let run = home.start(HTTP, "api#fetch", json!({})).await;
+    let started = worker.started.recv().await.unwrap();
+    worker.runtime.hangs_up();
+    worker.runtime.has_welcomed(2).await;
+    let mut runner = Runner::of(&home.opus, &started, "run_one");
+    assert_eq!(runner.attach(&started).await, Reply::Ok(value("{}")));
+    assert_eq!(ended(&home, run).await, None);
+}
+
+/// A run that is asked for while the stream is being made again waits for
+/// that, and one that is asked for while nobody answers is over at once.
+#[tokio::test]
+async fn a_run_waits_for_a_dial_that_is_under_way_and_for_no_other() {
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    worker.runtime.has_welcomed(1).await;
+    worker.runtime.holds_dials();
+    worker.runtime.hangs_up();
+    worker.runtime.is_dialed().await;
+    let mut starts = Box::pin(home.start(HTTP, "api#fetch", json!({})));
+    let waits = timeout(Duration::from_millis(50), &mut starts).await;
+    assert!(waits.is_err() && worker.started.try_recv().is_err());
+    worker.runtime.lets_dials_go();
+    let run = starts.await;
+    worker.started.recv().await.unwrap();
+    assert_eq!(ended(&home, run).await, None);
+
+    worker.runtime.goes_down();
+    let told = async {
+        while !worker.runtime.came_to().iter().any(Result::is_err) {
+            sleep(Duration::from_millis(1)).await;
+        }
+    };
+    timeout(Duration::from_secs(10), told).await.unwrap();
+    let began = Instant::now();
+    let run = home.start(HTTP, "api#fetch", json!({})).await;
+    let end = async {
+        loop {
+            if let Some(end) = ended(&home, run).await {
+                return end;
+            }
+            sleep(Duration::from_millis(1)).await;
+        }
+    };
+    let end = timeout(Duration::from_secs(10), end).await.unwrap();
+    assert!(matches!(&end, RunEnd::Failed(why) if why.reason.as_str() == "locus_unavailable"));
+    assert!(began.elapsed() < Duration::from_secs(4), "{began:?}");
+}
+
+/// The home dials for as long as it is open, less often the longer nobody
+/// takes it, and says each time what came of it.
+#[tokio::test(start_paused = true)]
+async fn a_home_its_locus_does_not_take_asks_again_and_not_without_end_at_once() {
+    let (_home, worker) = home(vec![], FakeCustody::default()).await;
+    worker.runtime.has_welcomed(1).await;
+    assert_eq!(worker.runtime.came_to(), [Ok(())]);
+    worker.runtime.refuses(Unwelcome::UnknownHome);
+    sleep(Duration::from_secs(60)).await;
+    let told = worker.runtime.came_to();
+    assert!((12..60).contains(&told.len()), "{}", told.len());
+    let refused = Err(NoLocus::Refused(Unwelcome::UnknownHome));
+    assert!(told.iter().all(|it| *it == refused), "{told:?}");
+    // It is taken at last, and no later than the longest wait is.
+    worker.runtime.comes_up(BOOT, &[]);
+    let taken = timeout(Duration::from_secs(6), worker.runtime.has_welcomed(2));
+    taken.await.expect("it asks again");
+}

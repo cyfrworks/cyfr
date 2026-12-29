@@ -45,7 +45,7 @@ use crate::places::{Place, SESSION_WAITS, Use};
 use crate::runs::undecided;
 
 /// How long the service runs a program that nobody says is still wanted.
-pub(super) const LEASE_MS: u64 = 30_000;
+pub(super) const LEASE_MS: u64 = 15_000;
 
 const RUN_OUT: Refusal = Refusal::new(
     Class::Conflict,

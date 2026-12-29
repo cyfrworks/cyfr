@@ -14,8 +14,7 @@ use arca::{
 };
 use compendium::testkit::FakeBuilds;
 use compendium::{Compendium, Shipped};
-use prima::locus::worker::Root;
-use prima::{AthanorId, Catalog, Operation, PersonId, Revision, ScopeId, Secret, ThreadId};
+use prima::{AthanorId, Catalog, Operation, PersonId, Revision, ScopeId, ThreadId};
 use sanctum::authority::StandingKind;
 use sanctum::testing::{AllowGate, NoQuota, Parts, Rights, athanor_of, people, person, resident};
 use sanctum::{
@@ -33,6 +32,8 @@ use crate::ops::{
 use crate::runs::{RunState, RunView};
 use crate::tables::{ADD_FEED, ADD_SCHEDULE, ADD_WEBHOOK, RESULTS, SLUG};
 use crate::testkit::Hosts;
+use crate::testkit::locus::runtime::Runtime;
+use crate::testkit::locus::worker::{SERVICE, root};
 use crate::{LocusEndpoint, RUN_ENDED, Received};
 
 const MINUTE: u64 = 60_000;
@@ -110,10 +111,9 @@ impl Home {
             filled.await.unwrap();
         }
         let endpoint = LocusEndpoint {
-            worker: "http://127.0.0.1:1".to_owned(),
-            service: "wrk_test".to_owned(),
-            host_api: "http://127.0.0.1:1".to_owned(),
-            root: Root::new(Secret::new([7; 32])),
+            dial: Arc::new(Runtime::nowhere()),
+            service: SERVICE.to_owned(),
+            root: root(),
             builds: None,
             backends: None,
         };

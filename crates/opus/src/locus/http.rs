@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! HTTP/1.1 as the island's two wires use it, and no more: a request with
-//! a body of a declared length, and an answer that is whole or comes in
-//! chunks. Every size is bounded before it is read.
+//! HTTP/1.1 as a home asks its Locus's builds and programs over it, and no
+//! more: a request with a body of a declared length, and an answer that is
+//! whole or comes in chunks. Every size is bounded before it is read.
 
 use std::time::Duration;
 
-use tokio::io::{
-    AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
-};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 
 /// The most bytes a request's or an answer's head spans.
-const MAX_HEAD_BYTES: usize = 16 * 1024;
+pub(crate) const MAX_HEAD_BYTES: usize = 16 * 1024;
 const MAX_HEADERS: usize = 64;
 /// How long a connection takes at most to be made, where what is asked on
 /// it may take far longer to be answered.
@@ -24,51 +22,24 @@ const CONNECT: Duration = Duration::from_secs(5);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Broken;
 
-/// A request's first line and headers, its body unread.
-#[derive(Debug)]
-pub(crate) struct Head {
-    pub(crate) method: String,
-    /// Without its query.
-    pub(crate) path: String,
-    /// Each name in lower case.
-    headers: Vec<(String, String)>,
-}
-
 /// Every value of the header `name`.
-fn given<'h>(headers: &'h [(String, String)], name: &str) -> Vec<&'h str> {
+pub(crate) fn given<'h>(headers: &'h [(String, String)], name: &str) -> Vec<&'h str> {
     let named = headers.iter().filter(|(given, _)| given == name);
     named.map(|(_, value)| value.as_str()).collect()
 }
 
 /// A length as a header declares it: digits and nothing else.
-fn length(text: &str) -> Option<usize> {
+pub(crate) fn length(text: &str) -> Option<usize> {
     let digits = (1..=10).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit());
     digits.then(|| text.parse().ok()).flatten()
 }
 
-impl Head {
-    /// The header `name`, when it is given exactly once.
-    pub(crate) fn header(&self, name: &str) -> Option<&str> {
-        match given(&self.headers, name).as_slice() {
-            [value] => Some(value),
-            _ => None,
-        }
-    }
-
-    /// The length its body declares: one `content-length`, and no transfer
-    /// coding. A request that says how long it is in any other way, or in
-    /// two, is not read.
-    pub(crate) fn body_bytes(&self) -> Option<usize> {
-        if !given(&self.headers, "transfer-encoding").is_empty() {
-            return None;
-        }
-        length(self.header("content-length")?)
-    }
-}
-
 /// One line without its end, counted against what the head may still span.
 /// A line ends in a carriage return and a line feed, and holds neither.
-async fn line<R: AsyncBufRead + Unpin>(from: &mut R, left: &mut usize) -> Result<String, Broken> {
+pub(crate) async fn line<R: AsyncBufRead + Unpin>(
+    from: &mut R,
+    left: &mut usize,
+) -> Result<String, Broken> {
     let mut bytes = Vec::new();
     let mut bounded = from.take(*left as u64 + 1);
     let read = bounded.read_until(b'\n', &mut bytes).await;
@@ -90,7 +61,7 @@ fn is_token(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(token)
 }
 
-async fn headers<R: AsyncBufRead + Unpin>(
+pub(crate) async fn headers<R: AsyncBufRead + Unpin>(
     from: &mut R,
     left: &mut usize,
 ) -> Result<Vec<(String, String)>, Broken> {
@@ -112,34 +83,6 @@ async fn headers<R: AsyncBufRead + Unpin>(
     }
 }
 
-/// The next request's head, or none when the other side sent nothing.
-pub(crate) async fn read_head<R: AsyncBufRead + Unpin>(
-    from: &mut R,
-) -> Result<Option<Head>, Broken> {
-    if from.fill_buf().await.map_err(|_| Broken)?.is_empty() {
-        return Ok(None);
-    }
-    let mut left = MAX_HEAD_BYTES;
-    let first = line(from, &mut left).await?;
-    let mut parts = first.split(' ');
-    let (Some(method), Some(target), Some("HTTP/1.1"), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return Err(Broken);
-    };
-    let named = (1..=16).contains(&method.len()) && method.bytes().all(|b| b.is_ascii_uppercase());
-    let aimed = target.starts_with('/') && target.bytes().all(|b| b.is_ascii_graphic());
-    if !named || !aimed {
-        return Err(Broken);
-    }
-    let path = target.split_once('?').map_or(target, |(path, _)| path);
-    Ok(Some(Head {
-        method: method.to_owned(),
-        path: path.to_owned(),
-        headers: headers(from, &mut left).await?,
-    }))
-}
-
 pub(crate) async fn read_exactly<R: AsyncBufRead + Unpin>(
     from: &mut R,
     bytes: usize,
@@ -147,79 +90,6 @@ pub(crate) async fn read_exactly<R: AsyncBufRead + Unpin>(
     let mut body = vec![0; bytes];
     from.read_exact(&mut body).await.map_err(|_| Broken)?;
     Ok(body)
-}
-
-fn reason(status: u16) -> &'static str {
-    match status {
-        200 => "OK",
-        400 => "Bad Request",
-        401 => "Unauthorized",
-        404 => "Not Found",
-        411 => "Length Required",
-        413 => "Content Too Large",
-        _ => "Error",
-    }
-}
-
-/// Writes one whole answer, the last of its connection.
-pub(crate) async fn write_answer<W: AsyncWrite + Unpin>(
-    to: &mut W,
-    status: u16,
-    content_type: &str,
-    body: &[u8],
-) -> Result<(), Broken> {
-    let head = format!(
-        "HTTP/1.1 {status} {}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\n\
-         connection: close\r\n\r\n",
-        reason(status),
-        body.len()
-    );
-    let written = async {
-        to.write_all(head.as_bytes()).await?;
-        to.write_all(body).await?;
-        to.flush().await
-    };
-    written.await.map_err(|_| Broken)
-}
-
-/// An answer written piece by piece, as each piece comes.
-pub(crate) struct Chunked<'w, W> {
-    to: &'w mut W,
-}
-
-impl<'w, W: AsyncWrite + Unpin> Chunked<'w, W> {
-    /// Begins a 200 of `content_type` whose length nobody knows yet.
-    pub(crate) async fn begin(to: &'w mut W, content_type: &str) -> Result<Self, Broken> {
-        let head = format!(
-            "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ntransfer-encoding: chunked\r\n\
-             connection: close\r\n\r\n"
-        );
-        to.write_all(head.as_bytes()).await.map_err(|_| Broken)?;
-        Ok(Self { to })
-    }
-
-    pub(crate) async fn piece(&mut self, bytes: &[u8]) -> Result<(), Broken> {
-        if bytes.is_empty() {
-            return Ok(());
-        }
-        let written = async {
-            self.to
-                .write_all(format!("{:x}\r\n", bytes.len()).as_bytes())
-                .await?;
-            self.to.write_all(bytes).await?;
-            self.to.write_all(b"\r\n").await?;
-            self.to.flush().await
-        };
-        written.await.map_err(|_| Broken)
-    }
-
-    pub(crate) async fn end(self) -> Result<(), Broken> {
-        let written = async {
-            self.to.write_all(b"0\r\n\r\n").await?;
-            self.to.flush().await
-        };
-        written.await.map_err(|_| Broken)
-    }
 }
 
 /// How an answer says where its body ends.
@@ -521,79 +391,38 @@ pub(crate) async fn post_heard_early(
 mod tests {
     use super::*;
 
-    async fn head(bytes: &[u8]) -> Result<Option<Head>, Broken> {
-        read_head(&mut BufReader::new(bytes)).await
-    }
-
     #[tokio::test]
-    async fn a_request_is_read_to_its_blank_line_and_no_further() {
-        let bytes =
-            b"POST /host/v1/renew?x=1 HTTP/1.1\r\nX-Cyfr-Auth: v1 a=b\r\nContent-Length: 2\r\n\r\nhi";
-        let mut from = BufReader::new(&bytes[..]);
-        let head = read_head(&mut from).await.unwrap().unwrap();
-        assert_eq!(
-            (head.method.as_str(), head.path.as_str()),
-            ("POST", "/host/v1/renew")
-        );
-        assert_eq!(head.header("x-cyfr-auth"), Some("v1 a=b"));
-        assert_eq!(head.body_bytes(), Some(2));
-        assert_eq!(read_exactly(&mut from, 2).await.unwrap(), b"hi");
-        // Nothing sent is no request.
-        let mut nothing = BufReader::new(&b""[..]);
-        assert!(read_head(&mut nothing).await.unwrap().is_none());
-    }
-
-    #[tokio::test]
-    async fn a_head_that_is_no_http_or_past_its_bound_is_broken() {
-        for bytes in [
-            &b"POST /x HTTP/1.0\r\n\r\n"[..],
-            b"POST /x\r\n\r\n",
-            b"POST  /x HTTP/1.1\r\n\r\n",
-            b"post /x HTTP/1.1\r\n\r\n",
-            b"POST x HTTP/1.1\r\n\r\n",
-            b"POST /x HTTP/1.1 \r\n\r\n",
-            // A line ends in both characters, and holds neither.
-            b"POST /x HTTP/1.1\n\n",
-            b"POST /x HTTP/1.1\r\na: b\rc\r\n\r\n",
-            b"POST /x HTTP/1.1\r\nno colon\r\n\r\n",
-            b"POST /x HTTP/1.1\r\nna me: 1\r\n\r\n",
-            b"POST /x HTTP/1.1\r\n: 1\r\n\r\n",
-            // A folded line.
-            b"POST /x HTTP/1.1\r\na: 1\r\n b\r\n\r\n",
-            b"POST /x HTTP/1.1\r\na: \x01\r\n\r\n",
-            b"POST /x HTTP/1.1\r\nhalf",
-        ] {
-            let read = head(bytes).await.map(drop);
-            assert_eq!(read, Err(Broken), "{}", String::from_utf8_lossy(bytes));
+    async fn a_header_that_is_none_or_past_its_bound_is_broken() {
+        async fn read(bytes: &[u8]) -> Result<Vec<(String, String)>, Broken> {
+            headers(&mut BufReader::new(bytes), &mut { MAX_HEAD_BYTES }).await
         }
-        let long = format!(
-            "POST /x HTTP/1.1\r\na: {}\r\n\r\n",
-            "x".repeat(MAX_HEAD_BYTES)
-        );
-        assert_eq!(head(long.as_bytes()).await.map(drop), Err(Broken));
+        let given = read(b"A-B: 1\r\nc:\td \r\n\r\nhi").await.unwrap();
+        assert_eq!(given, pairs(&[("a-b", "1"), ("c", "d")]));
+        for bytes in [
+            // A line ends in both characters, and holds neither.
+            &b"a: b\n\n"[..],
+            b"a: b\rc\r\n\r\n",
+            b"no colon\r\n\r\n",
+            b"na me: 1\r\n\r\n",
+            b": 1\r\n\r\n",
+            // A folded line.
+            b"a: 1\r\n b\r\n\r\n",
+            b"a: \x01\r\n\r\n",
+            b"a: 1\r\nhalf",
+            b"",
+        ] {
+            let text = String::from_utf8_lossy(bytes);
+            assert_eq!(read(bytes).await, Err(Broken), "{text}");
+        }
+        let long = format!("a: {}\r\n\r\n", "x".repeat(MAX_HEAD_BYTES));
+        assert_eq!(read(long.as_bytes()).await, Err(Broken));
     }
 
-    #[tokio::test]
-    async fn a_request_s_body_has_one_length_and_no_coding() {
-        let framed = |framing: &str| {
-            let bytes = format!("POST /x HTTP/1.1\r\n{framing}\r\n");
-            async move { head(bytes.as_bytes()).await.unwrap().unwrap().body_bytes() }
-        };
-        assert_eq!(framed("content-length: 7\r\n").await, Some(7));
-        for ambiguous in [
-            "",
-            "content-length: 1\r\ncontent-length: 1\r\n",
-            "content-length: 1\r\nContent-Length: 2\r\n",
-            "content-length: 1\r\ntransfer-encoding: chunked\r\n",
-            "transfer-encoding: chunked\r\n",
-            "transfer-encoding: gzip\r\n",
-            "content-length: +1\r\n",
-            "content-length: 1, 1\r\n",
-            "content-length: 0x1\r\n",
-            "content-length: 99999999999\r\n",
-            "content-length:\r\n",
-        ] {
-            assert_eq!(framed(ambiguous).await, None, "{ambiguous:?}");
+    #[test]
+    fn a_length_is_digits_and_nothing_else() {
+        assert_eq!(length("7"), Some(7));
+        for other in ["", "+1", "1, 1", "0x1", "99999999999", " 1"] {
+            assert_eq!(length(other), None, "{other:?}");
         }
     }
 
@@ -641,19 +470,9 @@ mod tests {
 
     #[tokio::test]
     async fn an_answer_in_chunks_is_read_whole_within_its_bound() {
-        let mut written = Vec::new();
-        let mut chunked = Chunked::begin(&mut written, "text/plain").await.unwrap();
-        chunked.piece(b"hello ").await.unwrap();
-        chunked.piece(b"").await.unwrap();
-        chunked.piece(b"world").await.unwrap();
-        chunked.end().await.unwrap();
-        let body = written
-            .split(|b| *b == b'\n')
-            .skip(5)
-            .collect::<Vec<_>>()
-            .join(&b'\n');
-        assert_eq!(chunks(&body, 11).await.unwrap(), b"hello world");
-        assert_eq!(chunks(&body, 10).await, Err(Broken));
+        let body = b"6\r\nhello \r\n5\r\nworld\r\n0\r\n\r\n";
+        assert_eq!(chunks(body, 11).await.unwrap(), b"hello world");
+        assert_eq!(chunks(body, 10).await, Err(Broken));
     }
 
     #[tokio::test]

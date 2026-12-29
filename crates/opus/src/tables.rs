@@ -90,6 +90,9 @@ arca::statements! { OpusTables;
     // Every attempt another opening gave out and left open.
     ORPHANED = query "SELECT l.run_id FROM opus_live l
         WHERE l.ended IS NULL AND l.opening <> :opening ORDER BY l.run_id LIMIT 64";
+    // Every attempt of one opening that a runner has.
+    CLAIMED = query "SELECT l.run_id, l.generation, l.runner FROM opus_live l
+        WHERE l.ended IS NULL AND l.opening = :opening AND l.runner IS NOT NULL ORDER BY l.run_id";
     OWED = query "SELECT l.run_id FROM opus_live l WHERE l.kill_owed = 1 ORDER BY l.run_id";
     TOLD = update opus_live set "kill_owed = 0" where "run_id = :run_id";
     OVER = delete opus_live where "ended IS NOT NULL AND written = 1 AND kill_owed = 0 AND kept_until <= :kept_until";

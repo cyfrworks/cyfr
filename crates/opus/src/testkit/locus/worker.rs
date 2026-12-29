@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Both ends of a Locus's runtime role as a test plays them: the worker
-//! service a home starts a run on, and the runner that calls the home back.
-//! Each holds the home to the wire as the shipped one does.
+//! A Locus's runtime as a test plays it: the service a home starts a run on,
+//! and the runner that calls the home back. Each holds the home to the wire
+//! as the shipped one does.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,18 +11,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use prima::Secret;
 use prima::digest::Digest;
 use prima::json::{self, Members, Value};
-use prima::locus::envelope::{self, AUTH_HEADER, Answer};
+use prima::locus::envelope::{self, Answer};
 use prima::locus::host_api::{CallFields, Callback, Frame, Frames, Half};
-use prima::locus::worker::{
-    Assignment, Attempt, AttemptKeys, Dispatch, DispatchKind, Root, Token, open_attempt_keys,
-};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::TcpListener;
+use prima::locus::worker::{Assignment, Attempt, AttemptKeys, Root, Token, open_attempt_keys};
 use tokio::sync::mpsc;
 
+use super::runtime::{Pair, Question, Runtime, Told};
 use crate::Opus;
+use crate::locus::stream::Heard;
 
-/// How many runners and reports a test made: no two present one nonce.
+/// How many runners a test made: no two present one nonce.
 static MADE: AtomicU64 = AtomicU64::new(0);
 
 pub const SERVICE: &str = "wrk_test";
@@ -38,45 +36,6 @@ pub fn now_ms() -> u64 {
     since.unwrap().as_millis() as u64
 }
 
-/// One HTTP message off `from`: its first line, its headers in lower case
-/// and its body, whole or in chunks.
-pub async fn message<R: tokio::io::AsyncBufRead + Unpin>(
-    from: &mut R,
-) -> Option<(String, Vec<(String, String)>, Vec<u8>)> {
-    let mut first = String::new();
-    if from.read_line(&mut first).await.ok()? == 0 {
-        return None;
-    }
-    let mut headers = Vec::new();
-    loop {
-        let mut line = String::new();
-        from.read_line(&mut line).await.ok()?;
-        let Some((name, value)) = line.trim_end().split_once(':') else {
-            break;
-        };
-        headers.push((name.to_ascii_lowercase(), value.trim().to_owned()));
-    }
-    let header = |name: &str| headers.iter().find(|(given, _)| given == name);
-    let mut body = Vec::new();
-    if header("transfer-encoding").is_some() {
-        loop {
-            let mut size = String::new();
-            from.read_line(&mut size).await.ok()?;
-            let size = usize::from_str_radix(size.trim(), 16).ok()?;
-            let mut piece = vec![0; size + 2];
-            from.read_exact(&mut piece).await.ok()?;
-            if size == 0 {
-                break;
-            }
-            body.extend(&piece[..size]);
-        }
-    } else if let Some((_, length)) = header("content-length") {
-        body = vec![0; length.parse().ok()?];
-        from.read_exact(&mut body).await.ok()?;
-    }
-    Some((first.trim_end().to_owned(), headers, body))
-}
-
 /// What a home asked its worker service to start.
 pub struct Started {
     pub assignment: Assignment,
@@ -85,80 +44,41 @@ pub struct Started {
     pub keys: AttemptKeys,
 }
 
-/// A worker service as a home meets one: it answers its status and takes
-/// each start, verified under the dispatch key as a real one verifies it.
+/// A worker service as a home meets one: it takes each start, whose keys it
+/// opens as a real one opens them.
 pub struct Worker {
-    pub url: String,
+    pub runtime: Runtime,
     pub started: mpsc::UnboundedReceiver<Started>,
     /// The id of each run it was told to end.
     pub killed: mpsc::UnboundedReceiver<String>,
 }
 
 impl Worker {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "a test starts work of its own, under no home's scope"
-    )]
-    pub async fn serve() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
+    pub fn serve() -> Self {
         let (starts, started) = mpsc::unbounded_channel();
         let (kills, killed) = mpsc::unbounded_channel();
-        tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
-                let mut stream = BufReader::new(stream);
-                let Some((first, headers, body)) = message(&mut stream).await else {
-                    continue;
-                };
-                let answer = Self::answer(&first, &headers, &body, &starts, &kills);
-                let answer = format!(
-                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{answer}",
-                    answer.len()
-                );
-                let _ = stream.write_all(answer.as_bytes()).await;
-            }
+        let runtime = Runtime::new(move |asked| {
+            let told = Self::answer(&asked, &starts, &kills);
+            async move { told }
         });
         Self {
-            url,
+            runtime,
             started,
             killed,
         }
     }
 
     fn answer(
-        first: &str,
-        headers: &[(String, String)],
-        body: &[u8],
+        asked: &Question,
         starts: &mpsc::UnboundedSender<Started>,
         kills: &mpsc::UnboundedSender<String>,
-    ) -> String {
-        let worker = root().worker_key(SERVICE).ok().unwrap();
-        let header = &headers
-            .iter()
-            .find(|(name, _)| name == AUTH_HEADER)
-            .unwrap()
-            .1;
-        let key_of = |service: &str| (service == SERVICE).then(|| worker.dispatch());
-        let verified = Dispatch::verify(DispatchKind::Request, header, now_ms(), key_of);
-        let (_, named) = verified.expect("a home signs what it asks");
-        assert_eq!(named, Digest::of(body));
-        let (op, args) = envelope::read_request(body).unwrap();
-        assert_eq!(first, format!("POST /worker/v1/{op} HTTP/1.1"));
-        let text = |name: &str| args.get(name).unwrap().as_text().unwrap().to_owned();
-        match op.as_str() {
-            "status" => envelope::write_ok(
-                &json::read(
-                    format!(
-                        r#"{{"attempts":[],"boot":"{BOOT}","memory_bytes":null,"refusal":null,
-                    "runners":{{"busy":0,"fresh":1,"idle":0,"tainted":0}},"service":"{SERVICE}"}}"#
-                    )
-                    .as_bytes(),
-                )
-                .unwrap(),
-            ),
+    ) -> Told {
+        let text = |name: &str| asked.args.get(name).unwrap().as_text().unwrap().to_owned();
+        match asked.op.as_str() {
             "start" => {
                 let token = text("assignment");
                 let assignment = Assignment::read(&Token::from_wire(token.clone())).unwrap();
+                let worker = root().worker_key(SERVICE).ok().unwrap();
                 let sealed = text("sealed_keys");
                 let (attempt, keys) = open_attempt_keys(&worker.dispatch_seal(), &sealed)
                     .expect("the keys are sealed for this service");
@@ -172,21 +92,19 @@ impl Worker {
                     keys,
                 };
                 starts.send(started).ok();
-                envelope::write_ok(&Value::Bool(true))
             }
-            "kill" => {
-                kills.send(text("execution_id")).ok();
-                envelope::write_ok(&Value::Bool(true))
-            }
-            _ => envelope::write_ok(&Value::Bool(true)),
+            "kill" => drop(kills.send(text("execution_id"))),
+            // It counted nothing.
+            _ => return Some((503, envelope::write_error("unavailable", &Members::new()))),
         }
+        Some((200, envelope::write_ok(&Value::Bool(true))))
     }
 }
 
 /// What a call was answered.
 #[derive(PartialEq)]
 pub enum Reply {
-    /// Nothing at all: the connection ended without an answer.
+    /// Nothing at all: nobody can say what became of it.
     Nothing,
     /// Refused before its body was opened, in the clear.
     Plain(u16, String),
@@ -250,27 +168,33 @@ pub struct Runner {
     pub runner: String,
     pub member: String,
     pub keys: AttemptKeys,
-    /// The home it calls, each call on a connection of its own.
+    /// The home it calls, each call on a stream of its own.
     opus: Arc<Opus>,
     /// Which of a test's runners it is: no two present one nonce.
     id: u64,
     calls: u64,
 }
 
-/// A connection `opus` serves, as the island's network would bring it.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "a test starts work of its own, under no home's scope"
-)]
-pub fn connection(opus: &Arc<Opus>) -> BufReader<tokio::io::DuplexStream> {
-    let (here, there) = tokio::io::duplex(1 << 20);
-    let serving = opus.clone();
-    tokio::spawn(async move { serving.serve_host(there).await });
-    BufReader::new(here)
+/// Asks `opus` for `op` on a stream of its own, and answers what that is
+/// answered: its status and all its bytes, and whether how many was said
+/// first. None where nobody can say.
+pub async fn asks(
+    opus: &Arc<Opus>,
+    op: &str,
+    header: Option<&str>,
+    body: &[u8],
+) -> Option<(u16, Vec<u8>, bool)> {
+    let pair = Pair::of(opus);
+    let mut asked = pair.locus.opens(op, header, body.to_vec()).unwrap();
+    let Heard::Answer(answer) = asked.next().await? else {
+        panic!("an answer begins with its status")
+    };
+    let bytes = asked.whole(usize::MAX).await?;
+    Some((answer.status, bytes, answer.bytes.is_some()))
 }
 
 impl Runner {
-    /// The runner `started` is given to, on a connection `opus` serves.
+    /// The runner `started` is given to, which calls `opus`.
     pub fn of(opus: &Arc<Opus>, started: &Started, runner: &str) -> Self {
         let keys = root()
             .attempt_keys(&started.assignment.attempt)
@@ -330,7 +254,7 @@ impl Runner {
         }
     }
 
-    /// Posts `callback` with `args`, a JSON object, and reads its answer.
+    /// Asks for `callback` with `args`, a JSON object, and reads its answer.
     pub async fn call(&mut self, callback: Callback, args: &str) -> Reply {
         let fields = self.fields();
         self.call_as(callback, args, fields, |_| {}).await
@@ -359,24 +283,12 @@ impl Runner {
             .ok()
             .unwrap();
         spoil(&mut sealed);
-        let request = format!(
-            "POST {} HTTP/1.1\r\n{AUTH_HEADER}: {header}\r\ncontent-length: {}\r\n\r\n{sealed}",
-            callback.route(),
-            sealed.len()
-        );
-        let mut stream = connection(&self.opus);
-        let posted = stream.get_mut().write_all(request.as_bytes());
-        posted.await.unwrap();
-        let Some((first, headers, body)) = message(&mut stream).await else {
+        let op = callback.name();
+        let answered = asks(&self.opus, op, Some(&header), sealed.as_bytes()).await;
+        let Some((status, body, is_whole)) = answered else {
             return Reply::Nothing;
         };
-        // The home ends the connection with its one answer.
-        assert!(message(&mut stream).await.is_none());
-        let status: u16 = first.split(' ').nth(1).unwrap().parse().unwrap();
-        let framed = headers.iter().any(|(name, value)| {
-            name == "content-type" && value == prima::locus::host_api::FRAMES_CONTENT_TYPE
-        });
-        if framed {
+        if !is_whole {
             let call_id = args.get("call_id").and_then(Value::as_text).unwrap();
             let mut frames = Frames::new(&self.keys.seal, call_id);
             let (mut read, mut rest) = (Vec::new(), body.as_slice());
@@ -407,48 +319,11 @@ impl Runner {
     }
 }
 
-/// A report of a worker service, signed as one signs it, posted to `opus`.
+/// What `opus` answers `args`, which its worker service says of its runners
+/// as `callback`.
 pub async fn report(opus: &Arc<Opus>, callback: Callback, args: &str) -> (u16, String) {
-    let (header, body) = signed_report(callback, args);
-    posts_report(opus, callback, &header, &body).await
-}
-
-/// The header and the body of a report.
-pub fn signed_report(callback: Callback, args: &str) -> (String, String) {
     let body = envelope::write_request(callback.name(), value(args).as_object().unwrap());
-    let dispatch = Dispatch {
-        service: SERVICE.to_owned(),
-        boot: BOOT.to_owned(),
-        ts: now_ms(),
-        nonce: format!("n_report_{}", MADE.fetch_add(1, Ordering::Relaxed)),
-    };
-    let key = root().worker_key(SERVICE).ok().unwrap().dispatch();
-    let header = dispatch
-        .sign(DispatchKind::Report, &key, body.as_bytes())
-        .ok()
-        .unwrap();
-    (header, body)
-}
-
-/// Posts a signed report where `callback` is answered.
-pub async fn posts_report(
-    opus: &Arc<Opus>,
-    callback: Callback,
-    header: &str,
-    body: &str,
-) -> (u16, String) {
-    let request = format!(
-        "POST {} HTTP/1.1\r\n{AUTH_HEADER}: {header}\r\ncontent-length: {}\r\n\r\n{body}",
-        callback.route(),
-        body.len()
-    );
-    let mut stream = connection(opus);
-    stream
-        .get_mut()
-        .write_all(request.as_bytes())
-        .await
-        .unwrap();
-    let (first, _, body) = message(&mut stream).await.unwrap();
-    let status = first.split(' ').nth(1).unwrap().parse().unwrap();
+    let answered = asks(opus, callback.name(), None, body.as_bytes()).await;
+    let (status, body, _) = answered.expect("a report is answered");
     (status, String::from_utf8(body).unwrap())
 }

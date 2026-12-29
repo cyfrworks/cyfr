@@ -12,8 +12,7 @@ use opus::testkit::Scripted;
 use opus::{Opus, RunEnd, RunState, Runs};
 use prima::json::Value;
 use prima::task::{BoxFuture, Token};
-use prima::testkit::contracts_json;
-use prima::{AdmissionEntry, Catalog, Class, Generation, PersonId, Refusal, RunId, TurnId};
+use prima::{Catalog, Class, Generation, PersonId, Refusal, RunId, TurnId};
 use sanctum::testing::{self, AllowGate, Fences, Parts, athanor_of, people, person};
 use sanctum::{Admitted, Caller, Execution, Outcome, RawCall, Repeat, Sanctum, TurnClaim};
 use serde_json::json;
@@ -346,19 +345,4 @@ async fn every_run_a_test_starts_has_an_id_of_its_own() {
         runs.insert(run(home.start(people().seated[0], call).await).to_string());
     }
     assert_eq!(runs.len(), 300);
-}
-
-#[test]
-fn host_calls_are_answered_under_the_contracts_entry() {
-    let table = contracts_json("admission.json");
-    let entries = table["entries"].as_array().unwrap();
-    let served: Vec<_> = entries
-        .iter()
-        .filter(|entry| entry["served_by"] == "opus")
-        .collect();
-    assert_eq!(served.len(), 1);
-    assert_eq!(served[0]["name"], opus::HOST_API.name());
-    assert_eq!(opus::HOST_API, AdmissionEntry::HostApi);
-    let route = format!("POST {}*", prima::locus::host_api::ROUTES);
-    assert_eq!(served[0]["routes"], json!([route]));
 }
