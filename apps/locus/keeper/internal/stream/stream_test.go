@@ -10,9 +10,11 @@ import (
 	"io"
 	"math/rand/v2"
 	"net"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	ls "github.com/cyfr/locus/keeper/internal/wire/locusstream"
@@ -127,21 +129,29 @@ func TestEachEndIsAnsweredWhatItAskedHoweverMuchIsAskedAtOnce(t *testing.T) {
 	asks.Wait()
 	for _, s := range []*Stream{h, l} {
 		s.mu.Lock()
-		if n := len(s.open); n != 0 || s.guests != 0 {
-			t.Errorf("%d exchanges and %d guests' are open once all were answered", n, s.guests)
+		if n := len(s.open); n != 0 || s.asks != 0 || s.guests != 0 || s.spare != ls.Spare {
+			t.Errorf("%d exchanges are open once all were answered, %d and %d guests' somebody is at, and %d is to spare", n, s.asks, s.guests, s.spare)
 		}
 		s.mu.Unlock()
 	}
 }
 
-// What is answered to somebody who reads none of it fills its exchange's
-// credit and waits there, while others go on, more of them than the
-// connection's whole credit is worth.
-func TestAnExchangeThatTakesNothingKeepsNoOtherWaiting(t *testing.T) {
-	const stalls = 20
-	var written atomic.Int64
-	full := make(chan struct{})
-	h, l := pair(t, func(a *Asked) {
+// unread is how much is here that nobody read, and how much room that has.
+func (s *Stream) unread() (n, room int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, it := range s.open {
+		n, room = n+it.came.Len(), room+it.came.Cap()
+	}
+	return n, room
+}
+
+// As many as guests may have open stand still, some of them once they were
+// read on for a while, and others go on, however much they bring. Never is
+// more here unread than the connection's credit.
+func TestAnExchangeThatTakesNothingKeepsNoOtherWaitingAndTakesNoMoreRoom(t *testing.T) {
+	const stalls = ls.MaxExchanges - ls.ReservedExchanges - 1
+	_, l := pair(t, func(a *Asked) {
 		if a.Op != "attached_fetch" {
 			echo(a)
 			return
@@ -150,24 +160,29 @@ func TestAnExchangeThatTakesNothingKeepsNoOtherWaiting(t *testing.T) {
 			return
 		}
 		for a.Write(context.Background(), make([]byte, ls.MaxDataBytes)) == nil {
-			if written.Add(ls.MaxDataBytes) == stalls*ls.ExchangeCredit {
-				close(full)
-			}
 		}
 	}, nil)
 	ctx := within(t, time.Minute)
+	bounded := func() {
+		t.Helper()
+		if n, room := l.unread(); n > ls.ConnectionCredit || room > 3*ls.ConnectionCredit {
+			t.Fatalf("%d bytes are here unread, in room for %d", n, room)
+		}
+	}
 	var stalled []*Reply
-	for range stalls {
+	for i := range stalls {
 		r, err := l.Ask(ctx, "attached_fetch", "", []byte("x"))
 		if err != nil {
 			t.Fatal(err)
 		}
+		if i < 40 {
+			// It is read so far that it may have the most there is.
+			if _, err := io.CopyN(io.Discard, r.Body, 4*ls.ExchangeCredit); err != nil {
+				t.Fatal(err)
+			}
+		}
 		stalled = append(stalled, r)
-	}
-	select {
-	case <-full:
-	case <-ctx.Done():
-		t.Fatalf("%d bytes were written, not all that %d exchanges may hold", written.Load(), stalls)
+		bounded()
 	}
 	for i := range 40 {
 		b := text(300_000, uint64(i))
@@ -178,18 +193,217 @@ func TestAnExchangeThatTakesNothingKeepsNoOtherWaiting(t *testing.T) {
 		if got, err := io.ReadAll(r.Body); err != nil || !bytes.Equal(got, b) {
 			t.Fatalf("%d bytes of %d (%v)", len(got), len(b), err)
 		}
-	}
-	if n := written.Load(); n != stalls*ls.ExchangeCredit {
-		t.Errorf("%d bytes were written to who reads nothing", n)
+		bounded()
 	}
 	// One that is read again goes on.
-	if _, err := io.CopyN(io.Discard, stalled[0].Body, 3*ls.ExchangeCredit); err != nil {
+	if _, err := io.CopyN(io.Discard, stalled[stalls-1].Body, 3*ls.ExchangeCredit); err != nil {
 		t.Error(err)
 	}
 	for _, r := range stalled {
 		r.Close()
 	}
-	_ = h
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.asks != 0 || l.guests != 0 || l.spare != ls.Spare {
+		t.Errorf("%d and %d guests' are somebody's still, and %d is to spare", l.asks, l.guests, l.spare)
+	}
+}
+
+// raw is a Locus's end of a stream whose other end the test writes and reads
+// itself.
+func raw(t testing.TB, serve func(*Asked)) (*Stream, net.Conn, <-chan error) {
+	t.Helper()
+	theirs, ours := net.Pipe()
+	s := New(ours, Options{Own: ls.Locus, Heard: func() bool { return true }, Serve: serve})
+	over := make(chan error, 1)
+	go func() { over <- s.Run() }()
+	t.Cleanup(func() {
+		s.Close()
+		_ = theirs.Close()
+	})
+	return s, theirs, over
+}
+
+func opens(t testing.TB, number uint32, bytes uint64) []byte {
+	return frame(t, ls.Frame{Exchange: number, Says: &ls.Control{Open: &ls.Open{Op: "start", Bytes: bytes}}})
+}
+
+func cancels(t testing.TB, number uint32) []byte {
+	return frame(t, ls.Frame{Exchange: number, Says: &ls.Control{Cancel: true}})
+}
+
+// However few bytes each frame has, they take the room of their number.
+func TestBytesThatComeOneByOneTakeNoMoreRoomThanAtOnce(t *testing.T) {
+	s, theirs, _ := raw(t, func(a *Asked) { <-a.Gone() })
+	go func() { _, _ = io.Copy(io.Discard, theirs) }()
+	_, _ = theirs.Write(opens(t, 1, ls.ExchangeFirst))
+	one := frame(t, ls.Frame{Exchange: 1, Data: []byte("x")})
+	for range ls.ExchangeFirst {
+		if _, err := theirs.Write(one); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for ctx := within(t, 10*time.Second); ; time.Sleep(time.Millisecond) {
+		n, room := s.unread()
+		if n == ls.ExchangeFirst {
+			if room > 3*ls.ExchangeFirst {
+				t.Errorf("%d bytes have room for %d", n, room)
+			}
+			return
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("%d bytes came", n)
+		}
+	}
+}
+
+// Whoever asks and waits no more is not somebody less at it here: no more work
+// at once than may be open, however fast it is asked for, and the work for each
+// is told that nobody waits for it.
+func TestNoMoreIsDoneAtOnceThanMayBeOpenHoweverFastItIsLetGoOf(t *testing.T) {
+	var at, most, told atomic.Int64
+	free := make(chan struct{})
+	s, theirs, _ := raw(t, func(a *Asked) {
+		n := at.Add(1)
+		for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+		}
+		<-a.Context().Done()
+		told.Add(1)
+		<-free
+		at.Add(-1)
+	})
+	go func() { _, _ = io.Copy(io.Discard, theirs) }()
+	write := func(b []byte) {
+		t.Helper()
+		if _, err := theirs.Write(b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reaches := func(of *atomic.Int64, n int64) {
+		t.Helper()
+		for ctx := within(t, 10*time.Second); of.Load() != n; time.Sleep(time.Millisecond) {
+			if ctx.Err() != nil {
+				t.Fatalf("%d, and not %d", of.Load(), n)
+			}
+		}
+	}
+	number := func(n int) uint32 { return uint32(2*n + 1) }
+	for n := range ls.MaxExchanges {
+		write(opens(t, number(n), 0))
+	}
+	reaches(&at, ls.MaxExchanges)
+	for n := range ls.MaxExchanges {
+		write(cancels(t, number(n)))
+	}
+	reaches(&told, ls.MaxExchanges)
+	for n := ls.MaxExchanges; n < 8*ls.MaxExchanges; n++ {
+		write(opens(t, number(n), 1))
+		write(frame(t, ls.Frame{Exchange: number(n), Data: []byte("x")}))
+		write(cancels(t, number(n)))
+	}
+	write(opens(t, number(8*ls.MaxExchanges), 0))
+	// The ping is taken once all before it is.
+	write(frame(t, ls.Frame{Says: &ls.Control{Ping: true}}))
+	write(frame(t, ls.Frame{Says: &ls.Control{Ping: true}}))
+	s.mu.Lock()
+	if len(s.waiting) != 1 || len(s.open) != 1 || s.served != ls.MaxExchanges {
+		t.Errorf("%d wait and %d are open, with somebody at %d", len(s.waiting), len(s.open), s.served)
+	}
+	s.mu.Unlock()
+	// The one that is waited for has its turn.
+	close(free)
+	reaches(&at, 1)
+	if n := most.Load(); n != ls.MaxExchanges {
+		t.Errorf("%d were at work at once", n)
+	}
+	write(cancels(t, number(8*ls.MaxExchanges)))
+	reaches(&at, 0)
+}
+
+// One that is there and takes nothing is let go of as soon as more waits to be
+// said to it than ever may.
+func TestAnEndThatTakesNothingIsLetGoOf(t *testing.T) {
+	s, theirs, over := raw(t, func(*Asked) {})
+	header := string(bytes.Repeat([]byte("h"), 8_000))
+	for range ls.MaxExchanges {
+		go func() { _, _ = s.Ask(within(t, 20*time.Second), "renew", header, nil) }()
+	}
+	select {
+	case err := <-over:
+		if !errors.Is(err, errBehind) {
+			t.Errorf("it is over by %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stream goes on")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.said > maxSaid+16_000 || len(s.queue) != 0 {
+		t.Errorf("%d bytes were to be said, and %d frames still are", s.said, len(s.queue))
+	}
+	_ = theirs
+}
+
+// A frame is heard when all of it is, and not for as long as it comes; and one
+// that is not taken is waited for so long and no longer.
+func TestAFrameHasItsTimeEitherWay(t *testing.T) {
+	ping := frame(t, ls.Frame{Says: &ls.Control{Ping: true}})
+	for name, c := range map[string]struct {
+		does func(theirs net.Conn)
+		want error
+	}{
+		"a byte a second": {func(theirs net.Conn) {
+			go func() { _, _ = io.Copy(io.Discard, theirs) }()
+			for _, b := range ping[:len(ping)-1] {
+				_, _ = theirs.Write([]byte{b})
+				time.Sleep(time.Second)
+			}
+		}, errSilent},
+		// It says that it is there all along.
+		"takes nothing": {func(theirs net.Conn) {
+			for range 6 {
+				_, _ = theirs.Write(ping)
+				time.Sleep(4 * time.Second)
+			}
+		}, os.ErrDeadlineExceeded},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			theirs, ours := net.Pipe()
+			s := New(ours, Options{Own: ls.Locus, Heard: func() bool { return true }, Serve: func(*Asked) {}})
+			over := make(chan error, 1)
+			go func() { over <- s.Run() }()
+			began := time.Now()
+			var does sync.WaitGroup
+			does.Go(func() { c.does(theirs) })
+			err := <-over
+			if took := time.Since(began); !errors.Is(err, c.want) || took > heardWithin+pingEvery+time.Second {
+				t.Errorf("%s: it is over after %v by %v", name, took, err)
+			}
+			_ = theirs.Close()
+			does.Wait()
+		})
+	}
+}
+
+// A question that is let go of in the middle of it, or once all of it came, is
+// never one that was read whole.
+func TestAQuestionNobodyWaitsForIsNotReadShort(t *testing.T) {
+	read := make(chan error, 1)
+	goes := make(chan struct{})
+	_, theirs, _ := raw(t, func(a *Asked) {
+		<-goes
+		<-a.Gone()
+		_, _, err := a.Question(context.Background(), 100)
+		read <- err
+	})
+	go func() { _, _ = io.Copy(io.Discard, theirs) }()
+	_, _ = theirs.Write(opens(t, 1, 4))
+	_, _ = theirs.Write(frame(t, ls.Frame{Exchange: 1, Data: []byte("whol")}))
+	close(goes)
+	_, _ = theirs.Write(cancels(t, 1))
+	if err := <-read; !errors.Is(err, ErrLost) {
+		t.Errorf("it reads as %v", err)
+	}
 }
 
 func TestWhoWaitsNoMoreIsToldToTheOther(t *testing.T) {
@@ -377,6 +591,7 @@ func TestAStreamEndsWithItsNumbers(t *testing.T) {
 	l.mu.Lock()
 	it := l.newExchange(last)
 	it.own = true
+	l.asks++
 	l.open[last] = it
 	err := l.put(open, nil)
 	l.mu.Unlock()

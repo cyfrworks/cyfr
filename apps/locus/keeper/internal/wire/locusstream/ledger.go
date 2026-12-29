@@ -34,7 +34,7 @@ type exchange struct {
 // Took is what a frame of the other end's is to this one.
 type Took struct {
 	// Late is a frame of an exchange that is over here, which was on its
-	// way. Of data the connection's credit is still to be given back.
+	// way. Of data the connection's credit is to be given back at once.
 	Late bool
 	// Whole is that nothing more of the exchange comes from the other end:
 	// its question is whole, or its answer is.
@@ -155,7 +155,7 @@ func (l *Ledger) opens(by End, number uint32, open Open) (Took, error) {
 	}
 	l.last[by] = number
 	l.count[by]++
-	l.open[number] = &exchange{asked: open.Bytes, may: [2]uint64{ExchangeCredit, ExchangeCredit}}
+	l.open[number] = &exchange{asked: open.Bytes, may: [2]uint64{ExchangeFirst, ExchangeFirst}}
 	return Took{Whole: open.Bytes == 0}, nil
 }
 

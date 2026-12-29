@@ -6,15 +6,22 @@
 // one another (greet.go), and the exchanges either opens on it once the hello
 // is welcomed (Stream). Package locusstream has the frames and the rules
 // each end is held to.
+//
+// What comes is kept for whoever its exchange is of, who lends the other end
+// more for what they read of it and for nothing else: so there is never more
+// here than the connection's credit that nobody read.
 package stream
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -24,13 +31,13 @@ import (
 const (
 	pingEvery = ls.PingEveryMs * time.Millisecond
 	// writtenWithin is how long the other end may take to take one frame
-	// before the stream is over: it is as good as silent.
+	// before the stream is over: it is as good as silent. heardWithin is how
+	// long it may take to send one, however slowly it does.
 	writtenWithin = ls.EndsAfterMs * time.Millisecond
-	// creditAfter and connectionCreditAfter are how much is taken before it
-	// is given back, in one exchange and in all: a part of the credit, so
-	// that whoever sends never waits for what was already taken.
-	creditAfter           = ls.ExchangeCredit / 4
-	connectionCreditAfter = ls.ConnectionCredit / 8
+	heardWithin   = ls.EndsAfterMs * time.Millisecond
+	// maxSaid is the most bytes of frames without data that wait to be
+	// written: more than all exchanges there may be need at once.
+	maxSaid = 1 << 20
 )
 
 var (
@@ -44,8 +51,10 @@ var (
 	ErrClosed = errors.New("stream: closed")
 	// ErrOver is an exchange that is over, so nothing more of it is sent.
 	ErrOver = errors.New("stream: the exchange is over")
-	// errSilent is a stream whose other end was not heard in time.
+	// errSilent is a stream whose other end was not heard in time, and
+	// errBehind one whose other end does not take what it is sent.
 	errSilent = errors.New("stream: nothing is heard")
+	errBehind = errors.New("stream: the other end takes nothing")
 	// errNumbers is a stream on which this end has no exchange left.
 	errNumbers = errors.New("stream: every exchange was opened")
 )
@@ -57,15 +66,20 @@ type Options struct {
 	// Heard is told of each frame of the other end's as it comes, and
 	// whether the stream goes on: false, it had been silent for too long.
 	Heard func() bool
-	// Serve answers what the other end asks, each on a goroutine of its own.
-	// What it leaves unanswered is cancelled as it returns.
+	// Serve answers what the other end asks, each on a goroutine of its own,
+	// and no more of them at once than may be open: one asked past that waits
+	// until another returns, whoever still waits for that. What it leaves
+	// unanswered is cancelled as it returns.
 	Serve func(*Asked)
+	// Context is the longest that work for the other end lasts
+	// (Asked.Context); context.Background() where it is nil.
+	Context context.Context
 }
 
-// Stream is one end of a stream whose hello was welcomed. Every exchange
-// has its own credit in both directions: one that takes nothing keeps no
-// other waiting, since what comes is taken off the connection at once,
-// whoever it is for.
+// Stream is one end of a stream whose hello was welcomed. Every exchange that
+// may be open has room of its own here, and one that is read on is lent more
+// of what is left (took): so one that takes nothing keeps no other waiting,
+// however many do.
 //
 // One goroutine reads the connection and one writes it, each frame in the
 // order it was put (put), which is the order the ledger wrote it down in.
@@ -77,44 +91,68 @@ type Stream struct {
 	mu     sync.Mutex
 	why    error // set once, before over closes
 	ledger *ls.Ledger
-	// open are the exchanges that are open, and guests how many of this
-	// end's own are none of the reserved.
-	open   map[uint32]*exchange
-	guests int
-	// taken is what came in all exchanges and was not given back.
-	taken uint64
+	// open are the exchanges that are open.
+	open map[uint32]*exchange
+	// asks is how many of this end's own somebody is at, from their opening
+	// until their answer was read or let go of, and guests how many of those
+	// are none of the reserved.
+	asks, guests int
+	// served is how many of the other end's somebody is at, and waiting what
+	// it asks that nobody is free for, in its order.
+	served  int
+	waiting []*Asked
+	// spare is what may still be lent to exchanges beyond their first, and
+	// taken what was taken in all and not given back.
+	spare, taken uint64
+	// queue is what waits to be written, and said how many bytes of it, and
+	// of what is being written, are no data.
 	queue []queued
+	said  int
 	// wake says that the queue has something; turn is closed, and another
-	// made, as an exchange of this end's ends.
+	// made, as somebody is through with an exchange of this end's.
 	wake chan struct{}
 	turn chan struct{}
 }
 
 type queued struct {
 	bytes   []byte
+	says    bool
 	written chan struct{} // nil where nobody waits for it
 }
 
-// exchange is one that is open here, or whose last bytes are still to be
-// read here. The stream's mutex holds it.
+// exchange is one that somebody here is at, or will be. The stream's mutex
+// holds it.
 type exchange struct {
 	number uint32
 	own    bool
 	guest  bool
-	// came is what came and was not read, whole that nothing more comes,
-	// and lost that nobody can say.
-	came  [][]byte
+	// left is that whoever was at it is through with it.
+	left bool
+	// came is what came and was not read, in one piece however many frames it
+	// came in, whole that nothing more comes, and lost that nobody can say.
+	came  bytes.Buffer
 	whole bool
 	lost  bool
-	// taken is what was read and not given back.
-	taken  uint64
-	answer *ls.Answer
+	// window is the most the other end may have sent that was not read, and
+	// taken what was read and not given back.
+	window, taken uint64
+	answer        *ls.Answer
 	// news says that one of the above changed, and more that this end may
 	// send more.
 	news chan struct{}
 	more chan struct{}
-	// gone closes once the exchange is over, whoever ended it.
+	// gone closes once the exchange is over, whoever ended it, and stop, of
+	// one the other end asks, ends the work for it then.
 	gone chan struct{}
+	stop context.CancelFunc
+}
+
+// over tells whoever is at it that it is over; the stream's mutex is held.
+func (it *exchange) over() {
+	close(it.gone)
+	if it.stop != nil {
+		it.stop()
+	}
 }
 
 func signal(c chan struct{}) {
@@ -127,8 +165,11 @@ func signal(c chan struct{}) {
 // New is one end of the stream over conn, whose hello was welcomed. Run runs
 // it.
 func New(conn net.Conn, o Options) *Stream {
+	if o.Context == nil {
+		o.Context = context.Background()
+	}
 	return &Stream{o: o, conn: conn, over: make(chan struct{}), ledger: ls.NewLedger(o.Own), open: map[uint32]*exchange{},
-		wake: make(chan struct{}, 1), turn: make(chan struct{})}
+		spare: ls.Spare, wake: make(chan struct{}, 1), turn: make(chan struct{})}
 }
 
 // Over closes once the stream is over.
@@ -150,6 +191,11 @@ func (s *Stream) Close() { s.end(ErrClosed) }
 func (s *Stream) end(why error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.ends(why)
+}
+
+// ends is end; s.mu is held.
+func (s *Stream) ends(why error) {
 	if s.why != nil {
 		return
 	}
@@ -158,11 +204,11 @@ func (s *Stream) end(why error) {
 	_ = s.conn.Close()
 	for _, it := range s.open {
 		it.lost = !it.whole
-		close(it.gone)
+		it.over()
 		signal(it.news)
 	}
 	clear(s.open)
-	s.queue = nil
+	s.queue, s.waiting = nil, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -172,7 +218,11 @@ func (s *Stream) end(why error) {
 func (s *Stream) read() error {
 	r := bufio.NewReaderSize(s.conn, 64<<10)
 	for {
+		_ = s.conn.SetReadDeadline(time.Now().Add(heardWithin))
 		f, err := ReadFrame(r)
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return errSilent
+		}
 		if err != nil {
 			return err
 		}
@@ -198,14 +248,11 @@ func (s *Stream) take(f ls.Frame) error {
 	if err != nil {
 		return err
 	}
-	if n := len(f.Data); n > 0 {
-		s.taken += uint64(n)
-		if s.taken >= connectionCreditAfter {
-			s.say(0, &ls.Control{Credit: &s.taken})
-			s.taken = 0
-		}
-	}
 	switch says := f.Says; {
+	case says == nil && (took.Late || it == nil || it.left):
+		// Nobody is left to read it.
+		s.took(nil, len(f.Data))
+		return nil
 	case says != nil && says.Open != nil:
 		s.asked(f.Exchange, *says.Open, took.Whole)
 		return nil
@@ -219,12 +266,14 @@ func (s *Stream) take(f ls.Frame) error {
 	case took.Late || it == nil:
 		return nil
 	case says == nil:
-		it.came = append(it.came, f.Data)
+		it.came.Write(f.Data)
 	case says.Credit != nil:
 		signal(it.more)
 		return nil
 	case says.Answer != nil:
 		it.answer = says.Answer
+		// Whoever still sends the question may stop.
+		signal(it.more)
 	case says.Cancel:
 		it.lost = true
 	}
@@ -235,13 +284,60 @@ func (s *Stream) take(f ls.Frame) error {
 }
 
 // settled forgets it where the ledger says that it is over; s.mu is held.
+// Nobody reads what is left of a question that nobody waits for.
 func (s *Stream) settled(it *exchange) {
 	if s.ledger.IsOpen(it.number) || s.open[it.number] == nil {
 		return
 	}
 	delete(s.open, it.number)
-	close(it.gone)
+	it.over()
+	if !it.own {
+		s.lets(it)
+		s.waiting = slices.DeleteFunc(s.waiting, func(a *Asked) bool { return a.it == it })
+	}
+}
+
+// took gives back the credit of n bytes that were read, or never will be, once
+// it is worth a frame: of all exchanges, and of it, where more of it may come.
+// One that keeps on being read is lent more each time, while there is any to
+// spare. s.mu is held.
+func (s *Stream) took(it *exchange, n int) {
+	s.taken += uint64(n)
+	if it != nil && !it.whole && !it.lost && s.ledger.IsOpen(it.number) {
+		it.taken += uint64(n)
+		if it.taken >= it.window/2 {
+			more := min(it.window, ls.ExchangeCredit-it.window, s.spare)
+			it.window += more
+			s.spare -= more
+			credit := it.taken + more
+			it.taken = 0
+			s.say(it.number, &ls.Control{Credit: &credit})
+		}
+	}
+	if s.taken >= ls.ConnectionOwed {
+		credit := s.taken
+		s.taken = 0
+		s.say(0, &ls.Control{Credit: &credit})
+	}
+}
+
+// lets has nobody read any more of it: what it was lent is another's to have,
+// once for each exchange; s.mu is held.
+func (s *Stream) lets(it *exchange) {
+	if it.left {
+		return
+	}
+	it.left = true
+	unread := it.came.Len()
+	if unread > 0 {
+		// What was not read of it is missing to whoever reads on.
+		it.whole, it.lost = false, true
+	}
+	it.came = bytes.Buffer{}
+	s.spare += it.window - ls.ExchangeFirst
+	s.took(nil, unread)
 	if it.own {
+		s.asks--
 		if it.guest {
 			s.guests--
 		}
@@ -283,6 +379,11 @@ func (s *Stream) write() {
 					s.end(err)
 					return
 				}
+				if q.says {
+					s.mu.Lock()
+					s.said -= len(q.bytes)
+					s.mu.Unlock()
+				}
 				if q.written != nil {
 					close(q.written)
 				}
@@ -292,7 +393,8 @@ func (s *Stream) write() {
 }
 
 // put writes f down and queues it, and refuses one this end may not send;
-// s.mu is held. written, when not nil, closes once it is written.
+// s.mu is held. written, when not nil, closes once it is written. The stream is
+// over where more waits to be said than ever may.
 func (s *Stream) put(f ls.Frame, written chan struct{}) error {
 	if s.why != nil {
 		return ErrLost
@@ -304,7 +406,13 @@ func (s *Stream) put(f ls.Frame, written chan struct{}) error {
 	if err := s.ledger.Sends(f); err != nil {
 		return err
 	}
-	s.queue = append(s.queue, queued{bytes, written})
+	if f.Says != nil {
+		if s.said += len(bytes); s.said > maxSaid {
+			s.ends(errBehind)
+			return ErrLost
+		}
+	}
+	s.queue = append(s.queue, queued{bytes, f.Says != nil, written})
 	signal(s.wake)
 	return nil
 }
@@ -380,16 +488,16 @@ func (b *Body) Read(p []byte) (int, error) {
 	for {
 		b.s.mu.Lock()
 		it := b.it
-		if len(it.came) > 0 {
-			n := copy(p, it.came[0])
-			if it.came[0] = it.came[0][n:]; len(it.came[0]) == 0 {
-				it.came = it.came[1:]
-			}
-			b.s.gave(it, uint64(n))
+		if it.came.Len() > 0 {
+			n, _ := it.came.Read(p)
+			b.s.took(it, n)
 			b.s.mu.Unlock()
 			return n, nil
 		}
 		whole, lost := it.whole, it.lost
+		if it.own && (whole || lost) {
+			b.s.lets(it)
+		}
 		b.s.mu.Unlock()
 		switch {
 		case whole:
@@ -405,17 +513,6 @@ func (b *Body) Read(p []byte) (int, error) {
 	}
 }
 
-// gave gives back n of it's credit, which was read, once it is worth a
-// frame; s.mu is held.
-func (s *Stream) gave(it *exchange, n uint64) {
-	it.taken += n
-	if it.taken < creditAfter || it.whole || !s.ledger.IsOpen(it.number) {
-		return
-	}
-	s.say(it.number, &ls.Control{Credit: &it.taken})
-	it.taken = 0
-}
-
 // ---------------------------------------------------------------------------
 // Asking
 // ---------------------------------------------------------------------------
@@ -426,17 +523,26 @@ type Reply struct {
 	// Bytes is how long the answer is, nil for one that goes on until its
 	// end.
 	Bytes *uint64
-	// Body is the answer, which is read, or Close says that it is not.
+	// Body is the answer, which is read whole, or Close says that it is not:
+	// until then its exchange is one of those there may be.
 	Body *Body
 }
 
 // Close says that nobody waits for what is left of the answer.
-func (r *Reply) Close() { r.Body.s.cancel(r.Body.it) }
+func (r *Reply) Close() { r.Body.s.leaves(r.Body.it) }
+
+// leaves is whoever is at it letting go of it.
+func (s *Stream) leaves(it *exchange) {
+	s.cancel(it)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lets(it)
+}
 
 // Ask asks op of the other end, header being whose call it is, or "", and
 // answers its answer as it begins; the answer's body is read under ctx too.
-// It waits while as many exchanges are open as may be: those a run is held
-// by have the last of Locus's to themselves. An error is ErrUnsent where
+// It waits while somebody is at as many exchanges as may be open: those a run is
+// held by have the last of Locus's to themselves. An error is ErrUnsent where
 // nothing of it was sent, ErrLost where nobody can say what became of it,
 // and ctx's where that ended first, when the other end is told that nobody
 // waits.
@@ -447,23 +553,28 @@ func (s *Stream) Ask(ctx context.Context, op, header string, body []byte) (*Repl
 	}
 	answered := func() bool { return it.answer != nil }
 	if err := s.send(ctx, it, body, answered); err != nil && !errors.Is(err, ErrOver) {
-		s.cancel(it)
+		s.leaves(it)
 		return nil, err
 	}
 	for {
 		s.mu.Lock()
 		answer, lost := it.answer, it.lost
+		if answer != nil && it.whole && it.came.Len() == 0 {
+			// It has nothing to read.
+			s.lets(it)
+		}
 		s.mu.Unlock()
 		switch {
 		case answer != nil:
 			return &Reply{Status: int(answer.Status), Bytes: answer.Bytes, Body: &Body{s: s, it: it, ctx: ctx}}, nil
 		case lost:
+			s.leaves(it)
 			return nil, ErrLost
 		}
 		select {
 		case <-it.news:
 		case <-ctx.Done():
-			s.cancel(it)
+			s.leaves(it)
 			return nil, ctx.Err()
 		}
 	}
@@ -478,7 +589,7 @@ func (s *Stream) opens(ctx context.Context, op, header string, bytes int) (*exch
 			s.mu.Unlock()
 			return nil, ErrUnsent
 		}
-		if s.ledger.Count(s.o.Own) < ls.MaxExchanges && (!guest || s.guests < ls.MaxExchanges-ls.ReservedExchanges) {
+		if s.asks < ls.MaxExchanges && (!guest || s.guests < ls.MaxExchanges-ls.ReservedExchanges) {
 			break
 		}
 		turn := s.turn
@@ -500,6 +611,7 @@ func (s *Stream) opens(ctx context.Context, op, header string, bytes int) (*exch
 	err := s.put(ls.Frame{Exchange: number, Says: &ls.Control{Open: &ls.Open{Op: op, Bytes: uint64(bytes), Header: header}}}, nil)
 	if err == nil {
 		s.open[number] = it
+		s.asks++
 		if guest {
 			s.guests++
 		}
@@ -512,7 +624,7 @@ func (s *Stream) opens(ctx context.Context, op, header string, bytes int) (*exch
 }
 
 func (s *Stream) newExchange(number uint32) *exchange {
-	return &exchange{number: number, news: make(chan struct{}, 1), more: make(chan struct{}, 1), gone: make(chan struct{})}
+	return &exchange{number: number, window: ls.ExchangeFirst, news: make(chan struct{}, 1), more: make(chan struct{}, 1), gone: make(chan struct{})}
 }
 
 // cancel says, of an exchange that is open, that this end is done with it.
@@ -539,8 +651,9 @@ type Asked struct {
 	// Bytes is how long the question is.
 	Bytes uint64
 
-	s  *Stream
-	it *exchange
+	s   *Stream
+	it  *exchange
+	ctx context.Context
 }
 
 // asked takes an exchange the other end opened; s.mu is held.
@@ -549,11 +662,36 @@ func (s *Stream) asked(number uint32, open ls.Open, whole bool) {
 	it.whole = whole
 	s.open[number] = it
 	a := &Asked{Op: open.Op, Header: open.Header, Bytes: open.Bytes, s: s, it: it}
-	go func() {
-		defer s.cancel(it)
-		s.o.Serve(a)
-	}()
+	a.ctx, it.stop = context.WithCancel(s.o.Context)
+	if s.served == ls.MaxExchanges {
+		s.waiting = append(s.waiting, a)
+		return
+	}
+	s.served++
+	go s.serve(a)
 }
+
+// serve has a answered, and then what waits longest for somebody to be free.
+func (s *Stream) serve(a *Asked) {
+	defer func() {
+		s.leaves(a.it)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if len(s.waiting) == 0 {
+			s.served--
+			return
+		}
+		next := s.waiting[0]
+		s.waiting = s.waiting[1:]
+		go s.serve(next)
+	}()
+	s.o.Serve(a)
+}
+
+// Context is what the work for the question lasts no longer than: it ends as
+// Gone closes, and with the stream's own (Options.Context). An answer is
+// written under another, since its last byte ends the exchange.
+func (a *Asked) Context() context.Context { return a.ctx }
 
 // Gone closes once whoever asked waits for no answer, or was answered.
 func (a *Asked) Gone() <-chan struct{} { return a.it.gone }

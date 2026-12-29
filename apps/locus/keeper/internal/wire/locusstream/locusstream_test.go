@@ -46,7 +46,7 @@ func TestTheStreamsFiguresAreTheVectors(t *testing.T) {
 	}
 	bounds := map[string]uint64{
 		"head_bytes": HeadBytes, "max_control_bytes": MaxControlBytes, "max_data_bytes": MaxDataBytes,
-		"exchange_credit": ExchangeCredit, "connection_credit": ConnectionCredit,
+		"exchange_first": ExchangeFirst, "exchange_credit": ExchangeCredit, "connection_credit": ConnectionCredit,
 		"max_exchanges": MaxExchanges, "reserved_exchanges": ReservedExchanges, "max_welcomed": MaxWelcomed,
 	}
 	if !reflect.DeepEqual(v.Bounds, bounds) {

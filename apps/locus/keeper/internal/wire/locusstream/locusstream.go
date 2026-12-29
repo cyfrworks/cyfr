@@ -19,6 +19,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"math"
 	"regexp"
 	"strconv"
 
@@ -50,11 +51,21 @@ const (
 	// kind spans.
 	MaxControlBytes = 64 * 1024
 	MaxDataBytes    = 32 * 1024
-	// ExchangeCredit and ConnectionCredit are how many bytes either end may
-	// send in one exchange, and in all of them, before the other has taken
-	// any.
+	// ExchangeFirst is how many bytes either end may send in one exchange
+	// before the other has taken any, ExchangeCredit the most it ever may,
+	// and ConnectionCredit the most in all of them. Credit is given back as
+	// what came is taken, so that no end holds more than the last that nobody
+	// took.
+	ExchangeFirst    = 2 * 1024
 	ExchangeCredit   = 256 * 1024
 	ConnectionCredit = 4 * 1024 * 1024
+	// ConnectionOwed is how much of the connection's credit an end keeps back
+	// before it gives it all back at once, in a frame.
+	ConnectionOwed = ConnectionCredit / 8
+	// Spare is what an end may lend exchanges beyond their first: what of the
+	// connection's is left once each that may be open, of either end's, has
+	// its own.
+	Spare = ConnectionCredit - ConnectionOwed - 2*MaxExchanges*ExchangeFirst
 	// MaxExchanges is how many exchanges of one end's may be open at once,
 	// and ReservedExchanges how many of Locus's are for Reserved alone.
 	MaxExchanges      = 512
@@ -465,9 +476,12 @@ func decode(payload []byte) (Control, error) {
 				r.bad = r.bad || c.Open.Header == ""
 			}
 		case "answer":
-			status := r.whole("status")
-			r.bad = r.bad || status > 1<<16-1
-			c.Answer = &Answer{Status: uint16(status)}
+			c.Answer = &Answer{}
+			if status := r.whole("status"); status > math.MaxUint16 {
+				r.bad = true
+			} else {
+				c.Answer.Status = uint16(status)
+			}
 			if _, has := members["bytes"]; has {
 				n := r.whole("bytes")
 				c.Answer.Bytes = &n
