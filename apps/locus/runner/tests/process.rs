@@ -2122,7 +2122,6 @@ fn every_environment_the_vectors_refuse_ends_the_binary_before_it_reads_or_write
     let invalid = v["environment"]["invalid"].as_array().expect("invalid");
     assert!(!invalid.is_empty());
     let names = [
-        control::SERVICE_KEY,
         control::RUNNER_ID,
         control::SERVICE_ID,
         control::BOOT_ID,
@@ -2136,7 +2135,6 @@ fn every_environment_the_vectors_refuse_ends_the_binary_before_it_reads_or_write
             .find(|name| *name == case["name"])
             .unwrap_or_else(|| panic!("{why}: no variable {}", case["name"]));
         let refusal = match case["reason"].as_str() {
-            Some("refused") => EnvironmentRefusal::Refused(name),
             Some("missing") => EnvironmentRefusal::Missing(name),
             Some("malformed") => EnvironmentRefusal::Malformed(name),
             other => panic!("{why}: no reason {other:?}"),

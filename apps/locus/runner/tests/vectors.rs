@@ -655,12 +655,7 @@ fn runner_json(read: &Environment) -> Value {
 fn control_every_environment_reads_as_its_runner_or_is_refused_naming_its_variable() {
     let v = fixture("runner_control.json");
     let env = &v["environment"];
-    let names = [
-        control::SERVICE_KEY,
-        control::RUNNER_ID,
-        control::SERVICE_ID,
-        control::BOOT_ID,
-    ];
+    let names = [control::RUNNER_ID, control::SERVICE_ID, control::BOOT_ID];
 
     // What the service writes starts the runner it names.
     let written = &env["written"];
@@ -684,7 +679,7 @@ fn control_every_environment_reads_as_its_runner_or_is_refused_naming_its_variab
 
     let invalid = cases(&env["invalid"], "invalid");
     assert!(
-        invalid.len() >= 22,
+        invalid.len() >= 19,
         "{} invalid environments",
         invalid.len()
     );
@@ -696,7 +691,6 @@ fn control_every_environment_reads_as_its_runner_or_is_refused_naming_its_variab
             "{why}: {name}"
         );
         let refused = match Environment::read(environment(&case["environment"])) {
-            Err(EnvironmentRefusal::Refused(variable)) => ("refused", variable),
             Err(EnvironmentRefusal::Missing(variable)) => ("missing", variable),
             Err(EnvironmentRefusal::Malformed(variable)) => ("malformed", variable),
             Ok(read) => panic!("{why}: read as {read:?}"),
