@@ -865,19 +865,26 @@ async fn a_commit_that_the_disk_changed_is_not_taken_for_sent() {
     takes_no_log(&storage);
     let before = storage.asked().len();
     adds(&opening.store, 1).await.unwrap();
-    // The first is on its way, and the second is read once that is there.
+    // While storage drops puts for the first commit, the shipper keeps it
+    // pending and reads no more.
     eventually("the first", || {
         let asked = storage.asked();
-        asked[before..].iter().any(|it| it.key.starts_with("log/"))
+        asked[before..]
+            .iter()
+            .any(|it| it.op == "put" && it.key.starts_with("log/"))
     });
     adds(&opening.store, 2).await.unwrap();
-    let mut journal = std::fs::File::options();
-    let journal = journal.read(true).write(true);
-    let journal = journal.open(folder.join("home.db-wal")).unwrap();
-    let last = journal.metadata().unwrap().len() - 100;
-    let mut byte = [0];
-    std::os::unix::fs::FileExt::read_exact_at(&journal, &mut byte, last).unwrap();
-    std::os::unix::fs::FileExt::write_all_at(&journal, &[byte[0] ^ 1], last).unwrap();
+    // A checkpoint can leave stale frames past the last commit. Change a
+    // byte in the second note's page so that frame's checksum no longer fits.
+    let path = folder.join("home.db-wal");
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    let journal = std::fs::read(&path).unwrap();
+    let note = b"note 2";
+    let at = journal
+        .windows(note.len())
+        .rposition(|it| it == note)
+        .expect("the WAL holds the second note");
+    std::os::unix::fs::FileExt::write_all_at(&file, b"3", (at + note.len() - 1) as u64).unwrap();
     storage.fails(|_| Fault::None);
     let read = || opening.store.read(|_| Ok::<_, StoreError>(()));
     let began = Instant::now();
