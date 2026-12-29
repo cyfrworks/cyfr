@@ -268,7 +268,7 @@ async fn a_program_that_is_spoken_with_no_more_is_over() {
         _ = &mut hangs => unreachable!("nothing answers it"),
         () = told.until(|told| !told.calls().is_empty()) => {}
     }
-    for speaks in home.speaking.lock().unwrap().drain(..) {
+    for (speaks, _) in home.speaking.lock().unwrap().drain(..) {
         speaks.cancel();
     }
     let soon = std::time::Duration::from_secs(5);

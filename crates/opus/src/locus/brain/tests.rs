@@ -11,7 +11,9 @@ use prima::testkit::{Vectors, cases, integer, text, vectors};
 use proptest::prelude::*;
 use serde_json::{Map, Value, json};
 
-use super::command::{Block, Command, MAX_TOOLS_BYTES, Media, Post, Tool, post_uuid, tools_bytes};
+use super::command::{
+    Block, Command, MAX_TOOLS_BYTES, Media, Post, Query, Tool, post_uuid, tools_bytes,
+};
 use super::event::{Account, Ending, Event, FailureKind, Native, Offer, Phase, Standing, Stop};
 use super::question::{FieldType, Format, Offered, OutcomeKind, QuestionKind, ToolKind};
 use super::reason::reason;
@@ -52,6 +54,12 @@ fn every_section_is_read() {
         "max_detail_bytes",
         "max_question_bytes",
         "max_options",
+        "max_path_bytes",
+        "max_headers",
+        "max_headers_bytes",
+        "max_data_bytes",
+        "max_request_bytes",
+        "max_requests",
         "reason_cut",
         "version_wait_ms",
         "update_wait_ms",
@@ -68,6 +76,9 @@ fn every_section_is_read() {
         "sign_in_word",
         "error_types",
         "refusals",
+        "providers",
+        "methods",
+        "unsents",
         "blocks",
         "media_types",
         "kinds",
@@ -107,10 +118,20 @@ fn the_bounds_are_the_vectors() {
     assert_eq!(text(wire.section("sign_in_word")), SIGN_IN_WORD);
     let id = Id::new("u").unwrap();
     let within = |command: Command| command.answered_within_ms();
-    assert_eq!(within(Command::Status(id.clone())), Some(STATUS_WAIT_MS));
+    let query = || Query {
+        id: id.clone(),
+        keys: None,
+    };
+    assert_eq!(within(Command::Status(query())), Some(STATUS_WAIT_MS));
     let update = 2 * VERSION_WAIT_MS + UPDATE_WAIT_MS;
     assert_eq!(within(Command::Update(id.clone())), Some(update));
-    assert_eq!(within(Command::Models(id)), None);
+    assert_eq!(within(Command::Models(query())), None);
+    assert_eq!(bytes("max_path_bytes"), relay::MAX_PATH_BYTES);
+    assert_eq!(bytes("max_headers"), relay::MAX_HEADERS);
+    assert_eq!(bytes("max_headers_bytes"), relay::MAX_HEADERS_BYTES);
+    assert_eq!(bytes("max_data_bytes"), relay::MAX_DATA_BYTES);
+    assert_eq!(bound("max_request_bytes"), relay::MAX_REQUEST_BYTES);
+    assert_eq!(bytes("max_requests"), relay::MAX_REQUESTS);
 }
 
 /// Each word of a vocabulary is the vectors', in their order, and no other
@@ -141,6 +162,9 @@ fn the_vocabularies_are_the_vectors() {
         "programs": super::event::ProgramWord,
         "changes": super::event::Change,
         "refusals": super::event::Why,
+        "providers": relay::Provider,
+        "methods": relay::Verb,
+        "unsents": relay::Unsent,
     }
     let media = wire.section("media_types").as_object().unwrap();
     let mut listed = Vec::new();
@@ -302,6 +326,58 @@ fn of_type(wire: &Vectors, of: &str) -> (Vec<Value>, Vec<Value>) {
                 json!("Docs"),
             ],
         ),
+        "keys" => (
+            vec![json!([]), json!(["anthropic"]), json!(["xai", "openai"])],
+            vec![
+                json!(["xai", "xai"]),
+                json!(["other"]),
+                json!("xai"),
+                json!({}),
+            ],
+        ),
+        "provider" => (words("providers"), vec![json!("other"), json!(["xai"])]),
+        "method" => (words("methods"), vec![json!("get"), json!("PUT")]),
+        "unsent" => (words("unsents"), vec![json!("late")]),
+        "path" => {
+            let of = |bytes: usize| json!(format!("/{}", long(bytes - 1)));
+            let good = vec![json!("/"), json!("/a?b=c%20"), of(relay::MAX_PATH_BYTES)];
+            let bad = ["", "a", "//\\", "/a b", "/a#b", "/é", "/a\nb"];
+            let past = vec![of(relay::MAX_PATH_BYTES + 1), json!(1)];
+            (good, [bad.map(|it| json!(it)).to_vec(), past].concat())
+        }
+        "status" => (
+            vec![json!(200), json!(599)],
+            vec![json!(199), json!(600), json!("200")],
+        ),
+        "data" => {
+            let of = |bytes: usize| json!(prima::b64::encode(&vec![7; bytes]));
+            let bad = vec![json!(""), json!("AA="), json!("A\nA="), json!(1)];
+            let past = vec![of(relay::MAX_DATA_BYTES + 1)];
+            (vec![of(1), of(relay::MAX_DATA_BYTES)], [bad, past].concat())
+        }
+        "headers" => {
+            let of = |name: &str, value: &str| json!({ "name": name, "value": value });
+            let most = relay::MAX_HEADERS_BYTES - 1;
+            let good = vec![
+                json!([]),
+                json!(vec![of("a", "b"); relay::MAX_HEADERS]),
+                json!([of("a", &long(most))]),
+                json!([of("a_b-1", "\t ~")]),
+            ];
+            let bad = vec![
+                json!(vec![of("a", "b"); relay::MAX_HEADERS + 1]),
+                json!([of("a", &long(most + 1))]),
+                json!([of("", "b")]),
+                json!([of("A", "b")]),
+                json!([of("a:", "b")]),
+                json!([of(&long(129), "b")]),
+                json!([of("a", "é")]),
+                json!([of("a", "b\r")]),
+                json!([["a", "b"]]),
+                json!([{ "name": "a" }]),
+            ];
+            (good, bad)
+        }
         "options" | "form" | "about" => (vec![], vec![json!(null), json!(1), json!([]), json!({})]),
         _ => panic!("no value of the type {of}"),
     };
@@ -547,6 +623,7 @@ fn tools_take_the_bytes_the_vectors_say_and_no_start_names_more_than_fit() {
             system: None,
             pending: None,
             tools: Some(tools),
+            keys: None,
         });
         assert_eq!(
             start.line().is_ok(),

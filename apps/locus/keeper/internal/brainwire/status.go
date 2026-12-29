@@ -114,6 +114,27 @@ func (c *Conn) startStatus(id string) error {
 	return nil
 }
 
+// account is how the program would ask its provider: with the key it was given,
+// else as it says itself. One that would use its own sign-in before the key
+// has that.
+func (c *Conn) account(version string, stop <-chan struct{}) (Account, error) {
+	if keys := c.Keys(); len(keys) > 0 {
+		signedIn, err := c.outranked(version, stop)
+		if err != nil || signedIn {
+			return Account{Standing: SignedIn}, err
+		}
+		account := Account{Standing: KeySet}
+		for _, k := range keys {
+			account.Connections = append(account.Connections, k.Provider)
+		}
+		return account, nil
+	}
+	if c.program.Account == nil {
+		return Account{Standing: Unknown}, nil
+	}
+	return c.program.Account(&Probe{c, version, c.home, stop})
+}
+
 func (c *Conn) status(id string, cancel <-chan struct{}) *Event {
 	stop, done := within(orDefault(c.StatusWait, StatusWait), cancel)
 	defer done()
@@ -122,12 +143,7 @@ func (c *Conn) status(id string, cancel <-chan struct{}) *Event {
 	if program != Available {
 		return e
 	}
-	probe := &Probe{c, version, c.home, stop}
-	account := Account{Standing: Unknown}
-	var err error
-	if c.program.Account != nil {
-		account, err = c.program.Account(probe)
-	}
+	account, err := c.account(version, stop)
 	if err != nil {
 		// No `account` member says it did not answer.
 		fmt.Fprintf(c.ErrOut, "%s: the account: %v\n", c.name, err)

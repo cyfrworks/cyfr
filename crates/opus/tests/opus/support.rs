@@ -593,8 +593,13 @@ pub async fn raised(sanctum: &Arc<Sanctum>, who: &Caller, card: CardId) -> syste
 
 /// `who`, who is Alice, signs `card`.
 pub async fn signs(sanctum: &Arc<Sanctum>, who: &Caller, card: CardId) {
+    signs_as(sanctum, (who, &alice()), card).await;
+}
+
+/// `who`, whose account is this one, signs `card`.
+pub async fn signs_as(sanctum: &Arc<Sanctum>, (who, account): (&Caller, &Account), card: CardId) {
     let shown = raised(sanctum, who, card).await;
-    let signed = alice().passkey_signs(shown.signing.as_deref().unwrap());
+    let signed = account.passkey_signs(shown.signing.as_deref().unwrap());
     let args = json!({
         "card": card, "revision": shown.revision, "verdict": "sign", "signed": signed,
     });

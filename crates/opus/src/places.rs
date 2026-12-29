@@ -160,13 +160,37 @@ impl Room {
     }
 }
 
+/// What each person has a share of, for as long as they use any of it.
+pub(crate) struct Shares<T>(Mutex<HashMap<PersonId, Weak<T>>>);
+
+impl<T> Default for Shares<T> {
+    fn default() -> Self {
+        Self(Mutex::default())
+    }
+}
+
+impl<T> Shares<T> {
+    /// The share of `whose`: the one they use, or a `new` one. Those of
+    /// everyone who uses none are forgotten.
+    pub(crate) fn of(&self, whose: PersonId, new: impl FnOnce() -> T) -> Arc<T> {
+        let mut people = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(share) = people.get(&whose).and_then(Weak::upgrade) {
+            return share;
+        }
+        people.retain(|_, share| share.strong_count() > 0);
+        let share = Arc::new(new());
+        people.insert(whose, Arc::downgrade(&share));
+        share
+    }
+}
+
 /// The places there are.
 pub(crate) struct Places {
     home: Room,
     /// How many of each kind one person has,
     one: [usize; Use::ALL.len()],
     /// and those of each who has or waits for one.
-    people: Mutex<HashMap<PersonId, Weak<Room>>>,
+    people: Shares<Room>,
 }
 
 impl Default for Places {
@@ -189,20 +213,8 @@ impl Places {
         Self {
             home: Room::new(Use::ALL.map(|of| most(of).1)),
             one: Use::ALL.map(|of| most(of).0),
-            people: Mutex::default(),
+            people: Shares::default(),
         }
-    }
-
-    /// The places of `whose`. Those of everyone who has none are forgotten.
-    fn of(&self, whose: PersonId) -> Arc<Room> {
-        let mut people = self.people.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(room) = people.get(&whose).and_then(Weak::upgrade) {
-            return room;
-        }
-        people.retain(|_, room| room.strong_count() > 0);
-        let room = Arc::new(Room::new(self.one));
-        people.insert(whose, Arc::downgrade(&room));
-        room
     }
 
     /// A place of `whose`, waited for no longer than `within`: one of their
@@ -217,7 +229,7 @@ impl Places {
         within: Duration,
         rested: &dyn Rested,
     ) -> Result<Held, Refusal> {
-        let room = self.of(whose);
+        let room = self.people.of(whose, || Room::new(self.one));
         let both = async {
             let own = room.place(of, &[Some(whose)], rested).await?;
             let home = self.home.place(of, &[Some(whose), None], rested).await?;
@@ -472,7 +484,7 @@ mod tests {
         drop((mine, items));
         drop(places.take(person(2), Use::Ask, LONG, &Nobody).await);
         drop(places.take(person(3), Use::Ask, LONG, &Nobody).await);
-        assert_eq!(places.people.lock().unwrap().len(), 1);
+        assert_eq!(places.people.0.lock().unwrap().len(), 1);
     }
 
     /// What rests with a place, the first of it the longest. Each gives its

@@ -10,11 +10,11 @@ use std::marker::PhantomData;
 use arca::{Head, OutboxRecord, RecordKind, ReserveState, StoreError, Tx, WriteTx};
 use prima::chat::{Credential, Platform};
 use prima::confirm::{Detail, Preview, Record, Reference};
-use prima::dest::{Method, Target};
+use prima::dest::{Destination, Method, Target};
 use prima::digest::Digest;
 use prima::identity::grammar::{Address, Home};
 use prima::identity::sign_in::{LIFETIME_MS, Purpose, Request, fragment};
-use prima::json::{self, Value};
+use prima::json::{self, Members, Value};
 use prima::op::{Fresh, Reduces, Resource, TurnApproval};
 use prima::teller::{CredentialKind, SessionOwner};
 use prima::{
@@ -28,8 +28,8 @@ use crate::Core;
 use crate::authority::{self, LineName, StandingKind};
 use crate::cards::{
     Allowed, Also, Arguments, Attachable, Checked, Confirmed, Defined, Definition, Disclosure,
-    EntryField, Fact, Line, LineKind, Program, StorageAction, ToolServer, Withdrawal, preview,
-    unshowable,
+    EntryField, Fact, Line, LineKind, Program, ProgramKey, StorageAction, ToolServer, Withdrawal,
+    preview, unshowable,
 };
 use crate::channels;
 use crate::custody::Reader;
@@ -2255,11 +2255,11 @@ fn own_entry(
     Ok(row.filter(|row| row.athanor == athanor && may(row)))
 }
 
-/// The line a tool server's credential is attached under: at its address, and
-/// at no other.
-fn server_line(server: &ToolServer) -> String {
-    let where_to = Digest::of(server.url.as_bytes());
-    credential_line(&server.entry.to_string(), &where_to)
+/// The line the credential `entry` of a definition is attached under: at the
+/// address `url` it was signed for with, and at no other.
+fn attached_line(entry: EntryId, url: &str) -> String {
+    let where_to = Digest::of(url.as_bytes());
+    credential_line(&entry.to_string(), &where_to)
 }
 
 /// Whether the credential of `entry` may be attached to a request with
@@ -2267,6 +2267,24 @@ fn server_line(server: &ToolServer) -> String {
 fn attaches(entry: &EntryRow, url: &str, method: Method) -> bool {
     let target = grants::target(url, method);
     attached(entry) && target.is_some_and(|target| entry.destination.covers(&target))
+}
+
+/// Whether the credential of `entry` may be attached to anything that is
+/// posted where `url` is. Which paths there it may go to is asked of each
+/// request.
+fn reaches(entry: &EntryRow, url: &str) -> bool {
+    let target = grants::target(url, Method::Post);
+    let anywhere = Destination {
+        paths: Vec::new(),
+        ..entry.destination.clone()
+    };
+    attached(entry) && target.is_some_and(|target| anywhere.covers(&target))
+}
+
+/// Whether `url` is the base address `base`, or below it.
+fn is_below(url: &str, base: &str) -> bool {
+    let past = url.strip_prefix(base.strip_suffix('/').unwrap_or(base));
+    past.is_some_and(|past| past.is_empty() || past.starts_with(['/', '?']))
 }
 
 /// Every text `value` holds, at any depth.
@@ -2314,18 +2332,13 @@ fn shown_together(signed: &Confirmed<'_>, decl: &OpDecl, url: &str, entry: &str)
     by_argument.values().any(both)
 }
 
-/// Whether `signed` shows `entry` and `field` as one thing: an item that
-/// holds the credential's id holds the field's name beside it. One that
-/// holds the id and nothing else names no field, which is all there is to
-/// say of a credential that has one value, and not enough of a `bundle`.
-fn shown_as_one(signed: &Confirmed<'_>, entry: &EntryRow, field: &str) -> bool {
-    let id = entry.id.to_string();
-    let mut waiting: Vec<Value> = Vec::new();
-    for detail in signed.details.values() {
-        if let Detail::List(items) = detail {
-            waiting.extend(items.iter().map(|it| item_shown(it)));
-        }
-    }
+/// Whether any item of the list `signed` shows as `argument`, or one within
+/// it, `is_it`. What is shown under another argument was signed for as that.
+fn shows_an_item(signed: &Confirmed<'_>, argument: &str, is_it: impl Fn(&Members) -> bool) -> bool {
+    let Some(Detail::List(items)) = signed.details.get(argument) else {
+        return false;
+    };
+    let mut waiting: Vec<Value> = items.iter().map(|it| item_shown(it)).collect();
     while let Some(value) = waiting.pop() {
         let Value::Object(members) = &value else {
             if let Value::List(items) = value {
@@ -2333,12 +2346,7 @@ fn shown_as_one(signed: &Confirmed<'_>, entry: &EntryRow, field: &str) -> bool {
             }
             continue;
         };
-        let own = |text: &str| {
-            let mut members = members.iter();
-            members.any(|(_, value)| matches!(value, Value::Text(held) if held == text))
-        };
-        let alone = members.iter().count() == 1 && entry.kind != CredentialKind::Bundle;
-        if own(&id) && (own(field) || alone) {
+        if is_it(members) {
             return true;
         }
         waiting.extend(members.iter().map(|(_, value)| value.clone()));
@@ -2346,11 +2354,40 @@ fn shown_as_one(signed: &Confirmed<'_>, entry: &EntryRow, field: &str) -> bool {
     false
 }
 
+/// Whether the member `name` of `members` is the text `text`.
+fn holds(members: &Members, name: &str, text: &str) -> bool {
+    matches!(members.get(name), Some(Value::Text(held)) if held == text)
+}
+
+/// Whether `signed` shows `entry` and `field` as one thing of the program's
+/// environment: an item whose `entry` is the credential's id has the field's
+/// name as its `field`. One that holds the id and nothing else names no field,
+/// which is all there is to say of a credential that has one value, and not
+/// enough of a `bundle`.
+fn shown_as_one(signed: &Confirmed<'_>, entry: &EntryRow, field: &str) -> bool {
+    let id = entry.id.to_string();
+    shows_an_item(signed, "environment", |members| {
+        let alone = members.iter().count() == 1 && entry.kind != CredentialKind::Bundle;
+        holds(members, "entry", &id) && (holds(members, "field", field) || alone)
+    })
+}
+
+/// Whether `signed` shows the provider's address of `key` and its credential
+/// as one of the program's keys. One that is shown with another address was
+/// not signed for as this one's.
+fn shown_at(signed: &Confirmed<'_>, key: &ProgramKey) -> bool {
+    let id = key.entry.to_string();
+    shows_an_item(signed, "keys", |members| {
+        holds(members, "entry", &id) && holds(members, "url", &key.url)
+    })
+}
+
 /// Gives what was signed for with `admission`'s call its credentials, in the
 /// place of any it had. The signature is that call's, under the row of such
 /// definitions and for a thing of the definition's kind. It shows that thing
 /// by its name, a server's credential with its address, and each credential
-/// of a program with the field that is shown of it.
+/// of a program with the field that is shown of it or the provider's address
+/// it is attached at.
 pub(crate) fn define(
     core: &Core,
     tx: &WriteTx<'_>,
@@ -2405,7 +2442,7 @@ pub(crate) fn define(
             let entry = own_entry(&rows, athanor, it.entry, may)?.ok_or(NO_CREDENTIAL)?;
             let host = grants::target(&it.url, Method::Post).map_or("", |target| target.host);
             given.push(Given {
-                line: server_line(it),
+                line: attached_line(it.entry, &it.url),
                 about: format!("Use {} at {host}", entry.name),
                 entry,
             });
@@ -2422,6 +2459,24 @@ pub(crate) fn define(
                 given.push(Given {
                     line: secret_line(entry.id, field),
                     about: format!("Show {field} of {}", entry.name),
+                    entry,
+                });
+            }
+            for key in &it.keys {
+                let may = |entry: &EntryRow| reaches(entry, &key.url);
+                let entry = own_entry(&rows, athanor, key.entry, may)?.ok_or(NO_CREDENTIAL)?;
+                if !shown_at(signed, key) {
+                    return Err(NOT_SIGNED);
+                }
+                let line = attached_line(key.entry, &key.url);
+                // Two providers behind one address share its one key.
+                if given.iter().any(|it: &Given| it.line == line) {
+                    continue;
+                }
+                let host = grants::target(&key.url, Method::Post).map_or("", |it| it.host);
+                given.push(Given {
+                    line,
+                    about: format!("Use {} at {host}", entry.name),
                     entry,
                 });
             }
@@ -2485,7 +2540,7 @@ pub(crate) fn tool_server(
     line: Digest,
 ) -> Result<Allowed, Refusal> {
     let caller = Defined::ToolServer(&server.name).caller(&server.definition);
-    let asked = (&caller, &*server_line(server));
+    let asked = (&caller, &*attached_line(server.entry, &server.url));
     let may = |entry: &EntryRow| attaches(entry, &server.url, method);
     let entry = given(core, rows, athanor, asked, server.entry, may)?;
     attaching(core, rows, line, &entry)
@@ -2511,13 +2566,49 @@ fn environment<'p>(
     each.collect()
 }
 
-/// What the environment of `program` holds, if all of it may be shown now.
+/// Leave for one request of `program`'s, with `key` attached.
+pub(crate) fn program_key(
+    core: &Core,
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    (program, key): (&Program, &ProgramKey),
+    (method, url): (Method, &str),
+    line: Digest,
+) -> Result<Allowed, Refusal> {
+    if !program.keys.contains(key) || !is_below(url, &key.url) {
+        return Err(NOT_CONFIRMED);
+    }
+    let may = |entry: &EntryRow| attaches(entry, url, method);
+    let entry = given_key(core, rows, athanor, program, key, may)?;
+    attaching(core, rows, line, &entry)
+}
+
+/// The credential of `key`, as `given` finds it for `program`.
+fn given_key(
+    core: &Core,
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    program: &Program,
+    key: &ProgramKey,
+    may: impl Fn(&EntryRow) -> bool,
+) -> Result<EntryRow, Refusal> {
+    let caller = Defined::Program(&program.server).caller(&program.definition);
+    let asked = (&caller, &*attached_line(key.entry, &key.url));
+    given(core, rows, athanor, asked, key.entry, may)
+}
+
+/// What the environment of `program` holds, if all of it may be shown now and
+/// each of its keys attached.
 pub(crate) fn program_may(
     core: &Core,
     rows: &Rows<'_, '_>,
     athanor: AthanorId,
     program: &Program,
 ) -> Result<Vec<VaultEntry>, Refusal> {
+    for key in &program.keys {
+        let may = |entry: &EntryRow| reaches(entry, &key.url);
+        given_key(core, rows, athanor, program, key, may)?;
+    }
     let each = environment(core, rows, athanor, program)?.into_iter();
     let known = each.map(|(_, entry, _)| known(entry).ok_or(NOT_CONFIRMED));
     known.collect()
@@ -2697,6 +2788,51 @@ mod tests {
         assert_eq!(own.named(), own.entry.id.to_string());
         assert_eq!(Some(shared.named()), shared.share.map(|it| it.to_string()));
         assert_ne!(own.named(), shared.named());
+    }
+
+    /// What a person is shown as one argument is signed for as that one, by
+    /// the member that says it, whatever else holds the same texts.
+    #[test]
+    fn a_credential_is_shown_only_as_what_it_was_signed_for_as() {
+        const URL: &str = "https://api.example.com";
+        let entry = offer("a", None, false, false).entry;
+        let key = ProgramKey {
+            entry: entry.id,
+            url: URL.to_owned(),
+        };
+        let id = entry.id.to_string();
+        let variable = |field: &str| {
+            let shown = format!(r#"{{"entry":"{id}","field":"{field}"}}"#);
+            format!(r#"{{"name":"V","is":{{"credential":{shown}}}}}"#)
+        };
+        let of_key = |provider: &str, url: &str| {
+            format!(r#"{{"provider":"{provider}","url":"{url}","entry":"{id}"}}"#)
+        };
+        // Whether it is shown at the address, and with the field so called.
+        let shows = |argument: &str, item: String, field: &str| {
+            let details = [(argument.to_owned(), Detail::List(vec![item]))];
+            let signed = Confirmed {
+                person: PersonId::mint(1, [1; 10]),
+                digest: Digest::of(b"signed"),
+                call: (OpName::declared("program.create"), Digest::of(b"args")),
+                resource: None,
+                details: details.into(),
+                used_in: std::marker::PhantomData,
+            };
+            (
+                shown_at(&signed, &key),
+                shown_as_one(&signed, &entry, field),
+            )
+        };
+        let environment = "environment";
+        assert_eq!(shows("keys", of_key("p", URL), "p"), (true, false));
+        assert_eq!(shows(environment, variable("f"), "f"), (false, true));
+        assert_eq!(shows(environment, variable(URL), URL), (false, true));
+        // Neither under the other's argument, nor by another of its members.
+        assert_eq!(shows(environment, of_key("p", URL), "p"), (false, false));
+        assert_eq!(shows("keys", variable(URL), URL), (false, false));
+        assert_eq!(shows("keys", of_key(URL, "p"), "p"), (false, false));
+        assert_eq!(shows("hosts", of_key("p", URL), "p"), (false, false));
     }
 
     #[test]

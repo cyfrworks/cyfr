@@ -9,6 +9,7 @@ export interface ProgramCreateArgs {
   environment?: Environment;
   folder: Folder;
   hosts?: Hosts;
+  keys?: Keys;
   program: Name;
   way: Way;
 }
@@ -37,6 +38,7 @@ export interface ProgramUpdateArgs {
   environment?: Environment;
   folder: Folder;
   hosts?: Hosts;
+  keys?: Keys;
   program: Name;
   seen: Revision;
 }
@@ -72,6 +74,14 @@ export type Folder = { scratch: Record<string, never> } | { kept: { megabytes: n
 
 export type Hosts = Array<string>;
 
+export interface Key {
+  entry: EntryId;
+  provider: Provider;
+  url: string;
+}
+
+export type Keys = Array<Key>;
+
 export interface Made {
   program: Name;
   revision: Revision;
@@ -92,11 +102,14 @@ export interface Program {
   environment: Array<string>;
   folder: Folder;
   hosts: Hosts;
+  keys: Array<Provider>;
   program: Name;
   revision: Revision;
   sessions: Array<Session>;
   way: Way;
 }
+
+export type Provider = "anthropic" | "openai" | "xai";
 
 export interface Resize {
   columns: Columns;
@@ -156,6 +169,7 @@ export const operations = {
         "environment": "Environment",
         "folder": "Folder",
         "hosts": "May reach",
+        "keys": "Provider keys",
         "program": "Called",
         "way": "Used as"
       },
@@ -198,6 +212,7 @@ export const operations = {
         "environment": "Environment",
         "folder": "Folder",
         "hosts": "May reach",
+        "keys": "Provider keys",
         "program": "Called",
         "seen": "Changed from"
       },

@@ -129,15 +129,20 @@ impl Record for Program {
 }
 
 impl Program {
-    /// It as its person signed for it, for one its environment holds a
-    /// credential of.
+    /// It as its person signed for it, for one that is given a credential: in
+    /// its environment, or on what it asks a provider.
     pub(crate) fn as_signed(&self) -> Result<Option<cards::Program>, StoreError> {
         let shown = self.definition.shown().map(|(entry, field)| {
             let field = field.to_owned();
             cards::EntryField { entry, field }
         });
         let environment: Vec<_> = shown.collect();
-        if environment.is_empty() {
+        let keys = self.definition.keys.iter().map(|key| cards::ProgramKey {
+            entry: key.entry,
+            url: key.url.clone(),
+        });
+        let keys: Vec<_> = keys.collect();
+        if environment.is_empty() && keys.is_empty() {
             return Ok(None);
         }
         let digest = self.definition.digest(self.way);
@@ -146,6 +151,7 @@ impl Program {
             server: self.server.clone(),
             definition: digest.map_err(|_| StoreError::Internal)?,
             environment,
+            keys,
         }))
     }
 }

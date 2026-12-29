@@ -471,6 +471,25 @@ pub struct Program {
     /// What of their vault its environment holds, in the order its sessions
     /// are given it.
     pub environment: Vec<EntryField>,
+    /// What of their vault is attached to what it asks its providers. It is
+    /// shown none of these.
+    pub keys: Vec<ProgramKey>,
+}
+
+/// A credential that is attached to a program's requests to one provider.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ProgramKey {
+    pub entry: EntryId,
+    /// The provider's base address, as its person was shown it. It is attached
+    /// to nothing that is not there or below it.
+    pub url: String,
+}
+
+/// Which one, and never where it goes.
+impl fmt::Debug for ProgramKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "a key of {}", self.entry)
+    }
 }
 
 /// One field of one credential.
@@ -864,13 +883,14 @@ impl Cards {
     /// Has what `call`'s person just signed for be given the credentials they
     /// were shown with it, in the commit that keeps it: a tool server the one
     /// that is attached to its requests, a program what its environment
-    /// holds. `signed` is that call's own signature, under the table's row
+    /// holds and what is attached to its requests to each provider. `signed` is that call's own signature, under the table's row
     /// `program_definition` and for a thing of the definition's kind: a
     /// server's defines no program. Nothing is given that it did not show
     /// as it showed it: the thing is the one its card is of, a server's
     /// credential is the one shown with its address as that is spelt, and
-    /// each credential of a program goes with the field shown beside it. A
-    /// credential that has one value needs no field named. Each credential
+    /// each credential of a program goes with the field, or the provider's
+    /// address, shown beside it. A credential that has one value needs no field
+    /// named. Each credential
     /// is the person's own, and one that may be used so.
     ///
     /// It takes the place of whatever the same server or program was given
@@ -937,8 +957,9 @@ impl Cards {
     /// What the environment of `program` of `owner`'s holds of their vault, if
     /// it may be shown all of it now: a credential for each of
     /// `Program::environment`, in its order. It is read as `program_session`
-    /// reads it, and is refused alike. Nothing is written down, and this is
-    /// leave to disclose nothing.
+    /// reads it, and is refused alike, and also where one of `Program::keys` may
+    /// not be attached now. Nothing is written down, and this is leave to
+    /// disclose nothing.
     pub fn program_may<'x>(
         &self,
         tx: &impl Tx<'x>,
@@ -964,6 +985,29 @@ impl Cards {
     ) -> Result<Vec<Allowed>, Refusal> {
         let judge = &self.core.judge;
         judge.program_session(&self.core, tx, own(owner)?, program, to)
+    }
+
+    /// Leave for one request with `method` to `url` of `program` of `owner`'s,
+    /// with its `key` attached, as `tool_server` gives it: `url` is the address
+    /// the key's person signed for, or one below it.
+    pub fn program_key<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        owner: &AthanorGrant<'x>,
+        (program, key): (&Program, &ProgramKey),
+        (method, url): (Method, &str),
+        line: Digest,
+    ) -> Result<Allowed, Refusal> {
+        let (rows, athanor) = (self.core.rows(tx), own(owner)?);
+        let judge = &self.core.judge;
+        judge.program_key(
+            &self.core,
+            &rows,
+            athanor,
+            (program, key),
+            (method, url),
+            line,
+        )
     }
 
     /// Takes back whatever a tool server or a program of `owner`'s was given,
@@ -1090,6 +1134,18 @@ pub(crate) trait Asking: Send + Sync {
         to: &SessionOwner,
     ) -> Result<Vec<Allowed>, Refusal>;
 
+    /// Leave for one request of a program's to a provider
+    /// (`Cards::program_key`).
+    fn program_key(
+        &self,
+        core: &Core,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        of: (&Program, &ProgramKey),
+        to: (Method, &str),
+        line: Digest,
+    ) -> Result<Allowed, Refusal>;
+
     /// Takes back what a tool server or a program was given
     /// (`Cards::undefine`).
     fn undefine(
@@ -1172,6 +1228,18 @@ impl Asking for Live {
         to: &SessionOwner,
     ) -> Result<Vec<Allowed>, Refusal> {
         deck::program_session(core, tx, athanor, program, to)
+    }
+
+    fn program_key(
+        &self,
+        core: &Core,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        of: (&Program, &ProgramKey),
+        to: (Method, &str),
+        line: Digest,
+    ) -> Result<Allowed, Refusal> {
+        deck::program_key(core, rows, athanor, of, to, line)
     }
 
     fn undefine(

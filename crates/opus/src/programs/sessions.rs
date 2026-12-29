@@ -361,6 +361,11 @@ impl Opus {
                 way: wants.way,
                 is_shown: program.definition.shown().next().is_some(),
                 loads_packs: program.definition.wire(program.way).packs,
+                // At its terminal it is its person's to sign in.
+                asks: match wants.way {
+                    Way::Brain => program.definition.keys.clone(),
+                    Way::Terminal | Way::Mcp | Way::Browser => Vec::new(),
+                },
                 folder: program.folder,
                 process_key: key,
                 argv: wants.argv,
@@ -594,7 +599,7 @@ impl Opus {
 /// The program of the session `id` of `rows`. It is refused to whoever holds
 /// the session at `by`, where they may do nothing with it now. None is any of
 /// its person's.
-fn stands(
+pub(super) fn stands(
     rows: &AthanorTx<'_, '_>,
     id: RunId,
     by: Option<Generation>,

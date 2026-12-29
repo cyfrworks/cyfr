@@ -252,6 +252,7 @@ impl Opus {
                 system: mind.start.instructions.clone(),
                 pending: resumes.then(|| pending.clone()),
                 tools: Some(mind.tools.clone()),
+                keys: words::providers(&mind.live.asks),
             });
             mind.writes(self, &command, enter).await?;
             loop {

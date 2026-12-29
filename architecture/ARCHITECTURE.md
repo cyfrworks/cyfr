@@ -338,7 +338,7 @@ Every run and turn accumulates `read_scopes`: the scope it started in and every 
 
 ### 5.6 Credentials
 
-Stored credentials are HPKE-sealed by Prism's trusted host—the browser kernel or the native host, byte for byte alike—directly to Teller's intake key, persisted by `cyfrd` as opaque ciphertext, and decrypted only inside `cyfr-teller` to attach to pinned requests matching the sealed destination. A secret explicitly disclosed to a run by user approval is sealed by Teller to a key that run's own runner drew and its Locus signed for: `cyfrd` carries it, and can neither open it nor put a key of its own in that place. Program provider keys attach through Teller's `send` so provider keys never enter a program's sandbox *(Not built yet)*. Exact guarantees and limits are specified in [SECURITY.md](SECURITY.md) §5.
+Stored credentials are HPKE-sealed by Prism's trusted host—the browser kernel or the native host, byte for byte alike—directly to Teller's intake key, persisted by `cyfrd` as opaque ciphertext, and decrypted only inside `cyfr-teller` to attach to pinned requests matching the sealed destination. A secret explicitly disclosed to a run by user approval is sealed by Teller to a key that run's own runner drew and its Locus signed for: `cyfrd` carries it, and can neither open it nor put a key of its own in that place. A key a coding program asks its provider with attaches through Teller's `send` too: the program's driver passes on what it asks, and the key never enters the program's sandbox ([opus.md](modules/opus.md) §4.10). Exact guarantees and limits are specified in [SECURITY.md](SECURITY.md) §5.
 
 ### 5.7 Untrusted code
 
@@ -489,7 +489,6 @@ These architectural seams exist for current needs and naturally accommodate plan
 
 | Capability | Enabling seam |
 |---|---|
-| Program provider keys through Teller *(Not built yet)* | Teller's `Send` job exposed via the program driver |
 | Homes in several Loci *(Not built yet)* | A home reads who its Loci are from one file, which names any number of them |
 | Homes that ask for a place on the group's KVM nodes, and go on there after a restart *(Not built yet)* | `cyfr-hostd` answers at `run/place.sock`, and every call to a Locus goes through `opus::locus`'s one client, which can choose its endpoint by athanor and kind of work |
 | Home transfer and standby hubs; automatic promotion *(Not built yet)* | Single SQLite file, single lease, single generation; WAL ships under an exclusive conditional claim |

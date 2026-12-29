@@ -19,6 +19,7 @@ pub(crate) mod command;
 pub(crate) mod event;
 pub(crate) mod question;
 pub(crate) mod reason;
+pub(crate) mod relay;
 pub(crate) mod session;
 #[cfg(test)]
 mod tests;
@@ -26,7 +27,7 @@ pub(crate) mod value;
 
 /// The wire's version. A driver names its own in its first line, and one of
 /// another version is never written to.
-pub(crate) const VERSION: u64 = 20;
+pub(crate) const VERSION: u64 = 21;
 /// The most bytes of one line, either way.
 pub(crate) const MAX_LINE_BYTES: usize = 1_048_576;
 pub(crate) const MAX_ID_BYTES: usize = 256;

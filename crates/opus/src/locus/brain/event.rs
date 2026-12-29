@@ -13,6 +13,7 @@ use prima::json::Members;
 
 use super::Unread;
 use super::question::{Question, ToolKind};
+use super::relay::Asked;
 use super::value::{Detail, Id, Plan, Version, message};
 use crate::locus::members::{Made, Record, Taken, records, unsaid, words};
 
@@ -54,6 +55,9 @@ pub(crate) enum Event {
     /// The program that waits began something by itself, which its driver
     /// holds unread for the next work or post.
     Woke,
+    /// Something of a request the program makes with a provider's key. It is
+    /// none of the program's words, and of no work.
+    Relay(Asked),
     /// The driver's last line: why it ends of itself. Nothing after it is
     /// acted on.
     Ending(Ending),
@@ -411,6 +415,9 @@ words! {
         Unfit = "unfit",
         /// The start's tools are past what the program takes whole.
         TooManyTools = "too_many_tools",
+        /// The program has a sign-in of its own, which it uses before the key
+        /// it was started with.
+        SignedIn = "signed_in",
         /// The driver and the home did not read each other.
         Broken = "broken",
     }
@@ -539,6 +546,7 @@ impl Event {
             Self::Updated { .. } => "updated",
             Self::Background(_) => "background",
             Self::Woke => "woke",
+            Self::Relay(asked) => asked.name(),
             Self::Ending(_) => "ending",
         }
     }
@@ -563,6 +571,10 @@ impl Event {
             "background" => members.one("on").map(Self::Background),
             "woke" => members.all(Self::Woke),
             "ending" => members.one("why").map(Self::Ending),
+            "request" | "body" | "more" | "dropped" => {
+                let asked = Asked::read(&name, members).ok_or(Unread::Unknown)?;
+                asked.map(Self::Relay)
+            }
             native => {
                 let (generation, work) = (members.take("gen"), members.take("work"));
                 let what = Native::read(native, members)?;
@@ -596,6 +608,10 @@ impl Event {
             Self::Forgot(forgot) => forgot.give(made),
             Self::Updated { id, did } => did.give(made.with("id", id)),
             Self::Background(on) => made.with("on", on),
+            Self::Relay(Asked::Request(request)) => request.give(made),
+            Self::Relay(Asked::Body(piece)) => piece.give(made),
+            Self::Relay(Asked::More(more)) => more.give(made),
+            Self::Relay(Asked::Dropped(id)) => made.with("id", id),
             Self::Ending(why) => made.with("why", why),
         };
         made.line()
