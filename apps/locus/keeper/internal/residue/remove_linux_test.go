@@ -6,6 +6,7 @@
 package residue_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/cyfr/locus/keeper/internal/home"
+	"github.com/cyfr/locus/keeper/internal/mounttest"
 	"github.com/cyfr/locus/keeper/internal/residue"
 )
 
@@ -110,5 +112,43 @@ func TestRemovePathGoesOnPastWhatItCannotRemove(t *testing.T) {
 	}
 	if len(files) != 2 || files[0] != "another's/kept" || files[1] != files[0] {
 		t.Errorf("after the removal the tree holds %q, want the two another uid keeps", files)
+	}
+}
+
+// What is mounted in a tree stays whole, a folder of the tree's own device
+// mounted there too, at the tree's own place as below it; what is beside it goes.
+func TestRemovePathLeavesWhatIsMounted(t *testing.T) {
+	if !mounttest.Own(t) {
+		return
+	}
+	for name, mount := range map[string]func(source, target string){
+		"another device":  func(_, target string) { mounttest.Another(t, target) },
+		"the same device": func(source, target string) { mounttest.Over(t, source, target) },
+	} {
+		for _, whole := range []bool{false, true} {
+			root := t.TempDir()
+			tree, source := filepath.Join(root, "tree"), filepath.Join(root, "source")
+			at, beside := filepath.Join(tree, "a", "inner"), filepath.Join(tree, "file")
+			if err := errors.Join(os.MkdirAll(at, 0o700), os.Mkdir(source, 0o700), os.WriteFile(beside, nil, 0o600)); err != nil {
+				t.Fatal(err)
+			}
+			if whole {
+				at = tree
+			}
+			mount(source, at)
+			sentinel := filepath.Join(at, "sentinel")
+			if err := os.WriteFile(sentinel, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := residue.RemovePath(tree, os.Getuid()); err == nil || !strings.Contains(err.Error(), "mounted") {
+				t.Errorf("%s, whole %t: %v", name, whole, err)
+			}
+			if _, err := os.Lstat(sentinel); err != nil {
+				t.Errorf("%s, whole %t: what is mounted was emptied: %v", name, whole, err)
+			}
+			if _, err := os.Lstat(beside); !whole && err == nil {
+				t.Errorf("%s: what is beside it stays", name)
+			}
+		}
 	}
 }

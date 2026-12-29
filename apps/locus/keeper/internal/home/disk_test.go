@@ -155,6 +155,21 @@ func TestARecordTheKeeperCannotTrustIsRefused(t *testing.T) {
 		"a never-kept disk of the directory form": func(k Kept, dir string) error {
 			return os.WriteFile(k.recordPath(Person("ath_1")), []byte(`{"athanor":"ath_1","form":"directory","uid":`+itoa(k.First)+`,"homes":[],"unkept":true}`), RecordMode)
 		},
+		"an incarnation that is none": func(k Kept, dir string) error {
+			return os.WriteFile(k.recordPath(Person("ath_1")), []byte(`{"athanor":"ath_1","form":"image","uid":`+itoa(k.First)+`,"homes":[],"incarnation":"x"}`), RecordMode)
+		},
+		"an incarnation of a disk of the directory form": func(k Kept, dir string) error {
+			return os.WriteFile(k.recordPath(Person("ath_1")), []byte(`{"athanor":"ath_1","form":"directory","uid":`+itoa(k.First)+`,"homes":[],"incarnation":"`+strings.Repeat("a", 32)+`"}`), RecordMode)
+		},
+		"a checkpoint of a disk with no incarnation": func(k Kept, dir string) error {
+			return os.WriteFile(k.recordPath(Person("ath_1")), []byte(`{"athanor":"ath_1","form":"image","uid":`+itoa(k.First)+`,"homes":[],"checkpoint":1}`), RecordMode)
+		},
+		"no checkpoint, resumable": func(k Kept, dir string) error {
+			return os.WriteFile(k.recordPath(Person("ath_1")), []byte(`{"athanor":"ath_1","form":"image","uid":`+itoa(k.First)+`,"homes":[],"incarnation":"`+strings.Repeat("a", 32)+`","resumable":true}`), RecordMode)
+		},
+		"a checkpoint resumable of a disk being removed": func(k Kept, dir string) error {
+			return os.WriteFile(k.recordPath(Person("ath_1")), []byte(`{"athanor":"ath_1","form":"image","uid":`+itoa(k.First)+`,"homes":[],"incarnation":"`+strings.Repeat("a", 32)+`","checkpoint":1,"resumable":true,"removing":true}`), RecordMode)
+		},
 		"a home on two disks": func(k Kept, dir string) error {
 			return k.WriteDisk(Disk{Athanor: "ath_2", Form: FormDirectory, UID: k.First + 1, Homes: []string{"vlt_a"}})
 		},
@@ -198,6 +213,24 @@ func TestARecordTheKeeperCannotTrustIsRefused(t *testing.T) {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+// A disk's incarnation, its last checkpoint's sequence and that it may be
+// resumed read back as written, through every change of its homes.
+func TestADisksCheckpointIsItsRecords(t *testing.T) {
+	k := recordsOfMine(t, 4)
+	if _, err := k.LoadDisks(); err != nil {
+		t.Fatal(err)
+	}
+	d := Disk{Athanor: "ath_1", Form: FormImage, UID: k.First, Homes: []string{}, Incarnation: strings.Repeat("0a", 16), Checkpoint: 7, Resumable: true}
+	d = d.With("vlt_a").With("vlt_b").Without("vlt_a")
+	if err := k.WriteDisk(d); err != nil {
+		t.Fatal(err)
+	}
+	got, err := k.ReadDisk("ath_1")
+	if err != nil || got.Incarnation != d.Incarnation || got.Checkpoint != 7 || !got.Resumable || !got.Holds("vlt_b") {
+		t.Fatalf("read back %+v, %v", got, err)
+	}
+}
 
 // A disk made for a scratch session's first spawn is marked as never kept,
 // its record says so as it reads back, and the first home it holds clears

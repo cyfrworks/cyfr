@@ -1005,8 +1005,11 @@ LIVE = """live() { s=$(sed 's/.*) //;s/ .*//' "$1/stat" 2>/dev/null); [ "$s" != 
 
 
 class Stack(imagesuite.Stack):
-    def __init__(self, project, image, canary_dir=None, guard_tools_dir=None, names=False, devices=False):
+    def __init__(self, project, image, canary_dir=None, guard_tools_dir=None, names=False, devices=False, checkpoints=None):
         super().__init__(project)
+        # The Docker volume the service is given for the VMs it saves
+        # (compose.checkpoints.yml), none for a service that saves none.
+        self.checkpoints = checkpoints
         # With names, the guard's resolver asks the suites' name listener
         # (compose.names.yml), which starts beside it.
         self.names = names
@@ -1047,6 +1050,7 @@ class Stack(imagesuite.Stack):
             "KEPT_HOMES": f"{KEPT_ROOT}:{KEPT_FIRST}-{KEPT_LAST}",
             "CYFR_LOCUS_KVM": "/dev/kvm" if self.devices else "",
             "CYFR_LOCUS_TUN": "/dev/net/tun" if self.devices else "",
+            **({"CHECKPOINT_VOLUME": self.checkpoints} if self.checkpoints else {}),
             **self.pool_settings,
             **extra,
         }
@@ -1055,6 +1059,8 @@ class Stack(imagesuite.Stack):
         files = [self.base_compose, os.path.join(HERE, "compose.backends.yml")]
         if self.names:
             files.append(os.path.join(HERE, "compose.names.yml"))
+        if self.checkpoints:
+            files.append(os.path.join(HERE, "compose.checkpoints.yml"))
         return run(
             "docker", "compose", "--project-name", self.project, "--project-directory", self.project_dir,
             *[arg for file in files for arg in ("-f", file)], *args,

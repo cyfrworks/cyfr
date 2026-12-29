@@ -134,6 +134,20 @@ which hold nothing of the container's /probe mount.
   renewed every 5 s all the while, which wakes nothing. A message then finds
   the balloon empty and the 4 GiB there before the program answers it, the
   program and what it holds the same, and the kernel has ended nothing.
+- A VM left alone, on a volume that is a real dm-crypt device made for the
+  run (checkpoints.py): once 180 s have passed, its lease renewed all the
+  while, it has no VMM, no process of its uid, no group and no route, the
+  pool is charged nothing for it, and what it is stands on the volume, its
+  memory's words among it and none of them in the file under the volume. Its
+  program's next message finds the same guest, the program holding what it
+  held, processes that stood still meanwhile, its files, its names and the
+  host's clock, and nothing left on the volume; how long both took is
+  printed. Where another person's start needs the room it sleeps for that at
+  once, no program of it ended; a session of its closed meanwhile ends without
+  waking it, and what that session had started never runs again. One byte changed in what was saved, nothing
+  is resumed: the session ends, and the next boots the disk, whole. On a
+  volume that is no dm-crypt device nothing is written, and the program ends
+  for the other's start as with none.
 - A removal: an administrator's removal of a person's disk kills their
   VM, which stood, before anything else, its group gone, then their image
   and record go; another person's session is the same session after it,
@@ -206,8 +220,9 @@ from harness import (  # noqa: E402
     CONNECT_PROBE, ENDPOINT_ADDRESS, GUARD, HERE, HOME_ROOT, KEPT_ROOT, NETWORK, POOL_FIRST, POOL_LAST, PORT, REFUSED,
     RELEASE, ROLE, SERVICE, VERSION, Stack, disk_of, eventually, expect, home_of, owner_of, require_docker,
 )
+import checkpoints  # noqa: E402
 import imagesuite  # noqa: E402
-from imagesuite import PROJECT_PREFIX, read_output, run  # noqa: E402
+from imagesuite import PROJECT_PREFIX, listing as answer_of, read_output, run  # noqa: E402
 import packs  # noqa: E402
 import shared  # noqa: E402
 
@@ -488,9 +503,9 @@ def vm_probe(name="probe", **program):
             "env": {"PROBE_SOURCE": PROBE_SOURCE}, "home": "kept", **program}
 
 
-def wall_stack(name, image):
+def wall_stack(name, image, checkpoints=None):
     """A stack of its own that gives the wall: given the two devices, as `cyfr` writes them where the machine has them."""
-    return Stack(f"locus-backends-vm-{name}", image, devices=True)
+    return Stack(f"locus-backends-vm-{name}", image, devices=True, checkpoints=checkpoints)
 
 
 def up_wall(stack, work=WORK):
@@ -1470,6 +1485,204 @@ def quiet_vm_gives_back(image):
         stack.down()
 
 
+# Where the service's volume for the VMs it saves is, and what the keeper says of them (internal/serve).
+CHECKPOINTS = "/var/lib/cyfr-checkpoints"
+SLEEPS_SAID = "a person's VM sleeps: "
+AWAKE_SAID = "a person's VM is awake in "
+LEFT_SAID = "removed: "
+# How long a VM is left alone before it sleeps (admission.SleepAfter), and how much longer it may take.
+SLEEP_AFTER_S = 180
+# A process that counts five times a second into a file, and one that holds a word in its memory alone.
+COUNTS = "(i=0; while :; do i=$((i+1)); echo $i > counts; sleep 0.2; done) > /dev/null 2>&1 & echo $!"
+
+
+def saved_files(stack):
+    """Every file on the service's volume for saved VMs, with its mode and owner, read by the observer."""
+    return answer_of(stack.observe(f"find {CHECKPOINTS} -type f -printf '%m %U %P\\n'"), "the checkpoint volume").splitlines()
+
+
+def sleeps_and_wakes(image):
+    """A VM left alone for 180 s is files on an encrypted volume and nothing else, and its programs' next message finds
+    them where they were."""
+    volume = checkpoints.Volume()
+    stack = wall_stack("sleep", image, checkpoints=volume.name)
+    a = owner_of("vm-sleep")
+    waits = json.dumps({"jsonrpc": "2.0", "method": "notifications/waits"})
+    try:
+        up_wall(stack, TIGHT_WORK)
+        c = synced(stack, [(a, [vm_probe()])])
+        a_boot = boot_id(c, a)
+        uid = disk_record(stack, a)["uid"]
+        routes = set(guard_routes(stack))
+        expect(hog(c, a, 64 * MIB, "k") == 64 * MIB, "a program holds 64 MiB")
+        word = f"canary{secrets.token_hex(16)}"
+        # Neither word is in a file: the one is typed in halves, so the script's own text holds neither.
+        half = len(word) // 2
+        counts_from = time.monotonic()
+        started = sh(c, a, f"echo kept > kept && {COUNTS}; w={word[:half]}''{word[half:]} setsid sleep 86400 > /dev/null 2>&1 & "
+                           "sleep 1; date +%s; od -An -N16 -tx1 /dev/urandom")
+        expect(started["status"] == 0, "the session starts two processes", started)
+        counter, _then, drawn = started["stdout"].splitlines()
+        session = c.mcp(a, "probe", key="k", home_id=row_of(a)).session
+
+        def rest():
+            expect(c.send(a, session, [waits], rests=True)[0] == 200, "the program waits")
+            return time.monotonic()
+
+        def asleep():
+            """Whether the VM sleeps, the person's lease renewed meanwhile as their CYFR renews it."""
+            c.running(a, lease_ms=60_000)
+            time.sleep(1)  # sleep-ok: a renewal each second is what the VM is to sleep through
+            return SLEEPS_SAID in stack.logs()
+
+        def answered(what):
+            """The program's next message answered, and everything of its VM where it was."""
+            began = time.monotonic()
+            expect(hog(c, a, 0, "k") == 64 * MIB, f"{what}, the program answers holding what it held")
+            took = time.monotonic() - began
+            expect(boot_id(c, a) == a_boot, f"{what}, its guest is the one that slept")
+            return took
+
+        since = rest()
+        stood = vmms(stack)
+        eventually(asleep, "the VM left alone to sleep", timeout_s=SLEEP_AFTER_S + 60)
+        sleeps_at = time.monotonic()
+        slept = sleeps_at - since
+        expect(slept >= SLEEP_AFTER_S, "a VM is left alone for 180 s before it sleeps", slept)
+        expect(list(stood.values()) == [uid] and vmms(stack) == {} and group_gone(stack, uid),
+               "asleep, it has no VMM and no group", [stood, vmms(stack)])
+        left = stack.observe(f"ps -o pid=,args= -u {uid}").stdout.strip()
+        expect(left == "", "asleep, no process of its uid runs", left)
+        asleep_routes = set(guard_routes(stack))
+        expect(asleep_routes < routes and len(asleep_routes) == len(routes) - 1, "asleep, the guard holds no route of its",
+               [sorted(routes), sorted(asleep_routes)])
+        report = pool_report(stack)
+        expect(report["used"] < 16 * MIB, "asleep, the pool is charged nothing for it", report["used"] // MIB)
+        record = disk_record(stack, a)
+        expect(record["checkpoint"] == 1 and record["resumable"] is True, "its disk's record names its checkpoint", record)
+        files = sorted(saved_files(stack))
+        expect(len(files) == 4 and all(f.startswith("600 ") for f in files)
+               and sum(f.split()[1] == str(uid) for f in files) == 2 and sum(f.split()[1] == "0" for f in files) == 2,
+               "the volume holds its memory and state, its uid's alone, and their manifest and its code, the keeper's", files)
+        sizes = stack.observe(f"du -sm --apparent-size {CHECKPOINTS}/machines; du -sm {CHECKPOINTS}/machines").stdout.split()
+        found = stack.observe(f"grep --count --binary-files=text --fixed-strings {word} {CHECKPOINTS}/machines/*/memory")
+        expect(int(found.stdout.strip() or 0) > 0, "what its program held in memory is in the saved memory", found.stdout)
+        expect(not volume.holds(word), "none of it is on the disk under the volume, where all is as dm-crypt wrote it")
+
+        wakes_at = time.monotonic()
+        expect(wakes_at - sleeps_at > 4, "it slept long enough for a count that went on to show", wakes_at - sleeps_at)
+        took = answered("woken")
+        logs = stack.logs()
+        expect(AWAKE_SAID in logs and "seeded anew" in logs, "the keeper says it woke, its generator seeded", logs[-2000:])
+        after = sh(c, a, f"kill -0 {counter} && cat counts; date +%s; od -An -N16 -tx1 /dev/urandom; cat kept; echo more >> kept && "
+                         f"sync kept && getent hosts {SERVICE}; sleep 1; cat counts")
+        lines = after["stdout"].splitlines()
+        expect(len(lines) == 6 and lines[3] == "kept" and SERVICE in lines[4], "its files, its disk and its names go on", after)
+        expect(abs(int(lines[1]) - time.time()) < 10, "its clock is the host's", [lines[1], time.time()])
+        expect(lines[2] != drawn, "its generator does not say what it said")
+        # Five a second at most, of the time it ran alone: none of the time it slept, but what the keeper took to say so.
+        ran = (sleeps_at - counts_from) + (time.monotonic() - wakes_at)
+        expect(5 * (slept - 10) * 0.8 < int(lines[0]) <= 5 * (ran + 1) and int(lines[0]) < int(lines[5]),
+               "its processes stood still while it slept and go on where they were", [lines, ran, wakes_at - sleeps_at])
+        expect(saved_files(stack) == [] and LEFT_SAID not in logs, "awake, the volume holds nothing of it", [saved_files(stack), logs[-2000:]])
+        expect(not disk_record(stack, a).get("resumable"), "its disk's record says the checkpoint is spent")
+        print(f"a VM left alone slept after {slept:.0f} s, its checkpoint {sizes[2]} MiB of {sizes[0]}, and answered its program's next "
+              f"message in {took * 1000:.0f} ms; the keeper: " + "; ".join(
+                  line.split(": ", 2)[-1] for line in logs.splitlines() if SLEEPS_SAID in line or AWAKE_SAID in line), flush=True)
+
+    finally:
+        stack.down()
+        volume.remove()
+
+
+def sleeps_for_anothers_room(image):
+    """Where another person's start needs the room, a VM whose program waits sleeps for it and wakes after; and a
+    checkpoint someone wrote to resumes nothing."""
+    volume = checkpoints.Volume()
+    stack = wall_stack("yield", image, checkpoints=volume.name)
+    a, b = owner_of("vm-yield-a"), owner_of("vm-yield-b")
+    waits = json.dumps({"jsonrpc": "2.0", "method": "notifications/waits"})
+    try:
+        up_wall(stack, TIGHT_WORK)
+        c = synced(stack, [(a, [vm_probe()]), (b, [vm_probe()])])
+        a_boot = boot_id(c, a)
+        uid = disk_record(stack, a)["uid"]
+        expect(hog(c, a, 64 * MIB, "k") == 64 * MIB, "a program holds 64 MiB")
+        expect(sh(c, a, "echo kept > kept")["status"] == 0, "the session writes a file")
+        session = c.mcp(a, "probe", key="k", home_id=row_of(a)).session
+
+        def rest(of=session):
+            expect(c.send(a, of, [waits], rests=True)[0] == 200, "the program waits")
+
+        # A second session, whose program started another that goes on by itself, writing the time, and has more to say
+        # than is read.
+        beats = ("setsid sh -c 'while :; do date +%s%N > beat && mv beat beats; sleep 0.02; done' > /dev/null 2>&1 & "
+                 "sleep 0.5; cat beats")
+        expect(sh(c, a, beats, "gone")["status"] == 0, "the second session's child writes")
+        rest(c.mcp(a, "probe", key="gone", home_id=row_of(a)).session)
+        asked = stack.logs().count(GIVE_WAY_SAID)
+        charged_at_reading(stack, uid, "the VM to be charged its reading")
+        rest()
+        b_boot = boot_id(c, b, "b")
+        expect(b_boot != a_boot and list(vmms(stack).values()) == [disk_record(stack, b)["uid"]] and not ended(c, a, session)
+               and stack.logs().count(GIVE_WAY_SAID) == asked,
+               "another person's start has the room of a VM put to sleep for it, whose session lives", vmms(stack))
+        slept_ns = time.time_ns()
+        closed(c, a, "gone")
+        expect(uid not in vmms(stack).values(), "a session closed while its VM sleeps ends, and wakes nothing", vmms(stack))
+        closed(c, b, "b")
+        began = time.monotonic()
+        expect(hog(c, a, 0, "k") == 64 * MIB and boot_id(c, a) == a_boot, "woken, it is where it was")
+        print(f"put to sleep for another's start, it answered its next messages in {(time.monotonic() - began) * 1000:.0f} ms",
+              flush=True)
+        beat = sh(c, a, "cat beats; sleep 1; cat beats")["stdout"].split()
+        expect(len(beat) == 2 and beat[0] == beat[1] and int(beat[0]) < slept_ns,
+               "nothing the closed session had started ran again", [beat, slept_ns])
+
+        # A checkpoint someone wrote to: the session ends, and the next boots the disk.
+        rest()
+        boot_id(c, b, "b2")
+        expect(vmms(stack) and uid not in vmms(stack).values(), "it sleeps again", vmms(stack))
+        spoiled = stack.observe(f"printf x | dd of=$(ls {CHECKPOINTS}/machines/*/vmstate) bs=1 seek=4096 conv=notrunc")
+        expect(spoiled.returncode == 0, "the checkpoint is written to", spoiled.stderr)
+        closed(c, b, "b2")
+        c.send(a, session, [json.dumps({"jsonrpc": "2.0", "id": 99, "method": "ping"})])
+        eventually(lambda: ended(c, a, session), "the session of a checkpoint that is not what was saved to end")
+        expect("its vmstate differs" in stack.logs(), "the keeper says why", stack.logs()[-2000:])
+        new_boot = boot_id(c, a, "k2")
+        expect(new_boot not in (a_boot, b_boot) and sh(c, a, "cat kept", "k2")["stdout"].splitlines() == ["kept"],
+               "the next session boots the disk, whole")
+        expect(saved_files(stack) == [] and LEFT_SAID not in stack.logs(), "nothing of the checkpoint stays",
+               [saved_files(stack), stack.logs()[-2000:]])
+    finally:
+        stack.down()
+        volume.remove()
+
+
+def unencrypted_saves_nothing(image):
+    """Given a volume the kernel does not encrypt, the keeper says so and writes nothing there: a VM left alone runs on."""
+    plain = f"{PROJECT_PREFIX}checkpoints-plain-{secrets.token_hex(4)}"
+    run("docker", "volume", "create", plain)
+    stack = wall_stack("plain", image, checkpoints=plain)
+    a, b = owner_of("vm-plain-a"), owner_of("vm-plain-b")
+    try:
+        up_wall(stack, TIGHT_WORK)
+        expect("not on a volume the kernel encrypts" in stack.logs(), "the keeper says why it saves none", stack.logs()[-2000:])
+        c = synced(stack, [(a, [vm_probe()]), (b, [vm_probe()])])
+        boot_id(c, a)
+        uid = disk_record(stack, a)["uid"]
+        charged_at_reading(stack, uid, "the VM to be charged its reading")
+        session = c.mcp(a, "probe", key="k", home_id=row_of(a)).session
+        waits = json.dumps({"jsonrpc": "2.0", "method": "notifications/waits"})
+        expect(c.send(a, session, [waits], rests=True)[0] == 200, "the program waits")
+        boot_id(c, b, "b")
+        eventually(lambda: ended(c, a, session), "the program to end for another's start")
+        expect(saved_files(stack) == [] and SLEEPS_SAID not in stack.logs(), "nothing was written", saved_files(stack))
+    finally:
+        stack.down()
+        run("docker", "volume", "rm", "--force", plain)
+
+
 # The pool of two_write_at_once, little more than two people's machines hold, and what each writes there: more than
 # the pool, and longer to a disk than a kernel's counts of what is unwritten stay old.
 WRITE_WORK = 1024 * MIB
@@ -2130,7 +2343,8 @@ def measurements(image):
 
 # A person's sessions in their VM, in order, the default run's but APART's; then the cases a run names alone.
 CASES = (disk_and_boot, boot_identity, routes_and_names, shared_in_vm, packs_in_vm, scratch_in_vm, ledger_one_vm, ledger_pressure,
-         cache_given_back, memory_follows_need, quiet_vm_gives_back, two_write_at_once, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start,
+         cache_given_back, memory_follows_need, quiet_vm_gives_back, sleeps_and_wakes, sleeps_for_anothers_room, unencrypted_saves_nothing,
+         two_write_at_once, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start,
          keeper_lost, keeper_stopped, measurements)
 NAMED = {case.__name__: case for case in (*CASES, replay)}
 # The cases of CASES the default run leaves out, which a step of their own runs by name: suites.yml's job

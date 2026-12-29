@@ -39,7 +39,9 @@ const maxUnmatched = 64
 // connection gets the Hello and then the keeper's channel; each attach
 // connection of the host's is joined to the spawn relay that presented the
 // same token. It returns when the control connection or the keeper's
-// channel ends, and the keeper starts the role again.
+// channel ends, and the keeper starts the role again; but while the first
+// process has it stand for the machine to be saved (streams.answer), a
+// connection's end is waited out, and the host's next one goes on for it.
 func relayMain() int {
 	// The keeper's channel is a socket: as a net.Conn its writing side ends
 	// apart (CloseWrite), which the keeper reads as its client's end, even
@@ -71,12 +73,13 @@ func relayMain() int {
 		logf("relay: %v", err)
 		return 1
 	}
-	control, hostAttach, err := takeListeners()
+	control, hostAttach, first, err := takeListeners()
 	if err != nil {
 		logf("relay: the vsock listeners: %v", err)
 		return 1
 	}
 	p := &pairs{waiting: map[string]*half{}}
+	go answerFirst(first, &p.joined)
 	go acceptAttach(attach, p)
 	go acceptHostAttach(hostAttach, p)
 
@@ -85,45 +88,97 @@ func relayMain() int {
 		logf("relay: the host's control connection: %v", err)
 		return 1
 	}
-	_ = unix.Close(control)
 	line, _ := jsonLine(hello)
 	if _, err := conn.Write(line); err != nil {
 		logf("relay: writing the hello: %v", err)
 		return 1
 	}
-	join(conn, keeper)
+	go controlAgain(control, line, &p.joined)
+	// The keeper's channel is a socket pair's end, a halfCloser.
+	p.joined.carry("", conn, keeper)
 	return 0
 }
 
+// standPoll is how often the relay looks whether it stands, and, while it does,
+// for the host's next control connection.
+const standPoll = 5 * time.Millisecond
+
+// controlAgain takes the host's next control connection in the place of the one
+// the relay has, greeted as that was, while its connections are to be made
+// again. At any other time it leaves what comes on the port: it is for the
+// relay the keeper starts next.
+func controlAgain(control int, hello []byte, joined *streams) {
+	for ; ; time.Sleep(standPoll) {
+		if !joined.stands() {
+			continue
+		}
+		ready := []unix.PollFd{{Fd: int32(control), Events: unix.POLLIN}}
+		if n, err := unix.Poll(ready, 0); err != nil || n == 0 {
+			continue
+		}
+		conn, err := acceptHost(control)
+		if err != nil {
+			logf("relay: the host's control port: %v", err)
+			return
+		}
+		if _, err := conn.Write(hello); err != nil || !joined.again("", conn) {
+			_ = conn.Close()
+		}
+	}
+}
+
+// answerFirst answers what the first process asks of the streams over conn,
+// until it ends.
+func answerFirst(conn net.Conn, joined *streams) {
+	defer conn.Close()
+	lines := vm.NewRestReader(conn)
+	for {
+		q, err := vm.ReadRestAsk(lines)
+		if err != nil {
+			return
+		}
+		line, _ := jsonLine(joined.answer(q))
+		if _, err := conn.Write(line); err != nil {
+			return
+		}
+	}
+}
+
 // takeListeners takes the control and attach ports' listeners from the
-// guest's first process.
-func takeListeners() (control, attach int, err error) {
+// guest's first process, and keeps the connection, over which it asks the
+// relay (answerFirst).
+func takeListeners() (control, attach int, first *net.UnixConn, err error) {
 	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: vm.GuestHandoffPath, Net: "unix"})
 	if err != nil {
-		return -1, -1, err
+		return -1, -1, nil, err
 	}
-	defer conn.Close()
+	defer func() {
+		if err != nil {
+			_ = conn.Close()
+		}
+	}()
 	_ = conn.SetReadDeadline(time.Now().Add(pairWait))
 	oob := make([]byte, unix.CmsgSpace(2*4))
 	_, oobn, _, _, err := conn.ReadMsgUnix(make([]byte, 1), oob)
 	if err != nil {
-		return -1, -1, err
+		return -1, -1, nil, err
 	}
 	msgs, err := unix.ParseSocketControlMessage(oob[:oobn])
 	if err != nil || len(msgs) != 1 {
-		return -1, -1, errors.New("the handoff carried no descriptors")
+		return -1, -1, nil, errors.New("the handoff carried no descriptors")
 	}
 	fds, err := unix.ParseUnixRights(&msgs[0])
 	if err != nil || len(fds) != 2 {
 		for _, fd := range fds {
 			_ = unix.Close(fd)
 		}
-		return -1, -1, errors.New("the handoff did not carry two listeners")
+		return -1, -1, nil, errors.New("the handoff did not carry two listeners")
 	}
 	for _, fd := range fds {
 		unix.CloseOnExec(fd)
 	}
-	return fds[0], fds[1], nil
+	_ = conn.SetReadDeadline(time.Time{})
+	return fds[0], fds[1], conn, nil
 }
 
 // listenVsock listens on port of this guest: the first process's alone.
@@ -206,40 +261,6 @@ func (c *vsockConn) Close() error {
 	return err
 }
 
-// halfCloser is a connection whose writing side ends apart from its reading.
-type halfCloser interface {
-	io.ReadWriteCloser
-	CloseWrite() error
-}
-
-// join carries bytes both ways between a and b until both directions end,
-// ending each writer when its reader does. The host's connection is ended
-// both ways then: the spawn's relay, or the keeper, that closed its own
-// takes no more input, and Firecracker keeps the host's side open when the
-// guest ends its writing alone.
-func join(a, b io.ReadWriteCloser) {
-	var wg sync.WaitGroup
-	carry := func(dst, src io.ReadWriteCloser) {
-		defer wg.Done()
-		_, _ = io.Copy(dst, src)
-		switch dst := dst.(type) {
-		case *vsockConn:
-			// Closed only once both copies are done with its descriptor.
-			_ = unix.Shutdown(dst.fd, unix.SHUT_RDWR)
-		case halfCloser:
-			_ = dst.CloseWrite()
-		default:
-			_ = dst.Close()
-		}
-	}
-	wg.Add(2)
-	go carry(a, b)
-	go carry(b, a)
-	wg.Wait()
-	_ = a.Close()
-	_ = b.Close()
-}
-
 // half is one side of an attach connection, waiting for the other.
 type half struct {
 	conn  io.ReadWriteCloser
@@ -254,6 +275,9 @@ type pairs struct {
 	mu        sync.Mutex
 	waiting   map[string]*half
 	unmatched int
+	// joined are the connections joined, the control connection's among
+	// them.
+	joined streams
 }
 
 // admit counts one more connection not yet matched, or refuses it when
@@ -278,8 +302,13 @@ func (p *pairs) leave() {
 // offer joins conn, an admitted connection, with the waiting half of token
 // from the other side, or waits pairWait for it. A second half from the
 // same side ends both: a token is one spawn's. Either way both leave the
-// count of the unmatched.
+// count of the unmatched. The host's of a stream that is to be made again is
+// that stream's.
 func (p *pairs) offer(token string, conn io.ReadWriteCloser, host bool) {
+	if host && p.joined.again(token, conn) {
+		p.leave()
+		return
+	}
 	p.mu.Lock()
 	other, ok := p.waiting[token]
 	if ok {
@@ -308,7 +337,11 @@ func (p *pairs) offer(token string, conn io.ReadWriteCloser, host bool) {
 		_ = conn.Close()
 		return
 	}
-	go join(other.conn, conn)
+	if host {
+		go p.joined.carry(token, conn, other.conn)
+	} else {
+		go p.joined.carry(token, other.conn, conn)
+	}
 }
 
 // token reads conn's first frame, its attach token, within pairWait.

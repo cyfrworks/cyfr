@@ -63,8 +63,9 @@ var wholeWait = 10 * time.Second
 // tended is a VM's memory as tendMemory last asked for it: its goroutine's
 // alone.
 type tended struct {
-	s *server
-	m *machine
+	s  *server
+	m  *machine
+	vm guestVM
 	// plugged and target are what is asked to be plugged and what the
 	// balloon is asked to hold, in MiB.
 	plugged, target int
@@ -125,7 +126,7 @@ func (t *tended) plug(ctx context.Context, mib int) error {
 	if mib == t.plugged {
 		return nil
 	}
-	if err := t.m.vm.Plug(ctx, mib); err != nil {
+	if err := t.vm.Plug(ctx, mib); err != nil {
 		return err
 	}
 	t.plugged = mib
@@ -184,8 +185,8 @@ func (t *tended) watch(plug int) (more int, _ state) {
 		return 0, unwell
 	}
 	// A VMM that does not answer says nothing new.
-	b, berr := m.vm.Balloon(context.Background())
-	plugged, perr := m.vm.Plugged(context.Background())
+	b, berr := t.vm.Balloon(context.Background())
+	plugged, perr := t.vm.Plugged(context.Background())
 	if berr != nil || perr != nil {
 		if at.Sub(t.saidAt) >= admission.StaleAfter {
 			return stir()
@@ -256,7 +257,7 @@ func (t *tended) take(plug, steps int) (again bool, err error) {
 		return !quiet, nil
 	}
 	t.target = target
-	if m.vm.Inflate(context.Background(), target) != nil {
+	if t.vm.Inflate(context.Background(), target) != nil {
 		// Asked or not, it is asked back: a VMM that does not take that
 		// either is no longer followed (giveBack).
 		s.mu.Lock()
@@ -319,7 +320,7 @@ func (t *tended) giveBack(plug int) (again bool, err error) {
 	case why != nil:
 		return true, nil
 	}
-	*t = tended{s: s, m: m, plugged: t.plugged, lookedAt: t.lookedAt}
+	*t = tended{s: s, m: m, vm: t.vm, plugged: t.plugged, lookedAt: t.lookedAt}
 	s.ledger.Restored(m.entry, now())
 	close(m.whole)
 	m.whole = nil
@@ -331,12 +332,12 @@ func (t *tended) giveBack(plug int) (again bool, err error) {
 func (t *tended) restore(ctx context.Context, plug int) error {
 	if t.target > 0 && !t.emptied {
 		if !t.asked {
-			if err := t.m.vm.Inflate(ctx, 0); err != nil {
+			if err := t.vm.Inflate(ctx, 0); err != nil {
 				return err
 			}
 			t.asked = true
 		}
-		b, err := t.m.vm.Balloon(ctx)
+		b, err := t.vm.Balloon(ctx)
 		switch {
 		case err != nil:
 			return err
@@ -348,20 +349,20 @@ func (t *tended) restore(ctx context.Context, plug int) error {
 	if err := t.plug(ctx, plug); err != nil {
 		return err
 	}
-	got, err := t.m.vm.Plugged(ctx)
+	got, err := t.vm.Plugged(ctx)
 	if err == nil && got < plug {
 		err = fmt.Errorf("%d MiB of %d are plugged", got, plug)
 	}
 	return err
 }
 
-// awaitWhole says that work comes to m, and answers once m has all its memory
-// for it, or false once it has ended. Whatever sends work into a VM calls it
-// first, and sends nothing on false.
+// awaitWhole says that work comes to m, and answers once m runs and has all its
+// memory for it, or false once it has ended, or sleeps on for want of room.
+// Whatever sends work into a VM calls it first, and sends nothing on false.
 func (s *server) awaitWhole(m *machine) bool {
 	s.mu.Lock()
-	s.ledger.Stir(m.entry, now())
-	whole, g := m.whole, m.vm
+	s.ledger.Comes(m.entry, now())
+	whole, refused := m.whole, m.refused
 	s.mu.Unlock()
 	if whole == nil {
 		return true
@@ -370,7 +371,9 @@ func (s *server) awaitWhole(m *machine) bool {
 	select {
 	case <-whole:
 		return true
-	case <-g.Done():
+	case <-refused:
+		return false
+	case <-m.gone:
 		return false
 	}
 }
