@@ -17,10 +17,10 @@ import (
 )
 
 // What a home runs here, whichever role runs it, lasts no longer than the home
-// is known here: the role that serves homes ends their streams and their runs
-// (runtime.Homes), and a builds or a programs role, which its home asks under a
-// key of its own and whose sessions' leases it renews itself, is held to it
-// here.
+// is known here. The role that serves homes sees to it itself: it closes a
+// home's stream before it ends its runs, so that nobody is told of them
+// (runtime.Homes). A builds or a programs role, which its home asks under a key
+// of its own and whose sessions' leases the home renews, is held to it here.
 
 // homesEvery is how often the file of each home that has work here is read
 // again: with the time its work takes to end, nothing of a home whose file is
@@ -132,8 +132,9 @@ func (s *server) watchHomes(stop <-chan struct{}) {
 }
 
 // endUnknown ends, with no grace, every spawn of a home that is known here no
-// more, or by another secret than when its place was made, and has no place of
-// its that waits for a spawn be named by one. Its person's VM ends once the
+// more, or by another secret than when its place was made, of each role but the
+// one that serves homes, and has no place of its that waits for a spawn be named
+// by one. Its person's VM ends once the
 // last session in it has. A spawn that is being made as this looks is met the
 // next time.
 func (s *server) endUnknown() {
@@ -143,7 +144,7 @@ func (s *server) endUnknown() {
 	homes := map[string][]*place{}
 	s.mu.Lock()
 	for _, r := range s.roles {
-		if r.client == nil {
+		if r.client == nil || r.spec.Homes {
 			continue
 		}
 		for _, p := range r.client.places {

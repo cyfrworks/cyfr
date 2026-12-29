@@ -361,10 +361,13 @@
 // seed of its TLS certificate's key. A `home_key` names a home by its own id,
 // `home_id`, and the `service` it is served by, and is answered `home_keyed`
 // with the key the two have, derived from the home's secret, which never
-// leaves the keeper; a home without a file is refused as CodeUnknownHome,
-// and one whose file does not read as CodeUnavailable. The file is read at
-// each request, so a home taken away is unknown from then on. Any other
-// role's are refused as CodeUnavailable.
+// leaves the keeper; a home without a file, or with one that is not as it
+// should be, is refused as CodeUnknownHome, and one whose file this machine
+// could not read as CodeUnavailable. The file is read at each request, so a home
+// taken away is unknown from then on. Any other role's are refused as
+// CodeUnavailable. A `place` and an `assign` of an athanor whose home is unknown
+// so are refused as CodeUnknownHome too, and so is a `spawn` naming a place of a
+// home that is known no more, whose spawns the keeper ends.
 //
 // The client's environment carries ChannelEnv, the name /proc/self/fd/3
 // links to for the channel socket (`socket:[inode]`), so a client whose
@@ -556,8 +559,8 @@ const (
 	// person's VM whose guest refused its place so is refused so once
 	// made, carrying the guest's Held, its spawn id beside its id.
 	CodeNoMemory = "no_memory"
-	// CodeUnknownHome refuses a home_key of a home that has no file, or no
-	// more.
+	// CodeUnknownHome refuses a home_key, a place, an assign and a spawn of a
+	// home that has no file, or no more.
 	CodeUnknownHome = "unknown_home"
 )
 

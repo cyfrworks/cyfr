@@ -260,11 +260,8 @@ func (h *Homes) take(raw net.Conn, from string) {
 	}
 	said := h.clock()
 	key, err := h.keyOf(ctx, hello.Home, askedWithin)
-	var unread *keeperclient.Refusal
 	switch {
-	case errors.Is(err, errUnknownHome), errors.As(err, &unread):
-		// One whose file does not read is known here no more than one that has
-		// none: the keeper's log says what is wrong with it.
+	case errors.Is(err, errUnknownHome):
 		refuse(locusstream.UnknownHome)
 		return
 	case err != nil:
@@ -457,8 +454,9 @@ func (h *Homes) listens(it *home, o *Opening) {
 }
 
 // knows ends o once its home has no file here, or one that says another key
-// or nothing that reads, and itself with o. A keeper that does not answer says
-// nothing of the home, and is asked again sooner; what it last said, as it was
+// or is not as it should be, and itself with o. A keeper that does not answer,
+// or could not read the file, says nothing of the home, and is asked again
+// sooner; what it last said, as it was
 // asked at said, is good for knownFor and no longer.
 func (h *Homes) knows(it *home, o *Opening, said time.Duration) {
 	wait := h.knownEvery
@@ -471,13 +469,10 @@ func (h *Homes) knows(it *home, o *Opening, said time.Duration) {
 		asked := h.clock()
 		key, err := h.keyOf(o.ctx, o.Home, max(min(askedWithin, knownFor-(asked-said)), h.knownAgain))
 		left := knownFor - (h.clock() - said)
-		var refused *keeperclient.Refusal
 		why := ""
 		switch {
 		case errors.Is(err, errUnknownHome):
-			why = "the home's file is gone"
-		case errors.As(err, &refused):
-			why = "the home's file does not read"
+			why = "the home's file is gone, or not as it should be"
 		case err == nil && !o.worker.Equal(key):
 			why = knownByAnother
 		case err == nil:
