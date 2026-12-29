@@ -93,8 +93,11 @@ func NewRest(conn net.Conn) *Rest { return &Rest{conn: conn, lines: NewRestReade
 // Close ends the connection, which changes nothing of what the guest does.
 func (r *Rest) Close() error { return r.conn.Close() }
 
+// ErrRefused is what the guest was asked and did not do, having said so.
+var ErrRefused = errors.New("vm: the guest refused")
+
 // Ask sends q and reads its answer by deadline: one that names another, or that
-// refuses, is an error.
+// refuses (ErrRefused), is an error.
 func (r *Rest) Ask(q RestAsk, deadline time.Time) (RestAnswer, error) {
 	_ = r.conn.SetDeadline(deadline)
 	line, err := json.Marshal(q)
@@ -113,7 +116,7 @@ func (r *Rest) Ask(q RestAsk, deadline time.Time) (RestAnswer, error) {
 		return RestAnswer{}, fmt.Errorf("the guest answered %s with what is no answer to it", q.Ask)
 	}
 	if a.Refused != "" {
-		return RestAnswer{}, fmt.Errorf("the guest did not %s: %q", q.Ask, a.Refused)
+		return RestAnswer{}, fmt.Errorf("%w to %s: %q", ErrRefused, q.Ask, a.Refused)
 	}
 	return a, nil
 }

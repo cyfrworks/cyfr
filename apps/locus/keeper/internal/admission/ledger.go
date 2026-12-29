@@ -804,11 +804,12 @@ const SleepAfter = 3 * time.Minute
 // of them asked to end.
 func (l *Ledger) Sleeps(m *Entry, may bool) { m.sleeps = may }
 
-// MaySleep says that the VM m is to be put to sleep at now: it may be, a
-// session waits in it, nothing came to it for SleepAfter, or it was asked to
-// give way and is still at rest.
+// MaySleep says that the VM m is to be put to sleep at now: it may be, it is
+// quiet, a session waits in it and none is ending, and nothing came to it for
+// SleepAfter or it was asked to give way.
 func (l *Ledger) MaySleep(m *Entry, now time.Time) bool {
-	if !m.sleeps || m.asleep || m.ending || m.wakes || !l.Rests(m) || l.sessionsIn(m) == 0 {
+	if !m.sleeps || m.asleep || l.Phase(m, now) != Quiet || l.sessionsIn(m) == 0 ||
+		slices.ContainsFunc(l.admitted, func(e *Entry) bool { return e.Machine == m && e.ending }) {
 		return false
 	}
 	since := m.assignedAt
@@ -837,6 +838,9 @@ func (l *Ledger) Slept(m *Entry, bytes uint64, now time.Time) Events {
 	return l.step(now, false)
 }
 
+// Wakes says that work came to the VM m, asleep, and it is to wake.
+func (l *Ledger) Wakes(m *Entry) bool { return m.asleep && m.wakes }
+
 // Wake asks at now for all the VM m, asleep, takes to run, behind every start
 // that waits already: it is among the admitted once it has it, or among the
 // refused, as a start is. One that has it, with a start of its own admitted
@@ -847,6 +851,7 @@ func (l *Ledger) Wake(m *Entry, now time.Time) Events {
 	}
 	m.placedAt = now
 	if m.refill == 0 && !l.everFits(m) {
+		m.wakes = false
 		return Events{Refused: []Refusal{{Entry: m, Held: l.held(m, l.inFloor(), now)}}}
 	}
 	l.waiting = append(l.waiting, m)
@@ -1054,6 +1059,9 @@ func (l *Ledger) step(now time.Time, second bool) Events {
 	waiting := l.waiting[:0]
 	for _, e := range l.waiting {
 		if now.Sub(e.placedAt) >= RoomWait {
+			if e.asleep {
+				e.wakes = false // it sleeps on
+			}
 			ev.Refused = append(ev.Refused, Refusal{Entry: e, Held: l.held(e, in, now)})
 			continue
 		}

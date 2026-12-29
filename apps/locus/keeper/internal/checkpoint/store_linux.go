@@ -61,7 +61,9 @@ func Open(root, keeper string, host Host) (*Store, error) {
 	}
 	// Read returns no error: it ends the process first.
 	_, _ = rand.Read(s.key[:])
-	for name, mode := range map[string]fs.FileMode{machinesDir: home.RootMode, manifestsDir: fs.ModeDir | 0o700} {
+	// The volume's own folder is passed through by every machine's uid, and
+	// named by none.
+	for name, mode := range map[string]fs.FileMode{".": fs.ModeDir | 0o711, machinesDir: home.RootMode, manifestsDir: fs.ModeDir | 0o700} {
 		dir := filepath.Join(root, name)
 		if err := os.Mkdir(dir, mode.Perm()); err != nil && !errors.Is(err, fs.ErrExist) {
 			return nil, err

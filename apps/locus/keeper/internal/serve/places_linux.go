@@ -214,7 +214,7 @@ func (s *server) admit(ev admission.Events) {
 	}
 	for _, e := range ev.Admitted {
 		if vm, ok := e.Ref.(machineRef); ok {
-			s.aloneAnswered(vm.m, true)
+			s.machineAnswered(vm.m, true)
 			continue
 		}
 		ref := e.Ref.(placeRef)
@@ -227,9 +227,12 @@ func (s *server) admit(ev admission.Events) {
 	}
 	for _, r := range ev.Refused {
 		if vm, ok := r.Entry.Ref.(machineRef); ok {
-			s.log.Warn("a person's VM for a folder's operation refused: no room in the pool for it (needs %s, %s free)",
-				describeBytes(r.Held.Need), describeBytes(r.Held.Free))
-			s.aloneAnswered(vm.m, false)
+			what := "a person's VM for a folder's operation is refused"
+			if vm.m.waking != nil {
+				what = "a person's VM sleeps on, and the work that came to it is refused"
+			}
+			s.log.Warn("%s: no room in the pool for it (needs %s, %s free)", what, describeBytes(r.Held.Need), describeBytes(r.Held.Free))
+			s.machineAnswered(vm.m, false)
 			continue
 		}
 		ref := r.Entry.Ref.(placeRef)
@@ -252,11 +255,16 @@ func (s *server) admit(ev admission.Events) {
 	}
 }
 
-// aloneAnswered tells a folder's operation waiting on m, placed alone
-// (holdMachine), whether it was admitted; s.mu is held.
-func (s *server) aloneAnswered(m *machine, admitted bool) {
+// machineAnswered tells what waits on m whether it was admitted: a folder's
+// operation, for one placed alone (holdMachine), or its own waking (sleep);
+// s.mu is held.
+func (s *server) machineAnswered(m *machine, admitted bool) {
 	if m.alone != nil {
 		m.alone <- admitted
+	}
+	if m.waking != nil {
+		m.waking <- admitted
+		m.waking = nil
 	}
 }
 
@@ -510,17 +518,17 @@ func (s *server) read() (wait func()) {
 	for sp := range s.unremoved {
 		due = append(due, sp)
 	}
-	var machines []*machine
+	machines := map[*machine]guestVM{}
 	for _, m := range s.vms {
 		if m.vm != nil && !m.ending {
-			machines = append(machines, m)
+			machines[m] = m.vm
 		}
 	}
 	s.mu.Unlock()
 	var reads sync.WaitGroup
 	// A person's VM is read by its VMM's group: the host's one charge for
 	// it, whose counter is its charge less its sessions' readings.
-	for _, m := range machines {
+	for m, g := range machines {
 		if !m.reading.CompareAndSwap(false, true) {
 			continue
 		}
@@ -529,7 +537,7 @@ func (s *server) read() (wait func()) {
 			defer reads.Done()
 			defer m.reading.Store(false)
 			at := clock()
-			got, err := m.vm.Used()
+			got, err := g.Used()
 			if err != nil {
 				return
 			}

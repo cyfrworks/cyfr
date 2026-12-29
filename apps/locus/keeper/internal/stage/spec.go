@@ -141,6 +141,18 @@ func validPacks(p string) bool {
 		filepath.Base(filepath.Dir(person)) == ".packs"
 }
 
+// keptOut are the root's entries a space is never given from its
+// container: each is made fresh, or left out. /var holds every home and
+// kept home, and a space's own is bound back alone.
+var keptOut = map[string]bool{"proc": true, "sys": true, "dev": true, "tmp": true, "run": true, "var": true,
+	"mnt": true, "root": true, "home": true, "media": true, "srv": true, "boot": true, "lost+found": true}
+
+// Covered says that what is at path is given no space with its container's
+// directories: only what its spec names of it is.
+func Covered(path string) bool {
+	return filepath.IsAbs(path) && keptOut[strings.SplitN(strings.TrimPrefix(filepath.Clean(path), "/"), "/", 2)[0]]
+}
+
 // Validate checks the spec independently of the keeper: a non-root uid
 // and gid, a user name, a home named for the uid under the home root, a
 // valid command, and limits within the ceilings.

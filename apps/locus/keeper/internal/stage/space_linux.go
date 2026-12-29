@@ -74,18 +74,6 @@ const (
 // with it.
 var passedSignals = []os.Signal{unix.SIGTERM, unix.SIGINT, unix.SIGHUP, unix.SIGQUIT, unix.SIGUSR1, unix.SIGUSR2}
 
-// keptOut are the root's entries a space is never given from its
-// container: each is made fresh, or left out. /var holds every home and
-// kept home, and a space's own is bound back alone.
-var keptOut = map[string]bool{"proc": true, "sys": true, "dev": true, "tmp": true, "run": true, "var": true,
-	"mnt": true, "root": true, "home": true, "media": true, "srv": true, "boot": true, "lost+found": true}
-
-// Covered says that what is at path is given no space with its container's
-// directories: only what its spec names of it is.
-func Covered(path string) bool {
-	return filepath.IsAbs(path) && keptOut[strings.SplitN(strings.TrimPrefix(filepath.Clean(path), "/"), "/", 2)[0]]
-}
-
 // devices are the nodes bound from the container's /dev into a space's.
 var devices = []string{"null", "zero", "full", "random", "urandom", "tty"}
 

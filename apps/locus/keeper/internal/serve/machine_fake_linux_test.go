@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/cyfr/locus/keeper/guard"
 	"github.com/cyfr/locus/keeper/internal/admission"
 	"github.com/cyfr/locus/keeper/internal/cgroup"
+	"github.com/cyfr/locus/keeper/internal/checkpoint"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/logx"
@@ -105,6 +107,213 @@ type fakeVM struct {
 	// before each ask of it.
 	looks     int
 	onInflate func(mib int)
+	// streams are the connections its guest carries, by their token, "" the
+	// control's; rests is its first process's rest under way, and on is what
+	// is done before an ask of the VMM or of the rest is answered: an error
+	// refuses it. The two of a resumed VM are the saved one's.
+	streams map[string]*carried
+	rests   *fakeRest
+	on      func(what string) error
+	// reaped says its VMM ended with its guest saved.
+	reaped bool
+}
+
+// carried is a guest's end of a connection, which counts what it carries.
+type carried struct {
+	net.Conn
+	in, out atomic.Uint64
+}
+
+func (c *carried) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	c.in.Add(uint64(n))
+	return n, err
+}
+
+func (c *carried) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b)
+	c.out.Add(uint64(n))
+	return n, err
+}
+
+// fakeRest is a guest's rest: what its first process was asked, in order, and
+// what it holds to of it.
+type fakeRest struct {
+	mu             sync.Mutex
+	id             string
+	stands, seeded bool
+	asks           []string
+	seeds          []vm.RestAsk
+	again          map[string]bool
+}
+
+// carry has the guest carry conn as the stream of token.
+func (f *fakeVM) carry(token string, conn net.Conn) *carried {
+	c := &carried{Conn: conn}
+	f.mu.Lock()
+	if f.streams == nil {
+		f.streams = map[string]*carried{}
+	}
+	f.streams[token] = c
+	f.mu.Unlock()
+	return c
+}
+
+// carriesNo has the guest carry c no more.
+func (f *fakeVM) carriesNo(token string, c *carried) {
+	f.mu.Lock()
+	if f.streams[token] == c {
+		delete(f.streams, token)
+	}
+	f.mu.Unlock()
+}
+
+func (f *fakeVM) does(what string) error {
+	f.mu.Lock()
+	f.did = append(f.did, what)
+	on := f.on
+	f.mu.Unlock()
+	if on != nil {
+		return on(what)
+	}
+	return nil
+}
+
+func (f *fakeVM) Pause(context.Context) error { return f.does("pause") }
+
+// Go has the guest go on, and what its host had connected to it ended where it
+// was written since.
+func (f *fakeVM) Go(context.Context) error { return f.does("go") }
+
+// Snapshot writes the guest's name into its folder's two files, as its uid, and
+// ends its connections, whose guest's half the guest keeps.
+func (f *fakeVM) Snapshot(context.Context) error {
+	err := f.does("snapshot")
+	f.cutOff()
+	for _, path := range []string{checkpoint.Memory(f.boot.Save), checkpoint.State(f.boot.Save)} {
+		if werr := os.WriteFile(path, []byte(f.bootID), 0o600); werr != nil {
+			return werr
+		}
+	}
+	f.g.mu.Lock()
+	if f.g.saved == nil {
+		f.g.saved = map[string]*fakeVM{}
+	}
+	f.g.saved[f.bootID] = f
+	f.g.mu.Unlock()
+	return err
+}
+
+// cutOff ends every connection of the host's to the guest.
+func (f *fakeVM) cutOff() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.streams {
+		_ = c.Conn.Close()
+	}
+	if f.memory != nil {
+		_ = f.memory.Close()
+	}
+}
+
+func (f *fakeVM) Reap() {
+	f.mu.Lock()
+	f.reaped = true
+	f.mu.Unlock()
+	f.end(vm.EndSaved, cgroup.NotKilled)
+}
+
+// Rest answers as the guest's first process does.
+func (f *fakeVM) Rest(time.Duration) (*vm.Rest, error) {
+	if err := f.does("rest"); err != nil {
+		return nil, err
+	}
+	host, guest := net.Pipe()
+	go func() {
+		defer guest.Close()
+		lines := vm.NewRestReader(guest)
+		for {
+			q, err := vm.ReadRestAsk(lines)
+			if err != nil {
+				return
+			}
+			line, _ := json.Marshal(f.restAnswer(q))
+			if _, err := guest.Write(append(line, '\n')); err != nil {
+				return
+			}
+		}
+	}()
+	return vm.NewRest(host), nil
+}
+
+func (f *fakeVM) restAnswer(q vm.RestAsk) vm.RestAnswer {
+	a := vm.RestAnswer{Ask: q.Ask, ID: q.ID}
+	said := q.Ask
+	if q.Again {
+		said += " again"
+	}
+	r := f.rests
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.asks = append(r.asks, said)
+	if err := f.does("rest " + said); err != nil {
+		a.Refused = err.Error()
+		return a
+	}
+	if q.Ask != vm.AskHold && q.ID != r.id {
+		a.Refused = "that is no rest of this machine"
+		return a
+	}
+	switch q.Ask {
+	case vm.AskHold:
+		r.id, r.stands, r.seeded = q.ID, false, false
+	case vm.AskStreams:
+		f.mu.Lock()
+		for token, c := range f.streams {
+			a.Streams = append(a.Streams, vm.Stream{Token: token, In: c.in.Load(), Out: c.out.Load()})
+		}
+		f.mu.Unlock()
+	case vm.AskStand:
+		r.stands = true
+		r.again = map[string]bool{}
+		f.mu.Lock()
+		for token := range f.streams {
+			r.again[token] = false
+		}
+		f.mu.Unlock()
+	case vm.AskSeed:
+		r.seeds, r.seeded = append(r.seeds, q), true
+		a.Drawn = bytes.Repeat([]byte{byte(len(r.seeds))}, vm.SeedBytes)
+		a.Proof = vm.SeedProof(q.Entropy, q.ID, a.Drawn)
+	case vm.AskGo:
+		if q.Again {
+			for token, made := range r.again {
+				if !made {
+					a.Refused = fmt.Sprintf("the connection of %q was not made again", token)
+					return a
+				}
+			}
+			if !r.stands || !r.seeded {
+				a.Refused = "a machine resumed is seeded before its programs go on"
+				return a
+			}
+		}
+		r.id, r.stands, r.seeded = "", false, false
+	}
+	return a
+}
+
+// madeAgain notes that the host made token's connection again while the guest
+// stood, and says whether it did.
+func (f *fakeVM) madeAgain(token string) bool {
+	r := f.rests
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.stands {
+		return false
+	}
+	r.again[token] = true
+	return true
 }
 
 // Inflate has the balloon hold what it is asked, from what the guest has
@@ -199,7 +408,7 @@ func (f *fakeVM) may(t *testing.T) int {
 	}
 }
 
-func (f *fakeVM) ConnectWithin(left time.Duration) (guestControl, error) {
+func (f *fakeVM) ConnectWithin(left time.Duration) (*vm.Control, error) {
 	select {
 	case <-f.done:
 		return nil, errors.New("the machine ended")
@@ -216,8 +425,15 @@ func (f *fakeVM) ConnectWithin(left time.Duration) (guestControl, error) {
 	f.controls = append(f.controls, guest)
 	bootID := f.bootID
 	f.mu.Unlock()
-	go f.g.serve(f, guest)
-	return &fakeControl{conn: host, lines: protocol.NewLineReader(host), boot: bootID}, nil
+	f.madeAgain("")
+	go func() {
+		hello, _ := json.Marshal(vm.Hello{V: vm.HelloVersion, Type: vm.HelloType, BootID: bootID})
+		if _, err := guest.Write(append(hello, '\n')); err != nil {
+			return
+		}
+		f.g.serve(f, f.carry("", guest))
+	}()
+	return vm.NewControl(host, time.Now().Add(left))
 }
 
 func (f *fakeVM) Dial(port uint32, within time.Duration) (net.Conn, error) {
@@ -248,7 +464,7 @@ func (f *fakeVM) Dial(port uint32, within time.Duration) (net.Conn, error) {
 		onDial()
 	}
 	host, guest := net.Pipe()
-	go f.g.attach(guest)
+	go f.g.attach(f, guest)
 	return host, nil
 }
 
@@ -263,6 +479,11 @@ func (f *fakeVM) end(how vm.Ended, cause cgroup.Cause) {
 		}
 		if f.memory != nil {
 			controls = append(controls, f.memory)
+		}
+		for token, c := range f.streams {
+			if token != "" {
+				controls = append(controls, c.Conn)
+			}
 		}
 		f.mu.Unlock()
 		for _, c := range controls {
@@ -357,35 +578,6 @@ func ceilingOf(k *vmKeeper) uint64 {
 	return uint64(k.s.machineCeiling(nil)) << 20
 }
 
-// fakeControl is the host's end of a control connection.
-type fakeControl struct {
-	conn  net.Conn
-	lines *protocol.LineReader
-	boot  string
-	mu    sync.Mutex
-}
-
-func (c *fakeControl) BootID() string { return c.boot }
-func (c *fakeControl) Send(v any) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	_ = c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	if _, err = c.conn.Write(append(b, '\n')); err != nil {
-		_ = c.conn.Close()
-	}
-	return err
-}
-func (c *fakeControl) Next(deadline time.Time) ([]byte, error) {
-	_ = c.conn.SetReadDeadline(deadline)
-	line, _, err := c.lines.Next()
-	return line, err
-}
-func (c *fakeControl) Close() error { return c.conn.Close() }
-
 // fakeGuest is every VM's guest keeper of one test.
 type fakeGuest struct {
 	t  *testing.T
@@ -417,6 +609,9 @@ type fakeGuest struct {
 	// input, where set, is given each read of what the role sends a session,
 	// whose streams then stay open.
 	input chan []byte
+	// saved are the guests written to a folder, by their boot's id, and boots
+	// what each VMM was started with, in order.
+	saved map[string]*fakeVM
 	// attached are the tokens the host presented on the attach port.
 	attached []string
 }
@@ -446,7 +641,21 @@ func (g *fakeGuest) boot(b vmBoot) (guestVM, error) {
 		return nil, refuse
 	}
 	f := &fakeVM{g: g, boot: b, pid: 9000 + n, bootID: fmt.Sprintf("%08d-4b5a-4978-8796-a5b4c3d2e1f0", n), done: make(chan struct{}),
-		holds: make(chan int, 64)}
+		holds: make(chan int, 64), rests: &fakeRest{}}
+	if b.Resume != "" {
+		// It is the guest its files are of, whatever the keeper meant.
+		raw, err := os.ReadFile(checkpoint.Memory(b.Resume))
+		if err != nil {
+			return nil, err
+		}
+		g.mu.Lock()
+		of := g.saved[string(raw)]
+		g.mu.Unlock()
+		if of == nil {
+			return nil, errors.New("the state does not load")
+		}
+		f.bootID, f.rests, f.plugged, f.balloon, f.on = of.bootID, of.rests, of.plugged, of.balloon, of.on
+	}
 	g.mu.Lock()
 	g.vms = append(g.vms, f)
 	g.routes = append(g.routes, network)
@@ -578,8 +787,9 @@ func (g *fakeGuest) own(req map[string]any) []any {
 
 // attach is the guest's half of one attach connection: the host's token,
 // then the session's output and both streams' ends.
-func (g *fakeGuest) attach(conn net.Conn) {
-	defer conn.Close()
+func (g *fakeGuest) attach(f *fakeVM, raw net.Conn) {
+	defer raw.Close()
+	conn := raw
 	buf := make([]byte, frame.MaxPayload)
 	stream, token, err := frame.Read(conn, buf)
 	if err != nil || stream != frame.StreamAttach {
@@ -589,6 +799,10 @@ func (g *fakeGuest) attach(conn net.Conn) {
 	g.attached = append(g.attached, string(token))
 	input := g.input
 	g.mu.Unlock()
+	c := f.carry(string(token), raw)
+	defer f.carriesNo(string(token), c)
+	conn = c
+	f.madeAgain(string(token))
 	for input != nil {
 		n, err := conn.Read(buf)
 		if err != nil {

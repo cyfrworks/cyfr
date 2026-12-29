@@ -122,9 +122,11 @@ func (s *server) endMachines() {
 	wg.Wait()
 }
 
-// giveWay ends an idle VM the admission asked room of.
+// giveWay ends an idle VM the admission asked room of, or has one that a
+// session waits in put to sleep (tendMemory).
 func (s *server) giveWay(m *machine) {
 	s.endMachine(m, "it held no session, and other work needs its room")
+	m.wake()
 }
 
 // endIdleMachines ends every VM at rest for machineIdleFor (endMachine

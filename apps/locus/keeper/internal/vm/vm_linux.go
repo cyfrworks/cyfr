@@ -565,10 +565,16 @@ func (m *Machine) HowEnded() Ended {
 
 // Kill ends the VMM, and with it the guest, at once, and waits for its
 // waiter to clear what it held.
-func (m *Machine) Kill() {
+func (m *Machine) Kill() { m.endVMM(EndKilled) }
+
+// Reap ends the VMM of a machine that was paused and saved, and waits as Kill
+// does: its guest is what was saved.
+func (m *Machine) Reap() { m.endVMM(EndSaved) }
+
+func (m *Machine) endVMM(how Ended) {
 	m.mu.Lock()
 	if !m.exited && m.how == "" {
-		m.how = EndKilled
+		m.how = how
 	}
 	m.mu.Unlock()
 	m.stage.Kill(false)
@@ -932,6 +938,9 @@ const (
 	// EndKilled is a VMM that was still running past its bound and was
 	// killed.
 	EndKilled Ended = "killed"
+	// EndSaved is a machine whose state was saved: its VMM is ended with its
+	// guest standing still, and nothing in the guest ends with it.
+	EndSaved Ended = "saved"
 )
 
 // End asks the guest's first process to end the machine: its keeper stops,
@@ -979,7 +988,7 @@ func (m *Machine) End(d time.Duration) Ended {
 // protocol's bound, read by a deadline the caller gives (Next).
 type Control struct {
 	Hello Hello
-	conn  net.Conn
+	conn  *Conn
 	lines *protocol.LineReader
 	// sendMu keeps each line whole when several senders share it.
 	sendMu sync.Mutex
@@ -1002,8 +1011,16 @@ func (m *Machine) ConnectWithin(left time.Duration) (*Control, error) {
 	if err != nil {
 		return nil, err
 	}
+	return NewControl(conn, time.Now().Add(left))
+}
+
+// NewControl is the control connection conn is, once its relay's Hello has
+// come by deadline.
+func NewControl(raw net.Conn, deadline time.Time) (*Control, error) {
+	conn := NewConn(raw)
+	conn.Within = sendWait
 	c := &Control{conn: conn, lines: protocol.NewLineReader(conn)}
-	line, err := c.Next(time.Now().Add(left))
+	line, err := c.Next(deadline)
 	if err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("vm: the guest's hello: %w", err)
@@ -1014,21 +1031,36 @@ func (m *Machine) ConnectWithin(left time.Duration) (*Control, error) {
 		return nil, err
 	}
 	c.Hello = h
+	conn.past(len(line) + 1)
 	return c, nil
 }
+
+// Conn is the connection the guest keeper's lines come and go over.
+func (c *Control) Conn() *Conn { return c.conn }
+
+// Again goes on over the connection of next, a control connection made since
+// the machine was saved, or answers false for one closed meanwhile.
+func (c *Control) Again(next *Control) bool { return c.conn.Again(next.conn.take()) }
 
 // Send writes one keeper protocol line, within sendWait: a guest that stops
 // reading holds no sender past it. One that fails may have left half a line,
 // after which nothing the guest reads is whole, so it ends the connection.
-func (c *Control) Send(v any) error {
+func (c *Control) Send(v any) error { return c.send(v, c.conn.Write) }
+
+// Offer is Send where the connection is not held, and ErrHeld where it is:
+// what is no work to a machine at rest.
+func (c *Control) Offer(v any) error {
+	return c.send(v, func(b []byte) (int, error) { return len(b), c.conn.Offer(b) })
+}
+
+func (c *Control) send(v any, write func([]byte) (int, error)) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
-	_ = c.conn.SetWriteDeadline(time.Now().Add(sendWait))
-	if _, err = c.conn.Write(append(b, '\n')); err != nil {
+	if _, err = write(append(b, '\n')); err != nil && !errors.Is(err, ErrHeld) {
 		_ = c.conn.Close()
 	}
 	return err
