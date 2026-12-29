@@ -621,7 +621,7 @@ func TestEveryPoolCaseIsAnsweredInTheBuildsWiresWords(t *testing.T) {
 			secrets = append(secrets, spellings(t, locuspool.HeldPoolKey(service, key))...)
 		}
 	}
-	if len(v.Wire.Services) != 3 || len(macs) == 0 {
+	if len(v.Wire.Services) != 2 || len(macs) == 0 {
 		t.Fatalf("%d services, %d MACs", len(v.Wire.Services), len(macs))
 	}
 	for _, secret := range append(secrets, "mac=") {

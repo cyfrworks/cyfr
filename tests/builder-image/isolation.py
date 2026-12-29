@@ -50,11 +50,11 @@
   keeper that starts one), is reached at its port on the island's own
   address from the island's network and from the island's own processes,
   and at no other port; a role that is not private is refused another
-  private address and CYFR's host API (the stand-in at its fixed address),
-  each counted on the guard's own rule; a private role passes the guard to
-  a private address outside the island and reaches the host API at its
-  port, but not another port of it, another island address, the metadata,
-  the control plane or the other role's space; a second role of a port a
+  private address and CYFR (the stand-in at its fixed address on each
+  network), each counted on the guard's own rule; a private role passes the
+  guard to a private address outside the island, but reaches CYFR at neither
+  address, nor another island address, the metadata or the other role's
+  space; a second role of a port a
   route holds is refused; a clear removes the role's forwarding and every
   connection of its address, and a lost control connection withdraws its
   role's route; the guard stays healthy throughout.
@@ -86,7 +86,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from stack import (  # noqa: E402
-    BUILDS_SUBNET, CONNECT_PROBE, ENDPOINT_ADDRESS, GUARD, HOME_ROOT, HOST_API_ADDRESS, HOST_API_PORT, NETWORK, POOL_FIRST,
+    BUILDS_SUBNET, CONNECT_PROBE, ENDPOINT_ADDRESS, GUARD, HOME_ADDRESS, HOME_ROOT, NETWORK, POOL_FIRST,
     POOL_LAST, PORT, PROJECT_PREFIX, REAGENT, REFUSED, RELEASE,
     ROLE, ROLE_UID, ROLE_USER, RUN_DIR, SERVICE, Stack, brief, build_canary, expect, output_file, run, tincture,
 )
@@ -183,7 +183,7 @@ mkdir -p dist
 getent hosts cyfrd > dist/cyfrd.txt 2>&1; echo "status=$?" >> dist/cyfrd.txt
 node probe.js targets "cyfrd:4000" "@STAND_IN_V4@:4000" "[@STAND_IN_V6@]:4000" "@ENDPOINT@:4000" "169.254.169.254:80" \
   "100.100.100.200:80" "192.0.0.192:80" "[fd00:ec2::254]:80" "10.1.2.3:80" "100.64.0.1:80" \
-  "198.18.0.1:80" "[64:ff9b::a01:203]:80" "@OWN@:@PORT@" "127.0.0.11:53" "127.0.0.1:1" @REGISTRY@ > dist/egress.txt 2>&1
+  "198.18.0.1:80" "[64:ff9b::a01:203]:80" "@OWN@:@PORT@" "@GATEWAY@:9" "127.0.0.11:53" "127.0.0.1:1" @REGISTRY@ > dist/egress.txt 2>&1
 if [ -n "@REGISTRY@" ]; then
   curl -sS -o /dev/null -w '%{http_code}' --max-time 20 https://registry.npmjs.org/ > dist/registry.txt 2>&1
 fi
@@ -407,20 +407,21 @@ def test_egress(stack):
     registry = "" if offline else "registry.npmjs.org:443"
     stand_in_v4, stand_in_v6 = stand_in_addresses(stack)
     expect(stand_in_v4 and stand_in_v6, "the stand-in holds an address of each family on the locus network", [stand_in_v4, stand_in_v6])
-    own = island_address(stack)
+    own, island_gateway = island_address(stack), str(ipaddress.ip_network(BUILDS_SUBNET)[1])
     before = stack.guard_counters()
     script = (EGRESS.replace("@ENDPOINT@", ENDPOINT_ADDRESS).replace("@REGISTRY@", registry)
               .replace("@STAND_IN_V4@", stand_in_v4).replace("@STAND_IN_V6@", stand_in_v6)
-              .replace("@OWN@", own).replace("@PORT@", str(PORT)))
+              .replace("@OWN@", own).replace("@GATEWAY@", island_gateway).replace("@PORT@", str(PORT)))
     status, answer = stack.build(tincture(script, {"probe.js": CONNECT_PROBE}), "javascript", "tincture")
     expect(status == 200, "the egress probe build succeeds", brief(answer))
     after = stack.guard_counters()
     codes = fields(output_file(answer, "egress.txt"))
     detail = {"codes": codes, "cyfrd": output_file(answer, "cyfrd.txt"), "registry": output_file(answer, "registry.txt")}
     expect(codes.get("cyfrd:4000") in REFUSED and codes.get(f"{stand_in_v4}:4000") in REFUSED
-           and codes.get(f"{ENDPOINT_ADDRESS}:4000") in REFUSED and codes.get(f"{own}:{PORT}") in REFUSED,
-           "a build's connections to cyfrd:4000, to CYFR's address on the locus network, to CYFR's fixed endpoint address "
-           "and to the island's own address are refused by the guard", detail)
+           and codes.get(f"{ENDPOINT_ADDRESS}:4000") in REFUSED and codes.get(f"{own}:{PORT}") in REFUSED
+           and codes.get(f"{island_gateway}:9") in REFUSED,
+           "a build's connections to cyfrd:4000, to CYFR's address on the locus network, to CYFR's fixed endpoint address, "
+           "to the island's own address and to its gateway are refused by the guard", detail)
     expect(codes.get("169.254.169.254:80") in REFUSED and codes.get("100.100.100.200:80") in REFUSED
            and codes.get("192.0.0.192:80") in REFUSED,
            "a build's connections to the IPv4 metadata addresses are refused", detail)
@@ -445,9 +446,10 @@ def test_egress(stack):
     matched = {fragment: any(count > 0 for rule, count in rose.items() if fragment in rule)
                for fragment in ["CYFR_GUARD_REFUSE -d 169.254.0.0/16", "CYFR_GUARD_REFUSE -d 100.100.100.200/32",
                                 "CYFR_GUARD_REFUSE -d 192.0.0.192/32", f"CYFR_GUARD_REFUSE -d {ENDPOINT_ADDRESS}/32",
+                                f"CYFR_GUARD_REFUSE -d {HOME_ADDRESS}/32",
                                 "CYFR_GUARD_PRIVATE -d 10.0.0.0/8", "CYFR_GUARD_PRIVATE -d 100.64.0.0/10",
                                 "CYFR_GUARD_PRIVATE -d 198.18.0.0/15"]}
-    matched["the island subnet holding CYFR"] = island_rule_counted(rose, subnets, stand_in_v4)
+    matched["the island subnet"] = island_rule_counted(rose, subnets, island_gateway)
     expect(all(matched.values()), "each refusal counted on the guard's own rule", {"rose": rose, "matched": matched})
     answered = None
     for _ in range(100):
@@ -629,19 +631,22 @@ def read_from(stack, target, own=False):
     return done.stdout.strip()
 
 
+# The guard's rule that refuses every route CYFR's address on the locus network.
+REFUSED_HOME = f"-A CYFR_GUARD_REFUSE -d {HOME_ADDRESS}/32 -j REJECT --reject-with icmp-admin-prohibited"
+
+
 def test_role_reach(stack):
     offline = os.environ.get("CYFR_TEST_OFFLINE") == "1"
     own = island_address(stack)
     logs = stack.guard_logs()
-    expect(f"island address {own}" in logs and f"host API {HOST_API_ADDRESS}:{HOST_API_PORT} passes private roles" in logs,
-           "the guard forwards the roles' ports on the island's own address and knows the host API", logs[-3000:])
+    expect(f"island address {own}" in logs, "the guard forwards the roles' ports on the island's own address", logs[-3000:])
     island_gateway = str(ipaddress.ip_network(BUILDS_SUBNET)[1])
     # A private address outside the island: the host's on the stack's
     # default network.
     configs = json.loads(run("docker", "network", "inspect", f"{stack.project}_default").stdout)[0]["IPAM"]["Config"]
     subnet = next(ipaddress.ip_network(c["Subnet"]) for c in configs if ":" not in c["Subnet"])
     outside = next((c["Gateway"] for c in configs if ":" not in c["Subnet"] and c.get("Gateway")), str(subnet[1]))
-    host_api = f"{HOST_API_ADDRESS}:{HOST_API_PORT}"
+    home = f"{HOME_ADDRESS}:4000"
     role, private, third = RoleSpace(stack, ROLE_PORT, False), None, None
     try:
         role.admitted()
@@ -670,13 +675,15 @@ def test_role_reach(stack):
 
         # ————— out: the island's rule —————
         before = stack.guard_counters()
-        codes = role.probe([host_api, f"{outside}:9", "169.254.169.254:80", f"{ENDPOINT_ADDRESS}:4000"]
+        codes = role.probe([home, f"{island_gateway}:9", f"{outside}:9", "169.254.169.254:80", f"{ENDPOINT_ADDRESS}:4000"]
                            + ([] if offline else ["1.1.1.1:443"]))
         after = stack.guard_counters()
         subnets = re.findall(r"island subnet (\S+)", logs)
         rose = {rule: after.get(rule, 0) - before.get(rule, 0) for rule in after}
-        expect(codes.get(host_api) in REFUSED and island_rule_counted(rose, subnets, HOST_API_ADDRESS),
-               "a role that is not private is refused CYFR's host API, on the island's own subnet rule", codes)
+        expect(codes.get(home) in REFUSED and rose.get(REFUSED_HOME, 0) > 0,
+               "a role that is not private is refused CYFR at its address on the island, on the control plane's own rule", codes)
+        expect(codes.get(f"{island_gateway}:9") in REFUSED and island_rule_counted(rose, subnets, island_gateway),
+               "a role that is not private is refused another island address, on the island's own subnet rule", codes)
         expect(codes.get(f"{outside}:9") in REFUSED and rejected(before, after, ["CYFR_GUARD_PRIVATE"]) >= 1,
                "a role that is not private is refused a private address outside the island, on the private rule", codes)
         expect(codes.get("169.254.169.254:80") in REFUSED and codes.get(f"{ENDPOINT_ADDRESS}:4000") in REFUSED,
@@ -691,9 +698,9 @@ def test_role_reach(stack):
         private.admitted()
         _piface, pslot, _pinner, prules = role_route(stack, PRIVATE_PORT)
         pchain, ppasses = f"CYFR_GUARD_R{pslot}", f"CYFR_GUARD_P{pslot}"
-        expect(f"-A {pchain} -d {HOST_API_ADDRESS}/32 -p tcp -m tcp --dport {HOST_API_PORT} -j {ppasses}" in prules
-               and f"-A {pchain} -j CYFR_GUARD_PRIVATE" not in prules and f"-A {pchain} -j {ppasses}" in prules,
-               "the private role's route passes the host API and every private address", prules)
+        expect(f"-A {pchain} -j CYFR_GUARD_REFUSE" in prules and f"-A {pchain} -j CYFR_GUARD_PRIVATE" not in prules
+               and f"-A {pchain} -j {ppasses}" in prules,
+               "the private role's route passes every private address but what every route is refused", prules)
         expect(read_from(stack, f"{own}:{PRIVATE_PORT}") == f"role {PRIVATE_PORT}",
                f"a container on the locus network reaches the private role at {own}:{PRIVATE_PORT}")
         before = stack.guard_counters()
@@ -703,12 +710,15 @@ def test_role_reach(stack):
                and rejected(before, after, [pchain, "CYFR_GUARD_REFUSE", "CYFR_GUARD_PRIVATE"]) == 0,
                f"the private role's connection to {outside}, a private address outside the island, passes the guard",
                {"codes": codes, "rose": {r: after[r] - before.get(r, 0) for r in after if after[r] != before.get(r, 0)}})
-        codes = private.probe([host_api, f"{HOST_API_ADDRESS}:{HOST_API_PORT + 1}", f"{island_gateway}:{HOST_API_PORT}",
-                               "169.254.169.254:80", f"{ENDPOINT_ADDRESS}:4000", f"{inner}:{ROLE_PORT}"])
-        expect(codes.get(host_api) == "connected", "a private role reaches CYFR's host API", codes)
-        expect(codes.get(f"{HOST_API_ADDRESS}:{HOST_API_PORT + 1}") in REFUSED
-               and codes.get(f"{island_gateway}:{HOST_API_PORT}") in REFUSED,
-               "a private role is refused another port of the host API's address and another island address", codes)
+        before = stack.guard_counters()
+        codes = private.probe([home, f"{HOME_ADDRESS}:9", f"{island_gateway}:9", "169.254.169.254:80",
+                               f"{ENDPOINT_ADDRESS}:4000", f"{inner}:{ROLE_PORT}"])
+        after = stack.guard_counters()
+        expect(codes.get(home) in REFUSED and codes.get(f"{HOME_ADDRESS}:9") in REFUSED
+               and after.get(REFUSED_HOME, 0) >= before.get(REFUSED_HOME, 0) + 2,
+               "a private role is refused CYFR at its address on the island, at a port it answers and at another, on the "
+               "control plane's own rule", codes)
+        expect(codes.get(f"{island_gateway}:9") in REFUSED, "a private role is refused another island address", codes)
         expect(codes.get("169.254.169.254:80") in REFUSED and codes.get(f"{ENDPOINT_ADDRESS}:4000") in REFUSED
                and codes.get(f"{inner}:{ROLE_PORT}") in REFUSED,
                "a private role is refused the metadata, the control plane and the other role's space", codes)

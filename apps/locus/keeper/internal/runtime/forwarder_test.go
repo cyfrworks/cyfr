@@ -187,12 +187,12 @@ func (r *forwarderRig) waitLog(part string) {
 	}
 }
 
-// A member that answers every batch unavailable is said once as a batch is
+// A home that answers every batch unavailable is said once as a batch is
 // first kept and once as the queue drops for room, never a batch; the
 // batch sent at last says how many were dropped.
-func TestAMemberWithoutTheControlPlaneIsSaidOnceKeptOnceFullAndOnceSent(t *testing.T) {
+func TestAHomeThatTakesNoBatchIsSaidOnceKeptOnceFullAndOnceSent(t *testing.T) {
 	r := startForwarderRig(t, 50*time.Millisecond)
-	unavailable := batchSent{outcome: reportedKept, why: "the member that answered does not hold the control plane"}
+	unavailable := batchSent{outcome: reportedKept, why: "the home takes none now"}
 	r.forward(1, 2)
 	for i := 0; i < 5; i++ {
 		p := r.next()
@@ -289,8 +289,7 @@ func batches(host *runtimetest.Host) [][]int {
 	return out
 }
 
-// A batch a member that does not hold the control plane refuses 503
-// unavailable is sent again, whole and first, logged once as it is kept and
+// A batch the home refuses 503 unavailable is sent again, whole and first, logged once as it is kept and
 // once as it is sent; none of it is logged by the client.
 func TestABatchRefusedUnavailableGoesAgainWholeAndFirst(t *testing.T) {
 	host, f, log := eventsHost(t)

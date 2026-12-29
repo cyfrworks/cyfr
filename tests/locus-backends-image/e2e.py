@@ -69,7 +69,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
-    ENDPOINT_ADDRESS, HERE, HOST_API_ADDRESS, POOL_FIRST, POOL_LAST, PORT, PROBE, ROOT, ROUTES,
+    ENDPOINT_ADDRESS, HERE, POOL_FIRST, POOL_LAST, PORT, PROBE, ROOT, ROUTES,
     RUNTIME_PORT, SERVICE, STATUSES, VERSION, Controller, Stack, eventually, expect, backend_environ, owner_of,
     post, probe, require_docker, run, wire_json,
 )
@@ -303,9 +303,8 @@ class CyfrdStack(Stack):
         with open(self.override, "w", encoding="utf-8") as handle:
             handle.write(CYFRD_OVERRIDE)
 
-        # Make data/{home,teller,run} with their owners and modes (scripts/prepare-home.sh), by the Locus image.
+        # Make data/{home,teller,run,locus} with their owners and modes (scripts/prepare-home.sh), by the Locus image.
         self.data_dir = os.path.join(self.project_dir, "data")
-        os.makedirs(self.data_dir, mode=0o755)
         self.runtime_secret = secrets.token_bytes(32)
         home_desc = {
             "version": 1,
@@ -324,10 +323,9 @@ class CyfrdStack(Stack):
             "prism": "/usr/share/cyfr/prism",
             "seed": "/usr/share/cyfr/seed",
             SERVICE: {
-                "worker": f"http://{SERVICE}:{RUNTIME_PORT}",
+                "address": f"{SERVICE}:{RUNTIME_PORT}",
                 "service": "wrk_locus",
-                "host_api": f"http://{HOST_API_ADDRESS}:{imagesuite.HOST_API_PORT}",
-                "host_bind": f"{HOST_API_ADDRESS}:{imagesuite.HOST_API_PORT}",
+                "identities": "/run/cyfr-locus/locus.json",
                 "secret": self.runtime_secret.hex(),
                 "backends": {
                     "url": f"http://{SERVICE}:{PORT}",
@@ -344,12 +342,19 @@ class CyfrdStack(Stack):
              "install -d -m 0700 -o 10001 -g 10001 /data/home\n"
              "install -d -m 0700 -o 10002 -g 10001 /data/teller\n"
              "install -d -m 1770 -o 0 -g 10001 /data/run\n"
+             "install -d -m 0711 -o 0 -g 0 /data/locus\n"
+             "install -d -m 0700 -o 0 -g 0 /data/locus/homes\n"
+             "install -d -m 0755 -o 0 -g 0 /data/locus/public\n"
+             "read -r home\n"
+             "read -r known\n"
+             "printf %s \"$known\" >\"/data/locus/homes/$home.json\"\n"
+             "chmod 0400 \"/data/locus/homes/$home.json\"\n"
              "cat >/data/home/home.json\n"
              "chown 10001:10001 /data/home/home.json\n"
              "chmod 0400 /data/home/home.json\n"
              "chown 0:0 /data\n"
              "chmod 0711 /data\n"],
-            input=json.dumps(home_desc), text=True, capture_output=True, check=False,
+            input=f"{home_desc['home_id']}\n{imagesuite.home_file(self.runtime_secret.hex())}\n{json.dumps(home_desc)}", text=True, capture_output=True, check=False,
         )
         expect(prep.returncode == 0, "the data folders of cyfrd and the teller are made", prep.stdout + prep.stderr)
 

@@ -34,6 +34,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -288,9 +289,10 @@ class RuntimeRestart(unittest.TestCase):
         return json.dumps([{"State": state, "RestartCount": restarts, "NetworkSettings": {"Ports": ports}}])
 
     def fake(self, inspections=(), ports=()):
-        """A runtime stack whose Docker answers `inspections` in turn and whose compose answers `ports` in turn."""
+        """A runtime stack whose Docker answers `inspections` in turn and whose compose answers `ports` in turn. Its Locus
+        says who it is the second time it is asked, and answers a status once the plane was told where it is."""
         module, test = self.module, self
-        inspected, published = list(inspections), list(ports)
+        inspected, published, public, joined = list(inspections), list(ports), [None, "who it is"], []
 
         class Fake(module.Stack):
             def compose(self, *args, check=True):
@@ -304,7 +306,7 @@ class RuntimeRestart(unittest.TestCase):
                 return "the service's log\n"
 
             def status(self):
-                return 200, {"ok": {"boot": "boot_after"}}
+                return (200, {"ok": {"boot": "boot_after"}}) if joined else (None, {"unreachable": "no stream"})
 
         def run(*args, **_options):
             test.assertEqual(args[:2], ("docker", "inspect"))
@@ -314,27 +316,12 @@ class RuntimeRestart(unittest.TestCase):
         patched = mock.patch.object(module, "run", run)
         patched.start()
         self.addCleanup(patched.stop)
-        stack = Fake("imagesuite-test", "image", plane=None)
+        stack = Fake("imagesuite-test", "image", plane=types.SimpleNamespace(streams=[], join=lambda *its: joined.append(its)))
+        stack.folder = types.SimpleNamespace(public=lambda: public.pop(0) if len(public) > 1 else public[0])
+        stack.joined = joined
         self.addCleanup(stack.down)
         stack.container = "test-1"
         return stack
-
-    def listener(self):
-        """A listener on the loopback that refuses an unsigned status with 401, as the image's does."""
-        class Refuse(http.server.BaseHTTPRequestHandler):
-            def do_POST(self):
-                self.send_response(401)
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-
-            def log_message(self, *_args):
-                pass
-
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Refuse)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        return f"127.0.0.1:{server.server_address[1]}"
 
     def test_a_restarting_container_is_not_restarted_until_it_runs(self):
         before = self.inspection("running", 0, 33584)
@@ -354,10 +341,9 @@ class RuntimeRestart(unittest.TestCase):
         self.assertIn("the container to restart in place", str(failure.exception))
 
     def test_the_listener_wait_reads_a_port_published_late(self):
-        address = self.listener()
-        stack = self.fake(ports=[None, None, address])
+        stack = self.fake(ports=[None, None, "127.0.0.1:33585"])
         self.assertEqual(stack.wait_listener(timeout=10), {"boot": "boot_after"})
-        self.assertEqual((stack.base, stack.boot), (f"http://{address}", "boot_after"))
+        self.assertEqual((stack.joined, stack.boot), ([("127.0.0.1:33585", "who it is")], "boot_after"))
 
     def test_a_port_never_published_fails_the_listener_wait_naming_it(self):
         stack = self.fake(ports=[None])
@@ -849,7 +835,8 @@ class PoolWire(unittest.TestCase):
     def test_each_services_key_and_header_are_the_vectors(self):
         wire = imagesuite.POOL_WIRE
         key = bytes.fromhex(wire["key_hex"])
-        self.assertEqual(sorted(wire["services"]), sorted(imagesuite.ROLE_KINDS))
+        # Those with a listener: the runtime is asked over its home's stream.
+        self.assertEqual(sorted([*wire["services"], "runtime"]), sorted(imagesuite.ROLE_KINDS))
         for service, vector in wire["services"].items():
             pool_key = imagesuite.pool_key(service, key)
             self.assertEqual(pool_key.hex(), vector["pool_key_hex"])
@@ -857,7 +844,7 @@ class PoolWire(unittest.TestCase):
                 held = hmac.new(key, b"cyfr-locus/v1/builds", hashlib.sha256).digest()
                 self.assertEqual(held.hex(), vector["request_key_hex"])
             self.assertEqual(imagesuite.pool_header(service, pool_key, wire["ts"], wire["body"].encode()), vector["header"])
-        self.assertEqual(json.dumps({"v": wire["version"], "after": 512}, separators=(",", ":")), wire["body"])
+        self.assertEqual(imagesuite.pool_body(512), wire["body"])
 
     def test_a_report_is_asked_on_the_route_under_the_signers_key(self):
         seen = []
@@ -883,12 +870,13 @@ class PoolWire(unittest.TestCase):
         try:
             key = bytes(range(32))
             base = f"http://127.0.0.1:{server.server_port}"
-            self.assertEqual(imagesuite.pool_reports(base, "builds", key), ("0" * 32, []))
+            ask = imagesuite.pool_asks(base, "builds", key)
+            self.assertEqual(imagesuite.pool_reports(ask, "builds"), ("0" * 32, []))
             imagesuite.pool_ask(base, "builds", key, after=7, signer="backends")
             for wall in (None, "vm"):
                 walls[0] = wall
                 with self.assertRaises(SystemExit):
-                    imagesuite.pool_reports(base, "builds", key)
+                    imagesuite.pool_reports(ask, "builds")
         finally:
             server.shutdown()
             server.server_close()
@@ -916,15 +904,14 @@ class TheStack(unittest.TestCase):
             with self.subTest(environment=environment):
                 release = self.release(**environment)
                 self.assertEqual(release["endpoint_address"], f"{net}.130")
-                self.assertEqual(release["host_api_address"], f"{net}.2")
-                self.assertEqual(release["host_api_port"], 4300)
+                self.assertEqual(release["home_address"], f"{net}.2")
                 self.assertEqual(release["subnet"], f"{net}.0/25")
         # They are the ones docker-compose.yml gives cyfrd and names to the guard.
         with open(imagesuite.COMPOSE_FILE, encoding="utf-8") as handle:
             shipped = handle.read()
         for line in ("        ipv4_address: ${CYFR_NET:-172.16.241}.130\n", "        ipv4_address: ${CYFR_NET:-172.16.241}.2\n",
                      "        - subnet: ${CYFR_NET:-172.16.241}.0/25\n",
-                     "      - CYFR_GUARD_HOST_API=${CYFR_NET:-172.16.241}.2:4300\n"):
+                     "      - CYFR_GUARD_CONTROL_PLANE=${CYFR_NET:-172.16.241}.130,${CYFR_NET:-172.16.241}.2\n"):
             self.assertEqual(shipped.count(line), 1, line)
 
     def test_the_projects_file_is_docker_compose_yml_in_a_folder_of_its_own(self):
@@ -950,23 +937,21 @@ class TheStack(unittest.TestCase):
         self.assertEqual(sorted(line.strip() for line in changed),
                          ["- seccomp=./container.seccomp.json", "- seccomp=./keeper.seccomp.json", "image: ${CYFRD_IMAGE:-cyfr:unused}"])
 
-    def test_where_cyfr_does_not_run_the_host_api_is_the_suites_and_the_guard_is_named_none(self):
+    def test_a_suite_whose_home_dials_mounts_a_folder_of_its_own_where_the_shipped_stack_does(self):
         with open(imagesuite.COMPOSE_FILE, encoding="utf-8") as handle:
             shipped = handle.read()
-        self.assertIn("LOCUS_RUNTIME_HOST_API_URL=http://${CYFR_NET:-172.16.241}.2:4300", shipped)
-        for rel in (
-            os.path.join("locus-runtime-image", "compose.runtime.yml"),
-            os.path.join("locus-backends-image", "compose.roles.yml"),
-        ):
+        self.assertEqual(shipped.count(f"      - ./data/locus:{imagesuite.LocusFolder.PATH}\n"), 1)
+        for rel in (os.path.join("locus-runtime-image", "compose.runtime.yml"), os.path.join("locus-backends-image", "compose.roles.yml")):
             with open(os.path.join(TESTS, rel), encoding="utf-8") as handle:
                 text = handle.read()
-            self.assertIn("LOCUS_RUNTIME_HOST_API_URL=${LOCUS_RUNTIME_HOST_API_URL:?set LOCUS_RUNTIME_HOST_API_URL}", text)
-            self.assertIn("      - CYFR_GUARD_HOST_API=\n", text)
-        # The builder's guard keeps the address, where the stand-in answers as the host API.
-        with open(os.path.join(TESTS, "builder-image", "compose.builds.yml"), encoding="utf-8") as handle:
-            builds = handle.read()
-        self.assertNotIn("CYFR_GUARD_HOST_API=", builds)
-        self.assertIn("[4000, ${HOST_API_PORT:?set HOST_API_PORT}]", builds)
+            self.assertIn(f"      - locus-folder:{imagesuite.LocusFolder.PATH}\n", text)
+            self.assertIn("volumes:\n  locus-folder:\n", text)
+
+    def test_a_home_is_known_by_the_vectors_file(self):
+        with open(os.path.join(TESTS, "..", "contracts", "vectors", "locus_homes.json"), encoding="utf-8") as handle:
+            vectors = json.load(handle)
+        file = vectors["homes"][0]
+        self.assertEqual(imagesuite.home_file(file["secret_hex"]), file["text"])
 
 
 class Redaction(unittest.TestCase):

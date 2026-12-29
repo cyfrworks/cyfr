@@ -158,7 +158,7 @@ exec npm run build
 """ % (HELD, HOLDING)
 MEASURE = {"holding": HOLDING, "poll_ms": 200, "margin_ms": 100, "grace_ms": 0}
 # The keeper's protocol: every line carries its version.
-V = 13
+V = 14
 
 # The room case. A build's allowance, the room it needs
 # and its least charge until ten seconds after its spawn; the pool's work,
@@ -1053,7 +1053,7 @@ def test_pool_report(stack):
     expect(status == 200, "the build the report counts succeeds", brief(answer))
     deadline = time.monotonic() + 30
     while True:
-        _boot, counters = imagesuite.pool_reports(stack.base, "builds", key)
+        _boot, counters = imagesuite.pool_reports(imagesuite.pool_asks(stack.base, "builds", key), "builds")
         mine = [c for c in counters if c.get("athanor") == athanor]
         if (mine and all(c["bytes"] == 0 for c in mine)) or time.monotonic() > deadline:
             break

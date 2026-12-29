@@ -50,11 +50,9 @@ runner starts.
     completes; the runtime role is not touched; and when the uid is next
     given to a runner, that runner has a home and a group of its own,
     which the ended one left nothing in.
-- `pool`: the service serves the runtime role's report on the pool wire under
-  the pool key derived from its own key: every counter of a runtime alone is a
-  runner's (warm or run), each once, and the warm floor's runner, read each
-  second, is counted with time measured; a request signed with the builds' or
-  the backends' pool key, derived from the same key, is refused.
+- `pool`: the runtime answers its home what its runs used: every counter of a
+  runtime alone is a runner's (warm or run), each once, and the warm floor's
+  runner, read each second, is counted with time measured.
 - `unavailable`: under the shipped service without `writable-cgroups=true`,
   cyfr-locus refuses its boot, saying it can make no cgroup group for a
   role, no runner process ever starts, and the container restart-loops.
@@ -1198,23 +1196,20 @@ def measure(image, rounds):
 
 
 def test_pool_report(stack, plane):
-    """The runtime role's report holds a runner's counters alone, the floor's runner counted with time measured, and
-    the route refuses the other services' pool keys."""
-    key = plane.worker_key
-
+    """The runtime's report to its home holds a runner's counters alone, the floor's runner counted with time
+    measured."""
     def floor_counted():
-        _boot, counters = imagesuite.pool_reports(stack.base, "runtime", key)
+        _boot, counters = imagesuite.pool_reports(plane.pool, "runtime")
         return [c for c in counters if c["kind"] == "warm" and "athanor" not in c and c["measured_ms"] > 0
                 and c["bytes"] > 0]
 
     counted = wait_until(floor_counted, 30, "the warm floor's runner is counted with time measured", interval=0.5)
     expect(all(c["mib_ms"] > 0 and c["peak_bytes"] >= c["bytes"] for c in counted),
            "a counted runner's MiB-milliseconds and peak follow its readings", counted)
-    boot, _ = imagesuite.pool_reports(stack.base, "runtime", key)
-    again, _ = imagesuite.pool_reports(stack.base, "runtime", key)
+    boot, _ = imagesuite.pool_reports(plane.pool, "runtime")
+    again, _ = imagesuite.pool_reports(plane.pool, "runtime")
     expect(boot == again, "the keeper's boot is the same from one report to the next", [boot, again])
-    imagesuite.pool_refuses_others(stack.base, "runtime", key)
-    print("ok: the runtime reports its runners alone, each once, under its own pool key alone", flush=True)
+    print("ok: the runtime reports its runners alone to its home, each once", flush=True)
 
 
 def main(image, cases, rounds):

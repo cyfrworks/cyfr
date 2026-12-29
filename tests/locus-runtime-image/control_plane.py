@@ -1,20 +1,25 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-"""CYFR's host API as the runtime image tests script it: the worker wire's
-host routes, served on the host machine at the default bridge's gateway
-alone, which the runtime's role process reaches by that address (it is a
-private one, and the guard lets the private role reach every private
-address), each request verified as CYFR verifies it (a runner's call under
-the attempt's call key, its sealed body opened and its answer sealed back; a
-worker service's plain report under the service's dispatch key) under the
-tests' own root, recorded with its time, and answered from a script.
+"""A home as the runtime image tests script it: everything its Locus asks of
+it, and everything it asks of its Locus, over the one stream it makes to it.
+The stream itself is the keeper's own (Home, below: a Go program of
+apps/locus/keeper/internal/runtime/runtimetest/home, built here), which dials
+the runtime's port, holds it to the key its public file gives and says the
+home's hello; what goes over it is this plane's. Each call is verified as CYFR
+verifies it: a runner's under the attempt's call key, its sealed body opened
+and its answer sealed back, under the tests' own root, which is the home's
+secret; a report of the service's own carries no header, since whose the
+stream is was settled by the hello. Each is recorded with its time, and
+answered from a script.
 
 The wire is versioned: every body and answer this plane writes carries
 `"v": 4` first; a header at another version is answered
-`401 {"v":4,"error":"unknown_version"}` before its body is read, on a
-connection closed with the body unread; and a body that opens without `v`, or
+`401 {"v":4,"error":"unknown_version"}`; and a body that opens without `v`, or
 at another version, is answered `400` `unknown_version` before its `op` is
 read. Every other header refusal is `401 lost`, as CYFR answers it.
+
+Every id this plane gives names its home first, `<home>/<id>`, and every
+assignment the opening of the home this plane is (`member`).
 
 A guest's outbound target is an `egress_pin` host call, answered from a table
 the test sets (`egress`): a host pinned to an address, as a pin naming the
@@ -35,9 +40,8 @@ each refused as one sealed `guest_error` naming the request's `call_id`.
 Otherwise the rule is applied, the request is made to the local upstream (this
 machine, at the address the upstream's listener binds, `upstream_host`, and
 the URL's port, the URL's host kept for `Host`), the value is masked out of
-the answer's header values and body, and the answer is streamed back as frames
-sealed for the call id, chunked under `application/vnd.cyfr.frames`, the `end`
-last. Its record names the connection and the URL, never the value.
+the answer's header values and body, and the answer goes back as frames
+sealed for the call id, of no length said before, the `end` last. Its record names the connection and the URL, never the value.
 
 A guest's read of a credential field is a `secret_get` host call, decided as
 CYFR decides it (crates/opus/src/host/secrets.rs) under the attempt's
@@ -54,30 +58,26 @@ object, as CYFR answers it.
 keys sealed for the worker service, the artifact the runner fetches by the
 assignment's digest, the field values its gets disclose and the
 connections its attached requests may name — and `start`,
-`kill` and `status` post CYFR's requests of a worker service to it, signed
-with its dispatch key. `script` sets what an operation answers for one
-execution or for all: a value the runner reads as `{"v": 4, "ok": value}`, a
-refusal, `DROP` (a 500 with no body: an answer that never arrives, which
+`kill`, `status` and `pool` ask the service. `script` sets what an operation
+answers for one execution or for all: a value the runner reads as
+`{"v": 4, "ok": value}`, a refusal, `DROP` (an answer that never comes, which
 the runner's client counts as lost), a `Raw` status and body written as
-given, unsealed, as a listener's refusal is, or a function of the request
-that answers any of those. `stop` closes the listener and the connections its
-clients keep alive, so the next call is refused at the socket, and `serve`
-opens it again on the same port.
+given, unsealed, as a refusal before the call is read is, or a function of the
+request that answers any of those. `join` says where the plane's Locus is, which
+it then keeps a stream to while it serves: `stop` ends the stream, as when
+CYFR is gone, and `serve` makes one again as the same opening.
 """
 
 import base64
 import http.client
-import http.server
 import json
 import os
 import secrets as random
-import socket
+import subprocess
 import sys
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 
 # tests/, which holds the image suites' shared plumbing.
 _TESTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -91,12 +91,21 @@ DROP = object()
 
 
 class Raw:
-    """An answer of `status` and `body` written as given, unsealed: a listener's refusal, whose body CYFR's client reads as
-    no answer of its own."""
+    """An answer of `status` and `body` written as given, unsealed: a refusal of a call that was not read, whose body
+    CYFR's client reads as no answer of its own."""
 
     def __init__(self, status, body):
         self.status = status
         self.body = body
+
+
+class Frames:
+    """An answer of the pieces `pieces`, in order, of no length said before: an attached request's sealed frames."""
+
+    def __init__(self, pieces):
+        self.pieces = pieces
+
+
 LEASE_MS = 60_000
 # The authority every minted assignment carries: the zero authority, as
 # `contracts/vectors/worker_auth.json` spells it on the wire.
@@ -108,10 +117,9 @@ ZERO_AUTHORITY = {
     "depth": 0,
 }
 ACTOR = {"authenticated": True, "user_id": "usr_worker_image_test"}
-FRAMES_CONTENT_TYPE = "application/vnd.cyfr.frames"
 MASK = "[REDACTED]"
-# A worker service's reports: plain under its dispatch key, a runner's exit
-# and its runners' operator events, each answered plain and recorded.
+# A worker service's own reports, under no header: a runner's exit and its
+# runners' operator events, each answered plain and recorded.
 REPORTS = ("runner_exited", "report_events")
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "contracts", "vectors", "host_api.json")) as _vectors:
     HOST_VECTORS = json.load(_vectors)
@@ -157,30 +165,149 @@ ATTACHED_REFUSALS = {
 }
 
 
-class Refused(Exception):
-    pass
+KEEPER = os.path.join(imagesuite.ROOT, "apps", "locus", "keeper")
+# How long Locus may take to answer a question of the home's, and how long
+# more the stream may take to say so.
+ASK_S = 35
+_built = []
+
+
+def _home_program():
+    """The home's end of the stream, built once a run from this checkout."""
+    if not _built:
+        folder = imagesuite.temporary_directory("cyfr-home-")
+        path = os.path.join(folder, "home")
+        built = subprocess.run(["go", "build", "-o", path, "./internal/runtime/runtimetest/home"], cwd=KEEPER,
+                               env={**os.environ, "CGO_ENABLED": "0"}, capture_output=True, text=True)
+        if built.returncode != 0:
+            sys.exit(f"FAIL: the home's end of the stream was not built\n{built.stdout}{built.stderr}")
+        _built.append(path)
+    return _built[0]
+
+
+class Home:
+    """The plane's end of the stream to the Locus at `address`, whose public file is the text `public`: it dials until
+    it is welcomed, and again whenever its stream is over, until `close`."""
+
+    def __init__(self, plane, address, public):
+        self.plane = plane
+        self.lock = threading.Lock()
+        self.number = 0
+        # What waits for a word of the program's, by the word and its number.
+        self.waiting = {}
+        self.over = False
+        self.program = subprocess.Popen([_home_program()], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.say({"address": address, "public": public, "home": plane.home, "activation": plane.member,
+                  "generation": plane.generation, "secret": plane.root.hex(), "service": plane.service})
+        self.reader = threading.Thread(target=self.read, daemon=True)
+        self.reader.start()
+
+    def say(self, order):
+        line = json.dumps(order, separators=(",", ":")).encode() + b"\n"
+        with self.lock:
+            self.program.stdin.write(line)
+            self.program.stdin.flush()
+
+    def read(self):
+        for line in self.program.stdout:
+            news = json.loads(line)
+            for word in ("reply", "answered"):
+                if word in news:
+                    with self.lock:
+                        waits = self.waiting.pop((word, news[word]), None)
+                    if waits:
+                        waits["news"] = news
+                        waits["came"].set()
+            if "asked" in news:
+                threading.Thread(target=self.answer, args=(news,), daemon=True).start()
+            for word in ("up", "down", "refused"):
+                if word in news:
+                    self.plane.streamed(self, word, news[word])
+        with self.lock:
+            self.over = True
+            waiting, self.waiting = self.waiting, {}
+        for waits in waiting.values():
+            waits["came"].set()
+        self.plane.streamed(self, "down", "the home is gone")
+
+    def heard(self, word, number, order, within):
+        """The program's word of `number` once `order` was said, or one of an error."""
+        waits = {"came": threading.Event()}
+        with self.lock:
+            if self.over:
+                return {"error": "the home is gone"}
+            self.waiting[(word, number)] = waits
+        try:
+            self.say(order)
+        except (OSError, ValueError):
+            return {"error": "the home is gone"}
+        waits["came"].wait(within)
+        return waits.get("news", {"error": "the home is gone"})
+
+    def ask(self, op, body, within_s):
+        """Locus's status and answer to `body` asked as `op`: no status, and why, where it gave none."""
+        with self.lock:
+            self.number += 1
+            number = self.number
+        news = self.heard("reply", number, {"ask": number, "op": op, "within_ms": int(within_s * 1000),
+                                            "body": base64.b64encode(body).decode()}, within_s + 5)
+        if "error" in news:
+            return None, news["error"]
+        return news["status"], base64.b64decode(news.get("body", ""))
+
+    def answer(self, asked):
+        """Answers what Locus asked as the plane does, and writes down an answer nobody took."""
+        answer, entry = self.plane.take(asked["op"], asked.get("header"), base64.b64decode(asked.get("body", "")))
+        order = {"answer": asked["asked"]}
+        if answer is DROP:
+            order["lost"] = True
+        elif isinstance(answer, Frames):
+            order.update(status=200, pieces=[base64.b64encode(piece).decode() for piece in answer.pieces])
+        else:
+            order.update(status=answer.status, body=base64.b64encode(answer.body).decode())
+        news = self.heard("answered", asked["asked"], order, 60)
+        if "error" in news and entry is not None:
+            entry["answered"] = f"unread: {news['error']}"
+
+    def close(self):
+        """Ends the stream, as when the home is gone."""
+        try:
+            self.program.stdin.close()
+        except OSError:
+            pass
+        try:
+            self.program.wait(10)
+        except subprocess.TimeoutExpired:
+            self.program.kill()
+        self.reader.join(5)
+
+
+def home_id():
+    """A new home's id."""
+    return base64.b32encode(random.token_bytes(10)).decode().lower()
 
 
 class ControlPlane:
-    def __init__(self, root, service, generation=1, port=0):
+    def __init__(self, root, service, generation=1):
+        # The home the plane is, which every id it gives begins with, and its
+        # secret, the root its keys with its Locus come of.
+        self.home = home_id()
         self.root = root
         self.service = service
         self.generation = generation
         self.worker_key = auth.worker_key(root, service)
-        self.dispatch_key = auth.dispatch_key(self.worker_key)
         self.dispatch_seal_key = auth.dispatch_seal_key(self.worker_key)
-        self.boot = auth.new_id("boot")  # CYFR's own boot, as its requests present it
-        # This control plane as a cell member: what every assignment it
-        # issues names, what its address is, and what every host call of
-        # those attempts must present to be answered here.
-        self.member = "cyfr@test#" + self.boot
-        # The address the plane listens on, read when it first serves, and
-        # the one it makes an attached request to: a listener reached by the
-        # plane alone binds the loopback; one a container reaches as well
-        # binds the gateway, and its case names that address here.
+        # Which opening of its home this plane is: what every assignment it
+        # issues names, and what every host call of those attempts and every
+        # exit its Locus reports must name to be answered here.
+        self.member = auth.new_id("activation")
+        # This machine's address as a container reaches it, read when the
+        # plane first serves, and the one the plane makes an attached request
+        # to: a listener reached by the plane alone binds the loopback; one a
+        # container reaches as well binds the gateway, and its case names
+        # that address here.
         self.host = None
         self.upstream_host = "127.0.0.1"
-        self.port = port
         self.lock = threading.Condition()
         self.requests = []
         self.scripts = {}
@@ -190,7 +317,6 @@ class ControlPlane:
         self.secrets = {}
         self.needs = {}
         self.attached = {}
-        self.connections = set()
         # What `egress_pin` answers, by (host, execution_id or None): an IP
         # literal, or a refusal name.
         self.egress_table = {}
@@ -198,8 +324,14 @@ class ControlPlane:
         # follow, by (attempt, id): (host, scheme, keep_until).
         self.pins = []
         self.pinned = {}
-        self.server = None
-        self.thread = None
+        # Where its Locus is, while it serves the stream to it, what that
+        # stream was welcomed with while it is up, and every word of it:
+        # `up`, `down` or `refused`, each with its time.
+        self.serving = False
+        self.locus = None
+        self.stream = None
+        self.up = None
+        self.streams = []
         self.epoch = time.monotonic()
 
     # ------------------------------------------------------------------
@@ -207,61 +339,46 @@ class ControlPlane:
     # ------------------------------------------------------------------
 
     def serve(self):
-        plane = self
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            protocol_version = "HTTP/1.1"
-
-            def log_message(self, *args):
-                pass
-
-            def setup(self):
-                super().setup()
-                with plane.lock:
-                    plane.connections.add(self.connection)
-
-            def finish(self):
-                with plane.lock:
-                    plane.connections.discard(self.connection)
-                try:
-                    super().finish()
-                except OSError:
-                    pass
-
-            def do_POST(self):
-                plane.handle(self)
-
-        class Server(http.server.ThreadingHTTPServer):
-            daemon_threads = True
-            allow_reuse_address = True
-
+        """Keeps a stream to the plane's Locus from now on, once `join` says where it is."""
         if self.host is None:
             self.host = imagesuite.bridge_gateway()
-        self.server = Server((self.host, self.port), Handler)
-        self.port = self.server.server_address[1]
-        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
-        self.thread.start()
+            _home_program()
+        self.serving = True
+        if self.locus and self.stream is None:
+            self.stream = Home(self, *self.locus)
         return self
 
-    def stop(self):
-        """Close the listener and every connection a client keeps alive: every
-        later call is refused at the socket, as when CYFR is gone."""
-        server, self.server = self.server, None
-        if server:
-            server.shutdown()
-            server.server_close()
-            self.thread.join(5)
-        with self.lock:
-            connections, self.connections = list(self.connections), set()
-        for connection in connections:
-            try:
-                connection.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
+    def join(self, address, public):
+        """The plane's Locus is at `address`, `host:port`, and is who the text `public` says."""
+        if self.locus != (address, public):
+            self.leave()
+            self.locus = (address, public)
+        if self.serving:
+            self.serve()
 
-    @property
-    def container_url(self):
-        return f"http://{self.host}:{self.port}"
+    def leave(self):
+        """Ends the stream there is."""
+        stream, self.stream = self.stream, None
+        if stream:
+            stream.close()
+
+    def stop(self):
+        """Ends the stream and makes none until `serve`: the home is gone."""
+        self.serving = False
+        self.leave()
+
+    def streamed(self, stream, word, said):
+        with self.lock:
+            if word == "down" and self.up is None:
+                return
+            self.up = said if word == "up" else None
+            self.streams.append({"t": self.elapsed(), "at": time.time(), "is": word, "said": said})
+            self.lock.notify_all()
+
+    def wait_streamed(self, word, timeout, after=0.0):
+        """The first `word` of the stream (`up`, `down`, `refused`) after `after`."""
+        return self.wait_for(lambda: next((s for s in self.streams if s["is"] == word and s["t"] > after), None), timeout,
+                             f"the home's stream to be {word}")
 
     def elapsed(self):
         return time.monotonic() - self.epoch
@@ -332,95 +449,75 @@ class ControlPlane:
     # One request
     # ------------------------------------------------------------------
 
-    def handle(self, handler):
-        now = auth.now_ms()
-        path = handler.path
-        op = path[len("/host/v1/") :] if path.startswith("/host/v1/") else None
-        if op is None:
-            return self.refuse(handler, 404, "not_found")
-        headers = handler.headers.get_all("x-cyfr-auth") or []
-        header = headers[0] if len(headers) == 1 else None
-
-        # Everything the header alone decides is refused before the body is
-        # read, on a connection closed with the body unread.
+    def take(self, op, header, body):
+        """The plane's answer to one call of `op`, as its Locus has it over the stream: a `Raw` status and bytes,
+        `Frames`, or `DROP`; and what was recorded of it, None for a call that was not read."""
+        if op not in HOST_VECTORS["timeouts_ms"]:
+            return self.refuse(404, "not_found"), None
         if op in REPORTS:
-            verified, refusal = auth.verify_report_header(self.root, header, now)
-        else:
-            verified, refusal = auth.verify_host_call_header(self.root, header, now, self.generation, self.member)
+            return self.take_report(op, header, body)
+        now = auth.now_ms()
+        # What the header alone decides is refused before the body is opened.
+        verified, refusal = auth.verify_host_call_header(self.root, header, now, self.generation, self.member)
         if refusal:
             self.record({"op": op, "refused": refusal})
-            return self.refuse(handler, 401, "unknown_version" if refusal == "unknown_version" else "lost")
-        caller, body_hash = verified
-        length = int(handler.headers.get("content-length") or 0)
-        body = handler.rfile.read(length) if length else b""
+            return self.refuse(401, "unknown_version" if refusal == "unknown_version" else "lost"), None
+        call, body_hash = verified
         if not auth.verify_body(body_hash, body):
             self.record({"op": op, "refused": "bad_mac"})
-            return self.refuse(handler, 401, "lost")
-
-        if op in REPORTS:
-            args, refusal = auth.read_body(op, body)
-            if refusal:
-                self.record({"op": op, "refused": refusal})
-                return self.refuse(handler, 400, refusal)
-            entry = {"op": op, "report": caller, "args": args, "attempts": args.get("attempts", [])}
-            self.record(entry)
-            answer = self.encode(self.answer_for(op, args, caller, entry))
-            entry["answered"] = "ok" if "ok" in answer else answer.get("error")
-            entry["answered_t"] = self.elapsed()
-            return self.answer_plain(handler, 200, answer)
-
-        call = caller
+            return self.refuse(401, "lost"), None
         seal_key = auth.attempt_seal_key(self.root, call)
         plain = auth.open_call(seal_key, "body", call, body.decode(errors="replace"))
         if plain is None:
             self.record({"op": op, "refused": "unsealable", "execution_id": call["execution_id"]})
-            return self.refuse(handler, 401, "lost")
+            return self.refuse(401, "lost"), None
         # The version is read before the operation.
         args, refusal = auth.read_body(op, plain)
         if refusal:
             self.record({"op": op, "refused": refusal, "execution_id": call["execution_id"]})
-            return self.refuse(handler, 400, refusal)
+            return self.refuse(400, refusal), None
         entry = {"op": op, "caller": call, "args": args, "execution_id": call["execution_id"], "runner": call["runner"]}
         self.record(entry)
         if op == "attached_fetch" and self.scripted(op, entry["execution_id"]) is None:
-            answer = self.attached_fetch(handler, args, call, seal_key, entry)
-            if answer is None:
-                return None
+            answer = self.attached_fetch(args, call, seal_key, entry)
         else:
             answer = self.answer_for(op, args, call, entry)
         if answer is DROP:
             entry["answered"] = "dropped"
-            handler.send_response(500)
-            handler.send_header("content-length", "0")
-            handler.end_headers()
-            return None
-        if isinstance(answer, Raw):
+            return DROP, entry
+        if isinstance(answer, Frames):
+            entry["answered"] = "frames"
+        elif isinstance(answer, Raw):
             entry["answered"] = f"raw {answer.status}"
-            entry["answered_t"] = self.elapsed()
-            try:
-                handler.send_response(answer.status)
-                handler.send_header("content-type", "application/octet-stream")
-                handler.send_header("content-length", str(len(answer.body)))
-                handler.end_headers()
-                handler.wfile.write(answer.body)
-                handler.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError, OSError) as error:
-                entry["answered"] = f"unread: {type(error).__name__}"
-            return None
-        encoded = json.dumps(self.encode(answer), separators=(",", ":")).encode()
-        sealed = auth.seal_call(seal_key, "answer", call, encoded).encode()
-        entry["answered"] = "ok" if "ok" in self.encode(answer) else self.encode(answer).get("error")
+        else:
+            encoded = self.encode(answer)
+            sealed = auth.seal_call(seal_key, "answer", call, json.dumps(encoded, separators=(",", ":")).encode())
+            entry["answered"] = "ok" if "ok" in encoded else encoded.get("error")
+            answer = Raw(200, sealed.encode())
         entry["answered_t"] = self.elapsed()
-        try:
-            handler.send_response(200)
-            handler.send_header("content-type", "application/json")
-            handler.send_header("content-length", str(len(sealed)))
-            handler.end_headers()
-            handler.wfile.write(sealed)
-            handler.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError, OSError) as error:
-            entry["answered"] = f"unread: {type(error).__name__}"
-        return None
+        return answer, entry
+
+    def take_report(self, op, header, body):
+        """A report of the service's own, whose stream it came by: it carries no header, and one of a runner's exit
+        names the opening whose attempts the runner held."""
+        args, refusal = auth.read_body(op, body)
+        if header:
+            refusal = "malformed"
+        if refusal:
+            self.record({"op": op, "refused": refusal})
+            return self.refuse(400, refusal), None
+        reporter = self.up or {}
+        entry = {"op": op, "report": {"service": reporter.get("service"), "boot": reporter.get("boot")}, "args": args,
+                 "attempts": args.get("attempts", [])}
+        self.record(entry)
+        if op == "runner_exited" and args.get("member") != self.member:
+            answer = {"error": "lost"}
+        else:
+            answer = self.answer_for(op, args, None, entry)
+        encoded = self.encode(answer)
+        entry["answered"] = "ok" if "ok" in encoded else encoded.get("error")
+        entry["answered_t"] = self.elapsed()
+        return Raw(200, json.dumps(encoded, separators=(",", ":")).encode()), entry
 
     def scripted(self, op, execution_id):
         with self.lock:
@@ -515,11 +612,10 @@ class ControlPlane:
     # Attached requests
     # ------------------------------------------------------------------
 
-    def attached_fetch(self, handler, args, call, seal_key, entry):
-        """An attached request made as CYFR makes it: a refusal before
-        admission is answered (and returned) as one sealed answer naming the
-        call id; an admitted one is answered here as streamed frames, and
-        None is returned."""
+    def attached_fetch(self, args, call, seal_key, entry):
+        """The answer to an attached request made as CYFR makes it: a refusal
+        before admission is one answer naming the call id, an admitted one
+        its sealed frames."""
         call_id = args.get("call_id")
         if not auth.valid_call_id(call_id):
             return {"error": "malformed"}
@@ -593,21 +689,7 @@ class ControlPlane:
             frame("end", b"")
             entry["attached"]["status"] = status
 
-        entry["answered"] = "frames"
-        entry["answered_t"] = self.elapsed()
-        try:
-            handler.send_response(200)
-            handler.send_header("content-type", FRAMES_CONTENT_TYPE)
-            handler.send_header("transfer-encoding", "chunked")
-            handler.end_headers()
-            for one in frames:
-                handler.wfile.write(b"%x\r\n" % len(one) + one + b"\r\n")
-                handler.wfile.flush()
-            handler.wfile.write(b"0\r\n\r\n")
-            handler.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError, OSError) as error:
-            entry["answered"] = f"unread: {type(error).__name__}"
-        return None
+        return Frames(frames)
 
     @staticmethod
     def encode(answer):
@@ -616,29 +698,17 @@ class ControlPlane:
         return {"v": 4, **{k: v for k, v in answer.items() if k != "v"}}
 
     @staticmethod
-    def answer_plain(handler, status, answer, close=False):
-        encoded = json.dumps(ControlPlane.encode(answer), separators=(",", ":")).encode()
-        try:
-            handler.send_response(status)
-            handler.send_header("content-type", "application/json")
-            handler.send_header("content-length", str(len(encoded)))
-            if close:
-                handler.send_header("connection", "close")
-                handler.close_connection = True
-            handler.end_headers()
-            handler.wfile.write(encoded)
-        except (BrokenPipeError, ConnectionResetError, OSError):
-            pass
-
-    @staticmethod
-    def refuse(handler, status, error):
-        """A listener's refusal, plain, on a connection it closes: whatever
-        of the body is unread is never read."""
-        ControlPlane.answer_plain(handler, status, {"error": error}, close=True)
+    def refuse(status, error):
+        """A refusal of a call that was not read, plain."""
+        return Raw(status, json.dumps(ControlPlane.encode({"error": error}), separators=(",", ":")).encode())
 
     # ------------------------------------------------------------------
     # Minting
     # ------------------------------------------------------------------
+
+    def id(self, local):
+        """The id this home writes `local` as; one it wrote is itself."""
+        return local if local.startswith(self.home + "/") else f"{self.home}/{local}"
 
     def mint(self, boot, ref, wasm, call, athanor_id, timeout_ms, secrets=None, parent=None, lease_ms=LEASE_MS, authority=None, attached=None,
              libraries=0):
@@ -650,8 +720,9 @@ class ControlPlane:
         `{"value", "attach": {"in", "name", "template"}, "hosts": [host]}`. `secrets` holds the value of each field a
         need of `authority` discloses, which its get is answered (`secret_get`)."""
         now = auth.now_ms()
-        execution_id = auth.new_id("exec")
-        attempt_id = auth.new_id("att")
+        execution_id = self.id(auth.new_id("exec"))
+        attempt_id = self.id(auth.new_id("att"))
+        athanor_id = self.id(athanor_id)
         input_json = json.dumps(call, separators=(",", ":"))
         artifact_digest = auth.digest(wasm)
         attempt = {
@@ -668,7 +739,6 @@ class ControlPlane:
             "service": self.service,
             "boot": boot,
             "member": self.member,
-            "host_url": self.container_url,
             "issued_at": now,
             "claim_by": now + auth.CLAIM_WINDOW_MS,
             "execution_id": execution_id,
@@ -729,33 +799,32 @@ class ControlPlane:
     # The worker service's requests
     # ------------------------------------------------------------------
 
-    def request(self, base_url, op, args, timeout=35):
-        body = auth.request_body(op, args).encode()
-        fields = {"service": self.service, "boot": self.boot, "ts": auth.now_ms(), "nonce": auth.nonce()}
-        header = auth.request_header(self.dispatch_key, fields, body)
-        request = urllib.request.Request(
-            f"{base_url}/worker/v1/{op}",
-            data=body,
-            method="POST",
-            headers={"x-cyfr-auth": header, "content-type": "application/json"},
-        )
+    def ask(self, op, body, timeout=ASK_S):
+        """Its Locus's status and answer to `body` asked as `op` over the stream; no status, and why, where the plane has
+        no stream or nobody can say."""
+        stream = self.stream
+        if stream is None:
+            return None, {"unreachable": "the home has no stream"}
+        status, answer = stream.ask(op, body.encode(), timeout)
+        if status is None:
+            return None, {"unreachable": answer}
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                return response.status, json.loads(response.read())
-        except urllib.error.HTTPError as error:
-            raw = error.read()
-            try:
-                return error.code, json.loads(raw)
-            except ValueError:
-                return error.code, {"raw": raw.decode(errors="replace")}
-        except (urllib.error.URLError, socket.timeout, OSError) as error:
-            return None, {"unreachable": str(error)}
+            return status, json.loads(answer)
+        except ValueError:
+            return status, {"raw": answer.decode(errors="replace")}
 
-    def status(self, base_url):
-        return self.request(base_url, "status", {}, timeout=10)
+    def request(self, op, args, timeout=ASK_S):
+        return self.ask(op, auth.request_body(op, args), timeout)
 
-    def start(self, base_url, attempt):
-        return self.request(base_url, "start", {"assignment": attempt["token"], "input": attempt["input"], "sealed_keys": attempt["sealed_keys"]})
+    def status(self):
+        return self.request("status", {}, timeout=10)
 
-    def kill(self, base_url, execution_id):
-        return self.request(base_url, "kill", {"execution_id": execution_id}, timeout=10)
+    def start(self, attempt):
+        return self.request("start", {"assignment": attempt["token"], "input": attempt["input"], "sealed_keys": attempt["sealed_keys"]})
+
+    def kill(self, execution_id):
+        return self.request("kill", {"execution_id": execution_id}, timeout=10)
+
+    def pool(self, after=0):
+        """What this home's runs used of its Locus's machine, after the rev `after`."""
+        return self.ask("pool", imagesuite.pool_body(after), timeout=30)

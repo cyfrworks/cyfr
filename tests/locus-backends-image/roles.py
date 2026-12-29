@@ -3,9 +3,10 @@
 # Copyright 2026 CYFR Works Inc.
 """One Locus container serves the three roles, each apart and bounded as its container was.
 
-Run as docker-compose.yml's locus service behind its guard, holding all
-three keys (compose.backends.yml, compose.roles.yml), and driven by requests
-signed as CYFR signs them:
+Run as docker-compose.yml's locus service behind its guard, with a home's
+file and the two other roles' keys (compose.backends.yml, compose.roles.yml),
+and driven by requests signed as CYFR signs them and, the runtime, over the
+stream the proof's home makes to it:
 
 - The image carries no Erlang runtime: no BEAM, no epmd and no release
   under its root.
@@ -34,9 +35,9 @@ signed as CYFR signs them:
 - A role killed starts again alone: the other two keep their processes and
   a program's session keeps running; the container started again serves
   all three.
-- Each role serves its own report on the pool wire under
-  the pool key derived from its own key and refuses the other two's: the
-  three reports name one keeper boot, each holds its role's kinds alone and
+- The builds and the backends role each serve their own report on the pool
+  wire under the pool key derived from their own key and refuse the other's,
+  and the runtime answers its home over the stream: the three reports name one keeper boot, each holds its role's kinds alone and
   each counter once, the run under its athanor and the program under its
   owner's athanor and row. A role killed and started again reports under
   the same boot every counter it had, with a rev and totals no smaller, and
@@ -55,7 +56,7 @@ from outside its space.
 
 It serves nothing on the host's port 4000 (every role's port is published
 on a loopback port of Docker's choosing) and reaches no cyfr.run: the
-runtime's host API is a control plane on this machine, and no program
+runtime's home is a control plane on this machine, and no program
 fetches anything.
 
 Prerequisites: harness.py's. Usage: tests/locus-backends-image/roles.py IMAGE
@@ -137,18 +138,26 @@ REACH = (
 
 
 class RolesStack(Stack):
-    """The backends suite's stack with the runtime's and the builds' keys beside its own, every port published."""
+    """The backends suite's stack with the builds' key and the file of the home `plane` is beside its own key, every port
+    published."""
 
     def __init__(self, project, image, plane):
         super().__init__(project, image)
         self.plane = plane
         self.builds_key = secrets.token_hex(32)
+        self.folder = None
+
+    def up(self):
+        if self.folder is None:
+            self.folder = imagesuite.LocusFolder(self.image, self.project)
+            self.folder.knows(self.plane.home, self.plane.root.hex())
+        super().up()
+        public = eventually(self.folder.public, "Locus to say who it is", timeout_s=60)
+        self.plane.join(self.port("runtime").removeprefix("http://"), public)
 
     def env(self, **extra):
         return super().env(**{
-            "LOCUS_RUNTIME_KEY": self.plane.worker_key.hex(),
             "LOCUS_RUNTIME_SERVICE_ID": SERVICE_ID,
-            "LOCUS_RUNTIME_HOST_API_URL": self.plane.container_url,
             "CYFR_LOCUS_BUILDS_KEY": self.builds_key,
             **extra,
         })
@@ -275,13 +284,12 @@ def counted_build(stack):
 
 
 def test_run(stack, plane):
-    base = stack.port("runtime")
-    status = eventually(lambda: (lambda s: s if s[0] == 200 else None)(plane.status(base)),
-                        "the runtime to answer a signed status", timeout_s=90)
+    status = eventually(lambda: (lambda s: s if s[0] == 200 else None)(plane.status()),
+                        "the runtime to answer a status over its home's stream", timeout_s=90)
     boot = status[1]["ok"]["boot"]
     with open(ECHO, "rb") as f:
         attempt = plane.mint(boot, ECHO_REF, f.read(), {"function": "compute", "args": {"input": "one"}}, "ath_roles", 30_000)
-    expect(plane.start(base, attempt)[1] == {"v": 4, "ok": True}, "a run starts in the runtime role")
+    expect(plane.start(attempt)[1] == {"v": 4, "ok": True}, "a run starts in the runtime role")
     complete = plane.wait_seen("complete", attempt["execution_id"], 90)[0]
     expect(complete["args"]["outcome"]["output"] == "one", "the run completes with echo's answer, its input", complete)
 
@@ -371,20 +379,21 @@ def serving(stack):
 
 
 def own_keys(stack):
-    """The key each role's service was given, which imagesuite.pool_key derives its pool key from."""
-    return {"runtime": stack.plane.worker_key, "builds": bytes.fromhex(stack.builds_key), "backends": stack.key}
+    """The key each role's service with a listener was given, which imagesuite.pool_key derives its pool key from."""
+    return {"builds": bytes.fromhex(stack.builds_key), "backends": stack.key}
 
 
 def reports(stack):
     """Each role's report, read whole: {role: (boot, counters)}."""
-    return {role: imagesuite.pool_reports(stack.port(role), role, key) for role, key in own_keys(stack).items()}
+    asks = {role: imagesuite.pool_asks(stack.port(role), role, key) for role, key in own_keys(stack).items()}
+    return {role: imagesuite.pool_reports(ask, role) for role, ask in {"runtime": stack.plane.pool, **asks}.items()}
 
 
 def test_reports(stack):
     read = reports(stack)
     boots = {boot for boot, _ in read.values()}
     expect(len(boots) == 1, "the three roles' reports name one keeper boot", boots)
-    runs = [c for c in read["runtime"][1] if c["kind"] == "run" and c.get("athanor") == "ath_roles"]
+    runs = [c for c in read["runtime"][1] if c["kind"] == "run" and c.get("athanor") == stack.plane.id("ath_roles")]
     expect(len(runs) == 1, "the runtime reports the run once, under its athanor", read["runtime"][1])
     programs = [c for c in read["backends"][1]
                 if (c.get("athanor"), c.get("subject")) == (OWNER["athanor"], OWNER["server"])]

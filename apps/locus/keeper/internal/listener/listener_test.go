@@ -226,3 +226,45 @@ func TestADrainedRefusalIsReadByAClientThatWritesItsWholeBodyFirst(t *testing.T)
 		t.Fatalf("the connection ended %d bytes, %v; want a clean close", n, err)
 	}
 }
+
+// A request's whole body must arrive within BodyTimeout of its head: one
+// trickled a byte a second is not read on for as long as its sender keeps
+// on.
+func TestABodyThatDoesNotArriveWholeWithinItsTimeIsNotReadOn(t *testing.T) {
+	t.Parallel()
+	addr := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if body, over, err := ReadBody(w, r, 1024); err == nil {
+			t.Errorf("a trickled body was read: %q (over %v)", body, over)
+		}
+		w.Header().Set("Connection", "close")
+		w.WriteHeader(http.StatusRequestTimeout)
+	})
+	c, err := net.Dial("tcp4", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	body := strings.Repeat("x", 60)
+	if _, err := fmt.Fprintf(c, "POST / HTTP/1.1\r\nHost: role\r\nContent-Length: %d\r\n\r\n", len(body)); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	go func() {
+		for i := range len(body) {
+			if _, err := c.Write([]byte(body[i : i+1])); err != nil {
+				return
+			}
+			time.Sleep(time.Second) // sleep-ok: a sender trickling its body a byte a second
+		}
+	}()
+	_ = c.SetReadDeadline(time.Now().Add(BodyTimeout + 20*time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+	took := time.Since(start)
+	if err != nil {
+		t.Fatalf("no answer: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestTimeout || took < BodyTimeout-time.Second || took > BodyTimeout+5*time.Second {
+		t.Fatalf("answered %d after %v", resp.StatusCode, took)
+	}
+}

@@ -26,8 +26,8 @@ answer is a stream of sealed frames: `seal_frame`, `split_frames` and
 
 `check_vectors` reproduces every value of `contracts/vectors/worker_auth.json`
 (the primitives) and of the message vectors `host_api.json` and
-`worker_api.json` beside it (every call, request and answer, sealed and
-signed from the fixed keys, and every egress policy answer derived from
+`worker_api.json` beside it (every call, request and answer, each call sealed
+and signed from the fixed keys, and every egress policy answer derived from
 its case), which every side of the protocol consumes, and refuses to serve
 otherwise. `python3 worker_auth.py --self-check` runs it.
 """
@@ -52,7 +52,6 @@ VERSION_TOKEN = "v1"
 ANY_VERSION_TOKEN = re.compile(r"v(0|[1-9][0-9]*)")
 ATTEMPT_FIELDS = ("athanor_id", "execution_id", "attempt", "fence", "generation", "service")
 CALL_FIELDS = ATTEMPT_FIELDS + ("boot", "runner", "member", "ts", "nonce")
-DISPATCH_FIELDS = ("service", "boot", "ts", "nonce")
 INTEGER_FIELDS = {"fence", "generation", "ts", "seq"}
 FRAME_FIELDS = ("call_id", "seq", "kind")
 FRAME_KIND_BYTES = {"head": ord("h"), "chunk": ord("c"), "end": ord("e"), "error": ord("x")}
@@ -151,10 +150,6 @@ def worker_key(root, service):
     return derive(root, lines(PREFIX, ("service",), {"service": service}))
 
 
-def dispatch_key(wkey):
-    return derive(wkey, f"{PREFIX}/dispatch")
-
-
 def dispatch_seal_key(wkey):
     return derive(wkey, f"{PREFIX}/dseal")
 
@@ -240,14 +235,6 @@ def host_call_header(call_key, call, body):
     return header("call", CALL_FIELDS, call_key, call, body)
 
 
-def request_header(dkey, request, body):
-    return header("request", DISPATCH_FIELDS, dkey, request, body)
-
-
-def report_header(dkey, report, body):
-    return header("report", DISPATCH_FIELDS, dkey, report, body)
-
-
 def verify_host_call_header(root, text, now, generation, member):
     """The call's fields and the body hash its header names, or the refusal
     name, from the header alone and in the contract's order: another
@@ -290,55 +277,6 @@ def verify_host_call(root, text, body, now, generation, member):
     return call, None
 
 
-def verify_report_header(root, text, now):
-    """A report's fields and the body hash its header names, or the refusal
-    name, from the header alone: another version, a header that does not
-    parse, a timestamp outside the window, a MAC that is not the dispatch
-    key of the service it names."""
-    refusal = header_version(text)
-    if refusal:
-        return None, refusal
-    parsed = parse("report", DISPATCH_FIELDS, text)
-    if parsed is None:
-        return None, "malformed"
-    report, body_hash, mac = parsed
-    if not within_window(report["ts"], now):
-        return None, "outside_window"
-    key = dispatch_key(worker_key(root, report["service"]))
-    if not verify_header("report", DISPATCH_FIELDS, key, report, body_hash, mac):
-        return None, "bad_mac"
-    return (report, body_hash), None
-
-
-def verify_report(root, text, body, now):
-    verified, refusal = verify_report_header(root, text, now)
-    if refusal:
-        return None, refusal
-    report, body_hash = verified
-    if not verify_body(body_hash, body):
-        return None, "bad_mac"
-    return report, None
-
-
-def verify_request(dkey, text, body, now):
-    """A request CYFR sends a worker service, verified as the service
-    verifies it under its dispatch key, or the refusal name."""
-    refusal = header_version(text)
-    if refusal:
-        return None, refusal
-    parsed = parse("request", DISPATCH_FIELDS, text)
-    if parsed is None:
-        return None, "malformed"
-    request, body_hash, mac = parsed
-    if not within_window(request["ts"], now):
-        return None, "outside_window"
-    if not verify_header("request", DISPATCH_FIELDS, dkey, request, body_hash, mac):
-        return None, "bad_mac"
-    if not verify_body(body_hash, body):
-        return None, "bad_mac"
-    return request, None
-
-
 # ---------------------------------------------------------------------------
 # Bodies and answers
 # ---------------------------------------------------------------------------
@@ -369,11 +307,11 @@ def wire_json(text):
 
 
 def read_body(op, body):
-    """The args of an opened body posted at `op`'s route, or the refusal
+    """The args of an opened body asked as `op`, or the refusal
     name: `malformed` for a body that is not a JSON object,
     `unknown_version` for one without `v` or at another version (read
     before its `op`), and `malformed` for a member besides `v`, `op` and
-    `args`, an `op` that is not the route's or `args` that are not an
+    `args`, an `op` that is not the one asked or `args` that are not an
     object."""
     try:
         decoded = wire_json(body)
@@ -964,7 +902,6 @@ def check_vectors(path):
     assert assign_key(root).hex() == keys["assign_hex"], "assign key"
     wkey = worker_key(root, service)
     assert wkey.hex() == keys["worker_hex"], "worker key"
-    assert dispatch_key(wkey).hex() == keys["dispatch_hex"], "dispatch key"
     assert dispatch_seal_key(wkey).hex() == keys["dispatch_seal_hex"], "dispatch seal key"
     ckey, skey = attempt_call_key(root, attempt), attempt_seal_key(root, attempt)
     assert ckey.hex() == keys["attempt_call_hex"], "attempt call key"
@@ -981,19 +918,6 @@ def check_vectors(path):
     assert verify_host_call(root, header_text, body, ts, generation, member + "x")[1] == "member_mismatch"
     assert verify_host_call(root, header_text, body + b" ", ts, generation, member)[1] == "bad_mac"
     assert verify_host_call(root, header_text, body, ts + WINDOW_MS + 1, generation, member)[1] == "outside_window"
-
-    for kind, fn in (("request", request_header), ("report", report_header)):
-        vec = v[kind]
-        fields = {"service": service, "boot": boot, "ts": vec["ts"], "nonce": vec["nonce"]}
-        vbody = vec["body"].encode()
-        assert canonical(kind, DISPATCH_FIELDS, fields, sha256_hex(vbody)) == vec["canonical"], f"{kind} canonical"
-        assert fn(dispatch_key(wkey), fields, vbody) == vec["header"], f"{kind} header"
-    report, refusal = verify_report(root, v["report"]["header"], v["report"]["body"].encode(), v["report"]["ts"])
-    assert refusal is None and report["service"] == service, "report verifies"
-    # A report names the member whose attempts its runner held in its
-    # args rather than its header: the header's kind is shared with the
-    # requests CYFR sends a worker, which name no member.
-    assert json.loads(v["report"]["body"])["args"]["member"] == member, "the report names its member"
 
     sealed = seal_attempt_keys(dispatch_seal_key(wkey), attempt, ckey, skey, bytes.fromhex(v["sealed_attempt_keys"]["iv_hex"]))
     assert sealed == v["sealed_attempt_keys"]["sealed"], "sealed attempt keys"
@@ -1025,7 +949,6 @@ def check_vectors(path):
     a = v["assignment"]
     wire = json.loads(a["payload"])
     assert wire["member"] == member, "the assignment names its member"
-    assert wire["host_url"] == v["host_url"], "the assignment names its member's address"
     assert jcs(wire) == a["payload"], "assignment JCS"
     assert sign_assignment(wire, assign_key(root)) == a["token"], "assignment token"
     assert read_assignment(a["token"]) == wire, "assignment reads"
@@ -1039,7 +962,7 @@ def check_vectors(path):
 
     fixtures = os.path.dirname(path)
     check_host_api(os.path.join(fixtures, "host_api.json"), v)
-    check_worker_api(os.path.join(fixtures, "worker_api.json"), v)
+    check_worker_api(os.path.join(fixtures, "worker_api.json"))
     return True
 
 
@@ -1087,13 +1010,11 @@ def check_host_api(path, primitives):
     root = decode_root(keys["root_hex"])
     assert keys["root_hex"] == primitives["root_hex"], "host_api: the root is worker_auth.json's"
     assert {k: x for k, x in keys.items() if k != "root_hex"} == primitives["keys"], "host_api: the keys are worker_auth.json's"
-    assert v["version"] == VERSION and v["auth_header"] == "x-cyfr-auth" and v["window_ms"] == WINDOW_MS, "host_api: version, header, window"
+    assert v["version"] == VERSION and v["window_ms"] == WINDOW_MS, "host_api: version, window"
     standing = v["standing"]
     generation, member = standing["generation"], standing["member"]
-    assert set(v["routes"]) == set(v["retries"]) == set(v["timeouts_ms"]), "host_api: every callback has a route, a retry class and a timeout"
-    for callback, route in v["routes"].items():
-        assert route == f"/host/v1/{callback}", f"host_api: {callback}'s route"
-    assert "egress_pin" in v["routes"], "host_api: egress_pin is a callback"
+    assert set(v["retries"]) == set(v["timeouts_ms"]), "host_api: every callback has a retry class and a timeout"
+    assert "egress_pin" in v["timeouts_ms"], "host_api: egress_pin is a callback"
     assert v["retries"]["attached_fetch"] == "never", "host_api: an attached request is never retried"
 
     def reproduce(call, what, callback):
@@ -1119,7 +1040,7 @@ def check_host_api(path, primitives):
         return args
 
     callbacks = [call["callback"] for call in v["calls"]]
-    assert sorted(callbacks) == sorted(c for c in v["routes"] if c not in ("runner_exited", "report_events")), "host_api: one call per host callback"
+    assert sorted(callbacks) == sorted(c for c in v["timeouts_ms"] if c not in ("runner_exited", "report_events")), "host_api: one call per host callback"
     uncertain_ops = check_uncertain_ops(v, os.path.join(os.path.dirname(path), "runner_relay.json"))
     for call in v["calls"]:
         args = reproduce(call, f"host_api {call['callback']}", call["callback"])
@@ -1236,24 +1157,20 @@ def check_host_api(path, primitives):
     for refusal in v["body_refusals"]:
         assert read_body("renew", refusal["body"]) == (None, refusal["error"]), f"host_api body {refusal['name']}: {refusal['error']}"
 
+    # A report is the service's own and carries no header: whose the stream
+    # is was settled by its hello. It names the member whose attempts the
+    # runner held, and one of another's is lost.
     report = v["report"]
-    body = report["body"].encode()
-    wkey = worker_key(root, report["fields"]["service"])
-    assert report_header(dispatch_key(wkey), report["fields"], body) == report["header"], "host_api report: the header"
-    verified, refusal = verify_report(root, report["header"], body, report["fields"]["ts"])
-    assert refusal is None and verified == report["fields"], "host_api report: verifies"
     args, refusal = read_body("runner_exited", report["body"])
     assert refusal is None and args["member"] == member, "host_api report: names the member"
     _check_answer(report["answer"], "host_api report")
     cross = report["cross_member"]
-    assert report_header(dispatch_key(wkey), cross["fields"], cross["body"].encode()) == cross["header"], "host_api cross-member report: the header"
     args, refusal = read_body("runner_exited", cross["body"])
     assert refusal is None and args["member"] != member and cross["error"] == "lost", "host_api cross-member report: another member's is lost"
     # A runner ended for memory: the limit is one of three words, absent for
     # none, and a report naming anything else is lost.
     for case in [report["memory"]] + report["memory_refusals"]:
         what = f"host_api report memory {case.get('name', 'cap')}"
-        assert report_header(dispatch_key(wkey), case["fields"], case["body"].encode()) == case["header"], f"{what}: the header"
         args, refusal = read_body("runner_exited", case["body"])
         assert refusal is None and args["member"] == member, f"{what}: names the member"
         known = args["memory"] in ("cap", "machine", "either")
@@ -1261,14 +1178,10 @@ def check_host_api(path, primitives):
     _check_answer(report["memory"]["answer"], "host_api report memory")
     assert [r["error"] for r in report["memory_refusals"]] == ["lost", "lost"], "host_api report memory refusals: lost"
 
-    # A report of runner events: plain under the dispatch key, naming no
-    # member, its batch the args' one member; one record off the roster is
-    # CYFR's to refuse when it reads the batch, after the header and body.
+    # A report of runner events names no member, its batch the args' one
+    # member; one record off the roster is CYFR's to refuse when it reads the
+    # batch, after the body.
     for what, case in (("host_api events report", v["events_report"]), ("host_api events report off the roster", v["events_report"]["off_roster"])):
-        body = case["body"].encode()
-        assert report_header(dispatch_key(wkey), case["fields"], body) == case["header"], f"{what}: the header"
-        verified, refusal = verify_report(root, case["header"], body, case["fields"]["ts"])
-        assert refusal is None and verified == case["fields"], f"{what}: verifies"
         args, refusal = read_body("report_events", case["body"])
         assert refusal is None and set(args) == {"events"} and args["events"], f"{what}: carries its batch alone"
     _check_answer(v["events_report"]["answer"], "host_api events report")
@@ -1483,28 +1396,19 @@ def check_frame_cases(cases, root, fields):
     return True
 
 
-def check_worker_api(path, primitives):
-    """Reproduce every WorkerAPI request from its fields under the fixed
-    dispatch key, and read every answer and refusal; and every status
-    vector reads or is refused as it says."""
+def check_worker_api(path):
+    """Write every WorkerAPI request's body from its args, and read every
+    answer and refusal; and every status vector reads or is refused as it
+    says."""
     with open(path, encoding="utf-8") as f:
         v = json.load(f)
-    root = decode_root(primitives["root_hex"])
-    dkey = dispatch_key(worker_key(root, primitives["service"]))
     assert v["version"] == VERSION, "worker_api: version"
-    assert set(v["routes"]) == set(v["retries"]) == set(v["timeouts_ms"]) == {"start", "kill", "status"}, "worker_api: the three requests"
+    assert set(v["retries"]) == set(v["timeouts_ms"]) == {"start", "kill", "status"}, "worker_api: the three requests"
     for request in v["requests"]:
         what = f"worker_api {request['callback']}"
-        body = request["body"].encode()
-        assert v["routes"][request["callback"]] == f"/worker/v1/{request['callback']}", f"{what}: route"
         assert first_member(request["body"]) == "v", f"{what}: v is the body's first member"
         args, refusal = read_body(request["callback"], request["body"])
         assert refusal is None and request["body"] == request_body(request["callback"], args), f"{what}: the body"
-        assert request_header(dkey, request["fields"], body) == request["header"], f"{what}: the header"
-        verified, refusal = verify_request(dkey, request["header"], body, request["fields"]["ts"])
-        assert refusal is None and verified == request["fields"], f"{what}: verifies ({refusal})"
-        other = "v2" + request["header"][len("v1"):]
-        assert verify_request(dkey, other, body, request["fields"]["ts"])[1] == "unknown_version", f"{what}: a v2 header"
         _check_answer(request["answer"], what)
         for refusal in request["refusals"]:
             _check_answer(refusal["answer"], f"{what} refusal")

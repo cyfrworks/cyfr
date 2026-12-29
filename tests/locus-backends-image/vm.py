@@ -94,8 +94,8 @@ which hold nothing of the container's /probe mount.
 - Scratch sessions in a VM: a person whose programs are all scratch has no
   disk until their first session makes its record and image and boots
   their VM in it, the image's allocated size printed. That session is
-  refused the Locus container's own address, CYFR's host API and
-  endpoint, the VM's names address off its port 53 and the VM's gateway.
+  refused the Locus container's own address, CYFR's address on the locus
+  network and its endpoint, the VM's names address off its port 53 and the VM's gateway.
   Beside a person's kept session a scratch one runs in the same VM. A
   scratch session released leaves the next of the person's nothing: no
   marker in the first's home, its own or /tmp, no process of the first's
@@ -196,7 +196,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
-    CONNECT_PROBE, ENDPOINT_ADDRESS, GUARD, HERE, HOME_ROOT, KEPT_ROOT, NETWORK, POOL_FIRST, POOL_LAST, PORT, REFUSED,
+    CONNECT_PROBE, ENDPOINT_ADDRESS, GUARD, HERE, HOME_ADDRESS, HOME_ROOT, KEPT_ROOT, NETWORK, POOL_FIRST, POOL_LAST, PORT, REFUSED,
     RELEASE, ROLE, SERVICE, VERSION, Stack, disk_of, eventually, expect, home_of, owner_of, require_docker,
 )
 import imagesuite  # noqa: E402
@@ -966,16 +966,13 @@ def scratch_in_vm(image):
 
         guard = stack.inspect(stack.guard)
         own = guard["NetworkSettings"]["Networks"][f"{stack.project}_{NETWORK}"]["IPAddress"]
-        host_api = next(e.split("=", 1)[1] for e in guard["Config"]["Env"] if e.startswith("CYFR_GUARD_HOST_API="))
         _pid, api = vmm_process(stack)
         targets = {
             # The Locus container's address on the locus network, its guard's, whose namespace it shares, at the
             # backends role's port, which the guard forwards to the role's listener: the wire that starts every session.
             f"{own}:{PORT}": "the Locus container's own address",
-            # CYFR's address on the locus network, at its host API, the one port of CYFR's the guard opens to a route
-            # (the runtime role's).
-            host_api: "CYFR's host API",
-            # CYFR's fixed endpoint address, the control plane's, which the guard refuses every route.
+            # CYFR's fixed address on each network it is on, the control plane's, which the guard refuses every route.
+            f"{HOME_ADDRESS}:4000": "CYFR's address on the locus network",
             f"{ENDPOINT_ADDRESS}:4000": "CYFR's endpoint",
             # The address the guard's name sockets answer the VM at, on the bridge in the VMM's own namespace on the
             # host, off the one port they serve.
