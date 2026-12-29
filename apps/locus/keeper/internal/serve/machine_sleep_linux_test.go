@@ -1378,6 +1378,12 @@ func TestAVMThatEndsAsItsCheckpointIsPublishedLeavesNone(t *testing.T) {
 						t.Fatal(err)
 					}
 					k.s.checkpoints = store
+					k.s.writeDisk = func(d home.Disk) error {
+						if d.Resumable {
+							t.Error("the signing went on to its end though the VM had ended")
+						}
+						return k.kept.WriteDisk(d)
+					}
 				} else {
 					k.s.writeDisk = func(d home.Disk) error {
 						if d.Resumable {
