@@ -16,8 +16,9 @@ import (
 type Credential struct {
 	Home string
 	// Node is the one whose Locus it is, and By the one that has the home, by whose
-	// word the home is known there. At the node itself that never becomes another: what
-	// a home keeps there is known by its id, and is whoever's has a credential of it.
+	// word the home is known there. At the node itself that becomes another only by the
+	// word of the one it is (Hand), or of the node's own operator (Rebind): what a home
+	// keeps there is known by its id, and is whoever's has a credential of it.
 	Node, By string
 	// Epoch counts what the one says to the other of it. It only rises, also once
 	// the home is known there no more: what is said by one that is not greater is
@@ -37,6 +38,9 @@ func (b *Behind) Error() string {
 
 // ErrOther is of a home that is known here by another node's word, or was.
 var ErrOther = errors.New("the home is another node's")
+
+// ErrUnknown is of a home that was never known here by another node's word.
+var ErrUnknown = errors.New("the home was never known to this node's Locus by another node's word")
 
 // ErrOwn is of a home that this node has itself, whose credential here is by no
 // other node's word.
@@ -107,9 +111,10 @@ func (s *Store) Ended(home, node string) error {
 // earlier one is heeded, whoever says it again, which is *Behind. It is ErrUntrusted
 // unless By is trusted by the key.
 //
-// The first node by whose word a home is known here is the only one there ever is,
-// also once the home is known no more: any other's word is ErrOther. That two nodes are
-// both trusted here does not have the one trust the other. A home that this node has
+// The first node by whose word a home is known here is the only one whose word counts,
+// also once the home is known no more, until that is handed on (Hand, Rebind): any
+// other's word is ErrOther. That two nodes are both trusted here does not have the one
+// trust the other. A home that this node has
 // itself is ErrOwn: what is said to be live of one is not written down, and what is said
 // to have ended is.
 func (s *Store) Heed(c Credential, key ed25519.PublicKey) (err error) {
@@ -145,6 +150,140 @@ func (s *Store) Heed(c Credential, key ed25519.PublicKey) (err error) {
 		return ErrOwn
 	}
 	return err
+}
+
+// Forgot takes away what is written down of a home of this node's at another: nothing of
+// it is there any more, or that is another's to say. The other node's own row is not
+// touched by it, and has the epoch that nothing older is heeded by.
+func (s *Store) Forgot(home, node, by string) error {
+	return s.write(func(tx *sql.Tx) error {
+		_, err := tx.Exec("DELETE FROM credentials WHERE home_id = ? AND node_id = ? AND by_node = ?", home, node, by)
+		return err
+	})
+}
+
+// Inherit writes down that a home which has come to this node, by, may keep something at
+// each of the nodes, whichever of them this one trusts. It is known at none by that.
+func (s *Store) Inherit(home, by string, nodes []string) error {
+	return s.write(func(tx *sql.Tx) error {
+		for _, node := range nodes {
+			if node == by {
+				continue // What it keeps here is the home's own by now.
+			}
+			// The node says which epoch it heard last, once it is told something older.
+			if _, err := tx.Exec(`INSERT INTO credentials (home_id, node_id, by_node, epoch, live) VALUES (?, ?, ?, 1, 0)
+				ON CONFLICT (home_id, node_id) DO UPDATE SET by_node = excluded.by_node`, home, node, by); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// Handed are the credentials that homes of this node's, by, had elsewhere, of those that
+// are another node's for good by the last transfer there was of each: To is that one.
+type Handed struct {
+	Credential
+	To string
+}
+
+// Handed are those that the node each is at has yet to be told of.
+func (s *Store) Handed(by string) ([]Handed, error) {
+	rows, err := s.db.Query(`SELECT c.home_id, c.node_id, c.by_node, c.epoch, c.live, t.to_node FROM credentials c JOIN transfers t ON t.home_id = c.home_id
+		WHERE c.by_node = ?1 AND c.node_id <> ?1 AND t.from_node = ?1 AND t.state IN ('claimed', 'routed', 'done')
+		AND t.rowid = (SELECT max(rowid) FROM transfers WHERE home_id = c.home_id AND state <> 'abandoned')
+		AND NOT EXISTS (SELECT 1 FROM homes WHERE id = c.home_id AND state NOT IN ('moving', 'standby', 'removed'))
+		ORDER BY c.home_id, c.node_id`, by)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var all []Handed
+	for rows.Next() {
+		var h Handed
+		if err := rows.Scan(&h.Home, &h.Node, &h.By, &h.Epoch, &h.Live, &h.To); err != nil {
+			return nil, err
+		}
+		all = append(all, h)
+	}
+	return all, rows.Err()
+}
+
+// Hand writes down that a home is known at this node, c.Node, by the word of the node to
+// from now on, and not by c.By's any more, which says so by an epoch as Heed has it. It is
+// ErrUntrusted unless both are trusted, c.By by the key, ErrOther where the home is known
+// by neither's word, and nothing changes where it is known by to's already.
+func (s *Store) Hand(c Credential, key ed25519.PublicKey, to string) error {
+	return s.write(func(tx *sql.Tx) error {
+		if err := isTrusted(tx, c.By, key); err != nil {
+			return err
+		}
+		was, err := boundTo(tx, c.Home, c.Node, to)
+		if err != nil || was.By == to {
+			return err
+		}
+		if was.By != c.By {
+			return ErrOther
+		}
+		if c.Epoch <= was.Epoch {
+			return &Behind{was.Epoch}
+		}
+		_, err = tx.Exec(written, c.Home, c.Node, to, c.Epoch, false)
+		return err
+	})
+}
+
+// Unbind has the home not be known at this node any more, node, before its word there is
+// the node to's (Rebind), and is the credential as it was. One that is known by to's word
+// already stays as it is.
+func (s *Store) Unbind(home, node, to string) (was Credential, err error) {
+	return was, s.write(func(tx *sql.Tx) error {
+		if was, err = boundTo(tx, home, node, to); err != nil || was.By == to {
+			return err
+		}
+		_, err = tx.Exec("UPDATE credentials SET live = 0 WHERE home_id = ? AND node_id = ?", home, node)
+		return err
+	})
+}
+
+// Rebind writes down that a home is known at this node, node, by the word of the node to
+// from now on, whoever's it was: this node's operator says so. It is of a later epoch than
+// any that was heeded, and is no more live than Unbind left it. It is ErrUntrusted for a
+// node that is not trusted, ErrUnknown for a home that was never known here, and ErrOwn
+// for one of this node's own.
+func (s *Store) Rebind(home, node, to string) error {
+	return s.write(func(tx *sql.Tx) error {
+		was, err := boundTo(tx, home, node, to)
+		if err != nil || was.By == to {
+			return err
+		}
+		if was.Live {
+			return errors.New("the home may be known here still")
+		}
+		_, err = tx.Exec(written, home, node, to, was.Epoch+1, false)
+		return err
+	})
+}
+
+// boundTo is what is written down here of a home that is to be known by the word of the
+// node to, if that may be.
+func boundTo(tx *sql.Tx, home, node, to string) (was Credential, err error) {
+	was = Credential{Home: home, Node: node}
+	if err := isNode(tx, to); err != nil {
+		return was, err
+	}
+	own, err := isOwn(tx, home)
+	if err == nil && own {
+		err = ErrOwn
+	}
+	if err != nil {
+		return was, err
+	}
+	err = tx.QueryRow("SELECT by_node, epoch, live FROM credentials WHERE home_id = ? AND node_id = ?", home, node).Scan(&was.By, &was.Epoch, &was.Live)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrUnknown
+	}
+	return was, err
 }
 
 // Known is the credential that a home has, or had, at the node, and whether there ever

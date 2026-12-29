@@ -47,7 +47,7 @@ opus::locus    the wires: the home's stream, host calls, builds, backends, brain
 opus::{runs, host, builds, schedules, webhooks, feeds, toolservers, programs, files, usage}   drivers: commit, then act
 ```
 
-`opus::locus` is `pub(crate)`, and a home has one Locus. `LocusEndpoint` is where that is and what the two know each other by, from the home's description: what dials its runtime (`ports::LocusDial`, which `cyfrd` implements), the runtime's id, the one secret the home and its Locus share, and where the builds and the programs role are. `LocusClient` holds it with the stream there is now, and every call to a Locus goes through it. A Locus chosen by athanor and kind of work, on a hoster's KVM pool or of a person's own, is *(Not built yet)*.
+`opus::locus` is `pub(crate)`. `LocusEndpoint` is where a Locus is and what the two know each other by: what dials its runtime (`ports::LocusDial`, which `cyfrd` implements), the runtime's id, the one secret the home and that Locus share, and where the builds and the programs role are. `LocusClient` holds it with the stream there is now, and every call to a Locus goes through one. `opus::Loci` has them all and says which an athanor's work goes to (§4.16): the home's own, from its description, and where whoever hosts the home gives it places (`ports::LocusPlaces`, which `cyfrd` implements too), one for each node it has a place on. A Locus of a person's own is *(Not built yet)*.
 
 ## 3. Public contracts and owned state
 
@@ -110,6 +110,8 @@ Opus registers its tables with `arca::domain!` under the `opus_` prefix, with mi
 | `opus_feeds` | A feed binding (grammar pinned by `feed.json`) and its `standing_id` |
 | `opus_tool_servers` | An external tool server connection, its tool-list digest, and its state |
 | `opus_programs`, `opus_sessions` | Program definitions; sessions with their generation, way, and kept folder ID |
+| `opus_disks` | Where the athanor's disk is, a node of the hosting group or the home's own Locus, and the disk's identity and last checkpoint as its Locus last signed for them (§4.16) |
+| `opus_disks_left` (`Home`) | The nodes that may have a folder or a disk which is nobody's any more, until each has none, with a revision that rises with each that is left there |
 | `opus_files` | `(athanor_id, path)` → blob, size, digest, revision, and the `read_scopes` of whatever wrote it: the person's file tree under `data/` |
 | `opus_file_offers` (`Shared`) | `(shared_thread_id, offer)`: sender, recipient, name, size, original digest, snapshot blob, state, expiry |
 | `opus_file_receipts` | In the recipient's athanor: custody blob, state, chosen and issued path, completer claim |
@@ -252,7 +254,7 @@ A program is a user-defined command in an athanor that runs inside Locus using o
 
 The driver table lives in `apps/locus/keeper/internal/drivers/drivers.json`.
 
-- **Sessions.** Each session belongs to one person on their disk and carries a durable generation; calls from an older generation are refused. Program sessions resume across hibernated VMs based on the keeper's attestation of the same disk and snapshot *(Not built yet)*.
+- **Sessions.** Each session belongs to one person on their disk and carries a durable generation; calls from an older generation are refused. One that waits goes on across its VM's sleep only by its Locus's word that the VM is the same (§4.17).
 - **Kept folders.** A kept folder belongs to the person inside Locus and is accessed by the control plane only for snapshot and restore; a program's own sign-in state lives there.
 - **Provider keys.** A brain's definition may name, for each provider (`anthropic`, `openai`, `xai`), a vault entry and the provider's base address (`keys`). Its person signs for the pair, as for a tool server's credential, and the entry need not be disclosable. `programs/keys.rs` passes on what the program asks:
   - **The program asks its driver.** The driver is told the providers' names alone. It listens on `127.0.0.1` under a token drawn for that driver process, and starts the program with that address and token by the program's own documented setting (`internal/drivers/keyrelay`; the variables each driver sets are in `drivers.json`). A caller without the token is turned away. The status says `account: key`, so a sign-in in the kept folder is optional.
@@ -337,6 +339,41 @@ A generator is a reagent that turns a script and its named parameters into files
 - **Its results are the person's files.** It writes a `.glb` or `.vrm`, a preview picture, and optional `.step` and `.stl` through `storage`, each charged and revisioned like any other write. The turn that started it looks at the preview with `file.look` and decides what becomes of the rest.
 - **Sculta is one of them, and never part of CYFR.** It is a headless solid modeler under GPL-3.0-or-later, carried inside an entry a person pulls. It runs on Locus alone, as an offline generator; no binary, image, or seed of CYFR's contains it.
 
+### 4.16 Which Locus
+
+A home has a Locus of its own, or none. A home whose description has a `place` is given places beside that, on nodes of the hosting group that run VMs ([enterprise.md](enterprise.md) §4.9). Without one, everything goes to the home's own Locus.
+
+| Work | Goes to |
+|---|---|
+| A program, and what it keeps | The node its athanor's disk is on. An athanor that has none yet is placed on whichever node has room |
+| A run or a build, which keep nothing between them | The home's own Locus. Where the home has none, the node of its athanor |
+
+- **A disk is on one node, and its athanor goes nowhere else.** The node is written to `opus_disks` before anything of the athanor runs there, and is named in every later question. If that node is full, is not to be had, or is no longer placed on, the program is refused, as `no_place` where it is only full, and nothing is begun elsewhere: there it would find an empty disk. An athanor whose folders the home's own Locus keeps stays with that one.
+- **Nobody is named.** The handle a place is asked for by is `h_` and random digits, drawn for each. Whose it is, only this process knows.
+- **A place is held while it is used.** It is let go of 60 seconds after the last of the athanor's programs, runs, and builds there ended, and so is one where nothing began. The last of a node's goes with `last`, which ends what the home is known by there. A home that closes lets go of them all, within 2 seconds. A place that was had for nobody, since its athanor was erased meanwhile or the answer was not heard, goes back at once. Where neither the answer nor the node is known, it lasts until the home closes.
+- **A home's own node is one of them** where that runs VMs. The home is known there by its own secret, so it is the home's own Locus, on the one stream there is to it, which no end of a place ends.
+- **Each node has its own of everything.** Its own keys, stream, greeting, leases, and usage. One that is lost takes nothing of another's with it, and a Locus speaks only for the runs of athanors that are placed with it.
+- **What is nobody's is removed where it is.** A program that is deleted and an athanor that is erased leave their node in `opus_disks_left`, in the transaction that drops their rows. The home takes a place there and has the node remove it, again until the node has none. What is left there meanwhile raises the row's revision, and the row goes only at the revision it was read at.
+
+### 4.17 A program whose VM slept
+
+A program that waits for its next work may sleep with its VM ([locus.md](locus.md) §6). So may one whose service the home did not hear for a while. Before either is given anything, the home opens its lifetime again (`programs::resume`). The service answers once the VM runs, with what the Locus signed of it (`prima::locus::attested`): the disk's identity, the sequence of the last checkpoint made with it, and which VM it is.
+
+The session goes on only if all of this holds:
+
+1. The service has the same process, by the same session.
+2. The signature is that of the Locus that greeted the home, for this home and athanor, this start of the service, this opening of the home, and the `nonce` that the home drew for this one `open`.
+3. The VM and the disk are the ones that the session began with.
+4. The sequence is no lower than the last one, of this session or of any other of the athanor (`opus_disks`).
+
+Anything else ends the session, as `unattested`, and is told to its person. The next session begins its program anew, with whatever the disk has. An answer that does not come ends nothing: the session waits, is given nothing, and is asked for again. A lease that is renewed wakes no VM, and a home that hears its service again asks what each VM is (`status`) until it is told, so a session whose VM is another is over at once. No such answer spares a session being found again: its VM may sleep after it.
+
+A session that begins takes the disk as it is said to be then, except that no session begins with the disk of `opus_disks` at an earlier checkpoint than is written there. A node whose disks were put back from an older copy therefore runs nothing for the athanors whose VMs slept since that copy, and nothing here lifts that. A program outside of a VM is said nothing of and never sleeps. That is no answer for an athanor that has a place on a node, or whose programs were said to run in a VM at that start of the service: a session of which nothing is said is `unattested` then.
+
+A process may have ended before anything was said of its VM (`ended`). Of a brain, a server of tools, or a browser nothing is heard then: its session is over before it is spoken with, as `unattested`, or as the program's own end where its athanor's programs are not known to run in a VM. A terminal is given nothing, and shows what was left, which is asked for without waiting and is at most the 8 MiB a service keeps. If it has more, or five times neither more nor its end, it is `unattested` too.
+
+A session outlives neither its keeper and its service nor the opening of its home.
+
 ## 5. Security rules
 
 - **Effects require a witness.** Every state-changing function takes `Admitted<Op>` or an `AttemptFence` constructed exclusively by `host::verify`; `trybuild` tests enforce this.
@@ -346,6 +383,7 @@ A generator is a reagent that turns a script and its named parameters into files
 - **No plaintext secrets.** No type in Opus contains `Secret<T>`; stored events are masked before persistence.
 - **Bounds are types.** No operator capacity setting can relax a security bound.
 - **Nothing lands unaccepted.** No operation initiated by one person writes a file into another person's athanor; acceptance writes only into the accepting person's own tree.
+- **A VM is what its Locus signs that it is.** No session goes on in one that is not shown to be where the session was left (§4.17), and no program begins on another node than its disk's (§4.16).
 - **Mutual authentication.** The home takes only a Locus its identities name, Locus only a home whose hello verifies on that connection, and every host call is verified under its attempt's keys before its body is read.
 
 ## 6. Testing and speed budget

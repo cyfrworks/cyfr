@@ -2,8 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What this opening of the home knows of the programs it runs, in memory
-//! alone: the start of the backends service it speaks to, the versions of
-//! programs it had that run, and each session that goes on. None of it
+//! alone: what each virtual machine they run in was last said to be, the versions
+//! of programs it had that run, and each session that goes on. None of it
 //! outlives the opening, and nothing waits while it is locked.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,10 +19,10 @@ use tokio::sync::{MappedMutexGuard, MutexGuard, Notify, OnceCell};
 use super::brain::Rests;
 use super::keys::{Kept, Room};
 use super::output::{Tail, Written};
+use super::resume::Resumes;
 use super::server::{Slot, Talks};
 use crate::Opus;
 use crate::core::session::Over;
-use crate::locus::backends::answer::Greeting;
 use crate::locus::backends::message::{Process, Size};
 use crate::ops::program::{Key, Way};
 
@@ -319,9 +319,6 @@ impl std::ops::Deref for Holds {
 }
 
 struct Known {
-    /// The start of the service, as it greeted this opening. Whoever comes
-    /// first greets it, and the others wait for that.
-    greeting: Arc<OnceCell<Arc<Greeting>>>,
     /// Whether a later opening of the home speaks for its programs now. This
     /// one says nothing more.
     is_over: bool,
@@ -351,6 +348,7 @@ pub(crate) struct Held {
     pub(super) talks: Talks,
     /// The brains that wait for their next turn.
     pub(super) rests: Rests,
+    pub(super) resumes: Resumes,
     /// The room there is for what programs ask their providers.
     pub(super) room: Room,
 }
@@ -367,7 +365,6 @@ impl Drop for Changes<'_> {
 impl Default for Held {
     fn default() -> Self {
         let known = Known {
-            greeting: Arc::default(),
             is_over: false,
             owners: BTreeMap::new(),
             live: BTreeMap::new(),
@@ -383,6 +380,7 @@ impl Default for Held {
             idles: Arc::default(),
             talks: Talks::default(),
             rests: Rests::default(),
+            resumes: Resumes::default(),
             room: Room::default(),
         }
     }
@@ -391,10 +389,6 @@ impl Default for Held {
 impl Held {
     fn known(&self) -> std::sync::MutexGuard<'_, Known> {
         lock(&self.known)
-    }
-
-    pub(super) fn greeting(&self) -> Arc<OnceCell<Arc<Greeting>>> {
-        self.known().greeting.clone()
     }
 
     pub(super) fn is_over(&self) -> bool {
@@ -409,14 +403,11 @@ impl Held {
         self.rests.looks_again();
     }
 
-    /// The service at its start `boot` is there no more: it is greeted anew,
-    /// and every session that ran on it is over with it.
+    /// The service at its start `boot` is there no more, and every session that
+    /// ran on it is over with it.
     pub(super) fn restarted(&self, boot: &str) {
         let over: Vec<Arc<Live>> = {
             let mut known = self.known();
-            if known.greeting.get().is_some_and(|it| it.boot == boot) {
-                known.greeting = Arc::default();
-            }
             known.owners.retain(|_, owner| owner.of.boot != boot);
             // Whatever it kept is there still, and may be nobody's.
             known.sweeps = true;
@@ -455,6 +446,23 @@ impl Held {
         if known.owners.get(&owner.of.server).is_some_and(is_it) {
             known.owners.remove(&owner.of.server);
         }
+    }
+
+    /// The sessions whose process `owner` runs.
+    pub(super) fn of_owner(&self, owner: &Arc<Owner>) -> Vec<Arc<Live>> {
+        let is_its = |live: &Arc<Live>| {
+            let asked = live.asked();
+            asked.is_some_and(|it| Arc::ptr_eq(&it.owner, owner))
+        };
+        self.all().into_iter().filter(is_its).collect()
+    }
+
+    /// Every athanor something of whose programs is held here.
+    pub(crate) fn athanors(&self) -> Vec<AthanorId> {
+        let known = self.known();
+        let live = known.live.values().map(|live| live.athanor);
+        let owners = known.owners.values().map(|owner| owner.of.athanor);
+        live.chain(owners).collect()
     }
 
     /// Every version the service runs for this opening, and whether anything
@@ -533,6 +541,7 @@ impl Held {
     /// The rows say that the session `id` ended so.
     pub(super) fn ended(&self, id: RunId, over: Over) {
         let live = self.known().live.remove(&id);
+        self.resumes.forgets(id);
         if let Some(live) = live {
             if live.way == Way::Terminal {
                 self.marks(&live.server);

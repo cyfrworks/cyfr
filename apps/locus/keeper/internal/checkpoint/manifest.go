@@ -36,8 +36,10 @@ type Manifest struct {
 	State  string `json:"vmstate"`
 	// Machine is what ran and what it ran on.
 	Machine Machine `json:"machine"`
-	// GuestBoot is the guest's own boot id, and Sessions every session that
-	// was in it, by its id there.
+	// VM is which VM it is of, by the name the keeper drew as that booted,
+	// GuestBoot the guest's own boot id, and Sessions every session that was
+	// in it, by its id there.
+	VM        string    `json:"vm_id"`
 	GuestBoot string    `json:"guest_boot"`
 	Sessions  []Session `json:"sessions"`
 }

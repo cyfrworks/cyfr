@@ -29,10 +29,12 @@ use tokio::time::{Instant, timeout};
 
 use crate::Opus;
 use crate::locus::stream::{Asked, Exchange, Over};
-use crate::locus::{now_ms, random};
+use crate::locus::{LocusClient, now_ms, random};
 
 /// One call of a runner, its header verified and its body opened.
 pub(crate) struct Call {
+    /// The Locus whose runner makes it.
+    pub(crate) locus: Arc<LocusClient>,
     pub(crate) fields: CallFields,
     pub(crate) callback: Callback,
     pub(crate) args: Members,
@@ -153,13 +155,18 @@ async fn refuse(to: &Exchange, status: u16, error: &str) -> Result<(), Untold> {
     answer(to, status, write_error(error, &Members::new())).await
 }
 
-/// Answers what the home's Locus asks. What cannot be is cancelled.
-pub(crate) async fn answers(opus: Arc<Opus>, asked: Asked) {
+/// Answers what `locus` asks. What cannot be is cancelled.
+pub(crate) async fn answers(opus: Arc<Opus>, locus: Arc<LocusClient>, asked: Asked) {
     let Asked { open, mut exchange } = asked;
-    let _ = one(&opus, &open, &mut exchange).await;
+    let _ = one(&opus, &locus, &open, &mut exchange).await;
 }
 
-async fn one(opus: &Opus, open: &Open, exchange: &mut Exchange) -> Result<(), Untold> {
+async fn one(
+    opus: &Opus,
+    locus: &Arc<LocusClient>,
+    open: &Open,
+    exchange: &mut Exchange,
+) -> Result<(), Untold> {
     let Some(callback) = Callback::from_name(&open.op) else {
         return refuse(exchange, 404, "not_found").await;
     };
@@ -173,8 +180,8 @@ async fn one(opus: &Opus, open: &Open, exchange: &mut Exchange) -> Result<(), Un
         return refuse(exchange, 413, "too_large").await;
     }
     match header {
-        None => report(opus, callback, exchange).await,
-        Some(header) => call(opus, callback, header, exchange).await,
+        None => report(opus, locus, callback, exchange).await,
+        Some(header) => call(opus, locus, callback, header, exchange).await,
     }
 }
 
@@ -185,10 +192,15 @@ async fn body(exchange: &mut Exchange) -> Result<Vec<u8>, Untold> {
 }
 
 /// Answers what the runtime says of its runners.
-async fn report(opus: &Opus, callback: Callback, exchange: &mut Exchange) -> Result<(), Untold> {
+async fn report(
+    opus: &Opus,
+    locus: &Arc<LocusClient>,
+    callback: Callback,
+    exchange: &mut Exchange,
+) -> Result<(), Untold> {
     let body = body(exchange).await?;
     let reported = match read_call(callback, &body) {
-        Ok(args) => opus.host_report(callback, &args).await,
+        Ok(args) => opus.host_report(locus, callback, &args).await,
         Err(why) => Err(why.name()),
     };
     let told = match reported {
@@ -201,11 +213,12 @@ async fn report(opus: &Opus, callback: Callback, exchange: &mut Exchange) -> Res
 /// Answers one call of a runner.
 async fn call(
     opus: &Opus,
+    locus: &Arc<LocusClient>,
     callback: Callback,
     header: &str,
     exchange: &mut Exchange,
 ) -> Result<(), Untold> {
-    let Ok(endpoint) = opus.locus.endpoint() else {
+    let Ok(endpoint) = locus.endpoint() else {
         return refuse(exchange, 401, "bad_mac").await;
     };
     let now = now_ms();
@@ -237,6 +250,7 @@ async fn call(
         Ok(args) => {
             let gone = exchange.gone.clone();
             let call = Call {
+                locus: locus.clone(),
                 fields: fields.clone(),
                 callback,
                 args,

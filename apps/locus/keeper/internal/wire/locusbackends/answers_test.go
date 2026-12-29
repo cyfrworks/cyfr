@@ -46,6 +46,7 @@ func TestEveryControlAnswerIsWrittenAsItsBytes(t *testing.T) {
 	writesAs(t, v.Release.Answer, WriteReleased)
 	writesAs(t, v.Status.Answer, WriteStatus)
 	writesAs(t, v.Status.AnswerKept, WriteStatus)
+	writesAs(t, v.Status.AnswerVM, WriteStatus)
 	writesAs(t, v.Home.Answer, WriteHome)
 	writesAs(t, v.Homes.Answer, WriteHomes)
 	writesAs(t, v.RemoveDisk.Answer, WriteRemoveDisk)
@@ -53,7 +54,7 @@ func TestEveryControlAnswerIsWrittenAsItsBytes(t *testing.T) {
 
 func TestEverySessionAnswerIsWrittenAsItsBytes(t *testing.T) {
 	v := loadCodec(t)
-	for _, answer := range []string{v.Open.Answer, v.OpenTerminal.Answer, v.OpenPacks.Answer} {
+	for _, answer := range []string{v.Open.Answer, v.Open.AnswerVM, v.Open.AnswerEnded, v.OpenTerminal.Answer, v.OpenPacks.Answer} {
 		writesAs(t, answer, WriteOpen)
 	}
 	for _, answer := range []string{v.Send.Answer, v.Send.AnswerMemory, v.Input.Answer, v.Resize.Answer} {
@@ -164,8 +165,8 @@ func TestACapacityForRoomCarriesWhatHoldsThePool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(none) != `{"error":"capacity","held":{"free":1,"mine":[{"bytes":1,"kind":"program"}],"need":2,"others_bytes":0},"version":11}` ||
-		string(empty) != `{"error":"capacity","held":{"free":1,"mine":[],"need":2,"others_bytes":3},"version":11}` {
+	if string(none) != `{"error":"capacity","held":{"free":1,"mine":[{"bytes":1,"kind":"program"}],"need":2,"others_bytes":0},"version":12}` ||
+		string(empty) != `{"error":"capacity","held":{"free":1,"mine":[],"need":2,"others_bytes":3},"version":12}` {
 		t.Errorf("written as %s and %s", none, empty)
 	}
 }
@@ -302,7 +303,32 @@ func TestEachWriterRefusesWhatPrimasReaderRefusesWhereItRefusesIt(t *testing.T) 
 		}, ReadError{Kind: "invalid_field", Name: "homes[0].athanor"}},
 		{"a disk of no state", func() ([]byte, error) { return WriteRemoveDisk(RemoveDiskAnswer{Athanor: "a", State: "gone"}) },
 			ReadError{Kind: "invalid_field", Name: "state"}},
-		{"a session of no id", func() ([]byte, error) { return WriteOpen(OpenAnswer{Session: "ss_short"}) },
+		{"a VM of a disk of another form", func() ([]byte, error) {
+			a := typedAnswer[OpenAnswer](t, v.Open.AnswerVM)
+			a.VM.Incarnation = "disk"
+			return WriteOpen(a)
+		}, ReadError{Kind: "invalid_field", Name: "vm.disk_incarnation"}},
+		{"a VM of another form", func() ([]byte, error) {
+			a := typedAnswer[OpenAnswer](t, v.Open.AnswerVM)
+			a.VM.ID = "vm"
+			return WriteOpen(a)
+		}, ReadError{Kind: "invalid_field", Name: "vm.vm_id"}},
+		{"a VM of a process that ended first", func() ([]byte, error) {
+			a := typedAnswer[OpenAnswer](t, v.Open.AnswerVM)
+			a.Status = "ended"
+			return WriteOpen(a)
+		}, ReadError{Kind: "invalid_field", Name: "vm"}},
+		{"a VM past what JSON counts", func() ([]byte, error) {
+			a := typedAnswer[OpenAnswer](t, v.Open.AnswerVM)
+			a.VM.Checkpoint = 1 << 53
+			return WriteOpen(a)
+		}, ReadError{Kind: "invalid_field", Name: "vm.checkpoint_seq"}},
+		{"a VM nobody signed for", func() ([]byte, error) {
+			a := typedAnswer[StatusAnswer](t, v.Status.AnswerVM)
+			a.Owners[0].VM.Signature = ""
+			return WriteStatus(a)
+		}, ReadError{Kind: "invalid_field", Name: "owners[0].vm.signature"}},
+		{"a session of no id", func() ([]byte, error) { return WriteOpen(OpenAnswer{Status: "running", Session: "ss_short"}) },
 			ReadError{Kind: "invalid_field", Name: "session"}},
 	} {
 		got, err := c.write()

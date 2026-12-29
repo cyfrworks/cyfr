@@ -7,11 +7,12 @@ use arca::{Consumer, ConsumerSpec, Delivered, PurgeCap, Purged, Reaction, Value,
 use prima::{Refusal, ScopeId};
 use sanctum::{ATHANOR_PURGING, SHARED_THREAD_PURGING};
 
-use crate::Opus;
 use crate::tables::{
-    CURSORS, DROP_ATTACHED_OF, DROP_COUNTED_OF, DROP_DUE_OF, DROP_FOLDERS_OF, DROP_LIVE_OF,
-    DROP_SLUGS_OF, DROP_SWEEPS_OF, DROP_TOOL_ASKS_OF, DROP_USE_OF, GIVEN_UP, OpusTables,
+    CURSORS, DROP_ATTACHED_OF, DROP_COUNTED_OF, DROP_DISK_OF, DROP_DUE_OF, DROP_FOLDERS_OF,
+    DROP_LIVE_OF, DROP_SLUGS_OF, DROP_SWEEPS_OF, DROP_TOOL_ASKS_OF, DROP_USE_OF, GIVEN_UP,
+    OpusTables,
 };
+use crate::{Opus, loci};
 
 /// How many rows go in one commit: nobody else writes while they do.
 const BATCH: u32 = 500;
@@ -50,6 +51,7 @@ impl Consumer for Purge {
 /// again until none is left. What the home's own lists have of it goes with
 /// the first of them, but for what was counted for it, of which there is more
 /// with each day: up to `most` rows of that go at a time, before its own do.
+/// Where an athanor's disk is goes with the last.
 pub(crate) fn batch<'x>(
     tx: &WriteTx<'x>,
     gone: &PurgeCap<'x>,
@@ -76,10 +78,16 @@ pub(crate) fn batch<'x>(
     if home.run(DROP_USE_OF, counted)?.0 == u64::from(most) {
         return Ok(Reaction::More);
     }
-    Ok(match tx.purge(gone).rows::<OpusTables>(most)? {
-        Purged::More => Reaction::More,
-        Purged::Done => Reaction::Done,
-    })
+    if let Purged::More = tx.purge(gone).rows::<OpusTables>(most)? {
+        return Ok(Reaction::More);
+    }
+    // Where its disk is goes last, as its node is told whose that was: whoever
+    // has nodes be rid of what is nobody's knows both, or neither.
+    if let ScopeId::Athanor(athanor) = gone.scope() {
+        loci::rows::leaves(&home, athanor)?;
+        home.run(DROP_DISK_OF, [("scope", Value::Text(&scope))])?;
+    }
+    Ok(Reaction::Done)
 }
 
 #[cfg(test)]
@@ -97,8 +105,14 @@ mod tests {
     use super::*;
 
     /// The home's own lists that are of nobody: where each consumer stands,
-    /// what it gave up on, and how far each role's report was read.
-    const NOBODYS: [&str; 3] = ["opus_cursors", "opus_parked", "opus_usage_reports"];
+    /// what it gave up on, how far each role's report was read, and which nodes
+    /// may have what is nobody's.
+    const NOBODYS: [&str; 4] = [
+        "opus_cursors",
+        "opus_parked",
+        "opus_usage_reports",
+        "opus_disks_left",
+    ];
 
     /// A home's folder, which goes with the test however it ends.
     struct Folder(PathBuf);

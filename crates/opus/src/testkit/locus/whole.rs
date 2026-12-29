@@ -145,19 +145,29 @@ impl FakeLocus {
     /// The Opus of a home on this Locus, which that one's runs call back. It
     /// signs with what the Locus knows the home by just now.
     pub fn opus(&self, sanctum: Arc<Sanctum>, compendium: Arc<Compendium>) -> Arc<Opus> {
-        let home = sanctum.store().home();
-        let endpoint = LocusEndpoint {
+        let endpoint = self.endpoint(sanctum.store().home());
+        let hosts = self.0.hosts.clone();
+        let opus = Arc::new(hosts.opus(sanctum, compendium, endpoint));
+        self.is_called_by(&opus);
+        opus
+    }
+
+    /// Where each of its roles is, and what it knows `home` by just now.
+    pub fn endpoint(&self, home: HomeId) -> LocusEndpoint {
+        LocusEndpoint {
             dial: Arc::new(self.0.runtime.clone()),
             service: SERVICE.to_owned(),
             root: self.0.homes.root(home),
             builds: Some(self.0.builds.address()),
             backends: Some(self.0.backends.address()),
-        };
-        let hosts = self.0.hosts.clone();
-        let opus = Arc::new(hosts.opus(sanctum, compendium, endpoint));
-        let before = lock(&self.0.opus).insert(home, Arc::downgrade(&opus));
+        }
+    }
+
+    /// The runs of its home call `opus` back.
+    pub fn is_called_by(&self, opus: &Arc<Opus>) {
+        let home = opus.sanctum.store().home();
+        let before = lock(&self.0.opus).insert(home, Arc::downgrade(opus));
         assert!(before.is_none(), "a home has one Opus");
-        opus
     }
 
     /// The homes it has.

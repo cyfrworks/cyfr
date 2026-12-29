@@ -270,7 +270,7 @@ func (t *table) tell(w *word, m lb.ControlMessage, held *listener.Held) (answer,
 	if code := w.refusal(); code != "" {
 		a = refuse(code)
 	} else if m, is := m.(*lb.StatusMessage); is {
-		a = t.statusLocked(m, &fx)
+		a, wait = t.statusLocked(m, held, &fx)
 	} else {
 		wait = t.job(&fx, held, t.homesList)
 	}
@@ -590,8 +590,9 @@ func released(own *owner) lb.OwnerVersion {
 	return lb.OwnerVersion{Athanor: own.athanor, Server: own.server, G: own.v.g, E: own.v.e}
 }
 
-func (t *table) statusLocked(m *lb.StatusMessage, fx *later) answer {
+func (t *table) statusLocked(m *lb.StatusMessage, held *listener.Held, fx *later) (answer, <-chan answer) {
 	a := lb.StatusAnswer{Owners: []lb.OwnerReport{}}
+	running := map[int]string{}
 	now := t.clock.Now()
 	for _, ref := range m.Owners {
 		own := t.owners[route{ref.Athanor, ref.Server}]
@@ -609,9 +610,15 @@ func (t *table) statusLocked(m *lb.StatusMessage, fx *later) answer {
 		for _, p := range own.programs {
 			r.Programs = append(r.Programs, t.programReportLocked(own, p))
 		}
+		if i := slices.IndexFunc(own.sessions, func(s *session) bool { return s.stage == stageRunning && s.refusal == "" }); i >= 0 {
+			running[len(a.Owners)] = own.sessions[i].id
+		}
 		a.Owners = append(a.Owners, r)
 	}
-	return written(lb.WriteStatus(a))
+	if len(running) == 0 {
+		return written(lb.WriteStatus(a)), nil
+	}
+	return answer{}, t.status(fx, held, a, m.Nonce, running)
 }
 
 // programStatusLocked is failed while any of the program's keys is, else

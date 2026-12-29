@@ -19,6 +19,7 @@ use sanctum::{Execution, ProgramSessionEnded, ProgramVersion};
 use serde_json::json;
 
 use super::held::{Asked, Held, Holds, Live, New, Wanted, lock};
+use super::resume::nonce;
 use super::rows::{self, Opens, Program, Session};
 use super::{NO_PROGRAM, NO_SESSION, NOT_KNOWN, UNANSWERED, not_done};
 use crate::Opus;
@@ -312,7 +313,7 @@ impl Opus {
         // Taken before anything is entered, so that no end of the right is
         // missed.
         let right = self.sanctum.watch_execution(wants.person, wants.standing);
-        self.greeted().await?;
+        self.is_there(&enter).await?;
         let store = self.sanctum.store();
         let id = RunId::mint(store.now().0, random()?);
         let (wanted, is_wanted) = Wanted::new(&self.held, id);
@@ -401,7 +402,8 @@ impl Opus {
     }
 
     async fn starts(&self, live: &Live) -> Result<String, Refusal> {
-        let backends = self.locus.backends()?;
+        let locus = self.programs_at(live.athanor).await?;
+        let backends = locus.backends()?;
         for _ in 0..TRIES {
             let (asked, is_first) = match live.asked() {
                 Some(asked) => (asked, false),
@@ -409,6 +411,7 @@ impl Opus {
             };
             let opened = match self.holds_packs(live, &asked).await? {
                 Ok(packs) => {
+                    let nonce = nonce()?;
                     *lock(&live.packs) = packs;
                     // From here on it may run, whatever is heard of it.
                     *lock(&live.asked) = Some(asked.clone());
@@ -417,27 +420,32 @@ impl Opus {
                         argv: live.argv.clone(),
                         size: live.size,
                         packs,
+                        nonce: nonce.clone(),
                     };
-                    backends.open(&asked.owner.of, open).await
+                    let opened = backends.open(&asked.owner.of, open).await;
+                    opened.map(|opened| (opened, nonce))
                 }
                 Err(undone) => Err(undone),
             };
             match opened {
-                Ok(opened) => {
+                Ok((opened, nonce)) => {
+                    let named = opened.session.clone();
+                    self.begins_in(live, &asked.owner.of, opened, &nonce)
+                        .await?;
                     self.runs_now(live).await?;
-                    return Ok(opened.session);
+                    return Ok(named);
                 }
                 Err(Undone::Lost) => return Err(UNANSWERED),
                 // Another start of the service never heard of it, and it was
                 // asked of no earlier one: it is made ready anew.
                 Err(Undone::Refused(refused)) if is_first && refused.code == Code::StaleBoot => {
-                    self.held.restarted(&asked.owner.of.boot);
+                    self.restarted(&asked.owner.of.boot);
                     *lock(&live.asked) = None;
                 }
                 Err(Undone::Refused(refused)) => {
                     let ended = over_by(refused.code);
                     if refused.code == Code::StaleBoot {
-                        self.held.restarted(&asked.owner.of.boot);
+                        self.restarted(&asked.owner.of.boot);
                     }
                     let refusal = ended.as_ref().map(|ended| over(Some(ended)));
                     let ended = ended.unwrap_or_else(|| Over::refused(refused.code.name()));
@@ -453,7 +461,8 @@ impl Opus {
     /// of the process that is about to be asked for.
     async fn prepares(&self, live: &Live) -> Result<Asked, Refusal> {
         for _ in 0..TRIES {
-            let greeting = self.greeted().await?;
+            let locus = self.programs_at(live.athanor).await?;
+            let greeting = self.greeted(&locus).await?;
             let Some(owner) = self.synced(live, &greeting).await? else {
                 continue;
             };
@@ -534,7 +543,7 @@ impl Opus {
         if refused.code == Code::StaleBoot
             && let Some(asked) = live.asked()
         {
-            self.held.restarted(&asked.owner.of.boot);
+            self.restarted(&asked.owner.of.boot);
         }
         self.ends(live, ended).await;
         over(live.over())

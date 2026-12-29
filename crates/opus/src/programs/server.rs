@@ -567,9 +567,8 @@ impl Opus {
 
     /// Hands one line to the process of `live`, for its own session.
     async fn tells(&self, live: &Live, line: String) -> Result<(), Refusal> {
-        let (named, of) = self.runs_as(live).await?;
-        let backends = self.locus.backends()?;
-        match backends.send(&of, &named, vec![line], false).await {
+        let reached = self.gives_to(live).await?;
+        match reached.send(vec![line], false).await {
             // It may have ended by what it read, and have answered first:
             // whoever reads on finds which.
             Ok(_) => Ok(()),
@@ -706,9 +705,8 @@ impl AsServer {
             self.opus.ends(live, Over::RENEWED).await;
             return Err(Unanswered::Forgotten);
         }
-        let (named, of) = self.opus.runs_as(live).await.map_err(not_left)?;
-        let backends = self.opus.locus.backends().map_err(Unanswered::Refused)?;
-        match backends.send(&of, &named, Vec::new(), false).await {
+        let reached = self.opus.gives_to(live).await.map_err(not_left)?;
+        match reached.send(Vec::new(), false).await {
             // One that ended while nobody asked it anything is given nothing.
             // How it did is with what it wrote last, and found by whoever
             // reads that.
@@ -728,7 +726,7 @@ impl AsServer {
         }
         is_out.store(true, Ordering::Relaxed);
         talk.hands_over(asks.id);
-        match backends.send(&of, &named, vec![asks.text], false).await {
+        match reached.send(vec![asks.text], false).await {
             // It may have ended by what it read, and have answered first:
             // whoever reads on finds which.
             Ok(Given::Running | Given::Ended(_)) => Ok(()),

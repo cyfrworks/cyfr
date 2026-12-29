@@ -303,20 +303,36 @@ func (n *Node) Remove(ctx context.Context, id string) error {
 				return err
 			}
 		}
+		n.unnames(home)
+		// While all of the home is here still: what another node keeps of it is found by
+		// that, and whoever has it be removed is told which does not let go of it.
+		if err := n.Machine.Recall(ctx, home.told()); err != nil {
+			return partly(err)
+		}
 		return n.takesAway(ctx, home, home.told())
 	})
+}
+
+// unnames has the name of the home lead nowhere.
+func (n *Node) unnames(home *Home) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.byHost[home.row.Host] == home {
+		delete(n.byHost, home.row.Host)
+	}
+}
+
+// partly is of a home that is removed, and of which something is left.
+func partly(why error) error {
+	return fmt.Errorf("the home is removed, and not all of it is gone yet: %w", why)
 }
 
 // takesAway has the name of a home that is removed lead nowhere, and takes away
 // all there is of the home as row has it.
 func (n *Node) takesAway(ctx context.Context, home *Home, row store.Home) error {
-	n.mu.Lock()
-	if n.byHost[home.row.Host] == home {
-		delete(n.byHost, home.row.Host)
-	}
-	n.mu.Unlock()
+	n.unnames(home)
 	if err := n.discard(ctx, home, row); err != nil {
-		return fmt.Errorf("the home is removed, and not all of it is gone yet: %w", err)
+		return partly(err)
 	}
 	return nil
 }

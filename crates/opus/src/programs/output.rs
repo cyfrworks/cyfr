@@ -25,12 +25,16 @@ use crate::core::session::Over;
 use crate::locus::backends::answer::{Ended, Reading};
 use crate::locus::backends::client::Undone;
 use crate::locus::backends::message::Mode;
-use crate::locus::backends::{Code, MAX_LINE_BYTES, MAX_RECV_WAIT_MS};
+use crate::locus::backends::{Code, MAX_BUFFER_BYTES, MAX_LINE_BYTES, MAX_RECV_WAIT_MS};
 use crate::places::{SESSION_WAITS, Use};
 
 /// How long the service is asked again that says nothing, and how often.
 const RETRIES: u32 = 60;
 const RETRY_EVERY: Duration = Duration::from_secs(1);
+/// How often a process that is said to have ended may have neither its end nor
+/// anything more to show. A service that has no room for an answer just now says so
+/// too, and is asked again.
+const NOTHING_LEFT: u32 = 5;
 /// How often in a row a mask is begun anew that came to nothing.
 const MASKS: u32 = 3;
 /// The most bytes of one piece of what a terminal shows, as `program.output`
@@ -47,10 +51,36 @@ pub(super) enum Next {
     Over(Over),
 }
 
+/// What came of a process that is said to have ended before it was asked for: how
+/// much, and how often nothing did.
+#[derive(Default)]
+struct Left {
+    bytes: usize,
+    nothing: u32,
+}
+
+impl Left {
+    /// Refuses a `reading` that is of no such process. One has its end to tell, or
+    /// some of what the service kept of it, of which there is so much at the most.
+    fn takes(&mut self, reading: &Reading<Vec<u8>>) -> Result<(), Option<Over>> {
+        let bytes: usize = reading.entries.iter().map(|it| it.of.len()).sum();
+        self.bytes += bytes;
+        if self.bytes > MAX_BUFFER_BYTES {
+            return Err(Some(Over::UNATTESTED));
+        }
+        if bytes > 0 || reading.ended.is_some() {
+            return Ok(());
+        }
+        self.nothing += 1;
+        Err((self.nothing >= NOTHING_LEFT).then_some(Over::UNATTESTED))
+    }
+}
+
 /// What is on its way from the service, and how far it was read there.
 #[derive(Default)]
 struct Came {
     after: u64,
+    left: Left,
     next: VecDeque<Next>,
 }
 
@@ -108,7 +138,7 @@ impl Pulls {
                 if refused.code == Code::StaleBoot
                     && let Some(asked) = self.live.asked()
                 {
-                    self.opus.held.restarted(&asked.owner.of.boot);
+                    self.opus.restarted(&asked.owner.of.boot);
                 }
                 over_by(refused.code)
             }
@@ -117,14 +147,23 @@ impl Pulls {
         let Ok(named) = named else {
             return Err(self.live.over().cloned());
         };
-        let backends = self.opus.locus.backends().map_err(|_| None)?;
+        let locus = self.opus.loci.programs_now(self.live.athanor);
+        let locus = locus.map_err(|_| None)?;
+        let backends = locus.backends().map_err(|_| None)?;
         let asked = self.live.asked().ok_or(None)?;
         let of = &asked.owner.of;
-        let wait = MAX_RECV_WAIT_MS;
+        // One that is said to have ended writes nothing more: what there is of it
+        // is there now.
+        let has_ended = self.opus.held.resumes.has_ended(self.live.id);
+        let wait = if has_ended { 0 } else { MAX_RECV_WAIT_MS };
         match super::rows::mode(self.live.way) {
             Mode::Terminal => {
                 let reading = backends.output(of, &named, after, wait).await;
-                self.comes(after, reading.map_err(undone)?, |bytes| bytes);
+                let reading = reading.map_err(undone)?;
+                if has_ended {
+                    lock(&self.came).left.takes(&reading)?;
+                }
+                self.comes(after, reading, |bytes| bytes);
             }
             Mode::Run => {
                 let reading = backends.recv(of, &named, after, wait).await;
@@ -422,6 +461,7 @@ impl Tail {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::locus::backends::answer::Entry;
     use crate::places::Place;
 
     /// A mask that says nothing, at its place.
@@ -439,6 +479,39 @@ pub(super) mod tests {
             masked: Some(Source::new(Quiet(place))),
             ..Written::of(opus, live)
         }
+    }
+
+    /// A process that ended has no more left than a service keeps, and has either
+    /// that or its end to tell, but for the few times that there is no room to.
+    #[test]
+    fn what_was_left_of_a_process_comes_to_an_end() {
+        let reading = |bytes: usize, has_ended: bool| Reading {
+            entries: (bytes > 0)
+                .then(|| Entry {
+                    seq: 1,
+                    of: vec![b'x'; bytes],
+                })
+                .into_iter()
+                .collect(),
+            dropped: 0,
+            ended: has_ended.then_some(Ended {
+                exit_code: Some(0),
+                ended_by: None,
+            }),
+        };
+        let no = Err(Some(Over::UNATTESTED));
+        let mut left = Left::default();
+        assert_eq!(left.takes(&reading(MAX_BUFFER_BYTES - 1, false)), Ok(()));
+        assert_eq!(left.takes(&reading(1, false)), Ok(()));
+        assert_eq!(left.takes(&reading(0, true)), Ok(()));
+        assert_eq!(left.takes(&reading(1, true)), no);
+        let mut left = Left::default();
+        for _ in 1..NOTHING_LEFT {
+            assert_eq!(left.takes(&reading(0, false)), Err(None));
+            // However little comes between them, they are counted.
+            assert_eq!(left.takes(&reading(1, false)), Ok(()));
+        }
+        assert_eq!(left.takes(&reading(0, false)), no);
     }
 
     fn wrote(tail: &Tail, bytes: usize) {

@@ -12,7 +12,9 @@
 //! goes from here, and the program never has the key (`keys`).
 //!
 //! One opening of the home speaks for its programs to the service
-//! (`controller`), which believes nobody else. What is owed to the service
+//! (`controller`), which believes nobody else. A program that waits may sleep
+//! with its virtual machine, and is gone on with only on the Locus's word that
+//! it is where it was (`resume`). What is owed to the service
 //! stays owed until it says that it is done: a process that is to end is a
 //! row, and a folder that is to go is one the service has and no row keeps.
 
@@ -25,6 +27,7 @@ mod held;
 mod keys;
 mod output;
 mod packs;
+mod resume;
 pub(crate) mod rows;
 mod server;
 mod sessions;

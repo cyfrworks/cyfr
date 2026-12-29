@@ -99,8 +99,18 @@ type Witness interface {
 // Pool has homes be placed on the nodes of the hosting group that run virtual machines.
 type Pool interface {
 	// Answer answers the home at the socket, which is the user's and the group's of
-	// those numbers, until that is closed: it is on no node by it any more then.
-	Answer(home, socket string, user, group int) (io.Closer, error)
+	// those numbers, until that is closed: it is on no node by it any more then. For as
+	// long, LociFile in the home's folder says who its Loci are, and to begin with, that
+	// it is none but the node's own.
+	Answer(home, socket, folder string, user, group int) (io.Closer, error)
+}
+
+// Elsewhere is what the homes have on other nodes than this one, whether or not they
+// may be placed there now.
+type Elsewhere interface {
+	// Forget has all that the programs of a home of this node's keep on others be
+	// deleted there. It fails, naming the node, where one does not say that it is.
+	Forget(ctx context.Context, home string) error
 }
 
 // errNoWitness is of a machine whose homes have nobody to tell how far they have
@@ -132,13 +142,16 @@ type Host struct {
 	HomeLimits, TellerLimits cgroup.Limits
 	// Locus is the node's, or nil for homes that run nothing. Identities is the
 	// file in which it says who it is, or empty: each home's teller reads it there
-	// itself, since a home cannot be believed about that.
+	// itself, since a home cannot be believed about that. With a Pool it reads the home's
+	// own (LociFile), which names those of other nodes too.
 	Locus      Locus
 	Identities string
 	// Witness is this node's, which no home opens without.
 	Witness Witness
-	// Pool is where homes may be placed, or nil where they have the node's Locus alone.
-	Pool Pool
+	// Pool is where homes may be placed, or nil where they have the node's Locus alone,
+	// and Elsewhere what they keep there, or nil where that is nothing.
+	Pool      Pool
+	Elsewhere Elsewhere
 	// Group is the object storage, or nil where no home is kept in one, and
 	// Node this node's id there.
 	Group Group
@@ -191,6 +204,27 @@ func (h *Host) Make(_ context.Context, row store.Home) error {
 	return place(row.Folder).make(h.owners(row))
 }
 
+// Recall has what the home's programs keep on other nodes be deleted there. A home that
+// is another node's by its claim has nothing there that is this one's to delete.
+func (h *Host) Recall(ctx context.Context, row store.Home) error {
+	if h.Elsewhere == nil {
+		return nil
+	}
+	if row.Replicated {
+		if h.Group == nil {
+			return errNoGroup
+		}
+		claim, _, err := h.Group.Claim(ctx, row.ID)
+		if err != nil {
+			return err
+		}
+		if claim != nil && (claim.Owner != h.Node || claim.OfferedTo != "") {
+			return nil
+		}
+	}
+	return h.Elsewhere.Forget(ctx, row.ID)
+}
+
 // Unmake takes the home's groups and folders away with what is in them, what its
 // programs keep in the node's Locus, and what object storage has of it: that first, since what is left of a home
 // is found by its row, and nobody opens one of which something is gone.
@@ -224,7 +258,7 @@ func (h *Host) Clear(ctx context.Context, row store.Home) error {
 	if h.Locus != nil {
 		h.Locus.Dismiss(row)
 	}
-	return nil
+	return place(row.Folder).forgets()
 }
 
 func (h *Host) clearGroups(ctx context.Context, id string, removing bool) error {
@@ -370,7 +404,9 @@ func (h *Host) attends(row store.Home, opens bool) (ends func(), err error) {
 		is("relay to the object storage", at.replicaSocket(), h.Group.Relay)
 	}
 	if opens && h.Pool != nil {
-		is("place on other nodes", at.placeSocket(), h.Pool.Answer)
+		is("place on other nodes", at.placeSocket(), func(home, socket string, user, group int) (io.Closer, error) {
+			return h.Pool.Answer(home, socket, string(at), user, group)
+		})
 	}
 	if err != nil {
 		ends()
@@ -403,8 +439,12 @@ func (h *Host) Teller(row store.Home) (Program, error) {
 	}
 	last := func() { _ = os.Remove(at.tellerSocket()) }
 	options := []string{"--dir", at.teller(), "--socket", at.tellerSocket(), "--home-uid", strconv.Itoa(by.cyfrd)}
-	if h.Identities != "" {
-		options = append(options, "--locus-identities", h.Identities)
+	identities := h.Identities
+	if h.Pool != nil {
+		identities = at.loci()
+	}
+	if identities != "" {
+		options = append(options, "--locus-identities", identities)
 	}
 	return h.start(row, by.teller, tellerGroup, h.TellerLimits, last, exec.Command(h.CyfrTeller, options...))
 }

@@ -7,6 +7,8 @@
 
 #[path = "whole/homes.rs"]
 mod homes;
+#[path = "whole/placed.rs"]
+mod placed;
 
 use std::sync::Arc;
 use std::time::Duration;

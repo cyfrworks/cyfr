@@ -141,7 +141,7 @@ pub enum BrowserSaid {
     /// The page of this call is gone. Nobody waits for its answer.
     CallEnded(u64),
     /// The next bytes of the screen, `messages` of them so far.
-    Drawn {
+    DrawnId {
         screen: u64,
         messages: u64,
         bytes: Vec<u8>,
@@ -367,11 +367,11 @@ impl BrowserSaid {
                 body,
             },
             Heard::CallEnded(call) => Self::CallEnded(call),
-            Heard::Drawn {
+            Heard::DrawnId {
                 id,
                 messages,
                 bytes,
-            } => Self::Drawn {
+            } => Self::DrawnId {
                 screen: id,
                 messages,
                 bytes,

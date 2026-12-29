@@ -31,7 +31,7 @@ mod members;
 pub(crate) mod pool;
 pub(crate) mod stream;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use prima::locus::envelope::MAX_BODY_BYTES;
@@ -40,10 +40,11 @@ use prima::locus::worker::{
     Callback, Dispatched, Refused, Root, Start, kill_body, read_dispatched,
 };
 use prima::{Class, HomeId, Reason, Refusal, RunId};
-use tokio::sync::watch;
+use tokio::sync::{OnceCell, watch};
 use tokio::time::timeout;
 
 use self::backends::BackendsKey;
+use self::backends::answer::Greeting;
 use self::backends::client::Backends;
 use self::builds::Builds;
 use self::stream::{Heard, Line};
@@ -79,17 +80,24 @@ pub(crate) enum At {
     },
 }
 
-/// The one client of a home's Locus. A home may have none: it opens, and
-/// refuses to run anything.
+/// The one client of one Locus of a home's: of its own, which it may have none
+/// of, or of a node where it was given a place (`crate::loci`).
 ///
 /// A Locus may have many homes. Whatever is asked of it says which one asks,
 /// and is signed with what comes of that one's secret.
 pub struct LocusClient {
     home: HomeId,
+    /// The node it is on. None for the home's own.
+    node: Option<String>,
+    /// Whether the home keeps a stream to it, for its runs.
+    has_runs: bool,
     endpoint: Option<LocusEndpoint>,
     at: watch::Sender<At>,
     builds: Option<Builds>,
     backends: Option<Backends>,
+    /// What its backends service greeted this opening with. Whoever comes first
+    /// greets it, and the others wait for that.
+    greeting: Mutex<Arc<OnceCell<Arc<Greeting>>>>,
 }
 
 /// The runtime as it is since one start of its own.
@@ -188,6 +196,27 @@ pub(crate) fn read_attempt_id(home: HomeId, wire: &str) -> Option<(RunId, u64)> 
 impl LocusClient {
     /// The client of `home`, whose Locus is at `endpoint` if it has one.
     pub fn new(home: HomeId, endpoint: Option<LocusEndpoint>) -> Self {
+        let has_runs = endpoint.is_some();
+        Self::of(home, None, endpoint, has_runs)
+    }
+
+    /// The client of `home` for the Locus of the node `node`, to which its runs
+    /// go or not.
+    pub(crate) fn placed(
+        home: HomeId,
+        node: String,
+        endpoint: LocusEndpoint,
+        has_runs: bool,
+    ) -> Self {
+        Self::of(home, Some(node), Some(endpoint), has_runs)
+    }
+
+    fn of(
+        home: HomeId,
+        node: Option<String>,
+        endpoint: Option<LocusEndpoint>,
+        has_runs: bool,
+    ) -> Self {
         // A role holds the one key that was made for it of the home's secret,
         // and is asked under that.
         let given = endpoint.as_ref();
@@ -200,17 +229,64 @@ impl LocusClient {
             Some(Backends::new(home, its.backends.clone()?, key))
         });
         // Whoever needs it before the first dial is answered waits for that.
-        let at = match endpoint {
-            Some(_) => At::Dialing,
-            None => At::Nowhere,
-        };
+        let at = if has_runs { At::Dialing } else { At::Nowhere };
         Self {
             home,
+            node,
+            has_runs,
             endpoint,
             at: watch::Sender::new(at),
             builds,
             backends,
+            greeting: Mutex::default(),
         }
+    }
+
+    pub(crate) const fn home(&self) -> HomeId {
+        self.home
+    }
+
+    /// The node it is on, for one that is not the home's own.
+    pub(crate) fn node(&self) -> Option<&str> {
+        self.node.as_deref()
+    }
+
+    pub(crate) const fn has_runs(&self) -> bool {
+        self.has_runs
+    }
+
+    /// Whether the home is known to it by `root`.
+    pub(crate) fn is_known_by(&self, root: &Root) -> bool {
+        self.endpoint.as_ref().is_some_and(|its| its.root.is(root))
+    }
+
+    /// Whether this is the client for `endpoint`: the home is known there by the
+    /// same secret, and each role is where it was.
+    pub(crate) fn is_at(&self, endpoint: &LocusEndpoint) -> bool {
+        self.is_known_by(&endpoint.root)
+            && self.endpoint.as_ref().is_some_and(|its| {
+                its.service == endpoint.service
+                    && its.builds == endpoint.builds
+                    && its.backends == endpoint.backends
+            })
+    }
+
+    pub(crate) fn greeting(&self) -> Arc<OnceCell<Arc<Greeting>>> {
+        self.greeted().clone()
+    }
+
+    /// Greets its service anew, if that is still the one that was started as
+    /// `boot`.
+    pub(crate) fn forgets(&self, boot: &str) {
+        let mut greeting = self.greeted();
+        if greeting.get().is_some_and(|it| it.boot == boot) {
+            *greeting = Arc::default();
+        }
+    }
+
+    fn greeted(&self) -> MutexGuard<'_, Arc<OnceCell<Arc<Greeting>>>> {
+        // Nothing panics while it holds this.
+        self.greeting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The service that runs the home's programs, or the refusal of a home

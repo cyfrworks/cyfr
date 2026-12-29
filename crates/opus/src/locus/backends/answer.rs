@@ -10,12 +10,13 @@ use std::fmt;
 use prima::b64;
 use prima::digest::Digest;
 use prima::json::Value;
+use prima::locus::attested::Vm;
 use prima::locus::pool::Held;
 use prima::locus::recipient::Vouched;
 
 use super::message::{
     CONTROL, Fields, Owner, OwnerEpoch, SESSION, STATUS_ANSWER, Unread, Why, digest, document,
-    each, home_id, named, positive, program_name, session_name, signed, text,
+    drawn, each, home_id, named, positive, program_name, session_name, signed, text,
 };
 use super::{
     Code, MAX_CHUNK_BYTES, MAX_CONTROL_BYTES, MAX_LINE_BYTES, MAX_PROGRAMS, MAX_SESSION_BYTES,
@@ -311,6 +312,34 @@ impl ProgramReport {
     }
 }
 
+/// What the Locus says of the VM a session runs in, and its signature of that
+/// (`prima::locus::attested`), unpadded base64url. Whose it is, whoever has the
+/// home's Loci says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attested {
+    pub vm: Vm,
+    pub signature: String,
+}
+
+impl Attested {
+    /// The member `vm`, where something is said of one.
+    fn may(fields: Fields<'_>) -> Read<Option<Self>> {
+        let Some(vm) = fields.may("vm", Some)? else {
+            return Ok(None);
+        };
+        let names = ["disk_incarnation", "checkpoint_seq", "vm_id", "signature"];
+        let said = Fields::of(vm, "vm")?.exactly(&names, &[])?;
+        Ok(Some(Self {
+            vm: Vm {
+                disk: said.field("disk_incarnation", drawn)?,
+                checkpoint: said.field("checkpoint_seq", Value::as_integer)?,
+                id: said.field("vm_id", drawn)?,
+            },
+            signature: said.field("signature", signed)?,
+        }))
+    }
+}
+
 /// An owner as the service runs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnerReport {
@@ -318,6 +347,9 @@ pub struct OwnerReport {
     pub state: OwnerState,
     pub lease_ms_left: u64,
     pub programs: Vec<ProgramReport>,
+    /// What is said of the VM its sessions run in. None where they run in none,
+    /// or it sleeps.
+    pub vm: Option<Attested>,
 }
 
 /// Each owner asked for that the service runs. One it does not know is not
@@ -344,12 +376,13 @@ impl Answer for Statuses {
                 "lease_ms_left",
                 "programs",
             ];
-            let entry = Fields::of(entry, "owners")?.exactly(&names, &[])?;
+            let entry = Fields::of(entry, "owners")?.exactly(&names, &["vm"])?;
             Ok(OwnerReport {
                 of: version(entry)?,
                 state: entry.field("state", OwnerState::read)?,
                 lease_ms_left: entry.field("lease_ms_left", Value::as_integer)?,
                 programs: programs(entry, ProgramReport::of)?,
+                vm: Attested::may(entry)?,
             })
         })?;
         Ok(Self(owners))
@@ -434,26 +467,42 @@ impl Answer for DiskAnswer {
     }
 }
 
-/// A process that runs.
+/// A process that runs, or did until just now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opened {
     /// What the service calls it, for as long as this start of it lasts.
     pub session: String,
     /// Whether it ran already.
     pub resumed: bool,
+    /// Whether it ended before anything was said of its VM. What it wrote is
+    /// there to read.
+    pub is_over: bool,
+    /// What is said of the VM it runs in, once that runs. None where it runs in
+    /// none.
+    pub vm: Option<Attested>,
 }
 
 impl Answer for Opened {
     const KIND: Kind = Kind::Session;
     const NAMES: &'static [&'static str] = &["status", "session", "resumed"];
+    const OPTIONAL: &'static [&'static str] = &["vm"];
 
     fn of(fields: Fields<'_>) -> Read<Self> {
-        fields.field("status", |status| {
-            (status.as_text() == Some("running")).then_some(())
+        let is_over = fields.field("status", |status| match status.as_text()? {
+            "running" => Some(false),
+            "ended" => Some(true),
+            _ => None,
         })?;
+        let vm = Attested::may(fields)?;
+        // Of one that ended first nothing was said.
+        if is_over && vm.is_some() {
+            return Err(Unread::new(Why::InvalidField, "vm"));
+        }
         Ok(Self {
             session: fields.field("session", session_name)?,
             resumed: fields.field("resumed", Value::as_bool)?,
+            is_over,
+            vm,
         })
     }
 }

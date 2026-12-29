@@ -4,6 +4,8 @@
 //! An attempt from its claim to its close, and what its worker service says
 //! of the runners it had.
 
+use std::sync::Arc;
+
 use arca::{HomeTx, StoreError, WriteTx};
 use prima::digest::Digest;
 use prima::json::{self, Members, Value, object};
@@ -19,7 +21,7 @@ use super::{Gone, LOST, Live, Of, Step, unread};
 use crate::core::run::Closed;
 use crate::locus::calls::read_report_events;
 use crate::locus::host::{Answer, Call};
-use crate::locus::{now_ms, read_attempt_id};
+use crate::locus::{LocusClient, now_ms, read_attempt_id};
 use crate::rows::{CloseAnswer, Known};
 use crate::runs::{
     Ending, LEASE_MS, RUN_EVENTS, RUNNER_EXITED, RunEnd, UncertainPost, settle, settle_anywhere,
@@ -139,7 +141,7 @@ impl Opus {
 
     /// The runner claims the attempt its assignment names.
     async fn attach(&self, of: Of, token: &Token) -> Answer {
-        let Ok(endpoint) = self.locus.endpoint() else {
+        let Ok(endpoint) = of.locus.endpoint() else {
             return Answer::refused("unavailable");
         };
         let assignment = match Assignment::verify(token, &endpoint.root.assign_key(), now_ms()) {
@@ -304,6 +306,7 @@ impl Opus {
     /// What a worker service reports of its runners.
     pub(crate) async fn host_report(
         &self,
+        locus: &Arc<LocusClient>,
         callback: Callback,
         args: &Members,
     ) -> Result<(), &'static str> {
@@ -315,6 +318,7 @@ impl Opus {
         }
         let exited = read_runner_exited(args).ok_or(LOST)?;
         let (store, sanctum) = (self.sanctum.store().clone(), self.sanctum.clone());
+        let (loci, locus) = (self.loci.clone(), locus.clone());
         let ended = self.write(move |tx| {
             // The opening it reports to is the one that answers, as this
             // transaction finds it.
@@ -327,7 +331,8 @@ impl Opus {
                 // The runner that held it, or any while none had claimed it.
                 let its = rows::live(&rows, run)?.is_some_and(|live| {
                     let runner = live.runner.as_ref();
-                    live.generation.get() == fence
+                    loci.has_runs(&locus, live.athanor)
+                        && live.generation.get() == fence
                         && runner.is_none_or(|runner| *runner == exited.runner)
                 });
                 if its {

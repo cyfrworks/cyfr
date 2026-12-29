@@ -96,7 +96,8 @@ async fn a_key_reaches_its_provider_and_nobody_else() {
     let at = backends.address();
     let gate = |parts| (LiveGate.sanctum(parts), None);
     let custody = Custody::new(&teller.socket());
-    let home = Home::with_custody(custody, (backends, at.clone()), gate);
+    let own = endpoint(backends.root(), at.clone());
+    let home = Home::with_custody(custody, backends, (Some(own), None), gate);
     let home = home.signed_in().await;
     let egress = EgressPolicy {
         private_hosts: vec![UPSTREAM.to_owned()],

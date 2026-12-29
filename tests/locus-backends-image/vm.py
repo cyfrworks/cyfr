@@ -142,7 +142,8 @@ which hold nothing of the container's /probe mount.
   program's next message finds the same guest, the program holding what it
   held, processes that stood still meanwhile, its files, its names and the
   host's clock, and nothing left on the volume; how long both took is
-  printed. Where another person's start needs the room it sleeps for that at
+  printed. Its Locus signs that it is the same VM past that checkpoint, as it
+  signs of one that boots after a checkpoint that it is another. Where another person's start needs the room it sleeps for that at
   once, no program of it ended; a session of its closed meanwhile ends without
   waking it, and what that session had started never runs again. One byte changed in what was saved, nothing
   is resumed: the session ends, and the next boots the disk, whole. On a
@@ -237,6 +238,7 @@ import checkpoints  # noqa: E402
 import imagesuite  # noqa: E402
 from imagesuite import PROJECT_PREFIX, listing as answer_of, read_output, run  # noqa: E402
 import packs  # noqa: E402
+import recipient  # noqa: E402
 import shared  # noqa: E402
 
 KVM = "/dev/kvm"
@@ -662,6 +664,20 @@ def pool_report(stack):
     if "next" in report:
         sys.exit(f"FAIL: the pool report pages past {len(report['counters'])} counters: {report['next']}")
     return report
+
+
+def said_of_vm(stack, c, owner, session):
+    """What the Locus says of the VM that `session` of the owner's program is in, asked for by its lifetime again: which
+    disk, that disk's last checkpoint, and which VM it is."""
+    opened, nonce = c._opened[session], secrets.token_hex(16)
+    status, answer = c.open(owner, "probe", key=opened["key"], home_id=row_of(owner), lifetime=c.lifetime(session), nonce=nonce)
+    expect(status == 200 and answer["resumed"] is True and answer["session"] == session, "the session is there still", answer)
+    vm = answer["vm"]
+    to = c.recipient
+    said = recipient.vm_statement(c.as_home.id, owner["athanor"], vm, to["service"], c.boot, c.generation, nonce)
+    expect(recipient.is_signed(stack.folder.public(), said, vm["signature"], to["service"]),
+           "the Locus that its public file names signed for the VM", [said, vm])
+    return vm["disk_incarnation"], vm["checkpoint_seq"], vm["vm_id"]
 
 
 def ended(c, owner, session):
@@ -1573,6 +1589,8 @@ def sleeps_and_wakes(image):
         expect(started["status"] == 0, "the session starts two processes", started)
         counter, _then, drawn = started["stdout"].splitlines()
         session = c.mcp(a, "probe", key="k", home_id=row_of(a)).session
+        disk, checkpoint, vm_id = said_of_vm(stack, c, a, session)
+        expect(checkpoint == 0, "its Locus says that no checkpoint was made with its disk", checkpoint)
 
         def rest():
             expect(c.send(a, session, [waits], rests=True)[0] == 200, "the program waits")
@@ -1635,6 +1653,9 @@ def sleeps_and_wakes(image):
                "its processes stood still while it slept and go on where they were", [lines, ran, wakes_at - sleeps_at])
         expect(saved_files(stack) == [] and LEFT_SAID not in logs, "awake, the volume holds nothing of it", [saved_files(stack), logs[-2000:]])
         expect(not disk_record(stack, a).get("resumable"), "its disk's record says the checkpoint is spent")
+        now = said_of_vm(stack, c, a, session)
+        expect(now == (disk, 1, vm_id), "its Locus says that it is the same VM, past the first checkpoint of the same disk",
+               [disk, vm_id, now])
         print(f"a VM left alone slept after {slept:.0f} s, its checkpoint {sizes[2]} MiB of {sizes[0]}, and answered its program's next "
               f"message in {took * 1000:.0f} ms; the keeper: " + "; ".join(
                   line.split(": ", 2)[-1] for line in logs.splitlines() if SLEEPS_SAID in line or AWAKE_SAID in line), flush=True)
@@ -1689,6 +1710,7 @@ def sleeps_for_anothers_room(image):
                "nothing the closed session had started ran again", [beat, slept_ns])
 
         # A checkpoint someone wrote to: the session ends, and the next boots the disk.
+        slept_disk, _, slept_vm = said_of_vm(stack, c, a, session)
         rest()
         boot_id(c, b, "b2")
         expect(vmms(stack) and uid not in vmms(stack).values(), "it sleeps again", vmms(stack))
@@ -1699,6 +1721,9 @@ def sleeps_for_anothers_room(image):
         eventually(lambda: ended(c, a, session), "the session of a checkpoint that is not what was saved to end")
         expect("its vmstate differs" in stack.logs(), "the keeper says why", stack.logs()[-2000:])
         new_boot = boot_id(c, a, "k2")
+        disk, checkpoint, now = said_of_vm(stack, c, a, c.mcp(a, "probe", key="k2", home_id=row_of(a)).session)
+        expect(disk == slept_disk and checkpoint == 2 and now != slept_vm,
+               "its Locus says that it is another VM than slept, with the same disk", [slept_disk, slept_vm, disk, checkpoint, now])
         expect(new_boot not in (a_boot, b_boot) and sh(c, a, "cat kept", "k2")["stdout"].splitlines() == ["kept"],
                "the next session boots the disk, whole")
         expect(saved_files(stack) == [] and LEFT_SAID not in stack.logs(), "nothing of the checkpoint stays",

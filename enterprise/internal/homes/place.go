@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/control"
@@ -39,6 +40,29 @@ func (p place) witnessSocket() string { return filepath.Join(p.run(), "witness.s
 
 // placeSocket is where a home asks for a place on another node.
 func (p place) placeSocket() string { return filepath.Join(p.run(), "place.sock") }
+
+// LociFile is the name of the file that says to a home's teller who the home's Loci are,
+// where the home may be placed on other nodes than its own. It is in the home's folder
+// itself, which is root's: in the one for their sockets either of the home's two users
+// could make it first, and a home would say itself who its Locus is.
+const LociFile = "loci.json"
+
+func (p place) loci() string { return filepath.Join(string(p), LociFile) }
+
+// forgets takes away what an opening of the home before this process said of its Loci,
+// and what was half written of it.
+func (p place) forgets() error {
+	all, err := os.ReadDir(string(p))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	for _, one := range all {
+		if strings.HasPrefix(one.Name(), LociFile) {
+			err = errors.Join(err, os.Remove(filepath.Join(string(p), one.Name())))
+		}
+	}
+	return err
+}
 
 // owners are whose a home's folders are: the machine's own user, the home's
 // two and the group they share, which has the number of cyfrd's user.

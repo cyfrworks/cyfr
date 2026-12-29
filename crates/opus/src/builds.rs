@@ -6,28 +6,28 @@
 //! An order leaves no trace here: Compendium's own row says whether one is
 //! still to be run, and the same order again is the same build.
 
-use std::sync::Arc;
-
 use compendium::{BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Embedded, Toolchain};
 use prima::task::BoxFuture;
 
-use crate::locus::LocusClient;
+use crate::loci::Loci;
 
 /// Runs Compendium's build orders on the home's Locus.
 pub struct BuildClient {
-    locus: Arc<LocusClient>,
+    loci: Loci,
 }
 
 impl BuildClient {
-    pub fn new(locus: Arc<LocusClient>) -> Self {
-        Self { locus }
+    pub fn new(loci: impl Into<Loci>) -> Self {
+        Self { loci: loci.into() }
     }
 }
 
 impl BuildRunner for BuildClient {
     fn run(&self, order: BuildOrder) -> BoxFuture<'_, Result<BuildOutput, BuildRefusal>> {
         Box::pin(async move {
-            let made = self.locus.build(&order).await?;
+            let locus = self.loci.runs_at(order.athanor).await;
+            let locus = locus.map_err(|_| BuildRefusal::Unavailable)?;
+            let made = locus.build(&order).await?;
             // The role is sent each library whole and by its digest, and
             // builds in exactly those or refuses the order. Its result says
             // nothing of them, nor what its toolchain hashes to.
@@ -45,6 +45,16 @@ impl BuildRunner for BuildClient {
     }
 
     fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
-        Box::pin(self.locus.builds_with())
+        Box::pin(async {
+            // A home with no Locus of its own is told by whichever it is at.
+            let mut said = Ok(Vec::new());
+            for locus in self.loci.all() {
+                said = locus.builds_with().await;
+                if said.as_ref().is_ok_and(|said| !said.is_empty()) {
+                    break;
+                }
+            }
+            said
+        })
     }
 }

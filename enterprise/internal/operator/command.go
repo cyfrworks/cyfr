@@ -59,6 +59,8 @@ type Command struct {
 	// is known by.
 	Node string `json:"node,omitempty"`
 	Key  string `json:"key,omitempty"`
+	// Home is the id of a home that is another node's.
+	Home string `json:"home,omitempty"`
 	// At is where that node is asked, a host and a port, or empty where nobody says.
 	At string `json:"at,omitempty"`
 	// Transfer is the id of a home's way from one node to another.
@@ -182,6 +184,10 @@ cyfr-hostd that serves the homes, on both nodes.`,
 		more: `Deletes the home with all it has: its folders, what its programs kept, what
 object storage has of it, its users and its certificate. Nothing but a snapshot brings it back. A home that
 is open is closed for it first.
+
+What its programs kept on other nodes, which it was placed on, is deleted there first.
+Where one of those is not trusted, does not answer or refuses, that node is named, and
+the rest of the home stays, removed, until this is typed again.
 
 At a terminal it asks for the home's hostname before anything is deleted.
 --yes is that answer where a program asks, and without either nothing is
@@ -308,7 +314,30 @@ to it. It is refused while a home is on its way between the two, which ` + "`tra
 says, and while one stands by for a home of the other's: ` + "`standby list`" + ` says which.
 
 What runs here of that node's homes ends within seconds, and what runs there of this
-one's is that node's to end: type it there too. The disks that are kept stay.`,
+one's is that node's to end: type it there too. The disks that are kept stay.
+
+If homes of this node's were placed there, have that node drained first, and type
+` + "`node drained`" + ` with its id here too. Otherwise such a home cannot be removed while the
+node is not trusted, since nobody says that what it keeps there is deleted.`,
+	},
+	{
+		name: "node rebind", typed: "node rebind HOME-ID NODE", names: []string{"HOME-ID", "NODE"}, changes: true,
+		does: "have a home that keeps something here be another node's to place here",
+		more: `Has a home of another node, whose virtual machines run here or did, be placed here
+by the word of NODE from now on, and by no other's. What the home keeps here stays, and
+is what it has as that node places it here next.
+
+A node says so itself of a home that it sent to another one (` + "`home transfer`" + `). Type it
+where it cannot: after ` + "`standby takeover`" + `, as the node that had the home is lost. It is
+typed on the node that keeps the disks.
+
+HOME-ID is the home's id, as ` + "`cyfr-hostd home list`" + ` prints it on NODE. This node has
+to trust NODE (` + "`node trust`" + `), and whoever runs that one can reach all that the home keeps
+here by this: be sure that it has the home. A home that is this node's own, or that was
+never placed here, is refused.
+
+If the home is known here by the old node's word still, all that it runs here ends
+first, which takes a few seconds. Nothing that the old node says of it is heeded after.`,
 	},
 	{
 		name: "node list", typed: "node list [--json]", asked: true,
@@ -676,7 +705,7 @@ func Read(args []string) (c Command, root string, err error) {
 		return wrong(fmt.Errorf("`%s` is followed by %s, and by nothing else", c.Do, strings.Join(about.names, " and ")))
 	}
 	for i, name := range about.names {
-		*map[string]*string{"NODE": &c.Node, "KEY": &c.Key, "TRANSFER": &c.Transfer}[name] = words[i]
+		*map[string]*string{"HOME-ID": &c.Home, "NODE": &c.Node, "KEY": &c.Key, "TRANSFER": &c.Transfer}[name] = words[i]
 	}
 	if about.address {
 		if c.Host, err = hostOf(address); err != nil {
@@ -766,6 +795,7 @@ func (c Command) check() error {
 		is    func(string) bool
 		wants string
 	}{
+		"HOME-ID":  {c.Home, homes.IsID, "no home's id, which is 16 characters, each a letter from a to z or a digit from 2 to 7: `cyfr-hostd home list` prints it on the node that has the home"},
 		"NODE":     {c.Node, identity.IsID, "no node's id, which is 32 digits, each from 0 to 9 or a letter from a to f: `cyfr-hostd node identity` prints it there"},
 		"KEY":      {c.Key, isKey, "no node's key, which is 64 digits, each from 0 to 9 or a letter from a to f: `cyfr-hostd node identity` prints it there"},
 		"TRANSFER": {c.Transfer, transfer.IsID, "no transfer's id, which is 32 digits, each from 0 to 9 or a letter from a to f: `cyfr-hostd transfer list` prints it"},

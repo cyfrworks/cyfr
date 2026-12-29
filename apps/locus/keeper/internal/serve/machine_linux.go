@@ -270,6 +270,9 @@ type machine struct {
 	// for its sleep, while it sleeps, and as it wakes until its programs are
 	// about to go on.
 	owes bool
+	// vmID is which VM it is, drawn as it boots and its own for as long as it
+	// lives, asleep too: another of the same disk has another (attests).
+	vmID string
 	// undropped is the sequence of a checkpoint of it that could not be removed
 	// when it was to be, 0 for none: its end tries again.
 	undropped uint64
@@ -458,7 +461,7 @@ func (s *server) bootMachine(m *machine, at keptAt, r *role, what string) string
 	// removal's to kill, and one set after it is killed here, its release
 	// finishing the removal (settleDisk).
 	s.mu.Lock()
-	m.vm = g
+	m.vm, m.vmID = g, randomHex(16)
 	s.ledger.Spawned(m.entry, now())
 	s.ledger.Sleeps(m.entry, m.booted.Save != "")
 	lost := m.route == nil || s.lostRoutes[m.route.Conn]

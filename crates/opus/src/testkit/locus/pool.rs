@@ -126,7 +126,7 @@ pub async fn uses(
 
 /// One turn of `opus` reading on what each role of its Locus counted.
 pub async fn reads(opus: &Opus) {
-    opus.usage().poll(&opus.locus.reporters()).await;
+    opus.usage().poll(None, &opus.locus.reporters()).await;
 }
 
 /// The key a home's requests to `role` are signed with, as the role makes it
@@ -222,7 +222,7 @@ impl Pool {
         reporters.retain(|(role, _)| *role == self.role);
         let usage = opus.usage();
         tokio::select! {
-            () = usage.poll(&reporters) => {}
+            () = usage.poll(None, &reporters) => {}
             () = self.serves(&listener) => {}
         }
     }

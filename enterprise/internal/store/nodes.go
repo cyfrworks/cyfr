@@ -138,7 +138,9 @@ func (s *Store) Trusted(id string) (ed25519.PublicKey, error) {
 // other then.
 //
 // Each credential that a home of this node's had there, or that a home had here by
-// that node's word, is live no more: whoever calls this takes away what is here.
+// that node's word, is live no more: whoever calls this takes away what is here. Where
+// the last it said is that it drains and has nothing, nothing of this node's homes is
+// written down as kept there any more: its machine may be gone.
 func (s *Store) Untrust(id string) error {
 	return s.write(func(tx *sql.Tx) error {
 		if err := isNone(tx, ErrMoves, "SELECT 1 FROM transfers WHERE ? IN (from_node, to_node) AND state NOT IN ('done', 'abandoned')", id); err != nil {
@@ -148,6 +150,10 @@ func (s *Store) Untrust(id string) error {
 			return err
 		}
 		if _, err := tx.Exec("UPDATE credentials SET live = 0 WHERE ? IN (node_id, by_node)", id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM credentials WHERE node_id = ?1 AND EXISTS (SELECT 1 FROM nodes WHERE id = ?1
+			AND state = 'draining' AND kept_disks = 0 AND active_vms = 0 AND hibernated_vms = 0 AND reserved_bytes = 0)`, id); err != nil {
 			return err
 		}
 		return one(tx, "node "+id, "DELETE FROM nodes WHERE id = ?", id)

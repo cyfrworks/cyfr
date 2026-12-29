@@ -48,6 +48,9 @@ type Node interface {
 	// Trust has a node be trusted, and be asked at the address where one is said.
 	Trust(id, key, at string) error
 	Untrust(ctx context.Context, id string) error
+	// Rebind has a home of another node, that keeps something here, be placed here by the
+	// word of the node from now on.
+	Rebind(ctx context.Context, home, node string) error
 	// Drain has nothing new come to this node, as one that runs virtual machines, or has
 	// it be as any other again. Drained fails unless a node says itself that it is
 	// drained and rid of all it had, which this one is by being asked.
@@ -311,6 +314,8 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		return said("trusted "+c.Node+"\n", node.Trust(c.Node, c.Key, c.At)), nil
 	case "node untrust":
 		return said("not trusted any more: "+c.Node+"\n", node.Untrust(ctx, c.Node)), nil
+	case "node rebind":
+		return said(fmt.Sprintf("rebound: %s is placed here by the word of %s\n", c.Home, c.Node), node.Rebind(ctx, c.Home, c.Node)), []string{c.Home}
 	case "node drain":
 		answer := said("draining\n", node.Drain(ctx, true))
 		if answer.Exit == Done {

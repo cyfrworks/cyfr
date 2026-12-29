@@ -218,9 +218,8 @@ impl Programs<'_> {
         let (id, by) = (live.id, Some(Generation::FIRST));
         let opus = self.opus;
         opus.admits(id, by, enter.clone(), is_brain).await?;
-        let (named, of) = opus.runs_as(live).await?;
-        let given = opus.locus.backends()?;
-        match given.send(&of, &named, vec![line], false).await {
+        let reached = opus.gives_to(live).await?;
+        match reached.send(vec![line], false).await {
             // It may have ended by what it read, and have answered first.
             Ok(_) => Ok(()),
             Err(Undone::Lost) => Err(NOT_KNOWN),

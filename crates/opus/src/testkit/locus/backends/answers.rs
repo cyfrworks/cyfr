@@ -10,9 +10,9 @@ use prima::locus::pool::Held;
 
 use crate::locus::backends::VERSION;
 use crate::locus::backends::answer::{
-    Closed, DiskAnswer, Ended, Greeting, Healthy, HomeAnswer, KeptHomes, Opened, OwnerReport,
-    PacksHeld, PacksTaken, ProgramReport, Reading, Refused, Released, Renewal, Reported, Statuses,
-    Synced, Written,
+    Attested, Closed, DiskAnswer, Ended, Greeting, Healthy, HomeAnswer, KeptHomes, Opened,
+    OwnerReport, PacksHeld, PacksTaken, ProgramReport, Reading, Refused, Released, Renewal,
+    Reported, Statuses, Synced, Written,
 };
 
 /// An answer, as its members beside the version.
@@ -130,7 +130,19 @@ fn owner(report: &OwnerReport) -> Value {
     ] {
         members.insert(name.to_owned(), value);
     }
+    if let Some(vm) = &report.vm {
+        members.insert("vm".to_owned(), attested(vm));
+    }
     Value::Object(members)
+}
+
+fn attested(said: &Attested) -> Value {
+    object([
+        ("disk_incarnation", said.vm.disk.as_str().into()),
+        ("checkpoint_seq", said.vm.checkpoint.into()),
+        ("vm_id", said.vm.id.as_str().into()),
+        ("signature", said.signature.as_str().into()),
+    ])
 }
 
 impl Told for Statuses {
@@ -171,11 +183,16 @@ impl Told for DiskAnswer {
 
 impl Told for Opened {
     fn members(&self) -> Vec<(&'static str, Value)> {
-        vec![
-            ("status", "running".into()),
+        let mut members = vec![
+            (
+                "status",
+                if self.is_over { "ended" } else { "running" }.into(),
+            ),
             ("session", self.session.as_str().into()),
             ("resumed", Value::Bool(self.resumed)),
-        ]
+        ];
+        members.extend(self.vm.as_ref().map(|it| ("vm", attested(it))));
+        members
     }
 }
 

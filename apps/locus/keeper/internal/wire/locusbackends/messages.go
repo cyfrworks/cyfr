@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/wire/attested"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 )
@@ -132,8 +133,12 @@ type Renew struct {
 // Release releases owner versions.
 type Release struct{ Owners []OwnerEpoch }
 
-// StatusMessage asks for the state of owners.
-type StatusMessage struct{ Owners []OwnerRef }
+// StatusMessage asks for the state of owners. Nonce is what the home drew for it,
+// which what is said of a VM in its answer is signed with.
+type StatusMessage struct {
+	Owners []OwnerRef
+	Nonce  string
+}
 
 // Home resets or retires one kept home: Op is "reset" or "retire".
 // AthanorMemoryBytes is as Sync's.
@@ -186,6 +191,7 @@ type Open struct {
 	Argv                                 []string
 	Rows, Cols                           uint64
 	Packs                                string
+	Nonce                                string
 }
 
 // Send writes lines to a run session; Rests says its program waits for its
@@ -289,7 +295,7 @@ var (
 		"sync":        {"version", "type", "owner", "e", "lease_ms", "idle_ms", "programs"},
 		"renew":       {"version", "type", "lease_ms", "owners"},
 		"release":     {"version", "type", "owners"},
-		"status":      {"version", "type", "owners"},
+		"status":      {"version", "type", "owners", "nonce"},
 		"home":        {"version", "type", "op", "athanor", "home_id"},
 		"homes":       {"version", "type"},
 		"remove_disk": {"version", "type", "athanor"},
@@ -297,7 +303,7 @@ var (
 	controlOptional = map[string][]string{"sync": {"athanor_memory_bytes", "environment", "sealed"}, "home": {"athanor_memory_bytes"}}
 
 	sessionFields = map[string][]string{
-		"open":       {"version", "type", "owner", "e", "program", "key", "mode", "lifetime", "argv"},
+		"open":       {"version", "type", "owner", "e", "program", "key", "mode", "lifetime", "argv", "nonce"},
 		"send":       {"version", "type", "owner", "e", "session", "lines"},
 		"recv":       {"version", "type", "owner", "e", "session", "after", "max_wait_ms"},
 		"input":      {"version", "type", "owner", "e", "session", "bytes"},
@@ -376,7 +382,7 @@ func ReadControl(body []byte) (ControlMessage, *ReadError) {
 	case "release":
 		m = &Release{Owners: c.ownerEpochs(wire, "owners")}
 	case "status":
-		m = &StatusMessage{Owners: c.ownerRefs(wire, "owners", MaxStatusOwners)}
+		m = &StatusMessage{Owners: c.ownerRefs(wire, "owners", MaxStatusOwners), Nonce: c.nonce(wire)}
 	case "home":
 		op := c.roster(wire, "op", homeOps, "")
 		athanor := c.text(wire, "athanor", "")
@@ -431,7 +437,7 @@ func ReadSession(body []byte) (SessionMessage, *ReadError) {
 			packs = c.digest(v)
 		}
 		m = &Open{Owner: owner, E: e, Program: n.program, HomeID: n.homeID, Key: n.key, Mode: n.mode,
-			Lifetime: n.lifetime, Argv: argv, Rows: rows, Cols: cols, Packs: packs}
+			Lifetime: n.lifetime, Argv: argv, Rows: rows, Cols: cols, Packs: packs, Nonce: c.nonce(wire)}
 	case "packs_hold":
 		n := c.named(wire)
 		m = &PacksHold{Owner: owner, E: e, Program: n.program, HomeID: n.homeID, Key: n.key, Mode: n.mode,
@@ -497,7 +503,7 @@ func ReadClose(body []byte) (Close, *ReadError) {
 }
 
 // ReadHealth reads a health probe's body strictly, as Prima's
-// read_health/1: exactly {"version": 11}. Its size is its caller's bound.
+// read_health/1: exactly {"version": 12}. Its size is its caller's bound.
 func ReadHealth(body []byte) *ReadError {
 	wire, err := readObject(body)
 	if err != nil {
@@ -1071,6 +1077,17 @@ func (c *checker) digest(v any) string {
 	s, ok := v.(string)
 	if !ok || !digestText.MatchString(s) {
 		c.fail("invalid_field", "digest")
+		return ""
+	}
+	return s
+}
+
+// nonce is what a home drew for the message that wire is, which what is said of a
+// VM in its answer is signed with.
+func (c *checker) nonce(wire map[string]any) string {
+	s, ok := wire["nonce"].(string)
+	if !ok || !attested.Drawn(s) {
+		c.fail("invalid_field", "nonce")
 		return ""
 	}
 	return s

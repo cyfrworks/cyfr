@@ -177,6 +177,13 @@ func (n *node) Untrust(_ context.Context, id string) error {
 	return n.do("untrust", id)
 }
 
+func (n *node) Rebind(_ context.Context, home, node string) error {
+	if node == unknownNode {
+		return fmt.Errorf("the node %s: %w", node, store.ErrUntrusted)
+	}
+	return n.do("rebind to "+node, home)
+}
+
 func (n *node) Drain(_ context.Context, is bool) error {
 	return n.do(map[bool]string{true: "drain", false: "undrain"}[is], "")
 }

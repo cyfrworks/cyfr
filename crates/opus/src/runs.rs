@@ -29,7 +29,7 @@ use crate::core::run::{Closed, Event};
 use crate::locus::{Killed, UNAVAILABLE, attempt_id, authority, execution_id, now_ms, random};
 use crate::ops::{RunStart, RunStop};
 use crate::tables::{CURSORS, GIVEN_UP, OpusTables};
-use crate::{Opus, core, rows, schedules};
+use crate::{LocusEndpoint, Opus, core, rows, schedules};
 
 /// Rises when a run is started.
 pub const RUN_STARTED: Head = Head::new("opus.run.started");
@@ -467,6 +467,8 @@ pub(crate) struct Begun {
 /// An attempt as it is given out: to the worker service, or to the runner of
 /// the run that asked for it.
 pub(crate) struct Given<'a> {
+    /// The Locus that runs it.
+    pub(crate) endpoint: &'a LocusEndpoint,
     pub(crate) id: RunId,
     pub(crate) scope: ScopeId,
     pub(crate) person: PersonId,
@@ -643,7 +645,7 @@ pub(crate) fn undecided(why: &Refusal) -> bool {
 impl Opus {
     /// Admits a run in one transaction, and starts it once that commits.
     async fn admit(&self, op: Admitted<RunStart>) -> Result<RunId, Refusal> {
-        self.locus.endpoint()?;
+        self.loci.run_somewhere()?;
         let opus = self.clone();
         let begun = self.sanctum.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
@@ -678,7 +680,7 @@ impl Opus {
         rows: &AthanorTx<'_, '_>,
         new: NewRun<'_>,
     ) -> Result<Begun, Refusal> {
-        self.locus.endpoint()?;
+        self.loci.run_somewhere()?;
         // Of someone who was let in no more for a while, some of what ended
         // meanwhile is written down with anything new.
         written_down(rows)?;
@@ -742,7 +744,7 @@ impl Opus {
     /// The first attempt of a run, signed, with the keys its runner calls
     /// back with. Nothing is sent and nothing written.
     pub(crate) fn assign(&self, given: &Given<'_>) -> Result<Assigned, Refusal> {
-        let endpoint = self.locus.endpoint()?;
+        let endpoint = given.endpoint;
         let store = self.sanctum.store();
         let (home, runnable) = (store.home(), given.runnable);
         let fence = Generation::FIRST.get();
@@ -812,8 +814,12 @@ impl Opus {
             input,
         } = begun;
         let failed = |why: Refusal| RunEnd::Failed(why);
-        let endpoint = self.locus.endpoint().map_err(failed)?;
-        let runtime = self.locus.runtime().await.map_err(failed)?;
+        let ScopeId::Athanor(athanor) = scope else {
+            return Err(failed(UNASSIGNABLE));
+        };
+        let locus = self.loci.runs_at(athanor).await.map_err(failed)?;
+        let endpoint = locus.endpoint().map_err(failed)?;
+        let runtime = locus.runtime().await.map_err(failed)?;
         let deadline = now_ms() + timeout_ms(&runnable).map_err(failed)?;
         // Whatever it was for may have ended meanwhile, and it with that.
         let given_out = self.sanctum.store().write(Lane::Normal, move |tx| {
@@ -829,6 +835,7 @@ impl Opus {
             return Ok(());
         }
         let given = Given {
+            endpoint,
             id,
             scope,
             person,
@@ -920,7 +927,7 @@ impl Opus {
 /// and the next round begins after it, so that a run whose kill is never
 /// answered keeps no other waiting.
 async fn tend(opus: &Opus, unreached: &mut Option<RunId>) {
-    let (store, locus) = (opus.sanctum.store(), &opus.locus);
+    let store = opus.sanctum.store();
     let (sanctum, waiting) = (opus.sanctum.clone(), opus.unsaid.runs());
     let looked = store.write(Lane::Control, move |tx| {
         let home = tx.home::<OpusTables>();
@@ -950,13 +957,26 @@ async fn tend(opus: &Opus, unreached: &mut Option<RunId>) {
     }
     // They are in the order of their ids.
     let after = unreached.take();
-    let first = after.map_or(0, |after| owed.partition_point(|run| *run <= after));
+    let first = after.map_or(0, |after| owed.partition_point(|it| it.run <= after));
     let first = first % owed.len();
     owed.rotate_left(first);
     let home = store.home();
     let mut told = Vec::new();
-    for run in owed {
-        match locus.kill(&execution_id(home, run)).await {
+    let opening = store.activation().to_string();
+    for rows::Owed {
+        run,
+        athanor,
+        opening: of,
+    } in owed
+    {
+        let killed = match opus.loci.runs_now(athanor) {
+            Some(locus) => locus.kill(&execution_id(home, run)).await,
+            // What a node had of an earlier opening ended with what the home
+            // was known by there.
+            None if of != opening => Killed::Ended,
+            None => Killed::Owed,
+        };
+        match killed {
             Killed::Ended => told.push(run),
             // It is owed still, and asked for again at the next round. The
             // next is asked for all the same: one the service never ends
@@ -1204,7 +1224,7 @@ mod tests {
     /// The runs whose end the worker service is still to be told of.
     async fn owed(store: &Store) -> Vec<RunId> {
         let owed = store.write(Lane::Control, |tx| rows::owed(&tx.home::<OpusTables>()));
-        owed.await.unwrap()
+        owed.await.unwrap().into_iter().map(|it| it.run).collect()
     }
 
     /// What settles the last opening only takes away: a home that takes on

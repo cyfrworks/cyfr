@@ -115,7 +115,7 @@ func (n *node) socket(home string, user int) string {
 	n.Cleanup(func() { _ = os.RemoveAll(folder) })
 	must(n.T, os.Chmod(folder, 0o711))
 	at := filepath.Join(folder, "place.sock")
-	end, err := n.Answer(home, at, user, user)
+	end, err := n.Answer(home, at, folder, user, user)
 	must(n.T, err)
 	n.ending = sync.OnceValue(end.Close)
 	n.Cleanup(func() { _ = n.ending() })
@@ -149,7 +149,7 @@ func TestWhatIsNoQuestionIsNotAnsweredAtTheSocket(t *testing.T) {
 func TestAHomesOwnUserAloneIsAnswered(t *testing.T) {
 	c := wire(t)
 	n := begins(t, "a", 0)
-	if _, err := n.Answer(home, filepath.Join(t.TempDir(), "place.sock"), 0, 0); !errors.Is(err, errRoot) {
+	if _, err := n.Answer(home, filepath.Join(t.TempDir(), "place.sock"), t.TempDir(), 0, 0); !errors.Is(err, errRoot) {
 		t.Errorf("a home that is root's is answered: %v", err)
 	}
 	// Whoever may connect, it is the kernel's word that counts: so the mode lets all.

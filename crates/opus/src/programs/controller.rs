@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What one opening of the home says to the backends service for all of its
-//! programs: it greets it, has it let go of whatever an earlier opening
-//! left, renews the lease of each program that is used, and pays what is
-//! owed. It locks nothing while it waits.
+//! What one opening of the home says to the backends service of each Locus for
+//! all of its programs there: it greets it, has it let go of whatever an earlier
+//! opening left, renews the lease of each program that is used, and pays what is
+//! owed. It locks nothing while it waits, and one service that does not answer
+//! keeps no lease with another waiting.
 //!
 //! What is owed is found and not remembered: a process that is to end is a
 //! row that says so, and a folder that is to go is one the service has of this
@@ -12,25 +13,31 @@
 //! So the end of a session, the removal of a program and the erasure of an
 //! athanor each commit without the service, and are done there afterwards
 //! however often the home or the service starts again. The disk of an athanor
-//! that was erased while this opening ran is removed whole.
+//! that was erased while this opening ran is removed whole. What a node of the
+//! hosting group may have of either is looked for there until it has none.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::future::poll_fn;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::Duration;
 
 use arca::Lane;
-use prima::task::{Exit, Work};
+use prima::task::{BoxFuture, Exit, Work};
 use prima::teller::SessionOwner;
 use prima::{AthanorId, Class, Refusal, RunId};
 
 use super::environment::LEASE_MS;
-use super::held::{Live, Owner};
+use super::held::{Owner, lock};
 use super::rows::{self, Attached};
+use super::sessions::Enter;
 use super::{BROKEN, UNANSWERED};
 use crate::Opus;
 use crate::core::program::PROGRAM;
 use crate::core::session::Over;
+use crate::loci::{self, At};
+use crate::locus::LocusClient;
 use crate::locus::backends::answer::{DiskState, Greeting, OwnerState};
 use crate::locus::backends::client::{Controller, Undone};
 use crate::locus::backends::message::{HomeChange, OwnerEpoch, Process};
@@ -82,6 +89,32 @@ fn process_of(of: &Attached, boot: &str) -> Option<(SessionOwner, Process)> {
     Some((owner, process))
 }
 
+/// What is still to be ended with one Locus.
+struct Ends {
+    at: At,
+    owed: Vec<Attached>,
+    unused: Vec<Arc<Owner>>,
+}
+
+impl Ends {
+    const fn at(at: At) -> Self {
+        Self {
+            at,
+            owed: Vec::new(),
+            unused: Vec::new(),
+        }
+    }
+}
+
+/// Where a process that is over for the home is to be ended.
+enum Closed {
+    At(At),
+    /// It ended by itself.
+    Already,
+    /// Nobody can be asked now.
+    Later,
+}
+
 impl Opus {
     /// This opening, to the start `boot` of the service.
     pub(super) fn controller(&self, boot: &str) -> Controller {
@@ -93,24 +126,53 @@ impl Opus {
         }
     }
 
-    /// What the service greeted this opening with: which start of it this is,
-    /// and the key that start reads by. Whoever comes first greets it, and has
-    /// it let go of everything it runs of the home that is not this opening's.
-    pub(super) async fn greeted(&self) -> Result<Arc<Greeting>, Refusal> {
+    /// What the service at `locus` greeted this opening with: which start of it
+    /// this is, and the key that start reads by. Whoever comes first greets it,
+    /// and has it let go of everything it runs of the home that is not this
+    /// opening's.
+    pub(super) async fn greeted(&self, locus: &LocusClient) -> Result<Arc<Greeting>, Refusal> {
         if self.held.is_over() {
             return Err(UNANSWERED);
         }
-        let greeting = self.held.greeting();
-        greeting.get_or_try_init(|| self.greets()).await.cloned()
+        let greeting = locus.greeting();
+        let greeted = greeting.get_or_try_init(|| self.greets(locus)).await;
+        greeted.cloned()
     }
 
-    async fn greets(&self) -> Result<Arc<Greeting>, Refusal> {
-        let backends = self.locus.backends()?;
+    /// Whether the programs of whoever `enter`s their rows can be run just now.
+    /// Nothing of a session is written down for one that cannot.
+    pub(super) async fn is_there(&self, enter: &Enter) -> Result<(), Refusal> {
+        if !self.loci.is_placing() {
+            return self.greeted(&self.locus).await.map(drop);
+        }
+        let enter = enter.clone();
+        let store = self.sanctum.store();
+        let whose = store.write(Lane::Normal, move |tx| {
+            Ok::<_, Refusal>(enter(tx)?.athanor())
+        });
+        let locus = self.programs_at(whose.await?).await?;
+        self.greeted(&locus).await.map(drop)
+    }
+
+    /// The service at its start `boot` is there no more: it is greeted anew, and
+    /// every session that ran on it is over with it.
+    pub(super) fn restarted(&self, boot: &str) {
+        self.loci.restarted(boot);
+        self.held.resumes.restarted(boot);
+        self.held.restarted(boot);
+    }
+
+    async fn greets(&self, locus: &LocusClient) -> Result<Arc<Greeting>, Refusal> {
+        let backends = locus.backends()?;
         let by = self.controller("");
         let greeting = backends.hello(by.generation, &by.opening).await;
         let greeting = match greeting {
             Ok(greeting) => greeting,
-            Err(undone) => return Err(self.unsaid(&undone).await),
+            Err(undone) => {
+                // On a node the home may be known by another secret by now.
+                self.loci.doubts(locus);
+                return Err(self.unsaid(&undone).await);
+            }
         };
         // Nothing is run for this opening until it has greeted the service.
         let by = self.controller(&greeting.boot);
@@ -150,7 +212,7 @@ impl Opus {
     async fn heard(&self, boot: &str, undone: &Undone) {
         match undone {
             Undone::Refused(refused) if refused.code == Code::StaleBoot => {
-                self.held.restarted(boot);
+                self.restarted(boot);
             }
             undone => drop(self.unsaid(undone).await),
         }
@@ -164,7 +226,7 @@ impl Opus {
         Box::new(move |token| {
             let opus = opus.clone();
             Box::pin(async move {
-                if opus.locus.backends().is_err() {
+                if opus.locus.backends().is_err() && !opus.loci.is_placing() {
                     return Exit::Done;
                 }
                 let speaks = async {
@@ -184,16 +246,29 @@ impl Opus {
         })
     }
 
+    /// Renews every lease that is still wanted, those of each start of a service
+    /// by themselves: one that does not answer is asked again once it did not.
     async fn renews(&self) {
+        let mut under_way: BTreeMap<String, BoxFuture<'_, ()>> = BTreeMap::new();
         while !self.held.is_over() {
-            self.renews_leases().await;
-            tokio::time::sleep(RENEW_EVERY).await;
+            for (boot, owners) in self.leases() {
+                let renews = under_way.entry(boot);
+                renews
+                    .or_insert_with_key(|boot| Box::pin(self.renews_leases(boot.clone(), owners)));
+            }
+            let answered = poll_fn(|cx| {
+                under_way.retain(|_, renews| renews.as_mut().poll(cx).is_pending());
+                Poll::<()>::Pending
+            });
+            tokio::select! {
+                () = answered => {}
+                () = tokio::time::sleep(RENEW_EVERY) => {}
+            }
         }
     }
 
-    /// Renews every lease that is still wanted, once. A program the service
-    /// runs no more takes its sessions with it.
-    async fn renews_leases(&self) {
+    /// Every version whose lease is still wanted, by the start that runs it.
+    fn leases(&self) -> BTreeMap<String, Vec<Arc<Owner>>> {
         let used = self.held.owners().into_iter();
         let used = used.filter(|(owner, goes_on)| *goes_on && owner.synced.initialized());
         let mut by_boot: BTreeMap<String, Vec<Arc<Owner>>> = BTreeMap::new();
@@ -201,38 +276,47 @@ impl Opus {
             let boot = owner.of.boot.clone();
             by_boot.entry(boot).or_default().push(owner);
         }
-        let Ok(backends) = self.locus.backends() else {
+        by_boot
+    }
+
+    /// Renews the leases of `owners`, which the start `boot` runs, once. A
+    /// program the service runs no more takes its sessions with it.
+    async fn renews_leases(&self, boot: String, owners: Vec<Arc<Owner>>) {
+        // One start is one Locus's.
+        let first = owners.first().map(|owner| owner.of.athanor);
+        let Some(Ok(locus)) = first.map(|athanor| self.loci.programs_now(athanor)) else {
             return;
         };
-        for (boot, owners) in by_boot {
-            let by = self.controller(&boot);
-            let named = owners.iter().map(|owner| epoch_of(&owner.of)).collect();
-            let renewal = match backends.renew(&by, LEASE_MS, named).await {
-                Ok(renewal) => renewal,
-                Err(undone) => {
-                    self.heard(&boot, &undone).await;
-                    continue;
-                }
-            };
-            let runs = |owner: &Arc<Owner>| {
-                let of = epoch_of(&owner.of);
-                let is_it =
-                    |it: &(OwnerEpoch, OwnerState)| *it == (of.clone(), OwnerState::Running);
-                renewal.renewed.iter().any(is_it)
-            };
-            for owner in owners.iter().filter(|owner| !runs(owner)) {
-                self.held.drops(owner);
-                let its =
-                    |live: &Arc<Live>| live.asked().is_some_and(|it| Arc::ptr_eq(&it.owner, owner));
-                let lost = self.held.all().into_iter().filter(its);
-                lost.for_each(|live| live.finds(Over::LET_GO));
-                self.held.owes.notify_one();
+        let Ok(backends) = locus.backends() else {
+            return;
+        };
+        let by = self.controller(&boot);
+        let named = owners.iter().map(|owner| epoch_of(&owner.of)).collect();
+        let renewal = match backends.renew(&by, LEASE_MS, named).await {
+            Ok(renewal) => renewal,
+            Err(undone) => {
+                self.lost_sight(&boot, &owners);
+                self.heard(&boot, &undone).await;
+                return;
             }
+        };
+        let runs = |owner: &Arc<Owner>| {
+            let of = epoch_of(&owner.of);
+            let is_it = |it: &(OwnerEpoch, OwnerState)| *it == (of.clone(), OwnerState::Running);
+            renewal.renewed.iter().any(is_it)
+        };
+        let (run, lost): (Vec<_>, Vec<_>) = owners.into_iter().partition(runs);
+        for owner in &lost {
+            self.held.drops(owner);
+            let its = self.held.of_owner(owner);
+            its.iter().for_each(|live| live.finds(Over::LET_GO));
+            self.held.owes.notify_one();
         }
+        self.sees_again(backends, &by, &run).await;
     }
 
     async fn ends_what_is_over(&self) {
-        let mut unreached = None;
+        let mut unreached = BTreeMap::new();
         while !self.held.is_over() {
             self.tends().await;
             self.closes(&mut unreached).await;
@@ -270,56 +354,107 @@ impl Opus {
         }
     }
 
-    /// Has the service end each process whose session is over, and let go of
-    /// each program nobody uses. Each stays owed until the service says that
-    /// it is done, and one it never answers for keeps no other waiting:
-    /// `unreached` is the last such, and the next round begins after it.
-    async fn closes(&self, unreached: &mut Option<RunId>) {
-        let Ok(greeting) = self.greeted().await else {
-            return;
+    /// Has each service end the processes whose session is over, and let go of
+    /// each program nobody uses. Each stays owed until its service says that it is
+    /// done, and one it never answers for keeps no other waiting: `unreached` has
+    /// the last such of each Locus, and its next round begins after it.
+    async fn closes(&self, unreached: &mut BTreeMap<Option<String>, RunId>) {
+        let store = self.sanctum.store();
+        let opening = store.generation().get();
+        let owed = store.read(|tx| rows::closes_owed(&tx.home::<OpusTables>()));
+        let mut by_locus: BTreeMap<Option<String>, Ends> = BTreeMap::new();
+        let mut of_locus = |at: At, owes: &dyn Fn(&mut Ends)| {
+            let ends = by_locus.entry(at.node().map(str::to_owned));
+            owes(ends.or_insert_with(|| Ends::at(at)));
+        };
+        for of in owed.await.unwrap_or_default() {
+            match self.closed_at(&of, opening) {
+                Closed::At(at) => of_locus(at, &|ends| ends.owed.push(of.clone())),
+                Closed::Already => self.is_closed(of.id).await,
+                Closed::Later => {}
+            }
+        }
+        for (owner, _) in self
+            .held
+            .owners()
+            .into_iter()
+            .filter(|(_, goes_on)| !goes_on)
+        {
+            if let Ok(at) = self.loci.programs_now(owner.of.athanor) {
+                of_locus(at, &|ends| ends.unused.push(owner.clone()));
+            }
+        }
+        let last = std::mem::take(unreached);
+        let unreached = Mutex::new(unreached);
+        let each = by_locus.into_iter().map(|(named, mut ends)| {
+            if let Some(after) = last.get(&named)
+                && !ends.owed.is_empty()
+            {
+                // They are in the order of their ids.
+                let first = ends.owed.partition_point(|it| it.id <= *after);
+                let first = first % ends.owed.len();
+                ends.owed.rotate_left(first);
+            }
+            let unreached = &unreached;
+            Box::pin(async move {
+                if let Some(last) = self.closes_at(ends).await {
+                    lock(unreached).insert(named, last);
+                }
+            }) as BoxFuture<'_, ()>
+        });
+        loci::all(each.collect()).await;
+    }
+
+    /// Where the process of `of` is to be ended.
+    fn closed_at(&self, of: &Attached, opening: u64) -> Closed {
+        // Only the home's own Locus knows the home by the same secret for longer
+        // than an opening. What a node ran for an earlier one ended with that.
+        let at = if of.opening != opening && self.loci.is_placing() {
+            let Some(own) = self.loci.own_at() else {
+                return Closed::Already;
+            };
+            Ok(own)
+        } else {
+            self.loci.programs_now(of.athanor)
+        };
+        at.map_or(Closed::Later, Closed::At)
+    }
+
+    async fn is_closed(&self, id: RunId) {
+        let told = self.sanctum.store().write(Lane::Control, move |tx| {
+            rows::closed(&tx.home::<OpusTables>(), id)
+        });
+        // One that is not written down is closed again.
+        drop(told.await);
+    }
+
+    /// The same at one Locus. It answers the first whose end was not heard, and
+    /// asks for no other after that.
+    async fn closes_at(&self, ends: Ends) -> Option<RunId> {
+        let at = &ends.at;
+        let (Ok(greeting), Ok(backends)) = (self.greeted(at).await, at.backends()) else {
+            return None;
         };
         let boot = greeting.boot.as_str();
-        let Ok(backends) = self.locus.backends() else {
-            return;
-        };
-        let store = self.sanctum.store();
-        let owed = store.read(|tx| rows::closes_owed(&tx.home::<OpusTables>()));
-        let mut owed = owed.await.unwrap_or_default();
-        if let Some(after) = unreached.take()
-            && !owed.is_empty()
-        {
-            // They are in the order of their ids.
-            let first = owed.partition_point(|it| it.id <= after) % owed.len();
-            owed.rotate_left(first);
-        }
-        for of in owed {
+        for of in ends.owed {
             let closed = match process_of(&of, boot) {
                 Some((owner, process)) => backends.close(&owner, process).await,
                 None => Ok(()),
             };
             match closed {
-                Ok(()) => {
-                    let told = store.write(Lane::Control, move |tx| {
-                        rows::closed(&tx.home::<OpusTables>(), of.id)
-                    });
-                    // One that is not written down is closed again.
-                    drop(told.await);
-                }
-                Err(Undone::Lost) => {
-                    *unreached = Some(of.id);
-                    return;
-                }
+                Ok(()) => self.is_closed(of.id).await,
+                Err(Undone::Lost) => return Some(of.id),
                 Err(undone) => self.heard(boot, &undone).await,
             }
         }
-        let unused = self.held.owners().into_iter();
-        for (owner, _) in unused.filter(|(_, goes_on)| !goes_on) {
+        for owner in ends.unused {
             let by = self.controller(&owner.of.boot);
             match backends.release(&by, vec![epoch_of(&owner.of)]).await {
                 Ok(_) => self.held.drops(&owner),
                 Err(undone) => self.heard(&owner.of.boot, &undone).await,
             }
         }
+        None
     }
 
     async fn clears_folders(&self) {
@@ -334,14 +469,49 @@ impl Opus {
         }
     }
 
-    /// Has the service remove the disk of each athanor that was erased, and
-    /// each folder no program keeps. True once none is known to be left.
+    /// Has each service remove the disk of each athanor that was erased, and each
+    /// folder no program keeps. True once none is known to be left.
     async fn clears(&self) -> bool {
-        let erased = self.held.erased();
-        if !self.held.takes_sweep() && erased.is_empty() {
+        if !self.held.takes_sweep() && self.held.erased().is_empty() {
             return true;
         }
-        let (Ok(greeting), Ok(backends)) = (self.greeted().await, self.locus.backends()) else {
+        let store = self.sanctum.store();
+        // Asked in the writer's turn: an athanor whose disk is among what was left
+        // by then is one of those that were erased by then too. What is left after
+        // it has its node be asked again.
+        let left = store.write(Lane::Control, |tx| {
+            Ok::<_, Refusal>(loci::rows::left(&tx.home::<OpusTables>())?)
+        });
+        let Ok(left) = left.await else {
+            return false;
+        };
+        let erased = self.held.erased();
+        let mut is_clear = true;
+        if self.locus.backends().is_ok() {
+            is_clear &= self.clears_at(&self.locus, &erased).await;
+        }
+        for left in left {
+            let is_node_clear = match self.loci.node(&left.node).await {
+                Ok(at) => self.clears_at(&at, &erased).await,
+                Err(_) => false,
+            };
+            is_clear &= is_node_clear;
+            if is_node_clear {
+                let told = store.write(Lane::Control, move |tx| {
+                    loci::rows::is_clear(&tx.home::<OpusTables>(), &left)
+                });
+                is_clear &= told.await.is_ok_and(|is_all| is_all);
+            }
+        }
+        // A disk is with one of them, and nothing says any more with which.
+        if is_clear {
+            erased.into_iter().for_each(|it| self.held.is_removed(it));
+        }
+        is_clear
+    }
+
+    async fn clears_at(&self, at: &LocusClient, erased: &[AthanorId]) -> bool {
+        let (Ok(greeting), Ok(backends)) = (self.greeted(at).await, at.backends()) else {
             return false;
         };
         let boot = greeting.boot.as_str();
@@ -349,7 +519,7 @@ impl Opus {
         let mut is_clear = true;
         for athanor in erased {
             match backends.remove_disk(&by, &athanor.to_string()).await {
-                Ok(DiskState::Removed) => self.held.is_removed(athanor),
+                Ok(DiskState::Removed) => {}
                 Ok(DiskState::Removing) => is_clear = false,
                 Err(undone) => {
                     self.heard(boot, &undone).await;
@@ -400,6 +570,7 @@ impl Opus {
     /// The athanor `athanor` was erased: whatever the service has of it is
     /// to go.
     pub(crate) fn erased_disk(&self, athanor: AthanorId) {
+        self.loci.erases(athanor);
         self.held.erases(athanor);
     }
 }

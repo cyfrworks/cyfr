@@ -45,7 +45,7 @@ use sanctum::{Execution, Reader, SHARE_USED_UP, Sanctum, asking};
 use crate::core::run::Event;
 use crate::core::{self, Asked, Standing};
 use crate::locus::host::{Answer, Call};
-use crate::locus::read_attempt_id;
+use crate::locus::{LocusClient, read_attempt_id};
 use crate::places::{BUSY, CALL_WAITS, Place, Use};
 use crate::runs::{
     EXPIRED, Ending, RUN_EVENTS, RunEnd, UncertainPost, settle, settle_anywhere, undecided,
@@ -146,6 +146,8 @@ struct Of {
     /// Who called, and by which nonce, as its header said and its keys
     /// signed.
     call: Arc<CallFields>,
+    /// The Locus whose runner called.
+    locus: Arc<LocusClient>,
     scope: ScopeId,
     run: RunId,
     fence: Generation,
@@ -593,7 +595,9 @@ impl Opus {
         let (Some((run, fence)), Some(scope)) = (named, scope) else {
             return Answer::refused(LOST);
         };
-        let Some(generation) = Generation::new(fence) else {
+        // One Locus speaks for no run of an athanor's that is with another.
+        let is_its = |scope: &ScopeId| matches!(scope, ScopeId::Athanor(of) if self.loci.has_runs(&call.locus, *of));
+        let (true, Some(generation)) = (is_its(&scope), Generation::new(fence)) else {
             return Answer::refused(LOST);
         };
         if attempt.fence != fence || attempt.execution_id != crate::locus::execution_id(home, run) {
@@ -603,6 +607,7 @@ impl Opus {
             sanctum: self.sanctum.clone(),
             compendium: self.compendium.clone(),
             call: Arc::new(call.fields.clone()),
+            locus: call.locus.clone(),
             scope,
             run,
             fence: generation,

@@ -194,3 +194,192 @@ func TestWhereANodeIsAskedIsNotWhatItSays(t *testing.T) {
 		t.Error("one that is not trusted is asked somewhere")
 	}
 }
+
+// boundAt is the credential of the home here, as the store has it.
+func boundAt(t *testing.T, s *Store, home string) Credential {
+	t.Helper()
+	is, _, err := s.Known(home, "here")
+	must(t, err)
+	return is
+}
+
+// Whose word a home is known here by is handed on by the one whose it is, to one that is
+// trusted, and once: nothing of the one before is heeded after.
+func TestAHomeIsHandedOnByTheNodeWhoseItIs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hostd.db")
+	s := open(t, path)
+	trusts(t, s, "one", "two", "three")
+	const of = "abcdefghijklmnop"
+	hands := func(by string, epoch int64, to string) error {
+		return s.Hand(Credential{Home: of, Node: "here", By: node(by).ID, Epoch: epoch}, public(by), node(to).ID)
+	}
+	if err := hands("one", 1, "two"); !errors.Is(err, ErrUnknown) || len(credentials(t, s)) != 0 {
+		t.Errorf("a home that was never here: %v", err)
+	}
+	must(t, heeds(s, of, "one", 5, true))
+	was := boundAt(t, s, of)
+	for what, one := range map[string]struct {
+		err, is error
+	}{
+		"another":              {hands("two", 9, "three"), ErrOther},
+		"to one not trusted":   {hands("one", 9, "four"), ErrUntrusted},
+		"by one not trusted":   {hands("four", 9, "two"), ErrUntrusted},
+		"by another one's key": {s.Hand(Credential{Home: of, Node: "here", By: node("one").ID, Epoch: 9}, public("two"), node("two").ID), ErrUntrusted},
+	} {
+		if !errors.Is(one.err, one.is) {
+			t.Errorf("%s: %v", what, one.err)
+		}
+	}
+	var last *Behind
+	if err := hands("one", 5, "two"); !errors.As(err, &last) || last.Epoch != 5 {
+		t.Errorf("what is old: %v", err)
+	}
+	if is := boundAt(t, s, of); is != was {
+		t.Errorf("it is %+v, and was %+v", is, was)
+	}
+	must(t, hands("one", 6, "two"))
+	must(t, s.Close())
+	s = open(t, path)
+	want := Credential{of, "here", node("two").ID, 6, false}
+	if is := boundAt(t, s, of); is != want {
+		t.Errorf("it is %+v", is)
+	}
+	// Said again it is as it is, also once the next one has it be live.
+	must(t, heeds(s, of, "two", 7, true))
+	must(t, hands("one", 6, "two"))
+	for _, epoch := range []int64{6, 7, 99} {
+		if err := heeds(s, of, "one", epoch, epoch == 99); !errors.Is(err, ErrOther) {
+			t.Errorf("the one before, of %d: %v", epoch, err)
+		}
+	}
+	want.Epoch, want.Live = 7, true
+	if is := boundAt(t, s, of); is != want {
+		t.Errorf("it is %+v", is)
+	}
+}
+
+func TestAnOperatorSaysWhoseAHomeIsHere(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
+	trusts(t, s, "one", "two")
+	const of = "abcdefghijklmnop"
+	two := node("two").ID
+	must(t, heeds(s, of, "one", 5, true))
+	if s.Rebind(of, "here", two) == nil {
+		t.Error("it is another's while it may be known by the one before")
+	}
+	for range 2 {
+		if was, err := s.Unbind(of, "here", two); err != nil || was.By != node("one").ID {
+			t.Errorf("it was %+v, %v", was, err)
+		}
+		if is := boundAt(t, s, of); is != (Credential{of, "here", node("one").ID, 5, false}) {
+			t.Errorf("it is %+v", is)
+		}
+	}
+	must(t, s.Rebind(of, "here", two))
+	must(t, heeds(s, of, "two", 7, true))
+	// It is that one's by now, and neither changes anything.
+	_, err := s.Unbind(of, "here", two)
+	must(t, errors.Join(err, s.Rebind(of, "here", two)))
+	if is := boundAt(t, s, of); is != (Credential{of, "here", two, 7, true}) {
+		t.Errorf("it is %+v", is)
+	}
+	own := home(1)
+	must(t, s.Add(own))
+	for home, want := range map[string]error{own.ID: ErrOwn, "ponmlkjihgfedcba": ErrUnknown} {
+		if _, err := s.Unbind(home, "here", two); !errors.Is(err, want) || !errors.Is(s.Rebind(home, "here", two), want) {
+			t.Errorf("%s: %v", home, err)
+		}
+	}
+	if err := s.Rebind(of, "here", node("three").ID); !errors.Is(err, ErrUntrusted) {
+		t.Errorf("to one that is not trusted: %v", err)
+	}
+}
+
+// A home that came here may keep something where it did, and one that went is to be
+// handed on wherever it did, until that is so.
+func TestWhereAHomeKeepsSomethingGoesWithIt(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
+	trusts(t, s, "one", "two")
+	h := home(1)
+	h.State = Closed
+	must(t, s.Add(h))
+	one, two := node("one").ID, node("two").ID
+	must(t, s.Inherit(h.ID, "here", []string{two, one, "here"}))
+	want := []Credential{{h.ID, one, "here", 1, false}, {h.ID, two, "here", 1, false}}
+	if want[0].Node > want[1].Node {
+		want[0], want[1] = want[1], want[0]
+	}
+	if got := credentials(t, s); !reflect.DeepEqual(got, want) {
+		t.Errorf("it holds %+v", got)
+	}
+	// What is known of one that it is at by now stays.
+	epoch, err := s.Draw(h.ID, one, "here", 40)
+	must(t, errors.Join(err, s.Inherit(h.ID, "here", []string{one})))
+	for _, c := range credentials(t, s) {
+		if c.Node == one && (c.Epoch != epoch || !c.Live) {
+			t.Errorf("it holds %+v", c)
+		}
+	}
+	handed := func(what string, to ...string) {
+		t.Helper()
+		all, err := s.Handed("here")
+		must(t, err)
+		var got []string
+		for _, one := range all {
+			got = append(got, one.To)
+		}
+		if !reflect.DeepEqual(got, to) {
+			t.Errorf("%s: it is handed to %v", what, got)
+		}
+	}
+	handed("it is here")
+	t1 := Transfer{ID: "t1", Home: h.ID, Host: h.Host, From: "here", To: "b", State: TransferPreparing}
+	must(t, s.AddTransfer(t1))
+	for _, state := range []TransferState{TransferDraining, TransferShipped, TransferHandedOff} {
+		t1.State = state
+		must(t, errors.Join(s.Move(h.ID, Moving), s.MoveTransfer(t1)))
+		handed(string(state))
+	}
+	t1.State = TransferClaimed
+	must(t, s.MoveTransfer(t1))
+	handed("claimed", "b", "b")
+	t1.State = TransferDone
+	must(t, errors.Join(s.MoveTransfer(t1), s.Move(h.ID, Removed), s.Remove(h.ID)))
+	handed("done", "b", "b")
+	must(t, s.Forgot(h.ID, one, "another"))
+	handed("another forgot it", "b", "b")
+	must(t, s.Forgot(h.ID, one, "here"))
+	handed("one knows", "b")
+	// It comes back, or was to and did not.
+	must(t, s.AddTransfer(Transfer{ID: "t2", Home: h.ID, Host: h.Host, From: "b", To: "here", State: TransferAbandoned}))
+	handed("it did not come back", "b")
+	must(t, errors.Join(s.AddTransfer(Transfer{ID: "t3", Home: h.ID, Host: h.Host, From: "b", To: "here", State: TransferDone}), s.Add(h)))
+	handed("it is back")
+}
+
+// A node that has nothing by its last word has nothing of any home once it is trusted no
+// more, and any other may.
+func TestANodeThatHadNothingKeepsNothing(t *testing.T) {
+	for what, one := range map[string]struct {
+		says func(*Node)
+		left int
+	}{
+		"it drains and is empty": {func(*Node) {}, 0}, "it is ready": {func(n *Node) { n.State = NodeReady }, 1},
+		"it keeps a disk": {func(n *Node) { n.KeptDisks = 1 }, 1}, "one sleeps": {func(n *Node) { n.Hibernated = 1 }, 1},
+		"one runs": {func(n *Node) { n.Active = 1 }, 1}, "room is promised": {func(n *Node) { n.Reserved = 1 }, 1},
+	} {
+		s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
+		trusts(t, s, "one", "two")
+		h := home(1)
+		must(t, s.Add(h))
+		must(t, s.Inherit(h.ID, "here", []string{node("one").ID, node("two").ID}))
+		n := node("one")
+		n.State, n.KeptDisks, n.Hibernated, n.Active, n.Reserved = NodeDraining, 0, 0, 0, 0
+		one.says(&n)
+		reports(t, s, n, true)
+		must(t, s.Untrust(n.ID))
+		if got := credentials(t, s); len(got) != 1+one.left {
+			t.Errorf("%s: it holds %+v", what, got)
+		}
+	}
+}

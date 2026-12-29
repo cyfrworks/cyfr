@@ -146,10 +146,6 @@ pub(crate) struct Description {
     pub(crate) witness: Option<PathBuf>,
     /// The socket at which whoever hosts the home gives it a place on a node that
     /// runs virtual machines. None for one that has its own Locus alone.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "nothing of a home asks for a place yet")
-    )]
     pub(crate) place: Option<PathBuf>,
     pub(crate) limits: Limits,
     /// The folder of the screen's files. None for a home that shows none.
@@ -280,7 +276,7 @@ fn socket_address(value: Value) -> Option<SocketAddr> {
 
 /// Where something listens, by its name or its address, and nothing more: no
 /// scheme before it, nobody it is asked as, and no path after it.
-fn host_and_port(value: Value) -> Option<String> {
+pub(crate) fn host_and_port(value: Value) -> Option<String> {
     let text = text(value)?;
     let (host, port) = text.rsplit_once(':')?;
     let is_port =

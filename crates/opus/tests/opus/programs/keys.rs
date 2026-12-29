@@ -57,7 +57,7 @@ fn keyed(command: &str, provider: &str) -> Value {
 }
 
 /// A request as the driver passes it on, with a body of so many bytes.
-fn request(id: &str, path: &str, bytes: usize) -> Value {
+pub(super) fn request(id: &str, path: &str, bytes: usize) -> Value {
     json!({ "t": "request", "id": id, "provider": "anthropic", "method": "POST", "path": path,
         "bytes": bytes, "headers": [
             { "name": "content-type", "value": "application/json" },
@@ -94,8 +94,8 @@ fn asking(asks: Vec<Value>) -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sy
     }
 }
 
-struct Keyed {
-    home: Home,
+pub(super) struct Keyed {
+    pub(super) home: Home,
     custody: FakeCustody,
     program: FakeBrain,
 }
@@ -103,7 +103,7 @@ struct Keyed {
 impl Keyed {
     /// A home whose person keeps the key, which may never be shown to code,
     /// and signed for a program that asks with it.
-    async fn new(
+    pub(super) async fn new(
         to: Destination,
         script: impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static,
     ) -> Self {
@@ -127,14 +127,44 @@ impl Keyed {
         to: Destination,
         script: impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static,
     ) -> Self {
-        let backends = FakeBackends::serve().await;
-        let at = backends.address();
+        let (home, custody) = Self::home(FakeBackends::serve().await).await;
+        let locus = endpoint(home.backends.root(), home.backends.address());
+        let opus = hosts.opus(home.sanctum.clone(), home.compendium.clone(), locus);
+        Self::on((home, custody), opus, (command, provider), to, script).await
+    }
+
+    /// The same of a home that has no Locus of its own, and is given places by
+    /// `places`: on the node that `backends` is of, before any other.
+    pub(super) async fn placed(
+        backends: FakeBackends,
+        places: Arc<dyn LocusPlaces>,
+        asks: Value,
+    ) -> Self {
+        let address: IpAddr = "93.184.215.14".parse().unwrap();
+        let hosts = Hosts::default().at("api.example", address);
+        let (home, custody) = Self::home(backends).await;
+        let none = Arc::new(LocusClient::new(home.backends.home(), None));
+        let loci = Loci::new(home.sanctum.clone(), none, Some(places));
+        let opus = hosts.opus_at(home.sanctum.clone(), home.compendium.clone(), loci);
+        let its = (brain::COMMAND, "anthropic");
+        Self::on((home, custody), opus, its, anywhere(), asking(vec![asks])).await
+    }
+
+    async fn home(backends: FakeBackends) -> (Home, FakeCustody) {
         let custody = FakeCustody::default();
         let gate = |parts| (LiveGate.sanctum(parts), None);
-        let home = Home::with_custody(custody.unkept(), (backends, at.clone()), gate);
-        let home = home.signed_in().await;
-        let locus = endpoint(home.backends.root(), at);
-        let opus = hosts.opus(home.sanctum.clone(), home.compendium.clone(), locus);
+        let own = endpoint(backends.root(), backends.address());
+        let home = Home::with_custody(custody.unkept(), backends, (Some(own), None), gate);
+        (home.signed_in().await, custody)
+    }
+
+    async fn on(
+        (home, custody): (Home, FakeCustody),
+        opus: Opus,
+        (command, provider): (&str, &str),
+        to: Destination,
+        script: impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static,
+    ) -> Self {
         let home = Home {
             opus: Arc::new(opus),
             ..home
@@ -151,7 +181,7 @@ impl Keyed {
     }
 
     /// A brain of it that was given a post, by which it asks its provider.
-    async fn asks(&self) -> Brain {
+    pub(super) async fn asks(&self) -> Brain {
         let turn = self.home.turn(1, 1);
         let mut brain = self.home.thinks(&turn, starting()).await.unwrap();
         brain.post(saying("p1", "Hello.")).await.unwrap();
@@ -173,15 +203,26 @@ impl Keyed {
         told.unwrap_or_else(|_| panic!("no {least} of {name}: {:?}", self.program.told()))
     }
 
+    /// What its provider answers once.
+    pub(super) fn is_answered(&self, body: &[u8]) {
+        let custody = self.custody.clone();
+        let _ = custody.answers_with(Ok(answers(200)), vec![body.to_vec()]);
+    }
+
+    /// Whether the teller was asked for anything.
+    pub(super) fn has_asked(&self) -> bool {
+        !self.custody.asked().is_empty()
+    }
+
     /// Why the first request to end came to nothing, or none where its answer
     /// was whole.
-    async fn why(&self) -> Option<String> {
+    pub(super) async fn why(&self) -> Option<String> {
         let over = self.told("over", 1).await.remove(0);
         over["why"].as_str().map(str::to_owned)
     }
 }
 
-fn anywhere() -> Destination {
+pub(super) fn anywhere() -> Destination {
     Destination {
         methods: vec![Method::Get, Method::Post],
         ..destination()

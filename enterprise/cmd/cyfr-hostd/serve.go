@@ -82,6 +82,7 @@ type hosting struct {
 	// nil of a command's, and of a node that is started with neither.
 	locus *locusdir.Locus
 	pool  *place.Pool
+	says  *slog.Logger
 }
 
 // opens is the homes under the root, once nothing is left running of them.
@@ -108,7 +109,8 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 		}
 		o.host.Identities = locus.Identities()
 	}
-	h.locus = locus
+	h.locus, h.says = locus, says
+	o.host.Elsewhere = h
 	// Before there is a home that wakes, which is given a credential then.
 	if err := h.sweeps(o.kvm != ""); err != nil {
 		return nil, err
@@ -212,6 +214,23 @@ func (h *hosting) joins(o *options, alone bool, says *slog.Logger) error {
 		o.host.Pool = h.pool
 	}
 	return nil
+}
+
+// Forget has what a home that is removed keeps on other nodes be deleted there, also by a
+// cyfr-hostd that places no home any more, or a command while none serves: it may have
+// been placed before.
+func (h *hosting) Forget(ctx context.Context, home string) error {
+	pool := h.pool
+	if pool == nil {
+		own, err := identity.Load(h.root)
+		if err != nil {
+			return err
+		}
+		if pool, err = place.New(place.Config{Key: own, Rows: h.rows, Locus: h.locus, Log: h.says}); err != nil {
+			return err
+		}
+	}
+	return pool.Forget(ctx, home)
 }
 
 // stores has the homes be kept in the object storage that is named, if one is.
@@ -355,6 +374,17 @@ func (h *hosting) Untrust(ctx context.Context, id string) error {
 		return err
 	}
 	return h.sweeps(true)
+}
+
+func (h *hosting) Rebind(ctx context.Context, home, node string) error {
+	if h.pool != nil {
+		return h.pool.Rebind(ctx, home, node)
+	}
+	own, err := h.Identity()
+	if err != nil {
+		return err
+	}
+	return place.Rebind(ctx, h.rows, h.locus, own.ID, home, node)
 }
 
 // errNoPool is of a node that has nothing to do with those that run virtual machines.

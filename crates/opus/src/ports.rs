@@ -15,6 +15,7 @@ use sanctum::{Attached, BegunBy, ToolFacts, ToolProxy};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 pub use crate::builds::BuildClient;
+use crate::locus::LocusEndpoint;
 
 /// Where a host's name is looked up before a request is pinned to one of
 /// its addresses.
@@ -91,6 +92,56 @@ pub trait LocusDial: Send + Sync {
     fn dial(&self) -> BoxFuture<'_, Result<DialedLocus, String>>;
     /// What came of a dial, once the Locus answered the home on it or did not.
     fn comes_to(&self, told: Result<(), &NoLocus>);
+    /// Whether `signature` is of `statement`, by the key that the Locus called
+    /// `name` is known by to the home.
+    fn vouches(&self, name: &str, statement: &str, signature: &[u8]) -> bool;
+}
+
+/// How much what a home asks a place for takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Room {
+    pub memory_bytes: u64,
+    pub processors: u64,
+}
+
+/// A place on a node of the hosting group.
+pub struct Placed {
+    pub node: String,
+    /// Where that node's Locus is, and what the home is known there by.
+    pub endpoint: LocusEndpoint,
+}
+
+/// Why there is no place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoPlace {
+    /// No node has room for it, or not the one it is to be on.
+    Full,
+    /// Nobody can say, or the one it is to be on is not to be had now.
+    Unavailable,
+}
+
+/// Whoever hosts the home, and gives it places on nodes of the hosting group
+/// that run virtual machines. `cyfrd` implements it.
+pub trait LocusPlaces: Send + Sync {
+    /// A place for what the home calls `handle`, which says nothing of whom or
+    /// what that is: on `node` or nowhere, where one is named. By then the home
+    /// is known to that node's Locus. Asked again it is the same.
+    fn place<'a>(
+        &'a self,
+        handle: &'a str,
+        room: Room,
+        node: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Placed, NoPlace>>;
+    /// What had `memory_bytes` held for it on `node` is there no more, and
+    /// `last` that nothing of the home is: then it is known there no more. True
+    /// once that was heard.
+    fn release<'a>(
+        &'a self,
+        handle: &'a str,
+        node: &'a str,
+        memory_bytes: u64,
+        last: bool,
+    ) -> BoxFuture<'a, bool>;
 }
 
 /// Which attempt of each run is open, and what else goes on for a person by

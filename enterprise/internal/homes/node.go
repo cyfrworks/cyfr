@@ -57,6 +57,9 @@ type Machine interface {
 	// Clear ends what an earlier node left running of the home, which has as
 	// long as any home that drains to end by itself.
 	Clear(context.Context, store.Home) error
+	// Recall has what the programs of a home that is removed keep on other nodes be
+	// deleted there, if the home is this node's. It may be asked again.
+	Recall(context.Context, store.Home) error
 	// Teller starts the home's teller, and Start its cyfrd: of a home that this node
 	// stands by for, to take it over in the place of that version of its claim.
 	Teller(store.Home) (Program, error)

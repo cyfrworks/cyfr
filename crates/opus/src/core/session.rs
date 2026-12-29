@@ -110,6 +110,8 @@ impl Over {
     pub(crate) const RENEWED: Self = Self::of("renewed");
     /// Its program did not do what it was there for, or stopped as if it had.
     pub(crate) const UNREADY: Self = Self::of("unready");
+    /// What it ran in was not shown to be what it was.
+    pub(crate) const UNATTESTED: Self = Self::of("unattested");
     /// Its person has as many sessions masked as may be at once.
     pub(crate) const BUSY: Self = Self::of("busy");
 
@@ -214,6 +216,7 @@ impl Over {
             "unshown" => "What it writes cannot be shown safely just now.",
             "renewed" => "What it uses of your vault was renewed.",
             "unready" => "The program did not answer.",
+            "unattested" => "What it runs in could not be shown to be as it was left.",
             "busy" => "Too many programs that use a credential are open. Close one first.",
             "refused:capacity" => "There was no room to run it.",
             "refused:home_over_cap" => "Its folder is full.",
@@ -400,6 +403,7 @@ mod tests {
             Over::RENEWED,
             Over::UNREADY,
             Over::BUSY,
+            Over::UNATTESTED,
             Over::exited(Some(3)),
             Over::refused("capacity"),
             Over::refused("packs_refused"),
@@ -449,6 +453,7 @@ mod tests {
             Over::UNSHOWN,
             Over::RENEWED,
             Over::BUSY,
+            Over::UNATTESTED,
             Over::GONE,
             Over::exited(Some(0)),
             Over::CLOSED.while_asked(),

@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/wire/attested"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/recipient"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
@@ -119,6 +120,18 @@ type OwnerReport struct {
 	State       string          `json:"state"`
 	LeaseMsLeft uint64          `json:"lease_ms_left"`
 	Programs    []ProgramReport `json:"programs"`
+	VM          *VM             `json:"vm"`
+}
+
+// VM is what the Locus says of the VM that a person's sessions run in
+// (attested.VM), and its signature of that (attested.Statement), in base64url. It
+// is nil, and absent, where nothing is said: they run in none, or, in a status, in
+// one that sleeps.
+type VM struct {
+	Incarnation string `json:"disk_incarnation"`
+	Checkpoint  uint64 `json:"checkpoint_seq"`
+	ID          string `json:"vm_id"`
+	Signature   string `json:"signature"`
 }
 
 // StatusAnswer answers a status.
@@ -260,6 +273,7 @@ func WriteStatus(a StatusAnswer) ([]byte, error) {
 			"athanor": o.Athanor, "server": o.Server, "g": o.G, "e": o.E,
 			"state": o.State, "lease_ms_left": o.LeaseMsLeft, "programs": programs,
 		}
+		c.vm(owners[i].(map[string]any), o.VM, p)
 	}
 	return c.write(map[string]any{"owners": owners}, "status_answer", MaxStatusAnswerBytes)
 }
@@ -336,10 +350,14 @@ func WriteRemoveDisk(a RemoveDiskAnswer) ([]byte, error) {
 // ————— session answers —————
 
 // OpenAnswer answers an open: the session running for its lifetime, and
-// whether it was running before (Resumed). Its status is running.
+// whether it was running before (Resumed), with what the Locus says of the VM it
+// runs in. Its Status is running, or ended for one whose process was gone before
+// anything was said of its VM: what it wrote is there to read.
 type OpenAnswer struct {
+	Status  string `json:"status"`
 	Session string `json:"session"`
 	Resumed bool   `json:"resumed"`
+	VM      *VM    `json:"vm"`
 }
 
 // SessionStatus answers a send, an input and a resize: Status is
@@ -400,8 +418,32 @@ var (
 // WriteOpen writes an open's answer.
 func WriteOpen(a OpenAnswer) ([]byte, error) {
 	c := &checker{}
+	c.wantOneOf(a.Status, sessionStatuses, "status")
 	c.sessionID(a.Session)
-	return c.write(map[string]any{"status": "running", "session": a.Session, "resumed": a.Resumed}, "session", MaxSessionBytes)
+	m := map[string]any{"status": a.Status, "session": a.Session, "resumed": a.Resumed}
+	if a.Status == "ended" && a.VM != nil {
+		c.fail("invalid_field", "vm") // it had ended before anything was said of one
+	}
+	c.vm(m, a.VM, "")
+	return c.write(m, "session", MaxSessionBytes)
+}
+
+// vm checks v and sets it among m's members, where there is one.
+func (c *checker) vm(m map[string]any, v *VM, p string) {
+	if v == nil {
+		return
+	}
+	if !attested.Drawn(v.Incarnation) {
+		c.fail("invalid_field", p+"vm.disk_incarnation")
+	}
+	if !attested.Drawn(v.ID) {
+		c.fail("invalid_field", p+"vm.vm_id")
+	}
+	c.wantCount(v.Checkpoint, p+"vm.checkpoint_seq")
+	if !recipient.Signature(v.Signature) {
+		c.fail("invalid_field", p+"vm.signature")
+	}
+	m["vm"] = map[string]any{"disk_incarnation": v.Incarnation, "checkpoint_seq": v.Checkpoint, "vm_id": v.ID, "signature": v.Signature}
 }
 
 // WriteSessionStatus writes a send's, an input's or a resize's answer.
@@ -518,7 +560,7 @@ func WriteClosed() []byte {
 }
 
 // WriteRefusal writes the body a refusal is answered with,
-// {"version": 11, "error": code}, at its status (Status). code is one of
+// {"version": 12, "error": code}, at its status (Status). code is one of
 // the wire's codes; another is a fault of its caller, which Prima's
 // code/1 refuses too.
 func WriteRefusal(code string) []byte {
@@ -549,7 +591,7 @@ func WriteCapacity(held protocol.Held) ([]byte, error) {
 	return b, nil
 }
 
-// WriteHealth writes the health probe's answer, {"version": 11}: the
+// WriteHealth writes the health probe's answer, {"version": 12}: the
 // service's answer carries nothing else.
 func WriteHealth() []byte {
 	return mustWrite(map[string]any{"version": Version})

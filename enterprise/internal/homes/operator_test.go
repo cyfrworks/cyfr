@@ -187,6 +187,31 @@ func TestAHomeIsClosedToBeRemovedAndItsRowGoesLast(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	// What another node keeps of it goes first, and while it does not all of the home is
+	// here still, and nobody has it.
+	synctest.Test(t, func(t *testing.T) {
+		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed}}, lives)
+		b.enter().Leave()
+		b.take()
+		for _, left := range []error{errors.New("the node k is away"), nil} {
+			b.machine.recalls = func(home store.Home) error { return left }
+			err := b.node.Remove(t.Context(), "one")
+			if (err == nil) != (left == nil) || err != nil && !strings.Contains(err.Error(), "the node k is away") {
+				b.Errorf("it was removed with %v", err)
+			}
+			if left != nil {
+				b.did("row draining", "terminate", "row closed 7, not due", "row removed", "recall")
+				b.is(store.Removed)
+				if _, _, is := b.node.Named(host); is {
+					b.Error("its name leads to it")
+				}
+			}
+		}
+		b.did("recall", "unmake", "row gone")
+		if err := b.node.Stop(t.Context()); err != nil {
+			t.Error(err)
+		}
+	})
 	// What cannot be written down is not begun.
 	on(t, func(b bench) {
 		b.rows.breaks("row removed")

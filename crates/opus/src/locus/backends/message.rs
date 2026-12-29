@@ -12,6 +12,7 @@ use std::fmt;
 use prima::b64;
 use prima::digest::Digest;
 use prima::json::{self, Members, Value};
+use prima::locus::attested::DrawnId;
 use prima::locus::recipient::Disclosed;
 use prima::mac::is_value;
 use prima::teller::Variable;
@@ -194,6 +195,11 @@ pub(super) fn document(body: &[u8], most: usize, what: &'static str) -> Read<Val
 
 pub(super) fn text(value: &Value) -> Option<String> {
     value.as_text().map(str::to_owned)
+}
+
+/// What somebody drew, as `DrawnId` has it.
+pub(super) fn drawn(value: &Value) -> Option<DrawnId> {
+    DrawnId::read(value.as_text()?)
 }
 
 /// A text a header or a seal could carry, as every name of an owner is.
@@ -673,6 +679,8 @@ pub enum Control {
     },
     Status {
         owners: Vec<Owner>,
+        /// What the home drew for this question alone.
+        nonce: DrawnId,
     },
     /// Changes one kept home, ending what runs in it.
     Home {
@@ -737,7 +745,8 @@ impl Control {
                 written.put("owners", self::owners(owners));
             }
             Self::Release { owners } => written.put("owners", self::owners(owners)),
-            Self::Status { owners } => {
+            Self::Status { owners, nonce } => {
+                written.put("nonce", nonce.as_str().into());
                 let owners = owners.iter().map(|it| Value::Object(it.members()));
                 written.put("owners", Value::List(owners.collect()));
             }
@@ -817,13 +826,14 @@ impl Control {
                 }
             }
             Operation::Status => {
-                exactly(&["owners"], &[])?;
+                exactly(&["owners", "nonce"], &[])?;
                 let owners = fields.list("owners")?;
                 if owners.len() > MAX_STATUS_OWNERS {
                     return Err(Unread::new(Why::TooMany, OWNERS));
                 }
                 Self::Status {
                     owners: each(owners, Owner::of)?,
+                    nonce: fields.field("nonce", drawn)?,
                 }
             }
             Operation::Home => {
@@ -970,6 +980,8 @@ pub struct Open {
     pub size: Option<Size>,
     /// The packs it has, as the service said that it holds them for it.
     pub packs: Option<Digest>,
+    /// What the home drew for this question alone.
+    pub nonce: DrawnId,
 }
 
 /// What it asks for, and never the words it is started with.
@@ -1056,6 +1068,7 @@ impl Say {
                 open.process.write(into);
                 let argv = open.argv.iter().map(|it| it.as_str().into());
                 into.put("argv", Value::List(argv.collect()));
+                into.put("nonce", open.nonce.as_str().into());
                 if let Some(size) = open.size {
                     size.write(into);
                 }
@@ -1146,7 +1159,7 @@ impl Session {
     fn of(value: &Value) -> Read<Self> {
         let (fields, operation) = typed(value, &Operation::SESSION)?;
         let (names, optional): (&[&'static str], &[&'static str]) = match operation {
-            Operation::Open => (&["argv"], &["home_id", "rows", "cols", "packs"]),
+            Operation::Open => (&["argv", "nonce"], &["home_id", "rows", "cols", "packs"]),
             Operation::Send => (&["session", "lines"], &["rests"]),
             Operation::Recv | Operation::Output => (&["session", "after", "max_wait_ms"], &[]),
             Operation::Input => (&["session", "bytes"], &[]),
@@ -1187,6 +1200,7 @@ fn said(operation: Operation, fields: Fields<'_>) -> Read<Say> {
                 argv,
                 size,
                 packs: fields.may("packs", digest)?,
+                nonce: fields.field("nonce", drawn)?,
             })
         }
         Operation::Send => Say::Send {

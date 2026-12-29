@@ -22,6 +22,7 @@ mod feeds;
 mod files;
 mod handlers;
 mod host;
+mod loci;
 mod locus;
 mod mcp;
 #[path = "gen.rs"]
@@ -49,7 +50,7 @@ use std::sync::Arc;
 use arca::{Blobs, Quota};
 use compendium::Compendium;
 use prima::Refusal;
-use prima::task::BoxFuture;
+use prima::task::{BoxFuture, Token};
 use sanctum::Sanctum;
 
 pub use core::egress::EgressPolicy;
@@ -57,8 +58,11 @@ pub use core::fire::utc;
 pub use feeds::Feeds;
 pub use files::{FileAt, Files, OFFER_CHANGED};
 pub use host::{Aloud, Spoken};
+pub use loci::Loci;
 pub use locus::{LocusClient, LocusEndpoint};
-pub use ports::{DialedLocus, LocusDial, NoLocus, OutwardHttp, Unattached};
+pub use ports::{
+    DialedLocus, LocusDial, LocusPlaces, NoLocus, NoPlace, OutwardHttp, Placed, Room, Unattached,
+};
 pub use programs::{
     Acted, Brain, BrainAccount, BrainAnswer, BrainAsks, BrainBegan, BrainBlock, BrainCall,
     BrainChoice, BrainCounts, BrainFailure, BrainField, BrainFormat, BrainLeft, BrainModel,
@@ -98,7 +102,11 @@ pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::OpusTables>(
 pub struct Opus {
     sanctum: Arc<Sanctum>,
     compendium: Arc<Compendium>,
+    /// The home's own Locus, which may be none.
     locus: Arc<LocusClient>,
+    /// That and every other the home is given a place at: which of them has what
+    /// an athanor runs.
+    loci: Loci,
     /// Where a person's files are kept, at the cost of whoever has them.
     blobs: Blobs,
     engine: runs::Engine,
@@ -128,12 +136,13 @@ impl Opus {
     pub fn new(
         sanctum: Arc<Sanctum>,
         compendium: Arc<Compendium>,
-        locus: Arc<LocusClient>,
+        loci: impl Into<Loci>,
         egress: EgressPolicy,
         outward: Arc<dyn OutwardHttp>,
         quota: Arc<dyn Quota>,
     ) -> Self {
         let blobs = sanctum.store().blobs(quota);
+        let loci = loci.into();
         let tree = Arc::new(files::run::Kept {
             sanctum: sanctum.clone(),
             blobs: blobs.clone(),
@@ -141,7 +150,8 @@ impl Opus {
         Self {
             sanctum,
             compendium,
-            locus,
+            locus: loci.own_client().clone(),
+            loci,
             blobs,
             engine: runs::Engine::Locus,
             egress: Arc::new(egress),
@@ -202,8 +212,8 @@ impl Opus {
         })
     }
 
-    /// Starts what Opus does by itself: keeping the home on its Locus, ending each attempt nobody holds
-    /// any more, telling the worker service to end each run that was ended
+    /// Starts what Opus does by itself: keeping the home on its Locus, looking
+    /// after its places on nodes, ending each attempt nobody holds any more, telling the worker service to end each run that was ended
     /// here, once that end has committed, telling the runs that wait at a card
     /// what its person answered, starting each schedule and each feed at its
     /// time for as long as its standing acts, ending the offers whose time
@@ -213,7 +223,13 @@ impl Opus {
     pub fn start(self: &Arc<Self>) {
         let tasks = self.sanctum.tasks();
         if self.locus.endpoint().is_ok() {
-            tasks.run("opus.locus", self.keeps_on_locus(tasks.clone()));
+            let (locus, for_good) = (self.locus.clone(), Token::default());
+            let keeps = self.keeps_on_locus(locus, for_good, tasks.clone());
+            tasks.run("opus.locus", keeps);
+        }
+        if self.loci.is_placing() {
+            tasks.run("opus.places", self.looks_after_places());
+            tasks.run("opus.nodes", self.keeps_on_nodes());
         }
         tasks.run("opus.upkeep", self.upkeep());
         tasks.run("opus.triggers", self.triggers());

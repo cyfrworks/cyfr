@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cyfrworks/cyfr/enterprise/internal/fakehome"
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
 )
 
@@ -182,4 +183,123 @@ func TestAHomeIsToldOfNoPlaceWhereThereIsNone(t *testing.T) {
 	refuses(t, root, "serve --place", "node", "drained", own)
 	refuses(t, root, "serve --place", "node", "drain")
 	d.ends(d.terminate)
+}
+
+// machine is what /proc says of a machine that runs nothing, which a test's nodes find.
+func machine(t *testing.T) {
+	t.Helper()
+	at := t.TempDir()
+	if err := errors.Join(os.WriteFile(filepath.Join(at, "meminfo"), []byte("MemTotal: 67108864 kB\nMemAvailable: 41943040 kB\n"), 0o600),
+		os.MkdirAll(filepath.Join(at, "self/ns"), 0o700), os.Symlink("pid:[4026531836]", filepath.Join(at, "self/ns/pid"))); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(procOf, at)
+}
+
+// teller is what the teller of the home at host is, by its home's own word.
+func (d *daemon) teller(host string) fakehome.Teller {
+	d.Helper()
+	request, err := http.NewRequest(http.MethodGet, "http://"+d.address+"/teller", nil)
+	if err != nil {
+		d.Fatal(err)
+	}
+	request.Host = host
+	got, err := http.DefaultClient.Do(request)
+	if err != nil {
+		d.Fatal(err)
+	}
+	defer got.Body.Close()
+	var is fakehome.Answer
+	if err := json.NewDecoder(got.Body).Decode(&is); err != nil || is.Teller == nil {
+		d.Fatalf("it is answered %d, %+v, %v", got.StatusCode, is, err)
+	}
+	return *is.Teller
+}
+
+// Nodes that are each a process of their own: the teller of a home that is placed on
+// another node is shown a file that names that one's Locus, for as long as it is, and
+// what the home keeps there is another node's by an operator's word, and goes with it.
+func TestWhatAHomeHasAtAnotherNodeIsKnownAndGoesWithIt(t *testing.T) {
+	machine(t)
+	a, b, k := daemons(t), daemons(t), daemons(t)
+	with := []string{"--locus", "10.0.0.2", "--kvm-host", "kvm-1.example", "--kvm-listen"}
+	runs := must(t, k, append(with, "127.0.0.1:0")...)
+	if err := os.WriteFile(filepath.Join(k, "locus/public/locus.json"), []byte(whom), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	has := must(t, a, "--place")
+	stands := must(t, b)
+	stands.ends(stands.terminate)
+	idA, keyA := identityOf(t, a)
+	idB, keyB := identityOf(t, b)
+	idK, keyK := identityOf(t, k)
+	does(t, k, "node", "trust", idA, keyA)
+	does(t, a, "node", "trust", idK, keyK, "--at", runs.kvm)
+	id, _ := creates(t, a, "home.example")
+	loci := filepath.Join(a, "homes", id, "loci.json")
+	says := func(what, want string) {
+		t.Helper()
+		text, err := os.ReadFile(loci)
+		if errors.Is(err, fs.ErrNotExist) {
+			err = nil
+		}
+		if err != nil || string(text) != want {
+			t.Errorf("%s: its teller is shown %q, %v", what, text, err)
+		}
+	}
+	if is := has.teller("home.example"); is.Identities != loci {
+		t.Errorf("its teller reads %q", is.Identities)
+	}
+	says("before it is placed", "")
+	place := `{"op":"place","handle":"h_1","memory_bytes":1073741824,"processors":1}`
+	eventually(t, "it is placed", func() bool { return has.places("home.example", place)["is"] == "placed" })
+	says("once it is placed", whom)
+	// It is killed, and the next says so of nobody.
+	has.kill()
+	says("after it was killed", whom)
+	has = must(t, a, "--place")
+	says("by the next", "")
+	eventually(t, "it is placed again", func() bool { return has.places("home.example", place)["is"] == "placed" })
+	does(t, a, "home", "close", id)
+	says("once it has closed", "")
+
+	disk := filepath.Join(k, "locus/private/kept", id, "0a.img")
+	if err := os.MkdirAll(disk, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Its keeper takes no other's word, and its own operator's alone.
+	refuses(t, k, "does not trust it", "node", "rebind", id, idB)
+	does(t, k, "node", "trust", idB, keyB)
+	refuses(t, k, "never known", "node", "rebind", "aaaaaaaaaaaaaaaa", idB)
+	if out := does(t, k, "node", "rebind", id, idB); !strings.Contains(out, id) || !strings.Contains(out, idB) {
+		t.Errorf("it printed %q", out)
+	}
+	refuses(t, a, idK, "home", "remove", id, "--yes")
+	if _, err := os.Lstat(disk); err != nil {
+		t.Errorf("another node's word deleted it: %v", err)
+	}
+	// And while nobody serves there.
+	said := runs.ends(runs.terminate)
+	does(t, k, "node", "rebind", id, idA)
+	refuses(t, a, idK, "home", "remove", id, "--yes")
+	if state, _ := listed(t, a, "home.example"); state != "removed" {
+		t.Errorf("it is %s", state)
+	}
+	if _, err := os.Lstat(filepath.Join(a, "homes", id, "home")); err != nil {
+		t.Errorf("what is here of it went: %v", err)
+	}
+	runs = must(t, k, append(with, runs.kvm)...)
+	// By a node too that places no home any more, or that serves none.
+	said += has.ends(has.terminate)
+	if out := does(t, a, "home", "remove", id, "--yes"); !strings.Contains(out, id) {
+		t.Errorf("it printed %q", out)
+	}
+	for _, path := range []string{filepath.Dir(disk), filepath.Join(a, "homes", id)} {
+		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s is there still: %v", path, err)
+		}
+	}
+	if said += runs.ends(runs.terminate); strings.Contains(said, "h_1") {
+		t.Errorf("what is a home's alone is written down\n%s", said)
+	}
 }

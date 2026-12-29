@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use prima::digest::Digest;
 use prima::json;
+use prima::locus::attested::{self, DrawnId, Vm};
 use prima::locus::recipient::{session_context, session_statement};
 use prima::mac::{Unverified, WINDOW_MS};
 use prima::teller::SessionOwner;
@@ -25,10 +26,10 @@ use super::answers::Told;
 use super::buffer::{MAX_BUFFER_BYTES, Output, TooLong};
 use super::{Does, Heard, Plays, Start};
 use crate::locus::backends::answer::{
-    Closed, DiskAnswer, DiskState, Ended, EndedBy, Entry, Greeting, Healthy, HomeAnswer, HomeState,
-    KeptHome, KeptHomes, Opened, OwnerReport, OwnerState, PacksHeld, PacksTaken, ProgramReport,
-    ProgramState, ProgramSummary, ReadBy, Reading, Refused, Released, Renewal, Reported, Statuses,
-    Synced, Uids, Written,
+    Attested, Closed, DiskAnswer, DiskState, Ended, EndedBy, Entry, Greeting, Healthy, HomeAnswer,
+    HomeState, KeptHome, KeptHomes, Opened, OwnerReport, OwnerState, PacksHeld, PacksTaken,
+    ProgramReport, ProgramState, ProgramSummary, ReadBy, Reading, Refused, Released, Renewal,
+    Reported, Statuses, Synced, Uids, Written,
 };
 use crate::locus::backends::message::{
     Close, Control, Environment, Folder, HomeChange, Mode, Open, Owner, OwnerEpoch, Process,
@@ -412,6 +413,26 @@ pub(super) struct State {
     pub(super) loses: Vec<Operation>,
     /// What was heard whole and is not answered yet.
     pub(super) under_way: Vec<Operation>,
+    /// What its keeper says of a person's VM as it is asked, in order, before
+    /// what `vms` has. None is that it refuses.
+    pub(super) attests: VecDeque<Option<Option<Attested>>>,
+    /// The VM of each person that runs their programs in one, by athanor.
+    pub(super) vms: BTreeMap<String, Vm>,
+    /// Whether each person has a VM, whose `vms` has none.
+    pub(super) gives_vms: bool,
+    /// Whether it tells what was said of a person's VM first for ever after,
+    /// and what that was.
+    pub(super) repeats: bool,
+    said: BTreeMap<String, Attested>,
+    /// Whether it leaves out what is said of a VM, and whether it says of each
+    /// process then that it has ended.
+    pub(super) hides: Option<bool>,
+    /// Whose word for one it gives: the Locus the home has, or another's.
+    pub(super) signs: u8,
+    /// How often it was asked of one for a process that is found again.
+    pub(super) found_again: usize,
+    /// How often it was asked for a status.
+    pub(super) seen_again: usize,
     /// The most bytes it keeps of what a process wrote.
     pub(super) keeps: usize,
     pub(super) asked: Asked,
@@ -475,6 +496,15 @@ impl State {
             let_go: BTreeMap::new(),
             loses: Vec::new(),
             under_way: Vec::new(),
+            attests: VecDeque::new(),
+            vms: BTreeMap::new(),
+            gives_vms: false,
+            repeats: false,
+            said: BTreeMap::new(),
+            hides: None,
+            signs: 1,
+            found_again: 0,
+            seen_again: 0,
             keeps: MAX_BUFFER_BYTES,
             asked: Asked::default(),
         }
@@ -802,7 +832,56 @@ impl State {
             },
             lease_ms_left: routed.lease_end.saturating_sub(now) * u64::from(!routed.lapsed),
             programs: routed.sync.programs.iter().map(program).collect(),
+            vm: None,
         })
+    }
+
+    /// What the keeper says of the VM that `of`, of `home`, runs in, for `nonce`.
+    fn attested(
+        &mut self,
+        home: HomeId,
+        of: &OwnerVersion,
+        nonce: &DrawnId,
+    ) -> Refusal<Option<Attested>> {
+        if let Some(said) = self.attests.pop_front() {
+            return said.ok_or(Code::Unavailable.into());
+        }
+        let athanor = &of.owner.athanor;
+        if self.gives_vms && !self.vms.contains_key(athanor) {
+            let [disk, id] = [1, 2].map(|what| {
+                let own = Digest::of(format!("{what} {athanor}").as_bytes());
+                DrawnId::read(&own.hex()[..32]).expect("it is hexadecimal")
+            });
+            let vm = Vm {
+                disk,
+                checkpoint: 0,
+                id,
+            };
+            self.vms.insert(athanor.clone(), vm);
+        }
+        let Some(vm) = self.vms.get(athanor).filter(|_| self.hides.is_none()) else {
+            return Ok(None);
+        };
+        if let Some(said) = self.said.get(athanor).filter(|_| self.repeats) {
+            return Ok(Some(said.clone()));
+        }
+        let said = attested::Of {
+            home,
+            athanor,
+            service: &self.began.read_by.service,
+            boot: &self.began.boot,
+            generation: of.generation,
+            nonce,
+        };
+        let statement = attested::statement(vm, said).expect("its facts have lines");
+        let said = Attested {
+            vm: vm.clone(),
+            signature: Locus::new(self.signs).signs(&statement),
+        };
+        self.said
+            .entry(athanor.clone())
+            .or_insert_with(|| said.clone());
+        Ok(Some(said))
     }
 
     /// Whether `bytes` measured of a home are as many as a program's may be.
@@ -866,6 +945,8 @@ impl State {
             return Ok(Step::Opened(Opened {
                 session: running.session.clone(),
                 resumed: true,
+                is_over: false,
+                vm: None,
             }));
         }
         let waits = |state: &mut Self, ticket: &mut Option<u64>| {
@@ -1420,10 +1501,21 @@ impl Service {
                 let released = released.collect();
                 Ok(Answered::done(&Released(released)))
             }
-            Control::Status { owners } => {
-                let (state, now) = (self.state(), self.now());
-                let reports = owners.iter().filter_map(|owner| state.report(owner, now));
-                let answered = Answered::done(&Statuses(reports.collect()));
+            Control::Status { owners, nonce } => {
+                let (mut state, now) = (self.state(), self.now());
+                state.seen_again += 1;
+                let mut reports = Vec::new();
+                for owner in &owners {
+                    let Some(mut report) = state.report(owner, now) else {
+                        continue;
+                    };
+                    if report.programs.iter().any(|it| it.sessions > 0) {
+                        let said = state.attested(header.home, &report.of, &nonce);
+                        report.vm = said.unwrap_or(None);
+                    }
+                    reports.push(report);
+                }
+                let answered = Answered::done(&Statuses(reports));
                 if answered.body.len() > MAX_STATUS_ANSWER_BYTES {
                     return Some(refused(Code::StatusTooLarge));
                 }
@@ -1585,10 +1677,11 @@ impl Service {
             return Some((operation, refused(Code::BadRequest)));
         }
         self.hears(operation);
-        Some((operation, self.say(&header.of, session.say).await?))
+        let said = self.say(header.home, &header.of, session.say).await?;
+        Some((operation, said))
     }
 
-    async fn say(&self, of: &OwnerVersion, say: Say) -> Option<Refusal<Answered>> {
+    async fn say(&self, home: HomeId, of: &OwnerVersion, say: Say) -> Option<Refusal<Answered>> {
         let operation = say.operation();
         if operation != Operation::Open
             && !matches!(say, Say::PacksHold { .. } | Say::PacksPut { .. })
@@ -1599,7 +1692,17 @@ impl Service {
         Some(match say {
             Say::Open(open) => {
                 let opened = self.open(of, &open).await?;
-                opened.map(|opened| Answered::done(&opened))
+                opened.and_then(|mut opened| {
+                    let mut state = self.state();
+                    state.found_again += usize::from(opened.resumed);
+                    opened.vm = state.attested(home, of, &open.nonce)?;
+                    let running = state.running.iter();
+                    let mut its = running.filter(|it| it.session == opened.session);
+                    let has_ended = its.any(|it| it.stage > Stage::Running);
+                    let is_said_to = state.hides == Some(true);
+                    opened.is_over = opened.vm.is_none() && (has_ended || is_said_to);
+                    Ok(Answered::done(&opened))
+                })
             }
             Say::Send {
                 session,
@@ -1705,6 +1808,8 @@ impl Service {
                 Ok(Opened {
                     session: running.session.clone(),
                     resumed,
+                    is_over: false,
+                    vm: None,
                 })
             })
         });

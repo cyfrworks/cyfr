@@ -66,6 +66,20 @@ impl FakeBrain {
         brain
     }
 
+    /// Has every process of `backends` whose program is `command` say `lines` as
+    /// it begins, whatever it is told, after what a driver says first.
+    pub fn forges(backends: &FakeBackends, command: &str, lines: Vec<Value>) {
+        let mut said = hello();
+        said.extend(lines.iter().map(|line| Does::line(&line.to_string())));
+        backends.plays(command, move || {
+            let said = said.clone();
+            move |heard: Heard<'_>| match heard {
+                Heard::Started(_) => said.clone(),
+                _ => Vec::new(),
+            }
+        });
+    }
+
     fn lines(&self) -> MutexGuard<'_, Vec<Value>> {
         self.told.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -104,6 +118,18 @@ impl FakeBrain {
         let of = |line| completed(line, &json!(1), &json!(work));
         backends.has(session, lines.into_iter().map(of).collect());
     }
+}
+
+/// What a driver says first.
+fn hello() -> Vec<Does> {
+    let hello = Id::new("fake").zip(Id::new("boot")).map(|(driver, boot)| {
+        Event::Hello(Hello {
+            version: VERSION,
+            driver,
+            boot,
+        })
+    });
+    hello.iter().map(|it| Does::line(&it.line())).collect()
 }
 
 fn completed(mut line: Value, generation: &Value, work: &Value) -> Does {
@@ -156,14 +182,7 @@ impl Plays for Process {
     fn hears(&mut self, heard: Heard<'_>) -> Vec<Does> {
         let line = match heard {
             Heard::Started(_) => {
-                let hello = Id::new("fake").zip(Id::new("boot")).map(|(driver, boot)| {
-                    Event::Hello(Hello {
-                        version: VERSION,
-                        driver,
-                        boot,
-                    })
-                });
-                return hello.iter().map(|it| Does::line(&it.line())).collect();
+                return hello();
             }
             Heard::Line(line) => line,
             Heard::Bytes(_) | Heard::Resized(_) => return Vec::new(),

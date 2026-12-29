@@ -385,9 +385,8 @@ impl Relay {
     /// Tells the driver something of a request.
     async fn tells(&self, told: Told) -> Result<(), Refusal> {
         let line = Command::Relay(told).line().map_err(|_| BROKEN)?;
-        let (named, of) = self.opus.runs_as(&self.live).await?;
-        let backends = self.opus.locus.backends()?;
-        let given = backends.send(&of, &named, vec![line], false).await;
+        let reached = self.opus.gives_to(&self.live).await?;
+        let given = reached.send(vec![line], false).await;
         self.opus.given(&self.live, given).await
     }
 

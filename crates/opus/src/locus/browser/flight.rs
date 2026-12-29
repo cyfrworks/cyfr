@@ -20,8 +20,8 @@ use prima::json::{self, Members, Value};
 
 use super::frame::Decoder;
 use super::message::{
-    Act, Asked, Bytes, Chunk, Drawn, FromDriver, Hello, Numbered, Op, Request, Response, RunEvent,
-    Size, Tabs, ToDriver,
+    Act, Asked, Bytes, Chunk, DrawnId, FromDriver, Hello, Numbered, Op, Request, Response,
+    RunEvent, Size, Tabs, ToDriver,
 };
 use super::put::{Frames, Put};
 use super::{MAX_RESPONSE, MAX_TO_HOST, SCREEN_IN_FLIGHT, SCREEN_PART_BYTES, VERSION};
@@ -124,7 +124,7 @@ pub(crate) enum Heard {
     /// The driver gave a call up: nobody waits for its answer.
     CallEnded(u64),
     /// The next bytes of the screen, `messages` so far.
-    Drawn {
+    DrawnId {
         id: u64,
         messages: u64,
         bytes: Vec<u8>,
@@ -274,7 +274,7 @@ impl Flight {
                     self.failed(id, Failed::Lost, taken);
                 }
             }
-            FromDriver::Drawn(drawn) => self.drawn(drawn, taken),
+            FromDriver::DrawnId(drawn) => self.drawn(drawn, taken),
             FromDriver::ScreenTook(took) => self.screen_took(took, taken),
             FromDriver::ScreenEnded(id) => {
                 if self.screen.take_if(|screen| screen.id == id).is_some() {
@@ -506,7 +506,7 @@ impl Flight {
 
     /// The screen's next bytes. One out of its turn, of more than a message
     /// holds, or past those that may be on their way ends the connection.
-    fn drawn(&mut self, drawn: Drawn, taken: &mut Taken) {
+    fn drawn(&mut self, drawn: DrawnId, taken: &mut Taken) {
         let Some(screen) = self.screen.as_mut().filter(|it| it.id == drawn.id) else {
             return;
         };
@@ -517,7 +517,7 @@ impl Flight {
             return self.end_screen(taken);
         }
         screen.came += 1;
-        taken.heard.push(Heard::Drawn {
+        taken.heard.push(Heard::DrawnId {
             id: drawn.id,
             messages: screen.came,
             bytes: drawn.bytes.0,
@@ -585,13 +585,13 @@ impl Flight {
         if screen.sent - screen.took >= SCREEN_IN_FLIGHT {
             return Err(NotSent::Full);
         }
-        let drawn = Drawn {
+        let drawn = DrawnId {
             id,
             seq: screen.sent,
             bytes: Bytes(bytes),
         };
         let fits = drawn.bytes.0.len() <= SCREEN_PART_BYTES;
-        let frame = fits.then(|| ToDriver::Drawn(drawn).frame()).flatten();
+        let frame = fits.then(|| ToDriver::DrawnId(drawn).frame()).flatten();
         let frame = frame.ok_or(NotSent::TooLarge)?;
         screen.sent += 1;
         Ok(frame)

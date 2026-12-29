@@ -23,10 +23,10 @@ use crate::rows::HomeRows;
 use crate::tables::{
     ADD_ATTACHED, ADD_FOLDER, ADD_PROGRAM, ADD_SESSION, ASK_ATTACHED, ATTACHED, ATTACHED_BEFORE,
     ATTACHED_NOW, ATTACHED_UNDER, CLOSED, CLOSES_OWED, DETACHED, DROP_FOLDER, DROP_PROGRAM,
-    DROP_SESSION, END_ATTACHED, END_SESSION, FAULTS_OF, FIRST_SESSION_END, FOLDERS, HAS_ATHANOR,
-    HOLDS_SESSION, NEXT_VERSION, OPEN_OF_VERSION, OpusTables, PROGRAM, PROGRAM_BY_KEY, PROGRAM_OF,
-    PROGRAMS, RUNS_SESSION, SESSION, SESSION_BY_KEY, SESSIONS_OF, SET_PROGRAM, SHOWN_VERSION,
-    TAKE_ATTACHED, TAKE_SESSION, UNWRITTEN_ENDS, WRITTEN_END,
+    DROP_SESSION, END_ATTACHED, END_SESSION, FAULTS_OF, FIRST_SESSION_END, FOLDER_OF, FOLDERS,
+    HAS_ATHANOR, HOLDS_SESSION, NEXT_VERSION, OPEN_OF_VERSION, OpusTables, PROGRAM, PROGRAM_BY_KEY,
+    PROGRAM_OF, PROGRAMS, RUNS_SESSION, SESSION, SESSION_BY_KEY, SESSIONS_OF, SET_PROGRAM,
+    SHOWN_VERSION, TAKE_ATTACHED, TAKE_SESSION, UNWRITTEN_ENDS, WRITTEN_END,
 };
 
 /// A row that does not read as what was written there.
@@ -652,10 +652,23 @@ pub(crate) fn add_folder(
     home.run(ADD_FOLDER, kept).map(drop)
 }
 
-/// No program keeps `folder` any more.
+/// No program keeps `folder` any more. What there is of it is owed its removal
+/// by whichever Locus has it.
 pub(crate) fn drop_folder(home: &impl HomeRows, folder: &str) -> Result<(), StoreError> {
+    let of: Option<OfAthanor> = home.one(FOLDER_OF, [("folder_id", Value::Text(folder))])?;
+    if let Some(OfAthanor(athanor)) = of {
+        crate::loci::rows::leaves(home, athanor)?;
+    }
     home.run(DROP_FOLDER, [("folder_id", Value::Text(folder))])
         .map(drop)
+}
+
+struct OfAthanor(AthanorId);
+
+impl Record for OfAthanor {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        id(row.text("athanor_id")?, AthanorId::parse).map(Self)
+    }
 }
 
 struct Folder(String);

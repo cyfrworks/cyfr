@@ -106,27 +106,60 @@ fn connector(identities: Identities) -> Result<TlsConnector, Error> {
     Ok(TlsConnector::from(Arc::new(config)))
 }
 
-/// What dials the home's Locus.
+/// Who a home takes for a Locus.
+enum Whom {
+    /// Whoever this file says. Its Locus writes it as it starts, so that it is
+    /// read anew each time.
+    Says(PathBuf),
+    /// These, as whoever placed the home there said.
+    These(Identities),
+}
+
+/// Whether `signature` is Ed25519's of `message` by the key `public`.
+fn is_signed(public: &[u8; 32], message: &[u8], signature: &[u8]) -> bool {
+    let algorithms =
+        rustls::crypto::aws_lc_rs::default_provider().signature_verification_algorithms;
+    let mut each = algorithms.mapping.iter();
+    let ways = each.find(|(scheme, _)| *scheme == SIGNS);
+    ways.is_some_and(|(_, ways)| {
+        let mut ways = ways.iter();
+        ways.any(|way| way.verify_signature(public, message, signature).is_ok())
+    })
+}
+
+/// What dials a Locus of the home's.
 pub(crate) struct Dial {
     /// A host and a port.
     address: String,
-    /// The file that says who it is. Its Locus writes it as it starts, so
-    /// that it is read anew for each connection.
-    identities: PathBuf,
+    whom: Whom,
     /// What was last said of there being none.
     said: Mutex<Option<NoLocus>>,
 }
 
 impl Dial {
+    /// The one of the home's own, which the file `identities` says who it is.
     pub(crate) fn new(address: String, identities: PathBuf) -> Self {
+        Self::of(address, Whom::Says(identities))
+    }
+
+    /// One of a node where the home was given a place.
+    pub(crate) fn to(address: String, identities: Identities) -> Self {
+        Self::of(address, Whom::These(identities))
+    }
+
+    fn of(address: String, whom: Whom) -> Self {
         Self {
             address,
-            identities,
+            whom,
             said: Mutex::default(),
         }
     }
 
     fn identities(&self) -> Result<Identities, String> {
+        let file = match &self.whom {
+            Whom::These(identities) => return Ok(identities.clone()),
+            Whom::Says(file) => file,
+        };
         let read = || {
             let mut text = Vec::new();
             // It is opened as itself: no link leads elsewhere, and nothing that
@@ -136,7 +169,7 @@ impl Dial {
             let file = opens
                 .read(true)
                 .custom_flags(flags.bits().cast_signed())
-                .open(&self.identities)?;
+                .open(file)?;
             if !file.metadata()?.is_file() {
                 return Err(io::Error::other("it is no regular file"));
             }
@@ -178,6 +211,14 @@ impl Dial {
 impl LocusDial for Dial {
     fn dial(&self) -> BoxFuture<'_, Result<DialedLocus, String>> {
         Box::pin(self.connects())
+    }
+
+    fn vouches(&self, name: &str, statement: &str, signature: &[u8]) -> bool {
+        let Ok(identities) = self.identities() else {
+            return false;
+        };
+        let mut its = identities.keys().filter(|(its, _)| *its == name);
+        its.any(|(_, key)| is_signed(key, statement.as_bytes(), signature))
     }
 
     /// Once for as long as it is the same, so that no log fills with it.

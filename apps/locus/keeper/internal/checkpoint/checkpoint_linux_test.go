@@ -277,7 +277,7 @@ func made(t *testing.T, s *Store) (folder, image string, m Manifest) {
 	if err := os.WriteFile(image, []byte("a disk"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return folder, image, Manifest{Sequence: 3, Athanor: "ath_a", Homes: []string{"vlt_1"}, Incarnation: strings.Repeat("a", 32), GuestBoot: "g",
+	return folder, image, Manifest{Sequence: 3, Athanor: "ath_a", Homes: []string{"vlt_1"}, Incarnation: strings.Repeat("a", 32), VM: strings.Repeat("b", 32), GuestBoot: "g",
 		Machine: Machine{Image: "i", Host: "h", VCPUs: 2, MemoryMiB: 4096, BootMiB: 1536}, Sessions: []Session{{Guest: "s1", Packs: "p"}}}
 }
 

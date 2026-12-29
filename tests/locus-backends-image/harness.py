@@ -374,7 +374,7 @@ def check_vectors():
     compare("owner_key", owner_key(key, owner["athanor"], owner["server"], owner["generation"],
                                    owner["epoch"]).hex(), WIRE["owner_key_hex"])
 
-    compare("version", VERSION, 11)
+    compare("version", VERSION, 12)
     compare("routes", sorted(ROUTES), ["close", "control", "health", "session"])
     for kind in ["hello", "reconcile", "sync", "renew", "release", "status", "home", "homes", "remove_disk"]:
         vector = WIRE[kind]
@@ -393,7 +393,7 @@ def check_vectors():
         signing = owner_key(key, fields["athanor"], fields["server"], fields["generation"], fields["epoch"])
         message = json.loads(vector["body"])
         compare(f"{kind}.body", wire_json(message).decode(), vector["body"])
-        for answer in ["answer", "answer_ended", "answer_held", "answer_memory"]:
+        for answer in ["answer", "answer_ended", "answer_held", "answer_memory", "answer_vm"]:
             if answer in vector:
                 compare(f"{kind}.{answer}", wire_json(json.loads(vector[answer])).decode(), vector[answer])
         compare(f"{kind}.owner", [message["owner"], message["e"]],
@@ -444,6 +444,13 @@ def check_vectors():
     statement = recipient.session_statement(to["public_key"], to["service"], to["boot"])
     context = recipient.session_context(WIRE["sync"]["fields"]["home"], owner, vector["service"], vector["boot"])
     compare("seal", recipient.check(aes_gcm_encrypt, public, statement, to, recipient.SESSION, context, vector), [])
+    told = WIRE["vm"]
+    for said in told["said"]:
+        vm = {name: said[name] for name in ["disk_incarnation", "checkpoint_seq", "vm_id"]}
+        stated = recipient.vm_statement(told["home"], told["athanor"], vm, told["service"], told["boot"], told["generation"],
+                                        said["nonce"])
+        compare(f"vm.{said['why']}", [stated, recipient.is_signed(public, stated, said["signature"])],
+                [said["statement"], True])
     compare("sync.sealed", json.loads(WIRE["sync"]["body"])["sealed"], {name: vector[name] for name in ["ciphertext", "enc"]})
 
     for code, status in STATUSES.items():
@@ -568,8 +575,8 @@ class Controller:
         return self.control({"type": "release", "owners": owners}, **options)
 
     def status(self, owners, **options):
-        return self.control({"type": "status", "owners": [{"athanor": o["athanor"], "server": o["server"]}
-                                                          for o in owners]}, **options)
+        return self.control({"type": "status", "nonce": secrets.token_hex(16),
+                             "owners": [{"athanor": o["athanor"], "server": o["server"]} for o in owners]}, **options)
 
     def home(self, athanor, home_id, op, **options):
         """Resets or retires the kept home `home_id` of `athanor`: (status, answer, boot)."""
@@ -620,10 +627,12 @@ class Controller:
         `header_owner` signs the header for another owner version than the
         body names, so a body that names another owner than its signature
         can be sent. A close is signed alike and posted on its own `route`.
-        An open that names no lifetime is given one of its own.
+        An open that names no lifetime, or no nonce, is given one of its own.
         """
         if message.get("type") == "open" and "lifetime" not in message:
             message = {**message, "lifetime": new_lifetime(boot or self.boot)}
+        if message.get("type") == "open" and "nonce" not in message:
+            message = {**message, "nonce": secrets.token_hex(16)}
         body = wire_json({**message, "owner": {"athanor": owner["athanor"], "server": owner["server"]},
                           "e": owner["e"], "version": version})
         signer = header_owner or owner
@@ -660,14 +669,14 @@ class Controller:
         return self._opened[session]["lifetime"]
 
     def open(self, owner, program, key="k", mode="run", argv=None, home_id=None, rows=None, cols=None, lifetime=None,
-             packs=None, **options):
+             packs=None, nonce=None, **options):
         """Opens the session of a lifetime of `key` and `mode`, a new one unless given: (status, answer).
 
         A `terminal` open names its terminal's `rows` and `cols`; a run open names neither.
         """
         message = {"type": "open", "program": program, "key": key, "mode": mode, "argv": list(argv or [])}
         for name, value in [("home_id", home_id), ("rows", rows), ("cols", cols), ("lifetime", lifetime),
-                            ("packs", packs)]:
+                            ("packs", packs), ("nonce", nonce)]:
             if value is not None:
                 message[name] = value
         status, answer, _boot, _request = self.session(owner, message, **options)

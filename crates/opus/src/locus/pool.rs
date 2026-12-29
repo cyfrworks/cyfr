@@ -275,7 +275,7 @@ impl LocusClient {
     fn given(&self, role: Role) -> Option<By<'_>> {
         let http = |address, key| Some(By::Http(address, self.home, key));
         match role {
-            Role::Runtime => self.endpoint.as_ref().map(|_| By::Stream(self)),
+            Role::Runtime => self.has_runs.then_some(By::Stream(self)),
             Role::Builds => {
                 let builds = self.builds.as_ref()?;
                 http(&builds.address, role.key(&builds.key)?)

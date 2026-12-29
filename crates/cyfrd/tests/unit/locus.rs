@@ -290,3 +290,68 @@ fn a_locus_is_asked_for_a_signature_of_its_kind_alone() {
         [SignatureScheme::ED25519]
     );
 }
+
+fn named(name: &str, key: &KeyPair) -> Identities {
+    let key = b64::encode_url(key.der_bytes());
+    let text = format!(r#"{{"loci":{{"{name}":{{"tls_key":"{key}"}}}},"v":1}}"#);
+    Identities::read(text.as_bytes()).unwrap()
+}
+
+/// The Locus of a node is whoever the home was told with its place, and what the
+/// home's own file says has no part in that.
+#[tokio::test]
+async fn the_locus_of_a_node_is_known_by_the_key_the_home_was_placed_with() {
+    let (key, own) = (ed25519(), ed25519());
+    let (at, mut made) = locus(usual(certificate(&key), &key)).await;
+    let mut last = Vec::new();
+    for _ in 0..2 {
+        let dial = Dial::to(at.clone(), named("loc_node", &key));
+        let exporter = reaches(&dial).await.unwrap();
+        let made = made.recv().await.unwrap();
+        assert!(
+            matches!(made, Some((HandshakeKind::Full | HandshakeKind::FullWithHelloRetryRequest, its)) if its == exporter)
+        );
+        assert!(!last.contains(&exporter), "it goes on from no other");
+        last.push(exporter);
+    }
+    let dial = Dial::to(at, named("loc_node", &own));
+    assert!(reaches(&dial).await.is_err());
+    assert_eq!(made.recv().await, Some(None));
+    // By TLS as it was before, or by another protocol, nobody is.
+    for tls in [
+        config(certificate(&key), &key, &TLS12, &[ALPN]),
+        config(certificate(&key), &key, &TLS13, &[]),
+    ] {
+        let (at, _made) = locus(tls).await;
+        let dial = Dial::to(at, named("loc_node", &key));
+        assert!(reaches(&dial).await.is_err());
+    }
+}
+
+/// A Locus's word is its own: by its key, for that very text, and by the name it
+/// is asked for as.
+#[test]
+fn a_locuss_word_is_by_its_own_key_and_name() {
+    let vectors = prima::testkit::vectors("locus_backends");
+    let homes = prima::testkit::vectors("locus_homes");
+    let text = homes.cases("public")[0]["text"].as_str().unwrap();
+    let nowhere = || "127.0.0.1:1".to_owned();
+    let dial = Dial::to(nowhere(), Identities::read(text.as_bytes()).unwrap());
+    let its = vectors.section("vm");
+    let (name, said) = (its["service"].as_str().unwrap(), &its["said"][1]);
+    let statement = said["statement"].as_str().unwrap();
+    let signature = b64::decode_url(said["signature"].as_str().unwrap()).unwrap();
+    assert!(dial.vouches(name, statement, &signature));
+    assert!(!dial.vouches("loc_other", statement, &signature));
+    assert!(!dial.vouches(name, &format!("{statement}0"), &signature));
+    assert!(!dial.vouches(name, statement, &signature[1..]));
+    assert!(!dial.vouches(name, statement, &[]));
+    let other = Dial::to(nowhere(), named(name, &ed25519()));
+    assert!(!other.vouches(name, statement, &signature));
+    // The home's own is whoever its file names as it is asked.
+    let file = Said::new();
+    let own = Dial::new(nowhere(), file.0.clone());
+    assert!(!own.vouches(name, statement, &signature));
+    file.is(text);
+    assert!(own.vouches(name, statement, &signature));
+}

@@ -235,7 +235,7 @@ mod tests {
         assert!(logins.reads(b"go to https://a.example/si").is_empty());
         assert!(logins.reads(b"gn?x=1").is_empty());
         assert_eq!(logins.reads(b"\r\n"), ["https://a.example/sign?x=1"]);
-        // Drawn again it is the same, and another one is another.
+        // DrawnId again it is the same, and another one is another.
         let again = b"https://a.example/sign?x=1 https://a.example/sign?x=2 ";
         assert_eq!(logins.reads(again), ["https://a.example/sign?x=2"]);
     }

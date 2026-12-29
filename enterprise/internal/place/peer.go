@@ -56,6 +56,10 @@ const (
 	asksReserve   = "reserve"
 	asksRevoke    = "revoke"
 	asksRelease   = "release"
+	// asksForget has all that the home keeps be deleted, which is removed where it is, and
+	// asksHandoff has the home be known by the word of another node, To, which has it now.
+	asksForget  = "forget"
+	asksHandoff = "handoff"
 	// asksDrained has a node that is drained say so, and changes nothing.
 	asksDrained = "drained"
 )
@@ -77,6 +81,8 @@ type ask struct {
 	Memory     int64 `json:"memory_bytes,omitempty"`
 	Processors int64 `json:"processors,omitempty"`
 	Pinned     bool  `json:"pinned,omitempty"`
+	// To is the node that a home is handed to.
+	To string `json:"to,omitempty"`
 }
 
 // What an answer says that became of it.
@@ -94,6 +100,9 @@ const (
 	own     = "own"
 	others  = "others"
 	unknown = "unknown"
+	// ending is that its Locus has yet to end what it had of the home, and that nothing
+	// is deleted before: it is to be asked again in a moment.
+	ending = "ending"
 	// failed is any other reason, and Why says it to an operator.
 	failed = "failed"
 )

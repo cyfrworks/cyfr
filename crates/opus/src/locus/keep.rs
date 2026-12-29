@@ -12,12 +12,12 @@ use arca::Lane;
 use prima::locus::stream::{
     AGAIN_AFTER_MS, ENDS_AFTER_MS, End, GREETED_WITHIN_MS, Hello, MAX_WELCOMED, Unwelcome, Welcome,
 };
-use prima::task::{Exit, Tasks, Work};
+use prima::task::{Exit, Tasks, Token, Work};
 use prima::{HomeId, Refusal, RunId};
 use tokio::time::{Instant, sleep, timeout};
 
 use super::stream::{self, Asked, Line, NotWelcomed};
-use super::{At, LocusEndpoint, host, random, read_attempt_id};
+use super::{At, LocusClient, LocusEndpoint, host, random, read_attempt_id};
 use crate::ports::{DialedLocus, NoLocus};
 use crate::rows::Claimed;
 use crate::runs::{Ending, RUNNER_EXITED, RunEnd, settle_anywhere};
@@ -62,27 +62,34 @@ struct Greeted {
 }
 
 impl Opus {
-    /// Keeps the home on its Locus until `token` is cancelled, and has
-    /// `tasks` answer what that asks.
-    pub(crate) fn keeps_on_locus(self: &Arc<Self>, tasks: Arc<dyn Tasks>) -> Work {
+    /// Keeps the home on `locus` until `token` is cancelled, or `ended` is, and
+    /// has `tasks` answer what that asks.
+    pub(crate) fn keeps_on_locus(
+        self: &Arc<Self>,
+        locus: Arc<LocusClient>,
+        ended: Token,
+        tasks: Arc<dyn Tasks>,
+    ) -> Work {
         let opus = self.clone();
         Box::new(move |token| {
-            let (opus, tasks) = (opus.clone(), tasks.clone());
+            let (opus, locus) = (opus.clone(), locus.clone());
+            let (ended, tasks) = (ended.clone(), tasks.clone());
             Box::pin(async move {
                 tokio::select! {
                     () = token.cancelled() => {}
-                    () = opus.dials(&tasks) => {}
+                    () = ended.cancelled() => {}
+                    () = opus.dials(&locus, &tasks) => {}
                 }
-                opus.locus.is(At::Nowhere);
+                locus.is(At::Nowhere);
                 Exit::Done
             })
         })
     }
 
-    /// Dials the home's Locus again each time its stream is over. It ends
-    /// where the home has none.
-    async fn dials(self: &Arc<Self>, tasks: &Arc<dyn Tasks>) {
-        let Ok(endpoint) = self.locus.endpoint() else {
+    /// Dials `locus` again each time its stream is over. It ends where there is
+    /// none.
+    async fn dials(self: &Arc<Self>, locus: &Arc<LocusClient>, tasks: &Arc<dyn Tasks>) {
+        let Ok(endpoint) = locus.endpoint() else {
             return;
         };
         let (least, most) = AGAIN_AFTER_MS;
@@ -98,12 +105,12 @@ impl Opus {
                 Ok(Greeted { welcome, dialed }) => {
                     let since = Instant::now();
                     let line = Line::new(End::Home);
-                    self.locus.is(At::On {
+                    locus.is(At::On {
                         line: line.clone(),
                         boot: welcome.boot.clone(),
                     });
                     let answers = |asked: Asked| {
-                        let answered = host::answers(self.clone(), asked);
+                        let answered = host::answers(self.clone(), locus.clone(), asked);
                         tasks.effect("opus.host_call", Box::pin(answered));
                     };
                     let lost = async {
@@ -115,16 +122,16 @@ impl Opus {
                         _ = line.carries(dialed.from, dialed.to, answers) => {}
                         () = lost => {}
                     }
-                    self.locus.is(At::Dialing);
+                    locus.is(At::Dialing);
                     over = Instant::now();
-                    held = self.held_there().await.unwrap_or_default();
+                    held = self.held_there(locus).await.unwrap_or_default();
                     // One that is over as soon as it began was none.
                     if since.elapsed() > Duration::from_millis(most) {
                         wait = least;
                     }
                 }
                 Err(_) => {
-                    self.locus.is(At::Nowhere);
+                    locus.is(At::Nowhere);
                     // Whether or not it is there, it has ended them by now.
                     if over.elapsed() > ENDS_AFTER {
                         let ended = self.runs_no_more(&held, &[]).await;
@@ -158,14 +165,17 @@ impl Opus {
         }
     }
 
-    /// The attempts of this opening that are open and that runners have.
-    async fn held_there(&self) -> Result<Vec<Claimed>, Refusal> {
+    /// The attempts of this opening that are open and that runners of `locus`
+    /// have.
+    async fn held_there(&self, locus: &Arc<LocusClient>) -> Result<Vec<Claimed>, Refusal> {
         let store = self.sanctum.store();
         let opening = store.activation().to_string();
         let held = store.write(Lane::Control, move |tx| {
             Ok::<_, Refusal>(rows::claimed(&tx.home::<OpusTables>(), &opening)?)
         });
-        held.await
+        let held: Vec<Claimed> = held.await?;
+        let is_there = |it: &Claimed| self.loci.has_runs(locus, it.athanor);
+        Ok(held.into_iter().filter(is_there).collect())
     }
 
     /// Ends each of `held` whose runner is gone from the Locus, which has

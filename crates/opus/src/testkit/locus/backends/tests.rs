@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use prima::Secret;
+use prima::locus::attested::{DrawnId, Vm};
 use prima::locus::pool::Held;
 use prima::locus::recipient::Vouched;
 use prima::mac::{WINDOW_MS, key_from_hex};
@@ -475,6 +476,24 @@ impl Case {
                 self.says(Operation::Homes, unavailable());
             }
             "home_measure" => self.measures = each().collect(),
+            "attests" => {
+                let attests = each().map(|says| match says {
+                    Json::String(code) => {
+                        assert_eq!(code, "unavailable");
+                        None
+                    }
+                    Json::Null => Some(None),
+                    said => Some(Some(answer::Attested {
+                        vm: Vm {
+                            disk: DrawnId::read(text(&said["disk_incarnation"])).unwrap(),
+                            checkpoint: integer(&said["checkpoint_seq"]),
+                            id: DrawnId::read(text(&said["vm_id"])).unwrap(),
+                        },
+                        signature: text(&said["signature"]).to_owned(),
+                    })),
+                });
+                self.service.state().attests = attests.collect();
+            }
             "disk_remove" | "home_reset" | "packs_hold" | "packs_put" => {
                 let operation = match what {
                     "disk_remove" => Operation::RemoveDisk,
@@ -667,12 +686,12 @@ async fn the_listener_refuses_what_the_service_refuses() {
 
 #[tokio::test(start_paused = true)]
 async fn owners_are_held_as_the_service_holds_them() {
-    assert_eq!(plays("control_sequences").await, 45);
+    assert_eq!(plays("control_sequences").await, 46);
 }
 
 #[tokio::test(start_paused = true)]
 async fn processes_are_held_as_the_service_holds_them() {
-    assert_eq!(plays("session_sequences").await, 33);
+    assert_eq!(plays("session_sequences").await, 34);
 }
 
 /// Each case is one message past others of its own: what is of an earlier
