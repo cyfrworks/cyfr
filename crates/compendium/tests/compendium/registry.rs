@@ -688,6 +688,78 @@ async fn a_tincture_is_published_and_pulled_with_the_files_of_its_page() {
     assert_eq!(came, shipped.unwrap());
 }
 
+/// What is pulled is held, with every file its author published, and is not
+/// used until its person says so.
+#[tokio::test]
+async fn a_scroll_is_published_and_pulled_with_every_file_of_its_pack() {
+    let files: [(&str, &[u8]); 3] = [
+        (".mcp.json", b"{}"),
+        ("skills/a/SKILL.md", b"---\nname: a\n---\n"),
+        ("skills/a/go.sh", b"#!/bin/sh\n"),
+    ];
+    let custody = FakeCustody::default().answers(Ok(head(404, &[])));
+    let blob = |custody: FakeCustody| {
+        let place = format!("{AT}/v2/alice/s/pack/up/1");
+        custody
+            .answers(Ok(head(404, &[])))
+            .answers(Ok(head(202, &[("location", &place)])))
+            .answers(Ok(head(201, &[])))
+    };
+    let custody = blob(blob(custody)).answers(Ok(head(201, &[])));
+    let home = Home::with(FakeBuilds::default(), &custody);
+    let root = crate::seed::scroll("pack", "1.0.0", &files);
+    let shipped = compendium::Shipped::read(&root, &entry("s:local.pack:1.0.0"));
+    let filled = home.fill(athanor_of(me()), &[shipped.unwrap()]).await;
+    assert_eq!(filled, Ok(1));
+    let args = compendium::ops::EntryForkArgs {
+        entry: entry("s:local.pack"),
+        into: entry("s:alice.pack"),
+    };
+    let call = home.admit::<compendium::ops::EntryFork>(args).await;
+    done(home.compendium.entries().fork(call).await.unwrap());
+    settle(&home, Vec::new()).await;
+    let named = "s:alice.pack:1.0.0";
+    publish(&home, named, true, None).await.unwrap();
+
+    let shelf = Shelf::of(&custody.asked());
+    let image: serde_json::Value =
+        serde_json::from_slice(&shelf.held[&shelf.tag("1.0.0")]).unwrap();
+    let layers = image["layers"].as_array().unwrap();
+    assert_eq!(layers.len(), 1);
+    let kind = "application/vnd.cyfr.scroll.v1.tar+gzip";
+    assert_eq!(layers[0]["mediaType"], kind);
+
+    let custody = shelf.pull(FakeCustody::default(), "1.0.0", &shelf.parts("1.0.0"));
+    let other = Home::with(FakeBuilds::default(), &custody);
+    settle(&other, Vec::new()).await;
+    pull(&other, named).await.unwrap();
+    assert!(other.scrolls().await.is_empty());
+    other.activate(named).await.unwrap();
+    let [scroll] = &other.scrolls().await[..] else {
+        panic!("one scroll")
+    };
+    assert_eq!(
+        (scroll.entry.to_string().as_str(), &*scroll.mount),
+        (named, "alice.pack")
+    );
+    let archive = other.compendium.entries().artifact(&scroll.archive).await;
+    let came: Vec<_> = scroll
+        .unpack(&archive.unwrap())
+        .unwrap()
+        .into_iter()
+        .collect();
+    let written = files.map(|(path, bytes)| (path.to_owned(), bytes.to_vec()));
+    assert_eq!(came, written);
+
+    // The same image is no tincture, whatever it is asked for as.
+    let custody = shelf.pull(FakeCustody::default(), "1.0.0", &[]);
+    let third = Home::with(FakeBuilds::default(), &custody);
+    settle(&third, Vec::new()).await;
+    let refused = pull(&third, "t:alice.pack:1.0.0").await.map(drop);
+    let refused = refused.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "registry_image_invalid");
+}
+
 #[tokio::test]
 async fn a_run_is_handed_no_registrys_credential() {
     let custody = FakeCustody::default();

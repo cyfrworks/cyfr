@@ -11,7 +11,7 @@ use prima::digest::Digest;
 use prima::entry::{EntryKind, compare_versions};
 use prima::json::{self, Document};
 use prima::locus::authority::{Egress, Limits};
-use prima::{Class, EntryRef, Reason, Refusal, Revision};
+use prima::{Class, EntryRef, Operation, Reason, Refusal, Revision};
 use sanctum::Admitted;
 use sanctum::asking::{About, Leave};
 use sanctum::cards::Fact;
@@ -22,9 +22,10 @@ use crate::asking::{Acted, about};
 use crate::bundle::{self, Files};
 use crate::events::{ENTRY_REMOVED, EntryRemoved, owe};
 use crate::manifest::{MANIFEST, Manifest, Need, Storage};
-use crate::ops::{EntryActivate, EntryFork, EntryPublish, EntryPull, EntryRemove};
+use crate::ops::{EntryActivate, EntryDeactivate, EntryFork, EntryPublish, EntryPull, EntryRemove};
 use crate::registry::{Published, Pulled};
 use crate::rows::{self, Activated, CORRUPT, Held, Listed, NOT_FOUND, number};
+use crate::scroll::{self, Runs, SCROLL_BOUNDS, ScrollFile};
 use crate::sources::{self, TREE_BOUNDS, Tree};
 use crate::tables::{DROP_ACTIVATION, DROP_ENTRY, DROP_VERSIONS, FORKS};
 use crate::version::{
@@ -51,6 +52,18 @@ const TAKEN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("entry_exists"),
     "You already have an entry of that name.",
+);
+
+const NOT_ONE_VERSION: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("version_not_wanted"),
+    "An entry is switched off whole: name it without a version.",
+);
+/// A scroll that was read for its person to be asked about is another by now.
+const CHANGED_MEANWHILE: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("entry_changed"),
+    "The entry changed meanwhile. Try again.",
 );
 
 const NOT_ITS_DEFAULTS: Refusal = Refusal::new(
@@ -117,6 +130,16 @@ impl Entries {
         VersionId::of(&held.manifest.entry).ok_or(NOT_FOUND)
     }
 
+    /// Whether `rows` hold the entry, even if no version of it is active.
+    pub fn has_entry(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<bool, Refusal> {
+        #[cfg(feature = "testkit")]
+        if let Some(shelf) = &self.core.listed {
+            let name = entry.unversioned();
+            return Ok(shelf.entries().any(|it| it.unversioned() == name));
+        }
+        Ok(rows::origin(rows, entry)?.is_some())
+    }
+
     pub fn inspect(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<EntryView, Refusal> {
         let held = self.core.held(rows, entry)?;
         let functions = held.functions.as_deref();
@@ -158,26 +181,30 @@ impl Entries {
 
     /// Has the version named run from now on. What was admitted before goes
     /// on at the version it began with.
+    ///
+    /// The person of a turn is asked about each version of a scroll, and shown
+    /// what of it a program would run.
     pub async fn activate(
         &self,
         op: Admitted<EntryActivate>,
     ) -> Result<Acted<Activation>, Refusal> {
-        let core = self.core.clone();
+        let (op, core) = (Arc::new(op), self.core.clone());
+        let version = VersionId::of(&op.args().entry).ok_or(NO_VERSION)?;
+        let read = self.read_scroll(&op).await?;
         let activated = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let entry = &op.args().entry;
-            let version = VersionId::of(entry).ok_or(NO_VERSION)?;
             let held = core.held(&rows, entry)?;
             let before = rows::activated(&rows, entry)?;
+            let last = rows::last(&rows, entry, before.as_ref())?;
             let changes = match &op.args().changes {
                 Some(changes) => changed(&held.manifest, changes)?,
-                None => match before.as_ref().and_then(|it| it.changes.as_deref()) {
-                    Some(changes) => Some(kept(&held.manifest, changes)?),
+                None => match last.changes {
+                    Some(changes) => Some(kept(&held.manifest, &changes)?),
                     None => None,
                 },
             };
-            let was = before.as_ref().map(|it| &it.active);
-            let active = Active::chosen(was, version.version(), Some(changes.is_some()));
+            let active = Active::chosen(version.version(), changes.is_some(), last.revision);
             let chosen = |revision| {
                 Acted::Done(Activation {
                     version,
@@ -194,9 +221,18 @@ impl Entries {
             if let Some(stands) = stands {
                 return Ok(chosen(stands.active.revision));
             }
+            if !fits(&rows, &held.manifest, held.scroll.as_deref())? {
+                return Err(scroll::TOO_MANY);
+            }
             let next = Activated { active, changes };
             let said = op.args().changes.is_some();
-            let asks = activating(&held, before.as_ref(), &next, said)?;
+            let mut asks = activating(&held, before.as_ref(), &next, said)?;
+            if let Some((digest, runs)) = &read {
+                if *digest != held.artifact {
+                    return Err(CHANGED_MEANWHILE);
+                }
+                asks.facts.extend(of_scroll(&held, runs));
+            }
             if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, asks)? {
                 return Ok(Acted::Asked(card));
             }
@@ -204,6 +240,54 @@ impl Entries {
             Ok(chosen(next.active.revision))
         });
         activated.await
+    }
+
+    /// What the scroll that a turn's `op` names would run, and which bytes
+    /// that was read of. None where nobody is asked about one.
+    async fn read_scroll(
+        &self,
+        op: &Arc<Admitted<EntryActivate>>,
+    ) -> Result<Option<(Digest, Runs)>, Refusal> {
+        if op.execution().is_none() || op.args().entry.kind != EntryKind::Scroll {
+            return Ok(None);
+        }
+        let (op, core) = (op.clone(), self.core.clone());
+        let blob = self.core.store().read(move |tx| {
+            let rows = tx.athanor(&op.enter(tx)?);
+            Ok::<_, Refusal>(core.held(&rows, &op.args().entry)?.blob(&rows))
+        });
+        let blob = blob.await?;
+        let files = bundle::read(&self.core.bytes(&blob).await?, SCROLL_BOUNDS)?;
+        Ok(Some((blob.digest, scroll::runs(&files))))
+    }
+
+    /// Has no version of an entry run from now on, and keeps all of them. What
+    /// was admitted before goes on. Whatever was allowed that would have one
+    /// run again is allowed no more, also of an entry that ran none already:
+    /// that alone changes nothing its person is asked about.
+    pub async fn deactivate(
+        &self,
+        op: Admitted<EntryDeactivate>,
+    ) -> Result<Acted<EntryRef>, Refusal> {
+        let core = self.core.clone();
+        let deactivated = self.core.store().write(Lane::Control, move |tx| {
+            let grant = op.enter(tx)?;
+            let (rows, entry) = (tx.athanor(&grant), op.args().entry.clone());
+            if entry.version().is_some() {
+                return Err(NOT_ONE_VERSION);
+            }
+            let cards = core.sanctum.cards();
+            if let Some(before) = Whole::of(&rows, &entry)?.active {
+                let asks = deactivating(&entry, &before)?;
+                if let Leave::Asked(card) = cards.turn(tx, &op, asks)? {
+                    return Ok(Acted::Asked(card));
+                }
+                rows::deactivate(&rows, &entry, &before)?;
+            }
+            cards.forgets(tx, &grant, &entry, Some(&EntryActivate::NAME))?;
+            Ok(Acted::Done(entry))
+        });
+        deactivated.await
     }
 
     /// Removes an entry: its versions, its source and its builds.
@@ -222,7 +306,7 @@ impl Entries {
             }
             whole.remove(tx, &rows, &entry)?;
             // Whatever is made by this name from here on is another entry.
-            core.sanctum.cards().forgets(tx, &grant, &entry)?;
+            core.sanctum.cards().forgets(tx, &grant, &entry, None)?;
             Ok(Acted::Done(entry))
         });
         removed.await
@@ -241,8 +325,9 @@ impl Entries {
     }
 
     /// Stores the version named under a name of its person's own, and for a
-    /// tincture the source to change it by. Room for both is found before
-    /// anyone is asked, and nothing is put there until they said yes.
+    /// tincture or a scroll the source to change it by. Room for both is found
+    /// before anyone is asked, and nothing is put there until they said yes. A
+    /// scroll larger than a source may be is not forked: it is used as it is.
     pub async fn fork(&self, op: Admitted<EntryFork>) -> Result<Acted<Forked>, Refusal> {
         let (op, core) = (Arc::new(op), self.core.clone());
         let (from, into) = (op.args().entry.clone(), op.args().into.clone());
@@ -270,6 +355,13 @@ impl Entries {
                 files.insert(MANIFEST.to_owned(), manifest);
                 // A tincture larger than a source may be is changed nowhere.
                 TREE_BOUNDS.hold(&files).is_ok().then_some(files)
+            }
+            EntryKind::Scroll => {
+                let mut files = bundle::read(&fork.version.artifact, SCROLL_BOUNDS)?;
+                let manifest = fork.version.manifest.canonical.clone().into_bytes();
+                files.insert(MANIFEST.to_owned(), manifest);
+                scroll::is_changed_here(&files)?;
+                Some(files)
             }
         };
         let athanor = blob.scope;
@@ -319,16 +411,22 @@ impl Entries {
 
     /// Has a version that a newer release ships run where the one before it
     /// ran as it shipped, and leaves any other choice as it is. What the
-    /// release ships is stored already.
-    pub(crate) fn follow(rows: &impl ScopedTx, version: &Manifest) -> Result<Release, Refusal> {
+    /// release ships is stored already. A scroll their others leave no room
+    /// for is offered as one they chose themselves is.
+    pub(crate) fn follow(rows: &impl ScopedTx, version: &Version) -> Result<Release, Refusal> {
+        let (version, files) = (&version.manifest, version.scroll.as_deref());
         let shipped = version.entry.version().unwrap_or_default();
         let Some(before) = rows::activated(rows, &version.entry)? else {
-            // One its person has and runs none of is one they chose not to.
+            // One its person has and runs none of is one they chose not to,
+            // or switched off.
             return Ok(Release::Offer);
         };
-        let met = before
+        let mut met = before
             .active
             .met_by(shipped, was_forked(rows, &version.entry)?);
+        if met == Release::Advance && !fits(rows, version, files)? {
+            met = Release::Offer;
+        }
         if met == Release::Advance {
             let next = Activated {
                 active: Active {
@@ -407,19 +505,64 @@ fn activating(
     about(&held.manifest.entry, None, said, facts)
 }
 
+/// What is shown of a scroll beside its version: of exactly which files the
+/// answer is, how many they are, and each that a program would run.
+fn of_scroll(held: &Held, runs: &Runs) -> Vec<Fact> {
+    let files = held.scroll.as_deref().unwrap_or_default();
+    let bytes: u64 = files.iter().map(|file| file.size).sum();
+    let mut facts = vec![
+        Fact::said("Digest", held.artifact),
+        Fact::said("Files", format!("{}, {bytes} bytes in all", files.len())),
+    ];
+    for (label, paths) in [
+        ("Hooks", &runs.hooks),
+        ("MCP servers", &runs.servers),
+        ("Scripts", &runs.scripts),
+    ] {
+        facts.extend(Fact::names(label, paths));
+    }
+    if !runs.unread.is_empty() {
+        facts.extend(Fact::names("Settings CYFR cannot read", &runs.unread));
+    }
+    facts
+}
+
+/// Whether what `version` holds can be given to a program beside what `rows`
+/// have active, for a scroll of `files`. Nothing else is given to one.
+pub(crate) fn fits(
+    rows: &impl ScopedRead,
+    version: &Manifest,
+    files: Option<&[ScrollFile]>,
+) -> Result<bool, Refusal> {
+    files.map_or(Ok(true), |files| scroll::fits(rows, &version.entry, files))
+}
+
+/// What a turn's person is asked before no version of `entry` runs any more.
+fn deactivating(entry: &EntryRef, before: &Activated) -> Result<About, Refusal> {
+    let Active {
+        version, revision, ..
+    } = &before.active;
+    let facts = vec![Fact::written("Runs now", version)];
+    about(entry, None, (version, revision.0), facts)
+}
+
 /// All there is of an entry as it stands, which is removed at once.
 struct Whole {
     versions: Vec<Listed>,
     active: Option<Activated>,
+    /// The revision its last activation stands or stood at.
+    last: Revision,
     source: Option<Tree>,
 }
 
 impl Whole {
     /// What `rows` have of `entry`, or the refusal where that is nothing.
     fn of(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Self, Refusal> {
+        let active = rows::activated(rows, entry)?;
         let whole = Self {
             versions: rows::versions(rows, entry)?,
-            active: rows::activated(rows, entry)?,
+            last: rows::last(rows, entry, active.as_ref())?.revision,
+            active,
             source: sources::find(rows, entry)?,
         };
         let there = !whole.versions.is_empty() || whole.source.is_some();
@@ -440,7 +583,14 @@ impl Whole {
         if let Some((revision, _)) = source {
             facts.push(Fact::said("Source", format!("At revision {revision}")));
         }
-        let said = (versions, runs.map(|it| it.revision.0), source);
+        // Which one runs, by what it is and by when it was chosen: one that
+        // ran before and runs again is another activation.
+        let active = runs.map(|runs| {
+            let mut versions = self.versions.iter();
+            let manifest = versions.find(|it| it.version == runs.version);
+            (&runs.version, manifest.map(|it| it.manifest))
+        });
+        let said = (versions, active, self.last.0, source);
         about(entry, None, said, facts)
     }
 
@@ -543,6 +693,7 @@ fn forked(held: &Held, into: &EntryRef, artifact: Vec<u8>) -> Result<Version, Re
         wit_digest: wit.as_ref().map(wit_digest),
         wit,
         functions: functions.transpose().map_err(|_| CORRUPT)?,
+        scroll: held.scroll.clone(),
     })
 }
 

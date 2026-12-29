@@ -4,11 +4,12 @@
 //! What Compendium answers for the crates below it. Each holds nothing, and
 //! reads through the transaction it is given.
 
-use arca::AthanorRead;
+use arca::{AthanorGrant, AthanorRead, ReadTx};
 use prima::digest::Digest;
 use prima::{EntryRef, Refusal};
 use sanctum::{EntryFacts, Execution, ExecutionFences};
 
+use crate::scroll::{self, ActiveScroll};
 use crate::{builds, rows};
 
 /// What the Gate asks of an entry.
@@ -22,6 +23,22 @@ impl EntryFacts for Facts {
     ) -> Result<Option<Digest>, Refusal> {
         let held = rows::find(rows, entry)?;
         Ok(held.map(|held| held.manifest.digest))
+    }
+}
+
+/// The scrolls a person uses, for whoever hands them to a program.
+pub struct Scrolls;
+
+impl Scrolls {
+    /// Reads in the transaction its caller holds. The grant is that
+    /// transaction's own: a person's id opens nothing. No file is read, and
+    /// each says enough of itself to tell whether a program has it already.
+    pub fn active<'x>(
+        &self,
+        tx: &ReadTx<'x>,
+        grant: &AthanorGrant<'x>,
+    ) -> Result<Vec<ActiveScroll>, Refusal> {
+        scroll::active(tx, grant)
     }
 }
 

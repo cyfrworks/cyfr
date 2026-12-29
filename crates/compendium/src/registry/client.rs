@@ -34,6 +34,7 @@ use crate::entries::{NO_VERSION, publishable, tincture_files};
 use crate::manifest::{MAX_MANIFEST_BYTES, Manifest};
 use crate::ops::{EntryPublish, EntryPull};
 use crate::rows::{self, CORRUPT};
+use crate::scroll::SCROLL_BOUNDS;
 use crate::sources::payer;
 use crate::version::{Content, Provenance, TINCTURE_BOUNDS, Version, wit_files};
 
@@ -501,6 +502,12 @@ pub(crate) async fn pull(
     let config = client.part(image.config, MAX_MANIFEST_BYTES).await?;
     let manifest = Manifest::read(&entry, &config)?;
     let version = match image.reagent {
+        None if entry.kind == EntryKind::Scroll => {
+            let packed = client.part(image.content, SCROLL_BOUNDS.archive()).await?;
+            let files = bundle::unpack(&packed, SCROLL_BOUNDS.archive())?;
+            let content = Content::Scroll(bundle::read(&files, SCROLL_BOUNDS)?);
+            Version::of(manifest, content)?
+        }
         None => {
             let most = TINCTURE_BOUNDS.archive();
             let packed = client.part(image.content, TINCTURE_BOUNDS.bytes).await?;
@@ -584,7 +591,7 @@ fn release(held: &rows::Held, artifact: Vec<u8>) -> Result<Release, Refusal> {
     let entry = &held.manifest.entry;
     let config = held.manifest.canonical.clone().into_bytes();
     let (parts, image) = match entry.kind {
-        EntryKind::Tincture => {
+        EntryKind::Tincture | EntryKind::Scroll => {
             let content = bundle::pack(&artifact)?;
             let image = Image {
                 config: Part::to(&config),

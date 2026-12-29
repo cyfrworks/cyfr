@@ -148,7 +148,7 @@ Opus runs eight outbox consumers:
 | `opus.feed` | `opus.run.ended` | Keeps the result of a feed's latest completed run, when it fits the shape the feed declares |
 | `opus.usage` | `sanctum.athanor.made` | Writes down the new athanor and its person, so its work is counted from then on (§4.14) |
 | `opus.offer` | `sanctum.seat.changed` | Ends open file offers between people who no longer sit in the same thread |
-| `opus.entry` | `compendium.entry.removed` | Suspends schedules, webhooks, and feeds that invoke the removed entry |
+| `opus.entry` | `compendium.entry.deactivated`, `compendium.entry.removed` | Suspends schedules, webhooks, and feeds that invoke the entry, whichever version they name. One that is active again by then changes nothing. Until it is heard, nothing starts all the same: a schedule, webhook, or feed is dispatched, and one given back is armed, only where the entry has an active version in that very transaction |
 | `opus.purge` | `sanctum.athanor.purging`, `sanctum.shared_thread.purging` | Deletes every row and blob reference of the purged athanor—or a shared thread's offers, snapshots, and charge references—under Arca's `PurgeCap<'x>` for that scope: a deletion-only capability bound to the consumer's transaction that reads no content, writes nothing else, and requires no `SeatCheck`, so a shared thread with no seated members is still purged cleanly |
 
 ## 4. Core mechanics and invariants

@@ -69,8 +69,9 @@ use prima::{PersonId, Refusal, RestoreId, SharedThreadId, StandingId};
 
 pub use channels::{CHANNELS, Channel, Channels, Paired, Posted, Writer, Written};
 pub use consumers::{
-    ENTRY_ACTIVATED, ENTRY_REMOVED, EntryActivated, EntryRemoved, PROGRAM_SESSION_ENDED,
-    ProgramSessionEnded, ProgramVersion, RUN_ENDED, RunEnded, TURN_ENDED, TurnEnded,
+    ENTRY_ACTIVATED, ENTRY_DEACTIVATED, ENTRY_REMOVED, EntryActivated, EntryDeactivated,
+    EntryRemoved, PROGRAM_SESSION_ENDED, ProgramSessionEnded, ProgramVersion, RUN_ENDED, RunEnded,
+    TURN_ENDED, TurnEnded,
 };
 pub use custody::{
     Attach, Attached, Custody, Disclosed, Floor, GrantCode, GrantStep, MacScheme, Masked,

@@ -21,6 +21,16 @@ pub(super) mod entry {
             });
         table
             .operation::<
+                ::compendium::ops::EntryDeactivate,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.deactivate(call).await })
+                }
+            });
+        table
+            .operation::<
                 ::compendium::ops::EntryFork,
             >({
                 let owner = owner.clone();
@@ -83,6 +93,7 @@ pub(super) mod entry {
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
         held.operation::<::compendium::ops::EntryActivate>().await;
+        held.operation::<::compendium::ops::EntryDeactivate>().await;
         held.operation::<::compendium::ops::EntryFork>().await;
         held.operation::<::compendium::ops::EntryInspect>().await;
         held.operation::<::compendium::ops::EntryPublish>().await;

@@ -172,7 +172,7 @@ fn is_entry_ref(text: &str) -> bool {
         is_label(namespace) && namespace.len() <= 39 && !namespace.contains("--")
     };
     text.len() <= 200
-        && matches!(kind, "r" | "t")
+        && matches!(kind, "r" | "t" | "s")
         && is_namespace
         && is_label(name)
         && version.is_none_or(is_version)

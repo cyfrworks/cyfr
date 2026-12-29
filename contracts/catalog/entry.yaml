@@ -4,11 +4,12 @@
 family: entry
 owner: compendium
 
-# An entry is a reagent, which runs, or a tincture, which is shown. A stored
-# version of one never changes, and one of its versions at most is active.
+# An entry is a reagent, which runs, a tincture, which is shown, or a scroll,
+# the files of which a program reads. A stored version of one never changes,
+# and one of its versions at most is active.
 operations:
   entry.search:
-    summary: The reagents and tinctures you have.
+    summary: The reagents, tinctures and scrolls you have.
     effect: read
     planes: [external, turn]
     turn_approval: none
@@ -46,7 +47,7 @@ operations:
   # `functions`, what a reagent does. An answer is within one frame of the
   # kernel's socket, so what may be longer comes in pieces.
   entry.inspect:
-    summary: One reagent or tincture, its versions, its source and its last build.
+    summary: One reagent, tincture or scroll, its versions, its source and its last build.
     effect: read
     planes: [external, turn]
     turn_approval: none
@@ -132,7 +133,7 @@ operations:
   # stored unless everything that came is what it says it is. A turn has its
   # person asked before the registry is.
   entry.pull:
-    summary: Get a version of a reagent or a tincture from a registry.
+    summary: Get a version of a reagent, a tincture or a scroll from a registry.
     effect: external
     planes: [external, turn]
     turn_approval: scoped
@@ -238,8 +239,11 @@ operations:
       sentence: Anyone can get it from the registry, and what they got cannot be taken back.
       labels: { entry: Entry, registry: Registry, public: Public, digest: Digest }
 
+  # A turn's person may allow it for good of a reagent and of a tincture. Of a
+  # scroll they are asked about each version, and shown what of it would run
+  # (`contracts/authority.json`, `lines`).
   entry.activate:
-    summary: Choose the version of a reagent or a tincture that runs.
+    summary: Choose the version of a reagent, a tincture or a scroll that is used.
     effect: write
     planes: [external, turn]
     turn_approval: scoped
@@ -282,8 +286,51 @@ operations:
       title: Use this version
       labels: { entry: Entry, changes: Changed defaults }
 
+  # None of its versions is active from then on, and no release makes one so
+  # again. All of them stay, and so do its source and its changed defaults.
+  # What starts the entry by itself is paused.
+  entry.deactivate:
+    summary: Switch a reagent, a tincture or a scroll off and keep every version of it.
+    effect: write
+    planes: [external, turn]
+    turn_approval: scoped
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    resource: { arg: entry, kind: entry }
+    args:
+      type: object
+      additionalProperties: false
+      required: [entry]
+      properties:
+        # Without a version: whichever is active is not any more.
+        entry: { $ref: "#/$defs/Entry" }
+    answers:
+      deactivated:
+        type: object
+        additionalProperties: false
+        required: [entry]
+        properties:
+          entry: { $ref: "#/$defs/Entry" }
+      # For a turn: nothing was done, and its person is asked. It asks for the
+      # same once more after they said yes, which is good for that one time
+      # unless they allowed it for good.
+      asked:
+        type: object
+        additionalProperties: false
+        required: [card]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
+    words:
+      title: Switch this off
+      sentence: It is not used until you choose a version again. Every version stays.
+      labels: { entry: Entry }
+
   entry.remove:
-    summary: Remove a reagent or a tincture and every version of it.
+    summary: Remove a reagent, a tincture or a scroll and every version of it.
     effect: destructive
     planes: [external, turn]
     turn_approval: once_only
@@ -321,10 +368,10 @@ operations:
       sentence: Its versions, its source and what it kept are gone for good.
       labels: { entry: Entry }
 
-  # A version of one's own under another name, and for a tincture the source
-  # to change it by.
+  # A version of one's own under another name, and for a tincture or a scroll
+  # the source to change it by.
   entry.fork:
-    summary: Make a reagent or a tincture of your own from one you have.
+    summary: Make a reagent, a tincture or a scroll of your own from one you have.
     effect: write
     planes: [external, turn]
     turn_approval: scoped
@@ -383,7 +430,7 @@ $defs:
     maxLength: 41
     x-rust: prima::RunId
     examples: [exec_01a09fee-07cc-791f-a598-e7f90608c9e2]
-  Kind: { type: string, enum: [reagent, tincture] }
+  Kind: { type: string, enum: [reagent, tincture, scroll] }
   Origin: { type: string, enum: [seed, built, pulled, forked] }
   Follows: { type: string, enum: [release, pinned] }
   Version: { type: string, minLength: 5, maxLength: 64 }

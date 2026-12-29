@@ -77,8 +77,22 @@ pub struct Ceiling {
 pub enum OnceOnly {
     /// What is done, by its word.
     These(Vec<String>),
-    /// Each operation says it of itself.
-    Declared(Declared),
+    /// Each operation says it of itself, and these are so besides.
+    Declared {
+        #[serde(rename = "declared")]
+        by: Declared,
+        entries: Vec<OfEntries>,
+    },
+}
+
+/// An operation that is asked about each time where the entry it is done to
+/// is of this kind.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OfEntries {
+    pub operation: String,
+    /// The kind's letter.
+    pub kind: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -248,6 +262,15 @@ impl Authority {
                 .iter()
                 .chain(&it.streams)
                 .any(|held| held == name)
+        })
+    }
+
+    /// Whether the operation of this name is asked about each time for some
+    /// kind of entry, whatever it declares.
+    pub fn is_each_time_of_some(&self, name: &str) -> bool {
+        self.lines.iter().any(|line| match &line.once_only {
+            OnceOnly::These(_) => false,
+            OnceOnly::Declared { entries, .. } => entries.iter().any(|it| it.operation == name),
         })
     }
 
