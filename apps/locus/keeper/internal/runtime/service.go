@@ -139,14 +139,17 @@ type serviceMsg struct {
 // named is something of one home's, by the id the home gave it.
 type named struct{ home, id string }
 
+// killAsk is an order of the opening's own: what it finds by the time it is
+// read is another opening's where its own has ended.
 type killAsk struct {
-	what  named
-	reply chan bool
+	opening *Opening
+	id      string
+	reply   chan bool
 }
 
 type attemptsAsk struct {
-	home  string
-	reply chan []string
+	opening *Opening
+	reply   chan []string
 }
 
 // endAsk is an opening's end; done closes once nothing it ran is left, its
@@ -182,12 +185,18 @@ type startAnswer struct {
 // what is the start's execution.
 func (s *start) what() named { return named{s.work.Opening.Home, s.work.Assignment.ExecutionID} }
 
-// start is one start the service is serving.
+// start is one start the service is serving, which has one of its opening's
+// places for starts until it is answered.
 type start struct {
 	work   Work
 	reply  chan startAnswer
 	resend bool
 	label  int
+}
+
+func (s *start) answer(a startAnswer) {
+	s.reply <- a
+	<-s.work.Opening.starts
 }
 
 // assigning is a start's assign in flight to its runner, with what the
@@ -292,9 +301,11 @@ func (st *serviceState) handle(m serviceMsg) {
 	case m.start != nil:
 		st.onStart(m.start)
 	case m.kill != nil:
-		m.kill.reply <- st.onKill(m.kill.what)
+		m.kill.reply <- st.onKill(m.kill.opening, m.kill.id)
+		<-m.kill.opening.orders
 	case m.attempts != nil:
-		m.attempts.reply <- st.attemptsHeld(m.attempts.home)
+		m.attempts.reply <- st.attemptsHeld(m.attempts.opening)
+		<-m.attempts.opening.orders
 	case m.ends != nil:
 		st.onEnd(m.ends)
 	case m.retired != nil:
@@ -360,38 +371,76 @@ func deadline(a assignment.Assignment, now time.Time) time.Time {
 
 // Start serves a checked start, and answers how; its caller waits past
 // the start's deadline for that answer, so nothing is sent after it was
-// answered.
-func (s *Service) Start(w Work) startAnswer {
-	reply := make(chan startAnswer, 1)
-	s.box.Put(serviceMsg{start: &start{work: w, reply: reply, resend: true}})
+// answered. ctx is whoever waits for it, and no more: a start that was begun
+// goes on without them. One past as many as an opening may have under way
+// waits for one of them to be answered first.
+func (s *Service) Start(ctx context.Context, w Work) startAnswer {
+	unavailable := startAnswer{outcome: startUnavailable}
 	timer := time.NewTimer(claimWindow + startAnswerRoom)
 	defer timer.Stop()
+	select {
+	case w.Opening.starts <- struct{}{}:
+	case <-timer.C:
+		return unavailable
+	case <-ctx.Done():
+		return unavailable
+	}
+	reply := make(chan startAnswer, 1)
+	s.box.Put(serviceMsg{start: &start{work: w, reply: reply, resend: true}})
 	select {
 	case a := <-reply:
 		return a
 	case <-timer.C:
+	case <-ctx.Done():
 	case <-s.ctx.Done():
 	}
-	return startAnswer{outcome: startUnavailable}
+	return unavailable
 }
 
 // errServiceBusy is a caller the service did not answer within callWait.
 var errServiceBusy = errors.New("runtime: the service did not answer")
 
-// Kill ends what holds o's home's executionID, and answers whether a runner
-// of this boot holds or held it for that home.
-func (s *Service) Kill(o *Opening, executionID string) (bool, error) {
+// Kill ends what holds o's executionID, and answers whether a runner of this
+// boot holds or held it for o. ctx is whoever waits for it.
+func (s *Service) Kill(ctx context.Context, o *Opening, executionID string) (bool, error) {
 	reply := make(chan bool, 1)
-	s.box.Put(serviceMsg{kill: &killAsk{what: named{o.Home, executionID}, reply: reply}})
-	return within(s.ctx, reply)
+	return ordered(ctx, s, o, serviceMsg{kill: &killAsk{opening: o, id: executionID, reply: reply}}, reply)
 }
 
-// Attempts are every attempt a runner of this boot holds for o's home: each
-// subtree's root and the children its runner said it started.
-func (s *Service) Attempts(o *Opening) ([]string, error) {
+// Attempts are every attempt a runner of this boot holds for o: each
+// subtree's root and the children its runner said it started. ctx is whoever
+// waits for them.
+func (s *Service) Attempts(ctx context.Context, o *Opening) ([]string, error) {
 	reply := make(chan []string, 1)
-	s.box.Put(serviceMsg{attempts: &attemptsAsk{home: o.Home, reply: reply}})
-	return within(s.ctx, reply)
+	return ordered(ctx, s, o, serviceMsg{attempts: &attemptsAsk{opening: o, reply: reply}}, reply)
+}
+
+// ordered puts one of o's orders to the service, and answers its reply within
+// callWait and ctx. An order has one of o's places until the service read it,
+// whoever still waits for it, so that no more of a home's are ever in its
+// mailbox.
+func ordered[T any](ctx context.Context, s *Service, o *Opening, m serviceMsg, reply <-chan T) (T, error) {
+	timer := time.NewTimer(callWait)
+	defer timer.Stop()
+	var zero T
+	select {
+	case o.orders <- struct{}{}:
+	case <-timer.C:
+		return zero, errServiceBusy
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	}
+	s.box.Put(m)
+	select {
+	case v := <-reply:
+		return v, nil
+	case <-timer.C:
+		return zero, errServiceBusy
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	case <-s.ctx.Done():
+		return zero, s.ctx.Err()
+	}
 }
 
 // EndOpening ends everything o runs here with no grace, once o has ended,
@@ -417,26 +466,12 @@ func (s *Service) AwaitReports(ctx context.Context) error {
 	}
 }
 
-func within[T any](ctx context.Context, reply <-chan T) (T, error) {
-	timer := time.NewTimer(callWait)
-	defer timer.Stop()
-	var zero T
-	select {
-	case v := <-reply:
-		return v, nil
-	case <-timer.C:
-		return zero, errServiceBusy
-	case <-ctx.Done():
-		return zero, ctx.Err()
-	}
-}
-
 // Status is the service's status as o's home has it: its pool's runners
 // counted, those of the home and the fresh ones, the memory bound its keeper
 // holds each to and the keeper's refusal, beside its service, boot and every
-// attempt it holds for the home.
-func (s *Service) Status(o *Opening) (workerapi.Status, error) {
-	attempts, err := s.Attempts(o)
+// attempt it holds for o. ctx is whoever waits for it.
+func (s *Service) Status(ctx context.Context, o *Opening) (workerapi.Status, error) {
+	attempts, err := s.Attempts(ctx, o)
 	if err != nil {
 		return workerapi.Status{}, err
 	}
@@ -457,10 +492,10 @@ func (st *serviceState) onStart(s *start) {
 	case s.work.Opening.Ended():
 		// Its opening's end was read before it, or is about to be: nothing
 		// of the opening's is begun.
-		s.reply <- startAnswer{outcome: startUnavailable}
+		s.answer(startAnswer{outcome: startUnavailable})
 		return
 	case st.roots[what] != nil || st.starting[what] != nil:
-		s.reply <- startAnswer{outcome: startMalformed}
+		s.answer(startAnswer{outcome: startMalformed})
 		return
 	}
 	st.starting[what] = s
@@ -568,7 +603,7 @@ func (st *serviceState) answerRefused(s *start, g Gone) {
 func (st *serviceState) answer(s *start, a startAnswer) {
 	delete(st.starting, s.what())
 	delete(st.killed, s.what())
-	s.reply <- a
+	s.answer(a)
 	st.answerEnded()
 }
 
@@ -705,14 +740,19 @@ func (st *serviceState) remember(h *holding, execution string) {
 // Killing
 // ---------------------------------------------------------------------------
 
-func (st *serviceState) onKill(what named) bool {
-	execution := what.id
+// onKill is o's kill of execution. An opening that has ended runs nothing: what
+// is its home's by the time its order is read is a later opening's.
+func (st *serviceState) onKill(o *Opening, execution string) bool {
+	if o.Ended() {
+		return false
+	}
+	what := named{o.Home, execution}
 	if runner := st.roots[what]; runner != nil {
 		st.s.pool.Taint(runner.ID(), st.s.o.ReleaseGraceMs, execution)
 		return true
 	}
 	for _, h := range st.held {
-		if h.opening.Home != what.home {
+		if h.opening != o {
 			continue
 		}
 		if _, holds := h.children[execution]; holds {
@@ -733,13 +773,13 @@ func (st *serviceState) onKill(what named) bool {
 		st.killed[what] = true
 		return true
 	}
-	if of := st.ended[what.home]; of != nil && of.has(execution) {
+	if of := st.ended[o.Home]; of != nil && of.has(execution) {
 		return true
 	}
 	// A child a runner started so recently that its word has not arrived is
 	// still reached: the kill found no runner holding it, so its cancel is
 	// offered to every busy runner of the home's.
-	st.s.pool.CancelChild(what.home, execution)
+	st.s.pool.CancelChild(o.Home, execution)
 	return false
 }
 
@@ -763,8 +803,11 @@ func (st *serviceState) onEnd(e *endAsk) {
 	st.ending = append(st.ending, e)
 	gone := st.s.pool.Retire(o.Home)
 	go func() {
-		<-gone
-		st.s.box.Put(serviceMsg{retired: e})
+		select {
+		case <-gone:
+			st.s.box.Put(serviceMsg{retired: e})
+		case <-st.s.ctx.Done():
+		}
 	}()
 }
 
@@ -794,11 +837,11 @@ func (st *serviceState) assignedRunner(s *start) *Handle {
 	return nil
 }
 
-// attemptsHeld are every attempt a runner of this boot holds for home.
-func (st *serviceState) attemptsHeld(home string) []string {
+// attemptsHeld are every attempt a runner of this boot holds for o.
+func (st *serviceState) attemptsHeld(o *Opening) []string {
 	out := []string{}
 	for _, h := range st.held {
-		if h.opening.Home == home {
+		if h.opening == o {
 			out = append(out, heldBy(h)...)
 		}
 	}

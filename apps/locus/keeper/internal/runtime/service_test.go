@@ -653,7 +653,7 @@ func TestAnEndReportAtItsBoundWithEveryAttemptAtItsLongestFitsAndIsAccepted(t *t
 		frames = append(frames, runnerwire.Child{ExecutionID: r.host.ID("exec_child_") + itoa(i+1), Attempt: id})
 	}
 	r.frame(h, frames...)
-	r.waitUntil("every child held", func() bool { got, _ := r.svc.Attempts(r.opening(r.host)); return len(got) == max })
+	r.waitUntil("every child held", func() bool { got, _ := r.svc.Attempts(t.Context(), r.opening(r.host)); return len(got) == max })
 	code := 137
 	r.spawnOf(h).inject(keeperclient.Event{Kind: keeperclient.EventExited, Exit: protocol.NewExited("", &code, nil, ptr(protocol.MemoryMachine))})
 	report := r.report()

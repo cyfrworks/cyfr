@@ -89,13 +89,18 @@ type poolKeeper struct {
 	unattached       bool
 	unattachedSpawns int
 
-	places   map[string]string // each place it made, as "kind athanor"
-	asked    []protocol.Request
-	spawns   map[string]*poolSpawn
-	releases []string // "id grace", in order
-	drops    []string
-	unheld   map[string]bool // places whose releases are held
-	holdAll  bool            // every release is held
+	places map[string]string // each place it made, as "kind athanor"
+	asked  []protocol.Request
+	// silent are the kinds of question it does not answer, by how long their
+	// asker is left to wait for that; waiting is how many wait now and waited
+	// the most that ever did.
+	silent          map[string]time.Duration
+	waiting, waited int
+	spawns          map[string]*poolSpawn
+	releases        []string // "id grace", in order
+	drops           []string
+	unheld          map[string]bool // places whose releases are held
+	holdAll         bool            // every release is held
 	// holdSpawns, while set, holds every spawn's events from its owner
 	// until the test closes it.
 	holdSpawns chan struct{}
@@ -203,6 +208,19 @@ func (k *poolKeeper) answerPlace(id string, err error) {
 func (k *poolKeeper) Ask(ctx context.Context, req protocol.Request) (any, error) {
 	k.mu.Lock()
 	k.asked = append(k.asked, req)
+	if long, silent := k.silent[req.Type]; silent {
+		k.waiting++
+		k.waited = max(k.waited, k.waiting)
+		k.mu.Unlock()
+		select {
+		case <-ctx.Done():
+		case <-time.After(long):
+		}
+		k.mu.Lock()
+		k.waiting--
+		k.mu.Unlock()
+		return nil, context.DeadlineExceeded
+	}
 	switch req.Type {
 	case protocol.TypePool:
 		k.poolAsks++

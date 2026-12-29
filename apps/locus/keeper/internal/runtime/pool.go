@@ -373,7 +373,8 @@ func (p *Pool) CancelChildOf(runner, executionID string) {
 
 // Retire ends every runner that is home's with no grace, idle ones among
 // them, and closes what it answers once the keeper released each: nothing of
-// what the home ran is left then. A take of the home's that waits is answered
+// what the home ran is left then, or the pool has ended and all of it ends
+// with the role. A take of the home's that waits is answered
 // ErrWithdrawn; the home's service asks for no other meanwhile.
 func (p *Pool) Retire(home string) <-chan struct{} {
 	r := &retiral{home: home, left: map[*pooled]bool{}, done: make(chan struct{})}
@@ -456,7 +457,14 @@ type poolState struct {
 }
 
 func (s *poolState) run() {
-	defer close(s.p.done)
+	defer func() {
+		close(s.p.done)
+		// Nobody is left to end any runner: whoever waits for that waits for
+		// the pool's own end.
+		for _, r := range s.retirals {
+			close(r.done)
+		}
+	}()
 	s.refill()
 	for {
 		select {

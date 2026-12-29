@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/stream"
@@ -501,6 +502,104 @@ func TestAHomeWhoseFileIsTakenAwayHasNothingHere(t *testing.T) {
 	if status, _ := bystander.ask("status", map[string]any{}); status != 200 {
 		t.Fatal("the other home's stream is over too")
 	}
+}
+
+// silent are the kinds of question the keeper does not answer from now on, by
+// how long their asker is left to wait for that.
+func (r *serviceRig) silent(kinds map[string]time.Duration) {
+	r.keeper.mu.Lock()
+	defer r.keeper.mu.Unlock()
+	r.keeper.silent = kinds
+}
+
+// asks is how many questions of the kind the keeper was asked.
+func (r *serviceRig) asks(kind string) int {
+	r.keeper.mu.Lock()
+	defer r.keeper.mu.Unlock()
+	n := 0
+	for _, q := range r.keeper.asked {
+		if q.Type == kind {
+			n++
+		}
+	}
+	return n
+}
+
+// What the keeper last said of a home is good for so long and no longer: a
+// home it cannot be asked after has nothing here by then, though it goes on
+// being heard, and one it says again is known for as long once more.
+func TestAHomeNobodyCanSayIsKnownIsHereForSoLongAndNoLonger(t *testing.T) {
+	var clock testClock
+	r := startService(t, func(o *ServiceOptions) {
+		o.homes = func(h *Homes) {
+			h.clock, h.knownEvery, h.knownAgain = clock.now, 20*time.Millisecond, 20*time.Millisecond
+		}
+	})
+	h := r.running(r.attempt(reagent(t, "echo.wasm")))
+	// goes is so much later, the home heard all along.
+	goes := func(d time.Duration) {
+		t.Helper()
+		for range 2 {
+			clock.goes(d / 2)
+			if status, _ := r.call("status", map[string]any{}); status != 200 {
+				t.Fatalf("the home is answered %d", status)
+			}
+		}
+	}
+	again := func() {
+		t.Helper()
+		n := r.asks(protocol.TypeHomeKey)
+		r.waitUntil("the keeper asked after the home", func() bool { return r.asks(protocol.TypeHomeKey) > n+2 })
+	}
+	for range 3 {
+		r.silent(map[string]time.Duration{protocol.TypeHomeKey: time.Millisecond})
+		again()
+		goes(10 * time.Second)
+		again()
+		r.silent(nil)
+		again()
+	}
+	before := r.opening(r.host)
+	if before.Ended() || len(r.keeper.released()) != 0 {
+		t.Fatalf("a home the keeper says is known was let go of; the log: %v", r.log.all())
+	}
+	r.silent(map[string]time.Duration{protocol.TypeHomeKey: time.Millisecond})
+	again()
+	goes(10 * time.Second)
+	clock.goes(knownFor - 10*time.Second)
+	select {
+	case <-r.stream.Over():
+	case <-time.After(bounded):
+		t.Fatal("a home nobody can say is known goes on")
+	}
+	r.waitUntil("its runner gone", func() bool { return r.stateOf(h) == "" })
+	equal(t, "the releases", r.keeper.released(), []string{h.ID() + " 0"})
+	r.silent(nil)
+	if welcome, _ := r.dials(r.host); len(welcome.Attempts) != 0 {
+		t.Fatalf("the home is back with %v", welcome.Attempts)
+	}
+}
+
+// A home that asks and lets go, however fast, has the keeper at work for it no
+// more than reportsAtOnce at a time, and is answered once it stops.
+func TestAHomeThatAsksAndLetsGoKeepsTheKeeperNoBusier(t *testing.T) {
+	r := startService(t)
+	r.silent(map[string]time.Duration{protocol.TypeReport: time.Minute})
+	for range 200 {
+		ctx, cancel := context.WithCancel(t.Context())
+		go func() { time.Sleep(time.Millisecond); cancel() }()
+		_, _ = r.stream.Ask(ctx, "pool", "", []byte(`{"v":2,"after":0}`))
+	}
+	r.keeper.mu.Lock()
+	waited := r.keeper.waited
+	r.keeper.mu.Unlock()
+	if waited == 0 || waited > reportsAtOnce {
+		t.Errorf("the keeper was asked %d at once", waited)
+	}
+	if status, _ := r.call("status", map[string]any{}); status != 200 {
+		t.Errorf("the home is answered %d", status)
+	}
+	r.opening(r.host).close()
 }
 
 // Homes that start, break off, come back and are opened anew all at once, for

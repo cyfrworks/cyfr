@@ -74,8 +74,9 @@ func TestAKilledStartWhoseTakeIsAnsweredWithARunnerTaintsItAndIsUnavailable(t *t
 	}
 	s := &start{work: Work{Assignment: assignment.Assignment{ExecutionID: "exec_k", AthanorID: "ath_k"}, Deadline: time.Now().Add(time.Minute), Opening: o},
 		reply: make(chan startAnswer, 1), resend: true}
+	o.starts <- struct{}{}
 	st.onStart(s)
-	if !st.onKill(named{o.Home, "exec_k"}) {
+	if !st.onKill(o, "exec_k") {
 		t.Fatal("a kill of a start under way was not ok")
 	}
 	runner := &Handle{id: "runner_k", cmds: newMailbox[handleCmd](), done: make(chan struct{})}
@@ -114,11 +115,12 @@ func TestAKillBetweenARefusedPlacesAnswerAndThePoolsWordLeavesTheStartUnavailabl
 	}
 	s := &start{work: Work{Assignment: assignment.Assignment{ExecutionID: "exec_r", AthanorID: "ath_r"}, Deadline: time.Now().Add(time.Minute), Opening: o},
 		reply: make(chan startAnswer, 1), resend: true}
+	o.starts <- struct{}{}
 	st.onStart(s)
 	runner := &Handle{id: "runner_r", cmds: newMailbox[handleCmd](), done: make(chan struct{})}
 	st.onPool(PoolEvent{Kind: PoolTaken, Label: s.label, Runner: runner})
 	st.onAssigned(assignDone{runner: runner, err: &Unsent{Reason: refusedPlace + "no_memory"}})
-	if !st.onKill(named{o.Home, "exec_r"}) {
+	if !st.onKill(o, "exec_r") {
 		t.Fatal("the kill of a start awaiting the pool's word was not ok")
 	}
 	refusal := workerapi.KeeperRefusal("no_memory", map[string]any{"need": uint64(1), "free": uint64(0), "mine": []any{}, "others_bytes": uint64(0)})
@@ -131,4 +133,57 @@ func TestAKillBetweenARefusedPlacesAnswerAndThePoolsWordLeavesTheStartUnavailabl
 	default:
 		t.Fatal("the start was not answered")
 	}
+}
+
+// What an opening ordered before it ended, and is read once a later one of its
+// home's is here, reaches nothing of the later one's: neither a start under way,
+// nor a run and its child, nor what of its ended; and it hears of none.
+func TestAnOrderOfAnEarlierOpeningReachesNothingOfALaterOnes(t *testing.T) {
+	pool := &Pool{box: newMailbox[poolMsg](), done: make(chan struct{})}
+	host := runtimetest.Start(t)
+	earlier, later := unreached(t, host), unreached(t, host.Again())
+	if earlier.Home != later.Home {
+		t.Fatal("the two are of one home")
+	}
+	st := &serviceState{
+		s:    &Service{o: ServiceOptions{ReleaseGraceMs: 2000, Log: &testLog{}}, pool: pool, box: newMailbox[serviceMsg]()},
+		held: map[*Handle]*holding{}, roots: map[named]*Handle{}, starting: map[named]*start{},
+		takes: map[int]*start{}, assigning: map[*Handle]*assigning{}, refusing: map[*Handle]*start{}, killed: map[named]bool{},
+		ended: map[string]*memory{},
+	}
+	starts := func(execution string) *start {
+		s := &start{work: Work{Assignment: assignment.Assignment{ExecutionID: execution, Attempt: execution + ".1", AthanorID: "ath"}, Deadline: time.Now().Add(time.Minute), Opening: later},
+			reply: make(chan startAnswer, 1), resend: true}
+		later.starts <- struct{}{}
+		st.onStart(s)
+		return s
+	}
+	runs := starts("exec_runs")
+	runner := &Handle{id: "runner", cmds: newMailbox[handleCmd](), done: make(chan struct{})}
+	delete(st.starting, runs.what())
+	st.hold(runner, runs)
+	st.held[runner].children["exec_child"], st.held[runner].order = "exec_child.1", []string{"exec_child"}
+	starts("exec_starts")
+	st.remember(&holding{opening: later}, "exec_ended")
+	pool.box.Take()
+	earlier.close()
+	for _, execution := range []string{"exec_starts", "exec_runs", "exec_child", "exec_ended", "exec_none"} {
+		for _, o := range []*Opening{earlier, later} {
+			if found := st.onKill(o, execution); found != (o == later && execution != "exec_none") {
+				t.Errorf("a kill of %s by opening %d: %v", execution, o.Of.Generation, found)
+			}
+			orders := pool.box.Take()
+			if o == earlier && (len(orders) != 0 || len(st.killed) != 0) {
+				t.Errorf("the earlier opening's kill of %s came to %+v, and killed %v", execution, orders, st.killed)
+			}
+			if o == later && execution != "exec_ended" && len(orders) != 1 {
+				t.Errorf("the later opening's kill of %s came to %d orders", execution, len(orders))
+			}
+		}
+		clear(st.killed)
+	}
+	if held := st.attemptsHeld(earlier); len(held) != 0 {
+		t.Errorf("the earlier opening hears of %v", held)
+	}
+	equal(t, "what the later one hears of", st.attemptsHeld(later), []string{"exec_runs.1", "exec_child.1"})
 }

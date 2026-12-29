@@ -39,6 +39,9 @@ const askPool = "pool"
 // holds the memory (held) where the keeper found no room. A kill is answered
 // 200 ok or 200 not_found, a status 200 with the service's status.
 //
+// The work for a question ends with whoever waits for it (stream.Asked's
+// Context), and its answer is written for as long as the opening lasts.
+//
 // Nothing a question carries is logged; a refusal is, by the home, the
 // callback and the reason.
 func (s *Service) Serve(o *Opening, a *stream.Asked) {
@@ -82,7 +85,7 @@ func (s *Service) Serve(o *Opening, a *stream.Asked) {
 
 // question reads what a asks, of max bytes at the most, or refuses it.
 func (s *Service) question(o *Opening, a *stream.Asked, max int) ([]byte, bool) {
-	ctx, cancel := context.WithTimeout(o.ctx, bodyWithin)
+	ctx, cancel := context.WithTimeout(a.Context(), bodyWithin)
 	defer cancel()
 	body, fits, err := a.Question(ctx, max)
 	switch {
@@ -107,7 +110,7 @@ func (s *Service) serveStart(o *Opening, a *stream.Asked, args map[string]any, n
 		s.answer(o, a, http.StatusOK, workerwire.Error("malformed", nil))
 		return
 	}
-	came := s.Start(work)
+	came := s.Start(a.Context(), work)
 	switch {
 	case came.outcome == startOK:
 		s.answer(o, a, http.StatusOK, workerwire.Ok(true))
@@ -130,7 +133,7 @@ func (s *Service) serveKill(o *Opening, a *stream.Asked, args map[string]any) {
 		s.refuse(o, a, http.StatusBadRequest, "malformed")
 		return
 	}
-	found, err := s.Kill(o, execution)
+	found, err := s.Kill(a.Context(), o, execution)
 	switch {
 	case err != nil:
 		s.refuse(o, a, http.StatusServiceUnavailable, "unavailable")
@@ -146,7 +149,7 @@ func (s *Service) serveStatus(o *Opening, a *stream.Asked, args map[string]any) 
 		s.refuse(o, a, http.StatusBadRequest, "malformed")
 		return
 	}
-	st, err := s.Status(o)
+	st, err := s.Status(a.Context(), o)
 	if err != nil {
 		s.refuse(o, a, http.StatusServiceUnavailable, "unavailable")
 		return
@@ -178,7 +181,7 @@ func (s *Service) servePool(o *Opening, a *stream.Asked) {
 		s.refuse(o, a, http.StatusBadRequest, "malformed")
 		return
 	}
-	report, ok := listener.KeeperReport(o.ctx, s.o.Keeper.Ask, rev)
+	report, ok := s.report(o, a, rev)
 	if !ok {
 		s.refuse(o, a, http.StatusServiceUnavailable, "unavailable")
 		return
@@ -197,6 +200,19 @@ func (s *Service) servePool(o *Opening, a *stream.Asked) {
 		return
 	}
 	_ = a.Answer(o.ctx, http.StatusOK, answer)
+}
+
+// report asks the keeper for its report after rev, in one of o's places for
+// that. Whoever let go of the question waits for no place, and one that the
+// keeper was asked is waited for all the same: it is at work for it.
+func (s *Service) report(o *Opening, a *stream.Asked, rev uint64) (locuspool.Report, bool) {
+	select {
+	case o.reports <- struct{}{}:
+		defer func() { <-o.reports }()
+	case <-a.Context().Done():
+		return locuspool.Report{}, false
+	}
+	return listener.KeeperReport(o.ctx, s.o.Keeper.Ask, rev)
 }
 
 // refuse answers a refusal by its name, logged by the callback and the

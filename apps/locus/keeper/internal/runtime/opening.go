@@ -25,6 +25,9 @@ import (
 // ends.
 const endsAfter = locusstream.EndsAfterMs * time.Millisecond
 
+// reportsAtOnce is how many of a home's questions the keeper is asked at once.
+const reportsAtOnce = 4
+
 // Opening is one opening of a home as its runs here have it: what they reach
 // the home by, and all they reach. A run is started for one opening and never
 // changes it, so no call of its can reach another home, or a later opening of
@@ -49,6 +52,11 @@ type Opening struct {
 	end context.CancelFunc
 	// clock is the time since the machine started, its sleep among it.
 	clock func() time.Duration
+	// starts has a place for each of its starts under way, orders for each
+	// kill and each ask for its attempts that the service has not read, and
+	// reports for each question of its home's that the keeper has: a home that
+	// asks and lets go, however fast, has no more of any here.
+	starts, orders, reports chan struct{}
 
 	mu     sync.Mutex
 	live   *stream.Stream
@@ -63,7 +71,11 @@ func NewOpening(ctx context.Context, home string, of locusstream.Opening, worker
 	if clock == nil {
 		clock = sinceStart
 	}
-	o := &Opening{Home: home, Of: of, worker: worker, seal: workerauth.DispatchSealKey(worker), clock: clock, turned: make(chan struct{}), heard: clock()}
+	o := &Opening{
+		Home: home, Of: of, worker: worker, seal: workerauth.DispatchSealKey(worker),
+		starts: make(chan struct{}, locusstream.MaxExchanges), orders: make(chan struct{}, locusstream.MaxExchanges), reports: make(chan struct{}, reportsAtOnce),
+		clock: clock, turned: make(chan struct{}), heard: clock(),
+	}
 	o.ctx, o.end = context.WithCancel(ctx)
 	return o
 }
