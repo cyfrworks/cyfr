@@ -141,7 +141,7 @@ These subcommands expose host-level home management directly and through `cyfr`.
 | `cyfr-hostd home remove <id>` | Deletes what object storage has of the home where this node owns it, its Locus volume (including retained program directories), its directories, and finally its database row. | State is `closed`; no active lease stands. |
 | `cyfr-hostd home list` | Lists each home's ID, hostname, state, disk usage, and next wake time. | — |
 
-For a home that is kept in object storage, a setup link is made only under its claim and is there before it is printed; a node that does not own the home makes none (`76`).
+For a home that is kept in object storage, a setup link is made only under its claim and is there before it is printed; a node that does not own the home makes none (`76`). `cyfr-hostd` starts the home's Teller beside the command, which asks it for its floor: the claim raises the generation, which would otherwise hide that the home was put back.
 
 A setup link is a credential: the home mints it via `cyfrd admin setup-link` under its own UID, and `cyfr-hostd` relays it to the operator's terminal once without retaining a copy.
 
@@ -167,7 +167,7 @@ A home occupies one of eight states: `closed`, `waking`, `open`, `draining`, `ba
 
 A request arriving for a `draining` home waits for the drain to finish, then wakes the home again. **Default** quiet window: 10 minutes; **override:** per node.
 
-A home kept in object storage opens by itself after it has been closed for 7 days, though nothing of its own is due, so that it makes a new copy there and what was erased from it goes (§4.8).
+A home kept in object storage has its next copy there among what is due, and reports it as `next_wake`: 7 days after the last was made, however often it opened and closed or `cyfr-hostd` was restarted since, and a day after that for what was too young to delete. It is `busy` until such a copy is there, so the quiet window does not close it in the middle of one (§4.8).
 
 ### 4.2 Wake and spawn
 
@@ -240,6 +240,7 @@ Backup, restore, and update remain host-level `cyfr` commands. Each stops the st
 
 - **It holds the key; the home does not.** `serve --replica-bucket NAME --replica-region REGION --replica-credentials FILE` names the bucket and a file (`0600`, root's) with the key to it. `--replica-endpoint` names an S3 storage other than AWS, and `--replica-prefix` what every key begins with. The key is in no description, log, or setting that is kept.
 - **It relays.** Beside each such home it serves `run/replica.sock`: mode `0600`, given to `uid_cyfrd`, and each connection's user is asked of the kernel (`SO_PEERCRED`). A home can `get`, `put` (optionally only where nothing is, or only in the place of a version), `delete`, and `list` its claim, log, copies, and blobs. The relay puts `homes/<home_id>/` before every key, so a home has no way to name another's. Bodies stream through and are neither kept nor read, and S3 holds each to the digest it was signed with. `replica_wire.json` pins the wire; `internal/homesock/` is the socket and its framing, and serves any other home socket the same way.
+- **It says only what it knows.** An answer that a write was not done because of what is there means that and nothing else; one that met another write at the same moment (`409`), or that did not come in time, is unknown and is asked again. It answers a home once the storage is through with the body, whenever that was answered. A deletion that is unknown may be done at any time after, and no home counts on the contrary.
 - **It proves the storage first.** Everything rests on the storage refusing a write whose condition is not met. At start `cyfr-hostd` tries both conditions, met and unmet, on a key of its own. A storage that accepts what it must refuse ends the start before any home is served. One that does not answer keeps back only the homes in it, and is tried again when one is asked for.
 - **It forgets.** `home remove` first writes in the claim that the home is removed, then deletes all of its prefix, the claim last. A home whose claim names another node keeps everything there.
 

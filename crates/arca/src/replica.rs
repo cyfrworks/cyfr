@@ -32,10 +32,9 @@ mod standing;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -52,9 +51,9 @@ use crate::guard::Names;
 use crate::lease::{self, Lease};
 use crate::objects::Object;
 use crate::open::{self, Terms};
-use crate::store::{LeaseLost, OpenError, Workers};
+use crate::store::{LeaseLost, OpenError, WallTime, Workers};
 use base::Copier;
-use bucket::{Bucket, If, Put, blob_key};
+use bucket::{Bucket, If, Put, blob_place, mark};
 use claim::{Base, Found, Held, Place, Record, Right, Unwritten};
 use ship::Shipper;
 use standing::Standing;
@@ -124,6 +123,25 @@ struct Home {
     file: Arc<File>,
 }
 
+impl Home {
+    /// How many bytes its file has.
+    fn size(&self) -> u64 {
+        self.file.metadata().map_or(0, |file| file.len())
+    }
+}
+
+/// What a home that is kept in object storage has to do there by itself: a copy
+/// now and then, by which what was erased from it goes, and a day later what
+/// was too young to go with that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Upkeep {
+    /// Whether it is at that, or is about to be: it is not to be closed then.
+    pub goes_on: bool,
+    /// When it is to be at that next. It stays the same until it was, and is
+    /// past where it is to be now.
+    pub due: WallTime,
+}
+
 /// What each waits for of the others.
 #[derive(Default)]
 struct Signals {
@@ -140,6 +158,13 @@ struct Signals {
     folded: Option<Place>,
     /// A copy that is whole, for the record to name.
     base: Option<Base>,
+    /// Whether a copy is being made, or what is there is being looked through.
+    tends: bool,
+    /// When what is there is to be looked through again, in Unix milliseconds:
+    /// something is to go that was too young for it.
+    sweeps_at: Option<u64>,
+    /// When what failed is to be tried again by a home that closes until then.
+    put_off: Option<u64>,
     /// Who waits for the last of it, where the home is to be let go of.
     closes: Option<oneshot::Sender<Result<(), LeaseLost>>>,
     /// Whether nobody sends any more.
@@ -156,9 +181,10 @@ pub(crate) struct Shared {
     record: Mutex<Record>,
     signals: Mutex<Signals>,
     changed: Condvar,
-    /// The blobs that were staged since a sweep began, while one goes on.
-    /// Nothing of them is deleted, whatever the sweep found.
-    staged: Mutex<Option<HashSet<Object>>>,
+    /// How many marks were given out.
+    marks: AtomicU64,
+    /// When the opening began, in Unix milliseconds.
+    began: u64,
     ended: Arc<AtomicBool>,
 }
 
@@ -212,6 +238,32 @@ impl Shared {
         lock(&self.record).clone()
     }
 
+    /// A mark that nothing was ever put there with, and that is greater than
+    /// every one before.
+    fn mark(&self) -> String {
+        let count = self.marks.fetch_add(1, Ordering::Relaxed);
+        mark(lock(&self.record).generation.get(), count)
+    }
+
+    /// Where the bytes of a blob are put, this once.
+    fn blob_key(&self, object: &Object) -> String {
+        blob_place(object) + &self.mark()
+    }
+
+    pub(crate) fn upkeep(&self) -> Upkeep {
+        let size = self.home().map_or(0, |home| home.size());
+        let record = self.record();
+        // One that is due now has been since the last, or since there is none.
+        let last = record.base.map_or(self.began, |base| base.made_at);
+        let copies = base::due(&record, size).unwrap_or(last);
+        let signals = lock(&self.signals);
+        let next = signals.sweeps_at.map_or(copies, |at| at.min(copies));
+        Upkeep {
+            goes_on: signals.tends,
+            due: WallTime(signals.put_off.unwrap_or(next)),
+        }
+    }
+
     /// Something is committed now, which has its time from here on.
     pub(crate) fn commits(&self, now: u64, counts: bool) {
         if self.standing.commits(now, counts) {
@@ -237,13 +289,9 @@ impl Shared {
     /// now and that nobody published yet: so no row that is acknowledged is
     /// ever of a blob that is not there.
     pub(crate) fn keeps(&self, object: &Object, bytes: &[u8]) -> Result<(), StoreError> {
-        // A sweep that found nothing refer to it is through with it first.
-        if let Some(staged) = &mut *lock(&self.staged) {
-            staged.insert(*object);
-        }
-        let until = Instant::now() + SETTLES_WITHIN;
+        let (key, until) = (self.blob_key(object), Instant::now() + SETTLES_WITHIN);
         while !self.has_ended() && self.holds().is_ok() {
-            match self.bucket.put(&blob_key(object), bytes, If::Any) {
+            match self.bucket.put(&key, bytes, If::Any) {
                 Put::Done(_) => return Ok(()),
                 Put::Unmet | Put::Unknown if Instant::now() >= until => break,
                 Put::Unmet | Put::Unknown => thread::sleep(self.pace.again),
@@ -300,7 +348,7 @@ impl Kept {
         };
         let shared = &self.shared;
         shared.commits(shared.machine.boot_ms(), true);
-        shared.signals(|signals| signals.home = Some(Arc::new(home)));
+        shared.signals(|signals| (signals.home, signals.tends) = (Some(Arc::new(home)), true));
         let copier = Copier::new(shared.clone());
         self.threads
             .push(spawn("arca-copies", move || copier.run())?);
@@ -337,8 +385,8 @@ fn spawn(
 }
 
 /// How far a home's file is, by the generation and the fence of its lease:
-/// each write of that is after the one before, so of two files of one home the
-/// greater has more of it.
+/// each commit writes a greater one, so of two files of one home the greater
+/// has more of it.
 type Reached = Option<(u64, u64)>;
 
 fn reached(lease: Option<&Lease>) -> Reached {
@@ -427,47 +475,58 @@ fn claims_once(
         Found::Missing if !is_marked(place).map_err(unwritable)? => (None, None),
         Found::Missing | Found::Damaged | Found::Unknown => return Err(OpenError::Unrestorable),
     };
-    let mut row = None;
+    let below = |last: Option<Generation>| match terms.floor {
+        Some(floor) if last.is_none_or(|last| last < floor) => {
+            Err(OpenError::RolledBack { row: last, floor })
+        }
+        _ => Ok(()),
+    };
     let mut goes_on = false;
-    if let Some(record) = &found {
+    let file = if let Some(record) = &found {
         if record.home != terms.home {
             return Err(OpenError::AnotherHome);
         }
         let version = version.as_deref().unwrap_or_default();
         let right = record.right(replica, version).ok_or(OpenError::Elsewhere)?;
         let has_file = path.metadata().is_ok_and(|file| file.len() > 0);
-        // One that claimed a new home and ended before it made anything of it
-        // has nothing to have back.
-        let has_none = right == Right::Owns && !has_file && record.at.is_none();
-        if !has_none && (right != Right::Owns || !has_file) {
+        // One that is new has nothing to have back. Of any other what is not here
+        // is there, or is lost.
+        let pulls = right != Right::Owns || !has_file && !record.fresh;
+        if pulls {
+            // Nothing here is written over with less than was served.
+            below(Some(record.generation))?;
             pull::pull(place, terms, &bucket, record)?;
         }
         let file = open::seen(&path, open::site(&path), names, terms, |_| Ok(()))?;
-        let is_restored = file.as_ref().is_some_and(|file| file.marker.is_some());
-        // The storage may have been put back itself, and then says too little.
-        let too_low = |floor: &Generation| record.generation < *floor && !is_restored;
-        if let Some(floor) = terms.floor.filter(too_low) {
-            let row = Some(record.generation);
-            return Err(OpenError::RolledBack { row, floor });
-        }
-        match file {
-            Some(file) => {
-                goes_on = self::goes_on(&path, &file, record)?;
-                row = file.lease.generation;
+        if file.as_ref().is_none_or(|file| file.marker.is_none()) {
+            // The storage may have been put back itself, and then says too
+            // little, and so may the file. One that has all that was ever
+            // acknowledged and no more is what another node would have too: of
+            // the opening that was served last there may be nothing in it.
+            below(Some(record.generation))?;
+            let lease = file.as_ref().map(|file| &file.lease);
+            let is_at = |at: Place| reached(lease) == Some((at.generation.get(), at.fence));
+            if !record.at.is_some_and(is_at) {
+                below(lease.and_then(|lease| lease.generation))?;
             }
+        }
+        match &file {
+            Some(file) => goes_on = self::goes_on(&path, file, record)?,
             None if record.at.is_some() => return Err(OpenError::Behind),
+            None if !record.fresh => return Err(OpenError::Unrestorable),
             None => {}
         }
+        file
     } else {
         open::fit(&path, open::site(&path), names, terms, true)?;
-        let file = open::seen(&path, open::site(&path), names, terms, |_| Ok(()))?;
-        row = file.and_then(|file| file.lease.generation);
-    }
+        open::seen(&path, open::site(&path), names, terms, |_| Ok(()))?
+    };
+    let row = file.as_ref().and_then(|file| file.lease.generation);
     let last = found.as_ref().map(|record| record.generation);
     let generation = lease::after(row.max(terms.floor).max(last))?;
     let next = match &found {
-        Some(record) => record.opened(replica, generation, goes_on),
-        None => Record::enrolled(terms.home, replica, generation),
+        Some(record) if goes_on => record.opened(replica, generation),
+        _ => Record::enrolled(terms.home, replica, generation, file.is_none()),
     };
     let mut held = Held::new(
         bucket.clone(),
@@ -495,7 +554,8 @@ fn claims_once(
         record: Mutex::new(held.record.clone()),
         signals: Mutex::default(),
         changed: Condvar::new(),
-        staged: Mutex::default(),
+        marks: AtomicU64::new(0),
+        began: terms.machine.wall().0,
         ended,
     });
     let mut kept = Kept {

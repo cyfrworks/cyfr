@@ -31,8 +31,8 @@ const (
 	mostBody = 5 << 30
 	// smallWithin is how long the storage has for a claim, a delete and a list,
 	// and bodyWithin for anything else, with bodyEach more for each mebibyte.
-	// No home waits longer than a second more, and a delete that is not known to
-	// be done is not done after: whoever has the home next counts on that.
+	// No home waits longer than a second more. What is not known to be done by
+	// then may be done long after, and nobody counts on that it is not.
 	smallWithin = 5 * time.Second
 	bodyWithin  = 60 * time.Second
 	bodyEach    = time.Second
@@ -372,6 +372,9 @@ func (g *Group) Forget(ctx context.Context, home string) error {
 			done()
 			if is != Done {
 				return failed("a list of what the home has there", is)
+			}
+			if more && (len(page) == 0 || page[len(page)-1].Key <= after) {
+				return fmt.Errorf("%w: a list of what the home has there does not go on", ErrSilent)
 			}
 			for _, one := range page {
 				deleting, done := context.WithTimeout(ctx, smallWithin)

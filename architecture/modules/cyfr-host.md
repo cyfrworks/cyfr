@@ -59,7 +59,7 @@ The binary exposes `serve` for running a home and `admin` subcommands for local 
 | `cyfrd admin dump` | Running home via its admin socket | Prints active scopes, queue depths, and lane waits |
 | `cyfrd admin link-text` | Running home via its admin socket | Prints the live link text as `CYFR_LINK_TEXT=` (empty line and exit `0` while `cyfr-link` has not reported a link yet; refused if no tunnel listener is configured; never logged or included in `roster`/`dump`) |
 | `cyfrd admin restore-declare` | Exclusive access to the database file (takes the OS lock and refuses if a home is running) | Writes the restore marker and prints `CYFR_RESTORE_ID=` and `CYFR_RESTORE_DECLARED=`, pinned by `restore_barrier.json` |
-| `cyfrd admin setup-link` | Exclusive access to the database file, and the claim of a home that is kept in object storage | Generates and prints a new setup link once. A home that is another node's (`76`), whose storage does not answer (`75`), or that was claimed before and is described without `replica` (`78`) gets none, and nothing of it changes |
+| `cyfrd admin setup-link` | Exclusive access to the database file; for a home that is kept in object storage also its claim, and its Teller, which says the floor | Generates and prints a new setup link once. A home that is another node's (`76`), whose storage or Teller does not answer (`75`), that is older than what was served, whose restore is declared, or that was claimed before and is described without `replica` (`78`) gets none, and nothing of it changes |
 | `cyfrd admin check` | Exclusive access to the database file | Verifies digests and invariants without modifying state |
 
 `schema`, `holders`, `roster`, `link-text`, and `restore-declare` serve the local `cyfr` CLI's lifecycle and update workflows using stable `CYFR_*=` line prefixes. Because `cyfr update` queries a *running* container for its schema before stopping anything, `schema` must require no database file or lock.
@@ -271,7 +271,7 @@ fn home(base: Foundation, d: &Description, tasks: Arc<dyn Tasks>) -> Home {
 
 - **Total bound:** `30 s`, fitting inside the `40 s` grace period configured in Compose today. A home kept in object storage then has up to `10 s` more to have its last commits acknowledged. If they are not, it exits `75`, and its next opening on this node sends them.
 - **Zero writes after lease loss:** If the lease is lost, nothing is written. All scopes are canceled and the process exits; the next opening settles unfinished state.
-- **Idle status:** A home is `idle` when no connection is open, no run, turn, session, build, or Teller stream is live, and no consumer is behind. `cyfr-hostd` decides whether to close it; a home never closes itself for being idle.
+- **Idle status:** A home is `idle` when no connection is open, no run, turn, session, build, or Teller stream is live, no consumer is behind, and no copy to object storage is being made. Its next wake is the earliest of what is due, the next such copy among it. `cyfr-hostd` decides whether to close it; a home never closes itself for being idle.
 
 ### 4.8 Telemetry
 

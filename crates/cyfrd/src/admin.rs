@@ -17,7 +17,7 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use arca::{FileStanding, Holder, Opening, ReserveState, Store, schema_fingerprint};
+use arca::{Holder, Opening, ReserveState, Store, schema_fingerprint};
 use prima::secret::Secret;
 use prima::{Generation, Ingress};
 use rustix::process::geteuid;
@@ -32,7 +32,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::description::{At, Description};
 use crate::listen::{ACCEPT_AGAIN, socket};
-use crate::opening::{DOMAINS, Stop};
+use crate::opening::{DOMAINS, Stop, floor};
 use crate::scope::Scope;
 use crate::{USAGE, process, serve};
 
@@ -276,16 +276,8 @@ fn front(d: &Description) -> Option<String> {
 /// is none any more. It is answered once it is kept wherever the home is.
 async fn setup_token(opening: Opening) -> Result<Secret<String>, Stop> {
     let base = Foundation::new(opening.store, opening.cap);
-    let mints = async {
-        if let FileStanding::RestoreDeclared(_) = opening.standing {
-            let why = "a restore of this home is declared, and takes away what is made before the \
-                       home has opened once";
-            return Err(Stop::Refused(why.to_owned()));
-        }
-        let unmade = |why| Stop::Faulted(format!("no setup link can be made: {why}"));
-        base.mint_setup_token().await.map_err(unmade)
-    };
-    let token = mints.await;
+    let unmade = |why| Stop::Faulted(format!("no setup link can be made: {why}"));
+    let token = base.mint_setup_token().await.map_err(unmade);
     // Let go of whatever came of it, so that the home may be opened at once.
     let released = opening.lease.release().await;
     let token = token?;
@@ -300,8 +292,13 @@ fn setup_link(d: &Description) -> Result<(), Stop> {
     let own = own.map_err(|why| Stop::Faulted(format!("no runtime: {why}")))?;
     let token = own.block_on(async {
         // One that is kept in object storage as well is claimed for this, or
-        // nothing is changed: another node may have it.
-        let aside = Store::open_aside(&d.folder, d.home_id, DOMAINS, d.replica.as_ref());
+        // nothing is changed: another node may have it. Its teller says whether
+        // it is old, which the claim would hide.
+        let floor = match &d.replica {
+            Some(_) => floor(d.home_id, &d.teller).await?,
+            None => None,
+        };
+        let aside = Store::open_aside(&d.folder, d.home_id, floor, DOMAINS, d.replica.as_ref());
         setup_token(aside.await?).await
     })?;
     says(format_args!("{front}/setup#{}", token.expose_secret()))

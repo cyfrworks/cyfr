@@ -62,6 +62,7 @@ type Listed struct {
 type Storage interface {
 	// Get is what is at the key, which whoever asked closes.
 	Get(ctx context.Context, key string) (is Is, version string, body io.ReadCloser, size int64)
+	// Put answers once nobody reads the body any more, however much of it was.
 	Put(ctx context.Context, key string, body Body, when If) (is Is, version string)
 	Delete(ctx context.Context, key string) Is
 	// List is up to a page of the keys that begin so, in their order: those
@@ -83,11 +84,18 @@ func Probe(ctx context.Context, storage Storage, node string) (err error) {
 	_, _ = rand.Read(random[:])
 	key := "probe/" + node + "-" + hex.EncodeToString(random[:])
 	put := func(text string, when If) (Is, string) { return storage.Put(ctx, key, bodyOf([]byte(text)), when) }
-	defer func() {
-		// It has nothing of anybody's, and is in nobody's way where it stays.
-		_ = storage.Delete(context.WithoutCancel(ctx), key)
-	}()
+	// What is written has nothing of anybody's, and is in nobody's way where it
+	// stays: so whoever waits for this waits for that no longer than for anything
+	// else, though their own time is over.
+	cleans := func(key string) {
+		clean, done := context.WithTimeout(context.WithoutCancel(ctx), smallWithin)
+		defer done()
+		_ = storage.Delete(clean, key)
+	}
 	is, first := put("first", If{Absent: true})
+	if is != Refused {
+		defer cleans(key)
+	}
 	if is != Done {
 		return failed("the first write to it", is)
 	}
@@ -128,7 +136,7 @@ func Probe(ctx context.Context, storage Storage, node string) (err error) {
 	// And in the place of nothing, which is not to make it.
 	gone := key + "-gone"
 	if is, _ := storage.Put(ctx, gone, bodyOf([]byte("wrong")), If{Is: second}); is == Done {
-		_ = storage.Delete(context.WithoutCancel(ctx), gone)
+		cleans(gone)
 		return ErrUnheld
 	} else if is != Missing && is != Unmet {
 		return failed("a write in the place of nothing", is)

@@ -507,7 +507,28 @@ func (h *Host) admin(ctx context.Context, row store.Home, what string) ([]byte, 
 
 // SetupLink is what the home itself makes. What it answered is not repeated
 // where it is no link.
-func (h *Host) SetupLink(ctx context.Context, row store.Home) (string, error) {
+//
+// One that is kept in object storage as well is claimed for that, which would
+// hide that its files are old. So its teller is there meanwhile, which knows.
+func (h *Host) SetupLink(ctx context.Context, row store.Home) (_ string, err error) {
+	if row.Replicated {
+		teller, err := h.Teller(row)
+		if err != nil {
+			return "", fmt.Errorf("its teller did not start: %w", err)
+		}
+		// Nothing of the home is left once this is over, as whoever opens it
+		// next counts on.
+		defer func() {
+			select {
+			case <-teller.Ended():
+				if err != nil {
+					err = fmt.Errorf("%w; %w", err, endedAs(teller))
+				}
+			default:
+				endTeller(teller)
+			}
+		}()
+	}
 	said, err := h.admin(ctx, row, "setup-link")
 	if err != nil {
 		return "", err

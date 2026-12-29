@@ -100,30 +100,83 @@ func TestACopyGoesOnWithoutWhoeverAskedForIt(t *testing.T) {
 	}, lives)
 }
 
-// It opens by itself once a week, though nobody asks for it and nothing of its
-// own is due: what was erased from it is in object storage until then. No other
-// home does.
-func TestAReplicatedHomeOpensOnceAWeek(t *testing.T) {
-	for _, replicated := range []bool{true, false} {
-		synctest.Test(t, func(t *testing.T) {
-			b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed, Replicated: replicated}}, lives)
-			for range 3 {
-				time.Sleep(copiedEach - 2*Quiet)
-				b.is(store.Closed)
-				time.Sleep(2*Quiet + time.Minute)
-				if replicated {
-					b.is(store.Open)
-				} else {
-					b.is(store.Closed)
-				}
-				time.Sleep(Quiet)
-				b.is(store.Closed)
+// Whoever asked is gone while the home opens, and it was not claimed by then:
+// it is as it was all the same. One that is claimed before it has ended is kept
+// there: nobody else says so of it.
+func TestAHomeIsAsItWasThoughNobodyWaitsForThat(t *testing.T) {
+	for _, claimed := range []bool{false, true} {
+		on(t, func(b bench) {
+			var ended atomic.Bool
+			b.machine.stored = func() (Stored, error) { return Stored{Claimed: claimed && ended.Load()}, nil }
+			b.machine.starts = []func(*fake){func(p *fake) {
+				<-p.told
+				ended.Store(true)
+				p.ends(0)
+			}}
+			ctx, gone := context.WithTimeout(b.Context(), time.Second)
+			defer gone()
+			if err := b.node.Replicate(ctx, "one"); !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("it is over with %v", err)
 			}
-			if err := b.node.Stop(t.Context()); err != nil {
-				t.Error(err)
+			b.is(store.Closed)
+			if is := b.home.told().Replicated; is != claimed {
+				t.Errorf("claimed %v, it is kept there: %v", claimed, is)
 			}
-		})
+		}, lives)
 	}
+}
+
+// One that was kept there before stays so, whatever became of its claim: its
+// file opens in no other way.
+func TestAHomeThatIsKeptThereStaysSoWhereItsClaimIsGone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed, Replicated: true}}, ends(78))
+		b.machine.stored = func() (Stored, error) { return Stored{}, nil }
+		if err := b.node.Replicate(b.Context(), "one"); err == nil || !strings.Contains(err.Error(), "did not open") {
+			t.Errorf("it is over with %v", err)
+		}
+		b.did("row waking", "start replicated", "row closed 0, reported")
+		if !b.home.told().Replicated {
+			t.Error("it is not kept there any more")
+		}
+		if err := b.node.Stop(t.Context()); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// It opens by itself for its next copy when it said so last, and at no other
+// time: whatever was opened in between, and by a node that was started since.
+func TestAReplicatedHomeOpensWhenItsNextCopyIsDue(t *testing.T) {
+	const week = 7 * 24 * time.Hour
+	synctest.Test(t, func(t *testing.T) {
+		made := time.Now()
+		copies := func(p *fake) {
+			p.opens()
+			if time.Since(made) >= week {
+				made = time.Now()
+			}
+			due := made.Add(week).UnixMilli()
+			p.lines <- control.Line{Kind: control.Idle, NextWake: &due}
+			<-p.told
+			p.lines <- control.Line{Kind: control.Exited, NextWake: &due, Generation: 7}
+			p.ends(0)
+		}
+		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed, Replicated: true}}, copies)
+		b.enter().Leave()
+		time.Sleep(6 * 24 * time.Hour)
+		b.is(store.Closed)
+		b.enter().Leave()
+		time.Sleep(Quiet)
+		b.is(store.Closed)
+		time.Sleep(time.Until(made.Add(week)) - time.Second)
+		b.is(store.Closed)
+		time.Sleep(time.Minute)
+		b.is(store.Open)
+		if err := b.node.Stop(t.Context()); err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 // A home whose file is gone from this node has it back from object storage as

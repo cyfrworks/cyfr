@@ -44,10 +44,6 @@ const (
 	// busy.
 	savesAhead = 10
 	saveEach   = time.Second
-	// copiedEach is how long a home that is kept in object storage as well stays
-	// closed at the most. A copy of it is a week old at the most where it is open
-	// (crates/arca/src/replica/base.rs), and is made anew once it opens after.
-	copiedEach = 7 * 24 * time.Hour
 	// fetchWithin is how much longer than any other a home has to open that first
 	// has to have its file from object storage: as long as a large one takes. It
 	// goes on where it was, should it be ended all the same.
@@ -373,23 +369,8 @@ func (h *Home) arrange() {
 	}
 	if h.retries && (!h.due.Valid || h.notBefore.Before(at)) {
 		at = h.notBefore
-	} else if !h.due.Valid && !h.replicated {
+	} else if !h.due.Valid {
 		return
-	}
-	if h.replicated {
-		// What was erased from it is in object storage until it makes a new copy
-		// there, which it does while it is open: so it is, now and then, though
-		// nobody asks for it.
-		since := h.last
-		if since.IsZero() {
-			since = h.node.began
-		}
-		if copies := since.Add(copiedEach); at.IsZero() || copies.Before(at) {
-			at = copies
-		}
-		if at.Before(h.notBefore) {
-			at = h.notBefore
-		}
 	}
 	h.openAt(at)
 }
@@ -650,13 +631,7 @@ func (h *Home) keep(now *life, teller Program, stop <-chan struct{}, lost chan<-
 		case <-teller.Ended():
 		case <-stop:
 			stopped = true
-			teller.Terminate()
-			select {
-			case <-teller.Ended():
-			case <-time.After(tellerStopsWithin):
-				teller.Kill()
-				<-teller.Ended()
-			}
+			endTeller(teller)
 		}
 		exit := teller.Exit()
 		if exit.Then() == control.Report {
@@ -688,6 +663,17 @@ func (h *Home) keep(now *life, teller Program, stop <-chan struct{}, lost chan<-
 			lost <- loss{fmt.Errorf("its teller did not start: %w", err), control.BackOff}
 			return
 		}
+	}
+}
+
+// endTeller has the teller end, and answers once it has.
+func endTeller(teller Program) {
+	teller.Terminate()
+	select {
+	case <-teller.Ended():
+	case <-time.After(tellerStopsWithin):
+		teller.Kill()
+		<-teller.Ended()
 	}
 }
 

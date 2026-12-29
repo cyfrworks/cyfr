@@ -42,6 +42,17 @@ struct Clocks {
     lost: Option<LeaseLost>,
 }
 
+impl Clocks {
+    /// Has the home be lost for good once either is over at `now`.
+    fn look(&mut self, now: u64) {
+        let since = [self.unread, self.sending].into_iter().flatten().min();
+        let is_late = since.is_some_and(|since| now >= since.saturating_add(DEADLINE_MS));
+        if is_late || now >= self.claimed {
+            self.lost.get_or_insert(LeaseLost::Unshipped);
+        }
+    }
+}
+
 impl Standing {
     /// Of an opening whose claim is there by a write that began at `began`.
     pub(crate) fn new(began: u64) -> Self {
@@ -64,13 +75,7 @@ impl Standing {
     /// Fails once the home is not this opening's any more, and each time after.
     pub(crate) fn holds(&self, now: u64) -> Result<(), LeaseLost> {
         let mut clocks = self.clocks();
-        if clocks.lost.is_none() {
-            let since = [clocks.unread, clocks.sending].into_iter().flatten().min();
-            let is_late = since.is_some_and(|since| now >= since.saturating_add(DEADLINE_MS));
-            if is_late || now >= clocks.claimed {
-                clocks.lost = Some(LeaseLost::Unshipped);
-            }
-        }
+        clocks.look(now);
         clocks.lost.map_or(Ok(()), Err)
     }
 
@@ -97,10 +102,13 @@ impl Standing {
         clocks.read = clocks.made;
     }
 
-    /// The claim is there by a write that began at `began`. `acknowledged` is
-    /// whether it says that what was being sent is there.
-    pub(crate) fn written(&self, began: u64, acknowledged: bool) {
+    /// It is known at `now` that the claim is there by a write that began at
+    /// `began`. `acknowledged` is whether it says that what was being sent is
+    /// there. What came too late gives nobody the home back, though nobody has
+    /// asked since it was.
+    pub(crate) fn written(&self, now: u64, began: u64, acknowledged: bool) {
         let mut clocks = self.clocks();
+        clocks.look(now);
         clocks.claimed = clocks.claimed.max(began.saturating_add(DEADLINE_MS));
         if acknowledged {
             clocks.sending = None;
@@ -149,14 +157,14 @@ mod tests {
         let standing = Standing::new(0);
         assert!(standing.commits(1_000, true));
         for now in (2_000..16_000).step_by(1_000) {
-            standing.written(now, false);
+            standing.written(now, now, false);
             assert_eq!(standing.holds(now), Ok(()), "{now}");
         }
         assert_eq!(standing.holds(15_999), Ok(()));
         assert_eq!(standing.holds(16_000), Err(LeaseLost::Unshipped));
         // Nor is it had back, whatever is acknowledged after.
         standing.reads();
-        standing.written(16_001, true);
+        standing.written(16_001, 16_001, true);
         assert_eq!(standing.holds(16_001), Err(LeaseLost::Unshipped));
     }
 
@@ -169,23 +177,41 @@ mod tests {
         assert!(!standing.commits(5_000, true));
         standing.reads();
         standing.commits(9_000, true);
-        standing.written(14_000, false);
+        standing.written(14_000, 14_000, false);
         assert_eq!(standing.waits(14_000), 13_000);
         assert_eq!(standing.holds(15_999), Ok(()));
         // The two that were read are there, and the third has as long as any.
-        standing.written(15_500, true);
+        standing.written(15_600, 15_500, true);
         assert_eq!(standing.waits(16_000), 7_000);
         assert_eq!(standing.holds(16_000), Ok(()));
-        standing.written(23_000, false);
+        standing.written(23_000, 23_000, false);
         assert_eq!(standing.holds(23_999), Ok(()));
         assert_eq!(standing.holds(24_000), Err(LeaseLost::Unshipped));
+    }
+
+    /// What was written in time and is heard of too late is of no use, though
+    /// nobody asked in between whether the home is this opening's: neither for a
+    /// commit nor for the claim.
+    #[test]
+    fn what_is_heard_of_too_late_gives_nobody_the_home_back() {
+        for (heard, holds) in [(14_999, Ok(())), (15_000, Err(LeaseLost::Unshipped))] {
+            let standing = Standing::new(5_000);
+            standing.commits(0, true);
+            standing.reads();
+            standing.written(heard, 14_000, true);
+            assert_eq!(standing.holds(heard), holds, "a commit, at {heard}");
+            assert_eq!(standing.holds(0), holds);
+            let standing = Standing::new(0);
+            standing.written(heard, 14_000, false);
+            assert_eq!(standing.holds(heard), holds, "the claim, at {heard}");
+        }
     }
 
     #[test]
     fn a_claim_nobody_writes_is_lost_though_nothing_was_committed() {
         let standing = Standing::new(1_000);
         assert_eq!(standing.holds(15_999), Ok(()));
-        standing.written(10_000, false);
+        standing.written(10_000, 10_000, false);
         assert_eq!(standing.holds(24_999), Ok(()));
         assert_eq!(standing.holds(25_000), Err(LeaseLost::Unshipped));
         // What it was lost by first is what is said.
@@ -203,12 +229,12 @@ mod tests {
         let standing = Standing::new(0);
         assert!(!standing.commits(0, false));
         assert!(!standing.owes() && !standing.is_whole());
-        standing.written(10_000, false);
+        standing.written(10_000, 10_000, false);
         assert_eq!(standing.holds(20_000), Ok(()));
         assert!(standing.commits(20_000, true) && standing.owes());
         standing.reads();
         assert!(standing.owes() && !standing.is_whole());
-        standing.written(21_000, true);
+        standing.written(21_000, 21_000, true);
         assert!(!standing.owes() && standing.is_whole());
     }
 }

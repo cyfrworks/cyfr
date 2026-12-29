@@ -153,6 +153,8 @@ pub(crate) struct Engine {
     pub(crate) until: Cell<u64>,
     /// That lease's fence, as the transaction that is open read it.
     pub(crate) fence: Cell<u64>,
+    /// How many rows were ever changed before that transaction.
+    pub(crate) had_changed: Cell<u64>,
     /// Whether this opening holds the home for nobody any more, on every
     /// connection it has.
     pub(crate) ended: Arc<AtomicBool>,
@@ -407,6 +409,7 @@ impl Engine {
     fn begin(&self, how: &str) -> Result<(), StoreError> {
         self.broken.take();
         self.rollback();
+        self.had_changed.set(self.db.changed());
         if let Err(why) = self.db.run(how, []) {
             // Whoever keeps it from beginning may be the one that has the home
             // now. Its rows say so, and are read whoever writes.
@@ -464,6 +467,13 @@ impl Engine {
 
     fn commit(&self, at: Point) -> Result<(), StoreError> {
         self.owns()?;
+        if self.replica.is_some() && self.db.changed() != self.had_changed.get() {
+            // So that of two files of the home each says which has more of it,
+            // whatever was committed in between.
+            let raises = "UPDATE leases SET fence = fence + 1 WHERE id = 1";
+            let raised = self.db.run(raises, []);
+            raised.map_err(|why| failed("leases", &why))?;
+        }
         self.keep(at)
     }
 
@@ -777,7 +787,8 @@ impl Engine {
         self.folding.set(false);
         if let (Some(replica), Some(tail)) = (&self.replica, &self.tail) {
             // The journal is asked too, and not only who counts its commits.
-            let may = replica.standing.is_whole() && tail.borrow_mut().folds() == Ok(true);
+            let committed = self.db.committed();
+            let may = replica.standing.is_whole() && tail.borrow_mut().folds(committed) == Ok(true);
             if !may {
                 return replica.asks_for_a_fold();
             }
@@ -802,7 +813,7 @@ impl Engine {
         };
         let lease = read_lease(&self.db).map_err(|why| failed("leases", &why))?;
         let lease = lease.ok_or(StoreError::Internal)?;
-        let Ok(changes) = tail.borrow_mut().read() else {
+        let Ok(changes) = tail.borrow_mut().read(self.db.committed()) else {
             // What is missing is missing for good, and is never sent as if it
             // were not. The next opening begins from what is there.
             replica.standing.loses(LeaseLost::Unshipped);

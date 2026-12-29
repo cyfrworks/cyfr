@@ -35,6 +35,8 @@ pub enum Fault {
     Lost,
     /// It is done, and nobody knows whether it is.
     Unheard,
+    /// It is not done, and is answered as one of which something was there.
+    Unmet,
     /// It is not done, nobody knows whether it is, and it is once
     /// `Storage::lands` says so: if what has to be so for it is so then.
     Late,
@@ -184,6 +186,7 @@ impl Storage {
         let fault = faults(&asked);
         let answer = match fault {
             Fault::Lost => None,
+            Fault::Unmet => Some((object([("is", "unmet".into())]), Vec::new())),
             Fault::Late => {
                 lock(&self.state).late.push((asked, head, body));
                 None
@@ -191,7 +194,8 @@ impl Storage {
             Fault::None | Fault::Unheard => Some(lock(&self.state).does(&asked, &head, &body)),
         };
         let unknown = (object([("is", "unknown".into())]), Vec::new());
-        let (head, body) = answer.filter(|_| fault == Fault::None).unwrap_or(unknown);
+        let is_heard = matches!(fault, Fault::None | Fault::Unmet);
+        let (head, body) = answer.filter(|_| is_heard).unwrap_or(unknown);
         let head = json::write(&head);
         let mut said = (head.len() as u32).to_be_bytes().to_vec();
         said.extend((body.len() as u64).to_be_bytes());

@@ -15,8 +15,14 @@
 //! A piece of a copy is called by what it hashes to. A piece that did not
 //! change is there already, and one that was begun and not ended goes on where
 //! it was.
+//!
+//! What nothing refers to is deleted, and a deletion nobody heard of may be done
+//! long after. By then the same bytes may be needed again: a blob that is
+//! stored once more, or a piece that is as it was two copies ago. So those are
+//! put under another key (`bucket::mark`), and what is there already is counted
+//! on only where nobody can have told it to go.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::FileExt as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -27,10 +33,13 @@ use prima::json::{self, Value, object};
 
 use crate::engine::Engine;
 use crate::objects::Object;
-use crate::replica::bucket::{BASE, BLOBS, If, LOG, Listed, Put, base_key, blob_key, segment_key};
+use crate::replica::bucket::{
+    self, BASE, BLOBS, If, LOG, Listed, Put, blob_place, list_key, marked, piece_key, segment_key,
+};
 use crate::replica::claim::{Base, Record};
-use crate::replica::{Home, SETTLES_WITHIN, Shared, lock};
-use crate::store::Lane;
+use crate::replica::pull::{self, last_put};
+use crate::replica::{Home, SETTLES_WITHIN, Shared};
+use crate::store::{Lane, OpenError};
 
 /// How long a piece of a copy is.
 pub(crate) const PIECE: u64 = 4 * 1024 * 1024;
@@ -45,6 +54,9 @@ const LONGEST_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
 const LEFT_S: u64 = 24 * 60 * 60;
 /// How long after a sweep the next is.
 const SWEEPS_EACH: Duration = Duration::from_secs(LEFT_S);
+/// How long after a copy or a sweep that failed a home opens for the next try,
+/// if it closed meanwhile. While it is open it tries again sooner.
+const PUT_OFF_MS: u64 = 60 * 60 * 1_000;
 /// How long the log is before a copy is due: as long as the file, or this.
 const SHORTEST_LOG: u64 = 16 * 1024 * 1024;
 /// And how many segments it has, by how many openings: each is to be fetched by
@@ -55,31 +67,40 @@ const MOST_RUNS: usize = 64;
 /// share one line.
 const HOLDS_BACK_MS: u64 = 3_000;
 
-/// Whether a copy is due, of a file of `size` bytes at `now`.
-fn is_due(record: &Record, size: u64, now: u64) -> bool {
-    let (Some(at), Some(base)) = (record.at, record.base) else {
-        // The first is due once anything is there to go on it.
-        return record.at.is_some();
-    };
-    // A clock that was set back says nothing of how old it is.
-    now.abs_diff(base.made_at) >= LONGEST_MS
-        || at.bytes.saturating_sub(base.bytes) >= size.max(SHORTEST_LOG)
+/// When a copy is due, of a file of `size` bytes: in Unix milliseconds, or none
+/// where it is due already.
+pub(crate) fn due(record: &Record, size: u64) -> Option<u64> {
+    let (at, base) = (record.at?, record.base?);
+    let is_long = at.bytes.saturating_sub(base.bytes) >= size.max(SHORTEST_LOG)
         || at.seq.saturating_sub(base.seq) >= MOST_SEGMENTS
-        || record.runs.len() >= MOST_RUNS
+        || record.runs.len() >= MOST_RUNS;
+    (!is_long).then_some(base.made_at.saturating_add(LONGEST_MS))
+}
+
+/// Whether one is due at `now`. A clock that was set back says nothing of how
+/// old the last is.
+fn is_due(record: &Record, size: u64, now: u64) -> bool {
+    let made_at = record.base.map_or(0, |base| base.made_at);
+    due(record, size).is_none_or(|due| now >= due || made_at.saturating_sub(now) >= LONGEST_MS)
 }
 
 /// The pieces of a copy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Pieces {
+    /// The list's own, since no list is ever put where one was.
+    pub(crate) mark: String,
     /// How long the file is, each piece of which but the last is `PIECE` long.
     pub(crate) size: u64,
-    pub(crate) each: Vec<Digest>,
+    /// What each hashes to, and the mark it was put there with.
+    pub(crate) each: Vec<(Digest, String)>,
 }
 
 impl Pieces {
     pub(crate) fn write(&self) -> Option<String> {
-        let each = self.each.iter().map(|piece| Value::Text(piece.to_string()));
+        let each = self.each.iter();
+        let each = each.map(|(piece, mark)| Value::Text(format!("{}/{mark}", piece.hex())));
         let pieces = object([
+            ("mark", Value::Text(self.mark.clone())),
             ("size", self.size.into()),
             ("pieces", Value::List(each.collect())),
         ]);
@@ -90,12 +111,17 @@ impl Pieces {
         let Ok(Value::Object(mut said)) = json::read(bytes) else {
             return None;
         };
+        let mark = said.remove("mark")?.as_text()?.to_owned();
         let size = said.remove("size")?.as_integer()?;
         let each = said.remove("pieces")?;
-        let digest = |piece: &Value| Digest::parse(piece.as_text()?).ok();
-        let each: Vec<_> = each.as_list()?.iter().map(digest).collect::<Option<_>>()?;
+        let piece = |piece: &Value| {
+            let (digest, mark) = piece.as_text()?.split_once('/')?;
+            let digest = Digest::parse(&format!("sha256:{digest}")).ok()?;
+            Some((digest, mark.to_owned()))
+        };
+        let each: Vec<_> = each.as_list()?.iter().map(piece).collect::<Option<_>>()?;
         let is_whole = said.is_empty() && each.len() as u64 == size.div_ceil(PIECE);
-        is_whole.then_some(Self { size, each })
+        is_whole.then_some(Self { mark, size, each })
     }
 }
 
@@ -116,7 +142,7 @@ impl Copier {
         let Some(home) = shared.home() else {
             return;
         };
-        let mut swept: Option<Instant> = None;
+        let (mut swept, mut failed) = (None::<Instant>, false);
         let mut wait = shared.pace.again;
         loop {
             // Once something was acknowledged there is something to copy.
@@ -124,23 +150,27 @@ impl Copier {
             if shared.has_ended() || shared.holds().is_err() {
                 return;
             }
-            wait = shared.pace.look;
-            let size = home.file.metadata().map_or(0, |file| file.len());
             let record = shared.record();
-            if is_due(&record, size, shared.machine.wall().0) {
-                if self.copies(&home).is_err() {
-                    continue;
-                }
-                swept = None;
-            } else if record.base.is_none() {
-                wait = shared.pace.again;
+            if record.at.is_none() {
                 continue;
             }
-            if swept.is_none_or(|swept| swept.elapsed() >= SWEEPS_EACH)
-                && self.sweeps(&home).is_ok()
-            {
-                swept = Some(Instant::now());
+            let copies = is_due(&record, home.size(), shared.machine.wall().0);
+            if copies || swept.is_none_or(|swept| swept.elapsed() >= SWEEPS_EACH) {
+                // The home stays at work for this, and not for what failed: that
+                // is tried again for as long as it is open, and once it opens
+                // next.
+                shared.signals(|signals| signals.tends = !failed);
+                let copied = if copies { self.copies(&home) } else { Ok(()) };
+                failed = copied.and_then(|()| self.sweeps(&home)).is_err();
+                swept = (!failed).then(Instant::now);
+                let now = shared.machine.wall().0;
+                shared.signals(|signals| {
+                    let put_off = signals.put_off.filter(|at| *at > now);
+                    signals.put_off = failed.then(|| put_off.unwrap_or(now + PUT_OFF_MS));
+                });
             }
+            shared.signals(|signals| signals.tends = false);
+            wait = shared.pace.look;
         }
     }
 
@@ -184,15 +214,7 @@ impl Copier {
     }
 
     fn lists(&self, under: &str) -> Result<Vec<Listed>, Undone> {
-        let mut all: Vec<Listed> = Vec::new();
-        loop {
-            let after = all.last().map(|last| &*last.key);
-            let (page, more) = self.settles(|| self.shared.bucket.list(under, after))?;
-            all.extend(page);
-            if !more {
-                return Ok(all);
-            }
-        }
+        pull::listed(|after| self.settles(|| self.shared.bucket.list(under, after)))
     }
 
     /// Makes a copy, and has the record name it.
@@ -208,7 +230,7 @@ impl Copier {
         }
         let from = shared.signals(|signals| signals.folded).ok_or(Undone)?;
         let made_at = shared.machine.wall().0;
-        let there: HashSet<String> = self.lists(BASE)?.into_iter().map(|it| it.key).collect();
+        let mut there = self.pieces_there()?;
         let size = home.file.metadata().map_err(|_| Undone)?.len();
         let mut each = Vec::new();
         for start in (0..size).step_by(PIECE as usize) {
@@ -218,15 +240,22 @@ impl Copier {
                 .read_exact_at(&mut piece, start)
                 .map_err(|_| Undone)?;
             let digest = Digest::of(&piece);
-            if !there.contains(&base_key(&digest)) {
-                self.puts(&base_key(&digest), &piece)?;
-            }
-            each.push(digest);
+            let mark = match there.get(&digest) {
+                Some(mark) => mark.clone(),
+                None => {
+                    let mark = shared.mark();
+                    self.puts(&piece_key(&digest, &mark), &piece)?;
+                    there.insert(digest, mark.clone());
+                    mark
+                }
+            };
+            each.push((digest, mark));
         }
         self.has_every_blob(home)?;
-        let list = Pieces { size, each }.write().ok_or(Undone)?;
+        let mark = shared.mark();
+        let list = Pieces { mark, size, each }.write().ok_or(Undone)?;
         let pieces = Digest::of(list.as_bytes());
-        self.puts(&base_key(&pieces), list.as_bytes())?;
+        self.puts(&list_key(&pieces), list.as_bytes())?;
         let base = Base {
             seq: from.seq,
             chain: from.chain,
@@ -240,6 +269,30 @@ impl Copier {
             shared.waits(shared.pace.again, |_| false);
         }
         Ok(())
+    }
+
+    /// The pieces that are there and stay there, with the mark of each: those of
+    /// the copy the record names, and those that are too young for anybody to
+    /// have swept them. A copy that was begun is among these.
+    fn pieces_there(&self) -> Result<HashMap<Digest, String>, Undone> {
+        let mut there = HashMap::new();
+        for Listed { key, age_s } in self.lists(BASE)? {
+            let (place, mark) = marked(&key);
+            let digest = place.strip_prefix(BASE).and_then(|it| it.strip_suffix('/'));
+            let digest = digest.and_then(|hex| Digest::parse(&format!("sha256:{hex}")).ok());
+            if let Some(digest) = digest.filter(|_| age_s < LEFT_S) {
+                there.insert(digest, mark.to_owned());
+            }
+        }
+        if let Some(base) = self.shared.record().base {
+            match pull::pieces(&self.shared.bucket, &base) {
+                Ok(pieces) => there.extend(pieces.each),
+                // That one is no copy any more, and all of it is put there anew.
+                Err(OpenError::Unrestorable) => {}
+                Err(_) => return Err(Undone),
+            }
+        }
+        Ok(there)
     }
 
     /// Every blob there is a row of, whoever holds it.
@@ -262,69 +315,88 @@ impl Copier {
     /// Has the storage have every blob of the home: those that were there
     /// before it was kept in it, and any that went missing since.
     fn has_every_blob(&self, home: &Home) -> Result<(), Undone> {
-        let there: HashSet<String> = self.lists(BLOBS)?.into_iter().map(|it| it.key).collect();
+        let shared = &self.shared;
+        let record = shared.record();
+        // A restore brings rows back whose blobs were swept, or were told to go.
+        // So the first copy of a history counts on those alone that were put
+        // there since it began, and any other on all.
+        let since = match (record.base, record.runs.first()) {
+            (Some(_), _) => 0,
+            (None, Some(first)) => first.generation.get(),
+            (None, None) => record.generation.get(),
+        };
+        let since = bucket::mark(since, 0);
+        let there = self.lists(BLOBS)?;
+        let there = last_put(&there);
         for object in self.rows(home)? {
-            if there.contains(&blob_key(&object)) {
+            let last = there.get(&*blob_place(&object));
+            if last.is_some_and(|key| *marked(key).1 >= *since) {
                 continue;
             }
-            // One that is not here either was let go of meanwhile, or is only
-            // being written. One the disk changed is not sent for another.
-            if let Ok(bytes) = home.depot.objects.get(&object)
-                && Digest::of(&bytes) == object.1
-            {
-                self.puts(&blob_key(&object), &bytes)?;
+            match home.depot.objects.get(&object) {
+                // One the disk changed is not sent for another.
+                Ok(bytes) if Digest::of(&bytes) == object.1 => {
+                    self.puts(&shared.blob_key(&object), &bytes)?;
+                }
+                // Nobody holds it any more, or it is only being written: then it
+                // is there before anybody does.
+                _ if !self.is_live(home, object)? => {}
+                // A copy without it is none that anybody has the home by.
+                _ => return Err(Undone),
             }
         }
         Ok(())
     }
 
-    /// Deletes what was there for long enough and nothing refers to.
-    fn sweeps(&self, home: &Home) -> Result<(), Undone> {
-        *lock(&self.shared.staged) = Some(HashSet::new());
-        let swept = self.sweeps_while_noted(home);
-        *lock(&self.shared.staged) = None;
-        swept
+    /// Whether somebody holds `object`.
+    fn is_live(&self, home: &Home, object: Object) -> Result<bool, Undone> {
+        let is_live = move |engine: &Engine| engine.is_live(&object);
+        let is_live = home.workers.ask_now(Lane::Normal, true, is_live);
+        is_live.map_err(|_| Undone)
     }
 
-    fn sweeps_while_noted(&self, home: &Home) -> Result<(), Undone> {
+    /// Deletes what was there for long enough and nothing refers to. A blob that
+    /// is stored again meanwhile is at a key of its own by then.
+    fn sweeps(&self, home: &Home) -> Result<(), Undone> {
         let shared = &self.shared;
         let is_old = |listed: &Listed| listed.age_s >= LEFT_S;
-        let mut old = Vec::new();
+        let mut all = Vec::new();
         for under in [LOG, BASE, BLOBS] {
-            old.extend(self.lists(under)?.into_iter().filter(is_old));
+            all.extend(self.lists(under)?);
         }
-        if old.is_empty() {
-            return Ok(());
-        }
-        let blobs: HashSet<String> = self.rows(home)?.iter().map(blob_key).collect();
-        // Nobody who has the home next finds a row of what goes: that none is
-        // there any more is acknowledged first.
-        let made = shared.standing.made();
-        shared.signals(|signals| signals.sends = true);
-        while !shared.standing.has(made) {
-            self.goes_on()?;
-            shared.waits(shared.pace.again, |_| false);
+        let blobs: HashSet<String> = self.rows(home)?.iter().map(blob_place).collect();
+        if all.iter().any(is_old) {
+            // Nobody who has the home next finds a row of what goes: that none is
+            // there any more is acknowledged first.
+            let made = shared.standing.made();
+            shared.signals(|signals| signals.sends = true);
+            while !shared.standing.has(made) {
+                self.goes_on()?;
+                shared.waits(shared.pace.again, |_| false);
+            }
         }
         let record = shared.record();
-        let mut kept = self.pieces_of(&record)?;
-        kept.extend(blobs);
+        let kept = self.pieces_of(&record)?;
+        // Of a blob that was stored more than once the last stays, once that was
+        // there for as long: whoever reads what is there reads that one.
+        let last = last_put(all.iter().filter(|it| is_old(it)));
+        let is_needed = |it: &Listed| {
+            let place = marked(&it.key).0;
+            let is_last = !is_old(it) || last.get(place) == Some(&&*it.key);
+            blobs.contains(place) && is_last
+                || kept.contains(&it.key)
+                || is_of_the_log(&record, &it.key)
+        };
+        let (old, young): (Vec<_>, Vec<_>) = all
+            .iter()
+            .filter(|it| !is_needed(it))
+            .partition(|it| is_old(it));
         for Listed { key, .. } in old {
-            if kept.contains(&key) || is_of_the_log(&record, &key) {
-                continue;
-            }
-            // Whoever stages it now has it be there after this, and not before.
-            let staged = lock(&shared.staged);
-            let is_staged = |object: &Object| blob_key(object) == key;
-            if staged
-                .as_ref()
-                .is_some_and(|staged| staged.iter().any(is_staged))
-            {
-                continue;
-            }
-            // It takes no longer than whoever takes the home over waits.
             self.goes_on()?;
-            shared.bucket.delete(&key).then_some(()).ok_or(Undone)?;
+            shared.bucket.delete(key).then_some(()).ok_or(Undone)?;
         }
+        let next = shared.machine.wall().0 + LEFT_S * 1_000;
+        shared.signals(|signals| signals.sweeps_at = (!young.is_empty()).then_some(next));
         Ok(())
     }
 
@@ -333,10 +405,10 @@ impl Copier {
         let Some(base) = record.base else {
             return Err(Undone);
         };
-        let key = base_key(&base.pieces);
-        let pieces = super::pull::pieces(&self.shared.bucket, &base).map_err(|_| Undone)?;
-        let mut keys: HashSet<String> = pieces.each.iter().map(base_key).collect();
-        keys.insert(key);
+        let pieces = pull::pieces(&self.shared.bucket, &base).map_err(|_| Undone)?;
+        let pieces = pieces.each.iter();
+        let mut keys: HashSet<_> = pieces.map(|(it, mark)| piece_key(it, mark)).collect();
+        keys.insert(list_key(&base.pieces));
         Ok(keys)
     }
 }

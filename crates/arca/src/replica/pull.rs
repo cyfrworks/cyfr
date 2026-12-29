@@ -10,10 +10,11 @@
 //! blob that it refers to is here too. The claim is not this node's before
 //! that: what goes wrong here leaves the home to whoever has it.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use prima::ScopeId;
 use prima::digest::Digest;
@@ -27,7 +28,9 @@ use crate::open::Terms;
 use crate::points::Point;
 use crate::replica::SETTLES_WITHIN;
 use crate::replica::base::{MAX_PIECES, PIECE, Pieces};
-use crate::replica::bucket::{Bucket, Got, base_key, blob_key, segment_key};
+use crate::replica::bucket::{
+    BLOBS, Bucket, Got, Listed, blob_place, list_key, marked, piece_key, segment_key,
+};
 use crate::replica::claim::{Base, Record};
 use crate::replica::segment::{MAX_SEGMENT, Segment, chained};
 use crate::store::OpenError;
@@ -36,6 +39,8 @@ use crate::store::OpenError;
 /// where the process ends in the middle of it, and the next goes on with it.
 pub(crate) const PULLED: &str = "home.db.pulled";
 
+/// How long after something that was not answered it is asked again.
+const AGAIN: Duration = Duration::from_millis(100);
 /// How many keys are asked for at once.
 const AT_ONCE: usize = 8;
 
@@ -47,14 +52,38 @@ fn fetch(bucket: &Bucket, key: &str, most: u64) -> Result<Vec<u8>, OpenError> {
             Got::Is { bytes, .. } => return Ok(bytes),
             Got::Missing => return Err(OpenError::Unrestorable),
             Got::Unknown if Instant::now() >= until => return Err(OpenError::Unreached),
-            Got::Unknown => thread::sleep(std::time::Duration::from_millis(100)),
+            Got::Unknown => thread::sleep(AGAIN),
         }
     }
 }
 
+/// Every key that begins with `under`, a page of which is what `page` answers
+/// for those after one.
+pub(crate) fn listed<E>(
+    mut page: impl FnMut(Option<&str>) -> Result<(Vec<Listed>, bool), E>,
+) -> Result<Vec<Listed>, E> {
+    let mut all: Vec<Listed> = Vec::new();
+    loop {
+        let (some, more) = page(all.last().map(|last| &*last.key))?;
+        all.extend(some);
+        if !more {
+            return Ok(all);
+        }
+    }
+}
+
+/// The last key that each blob was put at, by its place, of keys in their
+/// order.
+pub(crate) fn last_put<'k>(
+    keys: impl IntoIterator<Item = &'k Listed>,
+) -> HashMap<&'k str, &'k str> {
+    let keys = keys.into_iter().map(|it| &*it.key);
+    keys.map(|key| (marked(key).0, key)).collect()
+}
+
 /// The pieces of `base`, by its list of them.
 pub(crate) fn pieces(bucket: &Bucket, base: &Base) -> Result<Pieces, OpenError> {
-    let list = fetch(bucket, &base_key(&base.pieces), MAX_PIECES)?;
+    let list = fetch(bucket, &list_key(&base.pieces), MAX_PIECES)?;
     let is_it = Digest::of(&list) == base.pieces;
     let pieces = Pieces::read(&list).filter(|_| is_it);
     pieces.ok_or(OpenError::Unrestorable)
@@ -104,7 +133,7 @@ pub(crate) fn pull(
         .zip(pieces.each)
         .collect();
     // What an earlier try had is there still.
-    let lacks = |(start, digest): &(u64, Digest)| {
+    let lacks = |(start, (digest, _)): &(u64, (Digest, String))| {
         let length = PIECE.min(pieces.size - start);
         !file
             .read(*start, length)
@@ -113,8 +142,8 @@ pub(crate) fn pull(
     let lacking: Vec<_> = numbered.into_iter().filter(lacks).collect();
     in_turn(
         &lacking,
-        |(_, digest)| {
-            let piece = fetch(bucket, &base_key(digest), PIECE)?;
+        |(_, (digest, mark))| {
+            let piece = fetch(bucket, &piece_key(digest, mark), PIECE)?;
             let is_it = Digest::of(&piece) == *digest;
             is_it.then_some(piece).ok_or(OpenError::Unrestorable)
         },
@@ -177,10 +206,25 @@ fn blobs(place: &Path, path: &Path, terms: &Terms<'_>, bucket: &Bucket) -> Resul
     let lacks =
         |(object, _): &(Object, u64)| !objects.get(object).is_ok_and(|bytes| is_it(object, &bytes));
     let lacking: Vec<_> = live.into_iter().filter(lacks).collect();
+    if lacking.is_empty() {
+        return Ok(());
+    }
+    let there = listed(|after| {
+        let until = Instant::now() + SETTLES_WITHIN;
+        loop {
+            match bucket.list(BLOBS, after) {
+                Some(page) => return Ok(page),
+                None if Instant::now() >= until => return Err(OpenError::Unreached),
+                None => thread::sleep(AGAIN),
+            }
+        }
+    })?;
+    let there = last_put(&there);
     in_turn(
         &lacking,
         |(object, size)| {
-            let bytes = fetch(bucket, &blob_key(object), *size)?;
+            let key = there.get(&*blob_place(object));
+            let bytes = fetch(bucket, key.ok_or(OpenError::Unrestorable)?, *size)?;
             let is_it = is_it(object, &bytes);
             is_it.then_some(bytes).ok_or(OpenError::Unrestorable)
         },

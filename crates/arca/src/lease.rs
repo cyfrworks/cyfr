@@ -21,7 +21,8 @@ pub(crate) struct Lease {
     /// The last that was served, or none while nobody has served the home: it
     /// was made by one that had it aside.
     pub(crate) generation: Option<Generation>,
-    /// Rises with every write of this row.
+    /// Rises with every write of this row, and one that is kept in object
+    /// storage as well writes it with every commit: it says how far the file is.
     pub(crate) fence: u64,
     /// Which start of the machine `expires_boot_ms` counts from.
     pub(crate) boot_id: String,

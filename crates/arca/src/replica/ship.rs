@@ -15,7 +15,7 @@ use prima::Generation;
 use crate::db::failed;
 use crate::engine::Engine;
 use crate::error::StoreError;
-use crate::replica::bucket::{If, Put, segment_key};
+use crate::replica::bucket::{Got, If, Put, segment_key};
 use crate::replica::claim::{Held, Place, Unwritten};
 use crate::replica::journal::Changes;
 use crate::replica::segment::{PAGES_BYTES, Segment, chained, no_chain};
@@ -193,15 +193,20 @@ impl Shipper {
                 changed: images.map_err(|_| Unwritten::Unsettled)?,
             };
             let bytes = segment.write();
-            match self
-                .held
-                .bucket
-                .put(&segment_key(generation, segment.seq), &bytes, If::Absent)
-            {
-                // Nobody else ever writes under this generation: what is there
-                // is this same one, of a try that nobody heard of.
-                Put::Done(_) | Put::Unmet => {}
-                Put::Unknown => return Err(Unwritten::Unsettled),
+            let (bucket, key) = (&self.held.bucket, segment_key(generation, segment.seq));
+            let is_there = match bucket.put(&key, &bytes, If::Absent) {
+                Put::Done(_) => true,
+                // Nobody else ever writes under this generation, so it is this
+                // same one, of a try that nobody heard of. That is looked at:
+                // what is acknowledged is what is there.
+                Put::Unmet => {
+                    let there = bucket.get(&key, bytes.len() as u64);
+                    matches!(there, Got::Is { bytes: there, .. } if there == bytes)
+                }
+                Put::Unknown => false,
+            };
+            if !is_there {
+                return Err(Unwritten::Unsettled);
             }
             pending.sent += 1;
             pending.at = Place {
@@ -220,7 +225,8 @@ impl Shipper {
         let asked = self.shared.machine.boot_ms();
         let began = self.held.write(self.held.record.clone(), asked)?;
         self.beaten = Instant::now();
-        self.shared.standing.written(began, false);
+        let now = self.shared.machine.boot_ms();
+        self.shared.standing.written(now, began, false);
         Ok(())
     }
 
@@ -236,9 +242,8 @@ impl Shipper {
         let began = self.held.write(next, asked)?;
         self.beaten = Instant::now();
         *super::lock(&shared.record) = self.held.record.clone();
-        shared
-            .standing
-            .written(began, self.pending.take().is_some());
+        let (now, sent) = (shared.machine.boot_ms(), self.pending.take().is_some());
+        shared.standing.written(now, began, sent);
         shared.signals(|signals| signals.base = signals.base.filter(|made| Some(*made) != base));
         Ok(())
     }

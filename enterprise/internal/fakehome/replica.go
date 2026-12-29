@@ -102,12 +102,16 @@ func (h *home) claims() (*claimed, string, error) {
 	return c, "", nil
 }
 
+// copiedEach is how long after a copy the home is due for the next.
+const copiedEach = 7 * 24 * time.Hour
+
 // copies has a copy of the home be there, unless a test planted the fault
-// `uncopied` in its folder.
-func (c *claimed) copies() error {
+// `uncopied` in its folder. It says when the next is due.
+func (c *claimed) copies() (due int64, err error) {
 	const none = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-	return c.writes(func(claim *replica.Claim) {
-		claim.At = &replica.Place{Chain: none, Generation: claim.Generation}
-		claim.Base = &replica.Base{Chain: none, Pieces: none, MadeAt: time.Now().UnixMilli()}
+	now := time.Now()
+	return now.Add(copiedEach).UnixMilli(), c.writes(func(claim *replica.Claim) {
+		claim.At, claim.Fresh = &replica.Place{Chain: none, Generation: claim.Generation}, false
+		claim.Base = &replica.Base{Chain: none, Pieces: none, MadeAt: now.UnixMilli()}
 	})
 }

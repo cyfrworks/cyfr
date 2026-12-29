@@ -93,12 +93,35 @@ pub(crate) fn segment_key(generation: u64, seq: u64) -> String {
     format!("{LOG}{generation:016x}/{seq:016x}")
 }
 
-pub(crate) fn base_key(digest: &Digest) -> String {
+/// The key of a copy's list of pieces.
+pub(crate) fn list_key(digest: &Digest) -> String {
     format!("{BASE}{}", digest.hex())
 }
 
-pub(crate) fn blob_key((scope, digest): &Object) -> String {
-    format!("{BLOBS}{scope}/{}", digest.hex())
+/// The key of a piece, of the bytes that hash to `digest`.
+///
+/// A deletion that nobody heard of may be done at any time after. So nothing is
+/// ever put again where something may have been deleted: what is put there once
+/// more, as the same bytes are, has a `mark` of its own.
+pub(crate) fn piece_key(digest: &Digest, mark: &str) -> String {
+    format!("{BASE}{}/{mark}", digest.hex())
+}
+
+/// What the keys of a blob begin with, each of which ends in a mark. Of several
+/// the greatest is the last that was put there.
+pub(crate) fn blob_place((scope, digest): &Object) -> String {
+    format!("{BLOBS}{scope}/{}/", digest.hex())
+}
+
+/// What the opening of `generation` marks the `count`th thing with that it
+/// puts there. A later opening's marks are greater, and so are its later ones.
+pub(crate) fn mark(generation: u64, count: u64) -> String {
+    format!("{generation:016x}-{count:016x}")
+}
+
+/// `key` in two: its place, and its mark where it has one.
+pub(crate) fn marked(key: &str) -> (&str, &str) {
+    key.split_at(key.rfind('/').map_or(0, |slash| slash + 1))
 }
 
 /// The relay's socket.
@@ -149,7 +172,7 @@ impl Bucket {
     }
 
     /// Whether nothing is at `key` any more. Where that is not known it may
-    /// come to be so within the time the relay takes, and not after.
+    /// come to be so at any time.
     pub(crate) fn delete(&self, key: &str) -> bool {
         let head = object([("op", "delete".into()), ("key", key.into())]);
         let answer = self.ask(&head, &[], SMALL_WITHIN, 0);

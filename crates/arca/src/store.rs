@@ -28,7 +28,7 @@ use crate::lease::Claim;
 use crate::open::{self, Terms};
 use crate::plan::Plans;
 use crate::queue::{Queue, Refused};
-use crate::replica::{Pace, Replica, Shared};
+use crate::replica::{Pace, Replica, Shared, Upkeep};
 use crate::reserve::{Change, Marks, Reserve};
 use crate::tx::{ReadTx, WriteTx};
 use crate::wait::{Alarms, within};
@@ -98,6 +98,10 @@ pub enum OpenError {
     /// Object storage has no whole copy of a home that this node has no file
     /// of, or no claim of one that was claimed.
     Unrestorable,
+    /// A restore of the home is declared, and takes away what is made before
+    /// the home has opened once: nobody has it aside until then. Nothing was
+    /// written.
+    RestoreDeclared,
     /// The file is older than one already served. Nothing was written.
     RolledBack {
         /// None of a file that was never served.
@@ -611,6 +615,12 @@ impl Store {
     /// first that there will be.
     pub fn generation(&self) -> Generation {
         self.0.claim.generation.unwrap_or(Generation::FIRST)
+    }
+
+    /// What the home has to do in the object storage that it is kept in as well,
+    /// if it is.
+    pub fn upkeep(&self) -> Option<Upkeep> {
+        self.0.replica.as_ref().map(|replica| replica.upkeep())
     }
 
     /// Whether the disk has room, from memory. It is looked at every few

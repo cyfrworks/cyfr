@@ -19,6 +19,7 @@ import (
 type Claim struct {
 	At         *Place `json:"at,omitempty"`
 	Base       *Base  `json:"base,omitempty"`
+	Fresh      bool   `json:"fresh,omitempty"`
 	Generation int64  `json:"generation"`
 	Home       string `json:"home"`
 	OfferedTo  string `json:"offered_to,omitempty"`
@@ -63,6 +64,9 @@ const mostSafe = 1<<53 - 1
 var (
 	isHome   = regexp.MustCompile(`^[a-z2-7]{16}$`)
 	isDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	// isName is what a node or a write is called by: what every reader spells in
+	// the same way.
+	isName = regexp.MustCompile(`^[0-9A-Za-z-]{1,64}$`)
 )
 
 // ReadClaim reads a claim, which is written in one form alone.
@@ -110,7 +114,7 @@ func (c Claim) whole() bool {
 		}
 	} else {
 		numbers = append(numbers, c.At.Bytes, c.At.Fence, c.At.Generation, c.At.Seq)
-		if c.At.Seq != last || c.At.Generation > c.Generation || c.At.Generation < 1 || !isDigest.MatchString(c.At.Chain) {
+		if c.Fresh || c.At.Seq != last || c.At.Generation > c.Generation || c.At.Generation < 1 || !isDigest.MatchString(c.At.Chain) {
 			return false
 		}
 	}
@@ -119,7 +123,12 @@ func (c Claim) whole() bool {
 			return false
 		}
 	}
-	return isHome.MatchString(c.Home) && c.Write != "" && c.Owner != "" && c.Generation >= 1 && c.Runs != nil && by <= c.Generation
+	for _, name := range []string{c.OfferedTo, c.Standby} {
+		if name != "" && !isName.MatchString(name) {
+			return false
+		}
+	}
+	return isHome.MatchString(c.Home) && isName.MatchString(c.Write) && isName.MatchString(c.Owner) && c.Generation >= 1 && c.Runs != nil && by <= c.Generation
 }
 
 // removed is the claim of a home that is this node's and is no more, for its

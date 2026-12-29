@@ -7,6 +7,7 @@
 use std::io::{Read as _, Write as _};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
@@ -262,6 +263,15 @@ fn a_segment_and_a_list_of_pieces_are_the_vectors() {
     assert_eq!(number(pieces, "piece_bytes"), PIECE);
     let list = text(pieces, "text");
     let read = Pieces::read(list.as_bytes()).unwrap();
+    assert_eq!(read.mark, super::bucket::mark(5, 9));
+    let each = pieces.get("pieces").and_then(Value::as_list).unwrap();
+    let keys = read.each.iter();
+    let keys = keys.map(|(digest, mark)| super::bucket::piece_key(digest, mark));
+    assert!(
+        keys.eq(each
+            .iter()
+            .map(|it| format!("base/{}", it.as_text().unwrap())))
+    );
     assert_eq!(read.size, number(pieces, "size"));
     assert_eq!(read.write().as_deref(), Some(list));
     assert_eq!(
@@ -278,15 +288,28 @@ fn a_segment_and_a_list_of_pieces_are_the_vectors() {
     }
 }
 
+/// How many frames SQLite says that it committed.
+type Frames = Arc<AtomicU64>;
+
 /// A file in SQLite's own hands, whose journal it folds when it is told to.
-fn file(place: &Place) -> (Connection, PathBuf) {
+fn file(place: &Place) -> (Connection, PathBuf, Frames) {
     let path = place.0.join("home.db");
-    let db = Connection::open(&path).unwrap();
+    let mut db = Connection::open(&path).unwrap();
     let begins = "PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; \
                   PRAGMA cache_spill = 1; PRAGMA cache_size = 4; \
                   CREATE TABLE notes (seq INTEGER PRIMARY KEY, body BLOB) STRICT;";
     db.execute_batch(begins).unwrap();
-    (db, place.0.join("home.db-wal"))
+    let frames = Frames::default();
+    let says = frames.clone();
+    let hook = move |_: &mut rusqlite::hooks::Wal, frames: i32| {
+        says.store(frames as u64, Ordering::SeqCst);
+        Ok(())
+    };
+    db.wal_hook(Some(hook)).unwrap();
+    // It says so from its next commit on.
+    db.execute("INSERT INTO notes VALUES (-1, NULL)", [])
+        .unwrap();
+    (db, place.0.join("home.db-wal"), frames)
 }
 
 fn adds(db: &Connection, from: i64, count: i64) {
@@ -297,9 +320,9 @@ fn adds(db: &Connection, from: i64, count: i64) {
 
 /// Writes what `tail` finds over the copy at `to`, as whoever has the home next
 /// does, and says how many pages that were.
-fn follows(tail: &mut Tail, journal: &Path, to: &Path) -> Result<usize, Torn> {
+fn follows(tail: &mut Tail, frames: &Frames, journal: &Path, to: &Path) -> Result<usize, Torn> {
     use std::os::unix::fs::FileExt as _;
-    let Some(changes) = tail.read()? else {
+    let Some(changes) = tail.read(frames.load(Ordering::SeqCst))? else {
         return Ok(0);
     };
     let copy = std::fs::OpenOptions::new().write(true).open(to).unwrap();
@@ -338,12 +361,13 @@ fn copy_is(to: &Path, db: &Connection) {
 #[test]
 fn what_is_read_of_the_journal_makes_the_file_anew() {
     let place = Place::new();
-    let (db, journal) = file(&place);
+    let (db, journal, frames) = file(&place);
+    let committed = || frames.load(Ordering::SeqCst);
     let copy = place.0.join("copy.db");
     std::fs::write(&copy, []).unwrap();
     let mut tail = Tail::new(journal.clone());
-    assert!(follows(&mut tail, &journal, &copy).unwrap() > 0);
-    assert_eq!(follows(&mut tail, &journal, &copy), Ok(0));
+    assert!(follows(&mut tail, &frames, &journal, &copy).unwrap() > 0);
+    assert_eq!(follows(&mut tail, &frames, &journal, &copy), Ok(0));
     copy_is(&copy, &db);
     for round in 0..6 {
         adds(&db, 1_000 * round, 20);
@@ -357,8 +381,8 @@ fn what_is_read_of_the_journal_makes_the_file_anew() {
         // A journal that was not emptied is as long as it ever was.
         let shows = round % 2 == 1 || round == 0;
         assert!(!shows || length() > before, "nothing was left behind");
-        assert!(follows(&mut tail, &journal, &copy).unwrap() > 0);
-        assert_eq!(follows(&mut tail, &journal, &copy), Ok(0));
+        assert!(follows(&mut tail, &frames, &journal, &copy).unwrap() > 0);
+        assert_eq!(follows(&mut tail, &frames, &journal, &copy), Ok(0));
         copy_is(&copy, &db);
         // Two commits of one page are its last alone, and a file that is
         // shorter after is shorter there.
@@ -368,17 +392,17 @@ fn what_is_read_of_the_journal_makes_the_file_anew() {
             .unwrap();
         db.execute("UPDATE notes SET body = zeroblob(10) WHERE seq % 3 = 1", [])
             .unwrap();
-        follows(&mut tail, &journal, &copy).unwrap();
+        follows(&mut tail, &frames, &journal, &copy).unwrap();
         copy_is(&copy, &db);
         // Whether it empties the journal or writes over it from its start.
         let folds = [
             "PRAGMA wal_checkpoint(TRUNCATE)",
             "PRAGMA wal_checkpoint(PASSIVE)",
         ];
-        assert_eq!(tail.folds(), Ok(true));
+        assert_eq!(tail.folds(committed()), Ok(true));
         db.query_row(folds[round as usize % 2], [], |_| Ok(()))
             .unwrap();
-        assert_eq!(follows(&mut tail, &journal, &copy), Ok(0));
+        assert_eq!(follows(&mut tail, &frames, &journal, &copy), Ok(0));
         copy_is(&copy, &db);
     }
 }
@@ -392,33 +416,35 @@ fn a_journal_that_was_begun_anew_too_early_is_torn() {
         "PRAGMA wal_checkpoint(PASSIVE)",
     ] {
         let place = Place::new();
-        let (db, journal) = file(&place);
+        let (db, journal, frames) = file(&place);
+        let committed = || frames.load(Ordering::SeqCst);
         let mut tail = Tail::new(journal.clone());
-        tail.read().unwrap().unwrap();
+        tail.read(committed()).unwrap().unwrap();
         adds(&db, 0, 5);
         // It is not said that this may be folded, since it was not read.
         db.query_row(how, [], |_| Ok(())).unwrap();
         adds(&db, 5, 5);
-        assert_eq!(tail.read().err(), Some(Torn), "{how}");
+        assert_eq!(tail.read(committed()).err(), Some(Torn), "{how}");
         // Nor is it later.
         adds(&db, 10, 5);
-        assert_eq!(tail.read().err(), Some(Torn), "{how}");
+        assert_eq!(tail.read(committed()).err(), Some(Torn), "{how}");
     }
     // The control: it was read, and is said to be folded.
     let place = Place::new();
-    let (db, journal) = file(&place);
+    let (db, journal, frames) = file(&place);
+    let committed = || frames.load(Ordering::SeqCst);
     let mut tail = Tail::new(journal);
-    assert_eq!(tail.folds(), Ok(false), "nobody read it yet");
-    tail.read().unwrap().unwrap();
+    assert_eq!(tail.folds(committed()), Ok(false), "nobody read it yet");
+    tail.read(committed()).unwrap().unwrap();
     adds(&db, 0, 5);
-    assert_eq!(tail.folds(), Ok(false), "some of it came after");
+    assert_eq!(tail.folds(committed()), Ok(false), "some of it came after");
     // What was asked in vain is there still.
-    tail.read().unwrap().unwrap();
-    assert_eq!(tail.folds(), Ok(true));
+    tail.read(committed()).unwrap().unwrap();
+    assert_eq!(tail.folds(committed()), Ok(true));
     db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
         .unwrap();
     adds(&db, 5, 5);
-    assert!(tail.read().unwrap().is_some());
+    assert!(tail.read(committed()).unwrap().is_some());
 }
 
 /// A frame that is not as it was written, and an image whose place in the
@@ -426,24 +452,45 @@ fn a_journal_that_was_begun_anew_too_early_is_torn() {
 #[test]
 fn a_frame_is_held_to_its_checksum_and_to_its_salts() {
     let place = Place::new();
-    let (db, journal) = file(&place);
+    let (db, journal, frames) = file(&place);
+    let committed = || frames.load(Ordering::SeqCst);
     adds(&db, 0, 5);
     let was = std::fs::read(&journal).unwrap();
-    let whole = Tail::new(journal.clone()).read().unwrap().unwrap();
+    let whole = Tail::new(journal.clone())
+        .read(committed())
+        .unwrap()
+        .unwrap();
     let all = |changes: &super::journal::Changes| changes.parts(usize::MAX).concat();
-    // Its last commit is not one where any of it is another byte.
+    // Its last commit is not one where any of it is another byte: after a crash
+    // it is none, and here SQLite said that there is one.
     let last = was.len() - 1_000;
     let mut wrong = was.clone();
     wrong[last] ^= 1;
     std::fs::write(&journal, &wrong).unwrap();
-    let less = Tail::new(journal.clone()).read().unwrap().unwrap();
-    assert!(all(&less).len() < all(&whole).len() || less.pages < whole.pages);
+    let mut tail = Tail::new(journal.clone());
+    assert_eq!(tail.read(committed()).err(), Some(Torn));
+    assert_eq!(tail.folds(committed()), Err(Torn));
+    let of_the_first = (was.len() - 32) as u64 / (24 + 4_096) - 1;
+    let less = (1..=of_the_first).find_map(|frames| tail.read(frames).ok());
+    assert!(all(&less.unwrap().unwrap()).len() < all(&whole).len());
+    // Nor is what it committed there where the journal ends before it, or is
+    // not there at all.
+    for ends in [was.len() - 1, 32, 0] {
+        std::fs::write(&journal, &was[..ends]).unwrap();
+        assert_eq!(tail.read(committed()).err(), Some(Torn), "{ends}");
+    }
+    std::fs::remove_file(&journal).unwrap();
+    assert_eq!(tail.read(committed()).err(), Some(Torn));
     // Nor is there anything in one whose head is.
     for at in [0, 8, 17, 25] {
         let mut wrong = was.clone();
         wrong[at] ^= 1;
         std::fs::write(&journal, &wrong).unwrap();
-        assert_eq!(Tail::new(journal.clone()).read().err(), Some(Torn), "{at}");
+        assert_eq!(
+            Tail::new(journal.clone()).read(committed()).err(),
+            Some(Torn),
+            "{at}"
+        );
     }
     std::fs::write(&journal, &was).unwrap();
     assert!(whole.images(&journal, &all(&whole)).is_ok());
@@ -471,7 +518,7 @@ struct Node {
 #[cfg(feature = "testkit")]
 fn history(seed: u64, waits: u64) -> (u32, u32, bool) {
     use crate::testkit::{Fault, Storage};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
     let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
     let mut roll = move |sides: u64| {
         state ^= state >> 12;
@@ -523,7 +570,7 @@ fn history(seed: u64, waits: u64) -> (u32, u32, bool) {
                 node.replica.takeover = silent.map(|(version, _)| version.clone());
                 let first = Generation::FIRST;
                 let next = match &found {
-                    None => Record::enrolled(home, &node.replica, first),
+                    None => Record::enrolled(home, &node.replica, first, true),
                     Some(record) => {
                         let version = version.as_deref().unwrap();
                         let Some(right) = record.right(&node.replica, version) else {
@@ -531,7 +578,7 @@ fn history(seed: u64, waits: u64) -> (u32, u32, bool) {
                         };
                         taken += u32::from(right == Right::TakesOver);
                         let generation = record.generation.next().unwrap();
-                        record.opened(&node.replica, generation, true)
+                        record.opened(&node.replica, generation)
                     }
                 };
                 let generation = next.generation.get();
@@ -547,7 +594,7 @@ fn history(seed: u64, waits: u64) -> (u32, u32, bool) {
             0..7 => {
                 if let Some((held, standing)) = &mut node.has {
                     match held.write(held.record.clone(), now) {
-                        Ok(began) => standing.written(began, true),
+                        Ok(began) => standing.written(now, began, true),
                         Err(Unwritten::Unsettled) => {}
                         Err(Unwritten::Lost) => standing.loses(LeaseLost::Claimed),
                     }

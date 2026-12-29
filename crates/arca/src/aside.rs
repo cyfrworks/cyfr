@@ -89,30 +89,30 @@ impl Store {
         Ok(check(folder, &Self::terms(home, None, domains)?)?)
     }
 
-    /// Opens `home` for whoever changes it while nobody serves it, and asks
-    /// no teller which opening was served last. So it keeps the generation
-    /// the file has: one that rose here could hide that the file is old. A
-    /// file that is made here has none, and is refused as one that is not
-    /// there is where the home was served before. A restore that is declared
-    /// stays so.
+    /// Opens `home` for whoever changes it while nobody serves it. It keeps the
+    /// generation the file has: one that rose here could hide that the file is
+    /// old. A file that is made here has none, and is refused as one that is
+    /// not there is where the home was served before.
     ///
     /// It is refused while anybody has the home, however long ago they last
-    /// renewed.
+    /// renewed, and while a restore of it is declared.
     ///
     /// A home that is kept in object storage as well is claimed there first,
     /// by `replica`, as `open` does: what is changed here is of the one history
     /// it has, and no other node has the home meanwhile. Its generation is the
-    /// claim's then.
+    /// claim's then, which rises: so whoever has it aside asks its teller for
+    /// the `floor`, as whoever serves it does, and an old one is refused.
     pub async fn open_aside(
         folder: &Path,
         home: HomeId,
+        floor: Option<Generation>,
         domains: &'static [DomainSpec],
         replica: Option<&Replica>,
     ) -> Result<Opening, OpenError> {
         let terms = Terms {
             serves: false,
             replica: replica.cloned(),
-            ..Self::terms(home, None, domains)?
+            ..Self::terms(home, floor, domains)?
         };
         Self::open_by(folder.to_owned(), terms).await
     }

@@ -10,10 +10,12 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -34,21 +36,34 @@ const (
 	keySecret = "AWS_SECRET_ACCESS_KEY"
 )
 
+// mostKeyFile is the longest a key's file may be.
+const mostKeyFile = 16 << 10
+
 // ReadKey reads the key from the file at path, which is this user's alone: a
 // line for each half, as AWS_ACCESS_KEY_ID=... is, and none for anything else.
 func ReadKey(path string) (Key, error) {
-	about, err := os.Stat(path)
+	// Nobody is waited for who would write to a pipe in its place.
+	from, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return Key{}, err
+	}
+	defer from.Close()
+	// What is looked at is what is read.
+	about, err := from.Stat()
 	if err != nil {
 		return Key{}, err
 	}
 	if of := about.Sys().(*syscall.Stat_t).Uid; !about.Mode().IsRegular() || about.Mode().Perm()&0o077 != 0 || int(of) != os.Geteuid() {
 		return Key{}, fmt.Errorf("%s is to be this user's alone to read (0600), since a key is in it", path)
 	}
-	text, err := os.ReadFile(path)
+	text, err := io.ReadAll(io.LimitReader(from, mostKeyFile+1))
+	defer clear(text)
 	if err != nil {
 		return Key{}, err
 	}
-	defer clear(text)
+	if len(text) > mostKeyFile {
+		return Key{}, fmt.Errorf("%s is longer than the file of a key is", path)
+	}
 	halves := map[string]string{}
 	for line := range strings.Lines(string(text)) {
 		line = strings.TrimSpace(line)
@@ -86,6 +101,7 @@ type S3 struct {
 func NewClient() *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
+			DialContext:       (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
 			ForceAttemptHTTP2: true, MaxIdleConnsPerHost: 32, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second,
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -109,17 +125,17 @@ var nothing = hex.EncodeToString(sha256.New().Sum(nil))
 
 // ask asks once, and never again by itself: whoever asked may, and knows then
 // that it did. The answer's body is to be closed.
-func (s *S3) ask(ctx context.Context, method, address string, header http.Header, body *Body) (*http.Response, error) {
+func (s *S3) ask(ctx context.Context, method, address string, header http.Header, body *sent) (*http.Response, error) {
 	var reads io.Reader
 	digest, size := nothing, int64(0)
 	if body != nil {
 		reads, digest, size = body, body.Digest, body.Size
 	}
-	if size == 0 {
-		reads = nil // Which is not sent as one of no known length.
-	}
 	request, err := http.NewRequestWithContext(ctx, method, address, reads)
 	if err != nil {
+		if body != nil {
+			_ = body.Close() // As whoever sends it does, whatever comes of that.
+		}
 		return nil, err
 	}
 	request.ContentLength = size
@@ -130,8 +146,21 @@ func (s *S3) ask(ctx context.Context, method, address string, header http.Header
 	return s.Client.Do(request)
 }
 
+// sent is a body that is on its way. An answer may come before all of it was
+// read, and it is read on after that until it is closed.
+type sent struct {
+	Body
+	once sync.Once
+	over chan struct{}
+}
+
+func (s *sent) Close() error {
+	s.once.Do(func() { close(s.over) })
+	return nil
+}
+
 // came is what a status says of what was asked. A write that met another at
-// the same moment (409) is not done.
+// the same moment (409) is to be asked again, whatever is there by now.
 func came(method string, status int) Is {
 	switch {
 	case status == http.StatusOK || status == http.StatusNoContent:
@@ -140,8 +169,10 @@ func came(method string, status int) Is {
 		return Done
 	case status == http.StatusNotFound:
 		return Missing
-	case method == http.MethodPut && (status == http.StatusPreconditionFailed || status == http.StatusConflict):
+	case method == http.MethodPut && status == http.StatusPreconditionFailed:
 		return Unmet
+	case method == http.MethodPut && status == http.StatusConflict:
+		return Unknown
 	case status >= 400 && status < 500 && status != http.StatusRequestTimeout && status != http.StatusTooManyRequests:
 		return Refused
 	}
@@ -182,7 +213,18 @@ func (s *S3) Put(ctx context.Context, key string, body Body, when If) (Is, strin
 	case when.Is != "":
 		header.Set("If-Match", when.Is)
 	}
-	answer, err := s.ask(ctx, http.MethodPut, s.address(key, nil), header, &body)
+	ctx, ends := context.WithCancel(ctx)
+	defer ends()
+	var sends *sent
+	if body.Size > 0 { // Of none there is nothing to be sent.
+		sends = &sent{Body: body, over: make(chan struct{})}
+		defer func() {
+			// What was answered early is sent no further.
+			ends()
+			<-sends.over
+		}()
+	}
+	answer, err := s.ask(ctx, http.MethodPut, s.address(key, nil), header, sends)
 	if err != nil {
 		return Unknown, ""
 	}

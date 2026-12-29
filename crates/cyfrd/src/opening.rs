@@ -6,7 +6,7 @@
 
 use std::ffi::OsStr;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use arca::{
@@ -114,6 +114,11 @@ impl From<OpenError> for Stop {
             OpenError::Unrestorable => {
                 "object storage has no claim of this home, or no whole copy, and this node has \
                  no file of it"
+                    .to_owned()
+            }
+            OpenError::RestoreDeclared => {
+                "a restore of this home is declared, and takes away what is made before the home \
+                 has opened once"
                     .to_owned()
             }
             OpenError::AnotherHome => {
@@ -232,6 +237,14 @@ impl Patience {
         let answered = answered.await;
         answered.unwrap_or_else(|_| Err(Stop::Unavailable(SILENT.to_owned())))
     }
+}
+
+/// The last opening of `home` that the teller there serves, which it says to
+/// whoever opens the home, whatever for.
+pub(crate) async fn floor(home: HomeId, teller_at: &Path) -> Result<Option<Generation>, Stop> {
+    let greets = Patience::begins();
+    let said = greets.greets(&Custody::new(teller_at), home, None).await?;
+    Ok(said.floor)
 }
 
 /// The home's file, held by this process, and the one that opens its

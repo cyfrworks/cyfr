@@ -70,6 +70,10 @@ pub(crate) struct Record {
     pub(crate) standby: Option<String>,
     /// Whether the home was removed. Nobody opens it any more.
     pub(crate) retired: bool,
+    /// Whether there was nothing of the home yet as it was claimed, and nothing
+    /// of it is here since. A home that has no file and is not said to be new
+    /// has lost it.
+    pub(crate) fresh: bool,
     pub(crate) at: Option<Place>,
     pub(crate) base: Option<Base>,
     /// Which opening wrote each segment after `base`, up to `at`.
@@ -90,7 +94,12 @@ pub(crate) enum Right {
 
 impl Record {
     /// The first there is of a home.
-    pub(crate) fn enrolled(home: HomeId, by: &Replica, generation: Generation) -> Self {
+    pub(crate) fn enrolled(
+        home: HomeId,
+        by: &Replica,
+        generation: Generation,
+        fresh: bool,
+    ) -> Self {
         Self {
             home,
             write: String::new(),
@@ -100,6 +109,7 @@ impl Record {
             offered_to: None,
             standby: by.standby.clone(),
             retired: false,
+            fresh,
             at: None,
             base: None,
             runs: Vec::new(),
@@ -124,22 +134,13 @@ impl Record {
         }
     }
 
-    /// The record of an opening of `by`, whose file goes on from `at` or from
-    /// nothing that is there.
-    pub(crate) fn opened(&self, by: &Replica, generation: Generation, goes_on: bool) -> Self {
-        let next = Self {
-            generation,
-            ..Self::enrolled(self.home, by, generation)
-        };
-        if goes_on {
-            Self {
-                at: self.at,
-                base: self.base,
-                runs: self.runs.clone(),
-                ..next
-            }
-        } else {
-            next
+    /// The same for an opening of `by`, whose file goes on from `at`.
+    pub(crate) fn opened(&self, by: &Replica, generation: Generation) -> Self {
+        Self {
+            at: self.at,
+            base: self.base,
+            runs: self.runs.clone(),
+            ..Self::enrolled(self.home, by, generation, false)
         }
     }
 
@@ -157,7 +158,7 @@ impl Record {
                     to,
                 }),
             }
-            next.at = at;
+            (next.at, next.fresh) = (at, false);
         }
         if let Some(base) = base {
             next.base = Some(base);
@@ -197,6 +198,9 @@ impl Record {
                 members.insert(name.to_owned(), text(node));
             }
         }
+        if self.fresh {
+            members.insert("fresh".to_owned(), Value::Bool(true));
+        }
         if let Some(at) = &self.at {
             let place = object([
                 ("seq", at.seq.into()),
@@ -228,8 +232,8 @@ impl Record {
         jcs::canonical(&Value::Object(members)).ok()
     }
 
-    /// The record `bytes` spell. One that says something it could not have
-    /// come to is none.
+    /// The record `bytes` spell, in the one form there is of it. One that says
+    /// something it could not have come to is none.
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
         let mut said = Said::of(json::read(bytes).ok()?)?;
         let record = Self {
@@ -239,56 +243,56 @@ impl Record {
             owner: said.text("owner")?,
             open: said.bool("open")?,
             retired: said.bool("retired")?,
+            fresh: said.may("fresh", |said, name| said.bool(name))?.is_some(),
             offered_to: said.may("offered_to", |said, name| said.text(name))?,
             standby: said.may("standby", |said, name| said.text(name))?,
             at: said.may("at", |said, name| {
                 let mut at = Said::of(said.0.remove(name)?)?;
-                let place = Place {
+                Some(Place {
                     seq: at.number("seq")?,
                     chain: at.digest("chain")?,
                     bytes: at.number("bytes")?,
                     generation: at.generation("generation")?,
                     fence: at.number("fence")?,
-                };
-                at.0.is_empty().then_some(place)
+                })
             })?,
             base: said.may("base", |said, name| {
                 let mut base = Said::of(said.0.remove(name)?)?;
-                let copy = Base {
+                Some(Base {
                     seq: base.number("seq")?,
                     chain: base.digest("chain")?,
                     bytes: base.number("bytes")?,
                     pieces: base.digest("pieces")?,
                     made_at: base.number("made_at")?,
-                };
-                base.0.is_empty().then_some(copy)
+                })
             })?,
             runs: {
                 let runs = said.0.remove("runs")?;
                 let run = |run: &Value| {
                     let mut run = Said::of(run.clone())?;
-                    let read = Run {
+                    Some(Run {
                         generation: run.generation("generation")?,
                         from: run.number("from")?,
                         to: run.number("to")?,
-                    };
-                    run.0.is_empty().then_some(read)
+                    })
                 };
                 runs.as_list()?.iter().map(run).collect::<Option<_>>()?
             },
         };
-        (said.0.is_empty() && record.is_whole()).then_some(record)
+        let is_so_written = record.write()?.as_bytes() == bytes;
+        (is_so_written && record.is_whole()).then_some(record)
     }
 
     /// Whether the log goes on from the copy to `at` without a gap, each
     /// opening's after the one before.
     fn is_whole(&self) -> bool {
         let named = [
+            Some(&self.write),
             Some(&self.owner),
             self.offered_to.as_ref(),
             self.standby.as_ref(),
         ];
-        let named = named.into_iter().flatten().all(|name| !name.is_empty());
+        let named = named.into_iter().flatten().all(|name| is_name(name));
         let mut last = self.base.map_or(0, |base| base.seq);
         let mut by = None;
         for run in &self.runs {
@@ -300,11 +304,18 @@ impl Record {
             (last, by) = (run.to, Some(run.generation));
         }
         let ends = match self.at {
-            Some(at) => at.seq == last && at.generation <= self.generation,
+            Some(at) => at.seq == last && at.generation <= self.generation && !self.fresh,
             None => self.runs.is_empty() && self.base.is_none(),
         };
-        named && !self.write.is_empty() && ends && by.is_none_or(|by| by <= self.generation)
+        named && ends && by.is_none_or(|by| by <= self.generation)
     }
+}
+
+/// Whether a node or a write may be called so: by what every reader spells in
+/// the same way.
+fn is_name(name: &str) -> bool {
+    let is_in_one = |b: u8| b.is_ascii_alphanumeric() || b == b'-';
+    (1..=64).contains(&name.len()) && name.bytes().all(is_in_one)
 }
 
 /// The members of an object, each taken once.

@@ -168,9 +168,7 @@ type Node struct {
 	// it do: work is that, which the node has ended with.
 	ending context.Context
 	end    context.CancelFunc
-	// began is when the node did.
-	began time.Time
-	work  sync.WaitGroup
+	work   sync.WaitGroup
 	// making is whoever makes a home, one at a time, which may take a while
 	// that nobody else waits for.
 	making chan struct{}
@@ -191,7 +189,7 @@ func New(ctx context.Context, config Config) (*Node, error) {
 	}
 	n := &Node{
 		Config: config, places: make(chan struct{}, config.MostOpen), making: make(chan struct{}, 1),
-		all: map[string]*Home{}, byHost: map[string]*Home{}, given: map[int]bool{}, began: time.Now(),
+		all: map[string]*Home{}, byHost: map[string]*Home{}, given: map[int]bool{},
 	}
 	n.ending, n.end = context.WithCancel(context.Background())
 	rows, err := n.Rows.Homes()

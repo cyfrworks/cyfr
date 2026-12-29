@@ -21,7 +21,9 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homesock"
@@ -436,6 +438,125 @@ func TestOfManyWritesAtOnceOneIsTheNext(t *testing.T) {
 	}
 }
 
+// The storage may answer before it has read what it is sent, and reads no more
+// of it. The home is answered once it has said all of it, and nobody else reads
+// from it by then.
+func TestAnAnswerMayComeBeforeAllOfTheBodyIsRead(t *testing.T) {
+	bucket := replicatest.New(t)
+	group := groupOf(bucket, t)
+	if err := group.Ready(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	socket := relays(t, group, home)
+	bucket.Breaks(func(*http.Request) int { return http.StatusPreconditionFailed })
+	text := strings.Repeat("0123456789abcdef", 1<<18) // 4 MiB
+	of := sha256.Sum256([]byte(text))
+	put := fmt.Sprintf(`{"if":"absent","key":"log/a","op":"put","sha256":"%x"}`, of)
+	for range 20 {
+		if head, _, err := asks(t, socket, framed(put, text)); err != nil || head != `{"is":"unmet"}` {
+			t.Fatalf("%s, %v", head, err)
+		}
+	}
+	// And whoever asked has it read no more once they are answered.
+	var ended atomic.Bool
+	body := body(text)
+	body.Reader = io.MultiReader(strings.NewReader(text), reader(func([]byte) (int, error) {
+		if ended.Load() {
+			t.Error("it is read on")
+		}
+		return 0, io.EOF
+	}))
+	if is, _ := storageOf(bucket, t).Put(t.Context(), "log/a", body, replica.If{}); is != replica.Unmet {
+		t.Errorf("it is %s", is)
+	}
+	ended.Store(true)
+}
+
+type reader func([]byte) (int, error)
+
+func (r reader) Read(into []byte) (int, error) { return r(into) }
+
+// stalled is a storage that never answers, but for what is asked of its answers
+// by now: each is waited for as long as whoever asked says.
+type stalled struct {
+	replica.Storage
+	puts    replica.Is
+	deletes atomic.Int32
+}
+
+func (s *stalled) Put(context.Context, string, replica.Body, replica.If) (replica.Is, string) {
+	return s.puts, ""
+}
+
+func (s *stalled) Delete(ctx context.Context, _ string) replica.Is {
+	s.deletes.Add(1)
+	<-ctx.Done()
+	return replica.Unknown
+}
+
+// What was tried is cleaned up after, for a while and no longer: every home
+// waits for whoever tries it. What was refused left nothing.
+func TestAStorageThatStallsIsNotWaitedForForEver(t *testing.T) {
+	for puts, deletes := range map[replica.Is]int32{replica.Unknown: 1, replica.Refused: 0} {
+		synctest.Test(t, func(t *testing.T) {
+			storage := &stalled{puts: puts}
+			group := &replica.Group{Storage: storage, Node: node, Log: slog.New(slog.DiscardHandler)}
+			ctx, gone := context.WithCancel(t.Context())
+			gone()
+			began := time.Now()
+			if err := group.Ready(ctx); err == nil {
+				t.Error("it is ready")
+			}
+			if took := time.Since(began); took > 10*time.Second || storage.deletes.Load() != deletes {
+				t.Errorf("%s: it took %s, and %d deletions", puts, took, storage.deletes.Load())
+			}
+		})
+	}
+}
+
+// goesNowhere lists the same page again and again, and says that there is more.
+type goesNowhere struct {
+	*replica.S3
+	page []replica.Listed
+}
+
+func (s goesNowhere) List(context.Context, string, string) (replica.Is, []replica.Listed, bool) {
+	return replica.Done, slices.Clone(s.page), true
+}
+
+// A list that says that it goes on and does not is not asked for again for ever.
+func TestAListThatDoesNotGoOnEndsIt(t *testing.T) {
+	bucket := replicatest.New(t)
+	claim := `{"generation":1,"home":"` + home + `","open":false,"owner":"` + node + `","retired":false,"runs":[],"write":"0"}`
+	bucket.Put("group/homes/"+home+"/claim", []byte(claim))
+	for _, page := range [][]replica.Listed{nil, {{Key: "group/homes/" + home + "/log/1"}}} {
+		group := groupOf(bucket, t)
+		group.Storage = goesNowhere{storageOf(bucket, t), page}
+		if err := group.Forget(t.Context(), home); !errors.Is(err, replica.ErrSilent) || !strings.Contains(err.Error(), "does not go on") {
+			t.Errorf("%v: it is over with %v", page, err)
+		}
+	}
+	if bucket.Get("group/homes/"+home+"/claim") == nil {
+		t.Error("its claim is gone before what it is of")
+	}
+}
+
+// No head is longer than anybody reads, and no body shorter than nothing.
+func TestWhatIsNoFrameIsNotWritten(t *testing.T) {
+	var out bytes.Buffer
+	for _, one := range []struct {
+		head int
+		body int64
+		is   bool
+	}{{64 << 10, 0, true}, {64<<10 + 1, 0, false}, {1, -1, false}} {
+		out.Reset()
+		err := homesock.Write(&out, make([]byte, one.head), strings.NewReader(""), one.body)
+		if (err == nil) != one.is || !one.is && (!errors.Is(err, homesock.ErrFrame) || out.Len() != 0) {
+			t.Errorf("%+v: %v, and %d bytes", one, err, out.Len())
+		}
+	}
+}
+
 // What is long goes through without being kept, and comes back as it was.
 func TestALongBodyIsRelayedAsItComes(t *testing.T) {
 	bucket := replicatest.New(t)
@@ -556,7 +677,7 @@ func TestAKeysFileIsThisUsersAlone(t *testing.T) {
 	}{
 		"others may read it": {replicatest.KeyFile(), 0o644}, "its group may": {replicatest.KeyFile(), 0o640},
 		"half": {"AWS_ACCESS_KEY_ID=secret-id\n", 0o600}, "twice": {replicatest.KeyFile() + "AWS_ACCESS_KEY_ID=secret-id\n", 0o600},
-		"nothing": {"", 0o600}, "more": {replicatest.KeyFile() + "AWS_SESSION_TOKEN=secret-token\n", 0o600}, "an empty half": {"AWS_ACCESS_KEY_ID=\nAWS_SECRET_ACCESS_KEY=secret-key\n", 0o600},
+		"long": {replicatest.KeyFile() + strings.Repeat("#\n", 16<<10), 0o600}, "nothing": {"", 0o600}, "more": {replicatest.KeyFile() + "AWS_SESSION_TOKEN=secret-token\n", 0o600}, "an empty half": {"AWS_ACCESS_KEY_ID=\nAWS_SECRET_ACCESS_KEY=secret-key\n", 0o600},
 	} {
 		_ = os.Remove(path)
 		if err := errors.Join(os.WriteFile(path, []byte(one.text), 0o600), os.Chmod(path, one.mode)); err != nil {
@@ -565,6 +686,14 @@ func TestAKeysFileIsThisUsersAlone(t *testing.T) {
 		if key, err := replica.ReadKey(path); err == nil || strings.Contains(err.Error(), "secret-") {
 			t.Errorf("%s: %v, %v", why, key, err)
 		}
+	}
+	// Nobody is waited for who would write to a pipe that is in its place.
+	_ = os.Remove(path)
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if key, err := replica.ReadKey(path); err == nil {
+		t.Errorf("a pipe: %v", key)
 	}
 	if _, err := replica.ReadKey(filepath.Join(folder, "none")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("none: %v", err)

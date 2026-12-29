@@ -390,6 +390,7 @@ impl Parts {
             broken: RefCell::default(),
             until: Cell::default(),
             fence: Cell::default(),
+            had_changed: Cell::default(),
             ended,
             faults: Faults::default(),
         }
@@ -466,7 +467,8 @@ pub(crate) fn fit(
 }
 
 /// What the file at `path` says of itself, where it says anything. It has no
-/// migration that this release does not know, and is one that `fits`.
+/// migration that this release does not know, is one that `fits`, and declares
+/// no restore where it is not to be served.
 pub(crate) fn seen(
     path: &Path,
     look: Site<'_>,
@@ -484,6 +486,9 @@ pub(crate) fn seen(
     }
     let db = Db::open(look, names.clone()).map_err(terms.stopped("open"))?;
     let found = found(&db, terms)?;
+    if !terms.serves && found.as_ref().is_some_and(|found| found.marker.is_some()) {
+        return Err(OpenError::RestoreDeclared);
+    }
     fits(found.as_ref())?;
     if found.is_some() {
         known(&db, terms)?;

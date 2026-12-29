@@ -130,6 +130,9 @@ func (s *Socket) Close() error {
 // body's, each with its greatest byte first.
 const prefix = 12
 
+// mostHead is the longest head that anybody says here.
+const mostHead = 64 << 10
+
 // ErrFrame is of what is no frame, or has a longer head than one may.
 var ErrFrame = errors.New("it is no frame")
 
@@ -153,8 +156,12 @@ func Read(from io.Reader, most int) (head []byte, body int64, err error) {
 
 // Write writes a frame, whose body is the next so many bytes of from.
 func Write(to io.Writer, head []byte, from io.Reader, body int64) error {
-	whole := make([]byte, 0, prefix+len(head))
-	whole = binary.BigEndian.AppendUint32(whole, uint32(len(head)))
+	long := len(head)
+	if long > mostHead || body < 0 {
+		return ErrFrame
+	}
+	whole := make([]byte, 0, prefix+long)
+	whole = binary.BigEndian.AppendUint32(whole, uint32(long))
 	whole = binary.BigEndian.AppendUint64(whole, uint64(body))
 	if _, err := to.Write(append(whole, head...)); err != nil {
 		return err

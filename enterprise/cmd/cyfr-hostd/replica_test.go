@@ -5,12 +5,14 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
@@ -70,9 +72,22 @@ func TestAHomeIsKeptInObjectStorageToo(t *testing.T) {
 		t.Fatalf("its claim is %+v, and the node is %s", claim, own.ID())
 	}
 	// It is claimed for each thing that is made in it, and once more as it opens.
+	// Its teller is asked first whether it is old, and is gone after.
+	does(t, root, "home", "close", id)
+	starts := func() string {
+		text, _ := os.ReadFile(filepath.Join(root, "homes", id, "teller", "starts"))
+		return string(text)
+	}
+	before := starts()
 	does(t, root, "home", "setup-link", id)
 	if after := claimOf(t, bucket, id); after.Generation <= claim.Generation || after.Open {
 		t.Errorf("its claim is %+v", after)
+	}
+	if after := starts(); after == before {
+		t.Errorf("its teller started %s times by then, and no more", after)
+	}
+	if _, err := os.Stat(filepath.Join(root, "homes", id, "run", "teller.sock")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("its teller is there still: %v", err)
 	}
 	if _, status := d.ask("home.example"); status != http.StatusOK {
 		t.Errorf("it answers %d", status)
@@ -207,6 +222,16 @@ func TestAHomeOfTheRealProgramsIsHadBackFromObjectStorage(t *testing.T) {
 	second := claimOf(t, bucket, id)
 	if second.Open || second.At.Seq <= first.At.Seq || second.Generation <= first.Generation {
 		t.Errorf("its claim is %+v, after %+v", second, first)
+	}
+	// Nothing of its own is due, and the next copy of it is: by when the last was
+	// made, whatever was done with the home since.
+	var rows []struct {
+		NextWake *int64 `json:"next_wake"`
+	}
+	if err := json.Unmarshal([]byte(does(t, root, "home", "list", "--json")), &rows); err != nil || len(rows) != 1 || rows[0].NextWake == nil {
+		t.Errorf("it is due %+v, %v", rows, err)
+	} else if next := time.UnixMilli(*rows[0].NextWake); next.Before(time.Now().Add(23*time.Hour)) || next.After(time.UnixMilli(second.Base.MadeAt).Add(7*24*time.Hour)) {
+		t.Errorf("it is due at %s, of a copy at %d", next, second.Base.MadeAt)
 	}
 	folder := filepath.Join(root, "homes", id, "home")
 	for _, name := range []string{"home.db", "home.db-wal", "home.db-shm", "blobs"} {

@@ -198,7 +198,8 @@ func (n *Node) Replicate(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if !home.told().Replicated {
+	is := home.told().Replicated
+	if !is {
 		if stored.Claimed {
 			return errors.New("the object storage has a claim of this home, and this node's home is not kept there: it is of another history")
 		}
@@ -209,8 +210,12 @@ func (n *Node) Replicate(ctx context.Context, id string) error {
 	// It is not closed for being quiet while it is waited for.
 	visit, err := home.reopen(ctx)
 	if err != nil {
-		if stored, asked := n.Machine.Stored(ctx, home.row); asked == nil && !stored.Claimed {
-			err = errors.Join(err, home.replicate(ctx, false))
+		// One that was kept there before is, whatever became of its claim. And
+		// whoever asked may be gone, which leaves this to be seen to all the same.
+		if !is {
+			undoing, done := context.WithTimeout(context.WithoutCancel(ctx), undoneWithin)
+			defer done()
+			err = errors.Join(err, home.replicate(undoing, false))
 		}
 		return fmt.Errorf("the home did not open: %w", err)
 	}
@@ -234,10 +239,20 @@ func (n *Node) Replicate(ctx context.Context, id string) error {
 // again.
 const copiedAgain = 200 * time.Millisecond
 
-// replicate has the home be kept in object storage as well, or not, from its
-// next opening on.
+// undoneWithin is how long a home that is not to be kept there after all has to
+// be as it was: it may have to end first, which it began to open for.
+const undoneWithin = time.Minute
+
+// replicate has the home be kept in object storage as well from its next
+// opening on, or not be, unless it is claimed there by now. That is asked while
+// nobody can claim it.
 func (h *Home) replicate(ctx context.Context, is bool) error {
-	return h.put(ctx, []store.State{store.Closed}, func(context.Context) error {
+	return h.put(ctx, []store.State{store.Closed}, func(ctx context.Context) error {
+		if !is {
+			if stored, err := h.node.Machine.Stored(ctx, h.row); err != nil || stored.Claimed {
+				return err
+			}
+		}
 		if err := h.node.Rows.Replicate(h.row.ID, is); err != nil {
 			return err
 		}

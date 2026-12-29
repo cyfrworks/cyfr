@@ -222,6 +222,7 @@ pub fn opening_claimed(
 /// The same as `Store::open_aside` opens it.
 pub fn opening_claimed_aside(
     folder: &Path,
+    floor: Option<Generation>,
     domains: &[DomainSpec],
     clock: &Clock,
     replica: &Replica,
@@ -230,7 +231,7 @@ pub fn opening_claimed_aside(
         replica: Some(replica.clone()),
         pace: PACE,
         serves: false,
-        ..terms(clock, None, domains)
+        ..terms(clock, floor, domains)
     };
     Ok(open::folder(folder, &terms)?)
 }

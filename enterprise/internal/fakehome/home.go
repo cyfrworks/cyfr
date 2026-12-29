@@ -235,12 +235,15 @@ func (h *home) run() (why string, err error) {
 		stop = nil
 		signal.Ignore(unix.SIGTERM)
 	}
-	h.stir(func() {})
+	// It is at work until a copy of it is there.
 	if claim != nil && h.fault != "uncopied" {
-		if err := claim.copies(); err != nil {
+		due, err := claim.copies()
+		if err != nil {
 			return "unshipped", err
 		}
+		h.stir(func() { h.due = &due })
 	}
+	h.stir(func() {})
 
 	why = "drained"
 	select {

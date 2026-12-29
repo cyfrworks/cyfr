@@ -9,6 +9,11 @@
 //! that all before it lead to, and only up to the last that ends a commit.
 //! What was begun and undone is left there and ends none.
 //!
+//! After a crash that rule is all there is to go by. While the home is open
+//! SQLite also says how many frames it committed, and as many are to be read:
+//! where a disk changed one, what it committed ends earlier by the rule, and
+//! would be taken for sent.
+//!
 //! The writer reads it, between two transactions, and nobody else folds it: so
 //! no frame is of a commit that is still going on, and none is written over
 //! while it is read. What is folded was acknowledged before (`Engine::fold`),
@@ -135,11 +140,11 @@ impl Tail {
         Self { path, reached }
     }
 
-    /// Whether the journal may be folded into the file: nothing is in it that
-    /// was not read. From then on it is taken for folded, whether or not all of
-    /// it was.
-    pub(crate) fn folds(&mut self) -> Result<bool, Torn> {
-        let (changes, reached) = self.looks()?;
+    /// Whether the journal, of which SQLite `committed` so many frames, may be
+    /// folded into the file: nothing is in it that was not read. From then on
+    /// it is taken for folded, whether or not all of it was.
+    pub(crate) fn folds(&mut self, committed: u64) -> Result<bool, Torn> {
+        let (changes, reached) = self.whole(committed)?;
         if changes.is_some() {
             return Ok(false);
         }
@@ -150,11 +155,18 @@ impl Tail {
         Ok(true)
     }
 
-    /// What was committed since the last look. None where nothing was.
-    pub(crate) fn read(&mut self) -> Result<Option<Changes>, Torn> {
-        let (changes, reached) = self.looks()?;
+    /// What was committed since the last look, up to the frame by which SQLite
+    /// had `committed` so many. None where nothing was.
+    pub(crate) fn read(&mut self, committed: u64) -> Result<Option<Changes>, Torn> {
+        let (changes, reached) = self.whole(committed)?;
         self.reached = reached;
         Ok(changes)
+    }
+
+    /// The same, where all that was committed is there.
+    fn whole(&self, committed: u64) -> Result<(Option<Changes>, Reached), Torn> {
+        let looks = self.looks()?;
+        (looks.1.frames == committed).then_some(looks).ok_or(Torn)
     }
 
     fn looks(&self) -> Result<(Option<Changes>, Reached), Torn> {
