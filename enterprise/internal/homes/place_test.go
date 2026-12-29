@@ -36,7 +36,7 @@ func here(t *testing.T) (*Host, store.Home) {
 			t.Error(err)
 		}
 	})
-	return &Host{OneUser: true}, store.Home{ID: "one", Folder: filepath.Join(root, "homes", "one"), UIDCyfrd: 20000, UIDTeller: 20001}
+	return &Host{OneUser: true}, store.Home{ID: "one", Folder: filepath.Join(root, "homes", "one"), UIDCyfrd: 50000, UIDTeller: 50001}
 }
 
 func TestAHomesFoldersAreEachItsUsersAlone(t *testing.T) {
@@ -72,11 +72,11 @@ func TestAHomesFoldersAreEachItsUsersAlone(t *testing.T) {
 }
 
 func TestEachFolderIsItsOwnersByNumber(t *testing.T) {
-	home := store.Home{UIDCyfrd: 20000, UIDTeller: 20001}
+	home := store.Home{UIDCyfrd: 50000, UIDTeller: 50001}
 	uid, gid := os.Geteuid(), os.Getegid()
 	want := map[string][2]int{
-		"/srv/homes/one": {uid, gid}, "/srv/homes/one/home": {20000, 20000},
-		"/srv/homes/one/teller": {20001, 20000}, "/srv/homes/one/run": {uid, 20000},
+		"/srv/homes/one": {uid, gid}, "/srv/homes/one/home": {50000, 50000},
+		"/srv/homes/one/teller": {50001, 50000}, "/srv/homes/one/run": {uid, 50000},
 	}
 	for _, one := range place("/srv/homes/one").folders((&Host{}).owners(home)) {
 		if got := [2]int{one.uid, one.group}; got != want[one.path] {

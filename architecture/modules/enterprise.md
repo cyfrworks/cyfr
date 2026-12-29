@@ -237,13 +237,17 @@ A node has one Locus: a keeper and its egress guard, which every home of the nod
     homes/<home_id>.json       0700/0400: what the Locus knows an open home by. cyfr-hostd alone writes it
     public/locus.json          0755/0444: who the Locus is. The Locus alone writes it
     identity/                  0700: the Locus's own seed
-    kept/<home_id>/            what the home's programs keep: their people's disks, records, and packs
+    private/                   0700: root alone enters it
+        kept/<home_id>/        01773: what the home's programs keep: their people's disks, records, and packs
 ```
 
 - **One credential an opening.** `cyfr-hostd` draws a home's secret as the home opens, writes it whole or not at all, and tells the home in its description. It takes the file away once the home has closed, before the next opening. The Locus then ends whatever it has of that home within 5 seconds, a sleeping VM among it, and nothing of any other home's ([ARCHITECTURE.md](../ARCHITECTURE.md) §5.7). A `cyfr-hostd` that starts takes away what an earlier one left.
 - **Everything is by `(home, person)`.** Runs, builds, program sessions, disks, UIDs, packs, and VMs belong to one person of one home. A home names an athanor as it knows it, and the credential says whose it is, so no home can name another's.
 - **One writer for each file.** The Locus says who it is in `public/locus.json` and names itself alone. Nothing else writes that file.
-- **What is kept is sure only after the end.** A snapshot, a transfer's look at what is kept, and a removal each wait until the Locus can have nothing of the home any more: 5 seconds after the credential went.
+- **A home's processes find `public/` and nothing else.** They are users of the machine itself. The users programs run as make their own disks in `kept/`, so its mode lets anybody write there, and `private/` around it lets root alone reach it.
+- **The Locus leads root nowhere.** It is root on the machine by its number, as `cyfr-hostd` is. It is given each part of the folder by itself, `homes/` to read alone, and never the folder. `cyfr-hostd` opens each part as a folder of root's own, works by that handle, follows no link, and refuses what is a link or another user's.
+- **No number is two users.** What a Locus runs has the users 10001 to 49999 of the machine. `--first-user` and `--last-user` (50000 to 59999 by default) are refused where they meet those.
+- **What is kept is sure only after the end.** A snapshot, a transfer's look at what is kept, and a removal each wait until the Locus can have nothing of the home any more: 5 seconds after the credential went, by a clock that nobody sets where the same `cyfr-hostd` took it away.
 - **The home dials.** The machine listens for no Locus, and the guard keeps every run from the address the homes dial from.
 - A home whose Locus is not there, or does not know it, opens normally and refuses runs, builds, and programs.
 - A home's own share of the Locus's memory and processors is *(Not built yet)*: every home draws on the one pool, whose admission bounds each piece of work ([locus.md](locus.md) §1).
@@ -258,7 +262,7 @@ A node has one Locus: a keeper and its egress guard, which every home of the nod
 
 Backup, restore, and update remain host-level `cyfr` commands. Each stops the stack cleanly: `cyfr-hostd` drains every home, waits for every process to exit, and stops.
 
-- A snapshot captures each home's complete `home/` and `teller/` directories along with its retained program directories, `kept/<home_id>/` in the Locus folder. The snapshot is as sensitive as the homes it contains. It has no Locus credential: a home is given another at every opening.
+- A snapshot captures each home's complete `home/` and `teller/` directories along with its retained program directories, `private/kept/<home_id>/` in the Locus folder. The snapshot is as sensitive as the homes it contains. It has no Locus credential: a home is given another at every opening.
 - `cyfr restore` places the restore barrier on the machine before the first snapshot part lands, as pinned by `contracts/vectors/restore_barrier.json`. A barred `cyfrd` exits `78`, and `cyfr-hostd` holds every home `barred` until its restore is declared (`cyfrd admin restore-declare`).
 
 ### 4.8 Replication, transfer, standby hubs, and rollback witness

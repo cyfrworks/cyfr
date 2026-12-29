@@ -372,7 +372,7 @@ func TestANodeThatCannotClearAHomeDoesNotStart(t *testing.T) {
 		did := new(deeds)
 		b := bench{deeds: did, rows: &rows{deeds: did, homes: []store.Home{{ID: "one", Host: host, State: store.Open}}}, machine: &machine{deeds: did}}
 		change(b)
-		if _, err := New(t.Context(), Config{Users: Users{20000, 20003}, Rows: b.rows, Machine: b.machine, MostOpen: 1}); err == nil {
+		if _, err := New(t.Context(), Config{Users: Users{50000, 50003}, Rows: b.rows, Machine: b.machine, MostOpen: 1}); err == nil {
 			t.Errorf("%s: it began", what)
 		}
 	}

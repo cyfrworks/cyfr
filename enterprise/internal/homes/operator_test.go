@@ -132,8 +132,8 @@ func TestAHomeThatIsNotToBeOpenedHasNoSetupLink(t *testing.T) {
 // looks: so the one who removes it closes it, and nobody opens it meanwhile.
 func TestAHomeIsClosedToBeRemovedAndItsRowGoesLast(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := changed(t, []store.Home{{ID: "one", Host: host, State: store.Closed, UIDCyfrd: 20000, UIDTeller: 20001, NextWake: due(time.Now().Add(time.Hour))}},
-			func(_ *Config, b bench) { b.rows.last = 20000 }, lives)
+		b := changed(t, []store.Home{{ID: "one", Host: host, State: store.Closed, UIDCyfrd: 50000, UIDTeller: 50001, NextWake: due(time.Now().Add(time.Hour))}},
+			func(_ *Config, b bench) { b.rows.last = 50000 }, lives)
 		b.enter().Leave()
 		b.take()
 		// Not all of it goes at first, and then its name leads nowhere already.
@@ -179,7 +179,7 @@ func TestAHomeIsClosedToBeRemovedAndItsRowGoesLast(t *testing.T) {
 			t.Error(err)
 		}
 		// What it has left anywhere is not the next one's.
-		b.did("add "+host, "make /srv/homes/ 20002 20003", "row closed")
+		b.did("add "+host, "make /srv/homes/ 50002 50003", "row closed")
 		time.Sleep(24 * time.Hour)
 		b.did() // What was due is not any more.
 		if err := b.node.Stop(t.Context()); err != nil {
@@ -367,7 +367,7 @@ func TestHomesAreMadeOneAtATime(t *testing.T) {
 				t.Errorf("%d: %v", i, err)
 			}
 		}
-		b.did("add one.example", "make /srv/homes/ 20000 20001", "row closed", "add two.example", "make /srv/homes/ 20002 20003", "row closed")
+		b.did("add one.example", "make /srv/homes/ 50000 50001", "row closed", "add two.example", "make /srv/homes/ 50002 50003", "row closed")
 
 		b = with(t, nil, lives)
 		b.machine.slow = time.Second
@@ -379,7 +379,7 @@ func TestHomesAreMadeOneAtATime(t *testing.T) {
 		if err := b.node.Stop(t.Context()); err != nil {
 			t.Error(err)
 		}
-		if did := b.take(); !slices.Equal(did, []string{"add one.example", "make /srv/homes/ 20000 20001", "row closed"}) {
+		if did := b.take(); !slices.Equal(did, []string{"add one.example", "make /srv/homes/ 50000 50001", "row closed"}) {
 			t.Errorf("it had done %v as the node stopped", did)
 		}
 		if err := <-made; err != nil {
@@ -400,19 +400,19 @@ func TestAHomeThatIsNotMadeWholeIsInNobodysWay(t *testing.T) {
 		if _, err := b.node.Create(t.Context(), host); err == nil || strings.Contains(err.Error(), "home remove") {
 			t.Errorf("it is told %v", err)
 		}
-		b.did("add "+host, "make /srv/homes/ 20000 20001", "unmake", "row gone")
+		b.did("add "+host, "make /srv/homes/ 50000 50001", "unmake", "row gone")
 		b.machine.unmakes = func(context.Context) error { return errors.New("the engine is not there") }
 		_, err := b.node.Create(t.Context(), host)
 		listed, _ := b.node.List()
 		if len(listed) != 1 || listed[0].State != store.Removed || err == nil || !strings.Contains(err.Error(), "home remove "+listed[0].ID) {
 			t.Fatalf("it is told %v, and %+v is listed", err, listed)
 		}
-		b.did("add "+host, "make /srv/homes/ 20002 20003", "unmake")
+		b.did("add "+host, "make /srv/homes/ 50002 50003", "unmake")
 		b.machine.fails = nil
 		if _, err := b.node.Create(t.Context(), "other.example"); err != nil {
 			t.Error(err)
 		}
-		b.did("add other.example", "make /srv/homes/ 20000 20001", "row closed")
+		b.did("add other.example", "make /srv/homes/ 50000 50001", "row closed")
 		// Asked again, what is left goes first.
 		if _, err := b.node.Create(t.Context(), host); err == nil {
 			t.Error("another was made over what is left")
@@ -422,7 +422,7 @@ func TestAHomeThatIsNotMadeWholeIsInNobodysWay(t *testing.T) {
 		if _, err := b.node.Create(t.Context(), host); err != nil {
 			t.Error(err)
 		}
-		b.did("unmake", "row gone", "add "+host, "make /srv/homes/ 20002 20003", "row closed")
+		b.did("unmake", "row gone", "add "+host, "make /srv/homes/ 50002 50003", "row closed")
 		if err := b.node.Stop(t.Context()); err != nil {
 			t.Error(err)
 		}

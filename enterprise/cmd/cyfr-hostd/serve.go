@@ -20,6 +20,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/cgroup"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
+	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/route"
@@ -83,17 +84,25 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 			err = errors.Join(err, h.rows.Close())
 		}
 	}()
-	if o.locus.Folder == "" {
-		o.locus.Folder = filepath.Join(o.root, "locus")
+	locus := &locusdir.Locus{At: o.locus, Folder: o.locusDir, Log: says}
+	if locus.Folder == "" {
+		locus.Folder = filepath.Join(o.root, "locus")
 	}
-	if o.locus.At != "" {
-		if err := o.locus.Make(); err != nil {
+	if locus.At != "" {
+		if err := locus.Make(); err != nil {
 			return nil, fmt.Errorf("--locus-dir: %w", err)
 		}
 	}
+	// Before there is a home that wakes, which is given a credential then.
+	all, err := h.rows.Homes()
+	if err == nil {
+		err = locus.Sweep(all)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("what the node's Locus knows homes by that are not here: %w", err)
+	}
 	// Where homes have no Locus too: they may have had one before.
-	o.locus.Log = says
-	o.host.Locus = &o.locus
+	o.host.Locus = locus
 	if h.group, err = o.stores(ctx, alone, says); err != nil {
 		return nil, err
 	}
@@ -108,13 +117,6 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 	})
 	if err != nil {
 		return nil, err
-	}
-	all, err := h.rows.Homes()
-	if err == nil {
-		err = o.locus.Sweep(all)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("what the node's Locus knows homes by that are not here: %w", err)
 	}
 	// Nothing is left where nodes before this one had it, and nobody is to
 	// look there again.

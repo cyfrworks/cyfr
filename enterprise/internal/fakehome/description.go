@@ -196,16 +196,16 @@ func address(pathToo bool) func(any) (string, bool) {
 	}
 }
 
-// ofIsland is a host or an IPv6 address where a Locus is, and a port, with nobody
-// it is asked as.
-var ofIsland = regexp.MustCompile(`^([A-Za-z0-9._-]+|\[[0-9A-Fa-f.]*:[0-9A-Fa-f.:]*\]):[0-9]+$`)
+// atHostAndPort is a host or an IPv6 address where a Locus is, and a port, with
+// nobody it is asked as.
+var atHostAndPort = regexp.MustCompile(`^([A-Za-z0-9._-]+|\[[0-9A-Fa-f.]*:[0-9A-Fa-f.:]*\]):[0-9]+$`)
 
 // dialled is that, and the port that is dialled there.
 func dialled(value any) (string, bool) {
 	said, _ := text(value)
 	_, port, _ := net.SplitHostPort(said)
 	number, err := strconv.ParseUint(port, 10, 16)
-	return said, err == nil && number > 0 && ofIsland.MatchString(said)
+	return said, err == nil && number > 0 && atHostAndPort.MatchString(said)
 }
 
 func key(value any) (string, bool) {

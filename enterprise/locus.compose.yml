@@ -37,10 +37,33 @@ services:
       locus:
         ipv4_address: ${CYFR_NET:-172.16.241}.3
 
+  # The Locus is root on this very machine, by its number, and so is
+  # cyfr-hostd. So it is given each part of the folder by itself and not the
+  # folder, in which it could put another thing at a part's name: what homes are
+  # known by, to read alone, who it is, and what programs keep. Each is there
+  # before it, with the mode that cyfr-hostd made it with, or it does not start.
   locus:
     volumes:
-      - ${CYFR_LOCUS_DIR:?is the folder that cyfr-hostd serve --locus-dir names}:/srv/locus
-      - ${CYFR_LOCUS_DIR}/kept:/var/lib/locus/kept
+      - type: tmpfs
+        target: /srv/locus
+        tmpfs: {mode: 0711, size: 65536}
+      - type: bind
+        source: ${CYFR_LOCUS_DIR:?is the folder that cyfr-hostd serve --locus-dir names}/homes
+        target: /srv/locus/homes
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${CYFR_LOCUS_DIR}/identity
+        target: /srv/locus/identity
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${CYFR_LOCUS_DIR}/public
+        target: /srv/locus/public
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${CYFR_LOCUS_DIR}/private/kept
+        target: /var/lib/locus/kept
+        bind: {create_host_path: false}
 
 networks:
   locus:

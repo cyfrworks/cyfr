@@ -5,12 +5,22 @@
 // homes find each other. The Locus is every home's, and it is no part of
 // cyfr-hostd: whoever runs the machine runs it, and gives it this folder.
 //
-//	homes/<id>.json    what the Locus knows a home by, while the home is open:
-//	                   root's alone, and written by cyfr-hostd alone
-//	public/locus.json  who the Locus is, which it alone writes
-//	identity/          the Locus's own
-//	kept/<id>/         what the home's programs keep, which the Locus has and
-//	                   which goes with the home
+//	homes/<id>.json     what the Locus knows a home by, while the home is open:
+//	                    root's alone, and written by cyfr-hostd alone
+//	public/locus.json   who the Locus is, which it alone writes
+//	identity/           the Locus's own
+//	private/kept/<id>/  what the home's programs keep, which the Locus has and
+//	                    which goes with the home
+//
+// A home's processes are users of this very machine, and public/ is all of the
+// folder that is for them. The users that programs run as make their own disks in
+// kept/, which anybody could write in for that: so it is behind private/, which
+// root alone enters. The Locus is given each part by itself, homes/ to read alone
+// (locus.compose.yml), and never the folder that they are in.
+//
+// Whatever is in kept/ is the Locus's doing, and it runs what nobody trusts. So
+// cyfr-hostd, which is root, opens each folder as one it knows (enter) and what is
+// in it by that, and follows no link here.
 //
 // A home that opens is given a credential drawn for that opening, and one that
 // has closed has none, so nothing of it is in the Locus then: that ends whatever
@@ -33,6 +43,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -59,17 +70,20 @@ type Locus struct {
 	// At is the host that the homes dial it at, or empty where they have none:
 	// what programs of theirs kept before is found all the same.
 	At string
-	// Folder is what it is given, which --locus-dir names.
+	// Folder is the one the two find each other in, which --locus-dir names.
 	Folder string
 	Log    *slog.Logger
+
+	// ended is when each home's credential was taken away here, for as long as
+	// its Locus may have something of it (over).
+	mu    sync.Mutex
+	ended map[string]time.Time
 }
 
-func (l *Locus) homes() string               { return filepath.Join(l.Folder, "homes") }
-func (l *Locus) programs() string            { return filepath.Join(l.Folder, "kept") }
-func (l *Locus) credential(id string) string { return filepath.Join(l.homes(), id+".json") }
-func (l *Locus) identities() string          { return filepath.Join(l.Folder, "public", "locus.json") }
-func (l *Locus) kept(home store.Home) string { return filepath.Join(l.programs(), home.ID) }
-func (l *Locus) dials(port int) string       { return net.JoinHostPort(l.At, strconv.Itoa(port)) }
+func (l *Locus) identities() string    { return filepath.Join(l.Folder, "public", "locus.json") }
+func (l *Locus) dials(port int) string { return net.JoinHostPort(l.At, strconv.Itoa(port)) }
+
+func credential(id string) string { return id + ".json" }
 
 var isName = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
@@ -80,55 +94,157 @@ func IsHost(text string) bool {
 	return err == nil && !at.IsUnspecified() && at.Zone() == "" || err != nil && len(text) <= 253 && isName.MatchString(text)
 }
 
-// Make makes the folder and those in it that are cyfr-hostd's to make, and refuses
-// one that somebody else could put something in. The homes' users pass through it
-// to who their Locus is, and find nothing else there.
+// part is a folder here: its name in the one it is in, and the mode it has.
+type part struct {
+	name string
+	mode fs.FileMode
+}
+
+var (
+	homesPart    = part{"homes", 0o700}
+	publicPart   = part{"public", 0o755}
+	identityPart = part{"identity", 0o700}
+	privatePart  = part{"private", 0o700}
+	// Each person's programs make their own disk in a home's folder in it, which
+	// is like it, and list nobody's.
+	keptPart = part{"kept", fs.ModeSticky | 0o773}
+)
+
+// Make makes the folder and those in it, and refuses one that somebody else could
+// put something in. The homes' users pass through it to who their Locus is, and
+// find nothing else there.
 func (l *Locus) Make() error {
-	for _, one := range []struct {
-		path string
-		mode fs.FileMode
-	}{
-		{l.Folder, 0o711}, {l.homes(), 0o700}, {filepath.Dir(l.identities()), 0o755},
-		// Each person's programs make their own disk in it, and list nobody's.
-		{l.programs(), fs.ModeSticky | 0o773},
-	} {
-		if err := os.Mkdir(one.path, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-			return err
-		}
-		about, err := os.Lstat(one.path)
-		if err != nil {
-			return err
-		}
-		if is := about.Sys().(*syscall.Stat_t); !about.IsDir() || int(is.Uid) != os.Geteuid() {
-			return fmt.Errorf("%s is no folder of this user's", one.path)
-		}
-		// Whatever this process's own mask is.
-		if err := os.Chmod(one.path, one.mode); err != nil {
+	if err := os.Mkdir(l.Folder, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	folder, err := l.enter()
+	if err != nil {
+		return err
+	}
+	defer folder.Close()
+	// Whatever this process's own mask is.
+	if err := folder.Chmod(".", 0o711); err != nil {
+		return err
+	}
+	for _, one := range []part{homesPart, publicPart, identityPart, privatePart} {
+		if err := made(folder, one); err != nil {
 			return err
 		}
 	}
-	return nil
+	private, err := enter(folder, privatePart.name)
+	if err != nil {
+		return err
+	}
+	defer private.Close()
+	return made(private, keptPart)
+}
+
+// made has the part be in the folder.
+func made(in *os.Root, one part) error {
+	if err := in.Mkdir(one.name, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	folder, err := enter(in, one.name)
+	if err != nil {
+		return err
+	}
+	return errors.Join(folder.Chmod(".", one.mode), folder.Close())
+}
+
+// enter is the folder that is at the path of names in this one, or in the Locus's
+// own where there is none.
+func (l *Locus) enter(names ...string) (*os.Root, error) {
+	about, err := os.Lstat(l.Folder)
+	if err != nil {
+		return nil, err
+	}
+	folder, err := os.OpenRoot(l.Folder)
+	if err != nil {
+		return nil, err
+	}
+	if err := same(folder, about); err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		in, err := enter(folder, name)
+		if err = errors.Join(err, folder.Close()); err != nil {
+			return nil, err
+		}
+		folder = in
+	}
+	return folder, nil
+}
+
+// enter is the folder of that name in this one: a folder itself and no link to
+// one, and this process's own user's, who is root. What is at its name afterwards
+// is nothing to whoever has it.
+func enter(in *os.Root, name string) (*os.Root, error) {
+	about, err := in.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !about.IsDir() {
+		return nil, fmt.Errorf("%s is no folder of this user's", filepath.Join(in.Name(), name))
+	}
+	folder, err := in.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	return folder, same(folder, about)
+}
+
+// same fails, and lets go of the folder, unless it is what was looked at, and is
+// this user's.
+func same(folder *os.Root, about fs.FileInfo) error {
+	is, err := folder.Stat(".")
+	if err == nil {
+		of, _ := is.Sys().(*syscall.Stat_t)
+		if about.IsDir() && os.SameFile(is, about) && of != nil && int(of.Uid) == os.Geteuid() {
+			return nil
+		}
+		err = fmt.Errorf("%s is no folder of this user's", folder.Name())
+	}
+	return errors.Join(err, folder.Close())
+}
+
+// names are what is in the folder.
+func names(folder *os.Root) ([]string, error) {
+	in, err := folder.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer in.Close()
+	return in.Readdirnames(-1)
 }
 
 // Sweep takes away the credential of every home that is none of these: what is
 // here is this node's to write, and a home that it does not have opens nowhere
-// with one.
+// with one. No home may open while it does: what is half written is taken away too.
 func (l *Locus) Sweep(rows []store.Home) error {
-	all, err := os.ReadDir(l.homes())
+	homes, err := l.enter(homesPart.name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
+	defer homes.Close()
+	all, err := names(homes)
+	if err != nil {
+		return err
+	}
 	has := map[string]bool{}
 	for _, row := range rows {
-		has[filepath.Base(l.credential(row.ID))] = true
+		has[credential(row.ID)] = true
 	}
-	for _, one := range all {
-		if !has[one.Name()] {
-			err = errors.Join(err, removed(filepath.Join(l.homes(), one.Name())))
+	went := false
+	for _, name := range all {
+		if !has[name] {
+			err, went = errors.Join(err, removed(homes, name)), true
 		}
+	}
+	if went {
+		err = errors.Join(err, synced(homes))
 	}
 	return err
 }
@@ -153,7 +269,7 @@ func (l *Locus) Admit(home store.Home) *control.Locus {
 	_, _ = rand.Read(drawn[:]) // It never fails.
 	secret := hex.EncodeToString(drawn[:])
 	text, _ := json.Marshal(known{Secret: secret, Version: 1}) // Of what it is made of, none fails.
-	if err := place(l.credential(home.ID), text); err != nil {
+	if err := l.admit(home, text); err != nil {
 		l.Log.Error("a home opens without a Locus", "home", home.ID, "why", err)
 		return nil
 	}
@@ -161,6 +277,15 @@ func (l *Locus) Admit(home store.Home) *control.Locus {
 		Address: l.dials(runtimePort), Builds: l.dials(buildsPort), Backends: l.dials(backendsPort),
 		Service: service, Identities: l.identities(), Secret: control.Secret(secret),
 	}
+}
+
+func (l *Locus) admit(home store.Home, text []byte) error {
+	homes, err := l.enter(homesPart.name)
+	if err != nil {
+		return err
+	}
+	defer homes.Close()
+	return place(homes, credential(home.ID), text)
 }
 
 // Dismiss takes the home's credential away, and with it all that the Locus has of
@@ -173,32 +298,74 @@ func (l *Locus) Dismiss(home store.Home) {
 }
 
 func (l *Locus) dismiss(home store.Home) error {
-	if err := os.Remove(l.credential(home.ID)); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	return synced(l.homes())
-}
-
-// over waits until the Locus has nothing of the home that could change what its
-// programs keep. The folder of the credentials says since when it has none: no
-// later than something in that was changed last.
-func (l *Locus) over(ctx context.Context, home store.Home) error {
-	if err := l.dismiss(home); err != nil {
-		return fmt.Errorf("its Locus knows it still: %w", err)
-	}
-	about, err := os.Stat(l.homes())
+	homes, err := l.enter(homesPart.name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil // No home was ever known here.
 	}
 	if err != nil {
 		return err
 	}
+	defer homes.Close()
+	if err := homes.Remove(credential(home.ID)); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	l.endsNow(home)
+	return synced(homes)
+}
+
+// endsNow writes down that the home's credential went at this moment, and forgets
+// each that went so long ago that nothing of its home is left.
+func (l *Locus) endsNow(home store.Home) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for id, at := range l.ended {
+		if time.Since(at) > goneWithin {
+			delete(l.ended, id)
+		}
+	}
+	if l.ended == nil {
+		l.ended = map[string]time.Time{}
+	}
+	l.ended[home.ID] = time.Now()
+}
+
+// left is how long the Locus may have something of the home from now on. Where the
+// credential went while this process was there, that is told by how long ago it was,
+// which no clock that is set changes. Where it was another process before this one,
+// the folder of the credentials alone says since when it has none: no later than
+// something in that was changed last. The longer of the two holds.
+func (l *Locus) left(home store.Home, changed time.Time) time.Duration {
 	// A clock that was put back says nothing of how long ago that was.
-	left := min(goneWithin-time.Since(about.ModTime()), goneWithin)
+	left := min(goneWithin-time.Since(changed), goneWithin)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if at, is := l.ended[home.ID]; is {
+		left = max(left, goneWithin-time.Since(at))
+	}
+	return left
+}
+
+// over waits until the Locus has nothing of the home that could change what its
+// programs keep.
+func (l *Locus) over(ctx context.Context, home store.Home) error {
+	if err := l.dismiss(home); err != nil {
+		return fmt.Errorf("its Locus knows it still: %w", err)
+	}
+	homes, err := l.enter(homesPart.name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // No home was ever known here.
+	}
+	if err != nil {
+		return err
+	}
+	about, err := homes.Stat(".")
+	if err = errors.Join(err, homes.Close()); err != nil {
+		return err
+	}
 	select {
-	case <-time.After(left):
+	case <-time.After(l.left(home, about.ModTime())):
 		return nil
 	case <-ctx.Done():
 		return fmt.Errorf("its Locus is ending what it has of it: %w", context.Cause(ctx))
@@ -206,17 +373,20 @@ func (l *Locus) over(ctx context.Context, home store.Home) error {
 }
 
 // Kept is the folder of what the programs of a home that is closed keep, once
-// nothing can change it, or nothing where there is none.
+// nothing can change it, or nothing where there is none. One that is a link, or
+// anybody else's than the Locus's, is refused.
 func (l *Locus) Kept(ctx context.Context, home store.Home) (string, error) {
 	if err := l.over(ctx, home); err != nil {
 		return "", err
 	}
-	if _, err := os.Lstat(l.kept(home)); errors.Is(err, fs.ErrNotExist) {
+	kept, err := l.enter(privatePart.name, keptPart.name, home.ID)
+	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
-	} else if err != nil {
+	}
+	if err != nil {
 		return "", fmt.Errorf("what the home's programs keep: %w", err)
 	}
-	return l.kept(home), nil
+	return filepath.Join(l.Folder, privatePart.name, keptPart.name, home.ID), kept.Close()
 }
 
 // Keeps is whether the home's programs keep anything: a disk, or the record of
@@ -237,66 +407,92 @@ func (l *Locus) Keeps(ctx context.Context, home store.Home, closed bool) (bool, 
 }
 
 func (l *Locus) keeps(home store.Home) (bool, error) {
-	all, err := os.ReadDir(l.kept(home))
+	kept, err := l.enter(privatePart.name, keptPart.name, home.ID)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
-	for _, one := range all {
-		if one.Name() != records && one.Name() != packs || !one.IsDir() {
+	if err != nil {
+		return false, err
+	}
+	defer kept.Close()
+	all, err := names(kept)
+	if err != nil {
+		return false, err
+	}
+	for _, name := range all {
+		if name != records && name != packs {
 			return true, nil
 		}
-		in, err := os.ReadDir(filepath.Join(l.kept(home), one.Name()))
-		if len(in) > 0 || err != nil {
-			return true, err
+		folder, err := enter(kept, name)
+		if err != nil {
+			return false, err
+		}
+		in, err := names(folder)
+		if err = errors.Join(err, folder.Close()); err != nil || len(in) > 0 {
+			return len(in) > 0, err
 		}
 	}
-	return false, err
+	return false, nil
 }
 
 // Forget takes away what the programs of a home that is removed kept, and what
-// the Locus knew the home by, once it has ended all it had of it.
+// the Locus knew the home by, once it has ended all it had of it. Whatever is at
+// the home's name goes, and nothing that it may lead to.
 func (l *Locus) Forget(ctx context.Context, home store.Home) error {
 	if err := l.over(ctx, home); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(l.kept(home)); err != nil {
+	kept, err := l.enter(privatePart.name, keptPart.name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err == nil {
+		err = errors.Join(kept.RemoveAll(home.ID), kept.Close())
+	}
+	if err != nil {
 		return fmt.Errorf("what the home's programs keep: %w", err)
 	}
 	return nil
 }
 
 // place has the file be there whole, or not at all, and be there after a power
-// cut: whoever reads it reads it again while it is written.
-func place(path string, text []byte) error {
-	next := path + ".new"
-	if err := removed(next); err != nil {
+// cut: whoever reads it reads it again while it is written. One that may not be
+// there after that is not left: nobody is told of it.
+func place(folder *os.Root, name string, text []byte) error {
+	next := name + ".new"
+	if err := removed(folder, next); err != nil {
 		return err
 	}
-	file, err := os.OpenFile(next, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o400)
+	file, err := folder.OpenFile(next, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o400)
 	if err != nil {
 		return err
 	}
 	_, err = file.Write(text)
 	if err = errors.Join(err, file.Sync(), file.Close()); err == nil {
-		err = os.Rename(next, path)
+		err = folder.Rename(next, name)
 	}
 	if err != nil {
-		return errors.Join(err, removed(next))
+		return errors.Join(err, removed(folder, next))
 	}
-	return synced(filepath.Dir(path))
+	if err := synced(folder); err != nil {
+		return errors.Join(err, removed(folder, name))
+	}
+	return nil
 }
 
-func synced(folder string) error {
-	in, err := os.Open(folder)
+// synced has what is in the folder be what is there after a power cut, or a
+// test's that fails.
+var synced = func(folder *os.Root) error {
+	in, err := folder.Open(".")
 	if err != nil {
 		return err
 	}
 	return errors.Join(in.Sync(), in.Close())
 }
 
-// removed has nothing be at the path, where there may be nothing.
-func removed(path string) error {
-	if err := os.Remove(path); !errors.Is(err, fs.ErrNotExist) {
+// removed has nothing be at the name, where there may be nothing.
+func removed(folder *os.Root, name string) error {
+	if err := folder.Remove(name); !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil

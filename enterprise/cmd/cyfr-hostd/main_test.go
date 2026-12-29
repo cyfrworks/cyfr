@@ -102,7 +102,9 @@ func TestWhatItIsStartedWith(t *testing.T) {
 		"the machine's own users": with("--first-user", "0"), "no users": with("--last-user", "20000"),
 		"a user that would be root":    with("--first-user", "4294967296", "--last-user", "4294987296"),
 		"a user that would be another": with("--first-user", "4294987296", "--last-user", "4295027295"),
-		"a last user past the last":    with("--last-user", "4294967294"), "one that does not fit at all": with("--last-user", "99999999999999999999"),
+		"users that are a Locus's":     with("--first-user", "40001", "--last-user", "49999"), "one of a Locus's": with("--first-user", "49999"),
+		"users around a Locus's":    with("--first-user", "1000"),
+		"a last user past the last": with("--last-user", "4294967294"), "one that does not fit at all": with("--last-user", "99999999999999999999"),
 		"a bucket of no region": with(bucket[:2:2]...), "one with no key": with(bucket[:4:4]...), "a key and no bucket": with(bucket[4:]...),
 		"a key from here": with(append(bucket[:4:4], "--replica-credentials", "bucket.env")...), "a bucket that is none": with(append(bucket[2:6:6], "--replica-bucket", "a/b")...),
 		"a storage that is reached in the clear": with(append(bucket, "--replica-endpoint", "http://s3.example")...), "one with a path": with(append(bucket, "--replica-endpoint", "https://s3.example/homes")...),
@@ -712,7 +714,7 @@ func TestWhatAHomeKeptInALocusIsKnownAfterARestore(t *testing.T) {
 // programsKept has the home's programs have kept something, and is the folder of it.
 func programsKept(t *testing.T, root, id string) string {
 	t.Helper()
-	kept := filepath.Join(root, "locus", "kept", id)
+	kept := filepath.Join(root, "locus", "private", "kept", id)
 	disk := filepath.Join(kept, strings.Repeat("0a", 32))
 	if err := errors.Join(os.MkdirAll(disk, 0o700), os.WriteFile(filepath.Join(disk, "note"), []byte("kept"), 0o600)); err != nil {
 		t.Fatal(err)
@@ -1055,6 +1057,55 @@ func TestTheNodesLocusKnowsAHomeWhileItIsOpen(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A home that is due wakes as its node begins, and is given its credential then.
+// What an earlier node left is swept before that, half written ones among it, or
+// the home's own may go with it.
+func TestNoHomeWakesBeforeItsLocusIsSwept(t *testing.T) {
+	t.Parallel()
+	root := daemons(t)
+	with := []string{"--locus", "locus.example"}
+	d := must(t, root, with...)
+	id, _ := creates(t, root, "home.example")
+	due := time.Now().Add(500 * time.Millisecond)
+	request, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://%s/rest?next_wake=%d", d.address, due.UnixMilli()), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Host, request.Close = "home.example", true
+	got, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.Body.Close()
+	does(t, root, "home", "close", id)
+	d.kill()
+	was := rows(t, root)["home.example"]
+	if was.State != store.Closed || was.NextWake.V != due.UnixMilli() {
+		t.Fatalf("it is left as %+v", was)
+	}
+	time.Sleep(time.Until(due))
+	// What cannot be swept ends the node as it begins.
+	stays := filepath.Join(root, "locus", "homes", "qrstuvwxyz234567.json.new")
+	if err := os.MkdirAll(filepath.Join(stays, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := starts(t, root, with...); err == nil {
+		t.Errorf("it serves:\n%s", next.ends(next.terminate))
+	}
+	if is := rows(t, root)["home.example"]; is.State != store.Closed || is.Activation != was.Activation {
+		t.Errorf("it was opened: %+v, and was %+v", is, was)
+	}
+	if err := os.RemoveAll(stays); err != nil {
+		t.Fatal(err)
+	}
+	next := must(t, root, with...)
+	eventually(t, "it wakes", func() bool { return strings.Contains(does(t, root, "home", "list"), "home.example  open") })
+	if _, err := os.Lstat(filepath.Join(root, "locus", "homes", id+".json")); err != nil {
+		t.Errorf("its Locus does not know it: %v", err)
+	}
+	next.ends(next.terminate)
 }
 
 // Whether homes have a Locus may change with each start of the node: what the

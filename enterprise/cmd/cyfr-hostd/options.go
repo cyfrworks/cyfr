@@ -48,8 +48,9 @@ type options struct {
 	open             int
 	users            homes.Users
 	host             homes.Host
-	// locus is the node's, which no home has where nobody says where it is.
-	locus locusdir.Locus
+	// locus is the host that the node's is at, empty where homes have none, and
+	// locusDir the folder in which it and they find each other.
+	locus, locusDir string
 	// bucket is the object storage that homes may be kept in, whose name is
 	// empty where there is none. prefix is what is the group's of it, and
 	// credentials the file of the key to it.
@@ -123,8 +124,8 @@ func takes(args []string) *taken {
 	t.memory = flags.Int64("home-memory", o.host.HomeLimits.Memory>>20, "how much memory one home's process may have, in `MiB`")
 	flags.IntVar(&o.users.First, "first-user", o.users.First, "the first `number` of the users that homes run as, two for each home, which nothing else on the machine runs as")
 	flags.IntVar(&o.users.Last, "last-user", o.users.Last, "the last `number` of those users")
-	flags.StringVar(&o.locus.At, "locus", "", "the `host` that this machine's one Locus is at, which every home has its runs, its builds and its programs in, each by a credential of its own (default: homes have none, and run nothing)")
-	flags.StringVar(&o.locus.Folder, "locus-dir", "", "the `folder` in which that Locus and the homes find each other, and in which it has what the homes' programs keep: the Locus is given it at /srv/locus, and kept/ in it at /var/lib/locus/kept (default: locus in --root)")
+	flags.StringVar(&o.locus, "locus", "", "the `host` that this machine's one Locus is at, which every home has its runs, its builds and its programs in, each by a credential of its own (default: homes have none, and run nothing)")
+	flags.StringVar(&o.locusDir, "locus-dir", "", "the `folder` in which that Locus and the homes find each other, and in which it has what the homes' programs keep: locus.compose.yml gives the Locus each part of it (default: locus in --root)")
 	flags.StringVar(&o.bucket.Bucket, "replica-bucket", "", "the S3 `bucket` that the group's nodes keep homes in, those that `cyfr-hostd home replicate` names (default: none is)")
 	flags.StringVar(&o.bucket.Region, "replica-region", "", "the `region` of that bucket")
 	flags.StringVar(&o.credentials, "replica-credentials", "", "the `file` of the key to it, which is root's alone: a line AWS_ACCESS_KEY_ID=... and one AWS_SECRET_ACCESS_KEY=... No home is given it")
@@ -212,9 +213,9 @@ func read(args []string, says io.Writer) (options, error) {
 		return refuse("--most-open and --quiet are more than nothing")
 	case *memory < 64 || *memory > 1<<30:
 		return refuse("--home-memory is 64 MiB at the least")
-	case o.locus.At != "" && !locusdir.IsHost(o.locus.At):
+	case o.locus != "" && !locusdir.IsHost(o.locus):
 		return refuse("--locus is the address or the name that the node's Locus is at, with no port")
-	case o.locus.Folder != "" && !filepath.IsAbs(o.locus.Folder):
+	case o.locusDir != "" && !filepath.IsAbs(o.locusDir):
 		return refuse("--locus-dir is a path from the root")
 	case users != nil:
 		return refuse("--first-user and --last-user: " + users.Error())
@@ -233,8 +234,8 @@ func read(args []string, says io.Writer) (options, error) {
 		o.prefix += "/"
 	}
 	o.root, o.host.HomeLimits.Memory = filepath.Clean(o.root), *memory<<20
-	if o.locus.Folder != "" {
-		o.locus.Folder = filepath.Clean(o.locus.Folder)
+	if o.locusDir != "" {
+		o.locusDir = filepath.Clean(o.locusDir)
 	}
 	return o, nil
 }
