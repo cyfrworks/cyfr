@@ -9,6 +9,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
@@ -263,6 +264,52 @@ func TestAHomeThatCameFurtherThanItsClaimIsNotTakenOver(t *testing.T) {
 	speaks(t, bucket, a.key, identity.Message{From: a.key.ID(), To: b.key.ID(), Of: "standby", Kind: witness, About: row.ID},
 		said{Home: home, Host: host, Generation: is.Generation + 1, AuthorityRev: &is.AuthorityRev, Seq: row.WitnessSeq + 1})
 	b.tries(bucket, home, "of an opening since", "its claim is of opening", "the storage was put back")
+}
+
+// Whoever has the bucket keeps what was said of an earlier opening where all that is
+// said later goes, and puts the home's files back to before something was taken away in
+// the last one. What its teller keeps came, and is of that last one: so more was said
+// than is there, and the home is not taken over by the word from before.
+func TestAWordFromAnEarlierOpeningIsNotTheLast(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	was := a.is()
+	knows(t, a, b, home)
+	hearsOf(t, a, b, home, was.Generation)
+	key, files := witnessKey(b, home), "group/homes/"+home+"/blobs/authority"
+	old, before := bytes.Clone(bucket.Get(key)), b.kept(home)
+	// The other node hears nothing of what is said until that is not there any more.
+	b.stops()
+	if err := a.Node.Close(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	last := a.is()
+	a.reduces()
+	eventually(t, "it is said", func() bool {
+		is := heard(t, bucket.Get(key))
+		return is.mark() == store.Mark{Generation: last.Generation, AuthorityRev: 1}
+	}, a)
+	said, all := bytes.Clone(bucket.Get(key)), bytes.Clone(bucket.Get(files))
+	bucket.Put(key, old)
+	b.starts()
+	hearsOf(t, a, b, home, last.Generation)
+	a.stops()
+	bucket.Put(files, []byte("0"))
+	b.stands(bucket, home, SilentFor)
+	b.tries(bucket, home, "by the word from before", fmt.Sprintf("open by %d, as what its teller keeps shows", last.Generation), fmt.Sprintf("is of opening %d", was.Generation))
+	if is := b.kept(home); is != before || b.stand(home).State != store.StandbyStanding {
+		t.Errorf("its witness has %+v, and had %+v, by %+v", is, before, b.stand(home))
+	}
+	// With what was said last there, the files are held to it, and then are all there.
+	bucket.Put(key, said)
+	b.tries(bucket, home, "with its files put back", "rolled_back")
+	bucket.Put(files, all)
+	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	if is := b.is(); is.Authority != 1 {
+		t.Errorf("it is %+v", is)
+	}
 }
 
 // What the home's own node said and nobody read before this one had the home comes too

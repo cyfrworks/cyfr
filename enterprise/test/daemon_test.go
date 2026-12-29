@@ -599,30 +599,43 @@ func TestAHomeThatEndsIsDoneWithAsTheContractHasIt(t *testing.T) {
 
 // paced fails unless the home, each time that it had ended without opening, was let
 // be for as long as it is to be: a second after the first, and twice as long after
-// each other. It ended and opened by the node's own word, however late that is read.
+// each other. It ended and opened by the node's own word, however late that is read:
+// that it opened is written down a moment after anybody may be let in.
 func (n node) paced(home hosttest.Home) {
 	n.T.Helper()
-	wait, ended := time.Second, time.Time{}
-	for line := range strings.Lines(n.Log.String()) {
-		var said struct {
-			Time      time.Time
-			Msg, Home string
-		}
-		if json.Unmarshal([]byte(line), &said) != nil || said.Home != home.ID || said.Msg != "closed" && said.Msg != "opened" {
-			continue
-		}
-		if !ended.IsZero() {
-			if after := said.Time.Sub(ended); after < wait {
-				n.T.Errorf("%s was started again before %s, after %s", home.Host, wait, after)
+	var ended []time.Time
+	var opened time.Time
+	n.Eventually(home.Host+" is written down as opened", func() bool {
+		ended = nil
+		for line := range strings.Lines(n.Log.String()) {
+			var said struct {
+				Time      time.Time
+				Msg, Home string
 			}
-			wait *= 2
+			if json.Unmarshal([]byte(line), &said) != nil || said.Home != home.ID {
+				continue
+			}
+			switch said.Msg {
+			case "closed":
+				ended = append(ended, said.Time)
+			case "opened":
+				opened = said.Time
+				return true
+			}
 		}
-		if said.Msg == "opened" {
-			return
-		}
-		ended = said.Time
+		return false
+	})
+	if len(ended) == 0 {
+		n.T.Errorf("%s opened, and had not ended before", home.Host)
 	}
-	n.T.Errorf("%s has not opened", home.Host)
+	wait := time.Second
+	for i, end := range ended {
+		next := append(ended, opened)[i+1]
+		if after := next.Sub(end); after < wait {
+			n.T.Errorf("%s was started again before %s, after %s", home.Host, wait, after)
+		}
+		wait *= 2
+	}
 }
 
 // What a home is when its files were put back, and the witness's row is not: refused,

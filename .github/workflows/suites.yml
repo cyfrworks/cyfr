@@ -34,8 +34,8 @@ name: Suites
 #   slice       the slice's proof: a person, a home and its Locus, whole
 #   consent     what a person lets others do, sign in as, use and have, at homes
 #               started as they are released (tests/identity-proof and beside)
-#   hosting     the hosting daemon with real homes under it, and its image,
-#               scanned
+#   hosting     the hosting daemon with real homes under it, on one node and
+#               across two, and its image, scanned
 #   homes       two homes under one hosting daemon, kept apart, in three browsers
 #   update      a home of an older release, updated to this tree's
 #   link        the link proof: cyfr-link and tunnel admission on cyfrd
@@ -1436,6 +1436,34 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           trivyignores: .trivyignore.yaml
+
+  # What a home of the real programs comes to that is killed, moved, taken over
+  # or put back, for which nobody has to sign in. The programs are the image's.
+  real-programs:
+    name: The hosting daemon, with real programs
+    needs: home-image
+    if: contains(format(' {0} ', inputs.suites), ' hosting ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 15
+    steps:
+      - *checkout
+
+      - *home-image-here
+
+      - *hosting-go
+
+      - name: Set the image's two programs out
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/programs"
+          held="$(docker create cyfr:ci)"
+          for program in cyfrd cyfr-teller; do
+            docker cp "$held:/usr/local/bin/$program" "$RUNNER_TEMP/programs/"
+          done
+          docker rm "$held"
+
+      - name: Test homes that are killed, moved, taken over and put back
+        run: enterprise/test/boot.sh "$RUNNER_TEMP/programs"
 
   homes:
     name: Two homes under one hosting daemon

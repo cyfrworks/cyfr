@@ -967,10 +967,17 @@ func (e *Standbys) needs(ctx context.Context, t *under, row store.Stand) (_ stor
 	if row, err = e.heedsWitness(ctx, t, row); err != nil {
 		return no(fmt.Errorf("how far the home had come is not known: %w", err))
 	}
-	if known, err := e.Witness.Kept(row.Home); err != nil {
+	known, err := e.Witness.Kept(row.Home)
+	switch {
+	case err != nil:
 		return no(fmt.Errorf("how far the home had come is not known: %w", err))
-	} else if known.Generation > claim.Generation {
+	case known.Generation > claim.Generation:
 		return no(fmt.Errorf("the home was open by %d, and its claim is of opening %d: %w", known.Generation, claim.Generation, replica.ErrPutBack))
+	case known.Generation < row.Holds.Generation:
+		// Its teller served that opening, so what was said of the home since is not here:
+		// it was kept back, or its node was lost before it said so. What was taken away
+		// since is not known then. A setup link has the claim alone be of a later one.
+		return no(fmt.Errorf("the home was open by %d, as what its teller keeps shows, and what its own node said last of how far it has come is of opening %d: what was taken away in it since is not known", row.Holds.Generation, known.Generation))
 	}
 	return row, version, nil
 }

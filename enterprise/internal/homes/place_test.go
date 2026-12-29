@@ -5,6 +5,7 @@ package homes
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"net"
 	"net/http"
@@ -68,6 +69,25 @@ func TestAHomesFoldersAreEachItsUsersAlone(t *testing.T) {
 	}
 	if _, err := os.Lstat(home.Folder); !os.IsNotExist(err) {
 		t.Errorf("it is there still: %v", err)
+	}
+}
+
+// A home of a machine that has no witness is not started, for whatever it is, and has
+// nothing left of it. Its program is not even looked for.
+func TestNoHomeStartsWithoutAWitness(t *testing.T) {
+	h, home := here(t)
+	h.Cyfrd = filepath.Join(home.Folder, "none")
+	if err := h.Make(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Start(home, ""); !errors.Is(err, errNoWitness) {
+		t.Errorf("it starts: %v", err)
+	}
+	if _, err := h.SetupLink(t.Context(), home); !errors.Is(err, errNoWitness) {
+		t.Errorf("it is asked for a link: %v", err)
+	}
+	if left, err := os.ReadDir(filepath.Join(home.Folder, "run")); err != nil || len(left) != 0 {
+		t.Errorf("there is %v, %v", left, err)
 	}
 }
 
