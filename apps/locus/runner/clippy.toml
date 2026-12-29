@@ -6,6 +6,10 @@
 # service has died), and a panic aborts the runner. Standard output is the
 # control channel when RUNTIME_CONTROL_FD is 0, so nothing prints to it.
 # The tests' own diagnostics allow `eprintln!` where they use it.
+#
+# The workspace's rule against starting work nobody supervises
+# (`clippy.toml` at its root) is not repeated: the runner holds no home, and
+# its keeper ends all it started by ending its process.
 disallowed-macros = [
     { path = "std::eprintln", reason = "a failed write panics; use cyfr_runner::log_line!" },
     { path = "std::eprint", reason = "a failed write panics; use cyfr_runner::log_line!" },

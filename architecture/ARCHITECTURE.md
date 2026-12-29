@@ -89,8 +89,9 @@ Dependencies flow strictly downward from `cyfrd` to `prima`, with `teller` and e
  L0     prima        types, grammars, codecs, pure rules. No I/O
 
  apart  teller       depends on prima alone; its own process and user id
+ apart  cyfr-runner  depends on prima alone; a process of Locus's for each run
  apart  prism-host   depends on prima alone; the native client's host crate, in apps/prism's own workspace
- apart  Locus, the cyfr CLI, link, hostd, and the rest of Prism     share no code with the above, only contracts/
+ apart  the rest of Locus and of Prism, the cyfr CLI, link, and hostd     share no code with the above, only contracts/
 ```
 
 The workspace check ([VERIFICATION.md](VERIFICATION.md) §5) rejects any Cargo dependency edge missing from this table:
@@ -110,6 +111,7 @@ The workspace check ([VERIFICATION.md](VERIFICATION.md) §5) rejects any Cargo d
 | `bridges/*` | `prima` |
 | `cyfrd` | All of the above |
 | `teller` | `prima` |
+| `cyfr-runner` (`apps/locus/runner`) | `prima` |
 | `prism-host` (`apps/prism/host`, outside this workspace) | `prima`, by path, and nothing else here |
 | *Never shipped:* `contracts-gen`, `workspace-check` | None |
 | *Never shipped:* `cyfr-fixture` | Every crate `cyfrd` may depend on, plus their `testkit` features |
@@ -119,6 +121,8 @@ The workspace check ([VERIFICATION.md](VERIFICATION.md) §5) rejects any Cargo d
 `emissary` invokes Compendium, Aqua, Memory, and Canvas exclusively through declared operations and streams, so it names none of those crates: it has no canvas route and no canvas code, and an edit in an Aqua crate or in Canvas never rebuilds it. Likewise, `aqua` recalls Memory during a turn via `CallTool` through `Gate::admit` on the `turn` plane (dispatched by `cyfrd`'s roster to `aqua-memory`), preserving zero Cargo dependency between `aqua` and `aqua-memory`. Because Cargo rejects cyclic or undeclared edges at compile time, layer direction is enforced by the build rather than code review.
 
 **`aqua` → `canvas`.** The edge exists for two things: Aqua implements the `canvas::OwnThreads` port (§4.2), and `aqua.wake` takes what a person pressed on a canvas of their own thread. A turn reads and draws through the Gate like any other tool, never through that edge. Editing Aqua never rebuilds Canvas; editing Canvas rebuilds only Aqua's shell and `cyfrd` ([canvas.md](modules/canvas.md) §2).
+
+**`cyfr-runner` → `prima`.** The runner is a member of this workspace, under its one lockfile and `deny.toml`, so it reads an assignment, opens its keys, and signs and seals its calls with the code `cyfrd` writes and checks them with. It alone may link Wasmtime's runtime and `seccompiler`. It is compiled apart from the other members (`scripts/runner.sh`): it needs `serde_json` with exact numbers, a feature Cargo would otherwise turn on for every crate of the same build. Its lints are its own: it denies unsafe code but for one block ([VERIFICATION.md](VERIFICATION.md) §5), and nothing in it may print to the control channel. Its release profile is its own too: a panic aborts, and nothing unwinds.
 
 **`prism-host` → `prima`.** The native client's Cargo workspace (`apps/prism/`) stands apart, with its own lockfile, because Tauri's dependency tree, mobile targets, and platform code have no place in `cyfrd`'s. Its one edge into this workspace is `prism-host` on `prima`, so Sanctum and the host read one implementation of the device codecs. The edge is an entry of the workspace check's roster, which also compares that workspace's lint table and `rust-version` with this one's, and a change to `prima` runs its tests ([prism.md](modules/prism.md) §2).
 

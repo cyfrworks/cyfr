@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # Build the components the runner's JSON boundary is tested through
-# (apps/locus/runner/tests/boundary.rs) from the JSON form's vector file,
+# (apps/locus/runner/tests/runner/boundary.rs) from the JSON form's vector file,
 # contracts/vectors/json_form.json, with _tools/wasm-tools at the version
 # scripts/wasm-tools.sh pins:
 #

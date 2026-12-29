@@ -128,11 +128,12 @@ PEAK_SPARE = 16 * MIB
 # in milliseconds, while the held calls' answers are due within the host
 # API's window of 30 s (host_api.json, window_ms).
 WITNESS_WINDOW_S = 2.0
-# The run's host budget as the runner derives it (apps/locus/runner/src/budget.rs, C4), read from the runner's own
+# The run's host budget as the runner derives it (apps/locus/runner/src/budget.rs), read from the runner's own
 # text: budget.rs's constants, each a sum, product or quotient of numbers, of the constants before it and of the
-# relay's and the host API's bounds (relay.rs, host.rs), and its call_room, a host call's argument room. What a run's
-# admitted posts may reserve together is RESERVE_BYTES.
+# relay's (relay.rs) and the host API's bounds (Prima's host_api.rs and envelope.rs, which the runner is built from),
+# and its call_room, a host call's argument room. What a run's admitted posts may reserve together is RESERVE_BYTES.
 RUNNER_SOURCE = os.path.join(ROOT, "apps", "locus", "runner", "src")
+WIRE_SOURCE = os.path.join(ROOT, "crates", "prima", "src", "locus")
 # Rust's integer arithmetic over figures that are never negative.
 OPERATORS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.FloorDiv: operator.floordiv}
 
@@ -190,11 +191,14 @@ def call_room_of(source):
 def budget():
     """budget.rs's figures, boundary.rs's (what a call's arguments hold built), and a host call's argument room as
     its call_room counts it."""
-    def read(name):
-        with open(os.path.join(RUNNER_SOURCE, name)) as source:
+    def read(name, folder=RUNNER_SOURCE):
+        with open(os.path.join(folder, name)) as source:
             return source.read()
 
-    bounds = {**constants(read("relay.rs"), prefix="relay__"), **constants(read("host.rs"), prefix="crate__host__")}
+    bounds = {}
+    for wire in ("host_api", "envelope"):
+        bounds = constants(read(f"{wire}.rs", WIRE_SOURCE), bounds, prefix=f"{wire}__")
+    bounds = constants(read("relay.rs"), bounds, prefix="relay__")
     source = read("budget.rs")
     figures = {name: value for name, value in constants(source, bounds).items() if "__" not in name}
     figures.update({name: value for name, value in constants(read("boundary.rs")).items() if name == "VAL_BYTES"})

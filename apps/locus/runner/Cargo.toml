@@ -2,23 +2,25 @@
 # Copyright 2026 CYFR Works Inc.
 
 # The WASM runner: one program the keeper starts per runner, which reads
-# its control channel (descriptor 3, Prima.RunnerControl) and its relay
-# (descriptor 4, Prima.RunnerRelay), signs and seals its host calls under
-# its attempt's keys (Prima.WorkerAuth), opens what is disclosed to it with a
-# key pair of its own (src/recipient.rs) and reads its assignment
-# (Prima.Assignment). Every frame, seal, signature and bound here is held
-# to the vector files under contracts/vectors by tests/vectors.rs.
+# its control channel (descriptor 3) and its relay (descriptor 4), signs and
+# seals its host calls under its attempt's keys, opens what is disclosed to it
+# with a key pair of its own (src/recipient.rs) and runs the reagent its
+# assignment names. Every frame, seal, signature and bound of it is held to the
+# vector files under contracts/vectors by tests/runner/vectors.rs.
 #
-# Every dependency is pinned to one version and every build is --locked
-# (scripts/runner.sh); deny.toml is what `cargo deny` admits.
+# It is built from Prima and no other crate of CYFR's (`workspace-check deps`),
+# and by itself (scripts/runner.sh; the workspace's manifest says why).
 [package]
 name = "cyfr-runner"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.100"
-license = "Apache-2.0"
-publish = false
+description = "The WASM runner: one reagent's subtree at a time, in a process of its own"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
 
+# Both are named, so that Cargo takes this manifest without what it is of: the
+# home's image is built with it and nothing else of the crate (Dockerfile).
 [lib]
 path = "src/lib.rs"
 
@@ -26,29 +28,24 @@ path = "src/lib.rs"
 name = "cyfr-runner"
 path = "src/main.rs"
 
+# No unsafe code but where src/main.rs adopts the descriptors it is handed, and
+# where a test makes a system call by hand. `workspace-check deps` holds the
+# rest of the source to none.
+[lints.rust]
+unsafe_code = "deny"
+
 [dependencies]
-aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
-base64 = { version = "=0.23.1", default-features = false, features = ["alloc"] }
-getrandom = { version = "=0.4.4", default-features = false, features = ["sys_rng"] }
-hmac = { version = "=0.13.0", default-features = false, features = ["zeroize"] }
-hpke = { version = "=0.15.3", default-features = false, features = ["aes", "alloc", "nistp"] }
-libc = { version = "=0.2.192", default-features = false }
-seccompiler = { version = "=0.5.0", default-features = false }
-serde = { version = "=1.0.230", default-features = false, features = ["std"] }
-serde_json = { version = "=1.0.157", default-features = false, features = ["arbitrary_precision", "std", "unbounded_depth"] }
-sha2 = { version = "=0.11.3", default-features = false }
-tokio = { version = "=1.55.0", default-features = false, features = ["io-std", "io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
-wasmtime = { version = "=51.0.2", default-features = false, features = ["async", "component-model", "component-model-async", "cranelift", "reexport-wasmparser", "runtime", "std"] }
-wasmtime-wasi = { version = "=51.0.2", default-features = false, features = ["p2"] }
-zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
+getrandom = { workspace = true, features = ["sys_rng"] }
+hpke.workspace = true
+libc.workspace = true
+prima.workspace = true
+seccompiler.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["arbitrary_precision", "unbounded_depth"] }
+tokio = { workspace = true, features = ["io-std", "io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+wasmtime.workspace = true
+wasmtime-wasi.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
-tokio = { version = "=1.55.0", default-features = false, features = ["macros", "rt", "test-util", "time"] }
-
-# A panic ends the runner at once: its keeper reports the exit, and no
-# half-finished state is unwound into.
-[profile.dev]
-panic = "abort"
-
-[profile.release]
-panic = "abort"
+tokio = { workspace = true, features = ["macros", "rt", "test-util", "time"] }

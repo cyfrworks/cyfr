@@ -213,7 +213,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: *cargo-cached
 
-      # main's run builds every crate, and so the cache it leaves is of all they
+      # main's run builds every crate but the runner, which its suite builds by
+      # itself (scripts/runner.sh), and so the cache it leaves is of all they
       # depend on.
       - name: Check which crates to build
         id: crates
@@ -225,7 +226,7 @@ jobs:
           rm -f "$CYFR_LINK_LOG"
           options=
           for package in $PACKAGES; do options="$options -p $package"; done
-          [ "$GITHUB_EVENT_NAME" = pull_request ] || options=--workspace
+          [ "$GITHUB_EVENT_NAME" = pull_request ] || options='--workspace --exclude cyfr-runner'
           echo "options=$options" | tee -a "$GITHUB_OUTPUT"
 
       - name: Lint the changed crates and their dependents

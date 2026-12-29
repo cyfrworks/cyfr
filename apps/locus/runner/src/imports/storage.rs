@@ -2,13 +2,13 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! `cyfr:host/storage`: a file operation CYFR runs for the attempt
-//! (`Prima.HostAPI`'s `storage`), under the paths the run's grant names.
+//! (its `storage` call), under the paths the run's grant names.
 //! What it may reach (actions, paths, scopes, sizes, quotas) is CYFR's to
 //! decide, while the attempt still holds its row.
 //!
 //! In its first poll an operation reads its arguments against its room: a
 //! write's or append's contents whose call would seal past a host call's
-//! bound (`crate::host::MAX_BODY_BYTES`), whatever the node's
+//! bound (`prima::locus::envelope::MAX_BODY_BYTES`), whatever the node's
 //! `max_request_size` says, or past `max_request_size` itself, is refused
 //! `request_too_large`, before anything is posted. A read names only a
 //! path, so its size is checked by the storage owner against the lesser of
@@ -26,6 +26,9 @@
 
 use std::time::Instant;
 
+use prima::b64;
+use prima::locus::envelope::MAX_BODY_BYTES;
+use prima::locus::host_api::Callback;
 use serde_json::Value;
 use wasmtime::component::{Accessor, HasSelf};
 
@@ -34,7 +37,6 @@ use super::{Error, Guest, Opening, Run, Ticket, args, guarded, refused, run_of};
 use crate::budget;
 use crate::control::{Event, Meta};
 use crate::host::{Outcome, Reading};
-use crate::wire::{decode_base64, encode_base64};
 use crate::words;
 use zeroize::Zeroizing;
 
@@ -106,7 +108,7 @@ impl<U: Send + 'static> storage::HostWithStore<U> for HasSelf<Guest> {
 
 /// CYFR's answer to a storage call, read under the run's opening, which it
 /// holds until its typed value is made: its value's text, read with no
-/// tree built of it (`crate::host::Op::large`), and where its members are.
+/// tree built of it (`crate::wire::raw_ok`), and where its members are.
 struct Stored {
     text: Zeroizing<Vec<u8>>,
     members: Vec<(String, std::ops::Range<usize>)>,
@@ -140,7 +142,7 @@ impl Stored {
         }
         std::str::from_utf8(&text[1..text.len() - 1])
             .ok()
-            .and_then(decode_base64)
+            .and_then(b64::decode_carried)
             .ok_or_else(not_current)
     }
 
@@ -233,14 +235,14 @@ fn first_poll(
         ("path", Value::String(path)),
     ];
     if let Some(contents) = contents {
-        members.push(("content", Value::String(encode_base64(&contents))));
+        members.push(("content", Value::String(b64::encode(&contents))));
     }
     let call = args(members);
     let text = crate::wire::json_len(&call) as u64;
-    if crate::host::sealed_len("storage", &call) > crate::host::MAX_BODY_BYTES {
+    if crate::host::sealed_len(Callback::Storage, &call) > MAX_BODY_BYTES {
         return Err(refused(
             words::TOO_LARGE_KIND,
-            words::storage_past_call(crate::host::MAX_BODY_BYTES),
+            words::storage_past_call(MAX_BODY_BYTES),
         ));
     }
     let ticket = run.ticket(false, budget::call_room(lifted, text))?;
@@ -257,7 +259,7 @@ async fn asked(
     if let Err(refusal) = ticket.admit(answer_room(action)).await {
         return Ok(Err(refusal));
     }
-    let (outcome, opening) = guarded(&run.host, "storage", &call, ask_no, &ticket).await?;
+    let (outcome, opening) = guarded(&run.host, Callback::Storage, &call, ask_no, &ticket).await?;
     Ok(match outcome {
         Outcome::Answered(Reading::Raw { text, at }) => {
             match crate::wire::members(&text[at.clone()]) {
@@ -285,7 +287,7 @@ async fn asked(
             words::STORAGE_KIND,
             words::STORAGE_UNAVAILABLE,
         )),
-        Outcome::Uncertain => Err(super::uncertain("storage")),
+        Outcome::Uncertain => Err(super::uncertain(Callback::Storage)),
         _ => Err(not_current()),
     })
 }

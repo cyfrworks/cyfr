@@ -1,198 +1,63 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The worker protocol as it crosses to CYFR (`Prima.WorkerWire`): a host
-//! call's body, its answer, the base URL an assignment names, and the JSON,
-//! URL, base64 and text forms every wire of the protocol shares.
+//! A guest's JSON and CYFR's, as the runner carries them between the two, and
+//! a guest's URL. Every codec that is not a guest's document is Prima's.
 //!
-//! A request body is `{"v": 5, "op": <callback>, "args": {...}}`, its
+//! A host call's body is `{"v": 5, "op": <callback>, "args": {...}}`, its
 //! members in that order. An answer is `{"v": 5, "ok": value}` and
 //! nothing else, or `{"v": 5, "error": <name>, ...}` with a string name
 //! and no `ok`; anything else, at another version included, is no answer
 //! (`read_answer`). `contracts/vectors/host_api.json` holds both.
 //!
-//! JSON a peer sends is read as Prima's reader reads it (`parse`): a
-//! member given twice is its first, an integer of at most
-//! `MAX_INTEGER_CHARS` characters is an integer and kept whole, and a
-//! longer integer or a number past a double's range is no JSON
+//! JSON a peer sends is read as `prima::json::read_carried` reads it
+//! (`parse`): a member given twice is its first, an integer of at most
+//! `MAX_INTEGER_CHARS` characters is an integer and kept whole, and a longer
+//! integer or a number past a double's range is no JSON
 //! (`contracts/vectors/wire_json.json`). A guest's JSON bound for CYFR (its
-//! output, its requests) is read so too, so the runner refuses before it
-//! sends what CYFR's reader would refuse. What is read is held as `Json`,
-//! whose strings are cleared when it is dropped and whose `Debug` prints
-//! none of it. Two things are not cleared: the parser's own scratch
-//! buffers, which it frees itself, and the text of each number. A refused
-//! document's parts are freed as the parser leaves them.
+//! output, its requests) is read so too, so the runner refuses before it sends
+//! what CYFR's reader would refuse. What is read is held as `Json`, whose
+//! strings are cleared when it is dropped and whose `Debug` prints none of it.
+//! Two things are not cleared: the parser's own scratch buffers, which it frees
+//! itself, and the text of each number. A refused document's parts are freed as
+//! the parser leaves them.
 //!
-//! One kind of document Prima reads is refused here: one nested deeper
-//! than `MAX_DEPTH` arrays and objects. The parser recurses once a level,
-//! so the depth is counted before it reads anything (`read` answers
-//! `Unread::TooDeep`), and every thread that parses has the stack for that
-//! depth (`STACK_BYTES`), the guest's fiber among them. The same scan
-//! refuses a raw control byte inside a string (`scan`): the parser reads a
-//! member's name as bytes, unchecked for one, and hands an escaped one
-//! over as the same byte.
-//!
-//! Two stated differences from the Elixir runner's readers. A number in a
-//! host answer's data or a guest's document is carried as the text it was
-//! written in, its digits kept exactly: an integer whole, a decimal never
-//! re-read as a double. Only an exponent may be respelled, its letter
-//! lowercased and a positive exponent given its `+` (`1.0E20` is handed on
-//! as `1.0e+20`), which changes no value. Jason, which read them there,
-//! rounds `1.00000000000000001` to `1.0` and reads `1e-400` as `0.0`, as
-//! CYFR's reader still reads the text handed on. And
-//! `crate::control::encode` of an `assign`, the service's direction, which
-//! a runner never encodes, writes plain copies of the token and of the
-//! keys' hex.
+//! The reader is the runner's own for two things a guest's document needs and
+//! `prima::json::Value` does not have:
+//! - A number is carried as the text it was written in, its digits kept
+//!   exactly: an integer whole, a decimal never re-read as a double. Only an
+//!   exponent may be respelled, its letter lowercased and a positive exponent
+//!   given its `+` (`1.0E20` is handed on as `1.0e+20`), which changes no
+//!   value.
+//! - A document is read `MAX_DEPTH` arrays and objects deep
+//!   (`contracts/vectors/json_form.json`). The parser recurses once a level, so
+//!   the depth is counted before it reads anything (`read` answers
+//!   `Unread::TooDeep`), and every thread that parses has the stack for that
+//!   depth (`STACK_BYTES`), the guest's fiber among them. The same scan refuses
+//!   a raw control byte inside a string (`scan`): the parser reads a member's
+//!   name as bytes, unchecked for one, and hands an escaped one over as the
+//!   same byte.
 
 use std::io::Write as _;
 
-use base64::Engine as _;
-use base64::alphabet;
-use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
+use prima::json::{Hex, MAX_INTEGER_CHARS, text_len, write_text};
+use prima::locus::envelope::VERSION;
 use serde::Deserialize as _;
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
 use zeroize::{Zeroize, Zeroizing};
 
-/// The wire's version, which every request body and answer carries as `v`.
-pub const VERSION: u64 = 5;
-
-/// The largest integer every JSON reader holds exactly, 2^53 − 1: the
-/// domain of every integer field of the protocol.
-pub const MAX_INTEGER: u64 = 9_007_199_254_740_991;
-
-/// The most characters an integer is read with, its sign among them, as
-/// Prima's reader reads one (`contracts/vectors/wire_json.json`'s
-/// `max_integer_chars`).
-pub const MAX_INTEGER_CHARS: usize = 1024;
-
-/// Standard base64 with its padding, as every body and input crosses. It
-/// reads what Prima's decoder reads: the padding is required, and bits
-/// past the last byte are ignored.
-pub(crate) const BASE64: GeneralPurpose = GeneralPurpose::new(
-    &alphabet::STANDARD,
-    GeneralPurposeConfig::new()
-        .with_decode_padding_mode(DecodePaddingMode::RequireCanonical)
-        .with_decode_allow_trailing_bits(true),
-);
-
-/// Unpadded base64url, as MACs, sealed values and tokens are written. It
-/// reads them without their padding or with exactly the padding they
-/// would carry, ignoring bits past the last byte, as Prima's decoder does.
-const BASE64URL: GeneralPurpose = GeneralPurpose::new(
-    &alphabet::URL_SAFE,
-    GeneralPurposeConfig::new()
-        .with_encode_padding(false)
-        .with_decode_padding_mode(DecodePaddingMode::RequireNone)
-        .with_decode_allow_trailing_bits(true),
-);
-const BASE64URL_PADDED: GeneralPurpose = GeneralPurpose::new(
-    &alphabet::URL_SAFE,
-    GeneralPurposeConfig::new()
-        .with_decode_padding_mode(DecodePaddingMode::RequireCanonical)
-        .with_decode_allow_trailing_bits(true),
-);
-
-/// Bytes decoded from standard base64 with its padding, or none.
-pub fn decode_base64(text: &str) -> Option<Vec<u8>> {
-    BASE64.decode(text).ok()
-}
-
-/// `bytes` in standard base64 with its padding.
-pub fn encode_base64(bytes: &[u8]) -> String {
-    BASE64.encode(bytes)
-}
-
-/// Bytes decoded from base64url, unpadded or with its padding, or none.
-pub fn decode_base64url(text: impl AsRef<[u8]>) -> Option<Vec<u8>> {
-    let text = text.as_ref();
-    BASE64URL
-        .decode(text)
-        .or_else(|_| BASE64URL_PADDED.decode(text))
-        .ok()
-}
-
-/// `bytes` in standard base64 with its padding, written at the end of
-/// `text`.
-pub fn encode_base64_into(bytes: &[u8], text: &mut String) {
-    BASE64.encode_string(bytes, text);
-}
-
-/// `bytes` in padded standard base64, written into `out`, which is exactly
-/// their encoded length.
-pub fn encode_base64_slice(bytes: &[u8], out: &mut [u8]) {
-    let written = BASE64
-        .encode_slice(bytes, out)
-        .expect("room for the encoded bytes");
-    debug_assert_eq!(written, out.len());
-}
-
-/// `bytes` in unpadded base64url.
-pub fn encode_base64url(bytes: &[u8]) -> String {
-    BASE64URL.encode(bytes)
-}
-
-/// `bytes` in unpadded base64url, written at the end of `text`.
-pub fn encode_base64url_into(bytes: &[u8], text: &mut String) {
-    BASE64URL.encode_string(bytes, text);
-}
-
-/// An identifier: 1 to 256 bytes of printable ASCII without spaces.
-pub fn is_id(text: &str) -> bool {
-    (1..=256).contains(&text.len()) && is_text(text)
-}
-
 /// Text of printable ASCII without spaces, of any length but none.
 pub fn is_text(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|b| (0x21..=0x7e).contains(&b))
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_graphic())
 }
 
-/// A digest: `sha256:` and 64 lowercase hexadecimal digits.
-pub fn is_digest(text: &str) -> bool {
-    text.strip_prefix("sha256:")
-        .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(is_lower_hex))
-}
-
-/// A lowercase hexadecimal digit.
-pub fn is_lower_hex(byte: u8) -> bool {
-    byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
-}
-
-/// `bytes` as lowercase hexadecimal.
-pub fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut text = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        text.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        text.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    text
-}
-
-/// The key 64 lowercase hexadecimal digits spell, or none, written in place
-/// in the one allocation that holds it (`crate::auth::Key`).
-pub fn hex_key(text: &str) -> Option<crate::auth::Key> {
-    if text.len() != 64 || !text.bytes().all(is_lower_hex) {
-        return None;
-    }
-    let mut key = crate::auth::Key::zeroed();
-    let bytes = key.bytes_mut();
-    for (index, pair) in text.as_bytes().chunks(2).enumerate() {
-        let digit = |b: u8| {
-            if b.is_ascii_digit() {
-                b - b'0'
-            } else {
-                b - b'a' + 10
-            }
-        };
-        bytes[index] = (digit(pair[0]) << 4) | digit(pair[1]);
-    }
-    Some(key)
-}
-
-/// `text` as a JSON string, quoted and escaped.
-pub fn json_string(text: &str) -> String {
-    Value::String(text.to_owned()).to_string()
+/// `text` as a JSON string, quoted and escaped, written in place in the one
+/// allocation that holds it and cleared when it is dropped.
+pub fn json_string(text: &str) -> Zeroizing<String> {
+    let mut written = Zeroizing::new(String::with_capacity(text_len(text)));
+    write_text(text, Hex::Lower, &mut written);
+    written
 }
 
 // ============================================================================
@@ -257,10 +122,8 @@ fn wipe(value: Value) {
     }
 }
 
-/// The deepest nesting of arrays and objects a document is read to. Prima
-/// reads any depth, and no document of the protocol comes near this one;
-/// a deeper one is refused before the parser, which recurses once a level,
-/// reads it.
+/// The deepest nesting of arrays and objects a document is read to: a deeper
+/// one is refused before the parser, which recurses once a level, reads it.
 pub const MAX_DEPTH: usize = 4096;
 
 /// The stack every thread that parses runs on: the runner's runtime and a
@@ -274,12 +137,12 @@ pub const STACK_BYTES: usize = 16 * 1024 * 1024;
 pub enum Unread {
     /// Nested deeper than `MAX_DEPTH`.
     TooDeep,
-    /// Not one JSON value as Prima reads one.
+    /// Not one JSON value as the wires read one.
     Malformed,
 }
 
-/// The one JSON value `bytes` spell, read as Prima's reader reads it, or
-/// none: a document nested past `MAX_DEPTH` among them.
+/// The one JSON value `bytes` spell, or none: a document nested past
+/// `MAX_DEPTH` among them.
 pub fn parse(bytes: &[u8]) -> Option<Json> {
     read(bytes).ok()
 }
@@ -343,28 +206,6 @@ pub fn scan(bytes: &[u8]) -> Scanned {
         depth: deepest,
         control,
     }
-}
-
-/// Why `bytes`, nested no deeper than `MAX_DEPTH`, are no JSON, in the
-/// parser's words: what it met and where, never the bytes themselves.
-/// None for a document that reads.
-pub fn malformed(bytes: &[u8]) -> Option<String> {
-    if let Err(reason) = read_within(bytes) {
-        return Some(reason.to_string());
-    }
-    // Only the scan refuses it: a raw control byte in a member's name,
-    // placed as the parser places one it refuses in a value, by its line
-    // and the column after it.
-    let after = scan(bytes).control? + 1;
-    let start = bytes[..after]
-        .iter()
-        .rposition(|&byte| byte == b'\n')
-        .map_or(0, |newline| newline + 1);
-    let line = 1 + bytes[..start].iter().filter(|&&byte| byte == b'\n').count();
-    Some(format!(
-        "control character (\\u0000-\\u001F) found while parsing a string at line {line} column {}",
-        after - start
-    ))
 }
 
 fn read_within(bytes: &[u8]) -> Result<Json, serde_json::Error> {
@@ -473,7 +314,7 @@ enum Key {
 
 /// A member's name, read as bytes: the parser spells a real member's name
 /// so, and the name it hands a number under as text, which tells the two
-/// apart. A real member of that name is a member, as Prima reads it.
+/// apart. A real member of that name is a member.
 struct KeySeed;
 
 impl<'de> de::DeserializeSeed<'de> for KeySeed {
@@ -507,8 +348,7 @@ impl<'de> Visitor<'de> for KeySeed {
 }
 
 /// The number `text` spells, kept whole; a float past a double's range and
-/// an integer longer than `MAX_INTEGER_CHARS` are refused, as Prima's
-/// reader refuses them.
+/// an integer longer than `MAX_INTEGER_CHARS` are refused.
 fn number<E: de::Error>(text: &str) -> Result<Value, E> {
     let float = text.contains(['.', 'e', 'E']);
     if float && !text.parse::<f64>().is_ok_and(f64::is_finite) {
@@ -571,24 +411,25 @@ pub fn bounded(value: &Value, range: std::ops::RangeInclusive<u64>) -> Result<u6
 /// sealed: `v`, then `op`, then `args`, written into one buffer of its
 /// exact length, which is cleared when it is dropped.
 pub fn request_body(op: &str, args: &Map<String, Value>) -> Zeroizing<String> {
-    struct Count(usize);
-    impl std::io::Write for Count {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0 += bytes.len();
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let head = format!("{{\"v\":{VERSION},\"op\":{},\"args\":", json_string(op));
-    let mut count = Count(0);
-    serde_json::to_writer(&mut count, args).expect("a JSON object is written");
-    let mut bytes = Zeroizing::new(Vec::with_capacity(head.len() + count.0 + 1));
+    let head = request_head(op);
+    let mut bytes = Zeroizing::new(Vec::with_capacity(head.len() + json_len(args) + 1));
     bytes.extend_from_slice(head.as_bytes());
     serde_json::to_writer(&mut *bytes, args).expect("a JSON object is written");
     bytes.write_all(b"}").expect("a buffer takes a byte");
     Zeroizing::new(String::from_utf8(std::mem::take(&mut *bytes)).expect("JSON is UTF-8"))
+}
+
+/// A request body up to its `args`.
+fn request_head(op: &str) -> String {
+    format!(
+        "{{\"v\":{VERSION},\"op\":{},\"args\":",
+        json_string(op).as_str()
+    )
+}
+
+/// The length of `request_body`, which is not written.
+pub fn request_len(op: &str, args: &Map<String, Value>) -> usize {
+    request_head(op).len() + json_len(args) + 1
 }
 
 /// `value` as JSON, written into one buffer of its exact length, which is
@@ -769,8 +610,8 @@ pub fn elements(bytes: &[u8]) -> Option<Vec<std::ops::Range<usize>>> {
     }
 }
 
-// Whether `bytes` are one JSON document as Prima's reader reads one, its
-// numbers held to `number`'s rule, read with nothing kept.
+// Whether `bytes` are one JSON document as `read` reads one, its numbers held
+// to `number`'s rule, read with nothing kept.
 fn well_formed(bytes: &[u8]) -> bool {
     let mut reader = serde_json::Deserializer::from_slice(bytes);
     reader.disable_recursion_limit();
@@ -885,8 +726,8 @@ fn skip_value(bytes: &[u8], mut at: usize) -> usize {
 // URLs
 // ============================================================================
 
-/// A URL's parts as Elixir's `URI.parse/1` reads them (RFC 3986's
-/// appendix B): the scheme lowercased, and each part none when absent. A
+/// A URL's parts as RFC 3986's appendix B splits them: the scheme
+/// lowercased, and each part none when absent. A
 /// host loses the brackets around it, and none is an authority without one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Uri<'a> {
@@ -963,8 +804,8 @@ fn split_authority(authority: &str) -> (Option<&str>, Option<&str>, Option<&str>
     ((!userinfo.is_empty()).then_some(userinfo), host, port)
 }
 
-/// Whether `text` is a URL a guest's request may name
-/// (`Prima.Network.parse_url/1`): an `http` or `https` URL with a host, no
+/// Whether `text` is a URL a guest's request may name: an `http` or
+/// `https` URL with a host, no
 /// user information, and no port of digits alone past 65535 once its
 /// leading zeros are dropped.
 pub fn is_url(text: &str) -> bool {

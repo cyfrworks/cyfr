@@ -59,13 +59,12 @@ updates:
       gomod:
         update-types: [minor, patch]
 
-  # Each lockfile of Rust: the workspace's, the native client's and the WASM
-  # runner's. Each pins every crate its programs are built with, and cargo deny
-  # (security.yml) refuses one under an advisory.
+  # Each lockfile of Rust: the workspace's and the native client's. Each pins
+  # every crate its programs are built with, and cargo deny (security.yml)
+  # refuses one under an advisory.
   - package-ecosystem: cargo
     directories:
       - /
-      - /apps/locus/runner
       - /apps/prism
     schedule:
       interval: weekly

@@ -44,8 +44,7 @@
 //! CYFR.
 //!
 //! **Reuse.** After a clean `complete` the runner takes the service's next
-//! `assign`: the service decides reuse (`docs/plans/native-locus.md`, D1
-//! (c)). What a subtree held went with its attempts: their stores,
+//! `assign`: the service decides reuse. What a subtree held went with its attempts: their stores,
 //! fetches, children's trackers and keys. Only the engine's compiles stay,
 //! each for its fifteen minutes (`crate::engine`). The runner's own last
 //! line is that it runs nothing for anyone it should not, whatever its
@@ -61,9 +60,10 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use prima::locus::worker::Assignment;
 use tokio::sync::mpsc;
+use zeroize::Zeroizing;
 
-use crate::assignment;
 use crate::attempt::{self, Answer, Ended, Start};
 use crate::control::{Environment, Lines, Message, Received, Writer};
 use crate::engine::Engine;
@@ -252,8 +252,8 @@ impl Tree {
         stop: Stop,
         waiter: Option<tokio::sync::oneshot::Sender<Answer>>,
     ) -> Result<(), (Unstarted, Box<Start>)> {
-        let execution_id = start.assignment.execution_id.clone();
-        let attempt = start.assignment.attempt.clone();
+        let execution_id = start.assignment.attempt.execution_id.clone();
+        let attempt = start.assignment.attempt.attempt.clone();
         {
             let mut state = self.lock();
             if state.ending {
@@ -314,7 +314,7 @@ impl Tree {
             stop,
             waiter,
         } = launch;
-        let execution_id = start.assignment.execution_id.clone();
+        let execution_id = start.assignment.attempt.execution_id.clone();
         let tree = self.clone();
         let mut state = self.lock();
         let reported = execution_id.clone();
@@ -403,8 +403,6 @@ impl Tree {
         true
     }
 
-    // Record the end of `execution_id`'s attempt: what the subtree comes
-    // to, or none while any attempt of it still runs.
     // Record the end of `execution_id`'s attempt, which the subtree holds
     // no more: the attempt, and what the subtree comes to, or none while
     // any attempt of it still runs.
@@ -539,7 +537,7 @@ where
     loop {
         tokio::select! {
             received = lines.next(), if !closed => match received {
-                Received::Message(Message::Assign { assignment: token, input, keys }) => {
+                Received::Message(Message::Assign { assignment: token, input, keyed }) => {
                     if let Some(running) = &running {
                         crate::log_line!(
                             "cyfr-runner: assigned while running {}; ignored",
@@ -547,11 +545,12 @@ where
                         );
                         continue;
                     }
-                    let Ok(assignment) = assignment::read(&token) else {
+                    let Ok(assignment) = Assignment::read(&token).map(Zeroizing::new) else {
                         crate::log_line!("cyfr-runner: the assignment cannot be read; ending");
                         return 1;
                     };
-                    if assignment.service != environment.service_id
+                    let attempt = assignment.attempt.clone();
+                    if attempt.service != environment.service_id
                         || assignment.boot != environment.boot
                     {
                         crate::log_line!("cyfr-runner: the assignment names another service or boot; ending");
@@ -560,15 +559,15 @@ where
                     if ran.unclean {
                         crate::log_line!(
                             "cyfr-runner: assigned {} after a subtree completed not clean; ending",
-                            assignment.execution_id
+                            attempt.execution_id
                         );
                         exit(&control, &environment, Vec::new()).await;
                         return 1;
                     }
-                    if ran.athanor_id.as_ref().is_some_and(|athanor| *athanor != assignment.athanor_id) {
+                    if ran.athanor_id.as_ref().is_some_and(|athanor| *athanor != attempt.athanor_id) {
                         crate::log_line!(
                             "cyfr-runner: assigned {} for another athanor than its first subtree's; ending",
-                            assignment.execution_id
+                            attempt.execution_id
                         );
                         exit(&control, &environment, Vec::new()).await;
                         return 1;
@@ -589,14 +588,14 @@ where
                         }
                     }
                     let relay = relay.as_ref().expect("the relay is open");
-                    if relay.bind(&assignment.attempt).await.is_err() {
+                    if relay.bind(&attempt.attempt).await.is_err() {
                         crate::log_line!("cyfr-runner: the relay cannot carry the assignment; ending");
                         return 1;
                     }
-                    ran.athanor_id = Some(assignment.athanor_id.clone());
-                    let execution_id = assignment.execution_id.clone();
+                    ran.athanor_id = Some(attempt.athanor_id.clone());
+                    let execution_id = attempt.execution_id;
                     let tree = Tree::new(
-                        &assignment.athanor_id,
+                        &attempt.athanor_id,
                         &execution_id,
                         finished_tx.clone(),
                         launch_tx.clone(),
@@ -604,9 +603,9 @@ where
                     let stop = Stop::new();
                     tree.lock().entries.insert(
                         execution_id.clone(),
-                        Entry::new(&assignment.attempt, stop.clone()),
+                        Entry::new(&attempt.attempt, stop.clone()),
                     );
-                    let start = Start { token, assignment, input, keys, child: false };
+                    let start = Start { token, assignment, input, keyed, child: false };
                     let runner = attempt::Runner {
                         engine: engine.clone(),
                         relay: relay.clone(),
@@ -663,7 +662,7 @@ where
             Some(launch) = launches.recv() => {
                 // A child of a subtree no longer running is no child of
                 // this one: its subtree ended with it named open.
-                let execution_id = &launch.start.assignment.execution_id;
+                let execution_id = &launch.start.assignment.attempt.execution_id;
                 match &running {
                     Some(current) if current.tree.lock().entries.contains_key(execution_id) => {
                         current.tree.launch(launch);

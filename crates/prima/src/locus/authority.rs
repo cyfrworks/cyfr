@@ -78,6 +78,14 @@ fn duration(value: &Value, least: i64) -> Result<String, Refused> {
 }
 
 impl Limits {
+    /// The milliseconds a run may take: none where `timeout` is no duration,
+    /// which `Authority::read` refuses.
+    pub fn timeout_ms(&self) -> u64 {
+        parse_duration(&self.timeout)
+            .and_then(|ms| ms.try_into().ok())
+            .unwrap_or_default()
+    }
+
     fn read(value: &Value) -> Result<Self, Refused> {
         let limits = exactly(
             value,

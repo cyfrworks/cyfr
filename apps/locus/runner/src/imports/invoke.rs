@@ -36,8 +36,13 @@
 //! Each is one post for as long as it is outstanding: a child holds its
 //! permit and room from its admission to its answer.
 
+use std::sync::Arc;
 use std::time::Instant;
 
+use prima::digest::Digest;
+use prima::locus::envelope::MAX_BODY_BYTES;
+use prima::locus::host_api::Callback;
+use prima::locus::worker::{Assignment, Token, open_attempt_keys};
 use serde_json::{Map, Value};
 use wasmtime::component::{Accessor, HasSelf};
 use zeroize::Zeroizing;
@@ -47,7 +52,7 @@ use super::{Error, Guest, Run, Ticket, args, ended, failed, refused, run_of};
 use crate::attempt::{Answer, Start};
 use crate::budget;
 use crate::control::{Event, Meta};
-use crate::host::{Outcome, Reading};
+use crate::host::{Keyed, Outcome, Reading, nonce};
 use crate::subtree::{Stop, StopOnDrop, Unstarted};
 use crate::wire::{Json, Unread, read};
 use crate::words;
@@ -129,7 +134,7 @@ fn first_poll_child(run: &Run, child: Child) -> Result<(Map<String, Value>, Tick
     let child_args = object(&child.args, "args")?;
     let mut members = vec![
         ("args", Value::Object(child_args)),
-        ("child_key", Value::String(child_key())),
+        ("child_key", Value::String(nonce())),
         ("function", Value::String(child.function)),
         ("need", child.need.map_or(Value::Null, Value::String)),
         ("reference", Value::String(child.reference)),
@@ -138,7 +143,7 @@ fn first_poll_child(run: &Run, child: Child) -> Result<(Map<String, Value>, Tick
         members.push(("connection", Value::String(connection)));
     }
     let call = args(members);
-    if crate::host::sealed_len("admit_child", &call) > crate::host::MAX_BODY_BYTES {
+    if crate::host::sealed_len(Callback::AdmitChild, &call) > MAX_BODY_BYTES {
         return Err(refused(
             words::TOO_LARGE_KIND,
             words::INVOKE_TOO_LARGE.to_owned(),
@@ -171,7 +176,7 @@ fn first_poll_tool(
         ("args", Value::Object(object(args_json, "args")?)),
         ("name", Value::String(name)),
     ]);
-    if crate::host::sealed_len("tool_call", &call) > crate::host::MAX_BODY_BYTES {
+    if crate::host::sealed_len(Callback::ToolCall, &call) > MAX_BODY_BYTES {
         return Err(refused(
             words::TOO_LARGE_KIND,
             words::INVOKE_TOO_LARGE.to_owned(),
@@ -193,7 +198,7 @@ pub fn cyfr_refusal(kind: &str, message: &str, remediation: Option<Json>) -> Err
 }
 
 // A refusal of a host call, as the guest is answered it.
-fn host_refusal(run: &Run, op: &str, outcome: Outcome) -> Error {
+fn host_refusal(run: &Run, op: Callback, outcome: Outcome) -> Error {
     match outcome {
         Outcome::Answered(Reading::GuestError {
             kind,
@@ -204,7 +209,11 @@ fn host_refusal(run: &Run, op: &str, outcome: Outcome) -> Error {
         _ => {
             let host = &run.host;
             host.note("a host call refused in no words of its own", || {
-                format!("{}'s {op} was refused or not answered", host.execution_id())
+                format!(
+                    "{}'s {} was refused or not answered",
+                    host.execution_id(),
+                    op.name()
+                )
             });
             failed(words::DISPATCH_KIND, words::CALL_FAILED)
         }
@@ -235,14 +244,14 @@ async fn run_child(
         .and_then(Value::as_str)
         .expect("a child key")
         .to_owned();
-    let (outcome, opening) = run.host.post("admit_child", call, &ticket).await;
+    let (outcome, opening) = run.host.post(Callback::AdmitChild, call, &ticket).await;
     // The admission is read at once: the opening goes before the child
     // runs.
     drop(opening);
-    ended("admit_child", &outcome)?;
+    ended(Callback::AdmitChild, &outcome)?;
     let answer = match outcome {
         Outcome::Answered(Reading::Ok(answer)) => answer,
-        other => return Ok(Err(host_refusal(run, "admit_child", other))),
+        other => return Ok(Err(host_refusal(run, Callback::AdmitChild, other))),
     };
     let start = match admitted(run, &key, answer).await? {
         Ok(start) => start,
@@ -256,7 +265,7 @@ async fn run_child(
     let guard = StopOnDrop::new(stop.clone());
     let carried = Carried {
         relay: &run.runner.relay,
-        attempt: Some(start.assignment.attempt.clone()),
+        attempt: Some(start.assignment.attempt.attempt.clone()),
     };
     let started = tree
         .start_child(start, run.runner.clone(), stop, Some(waiter))
@@ -292,7 +301,7 @@ async fn run_child(
                     message.as_str()
                 )
             });
-            Err(super::uncertain("admit_child"))
+            Err(super::uncertain(Callback::AdmitChild))
         }
         Some(Answer::Failed(message)) => Err(failed(words::CHILD_KIND, message.as_str())),
         None => Err(failed(words::CHILD_KIND, words::ENDED)),
@@ -309,12 +318,13 @@ async fn admitted(
     // The child is identified by its assignment first: one that does not
     // read names nothing to give back, and is left to the parent's close.
     let token = match member(&mut answer, "assignment") {
-        Some(Value::String(token)) => Zeroizing::new(token),
+        Some(Value::String(token)) => Token::from_wire(token),
         _ => return Ok(Err(call_failed())),
     };
-    let Ok(assignment) = crate::assignment::read(&token) else {
+    let Ok(assignment) = Assignment::read(&token).map(Zeroizing::new) else {
         return Ok(Err(call_failed()));
     };
+    let execution_id = &assignment.attempt.execution_id;
     // Checked whole while each part is still the answer's, which clears
     // them all as it drops; taken apart only once it is known good.
     let whole = {
@@ -323,13 +333,7 @@ async fn admitted(
             && matches!(projected.get("input"), Some(Value::String(_)))
     };
     if !whole {
-        release(
-            run,
-            key,
-            &assignment.execution_id,
-            "its admission is incomplete",
-        )
-        .await?;
+        release(run, key, execution_id, "its admission is incomplete").await?;
         return Ok(Err(call_failed()));
     }
     let (Some(Value::String(sealed)), Some(Value::String(input))) = (
@@ -341,15 +345,15 @@ async fn admitted(
     let (sealed, input) = (Zeroizing::new(sealed), Zeroizing::new(input));
     // Admitted for this runner but not startable by it: given back at
     // once, rather than left to the parent's close.
-    let Some(keys) = checked(run, &assignment, &sealed, &input).await else {
-        release(run, key, &assignment.execution_id, "it does not run here").await?;
+    let Some(keyed) = checked(run, &assignment, &sealed, &input).await else {
+        release(run, key, execution_id, "it does not run here").await?;
         return Ok(Err(call_failed()));
     };
     Ok(Ok(Start {
         token,
         assignment,
         input: Zeroizing::new(input.as_bytes().to_vec()),
-        keys,
+        keyed,
         child: true,
     }))
 }
@@ -367,49 +371,40 @@ async fn release(run: &Run, key: &str, execution_id: &str, why: &str) -> wasmtim
     });
     let released = host
         .call(
-            "release_child",
+            Callback::ReleaseChild,
             args([("child_key", Value::String(key.to_owned()))]),
         )
         .await;
-    ended("release_child", &released)
+    ended(Callback::ReleaseChild, &released)
 }
 
 // The child's keys, when what CYFR answered for it is a child this runner
 // runs for this attempt; the relay then carries the child's attempt.
-async fn checked(
-    run: &Run,
-    assignment: &crate::assignment::Assignment,
-    sealed: &str,
-    input: &str,
-) -> Option<crate::auth::AttemptKeys> {
-    let host = &run.host;
-    let caller = host.caller();
-    let keys = crate::auth::open_attempt_keys(&caller.keys.seal, sealed).ok()?;
-    let attempt = &keys.attempt;
-    let named = assignment.athanor_id == attempt.athanor_id
-        && assignment.execution_id == attempt.execution_id
-        && assignment.attempt == attempt.attempt
-        && assignment.fence == attempt.fence
-        && assignment.generation == attempt.generation
-        && assignment.service == attempt.service;
-    let ours = assignment.service == caller.keys.attempt.service
+async fn checked(run: &Run, assignment: &Assignment, sealed: &str, input: &str) -> Option<Keyed> {
+    let caller = run.host.caller();
+    let Keyed {
+        attempt: ours,
+        keys,
+    } = &caller.keyed;
+    let (attempt, keys) = open_attempt_keys(&keys.seal, sealed).ok()?;
+    let is_ours = attempt.service == ours.service
         && assignment.boot == caller.boot
         && assignment.member == caller.member
-        && assignment.athanor_id == run.runner.tree.athanor_id();
-    if !named || !ours {
+        && attempt.athanor_id == run.runner.tree.athanor_id();
+    if assignment.attempt != attempt || !is_ours {
         return None;
     }
-    if crate::engine::digest(input.as_bytes()) != assignment.input_digest {
+    if Digest::of(input.as_bytes()) != assignment.input_digest {
         return None;
     }
     read(input.as_bytes())
         .ok()
         .filter(|input| input.value().is_object())?;
-    run.runner
-        .relay
-        .admit(&assignment.attempt)
-        .await
-        .then_some(keys)
+    let is_carried = run.runner.relay.admit(&attempt.attempt).await;
+    is_carried.then_some(Keyed {
+        attempt,
+        keys: Arc::new(keys),
+    })
 }
 
 /// A child the relay carries that the subtree has not yet started or
@@ -439,7 +434,7 @@ impl Drop for Carried<'_> {
 /// the call hands it to its attempt, which waits for it before it closes.
 struct Awaited {
     answer: Option<tokio::sync::oneshot::Receiver<Answer>>,
-    host: std::sync::Arc<crate::attempt::Host>,
+    host: Arc<crate::attempt::Host>,
 }
 
 impl Drop for Awaited {
@@ -450,19 +445,12 @@ impl Drop for Awaited {
     }
 }
 
-/// A fresh child key: 18 random bytes in unpadded base64url.
-fn child_key() -> String {
-    let mut bytes = [0u8; 18];
-    getrandom::fill(&mut bytes).expect("the operating system's random source answers");
-    crate::wire::encode_base64url(&bytes)
-}
-
 // A child CYFR admitted under `key` that the subtree did not start:
 // nothing of it ran. One the subtree runs already is that running child,
 // which is left as it is and the runner is not reused; any other leaves
 // the relay and is given back.
 async fn unstarted(run: &Run, key: &str, start: &Start, why: Unstarted) -> wasmtime::Result<Error> {
-    let execution_id = &start.assignment.execution_id;
+    let execution_id = &start.assignment.attempt.execution_id;
     if why == Unstarted::Known {
         run.host.note("a child admitted twice", || {
             format!("the child {execution_id} was admitted again while it runs")
@@ -470,7 +458,7 @@ async fn unstarted(run: &Run, key: &str, start: &Start, why: Unstarted) -> wasmt
         run.runner.tree.doubt();
         return Ok(call_failed());
     }
-    run.runner.relay.retire(&start.assignment.attempt);
+    run.runner.relay.retire(&start.assignment.attempt.attempt);
     let reason = match why {
         Unstarted::Full => "its subtree runs as many attempts as an exit can name",
         Unstarted::Unannounced => "its child frame was not written",
@@ -489,32 +477,31 @@ async fn tool_call(
     if let Err(refusal) = ticket.admit(budget::LARGE_ANSWER_BYTES).await {
         return Ok(Err(refusal));
     }
-    let (outcome, _opening) = run.host.post("tool_call", call, &ticket).await;
-    ended("tool_call", &outcome)?;
+    let (outcome, _opening) = run.host.post(Callback::ToolCall, call, &ticket).await;
+    ended(Callback::ToolCall, &outcome)?;
     // A tool's result is handed on as CYFR wrote it, read with no tree
-    // built of it (`crate::host::Op::large`), under the run's opening.
+    // built of it (`crate::wire::raw_ok`), under the run's opening.
     Ok(match outcome {
         Outcome::Answered(Reading::Raw { text, at }) => {
             String::from_utf8(text[at].to_vec()).map_err(|_| call_failed())
         }
-        other => Err(host_refusal(run, "tool_call", other)),
+        other => Err(host_refusal(run, Callback::ToolCall, other)),
     })
 }
 
-// The event of one tool or child call.
 /// A guest's child call or tool call from its start to its end, awaited or
 /// dropped: the operator event (`invoke.run` or `invoke.tool`) its end
 /// sends, under the execution that made it. A call its guest dropped sends
 /// it from a task of its own, since a drop cannot wait.
 struct Invoked {
-    host: std::sync::Arc<crate::attempt::Host>,
+    host: Arc<crate::attempt::Host>,
     name: &'static str,
     started: Instant,
     sent: bool,
 }
 
 impl Invoked {
-    fn new(host: &std::sync::Arc<crate::attempt::Host>, name: &'static str) -> Invoked {
+    fn new(host: &Arc<crate::attempt::Host>, name: &'static str) -> Invoked {
         Invoked {
             host: host.clone(),
             name,

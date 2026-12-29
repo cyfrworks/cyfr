@@ -4,12 +4,12 @@
 //! The runner's own sentences: what an attempt's close records, and what a
 //! guest is answered when the runner refuses it. Each names ids, kinds,
 //! counts and the engine's words, never a guest's input, a field's value
-//! or a guest's own names (backtraces are off, `engine`). The behaviour
-//! checks that read a sentence are listed in `docs/plans/native-locus.md`
-//! (section 6); a sentence Prima owns (a feature's refusal) is held to
-//! `contracts/vectors/reagent_features.json` by the engine's test.
+//! or a guest's own names (backtraces are off, `engine`). A feature's
+//! refusal is the contract's sentence (`crate::engine::unadmitted`).
 
-use crate::host::MAX_BODY_BYTES;
+use prima::locus::envelope::MAX_BODY_BYTES;
+use prima::locus::host_api::Callback;
+
 use crate::wire::MAX_DEPTH;
 
 /// An attempt whose lease CYFR no longer holds for it.
@@ -19,7 +19,7 @@ pub const LEASE_LOST: &str = "Execution lease lost: the row is no longer this at
 pub const UNRUNNABLE: &str = "Execution error: the assignment could not be run";
 
 /// A run whose node allows no memory at all, refused before its
-/// reagent is fetched, as the engine before this one refused it.
+/// reagent is fetched.
 pub const NO_MEMORY: &str = "Execution error: the engine raised an internal error";
 
 /// A reagent whose bytes CYFR did not answer.
@@ -133,7 +133,8 @@ pub fn output_too_large() -> String {
 
 /// CYFR's answer to `op` nested past the depth a document is read to: the
 /// attempt ends, whatever its guest makes of it.
-pub fn answer_too_deep(op: &str) -> String {
+pub fn answer_too_deep(op: Callback) -> String {
+    let op = op.name();
     format!("Execution error: CYFR's answer to {op} is nested deeper than {MAX_DEPTH} levels")
 }
 
@@ -237,8 +238,8 @@ pub const UNSENDABLE: &str = "The request cannot be sent: its path or headers ar
 pub const ATTACHED_TOO_LARGE: &str =
     "Request refused: a request that names a connection carries at most one host call's body";
 
-/// An attached request carrying a credential header of its own
-/// (`Prima.Refusal`'s `credential_header_refused`).
+/// An attached request carrying a credential header of its own, in the
+/// sentence CYFR refuses one with (`credential_header_refused`).
 pub const CREDENTIAL_HEADER: &str =
     "A request that names a connection carries no credential header.";
 

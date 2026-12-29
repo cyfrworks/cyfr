@@ -15,16 +15,15 @@
 // (`clippy.toml` refuses `eprintln!` in the runner).
 #![allow(clippy::disallowed_macros)]
 
-mod support;
-
 use std::time::Duration;
 
+use prima::locus::host_api::Callback;
 use serde_json::{Value, json};
 
-use cyfr_runner::control::Message;
-use support::{
-    HOSTILE, Job, PROBE, Reply, Service, TEST_WASM, assign_next, call, standard, warmed,
+use crate::support::{
+    self, HOSTILE, Job, PROBE, Reply, Service, TEST_WASM, assign_next, call, standard, warmed,
 };
+use cyfr_runner::control::Message;
 
 const SOON: Duration = Duration::from_secs(60);
 
@@ -578,9 +577,9 @@ fn a_reagents_bytes_run_only_when_they_are_its_digest() {
     service.assign(
         &job,
         Box::new(|call, job| match call.op.as_str() {
-            "fetch_artifact" => Reply::Ok(Value::String(cyfr_runner::wire::encode_base64(
-                &support::bytes(&test_wasm("spin")),
-            ))),
+            "fetch_artifact" => Reply::Ok(Value::String(prima::b64::encode(&support::bytes(
+                &test_wasm("spin"),
+            )))),
             _ => standard(call, job),
         }),
     );
@@ -720,9 +719,7 @@ fn the_relays_end_while_a_guest_runs_ends_the_runner_at_once() {
     service.assign(
         &job,
         Box::new(|call, job| match call.op.as_str() {
-            "fetch_artifact" => Reply::OkThenEnd(Value::String(cyfr_runner::wire::encode_base64(
-                &job.reagent,
-            ))),
+            "fetch_artifact" => Reply::OkThenEnd(Value::String(prima::b64::encode(&job.reagent))),
             _ => standard(call, job),
         }),
     );
@@ -1008,8 +1005,8 @@ fn a_reagents_text_output_is_recorded_as_its_string_whatever_json_it_spells() {
         ),
         (
             "big_integer",
-            past(cyfr_runner::wire::MAX_INTEGER_CHARS + 1),
-            "9".repeat(cyfr_runner::wire::MAX_INTEGER_CHARS + 1),
+            past(prima::json::MAX_INTEGER_CHARS + 1),
+            "9".repeat(prima::json::MAX_INTEGER_CHARS + 1),
         ),
     ] {
         let job = guest(&hostile(name), &input);
@@ -1247,7 +1244,7 @@ async fn a_refused_frames_close_is_written_before_anything_hears_the_relay_close
     // answers. Every place is held, so the relay closing its places is a
     // waiter's answer, none; the relay does that first as it closes, and
     // this runtime runs one task at a time.
-    use cyfr_runner::host::{Op, Post as _};
+    use cyfr_runner::host::Post as _;
     use cyfr_runner::relay::{MAX_CALLS, Relay};
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     let attempt = "att_read-late";
@@ -1257,7 +1254,7 @@ async fn a_refused_frames_close_is_written_before_anything_hears_the_relay_close
     let relay = Relay::start(reader, writer);
     relay.bind(attempt).await.expect("bound");
     let (mut service_reads, mut service_writes) = tokio::io::split(ours);
-    let op = Op::named("renew").expect("a callback");
+    let op = Callback::Renew;
     let mut held = Vec::new();
     for _ in 1..MAX_CALLS {
         held.push(relay.poster(attempt).place(op).await.expect("a place"));
@@ -1432,8 +1429,8 @@ fn relay_frames_at_the_bound() {
 // The lease watch
 // ============================================================================
 
+use crate::support::Scripted;
 use cyfr_runner::attempt::{Renewal, renew, watch};
-use support::Scripted;
 
 fn scripted(script: support::Script) -> Scripted {
     Scripted {
@@ -2199,9 +2196,9 @@ fn nothing_of_the_token_the_keys_the_input_or_an_unread_secret_is_left_in_the_ru
     let unread = "vault-value-head-VAULTNEEDLEsk-live-fedcba9876543210";
     let token = job.token();
     let sent = Message::Assign {
-        assignment: zeroize::Zeroizing::new(token.clone()),
+        assignment: prima::locus::worker::Token::from_wire(token.clone()),
         input: zeroize::Zeroizing::new(job.input.clone()),
-        keys: job.keys(),
+        keyed: job.keyed(),
     };
     let line = cyfr_runner::control::encode(&sent).expect("an assign line");
     service.send_line(&line);
@@ -2224,8 +2221,8 @@ fn nothing_of_the_token_the_keys_the_input_or_an_unread_secret_is_left_in_the_ru
     assert_eq!(service.frame(SOON)["clean"], true);
     assert_eq!(output(&service), json!(0));
     assert_eq!(service.ops(), ["attach", "fetch_artifact", "complete"]);
-    let call_hex = cyfr_runner::wire::hex(&job.call_key);
-    let seal_hex = cyfr_runner::wire::hex(&job.seal_key);
+    let call_hex = prima::digest::encode_hex(&job.call_key);
+    let seal_hex = prima::digest::encode_hex(&job.seal_key);
     // A key is looked for past its first 16 bytes: its box is 32 bytes,
     // and an allocator writes its free list's pointers over the first 16
     // of a block that small once it is freed, so a key freed unwiped keeps

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The run's host budget (`docs/plans/reagents.md`, C4): how many posts a
-//! run has in flight, and how much of the runner's memory beyond its
+//! The run's host budget: how many posts a run has in flight, and how much
+//! of the runner's memory beyond its
 //! compiled reagent and its own linear memory those posts may hold.
 //!
 //! **Operations and posts.** A logical operation is one import call. A
@@ -44,7 +44,7 @@
 //! one opening (`crate::attempt`'s lock, held from its arrival until its
 //! typed value is handed to Wasmtime, never while a post waits for its
 //! answer): its sealed text is opened, let go, and its value read, a large
-//! answer's as raw text (`crate::host::Op::large`). A post's room is its
+//! answer's as raw text (`crate::wire::raw_ok`). A post's room is its
 //! answer's class's ceiling: the sealed text while it waits for its turn,
 //! then the typed value. What one opening holds beyond that, the opened
 //! text of an answer at the largest ceiling, is one fixed term of the run
@@ -66,6 +66,9 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+use prima::locus::envelope;
+use prima::locus::host_api;
+
 use crate::relay;
 
 /// The posts a run may have in flight, fetches among them.
@@ -83,9 +86,11 @@ pub const BODY_BYTES: u64 = relay::MAX_BODY_BYTES as u64;
 
 /// A request's head at its bounds: 128 headers of the longest name and
 /// value each with its pair, the longest URL, and a connection's name.
-pub const HEAD_BYTES: u64 = relay::MAX_HEADERS as u64
-    * (PAIR_BYTES + relay::MAX_HEADER_NAME_BYTES as u64 + relay::MAX_HEADER_VALUE_BYTES as u64)
-    + relay::MAX_URL_BYTES as u64
+pub const HEAD_BYTES: u64 = host_api::MAX_HEADERS as u64
+    * (PAIR_BYTES
+        + host_api::MAX_HEADER_NAME_BYTES as u64
+        + host_api::MAX_HEADER_VALUE_BYTES as u64)
+    + host_api::MAX_URL_BYTES as u64
     + 256;
 
 /// The hostcall fuel each store sets: what one crossing from the guest to
@@ -115,7 +120,7 @@ pub const RESERVE_BYTES: u64 = HOST_BUDGET_BYTES - CROSSING_BYTES - OPENING_BYTE
 /// The ceiling of a child's answer: its admission (its call document at a
 /// host call's bound) or its output (a close's room), one after the other,
 /// each read whole.
-pub const CHILD_ANSWER_BYTES: u64 = crate::host::MAX_BODY_BYTES as u64 + 64 * 1024;
+pub const CHILD_ANSWER_BYTES: u64 = envelope::MAX_BODY_BYTES as u64 + 64 * 1024;
 
 /// What a listed name holds as the typed value Wasmtime is handed: its
 /// `String` and its text in an allocation of at least 32 bytes. A list of

@@ -104,29 +104,39 @@ impl<'de> Deserialize<'de> for Digest {
 
 /// `bytes` in lowercase hexadecimal.
 pub fn encode_hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut out, byte| {
+    // Room for all of them at once: a key's digits are never moved.
+    let mut out = String::with_capacity(2 * bytes.len());
+    for byte in bytes {
         for digit in [byte >> 4, byte & 15] {
             out.push(char::from_digit(digit.into(), 16).unwrap_or_default());
         }
-        out
-    })
+    }
+    out
 }
 
 /// The `N` bytes `text` spells in lowercase hexadecimal.
 pub fn decode_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
+    let mut bytes = [0; N];
+    decode_hex_into(text, &mut bytes)?;
+    Some(bytes)
+}
+
+/// The bytes `text` spells in lowercase hexadecimal, written into `out`,
+/// which it fills. Where `text` is refused, what was read before that stays
+/// in `out`: whoever reads a secret wipes it either way.
+pub(crate) fn decode_hex_into(text: &str, out: &mut [u8]) -> Option<()> {
     let digit = |byte: u8| match byte {
         b'0'..=b'9' => Some(byte - b'0'),
         b'a'..=b'f' => Some(byte - b'a' + 10),
         _ => None,
     };
-    if text.len() != 2 * N {
+    if text.len() != 2 * out.len() {
         return None;
     }
-    let mut bytes = [0; N];
-    for (byte, [high, low]) in bytes.iter_mut().zip(text.as_bytes().as_chunks().0) {
+    for (byte, [high, low]) in out.iter_mut().zip(text.as_bytes().as_chunks().0) {
         *byte = digit(*high)? << 4 | digit(*low)?;
     }
-    Some(bytes)
+    Some(())
 }
 
 #[cfg(test)]

@@ -9,8 +9,8 @@
 //! otherwise (after an `exit` frame where it has one to write), 69 when its
 //! system-call filter cannot be installed or its engine cannot be built,
 //! and 78 when its environment is refused or names a channel it was not
-//! given or cannot connect to. A panic aborts it, and its keeper reports
-//! the exit.
+//! given or cannot connect to. A panic aborts it (`cyfr_runner::end_on_panic`),
+//! and its keeper reports the exit.
 //!
 //! Its control channel is descriptor 3, or standard input and output when
 //! `RUNTIME_CONTROL_FD` is 0; its relay is descriptor 4, or the unix socket
@@ -22,10 +22,6 @@
 //! JSON reader needs at its deepest (`cyfr_runner::wire`), and so does each
 //! worker.
 
-// The one place this crate takes up unsafe code: adopting the two
-// descriptors the keeper hands over (`adopt`). The library forbids it.
-#![deny(unsafe_code)]
-
 use std::os::fd::{FromRawFd as _, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::process::ExitCode;
@@ -36,6 +32,7 @@ use cyfr_runner::subtree::serve;
 use cyfr_runner::wire::STACK_BYTES;
 
 fn main() -> ExitCode {
+    cyfr_runner::end_on_panic();
     let environment = match Environment::read(std::env::vars_os()) {
         Ok(environment) => environment,
         Err(refusal) => {
@@ -197,7 +194,10 @@ fn adopt(fd: u32) -> Option<UnixStream> {
     // other thread or file is opened, and refuses a control descriptor
     // equal to the relay's before adopting either, so the `OwnedFd` is its
     // one owner and closes it once.
-    #[allow(unsafe_code)]
+    #[expect(
+        unsafe_code,
+        reason = "nothing safe adopts an inherited descriptor: the one place this crate does"
+    )]
     let owned = unsafe { OwnedFd::from_raw_fd(raw) };
     Some(UnixStream::from(owned))
 }

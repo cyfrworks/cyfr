@@ -17,7 +17,7 @@
 //! and the Locus's word for it, which the attempt's service gives the first
 //! time (`crate::subtree::Tree::vouched_for`); without it nothing is asked,
 //! and the credential store is unavailable. A name the contract bounds out
-//! (`Prima.HostAPI.valid_field_name?/1`) is refused unasked. The name is
+//! (`valid_field_name`) is refused unasked. The name is
 //! the guest's, so no log line carries it, and each kind of line is
 //! logged once an attempt (`crate::attempt::Host::note`).
 //!
@@ -26,6 +26,7 @@
 //! set before it answers. CYFR's refusal crosses as it is; a call CYFR
 //! refuses otherwise crosses as an unavailable credential store.
 
+use prima::locus::host_api::Callback;
 use serde_json::Value;
 use wasmtime::component::{Accessor, HasSelf};
 
@@ -67,7 +68,7 @@ impl<U: Send + 'static> secrets::HostWithStore<U> for HasSelf<Guest> {
             ("ask_no", Value::from(ask_no)),
             ("field", Value::String(name)),
         ]);
-        disclosed(&run, "secret_get", call, ask_no).await
+        disclosed(&run, Callback::SecretGet, call, ask_no).await
     }
 
     async fn token(
@@ -86,7 +87,7 @@ impl<U: Send + 'static> secrets::HostWithStore<U> for HasSelf<Guest> {
             ("ask_no", Value::from(ask_no)),
             ("provider", Value::String(provider)),
         ]);
-        disclosed(&run, "oauth_token", call, ask_no).await
+        disclosed(&run, Callback::OauthToken, call, ask_no).await
     }
 }
 
@@ -95,7 +96,7 @@ impl<U: Send + 'static> secrets::HostWithStore<U> for HasSelf<Guest> {
 /// answer. Neither is asked again, so a lost answer is uncertain.
 async fn disclosed(
     run: &Run,
-    op: &'static str,
+    op: Callback,
     mut call: serde_json::Map<String, Value>,
     ask_no: u64,
 ) -> wasmtime::Result<Result<String, Error>> {
@@ -146,7 +147,7 @@ fn unavailable() -> Error {
     super::failed(words::CREDENTIALS_KIND, words::CREDENTIALS_UNAVAILABLE)
 }
 
-/// `Prima.HostAPI.valid_field_name?/1`: 1 to 256 bytes of UTF-8 with no
+/// Whether CYFR reads `name` as a field's: 1 to 256 bytes of UTF-8 with no
 /// control character.
 pub fn valid_field_name(name: &str) -> bool {
     (1..=MAX_FIELD_NAME_BYTES).contains(&name.len()) && !name.chars().any(|c| c.is_ascii_control())

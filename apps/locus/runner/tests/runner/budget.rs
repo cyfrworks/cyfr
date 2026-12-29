@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The run's host budget (`cyfr_runner::budget`, C4): its permits, its
+//! The run's host budget (`cyfr_runner::budget`): its permits, its
 //! rooms and its waiting line, and the figures it derives.
 
 use std::time::Duration;
@@ -27,7 +27,7 @@ fn the_figures_derive_from_the_relays_bounds() {
         budget::HOST_BUDGET_BYTES
     );
     assert_eq!(budget::RESERVE_BYTES, 13_798_912);
-    // At most 16 posts in flight per run, 4 of them fetches (C4).
+    // At most 16 posts in flight per run, 4 of them fetches.
     assert_eq!((budget::POSTS, budget::FETCHES), (16, 4));
 }
 
@@ -159,7 +159,7 @@ fn the_share_holds_twelve_children_two_reads_and_the_examples_that_fit() {
     assert_eq!(at_once(child), 12);
     assert_eq!(at_once(read), 2);
     assert_eq!(at_once(tool), 2);
-    // Examples that fit together, and the plan's first, which does not: a
+    // Examples that fit together, and one that does not: a
     // fetch holds its head beside its credit until its guest takes it.
     assert!(read + 3 * fetch + child <= budget::RESERVE_BYTES);
     assert!(read + 7 * child <= budget::RESERVE_BYTES);

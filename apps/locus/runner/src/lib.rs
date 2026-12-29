@@ -1,27 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The WASM runner: its wires, each the runner's reading of a contract
-//! Prima defines and held to its vector file under `contracts/vectors` by
-//! `tests/vectors.rs` (the control channel, `control`; the relay, `relay`;
-//! the host calls made over it, `host`, `wire` and `auth`; the assignment a
-//! runner is handed, `assignment`; the authority it carries, `authority`),
-//! and the engine that runs a subtree on them: the loop over a runner's
-//! assignments (`subtree`), one attempt from attach to close (`attempt`),
-//! the engine and its bounds (`engine`), what a reagent imports
-//! (`imports`), the runner's own system-call filter (`filter`) and its
-//! own sentences (`words`).
+//! The WASM runner. What it shares with CYFR is Prima's: an assignment, the
+//! authority it carries, the headers and seals of a host call and the frames of
+//! an attached answer (`prima::locus`). The rest of its wires are here, held
+//! with those to the vector files under `contracts/vectors`: the control channel
+//! (`control`) and the relay (`relay`), whose other end is the keeper's, the
+//! calls made over it (`host`), a guest's documents as they are carried
+//! (`wire`) and as a function takes them (`boundary`).
+//!
+//! On them runs the engine: the loop over a runner's assignments (`subtree`),
+//! one attempt from attach to close (`attempt`), the engine and its bounds
+//! (`engine`, `budget`), what a reagent imports (`imports`), the runner's own
+//! system-call filter (`filter`) and its own sentences (`words`).
 
 #![forbid(unsafe_code)]
 
-pub mod assignment;
 pub mod attempt;
-pub mod auth;
-pub mod authority;
 pub mod boundary;
 pub mod budget;
 pub mod control;
 pub mod engine;
+mod fields;
 pub mod filter;
 pub mod host;
 pub mod imports;
@@ -41,6 +41,19 @@ macro_rules! log_line {
     ($($arg:tt)*) => {
         $crate::write_log_line(::std::format_args!($($arg)*))
     };
+}
+
+/// Has a panic end the process, whatever thread it is on, before anything
+/// unwinds: no half-finished state is unwound into, and the keeper reports the
+/// exit. What it says is where, and not what it was told, which may be a
+/// guest's.
+pub fn end_on_panic() {
+    std::panic::set_hook(Box::new(|panic| {
+        if let Some(place) = panic.location() {
+            log_line!("cyfr-runner: panicked at {place}");
+        }
+        std::process::abort();
+    }));
 }
 
 /// `log_line!`'s write: the line and its newline in one write to standard

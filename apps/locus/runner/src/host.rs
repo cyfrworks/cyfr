@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! A runner's host calls (`Prima.HostAPI`): each sealed and signed afresh
-//! for each try under its attempt's keys, posted through the relay
+//! A runner's host calls (`prima::locus::host_api`): each sealed and signed
+//! afresh for each try under its attempt's keys, posted through the relay
 //! (`Post`), and its answer opened and read as the call's.
 //!
 //! What a call makes of what reaches it (`contracts/vectors/host_api.json`'s
@@ -29,84 +29,73 @@
 //! answer to that try, or is no text, is no answer either. What is read, a
 //! disclosed value among it, is cleared when it is dropped and printed by no
 //! `Debug`.
+//!
+//! CYFR holds the attempt's two keys too: what it may not read is sealed to a
+//! key pair of the runner's own (`crate::recipient`). A runner holds no other
+//! key: it derives none.
 
 use std::future::Future;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use prima::b64;
+use prima::json::MAX_SAFE_INTEGER;
+use prima::locus::envelope::{MAX_BODY_BYTES, Retry};
+use prima::locus::host_api::{ANSWER_WITHIN_MS, CallFields, Callback, Half};
+use prima::locus::worker::{Attempt, AttemptKeys};
 use serde_json::{Map, Value};
 use zeroize::Zeroizing;
 
-use crate::auth::{AttemptKeys, CallFields, Direction, host_call_header, open_call, seal_call};
 use crate::recipient::Recipient;
-use crate::wire::{self, Answer, Json, Unread, encode_base64url, parse, read_answer, request_body};
+use crate::wire::{self, Answer, Json, Unread, parse, read_answer, request_body};
 
-/// The most bytes a host call's posted body spans: the host's bound.
-pub const MAX_BODY_BYTES: usize = 1_048_576;
+/// How long an answer is waited for before the try is lost.
+pub const ANSWER_WITHIN: Duration = Duration::from_millis(ANSWER_WITHIN_MS);
 
-/// What a client may do when a callback's answer is lost.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Retry {
-    /// Asked again freely: the same answer comes back.
-    Idempotent,
-    /// Asked again: a second close of the same outcome is the first's.
-    Outcome,
-    /// Asked again under the same key.
-    Keyed,
-    /// Never asked again: its effect may have happened.
-    Never,
+/// Whether a runner makes the call itself, over its relay: its worker service
+/// makes a request whose credential is attached, and its own reports.
+pub fn is_runners(op: Callback) -> bool {
+    !op.is_report() && op != Callback::AttachedFetch
 }
 
-/// Each callback a runner makes, its retry class and the time an answer
-/// is waited for: the one list of the callbacks a `host_call` names.
-const CALLBACKS: [(&str, Retry, u64); 17] = [
-    ("attach", Retry::Idempotent, 30_000),
-    ("renew", Retry::Idempotent, 30_000),
-    ("complete", Retry::Outcome, 30_000),
-    ("fail", Retry::Outcome, 30_000),
-    ("push_deltas", Retry::Never, 30_000),
-    ("oauth_token", Retry::Never, 30_000),
-    ("take_rate", Retry::Never, 30_000),
-    ("fetch_artifact", Retry::Idempotent, 30_000),
-    ("storage", Retry::Never, 30_000),
-    ("admit_child", Retry::Keyed, 30_000),
-    ("tool_call", Retry::Never, 30_000),
-    ("record_denial", Retry::Never, 30_000),
-    ("release_child", Retry::Idempotent, 30_000),
-    ("egress_pin", Retry::Idempotent, 30_000),
-    ("question_ask", Retry::Keyed, 30_000),
-    ("question_wait", Retry::Idempotent, 30_000),
-    ("secret_get", Retry::Never, 30_000),
-];
+/// Whether a guest starts the call, through an import: such calls share fewer
+/// places than the relay has, so none of them can keep the runner's own (an
+/// attach, a renewal, a close, a fetch of a reagent, a denial's report, a
+/// release) from a place.
+pub fn is_guests(op: Callback) -> bool {
+    matches!(
+        op,
+        Callback::PushDeltas
+            | Callback::OauthToken
+            | Callback::TakeRate
+            | Callback::Storage
+            | Callback::AdmitChild
+            | Callback::ToolCall
+            | Callback::EgressPin
+            | Callback::QuestionAsk
+            | Callback::QuestionWait
+            | Callback::SecretGet
+    )
+}
 
-/// The callbacks whose answer may be large: a storage operation's (a
-/// read's contents, a list's names) and a tool's result, each up to a host
-/// answer's bound. Their answers are read as raw text, never as a tree
-/// (`crate::wire::raw_ok`): a tree of an answer of tiny elements holds about
-/// thirty times its text. Every other callback's answer is CYFR's own small
-/// object (a pin, a token, a question's answer, a child's admission of a
-/// few strings, an emit's replies), whose tree holds about its text, at
-/// most a host answer's small ceiling of it, which one opening's fixed term
-/// (`crate::budget::OPENING_BYTES`) holds many times over: those keep the
-/// tree reading.
-const LARGE_ANSWERS: [&str; 2] = ["storage", "tool_call"];
+/// Whether the answer may be large: a storage operation's (a read's contents, a
+/// list's names) and a tool's result, each up to a host answer's bound. Their
+/// answers are read as raw text, never as a tree (`crate::wire::raw_ok`): a tree
+/// of an answer of tiny elements holds about thirty times its text. Every other
+/// callback's answer is CYFR's own small object (a pin, a token, a question's
+/// answer, a child's admission of a few strings, an emit's replies), whose tree
+/// holds about its text, at most a host answer's small ceiling of it, which one
+/// opening's fixed term (`crate::budget::OPENING_BYTES`) holds many times over:
+/// those keep the tree reading.
+fn is_large(op: Callback) -> bool {
+    matches!(op, Callback::Storage | Callback::ToolCall)
+}
 
-/// The callbacks that disclose a credential's value: CYFR passes it on as it
-/// was sealed to the runner, and cannot open it.
-const DISCLOSURES: [&str; 2] = ["oauth_token", "secret_get"];
-
-/// The callbacks a guest's import makes on its behalf.
-const GUEST_CALLS: [&str; 10] = [
-    "push_deltas",
-    "oauth_token",
-    "take_rate",
-    "storage",
-    "admit_child",
-    "tool_call",
-    "egress_pin",
-    "question_ask",
-    "question_wait",
-    "secret_get",
-];
+/// Whether the call discloses a credential's value: CYFR passes it on as it was
+/// sealed to the runner, and cannot open it.
+pub fn discloses(op: Callback) -> bool {
+    matches!(op, Callback::OauthToken | Callback::SecretGet)
+}
 
 /// The refusals by name any callback's answer may be. `ended` is CYFR's
 /// word for a call on an attempt whose row another's write already ended
@@ -123,9 +112,8 @@ pub const REFUSALS: [&str; 8] = [
     "ended",
 ];
 
-/// The refusals by name only an `egress_pin` answer may be
-/// (`Prima.PinnedTarget.refusals/0`): its own, and a guarded call's
-/// refusals by its number (`LINE_REFUSALS`).
+/// The refusals by name only an `egress_pin` answer may be: its own, and a
+/// guarded call's refusals by its number (`LINE_REFUSALS`).
 pub const PIN_REFUSALS: [&str; 10] = [
     "domain",
     "denied",
@@ -140,61 +128,10 @@ pub const PIN_REFUSALS: [&str; 10] = [
 ];
 
 /// A guarded call's refusals by its number, each naming the call's
-/// `ask_no` beside it (`Prima.HostAPI.line_refusal/0`): its question waits
-/// for the person, the person said no, the number already admitted its
-/// effect, or the number is bound to another request.
+/// `ask_no` beside it: its question waits for the person, the person said no,
+/// the number already admitted its effect, or the number is bound to another
+/// request.
 pub const LINE_REFUSALS: [&str; 4] = ["asked", "line_denied", "spent", "call_mismatch"];
-
-/// A callback a runner makes: one of every name a `host_call` may name,
-/// the relay's too.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Op(usize);
-
-impl Op {
-    /// The callback of `name`, or none for a call no runner makes.
-    pub fn named(name: &str) -> Option<Op> {
-        CALLBACKS
-            .iter()
-            .position(|(callback, _, _)| *callback == name)
-            .map(Op)
-    }
-
-    /// Every callback a runner makes, in the host API's order.
-    pub fn all() -> impl Iterator<Item = Op> {
-        (0..CALLBACKS.len()).map(Op)
-    }
-
-    pub fn name(self) -> &'static str {
-        CALLBACKS[self.0].0
-    }
-
-    pub fn retry(self) -> Retry {
-        CALLBACKS[self.0].1
-    }
-
-    /// Whether a guest starts the call, through an import: such calls
-    /// share fewer places than the relay has, so none of them can keep the
-    /// runner's own (an attach, a renewal, a close, a fetch of a
-    /// reagent, a denial's report, a release) from a place.
-    pub fn guest(self) -> bool {
-        GUEST_CALLS.contains(&self.name())
-    }
-
-    /// Whether its answer is read as raw text (`LARGE_ANSWERS`).
-    pub fn large(self) -> bool {
-        LARGE_ANSWERS.contains(&self.name())
-    }
-
-    /// Whether its answer's value is sealed to the runner (`DISCLOSURES`).
-    pub fn discloses(self) -> bool {
-        DISCLOSURES.contains(&self.name())
-    }
-
-    /// How long an answer is waited for before the try is lost.
-    pub fn timeout(self) -> Duration {
-        Duration::from_millis(CALLBACKS[self.0].2)
-    }
-}
 
 /// What reached the runner for one try: CYFR's status and its answer's
 /// bytes. No answer at all is none.
@@ -205,88 +142,38 @@ pub struct Reached {
 }
 
 /// A place among the host calls the relay carries, which a call holds from
-/// before it is signed until its answer, with what its run holds for it
-/// (`crate::budget`'s permits and room) until then too.
+/// before it is signed until its answer: the relay's permit, one of the
+/// guests' share too when a guest started the call, and what its run holds
+/// for it (`crate::budget`'s permits and room). A poster that counts no
+/// calls gives a place that holds nothing.
+#[derive(Default)]
 pub struct Place {
     // Held, never read: dropped, each frees its place.
-    _permit: Option<tokio::sync::OwnedSemaphorePermit>,
-    _guest: Option<tokio::sync::OwnedSemaphorePermit>,
-    _held: Vec<Box<dyn std::any::Any + Send + Sync>>,
+    held: Vec<Box<dyn std::any::Any + Send + Sync>>,
 }
 
 impl Place {
-    /// A place of the relay's.
-    pub fn held(permit: tokio::sync::OwnedSemaphorePermit) -> Place {
-        Place {
-            _permit: Some(permit),
-            _guest: None,
-            _held: Vec::new(),
-        }
+    /// Hold `held` too, until the place is freed.
+    pub fn hold(&mut self, held: impl std::any::Any + Send + Sync) {
+        self.held.push(Box::new(held));
     }
-
-    /// A place of the relay's taken by a call a guest started, which holds
-    /// one of the guests' share too.
-    pub fn held_for_guest(
-        permit: tokio::sync::OwnedSemaphorePermit,
-        guest: tokio::sync::OwnedSemaphorePermit,
-    ) -> Place {
-        Place {
-            _permit: Some(permit),
-            _guest: Some(guest),
-            _held: Vec::new(),
-        }
-    }
-
-    /// A place of a poster that counts none.
-    pub fn free() -> Place {
-        Place {
-            _permit: None,
-            _guest: None,
-            _held: Vec::new(),
-        }
-    }
-
-    /// The place, holding `held` too until it is freed.
-    pub fn holding(mut self, held: Vec<Box<dyn std::any::Any + Send + Sync>>) -> Place {
-        self._held.extend(held);
-        self
-    }
-}
-
-/// The length of the body a host call `op` with `args` posts, before it is
-/// sealed (`crate::wire::request_body`).
-pub fn body_len(op: &str, args: &Map<String, Value>) -> usize {
-    format!(
-        "{{\"v\":{},\"op\":{},\"args\":",
-        wire::VERSION,
-        wire::json_string(op)
-    )
-    .len()
-        + wire::json_len(args)
-        + 1
-}
-
-/// The length of a sealed body of `body` bytes: its IV, tag and ciphertext
-/// in unpadded base64url (`crate::auth::seal_call`).
-pub fn sealed_text_len(body: usize) -> usize {
-    (4 * (crate::auth::IV_BYTES + crate::auth::TAG_BYTES + body)).div_ceil(3)
 }
 
 /// The length of the sealed body a host call `op` with `args` posts, which
 /// is past the host's bound when it is past `MAX_BODY_BYTES`.
-pub fn sealed_len(op: &str, args: &Map<String, Value>) -> usize {
-    sealed_text_len(body_len(op, args))
+pub fn sealed_len(op: Callback, args: &Map<String, Value>) -> usize {
+    prima::seal::sealed_len(wire::request_len(op.name(), args))
 }
 
 /// The relay's half of a host call: wait for a place to post it in, none
 /// when no call is posted again; then post the header and sealed body, and
 /// answer what reached the service, or none when nothing did.
 pub trait Post {
-    fn place(&mut self, op: Op) -> impl Future<Output = Option<Place>>;
+    fn place(&mut self, op: Callback) -> impl Future<Output = Option<Place>>;
 
     fn post(
         &mut self,
-        op: Op,
+        op: Callback,
         header: String,
         body: Vec<u8>,
         place: Place,
@@ -299,12 +186,29 @@ pub trait Post {
     }
 }
 
-/// Who presents a call: the attempt's keys, the boot and runner it
+/// An attempt, and the two keys its runner signs its calls and seals them
+/// with, which its service opened and handed it. A clone holds the same keys.
+#[derive(Clone)]
+pub struct Keyed {
+    pub attempt: Attempt,
+    pub keys: Arc<AttemptKeys>,
+}
+
+impl std::fmt::Debug for Keyed {
+    // The keys never reach a log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Keyed")
+            .field("attempt", &self.attempt)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Who presents a call: the attempt and its keys, the boot and runner it
 /// presents from, the member its assignment names, and the key pair of the
 /// attempt's that what is disclosed to it is sealed to.
 #[derive(Debug, Clone)]
 pub struct Caller {
-    pub keys: AttemptKeys,
+    pub keyed: Keyed,
     pub boot: String,
     pub runner: String,
     pub member: String,
@@ -388,7 +292,7 @@ enum Try {
 pub async fn call(
     post: &mut impl Post,
     caller: &Caller,
-    op: Op,
+    op: Callback,
     args: &Map<String, Value>,
 ) -> Outcome {
     let body = request_body(op.name(), args);
@@ -406,8 +310,8 @@ pub async fn call(
 // so its header is fresh when it is sent, and is posted; the wait and the
 // answer together within the callback's timeout. A try that gives up
 // before its place leaves nothing behind to be sent.
-async fn attempt(post: &mut impl Post, caller: &Caller, op: Op, body: &str) -> Try {
-    match tokio::time::timeout(op.timeout(), placed(post, caller, op, body)).await {
+async fn attempt(post: &mut impl Post, caller: &Caller, op: Callback, body: &str) -> Try {
+    match tokio::time::timeout(ANSWER_WITHIN, placed(post, caller, op, body)).await {
         Ok(Some(Ok(reached))) => {
             let (fields, reached) = reached;
             read(caller, op, &fields, reached)
@@ -423,30 +327,26 @@ async fn attempt(post: &mut impl Post, caller: &Caller, op: Op, body: &str) -> T
 async fn placed(
     post: &mut impl Post,
     caller: &Caller,
-    op: Op,
+    op: Callback,
     body: &str,
 ) -> Option<Result<(CallFields, Reached), Outcome>> {
     let place = post.place(op).await?;
     let fields = CallFields {
-        attempt: caller.keys.attempt.clone(),
+        attempt: caller.keyed.attempt.clone(),
         boot: caller.boot.clone(),
         runner: caller.runner.clone(),
         member: caller.member.clone(),
         ts: now_ms(),
         nonce: nonce(),
     };
-    let sealed = seal_call(
-        &caller.keys.seal,
-        Direction::Body,
-        &fields,
-        body.as_bytes(),
-        &random(),
-    )
-    .ok()?;
+    let keys = &caller.keyed.keys;
+    let sealed = fields
+        .seal(&keys.seal, Half::Body, body.as_bytes(), &random())
+        .ok()?;
     if sealed.len() > MAX_BODY_BYTES {
         return Some(Err(Outcome::TooLarge));
     }
-    let header = host_call_header(&caller.keys.call, &fields, sealed.as_bytes()).ok()?;
+    let header = fields.sign(&keys.call, sealed.as_bytes()).ok()?;
     // The last look before the post. A stop given after it still lets
     // this try out: the post hands it to the relay at once, and nothing
     // the runner holds can take back what the relay has sent.
@@ -457,14 +357,24 @@ async fn placed(
     Some(Ok((fields, reached)))
 }
 
-fn read(caller: &Caller, op: Op, fields: &CallFields, reached: Reached) -> Try {
+/// What `sealed` holds as the answer to the call `fields` names.
+pub(crate) fn opened(
+    keys: &AttemptKeys,
+    fields: &CallFields,
+    sealed: &[u8],
+) -> Option<Zeroizing<Vec<u8>>> {
+    let sealed = std::str::from_utf8(sealed).ok()?;
+    fields.open(&keys.seal, Half::Answer, sealed).ok()
+}
+
+fn read(caller: &Caller, op: Callback, fields: &CallFields, reached: Reached) -> Try {
     match reached.status {
         200 => {
-            let opened = open_call(&caller.keys.seal, Direction::Answer, fields, &reached.body);
+            let plain = opened(&caller.keyed.keys, fields, &reached.body);
             // The sealed text goes as soon as it is opened.
             drop(reached);
-            match opened {
-                Ok(plain) => match answered(op, plain)
+            match plain {
+                Some(plain) => match answered(op, plain)
                     .and_then(|reading| disclosed(caller, op, fields, reading))
                 {
                     Ok(reading) => Try::Final(Outcome::Answered(reading)),
@@ -472,7 +382,7 @@ fn read(caller: &Caller, op: Op, fields: &CallFields, reached: Reached) -> Try {
                     Err(Unanswered::TooDeep) => Try::Final(Outcome::TooDeep),
                     Err(Unanswered::Lost) => Try::Lost,
                 },
-                Err(_) => Try::Lost,
+                None => Try::Lost,
             }
         }
         413 => Try::Final(Outcome::TooLarge),
@@ -496,12 +406,12 @@ fn read(caller: &Caller, op: Op, fields: &CallFields, reached: Reached) -> Try {
 /// is exactly HPKE's `enc` and `ciphertext`, which open for this caller alone.
 fn disclosed(
     caller: &Caller,
-    op: Op,
+    op: Callback,
     fields: &CallFields,
     reading: Reading,
 ) -> Result<Reading, Unanswered> {
     let sealed = match &reading {
-        Reading::Ok(sealed) if op.discloses() => sealed.value(),
+        Reading::Ok(sealed) if discloses(op) => sealed.value(),
         _ => return Ok(reading),
     };
     let open = || {
@@ -528,8 +438,8 @@ pub enum Unanswered {
 
 /// The reading of `op`'s opened answer `plain`: a large answer's value as
 /// its text, any other answer as a tree.
-pub fn answered(op: Op, plain: Zeroizing<Vec<u8>>) -> Result<Reading, Unanswered> {
-    if op.large() {
+pub fn answered(op: Callback, plain: Zeroizing<Vec<u8>>) -> Result<Reading, Unanswered> {
+    if is_large(op) {
         match wire::raw_ok(&plain) {
             Ok(Some(at)) => return Ok(Reading::Raw { text: plain, at }),
             Ok(None) => {}
@@ -581,13 +491,13 @@ pub fn answered(op: Op, plain: Zeroizing<Vec<u8>>) -> Result<Reading, Unanswered
             fields
                 .value()
                 .get("ask_no")
-                .and_then(|ask_no| wire::bounded(ask_no, 1..=wire::MAX_INTEGER).ok())
+                .and_then(|ask_no| wire::bounded(ask_no, 1..=MAX_SAFE_INTEGER).ok())
                 .map(|ask_no| Reading::Line { refusal, ask_no })
                 .ok_or(Unanswered::Lost)
         }
         _ => REFUSALS
             .iter()
-            .chain(if op.name() == "egress_pin" {
+            .chain(if op == Callback::EgressPin {
                 PIN_REFUSALS.iter()
             } else {
                 [].iter()
@@ -598,21 +508,22 @@ pub fn answered(op: Op, plain: Zeroizing<Vec<u8>>) -> Result<Reading, Unanswered
     }
 }
 
-fn now_ms() -> u64 {
+/// The time, in Unix milliseconds.
+pub fn now_ms() -> u64 {
     let since = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
     u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
 }
 
-/// A fresh nonce: 18 random bytes in unpadded base64url.
-fn nonce() -> String {
-    encode_base64url(&random::<18>())
+/// A fresh nonce, or a child's key: 18 random bytes in unpadded base64url.
+pub fn nonce() -> String {
+    b64::encode_url(&random::<18>())
 }
 
 /// `N` bytes from the operating system's random source. A runner that
 /// cannot read it cannot seal anything, and ends.
-fn random<const N: usize>() -> [u8; N] {
+pub fn random<const N: usize>() -> [u8; N] {
     let mut bytes = [0u8; N];
     getrandom::fill(&mut bytes).expect("the operating system's random source answers");
     bytes

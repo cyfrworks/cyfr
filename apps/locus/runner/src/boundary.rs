@@ -3,8 +3,8 @@
 
 //! The JSON boundary: a JSON caller's call of a reagent's typed export.
 //!
-//! A call is the document `{"function": <canonical name>, "args": {...}}`
-//! (`Prima.Call`). The caller reads its function's name (`function_name`),
+//! A call is the document `{"function": <canonical name>, "args": {...}}`.
+//! The caller reads its function's name (`function_name`),
 //! finds the export (`find`), builds the arguments as Wasmtime values
 //! (`arguments`) and, after the call, writes the result back as JSON text
 //! (`result`). The JSON form of every WIT type, both ways, and the path of
@@ -58,25 +58,12 @@
 
 use std::fmt::{self, Write as _};
 
-use base64::Engine as _;
-use base64::alphabet;
-use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
+use prima::b64;
+use prima::locus::envelope::MAX_BODY_BYTES;
 use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use wasmtime::Engine;
 use wasmtime::component::types::{ComponentFunc, ComponentItem, Flags, OptionType, Tuple, Type};
 use wasmtime::component::{Component, ComponentExportIndex, Val};
-
-/// Standard base64 as the JSON form reads a `list<u8>`
-/// (`contracts/vectors/json_form.json`): its padding required and bits past
-/// the last byte refused, so only each byte string's canonical spelling
-/// reads. The control and relay wires' reader ignores those bits, as
-/// Prima's decoder of theirs does (`crate::wire::BASE64`).
-const BASE64: GeneralPurpose = GeneralPurpose::new(
-    &alphabet::STANDARD,
-    GeneralPurposeConfig::new()
-        .with_decode_padding_mode(DecodePaddingMode::RequireCanonical)
-        .with_decode_allow_trailing_bits(false),
-);
 
 /// The bytes a value's slot takes: `size_of::<Val>()`.
 pub const VAL_BYTES: u64 = 48;
@@ -145,31 +132,6 @@ pub fn held(input: u64, built: u64, temp: u64) -> u64 {
     input
         .saturating_add(built.saturating_mul(2))
         .saturating_add(temp)
-}
-
-/// The largest `n` such that a call whose only argument is a `list<u8>` of
-/// `n` bytes, and whose document holds `overhead` bytes besides that
-/// list's base64 text, is held within `limit`: its parameter's slot and
-/// its `n` elements built, and its decoded bytes held besides (`held`).
-pub fn list_u8_threshold(limit: u64, overhead: u64) -> u64 {
-    let fits = |n: u64| {
-        let input = overhead.saturating_add(n.div_ceil(3).saturating_mul(4));
-        let built = VAL_BYTES.saturating_mul(n.saturating_add(1));
-        held(input, built, n) <= limit
-    };
-    if !fits(0) {
-        return 0;
-    }
-    let (mut fit, mut over) = (0u64, limit.saturating_add(1));
-    while over - fit > 1 {
-        let mid = fit + (over - fit) / 2;
-        if fits(mid) {
-            fit = mid;
-        } else {
-            over = mid;
-        }
-    }
-    fit
 }
 
 /// Find `name` among `component`'s exports: an exported interface's name
@@ -1214,8 +1176,9 @@ impl<'c, 'a> Value<'_, 'c, 'a> {
         }
     }
 
-    /// A `list<u8>` from its base64 text: the decoded bytes are held while
-    /// they become values, and the values' `Vec` is made at their length.
+    /// A `list<u8>` from its base64 text, of which only each byte string's
+    /// canonical spelling reads: the decoded bytes are held while they become
+    /// values, and the values' `Vec` is made at their length.
     fn bytes<E: de::Error>(self, text: &str) -> Result<Val, E> {
         let (ty, cx) = (self.ty, self.cx);
         if !text.len().is_multiple_of(4) {
@@ -1226,7 +1189,7 @@ impl<'c, 'a> Value<'_, 'c, 'a> {
         let n_bytes = n as u64;
         cx.hold_temp(n_bytes)?;
         let mut bytes = vec![0u8; n];
-        if !matches!(BASE64.decode_slice(text, &mut bytes), Ok(written) if written == n) {
+        if b64::decode_slice(text, &mut bytes) != Some(n) {
             return Err(cx.refuse(rule(ty)));
         }
         cx.hold(VAL_BYTES.saturating_mul(n_bytes))?;
@@ -1667,7 +1630,7 @@ pub fn result(export: &Export, results: &[Val], room: usize) -> Result<String, F
     // carry what the reagent fetched with, and a move would leave its old
     // place unwiped.
     let mut out = Out {
-        text: String::with_capacity(room.min(crate::host::MAX_BODY_BYTES)),
+        text: String::with_capacity(room.min(MAX_BODY_BYTES)),
         room,
         scratch: String::new(),
         refusal: None,
@@ -1818,7 +1781,7 @@ impl Out {
                 };
                 *slot = *byte;
             }
-            BASE64.encode_string(chunk.get(..part.len()).unwrap_or_default(), &mut self.text);
+            b64::encode_into(chunk.get(..part.len()).unwrap_or_default(), &mut self.text);
         }
         self.text.push('"');
         Ok(())

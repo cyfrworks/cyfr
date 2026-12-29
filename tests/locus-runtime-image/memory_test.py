@@ -178,7 +178,7 @@ class FullShare(unittest.TestCase):
 
     def test_the_figures_read_from_the_runners_source_are_the_ones_its_crate_pins(self):
         figures, room = memory.budget()
-        # apps/locus/runner/tests/budget.rs and boundary.rs pin these.
+        # apps/locus/runner/tests/runner/budget.rs and boundary.rs pin these.
         self.assertEqual((figures["RESERVE_BYTES"], figures["HOST_BUDGET_BYTES"], figures["FETCH_ANSWER_BYTES"],
                           figures["VAL_BYTES"]), (13_798_912, 24 * 1024 * 1024, 2_144_512, 48))
         self.assertEqual(room(6, 33), 6 + 6 * 33 + 4096)
