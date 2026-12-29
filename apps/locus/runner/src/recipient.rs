@@ -4,13 +4,14 @@
 //! The key pair a runner draws for an attempt whose guest asks for a
 //! credential's value, and what opens a value sealed to it.
 //!
-//! CYFR holds the attempt's two other keys (`crate::auth`), since it derived
-//! them, and so would read whatever is sealed under them alone. A credential's
+//! CYFR holds the attempt's two other keys (`crate::host::Keyed`), since it
+//! derived them, and so would read whatever is sealed under them alone. A credential's
 //! value is therefore sealed to a key of the runner's own, by the one program
 //! that keeps credentials (`cyfr-teller`), inside the call's answer: HPKE's
 //! base mode (RFC 9180) with DHKEM(P-256, HKDF-SHA256), HKDF-SHA256 and
 //! AES-256-GCM, its `info` `RUNNER` and its associated data the call's fields
-//! (`context`), so it opens as the answer to that one call. That program takes
+//! (`prima::locus::recipient::runner_context`), so it opens as the answer to
+//! that one call. That program takes
 //! a key only on the word of this runner's Locus, whose signature the service
 //! answers on the control channel (`crate::control`, `recipient` and
 //! `vouched`): neither CYFR nor a guest can put a key of its own in its place.
@@ -26,16 +27,13 @@ use hpke::kdf::HkdfSha256;
 use hpke::kem::DhP256HkdfSha256;
 use hpke::rand_core::UnwrapErr;
 use hpke::{Deserializable as _, Kem, OpModeR, Serializable as _, single_shot_open};
+use prima::b64;
+use prima::locus::host_api::CallFields;
+use prima::locus::recipient::runner_context;
 use zeroize::Zeroizing;
-
-use crate::auth::CallFields;
-use crate::wire::{decode_base64url, encode_base64url};
 
 /// What the teller seals a value to a runner as: HPKE's `info`.
 pub const RUNNER: &str = "cyfr-teller/v1/runner";
-
-/// The label of what a value disclosed to a runner is bound to.
-pub const DISCLOSED_LABEL: &str = "cyfr-locus/v1/runtime/disclosed";
 
 /// The bytes of an uncompressed point of P-256, and of an Ed25519 signature.
 pub const PUBLIC_KEY_BYTES: usize = 65;
@@ -71,7 +69,7 @@ impl Recipient {
         let recipient = Recipient::default();
         let _ = recipient.0.set(Pair {
             private,
-            public_key: encode_base64url(&public.to_bytes()),
+            public_key: b64::encode_url(&public.to_bytes()),
         });
         Some(recipient)
     }
@@ -84,7 +82,7 @@ impl Recipient {
             let (private, public) = DhP256HkdfSha256::gen_keypair_with_rng(&mut draws);
             Pair {
                 private,
-                public_key: encode_base64url(&public.to_bytes()),
+                public_key: b64::encode_url(&public.to_bytes()),
             }
         })
     }
@@ -102,9 +100,9 @@ impl Recipient {
         enc: &str,
         ciphertext: &str,
     ) -> Result<Zeroizing<Vec<u8>>, Unopened> {
-        let context = context(fields).ok_or(Unopened)?;
-        let enc = decode_base64url(enc).ok_or(Unopened)?;
-        let ciphertext = decode_base64url(ciphertext).ok_or(Unopened)?;
+        let context = runner_context(fields).map_err(|_| Unopened)?;
+        let enc = b64::decode_url_carried(enc).ok_or(Unopened)?;
+        let ciphertext = b64::decode_url_carried(ciphertext).ok_or(Unopened)?;
         let enc = <DhP256HkdfSha256 as Kem>::EncappedKey::from_bytes(&enc).map_err(|_| Unopened)?;
         single_shot_open::<AesGcm256, HkdfSha256, DhP256HkdfSha256>(
             &OpModeR::Base,
@@ -119,30 +117,17 @@ impl Recipient {
     }
 }
 
-/// What the value that answers the call `fields` names is bound to: the label
-/// and each of the call's fields, one per line. None where a field is one no
-/// header carries.
-pub fn context(fields: &CallFields) -> Option<String> {
-    let mut lines = vec![DISCLOSED_LABEL.to_owned()];
-    lines.extend(fields.values().ok()?);
-    Some(lines.join("\n"))
-}
-
-/// Whether `text` is `bytes` bytes in unpadded base64url, in its one spelling.
-pub(crate) fn is_of(text: &str, bytes: usize) -> bool {
-    decode_base64url(text)
-        .is_some_and(|read| read.len() == bytes && encode_base64url(&read) == text)
-}
-
-/// Whether `text` is a public key as the control channel carries one.
+/// Whether `text` is a public key as the control channel carries one: a point
+/// in unpadded base64url, in its one spelling.
 pub fn is_public_key(text: &str) -> bool {
-    is_of(text, PUBLIC_KEY_BYTES)
-        && decode_base64url(text)
-            .is_some_and(|point| <DhP256HkdfSha256 as Kem>::PublicKey::from_bytes(&point).is_ok())
+    b64::decode_url(text).is_some_and(|point| {
+        point.len() == PUBLIC_KEY_BYTES
+            && <DhP256HkdfSha256 as Kem>::PublicKey::from_bytes(&point).is_ok()
+    })
 }
 
 /// Whether `text` is of a signature's length. Whose it is is the teller's to
 /// say, which verifies it.
 pub fn is_signature(text: &str) -> bool {
-    is_of(text, SIGNATURE_BYTES)
+    b64::decode_url(text).is_some_and(|signature| signature.len() == SIGNATURE_BYTES)
 }

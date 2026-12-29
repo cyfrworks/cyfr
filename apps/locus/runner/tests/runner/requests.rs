@@ -12,17 +12,18 @@
 //! Posts and permits, rooms, the head at the relay's bounds and two sends
 //! awaited together are `tests/posts.rs`'s.
 
-mod support;
-
 use std::time::Duration;
 
+use prima::b64;
+use prima::locus::host_api::Callback;
 use serde_json::{Value, json};
 
+use crate::support::{
+    self, Job, PROBE, Reply, Service, Upstream, assign_next, call, pin, standard, warmed,
+};
 use cyfr_runner::imports::http::{RELAY_GRACE, Url, remove_dot_segments};
 use cyfr_runner::relay::INITIAL_CREDIT;
-use cyfr_runner::wire::{decode_base64, decode_base64url, encode_base64};
 use cyfr_runner::words;
-use support::{Job, PROBE, Reply, Service, Upstream, assign_next, call, pin, standard, warmed};
 
 const SOON: Duration = Duration::from_secs(60);
 
@@ -198,7 +199,7 @@ fn pins(service: &Service) -> Vec<Value> {
 
 /// The bytes of an answer's body the probe kept.
 fn body(fetched: &Value) -> Vec<u8> {
-    decode_base64(fetched["body"].as_str().expect("a body")).expect("base64")
+    b64::decode_carried(fetched["body"].as_str().expect("a body")).expect("base64")
 }
 
 /// The bytes the runner granted back, every fetch's.
@@ -396,7 +397,7 @@ fn a_pinned_request_is_pinned_by_cyfr_sent_naming_the_pin_and_answered_as_its_he
         with(get(&at("/v1/items?page=2")), json!({"headers": headers})),
         with(
             get(&at("/v1/items")),
-            json!({"method": "post", "body": encode_base64(posted)}),
+            json!({"method": "post", "body": b64::encode(posted)}),
         ),
     ]);
     service.assign_fetching(
@@ -465,7 +466,7 @@ fn a_pinned_request_is_pinned_by_cyfr_sent_naming_the_pin_and_answered_as_its_he
         (&json!("pin_2"), &json!("POST"), &json!("/v1/items"))
     );
     assert_eq!(
-        decode_base64(sent[1]["body"].as_str().expect("a body")).expect("base64"),
+        b64::decode_carried(sent[1]["body"].as_str().expect("a body")).expect("base64"),
         posted
     );
     assert_eq!(ran.http_events().len(), 2);
@@ -816,7 +817,7 @@ fn a_body_of_max_request_size_is_sent_and_one_byte_more_is_refused_recorded_and_
     );
     assert_eq!(pins(&service).len(), 1);
     let sent = service.frames_of("fetch");
-    let bytes = decode_base64(sent[0]["body"].as_str().expect("a body")).expect("base64");
+    let bytes = b64::decode_carried(sent[0]["body"].as_str().expect("a body")).expect("base64");
     assert_eq!(bytes, (0..1_000u64).map(|at| at as u8).collect::<Vec<u8>>());
 }
 
@@ -1484,8 +1485,8 @@ fn a_hop_cyfr_pins_on_another_origin_than_its_pin_is_refused_unsent_and_the_next
         (&sent[1]["pin"], &sent[1]["headers"]),
         (&json!("pin_3"), &credentials)
     );
-    // No refusal CYFR records (`Opus.Host.Storage`'s denials take no
-    // `redirect_credentials`): nothing is reported.
+    // No refusal CYFR records (its record of denials takes
+    // no `redirect_credentials`): nothing is reported.
     assert!(denials(&service).is_empty());
 }
 
@@ -1733,7 +1734,7 @@ fn an_attached_request_is_cyfrs_to_make_and_its_answer_opens_for_its_call_id_alo
         with(
             attached(&charge),
             json!({"method": "post", "headers": [["content-type", "application/json"]],
-                   "body": encode_base64(b"{\"amount\":1}")}),
+                   "body": b64::encode(b"{\"amount\":1}")}),
         ),
         attached(&charge),
     ]);
@@ -1786,7 +1787,7 @@ fn an_attached_request_is_cyfrs_to_make_and_its_answer_opens_for_its_call_id_alo
         )
     );
     assert_eq!(
-        decode_base64(sent[0]["body"].as_str().expect("a body")).expect("base64"),
+        b64::decode_carried(sent[0]["body"].as_str().expect("a body")).expect("base64"),
         b"{\"amount\":1}"
     );
     // Each attached request carries a call id of its own, sixteen bytes in
@@ -1795,7 +1796,10 @@ fn an_attached_request_is_cyfrs_to_make_and_its_answer_opens_for_its_call_id_alo
     assert_ne!(ids[0], ids[1]);
     for id in &ids {
         assert_eq!(
-            (id.len(), decode_base64url(id).map(|bytes| bytes.len())),
+            (
+                id.len(),
+                b64::decode_url_carried(id).map(|bytes| bytes.len())
+            ),
             (22, Some(16)),
             "{id}"
         );
@@ -1976,7 +1980,7 @@ fn a_credential_or_framing_or_override_header_is_refused_by_shape_beside_a_conne
 
 #[test]
 fn a_connection_that_names_no_need_is_refused_unsent_and_unreported() {
-    // Neither is a refusal CYFR records (`Opus.Host.Storage`'s denials take
+    // Neither is a refusal CYFR records (its record of denials takes
     // no `invalid_request`).
     let long = "a".repeat(40);
     let connections = ["Not A Need", "API KEY", "", "1key", long.as_str()];
@@ -2430,7 +2434,7 @@ fn an_attached_frame_that_does_not_read_ends_the_answer_there_and_every_byte_aft
     let mut service = Service::start();
     let job = in_turn(vec![with(
         attached(&at("/v1/chat")),
-        json!({"method": "post", "body": encode_base64(b"{}")}),
+        json!({"method": "post", "body": b64::encode(b"{}")}),
     )]);
     service.assign_fetching(
         &job,
@@ -2556,16 +2560,17 @@ fn an_attempt_waits_for_a_watchers_report_before_it_completes() {
 
 #[tokio::test]
 async fn guests_calls_take_no_more_than_their_share_and_the_runners_own_still_find_a_place() {
-    use cyfr_runner::host::{Op, Post as _};
+    use cyfr_runner::host::Post as _;
     use cyfr_runner::relay::{MAX_CALLS, MAX_GUEST_CALLS, Relay};
     let attempt = "att_shares";
     let (_ours, theirs) = tokio::io::duplex(1 << 20);
     let (reader, writer) = tokio::io::split(theirs);
     let relay = Relay::start(reader, writer);
     relay.bind(attempt).await.expect("bound");
-    let tool = Op::named("tool_call").expect("a callback");
-    let fail = Op::named("fail").expect("a callback");
-    assert!(tool.guest() && !fail.guest());
+    let tool = Callback::ToolCall;
+    let fail = Callback::Fail;
+    let is_guests = cyfr_runner::host::is_guests;
+    assert!(is_guests(tool) && !is_guests(fail));
     let mut held = Vec::new();
     for _ in 0..MAX_GUEST_CALLS {
         held.push(relay.poster(attempt).place(tool).await.expect("a place"));
@@ -2593,7 +2598,7 @@ async fn a_body_held_unread_is_granted_nothing_and_a_read_exactly_what_it_took()
     // it grants back that part exactly. The relay writes in order, so a
     // call's frame read after the window was taken in shows every credit
     // granted before it.
-    use cyfr_runner::host::{Op, Post as _};
+    use cyfr_runner::host::Post as _;
     use cyfr_runner::relay::{Outgoing, Relay, Taken};
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     let attempt = "att_unread";
@@ -2635,7 +2640,7 @@ async fn a_body_held_unread_is_granted_nothing_and_a_read_exactly_what_it_took()
         bytes.extend_from_slice(text.as_bytes());
         bytes
     };
-    let op = Op::named("renew").expect("a callback");
+    let op = Callback::Renew;
     // A call the service answers, or not, on a task of its own.
     let call = || {
         let mut poster = relay.poster(attempt);
@@ -2675,7 +2680,7 @@ async fn a_body_held_unread_is_granted_nothing_and_a_read_exactly_what_it_took()
         answer.extend(frame_of(
             json!({"kind": "fetch_chunk", "re": re, "status": null,
                                       "headers": null,
-                                      "body": encode_base64(&vec![b'a'; window / 4])}),
+                                      "body": b64::encode(&vec![b'a'; window / 4])}),
         ));
     }
     answer.extend(frame_of(json!({"kind": "host_answer", "re": first["seq"],
@@ -2709,7 +2714,7 @@ async fn a_body_held_unread_is_granted_nothing_and_a_read_exactly_what_it_took()
 async fn a_host_call_past_the_relays_places_waits_unsigned_and_one_whose_caller_left_is_never_sent()
 {
     // A service that answers nothing.
-    use cyfr_runner::host::{Op, Post as _};
+    use cyfr_runner::host::Post as _;
     use cyfr_runner::relay::{MAX_CALLS, Relay};
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     let attempt = "att_places";
@@ -2718,7 +2723,7 @@ async fn a_host_call_past_the_relays_places_waits_unsigned_and_one_whose_caller_
     let relay = Relay::start(reader, writer);
     relay.bind(attempt).await.expect("bound");
     let (mut service_reads, mut service_writes) = tokio::io::split(ours);
-    let op = Op::named("renew").expect("a callback");
+    let op = Callback::Renew;
     let mut answers = Vec::new();
     for _ in 0..MAX_CALLS {
         let mut poster = relay.poster(attempt);
@@ -2787,21 +2792,21 @@ async fn a_host_call_past_the_relays_places_waits_unsigned_and_one_whose_caller_
 #[tokio::test]
 async fn a_host_call_is_signed_only_once_it_has_its_place() {
     // The header's time is the place's, not the call's start.
-    use cyfr_runner::host::{self, Op, Place, Post, Reached};
+    use cyfr_runner::host::{self, Place, Post, Reached};
     struct Slow {
         placed_at: u64,
         signed_at: Option<u64>,
     }
     impl Post for Slow {
-        async fn place(&mut self, _op: Op) -> Option<Place> {
+        async fn place(&mut self, _op: Callback) -> Option<Place> {
             tokio::time::sleep(Duration::from_millis(300)).await; // sleep-ok: a place that comes 300 ms later, as the test scripts it
             self.placed_at = support::now_ms();
-            Some(Place::free())
+            Some(Place::default())
         }
 
         async fn post(
             &mut self,
-            _op: Op,
+            _op: Callback,
             header: String,
             _body: Vec<u8>,
             _place: Place,
@@ -2817,7 +2822,7 @@ async fn a_host_call_is_signed_only_once_it_has_its_place() {
         signed_at: None,
     };
     let started = support::now_ms();
-    let op = Op::named("release_child").expect("a callback");
+    let op = Callback::ReleaseChild;
     let _ = host::call(&mut post, &caller, op, &serde_json::Map::new()).await;
     let signed = post.signed_at.expect("posted");
     assert!(
@@ -2969,9 +2974,18 @@ fn a_urls_spelling_its_hop_is_known_by_ignores_its_scheme_and_hosts_case_and_a_d
 }
 
 #[test]
-fn a_positive_duration_of_any_size_stays_positive() {
-    use cyfr_runner::authority::duration_ms;
-    let horizon = i64::try_from(cyfr_runner::wire::MAX_INTEGER).expect("under 2^63");
+fn a_nodes_timeout_is_a_duration_of_64_bits_or_its_authority_is_refused() {
+    use prima::locus::authority::Authority;
+    let read = |timeout: &str| {
+        let limits = json!({"max_concurrent_tasks": 1, "max_memory_bytes": 1,
+            "max_request_size": 1, "max_response_size": 1, "timeout": timeout,
+            "rate_limit": {"requests": 1, "window": "1m"}});
+        let wire = json!({"cursor": {"bound": "r:local.test"},
+            "policy": {"nodes": {"r:local.test": {"limits": limits}}}});
+        let wire = prima::json::read(wire.to_string().as_bytes()).expect("a document");
+        let read = Authority::read(&wire).ok()?;
+        Some(read.limits.timeout_ms())
+    };
     for (text, ms) in [
         ("30s", Some(30_000)),
         ("500ms", Some(500)),
@@ -2979,23 +2993,21 @@ fn a_positive_duration_of_any_size_stays_positive() {
         ("1h", Some(3_600_000)),
         ("90", Some(90_000)),
         ("+2s", Some(2_000)),
-        ("-2s", Some(-2_000)),
         ("0ms", Some(0)),
         ("000", Some(0)),
-        ("18446744073709551616ms", Some(horizon)),
-        ("99999999999999999999999h", Some(horizon)),
-        ("9999999999999h", Some(horizon)),
+        ("9223372036854775807ms", Some(9_223_372_036_854_775_807)),
+        // Below zero, or past what its milliseconds are counted in: no run is
+        // held to one, so none is started.
+        ("-2s", None),
+        ("18446744073709551616ms", None),
+        ("99999999999999999999999h", None),
+        ("9999999999999h", None),
         ("5mm", None),
         ("", None),
         ("1.5s", None),
     ] {
-        assert_eq!(duration_ms(text), ms, "{text}");
+        assert_eq!(read(text), ms, "{text}");
     }
-    let limits = cyfr_runner::authority::Limits {
-        timeout: "18446744073709551616ms".to_owned(),
-        ..cyfr_runner::authority::Limits::zero()
-    };
-    assert_eq!(limits.timeout_ms(), cyfr_runner::wire::MAX_INTEGER);
 }
 
 // ============================================================================
@@ -3016,7 +3028,7 @@ fn left_after_a_redirect() -> [usize; 6] {
     let job = in_turn(vec![with(
         get(&at(&format!("/v1/{path}/items?api_key={query}"))),
         json!({"method": "post", "headers": [["authorization", header]],
-               "body": encode_base64(b"{}"), "keep": 0}),
+               "body": b64::encode(b"{}"), "keep": 0}),
     )]);
     service.assign_fetching(
         &job,

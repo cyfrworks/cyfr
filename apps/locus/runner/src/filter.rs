@@ -417,9 +417,10 @@ const FILES: &str = "a WASI file's, which needs a preopened directory: the runne
 const BACKTRACE: &str =
     "a panic's backtrace, printed only with RUST_BACKTRACE set, which no start sets";
 const BEFORE: &str = "the start's, before main";
+const UNWINDING: &str = "a panic's unwinding, before which the runner ends (`crate::end_on_panic`)";
 
 /// Every libc import of the runner, on either architecture, with what it
-/// asks the kernel after the install. `tests/libc_imports.rs` reads the
+/// asks the kernel after the install. `tests/runner/libc_imports.rs` reads the
 /// built binary's imports and fails on one not accounted for here. The
 /// binary's own call sites (rustix's and std's raw calls) are not imports.
 pub const LIBC_IMPORTS: &[(&str, Reach)] = &[
@@ -437,8 +438,9 @@ pub const LIBC_IMPORTS: &[(&str, Reach)] = &[
     ("__unw_add_dynamic_eh_frame_section", Reach::None),
     ("__unw_add_dynamic_fde", Reach::None),
     ("__unw_remove_dynamic_eh_frame_section", Reach::None),
-    // The unwinder: a backtrace's walk, and with `panic = "abort"` nothing
-    // ever unwinds.
+    // The unwinder: a backtrace's walk, and nothing ever unwinds.
+    ("_Unwind_RaiseException", Reach::Unreached(UNWINDING)),
+    ("_Unwind_DeleteException", Reach::Unreached(UNWINDING)),
     ("_Unwind_Backtrace", Reach::None),
     ("_Unwind_FindEnclosingFunction", Reach::None),
     ("_Unwind_GetCFA", Reach::None),

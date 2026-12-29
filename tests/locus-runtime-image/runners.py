@@ -92,7 +92,7 @@ scrubbed, the runtime's CPU flat).
   network's failure, its `failed`; none opens a connection. A
   stream and a redirect's next hop across origin are not driven here,
   since no shipped reagent makes either to a URL a test chooses: the runner's own tests cover them
-  (`apps/locus/runner/tests/requests.rs`).
+  (`apps/locus/runner/tests/runner/requests.rs`).
 - A reagent's request naming a connection is made by the control plane,
   never by the runner or the service: the test reagent (tests/wasm/probe)
   makes one fetch op naming the connection `api_key`; the service posts it

@@ -8,10 +8,13 @@
 //! 1. attaches with its assignment's token, which CYFR verifies. An
 //!    attach CYFR answers with a failure closed the attempt there; any
 //!    other refusal, or no answer, leaves it open, to CYFR;
-//! 2. reads the authority the assignment carries (`crate::authority`), and
-//!    sends `engine.authority_entered`;
+//! 2. reads the authority the assignment carries
+//!    (`prima::locus::authority`), of which it holds the limits of the node it
+//!    stands on, and sends `engine.authority_entered`. Neither the assignment
+//!    nor the authority grants anything here: CYFR verified the one at the
+//!    attach, and decides every call under the other;
 //! 3. runs its reagent's function, the one its input (the call document,
-//!    `Prima.Call`) names, under its budget, the assignment's `timeout_ms`
+//!    `crate::boundary`) names, under its budget, the assignment's `timeout_ms`
 //!    and no more than what is left of its subtree's `deadline`: the
 //!    reagent's bytes are fetched by digest only when no compile of that
 //!    digest is kept (`crate::engine`), and are run only if they hash to
@@ -24,7 +27,7 @@
 //!    status `refused` when the call document is not one the function
 //!    takes and nothing of the reagent ran (`End`). A result whose
 //!    complete is past the host's bound on a call's body
-//!    (`crate::host::MAX_BODY_BYTES`) is closed with `fail` instead. Either
+//!    (`prima::locus::envelope::MAX_BODY_BYTES`) is closed with `fail` instead. Either
 //!    names what the attempt cannot know the effect of (`uncertain`): each
 //!    call never asked again that ended uncertain or still waits for its
 //!    answer, by its operation and the nonce its signed header carried, and
@@ -51,19 +54,22 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use prima::b64;
+use prima::digest::Digest;
+use prima::locus::authority::Authority;
+use prima::locus::envelope::Retry;
+use prima::locus::host_api::Callback;
+use prima::locus::worker::{Assignment, Token};
 use serde_json::{Map, Value};
 use zeroize::Zeroizing;
 
-use crate::assignment::Assignment;
-use crate::auth::AttemptKeys;
-use crate::authority;
 use crate::control::{Event, Meta, Writer};
 use crate::engine::{Engine, Failure};
-use crate::host::{self, Caller, Op, Outcome, Post, Reading};
+use crate::host::{self, Caller, Keyed, Outcome, Post, Reading, now_ms};
 use crate::imports::{Run, Ticket};
 use crate::recipient::Recipient;
 use crate::relay::Relay;
-use crate::wire::{Json, decode_base64, read};
+use crate::wire::{Json, read};
 use crate::words;
 
 /// How often a running attempt renews its lease.
@@ -73,10 +79,10 @@ pub const LEASE_TICK: Duration = Duration::from_secs(60);
 /// as, the input its digest binds (the call document's bytes, a JSON
 /// object), and the attempt's keys as its service opened them.
 pub struct Start {
-    pub token: Zeroizing<String>,
-    pub assignment: Assignment,
+    pub token: Token,
+    pub assignment: Zeroizing<Assignment>,
     pub input: Zeroizing<Vec<u8>>,
-    pub keys: AttemptKeys,
+    pub keyed: Keyed,
     /// Whether the attempt is a child, which CYFR admitted under its
     /// parent and which does not attach; a root attaches.
     pub child: bool,
@@ -207,8 +213,8 @@ impl Host {
     /// Make the host call `op` with `args`, whose strings (a token, a
     /// guest's output or content) are cleared once the call has ended: one
     /// of the runner's own, which takes none of its run's permits.
-    pub async fn call(&self, op: &'static str, args: Map<String, Value>) -> Outcome {
-        let mut poster = self.relay.poster(&self.caller.keys.attempt.attempt);
+    pub async fn call(&self, op: Callback, args: Map<String, Value>) -> Outcome {
+        let mut poster = self.relay.poster(self.attempt());
         self.posted(op, args, &mut poster).await
     }
 
@@ -225,7 +231,7 @@ impl Host {
     /// it hands its typed value to Wasmtime.
     pub async fn post(
         &self,
-        op: &'static str,
+        op: Callback,
         args: Map<String, Value>,
         ticket: &Ticket,
     ) -> (Outcome, crate::imports::Opening) {
@@ -236,12 +242,12 @@ impl Host {
     /// batch of events), each with its own ticket.
     pub async fn post_batch(
         &self,
-        op: &'static str,
+        op: Callback,
         args: Map<String, Value>,
         tickets: Vec<Ticket>,
     ) -> (Outcome, crate::imports::Opening) {
         let mut poster = Ticketed {
-            poster: self.relay.poster(&self.caller.keys.attempt.attempt),
+            poster: self.relay.poster(self.attempt()),
             opening: tickets.first().map(|ticket| ticket.opening.clone()),
             tickets: Some(tickets),
             tried: false,
@@ -254,11 +260,10 @@ impl Host {
 
     async fn posted(
         &self,
-        op: &'static str,
+        op: Callback,
         args: Map<String, Value>,
         poster: &mut impl Post,
     ) -> Outcome {
-        let op = Op::named(op).expect("a callback of the host API");
         let mut naming = Naming {
             inner: poster,
             uncertain: &self.uncertain,
@@ -287,11 +292,7 @@ impl Host {
         };
         if let Some(ended) = ended {
             self.note("a call that ended lost or uncertain", || {
-                format!(
-                    "{}'s {} ended {ended}",
-                    self.caller.keys.attempt.execution_id,
-                    op.name()
-                )
+                format!("{}'s {} ended {ended}", self.execution_id(), op.name())
             });
             self.lost.store(true, std::sync::atomic::Ordering::Relaxed);
         }
@@ -405,21 +406,16 @@ impl Host {
         &self.relay
     }
 
-    /// The attempt's keys, which open its attached answers' frames.
-    pub fn keys(&self) -> &AttemptKeys {
-        &self.caller.keys
-    }
-
     pub fn attempt(&self) -> &str {
-        &self.caller.keys.attempt.attempt
+        &self.caller.keyed.attempt.attempt
     }
 
     pub fn execution_id(&self) -> &str {
-        &self.caller.keys.attempt.execution_id
+        &self.caller.keyed.attempt.execution_id
     }
 
     pub fn fence(&self) -> u64 {
-        self.caller.keys.attempt.fence
+        self.caller.keyed.attempt.fence
     }
 }
 
@@ -441,7 +437,7 @@ struct Ticketed {
 }
 
 impl Post for Ticketed {
-    fn place(&mut self, op: Op) -> impl std::future::Future<Output = Option<host::Place>> {
+    fn place(&mut self, op: Callback) -> impl std::future::Future<Output = Option<host::Place>> {
         let held = match self.tickets.as_ref() {
             None => None,
             Some(tickets) if !tickets.is_empty() => {
@@ -462,7 +458,7 @@ impl Post for Ticketed {
                             } else {
                                 ticket.clone()
                             };
-                            Some(Box::new(ticket) as Box<dyn std::any::Any + Send + Sync>)
+                            Some(ticket)
                         })
                         .collect::<Option<Vec<_>>>(),
                 )
@@ -477,13 +473,15 @@ impl Post for Ticketed {
                 Some(None) => return None,
                 None => Vec::new(),
             };
-            Some(place.await?.holding(held))
+            let mut place = place.await?;
+            place.hold(held);
+            Some(place)
         }
     }
 
     fn post(
         &mut self,
-        op: Op,
+        op: Callback,
         header: String,
         body: Vec<u8>,
         place: host::Place,
@@ -521,13 +519,13 @@ struct Naming<'a, P> {
 }
 
 impl<P: Post> Post for Naming<'_, P> {
-    fn place(&mut self, op: Op) -> impl std::future::Future<Output = Option<host::Place>> {
+    fn place(&mut self, op: Callback) -> impl std::future::Future<Output = Option<host::Place>> {
         self.inner.place(op)
     }
 
     fn post(
         &mut self,
-        op: Op,
+        op: Callback,
         header: String,
         body: Vec<u8>,
         place: host::Place,
@@ -536,7 +534,7 @@ impl<P: Post> Post for Naming<'_, P> {
             .split(' ')
             .find_map(|token| token.strip_prefix("nonce="))
             .map(str::to_owned);
-        if let (host::Retry::Never, Some(nonce)) = (op.retry(), &self.nonce) {
+        if let (Retry::Never, Some(nonce)) = (op.retry(), &self.nonce) {
             self.uncertain
                 .lock()
                 .expect("the attempt's uncertain calls")
@@ -576,7 +574,7 @@ pub async fn run(start: Start, runner: Runner, stop: crate::subtree::Stop) -> (E
 // Who presents `start`'s calls on `runner`.
 fn caller(start: &Start, runner: &Runner) -> Caller {
     Caller {
-        keys: start.keys.clone(),
+        keyed: start.keyed.clone(),
         boot: runner.boot.clone(),
         runner: runner.runner_id.clone(),
         member: start.assignment.member.clone(),
@@ -604,10 +602,10 @@ async fn attempt(
         return ended;
     }
     let reference = &assignment.reagent.reference;
-    let Ok(authority) = authority::read(&assignment.authority) else {
+    let Ok(authority) = Authority::read(&assignment.authority) else {
         crate::log_line!(
             "cyfr-runner: {} cannot run its assignment",
-            assignment.execution_id
+            assignment.attempt.execution_id
         );
         return close(host, Run_::Failed(words::UNRUNNABLE.to_owned())).await;
     };
@@ -615,7 +613,7 @@ async fn attempt(
         name: "engine.authority_entered",
         measurements: vec![],
         metadata: vec![
-            ("execution_id", Meta::text(&assignment.execution_id)),
+            ("execution_id", Meta::text(&assignment.attempt.execution_id)),
             ("reference", Meta::text(reference)),
         ],
     })
@@ -625,7 +623,7 @@ async fn attempt(
         host: host.clone(),
         entry_ref: reference.clone(),
         limits: authority.limits,
-        libraries: assignment.reagent.libraries,
+        libraries: usize::try_from(assignment.reagent.libraries).expect("two at most"),
         runner: runner.clone(),
         budget: crate::budget::Budget::new(),
         asks: std::sync::atomic::AtomicU64::new(0),
@@ -641,7 +639,7 @@ async fn attempt(
     let work = tokio::spawn(execute(
         runner.engine.clone(),
         host.clone(),
-        assignment.reagent.digest.clone(),
+        assignment.reagent.digest,
         imports.clone(),
         // The call document, held cleared: its arguments may carry what
         // the reagent fetches with.
@@ -714,7 +712,7 @@ async fn attached(start: &Start, host: &Host) -> Result<(), (Ended, Answer)> {
     let assignment = &start.assignment;
     let attached = host
         .call(
-            "attach",
+            Callback::Attach,
             args([("assignment", Value::String(start.token.as_str().to_owned()))]),
         )
         .await;
@@ -738,7 +736,7 @@ async fn attached(start: &Start, host: &Host) -> Result<(), (Ended, Answer)> {
 fn left_open(assignment: &Assignment, why: &str) -> (Ended, Answer) {
     crate::log_line!(
         "cyfr-runner: {} is left open: {why}",
-        assignment.execution_id
+        assignment.attempt.execution_id
     );
     (
         Ended {
@@ -761,7 +759,7 @@ pub fn budget_ms(assignment: &Assignment, now: u64) -> u64 {
 async fn execute(
     engine: Arc<Engine>,
     host: Arc<Host>,
-    digest: String,
+    digest: Digest,
     imports: Arc<Run>,
     input: Zeroizing<Vec<u8>>,
 ) -> Run_ {
@@ -770,7 +768,6 @@ async fn execute(
     if imports.limits.max_memory_bytes == 0 {
         return Run_::Failed(words::NO_MEMORY.to_owned());
     }
-    let digest = &digest;
     let turn = engine.turn(digest).await;
     let component = match engine.kept(digest) {
         Some(component) => component,
@@ -804,23 +801,25 @@ async fn execute(
 }
 
 // The reagent's bytes, by its digest, only when they hash to it.
-async fn fetch(host: &Host, digest: &str) -> Result<Vec<u8>, String> {
+async fn fetch(host: &Host, digest: Digest) -> Result<Vec<u8>, String> {
     let outcome = host
         .call(
-            "fetch_artifact",
-            args([("digest", Value::String(digest.to_owned()))]),
+            Callback::FetchArtifact,
+            args([("digest", Value::String(digest.to_string()))]),
         )
         .await;
     let bytes = match outcome {
-        Outcome::Answered(Reading::Ok(encoded)) => encoded.value().as_str().and_then(decode_base64),
-        Outcome::TooDeep => return Err(words::answer_too_deep("fetch_artifact")),
+        Outcome::Answered(Reading::Ok(encoded)) => {
+            encoded.value().as_str().and_then(b64::decode_carried)
+        }
+        Outcome::TooDeep => return Err(words::answer_too_deep(Callback::FetchArtifact)),
         _ => None,
     };
     let Some(bytes) = bytes else {
         crate::log_line!("cyfr-runner: the artifact {digest} was not fetched");
         return Err(words::NOT_FETCHED.to_owned());
     };
-    if crate::engine::digest(&bytes) != digest {
+    if Digest::of(&bytes) != digest {
         return Err(words::NOT_DIGEST.to_owned());
     }
     Ok(bytes)
@@ -849,7 +848,7 @@ async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
     // An output past the room a close carries is measured as its complete
     // is sealed, before anything is posted: the attempt closes failed,
     // saying so, rather than left open unrecorded.
-    let op = if op == "complete" && matches!(answer, Outcome::TooLarge) {
+    let op = if op == Callback::Complete && matches!(answer, Outcome::TooLarge) {
         let end = End::Failed(words::output_too_large());
         let op = end.op();
         answer = record(host, end, &uncertain).await;
@@ -862,11 +861,13 @@ async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
     // failure it recorded instead; a fail with the failure as recorded. A
     // run the runner stopped is answered as one whose effect is not known.
     let recorded = match (op, answer) {
-        ("complete", Outcome::Answered(Reading::Ok(output))) => {
+        (Callback::Complete, Outcome::Answered(Reading::Ok(output))) => {
             Some(Answer::Output(crate::wire::to_bytes(output.value())))
         }
-        ("complete", Outcome::Answered(Reading::Failed(message))) => Some(Answer::Failed(message)),
-        ("fail", Outcome::Answered(Reading::Ok(recorded))) => match recorded.value() {
+        (Callback::Complete, Outcome::Answered(Reading::Failed(message))) => {
+            Some(Answer::Failed(message))
+        }
+        (Callback::Fail, Outcome::Answered(Reading::Ok(recorded))) => match recorded.value() {
             Value::String(message) if stopped => {
                 Some(Answer::Uncertain(Zeroizing::new(message.clone())))
             }
@@ -888,8 +889,9 @@ async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
     }
     if recorded.is_none() {
         crate::log_line!(
-            "cyfr-runner: {}'s {op} was refused or not answered",
-            host.execution_id()
+            "cyfr-runner: {}'s {} was refused or not answered",
+            host.execution_id(),
+            op.name()
         );
     }
     let ended = Ended {
@@ -916,10 +918,10 @@ pub enum End {
 
 impl End {
     /// The host call this end is closed with.
-    pub fn op(&self) -> &'static str {
+    pub fn op(&self) -> Callback {
         match self {
-            End::Completed(_) => "complete",
-            End::Failed(_) | End::Refused(_) | End::Abandoned(_) => "fail",
+            End::Completed(_) => Callback::Complete,
+            End::Failed(_) | End::Refused(_) | End::Abandoned(_) => Callback::Fail,
         }
     }
 
@@ -999,11 +1001,10 @@ pub async fn renew(
     until: u64,
     now: u64,
 ) -> Renewal {
-    let op = Op::named("renew").expect("a callback of the host API");
     let renewal = host::call(
         post,
         caller,
-        op,
+        Callback::Renew,
         &args([(
             "attempts",
             Value::Array(vec![Value::String(attempt.to_owned())]),
@@ -1036,12 +1037,4 @@ pub async fn watch(post: &mut impl Post, caller: &Caller, attempt: &str, mut unt
             Renewal::Lapsed => return,
         }
     }
-}
-
-/// The time, in Unix milliseconds.
-pub fn now_ms() -> u64 {
-    let since = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
 }

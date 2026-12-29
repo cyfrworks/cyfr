@@ -11,14 +11,14 @@
 
 use std::sync::LazyLock;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use cyfr_runner::boundary::{
-    self, COUNT_BYTES, Export, Fault, FaultKind, STRING_BYTES, VAL_BYTES, held, list_u8_threshold,
+    self, COUNT_BYTES, Export, Fault, FaultKind, STRING_BYTES, VAL_BYTES, held,
 };
 use serde_json::Value as Json;
 use wasmtime::component::{Component, Val};
 use wasmtime::{Config, Engine};
+
+use crate::support::list_u8_threshold;
 
 struct Fixtures {
     engine: Engine,
@@ -334,7 +334,7 @@ fn every_function_the_functions_documents_list_is_found_by_its_canonical_name() 
     }
 }
 
-/// The run's host budget, P (C4 of the reagents plan).
+/// The run's host budget.
 const BUDGET: u64 = 24 * 1024 * 1024;
 
 #[test]
@@ -345,7 +345,10 @@ fn a_list_u8_argument_passes_at_its_threshold_and_one_byte_more_is_refused() {
     let doc = |n: u64| {
         call(
             "t13",
-            &format!(r#"{{"v":"{}"}}"#, STANDARD.encode(vec![7u8; n as usize])),
+            &format!(
+                r#"{{"v":"{}"}}"#,
+                prima::b64::encode(&vec![7u8; n as usize])
+            ),
         )
     };
     let vals = boundary::arguments(&bytes, doc(n).as_bytes(), BUDGET)

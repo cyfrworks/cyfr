@@ -56,13 +56,14 @@ pub mod storage;
 
 use std::sync::Arc;
 
+use prima::locus::authority::Limits;
+use prima::locus::host_api::Callback;
 use serde_json::Value;
 use wasmtime::component::ResourceTable;
 use wasmtime::{ResourceLimiter, StoreLimits, StoreLimitsBuilder};
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 use crate::attempt::Host;
-use crate::authority::Limits;
 use crate::budget::{self, Budget, Permit, Room};
 use crate::host::{Outcome, Reading};
 
@@ -235,8 +236,8 @@ pub fn failed(kind: &str, message: impl Into<String>) -> Error {
 }
 
 /// A call whose answer was lost: `op` names what was asked.
-pub fn uncertain(op: &str) -> Error {
-    Error::Uncertain(op.to_owned())
+pub fn uncertain(op: Callback) -> Error {
+    Error::Uncertain(op.name().to_owned())
 }
 
 /// A run's store data.
@@ -388,7 +389,7 @@ impl WasiView for Guest {
 
 /// An outcome the run cannot go on from: CYFR's answer nested too deep,
 /// or a call its attempt's stop kept from being posted.
-pub fn ended(op: &str, outcome: &Outcome) -> wasmtime::Result<()> {
+pub fn ended(op: Callback, outcome: &Outcome) -> wasmtime::Result<()> {
     match outcome {
         Outcome::TooDeep => Err(wasmtime::Error::new(Ended(crate::words::answer_too_deep(
             op,
@@ -406,7 +407,7 @@ pub fn ended(op: &str, outcome: &Outcome) -> wasmtime::Result<()> {
 /// wait (`ask::waited`), nothing of the call done.
 pub async fn guarded(
     host: &Host,
-    op: &'static str,
+    op: Callback,
     call: &serde_json::Map<String, Value>,
     ask_no: u64,
     ticket: &Ticket,

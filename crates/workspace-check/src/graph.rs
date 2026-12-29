@@ -40,6 +40,9 @@ const ALL_OF_CYFRD: &[&str] = &[
     BRIDGE,
 ];
 
+/// What runs a reagent, in a process of its own and in none of a home's.
+pub const RUNNER: &str = "cyfr-runner";
+
 /// The last row, which seeds a home for the proofs. The workspace may be
 /// without it, and without no other.
 const FIXTURE: &str = "cyfr-fixture";
@@ -59,6 +62,7 @@ const TABLE: &[Row] = &[
     row(BRIDGE, BRIDGES, &["prima"]),
     row("cyfrd", "crates/cyfrd", ALL_OF_CYFRD),
     row("teller", "crates/teller", &["prima"]),
+    row(RUNNER, "apps/locus/runner", &["prima"]),
     row("contracts-gen", "contracts/gen", &[]),
     row("workspace-check", "crates/workspace-check", &[]),
     row(FIXTURE, "crates/cyfr-fixture", ALL_OF_CYFRD),
@@ -68,13 +72,41 @@ const TABLE: &[Row] = &[
 /// opens files or sockets, is behind one owner, or is no crate's: a home has no
 /// key to object storage, and reaches it by whoever started it (arca.md §4.10).
 /// `cyfrd` holds the pinned HTTP client, which speaks TLS as the teller does.
+/// The engine a reagent runs in, and the filter it runs under, are the runner's:
+/// no program of a home's can load one.
 const ALONE: &[(&str, &[&str])] = &[
     ("rusqlite", &["arca"]),
     ("libsqlite3-sys", &["arca"]),
     ("object_store", &[]),
     ("rustls", &["teller", "cyfrd"]),
     ("tokio-rustls", &["teller", "cyfrd"]),
+    ("seccompiler", &[RUNNER]),
+    ("wasmtime", &[RUNNER]),
+    ("wasmtime-wasi", &[RUNNER]),
 ];
+
+/// A feature that changes what a crate answers, by whose it is: Cargo gives it
+/// to all that is built together, so its owner is built by itself
+/// (`affected::APART`) and nobody else asks for it. The runner carries a guest's
+/// numbers as they were written.
+const FEATURE_ALONE: (&str, &str, &str) = ("serde_json", "arbitrary_precision", RUNNER);
+
+/// The crates of others that the runner is built of two versions of. Cranelift
+/// is of sha2 0.10 and what that is made of, beside the 0.11 of everybody
+/// else's; gimli, under it, of hashbrown 0.16; and one macro of syn 2, beside
+/// the others' syn 3. Of every other it has one.
+const TWICE: [&str; 7] = [
+    "block-buffer",
+    "cpufeatures",
+    "crypto-common",
+    "digest",
+    "hashbrown",
+    "sha2",
+    "syn",
+];
+
+/// What the runner is shipped for.
+const RUNNER_TARGETS: [&str; 2] = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"];
 
 const HYPER_SERVER_OWNER: &str = "emissary";
 
@@ -243,6 +275,12 @@ fn alone(member: &Member, dependency: &Dependency) -> Option<String> {
     if let Some(why) = ungiven(member, dependency) {
         return Some(why);
     }
+    let (of, feature, owner) = FEATURE_ALONE;
+    if package == of && member.name != owner && has_feature(member, dependency, feature) {
+        return Some(format!(
+            "may not have {of}'s `{feature}`: {owner} alone may, which is built by itself"
+        ));
+    }
     let (package, owners) = ALONE
         .iter()
         .find(|(package, _)| dependency.package == *package)?;
@@ -370,6 +408,64 @@ fn collect_server_owners<'a>(
         }
     }
     Ok(())
+}
+
+/// Whether `member` has `dependency` with `feature`: by the dependency itself,
+/// or by a feature of its own.
+fn has_feature(member: &Member, dependency: &Dependency, feature: &str) -> bool {
+    dependency.features.contains(feature)
+        || member.features().any(|(_, enables)| {
+            enables
+                .iter()
+                .any(|it| forwarded(dependency, it) == Some(feature))
+        })
+}
+
+/// What the runner is built of at two versions and may have at one, and what
+/// `TWICE` lists that it has at one.
+pub fn runner_versions(workspace: &Workspace) -> Result<Vec<String>, String> {
+    let mut held: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for target in RUNNER_TARGETS {
+        let tree = cargo(
+            &workspace.root,
+            &[
+                "tree",
+                "--locked",
+                "--package",
+                RUNNER,
+                "--edges",
+                "normal,build",
+                "--target",
+                target,
+                "--prefix",
+                "none",
+                "--color",
+                "never",
+            ],
+        )?;
+        for line in tree.lines().filter(|line| !line.is_empty()) {
+            let mut words = line.split(' ');
+            let (Some(name), Some(version)) = (words.next(), words.next()) else {
+                return Err(format!("cargo tree did not give a version for {line}"));
+            };
+            let versions = held.entry(name.to_owned()).or_default();
+            versions.insert(version.to_owned());
+        }
+    }
+    let twice = held.iter().filter(|(_, versions)| versions.len() > 1);
+    let twice: BTreeSet<&str> = twice.map(|(name, _)| &**name).collect();
+    let may = BTreeSet::from(TWICE);
+    let more = twice.difference(&may).map(|name| {
+        let versions: Vec<&str> = held[*name].iter().map(|it| &**it).collect();
+        format!(
+            "{RUNNER} is built of {name} {}, and may be of one version",
+            versions.join(" and ")
+        )
+    });
+    let less = may
+        .difference(&twice)
+        .map(|name| format!("{RUNNER} is built of one {name}, and `TWICE` lists two"));
+    Ok(more.chain(less).collect())
 }
 
 /// The dependency feature a member forwards, by its name in that manifest.
@@ -578,11 +674,84 @@ mod tests {
             has("arca", "object_store = '0.12'"),
             ["arca may not depend on object_store: no crate may"]
         );
+        assert!(has(RUNNER, "wasmtime = '51'").is_empty());
+        for (name, package) in [("cyfrd", "wasmtime"), ("opus", "wasmtime-wasi")] {
+            assert_eq!(
+                has(name, &format!("{package} = '51'")),
+                [format!(
+                    "{name} may not depend on {package}: {RUNNER} alone may"
+                )]
+            );
+        }
         assert!(has("teller", "rustls.workspace = true").is_empty());
         assert!(has("cyfrd", "rustls.workspace = true").is_empty());
         assert_eq!(
             has("emissary", "rustls.workspace = true"),
             ["emissary may not depend on rustls: teller and cyfrd alone may"]
+        );
+    }
+
+    #[test]
+    fn a_feature_that_changes_what_a_crate_answers_has_one_owner() {
+        let has = |name: &str, line: &str| with("feature", &[(name, line)]);
+        let itself = "[build-dependencies]\nserde_json = { version = '1', features = ['arbitrary_precision'] }";
+        let forwards = "[build-dependencies]\njson = { package = 'serde_json', version = '1' }\n\
+                        [features]\nexact = ['json/arbitrary_precision']";
+        let why = |name: &str| {
+            [format!(
+                "{name} may not have serde_json's `arbitrary_precision`: {RUNNER} alone may, \
+                 which is built by itself"
+            )]
+        };
+        for line in [itself, forwards] {
+            assert!(has(RUNNER, line).is_empty(), "{line}");
+            for name in ["cyfrd", "teller", "opus"] {
+                assert_eq!(has(name, line), why(name), "{line}");
+            }
+        }
+        let plain =
+            "[build-dependencies]\nserde_json = { version = '1', features = ['raw_value'] }";
+        assert!(has("opus", plain).is_empty());
+    }
+
+    #[test]
+    fn the_runner_is_built_of_one_version_of_each_crate_but_those_it_is_known_to_have_two_of() {
+        let scratch = Scratch::new("versions");
+        let package = |folder: &str, name: &str, version: u8, rest: &str| {
+            scratch.write(
+                &format!("{folder}/Cargo.toml"),
+                &format!("[package]\nname = '{name}'\nversion = '{version}.0.0'\nedition = '2024'\n{rest}"),
+            );
+            scratch.write(&format!("{folder}/src/lib.rs"), "");
+        };
+        let twice = |names: &[&str]| {
+            let mut manifest = "[dependencies]\n".to_owned();
+            for name in names {
+                for version in [1, 2] {
+                    let folder = format!("others/{name}-{version}");
+                    package(&folder, name, version, "");
+                    manifest += &format!(
+                        "{name}-{version} = {{ package = '{name}', path = '../{folder}' }}\n"
+                    );
+                }
+            }
+            package("runner", RUNNER, 1, &manifest);
+            scratch.write(
+                "Cargo.toml",
+                "[workspace]\nresolver = '3'\nmembers = ['runner']\nexclude = ['others']\n",
+            );
+            cargo(&scratch.0, &["generate-lockfile", "--offline"]).unwrap();
+            runner_versions(&Workspace::read(&scratch.0).unwrap()).unwrap()
+        };
+        assert_eq!(twice(&TWICE), [] as [String; 0]);
+        let more: Vec<&str> = TWICE.into_iter().chain(["rustix"]).collect();
+        assert_eq!(
+            twice(&more),
+            ["cyfr-runner is built of rustix v1.0.0 and v2.0.0, and may be of one version"]
+        );
+        assert_eq!(
+            twice(&TWICE[1..]),
+            ["cyfr-runner is built of one block-buffer, and `TWICE` lists two"]
         );
     }
 

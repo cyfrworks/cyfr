@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use crate::graph;
 use crate::manifest::Workspace;
 
 /// What every crate is built from or tested against: another toolchain or
@@ -21,6 +22,11 @@ const OF_EVERY_CRATE: [&str; 7] = [
     "contracts/vectors/",
     "wit/",
 ];
+
+/// What is built by itself, and so is in no list of crates that Cargo is to build
+/// together: the runner has a feature that nobody else may (`graph`), and the
+/// suite of its name checks it, by scripts/runner.sh.
+pub const APART: [&str; 1] = [graph::RUNNER];
 
 /// Files outside of a crate, and the crates that read them. The rules of
 /// authority are compiled into Sanctum, which decides by them, and the
@@ -101,6 +107,8 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
         true,
         &[
             ".github/actions/locus-bins/",
+            "Cargo.lock",
+            "Cargo.toml",
             "apps/locus/",
             "rust-toolchain.toml",
             "scripts/check-test-wasm.sh",
@@ -243,6 +251,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "Dockerfile.dockerignore",
             "apps/codex/go.mod",
             "apps/codex/go.sum",
+            "apps/locus/runner/Cargo.toml",
             "web/prism/package-lock.json",
             "contracts/vectors/transport_security.json",
             "crates/cyfrd/",
@@ -489,10 +498,14 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             ".trivyignore.yaml",
             "trivy-secret.yaml",
             ".dockerignore",
+            "Cargo.lock",
+            "Cargo.toml",
             "Dockerfile.locus",
             "rust-toolchain.toml",
             "apps/codex/internal/apparmor/",
             "apps/locus/",
+            // The codecs its runner is built of.
+            "crates/prima/src/locus/",
             "docker-compose.yml",
             "scripts/ci/apparmor-profile.sh",
             "contracts/vectors/authority_wire.json",
@@ -695,7 +708,11 @@ pub fn by(workspace: &Workspace, paths: &[String], contract: bool) -> Affected {
         let readers = SUITES.iter().filter(|(_, reads_wires, _)| *reads_wires);
         affected.suites.extend(readers.map(|(name, ..)| *name));
     }
+    changed.retain(|name| !APART.contains(&&**name));
     for member in &workspace.members {
+        if APART.contains(&&*member.name) {
+            continue;
+        }
         let on = |name: &String| {
             member
                 .dependencies
@@ -752,7 +769,8 @@ mod tests {
     /// The changed crates, those to check and the suites.
     fn with(paths: &[&str], contract: bool) -> [String; 3] {
         let scratch = Scratch::new("affected");
-        let crates: [(&str, &str, &[&str]); 7] = [
+        let crates: [(&str, &str, &[&str]); 8] = [
+            ("cyfr-runner", "apps/locus/runner", &["prima"]),
             ("prima", "crates/prima", &[]),
             ("sanctum", "crates/sanctum", &["prima"]),
             ("aqua-core", "crates/aqua-core", &["prima"]),
@@ -773,7 +791,8 @@ mod tests {
         for (name, folder, on) in crates {
             let mut manifest = format!("[package]\nname = '{name}'\n[dependencies]\n");
             for on in on {
-                manifest += &format!("{on} = {{ path = '../{on}' }}\n");
+                let up = "../".repeat(folder.split('/').count());
+                manifest += &format!("{on} = {{ path = '{up}crates/{on}' }}\n");
             }
             scratch.write(&format!("{folder}/Cargo.toml"), &manifest);
         }
@@ -811,6 +830,31 @@ mod tests {
             ("README.md", ""),
         ] {
             assert_eq!(of(&[path])[1], packages, "{path}");
+        }
+    }
+
+    /// The runner is built by itself: its suite is told of a change of it, or of
+    /// what it is built of, and no list of crates is.
+    #[test]
+    fn the_runner_is_checked_by_its_suite_and_named_among_no_crates() {
+        let its_own = of(&["apps/locus/runner/src/main.rs"]);
+        assert_eq!(its_own[..2], ["", ""]);
+        for path in [
+            "apps/locus/runner/src/main.rs",
+            "crates/prima/src/seal.rs",
+            "crates/prima/src/locus/worker.rs",
+            "Cargo.toml",
+            "Cargo.lock",
+            "rust-toolchain.toml",
+            "wit/host.wit",
+        ] {
+            let [changed, packages, suites] = of(&[path]);
+            assert!(suites.split(' ').any(|it| it == "runner"), "{path}");
+            assert!(!format!("{changed} {packages}").contains("cyfr-runner"));
+        }
+        // Its image too, whose build has the lockfile and the codecs.
+        for path in ["Cargo.lock", "crates/prima/src/locus/worker.rs"] {
+            assert!(of(&[path])[2].contains("locus"), "{path}");
         }
     }
 
@@ -1146,8 +1190,8 @@ mod tests {
             ("apps/prism/Cargo.lock", "prism-native"),
             ("apps/prisma/src/lib.rs", ""),
             // What the client's workspace is held to the home's in.
-            ("Cargo.toml", "prism-native"),
-            ("Cargo.lock", "hosting stack"),
+            ("Cargo.toml", "locus prism-native runner"),
+            ("Cargo.lock", "hosting locus runner stack"),
             ("deny.toml", "prism-native"),
             ("rust-toolchain.toml", "locus prism-native runner seed"),
             ("scripts/prepare-home.sh", "stack tooling"),
@@ -1310,7 +1354,7 @@ mod tests {
     #[test]
     fn what_makes_a_scan_block_and_what_starts_it_are_the_same() {
         for (path, images) in [
-            ("Cargo.lock", &["hosting", "stack"][..]),
+            ("Cargo.lock", &["hosting", "locus", "stack"][..]),
             ("apps/codex/go.mod", &["hosting", "stack"]),
             ("web/prism/package-lock.json", &["hosting", "stack"]),
             (
@@ -1319,7 +1363,6 @@ mod tests {
             ),
             ("enterprise/go.mod", &["hosting"]),
             ("scripts/release/enterprise.Dockerfile", &["hosting"]),
-            ("apps/locus/runner/Cargo.lock", &["locus"]),
             ("rust-toolchain.toml", &["locus"]),
             // The native client is in none.
             ("apps/prism/Cargo.lock", &[]),

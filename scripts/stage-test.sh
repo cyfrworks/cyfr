@@ -50,6 +50,12 @@ begin 'the native client is checked for what is its own and for what it reads, a
 [ "$(planned contracts/catalog/vault.yaml)" = "format $every clippy tests prism $native account harness" ] || fail "the catalog: $(cat "$S/out")"
 [ "$(planned web/prism/app/src/thread.ts)" = "$every prism" ] || fail "Prism in a browser: $(cat "$S/out")"
 
+begin 'the runner is checked by rows of its own, for what is its own and for what it is built from'
+runner='runner-lint runner-tests'
+[ "$(planned apps/locus/runner/src/host.rs)" = "$every $runner" ] || fail "its source: $(cat "$S/out")"
+[ "$(planned crates/prima/src/seal.rs)" = "format $every clippy tests $runner prism $native account harness" ] || fail "Prima: $(cat "$S/out")"
+[ "$(planned apps/locus/keeper/internal/runtime/environment_test.go)" = "$every" ] || fail "the keeper: $(cat "$S/out")"
+
 begin 'a part of its own is tested by its own row, and what a merge or a home is run with by the scripts tests'
 [ "$(planned scripts/measure/hosting/hostd/main.go)" = "$every hostd scripts-test" ] || fail "hostd: $(cat "$S/out")"
 [ "$(planned tests/lib/home.mjs)" = "$every harness" ] || fail "the harness: $(cat "$S/out")"

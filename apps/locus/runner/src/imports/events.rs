@@ -25,6 +25,9 @@
 
 use std::sync::{Arc, Mutex};
 
+use prima::locus::envelope::MAX_BODY_BYTES;
+use prima::locus::host_api::Callback;
+use prima::seal::sealed_len;
 use serde_json::Value;
 use wasmtime::component::{Accessor, HasSelf};
 use zeroize::Zeroizing;
@@ -50,7 +53,7 @@ impl<U: Send + 'static> events::HostWithStore<U> for HasSelf<Guest> {
         };
         Ok(answered
             .await
-            .unwrap_or_else(|_| Err(super::uncertain("push_deltas"))))
+            .unwrap_or_else(|_| Err(super::uncertain(Callback::PushDeltas))))
     }
 }
 
@@ -71,7 +74,7 @@ fn queued(
         ));
     }
     let text = crate::wire::json_len(event.as_str()) + DELTA_OVERHEAD;
-    if crate::host::sealed_text_len(text + 32) > crate::host::MAX_BODY_BYTES {
+    if sealed_len(text + 32) > MAX_BODY_BYTES {
         return Err(refused(
             words::TOO_LARGE_KIND,
             words::EVENT_TOO_LARGE.to_owned(),
@@ -166,7 +169,7 @@ async fn drain(host: Arc<Host>, mut events: tokio::sync::mpsc::UnboundedReceiver
             if queued.reply.is_closed() {
                 continue;
             }
-            if crate::host::sealed_text_len(text + queued.text + 1) > crate::host::MAX_BODY_BYTES {
+            if sealed_len(text + queued.text + 1) > MAX_BODY_BYTES {
                 next = Some(queued);
                 break;
             }
@@ -200,7 +203,7 @@ async fn post(host: &Host, batch: Vec<Queued>) {
     let tickets: Vec<Ticket> = batch.iter().map(|queued| queued.ticket.clone()).collect();
     let (outcome, _opening) = host
         .post_batch(
-            "push_deltas",
+            Callback::PushDeltas,
             args([("deltas", Value::Array(deltas))]),
             tickets,
         )
@@ -221,7 +224,7 @@ async fn post(host: &Host, batch: Vec<Queued>) {
         let answer = match (&outcome, &replies) {
             (_, Some(replies)) => reply(&replies[at]),
             (Outcome::Uncertain | Outcome::TooDeep | Outcome::Lost, None) => {
-                Err(super::uncertain("push_deltas"))
+                Err(super::uncertain(Callback::PushDeltas))
             }
             _ => Err(super::failed(words::DISPATCH_KIND, words::EMIT_FAILED)),
         };

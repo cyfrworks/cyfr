@@ -30,6 +30,9 @@
 #            STAGE_TOOLS      the folder contracts-gen and workspace-check
 #                             are built in
 #
+# The runner is built apart from the other crates (scripts/runner.sh), into
+# _build/runner, so its rows are its own and no crate's name them.
+#
 # The native client's rows compile its host alone: its shell links a WebView
 # library that a machine these run on need not have, and the job prism-native
 # of fast-product.yml compiles both.
@@ -37,6 +40,8 @@ save	format	-	120	crates	cargo fmt --all -- --check
 save	contracts	-	60	always	"$STAGE_TOOLS/contracts-gen" check
 save	clippy	cargo	900	crates	cargo clippy --locked $STAGE_CHANGED --all-targets -- -D warnings
 save	tests	cargo	900	crates	cargo test --locked $STAGE_CHANGED
+save	runner-lint	runner	900	apps/locus/runner/*	scripts/runner.sh lint
+save	runner-tests	runner	900	apps/locus/runner/*	scripts/runner.sh test
 save	prism	node	600	prism-kernel,prism-app	scripts/prism.sh
 save	native-format	-	120	apps/prism/*	cargo fmt --manifest-path apps/prism/Cargo.toml --all -- --check
 save	native-clippy	native	900	apps/prism/*	cargo clippy --manifest-path apps/prism/Cargo.toml --locked -p prism-host --all-targets -- -D warnings
@@ -52,6 +57,8 @@ handoff	vocabulary	-	300	always	scripts/ci/vocabulary.sh
 handoff	seed-guard	-	120	seed/*	scripts/ci/seed-guard.sh "$STAGE_BASE"
 handoff	clippy	cargo	1200	crates	cargo clippy --locked $STAGE_PACKAGES --all-targets -- -D warnings
 handoff	tests	cargo	1200	crates	cargo test --locked $STAGE_PACKAGES
+handoff	runner-lint	runner	1200	apps/locus/runner/*,crates/prima/src/*,Cargo.lock	scripts/runner.sh lint
+handoff	runner-tests	runner	1200	apps/locus/runner/*,crates/prima/src/*,Cargo.lock	scripts/runner.sh test
 handoff	prism	node	600	prism-kernel,prism-app	scripts/prism.sh
 handoff	native-format	-	120	prism-native	cargo fmt --manifest-path apps/prism/Cargo.toml --all -- --check
 handoff	native-clippy	native	1200	prism-native	cargo clippy --manifest-path apps/prism/Cargo.toml --locked -p prism-host --all-targets -- -D warnings

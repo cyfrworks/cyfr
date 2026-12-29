@@ -314,10 +314,18 @@ fn the_workspace_is_held_to_the_homes() {
 /// name, each for the one license it has.
 #[test]
 fn six_crates_of_tauris_are_excepted_and_no_license_is() {
-    let (mut ours, home) = (workspace("deny.toml"), workspace("../../deny.toml"));
-    let licenses = ours["licenses"].as_table_mut().unwrap();
-    let exceptions = licenses.remove("exceptions").unwrap();
-    assert_eq!(ours, home, "but for its exceptions it is the home's");
+    let (mut ours, mut home) = (workspace("deny.toml"), workspace("../../deny.toml"));
+    let excepted = |of: &mut toml::Table| {
+        let licenses = of["licenses"].as_table_mut().unwrap();
+        licenses.remove("exceptions").unwrap()
+    };
+    let exceptions = excepted(&mut ours);
+    // The home's are of what its runner is built of, and admit nothing here.
+    excepted(&mut home);
+    assert_eq!(
+        ours, home,
+        "but for the exceptions of each it is the home's"
+    );
     let read: Vec<(&str, Vec<&str>)> = exceptions
         .as_array()
         .unwrap()

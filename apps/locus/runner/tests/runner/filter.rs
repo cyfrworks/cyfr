@@ -12,6 +12,8 @@
 //! `engine.rs`) run the real runner, which installs the filter in `main`:
 //! every one of them runs under it.
 
+// A test makes the system calls the filter is held to by hand.
+#![expect(unsafe_code, reason = "a system call as the filter meets it")]
 // A test prints its own diagnostics to the test harness's standard error
 // (`clippy.toml` refuses `eprintln!` in the runner).
 #![allow(clippy::disallowed_macros)]
@@ -26,19 +28,33 @@ const SIGSYS: i32 = 31;
 /// Runs `case` in a child of this binary, under the filter, its standard
 /// error as `stderr` gives it.
 fn child(case: &str, stderr: Stdio) -> ExitStatus {
-    Command::new(std::env::current_exe().expect("this test binary"))
+    command(case)
+        .stderr(stderr)
+        .status()
+        .expect("the child runs")
+}
+
+/// How `case` ends and what it says on its standard error.
+fn said(case: &str) -> std::process::Output {
+    command(case)
+        .stderr(Stdio::piped())
+        .output()
+        .expect("the child runs")
+}
+
+fn command(case: &str) -> Command {
+    let mut command = Command::new(std::env::current_exe().expect("this test binary"));
+    command
         .args([
             "--exact",
-            "a_childs_case",
+            "filter::a_childs_case",
             "--nocapture",
             "--test-threads=1",
         ])
         .env(CASE, case)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(stderr)
-        .status()
-        .expect("the child runs")
+        .stdout(Stdio::null());
+    command
 }
 
 fn signal(status: ExitStatus) -> Option<i32> {
@@ -167,6 +183,14 @@ fn a_childs_case() {
                 )
             };
             true
+        }
+        // A panic, on a thread of its own and where it would be caught: the
+        // process ends before anything unwinds to it.
+        "panic" => {
+            cyfr_runner::end_on_panic();
+            let caught =
+                std::thread::spawn(|| std::panic::catch_unwind(|| panic!("GUESTS-WORDS")).is_err());
+            caught.join().is_ok_and(|caught| caught)
         }
         // The abort path: SIGABRT, not SIGSYS.
         "abort" => std::process::abort(),
@@ -301,19 +325,17 @@ fn an_abort_under_the_filter_is_an_abort() {
 }
 
 #[test]
+fn a_panic_ends_the_process_before_it_unwinds_and_says_where_alone() {
+    let output = said("panic");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(signal(output.status), Some(libc::SIGABRT), "{said}");
+    assert!(said.contains("cyfr-runner: panicked at "), "{said}");
+    assert!(!said.contains("GUESTS-WORDS"), "{said}");
+}
+
+#[test]
 fn glibcs_own_abort_under_the_filter_is_an_abort_with_its_message() {
-    let output = Command::new(std::env::current_exe().expect("this test binary"))
-        .args([
-            "--exact",
-            "a_childs_case",
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .env(CASE, "glibc-fatal")
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .output()
-        .expect("the child runs");
+    let output = said("glibc-fatal");
     let said = String::from_utf8_lossy(&output.stderr);
     assert_eq!(
         signal(output.status),

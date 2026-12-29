@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! A run's posts on the real binary (C4 of `docs/plans/reagents.md`, and
-//! P2 (b), P2 (c)'s import half and P11's permit half of the design): the
+//! A run's posts on the real binary, held to its host budget: the
 //! test reagent (`tests/wasm/probe`) makes its imports' calls together, and
 //! the scripted service answers them as each test says.
 
-mod support;
-
 use std::time::Duration;
 
+use prima::b64;
+use prima::locus::host_api::Callback;
 use serde_json::{Value, json};
 
+use crate::support::{
+    self, Job, PROBE, Reply, Service, Upstream, call, list_u8_threshold, pin, standard,
+};
 use cyfr_runner::boundary::VAL_BYTES;
 use cyfr_runner::budget;
-use cyfr_runner::wire::decode_base64;
 use cyfr_runner::words;
-use support::{Job, PROBE, Reply, Service, Upstream, call, pin, standard};
 
 const SOON: Duration = Duration::from_secs(60);
 
@@ -333,7 +333,7 @@ fn a_guest_at_its_memory_ceiling_is_handed_two_reads_answered_at_their_ceiling_t
         Box::new(move |call, job| match call.op.as_str() {
             "storage" => Reply::Later(
                 Duration::from_millis(300),
-                json!({"content": cyfr_runner::wire::encode_base64(&vec![7; content])}),
+                json!({"content": b64::encode(&vec![7; content])}),
             ),
             _ => standard(call, job),
         }),
@@ -413,7 +413,7 @@ fn two_answers_arriving_together_each_reach_their_own_call() {
         Box::new(|call, job| match call.op.as_str() {
             "storage" => {
                 let path = call.args["path"].as_str().expect("a path").to_owned();
-                let content = cyfr_runner::wire::encode_base64(path.repeat(1024).as_bytes());
+                let content = b64::encode(path.repeat(1024).as_bytes());
                 Reply::Later(
                     Duration::from_millis(200),
                     json!({"path": path, "content": content, "size": 1024}),
@@ -425,9 +425,8 @@ fn two_answers_arriving_together_each_reach_their_own_call() {
     let output = completed(&service, &job);
     let results = output["results"].as_array().expect("the results");
     for (result, path) in results.iter().zip(["a", "b"]) {
-        let bytes =
-            cyfr_runner::wire::decode_base64(result["ok"]["bytes"].as_str().expect("its bytes"))
-                .expect("base64");
+        let bytes = b64::decode_carried(result["ok"]["bytes"].as_str().expect("its bytes"))
+            .expect("base64");
         assert_eq!(bytes, path.repeat(1024).into_bytes(), "{output}");
     }
 }
@@ -532,13 +531,13 @@ fn a_dropped_body_drains_holding_its_fetch_permit_until_its_end() {
 
 #[test]
 fn headers_at_the_relays_bounds_pass_and_one_more_is_refused_before_the_pin() {
-    // P2 (b): 128 headers of the longest name and value, and the longest
+    // 128 headers of the longest name and value, and the longest
     // URL, reach CYFR's pin; one more header, a name or a value one byte
     // longer, or a URL one byte longer, is refused before anything is
     // posted.
     let name = |at: usize| format!("x-{at:0>254}");
-    let value = "v".repeat(cyfr_runner::relay::MAX_HEADER_VALUE_BYTES);
-    let path = "p".repeat(cyfr_runner::relay::MAX_URL_BYTES - "https://h.example.test/".len());
+    let value = "v".repeat(prima::locus::host_api::MAX_HEADER_VALUE_BYTES);
+    let path = "p".repeat(prima::locus::host_api::MAX_URL_BYTES - "https://h.example.test/".len());
     let headers =
         |count: usize| -> Vec<Value> { (0..count).map(|at| json!([name(at), value])).collect() };
     let fetch = |url: String, headers: Vec<Value>| {
@@ -551,8 +550,11 @@ fn headers_at_the_relays_bounds_pass_and_one_more_is_refused_before_the_pin() {
     let mut long_value = headers(1);
     long_value[0][1] = json!(format!("{value}v"));
     let ops = vec![
-        fetch(url.clone(), headers(cyfr_runner::relay::MAX_HEADERS)),
-        fetch(url.clone(), headers(cyfr_runner::relay::MAX_HEADERS + 1)),
+        fetch(url.clone(), headers(prima::locus::host_api::MAX_HEADERS)),
+        fetch(
+            url.clone(),
+            headers(prima::locus::host_api::MAX_HEADERS + 1),
+        ),
         fetch(url.clone(), long_name),
         fetch(url.clone(), long_value),
         fetch(format!("{url}p"), Vec::new()),
@@ -582,7 +584,7 @@ fn headers_at_the_relays_bounds_pass_and_one_more_is_refused_before_the_pin() {
 
 #[test]
 fn a_write_on_each_side_of_one_calls_room_is_sent_or_refused_at_the_import() {
-    // P2 (c)'s import half: the largest contents whose storage call seals
+    // An import's half: the largest contents whose storage call seals
     // within a host call's bound is sent, one byte more is refused before
     // anything is posted, whatever the node's max_request_size says.
     let path = "notes/a.bin";
@@ -626,12 +628,12 @@ fn largest_write(path: &str) -> u64 {
             ("path", Value::String(path.to_owned())),
             ("content", Value::String("A".repeat(length.div_ceil(3) * 4))),
         ]);
-        cyfr_runner::host::sealed_len("storage", &call)
+        cyfr_runner::host::sealed_len(Callback::Storage, &call)
     };
-    let (mut low, mut high) = (0, cyfr_runner::host::MAX_BODY_BYTES);
+    let (mut low, mut high) = (0, prima::locus::envelope::MAX_BODY_BYTES);
     while low < high {
         let middle = (low + high).div_ceil(2);
-        if sealed(middle) <= cyfr_runner::host::MAX_BODY_BYTES {
+        if sealed(middle) <= prima::locus::envelope::MAX_BODY_BYTES {
             low = middle;
         } else {
             high = middle - 1;
@@ -642,7 +644,7 @@ fn largest_write(path: &str) -> u64 {
 
 #[test]
 fn an_attached_body_on_each_side_of_one_calls_room_is_sent_or_refused_at_the_import() {
-    // P2 (c)'s attached half: CYFR makes a request that names a connection
+    // An attached request's half: CYFR makes a request that names a connection
     // as one host call, so the largest body whose call seals within a host
     // call's bound is sent, and one byte more is refused before anything
     // is sent, whatever the node's max_request_size says.
@@ -676,14 +678,13 @@ fn an_attached_body_on_each_side_of_one_calls_room_is_sent_or_refused_at_the_imp
     );
     let sent = service.frames_of("fetch");
     assert_eq!(sent.len(), 1, "{output}");
-    let body = decode_base64(sent[0]["body"].as_str().expect("a body")).expect("base64");
+    let body = b64::decode_carried(sent[0]["body"].as_str().expect("a body")).expect("base64");
     assert_eq!(body.len() as u64, fits);
     assert!((570 * 1024..=576 * 1024).contains(&fits), "{fits}");
 }
 
 /// The largest body a request naming `connection` carries in the one host
-/// call CYFR makes it with, from that call's own encoding
-/// (`Prima.AttachedRequest.to_args/1`).
+/// call CYFR makes it with, from that call's own encoding.
 fn largest_attached_body(url: &str, connection: &str) -> u64 {
     let sealed = |length: usize| {
         // The run's first request, under the number 1.
@@ -698,12 +699,12 @@ fn largest_attached_body(url: &str, connection: &str) -> u64 {
             ("body", Value::String("A".repeat(length.div_ceil(3) * 4))),
             ("body_encoding", Value::String("base64".to_owned())),
         ]);
-        cyfr_runner::host::sealed_len("attached_fetch", &call)
+        cyfr_runner::host::sealed_len(Callback::AttachedFetch, &call)
     };
-    let (mut low, mut high) = (0, cyfr_runner::host::MAX_BODY_BYTES);
+    let (mut low, mut high) = (0, prima::locus::envelope::MAX_BODY_BYTES);
     while low < high {
         let middle = (low + high).div_ceil(2);
-        if sealed(middle) <= cyfr_runner::host::MAX_BODY_BYTES {
+        if sealed(middle) <= prima::locus::envelope::MAX_BODY_BYTES {
             low = middle;
         } else {
             high = middle - 1;
@@ -732,12 +733,12 @@ fn failure(service: &Service, job: &Job) -> String {
 
 #[test]
 fn a_list_u8_argument_passes_at_the_budgets_threshold_and_one_byte_more_is_refused() {
-    // C4 inward: the call's text, its values built and Wasmtime's copy of
+    // Inward: the call's text, its values built and Wasmtime's copy of
     // them, and the decode of its base64, within the run's host budget.
     let function = "test:probe/api@0.1.0#take-bytes";
     let overhead = call(function, json!({"data": ""})).len() as u64;
-    let n = cyfr_runner::boundary::list_u8_threshold(budget::HOST_BUDGET_BYTES, overhead);
-    let data = |n: u64| cyfr_runner::wire::encode_base64(&vec![7u8; n as usize]);
+    let n = list_u8_threshold(budget::HOST_BUDGET_BYTES, overhead);
+    let data = |n: u64| b64::encode(&vec![7u8; n as usize]);
     // Built, the arguments hold 48 bytes for the list and for each byte,
     // and the call holds them while it lasts: what its posts may reserve
     // beside them is what is left.
@@ -762,7 +763,7 @@ fn a_list_u8_argument_passes_at_the_budgets_threshold_and_one_byte_more_is_refus
 
 #[test]
 fn a_list_u8_result_passes_at_the_fuels_threshold_and_one_byte_more_is_refused() {
-    // C4 outward: the result's lift is held to the store's hostcall fuel,
+    // Outward: the result's lift is held to the store's hostcall fuel,
     // a value's 48 bytes for each element.
     let n = budget::FUEL_BYTES / VAL_BYTES;
     assert_eq!(n / 1000, 132);
@@ -772,8 +773,7 @@ fn a_list_u8_result_passes_at_the_fuels_threshold_and_one_byte_more_is_refused()
         service.assign(&job, Box::new(standard));
         if passes {
             let output = completed(&service, &job);
-            let bytes = cyfr_runner::wire::decode_base64(output.as_str().expect("base64"))
-                .expect("its bytes");
+            let bytes = b64::decode_carried(output.as_str().expect("base64")).expect("its bytes");
             assert_eq!(bytes.len() as u64, n);
         } else {
             let sentence = failure(&service, &job);

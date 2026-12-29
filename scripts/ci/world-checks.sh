@@ -8,8 +8,7 @@
 # feeds that change on their own, so they can fail a pull request for
 # nothing it did. On a pull request that changes no dependency file (the
 # locks, the Dockerfiles and compose files, and what else an image holds:
-# the workspace's, the native client's, the runner's and each seed reagent's
-# Cargo.lock, the keeper's, the hosting daemon's and the link service's Go
+# the workspace's, the native client's and each seed reagent's Cargo.lock, the keeper's, the hosting daemon's and the link service's Go
 # modules, and the Rust toolchain's pin) this
 # writes informational=true to GITHUB_OUTPUT, which those steps feed to
 # continue-on-error. Everywhere else it writes nothing and they block: a
@@ -31,7 +30,7 @@ set -euo pipefail
 if git diff --quiet HEAD^1 HEAD -- ':(glob)**/package-lock.json' \
   ':(glob)**/Dockerfile*' ':(glob)**/docker-compose*' apps/locus/keeper/go.mod apps/locus/keeper/go.sum \
   rust-toolchain.toml \
-  Cargo.lock apps/prism/Cargo.lock apps/locus/runner/Cargo.lock ':(glob)seed/entries/**/Cargo.lock' \
+  Cargo.lock apps/prism/Cargo.lock ':(glob)seed/entries/**/Cargo.lock' \
   apps/codex/go.mod enterprise/go.mod enterprise/go.sum \
   scripts/release/enterprise.Dockerfile; then
   echo informational=true >>"$GITHUB_OUTPUT"

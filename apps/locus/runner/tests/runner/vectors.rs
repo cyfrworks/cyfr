@@ -26,16 +26,25 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
+use prima::b64;
+use prima::digest::Digest;
+use prima::json::MAX_INTEGER_CHARS;
+use prima::locus::envelope::{self, Retry};
+use prima::locus::host_api::{self, CallFields, Callback, Half};
+use prima::locus::worker::{
+    ASSIGNMENT_VERSION, Assignment, Attempt, AttemptKeys, MAX_LIBRARIES, MAX_NEEDS, Token,
+    TokenRefusal, open_attempt_keys,
+};
+use prima::mac::{Key, key_from_lower_hex, key_to_hex};
+use prima::seal::Unsealable;
 use serde_json::{Map, Value};
-use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
-use cyfr_runner::assignment::{self, Assignment};
-use cyfr_runner::auth::{self, Attempt, AttemptKeys, CallFields, Direction};
 use cyfr_runner::control::{self, Environment, EnvironmentRefusal, Message, Relay};
-use cyfr_runner::host::{self, Caller, Op, Outcome, Place, Post, Reached, Reading, Retry};
+use cyfr_runner::host::{self, Caller, Keyed, Outcome, Place, Post, Reached, Reading};
 use cyfr_runner::imports::http::{Origin, Url};
 use cyfr_runner::recipient::{Recipient, Unopened};
 use cyfr_runner::relay::{self, Channel, Incoming, Outgoing};
@@ -72,8 +81,28 @@ fn n(value: &Value) -> u64 {
         .unwrap_or_else(|| panic!("not a count: {value}"))
 }
 
-fn key(hex: &Value) -> cyfr_runner::auth::Key {
-    wire::hex_key(s(hex)).expect("a 64-digit key")
+fn key(hex: &Value) -> Key {
+    key_from_lower_hex(s(hex)).expect("a 64-digit key")
+}
+
+/// The callbacks a runner makes itself, in the host API's order.
+fn runners() -> impl Iterator<Item = Callback> {
+    Callback::ALL.into_iter().filter(|op| host::is_runners(*op))
+}
+
+/// The callback of `name`, or none for a call no runner makes.
+fn named(name: &str) -> Option<Callback> {
+    runners().find(|op| op.name() == name)
+}
+
+/// The assignment `token` carries, its MAC unchecked.
+fn assignment(token: &str) -> Result<Assignment, TokenRefusal> {
+    Assignment::read(&Token::from_wire(token.to_owned()))
+}
+
+/// A document Prima read, as this file's reader holds one.
+fn as_json(value: &prima::json::Value) -> Value {
+    serde_json::from_str(&prima::json::write(value)).expect("JSON")
 }
 
 /// The bytes of a vector's hex text.
@@ -116,7 +145,7 @@ fn message_json(message: &Message) -> Value {
         Message::Assign {
             assignment,
             input,
-            keys,
+            keyed,
         } => {
             put("type", "assign".into());
             put("assignment", assignment.as_str().into());
@@ -126,7 +155,7 @@ fn message_json(message: &Message) -> Value {
                     .expect("text input")
                     .into(),
             );
-            let a = &keys.attempt;
+            let a = &keyed.attempt;
             let attempt = serde_json::json!({
                 "athanor_id": a.athanor_id, "execution_id": a.execution_id, "attempt": a.attempt,
                 "fence": a.fence, "generation": a.generation, "service": a.service,
@@ -135,8 +164,8 @@ fn message_json(message: &Message) -> Value {
                 "keys",
                 serde_json::json!({
                     "attempt": attempt,
-                    "call": wire::hex(keys.call.as_ref()),
-                    "seal": wire::hex(keys.seal.as_ref()),
+                    "call": key_to_hex(&keyed.keys.call).as_str(),
+                    "seal": key_to_hex(&keyed.keys.seal).as_str(),
                 }),
             );
         }
@@ -242,12 +271,14 @@ fn event_from(json: &Value) -> control::Event {
 fn message_from(json: &Value) -> Message {
     match s(&json["type"]) {
         "assign" => Message::Assign {
-            assignment: Zeroizing::new(s(&json["assignment"]).to_owned()),
+            assignment: Token::from_wire(s(&json["assignment"]).to_owned()),
             input: Zeroizing::new(s(&json["input"]).as_bytes().to_vec()),
-            keys: AttemptKeys {
+            keyed: Keyed {
                 attempt: attempt(&json["keys"]["attempt"]),
-                call: key(&json["keys"]["call"]),
-                seal: key(&json["keys"]["seal"]),
+                keys: Arc::new(AttemptKeys {
+                    call: key(&json["keys"]["call"]),
+                    seal: key(&json["keys"]["seal"]),
+                }),
             },
         },
         "cancel_child" => Message::CancelChild {
@@ -762,7 +793,7 @@ fn relay_bytes(case: &Value) -> Vec<u8> {
 }
 
 fn body(value: &Value) -> Vec<u8> {
-    wire::decode_base64(s(value)).expect("base64")
+    b64::decode_carried(s(value)).expect("base64")
 }
 
 fn headers(value: &Value) -> Vec<relay::Header> {
@@ -786,7 +817,7 @@ fn outgoing(frame: &Value) -> Outgoing {
     match s(&frame["kind"]) {
         "host_call" => Outgoing::HostCall {
             attempt,
-            op: Op::named(s(&frame["op"])).expect("a runner's op"),
+            op: named(s(&frame["op"])).expect("a runner's op"),
             header: s(&frame["header"]).to_owned(),
             body: body(&frame["body"]),
         },
@@ -901,7 +932,7 @@ fn play(v: &Value, count: usize) -> Channel {
         let why = s(&case["why"]);
         let bytes = relay_bytes(case);
         if let Some(digest) = case.get("encoded_sha256") {
-            assert_eq!(wire::hex(&Sha256::digest(&bytes)), s(digest), "{why}");
+            assert_eq!(Digest::of(&bytes).hex(), s(digest), "{why}");
         }
         let frame: Value = serde_json::from_str(&relay_json(case)).expect("JSON");
         match s(&case["from"]) {
@@ -938,21 +969,21 @@ fn relay_bounds_are_the_vectors() {
     assert_eq!(relay::MAX_BODY_BYTES as u64, n(&v["max_body_bytes"]));
     assert_eq!(relay::MAX_FRAME_BYTES as u64, n(&v["max_frame_bytes"]));
     assert_eq!(relay::INITIAL_CREDIT, n(&v["initial_credit"]));
-    assert_eq!(relay::MAX_HEADERS as u64, n(&v["max_headers"]));
+    assert_eq!(host_api::MAX_HEADERS as u64, n(&v["max_headers"]));
     assert_eq!(
-        relay::MAX_HEADER_NAME_BYTES as u64,
+        host_api::MAX_HEADER_NAME_BYTES as u64,
         n(&v["max_header_name_bytes"])
     );
     assert_eq!(
-        relay::MAX_HEADER_VALUE_BYTES as u64,
+        host_api::MAX_HEADER_VALUE_BYTES as u64,
         n(&v["max_header_value_bytes"])
     );
     assert_eq!(
-        relay::MAX_SIGNED_HEADER_BYTES as u64,
+        host_api::MAX_CALL_HEADER_BYTES as u64,
         n(&v["max_signed_header_bytes"])
     );
     assert_eq!(
-        relay::MAX_ATTACHED_FRAME_BYTES as u64,
+        host_api::MAX_FRAME_BYTES as u64,
         n(&v["max_attached_frame_bytes"])
     );
     let names = |section: &Value, name: &str| -> Vec<String> {
@@ -962,11 +993,11 @@ fn relay_bounds_are_the_vectors() {
             .collect()
     };
     let ops = names(&v["ops"], "ops");
-    assert_eq!(Op::all().map(Op::name).collect::<Vec<_>>(), ops);
+    assert_eq!(runners().map(Callback::name).collect::<Vec<_>>(), ops);
     assert_eq!(relay::METHODS.to_vec(), names(&v["methods"], "methods"));
     assert_eq!(relay::PURPOSES.to_vec(), names(&v["purposes"], "purposes"));
     assert_eq!(relay::MAX_PATH_BYTES as u64, n(&v["max_path_bytes"]));
-    assert_eq!(relay::MAX_URL_BYTES as u64, n(&v["max_url_bytes"]));
+    assert_eq!(host_api::MAX_URL_BYTES as u64, n(&v["max_url_bytes"]));
 }
 
 #[test]
@@ -977,9 +1008,9 @@ fn relay_every_frame_the_encoder_refuses_is_not_sent_and_changes_nothing() {
         let why = s(&case["why"]);
         let after = n(&case["after"]) as usize;
         let mut channel = play(&v, after);
-        // A call a runner does not make is no `Op`: the type refuses it.
+        // A call no wire names is no `Callback`: the type refuses it.
         if let Some(op) = case["frame"].get("op")
-            && Op::named(s(op)).is_none()
+            && named(s(op)).is_none()
         {
             assert_eq!(case.get("member").map(s), Some("op"), "{why}");
             continue;
@@ -1099,24 +1130,19 @@ fn call_fields(v: &Value, call: &Value) -> CallFields {
 }
 
 #[test]
-fn auth_a_host_calls_canonical_string_and_header_are_the_vectors() {
+fn auth_a_host_calls_header_is_the_vectors() {
     let v = fixture("worker_auth.json");
     let call = &v["call"];
     let fields = call_fields(&v, call);
     let body = s(&call["body"]).as_bytes();
-    assert_eq!(
-        auth::canonical(&fields, body).expect("valid fields"),
-        s(&call["canonical"])
-    );
-    let header = auth::host_call_header(&key(&v["keys"]["attempt_call_hex"]), &fields, body)
+    // The header's MAC is over the canonical string, which Prima's own tests
+    // hold to the vector's.
+    let header = fields
+        .sign(&key(&v["keys"]["attempt_call_hex"]), body)
         .expect("valid fields");
     assert_eq!(header, s(&call["header"]));
-    assert!(header.starts_with(&format!("v1 kind={} ", auth::CALL_KIND)));
-    assert!(s(&call["canonical"]).starts_with(&format!(
-        "{}/{}\n",
-        auth::RUNTIME_LABEL,
-        auth::CALL_KIND
-    )));
+    assert!(header.starts_with("v1 kind=call "));
+    assert!(s(&call["canonical"]).starts_with("cyfr-locus/v1/runtime/call\n"));
 }
 
 #[test]
@@ -1124,31 +1150,27 @@ fn auth_attempt_keys_sealed_for_a_runner_open_as_their_attempt_and_its_two_keys(
     let v = fixture("worker_auth.json");
     let sealed = s(&v["sealed_attempt_keys"]["sealed"]);
     let seal_key = key(&v["keys"]["dispatch_seal_hex"]);
-    let opened = auth::open_attempt_keys(&seal_key, sealed).expect("the keys open");
-    assert_eq!(opened.attempt, attempt(&v["attempt"]));
-    assert!(*opened.call == *key(&v["keys"]["attempt_call_hex"]));
-    assert!(*opened.seal == *key(&v["keys"]["attempt_seal_hex"]));
+    let Ok((named, opened)) = open_attempt_keys(&seal_key, sealed) else {
+        panic!("the keys open")
+    };
+    assert_eq!(named, attempt(&v["attempt"]));
+    assert!(opened.call.eq_ct(&key(&v["keys"]["attempt_call_hex"])));
+    assert!(opened.seal.eq_ct(&key(&v["keys"]["attempt_seal_hex"])));
     // Under another key, naming another attempt, or with more than two
     // parts, nothing opens.
-    let refused = |key: &[u8; 32], sealed: &str| auth::open_attempt_keys(key, sealed).is_err();
+    let refused = |key: &Key, sealed: &str| open_attempt_keys(key, sealed).is_err();
     assert!(refused(&key(&v["keys"]["attempt_seal_hex"]), sealed));
     let (named, boxed) = sealed.split_once('.').expect("two parts");
     let mut other: Value =
-        serde_json::from_slice(&wire::decode_base64url(named).expect("base64url")).expect("JSON");
+        serde_json::from_slice(&b64::decode_url_carried(named).expect("base64url")).expect("JSON");
     other["fence"] = Value::from(3);
-    let renamed = format!(
-        "{}.{boxed}",
-        wire::encode_base64url(other.to_string().as_bytes())
-    );
+    let renamed = format!("{}.{boxed}", b64::encode_url(other.to_string().as_bytes()));
     assert!(refused(&seal_key, &renamed));
     assert!(refused(&seal_key, &format!("{sealed}.x")));
     let mut extra = other.clone();
     extra["fence"] = Value::from(2);
     extra["more"] = Value::from(1);
-    let widened = format!(
-        "{}.{boxed}",
-        wire::encode_base64url(extra.to_string().as_bytes())
-    );
+    let widened = format!("{}.{boxed}", b64::encode_url(extra.to_string().as_bytes()));
     assert!(refused(&seal_key, &widened));
 }
 
@@ -1161,51 +1183,40 @@ fn auth_a_sealed_body_and_answer_reproduce_and_open_only_as_themselves() {
     let body = s(&v["call"]["body"]);
     let answer = s(&sealed["answer"]);
 
-    let sealed_body = auth::seal_call(
+    let sealed_body = fields.seal(
         &seal,
-        Direction::Body,
-        &fields,
+        Half::Body,
         body.as_bytes(),
         &iv(&sealed["body_iv_hex"]),
     );
     assert_eq!(sealed_body.expect("sealed"), s(&sealed["body_sealed"]));
-    let sealed_answer = auth::seal_call(
+    let sealed_answer = fields.seal(
         &seal,
-        Direction::Answer,
-        &fields,
+        Half::Answer,
         answer.as_bytes(),
         &iv(&sealed["answer_iv_hex"]),
     );
     assert_eq!(sealed_answer.expect("sealed"), s(&sealed["answer_sealed"]));
 
-    let open = |direction, text: &Value| {
-        auth::open_call(&seal, direction, &fields, s(text).as_bytes()).map(|p| p.to_vec())
-    };
+    let open = |direction, text: &Value| fields.open(&seal, direction, s(text)).map(|p| p.to_vec());
     assert_eq!(
-        open(Direction::Body, &sealed["body_sealed"]),
+        open(Half::Body, &sealed["body_sealed"]),
         Ok(body.as_bytes().to_vec())
     );
     assert_eq!(
-        open(Direction::Answer, &sealed["answer_sealed"]),
+        open(Half::Answer, &sealed["answer_sealed"]),
         Ok(answer.as_bytes().to_vec())
     );
     // Each opens only as its own direction and call.
-    assert_eq!(
-        open(Direction::Answer, &sealed["body_sealed"]),
-        Err(auth::Unsealable)
-    );
+    assert_eq!(open(Half::Answer, &sealed["body_sealed"]), Err(Unsealable));
     let other = CallFields {
         nonce: "n_other".to_owned(),
         ..fields.clone()
     };
     assert!(
-        auth::open_call(
-            &seal,
-            Direction::Body,
-            &other,
-            s(&sealed["body_sealed"]).as_bytes()
-        )
-        .is_err()
+        other
+            .open(&seal, Half::Body, s(&sealed["body_sealed"]))
+            .is_err()
     );
 }
 
@@ -1213,15 +1224,17 @@ fn auth_a_sealed_body_and_answer_reproduce_and_open_only_as_themselves() {
 /// none for an absent optional one.
 fn assignment_json(read: &Assignment) -> Value {
     let mut object = serde_json::json!({
-        "v": assignment::VERSION,
-        "generation": read.generation, "service": read.service, "boot": read.boot, "member": read.member,
-        "issued_at": read.issued_at, "claim_by": read.claim_by, "execution_id": read.execution_id,
-        "attempt": read.attempt, "fence": read.fence, "root_execution_id": read.root_execution_id,
-        "athanor_id": read.athanor_id, "actor": read.actor.value(), "authority": read.authority.value(),
-        "input_digest": read.input_digest, "timeout_ms": read.timeout_ms, "deadline": read.deadline,
+        "v": ASSIGNMENT_VERSION,
+        "generation": read.attempt.generation, "service": read.attempt.service, "boot": read.boot,
+        "member": read.member, "issued_at": read.issued_at, "claim_by": read.claim_by,
+        "execution_id": read.attempt.execution_id, "attempt": read.attempt.attempt,
+        "fence": read.attempt.fence, "root_execution_id": read.root_execution_id,
+        "athanor_id": read.attempt.athanor_id, "actor": as_json(&read.actor),
+        "authority": as_json(&read.authority),
+        "input_digest": read.input_digest.to_string(), "timeout_ms": read.timeout_ms, "deadline": read.deadline,
         "lease_until": read.lease_until,
         "reagent": {
-            "ref": read.reagent.reference, "digest": read.reagent.digest,
+            "ref": read.reagent.reference, "digest": read.reagent.digest.to_string(),
             "declared_needs": read.reagent.declared_needs,
         },
     });
@@ -1239,7 +1252,7 @@ fn assignment_json(read: &Assignment) -> Value {
         map["reagent"]
             .as_object_mut()
             .expect("reagent")
-            .insert("activation_digest".to_owned(), digest.as_str().into());
+            .insert("activation_digest".to_owned(), digest.to_string().into());
     }
     if read.reagent.libraries > 0 {
         map["reagent"]
@@ -1254,7 +1267,7 @@ fn assignment_json(read: &Assignment) -> Value {
 fn auth_every_assignment_read_reads_as_its_payload_or_is_refused_with_its_reason() {
     let v = fixture("worker_auth.json");
     let signed = &v["assignment"];
-    let read = assignment::read(s(&signed["token"])).expect("the signed assignment");
+    let read = assignment(s(&signed["token"])).expect("the signed assignment");
     assert_eq!(
         assignment_json(&read),
         serde_json::from_str::<Value>(s(&signed["payload"])).expect("JSON")
@@ -1264,7 +1277,7 @@ fn auth_every_assignment_read_reads_as_its_payload_or_is_refused_with_its_reason
     let reads = &v["assignment_reads"];
     for case in cases(&reads["valid"], "valid") {
         let why = s(&case["why"]);
-        let read = assignment::read(s(&case["token"])).unwrap_or_else(|r| panic!("{why}: {r:?}"));
+        let read = assignment(s(&case["token"])).unwrap_or_else(|r| panic!("{why}: {r:?}"));
         assert_eq!(assignment_json(&read), case["payload"], "{why}");
     }
     // The declared needs are taken at their bound, and refused one past it.
@@ -1272,13 +1285,13 @@ fn auth_every_assignment_read_reads_as_its_payload_or_is_refused_with_its_reason
         case["payload"]["reagent"]["declared_needs"]
             .as_array()
             .map(Vec::len)
-            == Some(assignment::MAX_LIST)
+            == Some(MAX_NEEDS)
     });
-    assert!(at_bound, "no valid assignment holds its needs at MAX_LIST");
+    assert!(at_bound, "no valid assignment holds its needs at MAX_NEEDS");
     // The library count is read at its bound too: a valid case holds it.
-    let libraries_at_bound = cases(&reads["valid"], "valid").iter().any(|case| {
-        case["payload"]["reagent"]["libraries"].as_u64() == Some(assignment::MAX_LIBRARIES as u64)
-    });
+    let libraries_at_bound = cases(&reads["valid"], "valid")
+        .iter()
+        .any(|case| case["payload"]["reagent"]["libraries"].as_u64() == Some(MAX_LIBRARIES));
     assert!(
         libraries_at_bound,
         "no valid assignment holds its libraries at MAX_LIBRARIES"
@@ -1288,15 +1301,11 @@ fn auth_every_assignment_read_reads_as_its_payload_or_is_refused_with_its_reason
     for case in invalid {
         let why = s(&case["why"]);
         let reason = match s(&case["reason"]) {
-            "malformed" => assignment::Refusal::Malformed,
-            "unknown_version" => assignment::Refusal::UnknownVersion,
+            "malformed" => TokenRefusal::Malformed,
+            "unknown_version" => TokenRefusal::UnknownVersion,
             other => panic!("no assignment refusal {other}"),
         };
-        assert_eq!(
-            assignment::read(s(&case["token"])).err(),
-            Some(reason),
-            "{why}"
-        );
+        assert_eq!(assignment(s(&case["token"])).err(), Some(reason), "{why}");
     }
 }
 
@@ -1305,7 +1314,7 @@ fn auth_every_assignment_read_reads_as_its_payload_or_is_refused_with_its_reason
 // ============================================================================
 
 // Every URL of host_api.json's urls is one `wire::is_url` takes exactly when
-// Prima.Network.parse_url/1 does: the case's url is null for one it refuses.
+// CYFR does: the case's url is null for one it refuses.
 #[test]
 fn host_every_url_is_taken_as_prima_takes_it() {
     let v = fixture("host_api.json");
@@ -1354,9 +1363,9 @@ fn host_each_pinned_urls_target_and_origin_are_the_vectors() {
 #[test]
 fn host_each_callbacks_class_and_timeout_are_the_vectors() {
     let v = fixture("host_api.json");
-    assert_eq!(wire::VERSION, n(&v["version"]));
-    assert_eq!(host::MAX_BODY_BYTES as u64, n(&v["max_body_bytes"]));
-    for op in Op::all() {
+    assert_eq!(envelope::VERSION, n(&v["version"]));
+    assert_eq!(envelope::MAX_BODY_BYTES as u64, n(&v["max_body_bytes"]));
+    for op in runners() {
         let class = match op.retry() {
             Retry::Idempotent => "idempotent",
             Retry::Outcome => "outcome",
@@ -1365,7 +1374,7 @@ fn host_each_callbacks_class_and_timeout_are_the_vectors() {
         };
         assert_eq!(class, s(&v["retries"][op.name()]), "{}", op.name());
         assert_eq!(
-            op.timeout(),
+            host::ANSWER_WITHIN,
             Duration::from_millis(n(&v["timeouts_ms"][op.name()])),
             "{}",
             op.name()
@@ -1376,7 +1385,7 @@ fn host_each_callbacks_class_and_timeout_are_the_vectors() {
         .as_object()
         .expect("retries")
         .keys()
-        .filter(|name| Op::named(name).is_none())
+        .filter(|name| named(name).is_none())
         .collect();
     assert_eq!(theirs, ["attached_fetch", "report_events", "runner_exited"]);
     // What a close may name uncertain: a fetch, then each call the runner
@@ -1391,9 +1400,9 @@ fn host_each_callbacks_class_and_timeout_are_the_vectors() {
         .collect();
     let uncertain: Vec<&str> = std::iter::once("fetch")
         .chain(
-            Op::all()
+            runners()
                 .filter(|op| op.retry() == Retry::Never && !closes.contains(&op.name()))
-                .map(Op::name),
+                .map(Callback::name),
         )
         .collect();
     assert_eq!(serde_json::json!(uncertain), v["uncertain_ops"]);
@@ -1411,7 +1420,7 @@ fn host_fields(fields: &Value) -> CallFields {
 }
 
 /// `op`'s reading of the opened answer `plain`.
-fn answered(op: Op, plain: &[u8]) -> Result<Reading, cyfr_runner::host::Unanswered> {
+fn answered(op: Callback, plain: &[u8]) -> Result<Reading, cyfr_runner::host::Unanswered> {
     cyfr_runner::host::answered(op, zeroize::Zeroizing::new(plain.to_vec()))
 }
 
@@ -1452,7 +1461,7 @@ fn answer_of(reading: &Value) -> Value {
         .as_object()
         .and_then(|o| o.iter().next())
         .expect("a reading");
-    let mut answer = serde_json::json!({ "v": wire::VERSION });
+    let mut answer = serde_json::json!({ "v": envelope::VERSION });
     match kind.as_str() {
         "ok" => answer["ok"] = value.clone(),
         "refused" => answer["error"] = value.clone(),
@@ -1483,7 +1492,7 @@ fn host_every_call_a_runner_makes_crosses_as_the_vectors_write_it() {
     let mut made = Vec::new();
     for case in cases(&v["calls"], "calls") {
         let callback = s(&case["callback"]);
-        let Some(op) = Op::named(callback) else {
+        let Some(op) = named(callback) else {
             // Only the service makes attached_fetch: its answer is frames.
             assert_eq!(callback, "attached_fetch");
             continue;
@@ -1495,10 +1504,9 @@ fn host_every_call_a_runner_makes_crosses_as_the_vectors_write_it() {
         let written = wire::request_body(op.name(), parsed["args"].as_object().expect("args"));
         assert_eq!(written.as_str(), body, "{callback}");
 
-        let sealed = auth::seal_call(
+        let sealed = fields.seal(
             &seal_key,
-            Direction::Body,
-            &fields,
+            Half::Body,
             body.as_bytes(),
             &iv(&case["body_iv_hex"]),
         );
@@ -1507,15 +1515,10 @@ fn host_every_call_a_runner_makes_crosses_as_the_vectors_write_it() {
             s(&case["body_sealed"]),
             "{callback}"
         );
-        let header = auth::host_call_header(&call_key, &fields, s(&case["body_sealed"]).as_bytes());
+        let header = fields.sign(&call_key, s(&case["body_sealed"]).as_bytes());
         assert_eq!(header.expect("signed"), s(&case["header"]), "{callback}");
 
-        let opened = auth::open_call(
-            &seal_key,
-            Direction::Answer,
-            &fields,
-            s(&case["answer_sealed"]).as_bytes(),
-        );
+        let opened = fields.open(&seal_key, Half::Answer, s(&case["answer_sealed"]));
         let opened = opened.expect("opened");
         assert_eq!(&opened[..], s(&case["answer"]).as_bytes(), "{callback}");
         let answer: Value = serde_json::from_str(s(&case["answer"])).expect("JSON");
@@ -1546,7 +1549,7 @@ fn host_every_call_a_runner_makes_crosses_as_the_vectors_write_it() {
             }
         }
     }
-    let all: Vec<&str> = Op::all().map(Op::name).collect();
+    let all: Vec<&str> = runners().map(Callback::name).collect();
     assert_eq!(made, all, "every callback a runner makes has its call");
 }
 
@@ -1580,7 +1583,7 @@ fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
                     outcome.get("uncertain").unwrap_or(&Value::Array(vec![])),
                 );
                 assert!(
-                    op != s(&case["callback"]) || Value::Object(written) != *outcome,
+                    op.name() != s(&case["callback"]) || Value::Object(written) != *outcome,
                     "a runner writes what CYFR refuses: {}",
                     case["why"]
                 );
@@ -1594,7 +1597,7 @@ fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
             "abandoned" => End::Abandoned(said()),
             other => panic!("no end {other}"),
         };
-        assert_eq!(closing.op(), s(&case["callback"]), "{end}");
+        assert_eq!(closing.op().name(), s(&case["callback"]), "{end}");
         let written = closing.outcome(
             s(&outcome["attempt"]),
             s(&outcome["execution_id"]),
@@ -1627,29 +1630,24 @@ fn host_every_connection_case_crosses_as_the_vectors_write_it() {
     for case in cases(&v["connection_cases"], "connection_cases") {
         let name = s(&case["name"]);
         names.push(name);
-        let op = Op::named(s(&case["callback"])).expect("a runner's callback");
+        let op = named(s(&case["callback"])).expect("a runner's callback");
         let fields = host_fields(&case["fields"]);
         let body = s(&case["body"]);
         let parsed: Value = serde_json::from_str(body).expect("JSON");
         let written = wire::request_body(op.name(), parsed["args"].as_object().expect("args"));
         assert_eq!(written.as_str(), body, "{name}");
-        let sealed = auth::seal_call(
+        let sealed = fields.seal(
             &seal_key,
-            Direction::Body,
-            &fields,
+            Half::Body,
             body.as_bytes(),
             &iv(&case["body_iv_hex"]),
         );
         assert_eq!(sealed.expect("sealed"), s(&case["body_sealed"]), "{name}");
-        let header = auth::host_call_header(&call_key, &fields, s(&case["body_sealed"]).as_bytes());
+        let header = fields.sign(&call_key, s(&case["body_sealed"]).as_bytes());
         assert_eq!(header.expect("signed"), s(&case["header"]), "{name}");
-        let opened = auth::open_call(
-            &seal_key,
-            Direction::Answer,
-            &fields,
-            s(&case["answer_sealed"]).as_bytes(),
-        )
-        .expect("opened");
+        let opened = fields
+            .open(&seal_key, Half::Answer, s(&case["answer_sealed"]))
+            .expect("opened");
         assert_eq!(&opened[..], s(&case["answer"]).as_bytes(), "{name}");
         let answer: Value = serde_json::from_str(s(&case["answer"])).expect("JSON");
         let reading = answered(op, &opened).unwrap_or_else(|why| panic!("{name}: {why:?}"));
@@ -1671,29 +1669,24 @@ fn host_every_question_case_crosses_as_the_vectors_write_it() {
     for case in cases(&v["question_cases"]["cases"], "question_cases") {
         let name = s(&case["name"]);
         names.push(name);
-        let op = Op::named(s(&case["callback"])).expect("a runner's callback");
+        let op = named(s(&case["callback"])).expect("a runner's callback");
         let fields = host_fields(&case["fields"]);
         let body = s(&case["body"]);
         let parsed: Value = serde_json::from_str(body).expect("JSON");
         let written = wire::request_body(op.name(), parsed["args"].as_object().expect("args"));
         assert_eq!(written.as_str(), body, "{name}");
-        let sealed = auth::seal_call(
+        let sealed = fields.seal(
             &seal_key,
-            Direction::Body,
-            &fields,
+            Half::Body,
             body.as_bytes(),
             &iv(&case["body_iv_hex"]),
         );
         assert_eq!(sealed.expect("sealed"), s(&case["body_sealed"]), "{name}");
-        let header = auth::host_call_header(&call_key, &fields, s(&case["body_sealed"]).as_bytes());
+        let header = fields.sign(&call_key, s(&case["body_sealed"]).as_bytes());
         assert_eq!(header.expect("signed"), s(&case["header"]), "{name}");
-        let opened = auth::open_call(
-            &seal_key,
-            Direction::Answer,
-            &fields,
-            s(&case["answer_sealed"]).as_bytes(),
-        )
-        .expect("opened");
+        let opened = fields
+            .open(&seal_key, Half::Answer, s(&case["answer_sealed"]))
+            .expect("opened");
         assert_eq!(&opened[..], s(&case["answer"]).as_bytes(), "{name}");
         let answer: Value = serde_json::from_str(s(&case["answer"])).expect("JSON");
         let reading = answered(op, &opened).unwrap_or_else(|why| panic!("{name}: {why:?}"));
@@ -1747,14 +1740,11 @@ fn host_every_guarded_case_crosses_as_the_vectors_write_it() {
             let parsed: Value = serde_json::from_str(body).expect("JSON");
             let args = parsed["args"].as_object().expect("args");
             numbers.insert(n(&args["ask_no"]));
-            let Some(op) = Op::named(callback) else {
+            let Some(op) = named(callback) else {
                 assert_eq!(callback, "attached_fetch", "{name}");
                 if let Some(answer) = case["answer"].as_str() {
-                    let read = answered(
-                        Op::named("release_child").expect("an op"),
-                        answer.as_bytes(),
-                    )
-                    .unwrap_or_else(|why| panic!("{name}: {why:?}"));
+                    let read = answered(Callback::AttachedFetch, answer.as_bytes())
+                        .unwrap_or_else(|why| panic!("{name}: {why:?}"));
                     let refused: Value = serde_json::from_str(answer).expect("JSON");
                     assert_eq!(refused["call_id"], args["call_id"], "{name}");
                     let mut read = answer_of(&reading_json(&read));
@@ -1815,7 +1805,7 @@ fn host_a_pins_refusals_are_the_vectors() {
 /// of the case, its answer sealed to the try's own header.
 struct Scripted {
     answers: Vec<Value>,
-    seal: cyfr_runner::auth::Key,
+    keyed: Keyed,
     iv: [u8; 12],
     posted: Vec<(String, Vec<u8>)>,
 }
@@ -1825,7 +1815,7 @@ impl Scripted {
         let iv = iv(&v["calls"][0]["answer_iv_hex"]);
         Scripted {
             answers,
-            seal: caller.keys.seal.clone(),
+            keyed: caller.keyed.clone(),
             iv,
             posted: Vec::new(),
         }
@@ -1857,13 +1847,13 @@ fn header_fields(header: &str) -> CallFields {
 }
 
 impl Post for Scripted {
-    async fn place(&mut self, _op: cyfr_runner::host::Op) -> Option<Place> {
-        Some(Place::free())
+    async fn place(&mut self, _op: Callback) -> Option<Place> {
+        Some(Place::default())
     }
 
     async fn post(
         &mut self,
-        _op: Op,
+        _op: Callback,
         header: String,
         body: Vec<u8>,
         _place: Place,
@@ -1876,15 +1866,15 @@ impl Post for Scripted {
         let answer = answer?;
         let status = status(&answer["status"])?;
         let body = match (answer.get("answer"), answer.get("plain")) {
-            (Some(json), _) => auth::seal_call(
-                &self.seal,
-                Direction::Answer,
-                &fields,
-                s(json).as_bytes(),
-                &self.iv,
-            )
-            .expect("sealed")
-            .into_bytes(),
+            (Some(json), _) => fields
+                .seal(
+                    &self.keyed.keys.seal,
+                    Half::Answer,
+                    s(json).as_bytes(),
+                    &self.iv,
+                )
+                .expect("sealed")
+                .into_bytes(),
             (None, Some(plain)) => s(plain).as_bytes().to_vec(),
             (None, None) => panic!("an answer with neither a sealed answer nor a plain body"),
         };
@@ -1895,10 +1885,12 @@ impl Post for Scripted {
 fn caller(v: &Value) -> Caller {
     let fields = &v["calls"][0]["fields"];
     Caller {
-        keys: AttemptKeys {
+        keyed: Keyed {
             attempt: attempt(fields),
-            call: key(&v["keys"]["attempt_call_hex"]),
-            seal: key(&v["keys"]["attempt_seal_hex"]),
+            keys: Arc::new(AttemptKeys {
+                call: key(&v["keys"]["attempt_call_hex"]),
+                seal: key(&v["keys"]["attempt_seal_hex"]),
+            }),
         },
         boot: s(&fields["boot"]).to_owned(),
         runner: s(&fields["runner"]).to_owned(),
@@ -1921,10 +1913,10 @@ fn recipient_of(v: &Value, attempt: &str) -> Recipient {
 /// Holds that a call that discloses something names the recipient the vectors
 /// give its attempt, and that what it is answered opens as that answer alone.
 fn discloses(v: &Value, name: &str, fields: &CallFields, case: &Value) {
-    let op = Op::named(s(&case["callback"])).expect("a runner's callback");
+    let op = named(s(&case["callback"])).expect("a runner's callback");
     let answer: Value = serde_json::from_str(s(&case["answer"])).expect("JSON");
     let body: Value = serde_json::from_str(s(&case["body"])).expect("JSON");
-    if !op.discloses() {
+    if !host::discloses(op) {
         assert!(body["args"].get("recipient").is_none(), "{name}");
         return;
     }
@@ -1939,8 +1931,8 @@ fn discloses(v: &Value, name: &str, fields: &CallFields, case: &Value) {
         return;
     };
     assert_eq!(
-        cyfr_runner::recipient::context(fields).as_deref(),
-        Some(s(&case["disclosed"]["context"])),
+        prima::locus::recipient::runner_context(fields).as_deref(),
+        Ok(s(&case["disclosed"]["context"])),
         "{name}"
     );
     let open = |recipient: &Recipient, fields: &CallFields| {
@@ -2001,7 +1993,7 @@ async fn every_answer_outcome() {
     assert!(outcomes.len() >= 45, "{} answer outcomes", outcomes.len());
     for case in outcomes {
         let why = s(&case["why"]);
-        let op = Op::named(s(&case["callback"])).expect("a runner's callback");
+        let op = named(s(&case["callback"])).expect("a runner's callback");
         let mut post = Scripted::new(&v, &caller, cases(&case["answers"], "answers").clone());
         let outcome = host::call(&mut post, &caller, op, &Map::new()).await;
         // The outcome, and an answer's reading, as the vectors write them.
@@ -2031,14 +2023,11 @@ async fn every_answer_outcome() {
         if let [(first_header, first), (second_header, second)] = post.posted.as_slice() {
             assert_ne!(first_header, second_header, "{why}");
             let open = |header: &str, body: &[u8]| {
-                auth::open_call(
-                    &caller.keys.seal,
-                    Direction::Body,
-                    &header_fields(header),
-                    body,
-                )
-                .expect("opens")
-                .to_vec()
+                let sealed = std::str::from_utf8(body).expect("base64url");
+                header_fields(header)
+                    .open(&caller.keyed.keys.seal, Half::Body, sealed)
+                    .expect("opens")
+                    .to_vec()
             };
             assert_eq!(
                 open(first_header, first),
@@ -2053,13 +2042,13 @@ async fn every_answer_outcome() {
 struct Silent(usize);
 
 impl Post for Silent {
-    async fn place(&mut self, _op: cyfr_runner::host::Op) -> Option<Place> {
-        Some(Place::free())
+    async fn place(&mut self, _op: Callback) -> Option<Place> {
+        Some(Place::default())
     }
 
     async fn post(
         &mut self,
-        _op: Op,
+        _op: Callback,
         _header: String,
         _body: Vec<u8>,
         _place: Place,
@@ -2077,7 +2066,7 @@ async fn host_an_answer_later_than_the_callbacks_timeout_is_lost() {
         ("renew", Outcome::Lost, 2),
         ("take_rate", Outcome::Uncertain, 1),
     ] {
-        let op = Op::named(name).expect("a callback");
+        let op = named(name).expect("a callback");
         let timeout = Duration::from_millis(n(&v["timeouts_ms"][name]));
         let mut post = Silent(0);
         let started = tokio::time::Instant::now();
@@ -2102,7 +2091,7 @@ async fn host_a_body_past_the_hosts_bound_is_too_large_and_never_posted() {
     let mut args = Map::new();
     args.insert("deltas".to_owned(), "x".repeat(bound).into());
     let mut post = Scripted::new(&v, &caller, Vec::new());
-    let op = Op::named("push_deltas").expect("a callback");
+    let op = Callback::PushDeltas;
     assert_eq!(
         host::call(&mut post, &caller, op, &args).await,
         Outcome::TooLarge
@@ -2111,7 +2100,7 @@ async fn host_a_body_past_the_hosts_bound_is_too_large_and_never_posted() {
 }
 
 // ============================================================================
-// What a runner holds (the plan's §5.7)
+// What a runner holds
 // ============================================================================
 
 /// A marker for a secret, which no public `Debug` or error may print.
@@ -2138,11 +2127,11 @@ fn holding_no_debug_or_error_form_prints_a_token_an_input_a_key_or_a_disclosed_f
         )
         .replacen(
             "\"input\":\"eyJxdWVyeSI6InNlbGVjdCAxIn0=\"",
-            &format!("\"input\":\"{}\"", wire::encode_base64(MARKER.as_bytes())),
+            &format!("\"input\":\"{}\"", b64::encode(MARKER.as_bytes())),
             1,
         );
     assert!(
-        marked.contains(&wire::encode_base64(MARKER.as_bytes())),
+        marked.contains(&b64::encode(MARKER.as_bytes())),
         "the input carries the marker"
     );
     // An assign, decoded: its token, its input and its keys.
@@ -2157,7 +2146,7 @@ fn holding_no_debug_or_error_form_prints_a_token_an_input_a_key_or_a_disclosed_f
     no_marker("a refused assign", format!("{refused:?}"));
 
     // A disclosed field in each reading of an answer.
-    let op = Op::named("oauth_token").expect("a callback");
+    let op = Callback::OauthToken;
     for answer in [
         format!(r#"{{"v":5,"ok":{{"access_token":"{MARKER}"}}}}"#),
         format!(
@@ -2189,15 +2178,12 @@ fn holding_no_debug_or_error_form_prints_a_token_an_input_a_key_or_a_disclosed_f
         serde_json::from_str(s(&auth_v["assignment"]["payload"])).expect("JSON");
     payload["authority"]["marker"] = MARKER.into();
     payload["actor"]["request_id"] = MARKER.into();
-    let mac = wire::encode_base64url(&unhex(&auth_v["keys"]["assign_hex"]));
-    let token = format!(
-        "{}.{mac}",
-        wire::encode_base64url(payload.to_string().as_bytes())
-    );
-    let read = assignment::read(&token).expect("the marked assignment");
+    let mac = b64::encode_url(&unhex(&auth_v["keys"]["assign_hex"]));
+    let token = format!("{}.{mac}", b64::encode_url(payload.to_string().as_bytes()));
+    let read = assignment(&token).expect("the marked assignment");
     assert_eq!(
-        read.authority.value()["marker"],
-        MARKER,
+        read.authority.get("marker"),
+        Some(&MARKER.into()),
         "the read holds the field it hides"
     );
     no_marker("an assignment", format!("{read:?}"));
@@ -2233,7 +2219,7 @@ fn wire_a_member_named_as_the_parser_names_a_number_is_a_member_and_an_integer_i
     }
     // CYFR's answer carrying one is its answer, not a lost one.
     let answer = format!(r#"{{"v":5,"ok":{{"{private}":"1"}}}}"#);
-    let op = Op::named("tool_call").expect("a callback");
+    let op = Callback::ToolCall;
     assert!(matches!(
         answered(op, answer.as_bytes()),
         Ok(Reading::Raw { .. })
@@ -2404,7 +2390,7 @@ fn every_document_reads_as_prima_reads_it() {
         Written::deserialize(&mut reader).expect("the vectors").0
     };
     let longest = n(&v["max_integer_chars"]) as usize;
-    assert_eq!(wire::MAX_INTEGER_CHARS, longest);
+    assert_eq!(MAX_INTEGER_CHARS, longest);
     for (document, read) in [
         ("9".repeat(longest), true),
         ("9".repeat(longest + 1), false),
@@ -2431,7 +2417,7 @@ fn every_document_reads_as_prima_reads_it() {
     }
     for case in cases(&v["reads"], "reads") {
         let why = s(&case["why"]);
-        let document = wire::decode_base64(s(&case["doc_b64"])).expect("base64");
+        let document = b64::decode_carried(s(&case["doc_b64"])).expect("base64");
         // The crate's own depth bound, which CYFR's admission holds every
         // input to: the Go reader's stated difference, the crate's too.
         if case["go"] == "too_deep" {
@@ -2456,33 +2442,21 @@ fn every_document_reads_as_prima_reads_it() {
     }
     for case in cases(&v["refused"], "refused") {
         let why = s(&case["why"]);
-        let document = wire::decode_base64(s(&case["doc_b64"])).expect("base64");
+        let document = b64::decode_carried(s(&case["doc_b64"])).expect("base64");
         assert_eq!(
             wire::read(&document).err(),
             Some(wire::Unread::Malformed),
             "{why}"
         );
-        assert!(wire::malformed(&document).is_some(), "{why}: no reason");
     }
-    // A raw control byte in a member's name, which the scan refuses and
-    // the parser does not, is placed as the parser places one in a value.
-    let control = |line: usize, column: usize| {
-        format!(
-            "control character (\\u0000-\\u001F) found while parsing a string at line {line} \
-             column {column}"
-        )
-    };
-    for (document, line, column) in [
-        (&b"\"a\tb\""[..], 1, 3),
-        (b"{\"a\tb\":1}", 1, 4),
-        (b"{\"x\":1,\n \"a\nb\":1}", 3, 0),
+    // A raw control byte in a member's name, which the scan refuses and the
+    // parser does not.
+    for document in [
+        &b"\"a\tb\""[..],
+        b"{\"a\tb\":1}",
+        b"{\"x\":1,\n \"a\nb\":1}",
     ] {
-        assert_eq!(
-            wire::malformed(document),
-            Some(control(line, column)),
-            "{}",
-            String::from_utf8_lossy(document)
-        );
+        assert_eq!(wire::read(document).err(), Some(wire::Unread::Malformed));
     }
 }
 
@@ -2495,8 +2469,8 @@ fn wire_a_host_answers_numbers_keep_their_digits_and_only_an_exponent_is_respell
     // with, rounds 1.00000000000000001 to 1.0 and reads 1e-400 as 0.0; the
     // text it reads so is the text written. Only an exponent is
     // respelled, and the value read back is the value written.
-    let long = "9".repeat(wire::MAX_INTEGER_CHARS);
-    let op = Op::named("tool_call").expect("a callback");
+    let long = "9".repeat(MAX_INTEGER_CHARS);
+    let op = Callback::ToolCall;
     let past = format!(r#"{{"v":5,"ok":{long}9}}"#);
     assert_eq!(
         answered(op, past.as_bytes()).err(),
@@ -2510,7 +2484,7 @@ fn wire_a_host_answers_numbers_keep_their_digits_and_only_an_exponent_is_respell
         ("-12345678901234567890123", "-12345678901234567890123"),
         ("1.50", "1.50"),
         ("-0.0", "-0.0"),
-        // CYFR's host encoder writes this one (Opus.Host).
+        // CYFR's host encoder writes this one (`opus`'s `host`).
         ("1.0e20", "1.0e+20"),
         ("1.0E20", "1.0e+20"),
         ("1E+20", "1e+20"),
@@ -2607,7 +2581,7 @@ fn requests_every_fetch_end_code_answers_the_guest_in_a_type_of_its_interface() 
         .iter()
         .map(s)
         .collect();
-    let limits = cyfr_runner::authority::Limits::zero();
+    let limits = prima::locus::authority::Limits::default();
     for code in cases(&v["codes"]["fetch_end"], "fetch_end") {
         let code = s(&code["code"]);
         let answered = http::ended_with(code, "api.example.test", &limits);
@@ -2718,7 +2692,7 @@ fn guest_error_the_kinds_the_runner_gives_a_call_itself_are_the_vectors() {
 
 #[test]
 fn requests_the_header_rosters_are_the_vectors() {
-    use cyfr_runner::imports::http;
+    use prima::net;
     let v = fixture("host_api.json");
     let names = |section: &Value, name: &str| -> Vec<String> {
         cases(section, name)
@@ -2727,54 +2701,53 @@ fn requests_the_header_rosters_are_the_vectors() {
             .collect()
     };
     let rosters = [
-        (http::FRAMING_HEADERS.to_vec(), &v["framing_headers"]),
-        (http::OVERRIDE_HEADERS.to_vec(), &v["override_headers"]),
-        (http::OVERRIDE_PREFIXES.to_vec(), &v["override_prefixes"]),
-        (http::CREDENTIAL_HEADERS.to_vec(), &v["credential_headers"]),
+        (net::FRAMING_HEADERS.to_vec(), &v["framing_headers"]),
+        (net::OVERRIDE_HEADERS.to_vec(), &v["override_headers"]),
+        (net::OVERRIDE_PREFIXES.to_vec(), &v["override_prefixes"]),
+        (net::CREDENTIAL_HEADERS.to_vec(), &v["credential_headers"]),
     ];
     for (roster, section) in rosters {
         assert_eq!(roster, names(section, "a header roster"));
     }
-    assert!(http::framing("Transfer-Encoding") && http::framing("X-Forwarded-For"));
-    assert!(!http::framing("accept"));
+    let framing = net::is_framing_or_override;
+    assert!(framing("Transfer-Encoding") && framing("X-Forwarded-For"));
+    assert!(!framing("accept"));
 }
 
 #[test]
 fn auth_every_attached_answers_frames_read_as_the_vectors_say() {
-    use cyfr_runner::auth::{AnswerFrame, FrameReader, Key};
+    use prima::locus::host_api::{Frame, Frames, MAX_FRAME_BYTES};
     use serde_json::json;
     let v = fixture("host_api.json");
-    let mut seal: Key = Key::zeroed();
-    seal.bytes_mut()
-        .copy_from_slice(&hex_bytes(s(&v["keys"]["attempt_seal_hex"])));
+    let seal = key(&v["keys"]["attempt_seal_hex"]);
     let cases_of = &v["frame_cases"];
     for case in cases(&cases_of["cases"], "cases") {
         let name = s(&case["name"]);
         let call_id = case
             .get("call_id")
             .map_or_else(|| s(&cases_of["call_id"]), s);
-        let mut reader = FrameReader::new(&seal, call_id);
+        let mut reader = Frames::new(&seal, call_id);
         let mut read = Vec::new();
         let mut error = Value::Null;
         for frame in cases(&case["frames"], "frames") {
             let bytes = hex_bytes(s(&frame["frame_hex"]));
-            // A frame's length prefix is where the relay splits the stream
-            // (`Prima.WorkerAuth.split_frames/1`), refusing a length past
+            // A frame's length prefix is where the relay splits the stream,
+            // refusing a length past
             // the bound as soon as it is in; the reader takes the kind
             // byte and sealed value the relay's `attached_frame` carries.
             let length = u32::from_be_bytes(bytes[..4].try_into().expect("a length")) as usize;
-            if length > cyfr_runner::auth::MAX_ANSWER_FRAME_BYTES {
+            if length > MAX_FRAME_BYTES {
                 error = Value::String("frame_too_large".to_owned());
                 break;
             }
             match reader.read(&bytes[4..]) {
-                Ok(AnswerFrame::Head { status, headers }) => read.push(json!({"kind": "head",
+                Ok(Frame::Head { status, headers }) => read.push(json!({"kind": "head",
                     "status": status,
                     "headers": headers.iter().map(|(n, v)| json!([n, v])).collect::<Vec<_>>()})),
-                Ok(AnswerFrame::Chunk(body)) => read.push(json!({"kind": "chunk",
-                    "body_b64": cyfr_runner::wire::encode_base64(&body)})),
-                Ok(AnswerFrame::End) => read.push(json!({"kind": "end"})),
-                Ok(AnswerFrame::Error { kind, message }) => {
+                Ok(Frame::Chunk(body)) => read.push(json!({"kind": "chunk",
+                    "body_b64": prima::b64::encode(&body)})),
+                Ok(Frame::End) => read.push(json!({"kind": "end"})),
+                Ok(Frame::Error { kind, message }) => {
                     read.push(json!({"kind": "error", "type": kind, "message": message}));
                 }
                 Err(refusal) => {

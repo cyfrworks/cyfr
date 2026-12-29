@@ -7,17 +7,16 @@
 //! call as a test says. Each test reads what the guest was answered (the
 //! probe's result) beside the host calls the runner made.
 
-mod support;
-
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use prima::locus::host_api::Callback;
 use serde_json::{Value, json};
 
+use crate::support::{self, Job, PROBE, Reply, Service, call, standard};
 use cyfr_runner::recipient::Recipient;
 use cyfr_runner::words;
-use support::{Job, PROBE, Reply, Service, call, standard};
 
 const SOON: Duration = Duration::from_secs(60);
 
@@ -360,7 +359,7 @@ fn storage_sends_contents_at_max_request_size_and_refuses_one_byte_more_unasked(
     // node's max_request_size are refused in the call's first poll; the
     // refused call is a storage.call event all the same.
     let mut service = Service::start();
-    let seventeen = cyfr_runner::wire::encode_base64(&[7u8; 17]);
+    let seventeen = prima::b64::encode(&[7u8; 17]);
     let ops = json!([
         {"write-filled": ["a.bin", 16]},
         {"write-filled": ["a.bin", 17]},
@@ -408,7 +407,7 @@ fn a_storage_answer_nested_past_the_depth_bound_ends_the_run() {
         }),
     );
     let (sentence, events) = failure(&service, &job);
-    assert_eq!(sentence, words::answer_too_deep("storage"));
+    assert_eq!(sentence, words::answer_too_deep(Callback::Storage));
     assert_eq!(service.calls_of("storage").len(), 1, "never asked again");
     // Its call's event is sent all the same, an error.
     assert_eq!(storage_events(&events, &job), pairs(&[("list", "error")]));
@@ -555,7 +554,7 @@ fn a_secret_get_whose_answer_is_lost_is_uncertain_and_never_asked_again() {
 
 #[test]
 fn a_secret_name_the_contract_bounds_out_is_refused_unasked_and_never_logged() {
-    // Prima.HostAPI.valid_field_name?/1: 1 to 256 bytes with no control
+    // CYFR reads 1 to 256 bytes with no control
     // character. An empty name, one of 257 bytes and one with a control
     // character are refused unasked; one of 256 bytes is asked. No log
     // line carries a guest's name.
@@ -704,7 +703,7 @@ fn a_guarded_call_cyfr_asks_the_person_for_waits_on_its_number_and_is_made_again
     let (_, write, _) = &cases[0];
     let path = write["path"].as_str().expect("a path");
     let content = write["content"].as_str().expect("content");
-    let encoded = cyfr_runner::wire::encode_base64(content.as_bytes());
+    let encoded = prima::b64::encode(content.as_bytes());
     let mut service = Service::start();
     let job = probe("in-turn", json!({"ops": [{"write": [path, encoded]}]}));
     // The vector's own number is 6; this run's write takes 1.
@@ -1427,7 +1426,7 @@ fn an_ask_nobody_answers_is_unavailable_and_one_past_the_bound_invalid() {
     let big = ask(
         "delete_table",
         "drop the table users",
-        &"x".repeat(cyfr_runner::host::MAX_BODY_BYTES),
+        &"x".repeat(prima::locus::envelope::MAX_BODY_BYTES),
     );
     let job = probe(
         "in-turn",

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The control channel between a runner and its worker service
-//! (`Prima.RunnerControl`), on the runner's descriptor 3, and the
+//! The control channel between a runner and its worker service, on the runner's descriptor 3, and the
 //! environment a runner starts with.
 //!
 //! A frame is one JSON object on one line, ending in a newline, of at most
@@ -17,8 +16,8 @@
 //! `decode` answers the message or the first refusal, in this order: the
 //! line's length, one JSON object, the version, the type, an unknown
 //! member (the first by name), then each field in order, missing, of
-//! another JSON type, outside its shape or over its bound. A member of an
-//! object is named by its path (`keys.attempt.fence`). JSON is read as
+//! another JSON type, outside its shape or over its bound
+//! (`crate::fields`). JSON is read as
 //! `crate::wire::parse` reads it, and the line's strings, the token and the
 //! keys' hex among them, are cleared once it is read.
 //! `contracts/vectors/runner_control.json` holds every frame and refusal.
@@ -29,16 +28,19 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::sync::Arc;
 
-use serde_json::{Map, Value};
+use prima::b64;
+use prima::json::MAX_SAFE_INTEGER;
+use prima::locus::worker::{Attempt, AttemptKeys, Token};
+use prima::mac::{Key, is_value, key_from_lower_hex, key_to_hex};
+use serde_json::Value;
 use zeroize::{Zeroize as _, Zeroizing};
 
-use crate::auth::{Attempt, AttemptKeys, Key};
+use crate::fields::{Fault, Fields};
+use crate::host::Keyed;
 use crate::recipient::{is_public_key, is_signature};
-use crate::wire::{
-    Integer, MAX_INTEGER, bounded, decode_base64, encode_base64, hex, hex_key, integer, is_id,
-    is_text, json_string, parse,
-};
+use crate::wire::{Integer, integer, is_text, json_string, parse};
 
 /// The protocol version every frame carries as `v`.
 pub const VERSION: u64 = 1;
@@ -60,9 +62,9 @@ pub enum Message {
     /// Run this subtree: its signed assignment, its input and the attempt's
     /// opened keys.
     Assign {
-        assignment: Zeroizing<String>,
+        assignment: Token,
         input: Zeroizing<Vec<u8>>,
-        keys: AttemptKeys,
+        keyed: Keyed,
     },
     /// End the child `execution_id` of the runner's subtree.
     CancelChild { execution_id: String },
@@ -95,7 +97,7 @@ pub enum Message {
     Event(Event),
 }
 
-/// An operator event a runner sends (`Prima.RunnerControl`'s roster): its
+/// An operator event a runner sends (`EVENTS`): its
 /// name, the suffix of `[:cyfr, :locus, :runtime, ...]` joined with dots,
 /// and its measurements and metadata, each member in the roster's order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,7 +129,7 @@ pub const MAX_EVENT_STRING_BYTES: usize = 256;
 
 /// How many events a runner writes at once: its events' budget holds at
 /// most this many. With `EVENTS_PER_SECOND`, the budget
-/// `Prima.RunnerControl` sets on what a service forwards of one runner's
+/// the contract sets on what a service forwards of one runner's
 /// events (`runner_control.json`'s `events.budget`). The runner spends it
 /// before it writes an event, so no guest, whatever it loops on, makes the
 /// service read and decode more than that; the service's handle keeps its
@@ -185,9 +187,9 @@ pub fn cut(text: &str) -> &str {
 impl std::fmt::Debug for Message {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Message::Assign { keys, .. } => f
+            Message::Assign { keyed, .. } => f
                 .debug_struct("Assign")
-                .field("keys", keys)
+                .field("keyed", keyed)
                 .finish_non_exhaustive(),
             Message::CancelChild { execution_id } => f
                 .debug_struct("CancelChild")
@@ -252,6 +254,17 @@ pub enum Refusal {
     Oversize(String),
 }
 
+impl From<Fault> for Refusal {
+    fn from(fault: Fault) -> Refusal {
+        match fault {
+            Fault::Unknown(name) => Refusal::UnknownField(name),
+            Fault::Missing(name) => Refusal::MissingField(name),
+            Fault::WrongType(name) => Refusal::WrongType(name),
+            Fault::Invalid(name) => Refusal::InvalidField(name),
+        }
+    }
+}
+
 /// A message that holds a value no line carries: the member's path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invalid(pub &'static str);
@@ -294,116 +307,132 @@ impl Message {
     }
 }
 
+/// A member as a line writes it: its name, and its value's JSON.
+fn member(name: &str, value: &str) -> String {
+    format!("\"{name}\":{value}")
+}
+
+/// A member that is a text `is` finds its field's.
+fn text(name: &'static str, value: &str, is: impl Fn(&str) -> bool) -> Result<String, Invalid> {
+    is(value)
+        .then(|| member(name, &json_string(value)))
+        .ok_or(Invalid(name))
+}
+
+fn id(name: &'static str, value: &str) -> Result<String, Invalid> {
+    text(name, value, is_value)
+}
+
 /// The line for `message`, its newline included. A value `decode` would
 /// refuse is `Invalid`, naming its member.
+///
+/// An `assign` is the service's to write and a runner never does: its line,
+/// and what it is put together from, hold plain copies of the token and of the
+/// keys' hex.
 pub fn encode(message: &Message) -> Result<Vec<u8>, Invalid> {
-    let mut members = vec![
-        format!("\"v\":{VERSION}"),
-        format!("\"type\":{}", json_string(message.type_name())),
-    ];
-    match message {
+    let members = match message {
         Message::Assign {
             assignment,
             input,
-            keys,
+            keyed,
         } => {
-            text(assignment, "assignment")?;
+            let token = text("assignment", assignment.as_str(), is_text)?;
             if input.len() > MAX_INPUT_BYTES {
                 return Err(Invalid("input"));
             }
-            let a = &keys.attempt;
-            for (value, name) in [
-                (&a.athanor_id, "keys.attempt.athanor_id"),
-                (&a.execution_id, "keys.attempt.execution_id"),
-                (&a.attempt, "keys.attempt.attempt"),
-                (&a.service, "keys.attempt.service"),
-            ] {
-                id(value, name)?;
-            }
-            within_integer(a.fence, "keys.attempt.fence")?;
-            within_integer(a.generation, "keys.attempt.generation")?;
-            members.push(format!("\"assignment\":{}", json_string(assignment)));
-            members.push(format!("\"input\":{}", json_string(&encode_base64(input))));
-            members.push(format!(
-                "\"keys\":{{\"attempt\":{{\"athanor_id\":{},\"execution_id\":{},\"attempt\":{},\"fence\":{},\"generation\":{},\"service\":{}}},\"call\":\"{}\",\"seal\":\"{}\"}}",
-                json_string(&a.athanor_id),
-                json_string(&a.execution_id),
-                json_string(&a.attempt),
-                a.fence,
-                a.generation,
-                json_string(&a.service),
-                hex(keys.call.as_ref()),
-                hex(keys.seal.as_ref()),
-            ));
+            let input = member("input", &json_string(&b64::encode(input)));
+            vec![token, input, member("keys", &keys_text(keyed)?)]
         }
-        Message::CancelChild { execution_id } => {
-            id(execution_id, "execution_id")?;
-            members.push(format!("\"execution_id\":{}", json_string(execution_id)));
-        }
+        Message::CancelChild { execution_id } => vec![id("execution_id", execution_id)?],
         Message::Vouched {
             execution_id,
             attempt,
             signature,
-        } => {
-            id(execution_id, "execution_id")?;
-            id(attempt, "attempt")?;
-            if !is_signature(signature) {
-                return Err(Invalid("signature"));
-            }
-            members.push(format!("\"execution_id\":{}", json_string(execution_id)));
-            members.push(format!("\"attempt\":{}", json_string(attempt)));
-            members.push(format!("\"signature\":{}", json_string(signature)));
-        }
+        } => vec![
+            id("execution_id", execution_id)?,
+            id("attempt", attempt)?,
+            text("signature", signature, is_signature)?,
+        ],
         Message::Recipient {
             execution_id,
             attempt,
             public_key,
-        } => {
-            id(execution_id, "execution_id")?;
-            id(attempt, "attempt")?;
-            if !is_public_key(public_key) {
-                return Err(Invalid("public_key"));
-            }
-            members.push(format!("\"execution_id\":{}", json_string(execution_id)));
-            members.push(format!("\"attempt\":{}", json_string(attempt)));
-            members.push(format!("\"public_key\":{}", json_string(public_key)));
-        }
+        } => vec![
+            id("execution_id", execution_id)?,
+            id("attempt", attempt)?,
+            text("public_key", public_key, is_public_key)?,
+        ],
         Message::Child {
             execution_id,
             attempt,
-        } => {
-            id(execution_id, "execution_id")?;
-            id(attempt, "attempt")?;
-            members.push(format!("\"execution_id\":{}", json_string(execution_id)));
-            members.push(format!("\"attempt\":{}", json_string(attempt)));
-        }
+        } => vec![id("execution_id", execution_id)?, id("attempt", attempt)?],
         Message::Complete {
             execution_id,
             clean,
-        } => {
-            id(execution_id, "execution_id")?;
-            members.push(format!("\"execution_id\":{}", json_string(execution_id)));
-            members.push(format!("\"clean\":{clean}"));
-        }
+        } => vec![
+            id("execution_id", execution_id)?,
+            member("clean", &clean.to_string()),
+        ],
         Message::Exit { runner, open } => {
-            id(runner, "runner")?;
-            if open.len() > MAX_OPEN || !open.iter().all(|attempt| is_id(attempt)) {
+            let runner = id("runner", runner)?;
+            if open.len() > MAX_OPEN || !open.iter().all(|attempt| is_value(attempt)) {
                 return Err(Invalid("open"));
             }
-            let open: Vec<String> = open.iter().map(|attempt| json_string(attempt)).collect();
-            members.push(format!("\"runner\":{}", json_string(runner)));
-            members.push(format!("\"open\":[{}]", open.join(",")));
+            let open: Vec<_> = open.iter().map(|it| json_string(it).to_string()).collect();
+            vec![runner, member("open", &format!("[{}]", open.join(",")))]
         }
-        Message::Event(event) => {
-            members.extend(event_members(event)?);
-        }
+        Message::Event(event) => event_members(event)?,
+    };
+    let name = message.type_name();
+    let mut line = format!("{{\"v\":{VERSION},\"type\":\"{name}\"").into_bytes();
+    for member in members {
+        line.push(b',');
+        line.extend_from_slice(member.as_bytes());
     }
-    let mut line = format!("{{{}}}", members.join(",")).into_bytes();
+    line.push(b'}');
     if matches!(message, Message::Event(_)) && line.len() > MAX_EVENT_LINE_BYTES {
         return Err(Invalid("event"));
     }
     line.push(b'\n');
     Ok(line)
+}
+
+// An attempt and its two keys, as an `assign` writes them.
+fn keys_text(keyed: &Keyed) -> Result<String, Invalid> {
+    let Attempt {
+        athanor_id,
+        execution_id,
+        attempt,
+        fence,
+        generation,
+        service,
+    } = &keyed.attempt;
+    for (value, name) in [
+        (athanor_id, "keys.attempt.athanor_id"),
+        (execution_id, "keys.attempt.execution_id"),
+        (attempt, "keys.attempt.attempt"),
+        (service, "keys.attempt.service"),
+    ] {
+        id(name, value)?;
+    }
+    within_integer(*fence, "keys.attempt.fence")?;
+    within_integer(*generation, "keys.attempt.generation")?;
+    let of = [
+        id("athanor_id", athanor_id)?,
+        id("execution_id", execution_id)?,
+        id("attempt", attempt)?,
+        member("fence", &fence.to_string()),
+        member("generation", &generation.to_string()),
+        id("service", service)?,
+    ]
+    .join(",");
+    let key = |name, key: &Key| member(name, &json_string(&key_to_hex(key)));
+    let (call, seal) = (&keyed.keys.call, &keyed.keys.seal);
+    Ok(format!(
+        "{{\"attempt\":{{{of}}},{},{}}}",
+        key("call", call),
+        key("seal", seal)
+    ))
 }
 
 // An event's members as written: its name, then its measurements and its
@@ -426,7 +455,7 @@ fn event_members(event: &Event) -> Result<Vec<String>, Invalid> {
             .find(|(given, _)| given == name)
             .ok_or(Invalid("measurements"))?;
         within_integer(*value, "measurements")?;
-        measurements.push(format!("{}:{value}", json_string(name)));
+        measurements.push(member(name, &value.to_string()));
     }
     let mut metadata = Vec::new();
     for (name, field) in *described {
@@ -436,23 +465,23 @@ fn event_members(event: &Event) -> Result<Vec<String>, Invalid> {
             .find(|(given, _)| given == name)
             .ok_or(Invalid("metadata"))?;
         let written = match (field, value) {
-            (Field::Text, Meta::Text(text)) => json_string(cut(text)),
+            (Field::Text, Meta::Text(text)) => json_string(cut(text)).to_string(),
             (Field::Words(words) | Field::StatusOrWords(words), Meta::Text(word))
                 if words.contains(&word.as_str()) =>
             {
-                json_string(word)
+                json_string(word).to_string()
             }
             (Field::StatusOrWords(_), Meta::Integer(status)) if (100..=599).contains(status) => {
                 status.to_string()
             }
             _ => return Err(Invalid("metadata")),
         };
-        metadata.push(format!("{}:{written}", json_string(name)));
+        metadata.push(member(name, &written));
     }
     Ok(vec![
-        format!("\"name\":{}", json_string(event.name)),
-        format!("\"measurements\":{{{}}}", measurements.join(",")),
-        format!("\"metadata\":{{{}}}", metadata.join(",")),
+        member("name", &json_string(event.name)),
+        member("measurements", &format!("{{{}}}", measurements.join(","))),
+        member("metadata", &format!("{{{}}}", metadata.join(","))),
     ])
 }
 
@@ -476,7 +505,7 @@ pub type Roster = (
     &'static [(&'static str, Field)],
 );
 
-/// The operator events a runner sends (`Prima.RunnerControl`'s roster):
+/// The operator events a runner sends (`runner_control.json`'s `events`):
 /// each name, its measurements (integers, each `duration_ms` in
 /// milliseconds and each `system_time` in microseconds since the epoch on
 /// the runner's clock) and its metadata, in the roster's order.
@@ -520,24 +549,8 @@ pub const EVENTS: [Roster; 5] = [
     ),
 ];
 
-fn id(value: &str, name: &'static str) -> Result<(), Invalid> {
-    if is_id(value) {
-        Ok(())
-    } else {
-        Err(Invalid(name))
-    }
-}
-
-fn text(value: &str, name: &'static str) -> Result<(), Invalid> {
-    if is_text(value) {
-        Ok(())
-    } else {
-        Err(Invalid(name))
-    }
-}
-
 fn within_integer(value: u64, name: &'static str) -> Result<(), Invalid> {
-    if value <= MAX_INTEGER {
+    if value <= MAX_SAFE_INTEGER {
         Ok(())
     } else {
         Err(Invalid(name))
@@ -570,22 +583,14 @@ pub fn decode(line: &[u8]) -> Result<Message, Refusal> {
     if *name == "event" && line.len() > MAX_EVENT_LINE_BYTES {
         return Err(Refusal::OversizeLine);
     }
-    let reader = Reader {
-        object,
-        path: String::new(),
-    };
-    reader.no_unknown(&[&["v", "type"], *fields].concat())?;
+    let reader = Fields::of(object);
+    reader.only(&[&["v", "type"], *fields].concat())?;
     match *name {
-        "assign" => {
-            let assignment = Zeroizing::new(reader.text("assignment")?);
-            let input = reader.input("input")?;
-            let keys = reader.keys("keys")?;
-            Ok(Message::Assign {
-                assignment,
-                input,
-                keys,
-            })
-        }
+        "assign" => Ok(Message::Assign {
+            assignment: Token::from_wire(reader.that("assignment", is_text)?),
+            input: input(&reader)?,
+            keyed: keyed(&reader.object("keys")?)?,
+        }),
         "cancel_child" => Ok(Message::CancelChild {
             execution_id: reader.id("execution_id")?,
         }),
@@ -609,209 +614,119 @@ pub fn decode(line: &[u8]) -> Result<Message, Refusal> {
         }),
         "exit" => Ok(Message::Exit {
             runner: reader.id("runner")?,
-            open: reader.ids("open")?,
+            open: open(&reader)?,
         }),
-        _event => reader.event().map(Message::Event),
+        _event => event(&reader).map(Message::Event),
     }
 }
 
-/// One object's members, read field by field, each refusal naming its
-/// member by `path`.
-struct Reader<'a> {
-    object: &'a Map<String, Value>,
-    path: String,
+// An `assign`'s input. Base64 grows bytes by a third, so a text longer than the
+// largest input's is refused before it is decoded.
+fn input(frame: &Fields<'_>) -> Result<Zeroizing<Vec<u8>>, Refusal> {
+    const FIELD: &str = "input";
+    let value = frame.string(FIELD)?;
+    if value.len() > b64::encoded_len(MAX_INPUT_BYTES) {
+        return Err(Refusal::Oversize(frame.name(FIELD)));
+    }
+    // Held for wiping from the moment it is decoded, refused or not.
+    let bytes = b64::decode_carried(value).ok_or_else(|| frame.invalid(FIELD))?;
+    let bytes = Zeroizing::new(bytes);
+    if bytes.len() > MAX_INPUT_BYTES {
+        return Err(Refusal::Oversize(frame.name(FIELD)));
+    }
+    Ok(bytes)
 }
 
-impl Reader<'_> {
-    fn name(&self, field: &str) -> String {
-        format!("{}{field}", self.path)
-    }
+// The attempt and the two keys an `assign` carries.
+fn keyed(keys: &Fields<'_>) -> Result<Keyed, Refusal> {
+    keys.only(&["attempt", "call", "seal"])?;
+    let attempt = keys.object("attempt")?;
+    attempt.only(&ATTEMPT_FIELDS)?;
+    let integer = |field| attempt.integer(field, 0..=MAX_SAFE_INTEGER);
+    let attempt = Attempt {
+        athanor_id: attempt.id("athanor_id")?,
+        execution_id: attempt.id("execution_id")?,
+        attempt: attempt.id("attempt")?,
+        fence: integer("fence")?,
+        generation: integer("generation")?,
+        service: attempt.id("service")?,
+    };
+    let key = |field| {
+        let digits = keys.string(field)?;
+        key_from_lower_hex(digits).ok_or_else(|| keys.invalid(field))
+    };
+    let keys = AttemptKeys {
+        call: key("call")?,
+        seal: key("seal")?,
+    };
+    Ok(Keyed {
+        attempt,
+        keys: Arc::new(keys),
+    })
+}
 
-    // The first member the fields do not declare, by name: the object's
-    // keys are held sorted.
-    fn no_unknown(&self, fields: &[&str]) -> Result<(), Refusal> {
-        match self
-            .object
-            .keys()
-            .find(|key| !fields.contains(&key.as_str()))
-        {
-            Some(unknown) => Err(Refusal::UnknownField(self.name(unknown))),
-            None => Ok(()),
+// The attempts an `exit` lists.
+fn open(frame: &Fields<'_>) -> Result<Vec<String>, Refusal> {
+    const FIELD: &str = "open";
+    let values = frame.list(FIELD)?;
+    if values.len() > MAX_OPEN {
+        return Err(Refusal::Oversize(frame.name(FIELD)));
+    }
+    let attempts = values.iter().map(|value| match value.as_str() {
+        Some(attempt) if is_value(attempt) => Ok(attempt.to_owned()),
+        _ => Err(frame.invalid(FIELD).into()),
+    });
+    attempts.collect()
+}
+
+// An event: its name on the roster, then its measurements and its metadata,
+// each object's unknown members first, then each member in the roster's order.
+fn event(frame: &Fields<'_>) -> Result<Event, Refusal> {
+    let named = frame.string("name")?;
+    let Some((name, measured, described)) = EVENTS.iter().find(|(name, _, _)| *name == named)
+    else {
+        return Err(frame.invalid("name").into());
+    };
+    let measurements_of = frame.object("measurements")?;
+    measurements_of.only(measured)?;
+    let mut measurements = Vec::new();
+    for field in *measured {
+        measurements.push((
+            *field,
+            measurements_of.integer(field, 0..=MAX_SAFE_INTEGER)?,
+        ));
+    }
+    let metadata_of = frame.object("metadata")?;
+    let names: Vec<&str> = described.iter().map(|(name, _)| *name).collect();
+    metadata_of.only(&names)?;
+    let mut metadata = Vec::new();
+    for (field, kind) in *described {
+        metadata.push((*field, meta(&metadata_of, field, *kind)?));
+    }
+    Ok(Event {
+        name,
+        measurements,
+        metadata,
+    })
+}
+
+fn meta(metadata: &Fields<'_>, field: &str, kind: Field) -> Result<Meta, Refusal> {
+    match (kind, metadata.member(field)?) {
+        (Field::Text, Value::String(text)) if text.len() > MAX_EVENT_STRING_BYTES => {
+            Err(Refusal::Oversize(metadata.name(field)))
         }
-    }
-
-    fn member(&self, field: &str) -> Result<&Value, Refusal> {
-        self.object
-            .get(field)
-            .ok_or_else(|| Refusal::MissingField(self.name(field)))
-    }
-
-    fn string(&self, field: &str) -> Result<&str, Refusal> {
-        self.member(field)?
-            .as_str()
-            .ok_or_else(|| Refusal::WrongType(self.name(field)))
-    }
-
-    // A text that `is` one of its field's.
-    fn that(&self, field: &str, is: fn(&str) -> bool) -> Result<String, Refusal> {
-        let value = self.string(field)?;
-        if is(value) {
-            Ok(value.to_owned())
-        } else {
-            Err(Refusal::InvalidField(self.name(field)))
-        }
-    }
-
-    fn id(&self, field: &str) -> Result<String, Refusal> {
-        self.that(field, is_id)
-    }
-
-    fn text(&self, field: &str) -> Result<String, Refusal> {
-        self.that(field, is_text)
-    }
-
-    fn boolean(&self, field: &str) -> Result<bool, Refusal> {
-        self.member(field)?
-            .as_bool()
-            .ok_or_else(|| Refusal::WrongType(self.name(field)))
-    }
-
-    fn integer(&self, field: &str) -> Result<u64, Refusal> {
-        bounded(self.member(field)?, 0..=MAX_INTEGER).map_err(|integer| {
-            if integer {
-                Refusal::InvalidField(self.name(field))
+        (Field::Text, Value::String(text)) => Ok(Meta::text(text)),
+        (Field::Words(words) | Field::StatusOrWords(words), Value::String(word)) => {
+            if words.contains(&word.as_str()) {
+                Ok(Meta::text(word))
             } else {
-                Refusal::WrongType(self.name(field))
+                Err(metadata.invalid(field).into())
             }
-        })
-    }
-
-    fn key(&self, field: &str) -> Result<Key, Refusal> {
-        let value = self.string(field)?;
-        hex_key(value).ok_or_else(|| Refusal::InvalidField(self.name(field)))
-    }
-
-    // Base64 grows bytes by a third, so a text longer than the largest
-    // input's is refused before it is decoded.
-    fn input(&self, field: &str) -> Result<Zeroizing<Vec<u8>>, Refusal> {
-        let value = self.string(field)?;
-        if value.len() > MAX_INPUT_BYTES.div_ceil(3) * 4 {
-            return Err(Refusal::Oversize(self.name(field)));
         }
-        // Held for wiping from the moment it is decoded, refused or not.
-        let bytes = Zeroizing::new(
-            decode_base64(value).ok_or_else(|| Refusal::InvalidField(self.name(field)))?,
-        );
-        if bytes.len() > MAX_INPUT_BYTES {
-            return Err(Refusal::Oversize(self.name(field)));
+        (Field::StatusOrWords(_), Value::Number(_)) => {
+            Ok(Meta::Integer(metadata.integer(field, 100..=599)?))
         }
-        Ok(bytes)
-    }
-
-    fn ids(&self, field: &str) -> Result<Vec<String>, Refusal> {
-        let Value::Array(values) = self.member(field)? else {
-            return Err(Refusal::WrongType(self.name(field)));
-        };
-        if values.len() > MAX_OPEN {
-            return Err(Refusal::Oversize(self.name(field)));
-        }
-        values
-            .iter()
-            .map(|value| match value.as_str() {
-                Some(attempt) if is_id(attempt) => Ok(attempt.to_owned()),
-                _ => Err(Refusal::InvalidField(self.name(field))),
-            })
-            .collect()
-    }
-
-    fn object(&self, field: &str) -> Result<Reader<'_>, Refusal> {
-        match self.member(field)? {
-            Value::Object(object) => Ok(Reader {
-                object,
-                path: format!("{}.", self.name(field)),
-            }),
-            _ => Err(Refusal::WrongType(self.name(field))),
-        }
-    }
-
-    // An event: its name on the roster, then its measurements and its
-    // metadata, each object's unknown members first, then each member in
-    // the roster's order.
-    fn event(&self) -> Result<Event, Refusal> {
-        let named = self.string("name")?;
-        let Some((name, measured, described)) = EVENTS.iter().find(|(name, _, _)| *name == named)
-        else {
-            return Err(Refusal::InvalidField(self.name("name")));
-        };
-        let measurements_of = self.object("measurements")?;
-        measurements_of.no_unknown(measured)?;
-        let mut measurements = Vec::new();
-        for field in *measured {
-            measurements.push((*field, measurements_of.integer(field)?));
-        }
-        let metadata_of = self.object("metadata")?;
-        let names: Vec<&str> = described.iter().map(|(name, _)| *name).collect();
-        metadata_of.no_unknown(&names)?;
-        let mut metadata = Vec::new();
-        for (field, kind) in *described {
-            metadata.push((*field, metadata_of.meta(field, *kind)?));
-        }
-        Ok(Event {
-            name,
-            measurements,
-            metadata,
-        })
-    }
-
-    fn meta(&self, field: &str, kind: Field) -> Result<Meta, Refusal> {
-        let value = self.member(field)?;
-        let wrong = || Refusal::WrongType(self.name(field));
-        let invalid = || Refusal::InvalidField(self.name(field));
-        let text = |text: &str| {
-            if text.len() > MAX_EVENT_STRING_BYTES {
-                Err(Refusal::Oversize(self.name(field)))
-            } else {
-                Ok(Meta::Text(text.to_owned()))
-            }
-        };
-        match (kind, value) {
-            (Field::Text, Value::String(given)) => text(given),
-            (Field::Words(words) | Field::StatusOrWords(words), Value::String(word)) => {
-                if words.contains(&word.as_str()) {
-                    Ok(Meta::Text(word.clone()))
-                } else {
-                    Err(invalid())
-                }
-            }
-            (Field::StatusOrWords(_), Value::Number(_)) => match integer(value) {
-                Some(Integer::Whole(status)) if (100..=599).contains(&status) => {
-                    Ok(Meta::Integer(status))
-                }
-                Some(_) => Err(invalid()),
-                None => Err(wrong()),
-            },
-            _ => Err(wrong()),
-        }
-    }
-
-    fn keys(&self, field: &str) -> Result<AttemptKeys, Refusal> {
-        let keys = self.object(field)?;
-        keys.no_unknown(&["attempt", "call", "seal"])?;
-        let attempt = keys.object("attempt")?;
-        attempt.no_unknown(&ATTEMPT_FIELDS)?;
-        let attempt = Attempt {
-            athanor_id: attempt.id("athanor_id")?,
-            execution_id: attempt.id("execution_id")?,
-            attempt: attempt.id("attempt")?,
-            fence: attempt.integer("fence")?,
-            generation: attempt.integer("generation")?,
-            service: attempt.id("service")?,
-        };
-        Ok(AttemptKeys {
-            attempt,
-            call: keys.key("call")?,
-            seal: keys.key("seal")?,
-        })
+        _ => Err(metadata.wrong(field).into()),
     }
 }
 
@@ -890,7 +805,7 @@ impl Environment {
         let required = |name: &'static str| get(name)?.ok_or(EnvironmentRefusal::Missing(name));
         let identifier = |name: &'static str| {
             let value = required(name)?;
-            if is_id(value) {
+            if is_value(value) {
                 Ok(value.to_owned())
             } else {
                 Err(EnvironmentRefusal::Malformed(name))

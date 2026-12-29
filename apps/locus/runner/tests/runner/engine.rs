@@ -8,15 +8,14 @@
 //! Prima's admission runs (`scripts/wasm-tools.sh`); and the probe that
 //! reads a run's WASI context, run in one that holds what a run's lacks.
 
-mod support;
-
 use std::collections::BTreeSet;
 
+use prima::digest::Digest;
+use prima::locus::authority::{Authority, Limits};
 use serde_json::Value;
 
-use cyfr_runner::authority;
+use crate::support;
 use cyfr_runner::engine::{self, Unadmitted};
-use cyfr_runner::wire;
 
 fn cases<'a>(section: &'a Value, name: &str) -> &'a Vec<Value> {
     let cases = section
@@ -64,28 +63,29 @@ fn the_refused_features_are_the_vectors() {
 #[test]
 fn every_reagent_is_classified_as_prima_classifies_it_in_prima_s_sentence() {
     let v = support::fixture("reagent_features.json");
-    let sentence =
-        |name: &str, digest: &str| text(&v["sentences"][name]).replace("{digest}", digest);
+    let sentence = |name: &str, digest: Digest| {
+        text(&v["sentences"][name]).replace("{digest}", &digest.to_string())
+    };
     for case in cases(&v["cases"], "cases") {
         let why = text(&case["why"]);
         let bytes = case_bytes(case);
-        let digest = engine::digest(&bytes);
+        let digest = Digest::of(&bytes);
         let classified = engine::classify(&bytes);
         match text(&case["outcome"]) {
             "admitted" => assert_eq!(classified, Ok(()), "{why}"),
             "reagent_feature_refused" => {
                 assert_eq!(classified, Err(Unadmitted::FeatureRefused), "{why}");
                 assert_eq!(
-                    engine::unadmitted(Unadmitted::FeatureRefused, &digest),
-                    sentence("reagent_feature_refused", &digest),
+                    engine::unadmitted(Unadmitted::FeatureRefused, digest),
+                    sentence("reagent_feature_refused", digest),
                     "{why}"
                 );
             }
             "reagent_invalid" => {
                 assert_eq!(classified, Err(Unadmitted::Invalid), "{why}");
                 assert_eq!(
-                    engine::unadmitted(Unadmitted::Invalid, &digest),
-                    sentence("reagent_invalid", &digest),
+                    engine::unadmitted(Unadmitted::Invalid, digest),
+                    sentence("reagent_invalid", digest),
                     "{why}"
                 );
             }
@@ -96,21 +96,25 @@ fn every_reagent_is_classified_as_prima_classifies_it_in_prima_s_sentence() {
 
 #[test]
 fn the_validator_the_crate_runs_is_the_one_prima_admits_with() {
-    // wasm-tools 1.N is built on wasmparser 0.N: the crate's wasmparser
-    // (Cargo.lock) and the wasm-tools Prima's admission runs
-    // (scripts/wasm-tools.sh) answer alike only at the same N.
-    let lock = String::from_utf8(support::bytes("apps/locus/runner/Cargo.lock")).expect("text");
-    let wasmparser = lock
-        .split("[[package]]")
-        .find(|package| package.contains("name = \"wasmparser\""))
-        .and_then(|package| {
-            package
-                .lines()
-                .find_map(|line| line.strip_prefix("version = "))
-        })
-        .expect("wasmparser in the lock")
-        .trim_matches('"')
-        .to_owned();
+    // wasm-tools 1.N is built on wasmparser 0.N: the wasmparser the engine is
+    // built with, which Cargo.lock names beside it, and the wasm-tools that
+    // makes the test programs (scripts/wasm-tools.sh) answer alike only at the
+    // same N. Compendium's admission has the engine's own.
+    let lock = String::from_utf8(support::bytes("Cargo.lock")).expect("text");
+    let built_with = |name: &str| {
+        lock.split("[[package]]")
+            .find(|package| package.contains(&format!("\nname = \"{name}\"\n")))
+            .and_then(|package| {
+                package
+                    .lines()
+                    .find_map(|line| line.trim().strip_prefix("\"wasmparser "))
+            })
+            .unwrap_or_else(|| panic!("no wasmparser under {name} in the lock"))
+            .trim_end_matches("\",")
+            .to_owned()
+    };
+    let wasmparser = built_with("wasmtime");
+    assert_eq!(built_with("compendium"), wasmparser);
     let script = String::from_utf8(support::bytes("scripts/wasm-tools.sh")).expect("text");
     let pinned = script
         .lines()
@@ -125,30 +129,33 @@ fn the_validator_the_crate_runs_is_the_one_prima_admits_with() {
     );
 }
 
+/// A vector's value as an assignment carries it.
+fn document(value: &Value) -> prima::json::Value {
+    prima::json::read(value.to_string().as_bytes()).expect("a document")
+}
+
 #[test]
 fn every_authority_reads_as_prima_reads_it() {
     let v = support::fixture("authority_wire.json");
     for case in cases(&v["read"], "read") {
         let why = text(&case["why"]);
-        let read = authority::read(&wire::Json::from_value(case["authority"].clone()))
+        let read = Authority::read(&document(&case["authority"]))
             .unwrap_or_else(|refused| panic!("{why}: {refused:?}"));
         let limits = &case["limits"];
-        let expected = authority::Limits {
+        let expected = Limits {
             timeout: text(&limits["timeout"]).to_owned(),
             max_memory_bytes: limits["max_memory_bytes"].as_u64().expect("a count"),
             max_request_size: limits["max_request_size"].as_u64().expect("a count"),
             max_response_size: limits["max_response_size"].as_u64().expect("a count"),
             max_concurrent_tasks: limits["max_concurrent_tasks"].as_u64().expect("a count"),
-            rate_limit: authority::RateLimit {
-                requests: limits["rate_limit"]["requests"].as_u64().expect("a count"),
-                window: text(&limits["rate_limit"]["window"]).to_owned(),
-            },
+            rate_requests: limits["rate_limit"]["requests"].as_u64().expect("a count"),
+            rate_window: text(&limits["rate_limit"]["window"]).to_owned(),
         };
         assert_eq!(read.limits, expected, "{why}");
     }
     for case in cases(&v["refused"], "refused") {
         let why = text(&case["why"]);
-        let read = authority::read(&wire::Json::from_value(case["authority"].clone()));
+        let read = Authority::read(&document(&case["authority"]));
         assert!(read.is_err(), "{why}: {read:?}");
     }
 }
@@ -198,9 +205,9 @@ fn the_engine_admits_a_reagent_built_for_the_one_world_whose_imports_are_async()
 async fn a_kept_compile_leaves_when_its_time_passes_with_no_lookup() {
     let engine = engine::Engine::new().expect("the engine");
     let bytes = support::bytes("tests/wasm/echo.wasm");
-    let digest = engine::digest(&bytes);
-    engine.compile(&digest, bytes).await.expect("a compile");
-    assert!(engine.kept(&digest).is_some());
+    let digest = Digest::of(&bytes);
+    engine.compile(digest, bytes).await.expect("a compile");
+    assert!(engine.kept(digest).is_some());
     // What the engine holds is read without a lookup, which could evict.
     tokio::time::advance(engine::KEPT_FOR - std::time::Duration::from_secs(1)).await;
     tokio::task::yield_now().await;
@@ -213,7 +220,7 @@ async fn a_kept_compile_leaves_when_its_time_passes_with_no_lookup() {
         0,
         "gone once they pass, with no lookup"
     );
-    assert!(engine.kept(&digest).is_none());
+    assert!(engine.kept(digest).is_none());
 }
 
 /// A store's data of this test's own: the WASI context it is handed.

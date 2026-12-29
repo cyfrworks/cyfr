@@ -1,15 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-# The Rust workspace: cyfrd, cyfr-teller and every crate they are built
-# from, and the three development tools no shipped crate depends on.
+# The Rust workspace: cyfrd, cyfr-teller, the WASM runner and every crate they
+# are built from, and the three development tools no shipped crate depends on.
 #
-# The carried Rust under apps/, seed/ and tests/ (the WASM runner, the seed
+# The runner is built and tested by itself (scripts/runner.sh), and never beside
+# the home's crates: it has serde_json keep each number's text, and Cargo gives a
+# dependency every feature that the packages it builds together ask for.
+#
+# The other Rust under apps/, seed/ and tests/ (the native client, the seed
 # reagents and the test guests) keeps its own manifests and lockfiles, and
 # no cargo command here reaches it.
 [workspace]
 resolver = "3"
 members = [
+    "apps/locus/runner",
     "contracts/gen",
     "crates/aqua",
     "crates/aqua-core",
@@ -69,6 +74,7 @@ hpke = { version = "0.15.3", default-features = false, features = ["aes", "alloc
 hyper = { version = "1.13.1", default-features = false, features = ["client", "http1"] }
 ipnet = { version = "2.12.3", default-features = false, features = ["std"] }
 jsonschema = { version = "0.67.0", default-features = false }
+libc = { version = "0.2.192", default-features = false }
 opus = { path = "crates/opus" }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
 prettyplease = "0.3.0"
@@ -80,6 +86,7 @@ rustix = { version = "1.1.7", features = ["fs", "process", "rand", "thread", "ti
 rustls = { version = "0.23.49", default-features = false, features = ["prefer-post-quantum", "std", "tls12"] }
 sanctum = { path = "crates/sanctum" }
 saphyr-parser = "0.5.0"
+seccompiler = { version = "0.5.0", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 serde_yaml_ng = "0.10.0"
@@ -94,8 +101,10 @@ toml = { version = "1.2.3", default-features = false, features = ["parse", "serd
 trybuild = "1.0.128"
 uuid = { version = "1.30.0", default-features = false, features = ["std"] }
 # What reads a reagent before it is stored is what the runner's engine reads it
-# with (apps/locus/runner/Cargo.lock), so the two answer alike of each.
+# with, so the two answer alike of each: the versions here are Wasmtime's own.
 wasmparser = { version = "=0.263.0", default-features = false, features = ["component-model", "features", "std", "validate"] }
+wasmtime = { version = "=51.0.2", default-features = false, features = ["async", "component-model", "component-model-async", "cranelift", "reexport-wasmparser", "runtime", "std"] }
+wasmtime-wasi = { version = "=51.0.2", default-features = false, features = ["p2"] }
 webpki-roots = "1.0.12"
 wit-component = { version = "=0.263.0", default-features = false }
 wit-parser = { version = "=0.263.0", default-features = false, features = ["decoding", "std"] }
@@ -109,9 +118,15 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
-# A panic ends its task and not the process (cyfrd's Scope catches it), and
-# the symbols are a file beside the binary.
+# A panic ends its task and not the process (cyfrd's Scope catches it), but in
+# the teller and the runner, which each end at one before it unwinds; and the
+# symbols are a file beside the binary.
 [profile.release]
 debug = "line-tables-only"
 panic = "unwind"
 split-debuginfo = "packed"
+
+# The runner says where it panicked and walks no stack, so its lines are no part
+# of it.
+[profile.release.package.cyfr-runner]
+strip = "debuginfo"
