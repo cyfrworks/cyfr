@@ -158,6 +158,112 @@
         }
       ]
     },
+    "entry.deactivate": {
+      "answers": {
+        "asked": {
+          "least": {
+            "asked": {
+              "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            }
+          },
+          "most": {
+            "asked": {
+              "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            }
+          }
+        },
+        "deactivated": {
+          "least": {
+            "deactivated": {
+              "entry": "t:local.weather-lookup:0.5.0"
+            }
+          },
+          "most": {
+            "deactivated": {
+              "entry": "t:local.weather-lookup:0.5.0"
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "entry": "t:local.weather-lookup:0.5.0"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup:0.5.0"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup:0.5.0",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "t:local.weather-lookup:0.5.0"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "refused",
+          "why": "entry left out"
+        },
+        {
+          "args": {
+            "entry": null
+          },
+          "expect": "refused",
+          "why": "entry null"
+        },
+        {
+          "args": {
+            "entry": ""
+          },
+          "expect": "refused",
+          "why": "entry empty"
+        },
+        {
+          "args": {
+            "entry": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "entry one character past its most"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup:0.5.0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "entry its example drawn out past its most"
+        },
+        {
+          "args": {
+            "entry": "x"
+          },
+          "expect": "refused",
+          "why": "entry of another kind"
+        },
+        {
+          "args": {
+            "entry": 1
+          },
+          "expect": "refused",
+          "why": "entry a number"
+        }
+      ]
+    },
     "entry.fork": {
       "answers": {
         "asked": {
@@ -1503,7 +1609,7 @@
         {
           "args": {
             "after": "t:local.weather-lookup:0.5.0",
-            "kind": "tincture",
+            "kind": "scroll",
             "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           "expect": "accepted",
@@ -1519,7 +1625,7 @@
         {
           "args": [
             "t:local.weather-lookup:0.5.0",
-            "tincture",
+            "scroll",
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           ],
           "expect": "refused",

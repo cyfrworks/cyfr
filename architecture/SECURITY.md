@@ -249,6 +249,8 @@ Standing approval rules:
 - Re-checked on every use; revoking or narrowing an entry—or reconnecting OAuth via `vault.authorize`—invalidates prior approvals (routine OAuth token refreshes preserve them).
 - Bound to exact caller identity; changing a manifest digest creates a distinct caller.
 - Operations marked `turn_approval: once_only` (destructive file/entry/trigger deletes and `entry.publish`) raise a `Line` that carries the `once_only` restriction. It is a `Line`, not a card kind of its own: it accepts only `allow_once` or `deny`, never `allow_always`, only Prism's system surface may allow it, and a chat channel may only `deny` it, whatever that channel has enabled ([sanctum.md](modules/sanctum.md) §4.10).
+- **A scroll is consented to one version at a time.** A scroll is a pack of files a program reads, and may hold hooks, MCP servers, and scripts, so what one version of it runs says nothing of the next. When a turn calls `entry.activate` on an `s:` entry, the `Line` carries the `once_only` restriction although the operation is `scoped` for every other entry. No standing answer ever covers it, and one `allow_once` is good for one use of one version, bound to the digests of its manifest and its files. The card names the hooks, MCP servers, and scripts that reading the files finds, and any JSON, TOML, or YAML settings, a text's front matter included, that do not read whole or hold a name CYFR cannot tell; where there are more than it has room for, it says how many it leaves out. That list is what CYFR reads in the files, not a proof that nothing else runs. `contracts/authority.json` holds the rule (`lines`, `once_only.entries`), and Sanctum enforces it whatever the caller sends.
+- Switching an entry off (`entry.deactivate`) atomically invalidates every standing answer and every unspent `allow_once` that would activate it again.
 - Removing an entry atomically invalidates every matching standing answer and every unspent `allow_once` approval, regardless of clock/deadline.
 - Standing denials reject matching calls silently without re-prompting. Dismissing a card leaves it undecided.
 
@@ -421,7 +423,7 @@ A paired chat channel provides one user with private access to their own Aqua—
 | Message personal Aqua, attach files, stop a turn | Yes | Yes |
 | Deny or cancel any card (including `secret` and `once_only` lines) | Yes | Yes |
 | `allow_once` on an eligible non-secret, non-`once_only` `Line` | Only if explicitly enabled by the user for this channel | Yes |
-| Approve a `once_only` `Line` (deletes, `entry.publish`) | No (deny only; sends link) | Yes (`allow_once` only; never `allow_always`) |
+| Approve a `once_only` `Line` (deletes, `entry.publish`, activating a scroll) | No (deny only; sends link) | Yes (`allow_once` only; never `allow_always`) |
 | Approve a reagent `Ask` (once or standing) | No (sends link) | Yes |
 | Approve a `secret` line or grant standing approval | No (sends link) | Yes |
 | Enter or view a secret | No | Yes (sealed) |

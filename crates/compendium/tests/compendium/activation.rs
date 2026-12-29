@@ -10,12 +10,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use arca::{AthanorRead, Delivery, Lane};
 use compendium::ops::{
-    EntryActivate, EntryActivateAnswer, EntryActivateArgs, EntryHandlers, EntryRemove,
-    EntryRemoveArgs,
+    EntryActivate, EntryActivateAnswer, EntryActivateArgs, EntryDeactivate, EntryDeactivateArgs,
+    EntryHandlers, EntryRemove, EntryRemoveArgs,
 };
 use compendium::ports::Facts;
 use compendium::testkit::{FakeBuilds, fill};
-use compendium::{Compendium, EntryActivated, EntryRemoved, Shipped};
+use compendium::{Compendium, EntryActivated, EntryDeactivated, EntryRemoved, Shipped};
 use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::{Actor, AthanorId, CardId, EntryRef, Generation, Operation, Refusal, RunId};
@@ -30,7 +30,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::seed::{release, signs_in, tincture};
+use crate::seed::{release, scroll, signs_in, tincture};
 use crate::support::entry;
 
 /// Every run goes on.
@@ -49,6 +49,7 @@ fn shipped(named: &str) -> Shipped {
     let root = match named.kind {
         EntryKind::Reagent => release("activation", name, version, ""),
         EntryKind::Tincture => tincture(name, version),
+        EntryKind::Scroll => scroll(name, version, &[("SKILL.md", version.as_bytes())]),
     };
     Shipped::read(&root, &named).unwrap()
 }
@@ -219,6 +220,15 @@ impl Live {
         assert!(matches!(activated, EntryActivateAnswer::Activated { .. }));
     }
 
+    async fn switches_off(&self, named: &str) {
+        let args = EntryDeactivateArgs {
+            entry: entry(named),
+        };
+        let call = self.admitted::<EntryDeactivate>(args).await;
+        let off = EntryHandlers::deactivate(&*self.compendium, call).await;
+        drop(off.unwrap());
+    }
+
     async fn removes(&self, named: &str) {
         let args = EntryRemoveArgs {
             entry: entry(named),
@@ -253,14 +263,14 @@ impl Live {
     }
 }
 
-const KINDS: [&str; 2] = ["r", "t"];
+const KINDS: [&str; 3] = ["r", "t", "s"];
 
-/// Its person chooses another version, a release ships one, or the entry is
-/// removed: nothing the code that ran was given is there for anyone, and
+/// Its person chooses another version or none, a release ships one, or the
+/// entry is removed: nothing the code that ran was given is there for anyone, and
 /// what other entries were given is as it was.
 #[tokio::test]
 async fn what_a_version_was_given_ends_when_it_runs_no_more() {
-    for how in ["chosen", "shipped", "removed"] {
+    for how in ["chosen", "shipped", "switched off", "removed"] {
         let home = Live::new().await;
         let (mut over, mut beside) = (Vec::new(), Vec::new());
         for kind in KINDS {
@@ -284,6 +294,7 @@ async fn what_a_version_was_given_ends_when_it_runs_no_more() {
                     home.activates(&next).await;
                 }
                 "shipped" => home.follows(&next).await,
+                "switched off" => home.switches_off(&named).await,
                 _ => home.removes(&named).await,
             }
         }
@@ -298,14 +309,17 @@ async fn what_a_version_was_given_ends_when_it_runs_no_more() {
         }
 
         // What runs from here on was told nothing: another version, or the
-        // very one that was removed, put back.
+        // very one that was removed or switched off, put back.
         for given in &over {
             let named = given.entry.to_string();
-            if how == "removed" {
-                home.holds(&format!("{named}:1.0.0")).await;
+            match how {
+                "removed" => home.holds(&format!("{named}:1.0.0")).await,
+                "switched off" => home.activates(&format!("{named}:1.0.0")).await,
+                _ => {}
             }
             let manifest = home.manifest(&named).await;
-            assert_eq!(manifest == given.manifest, how == "removed", "{named}");
+            let is_the_same = matches!(how, "removed" | "switched off");
+            assert_eq!(manifest == given.manifest, is_the_same, "{named}");
             home.raises(&given.entry, manifest, "always.example").await;
         }
     }
@@ -370,6 +384,12 @@ fn sanctum_reads_all_that_compendium_says_of_an_entry() {
         entry: entry("r:local.kept"),
         manifests: vec![manifest, before],
     };
+    let off = EntryDeactivated {
+        entry: entry("r:local.kept"),
+        manifest,
+    };
+    let heard = read::<sanctum::EntryDeactivated>(&off);
+    assert_eq!((heard.entry, heard.manifest), (off.entry, off.manifest));
     let sanctum::EntryRemoved { entry, manifests } = read(&owed);
     assert_eq!(EntryRemoved { entry, manifests }, owed);
 }

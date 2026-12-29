@@ -26,6 +26,8 @@ mod follow;
 mod properties;
 #[path = "compendium/registry.rs"]
 mod registry;
+#[path = "compendium/scrolls.rs"]
+mod scrolls;
 #[path = "compendium/seed.rs"]
 mod seed;
 #[path = "compendium/support.rs"]

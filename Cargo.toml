@@ -79,6 +79,7 @@ rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"
 rustix = { version = "1.1.7", features = ["fs", "process", "rand", "thread", "time"] }
 rustls = { version = "0.23.49", default-features = false, features = ["prefer-post-quantum", "std", "tls12"] }
 sanctum = { path = "crates/sanctum" }
+saphyr-parser = "0.5.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 serde_yaml_ng = "0.10.0"

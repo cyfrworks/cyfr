@@ -19,6 +19,7 @@ use sanctum::{EntryFacts, Sanctum};
 use crate::bundle::Files;
 use crate::manifest::{MANIFEST, Manifest};
 use crate::rows::Held;
+use crate::scroll::{self, SCROLL_BOUNDS};
 use crate::seed::FETCHED;
 use crate::version::{Provenance, page_files};
 use crate::{
@@ -82,6 +83,11 @@ fn listed(entry: &EntryRef) -> Listed {
     let bytes = match entry.kind {
         EntryKind::Reagent => std::fs::read(folder.join("reagent.wasm")).expect("it is built"),
         EntryKind::Tincture => bundle::write(&page_files(below(folder))),
+        EntryKind::Scroll => {
+            let mut files = below(folder);
+            files.remove(MANIFEST);
+            bundle::write(&files)
+        }
     };
     list(manifest, bytes)
 }
@@ -112,6 +118,10 @@ fn below(folder: PathBuf) -> Files {
 }
 
 fn list(manifest: Manifest, bytes: Vec<u8>) -> Listed {
+    let scroll = (manifest.entry.kind == EntryKind::Scroll).then(|| {
+        let files = bundle::read(&bytes, SCROLL_BOUNDS).expect("a scroll is an archive");
+        scroll::listed(&files)
+    });
     Listed {
         held: Held {
             manifest,
@@ -119,6 +129,7 @@ fn list(manifest: Manifest, bytes: Vec<u8>) -> Listed {
             bytes: bytes.len() as u64,
             wit: None,
             functions: None,
+            scroll,
             provenance: Provenance::Seed {},
         },
         bytes: Arc::new(bytes),
