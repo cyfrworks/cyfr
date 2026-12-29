@@ -37,23 +37,51 @@ func (n *Node) Leaves(ctx context.Context, id string, without bool) (is Leaving,
 	if n.Alone {
 		return is, errors.New("no cyfr-hostd serves the homes, and a home goes to another node from one that does: start cyfr-hostd first, and ask again")
 	}
-	switch listed := home.listed(); {
-	case listed.State == store.Barred:
-		return is, errBarred
-	case listed.State == store.Moving:
-		return is, errMoving
-	case listed.State == store.Standby || listed.State == store.Removed:
-		return is, fmt.Errorf("the home is %s", listed.State)
-	case listed.Reported:
-		return is, errors.New("the home ended in a way that its operator has to see to first: `cyfr-hostd home open` says why, and opens it")
-	case !home.told().Replicated:
-		return is, errors.New("the home is not kept in object storage, by which it goes to another node: `cyfr-hostd home replicate` has it be")
+	if err := home.free(); err != nil {
+		return is, err
 	}
 	if err := home.programs(ctx, without, false); err != nil {
 		return is, err
 	}
+	return n.sized(home)
+}
+
+// Shares is whether another node may stand by for the home, as it is now, and
+// fails where none may.
+func (n *Node) Shares(id string) (is Leaving, err error) {
+	home, err := n.home(id)
+	if err != nil {
+		return is, err
+	}
+	if err := home.free(); err != nil {
+		return is, err
+	}
+	return n.sized(home)
+}
+
+// sized is the home, and how many bytes it has.
+func (n *Node) sized(home *Home) (Leaving, error) {
 	bytes, err := n.Machine.Usage(home.row)
-	return Leaving{id, home.row.Host, bytes}, err
+	return Leaving{home.row.ID, home.row.Host, bytes}, err
+}
+
+// free fails unless the home is this node's to give to another.
+func (h *Home) free() error {
+	switch listed := h.listed(); {
+	case listed.State == store.Barred:
+		return errBarred
+	case listed.State == store.Moving:
+		return errMoving
+	case listed.State == store.Standby:
+		return errStandby
+	case listed.State == store.Removed:
+		return fmt.Errorf("the home is %s", listed.State)
+	case listed.Reported:
+		return errors.New("the home ended in a way that its operator has to see to first: `cyfr-hostd home open` says why, and opens it")
+	case !h.told().Replicated:
+		return errors.New("the home is not kept in object storage, by which it goes to another node: `cyfr-hostd home replicate` has it be")
+	}
+	return nil
 }
 
 // programs fails where the home's programs keep something here that nobody said
@@ -145,10 +173,10 @@ func (d *Declined) Error() string { return d.Why.Error() }
 func (d *Declined) Unwrap() error { return d.Why }
 
 // Expect has a home that is another node's have a place here: its name, its
-// users, and room for so many bytes. It is moving until it opens here, and there
-// is nothing of it but what written writes down. It is a *Declined where this
-// node does not take it.
-func (n *Node) Expect(ctx context.Context, is Leaving, written func(store.Home) error) error {
+// users, and room for so many bytes. It is moving until it opens here, or on
+// standby where this node is to stand by for it, and there is nothing of it but
+// what written writes down. It is a *Declined where this node does not take it.
+func (n *Node) Expect(ctx context.Context, is Leaving, as store.State, written func(store.Home) error) error {
 	ctx, done, err := n.works(ctx)
 	if err != nil {
 		return err
@@ -185,7 +213,7 @@ func (n *Node) Expect(ctx context.Context, is Leaving, written func(store.Home) 
 		}
 	}
 	var failed error
-	home, err := n.begins(is.ID, is.Host, store.Moving, func(row store.Home) error {
+	home, err := n.begins(is.ID, is.Host, as, func(row store.Home) error {
 		failed = written(row)
 		return failed
 	})
@@ -203,11 +231,17 @@ func (n *Node) Expect(ctx context.Context, is Leaving, written func(store.Home) 
 // moving does something with a home that is moving, and that nobody else has
 // meanwhile.
 func (n *Node) moving(ctx context.Context, id string, do func(context.Context, *Home) error) error {
+	return n.held(ctx, id, []store.State{store.Moving}, do)
+}
+
+// held does something with a home that is in one of the states, and that nobody
+// else has meanwhile.
+func (n *Node) held(ctx context.Context, id string, in []store.State, do func(context.Context, *Home) error) error {
 	home, err := n.home(id)
 	if err != nil {
 		return err
 	}
-	return home.put(ctx, []store.State{store.Moving}, func(ctx context.Context) error { return do(ctx, home) })
+	return home.put(ctx, in, func(ctx context.Context) error { return do(ctx, home) })
 }
 
 // Prepare makes all there is of a home that is to come here, and is the key that
@@ -269,6 +303,12 @@ func (n *Node) Reclaim(ctx context.Context, id string, written func() error) err
 // answers once it is open: only then does its name lead to it. One that was open
 // here since it came is as it is.
 func (n *Node) Arrive(ctx context.Context, id string) error {
+	return n.arrive(ctx, id, store.Moving, "")
+}
+
+// arrive opens a home that is in the state until it is open here. takeover is as
+// Machine has it.
+func (n *Node) arrive(ctx context.Context, id string, in store.State, takeover string) error {
 	home, err := n.home(id)
 	if err != nil {
 		return err
@@ -279,7 +319,7 @@ func (n *Node) Arrive(ctx context.Context, id string) error {
 	}
 	defer done()
 	for {
-		now, wait, err := home.arrives()
+		now, wait, err := home.arrives(in, takeover)
 		if err != nil || now == nil && wait == 0 {
 			return err
 		}
@@ -305,16 +345,16 @@ func (n *Node) Arrive(ctx context.Context, id string) error {
 	}
 }
 
-// arrives is the life of a home that is moving by which it opens here, begun if
-// there is none, or how long it is before one may. There is neither where the
-// home has opened here before.
-func (h *Home) arrives() (now *life, wait time.Duration, err error) {
+// arrives is the life of a home by which it opens here, begun if there is none, or
+// how long it is before one may. There is neither where the home has opened here
+// before, and is in another state by that.
+func (h *Home) arrives(in store.State, takeover string) (now *life, wait time.Duration, err error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	switch {
 	case h.state == store.Removed:
 		return nil, 0, ErrNoID
-	case h.state != store.Moving:
+	case h.state != in:
 		return nil, 0, nil
 	case h.aside != nil || h.life != nil && h.life.gone:
 		return nil, soon, nil
@@ -324,12 +364,12 @@ func (h *Home) arrives() (now *life, wait time.Duration, err error) {
 		if refused := h.node.place(); refused != nil {
 			return nil, 0, refused
 		}
-		h.begin()
+		h.begin(takeover)
 	}
 	return h.life, 0, nil
 }
 
-// Withdraw takes a home away that is moving, with all there is of it here, and
+// Withdraw takes a home away that is moving, or that this node stands by for, with all there is of it here, and
 // leaves what the object storage has of it, whosever that is. Nothing is left to
 // do where there is no such home any more.
 func (n *Node) Withdraw(ctx context.Context, id string) error {
@@ -340,8 +380,8 @@ func (n *Node) Withdraw(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	return home.put(ctx, []store.State{store.Moving, store.Removed}, func(ctx context.Context) error {
-		if home.listed().State == store.Moving {
+	return home.put(ctx, []store.State{store.Moving, store.Standby, store.Removed}, func(ctx context.Context) error {
+		if home.listed().State != store.Removed {
 			if err := home.move(Arrived, home.written); err != nil {
 				return err
 			}

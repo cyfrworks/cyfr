@@ -92,14 +92,23 @@ func (h *home) claims() (*claimed, string, error) {
 			return nil, "unrestorable", err
 		}
 		own, right := h.told.Replica.Node, c.claim.Owner
-		if c.claim.OfferedTo != "" {
+		switch {
+		case c.claim.OfferedTo != "":
 			right = c.claim.OfferedTo
+		case c.claim.Standby == own && h.told.Replica.Takeover == version:
+			right = own
 		}
 		if c.version = version; right != own || c.claim.Retired {
 			return nil, "claim_lost", errors.New("the home is another node's")
 		}
-		if c.claim.Owner != own && c.claim.Base == nil {
-			return nil, "unrestorable", errors.New("there is no whole copy of it")
+		if c.claim.Owner != own {
+			// What was restored here is not written over by what another node has.
+			if _, err := os.Stat(filepath.Join(h.told.Folder, declaredFile)); err == nil {
+				return nil, "denied", errors.New("a restore of this home is declared")
+			}
+			if c.claim.Base == nil && !c.claim.Fresh {
+				return nil, "unrestorable", errors.New("there is no whole copy of it")
+			}
 		}
 	}
 	// One more than the file's last too, as cyfrd has it.

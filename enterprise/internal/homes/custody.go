@@ -4,6 +4,7 @@
 package homes
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,9 +14,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/cyfrworks/cyfr/enterprise/internal/control"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -47,10 +50,10 @@ func (r Recipient) Whole() bool {
 	return isKeyText.MatchString(r.KID) && isKeyText.MatchString(r.Public)
 }
 
-// Sealed is what a teller keeps, sealed: Generation is the last one it served.
+// Sealed is what a teller keeps, sealed, and which that is.
 type Sealed struct {
-	Generation int64
-	Bundle     []byte
+	store.Custody
+	Bundle []byte
 }
 
 // Format has no verb print what is sealed.
@@ -67,39 +70,56 @@ const (
 // keyringExists is what a teller refuses an import by that is done.
 const keyringExists = "keyring_exists: "
 
+// The groups that a home's teller is asked in, beside the one it serves in: one
+// for a question, of which there is one at a time, and one for whoever follows it.
+const (
+	custodyGroup = "custody"
+	followGroup  = "follow"
+)
+
 // errTeller is of what a teller said that is not what it was asked for. It is
 // not repeated.
 var errTeller = errors.New("its teller answered with what is not what it was asked for")
 
-// custody has the home's teller do one thing for a move, and is the values of
-// the lines it answers with, each of which begins as lines has it.
-func (h *Host) custody(ctx context.Context, row store.Home, told []byte, what string, more []string, lines ...string) ([][]byte, error) {
+// told is how the home's teller is asked for what it keeps in the folder: by its
+// own program and its own user, in the group of that name. It hears what is told,
+// and answers by what is returned.
+func (h *Host) told(row store.Home, folder, group string, told []byte, what string, more []string) (program *program, tell, answer *os.File, err error) {
 	at, by := place(row.Folder), h.owners(row)
-	if err := at.check(by); err != nil {
-		return nil, err
+	if err := errors.Join(at.check(by), tellers(folder, by).check()); err != nil {
+		return nil, nil, nil, err
 	}
 	hears, tell, err := between(true)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	defer hears.Close()
 	answer, says, err := between(false)
 	if err != nil {
-		return nil, errors.Join(err, tell.Close())
+		return nil, nil, nil, errors.Join(err, tell.Close())
 	}
-	defer answer.Close()
 	defer says.Close()
-	cmd := exec.Command(h.CyfrTeller, append([]string{what, "--dir", at.teller(), "--home-uid", strconv.Itoa(by.cyfrd), "--home", row.ID}, more...)...)
+	cmd := exec.Command(h.CyfrTeller, append([]string{what, "--dir", folder, "--home-uid", strconv.Itoa(by.cyfrd), "--home", row.ID}, more...)...)
 	cmd.Stdin, cmd.Stdout = hears, says
-	program, err := h.start(row, by.teller, tellerGroup, h.TellerLimits, func() {}, cmd)
+	program, err = h.start(row, by.teller, group, h.TellerLimits, func() {}, cmd)
 	if err != nil {
-		return nil, errors.Join(err, tell.Close())
+		return nil, nil, nil, errors.Join(err, tell.Close(), answer.Close())
 	}
 	go func() {
 		_, _ = tell.Write(told)
 		_ = tell.Close()
 	}()
-	_ = says.Close()
+	return program, tell, answer, nil
+}
+
+// custody has the home's teller do one thing with what it keeps in the folder, and
+// is the values of the lines it answers with, each of which begins as lines has it.
+func (h *Host) custody(ctx context.Context, row store.Home, folder string, told []byte, what string, more []string, lines ...string) ([][]byte, error) {
+	program, tell, answer, err := h.told(row, folder, custodyGroup, told, what, more)
+	if err != nil {
+		return nil, err
+	}
+	defer answer.Close()
 	said, err := answered(ctx, "`cyfr-teller "+what+"`", program, tell, answer, mostSealed)
 	if err != nil {
 		return nil, err
@@ -110,13 +130,20 @@ func (h *Host) custody(ctx context.Context, row store.Home, told []byte, what st
 	}
 	values := make([][]byte, len(lines))
 	for i, begins := range lines {
-		value, is := strings.CutPrefix(all[i], begins)
-		if !is || !json.Valid([]byte(value)) {
-			return nil, errTeller
+		if values[i], err = valueOf(all[i], begins); err != nil {
+			return nil, err
 		}
-		values[i] = []byte(value)
 	}
 	return values, nil
+}
+
+// valueOf is what a teller says by a line that begins so.
+func valueOf(line, begins string) ([]byte, error) {
+	value, is := strings.CutPrefix(line, begins)
+	if !is || !json.Valid([]byte(value)) {
+		return nil, errTeller
+	}
+	return []byte(value), nil
 }
 
 // between is a pipe between this process and a teller, which is handed its end
@@ -148,10 +175,114 @@ func generationOf(value []byte) (int64, error) {
 	return is.Generation, nil
 }
 
+// isRevision is what a teller knows what it keeps by.
+var isRevision = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// IsRevision is whether the text is written as one is.
+func IsRevision(text string) bool { return isRevision.MatchString(text) }
+
+// custodyOf is what a value says that a teller keeps.
+func custodyOf(value []byte) (is store.Custody, err error) {
+	var said struct {
+		Revision string `json:"revision"`
+	}
+	if is.Generation, err = generationOf(value); err != nil {
+		return is, err
+	}
+	if json.Unmarshal(value, &said) != nil || !IsRevision(said.Revision) {
+		return store.Custody{}, errTeller
+	}
+	is.Revision = said.Revision
+	return is, nil
+}
+
+// Custody is which files the home's teller keeps, of a home whose teller serves
+// too.
+func (h *Host) Custody(ctx context.Context, row store.Home) (store.Custody, error) {
+	return h.keeps(ctx, row, place(row.Folder).teller())
+}
+
+func (h *Host) keeps(ctx context.Context, row store.Home, folder string) (is store.Custody, err error) {
+	said, err := h.custody(ctx, row, folder, nil, "custody", nil, custodyLine)
+	if err != nil {
+		return is, err
+	}
+	return custodyOf(said[0])
+}
+
+const (
+	// servesWithin is how long the teller of a home that is open has to be there,
+	// between two of its lives too, and looksForIt how often it is looked for.
+	servesWithin = 5 * time.Second
+	looksForIt   = 20 * time.Millisecond
+	// mostFollowed is the longest line that whoever follows a teller is told.
+	mostFollowed = 4096
+)
+
+// Follow has heard be told which files the teller keeps that serves the home, and
+// again each time that is another, until the teller ends or ctx does. It waits for
+// one that is about to serve: whoever asks before it does would hold the folder in
+// its place.
+func (h *Host) Follow(ctx context.Context, row store.Home, heard func(store.Custody)) error {
+	for until := time.Now().Add(servesWithin); ; {
+		_, err := os.Lstat(place(row.Folder).tellerSocket())
+		if err == nil {
+			break
+		}
+		if time.Now().After(until) {
+			return fmt.Errorf("no teller of the home serves: %w", err)
+		}
+		select {
+		case <-time.After(looksForIt):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	program, _, answer, err := h.told(row, place(row.Folder).teller(), followGroup, nil, "follow", nil)
+	if err != nil {
+		return err
+	}
+	defer answer.Close()
+	defer context.AfterFunc(ctx, program.Kill)()
+	go func() {
+		<-program.Ended()
+		_ = answer.SetReadDeadline(time.Now().Add(lastSaidWithin))
+	}()
+	lines := bufio.NewScanner(answer)
+	lines.Buffer(nil, mostFollowed)
+	for err == nil && lines.Scan() {
+		var value []byte
+		var is store.Custody
+		if value, err = valueOf(lines.Text(), custodyLine); err == nil {
+			is, err = custodyOf(value)
+		}
+		if err == nil {
+			heard(is)
+		}
+	}
+	if err = errors.Join(err, lines.Err()); err != nil {
+		program.Kill()
+	}
+	<-program.Ended()
+	switch exit := program.Exit(); {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case err != nil:
+		return err
+	case exit != (control.Exit{}):
+		return &ended{"`cyfr-teller follow`", exit, program.Said()}
+	}
+	return program.Left()
+}
+
 // ImportKey is the key that what the home's teller keeps is to be sealed to, on
 // its way here by the transfer. It is the same each time it is asked for.
-func (h *Host) ImportKey(ctx context.Context, row store.Home, transfer string) (to Recipient, err error) {
-	said, err := h.custody(ctx, row, nil, "import-key", []string{"--transfer", transfer}, importKeyLine)
+func (h *Host) ImportKey(ctx context.Context, row store.Home, transfer string) (Recipient, error) {
+	return h.importKey(ctx, row, place(row.Folder).teller(), transfer)
+}
+
+func (h *Host) importKey(ctx context.Context, row store.Home, folder, transfer string) (to Recipient, err error) {
+	said, err := h.custody(ctx, row, folder, nil, "import-key", []string{"--transfer", transfer}, importKeyLine)
 	if err != nil {
 		return to, err
 	}
@@ -168,11 +299,11 @@ func (h *Host) Export(ctx context.Context, row store.Home, transfer string, to R
 	if err != nil {
 		return Sealed{}, err
 	}
-	said, err := h.custody(ctx, row, key, "export", []string{"--transfer", transfer}, custodyLine, bundleLine)
+	said, err := h.custody(ctx, row, place(row.Folder).teller(), key, "export", []string{"--transfer", transfer}, custodyLine, bundleLine)
 	if err != nil {
 		return Sealed{}, err
 	}
-	generation, err := generationOf(said[0])
+	custody, err := custodyOf(said[0])
 	if err != nil {
 		return Sealed{}, err
 	}
@@ -183,27 +314,82 @@ func (h *Host) Export(ctx context.Context, row store.Home, transfer string, to R
 		KID        string `json:"kid"`
 		Generation int64  `json:"generation"`
 	}
-	if json.Unmarshal(said[1], &is) != nil || is.Home != row.ID || is.Transfer != transfer || is.KID != to.KID || is.Generation != generation || len(said[1]) > mostBundle {
+	if json.Unmarshal(said[1], &is) != nil || is.Home != row.ID || is.Transfer != transfer || is.KID != to.KID || is.Generation != custody.Generation || len(said[1]) > mostBundle {
 		return Sealed{}, errTeller
 	}
-	return Sealed{generation, said[1]}, nil
+	return Sealed{custody, said[1]}, nil
 }
 
 // Import has the home's teller have what is in the bundle, which came by the
 // transfer, and is the last generation it served. Where it has that by now, from
 // before this process or its last try ended, it is asked what it has.
 func (h *Host) Import(ctx context.Context, row store.Home, transfer string, bundle []byte) (int64, error) {
-	said, err := h.custody(ctx, row, bundle, "import", []string{"--transfer", transfer}, importedLine)
-	if err != nil && strings.Contains(err.Error(), keyringExists) {
-		// Nobody has served from the folder, and nothing else gives it a keyring:
-		// it is what this transfer brought.
-		said, err = h.custody(ctx, row, nil, "custody", nil, custodyLine)
-	}
-	if err != nil {
-		return 0, err
-	}
-	return generationOf(said[0])
+	is, err := h.imports(ctx, row, place(row.Folder).teller(), transfer, bundle)
+	return is.Generation, err
 }
+
+// imports has the folder hold what is in the bundle, and is what it holds then.
+// Nobody has served from it, and nothing else gives it a keyring: one that is there
+// is what the transfer brought.
+func (h *Host) imports(ctx context.Context, row store.Home, folder, transfer string, bundle []byte) (is store.Custody, err error) {
+	_, err = h.custody(ctx, row, folder, bundle, "import", []string{"--transfer", transfer}, importedLine)
+	if err != nil && !strings.Contains(err.Error(), keyringExists) {
+		return is, err
+	}
+	return h.keeps(ctx, row, folder)
+}
+
+// Awaits is the key that what the home's teller keeps next is to be sealed to, on
+// its way to this node, which stands by for the home and has what it was sent
+// before all the while. anew makes another key, in the place of whatever is left of
+// the last. Else it is the same as then.
+func (h *Host) Awaits(ctx context.Context, row store.Home, standby string, anew bool) (Recipient, error) {
+	at := place(row.Folder).incoming()
+	if anew {
+		if err := os.RemoveAll(at); err != nil {
+			return Recipient{}, err
+		}
+		if err := os.Mkdir(at, 0o700); err != nil {
+			return Recipient{}, err
+		}
+		by := h.owners(row)
+		if err := errors.Join(tellers(at, by).give(by.machine), syncFolder(row.Folder)); err != nil {
+			return Recipient{}, err
+		}
+	}
+	return h.importKey(ctx, row, at, standby)
+}
+
+// ErrBundle is of a bundle that a teller does not take, however often it is asked.
+var ErrBundle = errors.New("what the home's teller keeps came as nothing that the one here takes")
+
+// Receives has the home's teller here have what is in the bundle, which is what is
+// says. It takes the place of what was there in one step, once all of it is there:
+// so what is there is always whole. It may be asked again after either was cut off.
+func (h *Host) Receives(ctx context.Context, row store.Home, standby string, bundle []byte, is store.Custody) error {
+	at := place(row.Folder)
+	has, err := h.imports(ctx, row, at.incoming(), standby, bundle)
+	refused := new(ended)
+	if err != nil && !(errors.As(err, &refused) && refused.exit.Then() == control.Report) {
+		return err
+	}
+	if err != nil || has != is {
+		// It may have taken its place before this was asked again: what is waited for
+		// by is what was there before that then, or nothing.
+		if now, unread := h.keeps(ctx, row, at.teller()); unread == nil && now == is {
+			return nil
+		}
+		return errors.Join(ErrBundle, err)
+	}
+	if err := unix.Renameat2(unix.AT_FDCWD, at.incoming(), unix.AT_FDCWD, at.teller(), unix.RENAME_EXCHANGE); err != nil {
+		return fmt.Errorf("having the teller's folder be the one that came: %w", err)
+	}
+	return syncFolder(row.Folder)
+}
+
+// Settles takes away what a home that is this node's has no use for any more: what
+// it was waited for by.
+func (h *Host) Settles(row store.Home) error { return os.RemoveAll(place(row.Folder).incoming()) }
 
 // Free is how many bytes anybody may yet write at root.
 func (h *Host) Free(root string) (int64, error) {

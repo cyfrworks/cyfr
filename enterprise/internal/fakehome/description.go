@@ -380,7 +380,7 @@ func reads(contract *controltest.Contract, top members, cameBy int) (d descripti
 		if d.Replica.Standby, _ = may(m, "standby", nodeID); d.Replica.Standby == d.Replica.Node {
 			m.wrong("standby", "is the node itself")
 		}
-		may(m, "takeover", text)
+		d.Replica.Takeover, _ = may(m, "takeover", text)
 		m.end()
 		places = append(places, place{"replica.socket", d.Replica.Socket})
 	}

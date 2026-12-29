@@ -4,6 +4,7 @@
 package fakehome
 
 import (
+	"bytes"
 	"crypto/ecdh"
 	"crypto/hpke"
 	"crypto/rand"
@@ -20,6 +21,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // What the fake teller keeps in its folder, and how it goes to another one: by
@@ -37,7 +42,7 @@ const (
 	SecretBegins = "teller-secret-"
 	// custodyFault is what has a command misbehave: `end CODE WORDS` as a teller
 	// has it, and `cut`, which has an import end once the keyring is there and
-	// before it says so.
+	// before it says so. follow has none.
 	custodyFault = "custody-fault"
 )
 
@@ -50,6 +55,27 @@ func Keyring(folder string) string {
 	}
 	of := sha256.Sum256(text)
 	return hex.EncodeToString(of[:8])
+}
+
+// Rotates has the teller of the folder keep another secret from now on, as one that
+// makes a new key does.
+func Rotates(folder string) error {
+	path := filepath.Join(folder, keyringFile)
+	about, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	owner := about.Sys().(*syscall.Stat_t)
+	next := path + ".new"
+	return errors.Join(os.WriteFile(next, []byte(SecretBegins+rand.Text()), 0o400), os.Chown(next, int(owner.Uid), int(owner.Gid)), os.Rename(next, path))
+}
+
+// custodyOf is which files the folder holds, as a teller says it.
+func custodyOf(folder string) map[string]any {
+	keyring, _ := os.ReadFile(filepath.Join(folder, keyringFile))
+	floor, _ := os.ReadFile(filepath.Join(folder, floorFile))
+	of := sha256.Sum256(fmt.Appendf(nil, "%d %s%s", len(floor), floor, keyring))
+	return map[string]any{"generation": floorOf(folder), "revision": hex.EncodeToString(of[:16])}
 }
 
 // refusal is what a teller does not do, by its name.
@@ -105,7 +131,8 @@ func raises(folder string, generation int64) error {
 	if generation <= floorOf(folder) {
 		return nil
 	}
-	return os.WriteFile(filepath.Join(folder, floorFile), []byte(strconv.FormatInt(generation, 10)), 0o600)
+	path := filepath.Join(folder, floorFile)
+	return errors.Join(os.WriteFile(path+".new", []byte(strconv.FormatInt(generation, 10)), 0o600), os.Rename(path+".new", path))
 }
 
 // moves is the fake teller as it is started to do one thing for a move.
@@ -116,7 +143,7 @@ func moves() (code int, err error) {
 		options[args[0]] = args[1]
 	}
 	folder, home, transfer := options["--dir"], options["--home"], options["--transfer"]
-	if len(args) != 0 || folder == "" || home == "" || options["--home-uid"] == "" || (transfer == "") != (what == "custody") {
+	if len(args) != 0 || folder == "" || home == "" || options["--home-uid"] == "" || (transfer == "") != (what == "custody" || what == "follow") {
 		return tellerRefused, fmt.Errorf("it was started with %q", os.Args[1:])
 	}
 	if len(os.Environ()) != 0 {
@@ -125,16 +152,23 @@ func moves() (code int, err error) {
 	if err := errors.Join(nothingAfter(2), ownFolder(folder)); err != nil {
 		return tellerRefused, err
 	}
-	fault := planted(filepath.Join(folder, custodyFault))
+	fault := ""
+	if what != "follow" {
+		fault = planted(filepath.Join(folder, custodyFault))
+	}
 	if words := strings.SplitN(fault, " ", 3); words[0] == "end" {
 		code, _ := strconv.Atoi(words[1])
 		return code, errors.New(strings.Join(words[2:], ""))
 	}
 	held, err := locks(folder)
-	if err != nil {
+	switch {
+	case err == nil:
+		defer held.Close()
+	case what == "import" || what == "import-key":
 		return tellerFailed, err
 	}
-	defer held.Close()
+	// Else a teller serves from the folder, and what it is asked is read here in its
+	// place: it changes each file in one step.
 	switch what {
 	case "import-key":
 		err = importKey(folder, home, transfer)
@@ -144,8 +178,10 @@ func moves() (code int, err error) {
 		err = imports(folder, home, transfer, fault == "cut")
 	case "custody":
 		if err = kept(folder); err == nil {
-			err = tells("CUSTODY", map[string]any{"generation": floorOf(folder), "revision": Keyring(folder)})
+			err = tells("CUSTODY", custodyOf(folder))
 		}
+	case "follow":
+		err = follows(folder, held != nil)
 	}
 	if errors.As(err, new(refusal)) {
 		return tellerRefused, err
@@ -154,6 +190,32 @@ func moves() (code int, err error) {
 		return tellerFailed, err
 	}
 	return 0, nil
+}
+
+// follows says which files the folder holds, and again each time that is another,
+// until no teller serves from it. once is where none does now.
+func follows(folder string, once bool) error {
+	by, _ := os.ReadFile(filepath.Join(folder, "pid"))
+	for last := ""; ; time.Sleep(5 * time.Millisecond) {
+		is := custodyOf(folder)
+		if revision := is["revision"].(string); revision != last {
+			if err := tells("CUSTODY", is); err != nil {
+				return err
+			}
+			last = revision
+		}
+		if once {
+			return nil
+		}
+		if pid, err := os.ReadFile(filepath.Join(folder, "pid")); err != nil || !bytes.Equal(pid, by) || errors.Is(unix.Kill(number(pid), 0), unix.ESRCH) {
+			once = true
+		}
+	}
+}
+
+func number(text []byte) int {
+	is, _ := strconv.Atoi(string(text))
+	return is
 }
 
 func tells(name string, value any) error {
@@ -256,7 +318,7 @@ func export(folder, home, transfer string) error {
 		return err
 	}
 	b.Ciphertext = base64.RawURLEncoding.EncodeToString(sealed)
-	return errors.Join(tells("CUSTODY", map[string]any{"generation": b.Generation, "revision": Keyring(folder)}), tells("BUNDLE", b))
+	return errors.Join(tells("CUSTODY", custodyOf(folder)), tells("BUNDLE", b))
 }
 
 func imports(folder, home, transfer string, cut bool) error {

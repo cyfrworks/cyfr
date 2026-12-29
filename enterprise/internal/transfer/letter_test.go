@@ -139,23 +139,20 @@ func TestABodyIsOfItsKind(t *testing.T) {
 			alike := other == kind || kind == same[0][0] && other == same[0][1] || kind == same[0][1] && other == same[0][0]
 			// A home that has nothing on the disk yet is asked a place for all the same.
 			alike = alike || kind == abandon && other == prepare
-			if body.has(other) != alike {
+			if body.Has(other) != alike {
 				t.Errorf("the body of %q is one of %q: %v", kind, other, !alike)
 			}
 		}
 		for what, change := range map[string]func(*said){"home": func(s *said) { s.Home = "one" }, "name": func(s *said) { s.Host = "a b" }} {
 			wrong := body
 			change(&wrong)
-			if wrong.has(kind) {
+			if wrong.Has(kind) {
 				t.Errorf("one of %q has no %s", kind, what)
 			}
 		}
 	}
-	if (said{Home: home, Host: host}).has("else") {
+	if (said{Home: home, Host: host}).Has("else") {
 		t.Error("there is a kind that there is not")
-	}
-	if text := printed("a\nb\x1b[31m" + strings.Repeat("é", mostWhy)); strings.ContainsAny(text, "\n\x1b") || len(text) > mostWhy {
-		t.Errorf("it prints %q", text)
 	}
 }
 

@@ -392,16 +392,16 @@ func TestADeclaredRestoreIsWrittenDownUntilTheHomeOpens(t *testing.T) {
 func TestAFileOfAnotherReleaseIsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hostd.db")
 	s := open(t, path)
-	for _, earlier := range []string{"1", "2", "3"} {
+	for _, earlier := range []string{"1", "2", "3", "4"} {
 		_, err := s.db.Exec("PRAGMA user_version = " + earlier)
 		must(t, errors.Join(err, s.Close()))
-		if s, err = New(path); err == nil || !strings.Contains(err.Error(), "layout is "+earlier+", and this release reads 4") {
+		if s, err = New(path); err == nil || !strings.Contains(err.Error(), "layout is "+earlier+", and this release reads 5") {
 			t.Fatalf("it opened: %v", err)
 		}
 		// Refused, and as it was: the release that made it reads it still.
 		db, err := sql.Open("sqlite", path)
 		must(t, err)
-		_, err = db.Exec("PRAGMA user_version = 4")
+		_, err = db.Exec("PRAGMA user_version = 5")
 		must(t, errors.Join(err, db.Close()))
 		s = open(t, path)
 	}

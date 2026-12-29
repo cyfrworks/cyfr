@@ -241,7 +241,7 @@ func TestAPlaceThatIsAskedForTooLateIsNotGiven(t *testing.T) {
 	if said := lettersIn(bucket); !slices.Contains(said, "group/transfers/"+id+"/"+refused) {
 		t.Errorf("why is taken away before it was heard: %q", said)
 	}
-	if err := errors.Join(b.Node.Remove(t.Context(), there), a.host.Group.(*replica.Group).Letters().Delete(t.Context(), id, kinds...)); err != nil {
+	if err := errors.Join(b.Node.Remove(t.Context(), there), a.host.Group.(*replica.Group).Letters(replica.Transfers).Delete(t.Context(), id, kinds...)); err != nil {
 		t.Fatal(err)
 	}
 	late("refused", id, taken, 0)
@@ -284,7 +284,7 @@ func TestARefusalIsNotLeftBehind(t *testing.T) {
 	free := holds(bucket, func(method, key string, _ []byte) bool {
 		mu.Lock()
 		defer mu.Unlock()
-		if method == "DELETE" && strings.HasPrefix(key, letters) {
+		if method == "DELETE" && strings.HasPrefix(key, replica.Transfers) {
 			gone++
 			return gone > 1
 		}

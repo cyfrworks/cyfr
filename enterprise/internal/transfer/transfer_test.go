@@ -131,7 +131,7 @@ var points = map[string]point{
 	"claimed there":      {puts(claimed), store.TransferHandedOff, store.TransferClaimed, false, true},
 	"claimed, and known": {puts(routed), store.TransferClaimed, store.TransferRouted, false, true},
 	"routed": {func(method, key string, _ []byte) bool {
-		return method == http.MethodDelete && strings.HasPrefix(key, letters)
+		return method == http.MethodDelete && strings.HasPrefix(key, replica.Transfers)
 	},
 		store.TransferRouted, store.TransferDone, false, true},
 }

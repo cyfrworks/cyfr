@@ -15,6 +15,7 @@ import (
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
+	"github.com/cyfrworks/cyfr/enterprise/internal/standby"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 	"github.com/cyfrworks/cyfr/enterprise/internal/transfer"
 )
@@ -47,6 +48,13 @@ type Node interface {
 	Transfer(ctx context.Context, id, to string, without bool) (string, error)
 	Transfers() ([]transfer.Listed, error)
 	Abandon(ctx context.Context, id string) error
+	// Appoint has another node stand by for a home of this one's, and Clear has none
+	// do any more. Standbys are all there are and were, and TakeOver has a home be
+	// this node's that it stands by for.
+	Appoint(ctx context.Context, id, node string) error
+	Clear(ctx context.Context, id string) error
+	Standbys() ([]standby.Listed, error)
+	TakeOver(ctx context.Context, id string) error
 }
 
 // Identity is a node's id, and the public key that it is of.
@@ -122,6 +130,7 @@ const (
 const (
 	barsFor     = "a barred home leaves by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again"
 	goes        = "the home %s (%s) goes to the node %s, and is deleted here once it is open there: `cyfr-hostd transfer list` says how far it is. Its name has to lead to that node then"
+	leads       = "the home %s (%s) is this node's from now on, and its name has to lead here. What the node that had it has of it is taken away by `cyfr-hostd home remove` there"
 	administers = "whoever opens this link administers the home %s (%s): give it to them alone. The link before it is void"
 )
 
@@ -260,6 +269,22 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 			}
 		}
 		return Refusal(transfer.ErrNone), nil
+	case "standby set":
+		return said(fmt.Sprintf("set: %s stands by for %s %s\n", c.Node, found[0].ID, found[0].Host), node.Appoint(ctx, of[0], c.Node)), of
+	case "standby clear":
+		return said(about("cleared:"), node.Clear(ctx, of[0])), of
+	case "standby takeover":
+		answer := said(about("took over"), node.TakeOver(ctx, of[0]))
+		if answer.Exit == Done {
+			answer.Err = fmt.Sprintf("cyfr-hostd: "+leads+"\n", found[0].ID, found[0].Host)
+		}
+		return answer, of
+	case "standby list":
+		all, err := node.Standbys()
+		if err != nil {
+			return Refusal(err), nil
+		}
+		return standbys(all, c.JSON), nil
 	case "node identity":
 		is, err := node.Identity()
 		if err != nil {
@@ -455,6 +480,49 @@ func transfers(all []transfer.Listed, asJSON bool) Answer {
 			why = "-"
 		}
 		cells = append(cells, []string{one.ID, one.Home, one.Host, one.From, one.To, string(one.State), at(one.Started), why})
+	}
+	return printed(rows, cells, asJSON)
+}
+
+// stood is a standby in a list, as a program reads it.
+type stood struct {
+	Home      string `json:"home"`
+	Host      string `json:"host"`
+	Primary   string `json:"primary"`
+	Standby   string `json:"standby"`
+	State     string `json:"state"`
+	Keys      string `json:"keys"`
+	Unchanged *int64 `json:"unchanged_ms"`
+	Started   int64  `json:"started_at"`
+	Why       string `json:"why,omitempty"`
+}
+
+// keys is whether the node that stands by has what the home's teller keeps.
+func keys(of store.Stand) string {
+	switch {
+	case of.Holds.Revision == "":
+		return "none"
+	case of.Current():
+		return "current"
+	}
+	return "behind"
+}
+
+func standbys(all []standby.Listed, asJSON bool) Answer {
+	rows := make([]stood, 0, len(all))
+	cells := [][]string{{"HOME", "HOST", "PRIMARY", "STANDBY", "STATE", "KEYS", "UNCHANGED", "STARTED", "WHY"}}
+	for _, one := range all {
+		row := stood{one.Home, one.Host, one.Primary, one.Node, string(one.State), keys(one.Stand), nil, one.Started, one.Why}
+		since, why := "-", one.Why
+		if one.State == store.StandbyStanding {
+			ms := one.Stood.Milliseconds()
+			row.Unchanged, since = &ms, one.Stood.Truncate(time.Second).String()
+		}
+		if why == "" {
+			why = "-"
+		}
+		rows = append(rows, row)
+		cells = append(cells, []string{row.Home, row.Host, row.Primary, row.Standby, row.State, row.Keys, since, at(row.Started), why})
 	}
 	return printed(rows, cells, asJSON)
 }

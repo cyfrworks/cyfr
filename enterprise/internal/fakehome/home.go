@@ -23,6 +23,8 @@
 //
 //	end WHY  it ends as the contract has WHY, before it is ready
 //	silent   it is never ready
+//	silent-claimed  nor is it, once it is claimed in object storage
+//	end-claimed  it faults then, before it is ready
 //	unread   nor does it read its description
 //	hoard    nor does what it leaves in `heir`, which holds the pipe of it
 //	unwell   it is ready, and answers that it is not
@@ -117,10 +119,10 @@ type home struct {
 // Main is the fake home, or its teller, where this process was started as
 // one, and does nothing where it was not.
 func Main() {
-	if len(os.Args) < 2 || !slices.Contains([]string{"serve", "admin", "--dir", "import-key", "export", "import", "custody"}, os.Args[1]) {
+	if len(os.Args) < 2 || !slices.Contains([]string{"serve", "admin", "--dir", "import-key", "export", "import", "custody", "follow"}, os.Args[1]) {
 		return
 	}
-	if does := map[string]func() (int, error){"--dir": teller, "import-key": moves, "export": moves, "import": moves, "custody": moves}[os.Args[1]]; does != nil {
+	if does := map[string]func() (int, error){"--dir": teller, "import-key": moves, "export": moves, "import": moves, "custody": moves, "follow": moves}[os.Args[1]]; does != nil {
 		code, err := does()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "faketeller:", err)
@@ -202,6 +204,17 @@ func (h *home) run() (why string, err error) {
 	if h.told.Replica != nil {
 		if claim, why, err = h.claims(); err != nil {
 			return why, err
+		}
+	}
+	switch h.fault {
+	case "end-claimed":
+		return "panicked", errors.New("as it was told")
+	case "silent-claimed":
+		select {
+		case <-stop:
+			return "stopped_before_open", nil
+		case <-gone:
+			return "supervisor_gone", nil
 		}
 	}
 	if err := h.opens(claim); err != nil {

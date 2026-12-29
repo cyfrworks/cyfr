@@ -79,6 +79,25 @@ func (g *Group) Offer(ctx context.Context, home, to string, least int64) error {
 	})
 }
 
+// Stand has the node to stand by for the home, or nobody where it is empty: it is
+// said by the claim of a home that is this node's and closed, and is there once
+// this is nil. It is written anew even where the claim says so already, since what
+// was written before and not heard of could be done after a look. least is as
+// Offer has it.
+func (g *Group) Stand(ctx context.Context, home, to string, least int64) error {
+	return g.rewrites(ctx, home, "saying who stands by for the home", func(c *Claim) (next Claim, done bool, err error) {
+		switch {
+		case c.Owner != g.Node || c.OfferedTo != "" || c.Retired:
+			return next, false, ErrElsewhere
+		case c.Generation < least:
+			return next, false, ErrPutBack
+		}
+		next = c.anew()
+		next.Standby = to
+		return next, false, nil
+	})
+}
+
 // Keep has the home stay this node's, which it was to hand to the node to. It is
 // nil once a claim is there that this wrote, which no earlier write of this
 // node's takes the place of, and ErrHanded where the home was handed over first,
@@ -125,13 +144,17 @@ func (g *Group) rewrites(ctx context.Context, home, what string, next func(*Clai
 	return nil
 }
 
-// letters is what every key begins with of what nodes say to each other, and
-// mostLetter the longest of that. No home has a name for any of it: what is a
-// home's begins otherwise, and its relay puts that before every key.
+// What every key begins with of what nodes say to each other: of a home that goes
+// from one to another, and of one that a node stands by for. No home has a name
+// for any of it: what is a home's begins otherwise, and its relay puts that before
+// every key.
 const (
-	letters    = "transfers/"
-	mostLetter = 6 << 20
+	Transfers = "transfers/"
+	Standbys  = "standby/"
 )
+
+// mostLetter is the longest that a node says.
+const mostLetter = 6 << 20
 
 // Letters are what the nodes of the group say to each other, each at the id of
 // what it is about and by its kind. Whoever has the storage's key writes here:
@@ -141,7 +164,10 @@ type Letters struct {
 	all   prefixed
 }
 
-func (g *Group) Letters() Letters { return Letters{g, prefixed{g.Storage, g.Prefix + letters}} }
+// Letters are those whose keys begin so.
+func (g *Group) Letters(under string) Letters {
+	return Letters{g, prefixed{g.Storage, g.Prefix + under}}
+}
 
 // Post has the text be there, in the place of what was.
 func (l Letters) Post(ctx context.Context, about, kind string, text []byte) error {
