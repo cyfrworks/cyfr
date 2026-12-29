@@ -143,13 +143,11 @@ IMAGE_PROFILE = "/etc/cyfr/keeper.json"
 KEEPER_STEPS = ("refusals", "connect", "names", "relay", "nested", "measure")
 STEPS = KEEPER_STEPS + ("spawn", "cgroup", "network", "descriptors", "kill", "reuse", "restart")
 POOL = f"{ROLE['pool']}:{POOL_FIRST}-{POOL_LAST}:{ROLE['reach']}"
-# The folder the keeper has with its homes, whose homes start the role.
-LOCUS_FOLDER = os.path.dirname(ROLE["homes"])
 TOKEN = "0123456789abcdef" * 4
 # The place every spawn of the keeper steps but `measure` names.
 PLACE = "p1"
 # The keeper's protocol: every line carries its version.
-V = 14
+V = 15
 BOOT_S = 90
 NO_CAPS = "0000000000000000"
 
@@ -244,9 +242,7 @@ def keeper_run(image, client_script, seccomp=True, timeout=120, mounts=(), guard
                 *[arg for mount in mounts for arg in ("-v", mount)], "--cap-drop", "ALL", "--cap-add", "SETUID",
                 "--cap-add", "SETGID", "--cap-add", "KILL", "--security-opt", "no-new-privileges:true",
                 "--security-opt", "writable-cgroups=true", "--read-only", "--ipc", "none", "--init",
-                *imagesuite.role_mounts(RELEASE, ROLE, home_size="64m"),
-                # The folder of homes, whether or not any has a file there: that there is one starts the role.
-                "--tmpfs", f"{LOCUS_FOLDER}:mode=0711,size=1m", "--tmpfs", f"{ROLE['homes']}:mode=0700,size=1m"]
+                *imagesuite.role_mounts(RELEASE, ROLE, home_size="64m"), *imagesuite.LocusFolder.empty()]
         if seccomp:
             args += ["--security-opt", f"seccomp={PROFILE}"]
         if apparmor:
@@ -256,7 +252,7 @@ def keeper_run(image, client_script, seccomp=True, timeout=120, mounts=(), guard
         knows = "".join(f"printf %s '{imagesuite.home_file(secret)}' >{ROLE['homes']}/{home}.json; "
                         f"chmod 0400 {ROLE['homes']}/{home}.json; " for home, secret in (homes or {}).items())
         args += ["--entrypoint", "sh", image, "-euc", f'umask 077; {knows}exec cyfr-locus "$@"', "sh", "serve", "--role", imagesuite.role_spec(ROLE),
-                 "--homes", f"{ROLE['name']}:{LOCUS_FOLDER}", *(pool_args or ["--pool", POOL]), "--home-root", RELEASE["home_root"],
+                 "--homes", f"{ROLE['name']}:{imagesuite.LocusFolder.PATH}", *(pool_args or ["--pool", POOL]), "--home-root", RELEASE["home_root"],
                  "--guard", imagesuite.Guard.CONTROL, "--", "/bin/sh", "-c", client]
         name = run(*args).stdout.strip()
         if on_start:

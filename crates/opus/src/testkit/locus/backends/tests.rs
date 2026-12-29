@@ -11,8 +11,9 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use prima::Secret;
 use prima::locus::pool::Held;
-use prima::mac::WINDOW_MS;
+use prima::mac::{WINDOW_MS, key_from_hex};
 use prima::testkit::{cases, integer, text, vectors};
 use serde_json::Value as Json;
 use tokio::task::JoinHandle;
@@ -29,7 +30,7 @@ fn section(name: &str) -> &'static Json {
 
 fn key_of(name: &str) -> BackendsKey {
     let hex = text(section(name)).to_owned();
-    BackendsKey::from_hex(&Secret::new(hex)).unwrap()
+    BackendsKey::new(key_from_hex(&Secret::new(hex)).unwrap())
 }
 
 /// The start of the service the cases are for.
@@ -69,6 +70,7 @@ fn a_header_is_heard_as_the_service_hears_it() {
         let now = integer(&fields["ts"]);
         let hash = if text(&case["kind"]) == "control" {
             let (read, hash) = control_header(&key, header, now).unwrap();
+            assert_eq!(read.home.as_str(), text(&fields["home"]));
             let said = (read.generation, read.seq, read.ts);
             let named = ["generation", "seq", "ts"].map(|it| integer(&fields[it]));
             assert_eq!([said.0, said.1, said.2], named);
@@ -77,6 +79,7 @@ fn a_header_is_heard_as_the_service_hears_it() {
             hash
         } else {
             let (read, hash) = invoke_header(&key, header, now).unwrap();
+            assert_eq!(read.home.as_str(), text(&fields["home"]));
             assert_eq!(read.of, owner_of_all());
             let named = ["boot", "nonce"].map(|it| text(&fields[it]));
             assert_eq!([read.boot.as_str(), read.nonce.as_str()], named);
@@ -374,7 +377,8 @@ impl Case {
         let given = case.get("given").unwrap_or(&Json::Null);
         let key = (given["keyless"] != true).then(|| key_of("key_hex"));
         let boot = given["boot"].as_str().map(str::to_owned);
-        let service = Service::new(key, boot.unwrap_or_else(boot_of_all), first);
+        let boot = boot.unwrap_or_else(boot_of_all);
+        let service = Service::new(key, boot, first, Arc::default());
         if let Some(held) = given.get("nonces_held") {
             let held = usize::try_from(integer(held)).unwrap();
             service.holds_nonces(&owner_of_all(), held, first + WINDOW_MS);

@@ -23,8 +23,8 @@ use crate::secret::{Secret, eq_ct};
 
 pub(super) const LABEL: &str = "cyfr-locus/v1/runtime";
 /// What the keys of the two other roles are derived over.
-const BUILDS: &str = "cyfr-locus/v1/builds";
-const BACKENDS: &str = "cyfr-locus/v1/backends";
+pub(super) const BUILDS: &str = "cyfr-locus/v1/builds";
+pub(super) const BACKENDS: &str = "cyfr-locus/v1/backends";
 pub(super) const ASSIGN: &str = "cyfr-locus/v1/runtime/assign";
 pub(super) const DISPATCH_SEAL: &str = "cyfr-locus/v1/runtime/dseal";
 pub(super) const ATTEMPT_CALL: &str = "cyfr-locus/v1/runtime/call";

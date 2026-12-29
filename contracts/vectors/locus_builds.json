@@ -173,19 +173,19 @@
         "body": "{\"class\":\"unauthorized\",\"reason\":\"bad_mac\",\"type\":\"refusal\",\"version\":4}",
         "class": "unauthorized",
         "reason": "bad_mac",
-        "sentence": "the builder refused this server's key (bad_mac); check the builds key on both ends"
+        "sentence": "the builder refused this server's key (bad_mac)"
       },
       {
         "body": "{\"class\":\"unauthorized\",\"reason\":\"replayed\",\"type\":\"refusal\",\"version\":4}",
         "class": "unauthorized",
         "reason": "replayed",
-        "sentence": "the builder refused this server's key (replayed); check the builds key on both ends"
+        "sentence": "the builder refused this server's key (replayed)"
       },
       {
         "body": "{\"class\":\"unauthorized\",\"reason\":\"unknown_home\",\"type\":\"refusal\",\"version\":4}",
         "class": "unauthorized",
         "reason": "unknown_home",
-        "sentence": "the builder refused this server's key (unknown_home); check the builds key on both ends"
+        "sentence": "the builder refused this server's key (unknown_home)"
       },
       {
         "body": "{\"class\":\"capacity\",\"reason\":{\"max\":2},\"type\":\"refusal\",\"version\":4}",

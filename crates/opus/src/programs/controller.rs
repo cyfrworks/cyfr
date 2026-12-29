@@ -7,11 +7,12 @@
 //! owed. It locks nothing while it waits.
 //!
 //! What is owed is found and not remembered: a process that is to end is a
-//! row that says so, and a folder that is to go is one the service has and
-//! no row keeps. So the end of a session, the removal of a program and the
-//! erasure of an athanor each commit without the service, and are done there
-//! afterwards however often the home or the service starts again. The disk of
-//! an athanor that was erased while this opening ran is removed whole.
+//! row that says so, and a folder that is to go is one the service has of this
+//! home and no row keeps. What it has of another home it never tells this one.
+//! So the end of a session, the removal of a program and the erasure of an
+//! athanor each commit without the service, and are done there afterwards
+//! however often the home or the service starts again. The disk of an athanor
+//! that was erased while this opening ran is removed whole.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -93,8 +94,8 @@ impl Opus {
     }
 
     /// The service's own start, once it was greeted. Whoever comes first
-    /// greets it, and has it let go of everything it runs that is not this
-    /// opening's.
+    /// greets it, and has it let go of everything it runs of the home that is
+    /// not this opening's.
     pub(super) async fn greeted(&self) -> Result<String, Refusal> {
         if self.held.is_over() {
             return Err(UNANSWERED);

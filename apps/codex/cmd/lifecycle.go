@@ -76,9 +76,8 @@ func generateInstanceID() (string, error) {
 const instanceIDVar = "CYFR_INSTANCE_ID"
 
 // generateHexKey returns 32 cryptographically random bytes as 64
-// lowercase hexadecimal digits: the one form of CYFR_LOCUS_BACKENDS_KEY,
-// CYFR_LOCUS_RUNTIME_ROOT, CYFR_LOCUS_BUILDS_KEY and CYFR_LINK_SECRET that
-// CYFR and each service accept.
+// lowercase hexadecimal digits: the one form of CYFR_LOCUS_RUNTIME_ROOT and
+// CYFR_LINK_SECRET that CYFR and each service accept.
 func generateHexKey() (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
@@ -87,12 +86,11 @@ func generateHexKey() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// The stack's keys and the settings they pair with, as .env names them.
+// The root CYFR and its Locus know each other by and the id of the runtime
+// it pairs with, as .env names them.
 const (
-	backendsKeyVar = "CYFR_LOCUS_BACKENDS_KEY"
-	workerRootVar  = "CYFR_LOCUS_RUNTIME_ROOT"
-	serviceIDVar   = "LOCUS_RUNTIME_SERVICE_ID"
-	buildsKeyVar   = "CYFR_LOCUS_BUILDS_KEY"
+	workerRootVar = "CYFR_LOCUS_RUNTIME_ROOT"
+	serviceIDVar  = "LOCUS_RUNTIME_SERVICE_ID"
 )
 
 // serviceIDPattern is the service id grammar the runtime role accepts.
@@ -137,9 +135,8 @@ func (k *envKeys) mint(key string, generate func() (string, error)) error {
 	return nil
 }
 
-// runtime adds the root by which CYFR and Locus's runtime know each other
-// where .env has none, and refuses a malformed one, and a service id that is
-// none.
+// runtime adds the root by which CYFR and its Locus know each other where
+// .env has none, and refuses a malformed one, and a service id that is none.
 func (k *envKeys) runtime(values map[string]string) error {
 	if id := values[serviceIDVar]; id != "" && !serviceIDPattern.MatchString(id) {
 		return refuseEnv("%s in .env is %q, which is not `wrk_` followed by 1 to 64 letters, digits, `_` or `-`, so Locus's runtime role would not start by it: fix the id and run cyfr up again.", serviceIDVar, id)
@@ -168,16 +165,10 @@ func (k *envKeys) profile(values map[string]string, fresh bool) {
 }
 
 // newHome adds what a new .env alone is given: the id that names the CYFR,
-// the builds key, so a new home builds, and the tunnel key and the link
-// service's.
+// the tunnel key and the link service's.
 func (k *envKeys) newHome(values map[string]string) error {
 	if values[instanceIDVar] == "" {
 		if err := k.mint(instanceIDVar, generateInstanceID); err != nil {
-			return err
-		}
-	}
-	if values[buildsKeyVar] == "" {
-		if err := k.mint(buildsKeyVar, generateHexKey); err != nil {
 			return err
 		}
 	}

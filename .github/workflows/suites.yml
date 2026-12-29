@@ -985,6 +985,9 @@ jobs:
       - name: Test backend kept homes
         run: python3 tests/locus-backends-image/kept_home.py cyfr-locus:ci
 
+      - name: Test two homes on one Locus
+        run: python3 tests/locus-backends-image/homes.py cyfr-locus:ci
+
       - name: Test backend shared person sessions
         run: python3 tests/locus-backends-image/shared.py cyfr-locus:ci
 

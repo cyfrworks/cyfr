@@ -125,9 +125,14 @@ fn of_its_generation(generation: Option<Generation>) -> [u8; 10] {
     bytes
 }
 
+/// The home each of these opens, but for one that a test names another for.
+pub fn home() -> HomeId {
+    HomeId::mint([0; 10])
+}
+
 fn terms<'d>(clock: &Clock, floor: Option<Generation>, domains: &'d [DomainSpec]) -> Terms<'d> {
     Terms {
-        home: HomeId::mint([0; 10]),
+        home: home(),
         floor,
         domains,
         machine: Arc::new(clock.clone()),
@@ -158,7 +163,16 @@ pub fn opening(clock: &Clock) -> Opening {
 ///
 /// Domains that no home opens with fail the test, which says why.
 pub fn opening_with_domains(clock: &Clock, domains: &[DomainSpec]) -> Opening {
-    match open::memory(&terms(clock, None, domains)) {
+    opening_of(home(), clock, domains)
+}
+
+/// The same of the home `home`, for a test that has more than one.
+pub fn opening_of(home: HomeId, clock: &Clock, domains: &[DomainSpec]) -> Opening {
+    let terms = Terms {
+        home,
+        ..terms(clock, None, domains)
+    };
+    match open::memory(&terms) {
         Ok(opening) => opening,
         Err(fault) => panic!("{}", told(&fault)),
     }

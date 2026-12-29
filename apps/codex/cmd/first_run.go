@@ -25,11 +25,6 @@ import (
 // them: the teller makes CYFR's, in a folder that it alone reads.
 func stackKeys(values map[string]string, fresh bool) (map[string]string, []envChange, error) {
 	keys := newKeys()
-	if values[backendsKeyVar] == "" {
-		if err := keys.mint(backendsKeyVar, generateHexKey); err != nil {
-			return nil, nil, err
-		}
-	}
 	if err := keys.runtime(values); err != nil {
 		return nil, nil, err
 	}

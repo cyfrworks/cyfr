@@ -2,11 +2,12 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! The runtime of a Locus at the other end of a home's stream, in the test's
-//! own process. It takes a hello as the shipped one does, and holds the home
-//! to the credit it gave.
+//! own process. It takes a hello as the shipped one does, from the homes it
+//! has, and holds each to the credit it gave.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use prima::HomeId;
 use prima::json::Members;
 use prima::locus::envelope;
 use prima::locus::stream::{Control, End, Frame, Refused, Unwelcome, Welcome};
@@ -15,7 +16,8 @@ use tokio::io::{AsyncWriteExt, DuplexStream};
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
-use super::worker::{BOOT, SERVICE, root};
+use super::homes::{Homes, Unheard};
+use super::worker::{BOOT, SERVICE};
 use crate::Opus;
 use crate::locus::stream::{self, Asked, Line};
 use crate::locus::{host, random};
@@ -83,6 +85,8 @@ impl Pair {
 
 /// What a home asks its Locus's runtime.
 pub struct Question {
+    /// Whose stream it came over.
+    pub home: HomeId,
     pub op: String,
     /// The arguments, and none of the one operation that has no such body.
     pub args: Members,
@@ -111,6 +115,7 @@ struct State {
 /// A runtime that a home dials. Clones are the same one.
 #[derive(Clone)]
 pub struct Runtime {
+    homes: Homes,
     state: Arc<Mutex<State>>,
     /// How many hellos it welcomed.
     welcomed: watch::Sender<usize>,
@@ -124,7 +129,16 @@ impl Runtime {
     where
         F: Future<Output = Told> + Send + 'static,
     {
+        Self::of(Homes::default(), answers)
+    }
+
+    /// One that has these homes.
+    pub fn of<F>(homes: Homes, answers: impl Fn(Question) -> F + Send + Sync + 'static) -> Self
+    where
+        F: Future<Output = Told> + Send + 'static,
+    {
         Self {
+            homes,
             state: Arc::new(Mutex::new(State {
                 boot: BOOT.to_owned(),
                 ..State::default()
@@ -214,11 +228,19 @@ impl Runtime {
         else {
             return None;
         };
-        let worker = root().worker_key(SERVICE).ok()?;
-        assert!(hello.is_of(&worker, &exporter), "a home signs its hello");
+        let known = match self.homes.known(hello.home) {
+            // Of one it cannot speak for it says nothing.
+            Err(Unheard::Unsaid) => return None,
+            known => known.map_err(|_| Unwelcome::UnknownHome),
+        };
+        let taken = known.and_then(|known| {
+            let worker = known.root().worker_key(SERVICE).ok();
+            let is_its = worker.is_some_and(|worker| hello.is_of(&worker, &exporter));
+            is_its.then_some(known).ok_or(Unwelcome::BadMac)
+        });
         let says = {
             let state = self.state();
-            match state.refuses {
+            match state.refuses.or(taken.err()) {
                 Some(why) => Control::Refused(Refused { why }),
                 None => Control::Welcome(Welcome {
                     service: SERVICE.to_owned(),
@@ -231,18 +253,23 @@ impl Runtime {
         let says = Frame::Control { exchange: 0, says };
         to.write_all(&says.write().ok()?).await.ok()?;
         to.flush().await.ok()?;
-        if is_welcome {
+        if is_welcome && let Ok(known) = taken {
             self.welcomed.send_modify(|count| *count += 1);
-            let answers = self.answers;
-            let asked = move |asked| drop(spawn(answered(answers.clone(), asked)));
-            Line::new(End::Locus).carries(from, to, asked).await;
+            let (home, answers) = (hello.home, self.answers);
+            let asked = move |asked| drop(spawn(answered(home, answers.clone(), asked)));
+            let line = Line::new(End::Locus);
+            // It goes on for as long as the home is known by what it said.
+            tokio::select! {
+                _ = line.carries(from, to, asked) => {}
+                () = self.homes.until_not(home, known) => {}
+            }
         }
         None
     }
 }
 
-/// Answers one thing that a home asks.
-async fn answered(answers: Answers, asked: Asked) {
+/// Answers one thing that `home` asks.
+async fn answered(home: HomeId, answers: Answers, asked: Asked) {
     let Asked { open, mut exchange } = asked;
     assert_eq!(open.header, None, "a home signs nothing it asks");
     let Some(body) = exchange.whole(usize::MAX).await else {
@@ -253,6 +280,7 @@ async fn answered(answers: Answers, asked: Asked) {
         args
     });
     let question = Question {
+        home,
         op: open.op,
         args: args.unwrap_or_default(),
         body,

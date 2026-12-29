@@ -3,28 +3,31 @@
 
 package backends
 
-// The table is every owner's state under one lock, and a reader holds this
-// file and opens.go and homes.go to three rules:
+// The table is the state of every owner of one home under one lock, and a
+// reader holds this file and opens.go, homes.go and parts.go to three rules:
 //
 //  1. Control messages are applied strictly in the order of their (g, seq),
 //     each only above every one applied before, checked again as it is
-//     applied under the lock.
+//     applied under the lock. Every message is taken only while the word its
+//     header verified under holds (parts.go), checked there too.
 //  2. Nothing waits and nothing does I/O while the lock is held: a method
 //     decides under it and gathers what follows (a release, a drop, a
 //     keeper ask) in a later, run once it is let go.
 //  3. Every keeper ask runs on a goroutine of its own (a job, a session's
-//     own, or a release's), on the role's context, a session's place on
-//     the session's, which its ending ends, and its result comes back under
-//     the lock; a waiter waits on a channel the table closes, with its own
-//     bound on the role's clock and its request's context.
+//     own, or a release's), on the context of the word the home is known by,
+//     a session's place on the session's, which its ending ends, and its
+//     result comes back under the lock; a waiter waits on a channel the table
+//     closes, with its own bound on the role's clock and its request's
+//     context, which is over with the home's word too.
 //
 // Every method of the table defers fatal first: a fault under its lock may
 // leave the owners' state, which is authority, half changed, so the role
 // ends and the keeper starts it again with a new boot.
 //
-// The locks are taken in one order: the nonces' (which judges an owner's
-// standing under it), the table's, then the buffers'. None is taken while
-// a later one is held.
+// The locks are taken in one order: a home's nonces' (which judges an owner's
+// standing under it) or the service's, of its doors, then the table's, then the
+// buffers'. None is taken while a later one is held, and no table's while
+// another's is.
 
 import (
 	"context"
@@ -33,6 +36,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/homekeys"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 )
@@ -126,23 +130,29 @@ func (l later) run() {
 	}
 }
 
-// table is the role's owners and everything they hold.
+// table is the owners of one home and everything they hold.
 type table struct {
 	mu sync.Mutex
 
-	ctx     context.Context // the role's: every job and session runs on it
-	keys    lb.Keys
-	boot    string
-	keeper  Keeper
-	clock   Clock
-	bufs    *buffers
-	log     Logger
-	mintID  func() string
-	running sync.WaitGroup
-	// parked, nil but in the tests, is told each time a request begins to
-	// wait, everything it did before its wait applied, with the request's
-	// context: the sequence harness sends a request's next step only then.
-	parked func(ctx context.Context)
+	homeID   string          // the home's own id
+	ctx      context.Context // the role's: every session runs on it
+	boot     string
+	keeper   Keeper // the role's, as the home may ask it (ofHome)
+	homeKeys *homekeys.Keys
+	clock    Clock
+	bufs     *buffers // every home's
+	log      Logger
+	mintID   func() string
+	parked   func(ctx context.Context) // Options.parked
+	running  sync.WaitGroup
+
+	// word is what the home is known here by, and once that is over since when
+	// it is not, on the clock of the homes' keys and on the role's. done is that
+	// the table is let go of.
+	word         *word
+	unknownAt    time.Duration
+	unknownSince time.Time
+	done         bool
 
 	mark      *version // the control messages' (g, seq) applied last
 	owners    map[route]*owner
@@ -156,9 +166,12 @@ type table struct {
 	removals  map[string]*removal
 }
 
-func newTable(ctx context.Context, o Options, bufs *buffers) *table {
+// newTable is the table of the home whose id is homeID, which is not known here
+// yet (knows), holding nothing.
+func newTable(ctx context.Context, o Options, homeID string, bufs *buffers) *table {
 	return &table{
-		ctx: ctx, keys: o.Keys, boot: o.Boot, keeper: o.Keeper, clock: o.Clock, bufs: bufs, log: o.Log, mintID: o.SessionID,
+		homeID: homeID, ctx: ctx, boot: o.Boot, keeper: ofHome{o.Keeper, homeID}, homeKeys: o.Keys, clock: o.Clock, bufs: bufs, log: o.Log,
+		mintID: o.SessionID, parked: o.parked, word: noWord(ctx), unknownSince: o.Clock.Now(),
 		owners: map[route]*owner{}, live: map[*session]struct{}{}, gate: map[gateKey]*session{}, gateWake: map[gateKey]chan struct{}{},
 		held: map[gateKey][]*heldOpen{}, heldKey: map[*heldOpen]gateKey{},
 		lifetimes: map[lifeKey]*lifetime{}, homes: map[string]*home{}, removals: map[string]*removal{},
@@ -168,11 +181,7 @@ func newTable(ctx context.Context, o Options, bufs *buffers) *table {
 // ————— the listener's checks —————
 
 // park is the request of ctx beginning to wait.
-func (t *table) park(ctx context.Context) {
-	if t.parked != nil {
-		t.parked(ctx)
-	}
-}
+func (t *table) park(ctx context.Context) { t.parked(ctx) }
 
 // passed is whether a control header's (g, seq) is at or below the last
 // applied, checked before its body is read.
@@ -184,20 +193,23 @@ func (t *table) passed(g, seq uint64) bool {
 }
 
 // ownerCode is why a session message's or a close's owner version is
-// refused, "" for one running at exactly it: unknown_owner where none is
-// routed, stale_epoch where a later version is, epoch_ahead an earlier one,
-// lapsed one whose lease ended.
-func (t *table) ownerCode(o lb.Owner) string {
+// refused, "" for one running at exactly it: w's refusal where w, the word it
+// was let in on, is over, unknown_owner where none is routed, stale_epoch where
+// a later version is, epoch_ahead an earlier one, lapsed one whose lease ended.
+func (t *table) ownerCode(w *word, o lb.Owner) string {
 	defer fatal("table.ownerCode")
 	var fx later
 	t.mu.Lock()
-	_, code := t.ownerLocked(o, &fx)
+	_, code := t.ownerLocked(w, o, &fx)
 	t.mu.Unlock()
 	fx.run()
 	return code
 }
 
-func (t *table) ownerLocked(o lb.Owner, fx *later) (*owner, string) {
+func (t *table) ownerLocked(w *word, o lb.Owner, fx *later) (*owner, string) {
+	if code := w.refusal(); code != "" {
+		return nil, code
+	}
 	own := t.owners[route{o.Athanor, o.Server}]
 	v := version{o.Generation, o.Epoch}
 	switch {
@@ -217,19 +229,22 @@ func (t *table) ownerLocked(o lb.Owner, fx *later) (*owner, string) {
 
 // ————— control messages —————
 
-// control applies one control message whose header is h, answering it, or
-// handing back the channel its job answers on.
-func (t *table) control(h lb.Control, m lb.ControlMessage) (answer, <-chan answer) {
+// control applies one control message whose header is h, let in on w,
+// answering it, or handing back the channel its job answers on.
+func (t *table) control(w *word, h lb.Control, m lb.ControlMessage) (answer, <-chan answer) {
 	defer fatal("table.control")
 	var fx later
 	t.mu.Lock()
-	a, wait := t.controlLocked(h, m, &fx)
+	a, wait := t.controlLocked(w, h, m, &fx)
 	t.mu.Unlock()
 	fx.run()
 	return a, wait
 }
 
-func (t *table) controlLocked(h lb.Control, m lb.ControlMessage, fx *later) (answer, <-chan answer) {
+func (t *table) controlLocked(w *word, h lb.Control, m lb.ControlMessage, fx *later) (answer, <-chan answer) {
+	if code := w.refusal(); code != "" {
+		return refuse(code), nil
+	}
 	seq := version{h.Generation, h.Seq}
 	if t.mark != nil && !t.mark.less(seq) {
 		return refuse("stale_control"), nil
@@ -242,7 +257,7 @@ func (t *table) controlLocked(h lb.Control, m lb.ControlMessage, fx *later) (ans
 		}
 		return answer{}, t.job(fx, t.hello)
 	case *lb.Sync:
-		return t.syncLocked(h, m, fx), nil
+		return t.syncLocked(w, h, m, fx), nil
 	case *lb.Renew:
 		return t.renewLocked(h, m, fx), nil
 	case *lb.Release:
@@ -261,18 +276,19 @@ func (t *table) controlLocked(h lb.Control, m lb.ControlMessage, fx *later) (ans
 	return refuse("bad_request"), nil
 }
 
-// job runs work on a goroutine of its own once the lock is let go, and
-// hands back the channel its answer comes on.
-func (t *table) job(fx *later, work func() answer) <-chan answer {
+// job runs work on a goroutine of its own once the lock is let go, on the
+// context of the home's word, and hands back the channel its answer comes on.
+func (t *table) job(fx *later, work func(ctx context.Context) answer) <-chan answer {
 	done := make(chan answer, 1)
-	fx.add(func() { go func() { done <- work() }() })
+	ctx := t.word.ctx
+	fx.add(func() { go func() { done <- work(ctx) }() })
 	return done
 }
 
 // hello answers the service's boot and the backends pool as the keeper
 // reports it.
-func (t *table) hello() answer {
-	reply, err := t.keeper.Ask(t.ctx, protocol.Request{Type: protocol.TypePool, Pool: lb.Pool})
+func (t *table) hello(ctx context.Context) answer {
+	reply, err := t.keeper.Ask(ctx, protocol.Request{Type: protocol.TypePool, Pool: lb.Pool})
 	pool, ok := reply.(protocol.PoolReply)
 	if err != nil || !ok {
 		return refuse("unavailable")
@@ -291,7 +307,7 @@ func written(body []byte, err error) answer {
 	return answer{body: body}
 }
 
-func (t *table) syncLocked(h lb.Control, m *lb.Sync, fx *later) answer {
+func (t *table) syncLocked(w *word, h lb.Control, m *lb.Sync, fx *later) answer {
 	r := route{m.Owner.Athanor, m.Owner.Server}
 	v := version{h.Generation, m.E}
 	own := t.owners[r]
@@ -320,7 +336,7 @@ func (t *table) syncLocked(h lb.Control, m *lb.Sync, fx *later) answer {
 			return t.syncAnswerLocked(own)
 		}
 	}
-	plain, err := t.keys.Open(lb.Owner{Athanor: r.athanor, Server: r.server, Generation: v.g, Epoch: v.e}, t.boot, m.Sealed)
+	plain, err := w.keys.Open(lb.Owner{Athanor: r.athanor, Server: r.server, Generation: v.g, Epoch: v.e}, t.boot, m.Sealed)
 	if err != nil {
 		return refuse("bad_request")
 	}
@@ -329,7 +345,7 @@ func (t *table) syncLocked(h lb.Control, m *lb.Sync, fx *later) answer {
 		return refuse("bad_request")
 	}
 	if own != nil {
-		t.retireLocked(own, fx)
+		t.retireLocked(own, lb.StopGraceMs, fx)
 	}
 	own = &owner{route: r, v: v, programs: m.Programs, env: env, secrets: lb.Secrets(env), idle: wireMs(m.IdleMs),
 		ceiling: m.AthanorMemoryBytes, progs: map[string]*programState{}, crashes: map[gateKey]*crashRecord{}}
@@ -401,10 +417,10 @@ func (t *table) lapseIfPassedLocked(own *owner, fx *later) {
 }
 
 // retireLocked takes own out of routing at once; its sessions end with
-// the stop grace, and each leaves the table and the unread count once it
-// holds nothing (forgetLocked), those that hold nothing already now; its
-// lifetimes' records stay (lifetime).
-func (t *table) retireLocked(own *owner, fx *later) {
+// grace, and each leaves the table and the unread count once it holds nothing
+// (forgetLocked), those that hold nothing already now; its lifetimes' records
+// stay (lifetime).
+func (t *table) retireLocked(own *owner, grace int64, fx *later) {
 	if t.owners[own.route] == own {
 		delete(t.owners, own.route)
 	}
@@ -416,7 +432,7 @@ func (t *table) retireLocked(own *owner, fx *later) {
 		if s.stage == stageReleased || s.stage == stageRefused {
 			t.forgetLocked(s)
 		} else {
-			t.endLocked(s, causeOwner, lb.StopGraceMs, fx)
+			t.endLocked(s, causeOwner, grace, fx)
 		}
 	}
 }
@@ -456,7 +472,7 @@ func (t *table) releaseLocked(h lb.Control, m *lb.Release, fx *later) answer {
 		if own == nil || (version{h.Generation, entry.E}).less(own.v) {
 			continue
 		}
-		t.retireLocked(own, fx)
+		t.retireLocked(own, lb.StopGraceMs, fx)
 		a.Released = append(a.Released, released(own))
 	}
 	return written(lb.WriteReleased(a))
@@ -478,7 +494,7 @@ func (t *table) reconcileLocked(h lb.Control, m *lb.Reconcile, fx *later) answer
 	})
 	a := lb.ReleasedAnswer{Released: []lb.OwnerVersion{}}
 	for _, own := range gone {
-		t.retireLocked(own, fx)
+		t.retireLocked(own, lb.StopGraceMs, fx)
 		a.Released = append(a.Released, released(own))
 	}
 	return written(lb.WriteReleased(a))

@@ -18,11 +18,16 @@ import (
 	"testing"
 
 	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
 )
 
 const vectorFile = "locus_builds.json"
+
+// vectorHome is the home every header of the vectors is of, but those that say
+// they are of another.
+const vectorHome = "abcdefghijklmnop"
 
 // vectors is the part of contracts/vectors/locus_builds.json the builds
 // service's side reads. listener, counted and invalid_lines are read by
@@ -324,17 +329,19 @@ func TestTheProtocolsDataIsTheVectors(t *testing.T) {
 	}
 }
 
-func TestTheRequestKeyIsDerivedFromTheServiceKey(t *testing.T) {
+// A home's request key is what the builds role is given of the home, derived
+// from its secret over the label.
+func TestTheRequestKeyIsWhatTheBuildsRoleIsGivenOfAHome(t *testing.T) {
 	v := load(t)
 	root, ok := macenvelope.DecodeRoot(v.KeyHex)
 	if !ok {
 		t.Fatal("key_hex does not read")
 	}
-	if got := string(RequestKey(root).AppendHex(nil)); got != v.RequestKeyHex {
+	if got := string(macenvelope.Derive(root, Label).AppendHex(nil)); got != v.RequestKeyHex {
 		t.Errorf("the request key %s; the vector's %s", got, v.RequestKeyHex)
 	}
-	if !RequestKey(macenvelope.Key{}).Zero() {
-		t.Error("the zero key derives a request key")
+	if !locushomes.RoleKey(root, Service, "").Equal(requestKey(t, v)) {
+		t.Error("the builds role is given another key than the request key")
 	}
 	for _, text := range v.KeyText.Valid {
 		if key, ok := macenvelope.DecodeRoot(text); !ok || string(key.AppendHex(nil)) != v.KeyHex {
@@ -350,11 +357,11 @@ func TestTheRequestKeyIsDerivedFromTheServiceKey(t *testing.T) {
 
 func requestKey(t *testing.T, v vectors) macenvelope.Key {
 	t.Helper()
-	root, ok := macenvelope.DecodeRoot(v.KeyHex)
+	key, ok := macenvelope.DecodeRoot(v.RequestKeyHex)
 	if !ok {
-		t.Fatal("key_hex does not read")
+		t.Fatal("request_key_hex does not read")
 	}
-	return RequestKey(root)
+	return key
 }
 
 // ————— authentication —————
@@ -363,15 +370,18 @@ func TestTheVectorsRequestVerifiesAndReads(t *testing.T) {
 	v := load(t)
 	r := v.Request
 	auth, bodyHash, reason := VerifyHeader(requestKey(t, v), r.Header, int64(r.Ts))
-	if reason != "" || auth != (Auth{Ts: r.Ts, Nonce: r.Nonce}) {
-		t.Fatalf("the request's header verifies to %+v, %q; the vector's ts %d, nonce %q", auth, reason, r.Ts, r.Nonce)
+	if reason != "" || auth != (Auth{Home: vectorHome, Ts: r.Ts, Nonce: r.Nonce}) {
+		t.Fatalf("the request's header verifies to %+v, %q; the vector's home %s, ts %d, nonce %q", auth, reason, vectorHome, r.Ts, r.Nonce)
+	}
+	if home, reason := HomeOf(r.Header, int64(r.Ts)); home != vectorHome || reason != "" {
+		t.Errorf("the request's header says it is of %q, %q; the vector's of %q", home, reason, vectorHome)
 	}
 	if lines := strings.Split(r.Canonical, "\n"); bodyHash != lines[len(lines)-1] {
 		t.Errorf("the header names body %s; the canonical string %s", bodyHash, lines[len(lines)-1])
 	}
 	// CYFR's side, as every reader reproduces it: the canonical string and
 	// the header signed from the vector's key and fields.
-	m := macenvelope.Message{"ts": r.Ts, "nonce": r.Nonce}
+	m := macenvelope.Message{"home": vectorHome, "ts": r.Ts, "nonce": r.Nonce}
 	if canonical, err := request.Canonical(m, []byte(r.Body)); err != nil || canonical != r.Canonical {
 		t.Errorf("the canonical string is %q, %v; the vector's %q", canonical, err, r.Canonical)
 	}
@@ -435,6 +445,12 @@ func TestEveryRefusedHeaderIsRefusedForItsReason(t *testing.T) {
 		if reason != c.Refusal {
 			t.Errorf("%s: %q; the vector's %q", c.Name, reason, c.Refusal)
 		}
+		// Whose it is, is read of a header that is a request's, and of no
+		// other: what refuses it whatever the key refuses it there too.
+		home, early := HomeOf(c.Header, c.Now)
+		if want := map[bool]string{true: "", false: c.Refusal}[c.Refusal == "bad_mac"]; early != want || (home == "") != (want != "") {
+			t.Errorf("%s: it says it is of %q, %q; %q is due", c.Name, home, early, want)
+		}
 	}
 }
 
@@ -446,8 +462,8 @@ func TestEveryAcceptedHeaderVerifies(t *testing.T) {
 	}
 	for _, c := range v.AuthAccepted {
 		auth, bodyHash, reason := VerifyHeader(key, c.Header, c.Now)
-		if reason != "" || auth != (Auth{Ts: c.Ts, Nonce: c.Nonce}) {
-			t.Errorf("%s: %+v, %q; the vector's ts %d, nonce %q", c.Name, auth, reason, c.Ts, c.Nonce)
+		if reason != "" || auth != (Auth{Home: vectorHome, Ts: c.Ts, Nonce: c.Nonce}) {
+			t.Errorf("%s: %+v, %q; the vector's home %s, ts %d, nonce %q", c.Name, auth, reason, vectorHome, c.Ts, c.Nonce)
 			continue
 		}
 		if !VerifyBody(bodyHash, []byte(c.Body)) {

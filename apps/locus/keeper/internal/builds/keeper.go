@@ -13,8 +13,10 @@ import (
 // Keeper is what the builder asks of the keeper that runs its builds: a
 // build's place, of kind build for its athanor (Place), the drop of a place
 // no spawn named (Drop), its spawn in the pool build, naming the place and
-// no bound (Spawn), and the role's report, for the pool route (Ask). In the image it is the keeper itself, through the
-// role's client (Keepers). The test build alone also has the direct
+// no bound (Spawn), and the role's other asks (Ask): what a home is known by
+// (homekeys), and the role's report of a home, for the pool route. In the image
+// it is the keeper itself, through the role's client (Keepers). The test build
+// alone also has the direct
 // launcher, which runs a build as a plain child of the role (directlaunch.go),
 // and the tests a scripted keeper for what no real keeper does.
 //

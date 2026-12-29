@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What the backends service decides, without its keeper and with no process
+//! What the backends service decides of a home, without its keeper and with no process
 //! behind it: a program's part is played by a test. It is held to the cases
 //! the service itself is held to (`tests.rs` beside this).
 
@@ -10,12 +10,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use prima::HomeId;
 use prima::digest::Digest;
 use prima::json;
 use prima::mac::{Field, Unverified, WINDOW_MS};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
+use super::super::homes::named;
 use super::answers::Told;
 use super::buffer::{MAX_BUFFER_BYTES, Output, TooLong};
 use super::{Does, Heard, Plays, Start};
@@ -95,7 +97,17 @@ impl Admitted {
     }
 }
 
-/// What a control message's header says, if the service's own key signed it.
+/// The home that a request to `path` says in its header it is of.
+pub(super) fn home_of(path: &str, header: &str) -> Option<HomeId> {
+    let envelope = match Route::ALL.into_iter().find(|it| it.path() == path)? {
+        Route::Health => return None,
+        Route::Control => &CONTROL,
+        Route::Session | Route::Close => &INVOKE,
+    };
+    named(&envelope.parse(header).ok()?).ok()
+}
+
+/// What a control message's header says, if the home's own key signed it.
 pub(super) fn control_header(
     key: &BackendsKey,
     header: &str,
@@ -103,11 +115,12 @@ pub(super) fn control_header(
 ) -> Result<(ControlHeader, Digest), Unverified> {
     let read = CONTROL.parse(header)?;
     let said = ControlHeader {
-        generation: read.integer(0)?,
-        seq: read.integer(1)?,
-        opening: read.text(2)?.to_owned(),
-        boot: read.text(3)?.to_owned(),
-        ts: read.integer(4)?,
+        home: named(&read)?,
+        generation: read.integer(1)?,
+        seq: read.integer(2)?,
+        opening: read.text(3)?.to_owned(),
+        boot: read.text(4)?.to_owned(),
+        ts: read.integer(5)?,
     };
     let key = key.control().map_err(|_| Unverified::Malformed)?;
     CONTROL.verify(&key, &read, said.ts, now)?;
@@ -123,17 +136,18 @@ pub(super) fn invoke_header(
 ) -> Result<(InvokeHeader, Digest), Unverified> {
     let read = INVOKE.parse(header)?;
     let said = InvokeHeader {
+        home: named(&read)?,
         of: OwnerVersion {
             owner: Owner {
-                athanor: read.text(0)?.to_owned(),
-                server: read.text(1)?.to_owned(),
+                athanor: read.text(1)?.to_owned(),
+                server: read.text(2)?.to_owned(),
             },
-            generation: read.integer(2)?,
-            epoch: read.integer(3)?,
+            generation: read.integer(3)?,
+            epoch: read.integer(4)?,
         },
-        boot: read.text(4)?.to_owned(),
-        ts: read.integer(5)?,
-        nonce: read.text(6)?.to_owned(),
+        boot: read.text(5)?.to_owned(),
+        ts: read.integer(6)?,
+        nonce: read.text(7)?.to_owned(),
     };
     let key = key.owner(&said.of).map_err(|_| Unverified::Malformed)?;
     INVOKE.verify(&key, &read, said.ts, now)?;
@@ -335,7 +349,6 @@ pub(super) struct State {
     pub(super) loses: Vec<Operation>,
     /// What was heard whole and is not answered yet.
     pub(super) under_way: Vec<Operation>,
-    pub(super) is_down: bool,
     /// The most bytes it keeps of what a process wrote.
     pub(super) keeps: usize,
     pub(super) asked: Asked,
@@ -345,10 +358,13 @@ pub(super) struct State {
 pub(super) type Parts =
     BTreeMap<String, Arc<dyn Fn() -> Box<dyn Plays> + Send + std::marker::Sync>>;
 
+/// What the service has of one home.
 pub(super) struct Service {
-    pub(super) key: Option<BackendsKey>,
+    /// What it holds of the home. None where it knows none.
+    key: Option<BackendsKey>,
     state: Mutex<State>,
-    parts: Mutex<Parts>,
+    /// Which are every home's.
+    parts: Arc<Mutex<Parts>>,
     changed: watch::Sender<()>,
     /// The lease clock's zero and what it was then, in Unix milliseconds.
     started: (Instant, u64),
@@ -365,7 +381,7 @@ enum Step {
     Starts(usize),
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -392,7 +408,6 @@ impl State {
             let_go: BTreeMap::new(),
             loses: Vec::new(),
             under_way: Vec::new(),
-            is_down: false,
             keeps: MAX_BUFFER_BYTES,
             asked: Asked::default(),
         }
@@ -978,6 +993,16 @@ impl State {
         }
     }
 
+    /// Each kept home that is on a disk.
+    pub(super) fn kept(&self) -> Vec<KeptHome> {
+        let made = self.homes.iter().filter(|(_, home)| home.made);
+        let kept = made.map(|(home_id, home)| KeptHome {
+            athanor: home.athanor.clone(),
+            home_id: home_id.clone(),
+        });
+        kept.collect()
+    }
+
     #[cfg(test)]
     pub(super) fn homes_are(&mut self, homes: impl Iterator<Item = KeptHome>) {
         for home in homes {
@@ -1020,12 +1045,18 @@ impl Exit {
 }
 
 impl Service {
-    /// A service that started at `at`, in Unix milliseconds, as `boot`.
-    pub(super) fn new(key: Option<BackendsKey>, boot: String, at: u64) -> Self {
+    /// What a service has of a home that started at `at`, in Unix
+    /// milliseconds, as `boot`: nothing yet.
+    pub(super) fn new(
+        key: Option<BackendsKey>,
+        boot: String,
+        at: u64,
+        parts: Arc<Mutex<Parts>>,
+    ) -> Self {
         Self {
             key,
             state: Mutex::new(State::new(boot, 1)),
-            parts: Mutex::default(),
+            parts,
             changed: watch::Sender::new(()),
             started: (Instant::now(), at),
             advanced: AtomicU64::new(0),
@@ -1065,11 +1096,6 @@ impl Service {
         state.uids = uids;
         drop(state);
         self.changes();
-    }
-
-    /// How often it started.
-    pub(super) fn starts(&self) -> u64 {
-        lock(&self.state).starts
     }
 
     pub(super) fn parts(&self) -> MutexGuard<'_, Parts> {
@@ -1341,15 +1367,7 @@ impl Service {
             } => self.home(change, &athanor, &home_id).await?,
             Control::Homes => {
                 let said = self.keeper(operation, None).await?;
-                said.map(|()| {
-                    let state = self.state();
-                    let made = state.homes.iter().filter(|(_, home)| home.made);
-                    let homes = made.map(|(home_id, home)| KeptHome {
-                        athanor: home.athanor.clone(),
-                        home_id: home_id.clone(),
-                    });
-                    Answered::done(&KeptHomes(homes.collect()))
-                })
+                said.map(|()| Answered::done(&KeptHomes(self.state().kept())))
             }
             Control::RemoveDisk { athanor } => self.remove_disk(&athanor).await?,
         })

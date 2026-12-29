@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/homekeys"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/wire/locuspool"
@@ -34,11 +35,21 @@ type poolCase struct {
 	Closed        bool    `json:"closed"`
 }
 
-// poolHeader is a pool header of the envelope labelled prefix, under key.
-func poolHeader(t *testing.T, prefix string, key macenvelope.Key, ts int64, body []byte) string {
+// The homes the cases are of: one that is known here, one that is not, and one
+// nobody can say of.
+const (
+	knownHome   = "abcdefghijklmnop"
+	unknownHome = "qrstuvwxyz234567"
+	unsaidHome  = "aaaaaaaaaaaaaaaa"
+)
+
+// poolHeader is a pool header of home's, of the envelope labelled prefix, under
+// key.
+func poolHeader(t *testing.T, prefix, home string, key macenvelope.Key, ts int64, body []byte) string {
 	t.Helper()
-	e := macenvelope.Envelope{Prefix: prefix, Kind: "pool", Fields: []macenvelope.Field{{Name: "ts", Type: macenvelope.Integer}}}
-	h, err := e.Header(key, macenvelope.Message{"ts": uint64(ts)}, body)
+	e := macenvelope.Envelope{Prefix: prefix, Kind: "pool",
+		Fields: []macenvelope.Field{{Name: "home", Type: macenvelope.String}, {Name: "ts", Type: macenvelope.Integer}}}
+	h, err := e.Header(key, macenvelope.Message{"home": home, "ts": uint64(ts)}, body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,8 +72,8 @@ func protocolReport(r locuspool.Report) protocol.Report {
 // says, for each service that serves it in Go: the report answered, or the
 // refusal the vector names handed to the service, whether its answer
 // closes the connection, and the keeper asked only for a request that
-// reads, after the rev it names. Each service then answers the refusal in
-// its own words, which its listener's tests hold.
+// reads, for its home's report after the rev it names. Each service then
+// answers the refusal in its own words, which its listener's tests hold.
 func TestEveryPoolListenerCaseIsServedAsItSaysForEachService(t *testing.T) {
 	var v struct {
 		Wire struct {
@@ -90,9 +101,18 @@ func TestEveryPoolListenerCaseIsServedAsItSaysForEachService(t *testing.T) {
 		t.Fatal(err)
 	}
 	held, _ := macenvelope.DecodeRoot(v.Wire.KeyHex)
-	for _, service := range []string{"runtime", "builds"} {
-		other := map[string]string{"runtime": "builds", "builds": "runtime"}[service]
+	for _, service := range []string{"builds", "backends"} {
+		other := map[string]string{"backends": "builds", "builds": "backends"}[service]
 		poolKey := locuspool.HeldPoolKey(service, held)
+		keyOf := func(_ context.Context, home string) (macenvelope.Key, error) {
+			switch home {
+			case knownHome:
+				return poolKey, nil
+			case unknownHome:
+				return macenvelope.Key{}, homekeys.ErrUnknown
+			}
+			return macenvelope.Key{}, keeperclient.ErrChannelLost
+		}
 		prefix := macenvelope.Label(service) + "/pool"
 		for _, c := range v.Wire.Listener {
 			asked := make(chan protocol.Request, 4)
@@ -107,7 +127,7 @@ func TestEveryPoolListenerCaseIsServedAsItSaysForEachService(t *testing.T) {
 				return nil, keeperclient.ErrChannelLost
 			}
 			addr := serve(t, func(w http.ResponseWriter, r *http.Request) {
-				p := ServePool(w, r, time.Now(), PoolOptions{Service: service, Key: poolKey, Ask: ask})
+				p := ServePool(w, r, time.Now(), PoolOptions{Service: service, Key: keyOf, Ask: ask})
 				if p == nil {
 					return
 				}
@@ -121,17 +141,24 @@ func TestEveryPoolListenerCaseIsServedAsItSaysForEachService(t *testing.T) {
 			var header string
 			switch c.Header {
 			case "signed":
-				header = poolHeader(t, prefix, poolKey, now, body)
+				header = poolHeader(t, prefix, knownHome, poolKey, now, body)
 			case "text":
 				header = c.HeaderText
 			case "late":
-				header = poolHeader(t, prefix, poolKey, now-locuspool.WindowMs-1000, body)
+				header = poolHeader(t, prefix, knownHome, poolKey, now-locuspool.WindowMs-1000, body)
+			case "unknown_home":
+				header = poolHeader(t, prefix, unknownHome, poolKey, now, body)
+			case "unsaid_home":
+				header = poolHeader(t, prefix, unsaidHome, poolKey, now, body)
 			case "other_service":
-				header = poolHeader(t, macenvelope.Label(other)+"/pool", poolKey, now, body)
+				header = poolHeader(t, macenvelope.Label(other)+"/pool", knownHome, poolKey, now, body)
 			case "given_key":
-				header = poolHeader(t, prefix, held, now, body)
+				header = poolHeader(t, prefix, knownHome, held, now, body)
 			case "other_body":
-				header = poolHeader(t, prefix, poolKey, now, []byte(`{"v":2,"after":1}`))
+				header = poolHeader(t, prefix, knownHome, poolKey, now, []byte(`{"v":2,"after":1}`))
+			case "none":
+			default:
+				t.Fatalf("%s: a header %q", c.Why, c.Header)
 			}
 			var request strings.Builder
 			fmt.Fprintf(&request, "POST %s HTTP/1.1\r\nHost: l\r\n", locuspool.Route)
@@ -152,10 +179,12 @@ func TestEveryPoolListenerCaseIsServedAsItSaysForEachService(t *testing.T) {
 			case c.Refusal != nil && (a.status != http.StatusTeapot || a.body != *c.Refusal || a.close != c.Closed):
 				t.Errorf("%s, %s: refused %+v; want %q (closes %v)", service, c.Why, a, *c.Refusal, c.Closed)
 			}
-			reads := c.Refusal == nil || *c.Refusal == "unavailable"
+			// A keeper that cannot say what a home is known by is not asked for
+			// its report.
+			reads := c.Refusal == nil || *c.Refusal == "unavailable" && !c.Closed
 			select {
 			case req := <-asked:
-				if rev, _ := req.After.Rev(); !reads || req.Type != protocol.TypeReport || rev != 41 {
+				if rev, _ := req.After.Rev(); !reads || req.Type != protocol.TypeReport || req.HomeID != knownHome || rev != 41 {
 					t.Errorf("%s, %s: the keeper was asked %+v", service, c.Why, req)
 				}
 			default:

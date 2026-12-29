@@ -48,7 +48,6 @@ gives, and call the program's tools:
 Prerequisites: harness.py's, node, and the home's image. Usage: tests/locus-backends-image/e2e.py IMAGE
 """
 
-import base64
 import http.server
 import io
 import json
@@ -69,7 +68,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
-    ENDPOINT_ADDRESS, HERE, POOL_FIRST, POOL_LAST, PORT, PROBE, ROOT, ROUTES,
+    BUILDS_PORT, ENDPOINT_ADDRESS, HERE, POOL_FIRST, POOL_LAST, PORT, PROBE, ROOT, ROUTES,
     RUNTIME_PORT, SERVICE, STATUSES, VERSION, Controller, Stack, eventually, expect, backend_environ, owner_of,
     post, probe, require_docker, run, wire_json,
 )
@@ -202,7 +201,8 @@ def scripted_controller(image):
 # teller keep every setting compose gives them, and cyfrd also answers on a
 # loopback port of the system's choosing, stays down once it is killed and
 # finds the directory stand-in, on this machine, by its name. The stand-in
-# for CYFR has cyfrd's addresses, so it never starts beside it. Written here,
+# for CYFR has cyfrd's addresses, so it never starts beside it. Locus has the
+# folder compose gives it, whose public part is cyfrd's too. Written here,
 # into the project's directory, per run.
 CYFRD_OVERRIDE = f"""
 services:
@@ -215,6 +215,9 @@ services:
       - "dir.test:${{GATEWAY:?set GATEWAY}}"
   teller:
     pull_policy: never
+  {SERVICE}:
+    volumes:
+      - ./data/locus:{imagesuite.LocusFolder.PATH}
   cyfr-stand-in:
     profiles: ["never"]
 """
@@ -302,13 +305,13 @@ class CyfrdStack(Stack):
         self.override = os.path.join(self.project_dir, "compose.cyfrd.yml")
         with open(self.override, "w", encoding="utf-8") as handle:
             handle.write(CYFRD_OVERRIDE)
+        self.overlays = (self.override,)
 
         # Make data/{home,teller,run,locus} with their owners and modes (scripts/prepare-home.sh), by the Locus image.
         self.data_dir = os.path.join(self.project_dir, "data")
-        self.runtime_secret = secrets.token_bytes(32)
         home_desc = {
             "version": 1,
-            "home_id": base64.b32encode(secrets.token_bytes(10)).decode().lower(),
+            "home_id": self.home.id,
             "folder": "/srv/cyfr/home",
             "teller": "/run/cyfr/teller.sock",
             "directory": self.directory,
@@ -326,11 +329,9 @@ class CyfrdStack(Stack):
                 "address": f"{SERVICE}:{RUNTIME_PORT}",
                 "service": "wrk_locus",
                 "identities": "/run/cyfr-locus/locus.json",
-                "secret": self.runtime_secret.hex(),
-                "backends": {
-                    "url": f"http://{SERVICE}:{PORT}",
-                    "secret": self.key.hex(),
-                },
+                "secret": self.home.secret.hex(),
+                "builds": f"{SERVICE}:{BUILDS_PORT}",
+                "backends": f"{SERVICE}:{PORT}",
             },
         }
         prep = subprocess.run(
@@ -354,20 +355,16 @@ class CyfrdStack(Stack):
              "chmod 0400 /data/home/home.json\n"
              "chown 0:0 /data\n"
              "chmod 0711 /data\n"],
-            input=f"{home_desc['home_id']}\n{imagesuite.home_file(self.runtime_secret.hex())}\n{json.dumps(home_desc)}", text=True, capture_output=True, check=False,
+            input=f"{self.home.id}\n{imagesuite.home_file(self.home.secret.hex())}\n{json.dumps(home_desc)}",
+            text=True, capture_output=True, check=False,
         )
         expect(prep.returncode == 0, "the data folders of cyfrd and the teller are made", prep.stdout + prep.stderr)
 
     def env(self, **extra):
         return super().env(CYFRD_IMAGE=self.cyfrd_image, GATEWAY=self.gateway, **extra)
 
-    def compose(self, *args, check=True, env=None):
-        files = [self.base_compose, os.path.join(HERE, "compose.backends.yml"), self.override]
-        return run(
-            "docker", "compose", "--project-name", self.project, "--project-directory", self.project_dir,
-            *[arg for file in files for arg in ("-f", file)], *args,
-            env=env or self.env(), check=check,
-        )
+    def known(self):
+        """The home's file is in the folder made with the data folders above."""
 
     def start_directory(self):
         ready = os.path.join(self.project_dir, "dir.ready")
@@ -575,7 +572,7 @@ def cyfrd_controller(image):
         owner = {"athanor": athanor_id, "server": server_id, "e": epoch}
         _status, _health, boot = post(stack.base + ROUTES["health"], {"content-type": "application/json"},
                                       wire_json({"version": VERSION}))
-        controller = Controller(stack.base, stack.key, generation=db["opening"])
+        controller = Controller(stack.base, stack.home, generation=db["opening"])
         controller.boot = boot
 
         def served():

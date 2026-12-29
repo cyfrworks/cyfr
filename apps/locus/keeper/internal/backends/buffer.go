@@ -11,12 +11,15 @@ import (
 )
 
 // buffers is what every session's process has written and the service has
-// not yet answered, and the stderr each keeps: one lock over all of it and
-// the role's one count of unread output (Prima's text, "The buffer").
-// Past its bound the session holding most, among equals the one whose write
-// passed it, drops its oldest lines or chunks, then the stderr it keeps
-// whole (locusbackends.Over, Buffer.DropTo). One lock makes that choice
-// exact: no session's holding moves while it is made.
+// not yet answered, and the stderr each keeps, of every home: one lock over all
+// of it and the role's one count of unread output (Prima's text, "The buffer").
+// Past its bound what is dropped is of the home whose sessions hold most
+// together, among equals the one whose write passed it, so that no home's
+// writing drops a line of one that holds less. Within that home the session
+// holding most, among equals the one whose write passed the bound, drops its
+// oldest lines or chunks, then the stderr it keeps whole (locusbackends.Over,
+// Buffer.DropTo). One lock makes that choice exact: no session's holding moves
+// while it is made.
 //
 // It takes no other lock and does no I/O: the table may read it under its
 // own lock, never the other way round.
@@ -32,6 +35,7 @@ type buffers struct {
 // (a terminal's bytes), its process's end as the answers tell it, and the
 // channel its readers wait on, closed and replaced at each change.
 type output struct {
+	home    string // whose session's it is
 	id      string
 	secrets []string
 	buf     *lb.Buffer
@@ -49,10 +53,10 @@ func newBuffers(bound uint64) *buffers {
 	return &buffers{bound: bound, outs: map[*output]uint64{}}
 }
 
-// open is a session's output, masking with its owner's secrets, entered in
-// the count holding nothing.
-func (b *buffers) open(id string, terminal bool, secrets []string) *output {
-	o := &output{id: id, secrets: secrets, buf: lb.NewBuffer(terminal), wake: make(chan struct{})}
+// open is the output of a session of home's, masking with its owner's secrets,
+// entered in the count holding nothing.
+func (b *buffers) open(home, id string, terminal bool, secrets []string) *output {
+	o := &output{home: home, id: id, secrets: secrets, buf: lb.NewBuffer(terminal), wake: make(chan struct{})}
 	if terminal {
 		o.masker = lb.NewMasker(secrets)
 	} else {
@@ -149,13 +153,19 @@ func (b *buffers) stop(o *output) {
 func (b *buffers) changedLocked(o *output) {
 	b.chargeLocked(o)
 	for b.total > b.bound {
-		holdings := make([]lb.Holding, 0, len(b.outs))
-		byID := make(map[string]*output, len(b.outs))
+		home, others := b.holdsMostLocked(o.home)
+		var holdings []lb.Holding
+		byID := map[string]*output{}
 		for out, held := range b.outs {
-			holdings = append(holdings, lb.Holding{Holder: out.id, Bytes: held})
-			byID[out.id] = out
+			if out.home == home {
+				holdings = append(holdings, lb.Holding{Holder: out.id, Bytes: held})
+				byID[out.id] = out
+			}
 		}
-		holder, to, ok := lb.Over(holdings, b.bound, o.id)
+		// What is left of the bound for that home beside what the others hold,
+		// who are within it: the write that passed it is of a home that holds as
+		// much as it passed it by.
+		holder, to, ok := lb.Over(holdings, b.bound-min(b.bound, others), o.id)
 		if !ok {
 			break
 		}
@@ -171,6 +181,22 @@ func (b *buffers) changedLocked(o *output) {
 		}
 	}
 	o.wakeLocked()
+}
+
+// holdsMostLocked is the home whose sessions hold most together, writes, whose
+// write it was, among equals, and what every other home's hold.
+func (b *buffers) holdsMostLocked(writes string) (home string, others uint64) {
+	held := map[string]uint64{}
+	for out, bytes := range b.outs {
+		held[out.home] += bytes
+	}
+	home = writes
+	for its, bytes := range held {
+		if bytes > held[home] {
+			home = its
+		}
+	}
+	return home, b.total - held[home]
 }
 
 func (b *buffers) chargeLocked(o *output) {

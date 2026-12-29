@@ -120,6 +120,40 @@ class Listings(unittest.TestCase):
         self.assertEqual(self.container(stdout=lines.replace("|/usr/local/bin/cyfr-locus role builds\n", "|x\n")).role_processes(), [])
 
 
+class Folder:
+    """The folder of homes standing in for a volume: it keeps what it was told, in order."""
+
+    def __init__(self, image, project):
+        self.told = []
+
+    def knows(self, home, secret):
+        self.told.append((home, secret))
+
+
+class Known(unittest.TestCase):
+    """The builds stack's Locus knows its homes from its first start."""
+
+    def test_the_file_of_each_home_is_there_before_the_service_starts(self):
+        said = []
+
+        class Suite(stack.Stack):
+            def compose(self, *args, check=True):
+                said.append((args[0], self.folder and list(self.folder.told)))
+                return subprocess.CompletedProcess(args, 0 if args[0] != "port" else 1, "", "")
+
+        fake = docker(stdout=HOME_LINE)
+        with mock.patch.object(imagesuite, "LocusFolder", Folder), mock.patch.object(stack, "run", fake), \
+                mock.patch.object(imagesuite, "run", fake):
+            suite = Suite("stack-test", "image", "/nowhere", homes=[imagesuite.Home(), imagesuite.Home()])
+            self.addCleanup(suite.down)
+            with self.assertRaises((SystemExit, IndexError)):
+                suite.up()
+            suite.container = CONTAINER
+            # What a spawn's home is among is another thing than the homes the Locus runs for.
+            self.assertEqual(suite.homes(), ["build-a1"])
+        self.assertEqual(said[0], ("up", [(home.id, home.secret.hex()) for home in suite.served]))
+
+
 class Logs(unittest.TestCase):
     """The container's log is read whole from a compose call that exits 0: a failed read fails, and the text that
     was read is the control."""

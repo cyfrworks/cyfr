@@ -98,8 +98,6 @@ const (
 	RootsVar     = "CYFR_CERTIFICATE_ROOTS"
 	privateVar   = "CYFR_PRIVATE_EGRESS_TARGETS"
 	runtimeVar   = "CYFR_LOCUS_RUNTIME_ROOT"
-	buildsVar    = "CYFR_LOCUS_BUILDS_KEY"
-	backendsVar  = "CYFR_LOCUS_BACKENDS_KEY"
 	serviceIDVar = "LOCUS_RUNTIME_SERVICE_ID"
 
 	// KeyringVar is the setting a keyring is never in: it is in the
@@ -112,7 +110,7 @@ const (
 // (checkSettings), so none is taken for one that holds.
 var settings = slices.Concat(headKeys(), []string{
 	"CYFR_TRUSTED_PROXY_HOPS", "CYFR_TRUSTED_PROXY_CIDRS",
-	InstanceVar, directoryVar, RootsVar, privateVar, runtimeVar, buildsVar, backendsVar,
+	InstanceVar, directoryVar, RootsVar, privateVar, runtimeVar,
 	link.KeyVar, link.PublicVar, link.SecretVar,
 	"CYFR_LOCUS_APPARMOR", "CYFR_LOCUS_KVM", "CYFR_LOCUS_TUN",
 	HTTPPortVar, HTTPSPortVar, "CYFR_RESTORE_INCOMPLETE",
@@ -296,20 +294,15 @@ type SocketListener struct {
 }
 
 // HomeLocus is where the home dials its Locus's runtime, the file of the
-// identities it takes for its own, and what the two hold alike.
+// identities it takes for its own, the one secret the two hold alike, and
+// where it asks what builds and what runs programs.
 type HomeLocus struct {
-	Address    string     `json:"address"`
-	Service    string     `json:"service"`
-	Identities string     `json:"identities"`
-	Secret     string     `json:"secret"`
-	Builds     *LocusRole `json:"builds,omitempty"`
-	Backends   *LocusRole `json:"backends,omitempty"`
-}
-
-// LocusRole is a role of the home's Locus beside its runtime.
-type LocusRole struct {
-	URL    string `json:"url"`
-	Secret string `json:"secret"`
+	Address    string `json:"address"`
+	Service    string `json:"service"`
+	Identities string `json:"identities"`
+	Secret     string `json:"secret"`
+	Builds     string `json:"builds"`
+	Backends   string `json:"backends"`
 }
 
 // tellerPolicy is the teller's policy.json: what the operator allows beyond
@@ -540,16 +533,11 @@ func describeHome(values map[string]string, h Head, at addresses, roots []string
 	if !lowerKey.MatchString(root) {
 		return Description{}, fmt.Errorf("access: %s in .env is not 64 hexadecimal digits. Nothing started. Replace it with `openssl rand -hex 32`", runtimeVar)
 	}
-	role := func(port int) string { return "http://" + net.JoinHostPort(locusService, strconv.Itoa(port)) }
+	role := func(port int) string { return net.JoinHostPort(locusService, strconv.Itoa(port)) }
 	d.Locus = &HomeLocus{
-		Address: net.JoinHostPort(locusService, strconv.Itoa(runtimePort)), Service: cmp.Or(set(serviceIDVar), defaultLocus),
+		Address: role(runtimePort), Service: cmp.Or(set(serviceIDVar), defaultLocus),
 		Identities: identitiesFolder + "/locus.json", Secret: root,
-	}
-	if key := set(buildsVar); key != "" {
-		d.Locus.Builds = &LocusRole{URL: role(buildsPort), Secret: key}
-	}
-	if key := set(backendsVar); key != "" {
-		d.Locus.Backends = &LocusRole{URL: role(backendsPort), Secret: key}
+		Builds: role(buildsPort), Backends: role(backendsPort),
 	}
 	return d, nil
 }

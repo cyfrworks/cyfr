@@ -313,7 +313,7 @@ starts() {
 }
 
 finds_a_held_key() {
-  ! guest_ssh "sed -n 's/^CYFR_LOCUS_BUILDS_KEY=//p' ~/cyfr/.env" | token_in_no_file held-key-found.txt &&
+  ! guest_ssh "sed -n 's/^CYFR_LOCUS_RUNTIME_ROOT=//p' ~/cyfr/.env" | token_in_no_file held-key-found.txt &&
     grep -qx /home/proof/cyfr/.env "$GUEST_DIR/held-key-found.txt"
 }
 

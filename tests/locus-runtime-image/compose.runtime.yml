@@ -7,9 +7,9 @@
 # (`writable-cgroups=true` among them: compose appends a `security_opt`
 # list and refuses an entry named twice, so none is named here), the
 # read-only root, `ipc: none`, the homes and /run/locus tmpfs mounts, the
-# runtime's bounds, the restart policy and its entrypoint. The suite sets no
-# role's key, and the folder at /srv/locus has the file of the tests' home, so
-# the keeper starts the runtime role and no other. This adds only the image
+# runtime's bounds, the restart policy and its entrypoint. The folder at
+# /srv/locus has the file of the tests' home, so the keeper starts all three
+# roles, and the suite asks the runtime alone. This adds only the image
 # under test, that folder, a volume of the project's own, which holds root's
 # files as the shipped folder does, and the runner settings a test chooses
 # (its idle time and its graces). On the guard it adds the image under test

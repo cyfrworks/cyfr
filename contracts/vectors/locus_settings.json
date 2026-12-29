@@ -936,7 +936,7 @@
         "CYFR_LOCUS_RUNTIME_ROOT": "abababababababababababababababababababababababababababababababab",
         "KEEPER_RUN_DIR": "/run/locus/runtime"
       },
-      "message": "Locus must not see CYFR_LOCUS_RUNTIME_ROOT: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
+      "message": "Locus must not see CYFR_LOCUS_RUNTIME_ROOT: the keyring and the runtime's root are CYFR's",
       "why": "the runtime's root"
     },
     {
@@ -944,7 +944,7 @@
         "CYFR_CRYPTO_KEYRING": "k",
         "KEEPER_RUN_DIR": "/run/locus/runtime"
       },
-      "message": "Locus must not see CYFR_CRYPTO_KEYRING: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
+      "message": "Locus must not see CYFR_CRYPTO_KEYRING: the keyring and the runtime's root are CYFR's",
       "why": "the control plane's keyring"
     },
     {
@@ -1023,15 +1023,8 @@
     }
   ],
   "builds": {
-    "comment": "The vectors pinning the builds role's settings and the log settings every role reads, every name the Go builds role parses: its reader (role.Builds, apps/locus/keeper/internal/role/settings.go) is the one reader held to them, and its test (apps/locus/keeper/internal/role/builds_test.go) holds it to every case. variables are the names in the order role.Builds reads them, the builds role's and then the log's: each its setting, what it accepts (a list is every value the setting takes, a sentence what the boot's refusal says it takes), and its default when unset, null for one that has none (the Cargo seed, which is then no directory) or is required (the key, without which the node serves no builds); the key's setting is request_key, the key build requests are verified with, derived from it (Prima.BuilderProtocol.request_key/1 in Elixir, builderprotocol.RequestKey in Go), for the configured key is kept nowhere. A whole number carries the range it is read in (min and max, each inclusive) and, where its reader bounds its spelling, the most characters it is read in (max_length); the port has no such bound, read as Elixir's Integer.parse/1 reads a whole value: a decimal integer of any length, leading zeros and one sign before it allowed. The key is 64 hexadecimal digits in either case (Prima.MacEnvelope.decode_root/1 in Elixir, macenvelope.DecodeRoot in Go), and the bind is read as the top comment says a pin's ip is, a text that is not UTF-8 as a whole being none, which JSON cannot carry: Go's pinned and role tests hold that case. environment is the environment every case starts from, and the builds key in it is a fixture's. reads are environments each read as its settings, every one of them (the request key as lowercase hexadecimal, the bind as written, the port, the timeout and the concurrency as integers, the Cargo seed as its text or null for none, the log's level and format as their names); refusals are environments each refused with its message: where several values refuse, the message is the first in role.Builds' order, a control-plane name, a LOCUS_ name the role does not read, the key, the bind, the port, the timeout, the concurrency, no key at all, the log's level and then its format. A refused value is shown as Elixir's inspect/1 shows it: a string whose first 4096 characters are printable (String.printable?/2) in double quotes, with \\\" \\\\ #{ and the controls String.printable?/2 takes escaped and a character that looks like another or like none as \\\\u and four hexadecimal digits, followed by <> ... past 4096 characters, #{ counted as one; any other its bytes in decimal, <<52, 49>>, followed by , ... past 200 bytes. No case names a LOCUS_BACKENDS_ or LOCUS_RUNTIME_ name: the builds role reads only the names here, and refuses any other LOCUS_ name as one it does not read. A setting's value is read with the white space around it trimmed, Unicode's white space, and a value of white space alone is unset; that holds for the settings, not for a control-plane name or a LOCUS_ name the role does not read, which refuses the boot whatever its value, empty or white space alone among them. No message shows the key.",
+    "comment": "The vectors pinning the builds role's settings and the log settings every role reads, every name the Go builds role parses: its reader (role.Builds, apps/locus/keeper/internal/role/settings.go) is the one reader held to them, and its test (apps/locus/keeper/internal/role/builds_test.go) holds it to every case. variables are the names in the order role.Builds reads them, the builds role's and then the log's: each its setting, what it accepts (a list is every value the setting takes, a sentence what the boot's refusal says it takes), and its default when unset, null for one that has none (the Cargo seed, which is then no directory). The role has no key of its own: the keeper gives it each home's. A whole number carries the range it is read in (min and max, each inclusive) and, where its reader bounds its spelling, the most characters it is read in (max_length); the port has no such bound, read as Elixir's Integer.parse/1 reads a whole value: a decimal integer of any length, leading zeros and one sign before it allowed. The bind is read as the top comment says a pin's ip is, a text that is not UTF-8 as a whole being none, which JSON cannot carry: Go's pinned and role tests hold that case. environment is the environment every case starts from. reads are environments each read as its settings, every one of them (the bind as written, the port, the timeout and the concurrency as integers, the Cargo seed as its text or null for none, the log's level and format as their names); refusals are environments each refused with its message: where several values refuse, the message is the first in role.Builds' order, a control-plane name, a LOCUS_ name the role does not read, the bind, the port, the timeout, the concurrency, the log's level and then its format. A refused value is shown as Elixir's inspect/1 shows it: a string whose first 4096 characters are printable (String.printable?/2) in double quotes, with \\\" \\\\ #{ and the controls String.printable?/2 takes escaped and a character that looks like another or like none as \\\\u and four hexadecimal digits, followed by <> ... past 4096 characters, #{ counted as one; any other its bytes in decimal, <<52, 49>>, followed by , ... past 200 bytes. No case names a LOCUS_BACKENDS_ or LOCUS_RUNTIME_ name: the builds role reads only the names here, and refuses any other LOCUS_ name as one it does not read. A setting's value is read with the white space around it trimmed, Unicode's white space, and a value of white space alone is unset; that holds for the settings, not for a control-plane name or a LOCUS_ name the role does not read, which refuses the boot whatever its value, empty or white space alone among them.",
     "variables": [
-      {
-        "accepted": "64 hexadecimal digits (a 32-byte key)",
-        "default": null,
-        "name": "LOCUS_BUILDS_KEY",
-        "required": true,
-        "setting": "request_key"
-      },
       {
         "accepted": "an IPv4 or IPv6 address",
         "default": "0.0.0.0",
@@ -1095,14 +1088,10 @@
         "setting": "log_format"
       }
     ],
-    "environment": {
-      "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-    },
+    "environment": {},
     "reads": [
       {
-        "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-        },
+        "environment": {},
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": null,
@@ -1110,7 +1099,6 @@
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "the base environment alone: every setting its default"
@@ -1119,7 +1107,6 @@
         "environment": {
           "LOCUS_BUILDS_BIND": "0.0.0.0",
           "LOCUS_BUILDS_CARGO_SEED": "/opt/cyfr/cargo-seed",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_MAX_CONCURRENT": "1",
           "LOCUS_BUILDS_PORT": "0",
           "LOCUS_BUILDS_TIMEOUT_MS": "1000",
@@ -1133,7 +1120,6 @@
           "log_level": "emergency",
           "max_concurrent": 1,
           "port": 0,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 1000
         },
         "why": "every setting at its range's low edge: a port of 0 is one the system chooses"
@@ -1141,7 +1127,6 @@
       {
         "environment": {
           "LOCUS_BUILDS_BIND": "::",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_MAX_CONCURRENT": "1024",
           "LOCUS_BUILDS_PORT": "65535",
           "LOCUS_BUILDS_TIMEOUT_MS": "600000",
@@ -1155,14 +1140,12 @@
           "log_level": "debug",
           "max_concurrent": 1024,
           "port": 65535,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 600000
         },
         "why": "every setting at its range's high edge"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "+4100"
         },
         "settings": {
@@ -1172,14 +1155,12 @@
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "a port with a leading plus"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "04100"
         },
         "settings": {
@@ -1189,14 +1170,12 @@
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "a port with a leading zero"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "0000000000000000004101"
         },
         "settings": {
@@ -1206,14 +1185,12 @@
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4101,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "a port of 22 characters, leading zeros: a port is read in any length"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_TIMEOUT_MS": "000000001000"
         },
         "settings": {
@@ -1223,14 +1200,12 @@
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 1000
         },
         "why": "a timeout of 12 characters, leading zeros: the most a whole number is read in"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_MAX_CONCURRENT": "000000000008"
         },
         "settings": {
@@ -1240,15 +1215,13 @@
           "log_level": "info",
           "max_concurrent": 8,
           "port": 4100,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "a concurrency of 12 characters, leading zeros"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_BIND": "127.0.0.1",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "LOCUS_BUILDS_BIND": "127.0.0.1"
         },
         "settings": {
           "bind": "127.0.0.1",
@@ -1257,15 +1230,13 @@
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "an IPv4 loopback bind"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_BIND": "::1",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "LOCUS_BUILDS_BIND": "::1"
         },
         "settings": {
           "bind": "::1",
@@ -1274,64 +1245,14 @@
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "an IPv6 loopback bind"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"
-        },
-        "settings": {
-          "bind": "0.0.0.0",
-          "cargo_seed": null,
-          "log_format": "text",
-          "log_level": "info",
-          "max_concurrent": 2,
-          "port": 4100,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
-          "timeout_ms": 270000
-        },
-        "why": "an upper-case key: the same request key"
-      },
-      {
-        "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789ABCDEF0123456789abcdef0123456789ABCDEF0123456789abcdef"
-        },
-        "settings": {
-          "bind": "0.0.0.0",
-          "cargo_seed": null,
-          "log_format": "text",
-          "log_level": "info",
-          "max_concurrent": 2,
-          "port": 4100,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
-          "timeout_ms": 270000
-        },
-        "why": "a key of both cases: the same request key"
-      },
-      {
-        "environment": {
-          "LOCUS_BUILDS_KEY": "  0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n"
-        },
-        "settings": {
-          "bind": "0.0.0.0",
-          "cargo_seed": null,
-          "log_format": "text",
-          "log_level": "info",
-          "max_concurrent": 2,
-          "port": 4100,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
-          "timeout_ms": 270000
-        },
-        "why": "a key with white space around it: trimmed, the same request key"
-      },
-      {
-        "environment": {
           "LOCUS_BUILDS_BIND": "\t127.0.0.1 ",
           "LOCUS_BUILDS_CARGO_SEED": "  /opt/cyfr/cargo-seed  ",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_MAX_CONCURRENT": "\t4\t",
           "LOCUS_BUILDS_PORT": " 4300 ",
           "LOCUS_BUILDS_TIMEOUT_MS": " 60000\n",
@@ -1345,14 +1266,12 @@
           "log_level": "warning",
           "max_concurrent": 4,
           "port": 4300,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 60000
         },
         "why": "every value with white space around it: trimmed"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": " 4300 "
         },
         "settings": {
@@ -1362,7 +1281,6 @@
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4300,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "a value with Unicode white space around it (an em space): trimmed"
@@ -1371,7 +1289,6 @@
         "environment": {
           "LOCUS_BUILDS_BIND": " ",
           "LOCUS_BUILDS_CARGO_SEED": " \t ",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_MAX_CONCURRENT": "  ",
           "LOCUS_BUILDS_PORT": "\t",
           "LOCUS_BUILDS_TIMEOUT_MS": "\n",
@@ -1385,15 +1302,13 @@
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "every value of white space alone: unset, its default"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_CARGO_SEED": "/var/cache/cargo",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "LOCUS_BUILDS_CARGO_SEED": "/var/cache/cargo"
         },
         "settings": {
           "bind": "0.0.0.0",
@@ -1402,15 +1317,13 @@
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "a Cargo seed set: read as its text"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_CARGO_SEED": "",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "LOCUS_BUILDS_CARGO_SEED": ""
         },
         "settings": {
           "bind": "0.0.0.0",
@@ -1419,14 +1332,12 @@
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "a Cargo seed empty: none"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_LOG_LEVEL": "error"
         },
         "settings": {
@@ -1436,14 +1347,12 @@
           "log_level": "error",
           "max_concurrent": 2,
           "port": 4100,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "the log level error"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_LOG_LEVEL": "info"
         },
         "settings": {
@@ -1453,14 +1362,12 @@
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "the log level info"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_LOG_LEVEL": "debug"
         },
         "settings": {
@@ -1470,14 +1377,12 @@
           "log_level": "debug",
           "max_concurrent": 2,
           "port": 4100,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "the log level debug"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_LOG_LEVEL": "emergency"
         },
         "settings": {
@@ -1487,14 +1392,12 @@
           "log_level": "emergency",
           "max_concurrent": 2,
           "port": 4100,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "the log level emergency"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_LOG_LEVEL": "alert"
         },
         "settings": {
@@ -1504,14 +1407,12 @@
           "log_level": "alert",
           "max_concurrent": 2,
           "port": 4100,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "the log level alert"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_LOG_LEVEL": "critical"
         },
         "settings": {
@@ -1521,14 +1422,12 @@
           "log_level": "critical",
           "max_concurrent": 2,
           "port": 4100,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "the log level critical"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_LOG_LEVEL": "warning"
         },
         "settings": {
@@ -1538,14 +1437,12 @@
           "log_level": "warning",
           "max_concurrent": 2,
           "port": 4100,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "the log level warning"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_LOG_LEVEL": "notice"
         },
         "settings": {
@@ -1555,7 +1452,6 @@
           "log_level": "notice",
           "max_concurrent": 2,
           "port": 4100,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "the log level notice"
@@ -1563,7 +1459,6 @@
       {
         "environment": {
           "CYFR_HOST": "cyfr-1",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "PATH": "/usr/bin"
         },
         "settings": {
@@ -1573,7 +1468,6 @@
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
-          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "a name outside LOCUS_ and the control plane's: not read"
@@ -1582,7 +1476,6 @@
     "refusals": [
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "65536"
         },
         "message": "LOCUS_BUILDS_PORT=\"65536\" is not a port from 0 to 65535.",
@@ -1590,7 +1483,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "41a"
         },
         "message": "LOCUS_BUILDS_PORT=\"41a\" is not a port from 0 to 65535.",
@@ -1598,7 +1490,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "-1"
         },
         "message": "LOCUS_BUILDS_PORT=\"-1\" is not a port from 0 to 65535.",
@@ -1606,7 +1497,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "+"
         },
         "message": "LOCUS_BUILDS_PORT=\"+\" is not a port from 0 to 65535.",
@@ -1614,7 +1504,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "4100.0"
         },
         "message": "LOCUS_BUILDS_PORT=\"4100.0\" is not a port from 0 to 65535.",
@@ -1622,7 +1511,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "0x1004"
         },
         "message": "LOCUS_BUILDS_PORT=\"0x1004\" is not a port from 0 to 65535.",
@@ -1630,7 +1518,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "1 0"
         },
         "message": "LOCUS_BUILDS_PORT=\"1 0\" is not a port from 0 to 65535.",
@@ -1638,7 +1525,13 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_PORT": "bad"
+        },
+        "message": "LOCUS_BUILDS_PORT=\"bad\" is not a port from 0 to 65535.",
+        "why": "a port in words"
+      },
+      {
+        "environment": {
           "LOCUS_BUILDS_PORT": "000000000000000000065536"
         },
         "message": "LOCUS_BUILDS_PORT=\"000000000000000000065536\" is not a port from 0 to 65535.",
@@ -1646,7 +1539,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_TIMEOUT_MS": "999"
         },
         "message": "LOCUS_BUILDS_TIMEOUT_MS=\"999\" must be a whole number of milliseconds from 1000 to 600000.",
@@ -1654,7 +1546,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_TIMEOUT_MS": "600001"
         },
         "message": "LOCUS_BUILDS_TIMEOUT_MS=\"600001\" must be a whole number of milliseconds from 1000 to 600000.",
@@ -1662,7 +1553,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_TIMEOUT_MS": "0000000001000"
         },
         "message": "LOCUS_BUILDS_TIMEOUT_MS=\"0000000001000\" must be a whole number of milliseconds from 1000 to 600000.",
@@ -1670,7 +1560,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_TIMEOUT_MS": "+60000"
         },
         "message": "LOCUS_BUILDS_TIMEOUT_MS=\"+60000\" must be a whole number of milliseconds from 1000 to 600000.",
@@ -1678,7 +1567,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_TIMEOUT_MS": "60s"
         },
         "message": "LOCUS_BUILDS_TIMEOUT_MS=\"60s\" must be a whole number of milliseconds from 1000 to 600000.",
@@ -1686,7 +1574,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_TIMEOUT_MS": "1e5"
         },
         "message": "LOCUS_BUILDS_TIMEOUT_MS=\"1e5\" must be a whole number of milliseconds from 1000 to 600000.",
@@ -1694,7 +1581,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_TIMEOUT_MS": "60000.0"
         },
         "message": "LOCUS_BUILDS_TIMEOUT_MS=\"60000.0\" must be a whole number of milliseconds from 1000 to 600000.",
@@ -1702,7 +1588,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_MAX_CONCURRENT": "0"
         },
         "message": "LOCUS_BUILDS_MAX_CONCURRENT=\"0\" must be a whole number of builds from 1 to 1024.",
@@ -1710,7 +1595,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_MAX_CONCURRENT": "1025"
         },
         "message": "LOCUS_BUILDS_MAX_CONCURRENT=\"1025\" must be a whole number of builds from 1 to 1024.",
@@ -1718,7 +1602,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_MAX_CONCURRENT": "0000000000002"
         },
         "message": "LOCUS_BUILDS_MAX_CONCURRENT=\"0000000000002\" must be a whole number of builds from 1 to 1024.",
@@ -1726,7 +1609,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_MAX_CONCURRENT": "-1"
         },
         "message": "LOCUS_BUILDS_MAX_CONCURRENT=\"-1\" must be a whole number of builds from 1 to 1024.",
@@ -1734,7 +1616,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_MAX_CONCURRENT": "two"
         },
         "message": "LOCUS_BUILDS_MAX_CONCURRENT=\"two\" must be a whole number of builds from 1 to 1024.",
@@ -1742,118 +1623,55 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_BIND": "127.1",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "LOCUS_BUILDS_BIND": "127.1"
         },
         "message": "LOCUS_BUILDS_BIND=\"127.1\" is not an IPv4 or IPv6 address.",
         "why": "a bind of two IPv4 fields"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_BIND": "localhost",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "LOCUS_BUILDS_BIND": "localhost"
         },
         "message": "LOCUS_BUILDS_BIND=\"localhost\" is not an IPv4 or IPv6 address.",
         "why": "a bind that is a host name"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_BIND": "0177.0.0.1",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "LOCUS_BUILDS_BIND": "0177.0.0.1"
         },
         "message": "LOCUS_BUILDS_BIND=\"0177.0.0.1\" is not an IPv4 or IPv6 address.",
         "why": "a bind with a leading zero"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_BIND": "10",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "LOCUS_BUILDS_BIND": "10"
         },
         "message": "LOCUS_BUILDS_BIND=\"10\" is not an IPv4 or IPv6 address.",
         "why": "a bind of one number"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_BIND": "::ffff:+1.2.3.4",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "LOCUS_BUILDS_BIND": "::ffff:+1.2.3.4"
         },
         "message": "LOCUS_BUILDS_BIND=\"::ffff:+1.2.3.4\" is not an IPv4 or IPv6 address.",
         "why": "a bind with a sign"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_BIND": "[::1]",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "LOCUS_BUILDS_BIND": "[::1]"
         },
         "message": "LOCUS_BUILDS_BIND=\"[::1]\" is not an IPv4 or IPv6 address.",
         "why": "a bind in brackets"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_BIND": "127.0.0.1:4100",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "LOCUS_BUILDS_BIND": "127.0.0.1:4100"
         },
         "message": "LOCUS_BUILDS_BIND=\"127.0.0.1:4100\" is not an IPv4 or IPv6 address.",
         "why": "a bind with a port"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde"
-        },
-        "message": "LOCUS_BUILDS_KEY must be 64 hexadecimal digits (a 32-byte key).",
-        "why": "a key of 63 digits"
-      },
-      {
-        "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0"
-        },
-        "message": "LOCUS_BUILDS_KEY must be 64 hexadecimal digits (a 32-byte key).",
-        "why": "a key of 65 digits"
-      },
-      {
-        "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdeg"
-        },
-        "message": "LOCUS_BUILDS_KEY must be 64 hexadecimal digits (a 32-byte key).",
-        "why": "a key with a digit that is not hexadecimal"
-      },
-      {
-        "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef 123456789abcdef0123456789abcdef"
-        },
-        "message": "LOCUS_BUILDS_KEY must be 64 hexadecimal digits (a 32-byte key).",
-        "why": "a key with a space inside it"
-      },
-      {
-        "environment": {},
-        "message": "LOCUS_BUILDS_KEY is unset; the builds role serves with it (64 hexadecimal digits: the same key as CYFR_LOCUS_BUILDS_KEY on the server).",
-        "why": "no builds key: no key of any role"
-      },
-      {
-        "environment": {
-          "LOCUS_BUILDS_KEY": ""
-        },
-        "message": "LOCUS_BUILDS_KEY is unset; the builds role serves with it (64 hexadecimal digits: the same key as CYFR_LOCUS_BUILDS_KEY on the server).",
-        "why": "an empty builds key: no key"
-      },
-      {
-        "environment": {
-          "LOCUS_BUILDS_KEY": " \t\n"
-        },
-        "message": "LOCUS_BUILDS_KEY is unset; the builds role serves with it (64 hexadecimal digits: the same key as CYFR_LOCUS_BUILDS_KEY on the server).",
-        "why": "a builds key of white space alone: no key"
-      },
-      {
-        "environment": {
-          "LOCUS_BUILDS_PORT": "4100",
-          "LOCUS_LOG_LEVEL": "debug"
-        },
-        "message": "LOCUS_BUILDS_KEY is unset; the builds role serves with it (64 hexadecimal digits: the same key as CYFR_LOCUS_BUILDS_KEY on the server).",
-        "why": "no builds key, every other setting set"
-      },
-      {
-        "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_LOG_LEVEL": "loud"
         },
         "message": "LOCUS_LOG_LEVEL=\"loud\" is not a Logger level; use one of error, info, debug, emergency, alert, critical, warning, notice.",
@@ -1861,7 +1679,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_LOG_LEVEL": "INFO"
         },
         "message": "LOCUS_LOG_LEVEL=\"INFO\" is not a Logger level; use one of error, info, debug, emergency, alert, critical, warning, notice.",
@@ -1869,7 +1686,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_LOG_LEVEL": "warn"
         },
         "message": "LOCUS_LOG_LEVEL=\"warn\" is not a Logger level; use one of error, info, debug, emergency, alert, critical, warning, notice.",
@@ -1877,7 +1693,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_LOG_FORMAT": "yaml"
         },
         "message": "LOCUS_LOG_FORMAT=\"yaml\" is not a log format; use text or json.",
@@ -1885,7 +1700,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_LOG_FORMAT": "JSON"
         },
         "message": "LOCUS_LOG_FORMAT=\"JSON\" is not a log format; use text or json.",
@@ -1893,50 +1707,21 @@
       },
       {
         "environment": {
-          "CYFR_LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-        },
-        "message": "Locus must not see CYFR_LOCUS_BUILDS_KEY: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
-        "why": "the control plane's builds key beside the node's"
-      },
-      {
-        "environment": {
-          "CYFR_LOCUS_BUILDS_KEY": "",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-        },
-        "message": "Locus must not see CYFR_LOCUS_BUILDS_KEY: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
-        "why": "the control plane's builds key, empty"
-      },
-      {
-        "environment": {
           "CYFR_CRYPTO_KEYRING": " ",
           "CYFR_LOCUS_RUNTIME_ROOT": "\t"
         },
-        "message": "Locus must not see CYFR_CRYPTO_KEYRING, CYFR_LOCUS_RUNTIME_ROOT: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
-        "why": "the keyring and the runtime's root, of white space alone, with no builds key"
+        "message": "Locus must not see CYFR_CRYPTO_KEYRING, CYFR_LOCUS_RUNTIME_ROOT: the keyring and the runtime's root are CYFR's",
+        "why": "the keyring and the runtime's root, of white space alone"
       },
       {
         "environment": {
-          "CYFR_LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         },
-        "message": "Locus must not see CYFR_LOCUS_BACKENDS_KEY: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
-        "why": "the control plane's backends key"
+        "message": "LOCUS_BUILDS_KEY is not a variable Locus reads: remove it, or use the name .env.locus.example gives",
+        "why": "a key of its own, which the role has none of: the keeper gives it each home's"
       },
       {
         "environment": {
-          "CYFR_CRYPTO_KEYRING": "x",
-          "CYFR_LOCUS_BACKENDS_KEY": "x",
-          "CYFR_LOCUS_BUILDS_KEY": "x",
-          "CYFR_LOCUS_RUNTIME_ROOT": "x",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-        },
-        "message": "Locus must not see CYFR_CRYPTO_KEYRING, CYFR_LOCUS_RUNTIME_ROOT, CYFR_LOCUS_BUILDS_KEY, CYFR_LOCUS_BACKENDS_KEY: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
-        "why": "every control-plane name, in the list's order"
-      },
-      {
-        "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_TIMEOUT": "60000"
         },
         "message": "LOCUS_BUILDS_TIMEOUT is not a variable Locus reads: remove it, or use the name .env.locus.example gives",
@@ -1944,15 +1729,13 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_CONCURRENCY": "",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "LOCUS_BUILDS_CONCURRENCY": ""
         },
         "message": "LOCUS_BUILDS_CONCURRENCY is not a variable Locus reads: remove it, or use the name .env.locus.example gives",
         "why": "an unknown LOCUS_BUILDS_ name, empty"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_SEED": "/opt",
           "LOCUS_LOG_COLOR": "on"
         },
@@ -1961,7 +1744,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_PORT": "4100"
         },
         "message": "LOCUS_PORT is not a variable Locus reads: remove it, or use the name .env.locus.example gives",
@@ -1970,23 +1752,13 @@
       {
         "environment": {
           "CYFR_LOCUS_RUNTIME_ROOT": "/var/lib/cyfr/runtime",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_SEED": "/opt"
         },
-        "message": "Locus must not see CYFR_LOCUS_RUNTIME_ROOT: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
+        "message": "Locus must not see CYFR_LOCUS_RUNTIME_ROOT: the keyring and the runtime's root are CYFR's",
         "why": "a control-plane name and an unknown name: the control plane's first"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde",
-          "LOCUS_BUILDS_SEED": "/opt"
-        },
-        "message": "LOCUS_BUILDS_SEED is not a variable Locus reads: remove it, or use the name .env.locus.example gives",
-        "why": "an unknown name and a key that does not parse: the unknown name first"
-      },
-      {
-        "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "bad",
           "LOCUS_BUILDS_SEED": "/opt"
         },
@@ -1996,15 +1768,6 @@
       {
         "environment": {
           "LOCUS_BUILDS_BIND": "localhost",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde"
-        },
-        "message": "LOCUS_BUILDS_KEY must be 64 hexadecimal digits (a 32-byte key).",
-        "why": "a key and a bind that do not parse: the key first"
-      },
-      {
-        "environment": {
-          "LOCUS_BUILDS_BIND": "localhost",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "bad"
         },
         "message": "LOCUS_BUILDS_BIND=\"localhost\" is not an IPv4 or IPv6 address.",
@@ -2012,7 +1775,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "bad",
           "LOCUS_BUILDS_TIMEOUT_MS": "999"
         },
@@ -2021,7 +1783,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_MAX_CONCURRENT": "0",
           "LOCUS_BUILDS_TIMEOUT_MS": "999"
         },
@@ -2030,7 +1791,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_MAX_CONCURRENT": "0",
           "LOCUS_LOG_LEVEL": "loud"
         },
@@ -2039,54 +1799,11 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_LOG_FORMAT": "yaml",
           "LOCUS_LOG_LEVEL": "loud"
         },
         "message": "LOCUS_LOG_LEVEL=\"loud\" is not a Logger level; use one of error, info, debug, emergency, alert, critical, warning, notice.",
         "why": "a log level and a log format that do not parse: the level first"
-      },
-      {
-        "environment": {
-          "LOCUS_BUILDS_PORT": "bad"
-        },
-        "message": "LOCUS_BUILDS_PORT=\"bad\" is not a port from 0 to 65535.",
-        "why": "no key and a port that does not parse: the port first (the review's case)"
-      },
-      {
-        "environment": {
-          "LOCUS_BUILDS_BIND": "localhost"
-        },
-        "message": "LOCUS_BUILDS_BIND=\"localhost\" is not an IPv4 or IPv6 address.",
-        "why": "no key and a bind that does not parse: the bind first"
-      },
-      {
-        "environment": {
-          "LOCUS_BUILDS_TIMEOUT_MS": "999"
-        },
-        "message": "LOCUS_BUILDS_TIMEOUT_MS=\"999\" must be a whole number of milliseconds from 1000 to 600000.",
-        "why": "no key and a timeout that does not parse: the timeout first"
-      },
-      {
-        "environment": {
-          "LOCUS_BUILDS_MAX_CONCURRENT": "0"
-        },
-        "message": "LOCUS_BUILDS_MAX_CONCURRENT=\"0\" must be a whole number of builds from 1 to 1024.",
-        "why": "no key and a concurrency that does not parse: the concurrency first"
-      },
-      {
-        "environment": {
-          "LOCUS_LOG_LEVEL": "loud"
-        },
-        "message": "LOCUS_BUILDS_KEY is unset; the builds role serves with it (64 hexadecimal digits: the same key as CYFR_LOCUS_BUILDS_KEY on the server).",
-        "why": "no key and a log level that does not parse: no key first"
-      },
-      {
-        "environment": {
-          "LOCUS_LOG_FORMAT": "yaml"
-        },
-        "message": "LOCUS_BUILDS_KEY is unset; the builds role serves with it (64 hexadecimal digits: the same key as CYFR_LOCUS_BUILDS_KEY on the server).",
-        "why": "no key and a log format that does not parse: no key first"
       },
       {
         "environment": {
@@ -2098,21 +1815,8 @@
           "LOCUS_LOG_FORMAT": "yaml",
           "LOCUS_LOG_LEVEL": "loud"
         },
-        "message": "Locus must not see CYFR_CRYPTO_KEYRING: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
-        "why": "a control-plane name with every value refused and no key: the control plane's first"
-      },
-      {
-        "environment": {
-          "LOCUS_BUILDS_BIND": "localhost",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde",
-          "LOCUS_BUILDS_MAX_CONCURRENT": "0",
-          "LOCUS_BUILDS_PORT": "bad",
-          "LOCUS_BUILDS_TIMEOUT_MS": "999",
-          "LOCUS_LOG_FORMAT": "yaml",
-          "LOCUS_LOG_LEVEL": "loud"
-        },
-        "message": "LOCUS_BUILDS_KEY must be 64 hexadecimal digits (a 32-byte key).",
-        "why": "a key that does not parse with every other value refused: the key first"
+        "message": "Locus must not see CYFR_CRYPTO_KEYRING: the keyring and the runtime's root are CYFR's",
+        "why": "a control-plane name with every value refused: the control plane's first"
       },
       {
         "environment": {
@@ -2124,11 +1828,10 @@
           "LOCUS_LOG_LEVEL": "loud"
         },
         "message": "LOCUS_BUILDS_BIND=\"localhost\" is not an IPv4 or IPv6 address.",
-        "why": "no key with every value refused: the bind first"
+        "why": "every value refused: the bind first"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "4#{1}"
         },
         "message": "LOCUS_BUILDS_PORT=\"4\\#{1}\" is not a port from 0 to 65535.",
@@ -2136,7 +1839,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "4\t1"
         },
         "message": "LOCUS_BUILDS_PORT=\"4\\t1\" is not a port from 0 to 65535.",
@@ -2144,7 +1846,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "4\"1\\2"
         },
         "message": "LOCUS_BUILDS_PORT=\"4\\\"1\\\\2\" is not a port from 0 to 65535.",
@@ -2152,7 +1853,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "41\u001b"
         },
         "message": "LOCUS_BUILDS_PORT=\"4\\d1\\e\" is not a port from 0 to 65535.",
@@ -2160,7 +1860,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "4 1​2"
         },
         "message": "LOCUS_BUILDS_PORT=\"4\\u00A01\\u200B2\" is not a port from 0 to 65535.",
@@ -2168,7 +1867,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "４１é"
         },
         "message": "LOCUS_BUILDS_PORT=\"４１é\" is not a port from 0 to 65535.",
@@ -2176,7 +1874,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "4100"
         },
         "message": "LOCUS_BUILDS_PORT=<<52, 49, 194, 133, 48, 48>> is not a port from 0 to 65535.",
@@ -2184,7 +1881,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "4\u00011"
         },
         "message": "LOCUS_BUILDS_PORT=<<52, 1, 49>> is not a port from 0 to 65535.",
@@ -2192,7 +1888,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "11111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111"
         },
         "message": "LOCUS_BUILDS_PORT=\"1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\" <> ... is not a port from 0 to 65535.",
@@ -2200,7 +1895,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111#{2"
         },
         "message": "LOCUS_BUILDS_PORT=\"111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\\#{\" <> ... is not a port from 0 to 65535.",
@@ -2208,7 +1902,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{1"
         },
         "message": "LOCUS_BUILDS_PORT=\"\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\x851\" is not a port from 0 to 65535.",
@@ -2216,7 +1909,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111"
         },
         "message": "LOCUS_BUILDS_PORT=<<49, 194, 133, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, ...>> is not a port from 0 to 65535.",
@@ -2224,7 +1916,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_PORT": "111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111"
         },
         "message": "LOCUS_BUILDS_PORT=<<49, 194, 133, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49>> is not a port from 0 to 65535.",
@@ -2232,15 +1923,13 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_BIND": "127.0.0.1\t1",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "LOCUS_BUILDS_BIND": "127.0.0.1\t1"
         },
         "message": "LOCUS_BUILDS_BIND=\"127.0.0.1\\t1\" is not an IPv4 or IPv6 address.",
         "why": "a bind with a tab inside it: shown as \\t"
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_TIMEOUT_MS": "60000"
         },
         "message": "LOCUS_BUILDS_TIMEOUT_MS=<<54, 48, 194, 133, 48, 48, 48>> must be a whole number of milliseconds from 1000 to 600000.",
@@ -2248,7 +1937,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_MAX_CONCURRENT": "#{2}"
         },
         "message": "LOCUS_BUILDS_MAX_CONCURRENT=\"\\#{2}\" must be a whole number of builds from 1 to 1024.",
@@ -2256,7 +1944,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_LOG_LEVEL": "#{info}"
         },
         "message": "LOCUS_LOG_LEVEL=\"\\#{info}\" is not a Logger level; use one of error, info, debug, emergency, alert, critical, warning, notice.",
@@ -2264,7 +1951,6 @@
       },
       {
         "environment": {
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_LOG_FORMAT": "js\ton"
         },
         "message": "LOCUS_LOG_FORMAT=\"js\\ton\" is not a log format; use text or json.",
@@ -2273,15 +1959,8 @@
     ]
   },
   "backends": {
-    "comment": "The vectors pinning the backends role's settings, every name the Go backends role parses (role.Backends, held to every case by apps/locus/keeper/internal/role/backends_test.go). variables are the names in the order role.Backends reads them, the backends role's and then the log's: each its setting, what it accepts (a list is every value the setting takes, a sentence what the boot's refusal says it takes), and its default when unset, null for the key, which is required: without it the role serves nothing. The key's setting is keys: the configured key is held only within the role's keys, from which the control and seal keys are derived (locusbackends.NewKeys in Go, Prima.LocusBackends.control_key/1 and seal_key/1 in Elixir) and an owner's key wherever a header is verified, so a read names the control and seal keys and never the configured one. The port is read as the builds role reads its own: a decimal integer of any length, leading zeros and one sign before it allowed; the bind as a pin's ip is read (pinned.Family). The attach directory is the run folder KEEPER_RUN_DIR names, read as written, else /run/locus; no LOCUS_BACKENDS_ name sets it. environment is the environment every case starts from, and the key in it is a fixture's. reads are environments each read as its settings, every one of them (the control and seal keys as lowercase hexadecimal, the bind as written, the port as an integer, the attach directory, the log's level and format as their names); refusals are environments each refused with its message: where several values refuse, the message is the first in role.Backends' order, a control-plane name, a LOCUS_ name the role does not read, the key, the bind, the port, no key at all, the log's level, the log's format, then KEEPER_RUN_DIR. A setting's value is read with the white space around it trimmed, and a value of white space alone is unset; a name the role must not see refuses the boot whatever its value. A refused value is shown as the builds section's comment says. No message shows the key, and the no-key message names LOCUS_BACKENDS_KEY alone.",
+    "comment": "The vectors pinning the backends role's settings, every name the Go backends role parses (role.Backends, held to every case by apps/locus/keeper/internal/role/backends_test.go). variables are the names in the order role.Backends reads them, the backends role's and then the log's: each its setting, what it accepts (a list is every value the setting takes, a sentence what the boot's refusal says it takes), and its default when unset. The role has no key of its own: the keeper gives it each home's. The port is read as the builds role reads its own: a decimal integer of any length, leading zeros and one sign before it allowed; the bind as a pin's ip is read (pinned.Family). The attach directory is the run folder KEEPER_RUN_DIR names, read as written, else /run/locus; no LOCUS_BACKENDS_ name sets it. environment is the environment every case starts from. reads are environments each read as its settings, every one of them (the bind as written, the port as an integer, the attach directory, the log's level and format as their names); refusals are environments each refused with its message: where several values refuse, the message is the first in role.Backends' order, a control-plane name, a LOCUS_ name the role does not read, the bind, the port, the log's level, the log's format, then KEEPER_RUN_DIR. A setting's value is read with the white space around it trimmed, and a value of white space alone is unset; a name the role must not see refuses the boot whatever its value. A refused value is shown as the builds section's comment says.",
     "variables": [
-      {
-        "accepted": "64 hexadecimal digits (a 32-byte key)",
-        "default": null,
-        "name": "LOCUS_BACKENDS_KEY",
-        "required": true,
-        "setting": "keys"
-      },
       {
         "accepted": "an IPv4 or IPv6 address",
         "default": "0.0.0.0",
@@ -2321,46 +2000,36 @@
         "setting": "log_format"
       }
     ],
-    "environment": {
-      "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-    },
+    "environment": {},
     "reads": [
       {
-        "environment": {
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-        },
+        "environment": {},
         "settings": {
           "attach_dir": "/run/locus",
           "bind": "0.0.0.0",
-          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
           "log_format": "text",
           "log_level": "info",
-          "port": 4101,
-          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
+          "port": 4101
         },
         "why": "the base environment alone: every setting its default"
       },
       {
         "environment": {
           "CYFR_RETIRED_KNOB": "1",
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "PATH": "/usr/bin"
         },
         "settings": {
           "attach_dir": "/run/locus",
           "bind": "0.0.0.0",
-          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
           "log_format": "text",
           "log_level": "info",
-          "port": 4101,
-          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
+          "port": 4101
         },
         "why": "a name outside LOCUS_ and the control plane's: not read"
       },
       {
         "environment": {
           "LOCUS_BACKENDS_BIND": "::",
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BACKENDS_PORT": "0",
           "LOCUS_LOG_FORMAT": "json",
           "LOCUS_LOG_LEVEL": "emergency"
@@ -2368,144 +2037,106 @@
         "settings": {
           "attach_dir": "/run/locus",
           "bind": "::",
-          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
           "log_format": "json",
           "log_level": "emergency",
-          "port": 0,
-          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
+          "port": 0
         },
         "why": "every setting at its range's low edge: a port of 0 is one the system chooses"
       },
       {
         "environment": {
           "LOCUS_BACKENDS_BIND": "127.0.0.1",
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BACKENDS_PORT": "65535",
           "LOCUS_LOG_LEVEL": "debug"
         },
         "settings": {
           "attach_dir": "/run/locus",
           "bind": "127.0.0.1",
-          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
           "log_format": "text",
           "log_level": "debug",
-          "port": 65535,
-          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
+          "port": 65535
         },
         "why": "the port at its range's high edge"
       },
       {
         "environment": {
-          "LOCUS_BACKENDS_KEY": "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"
-        },
-        "settings": {
-          "attach_dir": "/run/locus",
-          "bind": "0.0.0.0",
-          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
-          "log_format": "text",
-          "log_level": "info",
-          "port": 4101,
-          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
-        },
-        "why": "a key in uppercase hexadecimal"
-      },
-      {
-        "environment": {
           "LOCUS_BACKENDS_BIND": "\t10.0.0.5",
-          "LOCUS_BACKENDS_KEY": "  0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n",
           "LOCUS_BACKENDS_PORT": " 4102 "
         },
         "settings": {
           "attach_dir": "/run/locus",
           "bind": "10.0.0.5",
-          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
           "log_format": "text",
           "log_level": "info",
-          "port": 4102,
-          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
+          "port": 4102
         },
         "why": "values with white space around them, trimmed"
       },
       {
         "environment": {
           "LOCUS_BACKENDS_BIND": " ",
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BACKENDS_PORT": "   "
         },
         "settings": {
           "attach_dir": "/run/locus",
           "bind": "0.0.0.0",
-          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
           "log_format": "text",
           "log_level": "info",
-          "port": 4101,
-          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
+          "port": 4101
         },
         "why": "values of white space alone, unset"
       },
       {
         "environment": {
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BACKENDS_PORT": "+04101"
         },
         "settings": {
           "attach_dir": "/run/locus",
           "bind": "0.0.0.0",
-          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
           "log_format": "text",
           "log_level": "info",
-          "port": 4101,
-          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
+          "port": 4101
         },
         "why": "a port with a sign and leading zeros"
       },
       {
         "environment": {
           "LOCUS_BACKENDS_BIND": "fd00::1",
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_LOG_LEVEL": "warning"
         },
         "settings": {
           "attach_dir": "/run/locus",
           "bind": "fd00::1",
-          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
           "log_format": "text",
           "log_level": "warning",
-          "port": 4101,
-          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
+          "port": 4101
         },
         "why": "an IPv6 bind"
       },
       {
         "environment": {
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_LOG_FORMAT": "text",
           "LOCUS_LOG_LEVEL": "notice"
         },
         "settings": {
           "attach_dir": "/run/locus",
           "bind": "0.0.0.0",
-          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
           "log_format": "text",
           "log_level": "notice",
-          "port": 4101,
-          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
+          "port": 4101
         },
         "why": "the log at a level and format named"
       },
       {
         "environment": {
-          "KEEPER_RUN_DIR": "/run/keeper/backends",
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "KEEPER_RUN_DIR": "/run/keeper/backends"
         },
         "settings": {
           "attach_dir": "/run/keeper/backends",
           "bind": "0.0.0.0",
-          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
           "log_format": "text",
           "log_level": "info",
-          "port": 4101,
-          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
+          "port": 4101
         },
         "why": "the keeper's run folder is the attach directory"
       },
@@ -2513,17 +2144,14 @@
         "environment": {
           "CYFR_DATABASE_URL": "ecto://x",
           "HOME": "/root",
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "PATH": "/usr/bin"
         },
         "settings": {
           "attach_dir": "/run/locus",
           "bind": "0.0.0.0",
-          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
           "log_format": "text",
           "log_level": "info",
-          "port": 4101,
-          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
+          "port": 4101
         },
         "why": "names that are no LOCUS_ name are not read"
       }
@@ -2531,32 +2159,28 @@
     "refusals": [
       {
         "environment": {
-          "CYFR_LOCUS_RUNTIME_ROOT": "ecto://x",
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "CYFR_LOCUS_RUNTIME_ROOT": "ecto://x"
         },
-        "message": "Locus must not see CYFR_LOCUS_RUNTIME_ROOT: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
+        "message": "Locus must not see CYFR_LOCUS_RUNTIME_ROOT: the keyring and the runtime's root are CYFR's",
         "why": "a control-plane name, whatever its value"
       },
       {
         "environment": {
           "CYFR_CRYPTO_KEYRING": "",
-          "CYFR_LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "CYFR_LOCUS_RUNTIME_ROOT": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         },
-        "message": "Locus must not see CYFR_CRYPTO_KEYRING, CYFR_LOCUS_BACKENDS_KEY: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
+        "message": "Locus must not see CYFR_CRYPTO_KEYRING, CYFR_LOCUS_RUNTIME_ROOT: the keyring and the runtime's root are CYFR's",
         "why": "two control-plane names, empty or not, in the control plane's order"
       },
       {
         "environment": {
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         },
-        "message": "LOCUS_BUILDS_KEY is not a variable Locus reads: remove it, or use the name .env.locus.example gives",
-        "why": "the builds role's key: a name this role does not read"
+        "message": "LOCUS_BACKENDS_KEY is not a variable Locus reads: remove it, or use the name .env.locus.example gives",
+        "why": "a key of its own, which the role has none of: the keeper gives it each home's"
       },
       {
         "environment": {
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_BIND": "0.0.0.0",
           "LOCUS_RUNTIME_PORT": "4200"
         },
@@ -2565,60 +2189,34 @@
       },
       {
         "environment": {
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-          "LOCUS_BACKEND_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "LOCUS_BACKEND_PORT": "4101"
         },
-        "message": "LOCUS_BACKEND_KEY is not a variable Locus reads: remove it, or use the name .env.locus.example gives",
+        "message": "LOCUS_BACKEND_PORT is not a variable Locus reads: remove it, or use the name .env.locus.example gives",
         "why": "a misspelt name"
       },
       {
         "environment": {
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde"
-        },
-        "message": "LOCUS_BACKENDS_KEY must be 64 hexadecimal digits (a 32-byte key).",
-        "why": "a key of 63 digits"
-      },
-      {
-        "environment": {
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0"
-        },
-        "message": "LOCUS_BACKENDS_KEY must be 64 hexadecimal digits (a 32-byte key).",
-        "why": "a key of 65 digits"
-      },
-      {
-        "environment": {
-          "LOCUS_BACKENDS_KEY": "g123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-        },
-        "message": "LOCUS_BACKENDS_KEY must be 64 hexadecimal digits (a 32-byte key).",
-        "why": "a key with a letter that is no hexadecimal digit"
-      },
-      {
-        "environment": {
-          "LOCUS_BACKENDS_BIND": "localhost",
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "LOCUS_BACKENDS_BIND": "localhost"
         },
         "message": "LOCUS_BACKENDS_BIND=\"localhost\" is not an IPv4 or IPv6 address.",
         "why": "a bind that is a name"
       },
       {
         "environment": {
-          "LOCUS_BACKENDS_BIND": "1.2.3",
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "LOCUS_BACKENDS_BIND": "1.2.3"
         },
         "message": "LOCUS_BACKENDS_BIND=\"1.2.3\" is not an IPv4 or IPv6 address.",
         "why": "a bind of three parts"
       },
       {
         "environment": {
-          "LOCUS_BACKENDS_BIND": "0.0.0.0:4101",
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "LOCUS_BACKENDS_BIND": "0.0.0.0:4101"
         },
         "message": "LOCUS_BACKENDS_BIND=\"0.0.0.0:4101\" is not an IPv4 or IPv6 address.",
         "why": "a bind with a port"
       },
       {
         "environment": {
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BACKENDS_PORT": "65536"
         },
         "message": "LOCUS_BACKENDS_PORT=\"65536\" is not a port from 0 to 65535.",
@@ -2626,7 +2224,6 @@
       },
       {
         "environment": {
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BACKENDS_PORT": "-1"
         },
         "message": "LOCUS_BACKENDS_PORT=\"-1\" is not a port from 0 to 65535.",
@@ -2634,7 +2231,6 @@
       },
       {
         "environment": {
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BACKENDS_PORT": "41a"
         },
         "message": "LOCUS_BACKENDS_PORT=\"41a\" is not a port from 0 to 65535.",
@@ -2642,7 +2238,6 @@
       },
       {
         "environment": {
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BACKENDS_PORT": "+"
         },
         "message": "LOCUS_BACKENDS_PORT=\"+\" is not a port from 0 to 65535.",
@@ -2650,7 +2245,6 @@
       },
       {
         "environment": {
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BACKENDS_PORT": "4101.0"
         },
         "message": "LOCUS_BACKENDS_PORT=\"4101.0\" is not a port from 0 to 65535.",
@@ -2658,7 +2252,6 @@
       },
       {
         "environment": {
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BACKENDS_PORT": "0x1005"
         },
         "message": "LOCUS_BACKENDS_PORT=\"0x1005\" is not a port from 0 to 65535.",
@@ -2666,34 +2259,13 @@
       },
       {
         "environment": {
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BACKENDS_PORT": "000000000000000000065536"
         },
         "message": "LOCUS_BACKENDS_PORT=\"000000000000000000065536\" is not a port from 0 to 65535.",
         "why": "a port of 24 characters, leading zeros, over the range"
       },
       {
-        "environment": {},
-        "message": "LOCUS_BACKENDS_KEY is unset; the backends role serves with it (64 hexadecimal digits: the same key as CYFR_LOCUS_BACKENDS_KEY on the server).",
-        "why": "no key at all"
-      },
-      {
         "environment": {
-          "LOCUS_BACKENDS_KEY": "   "
-        },
-        "message": "LOCUS_BACKENDS_KEY is unset; the backends role serves with it (64 hexadecimal digits: the same key as CYFR_LOCUS_BACKENDS_KEY on the server).",
-        "why": "a key of white space alone, unset"
-      },
-      {
-        "environment": {
-          "LOCUS_BACKENDS_PORT": "4102"
-        },
-        "message": "LOCUS_BACKENDS_KEY is unset; the backends role serves with it (64 hexadecimal digits: the same key as CYFR_LOCUS_BACKENDS_KEY on the server).",
-        "why": "no key, every other setting read"
-      },
-      {
-        "environment": {
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_LOG_LEVEL": "trace"
         },
         "message": "LOCUS_LOG_LEVEL=\"trace\" is not a Logger level; use one of error, info, debug, emergency, alert, critical, warning, notice.",
@@ -2701,7 +2273,6 @@
       },
       {
         "environment": {
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_LOG_FORMAT": "xml"
         },
         "message": "LOCUS_LOG_FORMAT=\"xml\" is not a log format; use text or json.",
@@ -2709,16 +2280,7 @@
       },
       {
         "environment": {
-          "LOCUS_BACKENDS_KEY": "nope",
-          "LOCUS_BACKENDS_PORT": "nope"
-        },
-        "message": "LOCUS_BACKENDS_KEY must be 64 hexadecimal digits (a 32-byte key).",
-        "why": "a bad key and a bad port: the key first"
-      },
-      {
-        "environment": {
           "LOCUS_BACKENDS_BIND": "nope",
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BACKENDS_PORT": "nope"
         },
         "message": "LOCUS_BACKENDS_BIND=\"nope\" is not an IPv4 or IPv6 address.",
@@ -2729,18 +2291,10 @@
           "LOCUS_BACKENDS_PORT": "nope"
         },
         "message": "LOCUS_BACKENDS_PORT=\"nope\" is not a port from 0 to 65535.",
-        "why": "a bad port and no key: the port first"
+        "why": "a port in words"
       },
       {
         "environment": {
-          "LOCUS_LOG_LEVEL": "trace"
-        },
-        "message": "LOCUS_BACKENDS_KEY is unset; the backends role serves with it (64 hexadecimal digits: the same key as CYFR_LOCUS_BACKENDS_KEY on the server).",
-        "why": "no key and a bad log level: no key first"
-      },
-      {
-        "environment": {
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_LOG_FORMAT": "xml",
           "LOCUS_LOG_LEVEL": "trace"
         },
@@ -2749,24 +2303,21 @@
       },
       {
         "environment": {
-          "KEEPER_RUN_DIR": "run/keeper",
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "KEEPER_RUN_DIR": "run/keeper"
         },
         "message": "KEEPER_RUN_DIR must be a clean absolute directory path",
         "why": "a relative run folder"
       },
       {
         "environment": {
-          "KEEPER_RUN_DIR": "/run/keeper/",
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "KEEPER_RUN_DIR": "/run/keeper/"
         },
         "message": "KEEPER_RUN_DIR must be a clean absolute directory path",
         "why": "a run folder with a trailing slash"
       },
       {
         "environment": {
-          "LOCUS_BACKENDS_BIND": "café",
-          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          "LOCUS_BACKENDS_BIND": "café"
         },
         "message": "LOCUS_BACKENDS_BIND=\"café\" is not an IPv4 or IPv6 address.",
         "why": "a bind that is no address, shown as inspect/1 shows it"

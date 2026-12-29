@@ -29,7 +29,11 @@ fn placed(place: &Place, told: &Value) -> Value {
         }
     }
     if told["locus"].is_object() {
-        told["locus"]["address"] = "127.0.0.1:1".into();
+        for role in ["address", "builds", "backends"] {
+            if told["locus"][role].is_string() {
+                told["locus"][role] = "127.0.0.1:1".into();
+            }
+        }
         told["locus"]["identities"] = here("locus.json");
     }
     if told["prism"].is_string() {

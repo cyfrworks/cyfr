@@ -23,10 +23,10 @@ AppArmor profile, and driven only by requests signed as CYFR signs them
   binds theirs alone, and this person's digest is still missing to them
   and refused; a row that loads no packs is refused a hold and
   its session sees none.
-- A kept root that cannot take the packs' folder (a file in its place)
-  leaves the keeper starting and serving a program that loads no packs: a
-  hold there finds nothing, and a put is refused `unavailable`, the keeper
-  saying why. Once the place is free, the first put makes the folder.
+- A home's kept root that cannot take the packs' folder (a file in its
+  place) leaves the keeper starting and serving a program that loads no
+  packs: a hold there finds nothing, and a put is refused `unavailable`, the
+  keeper saying why. Once the place is free, the first put makes the folder.
 - The keeper holds the copy outside every home, the keeper's own, mode
   0555 for its folders: a pooled uid's space and the backends role's user
   reach none of it.
@@ -45,7 +45,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
-    KEPT_ROOT, ROLE_USER, STATUSES, VERSION, Stack, disk_of, expect, new_lifetime, owner_of, probe, require_docker,
+    KEPT_ROOT, ROLE_USER, STATUSES, VERSION, Stack, expect, new_lifetime, owner_of, person_of, probe, require_docker,
 )
 from imagesuite import read_output, run  # noqa: E402
 
@@ -139,15 +139,22 @@ def main():
         # ————— a kept root that cannot take the packs' folder —————
         # A file where the folder would be, as a kept root that cannot take
         # it: the keeper still starts, a program that loads no packs runs, a
-        # hold finds nothing and a put is refused, saying why.
-        blocker = f"{KEPT_ROOT}/.packs"
+        # hold finds nothing and a put is refused, saying why. The keeper makes
+        # the home's kept root with the first disk in it, which a program that
+        # loads no packs has.
+        c = stack.controller()
+        expect(c.hello()[0] == 200, "the service is greeted")
+        status, answer, _ = c.sync(OWNER, PROGRAMS)
+        expect(status == 200, "a program that loads packs and one that loads none are synced", answer)
+        run_in(c.mcp(OWNER, "plain", key="first", home_id=PLAIN_HOME), "echo served")
+        blocker = f"{stack.kept_root()}/.packs"
         expect(stack.exec(f"touch {blocker}").returncode == 0, "a file takes the packs' folder's place")
         run("docker", "restart", stack.container)
         stack.published()
         c = stack.controller()
         expect(c.hello()[0] == 200, "the keeper starts with a kept root that cannot take the packs' folder")
         status, answer, _ = c.sync(OWNER, PROGRAMS)
-        expect(status == 200, "a program that loads packs and one that loads none are synced", answer)
+        expect(status == 200, "both programs are synced again", answer)
         plain = c.mcp(OWNER, "plain", key="early", home_id=PLAIN_HOME)
         ran = run_in(plain, "echo served")
         expect(ran["stdout"] == "served\n", "a program that loads no packs is served", ran)
@@ -163,8 +170,8 @@ def main():
         for owner in (OTHER,):
             status, answer, _ = c.sync(owner, PROGRAMS)
             expect(status == 200, f"{owner['athanor']}'s programs are synced, one loading packs", answer)
-        person = hashlib.sha256(OWNER["athanor"].encode()).hexdigest()
-        generation = f"{KEPT_ROOT}/.packs/{person}/{digest[7:]}"
+        store = f"{stack.kept_root()}/.packs"
+        generation = f"{store}/{person_of(OWNER)}/{digest[7:]}"
 
         # ————— an empty home: missing, put, one open in that lifetime —————
         state, puts, first = started(c, OWNER, "a", HOME, digest)
@@ -225,7 +232,7 @@ def main():
         theirs = c.mcp(OTHER, "probe", key="b", home_id=OTHER_HOME)
         seen = run_in(theirs, "ls /run/cyfr/scrolls 2>&1; ls -A " + KEPT_ROOT + " 2>&1; echo done")
         expect("pstack" not in seen["stdout"] and "No such file or directory" in seen["stdout"]
-               and seen["stdout"].splitlines()[1:] == [disk_of(OTHER).rsplit("/", 1)[1], "done"],
+               and seen["stdout"].splitlines()[1:] == [person_of(OTHER), "done"],
                "another person's session sees no packs, and under the kept root the path to its own disk alone", seen)
         # With a generation of their own, the other person binds theirs and
         # never this person's: not by this person's digest, which they hold
@@ -255,11 +262,11 @@ def main():
         expect("No such file or directory" in seen["stdout"], "a row that loads no packs sees no folder", seen)
 
         # ————— the copy is the keeper's alone —————
-        owned = read_output(stack.exec(f"stat -c '%a %u' {KEPT_ROOT}/.packs {KEPT_ROOT}/.packs/{person} {generation}"),
+        owned = read_output(stack.exec(f"stat -c '%a %u' {store} {store}/{person_of(OWNER)} {generation}"),
                             "the copy's modes and owners").split()
         expect(owned == ["711", "0", "711", "0", "555", "0"],
                "the store, the person's folder and the generation are root's, 0711 and 0555", owned)
-        listed = stack.exec(f"ls {KEPT_ROOT}/.packs", user=ROLE_USER)
+        listed = stack.exec(f"ls {store}", user=ROLE_USER)
         expect(listed.returncode != 0 and "Permission denied" in listed.stderr,
                f"{ROLE_USER} cannot list the people's packs", [listed.returncode, listed.stderr])
         print("ok: a person's packs are a read-only folder of their sessions' space, written once, the keeper's own")

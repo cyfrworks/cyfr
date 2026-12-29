@@ -4,10 +4,13 @@
 package builds
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/homekeys"
 	"github.com/cyfr/locus/keeper/internal/listener"
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
 	"github.com/cyfr/locus/keeper/internal/wire/locuspool"
@@ -15,6 +18,9 @@ import (
 
 // maxHealthBytes is the most of a health request's body read.
 const maxHealthBytes = 4096
+
+// noAnswer is why a request is refused that the keeper did not answer for.
+const noAnswer = "the keeper did not answer"
 
 // contentType is every answer's: lines, each ended by a newline.
 const contentType = "application/x-ndjson"
@@ -25,31 +31,35 @@ const contentType = "application/x-ndjson"
 // the status the wire gives a refusal's class; anything else is refused
 // malformed, as no operation of the service.
 //
-// A build, in order: the one auth header, verified under the request
-// key and refused unauthorized and its reason; the header's nonce, kept
-// once the header verifies and only then, and refused replayed for as long
-// as the header could verify again; a declared length past the request's
-// bound, refused malformed unread on a connection that closes; the body
-// read within the bound, one that runs past it refused malformed and
-// drained before the connection closes, and one that cannot be read
-// refused malformed, closed; the body against its hash (bad_mac); the
-// request, read strictly (protocol_mismatch for another version, malformed
-// for anything else); and its budget, the time to its deadline or the
-// ceiling, whichever is less, a deadline passed refused timeout of 0 with
-// nothing placed. Every refusal made before the body was read is answered
-// at once, before its client sends the body, and the body is then read
-// off, up to the request's bound, so the connection serves the next
-// request; every other refusal but the bound's leaves it open too. The
-// build's owner (Service.own) then hands the handler its refusal, or opens
-// a stream of lines, one build a connection, and hands each line once the
-// last was taken.
+// A build, in order: the one auth header, whose home the keeper is asked
+// after, refused unauthorized and unknown_home for one that is not known
+// here and unavailable where the keeper cannot say, and which is then
+// verified under that home's request key and refused unauthorized and its
+// reason; the header's nonce, kept of its home once the header verifies and
+// only then, and refused replayed for as long as the header could verify
+// again; a declared length past the request's bound, refused malformed
+// unread on a connection that closes; the body read within the bound, one
+// that runs past it refused malformed and drained before the connection
+// closes, and one that cannot be read refused malformed, closed; the body
+// against its hash (bad_mac); the request, read strictly (protocol_mismatch
+// for another version, malformed for anything else); and its budget, the
+// time to its deadline or the ceiling, whichever is less, a deadline passed
+// refused timeout of 0 with nothing placed. Every refusal made before the
+// body was read is answered at once, before its client sends the body, and
+// the body is then read off, up to the request's bound, so the connection
+// serves the next request; every other refusal but the bound's leaves it
+// open too. The build's owner (Service.own) then hands the handler its
+// refusal, or opens a stream of lines, one build a connection, and hands
+// each line once the last was taken.
 //
 // Each write of a stream is bounded on that write, its bound set as it
 // starts and never already past: a progress or output line's by the time
 // left to the deadline; the terminal line's, and any line's once the
 // deadline has passed, by that time, none once past, and terminalBound
 // more (a Go write deadline already past writes nothing). A write that fails
-// ends the handler, and with it the build's context: the client is gone.
+// ends the handler, and with it the build's context: the client is gone. A
+// build whose home is known here no more has nothing more written to its client:
+// a write under way ends there, and its connection closes.
 //
 // A handler's panic fails its request alone: net/http recovers it and
 // closes its connection, and its build's owner sees its client gone.
@@ -91,15 +101,33 @@ func (h handler) build(w http.ResponseWriter, r *http.Request, now, arrived time
 		unauthorized("malformed")
 		return
 	}
-	auth, bodyHash, reason := builderprotocol.VerifyHeader(h.s.o.Key, header, now.UnixMilli())
+	home, reason := builderprotocol.HomeOf(header, now.UnixMilli())
 	if reason != "" {
 		unauthorized(reason)
 		return
 	}
-	if !h.s.o.Nonces.Fresh(auth.Nonce, now.UnixMilli()) {
+	known, err := h.s.o.Keys.Of(r.Context(), home)
+	switch {
+	case errors.Is(err, homekeys.ErrUnknown):
+		unauthorized(builderprotocol.UnknownHome)
+		return
+	case err != nil:
+		h.refuseBeforeBody(w, r, op, builderprotocol.Unavailable(noAnswer))
+		return
+	}
+	auth, bodyHash, reason := builderprotocol.VerifyHeader(known.Key, header, now.UnixMilli())
+	if reason != "" {
+		unauthorized(reason)
+		return
+	}
+	if !h.s.o.Nonces.Fresh(auth.Home, auth.Nonce, now.UnixMilli()) {
 		unauthorized("replayed")
 		return
 	}
+	// From here on the request goes on only while its home is known by the key
+	// it verified under, however long its body takes to come.
+	ctx, stop := h.s.whileKnown(r.Context(), auth.Home, known)
+	defer stop()
 	body, ok := h.read(w, r, op, builderprotocol.MaxRequestBytes)
 	if !ok {
 		return
@@ -118,18 +146,40 @@ func (h handler) build(w http.ResponseWriter, r *http.Request, now, arrived time
 		h.refuse(w, op, builderprotocol.Timeout(0))
 		return
 	}
-	b := build{req: req, budgetMs: budgetMs, deadline: arrived.Add(time.Duration(budgetMs) * time.Millisecond)}
+	b := build{home: auth.Home, req: req, budgetMs: budgetMs, deadline: arrived.Add(time.Duration(budgetMs) * time.Millisecond)}
 	out := make(chan line)
-	go h.s.own(r.Context(), b, out)
-	h.answer(w, r, b, out)
+	go h.s.own(ctx, b, out)
+	h.answer(ctx, w, r, b, out)
+	if isUnknownHome(ctx) {
+		panic(http.ErrAbortHandler)
+	}
 }
 
 // answer writes what the build's owner hands, each line answered once the
-// socket took it or could not, until the owner is done.
-func (h handler) answer(w http.ResponseWriter, r *http.Request, b build, out <-chan line) {
+// socket took it or could not, until the owner is done or ctx, the build's, is
+// over: a write under way ends then, and no other starts, though the owner goes
+// on until nothing is left of the build.
+func (h handler) answer(ctx context.Context, w http.ResponseWriter, r *http.Request, b build, out <-chan line) {
 	rc := http.NewResponseController(w)
+	stop := context.AfterFunc(ctx, func() { _ = rc.SetWriteDeadline(time.Unix(1, 0)) })
+	defer stop()
 	answered := false
-	for l := range out {
+	for {
+		var l line
+		var more bool
+		select {
+		case l, more = <-out:
+		case <-ctx.Done():
+			return
+		}
+		if !more {
+			if !answered && r.Context().Err() == nil {
+				// The owner ended with nothing to say, its own failure: the
+				// connection closes unanswered, an answer the client never got.
+				panic(http.ErrAbortHandler)
+			}
+			return
+		}
 		answered = true
 		if l.status != 0 && l.status != http.StatusOK {
 			h.s.o.Log.Warn("a build request refused: %s", l.class)
@@ -138,6 +188,10 @@ func (h handler) answer(w http.ResponseWriter, r *http.Request, b build, out <-c
 			return
 		}
 		err := rc.SetWriteDeadline(writeBound(b.deadline, l.terminal))
+		if err == nil {
+			// Read once that bound is set: ctx's end from here on sets its own.
+			err = ctx.Err()
+		}
 		if err == nil && l.status == http.StatusOK {
 			hd := w.Header()
 			hd.Set("Content-Type", contentType)
@@ -155,11 +209,6 @@ func (h handler) answer(w http.ResponseWriter, r *http.Request, b build, out <-c
 		if err != nil {
 			return
 		}
-	}
-	if !answered && r.Context().Err() == nil {
-		// The owner ended with nothing to say, its own failure: the
-		// connection closes unanswered, an answer the client never got.
-		panic(http.ErrAbortHandler)
 	}
 }
 
@@ -222,7 +271,7 @@ func (h handler) pool(w http.ResponseWriter, r *http.Request, now time.Time) {
 	case p.Stage == locuspool.BadBody:
 		refusal = builderprotocol.Malformed("the request does not read")
 	default:
-		refusal = builderprotocol.Unavailable("the keeper did not answer")
+		refusal = builderprotocol.Unavailable(noAnswer)
 	}
 	h.refuse(w, "a pool request", refusal)
 	p.After(w, r)

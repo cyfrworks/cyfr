@@ -21,22 +21,25 @@ import (
 )
 
 // Usage is the role subcommand's usage line in the test build.
-const Usage = "cyfr-locus role runtime --runner PATH --locus DIR | cyfr-locus role builds"
+const Usage = "cyfr-locus role runtime --runner PATH --locus DIR | cyfr-locus role builds --locus DIR"
 
 // keeperArgs is whether what follows the role's name is what the test
-// build takes: for the runtime, --runner and the runner program's absolute
-// path, then --locus and the absolute path of the Locus folder its homes
-// have their files in; for builds, nothing. The test build has no backends role: no core
+// build takes: --locus and the absolute path of the Locus folder its homes
+// have their files in, and for the runtime --runner and the runner program's
+// absolute path before it. The test build has no backends role: no core
 // test starts it (they speak to a scripted backends), so it has no direct
 // launcher.
 func keeperArgs(name string, args []string) bool {
-	if name == "backends" {
+	switch {
+	case name == "backends":
 		return false
+	case name == "runtime":
+		if len(args) < 2 || args[0] != "--runner" || !filepath.IsAbs(args[1]) {
+			return false
+		}
+		args = args[2:]
 	}
-	if name == "builds" {
-		return len(args) == 0
-	}
-	return len(args) == 4 && args[0] == "--runner" && filepath.IsAbs(args[1]) && args[2] == "--locus" && filepath.IsAbs(args[3])
+	return len(args) == 2 && args[0] == "--locus" && filepath.IsAbs(args[1])
 }
 
 // openKeeper opens the test build's keeper: the role's direct launcher,
@@ -59,7 +62,7 @@ func openKeeper(name string, args []string, s roleSettings, _ *Log, stdin io.Rea
 	}
 	var k keeperOf
 	if name == "builds" {
-		launcher := builds.NewDirectLauncher(os.TempDir())
+		launcher := builds.NewDirectLauncher(os.TempDir(), locushomes.Folder(args[1]))
 		k.builds, k.close = launcher, launcher.Close
 	} else {
 		launcher := runtime.NewDirectLauncher(args[1], locushomes.Folder(args[3]))

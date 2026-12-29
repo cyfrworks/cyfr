@@ -7,7 +7,6 @@ package role
 
 import (
 	"encoding/json"
-	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -18,7 +17,6 @@ import (
 // buildsRead is a read's settings as locus_settings.json's builds section
 // writes them.
 type buildsRead struct {
-	RequestKey    string  `json:"request_key"`
 	Bind          string  `json:"bind"`
 	Port          int     `json:"port"`
 	TimeoutMs     int     `json:"timeout_ms"`
@@ -35,7 +33,6 @@ type buildsVariable struct {
 	Setting   string          `json:"setting"`
 	Accepted  json.RawMessage `json:"accepted"`
 	Default   json.RawMessage `json:"default"`
-	Required  bool            `json:"required" wire:"optional"`
 	Min       *int            `json:"min"`
 	Max       *int            `json:"max"`
 	MaxLength *int            `json:"max_length"`
@@ -67,7 +64,7 @@ func loadBuilds(t *testing.T) buildsVectors {
 }
 
 func (s BuildsSettings) asVector() buildsRead {
-	r := buildsRead{RequestKey: string(s.RequestKey.AppendHex(nil)), Bind: s.Bind, Port: s.Port, TimeoutMs: s.TimeoutMs, MaxConcurrent: s.MaxConcurrent, LogLevel: s.LogLevel, LogFormat: s.LogFormat}
+	r := buildsRead{Bind: s.Bind, Port: s.Port, TimeoutMs: s.TimeoutMs, MaxConcurrent: s.MaxConcurrent, LogLevel: s.LogLevel, LogFormat: s.LogFormat}
 	if s.CargoSeed != "" {
 		r.CargoSeed = &s.CargoSeed
 	}
@@ -89,7 +86,7 @@ func asRow(v Variable) map[string]any {
 	if n, ok := def.(int); ok {
 		def = float64(n)
 	}
-	row := map[string]any{"name": v.Name, "setting": v.Setting, "accepted": accepted, "default": def, "required": v.Required}
+	row := map[string]any{"name": v.Name, "setting": v.Setting, "accepted": accepted, "default": def}
 	if v.Max != 0 {
 		row["min"], row["max"] = v.Min, v.Max
 	}
@@ -107,7 +104,7 @@ func (w buildsVariable) asRow(t *testing.T) map[string]any {
 	if err := json.Unmarshal(w.Default, &def); err != nil {
 		t.Fatal(err)
 	}
-	row := map[string]any{"name": w.Name, "setting": w.Setting, "accepted": accepted, "default": def, "required": w.Required}
+	row := map[string]any{"name": w.Name, "setting": w.Setting, "accepted": accepted, "default": def}
 	if w.Min != nil || w.Max != nil {
 		row["min"], row["max"] = deref(w.Min), deref(w.Max)
 	}
@@ -161,46 +158,21 @@ func TestEveryBuildsReadOfTheVectorIsTheRolesSettings(t *testing.T) {
 }
 
 // Every environment the vector refuses is refused with its message, and
-// no message shows the key.
+// none shows a key it was given that is no setting of its.
 func TestEveryBuildsRefusalOfTheVectorIsItsMessage(t *testing.T) {
 	v := loadBuilds(t).Builds
 	if len(v.Refusals) < 40 {
 		t.Fatalf("only %d refusals", len(v.Refusals))
 	}
-	// Every key a refusal spells begins as the fixture's does.
-	key := strings.ToLower(v.Environment["LOCUS_BUILDS_KEY"])
 	for _, refusal := range v.Refusals {
 		_, err := Builds(environ(refusal.Environment))
 		if err == nil || err.Error() != refusal.Message {
 			t.Errorf("%s: Builds answers %v, the vector %q", refusal.Why, err, refusal.Message)
 			continue
 		}
-		if strings.Contains(strings.ToLower(err.Error()), key[:16]) {
+		if key := refusal.Environment["LOCUS_BUILDS_KEY"]; key != "" && strings.Contains(err.Error(), key) {
 			t.Errorf("%s: the refusal shows the key", refusal.Why)
 		}
-	}
-}
-
-// BuildsSettings keep the request key alone, and neither it nor the
-// configured key shows in any format of them or in JSON.
-func TestBuildsSettingsFormatWithoutTheKey(t *testing.T) {
-	key := strings.Repeat("ab", 32)
-	s, err := Builds([]string{"LOCUS_BUILDS_KEY=" + key, "LOCUS_BUILDS_CARGO_SEED=/opt/cyfr/cargo-seed"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	derived := string(s.RequestKey.AppendHex(nil))
-	if len(derived) != 64 || derived == key {
-		t.Fatalf("the request key is %q", derived)
-	}
-	for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
-		shown := strings.ToLower(fmt.Sprintf(verb, s))
-		if strings.Contains(shown, "abab") || strings.Contains(shown, derived[:16]) || !strings.Contains(shown, "/opt/cyfr/cargo-seed") {
-			t.Errorf("%s shows %s", verb, shown)
-		}
-	}
-	if written, err := json.Marshal(s); err == nil {
-		t.Errorf("JSON writes the settings as %s", written)
 	}
 }
 
@@ -209,8 +181,7 @@ func TestBuildsSettingsFormatWithoutTheKey(t *testing.T) {
 // it, its bytes: JSON carries no such text, so the vector holds no case
 // of it.
 func TestABindThatIsNotUTF8IsRefused(t *testing.T) {
-	v := loadBuilds(t).Builds
-	_, err := Builds(environ(map[string]string{"LOCUS_BUILDS_KEY": v.Environment["LOCUS_BUILDS_KEY"], "LOCUS_BUILDS_BIND": "fe80::1%" + "\xff"}))
+	_, err := Builds(environ(map[string]string{"LOCUS_BUILDS_BIND": "fe80::1%" + "\xff"}))
 	want := "LOCUS_BUILDS_BIND=<<102, 101, 56, 48, 58, 58, 49, 37, 255>> is not an IPv4 or IPv6 address."
 	if err == nil || err.Error() != want {
 		t.Errorf("Builds answers %v, not %q", err, want)

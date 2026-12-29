@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -213,6 +214,43 @@ class Listings(unittest.TestCase):
         observed = self.container(stdout=HOME_LINE)
         self.assertEqual(observed.homes(), ["runner-a1"])
         self.assertFalse(runners.home_scrubbed(observed, {"home": HOME}))
+
+
+class Folder:
+    """The folder of homes standing in for a volume: it keeps what it was told, in order."""
+
+    def __init__(self, image, project):
+        self.told = []
+
+    def knows(self, home, secret):
+        self.told.append((home, secret))
+
+
+class Known(unittest.TestCase):
+    """The runtime stack's Locus knows the plane's home from its first start."""
+
+    def test_the_homes_file_is_there_before_the_service_starts(self):
+        said, plane = [], types.SimpleNamespace(home="abcdefghijklmnop", root=bytes(range(32)))
+
+        class Suite(stack.Stack):
+            def compose(self, *args, check=True):
+                said.append((args[0], self.folder and list(self.folder.told)))
+                return subprocess.CompletedProcess(args, 0, "", "")
+
+            def wait_listener(self):
+                pass
+
+        fake = docker(stdout=HOME_LINE)
+        with mock.patch.object(imagesuite, "LocusFolder", Folder), mock.patch.object(stack, "run", fake), \
+                mock.patch.object(imagesuite, "run", fake):
+            suite = Suite("stack-test", "image", plane)
+            self.addCleanup(suite.down)
+            suite.up(wait_pool=False)
+            suite.up(wait_pool=False)
+            suite.container = CONTAINER
+            # What a runner's home is among is another thing than the home the Locus runs for.
+            self.assertEqual(suite.homes(), ["runner-a1"])
+        self.assertEqual([told for command, told in said if command == "up"], [[(plane.home, plane.root.hex())]] * 2)
 
 
 class Logs(unittest.TestCase):

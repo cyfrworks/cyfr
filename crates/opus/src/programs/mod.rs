@@ -108,9 +108,13 @@ const fn not_done(code: Code) -> Refusal {
             "program_hosts_not_found",
             "None of the hosts the program may reach was found.",
         ),
-        Code::Unavailable | Code::GuardUnavailable | Code::NonceCacheFull | Code::Replay => {
-            return UNANSWERED;
-        }
+        // A Locus that does not know the home, or not by what it signs with, is
+        // one that is not there for it, and may be the next time.
+        Code::Unauthorized
+        | Code::Unavailable
+        | Code::GuardUnavailable
+        | Code::NonceCacheFull
+        | Code::Replay => return UNANSWERED,
         _ => return BROKEN,
     };
     Refusal::new(class, Reason::new(reason), sentence)

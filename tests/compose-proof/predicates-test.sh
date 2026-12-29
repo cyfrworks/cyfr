@@ -116,7 +116,7 @@ node=nProofB1CNTRL
 tailnet_head='{"browser":"tailnet","host":"cyfr-1.proof.ts.net","port":4123,"public_url":"https://cyfr-1.proof.ts.net","node_id":"'"$node"'","profiles":["tailnet"]}'
 cat >"$scratch/env" <<ENV
 # a comment
-CYFR_LOCUS_BUILDS_KEY='kept'
+CYFR_LOCUS_RUNTIME_ROOT='kept'
 CYFR_BROWSER=tailnet
 CYFR_HOST=cyfr-1.proof.ts.net
 CYFR_PORT=4123

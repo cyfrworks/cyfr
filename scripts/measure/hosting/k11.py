@@ -5,9 +5,8 @@
 
 The stack is tests/locus-runtime-image's: docker-compose.yml's services with
 the image named, the guard's port published on the loopback and a stand-in for
-the home. It is given the other two roles' keys beside the home's file, so
-every role runs, and each setting that compose file asks for at
-what the runtime takes when nobody sets it. No device is given it, as on a
+the home, whose file starts every role, and each setting that compose file asks
+for at what the runtime takes when nobody sets it. No device is given it, as on a
 machine that runs no VM: an idle home has none of those either.
 
 Each start is from nothing but the image, whose files the machine has read
@@ -52,10 +51,6 @@ class Locus(stack.Stack):
         super().__init__("cyfr-k11", image, plane, idle_ttl_ms=900_000, watchdog_grace_ms=5_000, release_grace_ms=2_000)
         # Held while Compose starts it, and whether it is to be removed.
         self.making, self.removed = threading.Lock(), False
-        self.keys = {name: secrets.token_hex(32) for name in ("CYFR_LOCUS_BUILDS_KEY", "CYFR_LOCUS_BACKENDS_KEY")}
-
-    def env(self):
-        return {**super().env(), **self.keys}
 
     def start_timed(self):
         """Starts it, and answers the seconds until each milestone."""

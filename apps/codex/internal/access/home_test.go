@@ -17,8 +17,6 @@ const (
 	testInstance = "abcdefghijklmnop"
 	testSecret   = "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
 	testRoot     = "0707070707070707070707070707070707070707070707070707070707070707"
-	testBuilds   = "0808080808080808080808080808080808080808080808080808080808080808"
-	testBackends = "0909090909090909090909090909090909090909090909090909090909090909"
 )
 
 // shippedEnv is the .env a home of a test has, beside the stack's file
@@ -28,7 +26,7 @@ func shippedEnv(t testing.TB) []byte {
 	env := string(withLink(repotest.File(t, ".env.example")))
 	for name, value := range map[string]string{
 		InstanceVar: testInstance, "CYFR_LINK_SECRET": testSecret,
-		runtimeVar: testRoot, buildsVar: testBuilds, backendsVar: testBackends,
+		runtimeVar: testRoot,
 	} {
 		filled := strings.Replace(env, "\n"+name+"=\n", "\n"+name+"="+value+"\n", 1)
 		if filled == env {

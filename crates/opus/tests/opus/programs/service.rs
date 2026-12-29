@@ -297,7 +297,7 @@ async fn nothing_runs_for_a_person_who_is_let_in_no_more() {
 async fn a_later_opening_ends_what_the_last_one_left_and_speaks_alone() {
     let folder = Folder::new();
     let backends = FakeBackends::serve().await;
-    let at = backends.endpoint();
+    let at = backends.address();
     let first = Home::within(&folder, backends, at).await;
     first.backends.plays("the-shell", || echoes);
     first.signs_for(&shell(), false).await;
@@ -306,7 +306,7 @@ async fn a_later_opening_ends_what_the_last_one_left_and_speaks_alone() {
     let (_cancel, speaks) = first.tasks.take("opus.programs").unwrap();
     let speaks = tokio::spawn(speaks);
     let backends = first.gives_up().await;
-    let at = backends.endpoint();
+    let at = backends.address();
     let next = Home::within(&folder, backends, at).await;
     next.opus.settle().await.unwrap();
     let ended = Some("This CYFR started again.".to_owned());
@@ -326,7 +326,7 @@ async fn a_later_opening_ends_what_the_last_one_left_and_speaks_alone() {
 async fn an_athanor_that_is_erased_leaves_no_folder_and_no_row() {
     let folder = Folder::new();
     let backends = FakeBackends::serve().await;
-    let at = backends.endpoint();
+    let at = backends.address();
     let home = Home::within(&folder, backends, at).await;
     home.backends.plays("the-shell", || echoes);
     home.signs_for(&shell(), false).await;

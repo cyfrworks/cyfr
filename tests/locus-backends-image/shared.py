@@ -47,7 +47,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
-    CONNECT_PROBE, KEPT_ROOT, REFUSED, Stack, disk_of, eventually, expect, owner_of, probe, require_docker, run,
+    CONNECT_PROBE, REFUSED, Stack, eventually, expect, owner_of, probe, require_docker, run,
 )
 import imagesuite  # noqa: E402
 import packs  # noqa: E402
@@ -243,7 +243,7 @@ def keeper_lost(stack, c, program):
 
 def folders(stack, owner):
     """The folders of temporary files on the owner's person's disk, as the observer lists them."""
-    return imagesuite.listing(stack.observe(f"ls -A {disk_of(owner)}/tmp"), "the disk's folders of temporary files").split()
+    return imagesuite.listing(stack.observe(f"ls -A {stack.disk_of(owner)}/tmp"), "the disk's folders of temporary files").split()
 
 
 def routes(stack):
@@ -259,14 +259,15 @@ def main():
     stack = Stack("locus-backends-shared", sys.argv[1])
     try:
         stack.up()
+        stack.answering()
         roles = routes(stack)
         c = walk(stack, probe, offline)
-        uid = int(imagesuite.required(stack.observe(f"stat -c %u {disk_of(ONE)}"), r"[0-9]+", "the disk's uid").group(0))
+        uid = int(imagesuite.required(stack.observe(f"stat -c %u {stack.disk_of(ONE)}"), r"[0-9]+", "the disk's uid").group(0))
         eventually(lambda: folders(stack, ONE) == [] and not [p for p in stack.processes() if uid in p["uids"]],
                    "nothing to run under the person's uid and no temporary file to be on their disk")
         neighbours = folders(stack, NEIGHBOUR)
         expect(len(neighbours) == 1, "the neighbour's session goes on, with its own", neighbours)
-        expect(len(routes(stack) - roles) == 1, "and its route is the one the guard holds beside the role's",
+        expect(len(routes(stack) - roles) == 1, "and its route is the one the guard holds beside the roles'",
                [sorted(roles), sorted(routes(stack))])
         closed(c, NEIGHBOUR)
 
@@ -275,8 +276,8 @@ def main():
         closed(c, ONE)
         closed(c, OTHER)
         eventually(lambda: folders(stack, ONE) == [], "none to be left after their end")
-        shown = stack.observe(f"ls -A {KEPT_ROOT}").stdout.split()
-        print(f"PASS: a person's sessions are on one computer; the kept root holds {sorted(shown)}")
+        shown = stack.observe(f"ls -A {stack.kept_root()}").stdout.split()
+        print(f"PASS: a person's sessions are on one computer; their home's kept root holds {sorted(shown)}")
     finally:
         stack.down()
 

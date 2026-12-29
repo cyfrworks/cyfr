@@ -42,7 +42,7 @@ type heldOpen struct{ _ byte } // not of size zero: each is its own
 // A caller that leaves withdraws a held open, and leaves a start it waits
 // for to go on. The id of a session it admits is minted with the lock let
 // go, and the checks are made again with it.
-func (t *table) open(ctx context.Context, inv lb.Invoke, m *lb.Open) answer {
+func (t *table) open(ctx context.Context, w *word, inv lb.Invoke, m *lb.Open) answer {
 	defer fatal("table.open")
 	heldUntil := t.clock.Now().Add(ms(lb.CloseWaitMs))
 	var queued *heldOpen
@@ -55,7 +55,7 @@ func (t *table) open(ctx context.Context, inv lb.Invoke, m *lb.Open) answer {
 	for {
 		var fx later
 		t.mu.Lock()
-		step := t.openLocked(inv, m, &queued, &id, &fx)
+		step := t.openLocked(w, inv, m, &queued, &id, &fx)
 		t.mu.Unlock()
 		fx.run()
 		switch {
@@ -91,8 +91,8 @@ func (t *table) open(ctx context.Context, inv lb.Invoke, m *lb.Open) answer {
 	}
 }
 
-func (t *table) openLocked(inv lb.Invoke, m *lb.Open, queued **heldOpen, id *string, fx *later) openStep {
-	own, code := t.ownerLocked(inv.Owner, fx)
+func (t *table) openLocked(w *word, inv lb.Invoke, m *lb.Open, queued **heldOpen, id *string, fx *later) openStep {
+	own, code := t.ownerLocked(w, inv.Owner, fx)
 	if code != "" {
 		return openStep{answer: refuse(code)}
 	}
@@ -225,7 +225,7 @@ func (t *table) admitLocked(own *owner, p lb.Program, gk gateKey, lk lifeKey, m 
 	s := &session{t: t, id: id, owner: own, program: p, gate: gk, life: lk, open: *m,
 		stopped: make(chan struct{}), started: make(chan struct{}), released: make(chan struct{})}
 	s.ctx, s.cancel = context.WithCancel(t.ctx)
-	s.out = t.bufs.open(s.id, m.Mode == "terminal", own.secrets)
+	s.out = t.bufs.open(t.homeID, s.id, m.Mode == "terminal", own.secrets)
 	if wait := t.backoffLocked(own, gk); wait > 0 {
 		s.backoff, _ = after(t.clock, wait) // armed with its admission, before its open waits
 	} else {
@@ -691,12 +691,12 @@ func (t *table) sessionOfLocked(own *owner, id, mode string) (*session, string) 
 
 // reach is the session a send, recv, input, output or resize names, its
 // use counted, or the code refusing the message.
-func (t *table) reach(inv lb.Invoke, id, mode string) (*session, string) {
+func (t *table) reach(w *word, inv lb.Invoke, id, mode string) (*session, string) {
 	defer fatal("table.reach")
 	var fx later
 	t.mu.Lock()
 	defer func() { t.mu.Unlock(); fx.run() }()
-	own, code := t.ownerLocked(inv.Owner, &fx)
+	own, code := t.ownerLocked(w, inv.Owner, &fx)
 	if code != "" {
 		return nil, code
 	}
@@ -798,7 +798,7 @@ func (t *table) resize(s *session, rows, cols uint64) answer {
 // whatever its version's standing, and answers closed once nothing of it
 // is held, or unavailable at lb.CloseWaitMs from its arrival with its
 // place still held. Its record stays over for the boot (lifetime).
-func (t *table) close(ctx context.Context, inv lb.Invoke, m lb.Close) answer {
+func (t *table) close(ctx context.Context, w *word, inv lb.Invoke, m lb.Close) answer {
 	defer fatal("table.close")
 	if !lb.LifetimeOf(m.Lifetime, t.boot) {
 		return answer{body: lb.WriteClosed()}
@@ -810,6 +810,10 @@ func (t *table) close(ctx context.Context, inv lb.Invoke, m lb.Close) answer {
 	lk := lifeKey{gk, v, m.Lifetime}
 	var fx later
 	t.mu.Lock()
+	if code := w.refusal(); code != "" {
+		t.mu.Unlock()
+		return refuse(code)
+	}
 	lt := t.lifetimes[lk]
 	if lt == nil {
 		lt = &lifetime{}
@@ -847,7 +851,7 @@ type keeperReply struct {
 }
 
 // packs answers a packs_hold or a packs_put.
-func (t *table) packs(ctx context.Context, inv lb.Invoke, m lb.SessionMessage) answer {
+func (t *table) packs(ctx context.Context, w *word, inv lb.Invoke, m lb.SessionMessage) answer {
 	defer fatal("table.packs")
 	var program, homeID, key, mode, life, digest string
 	put := false
@@ -860,7 +864,7 @@ func (t *table) packs(ctx context.Context, inv lb.Invoke, m lb.SessionMessage) a
 	}
 	var fx later
 	t.mu.Lock()
-	own, code := t.ownerLocked(inv.Owner, &fx)
+	own, code := t.ownerLocked(w, inv.Owner, &fx)
 	var lt *lifetime
 	if code == "" {
 		if p, ok := own.program(program); !ok {
@@ -901,9 +905,9 @@ func (t *table) packs(ctx context.Context, inv lb.Invoke, m lb.SessionMessage) a
 	}
 	done := make(chan keeperReply, 1)
 	t.running.Add(1)
-	go func() { // a job on the role's context; its waiter ends with its request
+	go func() { // a job on the word's context; its waiter ends with its request
 		defer t.running.Done()
-		reply, err := t.keeper.Ask(t.ctx, req)
+		reply, err := t.keeper.Ask(w.ctx, req)
 		done <- keeperReply{reply, err}
 	}()
 	t.park(ctx)

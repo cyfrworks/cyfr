@@ -205,7 +205,7 @@ def scripted_controller(image):
                "a retire answers the home absent", retired)
         eventually(lambda: not stack.under_uid(uid), f"every process of uid {uid} to end with its home")
         expect(not cat_processes(stack), "the session's process is gone")
-        expect(home_gone(stack, home_of(OWNER, HOME)), "the retired home's folder is gone")
+        expect(home_gone(stack, stack.home_of(OWNER, HOME)), "the retired home's folder is gone")
         status, answer = c.recv(OWNER, session, seqs[-1], 0)
         expect(status == 200 and answer["running"] is False, "the session answers running: false", answer)
     finally:

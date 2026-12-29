@@ -44,8 +44,8 @@ func (k reportKeeper) Ask(ctx context.Context, req protocol.Request) (any, error
 // Every pool listener case of locus_pool.json is answered at the backends
 // route in this wire's codes (a header refused unauthorized, a body past
 // its bound too_large, one that does not read bad_request, a keeper that
-// does not answer unavailable), the keeper asked after its rev only for a
-// request that reads, the connection closed or kept as the case says; and
+// does not answer unavailable), the keeper asked for its home's report after its
+// rev only for a request that reads, the connection closed or kept as the case says; and
 // the service's pool key is the vector's.
 func TestEveryPoolCaseIsAnsweredInTheBackendsWiresCodes(t *testing.T) {
 	var v struct {
@@ -102,7 +102,11 @@ func TestEveryPoolCaseIsAnsweredInTheBackendsWiresCodes(t *testing.T) {
 		}
 		return nil, keeperclient.ErrChannelLost
 	}
-	svc := New(context.Background(), Options{Keys: keys, Boot: "bb_pool", Keeper: k, Count: count.New(int64(locusroles.Backends.Memory.Answering)),
+	const unknown, unsaid = "qrstuvwxyz234567", "aaaaaaaaaaaaaaaa"
+	homes := newTestHomes()
+	homes.knows(vectorHome, v.Wire.KeyHex)
+	homes.mute[unsaid] = true
+	svc := New(context.Background(), Options{Keys: homes.keys(), Boot: "bb_pool", Keeper: k, Count: count.New(int64(locusroles.Backends.Memory.Answering)),
 		Unread: *locusroles.Backends.Memory.Unread, Log: testLog{t}})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -118,9 +122,10 @@ func TestEveryPoolCaseIsAnsweredInTheBackendsWiresCodes(t *testing.T) {
 		keeperSays = c.Keeper
 		now := time.Now().UnixMilli()
 		body := []byte(c.Body)
-		sign := func(prefix string, key macenvelope.Key, ts int64, body []byte) string {
-			e := macenvelope.Envelope{Prefix: prefix, Kind: "pool", Fields: []macenvelope.Field{{Name: "ts", Type: macenvelope.Integer}}}
-			h, err := e.Header(key, macenvelope.Message{"ts": uint64(ts)}, body)
+		sign := func(prefix, home string, key macenvelope.Key, ts int64, body []byte) string {
+			e := macenvelope.Envelope{Prefix: prefix, Kind: "pool",
+				Fields: []macenvelope.Field{{Name: "home", Type: macenvelope.String}, {Name: "ts", Type: macenvelope.Integer}}}
+			h, err := e.Header(key, macenvelope.Message{"home": home, "ts": uint64(ts)}, body)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -129,17 +134,24 @@ func TestEveryPoolCaseIsAnsweredInTheBackendsWiresCodes(t *testing.T) {
 		var header string
 		switch c.Header {
 		case "signed":
-			header = sign(prefix, keys.PoolKey(), now, body)
+			header = sign(prefix, vectorHome, keys.PoolKey(), now, body)
+		case "unknown_home":
+			header = sign(prefix, unknown, keys.PoolKey(), now, body)
+		case "unsaid_home":
+			header = sign(prefix, unsaid, keys.PoolKey(), now, body)
 		case "text":
 			header = c.HeaderText
 		case "late":
-			header = sign(prefix, keys.PoolKey(), now-locuspool.WindowMs-1000, body)
+			header = sign(prefix, vectorHome, keys.PoolKey(), now-locuspool.WindowMs-1000, body)
 		case "other_service":
-			header = sign(macenvelope.Label("runtime")+"/pool", keys.PoolKey(), now, body)
+			header = sign(macenvelope.Label("runtime")+"/pool", vectorHome, keys.PoolKey(), now, body)
 		case "given_key":
-			header = sign(prefix, root, now, body)
+			header = sign(prefix, vectorHome, root, now, body)
 		case "other_body":
-			header = sign(prefix, keys.PoolKey(), now, []byte(`{"v":2,"after":1}`))
+			header = sign(prefix, vectorHome, keys.PoolKey(), now, []byte(`{"v":2,"after":1}`))
+		case "none":
+		default:
+			t.Fatalf("%s: a header %q", c.Why, c.Header)
 		}
 		var head strings.Builder
 		fmt.Fprintf(&head, "POST %s HTTP/1.1\r\nHost: b\r\n", locuspool.Route)
@@ -177,10 +189,12 @@ func TestEveryPoolCaseIsAnsweredInTheBackendsWiresCodes(t *testing.T) {
 		if resp.StatusCode != wantStatus || string(answer) != want || resp.Close != c.Closed || resp.Header.Get(lb.BootHeader) != "bb_pool" {
 			t.Errorf("%s: answered %d %s (closes %v); want %d %s (closes %v)", c.Why, resp.StatusCode, answer, resp.Close, wantStatus, want, c.Closed)
 		}
-		reads := c.Refusal == nil || *c.Refusal == "unavailable"
+		// A keeper that cannot say what a home is known by is not asked for its
+		// report.
+		reads := c.Refusal == nil || *c.Refusal == "unavailable" && !c.Closed
 		select {
 		case req := <-k.asked:
-			if rev, _ := req.After.Rev(); !reads || req.Type != protocol.TypeReport || rev != 41 {
+			if rev, _ := req.After.Rev(); !reads || req.Type != protocol.TypeReport || req.HomeID != vectorHome || rev != 41 {
 				t.Errorf("%s: the keeper was asked %+v", c.Why, req)
 			}
 		default:

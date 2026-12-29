@@ -228,7 +228,6 @@ if [ -n "$locus" ]; then
   # Whoever is on their network reaches what listens beside the home, so that
   # a refusal is the guard's.
   docker run --detach --rm --name "$name-listens" --network "container:${id[cyfrd]}" "$tools" httpd -f -p 4300 >/dev/null
-  role='cyfr-locus role runtime' keeper='cyfr-locus serve'
   reached() { # What it has nothing for it answers, and wget fails for that.
     answered=$(docker run --rm --network "${name}_locus" "$tools" wget -T 5 -S -O /dev/null "http://$CYFR_NET.2:4300/" 2>&1) || true
     grep -q 'HTTP/1.1 404' <<<"$answered"
@@ -239,11 +238,12 @@ if [ -n "$locus" ]; then
     grep -q "can't connect\|timed out" <<<"$answered" || fail "$1 reaches $2: $answered"
   }
   for address in 2 130; do
-    refused "$keeper" "$CYFR_NET.$address:4300"
-    refused "$role" "$CYFR_NET.$address:4300"
+    for process in 'cyfr-locus serve' 'cyfr-locus role runtime' 'cyfr-locus role builds' 'cyfr-locus role backends'; do
+      refused "$process" "$CYFR_NET.$address:4300"
+    done
   done
   docker rm --force "$name-listens" >/dev/null
-  ok 'the carried Locus and its guard are healthy, the home keeps one stream to it, and nothing of it reaches the home'
+  ok 'the carried Locus, its three roles and its guard are healthy, the home keeps one stream to it, and nothing of it reaches the home'
 fi
 
 # --- and the teller comes back cold ---------------------------------------

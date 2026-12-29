@@ -206,8 +206,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
-    BOUNDS, KEPT_FIRST, KEPT_LAST, PORT, KEPT_ROOT, ROLE_UID, ROOT, SERVICE, Stack, disk_of, eventually, expect, home_of,
-    owner_of, probe,
+    BOUNDS, KEPT_FIRST, KEPT_LAST, PORT, KEPT_ROOT, ROLE_UID, ROOT, SERVICE, Stack, eventually, expect, home_of,
+    owner_of, person_of, probe,
     require_docker, unb64,
 )
 import imagesuite  # noqa: E402
@@ -679,7 +679,7 @@ def chrome_processes(stack, uid):
 def home_uid(stack, home):
     """The uid a kept home belongs to: its person's disk's, read from the disk's folder, which the role's user
     reaches by name."""
-    return int(imagesuite.read_output(stack.exec(f"stat -c %u {disk_of(OWNER)}"), f"{home}'s owner"))
+    return int(imagesuite.read_output(stack.exec(f"stat -c %u {stack.disk_of(OWNER)}"), f"{home}'s owner"))
 
 
 def as_home(stack, home, script, what):
@@ -688,7 +688,7 @@ def as_home(stack, home, script, what):
 
 
 def home_bytes(stack, home, path=""):
-    return int(as_home(stack, home, f"du -sb {home_of(OWNER, home)}{path}", f"{home}'s bytes").split()[0])
+    return int(as_home(stack, home, f"du -sb {stack.home_of(OWNER, home)}{path}", f"{home}'s bytes").split()[0])
 
 
 def memory(stack, uid, driver):
@@ -1568,7 +1568,7 @@ def person(stack, c):
     s.click(640, 500)
     expect(titled(p, "thr_person", "saving", ids, []) == "", "a person presses its link")
     s.rest(2)
-    saved = as_home(stack, BROWSER_HOME, f"find {home_of(OWNER, BROWSER_HOME)} -name 'cyfr-saved*'", "what was saved").split()
+    saved = as_home(stack, BROWSER_HOME, f"find {stack.home_of(OWNER, BROWSER_HOME)} -name 'cyfr-saved*'", "what was saved").split()
     expect(saved == [], "a page a person uses saves no file", saved)
     s.close()
 
@@ -1976,7 +1976,7 @@ def two_athanors(stack, c):
     # :0, each on sockets of its own space.
     spaces = {}
     for name, host in both.items():
-        uid = int(imagesuite.read_output(stack.exec(f"stat -c %u {disk_of(host.owner)}"), "the disk's owner"))
+        uid = int(imagesuite.read_output(stack.exec(f"stat -c %u {stack.disk_of(host.owner)}"), "the disk's owner"))
         chrome = next(each["pid"] for each in stack.under_uid(uid)
                       if is_chrome(each["cmd"]) and "--type=" not in each["cmd"])
         read = imagesuite.read_output(stack.observe(
@@ -1987,7 +1987,7 @@ def two_athanors(stack, c):
     one, two = spaces["first"], spaces["second"]
     expect(all(one[part] != two[part] for part in ("uid", "mnt", "net", "pid", "ipc", "user", "screen")),
            "each athanor's browser runs under a uid and in a space of its own", [one, two])
-    expect(all(space["disks"] == os.path.basename(disk_of(both[name].owner)) and space["displays"] == "X0"
+    expect(all(space["disks"] == person_of(both[name].owner) and space["displays"] == "X0"
                and " " not in space["screen"] for name, space in spaces.items()),
            "each space holds its own athanor's disk, one display and one screen's socket", [one, two])
     # And tried by a program of the second athanor's on the first's.
@@ -2171,8 +2171,8 @@ def browser_kind(stack, c, uid):
     headers as Chrome's own network log records them. Each is what a Chromium a person runs says: none says Headless,
     and navigator.webdriver reads false."""
     agent, version = own_agent(stack.image)
-    log = f"{home_of(OWNER, BROWSER_HOME)}/kind-netlog.json"
-    k = Host(stack, c, BROWSER_HOME, ["--net-log", log] + PERSON["argv"])
+    log = "kind-netlog.json"
+    k = Host(stack, c, BROWSER_HOME, ["--net-log", f"{home_of(OWNER, BROWSER_HOME)}/{log}"] + PERSON["argv"])
     expect("error" not in k.hello(), "a session that logs Chrome's network, started with its person, says hello")
     offline = os.environ.get("CYFR_TEST_OFFLINE") == "1"
     ids, seen, read = itertools.count(9000), [], {}
@@ -2191,8 +2191,8 @@ def browser_kind(stack, c, uid):
     s.close()
     k.close()
     eventually(lambda: not stack.under_uid(uid), "that session's processes to end")
-    text = as_home(stack, BROWSER_HOME, f"cat {log}", "Chrome's network log")
-    as_home(stack, BROWSER_HOME, f"rm {log}", "the network log removed")
+    text = as_home(stack, BROWSER_HOME, f"cat {stack.home_of(OWNER, BROWSER_HOME)}/{log}", "Chrome's network log")
+    as_home(stack, BROWSER_HOME, f"rm {stack.home_of(OWNER, BROWSER_HOME)}/{log}", "the network log removed")
     sent = {} if offline else {win: request_headers(text, f"?{win}") for win in read}
     measured = {"page": read, "popup": popup, "requests": sent}
     print(f"measure: what a site reads of the browser's kind: {json.dumps(measured)}", flush=True)
@@ -2287,8 +2287,8 @@ def browser_kind(stack, c, uid):
 
 def pages(stack, c, uid):
     """Pages put into the Chrome and their calls (C15), in a session that logs Chrome's network."""
-    net_log = f"{home_of(OWNER, BROWSER_HOME)}/pages-netlog.json"
-    p = Host(stack, c, BROWSER_HOME, ["--net-log", net_log])
+    log = "pages-netlog.json"
+    p = Host(stack, c, BROWSER_HOME, ["--net-log", f"{home_of(OWNER, BROWSER_HOME)}/{log}"])
     expect("error" not in p.hello(), "a session that logs Chrome's network says hello")
     ids = iter(range(5000, 9000))
     seen = []
@@ -2460,8 +2460,9 @@ def pages(stack, c, uid):
 
     p.close()
     eventually(lambda: not stack.under_uid(uid), "the page session's processes to end")
-    left, urls, asked, udp = net_log_of_pages(as_home(stack, BROWSER_HOME, f"cat {net_log}", "Chrome's network log"))
-    as_home(stack, BROWSER_HOME, f"rm {net_log}", "the network log removed")
+    left, urls, asked, udp = net_log_of_pages(as_home(stack, BROWSER_HOME, f"cat {stack.home_of(OWNER, BROWSER_HOME)}/{log}",
+                                                      "Chrome's network log"))
+    as_home(stack, BROWSER_HOME, f"rm {stack.home_of(OWNER, BROWSER_HOME)}/{log}", "the network log removed")
     expect(left == [], "over the page session nothing left the box: no DNS query, TCP connection or QUIC session", left)
     # What the page and its frames loaded, and what its dedicated worker fetched; not what its shared worker asked for.
     delivered = [RESERVED + root_of("site")] + [f"{RESERVED}{root_of('site')}/{path}" for path, _t, _b in site
@@ -2504,10 +2505,10 @@ def in_image(stack, c):
 
     # Programs of a person's own by the names of the screen's, first on their PATH, take no part in it: neither the
     # display, its window manager nor what that runs is found there.
-    work = f"{disk_of(OWNER)}/work/.local/bin"
+    work = f"{stack.disk_of(OWNER)}/work"
     names = "Xtigervnc fvwm xkbcomp sh cat rm mv test find"
-    as_home(stack, OFFLINE_HOME, f"mkdir -p {work} && for t in {names}; do printf '#!/usr/bin/bash\\necho $0 >> {disk_of(OWNER)}/ran"
-                                 f"\\nexit 3\\n' > {work}/$t && chmod 0755 {work}/$t; done", "a person's own programs by those names")
+    as_home(stack, OFFLINE_HOME, f"mkdir -p {work}/.local/bin && for t in {names}; do printf '#!/usr/bin/bash\\necho $0 >> /work/ran"
+                                 f"\\nexit 3\\n' > {work}/.local/bin/$t && chmod 0755 {work}/.local/bin/$t; done", "a person's own programs by those names")
     b = Host(stack, c, OFFLINE_HOME, program="offline-browser")
     expect("error" not in b.hello(), "the browser starts with a person's own programs by its screen's names first on their PATH")
     ok(b.put_html(1, "thr_first", UNDER_PAGE), "a page is shown")
@@ -2516,7 +2517,7 @@ def in_image(stack, c):
     s.close()
     b.close()
     eventually(lambda: not stack.under_uid(home_uid(stack, OFFLINE_HOME)), "that browser's processes to end")
-    ran = as_home(stack, OFFLINE_HOME, f"cat {disk_of(OWNER)}/ran 2>/dev/null; rm -r {work}", "what of them ran")
+    ran = as_home(stack, OFFLINE_HOME, f"cat {work}/ran 2>/dev/null; rm -r {work}/.local/bin", "what of them ran")
     expect(ran == "", "none of them ran", ran)
 
     # What a person installs in the folder comes first in a shell, and never in CYFR's place.
@@ -2524,10 +2525,10 @@ def in_image(stack, c):
     tool = c.mcp(OWNER, "probe", key="installs", home_id=TOOLS_HOME)
     tool.list_tools()
     uid = home_uid(stack, TOOLS_HOME)
-    home = f"{home_of(OWNER, TOOLS_HOME)}"
+    home, place = home_of(OWNER, TOOLS_HOME), stack.home_of(OWNER, TOOLS_HOME)
     as_home(stack, TOOLS_HOME,
-            f"mkdir -p {home}/.local/bin && for t in node cyfr-stub; do "
-            f"printf '#!/bin/sh\\nexit 3\\n' > {home}/.local/bin/$t && chmod 0755 {home}/.local/bin/$t; done",
+            f"mkdir -p {place}/.local/bin && for t in node cyfr-stub; do "
+            f"printf '#!/bin/sh\\nexit 3\\n' > {place}/.local/bin/$t && chmod 0755 {place}/.local/bin/$t; done",
             "a node and a cyfr-stub put in the folder's .local/bin")
     status, ran = tool.call("run", {"argv": ["sh", "-c", "command -v node; command -v cyfr-stub; "
                                                          "echo $NPM_CONFIG_PREFIX; echo $XDG_BIN_HOME"]})
@@ -2604,7 +2605,7 @@ def kept_sign_ins(stack, c):
     left = home_bytes(stack, COOKIE_HOME)
     print(f"measure: a home held {fresh / 1e6:.1f} MB after a start with no page, {used / 1e6:.1f} MB with 20 MB a page put in "
           f"its cache and {left / 1e6:.1f} MB once the browser stopped", flush=True)
-    names = as_home(stack, COOKIE_HOME, f"cd {home_of(OWNER, COOKIE_HOME)}/chrome && ls . Default", "the profile's folders").split()
+    names = as_home(stack, COOKIE_HOME, f"cd {stack.home_of(OWNER, COOKIE_HOME)}/chrome && ls . Default", "the profile's folders").split()
     expect("Cookies" in names and not {"Cache", "Code Cache", "GPUCache", "ShaderCache", "GrShaderCache", "Code"} & set(names),
            "a stopped browser's home keeps none of what Chrome makes or fetches again", names)
 
@@ -3031,10 +3032,9 @@ def reaches_nothing(stack, c):
     """Chrome reaches nothing by itself, as its own network log says: over a start with nothing asked of it, and,
     beside it in another home, over one that shows a put page, on whose screen a person types and opens a new tab."""
     def logged(home):
-        path = f"{home_of(OWNER, home)}/netlog.json"
-        host = Host(stack, c, home, ["--net-log", path])
+        host = Host(stack, c, home, ["--net-log", f"{home_of(OWNER, home)}/netlog.json"])
         expect("error" not in host.hello(), f"a start in {home} that logs Chrome's network says hello")
-        return host, path
+        return host, f"{stack.home_of(OWNER, home)}/netlog.json"
 
     asked, asked_log = logged(WATCHED_HOME)
     ok(asked.put_html(1, "thr_quiet", WIDGETS_PAGE, "widgets"), "a page is put")
@@ -3217,7 +3217,7 @@ def main():
                "Chrome runs on its debugging pipe with its profile in the kept home, and no debugging port",
                main_chrome["cmd"])
         profile = f"{home_of(OWNER, BROWSER_HOME)}/chrome"
-        found = imagesuite.read_word(stack.exec(f"test -d {profile}/Default && echo present || echo absent",
+        found = imagesuite.read_word(stack.exec(f"test -d {stack.home_of(OWNER, BROWSER_HOME)}/chrome/Default && echo present || echo absent",
                                                 user=str(uid)), ("present", "absent"), "the profile")
         expect(found == "present", "the browser's uid holds Chrome's profile in its kept home")
         other = c.mcp(OWNER, "probe", key="other", home_id=OTHER_HOME)
@@ -3295,12 +3295,12 @@ def main():
         def reopened(home, page):
             """What a start in `home` asks of `page`, read from Chrome's network log over its first seconds."""
             home_owner = home_uid(stack, home)
-            restore_log = f"{home_of(OWNER, home)}/restore-netlog.json"
-            again = Host(stack, c, home, ["--net-log", restore_log])
+            again = Host(stack, c, home, ["--net-log", f"{home_of(OWNER, home)}/restore-netlog.json"])
             expect("error" not in again.hello(), f"the profile in {home} that holds a page starts")
             time.sleep(5)  # sleep-ok: a reopened page would load within these seconds of the start
             again.close()
             eventually(lambda: not stack.under_uid(home_owner), "the later session's processes to end")
+            restore_log = f"{stack.home_of(OWNER, home)}/restore-netlog.json"
             log_text = as_home(stack, home, f"cat {restore_log}", "the later start's network log")
             as_home(stack, home, f"rm {restore_log}", "the network log removed")
             return [entry for entry in net_log_leaving(log_text) if page in entry[1]]
@@ -3309,7 +3309,7 @@ def main():
         expect("error" not in made.hello(), "a home for the full Chrome's profile is made")
         made.close()
         eventually(lambda: not stack.under_uid(home_uid(stack, FULL_HOME)), "its first session's processes to end")
-        profile_dir = f"{home_of(OWNER, FULL_HOME)}/chrome"
+        profile_dir = f"{stack.home_of(OWNER, FULL_HOME)}/chrome"
         as_home(stack, FULL_HOME, f"rm -rf {profile_dir} && mkdir {profile_dir} && echo {FULL_CHROME_PROFILE} | "
                                   f"base64 -d | tar xzf - -C {profile_dir}", "the full Chrome's profile put in its home")
         holds = as_home(stack, FULL_HOME, f"grep -a -l -r {FULL_CHROME_PAGE} {profile_dir}/Default/Sessions || true",
@@ -3317,7 +3317,7 @@ def main():
         expect(holds, "the full Chrome's profile holds the page in its session", holds)
         # Beside it, what the driver's fetch wrote before the image carried the browser: the fetched Chrome's
         # folder, with a version, the last check, the lock and a partial download.
-        fetched = f"{home_of(OWNER, FULL_HOME)}/cyfr-browser"
+        fetched = f"{stack.home_of(OWNER, FULL_HOME)}/cyfr-browser"
         as_home(stack, FULL_HOME, f"mkdir -p {fetched}/versions/131.0.6778.85 && head -c 1048576 /dev/zero > "
                                   f"{fetched}/versions/131.0.6778.85/chrome && touch {fetched}/checked {fetched}/.lock "
                                   f"{fetched}/.partial-132.0.6834.83.zip", "a fetched Chrome put in the home")
@@ -3344,7 +3344,7 @@ def main():
 
             def cached():
                 return [path for path in as_home(
-                    stack, BROWSER_HOME, f"grep -a -l -r {token} {home_of(OWNER, BROWSER_HOME)}/chrome || true",
+                    stack, BROWSER_HOME, f"grep -a -l -r {token} {stack.home_of(OWNER, BROWSER_HOME)}/chrome || true",
                     "the profile's files that hold the page").splitlines() if "/Cache" in path]
 
             expect(cached(), "a browser killed before it could stop leaves the page in its profile's cache")

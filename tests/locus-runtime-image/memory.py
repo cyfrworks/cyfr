@@ -50,8 +50,8 @@ runner starts.
     completes; the runtime role is not touched; and when the uid is next
     given to a runner, that runner has a home and a group of its own,
     which the ended one left nothing in.
-- `pool`: the runtime answers its home what its runs used: every counter of a
-  runtime alone is a runner's (warm or run), each once, and the warm floor's
+- `pool`: the runtime answers its home what its runs used: every counter it
+  reports is a runner's (warm or run), each once, and the warm floor's
   runner, read each second, is counted with time measured.
 - `unavailable`: under the shipped service without `writable-cgroups=true`,
   cyfr-locus refuses its boot, saying it can make no cgroup group for a

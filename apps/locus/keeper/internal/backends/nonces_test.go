@@ -57,7 +57,9 @@ func TestAReplayAtTheWindowsLastMillisecondIsReplayWhateverTheClockReads(t *test
 			boot := "bb_" + strings.Repeat("ab", 16)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			svc := New(ctx, Options{Keys: lb.NewKeys(root), Boot: boot, Keeper: newScriptKeeper(t, nil, nil, nil, 0), Clock: clock,
+			homes := newTestHomes()
+			homes.knows(vectorHome, v.KeyHex)
+			svc := New(ctx, Options{Keys: homes.keys(), Boot: boot, Keeper: newScriptKeeper(t, nil, nil, nil, 0), Clock: clock,
 				Count: count.New(int64(locusroles.Backends.Memory.Answering)), Unread: *locusroles.Backends.Memory.Unread, Log: testLog{t}})
 			ln, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
@@ -66,7 +68,7 @@ func TestAReplayAtTheWindowsLastMillisecondIsReplayWhateverTheClockReads(t *test
 			srv := listener.NewServer(svc, stdlog.New(io.Discard, "", 0))
 			go func() { _ = srv.Serve(ln) }()
 			defer srv.Close()
-			c := &backendstest.Client{Root: root, Base: "http://" + ln.Addr().String(), G: 3, Boot: boot, Now: func() int64 { return ts }}
+			c := &backendstest.Client{Home: vectorHome, Root: root, Base: "http://" + ln.Addr().String(), G: 3, Boot: boot, Now: func() int64 { return ts }}
 			o := c.Owner("ath_a", "mcp_a", 1)
 			header, body := c.Signed(t, o, map[string]any{"program": "fetch", "key": "k", "mode": "run",
 				"lifetime": "lt_" + strings.Repeat("0", 32) + "_" + strings.Repeat("1", 32)})

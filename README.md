@@ -243,7 +243,6 @@ Settings are lines of `.env` in CYFR's folder. Each start reads them, so change 
 | `CYFR_PRIVATE_EGRESS_TARGETS` | The private hosts that CYFR, its programs and its credentials may reach, separated by commas. No other private address is reached |
 | `CYFR_CERTIFICATE_ROOTS` | A PEM file of certificates to trust beside the public ones |
 | `CYFR_DIRECTORY_URL` | The account service people sign in through. `https://cyfr.run` |
-| `CYFR_LOCUS_BUILDS_KEY`, `CYFR_LOCUS_BACKENDS_KEY` | The keys of what builds and of what runs programs. An empty one turns that part off |
 | `LOCUS_CORE_RESERVE_BYTES`, `LOCUS_SERVICE_BYTES` | The memory kept for CYFR, and for Locus's own services |
 | `LOCUS_RUNTIME_CPU_LIMIT`, `LOCUS_BUILDS_CPU_LIMIT` | The processors reagents and builds may use. 4 and 2 |
 
