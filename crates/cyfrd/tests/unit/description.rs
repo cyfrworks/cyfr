@@ -111,6 +111,9 @@ fn written(description: &Description, told: &Value) -> Value {
     if let Some(witness) = &description.witness {
         whole["witness"] = witness.to_str().into();
     }
+    if let Some(place) = &description.place {
+        whole["place"] = place.to_str().into();
+    }
     match &description.blobs {
         None => {}
         Some(Blobs::Folder(path)) => whole["blobs"] = json!({ "path": path }),
@@ -227,6 +230,7 @@ fn a_description_is_read_as_what_it_says_and_what_is_none_is_refused_by_name() {
         "limits",
         "listeners",
         "locus",
+        "place",
         "prism",
         "private_hosts",
         "replica",

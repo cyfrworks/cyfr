@@ -144,6 +144,13 @@ pub(crate) struct Description {
     /// The socket of whoever hosts the home and keeps how far it has come. None
     /// for one whose teller does.
     pub(crate) witness: Option<PathBuf>,
+    /// The socket at which whoever hosts the home gives it a place on a node that
+    /// runs virtual machines. None for one that has its own Locus alone.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "nothing of a home asks for a place yet")
+    )]
+    pub(crate) place: Option<PathBuf>,
     pub(crate) limits: Limits,
     /// The folder of the screen's files. None for a home that shows none.
     pub(crate) prism: Option<PathBuf>,
@@ -524,6 +531,7 @@ impl Description {
         let blobs = fields.may("blobs", "", Some)?.map(blobs).transpose()?;
         let replica = fields.may("replica", "", Some)?.map(replica).transpose()?;
         let witness = fields.may("witness", SOCKET, socket_path)?;
+        let place = fields.may("place", SOCKET, socket_path)?;
         let limits = fields.may("limits", "", Some)?.map(limits).transpose()?;
         let status_fd = fields.may("status_fd", DESCRIPTOR, descriptor_number)?;
         let mut places = vec![("teller".to_owned(), At::Socket(teller.clone()))];
@@ -532,6 +540,8 @@ impl Description {
         places.extend(relay.map(|at| ("replica.socket".to_owned(), at)));
         let keeps = witness.iter().map(|it| At::Socket(it.clone()));
         places.extend(keeps.map(|at| ("witness".to_owned(), at)));
+        let asked = place.iter().map(|it| At::Socket(it.clone()));
+        places.extend(asked.map(|at| ("place".to_owned(), at)));
         places.extend(listeners.iter().map(|it| (it.member(), it.at.clone())));
         places.extend(status_fd.map(|number| ("status_fd".to_owned(), At::Given(number))));
         apart(&places)?;
@@ -553,6 +563,7 @@ impl Description {
             blobs,
             replica,
             witness,
+            place,
             limits: limits.unwrap_or_default(),
             prism: fields.may("prism", PATH, path)?,
             seed: fields.may("seed", PATH, path)?,

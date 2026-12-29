@@ -502,7 +502,7 @@ func TestItSaysWhatThereIsToType(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{{"help", "node"}, {"node", "--help"}} {
-		if out, err := hostd(t, args...).Output(); err != nil || !strings.HasPrefix(string(out), "usage: cyfr-hostd node <status|stop|bar|unbar|parts|identity|trust|untrust|list>") {
+		if out, err := hostd(t, args...).Output(); err != nil || !strings.HasPrefix(string(out), "usage: cyfr-hostd node <status|stop|bar|unbar|parts|identity|trust|untrust|list|drain|undrain|drained>") {
 			t.Errorf("%q printed %q, %v", args, out, err)
 		}
 	}
@@ -663,7 +663,7 @@ func TestServeSaysWhatItIsStartedWith(t *testing.T) {
 	defined := 0
 	takes(nil).VisitAll(func(one *flag.Flag) {
 		defined++
-		if !slices.Contains(asks, one.Name) || strings.Count(text, "\n  --"+one.Name+" ") != 1 || len(one.Usage) < 20 {
+		if !slices.Contains(asks, one.Name) || strings.Count(text, "\n  --"+one.Name+" ")+strings.Count(text, "\n  --"+one.Name+"\n") != 1 || len(one.Usage) < 20 {
 			t.Errorf("--%s is not explained: %q", one.Name, one.Usage)
 		}
 	})

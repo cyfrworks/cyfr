@@ -55,6 +55,9 @@ fn placed(place: &Place, told: &Value) -> Value {
     if told["witness"].is_string() {
         told["witness"] = here("run/witness.sock");
     }
+    if told["place"].is_string() {
+        told["place"] = here("run/place.sock");
+    }
     told
 }
 

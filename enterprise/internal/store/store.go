@@ -3,8 +3,9 @@
 
 // Package store is hostd.db: a row for each home of this node, and in it the
 // state the home is in; one for each node of its hosting group that its operator
-// trusts; one for each move of a home between two of them; and one for each home
-// that one of them stands by for. A row is on the disk before
+// trusts; one for each move of a home between two of them; one for each home
+// that one of them stands by for; and one for each home that is known to the Locus
+// of another node than its own. A row is on the disk before
 // cyfr-hostd acts on it. It names no person and nothing of what is in a home.
 package store
 
@@ -80,12 +81,14 @@ type Home struct {
 }
 
 // layout is the version of the schema, which the file carries.
-const layout = 6
+const layout = 7
 
 // node_id is written by nothing yet: it is of a node that is one of several. A
 // home is in one transfer at a time and has one node stand by for it, which
 // one_transfer and one_standby hold whoever writes the rows. A node has a row once
-// its operator trusts it, and by nothing it says itself.
+// its operator trusts it, and by nothing it says itself: dials is where that says it
+// is reached. A home has one credential at a node, whoever of it is there and for
+// however much. pool is this node itself, as one that runs virtual machines.
 const schema = `
 CREATE TABLE homes (
 	id TEXT PRIMARY KEY CHECK (length(id) = 16),
@@ -112,6 +115,7 @@ INSERT INTO users VALUES (1, 0);
 CREATE TABLE nodes (
 	id TEXT PRIMARY KEY CHECK (id <> ''),
 	public_key BLOB NOT NULL CHECK (length(public_key) = 32),
+	dials TEXT NOT NULL DEFAULT '',
 	address TEXT NOT NULL,
 	kvm INTEGER NOT NULL CHECK (kvm IN (0, 1)),
 	capacity_bytes INTEGER NOT NULL CHECK (capacity_bytes >= 0),
@@ -160,7 +164,21 @@ CREATE TABLE standbys (
 	started_at INTEGER NOT NULL
 ) STRICT;
 CREATE UNIQUE INDEX one_standby ON standbys (home_id) WHERE state NOT IN ('taken', 'cleared');
-PRAGMA user_version = 6;`
+CREATE TABLE credentials (
+	home_id TEXT NOT NULL CHECK (length(home_id) = 16),
+	node_id TEXT NOT NULL CHECK (node_id <> ''),
+	by_node TEXT NOT NULL CHECK (by_node NOT IN ('', node_id)),
+	epoch INTEGER NOT NULL CHECK (epoch > 0),
+	live INTEGER NOT NULL CHECK (live IN (0, 1)),
+	PRIMARY KEY (home_id, node_id)
+) STRICT;
+CREATE TABLE pool (
+	one INTEGER PRIMARY KEY CHECK (one = 1),
+	drain TEXT NOT NULL CHECK (drain IN ('ready', 'draining', 'drained')),
+	report_epoch INTEGER NOT NULL CHECK (report_epoch >= 0)
+) STRICT;
+INSERT INTO pool VALUES (1, 'ready', 0);
+PRAGMA user_version = 7;`
 
 // ErrTaken is of a home whose id, name, folder or user another has.
 var ErrTaken = errors.New("another home has its id, its name, its folder or one of its users")

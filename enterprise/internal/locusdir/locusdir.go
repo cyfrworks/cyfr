@@ -78,9 +78,16 @@ type Locus struct {
 	// its Locus may have something of it (over).
 	mu    sync.Mutex
 	ended map[string]time.Time
+
+	// gate is held while a home is let in, and shut is that none is (Shut).
+	gate sync.RWMutex
+	shut bool
 }
 
-func (l *Locus) identities() string    { return filepath.Join(l.Folder, "public", "locus.json") }
+// identities is the file in public/ that says who the Locus is.
+const identities = "locus.json"
+
+func (l *Locus) identities() string    { return filepath.Join(l.Folder, publicPart.name, identities) }
 func (l *Locus) dials(port int) string { return net.JoinHostPort(l.At, strconv.Itoa(port)) }
 
 func credential(id string) string { return id + ".json" }
@@ -217,10 +224,11 @@ func names(folder *os.Root) ([]string, error) {
 	return in.Readdirnames(-1)
 }
 
-// Sweep takes away the credential of every home that is none of these: what is
-// here is this node's to write, and a home that it does not have opens nowhere
-// with one. No home may open while it does: what is half written is taken away too.
-func (l *Locus) Sweep(rows []store.Home) error {
+// Sweep takes away the credential of every home whose id is none of these: what is
+// here is this node's to write, and a home that it does not have, and that no other
+// node has it know, is in the Locus with none. No home may open while it does: what
+// is half written is taken away too.
+func (l *Locus) Sweep(ids ...string) error {
 	homes, err := l.enter(homesPart.name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -234,8 +242,8 @@ func (l *Locus) Sweep(rows []store.Home) error {
 		return err
 	}
 	has := map[string]bool{}
-	for _, row := range rows {
-		has[credential(row.ID)] = true
+	for _, id := range ids {
+		has[credential(id)] = true
 	}
 	went := false
 	for _, name := range all {
@@ -265,6 +273,12 @@ func (l *Locus) Admit(home store.Home) *control.Locus {
 	if l.At == "" {
 		return nil
 	}
+	l.gate.RLock()
+	defer l.gate.RUnlock()
+	if l.shut {
+		l.Log.Warn("a home opens without a Locus", "home", home.ID, "why", ErrShut)
+		return nil
+	}
 	var drawn [32]byte
 	_, _ = rand.Read(drawn[:]) // It never fails.
 	secret := hex.EncodeToString(drawn[:])
@@ -273,10 +287,7 @@ func (l *Locus) Admit(home store.Home) *control.Locus {
 		l.Log.Error("a home opens without a Locus", "home", home.ID, "why", err)
 		return nil
 	}
-	return &control.Locus{
-		Address: l.dials(runtimePort), Builds: l.dials(buildsPort), Backends: l.dials(backendsPort),
-		Service: service, Identities: l.identities(), Secret: control.Secret(secret),
-	}
+	return At(l.At, l.identities(), secret)
 }
 
 func (l *Locus) admit(home store.Home, text []byte) error {
@@ -331,18 +342,20 @@ func (l *Locus) endsNow(home store.Home) {
 	l.ended[home.ID] = time.Now()
 }
 
-// left is how long the Locus may have something of the home from now on. Where the
-// credential went while this process was there, that is told by how long ago it was,
-// which no clock that is set changes. Where it was another process before this one,
-// the folder of the credentials alone says since when it has none: no later than
-// something in that was changed last. The longer of the two holds.
-func (l *Locus) left(home store.Home, changed time.Time) time.Duration {
+// left is how long the Locus may have something of these homes from now on, that it
+// knows no more. Where a credential went while this process was there, that is told by
+// how long ago it was, which no clock that is set changes. Where it was another process
+// before this one, the folder of the credentials alone says since when it has none: no
+// later than something in that was changed last. The longest of these holds.
+func (l *Locus) left(changed time.Time, of func(id string) bool) time.Duration {
 	// A clock that was put back says nothing of how long ago that was.
 	left := min(goneWithin-time.Since(changed), goneWithin)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if at, is := l.ended[home.ID]; is {
-		left = max(left, goneWithin-time.Since(at))
+	for id, at := range l.ended {
+		if of(id) {
+			left = max(left, goneWithin-time.Since(at))
+		}
 	}
 	return left
 }
@@ -365,7 +378,7 @@ func (l *Locus) over(ctx context.Context, home store.Home) error {
 		return err
 	}
 	select {
-	case <-time.After(l.left(home, about.ModTime())):
+	case <-time.After(l.left(about.ModTime(), func(id string) bool { return id == home.ID })):
 		return nil
 	case <-ctx.Done():
 		return fmt.Errorf("its Locus is ending what it has of it: %w", context.Cause(ctx))

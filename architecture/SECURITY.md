@@ -332,7 +332,7 @@ The canonical route and admission table lives in [ARCHITECTURE.md](ARCHITECTURE.
 | Program session or build that names hosts | Those hosts by name, over TLS on port 443 of the addresses they resolved to at startup | `locus-guard`, by TLS SNI |
 | Program session or build that names none | Any public address | `locus-guard` |
 | `cyfrd` itself | Account directory, OCI registries, S3 | Fixed inventory in home description via pinned transport |
-| `cyfr-hostd` | The operator's object storage, the account directory, and the certificate authority | Its own command line; no home can name a destination |
+| `cyfr-hostd` | The operator's object storage, the account directory, the certificate authority, and the nodes of its hosting group whose address and key an operator typed | Its own command line; no home can name a destination |
 | `cyfr-teller` | Ticket target, verified against envelope binding | Teller itself |
 
 Egress rules:
@@ -532,6 +532,7 @@ Revocation operations report success only after their SQLite transaction commits
 | SSRF to internal or metadata address | Prima address policy enforced by Opus and re-checked by Teller | Prima rule tests; `host_api.json` pinning cases |
 | Compromised external chat account | Channel ceiling; zero standing approvals or secret access | Authority-plane channel tests; `chat-proof` |
 | Whoever has the hosting bucket's key, or a node nobody trusts, moves a home or takes its keyring | Messages between nodes signed for one node, transfer or standby, and kind, and read by keys an operator pinned; the keyring sealed by Teller to a key that a trusted node named; the claim decides who opens, and a node that stands by opens a home only once its own operator asked for it, whatever the claim says. Not covered: they can delay a move or make it fail ([enterprise.md](modules/enterprise.md) §4.8) | `enterprise/internal/transfer` and `enterprise/internal/standby` forgery, replay, and trust tests |
+| On a hosting group, a node nobody trusts gets a home to run on it, or an old credential or a machine that is still in use is taken for good | TLS 1.3 at which both ends show a pinned key, and no other proof; each message signed for one node, and each credential of an epoch that only rises and is on the disk first; a home whose person has a disk on a node is placed there or nowhere; a machine is given up only on the node's own signed word that nothing is there ([enterprise.md](modules/enterprise.md) §4.9). Not covered: a node that is trusted reads what runs on it, as its operator can | `enterprise/internal/place` tests of wrong keys, replay, refusals, order, and draining between nodes |
 | Curious hosting operator inspects home data | Host-to-Teller sealing; none of a home's keys and no content reads in `cyfr-hostd`. Not covered: whoever can read the bucket a home is kept in reads its database and blobs, all but vault secrets ([enterprise.md](modules/enterprise.md) §4.8) | `cyfr-hostd` content-free check ([enterprise.md](modules/enterprise.md)) |
 
 ## 16. Changing security

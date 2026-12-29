@@ -85,6 +85,7 @@ Home configuration is one closed, versioned JSON document pinned by `host_contro
 | `private_hosts` | Private addresses allowed by the operator |
 | `limits` | Capacity ceilings |
 | `witness` | Path to the socket of whoever hosts the home and is its rollback witness (`witness_wire.json`), distinct from every other socket named; absent, Teller is the witness ([Arca](arca.md) §4.9). `cyfr-hostd` names one for every home |
+| `place` | Path to the socket at which whoever hosts the home gives it a place on a node that runs virtual machines (`place_wire.json`), distinct from every other socket named; absent, the home has the one Locus of `locus` alone. No home asks there yet *(Not built yet)* |
 
 Contradictions are refused by name: a `proxy` listener without trusted proxy addresses, a `loopback` listener on a public address, or a hostname served by two listeners. No environment variable overrides any field in the description.
 
