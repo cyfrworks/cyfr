@@ -18,6 +18,7 @@ import { type Outcome, type Seq, type Sync, unreadable } from "./sync.ts";
 import { type Fault, type FromHost, LIMITS, type Saved, type ToApp, type ToHost, count, fault, isObject, isWithinAPick, readToHost } from "./wire/port.ts";
 import { type Rejection, refused } from "./wire/rejection.ts";
 
+/** What a bridge stands between. */
 export interface Between {
   sync: Sync;
   /** Makes the application's calls as it makes the kernel's own: one the home answers once is sent once, and one answered with a card is held until the card is over. */
@@ -33,7 +34,7 @@ export interface Between {
   draft(draft: string): void;
 }
 
-/** Requests hold cancellation and streams hold their socket number. */
+/** What is open under a number of the application's: a call, a stream by the socket's number for it, or an `asset` or a `host`, which can be called off. */
 type Request = { is: "call" | "waits"; off: AbortController };
 type Open = Request | { is: "stream"; held: number | undefined };
 /** The most of each that is open at once. */
@@ -48,8 +49,11 @@ export class Bridge {
   readonly #on: Between;
   readonly #open = new Map<number, Open>();
   #epoch = 0;
+  /** Why nothing is taken now, where nothing is. */
   #shut: Fault | undefined = "epoch_over";
+  /** The number of the last request there was in this epoch. */
   #last = -1;
+  /** The shared threads its person sits in, as far as the pages of their list were read. */
   #listed: unknown[] = [];
 
   constructor(between: Between) {
@@ -67,6 +71,7 @@ export class Bridge {
     this.#shut = undefined;
   }
 
+  /** Takes nothing more, for `why`. */
   shut(why: Fault): void {
     this.#shut = why;
   }
@@ -102,6 +107,7 @@ export class Bridge {
       case "cancel":
         return void this.#of(message);
     }
+    // Two asks are never under one number: the answer to one would be taken for the other's.
     if (message.id <= this.#last) return "number_reused";
     this.#last = message.id;
     const is = message.t === "op" ? "call" : message.t === "sub" ? "stream" : "waits";
@@ -168,6 +174,7 @@ export class Bridge {
   }
 
   async #call({ id, op, args, idem }: ToHost & { t: "op" }, open: Request): Promise<Outcome> {
+    // The broker alone reads an asset, over the door it is read at.
     if (may("http", op)) return { refusal: fault("use_asset") };
     if (!may("operations", op)) return { refusal: fault("kernel_only") };
     const { calls, assets } = this.#on;
@@ -183,6 +190,7 @@ export class Bridge {
   #seats(op: string, { thread, after }: Record<string, unknown>, ok: unknown): void {
     if (op === "shared_thread.remove") return this.#on.assets.ended(String(thread));
     const page = isObject(ok) && ok.threads;
+    // A page is of the reading whose last page it goes on from.
     if (op !== "shared_thread.list" || !isObject(page) || !Array.isArray(page.threads) || (after !== undefined && after !== this.#listed.at(-1))) return;
     if (after === undefined) this.#listed.length = 0;
     this.#listed.push(...page.threads.filter(isObject).map((listed) => listed.thread));
@@ -203,6 +211,7 @@ export class Bridge {
     if (message.t === "asset") {
       const came: Asset | Fault = await this.#on.assets.ask(message.thread, message.blob, called);
       if (typeof came === "string") return { refusal: fault(came) };
+      // What is handed over is gone from here: the application is given a copy.
       const bytes = came.bytes.slice().buffer;
       return { ok: { media: came.media, size: bytes.byteLength, bytes }, bytes: [bytes] };
     }
@@ -220,6 +229,7 @@ export class Bridge {
         const long = lines > 1 ? `${lines} lines` : message.arg.length > 120 ? `${message.arg.length} characters` : "";
         const box = el("q", {}, message.arg);
         const asked = this.#asks([long ? `Copy all of it, ${long}? Scroll to read it. ` : "Copy ", box], "Copy", called);
+        // Letters may be so wide that few of them are more than the box shows.
         if (!long && box.scrollHeight > box.clientHeight) box.before("all of it? Scroll to read it. ");
         if (!(await asked)) return cancelled;
         return host.copy(message.arg).then(() => ({ ok: { copied: {} } }), () => ({ refusal: refused("unavailable", "not_copied", "This browser did not let that be copied.") }));
@@ -237,6 +247,7 @@ export class Bridge {
   async #pick({ accept, many }: { accept: string[]; many: boolean }, called: AbortSignal): Promise<Reply> {
     if (!(await this.#asks([many ? "Choose files from this device?" : "Choose a file from this device?"], "Choose", called))) return cancelled;
     const input = el("input", { type: "file", accept: accept.join(","), hidden: "", ...(many ? { multiple: "" } : {}) });
+    // Some browsers say nothing of one that is on no page.
     document.body.append(input);
     const files = await new Promise<File[]>((resolve) => {
       input.onchange = input.oncancel = () => resolve(Array.from(input.files ?? []));
@@ -263,14 +274,27 @@ export class Bridge {
       const outcome = await this.#on.sync.call(fromFile ? "file.read" : "message.attachment", from === 0 ? of : { ...of, from }, crypto.randomUUID());
       if ("refusal" in outcome || called.aborted) return outcome;
       const piece = isObject(outcome.ok) && isObject(outcome.ok.piece) ? outcome.ok.piece : {};
+      // What is attached to a message never changes: it is of no revision, and its piece holds its bytes itself.
       const { content = piece, revision = fromFile ? undefined : 0, next, size } = piece;
       if (!isObject(content)) return { refusal: unreadable() };
       const bytes = typeof content.base64 === "string" ? fromBase64(content.base64) : content.text;
-      if ((!fromFile && typeof piece.name !== "string") || !(typeof bytes === "string" || bytes instanceof Uint8Array) || !count(size) || !count(revision) || (next !== undefined && (!count(next) || next <= from || next > size))) return { refusal: unreadable() };
+      if (
+        // What is attached has a name of its own.
+        (!fromFile && typeof piece.name !== "string") ||
+        !(typeof bytes === "string" || bytes instanceof Uint8Array) ||
+        !count(size) ||
+        !count(revision) ||
+        // What is left begins further on, and within the file.
+        (next !== undefined && (!count(next) || next <= from || next > size))
+      ) {
+        return { refusal: unreadable() };
+      }
+      // This page holds all of it until it is saved.
       if (size > LIMITS.download_bytes) return { refusal: refused("invalid_argument", "too_large", "That file is over 64 MB, more than this page saves.") };
       // Its own name, with nothing in it that a screen or a disk reads as more than letters.
       name ||= String("path" in of ? of.path : piece.name).replace(/^.*\//s, "").replace(/[\p{C}\\/:*?"<>|]|^[. ]+|[. ]+$/gu, "_") || "file";
       if (from === 0) {
+        // A card or a form may have come while it was read.
         const refusal = this.#busy();
         if (refusal) return { refusal };
         if (!(await this.#asks(["Save ", el("strong", {}, name), `, ${Math.ceil(size / 1000)} kB?`], "Save", called))) return cancelled;
@@ -279,6 +303,7 @@ export class Bridge {
       pieces.push(bytes as string);
       from = next;
     }
+    // Bytes of no type: a browser saves them, and shows them as no page of the home's.
     this.#on.host.save(name, new Blob(pieces, { type: "application/octet-stream" }));
     return { ok: { saved: {} } };
   }
@@ -294,11 +319,12 @@ export function mount(stage: HTMLElement, app: string, heard: (data: unknown) =>
   const frame = el("iframe", { sandbox: "allow-scripts", allow: "", referrerpolicy: "no-referrer", title: "CYFR", src: `/_app/${app}/index.html` });
   const { port1: port, port2: theirs } = new MessageChannel();
   port.onmessage = (event) => heard(event.data);
-  // The opaque frame receives its port once.
+  // An opaque origin has no name to post to. The port goes to the first page the frame loads.
   frame.addEventListener("load", () => frame.contentWindow?.postMessage({ cyfr: "port" }, "*", [theirs]), { once: true });
   stage.prepend(frame);
   return {
     tell: (message, bytes = []) => port.postMessage(message, bytes),
+    // Its port first, then its page.
     unmount() {
       port.close();
       frame.remove();

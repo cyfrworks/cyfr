@@ -142,8 +142,7 @@ async fn follows(teller: &Teller, asked: &Asked, stream: &mut BufReader<UnixStre
         let custody = teller.custody(asked.home);
         // The policy of what is said, and not one read beside it. None where
         // nothing reads: that is looked at again whatever is there then.
-        let files = custody.as_ref().ok().map(|it| &it.files);
-        let policy = files.map(|files| files.get(policy::FILE).cloned());
+        let policy = custody.as_ref().ok().map(|it| it.policy.clone());
         let next = match custody.and_then(|it| said(&it, asked)) {
             Ok(said) => said.join("\n"),
             Err(why @ Why::OTHER_HOME) => format!("{REFUSED}{}", why.0),

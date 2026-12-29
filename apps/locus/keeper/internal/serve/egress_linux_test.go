@@ -43,14 +43,14 @@ func fakeResolver(t *testing.T, table map[string][]string) {
 	}
 }
 
-func TestResolveHostsTakesEveryAddressOnceUnmapped(t *testing.T) {
+func TestResolveHostsTakesEachHostsAddressesOnceUnmapped(t *testing.T) {
 	fakeResolver(t, map[string][]string{
-		"api.example.com": {"203.0.113.7", "2001:db8::7", "::ffff:198.51.100.1"},
+		"api.example.com": {"203.0.113.7", "2001:db8::7", "::ffff:198.51.100.1", "198.51.100.1"},
 		"cdn.example.com": {"203.0.113.7", "fe80::1%eth0"},
 	})
-	got, code, err := resolveHosts([]string{"api.example.com", "cdn.example.com"})
-	want := []netip.Addr{netip.MustParseAddr("198.51.100.1"), netip.MustParseAddr("203.0.113.7"),
-		netip.MustParseAddr("2001:db8::7"), netip.MustParseAddr("fe80::1")}
+	got, code, err := resolveHosts([]string{"cdn.example.com", "api.example.com"})
+	want := []guard.Host{{Name: "api.example.com", Addresses: []string{"198.51.100.1", "2001:db8::7", "203.0.113.7"}},
+		{Name: "cdn.example.com", Addresses: []string{"203.0.113.7", "fe80::1"}}}
 	if err != nil || code != "" || !reflect.DeepEqual(got, want) {
 		t.Fatalf("resolved %v, %q, %v; want %v", got, code, err, want)
 	}
@@ -100,15 +100,15 @@ type routeCall struct {
 	op      string
 	spawnID string
 	reach   string
-	addrs   []netip.Addr
+	hosts   []guard.Host
 	port    uint16
 	private bool
 	conn    uint64
 	uid     int
 }
 
-func (g *fakeRouteGuard) Admit(spawnID, reach string, addrs []netip.Addr, netns, udp, tcp *os.File) (guard.Route, error) {
-	return g.admit(routeCall{op: guard.TypeAdmit, spawnID: spawnID, reach: reach, addrs: addrs}, netns, udp, tcp)
+func (g *fakeRouteGuard) Admit(spawnID, reach string, hosts []guard.Host, netns, udp, tcp *os.File) (guard.Route, error) {
+	return g.admit(routeCall{op: guard.TypeAdmit, spawnID: spawnID, reach: reach, hosts: hosts}, netns, udp, tcp)
 }
 
 func (g *fakeRouteGuard) AdmitRole(spawnID string, port uint16, private bool, netns, udp, tcp *os.File) (guard.Route, error) {
@@ -147,10 +147,10 @@ func (g *fakeRouteGuard) admit(call routeCall, netns, udp, tcp *os.File) (guard.
 	return guard.Route{Conn: conn}, nil
 }
 
-func (g *fakeRouteGuard) AdmitMachine(spawnID string, uid int, reach string, addrs []netip.Addr, netns, udp, tcp, nl *os.File) (guard.Machine, error) {
+func (g *fakeRouteGuard) AdmitMachine(spawnID string, uid int, reach string, hosts []guard.Host, netns, udp, tcp, nl *os.File) (guard.Machine, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.calls = append(g.calls, routeCall{op: guard.TypeAdmit, spawnID: spawnID, reach: reach, addrs: addrs, conn: g.conn, uid: uid})
+	g.calls = append(g.calls, routeCall{op: guard.TypeAdmit, spawnID: spawnID, reach: reach, hosts: hosts, conn: g.conn, uid: uid})
 	if g.refuse {
 		return guard.Machine{}, errors.New("refused")
 	}
@@ -158,10 +158,10 @@ func (g *fakeRouteGuard) AdmitMachine(spawnID string, uid int, reach string, add
 		Gateway: netip.MustParseAddr("10.213.0.1")}, nil
 }
 
-func (g *fakeRouteGuard) Change(spawnID string, r guard.Route, reach string, addrs []netip.Addr) error {
+func (g *fakeRouteGuard) Change(spawnID string, r guard.Route, reach string, hosts []guard.Host) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.calls = append(g.calls, routeCall{op: guard.TypeChange, spawnID: spawnID, reach: reach, addrs: addrs, conn: r.Conn})
+	g.calls = append(g.calls, routeCall{op: guard.TypeChange, spawnID: spawnID, reach: reach, hosts: hosts, conn: r.Conn})
 	if g.dead || r.Conn != g.conn {
 		return guard.ErrConnectionGone
 	}
@@ -327,7 +327,7 @@ func TestARoutedSpaceStartsOnlyAfterItsRouteIsAdmitted(t *testing.T) {
 	}
 	spawnID := spawned["spawn_id"].(string)
 	calls := k.guard.taken()
-	if len(calls) != 1 || calls[0].spawnID != spawnID || calls[0].reach != guard.ReachIsland || calls[0].addrs != nil {
+	if len(calls) != 1 || calls[0].spawnID != spawnID || calls[0].reach != guard.ReachIsland || calls[0].hosts != nil {
 		t.Fatalf("the guard was asked %+v", calls)
 	}
 	rc := k.accept(t)
@@ -415,7 +415,7 @@ func TestEachRoutedSpaceHasItsOwnLoopbackAndHosts(t *testing.T) {
 	}
 	calls := k.guard.taken()
 	want := map[string]routeCall{
-		first["spawn_id"].(string):  {op: guard.TypeAdmit, spawnID: first["spawn_id"].(string), reach: guard.ReachHosts, addrs: []netip.Addr{netip.MustParseAddr("203.0.113.7")}, conn: 1},
+		first["spawn_id"].(string):  {op: guard.TypeAdmit, spawnID: first["spawn_id"].(string), reach: guard.ReachHosts, hosts: []guard.Host{{Name: "api.example.com", Addresses: []string{"203.0.113.7"}}}, conn: 1},
 		second["spawn_id"].(string): {op: guard.TypeAdmit, spawnID: second["spawn_id"].(string), reach: guard.ReachIsland, conn: 1},
 	}
 	if len(calls) < 2 || !reflect.DeepEqual(calls[0], want[calls[0].spawnID]) || !reflect.DeepEqual(calls[1], want[calls[1].spawnID]) {
