@@ -8,6 +8,8 @@
 //! Nothing of a scroll runs here. What would run where a program reads it is
 //! named for whoever is asked whether it may be used.
 
+use std::collections::BTreeSet;
+
 use arca::{AthanorGrant, BlobRef, ReadTx, Record, Row, ScopedRead, StoreError};
 use prima::digest::Digest;
 use prima::json::{self, Value};
@@ -439,10 +441,13 @@ fn in_toml(table: &toml::Table, names: &mut Vec<String>) {
 /// where a name is no plain text: one that is written elsewhere, that holds
 /// others, or that a tag makes something else of.
 fn in_yaml(text: &str) -> Option<Vec<String>> {
-    /// What is open: a list, or a map and whether a name is next in it.
+    /// What is open: a list, or a map with its names and whether another is next.
     enum Open {
         List,
-        Map(bool),
+        Map {
+            is_name: bool,
+            seen: BTreeSet<String>,
+        },
     }
     let mut names = Vec::new();
     let mut open: Vec<Open> = Vec::new();
@@ -451,18 +456,24 @@ fn in_yaml(text: &str) -> Option<Vec<String>> {
         let begins = match &event {
             Event::Scalar(..) | Event::Alias(_) => None,
             Event::SequenceStart(..) => Some(Open::List),
-            Event::MappingStart(..) => Some(Open::Map(true)),
+            Event::MappingStart(..) => Some(Open::Map {
+                is_name: true,
+                seen: BTreeSet::new(),
+            }),
             Event::SequenceEnd | Event::MappingEnd => {
                 open.pop();
                 continue;
             }
             _ => continue,
         };
-        if let Some(Open::Map(is_name)) = open.last_mut() {
+        if let Some(Open::Map { is_name, seen }) = open.last_mut() {
             if *is_name {
                 let Event::Scalar(name, _, _, None) = &event else {
                     return None;
                 };
+                if !seen.insert(name.to_string()) {
+                    return None;
+                }
                 names.push(name.to_lowercase());
             }
             *is_name = !*is_name;
@@ -709,6 +720,20 @@ mod tests {
             }
             runs(&files(&[("a.md", &format!("---\n{text}"))]));
         }
+    }
+
+    #[test]
+    fn yaml_settings_with_repeated_names_in_one_map_are_unread() {
+        for (path, text) in [
+            ("a.yaml", "name: one\nname: two\n"),
+            ("a.yml", "nested: {hooks: {}, \"ho\\x6fks\": {}}\n"),
+            ("a.md", "---\nhooks: {}\nhooks: {}\n---\n"),
+        ] {
+            assert_eq!(runs(&files(&[(path, text)])).unread, [path]);
+        }
+
+        let text = "name: one\nName: two\nnested: {name: three}\n---\nname: four\n";
+        assert!(runs(&files(&[("a.yaml", text)])).unread.is_empty());
     }
 
     /// Whatever a program would run is named, however it is spelt.

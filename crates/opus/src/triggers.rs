@@ -538,8 +538,18 @@ pub(crate) fn function(
     entry: &EntryRef,
     name: &str,
 ) -> Result<(EntryRef, json::Value), Refusal> {
-    let held = opus.compendium.entries().inspect(rows, entry)?;
-    if !is_used(opus, rows, entry)? {
+    let entries = opus.compendium.entries();
+    let held = match entries.inspect(rows, entry) {
+        Err(why) if why.class == Class::NotFound && entry.version().is_none() => {
+            return Err(if entries.has_entry(rows, entry)? {
+                UNUSED
+            } else {
+                why
+            });
+        }
+        found => found?,
+    };
+    if entry.version().is_some() && !is_used(opus, rows, &entry.unversioned())? {
         return Err(UNUSED);
     }
     let functions = held.functions.ok_or(NO_FUNCTION)?;

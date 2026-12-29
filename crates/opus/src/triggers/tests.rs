@@ -28,7 +28,7 @@ use serde_json::value::to_raw_value;
 use super::*;
 use crate::ops::{
     FeedDelete, FeedSet, FeedSetAnswer, ScheduleDelete, ScheduleList, ScheduleListAnswer,
-    ScheduleSet, ScheduleSetAnswer,
+    ScheduleSet, ScheduleSetAnswer, WebhookCreate,
 };
 use crate::runs::{RunState, RunView};
 use crate::tables::{ADD_FEED, ADD_SCHEDULE, ADD_WEBHOOK, RESULTS, SLUG};
@@ -1072,14 +1072,48 @@ async fn nothing_that_was_switched_off_starts_before_anybody_heard_of_it() {
         for paused in all {
             assert!(!acts(paused).await.unwrap(), "{given_back}");
         }
+    }
+}
 
-        // Nor is anything set to start it.
-        for args in [pinned(fetches(every_minute())), fetches(every_minute())] {
-            let refused = home.sets(args).await.unwrap_err();
-            assert_eq!(refused.class, Class::NotFound);
+#[tokio::test]
+async fn a_trigger_distinguishes_an_inactive_reagent_from_a_missing_one() {
+    let home = Home::open().await;
+    let entries = home.opus.compendium.entries();
+    let call = home.admits::<compendium::ops::EntryDeactivate>(json!({ "entry": HTTP }));
+    assert!(matches!(
+        entries.deactivate(call.await).await.unwrap(),
+        compendium::Acted::Done(_)
+    ));
+
+    for (entry, reason) in [
+        (HTTP, "entry_not_active"),
+        ("r:local.http:2.0.4", "entry_not_active"),
+        ("r:local.http:999.0.0", "entry_not_found"),
+        ("r:local.gone", "entry_not_found"),
+        ("r:local.gone:1.0.0", "entry_not_found"),
+    ] {
+        let mut schedule = fetches(every_minute());
+        schedule["starts"]["reagent"]["entry"] = json!(entry);
+        let webhook = json!({
+            "title": "Fetch",
+            "sent": { "header": "X-Signature", "delivery": "X-Id" },
+            "signed_with": prima::EntryId::mint(1, [1; 10]),
+            "starts": schedule["starts"],
+        });
+        let mut feed = counts("many", 5);
+        feed["entry"] = json!(entry);
+        let create = home.admits::<WebhookCreate>(webhook).await;
+        for (trigger, refusal) in [
+            ("schedule", home.sets(schedule).await.unwrap_err()),
+            (
+                "webhook",
+                home.opus.webhooks().create(create).await.unwrap_err(),
+            ),
+            ("feed", home.feeds(feed).await.unwrap_err()),
+        ] {
+            assert_eq!(refusal.class, Class::NotFound, "{trigger}: {entry}");
+            assert_eq!(refusal.reason.as_str(), reason, "{trigger}: {entry}");
         }
-        let refused = home.sets(pinned(fetches(every_minute()))).await;
-        assert_eq!(refused.unwrap_err().reason.as_str(), "entry_not_active");
     }
 }
 

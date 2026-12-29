@@ -130,6 +130,16 @@ impl Entries {
         VersionId::of(&held.manifest.entry).ok_or(NOT_FOUND)
     }
 
+    /// Whether `rows` hold the entry, even if no version of it is active.
+    pub fn has_entry(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<bool, Refusal> {
+        #[cfg(feature = "testkit")]
+        if let Some(shelf) = &self.core.listed {
+            let name = entry.unversioned();
+            return Ok(shelf.entries().any(|it| it.unversioned() == name));
+        }
+        Ok(rows::origin(rows, entry)?.is_some())
+    }
+
     pub fn inspect(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<EntryView, Refusal> {
         let held = self.core.held(rows, entry)?;
         let functions = held.functions.as_deref();
