@@ -33,9 +33,9 @@
 // with ExitLost: its keeper channel lost, or its listener failing. The
 // keeper then retires every spawn the role held and starts it again alone,
 // so the keeper's restart is the only restart and a role always starts with
-// nothing to reconcile. A handler's panic is recovered by net/http, which
-// fails that request alone and closes its connection, logged as one error
-// line, but for the backends role's, whose handlers change its owners'
+// nothing to reconcile. A handler's panic is recovered, by net/http or by the
+// runtime's homes, which fails that request alone, logged as one error line,
+// but for the backends role's, whose handlers change its owners'
 // state and end the role instead (package backends); a panic anywhere
 // else, the keeper client and the owners a service runs among them, is not
 // recovered, and ends the process, but for a backends session's own.

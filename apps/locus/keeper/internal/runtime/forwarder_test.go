@@ -18,8 +18,8 @@ import (
 )
 
 // The forwarder of the runners' operator events (D7): its batches, its
-// queue and what it says, over a post the test answers, then through the
-// host client to CYFR's stand-in.
+// queue and what it says, over a post the test answers, then over a home's
+// stream.
 
 // posted is one batch the forwarder posted, and its answer.
 type posted struct {
@@ -322,8 +322,8 @@ func TestABatchRefusedUnavailableGoesAgainWholeAndFirst(t *testing.T) {
 	}
 }
 
-// A batch the listener refuses is not sent again, and is logged once.
-func TestABatchTheListenerRefusesIsNotSentAgain(t *testing.T) {
+// A batch the home refuses is not sent again, and is logged once.
+func TestABatchTheHomeRefusesIsNotSentAgain(t *testing.T) {
 	host, f, log := eventsHost(t)
 	host.Answer("report_events", runtimetest.Status(400, []byte(`{"v":4,"error":"malformed"}`)))
 	f.Forward(event(1))

@@ -15,7 +15,9 @@ import (
 	"github.com/cyfr/locus/keeper/internal/logx"
 )
 
-const controlPlane = "172.16.230.2"
+// controlPlane is cyfr's address on its own network and on one of the
+// island's.
+const controlPlane = "172.16.230.2,172.18.0.2"
 
 // anIsland is a namespace on two island subnets, with a local address on
 // each, the loopback's and one outside both, and an IPv6 subnet.
@@ -115,7 +117,7 @@ func TestTheStaticRulesAreTheTableAndTheIslandsRowsInOrder(t *testing.T) {
 		},
 		rejects("CYFR_GUARD", metadataV4),
 		rejects("CYFR_GUARD", metadataV6),
-		[]string{"iptables -A CYFR_GUARD -d " + controlPlane + "/32 -j REJECT --reject-with icmp-admin-prohibited"},
+		rejects("CYFR_GUARD", []string{"172.16.230.2/32", "172.18.0.2/32"}),
 		rejects("CYFR_GUARD", []string{"172.18.0.0/16", "192.168.5.0/24", "fd00:0000:0000:0000:0000:0000:0000:0000/64"}),
 		[]string{
 			"iptables -A CYFR_GUARD -o lo -j RETURN",
@@ -126,7 +128,7 @@ func TestTheStaticRulesAreTheTableAndTheIslandsRowsInOrder(t *testing.T) {
 		rejects("CYFR_GUARD", privateV4),
 		rejects("CYFR_GUARD", privateV6),
 		rejects("CYFR_GUARD_REFUSE", metadataV4),
-		[]string{"iptables -A CYFR_GUARD_REFUSE -d " + controlPlane + "/32 -j REJECT --reject-with icmp-admin-prohibited"},
+		rejects("CYFR_GUARD_REFUSE", []string{"172.16.230.2/32", "172.18.0.2/32"}),
 		rejects("CYFR_GUARD_REFUSE", []string{"172.18.0.0/16", "192.168.5.0/24"}),
 		rejects("CYFR_GUARD_PRIVATE", privateV4),
 		[]string{
@@ -152,8 +154,8 @@ func TestTheStaticRulesAreTheTableAndTheIslandsRowsInOrder(t *testing.T) {
 	if got := commands(st.rules); !reflect.DeepEqual(got, want) {
 		t.Fatalf("the static rules:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if st.rng != "10.213.0.0/16" || !reflect.DeepEqual(st.targets, anIsland().targets) || st.hostAddress != "" {
-		t.Fatalf("the static rules' range %q, targets %q, host API %q", st.rng, st.targets, st.hostAddress)
+	if st.rng != "10.213.0.0/16" || !reflect.DeepEqual(st.targets, anIsland().targets) {
+		t.Fatalf("the static rules' range %q, targets %q", st.rng, st.targets)
 	}
 	for _, line := range []string{
 		"[cyfr-guard] info: routes take 10.213.0.0/16\n",
@@ -164,9 +166,6 @@ func TestTheStaticRulesAreTheTableAndTheIslandsRowsInOrder(t *testing.T) {
 		if !strings.Contains(out.String(), line) {
 			t.Errorf("the log lacks %q:\n%s", line, out)
 		}
-	}
-	if strings.Contains(out.String(), "host API") {
-		t.Errorf("a guard with no host API names one:\n%s", out)
 	}
 }
 
@@ -193,44 +192,16 @@ func TestTheTableHoldsEveryRangeTheIslandMustRefuse(t *testing.T) {
 	}
 }
 
-// Core's host API is one address and port on the island's subnets: the
-// guard starts on one it reads so, logging it, and refuses to start on any
-// other value, naming it, with no rule.
-func TestTheGuardRefusesAHostAPIThatIsNotAnAddressAndPortOfTheIslandsSubnets(t *testing.T) {
-	isl := anIsland()
-	isl.hostAPI = "172.18.0.3:4300"
-	log, out := logged()
-	st, err := staticRules(log, isl)
-	if err != nil || st.hostAddress != "172.18.0.3" || st.hostPort != "4300" {
-		t.Fatalf("the host API %q %q: %v", st.hostAddress, st.hostPort, err)
-	}
-	if !strings.Contains(out.String(), "[cyfr-guard] info: host API 172.18.0.3:4300 passes private roles\n") {
-		t.Fatalf("the guard does not log its host API:\n%s", out)
-	}
-	for _, bad := range []string{
-		"172.18.0.3", "172.18.0.3:0", "172.18.0.3:065", "172.18.0.3:65536", "172.18.0.3:4300:1",
-		"172.18.0.3:http", "192.0.2.1:4300", "172.18.0.3.1:4300", "[::1]:4300",
-	} {
-		isl.hostAPI = bad
-		log, out := logged()
-		st, err := staticRules(log, isl)
-		if err == nil || st.rules != nil {
-			t.Errorf("a host API of %q was taken: %d rules", bad, len(st.rules))
-			continue
-		}
-		want := "[cyfr-guard] error: CYFR_GUARD_HOST_API is '" + bad +
-			"', not <IPv4 address>:<port> with the address on one of the island's subnets (172.18.0.0/16 192.168.5.0/24)\n"
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("the refusal of %q is not named:\n%s", bad, out)
-		}
-	}
-}
-
-// The control plane is the one value the guard requires, and an IPv4 one.
+// The control plane is the one value the guard requires: IPv4 addresses, each
+// written as an address is.
 func TestTheGuardRefusesAControlPlaneItCannotHold(t *testing.T) {
 	for value, want := range map[string]string{
-		"":        "[cyfr-guard] error: CYFR_GUARD_CONTROL_PLANE is unset: it names the fixed address of cyfr on the default network\n",
-		"fd00::2": "[cyfr-guard] error: CYFR_GUARD_CONTROL_PLANE is 'fd00::2', not an IPv4 address\n",
+		"":                         "[cyfr-guard] error: CYFR_GUARD_CONTROL_PLANE is unset: it names the fixed address of cyfr on each network it is on\n",
+		"fd00::2":                  "[cyfr-guard] error: CYFR_GUARD_CONTROL_PLANE is 'fd00::2', not IPv4 addresses with commas between them\n",
+		"172.16.230.2,":            "[cyfr-guard] error: CYFR_GUARD_CONTROL_PLANE is '172.16.230.2,', not ",
+		"172.16.230.2, 172.18.0.2": "[cyfr-guard] error: CYFR_GUARD_CONTROL_PLANE is '172.16.230.2, 172.18.0.2', not ",
+		"172.16.230.2,cyfr":        "[cyfr-guard] error: CYFR_GUARD_CONTROL_PLANE is '172.16.230.2,cyfr', not ",
+		"172.16.230.2/16":          "[cyfr-guard] error: CYFR_GUARD_CONTROL_PLANE is '172.16.230.2/16', not ",
 	} {
 		isl := anIsland()
 		isl.controlPlane = value
@@ -336,10 +307,10 @@ func aRoute(reach string) *route {
 // Each reach's route is installed as one restore of its chains and jumps:
 // a route of the island's reach passes the public Internet, one of reach
 // hosts its addresses alone (an IPv6 one has no route), a role's its port
-// forwarded in, and a private role core's host API and every private
-// address but the route range.
+// forwarded in, and a private role every private address but the route range
+// and what every space is refused, cyfr's addresses among it.
 func TestEachReachsRouteIsItsChainsAndJumps(t *testing.T) {
-	st := static{rng: "10.213.0.0/16", targets: []string{"10.9.8.0/24", "fd12:3456::/64", "172.18.0.9"}, hostAddress: "172.18.0.2", hostPort: "4300"}
+	st := static{rng: "10.213.0.0/16", targets: []string{"10.9.8.0/24", "fd12:3456::/64", "172.18.0.9"}}
 	head := "*filter\n:CYFR_GUARD_R3 - [0:0]\n:CYFR_GUARD_P3 - [0:0]\n" +
 		"-A CYFR_GUARD_P3 -m connmark --mark 0 -j CONNMARK --set-mark 7\n-A CYFR_GUARD_P3 -j ACCEPT\n" +
 		"-A CYFR_GUARD_R3 ! -s 10.213.0.14/32 -j DROP\n"
@@ -369,10 +340,7 @@ func TestEachReachsRouteIsItsChainsAndJumps(t *testing.T) {
 		{"hosts", hosts, st, head + other + held + "-A CYFR_GUARD_R3 -d 1.2.3.4/32 -j CYFR_GUARD_P3\n-A CYFR_GUARD_R3 -d 5.6.7.8/32 -j CYFR_GUARD_P3\n" +
 			"-A CYFR_GUARD_R3 -j REJECT --reject-with icmp-admin-prohibited\n" + jumps + "COMMIT\n"},
 		{"role", role, st, head + roleReply + other + held + "-A CYFR_GUARD_R3 -j CYFR_GUARD_P3\n" + jumps + roleIn + "COMMIT\n" + forward},
-		{"private role", private, st, head + roleReply + other + "-A CYFR_GUARD_R3 -d 172.18.0.2/32 -p tcp --dport 4300 -j CYFR_GUARD_P3\n" +
-			"-A CYFR_GUARD_R3 -j CYFR_GUARD_REFUSE\n-A CYFR_GUARD_R3 -d 10.213.0.0/16 -j REJECT --reject-with icmp-admin-prohibited\n" +
-			"-A CYFR_GUARD_R3 -j CYFR_GUARD_P3\n" + jumps + roleIn + "COMMIT\n" + forward},
-		{"private role with no host API", private, static{rng: "10.213.0.0/16"}, head + roleReply + other +
+		{"private role", private, st, head + roleReply + other +
 			"-A CYFR_GUARD_R3 -j CYFR_GUARD_REFUSE\n-A CYFR_GUARD_R3 -d 10.213.0.0/16 -j REJECT --reject-with icmp-admin-prohibited\n" +
 			"-A CYFR_GUARD_R3 -j CYFR_GUARD_P3\n" + jumps + roleIn + "COMMIT\n" + forward},
 	} {

@@ -26,8 +26,8 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
-// The count under load: the service at its listener, its
-// starts signed and posted over HTTP, real runners under the direct
+// The count under load: the service behind its port, its
+// starts asked over a home's one stream, real runners under the direct
 // launcher, and as many runs at once as the service is ever asked for, each
 // holding fetches an upstream answers after a second. The upstream holds a
 // case's first fetches until the service holds the case's figure of them

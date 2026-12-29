@@ -22,7 +22,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
-// The service's starts, kills and reports at its listener, its runners
+// The service's starts, kills and reports over a home's stream, its runners
 // shell runners whose control lines the test hands their handles.
 
 // fresh is the pool's fresh runner, once one is attached.

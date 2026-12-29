@@ -396,8 +396,8 @@ func controls(v string) bool {
 
 // attachedFetch is an attached fetch's worker: CYFR's host call
 // attached_fetch, composed, sealed and signed under the attempt's keys,
-// presenting as the runner, asked once of the opening that started it; CYFR
-// makes the request with the connection's credential, which
+// presenting as the runner, asked once of the opening that started it; the
+// home makes the request with the connection's credential, which
 // nothing here holds, and takes the rate itself. Its answer is relayed
 // unopened: CYFR's refusal before admission as one attached_refusal, or an
 // admitted request's frames one at a time, each asked for under the count
