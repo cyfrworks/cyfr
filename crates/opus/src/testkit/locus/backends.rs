@@ -3,7 +3,8 @@
 
 //! The backends service as a home meets it, on a loopback listener in the
 //! test's own process. It hears what the service hears and refuses what the
-//! service refuses, and a test plays each program's part.
+//! service refuses, and a test plays each program's part. What it has of one
+//! home it has of that one alone.
 //!
 //! ```
 //! # #[tokio::main(flavor = "current_thread")]
@@ -29,31 +30,34 @@ mod tests;
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use prima::Refusal;
 use prima::digest::Digest;
 use prima::locus::envelope::AUTH_HEADER;
-use prima::mac::Key;
-use prima::secret::Secret;
+use prima::locus::worker::Root;
+use prima::{HomeId, Refusal};
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::AbortHandle;
 
 pub use crate::locus::backends::{
-    BackendsKey, Code, Lifetime, MAX_CHUNK_BYTES, Operation, OwnerVersion, answer, client, message,
+    Code, Lifetime, MAX_CHUNK_BYTES, Operation, OwnerVersion, answer, client, message,
 };
 
-use self::service::{Answered, Says, Service};
-use super::http::read_head;
+use self::service::{Answered, Parts, Says, Service, home_of, lock};
+use super::homes::{Homes, Known, Unheard, home};
+use super::http::{Head, read_head};
+use super::pool::Pool;
 use crate::LocusClient;
-use crate::locus::backends::BOOT_HEADER;
-use crate::locus::backends::answer::{EndedBy, Refused, Uids};
-use crate::locus::backends::client::{Backends, BackendsEndpoint};
+use crate::locus::backends::answer::{EndedBy, KeptHome, Refused, Uids};
+use crate::locus::backends::client::Backends;
 use crate::locus::backends::message::{Process, Size};
+use crate::locus::backends::{BOOT_HEADER, BackendsKey};
 use crate::locus::http::read_exactly;
 use crate::locus::now_ms;
+use crate::locus::pool::ROUTE;
 
 /// The bounds the service alone is held to, as the stand-in has them.
 #[cfg(test)]
@@ -147,57 +151,156 @@ impl<F: FnMut(Heard<'_>) -> Vec<Does> + Send> Plays for F {
     }
 }
 
-/// The backends service, for a test. It ends with the value.
-pub struct FakeBackends {
-    service: Arc<Service>,
-    at: SocketAddr,
-    listening: AbortHandle,
+/// The service's process, which is one for all its homes.
+struct Serving {
+    homes: Homes,
+    /// What it counted of its programs.
+    pool: Pool,
+    parts: Arc<Mutex<Parts>>,
+    /// What it has of each home, and what it knew that home by as it came to.
+    of: Mutex<BTreeMap<HomeId, (Known, Arc<Service>)>>,
+    /// How often it started.
+    starts: AtomicU64,
+    is_down: AtomicBool,
 }
 
-impl Drop for FakeBackends {
-    fn drop(&mut self) {
-        self.listening.abort();
+impl Serving {
+    /// What the service calls this start of its.
+    fn boot(&self) -> String {
+        format!("bb_{:032x}", self.starts.load(Ordering::Relaxed))
+    }
+
+    fn made(&self, known: Option<Known>) -> Arc<Service> {
+        let key = known.map(|known| BackendsKey::new(known.root().backends_key()));
+        Arc::new(Service::new(key, self.boot(), now_ms(), self.parts.clone()))
+    }
+
+    /// What it has of `home`. Of one it does not know, or knows by something
+    /// else than it did, nothing is left.
+    fn of(&self, home: HomeId) -> Result<Arc<Service>, Unheard> {
+        let known = self.homes.known(home);
+        let mut of = lock(&self.of);
+        if let Some((by, service)) = of.get(&home)
+            && known == Ok(*by)
+        {
+            return Ok(service.clone());
+        }
+        of.remove(&home);
+        let known = known?;
+        let service = self.made(Some(known));
+        of.insert(home, (known, service.clone()));
+        Ok(service)
+    }
+
+    /// What answers a request to `path` under the header `auth`: all it has of
+    /// the home this names, or what has no home, and takes only what nobody has
+    /// to sign.
+    fn asked(&self, path: &str, auth: Option<&str>) -> Result<Arc<Service>, Code> {
+        let named = auth.and_then(|header| home_of(path, header));
+        match named.map(|home| self.of(home)) {
+            Some(Ok(service)) => Ok(service),
+            Some(Err(Unheard::Unsaid)) => Err(Code::Unavailable),
+            Some(Err(Unheard::UnknownHome | Unheard::Unverified(_))) | None => Ok(self.made(None)),
+        }
     }
 }
 
-const KEY: [u8; 32] = [11; 32];
+/// Ends the service with the last that has it.
+struct Listening(AbortHandle);
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// The backends service, for a test, and all it has of one home. It ends with
+/// the last value of it.
+pub struct FakeBackends {
+    serving: Arc<Serving>,
+    home: HomeId,
+    at: SocketAddr,
+    listening: Arc<Listening>,
+}
 
 impl FakeBackends {
+    /// One that has the usual home.
+    pub async fn serve() -> Self {
+        Self::serving(Homes::default()).await
+    }
+
+    /// One that has these homes. A test asks it of the usual one, and of each
+    /// other by `of`.
     #[expect(
         clippy::disallowed_methods,
         reason = "a stand-in listens beside its test, under no home's scope"
     )]
-    pub async fn serve() -> Self {
+    pub async fn serving(homes: Homes) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await;
         let listener = listener.expect("a loopback port is free");
         let at = listener.local_addr().expect("a listener has an address");
-        let key = BackendsKey::new(Key::new(KEY));
-        let service = Arc::new(Service::new(Some(key), boot(1), now_ms()));
-        let serving = service.clone();
+        let serving = Arc::new(Serving {
+            pool: Pool::backends(homes.clone()),
+            homes,
+            parts: Arc::default(),
+            of: Mutex::default(),
+            starts: AtomicU64::new(1),
+            is_down: AtomicBool::new(false),
+        });
+        let serves = serving.clone();
         let listening = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                let service = serving.clone();
-                tokio::spawn(async move { serve(&service, stream).await });
+                let serving = serves.clone();
+                tokio::spawn(async move { serve(&serving, stream).await });
             }
         });
         Self {
-            service,
+            serving,
+            home: home(),
             at,
-            listening: listening.abort_handle(),
+            listening: Arc::new(Listening(listening.abort_handle())),
         }
     }
 
-    /// Where it answers, and the secret it knows its home by.
-    pub fn endpoint(&self) -> BackendsEndpoint {
-        BackendsEndpoint {
-            url: format!("http://{}", self.at),
-            key: BackendsKey::new(Secret::new(KEY)),
+    /// The same service, and what it has of `home`.
+    pub fn of(&self, home: HomeId) -> Self {
+        Self {
+            serving: self.serving.clone(),
+            home,
+            at: self.at,
+            listening: self.listening.clone(),
         }
+    }
+
+    /// The home it is asked of.
+    pub fn home(&self) -> HomeId {
+        self.home
+    }
+
+    /// What it knows that home by just now, as the home has it.
+    pub fn root(&self) -> Root {
+        self.serving.homes.root(self.home)
+    }
+
+    /// What it has of the home, which is nothing of one it does not know.
+    fn service(&self) -> Arc<Service> {
+        let known = self.serving.of(self.home);
+        known.unwrap_or_else(|_| self.serving.made(None))
+    }
+
+    /// Where it listens: a host and a port.
+    pub fn address(&self) -> String {
+        self.at.to_string()
+    }
+
+    /// What it counted of its programs.
+    pub fn pool(&self) -> &Pool {
+        &self.serving.pool
     }
 
     /// Its own start, as it greets whoever asks.
     pub fn boot(&self) -> String {
-        self.service.state().boot.clone()
+        self.serving.boot()
     }
 
     /// Each process of a program with this command plays the part `part`
@@ -208,17 +311,18 @@ impl FakeBackends {
         part: impl Fn() -> P + Send + Sync + 'static,
     ) {
         let part = Arc::new(move || Box::new(part()) as Box<dyn Plays>);
-        self.service.parts().insert(command.to_owned(), part);
+        lock(&self.serving.parts).insert(command.to_owned(), part);
     }
 
     /// Each process that runs, by its session's name, the oldest first.
     pub fn running(&self) -> Vec<(String, Start)> {
-        self.service.state().starts()
+        self.service().state().starts()
     }
 
     /// Waits until `count` processes run, and answers them.
     pub async fn until_running(&self, count: usize) -> Vec<(String, Start)> {
-        let running = self.service.until(None, |state, _| {
+        let service = self.service();
+        let running = service.until(None, |state, _| {
             let running = state.starts();
             (running.len() == count).then_some(running)
         });
@@ -231,20 +335,20 @@ impl FakeBackends {
     /// Whether the program of the process `session` is said to wait for its next
     /// work, and so to go first where there is no room.
     pub fn waits(&self, session: &str) -> bool {
-        self.service.state().waits(session)
+        self.service().state().waits(session)
     }
 
     /// Waits until that of the process `session` is said not to any more.
     pub async fn until_at_work(&self, session: &str) {
-        let is_so = self
-            .service
-            .until(None, |state, _| (!state.waits(session)).then_some(()));
+        let service = self.service();
+        let is_so = service.until(None, |state, _| (!state.waits(session)).then_some(()));
         assert!(is_so.await.is_some(), "the service started again meanwhile");
     }
 
     /// Waits until an `operation` is heard that is not answered yet.
     pub async fn until_heard(&self, operation: Operation) {
-        let heard = self.service.until(None, |state, _| {
+        let service = self.service();
+        let heard = service.until(None, |state, _| {
             state.under_way.contains(&operation).then_some(())
         });
         assert!(heard.await.is_some(), "the service started again meanwhile");
@@ -253,32 +357,38 @@ impl FakeBackends {
     /// All that was handed to the process `session`: each line, or each
     /// input of its terminal's, in order.
     pub fn told(&self, session: &str) -> Vec<Vec<u8>> {
-        self.service.state().told(session)
+        self.service().state().told(session)
     }
 
     /// The process `session` does something nobody asked it for.
     pub fn has(&self, session: &str, does: Vec<Does>) {
-        self.service.has(session, does);
+        self.service().has(session, does);
+    }
+
+    /// Each kept home it has of the home's.
+    pub fn kept(&self) -> Vec<KeptHome> {
+        self.service().state().kept()
     }
 
     /// The packs `digest` names, if they were handed over whole for
     /// `athanor`.
     pub fn packs(&self, athanor: &str, digest: Digest) -> Option<Vec<u8>> {
-        self.service.state().packs_of(athanor, digest)
+        self.service().state().packs_of(athanor, digest)
     }
 
     /// The kept home `home_id` holds so many bytes, as it is measured.
     pub fn measures(&self, home_id: &str, bytes: u64) {
-        self.service.state().measures(home_id, bytes);
+        self.service().state().measures(home_id, bytes);
     }
 
     /// How many identities it has for processes that keep no home.
     pub fn has_uids(&self, size: u64) {
-        self.service.state().uids = Uids { size, free: size };
+        self.service().state().uids = Uids { size, free: size };
     }
 
     fn says(&self, operation: Operation, says: Says) {
-        let mut state = self.service.state();
+        let service = self.service();
+        let mut state = service.state();
         state.says.entry(operation).or_default().push_back(says);
     }
 
@@ -302,79 +412,55 @@ impl FakeBackends {
 
     /// Lets one `operation` that is held, or the next one, go on.
     pub fn lets_go(&self, operation: Operation) {
-        self.service.lets_go(operation, Ok(()));
+        self.service().lets_go(operation, Ok(()));
     }
 
     /// The next `operation` is done, and its answer never comes.
     pub fn loses(&self, operation: Operation) {
-        self.service.state().loses.push(operation);
+        self.service().state().loses.push(operation);
     }
 
     /// Whether whoever connects is hung up on, with nothing heard.
     pub fn is_down(&self, is_down: bool) {
-        self.service.state().is_down = is_down;
+        self.serving.is_down.store(is_down, Ordering::Relaxed);
     }
 
     /// The most bytes it keeps of what each process that starts from here on
     /// writes, for a test of what nobody was in time for.
     pub fn keeps(&self, bytes: usize) {
-        self.service.state().keeps = bytes;
+        self.service().state().keeps = bytes;
     }
 
-    /// Starts again: another boot, which knows no owner and has no process.
-    /// What was asked of it and not answered yet never is.
+    /// Starts again: another boot, which knows no owner of any home's and has
+    /// no process. What was asked of it and not answered yet never is.
     pub fn starts_again(&self) {
-        let boot = boot(1 + self.service.starts());
-        self.service.restart(boot);
+        self.serving.starts.fetch_add(1, Ordering::Relaxed);
+        for (_, service) in lock(&self.serving.of).values() {
+            service.restart(self.serving.boot());
+        }
     }
 
     /// Its clock goes on by so much at once: what a lease, an idle process
     /// and a wait are measured by. A signature's time is not.
     pub fn advance(&self, by: Duration) {
-        self.service.advance(by);
+        self.service().advance(by);
     }
 }
 
-/// What the service calls its start of this number.
-fn boot(start: u64) -> String {
-    format!("bb_{start:032x}")
-}
-
 /// Answers the one request of a connection, as the client makes them.
-async fn serve(service: &Service, stream: TcpStream) {
+async fn serve(serving: &Serving, stream: TcpStream) {
     let mut stream = BufReader::new(stream);
-    if service.state().is_down {
+    if serving.is_down.load(Ordering::Relaxed) {
         return;
     }
     let Ok(Some(head)) = read_head(&mut stream).await else {
         return;
     };
-    let auth: Vec<&str> = head.header(AUTH_HEADER).into_iter().collect();
-    let answered = match service.admits(now_ms(), &head.method, &head.path, &auth) {
-        Err(code) => Some(Answered::refused(&code.into(), true)),
-        Ok(admitted) => match head.body_bytes() {
-            None => {
-                service.withdraw(&admitted);
-                Some(Answered::refused(&Code::BadRequest.into(), true))
-            }
-            Some(bytes) if bytes > admitted.most() => {
-                service.withdraw(&admitted);
-                Some(Answered::refused(&Code::TooLarge.into(), true))
-            }
-            Some(bytes) => {
-                let Ok(body) = read_exactly(&mut stream, bytes).await else {
-                    service.withdraw(&admitted);
-                    return;
-                };
-                service.answers(admitted, &body).await
-            }
-        },
-    };
     // One that is lost ends the connection with nothing said.
-    let Some(Answered { status, body, .. }) = answered else {
+    let Some((status, body)) = answered(serving, &head, &mut stream).await else {
         return;
     };
-    let boot = service.state().boot.clone();
+    let boot = serving.boot();
     let head = format!(
         "HTTP/1.1 {status} Said\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
          {BOOT_HEADER}: {boot}\r\nconnection: close\r\n\r\n",
@@ -384,4 +470,47 @@ async fn serve(service: &Service, stream: TcpStream) {
     let _ = stream.write_all(head.as_bytes()).await;
     let _ = stream.write_all(body.as_bytes()).await;
     let _ = stream.flush().await;
+}
+
+/// The status and the body that the request `head` begins is answered, whose
+/// own body is still in `stream`. None for one that hears nothing.
+async fn answered(
+    serving: &Serving,
+    head: &Head,
+    stream: &mut BufReader<TcpStream>,
+) -> Option<(u16, String)> {
+    let auth = head.header(AUTH_HEADER);
+    let (method, path) = (head.method.as_str(), head.path.as_str());
+    if (method, path) == ("POST", ROUTE) {
+        let bytes = head.body_bytes().unwrap_or_default();
+        let body = read_exactly(stream, bytes).await.ok()?;
+        return Some(serving.pool.answers(auth, &body));
+    }
+    let refused = |code: Code| {
+        let Answered { status, body, .. } = Answered::refused(&code.into(), true);
+        Some((status, body))
+    };
+    let service = match serving.asked(path, auth) {
+        Ok(service) => service,
+        Err(code) => return refused(code),
+    };
+    let auth: Vec<&str> = auth.into_iter().collect();
+    let admitted = match service.admits(now_ms(), method, path, &auth) {
+        Ok(admitted) => admitted,
+        Err(code) => return refused(code),
+    };
+    let code = match head.body_bytes() {
+        None => Code::BadRequest,
+        Some(bytes) if bytes > admitted.most() => Code::TooLarge,
+        Some(bytes) => {
+            let Ok(body) = read_exactly(stream, bytes).await else {
+                service.withdraw(&admitted);
+                return None;
+            };
+            let Answered { status, body, .. } = service.answers(admitted, &body).await?;
+            return Some((status, body));
+        }
+    };
+    service.withdraw(&admitted);
+    refused(code)
 }

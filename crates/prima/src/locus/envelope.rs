@@ -133,44 +133,6 @@ pub fn read_answer(body: &[u8]) -> Answer {
     }
 }
 
-/// The base URL `text` spells, without a trailing slash: `http` or `https`,
-/// a host and perhaps a port, and nothing after them.
-pub fn base_url(text: &str) -> Option<&str> {
-    let base = text.strip_suffix('/').unwrap_or(text);
-    let authority = authority(base)?;
-    let (host, port) = match authority.strip_prefix('[') {
-        Some(rest) => {
-            let (address, port) = rest.split_once(']')?;
-            let spelled = |b: u8| b.is_ascii_hexdigit() || b == b'.' || b == b':';
-            (address.contains(':') && address.bytes().all(spelled)).then_some((address, port))?
-        }
-        None => named_host(authority)?,
-    };
-    (!host.is_empty() && is_port(port)).then_some(base)
-}
-
-/// What follows the scheme, with an empty user information dropped.
-fn authority(base: &str) -> Option<&str> {
-    let (scheme, authority) = base.split_once("://")?;
-    let known = scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https");
-    known.then(|| authority.strip_prefix('@').unwrap_or(authority))
-}
-
-fn named_host(authority: &str) -> Option<(&str, &str)> {
-    let end = authority.find(':').unwrap_or(authority.len());
-    let (host, port) = authority.split_at(end);
-    let named = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-');
-    host.bytes().all(named).then_some((host, port))
-}
-
-/// Nothing, or a colon and digits.
-fn is_port(text: &str) -> bool {
-    text.is_empty()
-        || text
-            .strip_prefix(':')
-            .is_some_and(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,31 +212,6 @@ mod tests {
                 other => panic!("{other}"),
             };
             assert_eq!(written, text(&case["bytes"]), "{}", case["why"]);
-        }
-    }
-
-    /// The base of a service a home asks over HTTP: a scheme, a host and a
-    /// port, and nothing that would move a request under it elsewhere.
-    #[test]
-    fn a_base_url_is_a_place_and_nothing_more() {
-        for (text, base) in [
-            ("http://locus:4100", Some("http://locus:4100")),
-            ("http://locus:4100/", Some("http://locus:4100")),
-            ("https://locus.test", Some("https://locus.test")),
-        ] {
-            assert_eq!(base_url(text), base, "{text}");
-        }
-        for text in [
-            "",
-            "locus:4100",
-            "ftp://locus:4100",
-            "http://",
-            "http://user@locus:4100",
-            "http://locus:4100?at=1",
-            "http://locus:4100#at",
-            " http://locus:4100",
-        ] {
-            assert_eq!(base_url(text), None, "{text}");
         }
     }
 }

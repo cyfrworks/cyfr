@@ -397,7 +397,7 @@ pub(crate) fn home_seeded(
 
 /// A home whose people's programs run at `backends`, and whose Opus speaks
 /// to it as to a Locus.
-pub(crate) fn home_with_programs(at: opus::BackendsEndpoint) -> Home {
+pub(crate) fn home_with_programs(at: String) -> Home {
     use opus::testkit::locus::runtime::Runtime;
     use opus::testkit::locus::worker::{SERVICE, root};
     let endpoint = opus::LocusEndpoint {
@@ -407,8 +407,9 @@ pub(crate) fn home_with_programs(at: opus::BackendsEndpoint) -> Home {
         builds: None,
         backends: Some(at),
     };
-    let opus = move |sanctum, compendium| {
-        let locus = Arc::new(opus::LocusClient::new(Some(endpoint)));
+    let opus = move |sanctum: Arc<Sanctum>, compendium| {
+        let home = sanctum.store().home();
+        let locus = Arc::new(opus::LocusClient::new(home, Some(endpoint)));
         let outward = Arc::new(opus::testkit::Outside::default());
         let egress = opus::EgressPolicy::default();
         Opus::new(

@@ -204,7 +204,7 @@ fn of(sanctum: impl FnOnce(Parts) -> Sanctum) -> Home {
     let sanctum = sanctum(parts.with_domains(&[compendium::DOMAIN, crate::DOMAIN]));
     let sanctum = Arc::new(sanctum);
     let compendium = Arc::new(Shelf::default().compendium(sanctum.clone()));
-    let locus = Arc::new(LocusClient::new(None));
+    let locus = Arc::new(LocusClient::new(sanctum.store().home(), None));
     let quota = Arc::new(rooms.clone());
     let outward = Arc::new(crate::testkit::Outside::default());
     let opus = Opus::new(

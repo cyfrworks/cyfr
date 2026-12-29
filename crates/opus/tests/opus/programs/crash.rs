@@ -28,7 +28,7 @@ const KEY: &str = "once";
 /// A home whose person has a program that keeps a folder.
 async fn made(folder: &Path) {
     let backends = FakeBackends::serve().await;
-    let at = backends.endpoint();
+    let at = backends.address();
     let home = Home::within(folder, backends, at).await;
     home.signs_for(&shell(), false).await;
     home.gives_up().await;
@@ -41,10 +41,7 @@ async fn the_process_that_opens_a_program() {
         return;
     };
     let beside = FakeBackends::serve().await;
-    let at = BackendsEndpoint {
-        url: said(&folder),
-        ..beside.endpoint()
-    };
+    let at = said(&folder);
     says(&folder, "");
     let home = Home::within(&folder, beside, at).await;
     let _speaks = home.speaks();
@@ -97,7 +94,7 @@ async fn goes_on(folder: &Path, backends: FakeBackends, how: &str, waits: &Cell<
         let told = running.flat_map(|(id, _)| home.backends.told(&id));
         told.filter(|it| it == b"typed").count()
     };
-    let at = backends.endpoint();
+    let at = backends.address();
     let home = Home::within(folder, backends, at).await;
     assert!(typed(&home) <= 1, "{how}: it was typed once");
     home.opus.settle().await.unwrap();
@@ -159,7 +156,7 @@ fn a_session_is_over_and_nothing_runs_from_wherever_the_home_ended() {
             .unwrap();
         let backends = runtime.block_on(FakeBackends::serve());
         backends.plays("the-shell", || echoes);
-        let at = backends.endpoint().url;
+        let at = backends.address();
         let ended = ended_at(&home.0, OPENS, &at, place);
         let (how, waits) = (ended.how(), Cell::new("the home to open"));
         let places = ended.places();

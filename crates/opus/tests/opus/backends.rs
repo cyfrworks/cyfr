@@ -20,15 +20,16 @@ use opus::testkit::locus::backends::message::{
 use opus::testkit::locus::backends::{
     Code, Does, FakeBackends, Heard, Lifetime, MAX_CHUNK_BYTES, Operation, client_of,
 };
+use opus::testkit::locus::homes::{Homes, home};
 use opus::testkit::locus::runtime::Runtime;
 use opus::{LocusClient, LocusEndpoint};
 use prima::digest::Digest;
 use prima::locus::pool::{Held, HolderKind, Holding};
 use prima::teller::{SessionOwner, Variable};
-use prima::{AthanorId, Class};
+use prima::{AthanorId, Class, HomeId};
 use sanctum::Disclosed;
 
-use crate::support::{nonce, root};
+use crate::support::nonce;
 
 const GENERATION: u64 = 3;
 const SECRET: &str = "sk-canary-0123456789";
@@ -45,17 +46,21 @@ struct Beside {
 
 impl Beside {
     async fn new() -> Self {
-        let backends = FakeBackends::serve().await;
+        Self::of(FakeBackends::serve().await)
+    }
+
+    /// The home whose part of the service `backends` is.
+    fn of(backends: FakeBackends) -> Self {
         let endpoint = LocusEndpoint {
             dial: Arc::new(Runtime::nowhere()),
             service: "wrk_test".to_owned(),
-            root: root(),
-            backends: Some(backends.endpoint()),
+            root: backends.root(),
+            backends: Some(backends.address()),
             builds: None,
         };
         Self {
+            locus: LocusClient::new(backends.home(), Some(endpoint)),
             backends,
-            locus: LocusClient::new(Some(endpoint)),
         }
     }
 
@@ -606,10 +611,47 @@ async fn a_kept_home_is_emptied_taken_away_and_goes_with_its_disk() {
     assert_eq!(refused(sent.await), Code::UnknownOwner);
 }
 
+/// Two homes of one service, each with an owner, a process, a kept folder and
+/// packs that have the other's names. What one says is of its own alone.
+#[tokio::test]
+async fn what_one_home_says_reaches_nothing_of_anothers() {
+    let ids = [1, 2].map(|n| HomeId::mint([n; 10]));
+    let known = Homes::of(ids.into_iter().zip([[3; 32], [4; 32]]));
+    let service = FakeBackends::serving(known).await;
+    let [one, other] = ids.map(|id| Beside::of(service.of(id)));
+    let of = one.owner(1);
+    let kept = KeptHome {
+        athanor: of.athanor.to_string(),
+        home_id: "hom_one".to_owned(),
+    };
+    for home in [&one, &other] {
+        home.syncs(&of, vec![program(KEPT)]).await;
+        let mut inside = process(&of, 1);
+        inside.home_id = Some(kept.home_id.clone());
+        home.client().open(&of, in_lines(inside)).await.unwrap();
+    }
+    let (client, by) = (one.client(), one.controller());
+    assert_eq!(client.homes(&by).await, Ok(vec![kept.clone()]));
+    let released = client.reconcile(&by, Vec::new()).await.unwrap();
+    assert_eq!(released.len(), 1);
+    one.backends.until_running(0).await;
+    let gone = client.home(&by, HomeChange::Retire, kept.clone(), None);
+    assert_eq!(gone.await, Ok(HomeState::Absent));
+    let removed = client.remove_disk(&by, &kept.athanor).await;
+    assert_eq!(removed, Ok(DiskState::Removed));
+    assert_eq!(client.homes(&by).await, Ok(Vec::new()));
+
+    let (client, by) = (other.client(), other.controller());
+    assert_eq!(client.homes(&by).await, Ok(vec![kept]));
+    let session = other.backends.running().remove(0).0;
+    let written = client.send(&of, &session, lines("still"), false).await;
+    assert_eq!(written, Ok(Written::Running));
+}
+
 /// A home without the service opens like any other, and runs no program.
 #[test]
 fn a_home_may_have_no_backends_service() {
-    let locus = LocusClient::new(None);
+    let locus = LocusClient::new(home(), None);
     let refused = client_of(&locus).map(drop).unwrap_err();
     assert_eq!(refused.class, Class::Unavailable);
 }

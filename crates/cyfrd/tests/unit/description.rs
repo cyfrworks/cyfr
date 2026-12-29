@@ -161,20 +161,10 @@ fn written(description: &Description, told: &Value) -> Value {
             "address": locus.address, "service": locus.service, "identities": locus.identities,
             "secret": hex,
         });
-        let key = |role: &str| {
-            let secret = told["locus"][role]["secret"].clone();
-            let bytes: [u8; 32] = decode_hex(secret.as_str().unwrap()).unwrap();
-            (secret, Secret::new(bytes))
-        };
-        if let Some(builds) = &locus.builds {
-            let (secret, key) = key("builds");
-            assert!(builds.key.eq_ct(&key));
-            whole["locus"]["builds"] = json!({ "url": builds.url, "secret": secret });
-        }
-        if let Some(backends) = &locus.backends {
-            // Nothing tells its key either, and `BackendsKey` compares none.
-            let secret = &told["locus"]["backends"]["secret"];
-            whole["locus"]["backends"] = json!({ "url": backends.url, "secret": secret });
+        for (role, address) in [("builds", &locus.builds), ("backends", &locus.backends)] {
+            if let Some(address) = address {
+                whole["locus"][role] = address.as_str().into();
+            }
         }
     }
     whole
@@ -257,7 +247,7 @@ fn a_description_is_read_as_what_it_says_and_what_is_none_is_refused_by_name() {
         for secret in [
             &told["locus"]["secret"],
             &told["locus"]["builds"]["secret"],
-            &told["locus"]["backends"]["secret"],
+            &told["locus"]["backends_secret"],
             &told["listeners"]["tunnel"]["secret"],
             &told["blobs"]["s3"]["secret_access_key"],
         ] {
@@ -332,6 +322,47 @@ fn how_an_accounts_keys_are_held_to_its_directory_is_only_ever_shortened() {
 }
 
 #[test]
+fn a_role_of_a_locus_is_at_a_host_and_a_port_and_nothing_more() {
+    let read = |text: &str| host_and_port(prima::json::Value::from(text));
+    for text in [
+        "locus:4100",
+        "a_b.c-d:1",
+        "10.0.0.7:65535",
+        "[fd00::3]:4400",
+        "[::ffff:10.0.0.7]:80",
+    ] {
+        assert_eq!(read(text).as_deref(), Some(text));
+    }
+    for text in [
+        "",
+        ":",
+        ":4100",
+        "locus",
+        "locus:",
+        "locus:0",
+        "locus:65536",
+        "locus:+80",
+        "locus:x",
+        "locus:4100/",
+        "locus:4100?at=1",
+        "locus:4100#at",
+        "http://locus:4100",
+        "home@locus:4100",
+        "@locus:4100",
+        " locus:4100",
+        "lo cus:4100",
+        "fd00::3:4400",
+        "[fd00::3]",
+        "[fd00::3]4400",
+        "[locus]:4400",
+        "[fe80::1%eth0]:4400",
+        "[]:4400",
+    ] {
+        assert_eq!(read(text), None, "{text}");
+    }
+}
+
+#[test]
 fn where_a_locus_listens_is_no_runs_to_reach() {
     let mut whole = least();
     assert_eq!(described(&whole).ok().unwrap().egress.own, []);
@@ -346,18 +377,15 @@ fn where_a_locus_listens_is_no_runs_to_reach() {
         egress.own.iter().map(ToString::to_string).collect()
     };
     assert_eq!(own(&whole), ["127.0.0.1/32"]);
-    // Each of its roles, wherever that is, and however it is written.
-    let role = |url: &str| json!({ "url": url, "secret": "08".repeat(32) });
-    whole["locus"]["builds"] = role("http://127.0.0.3");
-    whole["locus"]["backends"] = role("http://127.0.0.4:4400/");
+    // Each of its roles, wherever that is.
+    whole["locus"]["builds"] = "127.0.0.3:4100".into();
+    whole["locus"]["backends"] = "127.0.0.4:4400".into();
     let last = ["127.0.0.3/32", "127.0.0.4/32"];
     assert_eq!(own(&whole)[1..], last);
-    whole["locus"]["backends"] = role("http://127.0.0.3:4400");
+    whole["locus"]["backends"] = "127.0.0.3:4400".into();
     assert_eq!(own(&whole)[1..], last[..1]);
-    for bracketed in ["http://[fd00::3]", "http://[fd00::3]:4400/"] {
-        whole["locus"]["backends"] = role(bracketed);
-        assert_eq!(own(&whole)[2..], ["fd00::3/128"], "{bracketed}");
-    }
+    whole["locus"]["backends"] = "[fd00::3]:4400".into();
+    assert_eq!(own(&whole)[1..], ["127.0.0.3/32", "fd00::3/128"]);
 }
 
 /// A tunnel's secret is spelled as the link service has it.

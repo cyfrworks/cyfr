@@ -20,10 +20,12 @@ use compendium::{
 };
 use opus::ports::BuildClient;
 use opus::testkit::locus::builds::{BuildsRole, Reply};
+use opus::testkit::locus::homes::{Homes, home};
 use opus::testkit::locus::runtime::Runtime;
-use opus::{BuildsEndpoint, LocusClient, LocusEndpoint};
+use opus::{LocusClient, LocusEndpoint};
 use prima::digest::Digest;
 use prima::entry::EntryKind;
+use prima::locus::worker::Root;
 use prima::testkit::vectors;
 use prima::{Catalog, EntryRef, HomeId, Operation, RunId, Secret};
 use sanctum::testing::{AllowGate, Inline, NoQuota, Parts, athanor_of, people, person};
@@ -41,11 +43,7 @@ const EMPTY: &str = "package local:empty;\nworld empty {}\n";
 const MANIFEST: &str = r#"{"name":"made","publisher":"local","version":"1.0.0"}"#;
 const CARGO: &str = "[package]\nname = \"made\"\n";
 
-static_assertions::assert_not_impl_any!(BuildsEndpoint: Debug, Display, Serialize);
-
-fn home() -> HomeId {
-    HomeId::mint([1; 10])
-}
+static_assertions::assert_not_impl_any!(LocusEndpoint: Debug, Display, Serialize);
 
 fn entry(text: &str) -> EntryRef {
     EntryRef::parse(text).unwrap()
@@ -57,7 +55,7 @@ fn files(listed: &[(&str, &[u8])]) -> Files {
 }
 
 /// What a build of a reagent makes.
-fn made() -> Files {
+pub(crate) fn made() -> Files {
     files(&[
         ("reagent.wasm", COMPONENT),
         ("Cargo.lock", b"lock"),
@@ -65,7 +63,7 @@ fn made() -> Files {
     ])
 }
 
-fn order(kind: EntryKind) -> BuildOrder {
+pub(crate) fn order(kind: EntryKind) -> BuildOrder {
     BuildOrder {
         build: RunId::mint(1, [1; 10]),
         athanor: athanor_of(people().seated[0]),
@@ -81,8 +79,8 @@ fn order(kind: EntryKind) -> BuildOrder {
     }
 }
 
-/// A Locus whose builds role is `builds`, or that has none.
-fn locus(builds: Option<BuildsEndpoint>) -> LocusEndpoint {
+/// A Locus whose builds role is at `builds`, or that has none.
+fn locus(builds: Option<String>) -> LocusEndpoint {
     LocusEndpoint {
         dial: Arc::new(Runtime::nowhere()),
         service: support::SERVICE.to_owned(),
@@ -93,7 +91,7 @@ fn locus(builds: Option<BuildsEndpoint>) -> LocusEndpoint {
 }
 
 fn client(endpoint: Option<LocusEndpoint>) -> BuildClient {
-    BuildClient::new(Arc::new(LocusClient::new(endpoint)), home())
+    BuildClient::new(Arc::new(LocusClient::new(home(), endpoint)))
 }
 
 #[tokio::test]
@@ -134,8 +132,9 @@ async fn an_order_reaches_the_role_whole_and_its_files_come_back() {
     assert_eq!(output.toolchain, None);
 
     let ordered = role.ordered().await.unwrap();
-    // Two homes on one Locus are told apart, whatever their athanors are.
-    assert_eq!(ordered.athanor, format!("{}/{}", home(), asked.athanor));
+    // It says which home asks, and names the athanor as that one does.
+    assert_eq!(ordered.home, home());
+    assert_eq!(ordered.athanor, asked.athanor.to_string());
     assert_eq!((ordered.kind, ordered.resolve), (asked.kind, false));
     assert_eq!(ordered.files, asked.files);
     let [sent] = ordered.libraries.as_slice() else {
@@ -202,12 +201,18 @@ async fn each_refusal_of_the_role_is_its_own() {
     assert_eq!(words.len(), 9);
     for word in words.keys() {
         let refusal = BuildRefusal::of(word).unwrap();
+        // A home that the role does not take the word of is told no other than
+        // one whose role is not there.
+        let told = match word.as_str() {
+            "unauthorized" => "unavailable",
+            word => word,
+        };
         // Before the build began, and once it had.
         role.replies(Reply::refused(refusal.clone()));
         role.replies(Reply::refused(refusal.clone()).saying("compiling", "error[E0425]"));
         for said in ["", "compiling: error[E0425]\n"] {
             let refused = builds.run(order(EntryKind::Reagent)).await.unwrap_err();
-            assert_eq!(refused.word(), word);
+            assert_eq!(refused.word(), told);
             if let BuildRefusal::Failed { log } = refused {
                 assert_eq!(log, format!("{said}the build failed (exit 101)\n"));
             }
@@ -272,13 +277,6 @@ async fn what_is_none_of_the_wires_is_no_build() {
 
 #[tokio::test]
 async fn a_home_whose_role_is_not_there_builds_nothing() {
-    let nobody = |url: &str| {
-        let builds = BuildsEndpoint {
-            url: url.to_owned(),
-            key: Secret::new([1; 32]),
-        };
-        client(Some(locus(Some(builds))))
-    };
     let role = BuildsRole::start().await;
     role.replies(Reply::cut().saying("compiling", "Compiling made"));
     let cut = role.client(home()).run(order(EntryKind::Reagent)).await;
@@ -290,16 +288,11 @@ async fn a_home_whose_role_is_not_there_builds_nothing() {
         assert_eq!(refused, Err(BuildRefusal::Unavailable));
         assert_eq!(builds.toolchains().await, Ok(Vec::new()));
     }
-    for builds in [
-        // Nobody listens there, and none of the others is a place to ask at.
-        nobody("http://127.0.0.1:1"),
-        nobody("https://127.0.0.1:1"),
-        nobody("127.0.0.1:1"),
-    ] {
-        let refused = builds.run(order(EntryKind::Reagent)).await;
-        assert_eq!(refused, Err(BuildRefusal::Unavailable));
-        assert_eq!(builds.toolchains().await, Err(BuildRefusal::Unavailable));
-    }
+    // Nobody listens there.
+    let builds = client(Some(locus(Some("127.0.0.1:1".to_owned()))));
+    let refused = builds.run(order(EntryKind::Reagent)).await;
+    assert_eq!(refused, Err(BuildRefusal::Unavailable));
+    assert_eq!(builds.toolchains().await, Err(BuildRefusal::Unavailable));
 
     // Nothing is sent of an order that names another toolchain than its
     // kind's, or that the role would not read.
@@ -317,24 +310,38 @@ async fn a_home_whose_role_is_not_there_builds_nothing() {
     assert_eq!(refused, Err(BuildRefusal::Malformed));
 }
 
+/// It may be that the home signs with what was its secret, that the Locus has
+/// not heard of it, or that nobody there can say. None of them is the order's
+/// fault or the home's, and each is over once the Locus knows the home.
 #[tokio::test]
-async fn a_role_that_knows_the_home_by_another_key_refuses_it() {
-    let role = BuildsRole::start().await;
-    role.replies(Reply::built(made()));
-    let builds = BuildsEndpoint {
-        key: Secret::new([1; 32]),
-        ..role.endpoint()
+async fn a_home_its_locus_does_not_know_is_told_that_nothing_builds_now() {
+    let homes = Homes::default();
+    let role = BuildsRole::of(homes.clone()).await;
+    let builds = role.client(home());
+    let unavailable = async |builds: &BuildClient| {
+        let refused = builds.run(order(EntryKind::Reagent)).await;
+        assert_eq!(refused, Err(BuildRefusal::Unavailable));
+        // What it builds with is told to anybody.
+        assert_eq!(builds.toolchains().await.unwrap().len(), 2);
     };
-    let stranger = client(Some(locus(Some(builds))));
-    let refused = stranger.run(order(EntryKind::Reagent)).await;
-    assert_eq!(refused, Err(BuildRefusal::Unauthorized));
-    // The reply is still there for a home it knows.
-    assert!(
-        role.client(home())
-            .run(order(EntryKind::Reagent))
-            .await
-            .is_ok()
-    );
+    let stranger = LocusEndpoint {
+        root: Root::new(Secret::new([1; 32])),
+        ..locus(Some(role.address()))
+    };
+    unavailable(&client(Some(stranger))).await;
+    let another = HomeId::mint([2; 10]);
+    let another = LocusClient::new(another, Some(locus(Some(role.address()))));
+    unavailable(&BuildClient::new(Arc::new(another))).await;
+    homes.says_nothing_of(home());
+    unavailable(&builds).await;
+    homes.has(home(), [2; 32]);
+    unavailable(&builds).await;
+    homes.forgets(home());
+    unavailable(&builds).await;
+    // The first order it takes is the next, once it has the home again.
+    homes.has(home(), support::ROOT);
+    role.replies(Reply::built(made()));
+    assert!(builds.run(order(EntryKind::Reagent)).await.is_ok());
 }
 
 #[tokio::test]
@@ -362,10 +369,7 @@ async fn a_build_that_says_nothing_more_is_let_go_after_its_time() {
     // One that takes a connection and answers nothing is asked no longer
     // than a person waits.
     let deaf = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let builds = BuildsEndpoint {
-        url: format!("http://{}", deaf.local_addr().unwrap()),
-        ..role.endpoint()
-    };
+    let builds = deaf.local_addr().unwrap().to_string();
     let from = Instant::now();
     let asked = client(Some(locus(Some(builds)))).toolchains().await;
     assert_eq!(asked, Err(BuildRefusal::Unavailable));
@@ -516,8 +520,8 @@ async fn an_order_goes_from_its_source_to_its_version() {
 
     let ordered = home.role.ordered().await.unwrap();
     let asker = athanor_of(people().seated[0]);
-    let of = format!("{}/{asker}", home.sanctum.store().home());
-    assert_eq!(ordered.athanor, of);
+    let by = (ordered.home, ordered.athanor);
+    assert_eq!(by, (home.sanctum.store().home(), asker.to_string()));
     let sources = [
         ("Cargo.toml", CARGO.as_bytes()),
         ("cyfr-manifest.json", MANIFEST.as_bytes()),

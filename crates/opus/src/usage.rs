@@ -4,10 +4,10 @@
 //! How much memory what a person ran took.
 //!
 //! A home's Locus counts it, and each of its roles is asked every so often
-//! for what it counted since. What a page of a report says and how far the
-//! report was read are one commit, made only if nobody read on from the same
-//! place meanwhile: a page is counted once, and one that is lost is asked for
-//! again.
+//! for what it counted since, and answers nothing of what is another home's.
+//! What a page of a report says and how far the report was read are one
+//! commit, made only if nobody read on from the same place meanwhile: a page
+//! is counted once, and one that is lost is asked for again.
 //!
 //! The counters are rows of the home's own, each with its athanor. When one
 //! comes nobody asks for anything, and what it counts may be over, so there

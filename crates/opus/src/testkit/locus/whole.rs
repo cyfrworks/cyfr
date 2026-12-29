@@ -29,17 +29,20 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use compendium::Compendium;
-use prima::EntryRef;
 use prima::json::{self, Members, Value, object};
 use prima::locus::host_api::Callback;
+use prima::locus::instance;
 use prima::task::BoxFuture;
+use prima::{EntryRef, HomeId};
 use sanctum::Sanctum;
 use tokio::task::AbortHandle;
 
 use super::backends::FakeBackends;
 use super::builds::BuildsRole;
+use super::homes::Homes;
+use super::pool::Pool;
 use super::runtime::Runtime;
-use super::worker::{Reply, Runner, SERVICE, Started, Worker, report, root};
+use super::worker::{Reply, Runner, SERVICE, Started, Worker, report};
 use crate::testkit::Hosts;
 use crate::{LocusEndpoint, Opus};
 
@@ -54,7 +57,9 @@ struct Given {
 }
 
 struct Whole {
+    homes: Homes,
     runtime: Runtime,
+    runs: Pool,
     backends: FakeBackends,
     builds: BuildsRole,
     hosts: Hosts,
@@ -62,8 +67,9 @@ struct Whole {
     plays: Mutex<BTreeMap<String, Play>>,
     given: Mutex<Vec<Given>>,
     ended: Mutex<Vec<String>>,
-    /// The home its runs call back. Whoever is on this Locus keeps it.
-    opus: OnceLock<Weak<Opus>>,
+    /// What the runs of each home call back. Whoever is on this Locus keeps
+    /// it.
+    opus: Mutex<BTreeMap<HomeId, Weak<Opus>>>,
     serves: OnceLock<AbortHandle>,
 }
 
@@ -91,21 +97,28 @@ impl FakeLocus {
     }
 
     /// One whose home finds these hosts and no other.
+    pub async fn finding(hosts: Hosts) -> Self {
+        Self::of(Homes::default(), hosts).await
+    }
+
+    /// One that has these homes, each of which finds these hosts and no other.
     #[expect(
         clippy::disallowed_methods,
         reason = "a test starts work of its own, under no home's scope"
     )]
-    pub async fn finding(hosts: Hosts) -> Self {
-        let mut worker = Worker::serve();
+    pub async fn of(homes: Homes, hosts: Hosts) -> Self {
+        let mut worker = Worker::of(homes.clone());
         let whole = Arc::new(Whole {
             runtime: worker.runtime.clone(),
-            backends: FakeBackends::serve().await,
-            builds: BuildsRole::start().await,
+            runs: worker.pool.clone(),
+            backends: FakeBackends::serving(homes.clone()).await,
+            builds: BuildsRole::of(homes.clone()).await,
+            homes,
             hosts,
             plays: Mutex::default(),
             given: Mutex::default(),
             ended: Mutex::default(),
-            opus: OnceLock::new(),
+            opus: Mutex::default(),
             serves: OnceLock::new(),
         });
         let serving = Arc::downgrade(&whole);
@@ -129,26 +142,32 @@ impl FakeLocus {
         Self(whole)
     }
 
-    /// An Opus on this Locus, which its runs call back. A Locus is one
-    /// home's.
+    /// The Opus of a home on this Locus, which that one's runs call back. It
+    /// signs with what the Locus knows the home by just now.
     pub fn opus(&self, sanctum: Arc<Sanctum>, compendium: Arc<Compendium>) -> Arc<Opus> {
+        let home = sanctum.store().home();
+        let endpoint = LocusEndpoint {
+            dial: Arc::new(self.0.runtime.clone()),
+            service: SERVICE.to_owned(),
+            root: self.0.homes.root(home),
+            builds: Some(self.0.builds.address()),
+            backends: Some(self.0.backends.address()),
+        };
         let hosts = self.0.hosts.clone();
-        let opus = Arc::new(hosts.opus(sanctum, compendium, self.endpoint()));
-        let is_first = self.0.opus.set(Arc::downgrade(&opus)).is_ok();
-        assert!(is_first, "a Locus is one home's");
+        let opus = Arc::new(hosts.opus(sanctum, compendium, endpoint));
+        let before = lock(&self.0.opus).insert(home, Arc::downgrade(&opus));
+        assert!(before.is_none(), "a home has one Opus");
         opus
     }
 
-    /// Where a home finds it. Its runs call back only an Opus it made
-    /// (`FakeLocus::opus`).
-    pub fn endpoint(&self) -> LocusEndpoint {
-        LocusEndpoint {
-            dial: Arc::new(self.0.runtime.clone()),
-            service: SERVICE.to_owned(),
-            root: root(),
-            builds: Some(self.0.builds.endpoint()),
-            backends: Some(self.0.backends.endpoint()),
-        }
+    /// The homes it has.
+    pub fn homes(&self) -> &Homes {
+        &self.0.homes
+    }
+
+    /// What its runtime counted of its runs.
+    pub fn runs(&self) -> &Pool {
+        &self.0.runs
     }
 
     /// Each run of `reagent`, named without its version, does what `guest`
@@ -164,13 +183,13 @@ impl FakeLocus {
         lock(&self.0.plays).insert(reagent.to_owned(), play);
     }
 
-    /// The service its home's programs run on. A brain or a browser of one
+    /// The service its homes' programs run on. A brain or a browser of one
     /// is played with `testkit::programs`.
     pub fn backends(&self) -> &FakeBackends {
         &self.0.backends
     }
 
-    /// The role its home's builds run on.
+    /// The role its homes' builds run on.
     pub fn builds(&self) -> &BuildsRole {
         &self.0.builds
     }
@@ -199,7 +218,10 @@ impl Whole {
         let play = reagent
             .ok()
             .and_then(|it| lock(&self.plays).get(&it).cloned());
-        let opus = self.opus.get().and_then(Weak::upgrade);
+        let home = instance::decode(&execution_id).map(|(home, _)| home);
+        let opus = home
+            .ok()
+            .and_then(|it| lock(&self.opus).get(&it)?.upgrade());
         let plays = play.zip(opus).map(|(play, opus)| {
             let runs = async move {
                 let mut runner = Runner::of(&opus, &started, "run_of_a_test");

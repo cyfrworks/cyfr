@@ -9,7 +9,6 @@
 use std::sync::Arc;
 
 use compendium::{BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Embedded, Toolchain};
-use prima::HomeId;
 use prima::task::BoxFuture;
 
 use crate::locus::LocusClient;
@@ -17,20 +16,18 @@ use crate::locus::LocusClient;
 /// Runs Compendium's build orders on the home's Locus.
 pub struct BuildClient {
     locus: Arc<LocusClient>,
-    /// Whose orders these are, as a Locus of several homes tells them apart.
-    home: HomeId,
 }
 
 impl BuildClient {
-    pub fn new(locus: Arc<LocusClient>, home: HomeId) -> Self {
-        Self { locus, home }
+    pub fn new(locus: Arc<LocusClient>) -> Self {
+        Self { locus }
     }
 }
 
 impl BuildRunner for BuildClient {
     fn run(&self, order: BuildOrder) -> BoxFuture<'_, Result<BuildOutput, BuildRefusal>> {
         Box::pin(async move {
-            let made = self.locus.build(self.home, &order).await?;
+            let made = self.locus.build(&order).await?;
             // The role is sent each library whole and by its digest, and
             // builds in exactly those or refuses the order. Its result says
             // nothing of them, nor what its toolchain hashes to.

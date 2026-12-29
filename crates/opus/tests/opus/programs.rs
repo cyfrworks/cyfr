@@ -16,6 +16,8 @@ mod crash;
 mod definitions;
 #[path = "programs/dropped.rs"]
 mod dropped;
+#[path = "programs/homes.rs"]
+mod homes;
 #[path = "programs/looped.rs"]
 mod looped;
 #[path = "programs/packs.rs"]
@@ -47,7 +49,8 @@ use opus::ops::{
 };
 use opus::testkit::Outside;
 use opus::testkit::locus::backends::{Does, FakeBackends, Heard, Start};
-use opus::{BackendsEndpoint, EgressPolicy, LocusClient, LocusEndpoint, Opus};
+use opus::{EgressPolicy, LocusClient, LocusEndpoint, Opus};
+use prima::locus::worker::Root;
 use prima::task::{BoxFuture, Canceller, Computing, Tasks, Work};
 use prima::{
     AthanorId, Catalog, Class, EntryId, GateRejection, Generation, PersonId, Refusal, RunId, Seq,
@@ -65,7 +68,7 @@ use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 
 use self::teller::Teller;
-use crate::support::{Runtime, SERVICE, root, signed_in, signs};
+use crate::support::{Runtime, SERVICE, signed_in, signs};
 
 /// How the last session opened of `program` stands, as it is listed.
 fn stands(program: &Value) -> (String, Option<String>) {
@@ -163,11 +166,11 @@ struct Home {
     teller: Option<Teller>,
 }
 
-fn endpoint(backends: BackendsEndpoint) -> LocusEndpoint {
+fn endpoint(root: Root, backends: String) -> LocusEndpoint {
     LocusEndpoint {
         dial: Arc::new(Runtime::nowhere()),
         service: SERVICE.to_owned(),
-        root: root(),
+        root,
         builds: None,
         backends: Some(backends),
     }
@@ -176,8 +179,12 @@ fn endpoint(backends: BackendsEndpoint) -> LocusEndpoint {
 impl Home {
     /// One whose Gate lets everybody in and asks nobody to sign.
     async fn open() -> Self {
-        let backends = FakeBackends::serve().await;
-        let at = backends.endpoint();
+        Self::on(FakeBackends::serve().await)
+    }
+
+    /// The same of the home whose part of the service `backends` is.
+    fn on(backends: FakeBackends) -> Self {
+        let at = backends.address();
         Self::of((backends, at), None, |parts| {
             (AllowGate::default().sanctum(parts), None)
         })
@@ -187,7 +194,7 @@ impl Home {
     /// person's browser.
     async fn live() -> Self {
         let backends = FakeBackends::serve().await;
-        let at = backends.endpoint();
+        let at = backends.address();
         let teller = Some(Teller::serve());
         let home = Self::of((backends, at), teller, |parts| {
             (LiveGate.sanctum(parts), None)
@@ -195,9 +202,19 @@ impl Home {
         home.signed_in().await
     }
 
+    /// The same of the home whose part of the service `backends` is, which
+    /// shows its programs nothing.
+    async fn live_on(backends: FakeBackends) -> Self {
+        let at = backends.address();
+        let home = Self::of((backends, at), None, |parts| {
+            (LiveGate.sanctum(parts), None)
+        });
+        home.signed_in().await
+    }
+
     /// The home in `folder`, made there if there is none, whose service is at
     /// `at`. It decides as a home does.
-    async fn within(folder: &Path, backends: FakeBackends, at: BackendsEndpoint) -> Self {
+    async fn within(folder: &Path, backends: FakeBackends, at: String) -> Self {
         let home = Self::of((backends, at), None, |parts| {
             let opening = opening_in(folder, None, &parts.domains(), &parts.clock).unwrap();
             let base = Foundation::new(opening.store, opening.cap);
@@ -219,7 +236,7 @@ impl Home {
     }
 
     fn of(
-        (backends, at): (FakeBackends, BackendsEndpoint),
+        (backends, at): (FakeBackends, String),
         teller: Option<Teller>,
         gate: impl FnOnce(Parts) -> (Sanctum, Option<LeaseKeeper>),
     ) -> Self {
@@ -231,6 +248,7 @@ impl Home {
         };
         let clock = arca::testkit::clock();
         let parts = Parts {
+            home: backends.home(),
             clock: clock.clone(),
             tasks: Arc::new(Started(tasks.clone(), Arc::clone(&speaking))),
             catalog: opus::ops::declare(sanctum::ops::declare(Catalog::default())),
@@ -246,7 +264,9 @@ impl Home {
         let builds = Arc::new(FakeBuilds::default());
         let compendium = Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), Vec::new());
         let compendium = Arc::new(compendium);
-        let locus = Arc::new(LocusClient::new(Some(endpoint(at))));
+        let endpoint = endpoint(backends.root(), at);
+        let locus = LocusClient::new(backends.home(), Some(endpoint));
+        let locus = Arc::new(locus);
         let opus = Opus::new(
             sanctum.clone(),
             compendium.clone(),

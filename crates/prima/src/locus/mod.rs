@@ -18,7 +18,9 @@ pub mod worker;
 #[cfg(test)]
 mod tests {
     use super::host_api::{CALL, FRAME_LABEL, Half};
-    use super::worker::{ASSIGN, ATTEMPT_CALL, ATTEMPT_KEYS, ATTEMPT_SEAL, DISPATCH_SEAL, LABEL};
+    use super::worker::{
+        ASSIGN, ATTEMPT_CALL, ATTEMPT_KEYS, ATTEMPT_SEAL, BACKENDS, BUILDS, DISPATCH_SEAL, LABEL,
+    };
     use crate::mac::{Envelope, Field, derive};
     use crate::secret::Secret;
 
@@ -38,7 +40,15 @@ mod tests {
     /// each is still its own key.
     #[test]
     fn every_key_has_a_label_of_its_own() {
-        let labels = [LABEL, ASSIGN, DISPATCH_SEAL, ATTEMPT_CALL, ATTEMPT_SEAL];
+        let labels = [
+            LABEL,
+            BUILDS,
+            BACKENDS,
+            ASSIGN,
+            DISPATCH_SEAL,
+            ATTEMPT_CALL,
+            ATTEMPT_SEAL,
+        ];
         let parent = Secret::new([7; 32]);
         let key = |label| derive(&parent, label, &[Field::Text("same")]).ok().unwrap();
         for (at, one) in labels.into_iter().enumerate() {

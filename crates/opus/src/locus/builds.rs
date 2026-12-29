@@ -18,10 +18,9 @@ use compendium::{BuildOrder, BuildRefusal, Output, Toolchain};
 use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::json::{self, Integer, Members, Value, object};
-use prima::locus::envelope::{self, AUTH_HEADER};
-use prima::locus::instance;
+use prima::locus::envelope::AUTH_HEADER;
 use prima::locus::pool::Held;
-use prima::mac::{self, Envelope, Field, FieldType, InvalidField, Key};
+use prima::mac::{Envelope, Field, FieldType, InvalidField, Key};
 use prima::{HomeId, b64};
 
 use super::http::{self, Broken, NoLine};
@@ -29,14 +28,17 @@ use super::{LocusClient, now_ms, random};
 
 /// The version every body and every line carries.
 pub(crate) const VERSION: u64 = 4;
-/// What the key of the builds role is derived over, and what its requests
-/// are signed as.
+/// What its requests are signed as.
 const LABEL: &str = "cyfr-locus/v1/builds";
-/// A request's header.
+/// A request's header, which names the home it is of.
 pub(crate) const REQUEST: Envelope = Envelope {
     label: LABEL,
     kind: "request",
-    fields: &[("ts", FieldType::Integer), ("nonce", FieldType::Text)],
+    fields: &[
+        ("home", FieldType::Text),
+        ("ts", FieldType::Integer),
+        ("nonce", FieldType::Text),
+    ],
 };
 pub(crate) const BUILD: &str = "/locus/v1/builds/build";
 pub(crate) const HEALTH: &str = "/locus/v1/builds/health";
@@ -77,18 +79,34 @@ const GRACE: Duration = Duration::from_secs(10);
 /// How long the role has to say what it builds with.
 const SAYS: Duration = Duration::from_secs(5);
 
-/// Where a home's builds role answers, and the key it knows the home by.
-pub struct BuildsEndpoint {
-    /// Its base URL.
-    pub url: String,
-    /// The two hold it alike, and it signs nothing itself: what a request is
-    /// signed with is derived from it.
-    pub key: Key,
+/// The builds role of a home's Locus.
+pub(super) struct Builds {
+    /// Where it listens: a host and a port.
+    pub(super) address: String,
+    /// What it holds of the home, which signs each request to it.
+    pub(super) key: Key,
 }
 
-/// The key a request to the role is signed with.
-pub(crate) fn request_key(key: &Key) -> Result<Key, InvalidField> {
-    mac::derive(key, LABEL, &[])
+impl Builds {
+    pub(super) const fn new(address: String, key: Key) -> Self {
+        Self { address, key }
+    }
+
+    /// The header of a request of `home`'s that `body` is.
+    fn signs(
+        &self,
+        home: HomeId,
+        ts: u64,
+        nonce: &str,
+        body: &[u8],
+    ) -> Result<String, InvalidField> {
+        let values = [
+            Field::Text(home.as_str()),
+            Field::Integer(ts),
+            Field::Text(nonce),
+        ];
+        REQUEST.sign(&self.key, &values, body)
+    }
 }
 
 /// What an entry is to the role, and the language it builds one from. None
@@ -478,7 +496,14 @@ fn ended(refusal: &BuildRefusal, reason: &Value) -> Result<Option<String>, Unrea
         BuildRefusal::Malformed | BuildRefusal::Unavailable => said(Some(reason), MAX_SAID_BYTES),
         BuildRefusal::Unauthorized => matches!(
             reason.as_text(),
-            Some("unknown_version" | "malformed" | "outside_window" | "bad_mac" | "replayed")
+            Some(
+                "unknown_version"
+                    | "malformed"
+                    | "outside_window"
+                    | "unknown_home"
+                    | "bad_mac"
+                    | "replayed"
+            )
         ),
         BuildRefusal::Capacity => alone("max").and_then(positive).is_some(),
         BuildRefusal::Timeout => alone("budget_ms").and_then(whole).is_some(),
@@ -577,6 +602,12 @@ impl Answer {
                 let log = std::mem::take(&mut self.log);
                 Ok(Some(Err(BuildRefusal::Failed { log })))
             }
+            // Whether the role takes the home's word is between the home and
+            // its Locus, and may be otherwise the next time. Whoever ordered
+            // the build is told that nothing builds just now.
+            Line::Refused(BuildRefusal::Unauthorized, _) => {
+                Ok(Some(Err(BuildRefusal::Unavailable)))
+            }
             Line::Refused(refusal, _) => Ok(Some(Err(refusal))),
             Line::Result(..) | Line::Health(_) => Err(Unread::Unasked),
         }
@@ -674,34 +705,24 @@ impl LocusClient {
     /// says what came of it, whatever the answer's status.
     async fn posts(&self, route: &str, body: &str, signed: bool) -> Result<Lines, BuildRefusal> {
         const UNAVAILABLE: BuildRefusal = BuildRefusal::Unavailable;
-        let endpoint = self.endpoint().ok().and_then(|it| it.builds.as_ref());
-        let endpoint = endpoint.ok_or(UNAVAILABLE)?;
-        // Its listener is reached in the clear, on the island's own network.
-        let base = envelope::base_url(&endpoint.url).ok_or(UNAVAILABLE)?;
-        let authority = base.strip_prefix("http://").ok_or(UNAVAILABLE)?;
+        let role = self.builds.as_ref().ok_or(UNAVAILABLE)?;
         let mut headers = vec![("content-type", "application/json".to_owned())];
         if signed {
             let nonce = b64::encode_url(&random::<18>().map_err(|_| UNAVAILABLE)?);
-            let values = [Field::Integer(now_ms()), Field::Text(&nonce)];
-            let key = request_key(&endpoint.key);
-            let header = key.and_then(|key| REQUEST.sign(&key, &values, body.as_bytes()));
+            let header = role.signs(self.home, now_ms(), &nonce, body.as_bytes());
             headers.push((AUTH_HEADER, header.map_err(|_| UNAVAILABLE)?));
         }
         let headers: Vec<_> = headers
             .iter()
             .map(|(name, it)| (*name, it.as_str()))
             .collect();
-        Ok(http::open(authority, route, &headers, body.as_bytes()).await?)
+        Ok(http::open(&role.address, route, &headers, body.as_bytes()).await?)
     }
 
-    /// Has the role run a build of `home`, and answers what it made or why
-    /// it made nothing. Whoever lets go of it lets go of the build: the role
-    /// ends one whose connection closed.
-    pub(crate) async fn build(
-        &self,
-        home: HomeId,
-        ordered: &BuildOrder,
-    ) -> Result<Made, BuildRefusal> {
+    /// Has the role run a build of the home's, and answers what it made or
+    /// why it made nothing. Whoever lets go of it lets go of the build: the
+    /// role ends one whose connection closed.
+    pub(crate) async fn build(&self, ordered: &BuildOrder) -> Result<Made, BuildRefusal> {
         // The role is asked for a kind of entry, which it builds one way, and
         // for none that nothing builds.
         if target(ordered.kind).is_none_or(|(_, language)| ordered.toolchain != language) {
@@ -709,8 +730,8 @@ impl LocusClient {
         }
         let built = async {
             let deadline = now_ms().saturating_add(BUDGET.as_millis() as u64);
-            let athanor = instance::encode(home, &ordered.athanor.to_string());
-            let athanor = athanor.map_err(|_| BuildRefusal::Malformed)?;
+            // The header says which home's it is.
+            let athanor = ordered.athanor.to_string();
             let body = order(&athanor, ordered, deadline).ok_or(BuildRefusal::Malformed)?;
             let mut lines = self.posts(BUILD, &body, true).await?;
             let mut answer = Answer::new(ordered.kind);
@@ -731,7 +752,7 @@ impl LocusClient {
     /// What the role builds with just now. A home that was given no such role
     /// builds with nothing, which is no failure of anything.
     pub(crate) async fn builds_with(&self) -> Result<Vec<Toolchain>, BuildRefusal> {
-        if self.endpoint().map_or(true, |it| it.builds.is_none()) {
+        if self.builds.is_none() {
             return Ok(Vec::new());
         }
         let said = async {
@@ -750,6 +771,8 @@ impl LocusClient {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use prima::locus::worker::Root;
+    use prima::mac;
     use prima::testkit::{Vectors, case_bytes, integer, vectors};
     use prima::{AthanorId, RunId, Secret};
     use serde_json::Value as Json;
@@ -914,11 +937,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_request_is_signed_under_the_roles_own_key() {
-        let derived = request_key(&key("key_hex")).unwrap();
+    fn a_home_signs_a_request_as_itself_under_the_roles_own_key() {
+        let made = |section: &str| Root::new(key(section)).builds_key();
+        let derived = made("key_hex");
         assert!(derived.eq_ct(&key("request_key_hex")));
-        // Another role's key signs nothing for this one.
-        let others = request_key(&key("backends_key_hex")).unwrap();
+        // Another secret's key signs nothing for this one.
+        let others = made("backends_key_hex");
         assert!(!others.eq_ct(&derived) && !others.eq_ct(&key("backends_request_key_hex")));
         let texts = &wire().section("key_text");
         for (which, reads) in [("valid", true), ("invalid", false)] {
@@ -931,11 +955,14 @@ pub(crate) mod tests {
         let request = wire().section("request");
         let body = request["body"].as_str().unwrap();
         let nonce = request["nonce"].as_str().unwrap();
-        let values = [Field::Integer(integer(&request["ts"])), Field::Text(nonce)];
+        let (home, ts) = ("abcdefghijklmnop", integer(&request["ts"]));
+        let values = [Field::Text(home), Field::Integer(ts), Field::Text(nonce)];
         let hash = Digest::of(body.as_bytes()).hex();
         let canonical = REQUEST.canonical(&values, &hash).unwrap();
         assert_eq!(canonical, request["canonical"]);
-        let header = REQUEST.sign(&derived, &values, body.as_bytes()).unwrap();
+        let role = Builds::new("locus:4100".to_owned(), derived);
+        let home = HomeId::parse(home).unwrap();
+        let header = role.signs(home, ts, nonce, body.as_bytes()).unwrap();
         assert_eq!(header, request["header"]);
         assert!(header.ends_with(request["mac"].as_str().unwrap()));
     }
@@ -1147,6 +1174,24 @@ pub(crate) mod tests {
                 assert_eq!(Json::from_iter(files), case["outputs"], "{name}");
             }
         }
+    }
+
+    /// Whatever it is that the role does not take the home's word for, whoever
+    /// ordered the build is told that nothing builds now: it is no fault of the
+    /// order's, and may be otherwise the next time.
+    #[test]
+    fn a_home_the_role_does_not_know_is_told_of_no_fault_of_its_own() {
+        let refusals = wire().section("lines")["refusals"].as_array().unwrap();
+        let unauthorized = |it: &&Json| it["class"] == "unauthorized";
+        let mut reasons = Vec::new();
+        for refused in refusals.iter().filter(unauthorized) {
+            let told = answers(refused["body"].as_str().unwrap());
+            assert_eq!(told, Err(BuildRefusal::Unavailable), "{refused}");
+            reasons.push(refused["reason"].as_str().unwrap());
+        }
+        assert_eq!(reasons, ["bad_mac", "replayed", "unknown_home"]);
+        let other = r#"{"class":"unauthorized","reason":"no_home","type":"refusal","version":4}"#;
+        assert_eq!(line(other.as_bytes()).map(drop), Err(Unread::InvalidField));
     }
 
     #[test]

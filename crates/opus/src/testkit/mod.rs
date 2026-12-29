@@ -186,7 +186,7 @@ impl Scripted {
 
     /// An Opus whose runs go so.
     pub fn opus(&self, sanctum: Arc<Sanctum>, compendium: Arc<Compendium>) -> Opus {
-        let locus = Arc::new(LocusClient::new(None));
+        let locus = Arc::new(LocusClient::new(sanctum.store().home(), None));
         let built = Opus::new(
             sanctum,
             compendium,
@@ -283,7 +283,7 @@ impl Hosts {
     ) -> Opus {
         let endpoint = endpoint.into();
         let is_on_one = endpoint.is_some();
-        let locus = Arc::new(LocusClient::new(endpoint));
+        let locus = Arc::new(LocusClient::new(sanctum.store().home(), endpoint));
         let built = Opus::new(
             sanctum,
             compendium,

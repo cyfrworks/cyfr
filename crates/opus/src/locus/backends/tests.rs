@@ -5,8 +5,9 @@
 //! and what it reads. What the service decides is held to it beside its
 //! stand-in (`testkit::locus::backends`).
 
+use prima::Secret;
 use prima::locus::envelope::AUTH_HEADER;
-use prima::mac::{Envelope, WINDOW_MS};
+use prima::mac::{Envelope, WINDOW_MS, key_from_hex};
 use prima::testkit::{self, hex, integer, text, vectors};
 use serde_json::Value as Json;
 
@@ -100,9 +101,12 @@ fn every_section_has_its_reader() {
     vectors("locus_backends").assert_sections(&read, &elsewhere);
 }
 
+fn read_key(hex: &Json) -> Option<BackendsKey> {
+    key_from_hex(&Secret::new(text(hex).to_owned())).map(BackendsKey::new)
+}
+
 fn key() -> BackendsKey {
-    let hex = vectors("locus_backends").section("key_hex");
-    BackendsKey::from_hex(&Secret::new(text(hex).to_owned())).unwrap()
+    read_key(vectors("locus_backends").section("key_hex")).unwrap()
 }
 
 #[test]
@@ -220,13 +224,12 @@ fn every_key_is_derived_from_the_service_s_own() {
     );
 
     let written = vectors.section("key_text");
-    let read = |it: &Json| BackendsKey::from_hex(&Secret::new(text(it).to_owned()));
     for valid in testkit::cases(&written["valid"]) {
-        let read = read(valid).unwrap().control().unwrap();
+        let read = read_key(valid).unwrap().control().unwrap();
         is(read, "control_key_hex");
     }
     for invalid in testkit::cases(&written["invalid"]) {
-        assert!(read(invalid).is_none(), "{invalid}");
+        assert!(read_key(invalid).is_none(), "{invalid}");
     }
 }
 
@@ -241,8 +244,13 @@ fn owner(fields: &Json) -> OwnerVersion {
     }
 }
 
+fn home(fields: &Json) -> HomeId {
+    HomeId::parse(text(&fields["home"])).unwrap()
+}
+
 fn invoke(fields: &Json) -> InvokeHeader {
     InvokeHeader {
+        home: home(fields),
         of: owner(fields),
         boot: text(&fields["boot"]).to_owned(),
         ts: integer(&fields["ts"]),
@@ -276,6 +284,7 @@ fn every_control_message_is_signed_read_and_written_as_the_vectors_say() {
         let case = vectors.section(operation.name());
         let fields = &case["fields"];
         let header = ControlHeader {
+            home: home(fields),
             generation: integer(&fields["generation"]),
             seq: integer(&fields["seq"]),
             opening: text(&fields["cyfr_boot"]).to_owned(),
