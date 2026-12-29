@@ -371,9 +371,16 @@ impl Teller {
         account: &Binding,
         kept: Option<&str>,
     ) -> Result<Granted, NotGranted> {
-        let (client, sent) = (asked.client, asked.sent);
+        let Asked {
+            generation,
+            client,
+            secrets: [own, given],
+            address,
+            until,
+            sent,
+        } = asked;
         let mut fields = fields.to_vec();
-        let secret = asked.secrets[0].field(CLIENT_SECRET);
+        let secret = own.field(CLIENT_SECRET);
         fields.extend(secret.map(|text| (CLIENT_SECRET, text)));
         let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
         let head = RequestHead {
@@ -385,7 +392,7 @@ impl Teller {
             ],
         };
         let carries = Carries::Nothing;
-        let ready = request::ready(&client.binding, &self.policy, carries, &head, asked.address)?;
+        let ready = request::ready(&client.binding, &self.policy, carries, &head, address)?;
         let began = keyring::now();
         let tls = self.policy.tls();
         let fetched = http::fetch(
@@ -394,9 +401,9 @@ impl Teller {
             &tls,
             MAX_ANSWER_BYTES,
             &self.leave,
-            || self.goes_out(client.binding.home, asked.generation, sent),
+            || self.goes_out(client.binding.home, generation, sent),
         );
-        let fetched = timeout_at(asked.until, fetched).await;
+        let fetched = timeout_at(until, fetched).await;
         let fetched = fetched.unwrap_or(Err(TellerRefusal::Timeout.into()));
         let (status, body) = fetched.map_err(|why| NotGranted {
             why,
@@ -431,7 +438,6 @@ impl Teller {
             None => None,
         };
         let ends = |seconds: u64| began.saturating_add(seconds).saturating_mul(1000);
-        let [own, given] = asked.secrets;
         let mask = document::forms([own, given, &read]);
         Ok(Granted {
             envelope,

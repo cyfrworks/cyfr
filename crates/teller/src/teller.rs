@@ -546,7 +546,7 @@ mod tests {
             let keyring: serde_json::Value = serde_json::from_slice(keyring).unwrap();
             keyring["since"].as_u64().unwrap()
         };
-        let began = since(&teller.custody(home()).unwrap().files[keyring::FILE]);
+        let began = since(&teller.custody(home()).unwrap().keyring);
         let is_over = AtomicBool::new(false);
         let seen = std::thread::scope(|scope| {
             let reads = || {
@@ -554,11 +554,7 @@ mod tests {
                 while !is_over.load(Ordering::SeqCst) {
                     let custody = teller.custody(home()).unwrap();
                     let step = custody.generation.get() - 1;
-                    assert_eq!(
-                        since(&custody.files[keyring::FILE]),
-                        began + step * STEP,
-                        "{step}"
-                    );
+                    assert_eq!(since(&custody.keyring), began + step * STEP, "{step}");
                     seen.insert((step, custody.revision()));
                 }
                 seen

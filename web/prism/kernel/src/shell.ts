@@ -53,7 +53,16 @@ const REFUSED = "This link was not accepted.";
 declare const CYFR_RELEASE: string;
 const VERSION = /^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}(-(0|[1-9]\d*|\d*[a-z-][\da-z-]*)(\.(0|[1-9]\d*|\d*[a-z-][\da-z-]*))*)?$/i;
 /** `version` as text that orders as SemVer does: each number after its length, any word after every number, and a release after all that leads up to it. Nothing where it is no version, or longer than one ever is. */
-const ordered = (version: unknown) => typeof version === "string" && version.length < 256 && VERSION.test(version) && version.replace(/^[^-]+$/, "$&-~").replace("-", ".").split(".").map((part) => (/\D/.test(part) ? "~" : `${part.length}`.padStart(3)) + part).join(" ");
+const ordered = (version: unknown) =>
+  typeof version === "string" &&
+  version.length < 256 &&
+  VERSION.test(version) &&
+  version
+    .replace(/^[^-]+$/, "$&-~")
+    .replace("-", ".")
+    .split(".")
+    .map((part) => (/\D/.test(part) ? "~" : `${part.length}`.padStart(3)) + part)
+    .join(" ");
 /** Which is the older of this page and a home of another catalog, which has `release`, and what helps. Neither, where that cannot be told. */
 function older(release: unknown): string {
   const [home, page] = [ordered(release), ordered(CYFR_RELEASE)];
@@ -103,7 +112,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         confirmations.clear();
         layer.clear();
         // The home serves the matching page. Reload once for this kernel's digest.
-        if (reason === "mismatch" && browser.store.getItem(reason) !== CATALOG_DIGEST) return browser.store.setItem(reason, CATALOG_DIGEST), browser.leave("/");
+        if (reason === "mismatch" && browser.store.getItem(reason) !== CATALOG_DIGEST) {
+          browser.store.setItem(reason, CATALOG_DIGEST);
+          return browser.leave("/");
+        }
         stand(reason === "mismatch" ? older(release) : notice || undefined);
         notice = "";
         signIn.focus();

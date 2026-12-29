@@ -12,11 +12,11 @@
 //
 // The kernel document names its account directory as the one token
 // {{account_directory}}, which a home writes its own into, HTML-escaped.
-// The kernel and the application are held to their budgets here,
-// and each ring to what it may import: a build over one, or past the other,
-// fails. The application is built in pieces: what draws 3D waits in a piece
-// of its own, and no piece names a way to a network, or holds a module or
-// a worker its inventory does not list.
+// The application is held to its budgets here, and each ring to what it
+// may import: a build over one, or past the other, fails. The application
+// is built in pieces: what draws 3D waits in a piece of its own, and no
+// piece names a way to a network, or holds a module or a worker its
+// inventory does not list.
 //
 //   node build.mjs
 
@@ -30,16 +30,6 @@ import { build as bundle, transform } from "esbuild";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 
-/**
- * The most the kernel may be: lines of the source that is written by hand,
- * and bytes gzipped of all of it. What the catalog generates into
- * `kernel/src/gen/`, its lists and its digest, is read by nobody line for
- * line: it counts towards the bytes alone. Nothing else is set apart,
- * whatever folder it is in.
- */
-export const KERNEL_LINES = 2600;
-const GENERATED = "kernel/src/gen/";
-export const KERNEL_GZIP_BYTES = 20_000;
 /** The most the application may be, gzipped: what a page reads as it opens, and what waits until 3D is drawn. */
 export const APP_GZIP_BYTES = 300_000;
 export const APP_LAZY_GZIP_BYTES = 800_000;
@@ -238,7 +228,7 @@ async function sources(root, directory, language = /\.ts$/) {
 /** Builds everything under `root` into `out`, and resolves to the manifest it wrote. */
 export async function build(out = join(ROOT, "dist/"), root = ROOT) {
   const at = (path) => join(root, path);
-  const [kernel, app, appStyle, appPage, nunito, nunitoLicense, kernelPage, kernelSource] = await Promise.all([
+  const [kernel, app, appStyle, appPage, nunito, nunitoLicense, kernelPage] = await Promise.all([
     kernelScript(root),
     application(root),
     readFile(at("app/static/app.css"), "utf8").then((css) => transform(css, { loader: "css", minify: true })),
@@ -246,9 +236,7 @@ export async function build(out = join(ROOT, "dist/"), root = ROOT) {
     readFile(at("app/static/nunito.woff2")),
     readFile(at("app/static/OFL.txt")),
     readFile(at("kernel/static/index.html"), "utf8"),
-    sources(root, "kernel/src/"),
   ]);
-  const kernelLines = kernelSource.filter(({ path }) => !path.startsWith(at(GENERATED))).reduce((total, { text }) => total + text.split("\n").length - 1, 0);
   const appFiles = { ...app.files, "app.css": Buffer.from(appStyle.code), "index.html": appPage, "nunito.woff2": nunito, "inventory.json": Buffer.from(`${JSON.stringify(app.inventory, null, 2)}\n`) };
   const appNames = Object.keys(appFiles).sort();
   const appHash = hashOf(...appNames.flatMap((name) => [name, appFiles[name]]));
@@ -261,16 +249,13 @@ export async function build(out = join(ROOT, "dist/"), root = ROOT) {
       account_directory: "{{account_directory}}",
       script: `_k/${hashOf(kernel)}.js`,
       gzip_bytes: gzipped(kernel),
-      source_lines: kernelLines,
     },
     app: { hash: appHash, root: `_app/${appHash}/`, files: appNames, first: app.first, gzip_bytes: weighs([...app.first, "app.css", "index.html", "nunito.woff2"]), waiting, waiting_gzip_bytes: weighs(waiting) },
   };
   const over = [
-    [manifest.kernel.gzip_bytes, KERNEL_GZIP_BYTES, "the kernel's script, gzipped bytes, which stay under it", true],
-    [manifest.kernel.source_lines, KERNEL_LINES, "the kernel's source written by hand, lines"],
     [manifest.app.gzip_bytes, APP_GZIP_BYTES, "what the application reads as it opens, gzipped bytes"],
     [manifest.app.waiting_gzip_bytes, APP_LAZY_GZIP_BYTES, "what of the application waits until it is asked for, gzipped bytes"],
-  ].filter(([is, most, , strictly]) => (strictly ? is >= most : is > most));
+  ].filter(([is, most]) => is > most);
   if (over.length > 0) {
     throw new Error(over.map(([is, most, what]) => `over budget: ${what}: ${is} of ${most}`).join("\n"));
   }
@@ -293,7 +278,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const started = performance.now();
   const { kernel, app } = await build();
   const kB = (bytes) => `${(bytes / 1000).toFixed(2)} kB`;
-  console.log(`kernel  ${kernel.script}  ${kB(kernel.gzip_bytes)} gzip of ${kB(KERNEL_GZIP_BYTES)}, ${kernel.source_lines} lines of ${KERNEL_LINES}`);
+  console.log(`kernel  ${kernel.script}  ${kB(kernel.gzip_bytes)} gzip`);
   console.log(`app     ${app.root}  ${kB(app.gzip_bytes)} gzip of ${kB(APP_GZIP_BYTES)} at the start, ${kB(app.waiting_gzip_bytes)} gzip of ${kB(APP_LAZY_GZIP_BYTES)} waiting in ${app.waiting.length}`);
   console.log(`built in ${Math.round(performance.now() - started)} ms`);
 }

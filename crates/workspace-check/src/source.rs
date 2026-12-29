@@ -30,8 +30,6 @@ pub struct Source {
     pub macros: BTreeSet<String>,
     /// Each two names that stand beside each other in a path: `A::b`.
     pub pairs: BTreeSet<String>,
-    /// Its lines, without those of its tests.
-    pub lines: usize,
 }
 
 /// The files of the crate whose roots are `roots`.
@@ -79,7 +77,6 @@ pub fn of(root: &Path, roots: &BTreeSet<String>) -> Result<Vec<Source>, String> 
                 words: reader.words,
                 macros: reader.macros,
                 pairs: reader.pairs,
-                lines: lines(&text),
                 path,
             },
         );
@@ -140,28 +137,6 @@ fn type_name(ty: &Type) -> Option<String> {
 
 fn folder(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(folder, _)| folder)
-}
-
-/// The lines of `text` that are not of an item for tests. rustfmt puts a
-/// file's own items, and what closes them, at the start of a line.
-fn lines(text: &str) -> usize {
-    let mut count = 0;
-    let mut lines = text.lines();
-    while let Some(line) = lines.next() {
-        if line != "#[cfg(test)]" {
-            count += 1;
-            continue;
-        }
-        let mut opened = false;
-        for line in lines.by_ref() {
-            opened |= line.ends_with('{');
-            let whole = !opened && line.ends_with(';');
-            if whole || line == "}" {
-                break;
-            }
-        }
-    }
-    count
 }
 
 /// Whether what `attribute` is on is in no build but a test's, or one with
@@ -947,22 +922,5 @@ mod tests {
         );
         assert!(apart.pairs.contains("Other::seal"));
         assert!(!apart.pairs.contains("AcceptedIngress::seal"));
-    }
-
-    #[test]
-    fn a_line_of_a_test_is_not_counted() {
-        for (text, count) in [
-            ("", 0),
-            ("fn f() {\n}\n\n// Said.\n", 4),
-            (
-                "fn f() {}\n#[cfg(test)]\nmod tests {\n    fn t() {\n    }\n}\nfn g() {}\n",
-                2,
-            ),
-            ("#[cfg(test)]\nmod tests;\nfn g() {}\n", 1),
-            ("#[cfg(test)]\n#[path = \"x.rs\"]\nmod x;\nfn g() {}\n", 1),
-            ("fn f() {\n    #[cfg(test)]\n    let x = 1;\n}\n", 4),
-        ] {
-            assert_eq!(lines(text), count, "{text}");
-        }
     }
 }

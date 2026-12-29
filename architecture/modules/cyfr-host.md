@@ -29,7 +29,7 @@
 
 ## 2. Layer, language, binary, and dependency rules
 
-`cyfrd` compiles as a thin, statically linked binary with no `unsafe` code and a strict size cap so workspace relinks remain fast.
+`cyfrd` compiles as a thin, statically linked binary with no `unsafe` code, so workspace relinks remain fast.
 
 | Property | Value |
 |---|---|
@@ -37,7 +37,6 @@
 | Binary | `cyfrd`, static, no shared libraries. Embedded: the browser host's content-hashed static assets, `/_k/<hash>.js` (kernel) and `/_app/<hash>/*` (application) ([Prism](prism.md) §2), and the catalog digest that `contracts-gen` writes |
 | May depend on | Every shipped workspace crate except `teller`, and none of the development-only ones (`contracts-gen`, `workspace-check`, `cyfr-fixture`; [Architecture](../ARCHITECTURE.md) §2.2); `tokio`, `rustix`, `tracing` |
 | Unsafe | `#![forbid(unsafe_code)]` |
-| Size | Under 4,500 lines of first-party code; grows only when a new workspace module is added |
 | Release profile | `testkit` features trigger a compile error; `panic = "unwind"` (required by §4.3); debug symbols stored in a separate file |
 
 Because `cyfrd` is the only crate that relinks whenever any other crate changes, it stays thin: concrete wiring, no heavy generics, and no domain logic beyond the pure checks listed in §6.

@@ -5,6 +5,8 @@
 //! says of itself in the clear is what it is sealed for: whoever carries it
 //! reads whose it is and of which opening, and changes neither.
 
+use std::collections::BTreeMap;
+
 use prima::teller::IntakeKey;
 use prima::{Generation, HomeId, Secret, b64, jcs, json};
 use serde::{Deserialize, Serialize};
@@ -40,8 +42,8 @@ pub(crate) struct Bundle {
 /// What is sealed: each file's text as it is, under the file's name, spelt as
 /// a credential is.
 fn plaintext(custody: &Custody) -> Result<Secret<Vec<u8>>, Why> {
-    let files = custody.files.iter();
-    let files = files.map(|(name, text)| Ok((name.as_str(), std::str::from_utf8(text)?)));
+    let files = custody.files();
+    let files = files.map(|(name, text)| Ok((name, std::str::from_utf8(text)?)));
     let files = files.collect::<Result<Vec<_>, std::str::Utf8Error>>();
     let plaintext = document::written(&files.map_err(|_| Why::UNREADABLE)?);
     let fits = plaintext.expose_secret().len() <= MAX_PLAINTEXT_BYTES;
@@ -116,7 +118,9 @@ impl Bundle {
         // The same bytes, moved: no copy of them is made.
         let bytes = |mut text: Zeroizing<String>| std::mem::take(&mut *text).into_bytes();
         let files = files.map(|(name, text)| (name, Zeroizing::new(bytes(text))));
-        let custody = Custody::of(self.home, files.collect()).ok()?;
+        let mut files: BTreeMap<String, custody::Text> = files.collect();
+        let [floor, keyring, policy] = custody::NAMES.map(|name| files.remove(name));
+        let custody = Custody::of(self.home, floor, keyring, policy).ok()?;
         (custody.generation == self.generation).then_some(custody)
     }
 }
