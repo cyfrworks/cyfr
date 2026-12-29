@@ -8,11 +8,12 @@ uids, and driven only by requests signed as CYFR signs them (harness.py):
 
 - The health probe answers version 3 alone; a control or session body at
   version 2 is refused `version`.
-- A forged MAC and a timestamp outside the window are refused on both
-  routes (`unauthorized`), answered before a large body is sent; a session
-  message signed over another body, or under another owner's key, is
-  refused the same; a session body naming another epoch than its
-  signature is `bad_request`.
+- A forged MAC and a timestamp outside the window are refused on both routes
+  (`unauthorized`), answered before a large body is sent; a session message
+  signed over another body, or under another owner's key, is refused the
+  same, and so is all that is signed with another home's key, or in the name
+  of a home that has no file here; a session body naming another epoch than
+  its signature is `bad_request`.
 - A control message at or below the high-water mark is `stale_control`.
 - A session message at a stale epoch is `stale_epoch`, at a future one
   `epoch_ahead`, for an owner the service does not run `unknown_owner`,
@@ -84,9 +85,17 @@ def main():
         status, answer, _, _ = c.session(MAIN, OPEN, key=secrets.token_bytes(32))
         expect((status, answer) == refusal("unauthorized"), "a forged session MAC is refused", answer)
         other = owner_of("other", e=2)
-        status, answer, _, _ = c.session(MAIN, OPEN, key=owner_key(stack.key, other["athanor"], other["server"], 1, 2))
+        status, answer, _, _ = c.session(MAIN, OPEN, key=owner_key(c.key, other["athanor"], other["server"], 1, 2))
         expect((status, answer) == refusal("unauthorized"), "another owner's key reaches nothing of this owner's",
                answer)
+
+        # A home that says to be this one and has another secret, and one that is none here.
+        for what, home in (("another home's key says nothing as this home", imagesuite.Home(stack.home.id)),
+                           ("a home that has no file here is none", imagesuite.Home())):
+            stranger = stack.controller(home)
+            stranger.boot = c.boot
+            for asked in (stranger.hello()[:2], stranger.renew([MAIN])[:2], stranger.session(MAIN, OPEN)[:2]):
+                expect(asked == refusal("unauthorized"), what, asked)
 
         signed = c.sign_session(MAIN, OPEN)
         signed.body = signed.body.replace(b'"key":"k"', b'"key":"j"')
@@ -100,7 +109,7 @@ def main():
             status, answer, _, _ = c.session(MAIN, OPEN, ts=ts)
             expect(status == 401, f"a session message at {ts - now_ms():+d} ms is refused", answer)
 
-        forged = {"generation": 1, "seq": 10_000, "cyfr_boot": c.cyfr_boot, "boot": c.boot, "ts": now_ms()}
+        forged = {"home": stack.home.id, "generation": 1, "seq": 10_000, "cyfr_boot": c.cyfr_boot, "boot": c.boot, "ts": now_ms()}
         for route, header in [
             ("control", control_header(secrets.token_bytes(32), forged, b"{}")),
             ("session", c.sign_session(MAIN, OPEN, key=secrets.token_bytes(32)).headers[AUTH_HEADER]),
@@ -178,7 +187,7 @@ def main():
         signed_at = int(captured.headers[AUTH_HEADER].split(" ts=")[1].split(" ")[0])
         expect(now_ms() - signed_at < WINDOW_MS, "the resend fell inside the window, so its refusal is the lifetime's")
 
-        restarted = Controller(base, stack.key, cyfr_boot=c.cyfr_boot)
+        restarted = Controller(base, stack.home, cyfr_boot=c.cyfr_boot)
         status, answer, _ = restarted.renew([MAIN], boot=old_boot, seq=c.seq + 1)
         expect((status, answer) == refusal("stale_boot"), "a control message naming the old lifetime is stale_boot",
                answer)

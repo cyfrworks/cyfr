@@ -3,9 +3,10 @@
 """Locus's runtime role under docker compose, for the runtime image tests.
 
 A Stack runs docker-compose.yml's `locus` service behind its guard with a
-home's file alone, layered with compose.runtime.yml, which adds only the
+home's file, layered with compose.runtime.yml, which adds only the
 image under test, a loopback port on the guard, the folder that has the file,
-and the runner settings a test chooses. The home is the scripted control
+and the runner settings a test chooses. The two other roles start beside the
+runtime, and nobody asks them. The home is the scripted control
 plane (control_plane.py), on this machine, which dials that port. A Stack made with `work_bytes` sizes the
 pool's work, which every runner's bound is half of, to exactly that on this
 machine, through the reserve and share docker-compose.yml reads
@@ -16,7 +17,7 @@ none`, the tmpfs mounts, the limits, the restart policy — is the shipped
 service. A Stack made with `writable_cgroups=False` also layers
 compose.no-writable-cgroups.yml, as a deployment without that security option
 runs it. What the container's processes, home root, cgroups and CPU accounting
-show is read as root inside it.
+show is read as root inside it, and of the CPU accounting the runtime's part.
 
 The runtime role's facts and the release's (its compose service, pool, port,
 user and directories) are read from the role table's vector file,
@@ -108,8 +109,10 @@ class Stack(imagesuite.Stack):
         self.release_grace_ms = release_grace_ms
         self.container = None
         self.boot = None
-        # The folder the Locus has with its homes, made as the service first comes up.
-        self.folder = None
+
+    @property
+    def served(self):
+        return [imagesuite.Home(self.plane.home, self.plane.root)]
 
     def env(self):
         return {
@@ -134,12 +137,6 @@ class Stack(imagesuite.Stack):
             *args,
             env=self.env(), check=check,
         )
-
-    def known(self):
-        """The plane's home has its file in the Locus's folder, which is made the first time."""
-        if self.folder is None:
-            self.folder = imagesuite.LocusFolder(self.image, self.project)
-            self.folder.knows(self.plane.home, self.plane.root.hex())
 
     def up(self, wait_pool=True):
         """(Re)creates the service, its pool's work sized as `work_bytes` says, waits for it to take the plane's stream
@@ -371,13 +368,15 @@ class Stack(imagesuite.Stack):
         return listing(self.exec(f"ls -A {HOME_ROOT}"), "the home root's listing").split()
 
     def cpu_usec(self):
-        """The container's CPU time from its cgroup, in microseconds, read from a command that exits 0."""
-        out = read_output(self.exec("awk '/^usage_usec/ {print $2}' /sys/fs/cgroup/cpu.stat"),
-                          "the container's CPU time").strip()
+        """The runtime's CPU time, its service's and its runners', from their cgroups, in microseconds, read from a
+        command that exits 0."""
+        groups = f"{imagesuite.service_leaf(ROLE)}/cpu.stat {imagesuite.work_group(ROLE)}/cpu.stat"
+        out = read_output(self.exec(f"awk '/^usage_usec/ {{total += $2}} END {{printf \"%d\", total}}' {groups}"),
+                          "the runtime's CPU time").strip()
         return int(out)
 
     def cpu_share(self, window_s):
-        """The container's CPU use over `window_s` seconds as a share of one CPU."""
+        """The runtime's CPU use over `window_s` seconds as a share of one CPU."""
         before = self.cpu_usec()
         t0 = time.monotonic()
         time.sleep(window_s)

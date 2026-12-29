@@ -3,10 +3,11 @@
 # Copyright 2026 CYFR Works Inc.
 """Smoke-test a Locus image's builds role as docker-compose.yml's locus service serves it.
 
-Starts the image with the locus service's own settings and the builds key
-alone (docker-compose.yml, layered with tests/builder-image/compose.builds.yml
-for the image and a loopback port), then drives the build wire, signed by
-tests/builder-image/stack.py, through a reagent's life: a Rust build of a
+Starts the image with the locus service's own settings and a home's file
+(docker-compose.yml, layered with tests/builder-image/compose.builds.yml
+for the image, the folder of homes and a loopback port), then drives the build
+wire, signed as that home by tests/builder-image/stack.py, through a reagent's
+life: a Rust build of a
 crate with its own WIT and the image's cyfr:host that streams its progress,
 answers reagent.wasm with the WIT it was built against and resolves its
 Cargo.lock, a dependency added without re-resolving (refused by
@@ -14,8 +15,9 @@ Cargo.lock, a dependency added without re-resolving (refused by
 its diagnostics, and a tincture build from its lockfile through npm and
 Vite; no process of a build uid may be left running and no build home may
 remain. A request at another protocol version is
-refused naming both ends' versions and one signed with another key is
-refused as unauthorized, with nothing started for either. Then,
+refused naming both ends' versions, and one signed with another key and one of
+a home that has no file here are refused as unauthorized, with nothing started
+for any of them. Then,
 with a 15 s build deadline, a build that outlives it, having started a
 daemon that ignores SIGTERM, is refused as timed out with nothing of it
 left.
@@ -38,6 +40,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from stack import (  # noqa: E402
     REAGENT, REAGENT_LIB_RS, VERSION, Stack, brief, diagnostics, expect, output_bytes, output_file, tincture,
 )
+
+# On the path once stack.py is loaded.
+import imagesuite  # noqa: E402
 
 # The lockfile `npm install --package-lock-only` writes for TINCTURE's
 # package.json, one package a line: a tincture builds only from its
@@ -189,9 +194,13 @@ def test_refusals(stack, sources):
            and answer["reason"] == {"builder": VERSION, "client": VERSION + 1},
            "a request at another protocol version is refused naming both ends' versions", answer)
 
-    http_status, _progress, answer = stack.build_lines(sources, "rust", "reagent", key=secrets.token_hex(32))
+    http_status, _progress, answer = stack.build_lines(sources, "rust", "reagent", key=secrets.token_bytes(32))
     expect(http_status == 401 and answer.get("class") == "unauthorized" and answer["reason"] == "bad_mac",
            "a request signed with another key is refused as unauthorized", answer)
+
+    http_status, _progress, answer = stack.build_lines(sources, "rust", "reagent", home=imagesuite.Home())
+    expect(http_status == 401 and answer.get("class") == "unauthorized" and answer["reason"] == "unknown_home",
+           "a request of a home this Locus has no file of is refused as unauthorized", answer)
 
     expect(stack.pool_processes() == [] and stack.homes() == [], "nothing was started for a refused request", stack.pool_processes())
 

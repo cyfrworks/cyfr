@@ -4,20 +4,23 @@
 """The backends service under docker compose, and a control plane that signs as CYFR does.
 
 A Stack runs docker-compose.yml's `locus` service behind its egress guard
-with the backends key alone, layered with compose.backends.yml, which adds
-only the image under test, the probe program (probe-backend.mjs, an MCP
-server), the residue canary, the pool's uid range, the kept homes' root and
-uid range (the keeper's `--kept-homes`), on the guard a loopback port and a
-tools directory first on its PATH, a stand-in for CYFR and IPv6 on the locus
-network. Everything else (the backends key from CYFR_LOCUS_BACKENDS_KEY,
-capabilities, security options, read-only root, `ipc: none`, tmpfs mounts,
+for the homes it is given, one of its own where it is given none, so the
+keeper starts all three roles, and the suites ask the backends role, but for
+the few that say which other. It is layered with compose.backends.yml, which
+adds only the image under test, the folder that has the homes' files, the
+probe program (probe-backend.mjs, an MCP server), the residue canary, the
+pool's uid range, the kept homes' root and uid range (the keeper's
+`--kept-homes`), on the guard a loopback port and a tools directory first on
+its PATH, a stand-in for CYFR and IPv6 on the locus network. Everything else
+(capabilities, security options, read-only root, `ipc: none`, tmpfs mounts,
 the `homes` volume, limits, the network, the guard's rules and the service's
 wait for the guard's health) is the shipped stack. The service listens in
 the guard's namespace, so its port is read on the guard, and a second
 instance of it runs in a namespace of its own (`alone`).
 
-A Controller is the control plane's side of the backends wire,
-reimplemented here from its vector file,
+A Controller is the control plane's side of the backends wire as one home,
+whose id every header names and from whose secret every key comes
+(`imagesuite.Home`), reimplemented here from its vector file,
 contracts/vectors/locus_backends.json: control messages signed under the
 control key with a rising sequence, program environments sealed to the
 owner and the service lifetime `hello` learned, and session messages
@@ -86,7 +89,7 @@ SERVICE = RELEASE["service"]
 GUARD = RELEASE["guard"]
 NETWORK = RELEASE["network"]
 PORT = ROLE["port"]
-RUNTIME_PORT = next(r["port"] for r in _TABLE["roles"] if r["name"] == "runtime")
+RUNTIME_PORT, BUILDS_PORT = (next(r["port"] for r in _TABLE["roles"] if r["name"] == name) for name in ("runtime", "builds"))
 POOL_FIRST, POOL_LAST = ROLE["first_uid"], ROLE["last_uid"]
 ENDPOINT_ADDRESS = RELEASE["endpoint_address"]
 HOME_ADDRESS = RELEASE["home_address"]
@@ -330,21 +333,26 @@ def mac(signing_key, text):
     return b64url(hmac.new(signing_key, text.encode(), hashlib.sha256).digest())
 
 
+# The fields a signature covers, in its order: a control message's, and an invoke's, which every session message and
+# close is signed as.
+CONTROL_FIELDS = ["home", "generation", "seq", "cyfr_boot", "boot", "ts"]
+SESSION_FIELDS = ["home", "athanor", "server", "generation", "epoch", "boot", "ts", "nonce"]
+
+
 def control_header(signing_key, fields, body):
-    """The `x-cyfr-auth` value of a control message: generation, seq, both lifetimes and ts."""
-    values = [fields["generation"], fields["seq"], fields["cyfr_boot"], fields["boot"], fields["ts"]]
-    signature = mac(signing_key, canonical("control", values, body))
-    return (f"v1 kind=control gen={fields['generation']} seq={fields['seq']} cyfr_boot={fields['cyfr_boot']} "
-            f"boot={fields['boot']} ts={fields['ts']} body={hashlib.sha256(body).hexdigest()} mac={signature}")
+    """The `x-cyfr-auth` value of a control message: the home, generation, seq, both lifetimes and ts."""
+    signature = mac(signing_key, canonical("control", [fields[n] for n in CONTROL_FIELDS], body))
+    return (f"v1 kind=control home={fields['home']} gen={fields['generation']} seq={fields['seq']} "
+            f"cyfr_boot={fields['cyfr_boot']} boot={fields['boot']} ts={fields['ts']} "
+            f"body={hashlib.sha256(body).hexdigest()} mac={signature}")
 
 
 def invoke_header(signing_key, fields, body):
-    """The `x-cyfr-auth` value of an invoke: the owner's fields, the lifetime, ts and a nonce."""
-    names = ["athanor", "server", "generation", "epoch", "boot", "ts", "nonce"]
-    signature = mac(signing_key, canonical("invoke", [fields[n] for n in names], body))
-    return (f"v1 kind=invoke athanor={fields['athanor']} server={fields['server']} gen={fields['generation']} "
-            f"epoch={fields['epoch']} boot={fields['boot']} ts={fields['ts']} nonce={fields['nonce']} "
-            f"body={hashlib.sha256(body).hexdigest()} mac={signature}")
+    """The `x-cyfr-auth` value of an invoke: the home, the owner's fields, the lifetime, ts and a nonce."""
+    signature = mac(signing_key, canonical("invoke", [fields[n] for n in SESSION_FIELDS], body))
+    return (f"v1 kind=invoke home={fields['home']} athanor={fields['athanor']} server={fields['server']} "
+            f"gen={fields['generation']} epoch={fields['epoch']} boot={fields['boot']} ts={fields['ts']} "
+            f"nonce={fields['nonce']} body={hashlib.sha256(body).hexdigest()} mac={signature}")
 
 
 def seal(sealing_key, owner, boot, plaintext, iv=None):
@@ -384,9 +392,6 @@ def program_wire(program):
     return wire
 
 
-SESSION_FIELDS = ["athanor", "server", "generation", "epoch", "boot", "ts", "nonce"]
-
-
 def check_vectors():
     """The keys, control and session signatures, bodies and seal here reproduce the vector file's."""
     key = bytes.fromhex(WIRE["key_hex"])
@@ -404,14 +409,13 @@ def check_vectors():
 
     compare("version", VERSION, 10)
     compare("routes", sorted(ROUTES), ["close", "control", "health", "session"])
-    for kind in ["hello", "reconcile", "sync", "renew", "release", "status", "home", "remove_disk"]:
+    for kind in ["hello", "reconcile", "sync", "renew", "release", "status", "home", "homes", "remove_disk"]:
         vector = WIRE[kind]
         body = vector["body"].encode()
         fields = vector["fields"]
-        values = [fields["generation"], fields["seq"], fields["cyfr_boot"], fields["boot"], fields["ts"]]
         compare(f"{kind}.body", wire_json(json.loads(vector["body"])).decode(), vector["body"])
         compare(f"{kind}.answer", wire_json(json.loads(vector["answer"])).decode(), vector["answer"])
-        compare(f"{kind}.canonical", canonical("control", values, body), vector["canonical"])
+        compare(f"{kind}.canonical", canonical("control", [fields[n] for n in CONTROL_FIELDS], body), vector["canonical"])
         compare(f"{kind}.header", control_header(control_key(key), fields, body), vector["header"])
 
     for kind in ["open", "send", "recv", "close", "open_terminal", "input", "output", "resize", "open_packs",
@@ -519,11 +523,14 @@ class Request:
 
 
 class Controller:
-    """The control plane's side of the wire, signing as CYFR and the owners that speak over its sessions do."""
+    """The control plane's side of the wire as one home, signing as CYFR and the owners that speak over its sessions do.
 
-    def __init__(self, base, key, generation=1, cyfr_boot=None):
+    A home of one's id and another's secret is one that says to be another."""
+
+    def __init__(self, base, home, generation=1, cyfr_boot=None):
         self.base = base
-        self.key = key
+        self.as_home = home
+        self.key = home.key("backends")
         self.generation = generation
         self.cyfr_boot = cyfr_boot or f"boot_{secrets.token_hex(8)}"
         self.seq = 0
@@ -540,6 +547,7 @@ class Controller:
             self.seq += 1
             seq = self.seq
         fields = {
+            "home": self.as_home.id,
             "generation": generation or self.generation,
             "seq": seq,
             "cyfr_boot": self.cyfr_boot,
@@ -592,6 +600,10 @@ class Controller:
         """Resets or retires the kept home `home_id` of `athanor`: (status, answer, boot)."""
         return self.control({"type": "home", "op": op, "athanor": athanor, "home_id": home_id}, **options)
 
+    def homes(self, **options):
+        """Asks for every kept home there is of this home's people: (status, answer, boot)."""
+        return self.control({"type": "homes"}, **options)
+
     def remove_disk(self, athanor, **options):
         """Removes `athanor`'s person's disk whole, as an administrator's act asks: (status, answer, boot).
 
@@ -641,6 +653,7 @@ class Controller:
                           "e": owner["e"], "version": version})
         signer = header_owner or owner
         fields = {
+            "home": self.as_home.id,
             "athanor": signer["athanor"],
             "server": signer["server"],
             "generation": generation or self.generation,
@@ -1008,10 +1021,10 @@ class Stack(imagesuite.Stack):
     def __init__(self, project, image, canary_dir=None, guard_tools_dir=None, names=False, devices=False, checkpoints=None,
                  homes=None):
         super().__init__(project)
-        # The homes the service knows from its first `up` on, each by its secret (compose.roles.yml): their files are in
-        # `folder`, which a suite changes as it goes. None for a service that has no homes' folder and starts no runtime.
-        self.homes = homes
-        self.folder = None
+        # The homes the service knows from its first `up` on, the first of them the one a suite is where it names no
+        # other: their files are in `folder`, which a suite changes as it goes.
+        self.served = homes or [imagesuite.Home()]
+        self.home = self.served[0]
         # The Docker volume the service is given for the VMs it saves
         # (compose.checkpoints.yml), none for a service that saves none.
         self.checkpoints = checkpoints
@@ -1029,9 +1042,6 @@ class Stack(imagesuite.Stack):
         # The directory first on the guard's PATH: empty, so the guard runs
         # the image's own tools, unless a test gives it one.
         self.guard_tools_dir = guard_tools_dir or imagesuite.temporary_directory("cyfr-guard-tools-", 0o755)
-        # The backends key of this run: compose gives it to the service as
-        # LOCUS_BACKENDS_KEY, from the name CYFR's .env holds it under.
-        self.key = secrets.token_bytes(32)
         self.base = None
         self.container = None
         self.guard = None
@@ -1039,6 +1049,9 @@ class Stack(imagesuite.Stack):
         # The pool settings that size the pool's work (`up`'s `work_bytes`), as compose interpolates them; none
         # keeps the shipped reserve and share.
         self.pool_settings = {}
+
+    # The compose files a suite adds to those above.
+    overlays = ()
 
     def env(self, **extra):
         return {
@@ -1050,7 +1063,6 @@ class Stack(imagesuite.Stack):
             "GUARD_TOOLS_DIR": self.guard_tools_dir,
             "ENDPOINT_ADDRESS": ENDPOINT_ADDRESS,
             "HOME_ADDRESS": HOME_ADDRESS,
-            "CYFR_LOCUS_BACKENDS_KEY": self.key.hex(),
             "BACKENDS_POOL": self.pool,
             "KEPT_HOMES": f"{KEPT_ROOT}:{KEPT_FIRST}-{KEPT_LAST}",
             "CYFR_LOCUS_KVM": "/dev/kvm" if self.devices else "",
@@ -1066,8 +1078,7 @@ class Stack(imagesuite.Stack):
             files.append(os.path.join(HERE, "compose.names.yml"))
         if self.checkpoints:
             files.append(os.path.join(HERE, "compose.checkpoints.yml"))
-        if self.homes:
-            files.append(os.path.join(HERE, "compose.roles.yml"))
+        files += self.overlays
         return run(
             "docker", "compose", "--project-name", self.project, "--project-directory", self.project_dir,
             *[arg for file in files for arg in ("-f", file)], *args,
@@ -1084,10 +1095,7 @@ class Stack(imagesuite.Stack):
         """
         self.pool = pool or f"{POOL_FIRST}-{POOL_LAST}"
         self.pool_settings = imagesuite.work_settings(self.image, work_bytes) if work_bytes else {}
-        if self.homes and self.folder is None:
-            self.folder = imagesuite.LocusFolder(self.image, self.project)
-            for home, secret in self.homes.items():
-                self.folder.knows(home, secret)
+        self.known()
         self.compose("up", "--detach", "--no-build", "--force-recreate", SERVICE, *([STAND_IN] if stand_in else []),
                      *(["name-listener"] if self.names else []))
         self.container = self.compose("ps", "--quiet", SERVICE).stdout.strip()
@@ -1100,6 +1108,11 @@ class Stack(imagesuite.Stack):
         self.pool = f"{POOL_FIRST}-{POOL_LAST}"
         self.pool_settings = {}
         return self.compose("up", "--detach", "--no-build", "--force-recreate", SERVICE, check=False)
+
+    def answering(self, after="the start", timeout_s=60):
+        """Waits, bounded, until the image's probe (apps/locus/health.sh) says every role answers at its port, each by
+        the route the guard has made for it."""
+        eventually(lambda: self.exec("locus-health").returncode == 0, f"every role to answer after {after}", timeout_s=timeout_s)
 
     def published(self):
         """Reads the published port (a restart may change it) and waits for the health answer.
@@ -1137,7 +1150,7 @@ class Stack(imagesuite.Stack):
         return run("docker", "run", "--rm", "--name", f"{self.project}-beside-{os.getpid()}", "--network", f"{self.project}_{network}",
                    "--entrypoint", command[0], self.image, *command[1:], check=False, timeout=60)
 
-    def alone(self, suffix, publish=False, env=None):
+    def alone(self, suffix, publish=False):
         """A second instance of the shipped service, started as the project's `suffix` (PROJECT-SUFFIX) behind a guard of its own on the island's network.
 
         `compose run` would put it in the guard's namespace, beside the
@@ -1149,9 +1162,10 @@ class Stack(imagesuite.Stack):
         spells none of it. Its guard serves its keeper the control on a
         volume of their own: every program's session runs in a routed
         space, which no keeper starts without its guard. With `publish`,
-        its port is published on the loopback, read with `docker port`;
-        `env` sets variables over the running service's.
-        `alone_down(suffix)` removes both and their volumes.
+        its port is published on the loopback, read with `docker port`.
+        The folder it has with its homes is one of its own, with the running
+        service's homes in it. `alone_down(suffix)` removes both and their
+        volumes.
         """
         guard_name = f"{self.project}-{suffix}-guard"
         run("docker", "rm", "--force", "--volumes", guard_name, check=False)
@@ -1165,12 +1179,16 @@ class Stack(imagesuite.Stack):
                    f"{guard_name} to turn healthy", timeout_s=60)
         info = self.inspect(self.container)
         args = ["docker", "run", "--detach", "--name", f"{self.project}-{suffix}", "--network", f"container:{guard_name}"]
-        args += self.copied(info, control=True, guard_name=guard_name, env=env)
+        folder = imagesuite.LocusFolder(self.image, f"{self.project}-{suffix}")
+        for home in self.served:
+            folder.knows(home.id, home.secret.hex())
+        args += self.copied(info, control=True, guard_name=guard_name, folder=folder)
         run(*args)
 
-    def copied(self, info, control, guard_name=None, env=None):
+    def copied(self, info, control, guard_name=None, folder=None):
         """The `docker run` arguments that give a container `info`'s configuration, its control volume shared with
-        `guard_name`'s where `control` is set, and a fresh volume of its own for every other volume mount."""
+        `guard_name`'s where `control` is set, `folder`, where there is one, in place of the folder of homes, and a fresh
+        volume of its own for every other volume mount."""
         host, config = info["HostConfig"], info["Config"]
         args = []
         if host.get("Init"):
@@ -1210,6 +1228,8 @@ class Stack(imagesuite.Stack):
                 # service mounts read-only, as compose mounts the first.
                 source = f"{guard_name or info['Name'].lstrip('/')}-control"
                 args += ["--mount", f"type=volume,source={source},target={mount['Target']}" + (",readonly" if control else "")]
+            elif mount["Target"] == imagesuite.LocusFolder.PATH:
+                args += folder.mounted() if folder else []
             else:
                 # The kept homes' volume: a fresh one of this instance's
                 # own, which Docker fills from the image, so the second
@@ -1222,8 +1242,6 @@ class Stack(imagesuite.Stack):
             args += ["--health-cmd", " ".join(test[1:]), "--health-interval", "1s"]
         for entry in config.get("Env") or []:
             args += ["--env", entry]
-        for name, value in (env or {}).items():
-            args += ["--env", f"{name}={value}"]
         entrypoint = list(config.get("Entrypoint") or [])
         args += ["--entrypoint", entrypoint[0], self.image, *entrypoint[1:], *(config.get("Cmd") or [])]
         return args
@@ -1232,10 +1250,34 @@ class Stack(imagesuite.Stack):
         """Removes the second instance `suffix` and its guard, with their volumes."""
         for name in (f"{self.project}-{suffix}", f"{self.project}-{suffix}-guard"):
             run("docker", "rm", "--force", "--volumes", name, check=False)
-        run("docker", "volume", "rm", "--force", f"{self.project}-{suffix}-guard-control", check=False)
+        run("docker", "volume", "rm", "--force", f"{self.project}-{suffix}-guard-control",
+            f"{self.project}-{suffix}_locus-folder", check=False)
 
-    def controller(self, **options):
-        return Controller(self.base, self.key, **options)
+    def controller(self, home=None, **options):
+        """The control plane of `home`, the stack's first by default."""
+        return Controller(self.base, home or self.home, **options)
+
+    # ————— where the container has what is kept —————
+    #
+    # Each home has a kept root of its own there, which none of its programs sees: a program has its disk at
+    # `disk_of`, whatever its home.
+
+    def kept_root(self, home=None):
+        """The folder under the kept homes' root that is `home`'s, the stack's first by default: its people's disks, and
+        the keeper's records of them (`.disks`) and its copies of their packs (`.packs`)."""
+        return f"{KEPT_ROOT}/{(home or self.home).id}"
+
+    def disk_of(self, owner, home=None):
+        """Where the container has the disk of `owner`'s person."""
+        return f"{self.kept_root(home)}/{person_of(owner)}"
+
+    def home_of(self, owner, row, home=None):
+        """Where the container has the kept home of the program row `row` on its owner's person's disk."""
+        return f"{self.disk_of(owner, home)}/programs/{row}"
+
+    def record_of(self, owner, home=None):
+        """The keeper's record of the disk of `owner`'s person."""
+        return f"{self.kept_root(home)}/.disks/{person_of(owner)}.json"
 
     def logs(self):
         return read_output(self.compose("logs", "--no-color", SERVICE, check=False), "the backends service's log")
@@ -1350,14 +1392,20 @@ def owner_of(label, e=1):
     return {"athanor": f"ath_{label}", "server": f"mcp_{label}", "e": e}
 
 
+def person_of(owner):
+    """The name of the owner's person's disk: the SHA-256 of their athanor's id, as their home knows it, in lowercase hex
+    (the keeper's home.Person, apps/locus/keeper/internal/home/disk.go)."""
+    return hashlib.sha256(owner["athanor"].encode()).hexdigest()
+
+
 def disk_of(owner):
-    """The owner's person's disk under the kept homes' root: the SHA-256 of their athanor's id in lowercase hex (the
-    keeper's home.Person, apps/locus/keeper/internal/home/disk.go)."""
-    return f"{KEPT_ROOT}/{hashlib.sha256(owner['athanor'].encode()).hexdigest()}"
+    """The owner's person's disk as a program of theirs has it, under the kept homes' root (`Stack.disk_of` is where the
+    container does)."""
+    return f"{KEPT_ROOT}/{person_of(owner)}"
 
 
 def home_of(owner, row):
-    """The kept home of the program row `row` on its owner's person's disk."""
+    """The kept home of the program row `row` on its owner's person's disk, as the program has it."""
     return f"{disk_of(owner)}/programs/{row}"
 
 

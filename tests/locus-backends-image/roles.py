@@ -3,10 +3,10 @@
 # Copyright 2026 CYFR Works Inc.
 """One Locus container serves the three roles, each apart and bounded as its container was.
 
-Run as docker-compose.yml's locus service behind its guard, with a home's
-file and the two other roles' keys (compose.backends.yml, compose.roles.yml),
-and driven by requests signed as CYFR signs them and, the runtime, over the
-stream the proof's home makes to it:
+Run as docker-compose.yml's locus service behind its guard, with the file of
+one home (compose.backends.yml, compose.roles.yml), and driven by requests
+signed as CYFR signs them and, the runtime, over the stream the proof's home
+makes to it:
 
 - The image carries no Erlang runtime: no BEAM, no epmd and no release
   under its root.
@@ -16,11 +16,13 @@ stream the proof's home makes to it:
 - Each role is a process of its own user, in namespaces of its own: no two
   roles, and no role and the container, share a pid, IPC, mount, network or
   user namespace. A role's process, cyfr-locus's own `role NAME`, serves its
-  own port alone; its view of the files holds its own
-  run folder and no other role's, no home root and no kept homes' root.
-- From a build and from a program, another role's key, processes, IPC
-  objects, port, homes and run folder are each out of reach; a runner has no
-  network at all (tests/locus-runtime-image/runners.py).
+  own port alone; its view of the files holds its own run folder and no
+  other role's, no home root, no kept homes' root and not the folder of
+  homes; its environment holds neither the home's secret nor a key made of
+  it.
+- From a build and from a program, another role's environment, processes,
+  IPC objects, port, homes and run folder are each out of reach; a runner
+  has no network at all (tests/locus-runtime-image/runners.py).
 - Each role's live process runs in its role's leaf, outside the pool's
   work, and is held to its service's bounds, read from its own group up: no
   memory bound and no swap, one processor of the runtime's, half of one of
@@ -39,7 +41,7 @@ stream the proof's home makes to it:
   a program's session keeps running; the container started again serves
   all three.
 - The builds and the backends role each serve their own report on the pool
-  wire under the pool key derived from their own key and refuse the other's,
+  wire under the pool key the home has at that role and refuse the other's,
   and the runtime answers its home over the stream: the three reports name one keeper boot, each holds its role's kinds alone and
   each counter once, the run under its athanor and the program under its
   owner's athanor and row. A role killed and started again reports under
@@ -100,6 +102,9 @@ def load(name, path):
 builder = load("builder_stack", os.path.join(ROOT, "tests", "builder-image", "stack.py"))
 plane_module = load("runtime_control_plane", os.path.join(ROOT, "tests", "locus-runtime-image", "control_plane.py"))
 
+# The roles a home asks at their own ports, each under its own key of the home: the runtime is asked over the home's
+# stream.
+ASKED = ("builds", "backends")
 OWNER = owner_of("roles")
 SERVICE_ID = "wrk_roles"
 ECHO = os.path.join(ROOT, "tests", "wasm", "echo.wasm")
@@ -116,7 +121,7 @@ BOUNDS = {
 }
 # What a build and a program try of the other roles, from their own spaces,
 # each printing `<what>:<answer>`: the other roles' run folders, homes and the
-# kept root, the role processes and their keys, IPC objects, and each role's
+# kept root, the role processes and their environments, IPC objects, and each role's
 # port at Locus's address. Beside each its positive control, what the same read
 # finds of the space's own: its home listed, its own processes' command lines
 # and environments read, and the three IPC tables' headers.
@@ -128,7 +133,7 @@ REACH = (
     "done\n"
     'echo "roles:$(for f in /proc/[0-9]*/cmdline; do tr "\\0" " " 2>/dev/null < "$f"; echo; done '
     '| grep -c "cyfr-locus rol[e] ")"\n'
-    "echo \"keys:$(cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | grep -c '^LOCUS_.*_KEY=')\"\n"
+    "echo \"settings:$(cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | grep -cE '^(LOCUS|KEEPER)_')\"\n"
     "echo \"ipc:$(cat /proc/sysvipc/shm /proc/sysvipc/sem /proc/sysvipc/msg 2>/dev/null | grep -vc '^ *key')\"\n"
     'echo "cmdlines:$(for f in /proc/[0-9]*/cmdline; do tr "\\0" " " 2>/dev/null < "$f"; echo; done | grep -c .)"\n'
     "echo \"environ:$(cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | grep -c .)\"\n"
@@ -141,13 +146,13 @@ REACH = (
 
 
 class RolesStack(Stack):
-    """The backends suite's stack with the builds' key and the file of the home `plane` is beside its own key, every port
-    published."""
+    """The backends suite's stack for the home `plane` is, every role's port published."""
+
+    overlays = (os.path.join(HERE, "compose.roles.yml"),)
 
     def __init__(self, project, image, plane):
-        super().__init__(project, image, homes={plane.home: plane.root.hex()})
+        super().__init__(project, image, homes=[imagesuite.Home(plane.home, plane.root)])
         self.plane = plane
-        self.builds_key = secrets.token_hex(32)
 
     def up(self):
         super().up()
@@ -157,7 +162,6 @@ class RolesStack(Stack):
     def env(self, **extra):
         return super().env(**{
             "LOCUS_RUNTIME_SERVICE_ID": SERVICE_ID,
-            "CYFR_LOCUS_BUILDS_KEY": self.builds_key,
             **extra,
         })
 
@@ -205,7 +209,7 @@ def namespaces(stack, pid):
 
 
 def test_apart(stack, pids):
-    """Each role process in namespaces of its own, holding its own key and seeing its own run folder alone."""
+    """Each role process in namespaces of its own, told no key and seeing its own run folder alone."""
     own = namespaces(stack, "self")
     seen = {name: namespaces(stack, pid) for name, pid in pids.items()}
     for ns in NAMESPACES:
@@ -216,8 +220,14 @@ def test_apart(stack, pids):
         role = ROLES[name]
         user = imagesuite.read_output(stack.exec(f"stat -c %u /proc/{pid}"), f"{name}'s uid").strip()
         expect(user == str(role["uid"]), f"the {name} role runs as {role['user']}", user)
-        # A role's process holds its own key alone, so it listens on its own port alone: each role refuses at its
-        # boot a key that is not its own. Its namespace's table is read from outside.
+        # What the keeper told it is there to be read, by the observer alone, and no word of the home is among it: a
+        # role asks its keeper for the one key it has of a home, and the keeper alone reads a home's file.
+        environ = imagesuite.read_output(stack.observe(f"tr '\\0' '\\n' < /proc/{pid}/environ"), f"{name}'s environment")
+        expect(f"KEEPER_RUN_DIR={role['run_dir']}" in environ.split("\n")
+               and not any(word in environ for asked in ASKED for word in stack.home.unseen(asked)),
+               f"the {name} role is started with its own settings, and with no secret or key of the home's",
+               re.findall(r"^[A-Z_]+", environ, re.M))
+        # It listens on its own port alone. Its namespace's table is read from outside.
         listening = imagesuite.read_output(
             stack.exec(f"awk '$4 == \"0A\" {{print $2}}' /proc/{pid}/net/tcp /proc/{pid}/net/tcp6"), f"{name}'s sockets")
         ports = sorted({int(address.rsplit(":", 1)[1], 16) for address in listening.split()
@@ -227,9 +237,10 @@ def test_apart(stack, pids):
         mounts = imagesuite.read_output(stack.exec(f"cat /proc/{pid}/mountinfo"), f"{name}'s mounts")
         points = {line.split()[4] for line in mounts.splitlines()}
         others = [ROLES[other]["run_dir"] for other in ROLES if other != name]
-        held = [path for path in others + [ROLES[o]["home_root"] for o in ROLES] + [KEPT_ROOT] if path in points]
+        held = [path for path in others + [ROLES[o]["home_root"] for o in ROLES] + [KEPT_ROOT, imagesuite.LocusFolder.PATH]
+                if path in points]
         expect(role["run_dir"] in points and held == [],
-               f"the {name} role sees its own run folder and no other role's, no home root and no kept root",
+               f"the {name} role sees its own run folder and no other role's, no home root, no kept root and no folder of homes",
                sorted(points))
 
 
@@ -246,8 +257,8 @@ def judge_reach(where, got, own):
     others = {key: value for key, value in paths.items() if key != f"path {ROLES[own]['home_root']}"}
     expect(len(paths) == 7 and all(value == "refused" for value in others.values()),
            f"from {where}, no role's run folder, no other role's home root and no kept root is reachable", got)
-    expect(got.get("roles") == "0" and got.get("keys") == "0",
-           f"from {where}, no role's process and no role's key is in sight", got)
+    expect(got.get("roles") == "0" and got.get("settings") == "0",
+           f"from {where}, no role's process and nothing of a role's environment is in sight", got)
     expect(got.get("ipc") == "0", f"from {where}, no IPC object of another is in sight", got)
     ports = {key: value for key, value in got.items() if key.startswith("port ")}
     expect(len(ports) == 3 and all(value == "refused" for value in ports.values()),
@@ -258,7 +269,7 @@ def test_reach(stack, c):
     ran = sh(c, OWNER, REACH, program="scratch")
     judge_reach("a program", reach_lines(ran["stdout"]), "backends")
     b = builder.Stack.__new__(builder.Stack)
-    b.base, b.key = stack.port("builds"), stack.builds_key
+    b.base, b.home = stack.port("builds"), stack.home
     status, answer = b.build(builder.tincture(f"mkdir -p dist\n{{ {REACH} }} > dist/index.html\n"), "javascript", "tincture")
     expect(status == 200, "a build of the builds role succeeds", builder.brief(answer))
     judge_reach("a build", reach_lines(builder.output_file(answer, "index.html") or ""), "builds")
@@ -268,7 +279,7 @@ def counted_build(stack):
     """A build of the builds role that lasts past the keeper's readings, so its role has a counter: test_reach's ends
     before any reading."""
     b = builder.Stack.__new__(builder.Stack)
-    b.base, b.key = stack.port("builds"), stack.builds_key
+    b.base, b.home = stack.port("builds"), stack.home
     status, answer = b.build(builder.tincture("sleep 4\nmkdir -p dist\necho counted > dist/index.html\n"),
                              "javascript", "tincture", athanor_id="ath_roles-build")
     expect(status == 200, "a build that lasts a few seconds succeeds", builder.brief(answer))
@@ -325,12 +336,6 @@ def test_bounds(stack, pids):
                f"cpu {want[2]}", [group, chain])
 
 
-def answering(stack, victim):
-    """Waits, bounded, until the image's probe (apps/locus/health.sh) says every role answers on its port."""
-    eventually(lambda: stack.exec("locus-health").returncode == 0,
-               f"every role to answer once the {victim} role started again", timeout_s=60)
-
-
 def test_restart_alone(stack, c, victim):
     before = stack.role_pids()
     session = c.mcp(OWNER, "scratch", key="steady")
@@ -348,7 +353,7 @@ def test_restart_alone(stack, c, victim):
     # every role answers again, the one started again among them, before
     # anything asks it more.
     wait_healthy(stack.base)
-    answering(stack, victim)
+    stack.answering(f"the {victim} role started again")
     if victim != "backends":
         again = c.mcp(OWNER, "scratch", key="steady").call("whoami", {})
         expect(again[0] == 200 and json.loads(again[1]["result"]["content"][0]["text"])["pid"]
@@ -358,9 +363,9 @@ def test_restart_alone(stack, c, victim):
 
 
 def test_home_gone(stack, c, plane):
-    """A program's session, which the backends role runs for whoever has its key and whose lease has long to run, is over
-    within 5 seconds of its home's file being gone, and none is opened from then on: the keeper holds every role to it.
-    With the file back the home has its programs again, and those are over as soon where the file says another secret."""
+    """A program's session, whose lease has long to run, is over within 5 seconds of its home's file being gone, and
+    none is opened from then on. With the file back the home has its programs again, and those are over as soon where
+    the file says another secret."""
     def sessions():
         role = ROLES["backends"]
         return [p for p in stack.processes() if role["first_uid"] <= p["uids"][0] <= role["last_uid"]]
@@ -376,9 +381,11 @@ def test_home_gone(stack, c, plane):
     refused = c.mcp(OWNER, "scratch", key="refused").call("whoami", {})
     expect(refused[0] != 200 and not sessions(), "no program of a home that is known no more is started", refused)
     stack.folder.knows(plane.home, plane.root.hex())
-    eventually(lambda: c.mcp(OWNER, "scratch", key="back").call("whoami", {})[0] == 200,
-               "a program of the home to run again once its file is back", timeout_s=30)
-    expect(sessions(), "a program's session runs under the secret the home has", sessions())
+    # The home greets the role and tells it of its programs again, as one that is opened anew.
+    back = stack.controller(generation=2)
+    expect(back.hello()[0] == 200 and back.sync(OWNER, [probe("scratch")])[0] == 200
+           and back.mcp(OWNER, "scratch", key="back").call("whoami", {})[0] == 200 and sessions(),
+           "a program of the home runs again once its file is back", sessions())
     stack.folder.knows(plane.home, secrets.token_hex(32))
     over("the only home's file says another secret")
     stack.folder.knows(plane.home, plane.root.hex())
@@ -398,14 +405,9 @@ def serving(stack):
     return c
 
 
-def own_keys(stack):
-    """The key each role's service with a listener was given, which imagesuite.pool_key derives its pool key from."""
-    return {"builds": bytes.fromhex(stack.builds_key), "backends": stack.key}
-
-
 def reports(stack):
-    """Each role's report, read whole: {role: (boot, counters)}."""
-    asks = {role: imagesuite.pool_asks(stack.port(role), role, key) for role, key in own_keys(stack).items()}
+    """Each role's report to the home, read whole: {role: (boot, counters)}."""
+    asks = {role: imagesuite.pool_asks(stack.port(role), role, stack.home) for role in ASKED}
     return {role: imagesuite.pool_reports(ask, role) for role, ask in {"runtime": stack.plane.pool, **asks}.items()}
 
 
@@ -419,8 +421,8 @@ def test_reports(stack):
                 if (c.get("athanor"), c.get("subject")) == (OWNER["athanor"], OWNER["server"])]
     expect(len(programs) == 1 and programs[0]["kind"] == "program",
            "the backends report the program once, under its owner's athanor and row", read["backends"][1])
-    for role, key in own_keys(stack).items():
-        imagesuite.pool_refuses_others(stack.port(role), role, key)
+    for role in ASKED:
+        imagesuite.pool_refuses_others(stack.port(role), role, stack.home)
     return read
 
 

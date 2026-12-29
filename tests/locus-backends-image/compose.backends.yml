@@ -4,11 +4,12 @@
 # Layered over docker-compose.yml by the backends image tests
 # (tests/locus-backends-image/harness.py): the locus service keeps every
 # setting compose gives it, its security options, tmpfs mounts and the
-# kept homes' volume among them, and the namespace of its guard. The suite
-# sets the backends key alone (CYFR_LOCUS_BACKENDS_KEY, which the shipped
-# service reads as LOCUS_BACKENDS_KEY), so the keeper starts the backends
-# role and no other. This adds only the image under test, the probe
-# backend and the residue canary (tests/fixtures/residue-canary.go), and
+# kept homes' volume among them, and the namespace of its guard. The folder
+# at /srv/locus has the files of the tests' homes, so the keeper starts all
+# three roles, and the suites ask the backends role but where they say
+# another. This adds only the image under test, that folder, a volume of the
+# project's own, which holds root's files as the shipped folder does, the
+# probe backend and the residue canary (tests/fixtures/residue-canary.go), and
 # the settings a test chooses: the backend pool's uid range, the kept
 # homes' root and range; a test that sizes the pool's work sets the
 # reserve and the share docker-compose.yml itself reads. On the guard it
@@ -26,6 +27,7 @@ services:
     image: ${BACKENDS_IMAGE:?set BACKENDS_IMAGE}
     pull_policy: never
     volumes:
+      - locus-folder:/srv/locus
       - ${PROBE_DIR:?set PROBE_DIR}:/probe:ro
       - ${CANARY_DIR:?set CANARY_DIR}:/canary:ro
     entrypoint: ["cyfr-locus", "serve", "--role", "runtime:10011:4200:runner:private:floor", "--role", "builds:10012:4100:build", "--role", "backends:10013:4101:backends:kept", "--pool", "runner:30101-30196:relay", "--pool", "build:30001-30016:routed", "--pool", "backends:${BACKENDS_POOL:?set BACKENDS_POOL}:routed", "--homes", "runtime:/srv/locus", "--home-root", "/var/lib/locus/homes", "--kept-homes", "${KEPT_HOMES:?set KEPT_HOMES}", "--guard", "/run/cyfr-guard-control/guard.sock", "--self-role", "runtime", "--self-role", "builds", "--self-role", "backends"]
@@ -55,3 +57,5 @@ services:
 networks:
   locus:
     enable_ipv6: true
+volumes:
+  locus-folder:

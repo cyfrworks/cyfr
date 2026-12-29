@@ -6,9 +6,9 @@
 Run as docker-compose.yml's locus service, driven only by requests
 signed as CYFR signs them (harness.py). The keeper bounds every session at
 half of the pool's work, never under a session's least bound; the suite
-makes the work twice that least on this machine (`WORK`, through the reserve
-compose reads), so a session's bound is its least, and no setting names a
-bound:
+makes the work twice that least beside what the runtime's warm floor keeps of
+it, on this machine (`WORK`, through the reserve compose reads), so a
+session's bound is half of that, and no setting names a bound:
 
 - Every session's process runs in a cgroup of its own whose memory.max is
   that bound, inside the pool's rest.
@@ -31,8 +31,8 @@ no name of it anywhere in the answer. Once the first athanor's holder is
 released, its next start is served. Meanwhile the backends role's report
 on the pool wire holds a program's or a terminal's
 counters alone, each once: each holder under its athanor and row, holding
-what it holds, its time measured; a request signed with the runtime's or
-the builds' pool key, derived from the same key, is refused.
+what it holds, its time measured; a request signed with the pool key the
+same home has at the builds service is refused.
 
 And the service's own memory has a bound, in a service started afresh:
 
@@ -77,12 +77,13 @@ from harness import (  # noqa: E402
 )
 import imagesuite  # noqa: E402
 
-# The pool's work of the bound case: twice a session's least bound, so a
-# session's bound, half of the work, is that least. The hog's session and its
-# sibling's are charged their allowance (the least) together for their first
-# seconds, which is the whole work: a session opened beside them waits for
-# room until an allowance's time has passed, within the keeper's wait.
-WORK = 2 * imagesuite.LEAST_CAP_BYTES["session"]
+# The pool's work of the bound case: twice a session's least bound, beside
+# what the warm floor keeps, which no session has. A session's bound is half
+# of the work. The hog's session and its sibling's are charged their allowance
+# (the least) together for their first seconds, which is all but the floor's:
+# a session opened beside them waits for room until an allowance's time has
+# passed, within the keeper's wait.
+WORK = 2 * imagesuite.LEAST_CAP_BYTES["session"] + imagesuite.FLOOR_BYTES
 BOUND = imagesuite.cap_bytes("program", WORK)
 HOG, SIBLING = owner_of("hog"), owner_of("sibling")
 
@@ -187,7 +188,7 @@ def bounds_each_program(stack):
     """Every program's process held to its bound, alone, its sibling and the service untouched."""
     stack.up(work_bytes=WORK)
     work = imagesuite.read_output(stack.exec(f"cat {imagesuite.CGROUP}/work/memory.max"), "work's memory.max").strip()
-    expect(work == str(WORK), f"the pool's work is {WORK} bytes, so a session's bound is half of it, its least, {BOUND}", work)
+    expect(work == str(WORK), f"the pool's work is {WORK} bytes, so a session's bound is half of it, {BOUND}", work)
     c = stack.controller()
     expect(c.hello()[0] == 200, "the service is greeted")
     for owner in [HOG, SIBLING]:
@@ -516,14 +517,14 @@ def reports_its_programs(stack, holders, first_day):
     """The backends role's report holds its sessions' counters alone, each holder's under its athanor and row with
     what it holds, from `first_day`, the UTC day before the case's first session, to the day it is read; and the
     route refuses the other services' pool keys."""
-    _boot, counters = imagesuite.pool_reports(imagesuite.pool_asks(stack.base, "backends", stack.key), "backends")
+    _boot, counters = imagesuite.pool_reports(imagesuite.pool_asks(stack.base, "backends", stack.home), "backends")
     days = {first_day, utc_day()}
     for holder in holders:
         expect(counted_once(counters, holder, days),
                f"{holder['server']}'s program is counted once under its athanor and row on each UTC day the case "
                "spans, holding what it holds",
                {"days": sorted(days), "counted": [c for c in counters if c.get("subject") == holder["server"]]})
-    imagesuite.pool_refuses_others(stack.base, "backends", stack.key)
+    imagesuite.pool_refuses_others(stack.base, "backends", stack.home)
 
 
 def refuses_for_room(stack):

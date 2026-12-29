@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/release"
 	"github.com/cyfr/codex/internal/version"
 )
@@ -1301,6 +1302,55 @@ func TestUpdateRetiresTheRuntimesKey(t *testing.T) {
 	}
 }
 
+// A release that gave each of Locus's other roles a key of its own leaves both
+// in .env, one of them empty where the person had that role off. They go at the
+// switch, with nothing left for the person to do, and the one secret the home
+// and its Locus hold stays.
+func TestUpdateRetiresTheKeysOfLocussRoles(t *testing.T) {
+	names := []string{"CYFR_LOCUS_BACKENDS_KEY", "CYFR_LOCUS_BUILDS_KEY"}
+	shipped := readShippedTemplate(t)
+	for _, name := range names {
+		if strings.Contains(shipped, name) {
+			t.Fatalf("the shipped template has %s", name)
+		}
+	}
+	key := strings.Repeat("5c", 32)
+	for name, lines := range map[string]string{
+		"both set":  names[0] + "=" + key + "\n" + names[1] + "=" + key + "\n",
+		"one empty": names[0] + "=\n" + names[1] + "=" + key + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.examples = map[string]string{"0.8.0": shipped + names[0] + "=\n" + names[1] + "=\n", testVersion: shipped}
+			s.edit(".env", scenarioEnv+lines)
+			out, err := s.run(t.Context())
+			if err != nil {
+				t.Fatalf("update: %v\n%s", err, out)
+			}
+			if !strings.Contains(out, "Removed from .env the settings release 0.8.0 shipped and release 0.9.0 no longer reads: "+strings.Join(names, ", ")+".") ||
+				strings.Contains(out, key) || strings.Contains(out, "remove every line of it") {
+				t.Errorf("the update did not say what it removed, showed a value, or left it to the person:\n%s", out)
+			}
+			path := filepath.Join(s.project, ".env")
+			if err := access.CheckEnvFile(path); err != nil {
+				t.Fatalf("this release refuses .env: %v", err)
+			}
+			got, before := envValuesOf(read(t, path)), envValuesOf(scenarioEnv)
+			for _, name := range names {
+				if _, held := got[name]; held {
+					t.Errorf("%s is still in .env", name)
+				}
+			}
+			if got[workerRootVar] == "" || got[workerRootVar] != before[workerRootVar] {
+				t.Error("the home and its Locus hold another secret")
+			}
+			if kept := read(t, filepath.Join(s.snapshotDir(), ".env")); kept != scenarioEnv+lines {
+				t.Error("the snapshot did not keep the .env there was")
+			}
+		})
+	}
+}
+
 func TestUpdateRefusesAnInvalidPlannedEnvBeforeTheOffer(t *testing.T) {
 	for _, c := range []struct {
 		name, old, next, env string
@@ -1692,7 +1742,7 @@ func TestTheAppsOfferShowsAChangedComposeFileAndItsConfirmationReplacesIt(t *tes
 // them.
 func TestTheSchemaReadsRefusalSaysNoValueOfEnv(t *testing.T) {
 	newUpdateScenario(t, shippedCompose(t), nil)
-	if err := os.WriteFile(".env", []byte(scenarioEnv+"CYFR_LOCUS_BUILDS_KEY="+keyBase+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(".env", []byte(scenarioEnv+link.SecretVar+"="+keyBase+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	saved := schemaDocker

@@ -58,7 +58,8 @@ def held_by_uid(stack):
     from a command that exits 0 (read_listing).
     """
     script = f"""
-      home="$(find {HOME_ROOT} {KEPT_ROOT} /dev/mqueue -mindepth 1 -maxdepth 1 -user {UID})" || exit 3
+      home="$(find {HOME_ROOT} /dev/mqueue -mindepth 1 -maxdepth 1 -user {UID} \\
+        && find {KEPT_ROOT} -mindepth 1 -maxdepth 2 -user {UID})" || exit 3
       ipc="$(for t in shm sem msg; do
           awk -v u={UID} 'NR == 1 {{ for (i = 1; i <= NF; i++) h[i] = $i; next }}
             {{ for (i = 1; i <= NF; i++) if ((h[i] == "uid" || h[i] == "cuid") && $i == u) {{ print FILENAME ": " $2; next }} }}' \\
@@ -187,11 +188,12 @@ def main():
                "cyfr-locus retired the uid cleanly", logs[-3000:])
 
         settings = ["--rm", "--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "KILL",
-                    "--security-opt", "no-new-privileges:true", "-e", f"LOCUS_BACKENDS_KEY={stack.key.hex()}",
-                    *imagesuite.role_mounts(RELEASE, ROLE),
+                    "--security-opt", "no-new-privileges:true",
+                    *imagesuite.role_mounts(RELEASE, ROLE), *imagesuite.LocusFolder.empty(),
                     "--entrypoint", "cyfr-locus"]
         command = ["serve", "--role", imagesuite.role_spec(ROLE), "--pool", f"{ROLE['pool']}:{UID}-{UID}:{ROLE['reach']}",
                    "--home-root", RELEASE["home_root"], "--kept-homes", f"{KEPT_ROOT}:{KEPT_FIRST}-{KEPT_LAST}",
+                   "--homes", f"{ROLE['name']}:{imagesuite.LocusFolder.PATH}",
                    "--guard", imagesuite.Guard.CONTROL, "--self-role", "backends"]
         for n, (flags, refusal) in enumerate([
             (["--ipc", "none"], r"the root filesystem is writable"),

@@ -184,9 +184,9 @@ func hostsOf(l *SocketListener) []string {
 	return l.Hosts
 }
 
-// The home and its Locus are told the same keys, a role with no key is off
-// for both, and the teller allows the private hosts and the authorities the
-// home does.
+// The home and its Locus are told the one secret the two hold alike, the home
+// where each role of its Locus is, whatever else .env sets, and the teller
+// allows the private hosts and the authorities the home does.
 func TestWhatTheHomeAndItsNeighboursHoldAlike(t *testing.T) {
 	h := newHome(t)
 	writeFile(t, filepath.Join(h.dir, "roots.pem"), []byte("a certificate\n"))
@@ -196,7 +196,7 @@ func TestWhatTheHomeAndItsNeighboursHoldAlike(t *testing.T) {
 	locus, _ := json.Marshal(d.Locus)
 	if want, _ := json.Marshal(HomeLocus{
 		Address: "locus:4200", Service: "wrk_locus", Identities: "/run/cyfr-locus/locus.json", Secret: testRoot,
-		Builds: &LocusRole{"http://locus:4100", testBuilds}, Backends: &LocusRole{"http://locus:4101", testBackends},
+		Builds: "locus:4100", Backends: "locus:4101",
 	}); string(locus) != string(want) {
 		t.Errorf("Locus is %s, want %s", locus, want)
 	}
@@ -206,10 +206,10 @@ func TestWhatTheHomeAndItsNeighboursHoldAlike(t *testing.T) {
 	if want := `{"private_hosts":["models.lan","10.0.0.7"],"certificate_roots":["a certificate\n"]}`; h.fake.st.Policy != want || !slices.Equal(d.PrivateHosts, []string{"models.lan", "10.0.0.7"}) {
 		t.Errorf("the policy is %s, and the home allows %v", h.fake.st.Policy, d.PrivateHosts)
 	}
-	h.set(map[string]string{buildsVar: "", backendsVar: "", "LOCUS_RUNTIME_SERVICE_ID": "wrk_mine", RootsVar: "", privateVar: "", directoryVar: ""})
+	h.set(map[string]string{"LOCUS_RUNTIME_SERVICE_ID": "wrk_mine", RootsVar: "", privateVar: "", directoryVar: ""})
 	h.start()
-	if d := h.described(); d.Locus.Builds != nil || d.Locus.Backends != nil || d.Locus.Service != "wrk_mine" || d.Directory != DefaultDirectory || d.PrivateHosts != nil {
-		t.Errorf("with neither key the home is %+v", d)
+	if d := h.described(); d.Locus.Builds != "locus:4100" || d.Locus.Backends != "locus:4101" || d.Locus.Service != "wrk_mine" || d.Directory != DefaultDirectory || d.PrivateHosts != nil {
+		t.Errorf("with nothing more allowed the home is %+v", d)
 	}
 	if h.fake.st.Policy != `{"private_hosts":[],"certificate_roots":[]}` {
 		t.Errorf("what was allowed is still: %s", h.fake.st.Policy)
@@ -266,7 +266,7 @@ func TestSettingsNoHomeIsDescribedBy(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), c.says) {
 				t.Fatalf("the start answered %v, want %q", err, c.says)
 			}
-			for _, secret := range []string{testSecret, testRoot, testBuilds, "a-key-on", "the-wrong-line"} {
+			for _, secret := range []string{testSecret, testRoot, "a-key-on", "the-wrong-line"} {
 				if strings.Contains(strings.ToLower(err.Error()), secret) {
 					t.Errorf("it says a key: %v", err)
 				}
@@ -343,9 +343,9 @@ func TestTheStackIsPublishedHereAndFollowsItsDescription(t *testing.T) {
 	if label(allowed, "cyfrd") == label(first, "cyfrd") || label(allowed, "teller") == label(first, "teller") {
 		t.Error("a host the operator allows makes neither again")
 	}
-	h.set(map[string]string{buildsVar: ""})
-	if built := read(); label(built, "cyfrd") == label(allowed, "cyfrd") || label(built, "teller") != label(allowed, "teller") {
-		t.Error("a role of Locus's that is off makes the teller again, or the home not")
+	h.set(map[string]string{serviceIDVar: "wrk_mine"})
+	if named := read(); label(named, "cyfrd") == label(allowed, "cyfrd") || label(named, "teller") != label(allowed, "teller") {
+		t.Error("another name of the Locus's runtime makes the teller again, or the home not")
 	}
 	h.set(map[string]string{"CYFR_PORT": "4100", "CYFR_BROWSER": "proxy", "CYFR_HOST": "home.example.com", "CYFR_PUBLIC_URL": "https://home.example.com", "CYFR_PROXY_PUBLISH": "127.0.0.2:5001", "CYFR_TRUSTED_PROXY_HOPS": "1"})
 	if want := []fakePort{{4100, "127.0.0.1", "4100", "tcp"}, {4100, "127.0.0.2", "5001", "tcp"}}; !slices.Equal(read().Services["cyfrd"].Ports, want) {

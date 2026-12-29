@@ -8,13 +8,20 @@
   capability; started without cyfr-locus it refuses to serve builds, and
   it refuses to start at all with a control-plane variable in its
   environment.
-- A build runs under a pooled uid, alone in its group, in a 0700 home,
-  with none of the role's environment, TMPDIR its space's own /tmp; it
-  runs in a space of its own processes and files, so it finds no process
-  of the role's (whose environ holds LOCUS_BUILDS_KEY) to read or
-  signal.
+- A build runs under a pooled uid, alone in its group, in a 0700 home, with
+  none of the role's environment, neither its home's secret nor the key the
+  role has of that home, TMPDIR its space's own /tmp; it runs in a space of
+  its own processes and files, so it finds no process of the role's (which
+  holds that key) to read or signal.
 - A build sees its own home alone under the home root, and finds no
   concurrent build's process, nor so its tree.
+- Two homes that share the Locus, each with a person of the same athanor id,
+  have each their own builds: what is signed with one's key says nothing as
+  the other, nor as a home that has no file here, and each is told of its
+  own person's use alone. While a build of each runs at once, one's file is
+  removed: within 5 seconds its build is over, with every process and the
+  home of its uid, and nothing more of that home is taken, while the other's
+  build goes on to its result. With the file back that home builds again.
 - No process of a build's uid survives the build — a daemon a build.rs
   starts in a session of its own, ignoring SIGTERM, included — and its
   home is gone when the response arrives.
@@ -88,7 +95,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from stack import (  # noqa: E402
     BUILDS_SUBNET, CONNECT_PROBE, ENDPOINT_ADDRESS, GUARD, HOME_ADDRESS, HOME_ROOT, NETWORK, POOL_FIRST,
     POOL_LAST, PORT, PROJECT_PREFIX, REAGENT, REFUSED, RELEASE,
-    ROLE, ROLE_UID, ROLE_USER, RUN_DIR, SERVICE, Stack, brief, build_canary, expect, output_file, run, tincture,
+    ROLE, ROLE_UID, ROLE_USER, RUN_DIR, SERVICE, STATUSES, Stack, brief, build_canary, expect, output_file, run,
+    tincture,
 )
 
 # On the path once stack.py is loaded.
@@ -257,7 +265,7 @@ def test_process_model(stack, image):
 
     def start_alone(name, *env):
         return run("docker", "run", "--rm", "--name", f"{PROJECT_PREFIX}locus-builds-isolation-{name}-{os.getpid()}",
-                   "-e", f"LOCUS_BUILDS_KEY={stack.key}", *env, "--entrypoint", "cyfr-locus", image, "role", "builds",
+                   *env, "--entrypoint", "cyfr-locus", image, "role", "builds",
                    check=False, timeout=120)
 
     refused = start_alone("alone")
@@ -282,8 +290,9 @@ def test_build_identity(stack):
            "its home is a 0700 directory of its own, TMPDIR is its space's /tmp and it holds no capability", who)
 
     env = output_file(answer, "env.txt")
-    expect(stack.key not in env and not re.search(r"^(CYFR_|LOCUS_|RELEASE_|ERL_|ELIXIR_)", env, re.M),
-           "none of the role's environment reaches a build", env)
+    expect(not any(word in env for word in stack.home.unseen("builds"))
+           and not re.search(r"^(CYFR_|LOCUS_|KEEPER_|RELEASE_|ERL_|ELIXIR_)", env, re.M),
+           "none of the role's environment reaches a build, and no key", env)
 
     role = output_file(answer, "role.txt") or ""
     expect(role == "", "a build finds no process of the role's to read or signal", role)
@@ -309,6 +318,96 @@ def test_concurrent_trees(stack):
     expect(fields(probe).get("found") == "" and "victim secret" not in probe and "cat_status=0" not in probe,
            "the intruding build finds no process of the concurrent build's, nor so its tree", probe)
     expect(results["victim"][0] == 200, "the concurrent build completes undisturbed", brief(results["victim"][1]))
+
+
+# A build that says it began, by its uid's processes, and answers its uid once it has waited.
+HELD = "mkdir -p dist\nid -u > dist/index.html\nsleep {seconds}\n"
+# How soon nothing of a home whose file is gone is left.
+GONE_WITHIN_S = 5
+
+
+def until(check, what, timeout_s=30):
+    """The first truthy answer of `check`, polled until `timeout_s` passes; the suite fails after it."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        value = check()
+        if value:
+            return value
+        if time.monotonic() > deadline:
+            sys.exit(f"FAIL: timed out waiting for {what}")
+        time.sleep(0.1)  # sleep-ok: polling what the container shows
+
+
+def test_two_homes(stack):
+    """Two homes of one Locus whose people have one athanor id between them: nothing of either is the other's, and what
+    the end of one ends is its own alone."""
+    one, other = stack.served
+    athanor, results = "ath_of-both", {}
+
+    def build(name, home, seconds=0, **options):
+        try:
+            results[name] = stack.build(tincture(HELD.format(seconds=seconds)), "javascript", "tincture",
+                                        athanor_id=athanor, home=home, **options)
+        except (OSError, ValueError) as error:
+            results[name] = (None, {"broke_off": repr(error)})
+        return results[name]
+
+    def uids():
+        return {uid for process in stack.pool_processes() for uid in process["uids"]}
+
+    def counted(home):
+        _boot, counters = imagesuite.pool_reports(imagesuite.pool_asks(stack.base, "builds", home), "builds")
+        return [c for c in counters if c.get("athanor") == athanor]
+
+    # Each wrong word of a home, and why it is refused.
+    for what, home, key, reason in (
+            ("one home's key says nothing as the other", other, one.key("builds"), "bad_mac"),
+            ("nor does one home's secret, which no request is signed with", one, one.secret, "bad_mac"),
+            ("nor does the key the same home has at the backends service", one, one.key("backends"), "bad_mac"),
+            ("a home that has no file here is told so", imagesuite.Home(), None, "unknown_home")):
+        status, answer = build("refused", home, key=key)
+        expect(status == STATUSES["unauthorized"] and answer.get("reason") == reason, what, brief(answer))
+    expect(uids() == set(), "nothing was started for any of them", stack.pool_processes())
+
+    status, answer = build("alone", one, seconds=4)
+    expect(status == 200, "a person of one home builds", brief(answer))
+    until(lambda: counted(one), "the build to be counted for its home")
+    expect(counted(other) == [], "and the other home, whose person has the same athanor id, is told of none", counted(other))
+
+    # One's build would outlast the case, and the other's is there still when one's is over.
+    threads = {}
+    began = {}
+    for name, home, seconds in (("one", one, 600), ("other", other, 25)):
+        before = uids()
+        threads[name] = threading.Thread(target=build, args=(name, home, seconds), daemon=True)
+        threads[name].start()
+        began[name] = until(lambda: uids() - before, f"{name}'s build to run")
+    mine, theirs = min(began["one"]), min(began["other"])
+    expect(len(began["one"]) == 1 and len(began["other"]) == 1 and mine != theirs,
+           "a build of each home runs at once, each under a uid of its own", began)
+
+    stack.folder.forgets(one.id)
+    gone = time.monotonic()
+    until(lambda: mine not in uids(), "the build of the home whose file is gone to be over")
+    took = time.monotonic() - gone
+    expect(took <= GONE_WITHIN_S, f"it is over {took:.1f} s after its home's file is gone, within {GONE_WITHIN_S} s", took)
+    expect(theirs in uids(), "the other home's build goes on", stack.pool_processes())
+    threads["one"].join(timeout=30)
+    status, answer = results.get("one", (None, {"unanswered": True}))
+    expect("unanswered" not in answer and status != 200 and "files" not in answer,
+           "the build that was ended is no result", [status, answer])
+    until(lambda: not any(home.startswith(f"{mine}-") for home in stack.homes()), "the ended build's home to be scrubbed")
+    status, answer = build("later", one)
+    expect(status == STATUSES["unauthorized"] and answer.get("reason") == "unknown_home",
+           "nothing more of the home whose file is gone is taken", brief(answer))
+    threads["other"].join(timeout=120)
+    status, answer = results.get("other", (None, {"unanswered": True}))
+    expect(status == 200 and (output_file(answer, "index.html") or "").strip() == str(theirs),
+           "the other home's build completes undisturbed, with its own result", brief(answer))
+
+    stack.folder.knows(one.id, one.secret.hex())
+    until(lambda: build("back", one)[0] == 200, "the home to build again once its file is back")
+    expect(counted(one) and counted(other), "each home is told of its own person's builds", [counted(one), counted(other)])
 
 
 def test_no_survivors(stack):
@@ -900,7 +999,7 @@ def test_no_bound_no_build(stack):
 
 def main(image):
     canary = build_canary()
-    stack = Stack("locus-builds-isolation", image, canary)
+    stack = Stack("locus-builds-isolation", image, canary, homes=[imagesuite.Home(), imagesuite.Home()])
     try:
         stack.up(stand_in=True)
         test_process_model(stack, image)
@@ -909,6 +1008,7 @@ def main(image):
         test_egress(stack)
         test_own_loopback(stack)
         test_role_reach(stack)
+        test_two_homes(stack)
         test_no_survivors(stack)
         test_residue(stack)
         test_no_bound_no_build(stack)

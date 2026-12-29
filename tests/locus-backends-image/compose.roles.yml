@@ -1,21 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Layered after compose.backends.yml for a service that knows homes
-# (tests/locus-backends-image/harness.py, Stack's `homes`), which starts the
-# runtime beside the backends, and the builds where the suite sets their key
-# (roles.py): this adds the folder that has the homes' files, a volume of the
-# project's own, and a loopback port on the guard for the builds role's
-# listener and one for the runtime's, which the roles proof's home on this
-# machine dials; the guard forwards each into its role's space, beside the
-# backends' port the backends overlay publishes.
+# Layered after compose.backends.yml for the proof that asks every role
+# (tests/locus-backends-image/roles.py): this adds a loopback port on the
+# guard for the builds role's listener and one for the runtime's, which the
+# proof's home on this machine dials; the guard forwards each into its role's
+# space, beside the backends' port the backends overlay publishes.
 services:
-  locus:
-    volumes:
-      - locus-folder:/srv/locus
   locus-guard:
     ports:
       - "127.0.0.1::4100"
       - "127.0.0.1::4200"
-volumes:
-  locus-folder:

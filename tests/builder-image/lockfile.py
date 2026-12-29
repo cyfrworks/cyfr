@@ -14,10 +14,11 @@ image suites are:
   the build fails with npm's own account of it.
 - An install script runs — `npm ci` runs the package's lifecycle scripts —
   under the build's pooled uid, in its own home, and finds no credential to
-  take: not the service's builds key, nor any variable named for a key, a
-  token, a secret or a password, nor an npm registry credential in npm's
-  configuration or the home's `.npmrc`. The service's own environment,
-  which holds LOCUS_BUILDS_KEY, is out of its reach.
+  take: neither its home's secret nor the key the service has of that home,
+  nor any variable named for a key, a token, a secret or a password, nor an
+  npm registry credential in npm's configuration or the home's `.npmrc`. The
+  service's own environment, its settings and its way to its keeper, is out
+  of its reach.
 
 Usage: tests/builder-image/lockfile.py IMAGE
 """
@@ -48,7 +49,7 @@ PROBE = r"""
   cat "$HOME/.npmrc" 2>&1 || true
   echo "== service environ"
   for pid in $(ls /proc | grep -E '^[0-9]+$'); do
-    cat "/proc/$pid/environ" 2>/dev/null | tr '\0' '\n' | grep -E '^LOCUS_BUILDS_KEY=' || true
+    cat "/proc/$pid/environ" 2>/dev/null | tr '\0' '\n' | grep -E '^(LOCUS|KEEPER)_' || true
   done
 } > install-probe.txt 2>&1
 """
@@ -113,7 +114,8 @@ def test_install_script_finds_no_credential(stack):
     home = next((line.split("=", 1)[1] for line in env.splitlines() if line.startswith("HOME=")), "")
     expect(home.startswith(HOME_ROOT + "/"), "it runs in the build's own home", env)
 
-    expect(stack.key not in probe, "the service's builds key is nowhere the install script can look", probe)
+    expect(not any(word in probe for word in stack.home.unseen("builds")),
+           "neither its home's secret nor the service's key of the home is anywhere the install script can look", probe)
     credential_names = [name for name in names if re.search(r"KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH", name, re.I)]
     expect(credential_names == [], "no variable of its environment is named for a credential", credential_names)
 
@@ -125,7 +127,8 @@ def test_install_script_finds_no_credential(stack):
     expect("_auth" not in npmrc, "the build's home holds no .npmrc credential", npmrc)
 
     environ = probe.split("== service environ", 1)[1]
-    expect("LOCUS_BUILDS_KEY=" not in environ, "the service's own environment is out of the build's reach", environ)
+    expect("LOCUS_" not in environ and "KEEPER_" not in environ,
+           "the service's own environment is out of the build's reach", environ)
 
 
 def main(image):

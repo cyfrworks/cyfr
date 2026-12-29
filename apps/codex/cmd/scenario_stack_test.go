@@ -246,7 +246,7 @@ var shellLines = [][]string{{"setup-link", "--yes"}}
 
 // templateKeys are the settings the shipped template assigns empty for a first
 // run to write.
-var templateKeys = []string{instanceIDVar, link.KeyVar, link.PublicVar, link.SecretVar, backendsKeyVar, workerRootVar, buildsKeyVar, appArmorEnv}
+var templateKeys = []string{instanceIDVar, link.KeyVar, link.PublicVar, link.SecretVar, workerRootVar, appArmorEnv}
 
 // homeAnswers is what the real engine's stand-ins answer a call that asks of
 // the home itself, ok false for every other: it is open, and its folders are
@@ -274,7 +274,7 @@ func forgetSetup(t *testing.T) {
 const readsBeforeStop = 6
 
 // composedSecret is the .env line of a secret of the stack's own.
-const composedSecret = "CYFR_LOCUS_BACKENDS_KEY=" + keyBase + "\n"
+const composedSecret = link.SecretVar + "=" + keyBase + "\n"
 
 // firstRuns are the ways a first run is asked for.
 var firstRuns = [][]string{{"up", "--no-pull"}}

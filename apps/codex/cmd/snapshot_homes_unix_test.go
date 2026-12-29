@@ -30,7 +30,7 @@ func TestASocketIsLeftOutAsACountAndItsNameIsNotSaid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chdir(filepath.Join(volume, "0a1b", "programs", "mcp_1")); err != nil {
+	if err := os.Chdir(filepath.Join(volume, keptHome, "0a1b", "programs", "mcp_1")); err != nil {
 		t.Fatal(err)
 	}
 	listener, err := net.Listen("unix", "agent.sock")
@@ -60,7 +60,7 @@ func TestAFailedExtractionKeepsItsLinesInAFileBesideTheSnapshot(t *testing.T) {
 		keptFile(t, volume, signIn, "token-of-the-program")
 		// The stand-in's extraction writes no fifo back, and says so with
 		// its name, as GNU tar names what it cannot write.
-		if err := unix.Mkfifo(filepath.Join(volume, "0a1b", "programs", "mcp_1", "private.fifo"), 0o600); err != nil {
+		if err := unix.Mkfifo(filepath.Join(volume, keptHome, "0a1b", "programs", "mcp_1", "private.fifo"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -97,7 +97,7 @@ func TestTheKeptLinesFileFollowsNoLink(t *testing.T) {
 	r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
 		volume := s.addLocus()
 		keptFile(t, volume, signIn, "token-of-the-program")
-		if err := unix.Mkfifo(filepath.Join(volume, "0a1b", "programs", "mcp_1", "private.fifo"), 0o600); err != nil {
+		if err := unix.Mkfifo(filepath.Join(volume, keptHome, "0a1b", "programs", "mcp_1", "private.fifo"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -181,7 +181,7 @@ func failingRestore(t *testing.T) (*restoreScenario, string) {
 	r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
 		volume := s.addLocus()
 		keptFile(t, volume, signIn, "token-of-the-program")
-		if err := unix.Mkfifo(filepath.Join(volume, "0a1b", "programs", "mcp_1", "private.fifo"), 0o600); err != nil {
+		if err := unix.Mkfifo(filepath.Join(volume, keptHome, "0a1b", "programs", "mcp_1", "private.fifo"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	})

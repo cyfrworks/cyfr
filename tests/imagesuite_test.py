@@ -22,11 +22,10 @@ Usage: python3 -I tests/imagesuite_test.py
 
 import ast
 import glob
-import hashlib
-import hmac
 import http.server
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -829,34 +828,33 @@ class PoolBounds(unittest.TestCase):
 
 
 class PoolWire(unittest.TestCase):
-    """The pool wire's signer is the wire's own: each service's pool key and header, from one key, are the vector's,
-    and a service's route is asked in its own route, header and body."""
+    """The pool wire's signer is the wire's own: each service's pool key and header, from what it holds of a home, are
+    the vector's, and a service's route is asked in its own route, header and body."""
 
     def test_each_services_key_and_header_are_the_vectors(self):
         wire = imagesuite.POOL_WIRE
-        key = bytes.fromhex(wire["key_hex"])
+        # What the backends service holds of the home, and what the builds service does: the request key.
+        held = {"backends": wire["key_hex"], "builds": wire["services"]["builds"]["request_key_hex"]}
         # Those with a listener: the runtime is asked over its home's stream.
         self.assertEqual(sorted([*wire["services"], "runtime"]), sorted(imagesuite.ROLE_KINDS))
         for service, vector in wire["services"].items():
-            pool_key = imagesuite.pool_key(service, key)
+            pool_key = imagesuite.pool_key(service, bytes.fromhex(held[service]))
             self.assertEqual(pool_key.hex(), vector["pool_key_hex"])
-            if service == "builds":
-                held = hmac.new(key, b"cyfr-locus/v1/builds", hashlib.sha256).digest()
-                self.assertEqual(held.hex(), vector["request_key_hex"])
-            self.assertEqual(imagesuite.pool_header(service, pool_key, wire["ts"], wire["body"].encode()), vector["header"])
+            home = re.search(r" home=(\S+) ", vector["header"])[1]
+            self.assertEqual(imagesuite.pool_header(service, home, pool_key, wire["ts"], wire["body"].encode()), vector["header"])
         self.assertEqual(imagesuite.pool_body(512), wire["body"])
 
     def test_a_report_is_asked_on_the_route_under_the_signers_key(self):
         seen = []
         # The wall the stand-in's report names; a report naming none fails the suite.
-        walls = ["lacking"]
+        walls, counters = ["lacking"], []
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
                 body = self.rfile.read(int(self.headers["content-length"]))
                 seen.append((self.path, self.headers[imagesuite.POOL_WIRE["auth_header"]], body))
                 answer = json.dumps({"v": 2, "report": {"boot": "0" * 32, "budget": 0, "work": 0, "floor": 0, "used": 0,
-                                                        "wall": walls[0], "counters": []}}).encode()
+                                                        "wall": walls[0], "counters": counters}}).encode()
                 self.send_response(200)
                 self.send_header("content-length", str(len(answer)))
                 self.end_headers()
@@ -868,11 +866,17 @@ class PoolWire(unittest.TestCase):
         server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            key = bytes(range(32))
+            home = imagesuite.Home(secret=bytes(range(32)))
             base = f"http://127.0.0.1:{server.server_port}"
-            ask = imagesuite.pool_asks(base, "builds", key)
+            ask = imagesuite.pool_asks(base, "builds", home)
             self.assertEqual(imagesuite.pool_reports(ask, "builds"), ("0" * 32, []))
-            imagesuite.pool_ask(base, "builds", key, after=7, signer="backends")
+            imagesuite.pool_ask(base, "builds", home, after=7, signer="backends")
+            counters.append({"rev": 1, "day": "2026-12-29", "kind": "build", "athanor": f"{home.id}/ath_one", "bytes": 5})
+            self.assertEqual([c["athanor"] for c in imagesuite.pool_reports(ask, "builds")[1]], ["ath_one"])
+            counters[0]["athanor"] = f"{imagesuite.Home().id}/ath_one"
+            with self.assertRaises(SystemExit):
+                imagesuite.pool_reports(ask, "builds")
+            counters.clear()
             for wall in (None, "vm"):
                 walls[0] = wall
                 with self.assertRaises(SystemExit):
@@ -884,7 +888,7 @@ class PoolWire(unittest.TestCase):
         self.assertEqual(path, imagesuite.POOL_WIRE["route"])
         self.assertEqual(body, b'{"v":2,"after":0}')
         ts = int(header.split("ts=")[1].split()[0])
-        self.assertEqual(header, imagesuite.pool_header("builds", imagesuite.pool_key("builds", key), ts, body))
+        self.assertEqual(header, imagesuite.pool_header("builds", home.id, imagesuite.pool_key("builds", home.key("builds")), ts, body))
         self.assertNotEqual(header.split("mac=")[1], other.split("mac=")[1])
 
 
@@ -937,11 +941,12 @@ class TheStack(unittest.TestCase):
         self.assertEqual(sorted(line.strip() for line in changed),
                          ["- seccomp=./container.seccomp.json", "- seccomp=./keeper.seccomp.json", "image: ${CYFRD_IMAGE:-cyfr:unused}"])
 
-    def test_a_suite_whose_home_dials_mounts_a_folder_of_its_own_where_the_shipped_stack_does(self):
+    def test_every_suite_mounts_a_folder_of_homes_of_its_own_where_the_shipped_stack_does(self):
         with open(imagesuite.COMPOSE_FILE, encoding="utf-8") as handle:
             shipped = handle.read()
         self.assertEqual(shipped.count(f"      - ./data/locus:{imagesuite.LocusFolder.PATH}\n"), 1)
-        for rel in (os.path.join("locus-runtime-image", "compose.runtime.yml"), os.path.join("locus-backends-image", "compose.roles.yml")):
+        for rel in (os.path.join("locus-runtime-image", "compose.runtime.yml"), os.path.join("builder-image", "compose.builds.yml"),
+                    os.path.join("locus-backends-image", "compose.backends.yml")):
             with open(os.path.join(TESTS, rel), encoding="utf-8") as handle:
                 text = handle.read()
             self.assertIn(f"      - locus-folder:{imagesuite.LocusFolder.PATH}\n", text)
@@ -952,6 +957,78 @@ class TheStack(unittest.TestCase):
             vectors = json.load(handle)
         file = vectors["homes"][0]
         self.assertEqual(imagesuite.home_file(file["secret_hex"]), file["text"])
+        keys = vectors["keys"]
+        home = imagesuite.Home(secret=bytes.fromhex(keys["secret_hex"]))
+        for role in ("builds", "backends"):
+            self.assertEqual(home.key(role).hex(), keys[f"{role}_hex"])
+            self.assertEqual(home.unseen(role), [keys["secret_hex"], keys[f"{role}_hex"]])
+
+    def test_a_home_is_drawn_and_no_two_are_one(self):
+        one, other = imagesuite.Home(), imagesuite.Home()
+        self.assertRegex(one.id, r"\A[a-z2-7]{16}\Z")
+        self.assertEqual(len(one.secret), 32)
+        self.assertNotEqual((one.id, one.secret), (other.id, other.secret))
+
+    def test_a_stacks_homes_have_their_files_once_and_what_a_suite_then_does_stands(self):
+        calls = []
+
+        class Folder:
+            def __init__(self, image, project):
+                calls.append(("made", image, project))
+
+            def knows(self, home, secret):
+                calls.append(("knows", home, secret))
+
+        class Suite(imagesuite.Stack):
+            image, served = "image", [imagesuite.Home(), imagesuite.Home()]
+
+            def compose(self, *args, check=True):
+                return subprocess.CompletedProcess(args, 0, "", "")
+
+            def logs(self):
+                return ""
+
+        with mock.patch.object(imagesuite, "LocusFolder", Folder):
+            stack = Suite("imagesuite-test-homes")
+            self.addCleanup(stack.down)
+            stack.known()
+            stack.known()
+        self.assertEqual(calls, [("made", "image", stack.project)] + [("knows", home.id, home.secret.hex()) for home in Suite.served])
+
+
+class Health(unittest.TestCase):
+    """The image's probe asks each role at its own port by its own wire, and none where no folder of homes starts one."""
+
+    SCRIPT = os.path.join(TESTS, "..", "apps", "locus", "health.sh")
+
+    def test_each_health_body_is_at_its_wires_version(self):
+        with open(self.SCRIPT, encoding="utf-8") as handle:
+            script = handle.read()
+        with open(os.path.join(TESTS, "..", "contracts", "vectors", "locus_roles.json"), encoding="utf-8") as handle:
+            ports = {role["name"]: role["port"] for role in json.load(handle)["roles"]}
+        self.assertIn(f'cyfr-locus stream-check "$address:{ports["runtime"]}"', script)
+        for role in ("builds", "backends"):
+            with open(os.path.join(TESTS, "..", "contracts", "vectors", f"locus_{role}.json"), encoding="utf-8") as handle:
+                wire = json.load(handle)
+            self.assertIn(f"""-d '{{"version":{wire["version"]}}}' \\\n  "http://$address:{ports[role]}{wire["routes"]["health"]}" """, script)
+
+    def probe(self, folder):
+        """The probe's end where the folder of homes is `folder`, on a machine whose guard has no address: what is asked
+        first is whether there is anybody to ask."""
+        with open(self.SCRIPT, encoding="utf-8") as handle:
+            script = handle.read().replace("/srv/locus/homes", folder)
+        quiet = "awk() { :; }\n"
+        return subprocess.run(["sh", "-c", quiet + script], capture_output=True, text=True)
+
+    def test_without_the_folder_of_homes_it_is_unhealthy_and_says_so(self):
+        scratch = tempfile.mkdtemp(prefix="imagesuite-test-health-")
+        self.addCleanup(shutil.rmtree, scratch, True)
+        gone = self.probe(os.path.join(scratch, "homes"))
+        self.assertEqual(gone.returncode, 1)
+        self.assertIn("no role is started", gone.stderr)
+        there = self.probe(scratch)
+        self.assertEqual(there.returncode, 1)
+        self.assertIn("no island address", there.stderr)
 
 
 class Redaction(unittest.TestCase):

@@ -437,13 +437,84 @@ class Service:
         return 200, {"version": VERSION, "status": "closed"}, "bb"
 
 
+class Known(unittest.TestCase):
+    """The backends stack's Locus knows its homes from its first start, and a second instance of it the same ones."""
+
+    class Folder:
+        """The folder of homes standing in for a volume: it keeps what it was told, in order."""
+
+        PATH, made = imagesuite.LocusFolder.PATH, []
+
+        def __init__(self, image, project):
+            self.project, self.told = project, []
+            self.made.append(self)
+
+        def knows(self, home, secret):
+            self.told.append((home, secret))
+
+        def mounted(self):
+            return ["--volume", f"{self.project}:{self.PATH}"]
+
+    def test_the_file_of_each_home_is_there_before_a_service_starts(self):
+        ran, started = [], []
+
+        class Suite(harness.Stack):
+            def compose(self, *args, check=True, env=None):
+                started.append((args[0], self.folder and list(self.folder.told)))
+                return subprocess.CompletedProcess(args, 0, "", "")
+
+            def inspect(self, container):
+                return {"Name": "/one", "Config": {"Env": [], "Entrypoint": ["cyfr-locus", "serve"]},
+                        "State": {"Health": {"Status": "healthy"}},
+                        "HostConfig": {"Mounts": [{"Type": "volume", "Source": "theirs", "Target": imagesuite.LocusFolder.PATH},
+                                                  {"Type": "volume", "Source": "kept", "Target": harness.KEPT_ROOT}]}}
+
+        def run(*args, check=True, env=None, timeout=None):
+            ran.append(args)
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with mock.patch.object(imagesuite, "LocusFolder", self.Folder), mock.patch.object(harness, "run", run), \
+                mock.patch.object(imagesuite, "run", run):
+            suite = Suite("harness-test", "image", homes=[imagesuite.Home(), imagesuite.Home()])
+            self.addCleanup(suite.down)
+            homes = [(home.id, home.secret.hex()) for home in suite.served]
+            with self.assertRaises(SystemExit):
+                suite.up()
+            suite.guard = suite.container = CONTAINER
+            suite.alone("lost")
+        self.assertEqual(started[0], ("up", homes))
+        first, second = self.Folder.made
+        self.assertEqual((first.project, second.project, second.told), (suite.project, f"{suite.project}-lost", homes))
+        service = " ".join(ran[-1])
+        self.assertIn(f"--volume {suite.project}-lost:{self.Folder.PATH} ", service)
+        self.assertNotIn("theirs", service)
+
+
+class Places(unittest.TestCase):
+    """Where the container has what is kept is by the home it is of, and where a program has it is not."""
+
+    def test_two_homes_of_people_of_one_id_have_nothing_in_one_place(self):
+        stack = harness.Stack.__new__(harness.Stack)
+        stack.served = [imagesuite.Home(), imagesuite.Home()]
+        stack.home = stack.served[0]
+        person = harness.person_of(OWNER)
+        self.assertRegex(person, r"\A[0-9a-f]{64}\Z")
+        for home in stack.served:
+            root = f"{harness.KEPT_ROOT}/{home.id}"
+            self.assertEqual((stack.disk_of(OWNER, home), stack.home_of(OWNER, "mcp_row", home), stack.record_of(OWNER, home)),
+                             (f"{root}/{person}", f"{root}/{person}/programs/mcp_row", f"{root}/.disks/{person}.json"))
+        self.assertEqual(stack.disk_of(OWNER), stack.disk_of(OWNER, stack.served[0]))
+        self.assertEqual(harness.home_of(OWNER, "mcp_row"), f"{harness.KEPT_ROOT}/{person}/programs/mcp_row")
+
+
 class Sessions(unittest.TestCase):
     def setUp(self):
         self.service = Service()
         patch = mock.patch.object(harness, "post", self.service.post)
         patch.start()
         self.addCleanup(patch.stop)
-        self.c = harness.Controller("http://unit", bytes(32))
+        self.home = imagesuite.Home(secret=bytes(32))
+        self.c = harness.Controller("http://unit", self.home)
         self.c.boot = "bb"
 
     def test_a_session_message_names_its_signer_and_leaves_an_absent_member_absent(self):
@@ -456,10 +527,26 @@ class Sessions(unittest.TestCase):
         self.assertRegex(body["lifetime"], r"\Alt_[0-9a-f]{32}_[0-9a-f]{32}\Z")
         self.assertEqual(body["lifetime"], harness.new_lifetime("bb", body["lifetime"][-32:]))
         self.assertTrue(request.url.endswith(harness.ROUTES["session"]))
-        signing = harness.owner_key(bytes(32), "ath_unit", "mcp_unit", 1, 3)
-        fields = {"athanor": "ath_unit", "server": "mcp_unit", "generation": 1, "epoch": 3, "boot": "bb", "ts": 1,
-                  "nonce": "n_1"}
+        signing = harness.owner_key(self.home.key("backends"), "ath_unit", "mcp_unit", 1, 3)
+        fields = {"home": self.home.id, "athanor": "ath_unit", "server": "mcp_unit", "generation": 1, "epoch": 3,
+                  "boot": "bb", "ts": 1, "nonce": "n_1"}
         self.assertEqual(request.headers[harness.AUTH_HEADER], harness.invoke_header(signing, fields, request.body))
+        self.assertIn(f"v1 kind=invoke home={self.home.id} athanor=ath_unit ", request.headers[harness.AUTH_HEADER])
+
+    def test_one_home_that_says_to_be_another_signs_with_its_own_key(self):
+        other = imagesuite.Home()
+        stranger = harness.Controller("http://unit", imagesuite.Home(other.id, self.home.secret))
+        stranger.boot = "bb"
+        signed = [c.sign_session(OWNER, {"type": "recv"}, ts=1, nonce="n_1").headers[harness.AUTH_HEADER]
+                  for c in (stranger, self.controller(other))]
+        named, macs = zip(*(header.rsplit(" mac=", 1) for header in signed))
+        self.assertEqual(named[0], named[1])
+        self.assertNotEqual(macs[0], macs[1])
+
+    def controller(self, home):
+        c = harness.Controller("http://unit", home)
+        c.boot = "bb"
+        return c
 
     def test_each_open_is_a_lifetime_of_its_own_and_a_close_names_the_one_that_opened_its_session(self):
         _status, first = self.c.open(OWNER, "probe")

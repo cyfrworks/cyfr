@@ -5,10 +5,11 @@
 # (tests/builder-image/stack.py): the locus service keeps every setting
 # compose gives it, its security options among them (compose appends a
 # `security_opt` list and refuses an entry named twice, so none is named
-# here), and the namespace of its guard. The suite sets the builds key
-# alone (CYFR_LOCUS_BUILDS_KEY, which the shipped service reads as
-# LOCUS_BUILDS_KEY), so the keeper starts the builds role and no other.
-# This adds only the image under test, the residue canary
+# here), and the namespace of its guard. The folder at /srv/locus has the
+# files of the tests' homes, so the keeper starts all three roles, and the
+# suites ask the builds role alone. This adds only the image under test, that
+# folder, a volume of the project's own, which holds root's files as the
+# shipped folder does, the residue canary
 # (tests/fixtures/residue-canary.go) and the two settings a test chooses:
 # the build pool's uid range and the build deadline (empty for the
 # default). On the guard it adds the image under test, a loopback port for
@@ -25,6 +26,7 @@ services:
     image: ${BUILDER_IMAGE:?set BUILDER_IMAGE}
     pull_policy: never
     volumes:
+      - locus-folder:/srv/locus
       - ${CANARY_DIR:?set CANARY_DIR}:/canary:ro
     entrypoint: ["cyfr-locus", "serve", "--role", "runtime:10011:4200:runner:private:floor", "--role", "builds:10012:4100:build", "--role", "backends:10013:4101:backends:kept", "--pool", "runner:30101-30196:relay", "--pool", "build:${BUILD_POOL:?set BUILD_POOL}:routed", "--pool", "backends:20001-20032:routed", "--homes", "runtime:/srv/locus", "--home-root", "/var/lib/locus/homes", "--kept-homes", "/var/lib/locus/kept:40001-49999", "--guard", "/run/cyfr-guard-control/guard.sock", "--self-role", "runtime", "--self-role", "builds", "--self-role", "backends"]
     environment:
@@ -55,3 +57,5 @@ services:
 networks:
   locus:
     enable_ipv6: true
+volumes:
+  locus-folder:
