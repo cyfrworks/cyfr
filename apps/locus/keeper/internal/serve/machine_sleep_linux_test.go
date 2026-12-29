@@ -1344,7 +1344,8 @@ func TestAVMThatEndsAsItsCheckpointIsPublishedLeavesNone(t *testing.T) {
 							k.s.loseMachine(m, "a test")
 						}
 						vmEventually(t, "its VMM's end", f.ended)
-						sp.gone(nil) // as one whose guest is lost to it
+						sp.unheld() // as one whose guest is lost to it
+						sp.gone(nil)
 						select {
 						case <-sp.retired:
 						case <-time.After(20 * time.Second):
