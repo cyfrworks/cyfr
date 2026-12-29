@@ -92,7 +92,7 @@ func bounded() (context.Context, context.CancelFunc) {
 }
 
 // saves reads the tables the static rules' digest is of: both families'
-// filter tables and the IPv4 nat table. A read that fails answers no
+// filter and raw tables and the IPv4 nat table. A read that fails answers no
 // digest, so nothing is ever recorded or compared of a table that could
 // not be read.
 func saves(ctx context.Context, log *logx.Logger) (string, error) {
@@ -254,7 +254,7 @@ func (k *rulesOf) install(r *route) error {
 	if err := k.record(ctx, iface); err != nil {
 		return fail(fmt.Sprintf("route %s could not be recorded", iface), err)
 	}
-	k.log.Info("route %s for %s (%s) installed, mark %d", iface, r.inner, describeReach(r), r.mark)
+	k.log.Info("route %s for %s (%s) installed, mark %d", iface, r.inner, k.describeReach(r), r.mark)
 	return nil
 }
 
@@ -263,12 +263,12 @@ func (k *rulesOf) install(r *route) error {
 // known state, and its server withdraws it.
 var errRouteBroken = errors.New("the route's rules are in no known state")
 
-// change replaces a machine's route chain, old's, with next's in one
-// commit and records it. A change the kernel refused leaves old's chain
-// standing. One whose commit may have gone in, a restore that outlived its
-// bound or a record that cannot be written, puts old's back on a bound of
-// its own, which old's record, written whole or not at all, still names;
-// where that fails too is errRouteBroken.
+// change replaces a machine's two chains, old's, with next's, each in one
+// commit of its table, and records them. A change that fails may have
+// changed one of them or both: a restore the kernel refused or that outlived
+// its bound, or a record that cannot be written. It puts old's back on a
+// bound of its own, which old's record, written whole or not at all, still
+// names; where that fails too is errRouteBroken.
 func (k *rulesOf) change(old, next *route) error {
 	ctx, cancel := context.WithTimeout(context.Background(), k.bound)
 	defer cancel()
@@ -283,15 +283,14 @@ func (k *rulesOf) change(old, next *route) error {
 	case err == nil:
 		err = k.record(ctx, iface)
 		if err == nil {
-			k.log.Info("route %s for %s changed to %s", iface, next.inner, describeReach(next))
+			k.log.Info("route %s for %s changed to %s", iface, next.inner, k.describeReach(next))
 			return nil
 		}
 		err = fmt.Errorf("its record: %w", err)
 	case ctx.Err() == nil:
-		// The kernel refused the commit: the old chain stands whole.
-		return fmt.Errorf("route %s's new reach: %w", iface, err)
+		err = fmt.Errorf("its restore: %w", err)
 	default:
-		err = fmt.Errorf("its restore did not finish within %s, and its commit may have gone in", k.bound)
+		err = fmt.Errorf("its restore did not finish within %s", k.bound)
 	}
 	back, cancelBack := context.WithTimeout(context.Background(), k.bound)
 	defer cancelBack()
@@ -301,9 +300,9 @@ func (k *rulesOf) change(old, next *route) error {
 	return fmt.Errorf("route %s's change is not known to stand (%v), and its old reach is put back", iface, err)
 }
 
-// describeReach is a route's reach as the log says it, with its IPv4
-// addresses.
-func describeReach(r *route) string {
+// describeReach is a route's reach as the log says it, with the addresses
+// its connections are spliced to.
+func (k *rulesOf) describeReach(r *route) string {
 	what := r.reach
 	switch {
 	case r.reach == ReachRole && r.private:
@@ -311,10 +310,8 @@ func describeReach(r *route) string {
 	case r.reach == ReachRole:
 		what = fmt.Sprintf("role %d", r.port)
 	}
-	for _, a := range r.addresses {
-		if family(a) == 4 {
-			what += " " + a
-		}
+	for _, a := range k.st.spliced(r) {
+		what += " " + a
 	}
 	return what
 }
@@ -349,6 +346,7 @@ func listed(ctx context.Context, iface string) (installed, error) {
 	var k installed
 	k.r, _ = iptables(ctx, true, "-S", chainRoute+slot)
 	k.p, _ = iptables(ctx, true, "-S", chainPass+slot)
+	k.listen, _ = iptables(ctx, true, "-t", "nat", "-S", chainListen+slot)
 	var err error
 	if k.out, err = iptables(ctx, false, "-S", chainOut); err != nil {
 		return k, err
@@ -356,7 +354,13 @@ func listed(ctx context.Context, iface string) (installed, error) {
 	if k.in, err = iptables(ctx, false, "-S", chainIn); err != nil {
 		return k, err
 	}
+	if k.spliced, err = iptables(ctx, false, "-S", chainSpliced); err != nil {
+		return k, err
+	}
 	if k.roles, err = iptables(ctx, false, "-t", "nat", "-S", chainRoles); err != nil {
+		return k, err
+	}
+	if k.tls, err = iptables(ctx, false, "-t", "nat", "-S", chainTLS); err != nil {
 		return k, err
 	}
 	k.raw, err = iptables(ctx, false, "-t", "raw", "-S", "PREROUTING")
@@ -530,11 +534,15 @@ func routesInstalled(ctx context.Context, log *logx.Logger, p place) error {
 	if err != nil {
 		return notReady("the IPv4 rules could not be read")
 	}
-	roles, err := iptables(ctx, false, "-t", "nat", "-S", chainRoles)
+	nat, err := iptables(ctx, false, "-t", "nat", "-S")
 	if err != nil {
-		return notReady("the roles' forwarding could not be read")
+		return notReady("the IPv4 nat rules could not be read")
 	}
-	chains, jumps := routesListed(filter, roles)
+	raw, err := iptables(ctx, false, "-t", "raw", "-S", "PREROUTING")
+	if err != nil {
+		return notReady("the IPv4 raw rules could not be read")
+	}
+	chains, jumps := routesListed(filter, nat, raw)
 	if !slices.Equal(chains, recorded) {
 		return notReady("the routes' chains are not the routes the guard recorded")
 	}
