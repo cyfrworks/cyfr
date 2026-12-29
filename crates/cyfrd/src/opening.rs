@@ -6,10 +6,12 @@
 
 use std::ffi::OsStr;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use arca::{DomainSpec, FileStanding, LeaseKeeper, OpenError, SecurityCap, Store};
+use arca::{
+    DomainSpec, FileStanding, LeaseKeeper, LeaseLost, OpenError, Replica, SecurityCap, Store,
+};
 use prima::teller::Opening;
 use prima::{Class, Generation, HomeId, Refusal};
 use sanctum::{Custody, Floor, Foundation, RestoreError, Unfollowed};
@@ -41,10 +43,6 @@ pub(crate) enum Stop {
     Unavailable(String),
     /// Another machine holds the home, or may. Starting again here would have
     /// two of it open.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no home is kept on more than one machine yet")
-    )]
     ClaimLost(String),
     /// Somebody has to change something first.
     Refused(String),
@@ -98,6 +96,31 @@ impl From<OpenError> for Stop {
                 return Self::Unavailable("another process holds this home".to_owned());
             }
             OpenError::Failed(why) => return Self::Faulted(why.to_string()),
+            OpenError::Elsewhere => return LeaseLost::Claimed.into(),
+            OpenError::Unreached => {
+                let why = "object storage does not say whether this home is this node's";
+                return Self::Unavailable(why.to_owned());
+            }
+            OpenError::Unclaimed => {
+                "the description: replica is missing: this home is kept in object storage as \
+                 well, and opens by its claim there alone"
+                    .to_owned()
+            }
+            OpenError::Behind => {
+                "the home's file has less than object storage was told of it: it was put back \
+                 without saying so"
+                    .to_owned()
+            }
+            OpenError::Unrestorable => {
+                "object storage has no claim of this home, or no whole copy, and this node has \
+                 no file of it"
+                    .to_owned()
+            }
+            OpenError::RestoreDeclared => {
+                "a restore of this home is declared, and takes away what is made before the home \
+                 has opened once"
+                    .to_owned()
+            }
             OpenError::AnotherHome => {
                 "the description: folder is another home's than home_id".to_owned()
             }
@@ -130,6 +153,22 @@ impl From<OpenError> for Stop {
                 format!("{statement} is not what a home may have: {why}")
             }
         })
+    }
+}
+
+impl From<LeaseLost> for Stop {
+    fn from(why: LeaseLost) -> Self {
+        match why {
+            LeaseLost::RanOut => {
+                Self::Faulted("the home is another's, or its lease ran out".to_owned())
+            }
+            LeaseLost::Claimed => {
+                Self::ClaimLost("this home is another node's, or may be open there".to_owned())
+            }
+            LeaseLost::Unshipped => Self::Unavailable(
+                "object storage did not have what this home committed in time".to_owned(),
+            ),
+        }
     }
 }
 
@@ -200,6 +239,14 @@ impl Patience {
     }
 }
 
+/// The last opening of `home` that the teller there serves, which it says to
+/// whoever opens the home, whatever for.
+pub(crate) async fn floor(home: HomeId, teller_at: &Path) -> Result<Option<Generation>, Stop> {
+    let greets = Patience::begins();
+    let said = greets.greets(&Custody::new(teller_at), home, None).await?;
+    Ok(said.floor)
+}
+
 /// The home's file, held by this process, and the one that opens its
 /// credentials.
 pub(crate) struct Opened {
@@ -214,14 +261,18 @@ pub(crate) struct Opened {
 /// is older than one already served is refused with nothing written. The home
 /// is this process's for as long as somebody renews what is answered beside
 /// it.
+///
+/// One that is kept in object storage as well is claimed there first, by
+/// `replica`, and is another node's where that fails.
 pub(crate) async fn store(
     home: HomeId,
     folder: PathBuf,
     teller_at: PathBuf,
+    replica: Option<Replica>,
 ) -> Result<(Opened, LeaseKeeper), Stop> {
     let (custody, patience) = (Custody::new(&teller_at), Patience::begins());
     let floor = patience.greets(&custody, home, None).await?.floor;
-    let opening = Store::open(&folder, home, floor, DOMAINS).await?;
+    let opening = Store::open(&folder, home, floor, DOMAINS, replica.as_ref()).await?;
     let opened = Opened {
         store: opening.store,
         cap: opening.cap,

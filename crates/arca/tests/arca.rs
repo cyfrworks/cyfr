@@ -21,6 +21,8 @@ mod opening;
 mod outbox;
 #[path = "arca/properties.rs"]
 mod properties;
+#[path = "arca/replica.rs"]
+mod replica;
 #[path = "arca/reserve.rs"]
 mod reserve;
 #[path = "arca/scoping.rs"]

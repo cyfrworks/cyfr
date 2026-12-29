@@ -33,8 +33,12 @@ impl Quota for Unlimited {
 
 /// What the process is told by its environment: the home's folder, and the
 /// place among `Point::ALL`, whether after, and how many times it goes past.
-const ENDS: &str = "ARCA_TEST_ENDS_AT";
-const FOLDER: &str = "ARCA_TEST_FOLDER";
+pub(crate) const ENDS: &str = "ARCA_TEST_ENDS_AT";
+pub(crate) const FOLDER: &str = "ARCA_TEST_FOLDER";
+
+/// The changes that are of a home alone that is had back from object storage
+/// (`a_home_that_is_kept_elsewhere_too_is_whole_wherever_its_process_ends`).
+const OF_ONE_PULLED: [Point; 2] = [Point::PulledSome, Point::Pulled];
 
 /// How many notes it keeps. Each third one lets go of the one before it.
 const NOTES_KEPT: i64 = 5;
@@ -45,17 +49,17 @@ fn bytes(number: i64) -> Vec<u8> {
 }
 
 /// Where the process says what it was told is done, and what went wrong.
-fn told(folder: &Path) -> std::path::PathBuf {
+pub(crate) fn told(folder: &Path) -> std::path::PathBuf {
     folder.with_extension("told")
 }
 
-fn wrong(folder: &Path) -> std::path::PathBuf {
+pub(crate) fn wrong(folder: &Path) -> std::path::PathBuf {
     folder.with_extension("wrong")
 }
 
 /// A home of such a process, and what it said. Both are gone with this,
 /// however the test ends.
-struct Case(Folder);
+pub(crate) struct Case(pub(crate) Folder);
 
 impl std::ops::Deref for Case {
     type Target = Folder;
@@ -198,11 +202,22 @@ const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Runs that process on `folder` to its end, which comes by itself.
 fn run(folder: &Path, ends: Option<(usize, bool, u32)>) -> ExitStatus {
+    run_as("crash::the_process_that_is_ended", folder, ends, None)
+}
+
+/// The same of the test `name`, with one more thing for it to know.
+pub(crate) fn run_as(
+    name: &str,
+    folder: &Path,
+    ends: Option<(usize, bool, u32)>,
+    more: Option<(&str, &Path)>,
+) -> ExitStatus {
     let ends = ends.map(|(point, after, passes)| format!("{point} {} {passes}", u8::from(after)));
     let wrong = std::fs::File::create(wrong(folder)).unwrap();
     let mut process = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "crash::the_process_that_is_ended", "--nocapture"])
+        .args(["--exact", name, "--nocapture"])
         .env(FOLDER, folder)
+        .envs(more)
         // One number is no place, and ends nothing.
         .env(ENDS, ends.unwrap_or_else(|| "0".to_owned()))
         .stdout(std::process::Stdio::null())
@@ -224,7 +239,7 @@ fn run(folder: &Path, ends: Option<(usize, bool, u32)>) -> ExitStatus {
 }
 
 /// What it said, by the word before each number.
-fn said(folder: &Path) -> BTreeMap<String, BTreeSet<i64>> {
+pub(crate) fn said(folder: &Path) -> BTreeMap<String, BTreeSet<i64>> {
     let mut said = BTreeMap::<_, BTreeSet<_>>::new();
     for line in std::fs::read_to_string(told(folder))
         .unwrap_or_default()
@@ -358,7 +373,8 @@ fn copy(from: &Path, to: &Path) {
 #[test]
 fn a_home_is_whole_wherever_its_process_ends() {
     let mut cases = Vec::new();
-    for point in 0..Point::ALL.len() {
+    let points = (0..Point::ALL.len()).filter(|at| !OF_ONE_PULLED.contains(&Point::ALL[*at]));
+    for point in points.clone() {
         for after in [false, true] {
             for again in [false, true] {
                 for passes in [0, 3] {
@@ -413,11 +429,12 @@ fn a_home_is_whole_wherever_its_process_ends() {
         }
     });
     let reached = reached.into_inner().unwrap();
-    for (point, name) in Point::ALL.iter().enumerate() {
+    for point in points {
         for after in [false, true] {
             assert!(
                 reached.contains(&(point, after)),
-                "nothing came to {name:?}"
+                "nothing came to {:?}",
+                Point::ALL[point]
             );
         }
     }
@@ -484,6 +501,7 @@ fn nothing_changes_the_folder_but_at_a_point() {
         ("disk.rs", "rename"),
         // It names two of these, and asks how much of the disk is free.
         ("disk.rs", "rustix::fs::"),
+        ("disk.rs", "set_len"),
         // Of a folder and of a file, each as it is made.
         ("disk.rs", "set_permissions"),
         ("disk.rs", "set_permissions"),

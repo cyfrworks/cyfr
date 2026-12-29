@@ -141,7 +141,9 @@ func TestAStandbyAndAReplicatedHomeAreSoAfterTheFileIsOpenedAgain(t *testing.T) 
 	standby.State, standby.Replicated = Standby, true
 	must(t, s.Add(standby))
 	must(t, s.Add(one))
-	must(t, s.Replicate(one.ID))
+	must(t, s.Replicate(standby.ID, false))
+	must(t, s.Replicate(standby.ID, true))
+	must(t, s.Replicate(one.ID, true))
 	must(t, s.Move(one.ID, Waking))
 	must(t, s.Opened(one.ID, "act_1"))
 	must(t, s.Closed(one.ID, Said{}))
@@ -338,7 +340,7 @@ func TestAHomeThatIsNotThereIsNotChanged(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
 	for what, err := range map[string]error{
 		"Move": s.Move("nobody", Waking), "Opened": s.Opened("nobody", "act"),
-		"Closed": s.Closed("nobody", Said{Generation: 1}), "Due": s.Due("nobody", sql.Null[int64]{}), "Settle": s.Settle("nobody", 1), "Release": s.Release("nobody"), "Replicate": s.Replicate("nobody"),
+		"Closed": s.Closed("nobody", Said{Generation: 1}), "Due": s.Due("nobody", sql.Null[int64]{}), "Settle": s.Settle("nobody", 1), "Release": s.Release("nobody"), "Replicate": s.Replicate("nobody", true),
 	} {
 		if err == nil {
 			t.Errorf("%s said nothing", what)

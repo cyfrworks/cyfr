@@ -30,6 +30,7 @@ import (
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/cgroup"
 	"github.com/cyfrworks/cyfr/enterprise/internal/control"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -72,6 +73,24 @@ type Islands interface {
 	Kept(context.Context, store.Home) (string, error)
 }
 
+// Group is the object storage of the hosting group, in which a home may be kept
+// as well.
+type Group interface {
+	// Ready fails unless it answers, and holds a write to its condition.
+	Ready(context.Context) error
+	// Relay answers the home at the socket, which is the user's and the group's
+	// of those numbers, with what is its own there, until that is closed.
+	Relay(home, socket string, user, group int) (io.Closer, error)
+	// Claim is whose the home is by it, or nil where nobody claimed it.
+	Claim(ctx context.Context, home string) (*replica.Claim, string, error)
+	// Forget takes all there is of a home of this node's away.
+	Forget(ctx context.Context, home string) error
+}
+
+// errNoGroup is of a home that is kept in object storage, where this node was
+// started with none.
+var errNoGroup = errors.New("the home is kept in object storage as well, and this cyfr-hostd is started with none: `cyfr-hostd serve --replica-bucket` names it")
+
 // Host is this machine: it makes the homes' folders and starts their
 // processes.
 type Host struct {
@@ -93,6 +112,10 @@ type Host struct {
 	HomeLimits, TellerLimits cgroup.Limits
 	// Islands are the homes' Loci, or nil for homes that run nothing.
 	Islands Islands
+	// Group is the object storage, or nil where no home is kept in one, and
+	// Node this node's id there.
+	Group Group
+	Node  string
 	// OneUser has every folder and process be this process's own user's, for
 	// a test that does not run as root. Nothing keeps homes apart then.
 	OneUser bool
@@ -147,10 +170,20 @@ func (h *Host) Make(ctx context.Context, row store.Home) error {
 	return h.Islands.Make(ctx, row)
 }
 
-// Unmake takes the home's groups, island and folders away with what is in them.
+// Unmake takes the home's groups, island and folders away with what is in them,
+// and what object storage has of it: that first, since what is left of a home
+// is found by its row, and nobody opens one of which something is gone.
 func (h *Host) Unmake(ctx context.Context, row store.Home) error {
 	if err := h.clearGroups(ctx, row.ID, true); err != nil {
 		return err
+	}
+	if row.Replicated {
+		if h.Group == nil {
+			return errNoGroup
+		}
+		if err := h.Group.Forget(ctx, row.ID); err != nil {
+			return err
+		}
 	}
 	if h.Islands != nil {
 		if err := h.Islands.Unmake(ctx, row); err != nil {
@@ -223,6 +256,13 @@ func clearGroup(ctx context.Context, group *cgroup.Group, within time.Duration, 
 	return group.Remove()
 }
 
+// Lacks is whether the home's folder has no file of the home's, which is asked
+// by its name alone.
+func (h *Host) Lacks(row store.Home) bool {
+	_, err := os.Lstat(filepath.Join(place(row.Folder).home(), "home.db"))
+	return errors.Is(err, fs.ErrNotExist)
+}
+
 // Usage is what the home's two folders have on the disk.
 func (h *Host) Usage(row store.Home) (bytes int64, err error) {
 	for _, folder := range []string{place(row.Folder).home(), place(row.Folder).teller()} {
@@ -268,8 +308,44 @@ func (h *Host) describe(row store.Home) (text []byte, locus bool, err error) {
 	if h.Islands != nil {
 		told.Locus = h.Islands.Endpoint(row)
 	}
+	if row.Replicated {
+		told.Replica = &control.Replica{Socket: at.replicaSocket(), Node: h.Node}
+	}
 	text, err = told.Encode()
 	return text, told.Locus != nil, err
+}
+
+// relays has the home be relayed to its object storage, if it is kept in one,
+// until ends is called.
+func (h *Host) relays(row store.Home) (ends func(), err error) {
+	if !row.Replicated {
+		return func() {}, nil
+	}
+	if h.Group == nil {
+		return nil, errNoGroup
+	}
+	at, by := place(row.Folder).replicaSocket(), h.owners(row)
+	relay, err := h.Group.Relay(row.ID, at, by.cyfrd, by.group)
+	if err != nil {
+		return nil, fmt.Errorf("its relay to the object storage: %w", err)
+	}
+	return func() { _ = errors.Join(relay.Close(), os.Remove(at)) }, nil
+}
+
+// Stored is what object storage has of the home: whether anybody claimed it
+// there, and whether a whole copy of it is there.
+func (h *Host) Stored(ctx context.Context, row store.Home) (is Stored, err error) {
+	if h.Group == nil {
+		return is, errNoGroup
+	}
+	if err := h.Group.Ready(ctx); err != nil {
+		return is, err
+	}
+	claim, _, err := h.Group.Claim(ctx, row.ID)
+	if err != nil || claim == nil {
+		return is, err
+	}
+	return Stored{Claimed: true, Copied: claim.Base != nil}, nil
 }
 
 // Teller starts the home's teller, as its own user.
@@ -325,8 +401,16 @@ func (h *Host) Start(row store.Home) (Process, error) {
 	if locus {
 		h.Islands.Begin(row)
 	}
+	relayed, err := h.relays(row)
+	if err != nil {
+		if locus {
+			h.Islands.End(row)
+		}
+		return nil, errors.Join(err, tell.Close(), status.Close(), os.Remove(at.httpSocket()))
+	}
 	last := func() {
 		_ = os.Remove(at.httpSocket())
+		relayed()
 		if locus {
 			h.Islands.End(row)
 		}
@@ -368,8 +452,13 @@ func (h *Host) admin(ctx context.Context, row store.Home, what string) ([]byte, 
 	cmd := exec.Command(h.Cyfrd, "admin", what, "--description", fmt.Sprintf("fd:%d", control.DescriptionFD))
 	cmd.ExtraFiles = []*os.File{description}
 	cmd.Stdout = theirs
-	program, err := h.start(row, by.cyfrd, cyfrdGroup, h.HomeLimits, func() {}, cmd)
+	relayed, err := h.relays(row)
 	if err != nil {
+		return nil, errors.Join(err, tell.Close())
+	}
+	program, err := h.start(row, by.cyfrd, cyfrdGroup, h.HomeLimits, relayed, cmd)
+	if err != nil {
+		relayed()
 		return nil, errors.Join(err, tell.Close())
 	}
 	go func() {
@@ -418,7 +507,28 @@ func (h *Host) admin(ctx context.Context, row store.Home, what string) ([]byte, 
 
 // SetupLink is what the home itself makes. What it answered is not repeated
 // where it is no link.
-func (h *Host) SetupLink(ctx context.Context, row store.Home) (string, error) {
+//
+// One that is kept in object storage as well is claimed for that, which would
+// hide that its files are old. So its teller is there meanwhile, which knows.
+func (h *Host) SetupLink(ctx context.Context, row store.Home) (_ string, err error) {
+	if row.Replicated {
+		teller, err := h.Teller(row)
+		if err != nil {
+			return "", fmt.Errorf("its teller did not start: %w", err)
+		}
+		// Nothing of the home is left once this is over, as whoever opens it
+		// next counts on.
+		defer func() {
+			select {
+			case <-teller.Ended():
+				if err != nil {
+					err = fmt.Errorf("%w; %w", err, endedAs(teller))
+				}
+			default:
+				endTeller(teller)
+			}
+		}()
+	}
 	said, err := h.admin(ctx, row, "setup-link")
 	if err != nil {
 		return "", err
