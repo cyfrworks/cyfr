@@ -27,8 +27,9 @@ use prima::teller::{
     SessionOwner, TellerRefusal, Template, VERSION, Variable, WireRefusal,
 };
 use prima::{
-    Activation, AthanorId, CardId, EntryId, EntryRef, Generation, HomeId, PersonId, RunId, ScopeId,
-    ScopeSet, Secret, SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId, b64, jcs, secret,
+    Activation, AthanorId, CardId, EntryId, EntryRef, Generation, HomeId, Mark, PersonId, RunId,
+    ScopeId, ScopeSet, Secret, SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId, b64, jcs,
+    secret,
 };
 use proptest::collection::{btree_map, vec};
 use proptest::prelude::*;
@@ -378,6 +379,13 @@ fn generation() -> impl Strategy<Value = Generation> {
     (1..=MAX_SAFE_INTEGER).prop_map(|n| Generation::new(n).unwrap())
 }
 
+fn mark() -> impl Strategy<Value = Mark> {
+    (generation(), 0..=MAX_SAFE_INTEGER).prop_map(|(generation, authority_rev)| Mark {
+        generation,
+        authority_rev,
+    })
+}
+
 /// Any text, a quote and a letter past ASCII among it.
 fn said() -> impl Strategy<Value = String> {
     prop_oneof!["[a-z0-9:/._-]{0,16}", "\\PC{0,8}"]
@@ -435,9 +443,10 @@ fn placement() -> impl Strategy<Value = Placement> {
 }
 
 fn job() -> impl Strategy<Value = Job> {
-    let opening = (any::<[u8; 10]>(), generation()).prop_map(|(random, generation)| Opening {
+    let opening = (any::<[u8; 10]>(), mark()).prop_map(|(random, mark)| Opening {
         activation: Activation::mint(3, random),
-        generation,
+        generation: mark.generation,
+        authority_rev: mark.authority_rev,
     });
     let hello =
         (any::<[u8; 10]>(), proptest::option::of(opening)).prop_map(|(home, opening)| Job::Hello {
@@ -667,13 +676,13 @@ fn answer() -> impl Strategy<Value = Answer> {
         TellerRefusal::Internal,
     ]);
     prop_oneof![
-        (proptest::option::of(generation()), said(), said()).prop_map(
-            |(floor, kid, public_key)| Answer::Hello {
+        (proptest::option::of(mark()), said(), said()).prop_map(|(floor, kid, public_key)| {
+            Answer::Hello {
                 v: VERSION.to_owned(),
                 floor,
                 intake: IntakeKey { kid, public_key },
             }
-        ),
+        }),
         said().prop_map(|envelope| Answer::Sealed {
             envelope: Envelope(envelope)
         }),

@@ -5,9 +5,9 @@ use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
-use prima::b64;
 use prima::teller::{Binding, Sealed};
 use prima::testkit::{integer, own_vectors, text};
+use prima::{Mark, b64};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
@@ -310,7 +310,9 @@ fn a_floor_that_is_there_already_is_not_lowered() {
     for (there, refused) in [(40, "done"), (41, "done"), (42, "bundle_older")] {
         let (scratch, folder) = waiting();
         let mut floor = Floor::load(&folder).unwrap();
-        floor.raise(&folder, home(), opening(there)).unwrap();
+        floor
+            .raise(&folder, home(), Mark::of(opening(there)))
+            .unwrap();
         let before = all(scratch.path());
         let done = import(&folder, (home(), MOVE), &bundle);
         assert_eq!(why(done), refused, "{there}");
@@ -459,7 +461,7 @@ fn no_more_is_sealed_or_opened_than_the_limit() {
             is_over(&folder).unwrap();
             assert_eq!(
                 Floor::load(&folder).unwrap().probe(home()),
-                Ok(Some(opening(41)))
+                Ok(Some(Mark::of(opening(41))))
             );
             assert!(Keyring::load(&folder, false).is_ok());
             policy::Policy::load(&folder).unwrap();
@@ -555,7 +557,7 @@ fn a_bundle_of_files_no_teller_has_is_not_opened() {
 }
 
 #[test]
-fn a_revision_is_another_for_any_change_and_for_nothing_else() {
+fn a_revision_is_another_for_any_change_but_of_what_was_taken_away() {
     let vectors = vectors();
     let files = &vectors.cases("cases")[0]["files"];
     let of = |files: &Value| {
@@ -578,6 +580,21 @@ fn a_revision_is_another_for_any_change_and_for_nothing_else() {
     changed(&|it| {
         it.as_object_mut().unwrap().remove("policy.json");
     });
+    // How often authority was taken away is none of what they are to be copied
+    // for, and the opening it was taken away in is.
+    let served = |generation: u64, reduced: u64| {
+        let mut files = files.clone();
+        let taken = match reduced {
+            0 => String::new(),
+            _ => format!(r#","authority_rev":{reduced}"#),
+        };
+        let floor = format!(r#"{{"home":"abcdefghijklmnop","generation":{generation}{taken}}}"#);
+        files["floor"] = json!(floor);
+        of(&files)
+    };
+    assert_eq!(served(43, 1), served(43, 0));
+    assert_eq!(served(43, 7), served(43, 0));
+    assert_ne!(served(44, 7), served(43, 7));
 }
 
 /// Only a key's own name is one to seal to, and only a point of the curve.

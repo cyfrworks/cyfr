@@ -108,6 +108,9 @@ fn written(description: &Description, told: &Value) -> Value {
             }
         }
     }
+    if let Some(witness) = &description.witness {
+        whole["witness"] = witness.to_str().into();
+    }
     match &description.blobs {
         None => {}
         Some(Blobs::Folder(path)) => whole["blobs"] = json!({ "path": path }),
@@ -548,4 +551,19 @@ fn a_description_is_read_from_a_descriptor_it_was_handed() {
     // A file is held to its mode however it is handed over.
     let file = File::open(scratch.describes(0o600)).unwrap();
     assert!(Description::read(&format!("fd:{}", file.as_raw_fd())).is_err());
+}
+
+/// The socket of whoever keeps how far the home has come is told by its path,
+/// and a home that is told of none asks its teller for that.
+#[test]
+fn a_home_is_told_who_its_witness_is_or_has_its_teller_for_one() {
+    let mut told = least();
+    let outside = described(&told).ok().unwrap().outside();
+    assert_eq!(outside.witness, None);
+    assert_eq!(outside.teller, Path::new("/nowhere/run/teller.sock"));
+    told["witness"] = "/nowhere/run/witness.sock".into();
+    let description = described(&told).ok().unwrap();
+    assert_eq!(written(&description, &told), told);
+    let at = description.outside().witness;
+    assert_eq!(at.as_deref(), Some(Path::new("/nowhere/run/witness.sock")));
 }

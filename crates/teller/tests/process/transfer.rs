@@ -13,6 +13,7 @@
 use std::io::{BufRead as _, BufReader};
 use std::os::unix::fs::MetadataExt as _;
 
+use prima::Mark;
 use serde_json::Value;
 
 use super::*;
@@ -193,7 +194,7 @@ async fn a_home_goes_on_where_its_keys_were_moved_to() {
         };
         assert!(stale(&answers[0]) && stale(&answers[2]), "{answers:?}");
         assert!(matches!(answers[1], Answer::Sealed { .. }), "{answers:?}");
-        let floor = Some(opening(7));
+        let floor = Some(Mark::of(opening(7)));
         assert!(matches!(&answers[3], Answer::Hello { floor: is, .. } if *is == floor));
     })
     .await;
@@ -275,8 +276,8 @@ impl Follower {
     }
 }
 
-/// Whoever follows a teller is told of each change of any of its files, and
-/// of nothing else, until it ends. They keep no teller awake, and have none
+/// Whoever follows a teller is told of each change of any of its files but of
+/// how often authority was taken away, and of nothing else, until it ends. They keep no teller awake, and have none
 /// read a key for good.
 #[tokio::test]
 async fn each_change_of_a_tellers_files_is_told() {
@@ -299,6 +300,29 @@ async fn each_change_of_a_tellers_files_is_told() {
         asks(&socket, greeting(Some(2))).await;
         let second = follower.told().await;
         assert_eq!(second.0, 2);
+        // What was taken away in the opening is on the disk, and is what the
+        // home is answered from then on. Nobody is to copy the files for it:
+        // what is told next is of the policy.
+        let taken = Mark {
+            generation: support::opening(2),
+            authority_rev: 3,
+        };
+        let mut reduced = greeting(Some(2));
+        let Job::Hello { opening, .. } = &mut reduced else {
+            unreachable!()
+        };
+        opening.as_mut().unwrap().authority_rev = taken.authority_rev;
+        asks(&socket, reduced).await;
+        let floor = std::fs::read(here.path().join("floor")).unwrap();
+        let floor: Value = serde_json::from_slice(&floor).unwrap();
+        assert_eq!(
+            (&floor["generation"], &floor["authority_rev"]),
+            (&2.into(), &3.into())
+        );
+        let Answer::Hello { floor, .. } = asks(&socket, greeting(None)).await else {
+            panic!("it is greeted");
+        };
+        assert_eq!(floor, Some(taken));
         // Its operator's policy, of which no teller is told.
         std::fs::write(here.path().join("policy.new"), "{}").unwrap();
         let (new, policy) = (

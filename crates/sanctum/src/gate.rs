@@ -936,6 +936,13 @@ impl Core {
                 return Err(NOT_OPEN);
             }
         }
+        // Counted for whoever answers the call, whichever crate that is: none
+        // of them writes in a transaction it did not enter here.
+        if basis.reduces
+            && let Some(tx) = tx.writes()
+        {
+            self.rows_mut(tx).reduces()?;
+        }
         Ok(grant)
     }
 
@@ -1527,6 +1534,14 @@ impl<O: Operation> Admitted<O> {
         let entered = self.core.enter(tx, &self.admission.basis);
         self.footing.note(&entered);
         entered
+    }
+
+    /// Says, in the transaction that does it, that what the call does takes
+    /// authority away, where its declaration does not: its owner alone sees it,
+    /// by what it finds in its own rows. It changes nothing of how the call is
+    /// admitted, and is counted once with whatever else the transaction takes.
+    pub fn takes_away(&self, tx: &WriteTx<'_>) -> Result<(), Refusal> {
+        Ok(self.core.rows_mut(tx).reduces()?)
     }
 
     /// The lane the call's change is written in. The Gate decided of its

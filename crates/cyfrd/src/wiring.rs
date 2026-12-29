@@ -23,7 +23,9 @@ use opus::{EgressPolicy, LocusClient, LocusEndpoint, Opus};
 use prima::chat::{Base, ChatBridge};
 use prima::task::{Exit, Tasks, Token};
 use prima::{Reason, Refusal};
-use sanctum::{Custody, Followed, Foundation, Freshness, Ports, Sanctum, Unfollowed};
+use sanctum::{
+    Custody, Followed, Foundation, Freshness, Notice, Ports, Sanctum, Unfollowed, Witness,
+};
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep};
 
@@ -181,7 +183,13 @@ impl Scopes {
     }
 }
 
-pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root: &Scope) -> Home {
+pub(crate) fn home(
+    base: Foundation,
+    custody: Custody,
+    witness: Arc<dyn Witness>,
+    prepared: Prepared,
+    root: &Scope,
+) -> Home {
     let scopes = Scopes::new(root);
     let tasks: Arc<dyn Tasks> = Arc::new(scopes.domains.clone());
     let quota = base.quota();
@@ -199,6 +207,7 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
         freshness: prepared.freshness,
         custody,
         chats,
+        witness,
         tasks: tasks.clone(),
     }));
     let locus = Arc::new(LocusClient::new(sanctum.store().home(), prepared.locus));
@@ -305,6 +314,31 @@ async fn collects(store: Store, token: Token) -> Exit {
     }
 }
 
+/// Says what whoever looks after the home is to know of it, once as it begins
+/// to be so and once as it is over.
+async fn notes(mut notices: watch::Receiver<Option<Notice>>, token: Token) -> Exit {
+    loop {
+        tokio::select! {
+            () = token.cancelled() => return Exit::Done,
+            changed = notices.changed() => if changed.is_err() {
+                return Exit::Done;
+            }
+        }
+        match *notices.borrow_and_update() {
+            Some(Notice::Unwitnessed { refused, .. }) => eprintln!(
+                "cyfrd: the home's rollback witness {}: what is taken away meanwhile would be \
+                 back in a file of before",
+                if refused {
+                    "refuses this home"
+                } else {
+                    "does not answer"
+                }
+            ),
+            None => eprintln!("cyfrd: the home's rollback witness has all that was taken away"),
+        }
+    }
+}
+
 /// Carries what the chats say, and what is said to them.
 async fn carries(emissary: Arc<Emissary>, token: Token) -> Exit {
     tokio::select! {
@@ -370,6 +404,8 @@ impl Home {
         self.began.get_or_init(|| self.scopes.domains.begun());
         let store = self.sanctum.store().clone();
         self.scopes.files.run("blobs", work(store, collects));
+        let notices = self.sanctum.notices();
+        self.scopes.files.run("notices", work(notices, notes));
         let emissary = self.emissary.clone();
         self.scopes.chat.run("gateway", work(emissary, carries));
     }
@@ -399,6 +435,11 @@ impl Home {
     /// carried, and each time that changes.
     pub(crate) fn open(&self) -> watch::Receiver<usize> {
         self.emissary.open_connections()
+    }
+
+    /// What whoever looks after the home is to know of it.
+    pub(crate) fn notices(&self) -> watch::Receiver<Option<Notice>> {
+        self.sanctum.notices()
     }
 
     /// Who may reach the home through the link, and what link that is.

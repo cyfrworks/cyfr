@@ -311,6 +311,11 @@ impl ToolServers<'_> {
             if !rows::set(&rows, &definition, seen)? {
                 return Err(CHANGED_SINCE);
             }
+            let offers =
+                tools::are_offered(definition.patterns.as_deref(), server.patterns.as_deref());
+            if !offers || definition.at != server.at {
+                op.takes_away(tx)?;
+            }
             servers.gives(tx, &op, (&owner, signed), &definition)?;
             let (now, revision) = (tx.now().0, seen + 1);
             let home = tx.home::<OpusTables>();

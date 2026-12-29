@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
+use prima::Mark;
 use prima::teller::{
     Answer, Control, FRAME_HEAD_BYTES, Frame, FrameKind, IntakeKey, Job, Opening, TellerRefusal,
     VERSION,
@@ -123,7 +124,7 @@ fn greets(
             openings.extend(opening);
             Answer::Hello {
                 v: VERSION.to_owned(),
-                floor: openings.last().map(|opening| opening.generation),
+                floor: openings.iter().map(Opening::mark).reduce(Mark::furthest),
                 intake: IntakeKey {
                     kid: "k1".to_owned(),
                     public_key: "p".repeat(87),

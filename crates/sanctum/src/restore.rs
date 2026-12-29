@@ -60,6 +60,7 @@ pub(crate) async fn restore(base: &Foundation, id: RestoreId) -> Result<Restored
 
 /// Takes it all away, and says how many people were given a checklist.
 fn take_away(tx: &WriteTx<'_>, rows: &RowsMut<'_, '_>) -> Kept<u32> {
+    rows.reduces()?;
     rows.take_away()?;
     // No chat acts any more: whoever carries one lets go of it now.
     rows.signal(CHANNELS);

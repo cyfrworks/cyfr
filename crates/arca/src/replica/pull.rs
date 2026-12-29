@@ -24,7 +24,7 @@ use crate::disk::{self, Beside};
 use crate::engine::{read_back, unsigned};
 use crate::guard::Names;
 use crate::objects::{Object, Objects};
-use crate::open::Terms;
+use crate::open::{self, Found, Terms};
 use crate::points::Point;
 use crate::replica::SETTLES_WITHIN;
 use crate::replica::base::{MAX_PIECES, PIECE, Pieces};
@@ -113,12 +113,14 @@ fn in_turn<T: Sync, R: Send>(
 }
 
 /// Puts the home's file in `place`, as `record` has it, in the place of any
-/// that is there.
+/// that is there. One that does not `fit` is put nowhere: what is there stays
+/// as it is, and so do the blobs.
 pub(crate) fn pull(
     place: &Path,
     terms: &Terms<'_>,
-    bucket: &Bucket,
-    record: &Record,
+    names: &Arc<Names>,
+    (bucket, record): (&Bucket, &Record),
+    fits: impl FnOnce(Option<&Found>) -> Result<(), OpenError>,
 ) -> Result<(), OpenError> {
     let unwritable = |why| terms.unwritable(why);
     let (Some(base), Some(at)) = (record.base, record.at) else {
@@ -176,6 +178,7 @@ pub(crate) fn pull(
     }
     file.end(size).map_err(unwritable)?;
     drop(file);
+    open::seen(&path, Site::Still(&path), names, terms, fits)?;
 
     blobs(place, &path, terms, bucket)?;
     // A journal that is there is of the file that was, and would be read as

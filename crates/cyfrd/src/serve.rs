@@ -193,7 +193,7 @@ async fn keep(work: &Handle, mut description: Description) -> Result<(), Stop> {
     let store = opening::store(
         description.home_id,
         description.folder.clone(),
-        description.teller.clone(),
+        description.outside(),
         description.replica.clone(),
     );
     let mut store = There::begin(work, store);
@@ -242,7 +242,7 @@ async fn keep(work: &Handle, mut description: Description) -> Result<(), Stop> {
             return unopened.map(drop);
         }
     };
-    view.opens(home.link());
+    view.opens(home.link(), home.notices());
     status.say(Line::Ready { activation });
 
     let ended = tokio::select! {

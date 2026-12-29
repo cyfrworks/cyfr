@@ -304,6 +304,10 @@ impl Entries {
             if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, whole.about(&entry)?)? {
                 return Ok(Acted::Asked(card));
             }
+            if whole.active.is_some() {
+                // It ran by this name until here, as one that is deactivated did.
+                op.takes_away(tx)?;
+            }
             whole.remove(tx, &rows, &entry)?;
             // Whatever is made by this name from here on is another entry.
             core.sanctum.cards().forgets(tx, &grant, &entry, None)?;

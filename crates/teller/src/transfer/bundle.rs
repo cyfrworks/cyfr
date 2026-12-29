@@ -73,7 +73,7 @@ impl Bundle {
             home: of.0,
             transfer: of.1.to_owned(),
             kid: to.kid.clone(),
-            generation: custody.generation,
+            generation: custody.mark.generation,
             enc: String::new(),
             ciphertext: String::new(),
         };
@@ -121,7 +121,7 @@ impl Bundle {
         let mut files: BTreeMap<String, custody::Text> = files.collect();
         let [floor, keyring, policy] = custody::NAMES.map(|name| files.remove(name));
         let custody = Custody::of(self.home, floor, keyring, policy).ok()?;
-        (custody.generation == self.generation).then_some(custody)
+        (custody.mark.generation == self.generation).then_some(custody)
     }
 }
 

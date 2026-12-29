@@ -28,7 +28,7 @@ use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject as _;
 use sanctum::Freshness;
 
-use crate::opening::Stop;
+use crate::opening::{Outside, Stop};
 
 /// The one version of the document there is.
 pub(crate) const VERSION: u64 = 1;
@@ -141,6 +141,9 @@ pub(crate) struct Description {
     /// By what the home is claimed in the object storage it is kept in as well.
     /// None for one that is kept here alone.
     pub(crate) replica: Option<Replica>,
+    /// The socket of whoever hosts the home and keeps how far it has come. None
+    /// for one whose teller does.
+    pub(crate) witness: Option<PathBuf>,
     pub(crate) limits: Limits,
     /// The folder of the screen's files. None for a home that shows none.
     pub(crate) prism: Option<PathBuf>,
@@ -437,6 +440,14 @@ pub(crate) fn descriptor(number: u32, end: End) -> Result<File, Stop> {
 }
 
 impl Description {
+    /// Who keeps what is known of the home outside its file.
+    pub(crate) fn outside(&self) -> Outside {
+        Outside {
+            teller: self.teller.clone(),
+            witness: self.witness.clone(),
+        }
+    }
+
     /// The description `source` names: a path, or `fd:` and the number of a
     /// descriptor. It is read once.
     pub(crate) fn read(source: &str) -> Result<Self, Stop> {
@@ -512,12 +523,15 @@ impl Description {
         let freshness = freshness(&mut fields)?;
         let blobs = fields.may("blobs", "", Some)?.map(blobs).transpose()?;
         let replica = fields.may("replica", "", Some)?.map(replica).transpose()?;
+        let witness = fields.may("witness", SOCKET, socket_path)?;
         let limits = fields.may("limits", "", Some)?.map(limits).transpose()?;
         let status_fd = fields.may("status_fd", DESCRIPTOR, descriptor_number)?;
         let mut places = vec![("teller".to_owned(), At::Socket(teller.clone()))];
         places.extend(by.map(|number| ("--description".to_owned(), At::Given(number))));
         let relay = replica.iter().map(|it| At::Socket(it.socket.clone()));
         places.extend(relay.map(|at| ("replica.socket".to_owned(), at)));
+        let keeps = witness.iter().map(|it| At::Socket(it.clone()));
+        places.extend(keeps.map(|at| ("witness".to_owned(), at)));
         places.extend(listeners.iter().map(|it| (it.member(), it.at.clone())));
         places.extend(status_fd.map(|number| ("status_fd".to_owned(), At::Given(number))));
         apart(&places)?;
@@ -538,6 +552,7 @@ impl Description {
             trusted_proxies: trusted.unwrap_or_default(),
             blobs,
             replica,
+            witness,
             limits: limits.unwrap_or_default(),
             prism: fields.may("prism", PATH, path)?,
             seed: fields.may("seed", PATH, path)?,

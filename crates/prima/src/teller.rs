@@ -52,7 +52,7 @@ use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::dest::{Destination, Method};
 use crate::digest::Digest;
-use crate::id::{Activation, AthanorId, EntryId, Generation, HomeId};
+use crate::id::{Activation, AthanorId, EntryId, Generation, HomeId, Mark};
 use crate::locus::host_api::{CallFields, Half};
 use crate::locus::instance;
 use crate::mac::{Field, InvalidField, Key};
@@ -509,7 +509,8 @@ pub struct SendLimits {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "job", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Job {
-    /// Reads the floor. With `probe` it reads and raises nothing.
+    /// Reads the floor, and raises it to `opening`. Without one it raises
+    /// nothing.
     Hello {
         v: String,
         home: HomeId,
@@ -597,13 +598,25 @@ pub const INJECT_WITHIN_MS: u64 = 30_000;
 /// The most bytes a `socket`'s message has with the token in it.
 pub const MAX_MESSAGE_BYTES: usize = 4 * 1024;
 
-/// The opening a `hello` raises the floor to. Without one it is a probe.
-/// The masks and sockets an earlier opening still has are refused there.
+/// The opening a `hello` raises the floor to, and how many commits took
+/// authority away by then. Without one it is a probe. The masks and sockets an
+/// earlier opening still has are refused there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Opening {
     pub activation: Activation,
     pub generation: Generation,
+    pub authority_rev: u64,
+}
+
+impl Opening {
+    /// What the teller keeps of it.
+    pub fn mark(&self) -> Mark {
+        Mark {
+            generation: self.generation,
+            authority_rev: self.authority_rev,
+        }
+    }
 }
 
 /// What a job is answered. `Head` is followed by the body as data frames
@@ -613,8 +626,8 @@ pub struct Opening {
 pub enum Answer {
     Hello {
         v: String,
-        /// The highest generation served before this call, or none yet.
-        floor: Option<Generation>,
+        /// The highest of each number before this call, or none yet.
+        floor: Option<Mark>,
         intake: IntakeKey,
     },
     Sealed {

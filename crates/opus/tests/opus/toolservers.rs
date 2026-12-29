@@ -688,6 +688,34 @@ async fn a_name_is_one_server_s_and_a_person_has_so_many() {
     home.connects(named("s64".to_owned())).await.unwrap();
 }
 
+/// A tool that a server may offer no more is taken away though its credential
+/// is not, and so is the server where it is another. It is counted once, in the
+/// change that does.
+#[tokio::test]
+async fn a_change_that_leaves_fewer_tools_or_another_server_is_counted() {
+    let home = Home::open();
+    let plain = |path: &str| json!({ "url": { "url": format!("https://tools.example/{path}") } });
+    let made = json!({ "server": "github", "at": plain("mcp") });
+    home.connects(made).await.unwrap();
+    let count = async || home.sanctum.store().mark().await.unwrap().authority_rev;
+    for (seen, (what, path, tools, takes)) in (1..).zip([
+        ("nothing", "mcp", None, false),
+        ("some tools", "mcp", Some(vec!["issues.*", "get"]), true),
+        ("more tools", "mcp", Some(vec!["issues.*", "get*"]), false),
+        ("a tool", "mcp", Some(vec!["issues.list", "get*"]), true),
+        ("no tool", "mcp", None, false),
+        ("where it is", "other", None, true),
+    ]) {
+        let mut args = json!({ "server": "github", "seen": seen, "at": plain(path) });
+        if let Some(tools) = tools {
+            args["tools"] = json!(tools);
+        }
+        let counted = count().await;
+        home.changes(args).await.unwrap();
+        assert_eq!(count().await, counted + u64::from(takes), "{what}");
+    }
+}
+
 #[tokio::test]
 async fn of_two_changes_of_one_revision_the_first_is_made() {
     let home = Home::with(json!([tool("get")])).await;

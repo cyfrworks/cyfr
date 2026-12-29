@@ -6,21 +6,27 @@
 
 use std::ffi::OsStr;
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use arca::{
     DomainSpec, FileStanding, LeaseKeeper, LeaseLost, OpenError, Replica, SecurityCap, Store,
+    StoreError,
 };
+use prima::task::BoxFuture;
 use prima::teller::Opening;
-use prima::{Class, Generation, HomeId, Refusal};
-use sanctum::{Custody, Floor, Foundation, RestoreError, Unfollowed};
+use prima::{Class, HomeId, Mark, Refusal};
+use sanctum::{Custody, Floor, Foundation, RestoreError, Unfollowed, Witness as _};
 use tokio::time::{Instant, sleep, timeout_at};
 
 use crate::description::Description;
 use crate::listen::Listeners;
 use crate::scope::Scope;
 use crate::wiring::{self, Home, Prepared};
+use witness::Keeper;
+
+pub(crate) mod witness;
 
 /// Every part that keeps rows, each after those whose rows it refers to.
 pub(crate) const DOMAINS: &[DomainSpec] = &[
@@ -125,12 +131,19 @@ impl From<OpenError> for Stop {
                 "the description: folder is another home's than home_id".to_owned()
             }
             OpenError::RolledBack { row, floor } => {
-                let row = row.map_or(0, Generation::get);
-                format!(
-                    "the home's file is of opening {row}, and {} was already served: it was put \
-                     back, or made anew, without saying so",
-                    floor.get()
-                )
+                const WAS: &str = "it was put back, or made anew, without saying so";
+                match row {
+                    Some(row) if row.generation >= floor.generation => format!(
+                        "the home's file is of before somebody's rights were taken away: it has {} \
+                         such changes, and {} are known of: {WAS}",
+                        row.authority_rev, floor.authority_rev
+                    ),
+                    _ => format!(
+                        "the home's file is of opening {}, and {} was already served: {WAS}",
+                        row.map_or(0, |row| row.generation.get()),
+                        floor.generation.get()
+                    ),
+                }
             }
             OpenError::Absent => "there is no home in the folder".to_owned(),
             OpenError::Exposed => {
@@ -204,19 +217,47 @@ fn teller(why: Refusal) -> Stop {
     }
 }
 
-/// How long one opening waits for the teller, however often it asks: until it
-/// is there, and until it says something.
-const TELLER_WITHIN: Duration = Duration::from_secs(10);
-/// How long after a greeting that nobody took the next is.
-const GREET_AGAIN: Duration = Duration::from_millis(50);
+const UNWITNESSED: &str = "the home's rollback witness does not answer";
 
-/// When an opening waits for the teller no more: one time for all it asks,
+/// What a witness that does not answer as the home's own is.
+fn unwitnessed(why: Refusal) -> Stop {
+    match why.class {
+        Class::Unavailable | Class::Timeout => Stop::Unavailable(UNWITNESSED.to_owned()),
+        _ => Stop::Refused(format!("the rollback witness refused this home: {why}")),
+    }
+}
+
+/// How long one opening waits for the teller and the witness, however often it
+/// asks: until each is there, and until it says something.
+const ANSWERED_WITHIN: Duration = Duration::from_secs(10);
+/// How long after a question that nobody took the next is.
+const ASK_AGAIN: Duration = Duration::from_millis(50);
+
+/// When an opening waits for nobody any more: one time for all it asks,
 /// whatever it does in between.
 struct Patience(Instant);
 
 impl Patience {
     fn begins() -> Self {
-        Self(Instant::now() + TELLER_WITHIN)
+        Self(Instant::now() + ANSWERED_WITHIN)
+    }
+
+    /// What the witness answers to `asks`, again and again while it is not
+    /// there.
+    async fn witnessed<'w, T>(
+        &self,
+        asks: impl Fn() -> BoxFuture<'w, Result<T, Refusal>>,
+    ) -> Result<T, Stop> {
+        let answered = timeout_at(self.0, async {
+            loop {
+                match asks().await {
+                    Err(why) if why.class == Class::Unavailable => sleep(ASK_AGAIN).await,
+                    answered => return answered.map_err(unwitnessed),
+                }
+            }
+        });
+        let answered = answered.await;
+        answered.unwrap_or_else(|_| Err(Stop::Unavailable(UNWITNESSED.to_owned())))
     }
 
     /// Greets the teller of `home`, again and again while it is not there.
@@ -229,7 +270,7 @@ impl Patience {
         let answered = timeout_at(self.0, async {
             loop {
                 match custody.hello(home, opening).await {
-                    Err(why) if why.class == Class::Unavailable => sleep(GREET_AGAIN).await,
+                    Err(why) if why.class == Class::Unavailable => sleep(ASK_AGAIN).await,
                     answered => return answered.map_err(teller),
                 }
             }
@@ -239,12 +280,34 @@ impl Patience {
     }
 }
 
-/// The last opening of `home` that the teller there serves, which it says to
-/// whoever opens the home, whatever for.
-pub(crate) async fn floor(home: HomeId, teller_at: &Path) -> Result<Option<Generation>, Stop> {
-    let greets = Patience::begins();
-    let said = greets.greets(&Custody::new(teller_at), home, None).await?;
-    Ok(said.floor)
+/// Where whoever keeps what is known of a home outside its file listens.
+#[derive(Clone)]
+pub(crate) struct Outside {
+    pub(crate) teller: PathBuf,
+    /// None for a home nobody hosts, whose teller is its witness.
+    pub(crate) witness: Option<PathBuf>,
+}
+
+/// How far `home` has come by its teller and by its witness, the greater of
+/// each number, which they say to whoever opens the home, whatever for.
+pub(crate) async fn floor(home: HomeId, at: &Outside) -> Result<Option<Mark>, Stop> {
+    let witness = Keeper::new(home, at.witness.as_deref(), &at.teller);
+    let patience = Patience::begins();
+    known(home, &Custody::new(&at.teller), &witness, &patience).await
+}
+
+async fn known(
+    home: HomeId,
+    custody: &Custody,
+    witness: &Keeper,
+    patience: &Patience,
+) -> Result<Option<Mark>, Stop> {
+    let served = patience.greets(custody, home, None).await?.floor;
+    let witnessed = patience.witnessed(|| witness.has()).await?;
+    Ok(match (served, witnessed) {
+        (Some(served), Some(witnessed)) => Some(served.furthest(witnessed)),
+        (served, witnessed) => served.or(witnessed),
+    })
 }
 
 /// The home's file, held by this process, and the one that opens its
@@ -254,11 +317,13 @@ pub(crate) struct Opened {
     cap: SecurityCap,
     standing: FileStanding,
     custody: Custody,
+    witness: Keeper,
     patience: Patience,
 }
 
-/// Asks the teller for its floor, and opens the file above it. A file that
-/// is older than one already served is refused with nothing written. The home
+/// Asks the teller and the witness how far the home has come, and opens the
+/// file that has come as far. One that is older than what was served, or of
+/// before something was taken away, is refused with nothing written. The home
 /// is this process's for as long as somebody renews what is answered beside
 /// it.
 ///
@@ -267,17 +332,19 @@ pub(crate) struct Opened {
 pub(crate) async fn store(
     home: HomeId,
     folder: PathBuf,
-    teller_at: PathBuf,
+    at: Outside,
     replica: Option<Replica>,
 ) -> Result<(Opened, LeaseKeeper), Stop> {
-    let (custody, patience) = (Custody::new(&teller_at), Patience::begins());
-    let floor = patience.greets(&custody, home, None).await?.floor;
+    let (custody, patience) = (Custody::new(&at.teller), Patience::begins());
+    let witness = Keeper::new(home, at.witness.as_deref(), &at.teller);
+    let floor = known(home, &custody, &witness, &patience).await?;
     let opening = Store::open(&folder, home, floor, DOMAINS, replica.as_ref()).await?;
     let opened = Opened {
         store: opening.store,
         cap: opening.cap,
         standing: opening.standing,
         custody,
+        witness,
         patience,
     };
     Ok((opened, opening.lease))
@@ -292,22 +359,35 @@ pub(crate) async fn home(
     prepared: Prepared,
     root: Scope,
 ) -> Result<Home, Stop> {
-    let (store, custody) = (opened.store, opened.custody);
+    let Opened {
+        store,
+        custody,
+        witness,
+        patience,
+        ..
+    } = opened;
+    let unread = |why: StoreError| Stop::Faulted(format!("how far the home is: {why}"));
+    let mark = store.mark().await.map_err(unread)?;
     let opening = Opening {
         activation: store.activation(),
-        generation: store.generation(),
+        generation: mark.generation,
+        authority_rev: mark.authority_rev,
     };
     // From here on the teller serves no opening before this one.
-    let greeting = opened
-        .patience
-        .greets(&custody, store.home(), Some(opening));
+    let greeting = patience.greets(&custody, store.home(), Some(opening));
     greeting.await?;
+    witness.greeted(opening);
 
-    let base = Foundation::new(store, opened.cap);
+    let base = Foundation::new(store.clone(), opened.cap);
     if let FileStanding::RestoreDeclared(id) = opened.standing {
         base.restore(id).await?;
     }
-    let home = wiring::home(base, custody, prepared, &root);
+    // The witness has this opening, all that the last one had not told of and
+    // what a restore took away, before anybody is let in.
+    let mark = store.mark().await.map_err(unread)?;
+    let tells = patience.witnessed(|| witness.keeps(mark));
+    tells.await?;
+    let home = wiring::home(base, custody, Arc::new(witness), prepared, &root);
     let settled = home.settle().await;
     let left = |why| format!("what the last opening left cannot be settled: {why}");
     settled.map_err(|why| Stop::Faulted(left(why)))?;

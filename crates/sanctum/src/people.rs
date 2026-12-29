@@ -722,6 +722,10 @@ pub(crate) fn keep(
         };
         state.key(kid).is_none() || since().any(takes)
     };
+    // It signs for nobody any more, whether or not it had opened anything here.
+    if since().next().is_some() || held.keys.iter().any(|key| is_gone(&key.kid())) {
+        rows.reduces()?;
+    }
     end_sessions_where(core, tx, person, |session| is_gone(&session.signer))?;
     devices::end_where(core, tx, person, |device| {
         let signer = device.signer.as_ref();

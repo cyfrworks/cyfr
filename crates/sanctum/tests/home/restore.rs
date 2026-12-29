@@ -280,9 +280,21 @@ fn assert_restored(before: &Kept, now: &Kept, athanors: &[String]) {
         }
     }
     // Every standing it leaves suspended is told of once, whoever's it is.
-    let (owed, mut told): (Vec<_>, Vec<_>) = new("outbox")
+    let of = |kind: arca::RecordKind| move |record: &Row| record["kind"] == kind.name();
+    let (reduced, rest): (Vec<_>, Vec<_>) = new("outbox")
         .into_iter()
-        .partition(|record| record["kind"] == sanctum::CARD_SETTLED.name());
+        .partition(of(sanctum::AUTHORITY_REDUCED));
+    // It is one reduction, however much it takes, and nobody's in particular.
+    let [reduced] = &reduced[..] else {
+        panic!("{reduced:?}");
+    };
+    assert_eq!(reduced["scope_id"], "NULL");
+    let said: Value = serde_json::from_str(&reduced["payload"]).unwrap();
+    assert_eq!(
+        said["authority_rev"].to_string(),
+        reduced["source_revision"]
+    );
+    let (owed, mut told): (Vec<_>, Vec<_>) = rest.into_iter().partition(of(sanctum::CARD_SETTLED));
     let people: BTreeMap<_, _> = now["sanctum_athanors"]
         .iter()
         .map(|row| (&row["athanor_id"], &row["person_id"]))

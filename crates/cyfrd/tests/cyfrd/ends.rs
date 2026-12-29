@@ -132,6 +132,7 @@ fn a_file_older_than_one_that_was_served_is_not_opened() {
     teller.openings.lock().unwrap().push(Opening {
         activation: Activation::mint(1, [1; 10]),
         generation: Generation::new(9).unwrap(),
+        authority_rev: 0,
     });
     let (ended, said) = again(&place);
     assert_eq!(ended, code("rolled_back"), "{said}");

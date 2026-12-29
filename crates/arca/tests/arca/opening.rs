@@ -5,9 +5,10 @@
 
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt as _;
+use std::sync::Arc;
 
-use arca::{FileStanding, LeaseLost, OpenError};
-use prima::{Generation, HomeId, RestoreId};
+use arca::{FileStanding, LeaseLost, OpenError, SecurityCap};
+use prima::{Generation, HomeId, Mark, RestoreId};
 
 use super::*;
 
@@ -109,8 +110,8 @@ async fn a_file_older_than_one_served_is_refused_with_nothing_written() {
     first.lease.release().await.unwrap();
     let before = files(&folder);
     let refused = Err(OpenError::RolledBack {
-        row: Some(Generation::FIRST),
-        floor: Generation::new(2).unwrap(),
+        row: Some(Mark::of(Generation::FIRST)),
+        floor: Mark::of(Generation::new(2).unwrap()),
     });
     // Asked again, it is as old as it was.
     for _ in 0..2 {
@@ -128,6 +129,181 @@ async fn a_file_older_than_one_served_is_refused_with_nothing_written() {
     // Until it is taken away, it says so still.
     let again = open(&folder, Some(3), &clock).unwrap();
     assert_eq!(again.standing, FileStanding::RestoreDeclared(restore));
+}
+
+/// What `store` commits that takes authority away, and how far the home comes
+/// with it.
+async fn reduce(store: &Store, cap: &Arc<SecurityCap>) -> Mark {
+    let cap = cap.clone();
+    let reduced = store.write(Lane::Control, move |tx| tx.security(&cap).reduces());
+    let mark = reduced
+        .await
+        .unwrap()
+        .expect("it is the first of its transaction");
+    assert_eq!(store.mark().await, Ok(mark));
+    mark
+}
+
+/// The home of a folder, put in the place of whatever is there: its file as it
+/// was at one moment, with the journal it had then.
+fn put_back(folder: &Folder, was: &BTreeMap<String, Vec<u8>>) {
+    for name in files(folder).keys() {
+        std::fs::remove_file(folder.join(name)).unwrap();
+    }
+    let _ = std::fs::remove_file(folder.join("home.db-shm"));
+    for (name, bytes) in was {
+        written(&folder.join(name), bytes);
+    }
+}
+
+/// Ends `opening` without a word, as a kill does: its lease and its journal
+/// stay as they are.
+async fn killed(opening: Opening, folder: &Folder) {
+    let was = files(folder);
+    let closed = testkit::closed(&opening.store);
+    drop(opening);
+    closed.await;
+    put_back(folder, &was);
+}
+
+/// One transaction is one reduction, however often it says so, and one that
+/// comes to nothing is none.
+#[tokio::test]
+async fn a_reduction_is_counted_once_in_the_commit_that_makes_it() {
+    let clock = testkit::clock();
+    let opening = home(&clock).await;
+    let (store, cap) = (opening.store.clone(), Arc::new(opening.cap));
+    let at = |authority_rev| Mark {
+        generation: Generation::FIRST,
+        authority_rev,
+    };
+    assert_eq!(store.mark().await, Ok(at(0)));
+    let reduces = |says: Result<(), StoreError>| {
+        let cap = cap.clone();
+        store.write(Lane::Control, move |tx| {
+            let security = tx.security(&cap);
+            let counted = [security.reduces()?, tx.security(&cap).reduces()?];
+            says.map(|()| counted)
+        })
+    };
+    let undone = Err(StoreError::Unavailable);
+    assert_eq!(reduces(undone.clone()).await, undone.map(|()| [None; 2]));
+    assert_eq!(store.mark().await, Ok(at(0)));
+    assert_eq!(reduces(Ok(())).await, Ok([Some(at(1)), None]));
+    assert_eq!(reduces(Ok(())).await, Ok([Some(at(2)), None]));
+    // One that takes nothing away is not among them.
+    let other = store.write(Lane::Control, |_| Ok::<_, StoreError>(()));
+    assert_eq!(other.await, Ok(()));
+    assert_eq!(store.mark().await, Ok(at(2)));
+}
+
+/// A file of the last opening itself is an old one where it is of before a
+/// reduction that somebody outside it was told of, and is refused as often as
+/// it is asked, with nothing written. One that nobody was told of is not seen.
+#[tokio::test]
+async fn a_file_of_before_a_reduction_that_was_told_is_refused_with_nothing_written() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let first = admitted(open(&folder, None, &clock).unwrap()).await;
+    let cap = Arc::new(first.cap);
+    let told = reduce(&first.store, &cap).await;
+    // All of it is in the journal, and none was folded.
+    let old = files(&folder);
+    let last = reduce(&first.store, &cap).await;
+    assert_eq!((told.authority_rev, last.authority_rev), (1, 2));
+    let (store, lease) = (first.store, first.lease);
+    lease.release().await.unwrap();
+    testkit::closed(&store).await;
+    drop(store);
+    let whole = files(&folder);
+
+    put_back(&folder, &old);
+    let past = |floor| testkit::opening_past(&folder, Some(floor), DOMAINS, &clock);
+    for _ in 0..2 {
+        let refused = OpenError::RolledBack {
+            row: Some(told),
+            floor: last,
+        };
+        assert_eq!(past(last).err(), Some(refused));
+        assert_eq!(files(&folder), old);
+    }
+    // Nobody was told of the last one: the file is as far as is known.
+    let unseen = past(told).unwrap();
+    assert_eq!(unseen.store.mark().await.unwrap().authority_rev, 1);
+    assert_eq!(unseen.store.generation().get(), 2);
+    killed(unseen, &folder).await;
+
+    // The file that has both opens, whatever was told of them.
+    for floor in [told, last] {
+        put_back(&folder, &whole);
+        let next = past(floor).unwrap();
+        let mark = next.store.mark().await.unwrap();
+        assert_eq!((mark.generation.get(), mark.authority_rev), (2, 2));
+        killed(next, &folder).await;
+    }
+}
+
+/// A restore that is declared comes past both numbers, whichever was the
+/// greater, and what was there before it is an old file from then on.
+#[tokio::test]
+async fn a_declared_restore_comes_past_every_reduction_that_was_told() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let first = admitted(open(&folder, None, &clock).unwrap()).await;
+    first.lease.release().await.unwrap();
+    testkit::closed(&first.store).await;
+    let snapshot = files(&folder);
+    let declared = testkit::declare_restore_in(&folder, DOMAINS, &clock).unwrap();
+    let floor = Mark {
+        generation: Generation::new(6).unwrap(),
+        authority_rev: 9,
+    };
+    let past = |floor| testkit::opening_past(&folder, Some(floor), DOMAINS, &clock);
+    let restored = past(floor).unwrap();
+    assert_eq!(restored.standing, FileStanding::RestoreDeclared(declared));
+    // Until it is taken away nothing is, and the restore stands.
+    let before = restored.store.mark().await.unwrap();
+    assert_eq!((before.generation.get(), before.authority_rev), (7, 0));
+    let cap = restored.cap;
+    let uncounted = Arc::new(cap);
+    let cap = uncounted.clone();
+    let refused = restored.store.write(Lane::Control, move |tx| {
+        tx.security(&uncounted).restored(declared)
+    });
+    assert_eq!(refused.await, Err(StoreError::Internal));
+    let done = restored.store.write(Lane::Control, move |tx| {
+        let mark = tx.security(&cap).reduces()?;
+        tx.security(&cap).restored(declared)?;
+        Ok::<_, StoreError>(mark)
+    });
+    let after = done.await.unwrap().unwrap();
+    assert_eq!((after.generation.get(), after.authority_rev), (7, 10));
+    restored.lease.release().await.unwrap();
+    testkit::closed(&restored.store).await;
+
+    // As it was put back, without saying so.
+    let whole = files(&folder);
+    put_back(&folder, &snapshot);
+    assert!(matches!(past(after), Err(OpenError::RolledBack { .. })));
+    assert_eq!(files(&folder), snapshot);
+    put_back(&folder, &whole);
+    assert_eq!(past(after).unwrap().store.generation().get(), 8);
+}
+
+/// Whoever has a home aside takes authority away in it and counts nothing: a
+/// number that rose there could hide that the file is old.
+#[tokio::test]
+async fn a_home_that_is_had_aside_counts_no_reduction() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let first = open(&folder, None, &clock).unwrap();
+    first.lease.release().await.unwrap();
+    let aside = testkit::opening_aside(&folder, DOMAINS, &clock).unwrap();
+    let cap = aside.cap;
+    let reduced = aside
+        .store
+        .write(Lane::Control, move |tx| tx.security(&cap).reduces());
+    assert_eq!(reduced.await, Ok(None));
+    aside.lease.release().await.unwrap();
+    let next = open(&folder, Some(1), &clock).unwrap();
+    assert_eq!(next.store.mark().await.unwrap().authority_rev, 0);
 }
 
 /// The journal of a home that was cut off holds commits its file does not
@@ -884,6 +1060,7 @@ async fn a_restore_is_declared_until_the_commit_that_did_it() {
             opening.store.write(Lane::Control, move |tx| {
                 let security = tx.security(&cap);
                 security.run(ADMIT, [("athanor_id", Value::Text("ath_new"))])?;
+                security.reduces()?;
                 security.restored(id)?;
                 says
             })
@@ -899,6 +1076,7 @@ async fn a_restore_is_declared_until_the_commit_that_did_it() {
         let again = opening.store.write(Lane::Control, move |tx| {
             let rows = tx.security(&cap).read().one(ADMITTED, ())?;
             assert_eq!(rows, Some(Num(3)));
+            tx.security(&cap).reduces()?;
             tx.security(&cap).restored(declared)
         });
         assert_eq!(again.await, failed);

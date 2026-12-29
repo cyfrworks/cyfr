@@ -18,14 +18,6 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use hpke::aead::AesGcm256;
-use hpke::kdf::HkdfSha256;
-use hpke::kem::DhP256HkdfSha256;
-use hpke::rand_core::{TryCryptoRng, TryRng};
-use hpke::{Deserializable as _, Kem, OpModeS, Serializable as _, single_shot_seal_with_rng};
-use prima::b64;
-use prima::teller::{Binding, IntakeKey, Sealed};
-
 /// The one host whose address may be a private one, by the teller's policy.
 pub const UPSTREAM: &str = "up.example";
 
@@ -46,7 +38,7 @@ fn said(command: &mut Command) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
-fn docker(args: &[&str]) -> String {
+pub fn docker(args: &[&str]) -> String {
     said(Command::new("docker").args(args))
 }
 
@@ -68,13 +60,24 @@ fn is_built(program: &Path) -> bool {
         })
 }
 
-/// The teller of this very tree, built as this test was. `cargo test -p
-/// sanctum` builds no other crate's programs, so it is built here where it
-/// is not there or is not of the sources as they are.
+/// Where Cargo builds, for a test in a folder of its own and one that is in the
+/// crate it tests alike: that one is not told.
+fn target() -> PathBuf {
+    if let Some(folder) = option_env!("CARGO_TARGET_TMPDIR") {
+        return Path::new(folder).parent().unwrap().to_owned();
+    }
+    let own = std::env::current_exe().unwrap();
+    // <target>/debug/deps/<this>
+    own.ancestors().nth(3).unwrap().to_owned()
+}
+
+/// The teller of this very tree, built as this test was. `cargo test` of
+/// another crate builds none of this one's programs, so it is built here where
+/// it is not there or is not of the sources as they are.
 fn program() -> PathBuf {
     static BUILDING: Mutex<()> = Mutex::new(());
     let _alone = BUILDING.lock().unwrap();
-    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).parent().unwrap();
+    let target = target();
     let program = target.join("debug/cyfr-teller");
     if !is_built(&program) {
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
@@ -82,7 +85,7 @@ fn program() -> PathBuf {
             Command::new(cargo)
                 .args(["build", "--locked", "-p", "teller", "--bin", "cyfr-teller"])
                 .arg("--target-dir")
-                .arg(target)
+                .arg(&target)
                 .current_dir(env!("CARGO_MANIFEST_DIR")),
         );
         assert!(program.exists(), "Cargo built no {}", program.display());
@@ -91,7 +94,7 @@ fn program() -> PathBuf {
 }
 
 /// A folder of the test's own, removed with it.
-pub struct Scratch(PathBuf);
+pub struct Scratch(pub PathBuf);
 
 impl Scratch {
     fn new() -> Self {
@@ -121,9 +124,13 @@ impl Drop for Scratch {
 /// A teller at its socket, which this test's user is the home of.
 pub struct Teller {
     /// Its container's, and its image's.
-    name: String,
-    shared: Scratch,
+    pub name: String,
+    /// What this test's user and the teller's both reach. In it is `BEGINS`.
+    pub shared: Scratch,
 }
+
+/// The folder whose files a teller's own begins with each time it is started.
+pub const BEGINS: &str = "begins";
 
 impl Teller {
     /// One that takes `roots` for who may vouch for a host, beside the
@@ -140,7 +147,10 @@ impl Teller {
             "private_hosts": [UPSTREAM],
             "certificate_roots": roots,
         });
-        shared.put("policy.json", &policy.to_string());
+        let begins = shared.0.join(BEGINS);
+        std::fs::create_dir(&begins).unwrap();
+        std::fs::set_permissions(&begins, Permissions::from_mode(0o755)).unwrap();
+        shared.put(&format!("{BEGINS}/policy.json"), &policy.to_string());
 
         let name = shared.0.file_name().unwrap().to_str().unwrap().to_owned();
         let teller = Self { name, shared };
@@ -148,7 +158,8 @@ impl Teller {
         teller
     }
 
-    fn run(&self) {
+    /// Starts it on what is in `BEGINS`.
+    pub fn run(&self) {
         let own = std::fs::metadata(&self.shared.0).unwrap();
         let (home, group) = (own.uid(), own.gid());
         let itself = home + 1;
@@ -174,9 +185,9 @@ impl Teller {
                 command.args(["--volume", &format!("{library}:{library}:ro")]);
             }
         }
-        let start = "cp /shared/policy.json /teller/ && exec /shared/cyfr-teller \"$@\"";
+        let start = format!("cp /shared/{BEGINS}/* /teller/ && exec /shared/cyfr-teller \"$@\"");
         command
-            .args([&self.name, "/usr/bin/sh", "-c", start, "sh"])
+            .args([&self.name, "/usr/bin/sh", "-c", &start, "sh"])
             .args(["--dir", "/teller", "--socket", "/shared/teller.sock"])
             .args(["--home-uid", &home.to_string()]);
         said(&mut command);
@@ -223,51 +234,6 @@ pub fn own_address() -> std::net::Ipv4Addr {
     let said = docker(&["network", "inspect", "bridge", "--format", gateway]);
     said.parse()
         .unwrap_or_else(|_| panic!("Docker's bridge has no address: {said}"))
-}
-
-/// The system's random bytes, as `hpke` asks for them.
-struct Draws;
-
-impl TryRng for Draws {
-    type Error = std::convert::Infallible;
-
-    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
-        let mut bytes = [0; 4];
-        self.try_fill_bytes(&mut bytes)?;
-        Ok(u32::from_le_bytes(bytes))
-    }
-
-    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
-        let mut bytes = [0; 8];
-        self.try_fill_bytes(&mut bytes)?;
-        Ok(u64::from_le_bytes(bytes))
-    }
-
-    fn try_fill_bytes(&mut self, bytes: &mut [u8]) -> Result<(), Self::Error> {
-        getrandom::fill(bytes).unwrap();
-        Ok(())
-    }
-}
-
-impl TryCryptoRng for Draws {}
-
-/// `document` as the kernel's form seals it (`teller_intake.json`).
-pub fn seal_as_a_browser(key: &IntakeKey, binding: &Binding, document: &str) -> Sealed {
-    let public = b64::decode_url(&key.public_key).unwrap();
-    let (enc, ciphertext) = single_shot_seal_with_rng::<AesGcm256, HkdfSha256, DhP256HkdfSha256>(
-        &OpModeS::Base,
-        &<DhP256HkdfSha256 as Kem>::PublicKey::from_bytes(&public).unwrap(),
-        format!("cyfr-teller/v1/intake{}", key.kid).as_bytes(),
-        document.as_bytes(),
-        binding.canonical().unwrap().as_bytes(),
-        &mut Draws,
-    )
-    .unwrap();
-    Sealed {
-        kid: key.kid.clone(),
-        enc: b64::encode_url(&enc.to_bytes()),
-        ciphertext: b64::encode_url(&ciphertext),
-    }
 }
 
 /// A certificate authority of the test's own, and what `UPSTREAM` shows of

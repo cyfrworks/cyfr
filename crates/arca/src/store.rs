@@ -13,7 +13,7 @@ use std::sync::mpsc;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use prima::{Activation, Generation, HomeId, RestoreId};
+use prima::{Activation, Generation, HomeId, Mark, RestoreId};
 use rustix::time::{ClockId, clock_gettime};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{oneshot, watch};
@@ -102,11 +102,12 @@ pub enum OpenError {
     /// the home has opened once: nobody has it aside until then. Nothing was
     /// written.
     RestoreDeclared,
-    /// The file is older than one already served. Nothing was written.
+    /// The file is older than one already served, or of before a commit that
+    /// took authority away. Nothing was written.
     RolledBack {
         /// None of a file that was never served.
-        row: Option<Generation>,
-        floor: Generation,
+        row: Option<Mark>,
+        floor: Mark,
     },
     /// A newer release wrote the file: it had a migration that this one does
     /// not know.
@@ -362,17 +363,17 @@ fn random(_: Option<Generation>) -> [u8; 10] {
 }
 
 impl Store {
-    /// Opens `home` in `folder`, made there if there is none. `floor` is the
-    /// highest generation known
-    /// to have been served, and a file below it that declares no restore is
-    /// refused before anything is written. `domains` are in layer order.
+    /// Opens `home` in `folder`, made there if there is none. `floor` is how
+    /// far the home is known to have come by whoever is told of it outside its
+    /// file, and a file that is behind it in either number and declares no
+    /// restore is refused before anything is written. `domains` are in layer order.
     /// `replica` is how the home reaches the object storage it is kept in as
     /// well, if it is: it is claimed there first, and a home that ever was
     /// opens in no other way.
     pub async fn open(
         folder: &Path,
         home: HomeId,
-        floor: Option<Generation>,
+        floor: Option<Mark>,
         domains: &'static [DomainSpec],
         replica: Option<&Replica>,
     ) -> Result<Opening, OpenError> {
@@ -386,7 +387,7 @@ impl Store {
     /// What a home on this machine is opened by, to be served.
     pub(crate) fn terms<'d>(
         home: HomeId,
-        floor: Option<Generation>,
+        floor: Option<Mark>,
         domains: &'d [DomainSpec],
     ) -> Result<Terms<'d>, OpenError> {
         Ok(Terms {
@@ -615,6 +616,18 @@ impl Store {
     /// first that there will be.
     pub fn generation(&self) -> Generation {
         self.0.claim.generation.unwrap_or(Generation::FIRST)
+    }
+
+    /// How far the home has come, by what is committed: what whoever keeps it
+    /// outside the file is to be told.
+    pub async fn mark(&self) -> Result<Mark, StoreError> {
+        let generation = self.generation();
+        let read = move |engine: &Engine| engine.look(|_| engine.authority_rev());
+        let authority_rev = self.ask(Lane::Normal, true, read).await?;
+        Ok(Mark {
+            generation,
+            authority_rev,
+        })
     }
 
     /// What the home has to do in the object storage that it is kept in as well,

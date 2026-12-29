@@ -14,7 +14,8 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use prima::{
-    AthanorId, Generation, HomeId, PersonId, RestoreId, Revision, ScopeId, Seq, SharedThreadId,
+    AthanorId, Generation, HomeId, Mark, PersonId, RestoreId, Revision, ScopeId, Seq,
+    SharedThreadId,
 };
 
 use crate::aside::{self, Holder};
@@ -130,7 +131,7 @@ pub fn home() -> HomeId {
     HomeId::mint([0; 10])
 }
 
-fn terms<'d>(clock: &Clock, floor: Option<Generation>, domains: &'d [DomainSpec]) -> Terms<'d> {
+fn terms<'d>(clock: &Clock, floor: Option<Mark>, domains: &'d [DomainSpec]) -> Terms<'d> {
     Terms {
         home: home(),
         floor,
@@ -192,10 +193,21 @@ fn told(fault: &open::Fault) -> String {
     }
 }
 
-/// The home in `folder`, as `Store::open` opens it, on `clock`.
+/// The home in `folder`, as `Store::open` opens it, on `clock`. `floor` is the
+/// last opening that is known of, and nothing is of any reduction.
 pub fn opening_in(
     folder: &Path,
     floor: Option<Generation>,
+    domains: &[DomainSpec],
+    clock: &Clock,
+) -> Result<Opening, OpenError> {
+    opening_past(folder, floor.map(Mark::of), domains, clock)
+}
+
+/// The same of a home that is known to have come as far as `floor`.
+pub fn opening_past(
+    folder: &Path,
+    floor: Option<Mark>,
     domains: &[DomainSpec],
     clock: &Clock,
 ) -> Result<Opening, OpenError> {
@@ -220,7 +232,7 @@ pub fn opening_aside(
 /// and again soon, by the time there is and not by the clock.
 pub fn opening_claimed(
     folder: &Path,
-    floor: Option<Generation>,
+    floor: Option<Mark>,
     domains: &[DomainSpec],
     clock: &Clock,
     replica: &Replica,
@@ -236,7 +248,7 @@ pub fn opening_claimed(
 /// The same as `Store::open_aside` opens it.
 pub fn opening_claimed_aside(
     folder: &Path,
-    floor: Option<Generation>,
+    floor: Option<Mark>,
     domains: &[DomainSpec],
     clock: &Clock,
     replica: &Replica,

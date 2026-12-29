@@ -24,7 +24,7 @@ p256.workspace = true
 prima.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["net", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "net", "sync", "time"] }
 
 [dev-dependencies]
 arca = { workspace = true, features = ["testkit"] }

@@ -127,6 +127,44 @@ async fn a_person_has_only_so_many_programs() {
     assert_eq!(home.lists().await.len(), 32);
 }
 
+/// What a program may do no more is taken away though it was given nothing of
+/// anybody's vault, and is counted once in the change that does.
+#[tokio::test]
+async fn a_change_that_leaves_a_program_less_is_counted() {
+    let home = Home::open().await;
+    home.creates(&shell()).await.unwrap();
+    let count = async || home.sanctum.store().mark().await.unwrap().authority_rev;
+    let (kept, scratch) = (
+        json!({ "kept": { "megabytes": 64 } }),
+        json!({ "scratch": {} }),
+    );
+    for (seen, (what, command, folder, hosts, takes)) in (1..).zip([
+        ("nothing", "the-shell", &kept, None, false),
+        (
+            "hosts",
+            "the-shell",
+            &kept,
+            Some(vec!["a.example", "b.example"]),
+            true,
+        ),
+        ("a host", "the-shell", &kept, Some(vec!["a.example"]), true),
+        ("no host", "the-shell", &kept, None, false),
+        ("what it ran", "another", &kept, None, true),
+        ("its folder", "another", &scratch, None, true),
+        ("no folder", "another", &kept, None, false),
+    ]) {
+        let mut args = json!({
+            "program": "shell", "seen": seen, "command": command, "folder": folder,
+        });
+        if let Some(hosts) = hosts {
+            args["hosts"] = json!(hosts);
+        }
+        let counted = count().await;
+        home.update(raw(&args)).await.unwrap();
+        assert_eq!(count().await, counted + u64::from(takes), "{what}");
+    }
+}
+
 /// Asked again under its key it is answered as it was, and done once.
 #[tokio::test]
 async fn what_was_made_under_a_key_is_answered_as_it_was() {

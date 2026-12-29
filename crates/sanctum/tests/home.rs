@@ -98,6 +98,8 @@ mod standings;
 mod threads;
 #[path = "home/vault.rs"]
 mod vault;
+#[path = "home/witness.rs"]
+mod witness;
 
 /// Where the test's home is reached.
 const ORIGIN: &str = "https://home.example";

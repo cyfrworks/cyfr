@@ -5,7 +5,7 @@
 //! time. What is decided here is decided on the row alone, and SQLite's one
 //! write lock makes each decision and what follows it a single step.
 
-use prima::{Activation, Generation};
+use prima::{Activation, Generation, Mark};
 
 /// How long an opening holds the home without renewing.
 pub(crate) const LEASE_MS: u64 = 15_000;
@@ -56,28 +56,43 @@ pub(crate) enum Denied {
     Held,
     RolledBack {
         /// None of a file that was never served.
-        row: Option<Generation>,
-        floor: Generation,
+        row: Option<Mark>,
+        floor: Mark,
     },
     /// There is no generation after the last.
     Spent,
 }
 
-/// The generation an opening that serves a home with `row` gets. A file with
-/// no row was never served, and neither was one whose row has no generation:
-/// where a floor is known, the file that was is gone.
+/// Fails where a file that came as far as `row` is behind `floor`, which
+/// somebody outside it was told: in either number, since a file of the last
+/// opening may be of before authority was taken away in it.
+pub(crate) fn reaches(row: Option<Mark>, floor: Option<Mark>) -> Result<(), Denied> {
+    match floor {
+        Some(floor) if row.is_none_or(|row| !row.covers(floor)) => {
+            Err(Denied::RolledBack { row, floor })
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The generation an opening that serves a home with `row` gets, in whose file
+/// `authority_rev` commits took authority away. A file with no row was never
+/// served, and neither was one whose row has no generation: where a floor is
+/// known, the file that was is gone.
 pub(crate) fn admit(
     row: Option<&Lease>,
-    floor: Option<Generation>,
+    authority_rev: u64,
+    floor: Option<Mark>,
     restored: bool,
     here: &Here,
 ) -> Result<Generation, Denied> {
     let last = row.and_then(|row| row.generation);
-    if let Some(floor) = floor
-        && last.is_none_or(|row| row < floor)
-        && !restored
-    {
-        return Err(Denied::RolledBack { row: last, floor });
+    if !restored {
+        let mark = |generation| Mark {
+            generation,
+            authority_rev,
+        };
+        reaches(last.map(mark), floor)?;
     }
     let free = match row {
         // Whoever makes the file holds the lock while they do.
@@ -87,7 +102,7 @@ pub(crate) fn admit(
     if !free {
         return Err(Denied::Held);
     }
-    after(last.max(floor))
+    after(last.max(floor.map(|floor| floor.generation)))
 }
 
 /// The generation of the opening after `last`, which is the greatest that is
@@ -184,6 +199,10 @@ mod tests {
         Generation::new(value).unwrap()
     }
 
+    fn at(value: u64) -> Mark {
+        Mark::of(generation(value))
+    }
+
     fn claim(number: u8, of: u64) -> Claim {
         Claim {
             activation: Activation::mint(1, [number; 10]),
@@ -198,7 +217,7 @@ mod tests {
     #[test]
     fn every_opening_gets_a_generation_past_every_one_served() {
         let ask = |row: Option<&Lease>, floor: Option<u64>, restored| {
-            admit(row, floor.map(generation), restored, &here(0, true))
+            admit(row, 0, floor.map(at), restored, &here(0, true))
         };
         assert_eq!(ask(None, None, false), Ok(Generation::FIRST));
         assert_eq!(ask(Some(&held(4)), None, false), Ok(generation(5)));
@@ -209,10 +228,10 @@ mod tests {
             Ok(generation(5))
         );
         let back = |row, floor| {
-            let floor = generation(floor);
+            let floor = at(floor);
             Err(Denied::RolledBack { row, floor })
         };
-        let of = |row| Some(generation(row));
+        let of = |row| Some(at(row));
         assert_eq!(ask(Some(&held(4)), Some(5), false), back(of(4), 5));
         assert_eq!(ask(Some(&held(4)), Some(9), true), Ok(generation(10)));
         // The file that was served is not there at all.
@@ -239,10 +258,46 @@ mod tests {
         }
     }
 
+    /// Neither number makes up for the other, and a declared restore is held to
+    /// neither.
+    #[test]
+    fn a_file_of_before_authority_was_taken_away_is_an_old_one() {
+        let row = held(4);
+        let of = |generation, authority_rev| Mark {
+            authority_rev,
+            ..at(generation)
+        };
+        let ask = |reduced, floor, restored| {
+            admit(Some(&row), reduced, Some(floor), restored, &here(0, true))
+        };
+        for (reduced, floor, comes) in [
+            (7, of(4, 7), true),
+            (7, of(3, 7), true),
+            // It was not told of the last ones before it ended.
+            (9, of(4, 7), true),
+            (6, of(4, 7), false),
+            (6, of(3, 7), false),
+            (9, of(5, 7), false),
+        ] {
+            let refused = Denied::RolledBack {
+                row: Some(of(4, reduced)),
+                floor,
+            };
+            let expected = comes.then_some(generation(5)).ok_or(refused);
+            assert_eq!(
+                ask(reduced, floor, false),
+                expected,
+                "{reduced} of {floor:?}"
+            );
+            assert!(ask(reduced, floor, true).is_ok());
+        }
+        assert_eq!(ask(0, of(9, 7), true), Ok(generation(10)));
+    }
+
     #[test]
     fn a_holder_keeps_the_home_until_it_is_dead_lets_go_or_runs_out() {
         let row = held(1);
-        let ask = |here: Here| admit(Some(&row), None, false, &here).is_ok();
+        let ask = |here: Here| admit(Some(&row), 0, None, false, &here).is_ok();
         // Alive, as far as one without the lock can tell.
         assert!(!ask(here(LEASE_MS - 1, false)));
         assert!(ask(here(LEASE_MS, false)));
@@ -259,11 +314,14 @@ mod tests {
         assert!(!ask(rebooted(row.expires_wall_ms - 1)));
         assert!(ask(rebooted(row.expires_wall_ms)));
         assert_eq!(
-            admit(row.released().as_ref(), None, false, &here(1, false)),
+            admit(row.released().as_ref(), 0, None, false, &here(1, false)),
             Ok(generation(2))
         );
         // A file nobody has a row in is being made by whoever has the lock.
-        assert_eq!(admit(None, None, false, &here(0, false)), Err(Denied::Held));
+        assert_eq!(
+            admit(None, 0, None, false, &here(0, false)),
+            Err(Denied::Held)
+        );
     }
 
     #[test]
@@ -274,7 +332,7 @@ mod tests {
         assert!(row.held_by(mine, until - 1));
         assert!(!row.held_by(mine, until));
         assert!(!row.held_by(claim(2, 1), 0) && !row.held_by(claim(1, 2), 0));
-        let ask = |boot_ms| admit(Some(&row), None, false, &here(boot_ms, false));
+        let ask = |boot_ms| admit(Some(&row), 0, None, false, &here(boot_ms, false));
         assert_eq!(ask(LEASE_MS - 1), Err(Denied::Held));
         assert_eq!(ask(LEASE_MS), Ok(generation(2)));
     }
@@ -333,7 +391,7 @@ mod tests {
                         locked: world.row.is_none(),
                         ..here
                     };
-                    if let Ok(generation) = admit(world.row.as_ref(), None, false, &here) {
+                    if let Ok(generation) = admit(world.row.as_ref(), 0, None, false, &here) {
                         assert!(world.seen.is_none_or(|seen| generation > seen));
                         let claim = Claim {
                             activation: Activation::mint(generation.get(), [who as u8; 10]),
@@ -447,7 +505,7 @@ mod tests {
                         let free = processes.iter().all(|process| !process.has_lock);
                         processes[who].has_lock |= free;
                         let locked = processes[who].has_lock;
-                        match admit(row.as_ref(), None, false, &here(locked)) {
+                        match admit(row.as_ref(), 0, None, false, &here(locked)) {
                             Ok(generation) => {
                                 assert!(generation.get() > seen, "{run}: a generation again");
                                 let alive = owner.filter(|it| *it != who);

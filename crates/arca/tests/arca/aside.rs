@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use arca::testkit::{check_in, declare_restore_in, holder_in, opening_aside, opening_in};
 use arca::{DomainSpec, FileStanding, HolderId, OpenError, schema_fingerprint};
-use prima::Generation;
+use prima::{Generation, Mark};
 
 use super::opening::files;
 use super::*;
@@ -162,8 +162,8 @@ async fn a_home_that_is_opened_aside_does_not_hide_that_its_file_is_old() {
         aside.lease.release().await.unwrap();
     }
     let serves = opening_in(&folder, Some(served), DOMAINS, &clock);
-    let row = Some(Generation::FIRST);
-    let floor = served;
+    let row = Some(Mark::of(Generation::FIRST));
+    let floor = Mark::of(served);
     assert_eq!(serves.err(), Some(OpenError::RolledBack { row, floor }));
 
     // One that is restored is nobody's to change until it is served.
@@ -195,7 +195,10 @@ async fn a_home_that_is_made_aside_was_served_by_nobody() {
     let before = files(&folder);
     for floor in [1, 7].map(|floor| Generation::new(floor).unwrap()) {
         let serves = opening_in(&folder, Some(floor), DOMAINS, &clock);
-        let refused = OpenError::RolledBack { row: None, floor };
+        let refused = OpenError::RolledBack {
+            row: None,
+            floor: Mark::of(floor),
+        };
         assert_eq!(serves.err(), Some(refused));
         assert_eq!(files(&folder), before);
     }
