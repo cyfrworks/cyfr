@@ -224,7 +224,10 @@ if [ -n "$locus" ]; then
   # a refusal is the guard's.
   docker run --detach --rm --name "$name-listens" --network "container:${id[cyfrd]}" "$tools" httpd -f -p 4300 >/dev/null
   role='cyfr-locus role runtime' keeper='cyfr-locus serve'
-  reached() { docker run --rm --network "${name}_locus" "$tools" wget -T 5 -S -O /dev/null "http://$CYFR_NET.2:4300/" 2>&1 | grep -q 'HTTP/1.1 404'; }
+  reached() { # What it has nothing for it answers, and wget fails for that.
+    answered=$(docker run --rm --network "${name}_locus" "$tools" wget -T 5 -S -O /dev/null "http://$CYFR_NET.2:4300/" 2>&1) || true
+    grep -q 'HTTP/1.1 404' <<<"$answered"
+  }
   until_so 'something listens beside the home' 10 reached
   refused() { # COMMAND ADDRESS
     answered=$(from_space "$1" "$2")
