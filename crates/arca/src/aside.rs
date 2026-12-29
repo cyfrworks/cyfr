@@ -22,6 +22,7 @@ use crate::guard::{Names, owner};
 use crate::objects::Objects;
 use crate::open::{self, Fault, Terms};
 use crate::points::Point;
+use crate::replica::Replica;
 use crate::schema::{self, Problem};
 use crate::sql;
 use crate::store::{OpenError, Opening, Store, WallTime};
@@ -65,7 +66,9 @@ impl Store {
     /// the authority it carries (`FileStanding::RestoreDeclared`). Another
     /// declaration takes the place of one that no opening has seen yet.
     ///
-    /// It is refused while anybody has the home.
+    /// It is refused while anybody has the home. One that is kept in object
+    /// storage as well is not claimed for this: its next opening is, and what a
+    /// restore is declared of begins a history of its own there.
     pub fn declare_restore(
         folder: &Path,
         home: HomeId,
@@ -86,23 +89,30 @@ impl Store {
         Ok(check(folder, &Self::terms(home, None, domains)?)?)
     }
 
-    /// Opens `home` for whoever changes it while nobody serves it, and asks
-    /// no teller which opening was served last. So it keeps the generation
-    /// the file has: one that rose here could hide that the file is old. A
-    /// file that is made here has none, and is refused as one that is not
-    /// there is where the home was served before. A restore that is declared
-    /// stays so.
+    /// Opens `home` for whoever changes it while nobody serves it. It keeps the
+    /// generation the file has: one that rose here could hide that the file is
+    /// old. A file that is made here has none, and is refused as one that is
+    /// not there is where the home was served before.
     ///
     /// It is refused while anybody has the home, however long ago they last
-    /// renewed.
+    /// renewed, and while a restore of it is declared.
+    ///
+    /// A home that is kept in object storage as well is claimed there first,
+    /// by `replica`, as `open` does: what is changed here is of the one history
+    /// it has, and no other node has the home meanwhile. Its generation is the
+    /// claim's then, which rises: so whoever has it aside asks its teller for
+    /// the `floor`, as whoever serves it does, and an old one is refused.
     pub async fn open_aside(
         folder: &Path,
         home: HomeId,
+        floor: Option<Generation>,
         domains: &'static [DomainSpec],
+        replica: Option<&Replica>,
     ) -> Result<Opening, OpenError> {
         let terms = Terms {
             serves: false,
-            ..Self::terms(home, None, domains)?
+            replica: replica.cloned(),
+            ..Self::terms(home, floor, domains)?
         };
         Self::open_by(folder.to_owned(), terms).await
     }
@@ -112,24 +122,13 @@ fn corrupt(statement: &'static str) -> OpenError {
     OpenError::Failed(StoreError::Corrupt { statement })
 }
 
-/// How the file at `path` is read without a change to anything: as it lies,
-/// where nobody has it open. SQLite would make a journal to read it, unless
-/// it is told so.
-fn still(path: &Path) -> Site<'_> {
-    if path.with_file_name("home.db-wal").exists() {
-        Site::Snapshot(path)
-    } else {
-        Site::Still(path)
-    }
-}
-
 pub(crate) fn holder(place: &Path, terms: &Terms<'_>) -> Result<Option<Holder>, OpenError> {
     let path = place.join("home.db");
     let read = || {
         if !disk::is_there(&path).map_err(|why| terms.unwritable(why))? {
             return Ok(None);
         }
-        let site = still(&path);
+        let site = open::site(&path);
         let lay_still = matches!(site, Site::Still(_));
         let db = Db::open(site, Arc::new(Names::of(&[]))).map_err(terms.stopped("open"))?;
         let found = open::found(&db, terms)?;
@@ -137,7 +136,7 @@ pub(crate) fn holder(place: &Path, terms: &Terms<'_>) -> Result<Option<Holder>, 
         let release = db.row(release, [], |row| row.get::<_, String>(0));
         let release = release.map_err(terms.stopped("leases"));
         // Whoever opened it meanwhile was writing what was read as it lay.
-        if lay_still && matches!(still(&path), Site::Snapshot(_)) {
+        if lay_still && matches!(open::site(&path), Site::Snapshot(_)) {
             return Err(OpenError::Held);
         }
         let here = here(&*terms.machine, false);
@@ -156,7 +155,7 @@ pub(crate) fn holder(place: &Path, terms: &Terms<'_>) -> Result<Option<Holder>, 
     match read() {
         // It has a journal by now, and is read by that.
         Err(OpenError::Held | OpenError::Failed(StoreError::Corrupt { .. }))
-            if matches!(still(&path), Site::Snapshot(_)) =>
+            if matches!(open::site(&path), Site::Snapshot(_)) =>
         {
             read()
         }
@@ -182,7 +181,7 @@ fn alone<'p>(
     if !lock.holds() {
         return Err(OpenError::Held);
     }
-    Ok((lock, still(path)))
+    Ok((lock, open::site(path)))
 }
 
 /// Fails unless `db` is this home's and nobody else's by its lease, and has

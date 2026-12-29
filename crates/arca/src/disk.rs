@@ -7,7 +7,7 @@
 use std::fs::{DirBuilder, File, Metadata, OpenOptions, Permissions, TryLockError};
 use std::io::{self, ErrorKind, Write as _};
 use std::os::unix::fs::{
-    DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
+    DirBuilderExt as _, FileExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
 };
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -282,6 +282,33 @@ pub(crate) fn has_room(path: &Path, length: u64) -> bool {
         let given = found.blocks().saturating_mul(512);
         found.is_file() && found.len() == length && given >= length
     })
+}
+
+/// A file that is made a piece at a time, in any order, beside its place. What
+/// is there of it already stays.
+pub(crate) struct Beside(File);
+
+impl Beside {
+    pub(crate) fn begin(path: &Path) -> io::Result<Self> {
+        file(path).map(Self)
+    }
+
+    pub(crate) fn read(&self, start: u64, length: u64) -> io::Result<Vec<u8>> {
+        let length = usize::try_from(length).map_err(|_| ErrorKind::FileTooLarge)?;
+        let mut bytes = vec![0; length];
+        self.0.read_exact_at(&mut bytes, start)?;
+        Ok(bytes)
+    }
+
+    pub(crate) fn write(&self, start: u64, bytes: &[u8]) -> io::Result<()> {
+        Point::PulledSome.passing(|| self.0.write_all_at(bytes, start))
+    }
+
+    /// Has it be `length` bytes long, and the disk keep it.
+    pub(crate) fn end(&self, length: u64) -> io::Result<()> {
+        Point::PulledSome.passing(|| self.0.set_len(length))?;
+        self.0.sync_all()
+    }
 }
 
 /// Puts the file at `from` in its place. Both are in one folder.

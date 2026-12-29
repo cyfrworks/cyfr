@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use arca::{LeaseKeeper, LeaseLost, WallTime};
+use arca::{LeaseKeeper, WallTime};
 use tokio::runtime::{Builder, Handle};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -106,8 +106,8 @@ impl<T: Send + 'static> There<T> {
 /// Renews the lease for as long as it can be, and answers that it cannot.
 async fn renews(lease: &mut LeaseKeeper) -> Stop {
     loop {
-        if let Err(LeaseLost) = lease.renew().await {
-            return Stop::Faulted("the home is another's, or its lease ran out".to_owned());
+        if let Err(lost) = lease.renew().await {
+            return lost.into();
         }
         sleep(RENEW_EVERY).await;
     }
@@ -194,6 +194,7 @@ async fn keep(work: &Handle, mut description: Description) -> Result<(), Stop> {
         description.home_id,
         description.folder.clone(),
         description.teller.clone(),
+        description.replica.clone(),
     );
     let mut store = There::begin(work, store);
     let (opened, mut lease) = tokio::select! {
@@ -263,10 +264,7 @@ async fn keep(work: &Handle, mut description: Description) -> Result<(), Stop> {
         never = status.delivers() => match never {},
     };
     leaves(&mut admin, &admin_at).await;
-    lease
-        .release()
-        .await
-        .map_err(|LeaseLost| Stop::Faulted("the lease was lost as the home closed".to_owned()))?;
+    lease.release().await?;
     if ended.is_ok() {
         status.say(Line::Exit {
             next_wake,

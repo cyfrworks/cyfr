@@ -21,7 +21,8 @@ pub(crate) struct Lease {
     /// The last that was served, or none while nobody has served the home: it
     /// was made by one that had it aside.
     pub(crate) generation: Option<Generation>,
-    /// Rises with every write of this row.
+    /// Rises with every write of this row, and one that is kept in object
+    /// storage as well writes it with every commit: it says how far the file is.
     pub(crate) fence: u64,
     /// Which start of the machine `expires_boot_ms` counts from.
     pub(crate) boot_id: String,
@@ -86,14 +87,18 @@ pub(crate) fn admit(
     if !free {
         return Err(Denied::Held);
     }
-    match last.max(floor) {
-        None => Ok(Generation::FIRST),
-        Some(last) => {
-            // SQLite keeps no greater number than an `i64`.
-            let next = last.next().filter(|next| i64::try_from(next.get()).is_ok());
-            next.ok_or(Denied::Spent)
-        }
-    }
+    after(last.max(floor))
+}
+
+/// The generation of the opening after `last`, which is the greatest that is
+/// known from anywhere.
+pub(crate) fn after(last: Option<Generation>) -> Result<Generation, Denied> {
+    let Some(last) = last else {
+        return Ok(Generation::FIRST);
+    };
+    // SQLite keeps no greater number than an `i64`.
+    let next = last.next().filter(|next| i64::try_from(next.get()).is_ok());
+    next.ok_or(Denied::Spent)
 }
 
 impl Lease {

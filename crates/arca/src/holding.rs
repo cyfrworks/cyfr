@@ -174,6 +174,21 @@ impl Engine {
         })
     }
 
+    /// Some of the objects there is a row of, in their order: those after
+    /// `after`, and none once there are no more.
+    pub(crate) fn objects(&self, after: Option<Object>) -> Result<Vec<Object>, StoreError> {
+        let (scope, digest) = after.map_or_else(Default::default, |(scope, digest)| {
+            (scope.to_string(), digest.to_string())
+        });
+        self.look(|_| {
+            self.own("blobs", |db| {
+                let page = "SELECT DISTINCT scope_id, digest FROM blobs \
+                            WHERE (scope_id, digest) > (?, ?) ORDER BY scope_id, digest LIMIT ?";
+                db.rows(page, params![scope, digest, PAGE], object)
+            })
+        })
+    }
+
     /// How large `object` is and what its piece `index` hashes to, if it was
     /// published and somebody holds it still. A row that lists its pieces is
     /// asked before one that lists none.

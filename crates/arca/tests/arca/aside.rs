@@ -166,10 +166,12 @@ async fn a_home_that_is_opened_aside_does_not_hide_that_its_file_is_old() {
     let floor = served;
     assert_eq!(serves.err(), Some(OpenError::RolledBack { row, floor }));
 
-    // One that is restored stays so until it is served.
+    // One that is restored is nobody's to change until it is served.
     let declared = declare_restore_in(&folder, DOMAINS, &clock).unwrap();
-    let aside = opening_aside(&folder, DOMAINS, &clock).unwrap();
-    aside.lease.release().await.unwrap();
+    let before = files(&folder);
+    let aside = opening_aside(&folder, DOMAINS, &clock);
+    assert_eq!(aside.err(), Some(OpenError::RestoreDeclared));
+    assert_eq!(files(&folder), before);
     let serves = opening_in(&folder, Some(served), DOMAINS, &clock).unwrap();
     assert_eq!(serves.standing, FileStanding::RestoreDeclared(declared));
     assert_eq!(serves.store.generation().get(), 3);

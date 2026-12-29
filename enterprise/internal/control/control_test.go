@@ -321,7 +321,7 @@ func TestTheHostedDescriptionsAreWrittenAsTheContractHasThem(t *testing.T) {
 			t.Errorf("%s: written as %s, %v", one.Why, again, err)
 		}
 		least := control.Hosted(told.HomeID, told.Listeners.Home.Hosts[0], told.Folder, told.Teller, told.Directory)
-		least.Prism, least.Seed, least.Locus, least.Limits = told.Prism, told.Seed, told.Locus, told.Limits
+		least.Prism, least.Seed, least.Locus, least.Replica, least.Limits = told.Prism, told.Seed, told.Locus, told.Replica, told.Limits
 		if !reflect.DeepEqual(least, told) {
 			t.Errorf("%s: Hosted has %+v", one.Why, least)
 		}

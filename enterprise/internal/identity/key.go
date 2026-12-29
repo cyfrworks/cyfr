@@ -9,6 +9,8 @@ package identity
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -36,6 +38,13 @@ func (Key) Format(to fmt.State, _ rune) { _, _ = io.WriteString(to, "[secret]") 
 
 // Public is what the others know the node by.
 func (k *Key) Public() ed25519.PublicKey { return k.private.Public().(ed25519.PublicKey) }
+
+// ID is what the node is called where it is named: in a home's claim, and by the
+// others. No two keys have one.
+func (k *Key) ID() string {
+	of := sha256.Sum256(append([]byte("cyfr-hostd/v1/node\n"), k.Public()...))
+	return hex.EncodeToString(of[:16])
+}
 
 // Load is the key of the node whose hosting root is root. A node that has none
 // gets one, which is on the disk by then. One that somebody else could have

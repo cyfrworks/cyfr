@@ -65,12 +65,13 @@ const TABLE: &[Row] = &[
 ];
 
 /// VERIFICATION §2.1 and arca.md §2: a crate that is slow to build, or that
-/// opens files or sockets, is behind one owner. `cyfrd` holds the pinned
-/// HTTP client, which speaks TLS as the teller does.
+/// opens files or sockets, is behind one owner, or is no crate's: a home has no
+/// key to object storage, and reaches it by whoever started it (arca.md §4.10).
+/// `cyfrd` holds the pinned HTTP client, which speaks TLS as the teller does.
 const ALONE: &[(&str, &[&str])] = &[
     ("rusqlite", &["arca"]),
     ("libsqlite3-sys", &["arca"]),
-    ("object_store", &["arca"]),
+    ("object_store", &[]),
     ("rustls", &["teller", "cyfrd"]),
     ("tokio-rustls", &["teller", "cyfrd"]),
 ];
@@ -248,8 +249,11 @@ fn alone(member: &Member, dependency: &Dependency) -> Option<String> {
     if owners.contains(&&*member.name) {
         return None;
     }
-    let owners = owners.join(" and ");
-    Some(format!("may not depend on {package}: {owners} alone may"))
+    let may = match owners {
+        [] => "no crate may".to_owned(),
+        owners => format!("{} alone may", owners.join(" and ")),
+    };
+    Some(format!("may not depend on {package}: {may}"))
 }
 
 /// The first workspace crate on each path that activates Hyper's server
@@ -568,7 +572,11 @@ mod tests {
         );
         assert_eq!(
             has("opus", "object_store = '0.12'"),
-            ["opus may not depend on object_store: arca alone may"]
+            ["opus may not depend on object_store: no crate may"]
+        );
+        assert_eq!(
+            has("arca", "object_store = '0.12'"),
+            ["arca may not depend on object_store: no crate may"]
         );
         assert!(has("teller", "rustls.workspace = true").is_empty());
         assert!(has("cyfrd", "rustls.workspace = true").is_empty());

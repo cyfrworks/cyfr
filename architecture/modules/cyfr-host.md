@@ -59,7 +59,7 @@ The binary exposes `serve` for running a home and `admin` subcommands for local 
 | `cyfrd admin dump` | Running home via its admin socket | Prints active scopes, queue depths, and lane waits |
 | `cyfrd admin link-text` | Running home via its admin socket | Prints the live link text as `CYFR_LINK_TEXT=` (empty line and exit `0` while `cyfr-link` has not reported a link yet; refused if no tunnel listener is configured; never logged or included in `roster`/`dump`) |
 | `cyfrd admin restore-declare` | Exclusive access to the database file (takes the OS lock and refuses if a home is running) | Writes the restore marker and prints `CYFR_RESTORE_ID=` and `CYFR_RESTORE_DECLARED=`, pinned by `restore_barrier.json` |
-| `cyfrd admin setup-link` | Exclusive access to the database file | Generates and prints a new setup link once |
+| `cyfrd admin setup-link` | Exclusive access to the database file; for a home that is kept in object storage also its claim, and its Teller, which says the floor | Generates and prints a new setup link once. A home that is another node's (`76`), whose storage or Teller does not answer (`75`), that is older than what was served, whose restore is declared, or that was claimed before and is described without `replica` (`78`) gets none, and nothing of it changes |
 | `cyfrd admin check` | Exclusive access to the database file | Verifies digests and invariants without modifying state |
 
 `schema`, `holders`, `roster`, `link-text`, and `restore-declare` serve the local `cyfr` CLI's lifecycle and update workflows using stable `CYFR_*=` line prefixes. Because `cyfr update` queries a *running* container for its schema before stopping anything, `schema` must require no database file or lock.
@@ -82,6 +82,7 @@ Home configuration is one closed, versioned JSON document pinned by `host_contro
 | `prism`, `seed` | Built Prism static asset directory and shipped seed entries directory |
 | `telegram_api`, `discord_api`, `discord_gateway`, `whatsapp_api`, `chat_socket_roots`, `status_fd` | Optional chat API/Gateway base URL overrides, optional PEM root certificates for the dedicated chat-socket TLS client alone (`hosted: false`), and optional status pipe descriptor number (default `5` when hosted) |
 | `blobs` | Local path, or an S3 location and its machine credential |
+| `replica` | For a home kept in object storage as well: the relay's `socket`, the id of the `node` this is, optionally the `standby` that may take the home over, and `takeover`, the version of the claim in whose place this node may ([Arca](arca.md) §4.10) |
 | `private_hosts` | Private addresses allowed by the operator |
 | `limits` | Capacity ceilings |
 | `witness` | External rollback witness endpoint *(Not built yet)* |
@@ -96,9 +97,9 @@ Contradictions are refused by name: a `proxy` listener without trusted proxy add
 |---|---|---|
 | 0 | Closed cleanly | Leave it closed, or start it when requested |
 | 70 | Runtime fault: escalated panic, watchdog stall, unfollowed release (`release_unfollowed`), or detected corruption | Restart with backoff |
-| 75 | Transient failure: another opening holds the lease, Teller did not answer, or object storage for a replicated home failed to respond | Retry |
-| 76 *(Not built yet)* | Claim lost: another machine holds a generation at or above this one ([Arca](arca.md) §4.10) | Leave it closed and report it—retrying is wrong because the home is or may be open elsewhere |
-| 78 | Refused configuration or barrier: invalid description, incompatible release schema, mutated shipped release (`release_changed`), restore bar set, generation below floor, or a restore that cannot commit | Do not restart; an operator must act |
+| 75 | Transient failure: another opening holds the lease, Teller did not answer, or the object storage a home is kept in did not answer, or did not acknowledge a commit within 15 s | Retry |
+| 76 | Claim lost: the claim in object storage names another node ([Arca](arca.md) §4.10) | Leave it closed and report it—retrying is wrong because the home is or may be open elsewhere |
+| 78 | Refused configuration or barrier: invalid description, incompatible release schema, mutated shipped release (`release_changed`), restore bar set, generation below floor, a file behind its claim, a claimed home described without `replica` or with no whole copy to be had, or a restore that cannot commit | Do not restart; an operator must act |
 
 Exit code `78` matches the code pinned by `restore_barrier.json`.
 
@@ -120,6 +121,7 @@ Home data, Teller key material, and runtime sockets live in three sibling folder
     home.json             the description (self-hosted)
     home.db               and its log
     blobs/  reserve  lock
+    replicated            only of a home that was ever claimed in object storage
   teller/               the teller's user, 0700. cyfrd cannot open it
     keyring.json  floor  policy.json
   run/                  the machine's, the home's group, 1770: each side makes its own socket
@@ -127,6 +129,7 @@ Home data, Teller key material, and runtime sockets live in three sibling folder
     teller.sock           the teller's, 0660
     admin.sock            cyfrd's, 0600
     http.sock             hosting only
+    replica.sock          hosting only: cyfr-hostd's relay to object storage, 0600
     witness.sock          hosting only *(Not built yet)*
 ```
 
@@ -160,7 +163,7 @@ Startup runs 16 ordered steps; each step finishes before the next, and any failu
 
 - **No early exposure:** Until step 15, nothing outside can reach the home. A health probe finds no listener rather than a home reporting itself unhealthy.
 - **Floor check before lease (step 5 before step 6):** Taking the lease raises the generation; refusing a rolled-back file after raising it would let it pass on the next launch.
-- **Replication claim *(Not built yet)*:** For a replicated home, `cyfrd` claims its generation in object storage between steps 5 and 6 ([Arca](arca.md) §4.10). Losing the claim exits `76` without writing. A home whose segments remain unacknowledged past the ship deadline exits `75` and must claim again to reopen.
+- **Replication claim:** A home that is described with `replica` is claimed in object storage between steps 5 and 6 ([Arca](arca.md) §4.10). If the claim is another node's, it exits `76` with nothing written. A home with no file fetches it first. One whose commits stay unacknowledged for 15 s exits `75`, and claims again to reopen.
 - **Lease before Teller advance (step 8 after step 6):** Teller never serves a generation that the database file does not hold.
 - **Storage reserve before restore (step 9 before step 11):** Checking the reserve first lets a restore on a full disk detect the state. Because restore only reduces authority, the depleted latch allows it, and a `Depleted` home has already released its reserve file to free space. If its single transaction still cannot commit, the marker stands, nothing changes, and startup exits `78` naming the space required.
 - **Restore before wiring (step 11 before step 12):** No domain or port is ever built over authority that a restore is about to revoke. Because restore needs no outbound ports, Sanctum separates construction into `Foundation` and `open` ([Sanctum](sanctum.md) §3.3).
@@ -266,9 +269,9 @@ fn home(base: Foundation, d: &Description, tasks: Arc<dyn Tasks>) -> Home {
    → checkpoint, release the lease, write last_close → status `exit` → 0
 ```
 
-- **Total bound:** `30 s`, fitting inside the `40 s` grace period configured in Compose today.
+- **Total bound:** `30 s`, fitting inside the `40 s` grace period configured in Compose today. A home kept in object storage then has up to `10 s` more to have its last commits acknowledged. If they are not, it exits `75`, and its next opening on this node sends them.
 - **Zero writes after lease loss:** If the lease is lost, nothing is written. All scopes are canceled and the process exits; the next opening settles unfinished state.
-- **Idle status:** A home is `idle` when no connection is open, no run, turn, session, build, or Teller stream is live, and no consumer is behind. `cyfr-hostd` decides whether to close it; a home never closes itself for being idle.
+- **Idle status:** A home is `idle` when no connection is open, no run, turn, session, build, or Teller stream is live, no consumer is behind, and no copy to object storage is being made. Its next wake is the earliest of what is due, the next such copy among it. `cyfr-hostd` decides whether to close it; a home never closes itself for being idle.
 
 ### 4.8 Telemetry
 

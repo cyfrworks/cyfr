@@ -161,6 +161,38 @@
       "stderr": "cyfr-hostd: its files are damaged; and it cannot be opened\n"
     },
     {
+      "why": "a home that is kept in object storage from now on",
+      "args": [
+        "home",
+        "replicate",
+        "home.example"
+      ],
+      "exit": 0,
+      "stdout": "replicated abcdefghijklmnop home.example\n",
+      "stderr": ""
+    },
+    {
+      "why": "one that is not",
+      "args": [
+        "home",
+        "replicate",
+        "qrstuvwxyz234567"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "cyfr-hostd: its files are damaged; and it cannot be opened\n"
+    },
+    {
+      "why": "of no home",
+      "args": [
+        "home",
+        "replicate"
+      ],
+      "exit": 64,
+      "stdout": "",
+      "stderr": "cyfr-hostd: `home replicate` is of one home, by its id or its hostname\nusage: cyfr-hostd home replicate HOME [--root FOLDER]\n"
+    },
+    {
       "why": "a home is removed, by a program that says it is meant",
       "args": [
         "home",
@@ -375,7 +407,7 @@
         "--help"
       ],
       "exit": 0,
-      "stdout": "usage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link HOME                 print a new link that sets the home up; whoever opens it administers the home\n  home open HOME                       open the home, whatever closed it, unless it is barred\n  home close HOME                      close the home until it is asked for or due\n  home remove HOME [--yes]             delete the home and all it has\n  home list [--json]                   print every home, its state, its size and when it wakes next\n\n  node status [--json]                 print whether a cyfr-hostd serves, the homes by state and whether the account directory answers\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [HOME ...]                  hold every home, or these, for a restore\n  node unbar [HOME ...]                declare the restore of every home that is held, or of these: it signs everybody out\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve --directory URL [...]          serve the homes: `cyfr-hostd serve --help` says how\n  version                              print which cyfr-hostd this is\n  help [COMMAND]                       print this, or what one command does\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n`cyfr-hostd COMMAND --help` says more of one command.\n",
+      "stdout": "usage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link HOME                 print a new link that sets the home up; whoever opens it administers the home\n  home open HOME                       open the home, whatever closed it, unless it is barred\n  home close HOME                      close the home until it is asked for or due\n  home replicate HOME                  keep the home in object storage as well, from now on\n  home remove HOME [--yes]             delete the home and all it has\n  home list [--json]                   print every home, its state, its size and when it wakes next\n\n  node status [--json]                 print whether a cyfr-hostd serves, the homes by state and whether the account directory answers\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [HOME ...]                  hold every home, or these, for a restore\n  node unbar [HOME ...]                declare the restore of every home that is held, or of these: it signs everybody out\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve --directory URL [...]          serve the homes: `cyfr-hostd serve --help` says how\n  version                              print which cyfr-hostd this is\n  help [COMMAND]                       print this, or what one command does\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n`cyfr-hostd COMMAND --help` says more of one command.\n",
       "stderr": ""
     },
     {
@@ -384,7 +416,7 @@
         "help"
       ],
       "exit": 0,
-      "stdout": "usage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link HOME                 print a new link that sets the home up; whoever opens it administers the home\n  home open HOME                       open the home, whatever closed it, unless it is barred\n  home close HOME                      close the home until it is asked for or due\n  home remove HOME [--yes]             delete the home and all it has\n  home list [--json]                   print every home, its state, its size and when it wakes next\n\n  node status [--json]                 print whether a cyfr-hostd serves, the homes by state and whether the account directory answers\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [HOME ...]                  hold every home, or these, for a restore\n  node unbar [HOME ...]                declare the restore of every home that is held, or of these: it signs everybody out\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve --directory URL [...]          serve the homes: `cyfr-hostd serve --help` says how\n  version                              print which cyfr-hostd this is\n  help [COMMAND]                       print this, or what one command does\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n`cyfr-hostd COMMAND --help` says more of one command.\n",
+      "stdout": "usage: cyfr-hostd <command> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link HOME                 print a new link that sets the home up; whoever opens it administers the home\n  home open HOME                       open the home, whatever closed it, unless it is barred\n  home close HOME                      close the home until it is asked for or due\n  home replicate HOME                  keep the home in object storage as well, from now on\n  home remove HOME [--yes]             delete the home and all it has\n  home list [--json]                   print every home, its state, its size and when it wakes next\n\n  node status [--json]                 print whether a cyfr-hostd serves, the homes by state and whether the account directory answers\n  node stop                            close every home and end the cyfr-hostd that serves them\n  node bar [HOME ...]                  hold every home, or these, for a restore\n  node unbar [HOME ...]                declare the restore of every home that is held, or of these: it signs everybody out\n  node parts [--json]                  print the paths a snapshot is made of, once nothing serves the homes\n\n  serve --directory URL [...]          serve the homes: `cyfr-hostd serve --help` says how\n  version                              print which cyfr-hostd this is\n  help [COMMAND]                       print this, or what one command does\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n`cyfr-hostd COMMAND --help` says more of one command.\n",
       "stderr": ""
     },
     {
@@ -394,7 +426,7 @@
         "--help"
       ],
       "exit": 0,
-      "stdout": "usage: cyfr-hostd home <create|setup-link|open|close|remove|list> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link HOME                 print a new link that sets the home up; whoever opens it administers the home\n  home open HOME                       open the home, whatever closed it, unless it is barred\n  home close HOME                      close the home until it is asked for or due\n  home remove HOME [--yes]             delete the home and all it has\n  home list [--json]                   print every home, its state, its size and when it wakes next\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n`cyfr-hostd home COMMAND --help` says more of one command.\n",
+      "stdout": "usage: cyfr-hostd home <create|setup-link|open|close|replicate|remove|list> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link HOME                 print a new link that sets the home up; whoever opens it administers the home\n  home open HOME                       open the home, whatever closed it, unless it is barred\n  home close HOME                      close the home until it is asked for or due\n  home replicate HOME                  keep the home in object storage as well, from now on\n  home remove HOME [--yes]             delete the home and all it has\n  home list [--json]                   print every home, its state, its size and when it wakes next\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n`cyfr-hostd home COMMAND --help` says more of one command.\n",
       "stderr": ""
     },
     {
@@ -404,7 +436,7 @@
         "home"
       ],
       "exit": 0,
-      "stdout": "usage: cyfr-hostd home <create|setup-link|open|close|remove|list> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link HOME                 print a new link that sets the home up; whoever opens it administers the home\n  home open HOME                       open the home, whatever closed it, unless it is barred\n  home close HOME                      close the home until it is asked for or due\n  home remove HOME [--yes]             delete the home and all it has\n  home list [--json]                   print every home, its state, its size and when it wakes next\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n`cyfr-hostd home COMMAND --help` says more of one command.\n",
+      "stdout": "usage: cyfr-hostd home <create|setup-link|open|close|replicate|remove|list> [--root FOLDER]\n\n  home create --address https://NAME   make a home, and print its id and a link that sets it up\n  home setup-link HOME                 print a new link that sets the home up; whoever opens it administers the home\n  home open HOME                       open the home, whatever closed it, unless it is barred\n  home close HOME                      close the home until it is asked for or due\n  home replicate HOME                  keep the home in object storage as well, from now on\n  home remove HOME [--yes]             delete the home and all it has\n  home list [--json]                   print every home, its state, its size and when it wakes next\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n`cyfr-hostd home COMMAND --help` says more of one command.\n",
       "stderr": ""
     },
     {
@@ -506,6 +538,28 @@
       "stderr": ""
     },
     {
+      "why": "what `home replicate` does",
+      "args": [
+        "home",
+        "replicate",
+        "--help"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd home replicate HOME [--root FOLDER]\n\nKeeps the home in the object storage that serve --replica-bucket names, as\nwell as on this machine, and answers once a whole copy of it is there. From\nthen on what the home commits is sent there within a second or so, and the\nhome is claimed there: only the node that the claim names opens it.\n\nA home that cannot reach the storage for 15 seconds stops, and opens again once\nit can: another node might have it by then. A node that takes a home over has\nall but what was committed in those last seconds.\n\nWhoever can read the bucket reads all of the home but the secrets in its\nvault, which its teller alone opens. What is erased from the home is gone from\nthe bucket within eight days or so.\n\nThe home is closed for this once, and goes on while it is copied. Interrupted,\nthe copy goes on by itself. It takes a cyfr-hostd that serves the homes.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
+      "why": "the same, asked for by help",
+      "args": [
+        "help",
+        "home",
+        "replicate"
+      ],
+      "exit": 0,
+      "stdout": "usage: cyfr-hostd home replicate HOME [--root FOLDER]\n\nKeeps the home in the object storage that serve --replica-bucket names, as\nwell as on this machine, and answers once a whole copy of it is there. From\nthen on what the home commits is sent there within a second or so, and the\nhome is claimed there: only the node that the claim names opens it.\n\nA home that cannot reach the storage for 15 seconds stops, and opens again once\nit can: another node might have it by then. A node that takes a home over has\nall but what was committed in those last seconds.\n\nWhoever can read the bucket reads all of the home but the secrets in its\nvault, which its teller alone opens. What is erased from the home is gone from\nthe bucket within eight days or so.\n\nThe home is closed for this once, and goes on while it is copied. Interrupted,\nthe copy goes on by itself. It takes a cyfr-hostd that serves the homes.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stderr": ""
+    },
+    {
       "why": "what `home remove` does",
       "args": [
         "home",
@@ -513,7 +567,7 @@
         "--help"
       ],
       "exit": 0,
-      "stdout": "usage: cyfr-hostd home remove HOME [--yes] [--root FOLDER]\n\nDeletes the home with all it has: its folders, what its programs kept, its\nusers and its certificate. Nothing but a snapshot brings it back. A home that\nis open is closed for it first.\n\nAt a terminal it asks for the home's hostname before anything is deleted.\n--yes is that answer where a program asks, and without either nothing is\nremoved. It prints the id and the hostname of the home it removed.\n\nA barred home is not removed: `node unbar` ends that.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stdout": "usage: cyfr-hostd home remove HOME [--yes] [--root FOLDER]\n\nDeletes the home with all it has: its folders, what its programs kept, what\nobject storage has of it, its users and its certificate. Nothing but a snapshot brings it back. A home that\nis open is closed for it first.\n\nAt a terminal it asks for the home's hostname before anything is deleted.\n--yes is that answer where a program asks, and without either nothing is\nremoved. It prints the id and the hostname of the home it removed.\n\nA barred home is not removed: `node unbar` ends that.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
       "stderr": ""
     },
     {
@@ -524,7 +578,7 @@
         "remove"
       ],
       "exit": 0,
-      "stdout": "usage: cyfr-hostd home remove HOME [--yes] [--root FOLDER]\n\nDeletes the home with all it has: its folders, what its programs kept, its\nusers and its certificate. Nothing but a snapshot brings it back. A home that\nis open is closed for it first.\n\nAt a terminal it asks for the home's hostname before anything is deleted.\n--yes is that answer where a program asks, and without either nothing is\nremoved. It prints the id and the hostname of the home it removed.\n\nA barred home is not removed: `node unbar` ends that.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stdout": "usage: cyfr-hostd home remove HOME [--yes] [--root FOLDER]\n\nDeletes the home with all it has: its folders, what its programs kept, what\nobject storage has of it, its users and its certificate. Nothing but a snapshot brings it back. A home that\nis open is closed for it first.\n\nAt a terminal it asks for the home's hostname before anything is deleted.\n--yes is that answer where a program asks, and without either nothing is\nremoved. It prints the id and the hostname of the home it removed.\n\nA barred home is not removed: `node unbar` ends that.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
       "stderr": ""
     },
     {
@@ -688,7 +742,7 @@
         "--help"
       ],
       "exit": 0,
-      "stdout": "usage: cyfr-hostd home remove HOME [--yes] [--root FOLDER]\n\nDeletes the home with all it has: its folders, what its programs kept, its\nusers and its certificate. Nothing but a snapshot brings it back. A home that\nis open is closed for it first.\n\nAt a terminal it asks for the home's hostname before anything is deleted.\n--yes is that answer where a program asks, and without either nothing is\nremoved. It prints the id and the hostname of the home it removed.\n\nA barred home is not removed: `node unbar` ends that.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stdout": "usage: cyfr-hostd home remove HOME [--yes] [--root FOLDER]\n\nDeletes the home with all it has: its folders, what its programs kept, what\nobject storage has of it, its users and its certificate. Nothing but a snapshot brings it back. A home that\nis open is closed for it first.\n\nAt a terminal it asks for the home's hostname before anything is deleted.\n--yes is that answer where a program asks, and without either nothing is\nremoved. It prints the id and the hostname of the home it removed.\n\nA barred home is not removed: `node unbar` ends that.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
       "stderr": ""
     },
     {
@@ -716,7 +770,7 @@
       ],
       "exit": 64,
       "stdout": "",
-      "stderr": "cyfr-hostd: `home` is followed by one of create, setup-link, open, close, remove, list\n`cyfr-hostd help` lists the commands\n"
+      "stderr": "cyfr-hostd: `home` is followed by one of create, setup-link, open, close, replicate, remove, list\n`cyfr-hostd help` lists the commands\n"
     },
     {
       "why": "a word that begins no command",
@@ -737,7 +791,7 @@
       ],
       "exit": 64,
       "stdout": "",
-      "stderr": "cyfr-hostd: there is no command \"home rename\": `home` is followed by one of create, setup-link, open, close, remove, list\n`cyfr-hostd help` lists the commands\n"
+      "stderr": "cyfr-hostd: there is no command \"home rename\": `home` is followed by one of create, setup-link, open, close, replicate, remove, list\n`cyfr-hostd help` lists the commands\n"
     },
     {
       "why": "no address",
