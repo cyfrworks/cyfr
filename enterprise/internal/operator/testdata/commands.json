@@ -246,7 +246,7 @@
         "--json"
       ],
       "exit": 0,
-      "stdout": "{\n  \"serving\": true,\n  \"homes\": {\n    \"barred\": 0,\n    \"closed\": 1,\n    \"draining\": 0,\n    \"moving\": 0,\n    \"open\": 1,\n    \"removed\": 0,\n    \"waking\": 0\n  },\n  \"reported\": 1,\n  \"directory\": {\n    \"url\": \"https://accounts.example\",\n    \"answers\": true,\n    \"since\": 1798761600000\n  },\n  \"unknown_host_requests\": 7\n}\n",
+      "stdout": "{\n  \"serving\": true,\n  \"homes\": {\n    \"barred\": 0,\n    \"closed\": 1,\n    \"draining\": 0,\n    \"moving\": 0,\n    \"open\": 1,\n    \"removed\": 0,\n    \"standby\": 0,\n    \"waking\": 0\n  },\n  \"reported\": 1,\n  \"directory\": {\n    \"url\": \"https://accounts.example\",\n    \"answers\": true,\n    \"since\": 1798761600000\n  },\n  \"unknown_host_requests\": 7\n}\n",
       "stderr": ""
     },
     {
@@ -535,7 +535,7 @@
         "--help"
       ],
       "exit": 0,
-      "stdout": "usage: cyfr-hostd home list [--json] [--root FOLDER]\n\nPrints every home by its hostname: its id, its state, what its folders hold\non the disk, and when it wakes next.\n\nSTATE is closed, waking, open, draining, barred (held for a restore), moving,\nor removed (not all of it is gone yet: `home remove` takes the rest away).\n\"reported\" beside it is a home that ended in a way its operator has to see\nto: it stays shut for everybody until `home open` releases it.\n\nNEXT WAKE is when the home opens by itself for work of its own that is due\nthen, as a schedule is, and \"-\" where nothing is due.\n\n--json prints the same for a program: id, host, state, reported, disk_bytes,\nand next_wake in Unix milliseconds or null.\n\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stdout": "usage: cyfr-hostd home list [--json] [--root FOLDER]\n\nPrints every home by its hostname: its id, its state, what its folders hold\non the disk, and when it wakes next.\n\nSTATE is closed, waking, open, draining, barred (held for a restore), moving,\nstandby (a copy, for when the home's own node fails), or removed (not all of\nit is gone yet: `home remove` takes the rest away).\n\"reported\" beside it is a home that ended in a way its operator has to see\nto: it stays shut for everybody until `home open` releases it.\n\nNEXT WAKE is when the home opens by itself for work of its own that is due\nthen, as a schedule is, and \"-\" where nothing is due.\n\n--json prints the same for a program: id, host, state, reported, disk_bytes,\nand next_wake in Unix milliseconds or null.\n\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
       "stderr": ""
     },
     {
@@ -546,7 +546,7 @@
         "list"
       ],
       "exit": 0,
-      "stdout": "usage: cyfr-hostd home list [--json] [--root FOLDER]\n\nPrints every home by its hostname: its id, its state, what its folders hold\non the disk, and when it wakes next.\n\nSTATE is closed, waking, open, draining, barred (held for a restore), moving,\nor removed (not all of it is gone yet: `home remove` takes the rest away).\n\"reported\" beside it is a home that ended in a way its operator has to see\nto: it stays shut for everybody until `home open` releases it.\n\nNEXT WAKE is when the home opens by itself for work of its own that is due\nthen, as a schedule is, and \"-\" where nothing is due.\n\n--json prints the same for a program: id, host, state, reported, disk_bytes,\nand next_wake in Unix milliseconds or null.\n\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stdout": "usage: cyfr-hostd home list [--json] [--root FOLDER]\n\nPrints every home by its hostname: its id, its state, what its folders hold\non the disk, and when it wakes next.\n\nSTATE is closed, waking, open, draining, barred (held for a restore), moving,\nstandby (a copy, for when the home's own node fails), or removed (not all of\nit is gone yet: `home remove` takes the rest away).\n\"reported\" beside it is a home that ended in a way its operator has to see\nto: it stays shut for everybody until `home open` releases it.\n\nNEXT WAKE is when the home opens by itself for work of its own that is due\nthen, as a schedule is, and \"-\" where nothing is due.\n\n--json prints the same for a program: id, host, state, reported, disk_bytes,\nand next_wake in Unix milliseconds or null.\n\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
       "stderr": ""
     },
     {

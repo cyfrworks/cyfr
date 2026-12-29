@@ -35,8 +35,9 @@ const (
 	Deleted Event = "deleted"
 )
 
-// moves are every transition there is. Barred and moving are held: nothing
-// but the event that ends them moves a home out of either.
+// moves are every transition there is. Barred, moving and standby are held:
+// nothing but the event that ends it moves a home out of one, and none that is
+// here ends a standby.
 var moves = map[store.State]map[Event]store.State{
 	store.Closed:   {Asked: store.Waking, RestoreBegun: store.Barred, HandedOver: store.Moving, Deleted: store.Removed},
 	store.Waking:   {Answered: store.Open, Ended: store.Closed},
@@ -44,6 +45,7 @@ var moves = map[store.State]map[Event]store.State{
 	store.Draining: {Ended: store.Closed},
 	store.Barred:   {RestoreDeclared: store.Closed},
 	store.Moving:   {Arrived: store.Removed, Reclaimed: store.Closed},
+	store.Standby:  {},
 	store.Removed:  {},
 }
 

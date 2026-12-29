@@ -98,9 +98,9 @@ func TestAHomeThatIsNotToBeOpenedHasNoSetupLink(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := with(t, []store.Home{
 			{ID: "one", Host: host, State: store.Barred}, {ID: "two", Host: "two.example", State: store.Moving},
-			{ID: "six", Host: "six.example", State: store.Removed},
+			{ID: "six", Host: "six.example", State: store.Removed}, {ID: "ten", Host: "ten.example", State: store.Standby},
 		}, lives)
-		for _, id := range []string{"one", "two", "six", "none"} {
+		for _, id := range []string{"one", "two", "six", "ten", "none"} {
 			if link, err := b.node.SetupLink(t.Context(), id); err == nil {
 				t.Errorf("%s has %q", id, link)
 			}
@@ -738,6 +738,7 @@ func TestEveryHomeIsBarredUntilItsRestoreIsDeclared(t *testing.T) {
 		b := with(t, []store.Home{
 			{ID: "one", Host: host, State: store.Closed},
 			{ID: "two", Host: "two.example", State: store.Closed}, {ID: "six", Host: "six.example", State: store.Moving},
+			{ID: "ten", Host: "ten.example", State: store.Standby},
 		}, next(time.Hour), lives)
 		b.enter().Leave()
 		for range 2 { // Barring what is barred is nothing, and it is held all the same.
@@ -762,20 +763,23 @@ func TestEveryHomeIsBarredUntilItsRestoreIsDeclared(t *testing.T) {
 			return "rst_" + home.ID, nil
 		}
 		declared, skipped, err := b.node.Unbar(t.Context())
-		if err == nil || !slices.Equal(declared, []Declared{{"one", "rst_one"}}) || !slices.Equal(skipped, []string{"six"}) {
+		if err == nil || !slices.Equal(declared, []Declared{{"one", "rst_one"}}) || !slices.Equal(skipped, []string{"six", "ten"}) {
 			t.Errorf("%v, and not %v, %v", declared, skipped, err)
 		}
 		b.is(store.Open) // It was due meanwhile.
 		if state := b.node.all["two"].now(); state != store.Barred {
 			t.Errorf("one that is not declared is %s", state)
 		}
-		// One that is not barred is not declared, and one that is moving is not
-		// barred.
+		// One that is not barred is not declared, and one that is moving or on
+		// standby is not barred.
 		if _, _, err := b.node.Unbar(t.Context(), "one"); err == nil {
 			t.Error("a home that is open was declared")
 		}
 		if held, err := b.node.Bar(t.Context(), "six"); err == nil || len(held) != 0 {
 			t.Errorf("one that is moving was barred: %v", held)
+		}
+		if held, err := b.node.Bar(t.Context(), "ten"); err == nil || len(held) != 0 {
+			t.Errorf("one that is on standby was barred: %v", held)
 		}
 		if held, err := b.node.Bar(t.Context(), "two", "none"); !errors.Is(err, ErrNoID) || len(held) != 0 {
 			t.Errorf("one that is not there was barred: %v, %v", held, err)
@@ -795,7 +799,7 @@ func TestEveryHomeIsBarredUntilItsRestoreIsDeclared(t *testing.T) {
 // whoever restored them would take it for.
 func TestWhereNoHomeIsBarredNoneIsDeclared(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		for _, state := range []store.State{store.Closed, store.Open, store.Moving} {
+		for _, state := range []store.State{store.Closed, store.Open, store.Moving, store.Standby} {
 			b := with(t, []store.Home{{ID: "one", Host: host, State: state}}, lives)
 			declared, skipped, err := b.node.Unbar(t.Context())
 			if err == nil {
@@ -818,7 +822,7 @@ func TestAMachineThatIsBeingRestoredHoldsEveryHome(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := changed(t, []store.Home{
 			{ID: "one", Host: host, State: store.Open}, {ID: "two", Host: "two.example", State: store.Barred},
-			{ID: "six", Host: "six.example", State: store.Moving},
+			{ID: "six", Host: "six.example", State: store.Moving}, {ID: "ten", Host: "ten.example", State: store.Standby},
 		}, func(c *Config, _ bench) { c.Barred = true }, lives)
 		b.is(store.Barred)
 		time.Sleep(time.Hour)
@@ -826,8 +830,8 @@ func TestAMachineThatIsBeingRestoredHoldsEveryHome(t *testing.T) {
 		if did := b.take(); len(did) != 2 || did[1] != "row barred" {
 			t.Errorf("it did %v", did)
 		}
-		if state := b.node.all["six"].now(); state != store.Moving {
-			t.Errorf("one that was moving is %s", state)
+		if moving, standby := b.node.all["six"].now(), b.node.all["ten"].now(); moving != store.Moving || standby != store.Standby {
+			t.Errorf("one that was moving is %s, and one on standby %s", moving, standby)
 		}
 		// Nor is one made that would open with nothing declared of it.
 		if id, err := b.node.Create(t.Context(), "new.example"); !errors.Is(err, errRestoring) {

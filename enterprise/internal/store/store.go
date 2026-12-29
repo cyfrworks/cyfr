@@ -2,8 +2,9 @@
 // Copyright 2026 CYFR Works Inc.
 
 // Package store is hostd.db: a row for each home of this node, and in it the
-// state the home is in. A row is on the disk before cyfr-hostd acts on it. It
-// names no person and nothing of what is in a home.
+// state the home is in; one for each node of its hosting group; and one for
+// each move of a home between two of them. A row is on the disk before
+// cyfr-hostd acts on it. It names no person and nothing of what is in a home.
 package store
 
 import (
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"golang.org/x/sys/unix"
 	"modernc.org/sqlite" // With the driver "sqlite".
 )
 
@@ -28,6 +30,7 @@ const (
 	Draining State = "draining"
 	Barred   State = "barred"
 	Moving   State = "moving"
+	Standby  State = "standby"
 	Removed  State = "removed"
 )
 
@@ -62,18 +65,21 @@ type Home struct {
 	// Declared is a home whose restore is declared, and that has not opened
 	// since: its next opening is the one that runs the restore.
 	Declared bool
+	// Replicated is a home that is kept in the group's object storage as well.
+	Replicated bool
 }
 
 // layout is the version of the schema, which the file carries.
-const layout = 3
+const layout = 4
 
 // node_id and witness_authority_rev are written by nothing yet: they are of
-// a node that is one of several, and of the rollback witness.
+// a node that is one of several, and of the rollback witness. A home is in one
+// transfer at a time, which one_transfer holds whoever writes the rows.
 const schema = `
 CREATE TABLE homes (
 	id TEXT PRIMARY KEY CHECK (length(id) = 16),
 	host TEXT NOT NULL UNIQUE CHECK (host <> ''),
-	state TEXT NOT NULL CHECK (state IN ('closed', 'waking', 'open', 'draining', 'barred', 'moving', 'removed')),
+	state TEXT NOT NULL CHECK (state IN ('closed', 'waking', 'open', 'draining', 'barred', 'moving', 'standby', 'removed')),
 	uid_cyfrd INTEGER NOT NULL UNIQUE CHECK (uid_cyfrd BETWEEN 1000 AND 4294967293 AND uid_cyfrd NOT IN (65534, 65535)),
 	uid_teller INTEGER NOT NULL UNIQUE CHECK (uid_teller BETWEEN 1000 AND 4294967293 AND uid_teller NOT IN (65534, 65535, uid_cyfrd)),
 	folder TEXT NOT NULL UNIQUE,
@@ -83,6 +89,7 @@ CREATE TABLE homes (
 	leased INTEGER NOT NULL DEFAULT 0,
 	island INTEGER UNIQUE,
 	declared INTEGER NOT NULL DEFAULT 0 CHECK (declared IN (0, 1)),
+	replicated INTEGER NOT NULL DEFAULT 0 CHECK (replicated IN (0, 1)),
 	node_id TEXT,
 	witness_generation INTEGER NOT NULL DEFAULT 0,
 	witness_authority_rev INTEGER NOT NULL DEFAULT 0
@@ -92,7 +99,35 @@ CREATE TABLE users (
 	last INTEGER NOT NULL
 ) STRICT;
 INSERT INTO users VALUES (1, 0);
-PRAGMA user_version = 3;`
+CREATE TABLE nodes (
+	id TEXT PRIMARY KEY CHECK (id <> ''),
+	address TEXT NOT NULL,
+	kvm INTEGER NOT NULL CHECK (kvm IN (0, 1)),
+	capacity_bytes INTEGER NOT NULL,
+	available_bytes INTEGER NOT NULL,
+	cpu_capacity INTEGER NOT NULL,
+	active_vms INTEGER NOT NULL,
+	reserved_bytes INTEGER NOT NULL,
+	hibernated_vms INTEGER NOT NULL,
+	disk_free_bytes INTEGER NOT NULL,
+	state TEXT NOT NULL,
+	report_epoch INTEGER NOT NULL,
+	reported_at INTEGER NOT NULL
+) STRICT;
+CREATE TABLE transfers (
+	id TEXT PRIMARY KEY CHECK (id <> ''),
+	home_id TEXT NOT NULL CHECK (home_id <> ''),
+	host TEXT NOT NULL CHECK (host <> ''),
+	from_node TEXT NOT NULL CHECK (from_node <> ''),
+	to_node TEXT NOT NULL CHECK (to_node NOT IN ('', from_node)),
+	state TEXT NOT NULL CHECK (state IN ('preparing', 'draining', 'shipped', 'handed_off', 'claimed', 'routed', 'done', 'abandoned')),
+	predecessor_generation INTEGER NOT NULL DEFAULT 0,
+	claimed_generation INTEGER NOT NULL DEFAULT 0,
+	kid TEXT NOT NULL DEFAULT '',
+	started_at INTEGER NOT NULL
+) STRICT;
+CREATE UNIQUE INDEX one_transfer ON transfers (home_id) WHERE state NOT IN ('done', 'abandoned');
+PRAGMA user_version = 4;`
 
 // ErrTaken is of a home whose id, name, folder or user another has.
 var ErrTaken = errors.New("another home has its id, its name, its folder, one of its users or its island")
@@ -106,60 +141,117 @@ const busy = 5
 // Store is the open file, which no other process can open meanwhile.
 type Store struct {
 	db *sql.DB
+	// file is the same, by which this process holds it (holds), and at where it
+	// is on the disk.
+	file *os.File
+	at   place
 	// closes has it be given back once, and closed is how that went.
 	closes sync.Once
 	closed error
 }
 
-// New opens the file at path, made when there is none.
+// New opens the file at path, made when there is none. One of another layout,
+// or that holds something and says no layout, is refused, and neither it nor
+// anything beside it is changed by that.
 func New(path string) (*Store, error) {
-	// Made here, so that it is nobody else's to read from its first byte. What
-	// SQLite puts beside it has its mode.
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	if err := errors.Join(file.Chmod(0o600), file.Close()); err != nil {
-		return nil, err
-	}
-	// In this order: the lock is one process's from the first read on, and
-	// FULL has every commit on the disk before it is answered.
-	pragmas := url.Values{"_pragma": {"locking_mode(EXCLUSIVE)", "journal_mode(WAL)", "synchronous(FULL)"}, "_txlock": {"immediate"}}
-	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: pragmas.Encode()}).String())
-	if err != nil {
-		return nil, err
-	}
-	// The lock is the connection's, so there is one.
-	db.SetMaxOpenConns(1)
-	s := &Store{db: db}
-	if err := errors.Join(s.prepare(), syncFolder(filepath.Dir(path))); err != nil {
+	ours.Lock()
+	defer ours.Unlock()
+	s, err := begin(path)
+	if err == nil {
+		ours.files[s.at] = true
+	} else {
 		var is *sqlite.Error
 		if errors.As(err, &is) && is.Code()&0xff == busy {
 			err = ErrLocked
 		}
-		return nil, errors.Join(fmt.Errorf("%s: %w", path, err), db.Close())
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return s, nil
 }
 
-// prepare makes the table in a file that is new, and refuses one that
-// another release made.
+// begin is called with ours.
+func begin(path string) (_ *Store, err error) {
+	path, err = destination(path)
+	if err != nil {
+		return nil, err
+	}
+	file, err := holds(path)
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{file: file}
+	defer func() {
+		if err != nil {
+			if s.db != nil {
+				err = errors.Join(err, s.db.Close())
+			}
+			err = errors.Join(err, lets(s.file))
+		}
+	}()
+	isNew, err := fits(file)
+	if err != nil {
+		return nil, err
+	}
+	if isNew {
+		if err := s.makes(); err != nil {
+			return nil, err
+		}
+	} else if err := sqliteLock(file, unix.F_UNLCK); err != nil {
+		return nil, err
+	}
+	// It is nobody else's to read. What SQLite puts beside it has its mode.
+	if err := s.file.Chmod(0o600); err != nil {
+		return nil, err
+	}
+	about, err := s.file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	s.at = placeOf(about)
+	// The lock is one process's from the first read on, and FULL has every
+	// commit on the disk before it is answered.
+	if s.db, err = opens(path, url.Values{"_pragma": {"locking_mode(EXCLUSIVE)", "synchronous(FULL)"}, "_txlock": {"immediate"}}); err != nil {
+		return nil, err
+	}
+	if err := errors.Join(s.prepare(), syncFolder(filepath.Dir(path))); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// opens has SQLite open the file at path, by one connection: a lock is a
+// connection's.
+func opens(path string, by url.Values) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: by.Encode()}).String())
+	if err == nil {
+		db.SetMaxOpenConns(1)
+	}
+	return db, err
+}
+
+// prepare has SQLite take the file, and has it have a log.
 func (s *Store) prepare() error {
-	return s.write(func(tx *sql.Tx) error {
+	err := s.write(func(tx *sql.Tx) error {
 		var version int
 		if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 			return err
 		}
-		switch version {
-		case layout:
-			return nil
-		case 0:
-			_, err := tx.Exec(schema)
-			return err
-		default:
-			return fmt.Errorf("its layout is %d, and this release reads %d", version, layout)
+		if version != layout {
+			return another(version)
 		}
+		return nil
 	})
+	if err != nil {
+		return err
+	}
+	var mode string
+	if err := s.db.QueryRow("PRAGMA journal_mode = WAL").Scan(&mode); err != nil {
+		return err
+	}
+	if mode != "wal" {
+		return fmt.Errorf("its journal is of mode %s, and not a log", mode)
+	}
+	return nil
 }
 
 // syncFolder has what was made in the folder be there after a power cut.
@@ -180,7 +272,11 @@ func (s *Store) Close() error {
 		if err == nil && busy != 0 {
 			err = errors.New("what was written last is not in the file")
 		}
-		s.closed = errors.Join(err, s.db.Close())
+		s.closed = errors.Join(err, s.db.Close(), lets(s.file))
+		// Only now may this process open it again, or anything of it.
+		ours.Lock()
+		defer ours.Unlock()
+		delete(ours.files, s.at)
 	})
 	return s.closed
 }
@@ -198,7 +294,7 @@ func (s *Store) write(change func(*sql.Tx) error) error {
 
 // Homes are all there are, the oldest first.
 func (s *Store) Homes() ([]Home, error) {
-	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, island, declared
+	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, island, declared, replicated
 		FROM homes ORDER BY rowid`)
 	if err != nil {
 		return nil, err
@@ -207,7 +303,7 @@ func (s *Store) Homes() ([]Home, error) {
 	var homes []Home
 	for rows.Next() {
 		var h Home
-		if err := rows.Scan(&h.ID, &h.Host, &h.State, &h.UIDCyfrd, &h.UIDTeller, &h.Folder, &h.NextWake, &h.Activation, &h.Generation, &h.Reported, &h.Leased, &h.Island, &h.Declared); err != nil {
+		if err := rows.Scan(&h.ID, &h.Host, &h.State, &h.UIDCyfrd, &h.UIDTeller, &h.Folder, &h.NextWake, &h.Activation, &h.Generation, &h.Reported, &h.Leased, &h.Island, &h.Declared, &h.Replicated); err != nil {
 			return nil, err
 		}
 		homes = append(homes, h)
@@ -237,24 +333,30 @@ func (s *Store) Add(h Home) error {
 		if _, err := tx.Exec("UPDATE users SET last = ?", h.UIDCyfrd); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`INSERT INTO homes (id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, island, declared)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, h.ID, h.Host, h.State, h.UIDCyfrd, h.UIDTeller, h.Folder, h.NextWake, h.Activation, h.Generation, h.Reported, h.Leased, h.Island, h.Declared)
+		_, err = tx.Exec(`INSERT INTO homes (id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, island, declared, replicated)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, h.ID, h.Host, h.State, h.UIDCyfrd, h.UIDTeller, h.Folder, h.NextWake, h.Activation, h.Generation, h.Reported, h.Leased, h.Island, h.Declared, h.Replicated)
 		return err
 	})
 }
 
-// change writes one row anew, which is there.
-func (s *Store) change(id, set string, values ...any) error {
+// one changes or deletes one row, which is there: what is said to be missing
+// where it is not.
+func (s *Store) one(what, change string, values ...any) error {
 	return s.write(func(tx *sql.Tx) error {
-		done, err := tx.Exec("UPDATE homes SET "+set+" WHERE id = ?", append(values, id)...)
+		done, err := tx.Exec(change, values...)
 		if err != nil {
 			return err
 		}
 		if rows, err := done.RowsAffected(); err != nil || rows != 1 {
-			return errors.Join(fmt.Errorf("there is no home %s", id), err)
+			return errors.Join(fmt.Errorf("there is no %s", what), err)
 		}
 		return nil
 	})
+}
+
+// change writes the row of a home anew.
+func (s *Store) change(id, set string, values ...any) error {
+	return s.one("home "+id, "UPDATE homes SET "+set+" WHERE id = ?", append(values, id)...)
 }
 
 // Move writes down the state a home is in.
@@ -272,6 +374,12 @@ func (s *Store) Settle(id string, island int64) error {
 	return s.change(id, "island = ?", island)
 }
 
+// Replicate writes down that a home is kept in the group's object storage as
+// well from now on.
+func (s *Store) Replicate(id string) error {
+	return s.change(id, "replicated = 1")
+}
+
 // Declared writes down that the restore of a home that was barred is
 // declared: it is closed, and its next opening runs the restore.
 func (s *Store) Declared(id string) error {
@@ -286,16 +394,7 @@ func (s *Store) Opened(id, activation string) error {
 
 // Remove takes the row of a home away, of which nothing else is left.
 func (s *Store) Remove(id string) error {
-	return s.write(func(tx *sql.Tx) error {
-		done, err := tx.Exec("DELETE FROM homes WHERE id = ? AND state = ?", id, Removed)
-		if err != nil {
-			return err
-		}
-		if rows, err := done.RowsAffected(); err != nil || rows != 1 {
-			return errors.Join(fmt.Errorf("there is no home %s that was removed", id), err)
-		}
-		return nil
-	})
+	return s.one("home "+id+" that was removed", "DELETE FROM homes WHERE id = ? AND state = ?", id, Removed)
 }
 
 // Release writes down that a home its operator had to see to may be opened.
