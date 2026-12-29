@@ -24,8 +24,12 @@ func (p place) run() string          { return filepath.Join(string(p), "run") }
 func (p place) httpSocket() string   { return filepath.Join(p.run(), "http.sock") }
 func (p place) tellerSocket() string { return filepath.Join(p.run(), "teller.sock") }
 
+// replicaSocket is where a home that is kept in object storage as well is
+// relayed to that.
+func (p place) replicaSocket() string { return filepath.Join(p.run(), "replica.sock") }
+
 // longestSocket is the path of the socket there with the longest name, which
-// is made there or will be: the rollback witness's.
+// is made there or will be: the rollback witness's, as long as the relay's.
 func (p place) longestSocket() string { return filepath.Join(p.run(), "witness.sock") }
 
 // owners are whose a home's folders are: the machine's own user, the home's

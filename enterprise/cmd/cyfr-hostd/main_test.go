@@ -75,6 +75,7 @@ func TestWhatItIsStartedWith(t *testing.T) {
 	}
 	with := func(more ...string) []string { return append(append([]string{}, least...), more...) }
 	files := []string{"--tls-certificate", "/etc/cyfr/certificate.pem", "--tls-key", "/etc/cyfr/key.pem"}
+	bucket := []string{"--replica-bucket", "cyfr-homes", "--replica-region", "eu-west-1", "--replica-credentials", "/etc/cyfr/bucket.env"}
 	for _, args := range [][]string{
 		with("--listen", "127.0.0.2:4001"), with("--listen", "[::1]:4001"), with("--listen", "[::ffff:127.0.0.1]:80"),
 		with("--last-user", "4294967293"),
@@ -82,6 +83,8 @@ func TestWhatItIsStartedWith(t *testing.T) {
 		with("--mode", "terminate", "--listen", "0.0.0.0:8443"), with("--mode", "terminate", "--listen", ":443"),
 		with("--mode", "terminate", "--acme-directory", "https://ca.example/directory", "--acme-email", "operator@home.example"),
 		with(append(files, "--mode", "terminate")...),
+		with(bucket...), with(append(bucket, "--replica-endpoint", "https://s3.example:9000", "--replica-prefix", "cyfr/eu-1")...),
+		with(append(bucket, "--replica-endpoint", "http://127.0.0.1:9000")...), with(append(bucket, "--replica-endpoint", "http://[::1]:9000")...),
 	} {
 		if _, err := read(args, io.Discard); err != nil {
 			t.Errorf("%q: %v", args, err)
@@ -103,6 +106,11 @@ func TestWhatItIsStartedWith(t *testing.T) {
 		"a user that would be root":    with("--first-user", "4294967296", "--last-user", "4294987296"),
 		"a user that would be another": with("--first-user", "4294987296", "--last-user", "4295027295"),
 		"a last user past the last":    with("--last-user", "4294967294"), "one that does not fit at all": with("--last-user", "99999999999999999999"),
+		"a bucket of no region": with(bucket[:2:2]...), "one with no key": with(bucket[:4:4]...), "a key and no bucket": with(bucket[4:]...),
+		"a key from here": with(append(bucket[:4:4], "--replica-credentials", "bucket.env")...), "a bucket that is none": with(append(bucket[2:6:6], "--replica-bucket", "a/b")...),
+		"a storage that is reached in the clear": with(append(bucket, "--replica-endpoint", "http://s3.example")...), "one with a path": with(append(bucket, "--replica-endpoint", "https://s3.example/homes")...),
+		"a storage that names a user":   with(append(bucket, "--replica-endpoint", "https://operator:directory-secret@s3.example")...),
+		"a prefix that leads elsewhere": with(append(bucket, "--replica-prefix", "a/../b")...), "one with a slash at its end ": with(append(bucket, "--replica-prefix", "a/")...),
 		"something more": with("home"), "an option there is not": with("--home", "x"),
 		// The last that is named holds: an address that is no directory's, and
 		// one that a secret may be in.

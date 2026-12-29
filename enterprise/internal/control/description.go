@@ -21,6 +21,7 @@ type Description struct {
 	Prism     string    `json:"prism,omitempty"`
 	Seed      string    `json:"seed,omitempty"`
 	Locus     *Locus    `json:"locus,omitempty"`
+	Replica   *Replica  `json:"replica,omitempty"`
 	Limits    *Limits   `json:"limits,omitempty"`
 }
 
@@ -42,6 +43,15 @@ type Locus struct {
 	Service    string `json:"service"`
 	Identities string `json:"identities"`
 	Secret     Secret `json:"secret"`
+}
+
+// Replica is how the home is claimed in the object storage it is kept in as
+// well: where cyfr-hostd relays to that, this node's id, and that of the one
+// that may take the home over from it, if one stands by.
+type Replica struct {
+	Socket  string `json:"socket"`
+	Node    string `json:"node"`
+	Standby string `json:"standby,omitempty"`
 }
 
 // Limits are the connections one listener of the home takes at once, and how

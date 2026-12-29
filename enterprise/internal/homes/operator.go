@@ -157,7 +157,7 @@ func (n *Node) SetupLink(ctx context.Context, id string) (link string, err error
 			if declared {
 				return nil
 			}
-			link, err = n.Machine.SetupLink(ctx, home.row)
+			link, err = n.Machine.SetupLink(ctx, home.told())
 			return err
 		})
 		if err != nil || !declared {
@@ -171,6 +171,96 @@ func (n *Node) SetupLink(ctx context.Context, id string) (link string, err error
 		}
 	}
 	return "", errors.New("a restore of the home is declared again, and no link is made before it has opened once more")
+}
+
+// errNotCopied is of a home that is opened by nobody here, and is not kept in
+// object storage before it is.
+var errNotCopied = errors.New("no cyfr-hostd serves the homes, and a home is copied while it is open: start cyfr-hostd first, and ask again")
+
+// Replicate has the home be kept in the group's object storage as well, and
+// answers once a whole copy of it is there: from then on another node could
+// have it. It is closed for that, claimed there as it opens, and is copied while
+// it is at work, however long that takes.
+//
+// Where it does not open and was not claimed either, it is as it was. Asked
+// again it waits for the copy.
+func (n *Node) Replicate(ctx context.Context, id string) error {
+	home, err := n.home(id)
+	if err != nil {
+		return err
+	}
+	if n.Alone {
+		return errNotCopied
+	}
+	// It is asked first whether any home can be kept there, while nothing of
+	// this one is changed.
+	stored, err := n.Machine.Stored(ctx, home.row)
+	if err != nil {
+		return err
+	}
+	is := home.told().Replicated
+	if !is {
+		if stored.Claimed {
+			return errors.New("the object storage has a claim of this home, and this node's home is not kept there: it is of another history")
+		}
+		if err := home.replicate(ctx, true); err != nil {
+			return err
+		}
+	}
+	// It is not closed for being quiet while it is waited for.
+	visit, err := home.reopen(ctx)
+	if err != nil {
+		// One that was kept there before is, whatever became of its claim. And
+		// whoever asked may be gone, which leaves this to be seen to all the same.
+		if !is {
+			undoing, done := context.WithTimeout(context.WithoutCancel(ctx), undoneWithin)
+			defer done()
+			err = errors.Join(err, home.replicate(undoing, false))
+		}
+		return fmt.Errorf("the home did not open: %w", err)
+	}
+	defer visit.Leave()
+	for {
+		// What fails once may not the next time.
+		if stored, err := n.Machine.Stored(ctx, home.row); err == nil && stored.Copied {
+			return nil
+		}
+		select {
+		case <-time.After(copiedAgain):
+		case <-visit.Over:
+			return errors.New("the home is kept in object storage from now on, and closed before all of it was there: it goes on as it opens next")
+		case <-ctx.Done():
+			return fmt.Errorf("the home is kept in object storage from now on, and not all of it is there yet: %w", context.Cause(ctx))
+		}
+	}
+}
+
+// copiedAgain is how long after the home's copy was not there it is asked for
+// again.
+const copiedAgain = 200 * time.Millisecond
+
+// undoneWithin is how long a home that is not to be kept there after all has to
+// be as it was: it may have to end first, which it began to open for.
+const undoneWithin = time.Minute
+
+// replicate has the home be kept in object storage as well from its next
+// opening on, or not be, unless it is claimed there by now. That is asked while
+// nobody can claim it.
+func (h *Home) replicate(ctx context.Context, is bool) error {
+	return h.put(ctx, []store.State{store.Closed}, func(ctx context.Context) error {
+		if !is {
+			if stored, err := h.node.Machine.Stored(ctx, h.row); err != nil || stored.Claimed {
+				return err
+			}
+		}
+		if err := h.node.Rows.Replicate(h.row.ID, is); err != nil {
+			return err
+		}
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.replicated = is
+		return nil
+	})
 }
 
 // Remove takes a home away with all there is of it, and closes one that is
@@ -263,7 +353,7 @@ func (n *Node) Unbar(ctx context.Context, ids ...string) (declared []Declared, s
 	}
 	for _, home := range all {
 		err := home.put(ctx, []store.State{store.Barred}, func(ctx context.Context) error {
-			restore, err := n.Machine.Declare(ctx, home.row)
+			restore, err := n.Machine.Declare(ctx, home.told())
 			if err != nil {
 				return err
 			}

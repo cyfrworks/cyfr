@@ -407,7 +407,7 @@ impl Blobs {
         }
         let drawn = charge.draw(bytes.len() as u64)?;
         let stage = move |store: &Store| stage(store, scope, drawn, &bytes);
-        Ok(self.store.handle(stage).await?)
+        Ok(self.store.send(stage).await?)
     }
 
     /// The bytes of a blob that was published and that somebody still holds.
@@ -471,6 +471,11 @@ fn stage(
     drop(drawn);
     store.ask_now(false, Engine::unhold)?;
     put.map_err(|_| StoreError::Unavailable)?;
+    // Where the home is kept in object storage as well they are there too,
+    // before any transaction can publish them.
+    if let Some(replica) = &store.0.replica {
+        replica.keeps(&object, bytes)?;
+    }
     Ok(StagedBlob {
         blob,
         payer,

@@ -97,6 +97,17 @@ fn written(description: &Description, told: &Value) -> Value {
     if let Some(number) = description.status_fd {
         whole["status_fd"] = number.into();
     }
+    if let Some(replica) = &description.replica {
+        whole["replica"] = json!({ "socket": replica.socket, "node": replica.node });
+        for (name, said) in [
+            ("standby", &replica.standby),
+            ("takeover", &replica.takeover),
+        ] {
+            if let Some(said) = said {
+                whole["replica"][name] = said.as_str().into();
+            }
+        }
+    }
     match &description.blobs {
         None => {}
         Some(Blobs::Folder(path)) => whole["blobs"] = json!({ "path": path }),
@@ -225,6 +236,7 @@ fn a_description_is_read_as_what_it_says_and_what_is_none_is_refused_by_name() {
         "locus",
         "prism",
         "private_hosts",
+        "replica",
         "seed",
         "status_fd",
         "telegram_api",

@@ -193,8 +193,8 @@ async fn one_that_lost_the_home_cannot_commit_whatever_it_had_begun() {
     // It is not even begun.
     assert_eq!(ran.load(Ordering::Relaxed), 0);
     assert_eq!(count(&stale.store).await, Err(StoreError::NotOwner));
-    assert_eq!(stale.lease.renew().await, Err(LeaseLost));
-    assert_eq!(stale.lease.release().await, Err(LeaseLost));
+    assert_eq!(stale.lease.renew().await, Err(LeaseLost::RanOut));
+    assert_eq!(stale.lease.release().await, Err(LeaseLost::RanOut));
 
     // And the one that has it goes on.
     note(&next.store, 3).await.unwrap();
@@ -246,8 +246,8 @@ async fn a_lease_is_renewed_until_the_time_to_take_it_for_lost_and_never_after()
     note(&opening.store, 1).await.unwrap();
     // Nobody else can have it yet, and it is lost all the same.
     clock.pass_ms(HELD_MS);
-    assert_eq!(opening.lease.renew().await, Err(LeaseLost));
-    assert_eq!(opening.lease.renew().await, Err(LeaseLost));
+    assert_eq!(opening.lease.renew().await, Err(LeaseLost::RanOut));
+    assert_eq!(opening.lease.renew().await, Err(LeaseLost::RanOut));
     assert_eq!(note(&opening.store, 2).await, Err(StoreError::NotOwner));
     assert_eq!(open(&folder, None, &clock).err(), Some(OpenError::Held));
 }
@@ -265,7 +265,7 @@ async fn a_lease_is_lost_in_time_though_the_writer_is_stuck() {
         clock.pass_ms(HELD_MS);
     };
     let (renewed, ()) = soon(async { tokio::join!(opening.lease.renew(), passes) }).await;
-    assert_eq!(renewed, Err(LeaseLost));
+    assert_eq!(renewed, Err(LeaseLost::RanOut));
     drop(free);
     // It had begun in time and ends too late, though nobody else can have had
     // the home since.
@@ -281,8 +281,8 @@ async fn a_renewal_that_is_collected_too_late_is_none() {
     for (passes, renewed) in [
         (0, Ok(())),
         (HELD_MS - 1, Ok(())),
-        (HELD_MS, Err(LeaseLost)),
-        (LEASE_MS + 1, Err(LeaseLost)),
+        (HELD_MS, Err(LeaseLost::RanOut)),
+        (LEASE_MS + 1, Err(LeaseLost::RanOut)),
     ] {
         let (folder, clock) = (Folder::new(), testkit::clock());
         let mut opening = open(&folder, None, &clock).unwrap();
@@ -300,7 +300,7 @@ async fn a_renewal_that_is_collected_too_late_is_none() {
         note(&store, 1).await.unwrap();
         clock.pass_ms(passes);
         assert_eq!(renewing.await, renewed, "after {passes} ms");
-        let still = renewed.map_err(|LeaseLost| StoreError::NotOwner);
+        let still = renewed.map_err(|_| StoreError::NotOwner);
         assert_eq!(note(&store, 2).await, still, "after {passes} ms");
     }
 }
@@ -327,7 +327,7 @@ async fn a_lost_lease_is_told_of_as_its_time_ends() {
         drop(free);
         // What it held up ends too late to be kept.
         assert_eq!(stuck.await.unwrap(), Err(StoreError::NotOwner));
-        assert_eq!(renewed, Err(LeaseLost));
+        assert_eq!(renewed, Err(LeaseLost::RanOut));
         told.push(at.duration_since(over));
         if told.iter().any(|late| *late < Duration::from_millis(120)) {
             return;
@@ -358,7 +358,7 @@ async fn a_lease_is_lost_in_time_though_the_file_cannot_be_written() {
         clock.pass_ms(HELD_MS);
     };
     let (renewed, ()) = soon(async { tokio::join!(opening.lease.renew(), passes) }).await;
-    assert_eq!(renewed, Err(LeaseLost));
+    assert_eq!(renewed, Err(LeaseLost::RanOut));
 }
 
 /// Whoever writes just now keeps every other from beginning. One that lost the
@@ -396,7 +396,7 @@ async fn one_that_took_over_is_not_taken_for_dead_by_a_third() {
     assert_eq!(next.store.generation().get(), 2);
     // The stale one has the lock it had, which is the home's no more.
     assert_eq!(open(&folder, None, &clock).err(), Some(OpenError::Held));
-    assert_eq!(stale.lease.release().await, Err(LeaseLost));
+    assert_eq!(stale.lease.release().await, Err(LeaseLost::RanOut));
     assert_eq!(open(&folder, None, &clock).err(), Some(OpenError::Held));
     note(&next.store, 1).await.unwrap();
     next.lease.renew().await.unwrap();
@@ -991,15 +991,15 @@ async fn what_was_purged_is_not_in_the_file() {
 async fn a_folder_is_one_homes_and_is_never_opened_as_another() {
     let folder = Folder::new();
     let [home, other] = [1, 2].map(|n| HomeId::mint([n; 10]));
-    let first = Store::open(&folder, home, None, &[]).await.unwrap();
+    let first = Store::open(&folder, home, None, &[], None).await.unwrap();
     // The file that is made is the home's that was asked for.
     assert_eq!(first.store.home(), home);
     first.lease.release().await.unwrap();
     let before = files(&folder);
-    let refused = Store::open(&folder, other, None, &[]).await;
+    let refused = Store::open(&folder, other, None, &[], None).await;
     assert_eq!(refused.err(), Some(OpenError::AnotherHome));
     assert_eq!(files(&folder), before);
-    let again = Store::open(&folder, home, None, &[]).await.unwrap();
+    let again = Store::open(&folder, home, None, &[], None).await.unwrap();
     assert_eq!(again.store.home(), home);
     assert_eq!(again.store.generation().get(), 2);
     again.lease.release().await.unwrap();

@@ -43,6 +43,10 @@ fn placed(place: &Place, told: &Value) -> Value {
     if told["blobs"]["path"].is_string() {
         told["blobs"]["path"] = here("home/blobs");
     }
+    if told["replica"].is_object() {
+        told["replica"]["socket"] = here("run/replica.sock");
+        arca::testkit::Storage::at(&place.at("run/replica.sock"));
+    }
     told
 }
 

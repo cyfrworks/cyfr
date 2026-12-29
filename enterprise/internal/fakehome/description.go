@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cyfrworks/cyfr/enterprise/internal/control"
 	"github.com/cyfrworks/cyfr/enterprise/internal/control/controltest"
 )
 
@@ -33,6 +34,8 @@ type description struct {
 	PeerConnections        int
 	// Locus is where its runs are, if it has one.
 	Locus string
+	// Replica is how it is claimed in object storage, if it is kept in one.
+	Replica *control.Replica
 	// Opens is whether a home opens that is told so, where all it names is
 	// there: this release opens none whose blobs are in a bucket.
 	Opens bool
@@ -124,6 +127,13 @@ func path(value any) (string, bool) {
 	said, ok := text(value)
 	back := slices.Contains(strings.Split(said, "/"), "..")
 	return said, ok && filepath.IsAbs(said) && !back && !strings.Contains(said, "\x00")
+}
+
+var isNode = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
+
+func nodeID(value any) (string, bool) {
+	said, _ := text(value)
+	return said, isNode.MatchString(said)
 }
 
 var label = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -363,6 +373,16 @@ func reads(contract *controltest.Contract, top members, cameBy int) (d descripti
 			}
 		}
 		m.end()
+	}
+	if value, there := may(top, "replica", anything); there {
+		m := object("replica.", value)
+		d.Replica = &control.Replica{Socket: need(m, "socket", socket), Node: need(m, "node", nodeID)}
+		if d.Replica.Standby, _ = may(m, "standby", nodeID); d.Replica.Standby == d.Replica.Node {
+			m.wrong("standby", "is the node itself")
+		}
+		may(m, "takeover", text)
+		m.end()
+		places = append(places, place{"replica.socket", d.Replica.Socket})
 	}
 	d.Opens = true
 	if value, there := may(top, "blobs", anything); there {

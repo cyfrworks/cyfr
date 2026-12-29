@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/cyfrworks/cyfr/enterprise/internal/homesock"
 )
 
 // Teller is what the fake teller says it is to a home that connects.
@@ -120,7 +122,7 @@ func teller() (code int, err error) {
 			if err != nil {
 				return
 			}
-			if peer(conn) == home {
+			if user, err := homesock.Peer(conn); err == nil && user == home {
 				_ = json.NewEncoder(conn).Encode(is)
 			}
 			_ = conn.Close()

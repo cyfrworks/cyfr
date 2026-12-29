@@ -14,7 +14,8 @@ Arca gives every domain crate everything required to store its data safely—sco
 - The lease on that file, its monotonic generation, and its write fence.
 - The typed transaction handles (`WriteTx`, `AthanorTx`, `SharedTx`, `SecurityTx`, `ReadTx`, and `PurgeTx`) and the `SeatCheck`, `AthanorGrant`, and `PurgeCap` witnesses they require.
 - The durable outbox, the closed consumer registry, and in-memory head signals.
-- Content-addressed blobs: staging, publishing, reading whole or by piece, and collecting immutable bytes on local disk or S3.
+- Content-addressed blobs: staging, publishing, reading whole or by piece, and collecting immutable bytes on local disk.
+- The claim, log, and copies of a home that is kept in object storage as well, reached over a relay whose key the home never holds.
 - The storage reserve monitor and depletion latch.
 - The migration runner and static/authorizer checks proving every domain touches only its own tables.
 
@@ -36,10 +37,10 @@ Arca encapsulates SQLite and object storage behind domain-safe types:
 | Layer | Layer 1 |
 | Language | Rust |
 | Linked into | `cyfrd` |
-| Allowed dependencies | `prima`, `rusqlite` (bundled SQLite with `hooks`, `backup`, and `blob` features), `rustix`, `sha2`, `object_store`, `tokio` (sync primitives only) |
+| Allowed dependencies | `prima`, `rusqlite` (bundled SQLite with `hooks`, `backup`, and `blob` features), `rustix`, `serde_json` (outbox payloads), `tokio` (sync primitives only) |
 | Forbidden dependencies | Any other workspace crate, `serde_json` outside outbox payloads, any HTTP server |
 | Unsafe code | `#![forbid(unsafe_code)]` |
-| Exclusive dependencies | `rusqlite` and `object_store` may appear in no other crate's manifest (workspace check) |
+| Exclusive dependencies | `rusqlite` may appear in no other crate's manifest, and `object_store` in none (workspace check) |
 
 `rusqlite::Connection`, `Transaction`, and `Row` never appear in a public signature. Domains see only `Stmt`, `Params`, and `Record`.
 
@@ -56,7 +57,9 @@ pub struct Opening {            // answered once per process by Store::open
     pub lease: LeaseKeeper,     // cyfrd runs its renewal on the reserved runtime
     pub standing: FileStanding, // Fresh | Continued | RestoreDeclared(id)
 }
-pub enum OpenError { Held, RolledBack { row: Generation, floor: Generation }, UnknownMigration, /* … */ }
+pub enum OpenError { Held, RolledBack { row: Generation, floor: Generation }, UnknownMigration,
+                     Elsewhere, Unreached, Unclaimed, Behind, Unrestorable, /* … */ }   // the last five: §4.10
+pub enum LeaseLost { RanOut, Claimed, Unshipped }                                     // §4.1, §4.10
 
 impl Store {
     pub async fn write<T, E, F>(&self, lane: Lane, f: F) -> Result<T, E>
@@ -216,7 +219,7 @@ Arca owns six `STRICT` SQLite tables, none of which are readable by domain state
 
 | Table | Contents |
 |---|---|
-| `leases` | Single row (`id = 1`): `activation`, `generation`, `fence`, `boot_id`, `expires_boot_ms`, `expires_wall_ms`, `release` |
+| `leases` | Single row (`id = 1`): `activation`, `generation`, `fence`, `boot_id`, `expires_boot_ms`, `expires_wall_ms`, `release`. `fence` rises with every write of it, which in a home kept in object storage is every commit |
 | `outbox` | `seq` (monotonic, never reused), `scope_id` (or `NULL` for home scope), `kind`, `source_id`, `source_revision`, `payload` (JSON), `at`; unique on `(kind, source_id, source_revision)` |
 | `blobs` | One row per **holder** of stored bytes: `(scope_id, digest, held_by)` primary key, `charged_to` (an athanor), `size`, `pieces` (the SHA-256 of each 128 KiB piece, in order), `state` (`staged`, `live`, `dropping`), `staged_by` (activation), `at`; underlying bytes are one object per `(scope_id, digest)` |
 | `storage_reserve` | One row per filesystem root written by the home: `root`, `mark_bytes`, `reserve_bytes`, `held_bytes` (bytes promised to staged blobs) |
@@ -270,7 +273,7 @@ One dedicated OS thread owns the sole SQLite write connection and executes closu
 4. **Drop-safe callers.** Awaiting a write only awaits its result; dropping the caller's future never cancels the queued closure.
 5. **Post-commit signals and hooks.** In-memory signals and lightweight `WriteTx::after_commit` hooks (such as Sanctum's session and right-revocation token cancellations) fire on the writer thread strictly after SQLite commits, before the next write and before answering the caller—even if the caller's future was dropped—and are discarded on refusal, rollback, timeout, panic, or commit failure. Closures never publish signals or cancellations directly.
 
-**Pragmas and checkpointing.** Arca sets and verifies six pragmas on open: `journal_mode=WAL`, `synchronous=FULL`, `foreign_keys=ON`, `trusted_schema=OFF`, `secure_delete=ON`, and `temp_store=MEMORY`, and disables SQLite's automatic checkpointing (`wal_autocheckpoint=0`). Arca queues explicit WAL checkpoints in the `Normal` lane (behind `Control` renewals) through a single hook point (`Engine::fold`), providing the hook for WAL replication *(Not built yet)*.
+**Pragmas and checkpointing.** Arca sets and verifies six pragmas on open: `journal_mode=WAL`, `synchronous=FULL`, `foreign_keys=ON`, `trusted_schema=OFF`, `secure_delete=ON`, and `temp_store=MEMORY`, and disables SQLite's automatic checkpointing (`wal_autocheckpoint=0`). Arca queues explicit WAL checkpoints in the `Normal` lane (behind `Control` renewals) at a single point (`Engine::fold`), which for a home kept in object storage waits until everything in the journal is acknowledged there (§4.10).
 
 **Readers.** A small pool of read-only connections serves `ReadTx` snapshots. Any read observing a lost lease returns `NotOwner`: a home that no longer owns its database file refuses to serve from it.
 
@@ -382,7 +385,7 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 - **Transactional lifecycle.** `publish_blob` transitions a holder row to `live` inside the transaction storing the domain reference, and `release_blob` drops it inside the transaction removing that reference.
 - **Schema-driven garbage collection.** The collector deletes objects with no remaining `blobs` rows and rows whose declaring domain column no longer references them, deriving holder columns strictly from `domain!` declarations.
 - **Up-front space reservation.** `stage` reserves bytes in `storage_reserve.held_bytes` first so two concurrent large uploads cannot both pass space checks for space that fits only one.
-- **S3 storage *(Not built yet)*.** On S3, `stage` writes directly under the final object key while the SQLite `blobs` table remains the sole source of truth for liveness; unreferenced objects are swept after one day, and `piece` is one ranged request. Local disk staging is implemented today.
+- **Object storage.** Blobs are read from local disk alone. For a home that is kept in object storage as well, `stage` also stores the bytes there before it answers (§4.10).
 - **Scope vs. payer.** The scope governs who can read the bytes; the payer (`charged_to`) is the owning athanor for personal scopes, or the contributing member's athanor for shared threads. An offered file snapshot lives in the shared thread's scope and charges the sender; the accepted copy lives in the recipient's athanor and charges the recipient.
 - **Quota accounting.** `Quota` (implemented by Sanctum) evaluates the payer's usage before the first byte is accepted by summing that payer's `blobs` rows. Callers that temporarily hold two copies reserve both upfront and receive a single `Charge` token so the second write cannot fail mid-operation. Absent quotas mean unlimited only where the limit type explicitly allows it; zero means no allowance.
 
@@ -456,29 +459,81 @@ The witness implementation depends on how the home is deployed:
 | Hosted | `cyfr-hostd`, backed by its own database over `witness.sock` ([enterprise.md](enterprise.md) §4.8) |
 | Self-hosted | Teller's folder via `hello`, which already tracks every opening's generation; self-hosted deployments have no off-host store to detect both folders being restored simultaneously, and state that limit explicitly |
 
-### 4.10 The claim *(Not built yet)*
+### 4.10 The claim and the log
 
-**No replicated home opens without first claiming its generation in shared object storage.** Two copies of a SQLite file share no lease row, so the local lease alone cannot stop two nodes from opening the same home concurrently. The claim is a single record in shared object storage reachable by both nodes:
+A home may be kept in its hosting group's object storage as well as on its own disk, so that another node can have it. Two copies of a SQLite file share no lease row, so the local lease alone cannot stop two nodes from opening the same home. What stops them is one record in the storage both can reach.
+
+**The home holds no key to the storage.** Whoever starts the home relays to it over `run/replica.sock` ([enterprise.md](enterprise.md) §4.8), and `replica_wire.json` pins that wire. Every key a home can name is its own.
+
+**The claim** is the record at the key `claim`, in canonical JSON:
 
 ```
- { generation, owner, offered_to?, standby? }
+ { home, write, generation, owner, open, retired, offered_to?, standby?,
+   fresh?,                                                  there was nothing of the home yet
+   at?:   { seq, chain, bytes, generation, fence },          how much of the log is there
+   base?: { seq, chain, bytes, pieces, made_at },            the copy that the log goes on from
+   runs:  [ { generation, from, to } ] }                     which opening wrote each segment since
 ```
 
-**Conditional, node-restricted updates.** Every claim update is a single conditional write naming the observed `expected_predecessor_generation` and object version, succeeding only if the record has not changed. Moreover, **only the node currently named by the record (`eligible_owner_node`) may write a transition**: having storage access or knowing the current generation is never sufficient, and arbitrary generation jumps are disallowed:
+It is the only fence. S3 conditions apply to one key, so no claim can keep a stale node from writing other keys; instead, a segment or a copy belongs to the home only once this record names it. What a node that lost the home still writes is named by nothing and is swept.
 
-| Transition | Eligible node | Resulting write |
+- **It has one form.** A reader writes what it read again and takes it only if the bytes are the same, so the home and `cyfr-hostd` never read one record as two. Anything else at the key is no claim, and the home does not open by it.
+- **Every change is one conditional write** in the place of the version its writer read (`If-Match`, or `If-None-Match: *` for the first). `write` is random each time, so no version ever comes back.
+- **A write nobody heard of is never settled by reading alone,** since it may still land later. It is written again in the place of the same version, and only one of them can be there. If an earlier one is found to have landed, the claim counts from when *that* write began.
+
+| Right | Node | What it needs |
 |---|---|---|
-| **Open** | `owner` (while `offered_to` is unset) | `generation + 1` |
-| **Offer** the home to another node | `owner`, after draining and shipping its final WAL segment | `offered_to = target` (the previous owner can no longer open, and the transfer is irreversible) |
-| **Accept** | `offered_to` | `owner = target`, `generation + 1`, `offered_to` cleared |
-| **Take over** | `standby`, while `offered_to` is unset and the last acknowledged segment is older than the ship deadline plus margin | `owner = standby`, `generation + 1` |
+| Owns | `owner` | `offered_to` is unset, and the home is not `retired` |
+| Offered | `offered_to` | Nothing more: the owner handed it over, and cannot open it again *(nothing writes `offered_to` yet: Not built yet)* |
+| Takes over | `standby` | It was told that this very version of the claim has stood unchanged for longer than an owner goes on without writing it. A copy that is being made does not matter: the one before stays whole until the record names the next *(nothing tells a node so yet: Not built yet)* |
 
-- **Fencing returning nodes.** A returning node discovers loss of ownership on read: because the claim no longer names it, no transition is permitted regardless of its local file's generation. It opens nothing and exits `76` ([cyfr-host.md](cyfr-host.md) §3.3).
-- **Claim before local writes.** The claim is acquired before the SQLite lease and before any local write. Unreachable object storage is never treated as a won claim; startup exits `75`.
-- **Stamped replication artifacts.** Every shipped WAL segment and blob carries the claim's `generation` and `owner`, so a partitioned former owner cannot inject data.
-- **Liveness bound.** Holding a claim does not permit indefinite unacknowledged serving: if shipped segments remain unacknowledged past the ship deadline, the active home terminates its opening before a standby may take over.
+Any other node opens nothing, writes nothing, and exits `76`. An opening takes `max(file, floor, claim) + 1` as its generation; the rollback witness (§4.9) will be one more such bound.
 
-Transfer payloads and the prerequisites a node must hold before accepting or taking over (database file, Teller's folder, and witness counters) are specified in [enterprise.md](enterprise.md) §4.8.
+**Opening a home that is kept there.** `Store::open` and `Store::open_aside` do this under the OS lock, before the file changes:
+
+1. Read the claim. If it cannot be read in 10 s, exit `75`; it is never taken for won.
+2. Where this node has no `home.db`, or has the home by *offered* or *takes over*, fetch the copy and the log up to `at`, hold every piece to its digest and the log to its chain, fetch every live blob, and rename the file into place. A fetch that was cut short goes on where it was. A claim below Teller's floor is refused first, so nothing here is written over with less than was served.
+3. Refuse, with nothing written, a claim or a file below Teller's floor, a file behind `at`, and whoever has the home aside while a restore of it is declared, which is looked for on this disk before the claim is even read. A declared restore lifts the first two for the opening that serves it. A file that is exactly at `at` may be below the floor: the opening that was served last may have had nothing acknowledged, and any node would have the same from the storage.
+4. Write the claim with the new generation, then take the lease at exactly that generation, whatever lease a dead holder left in the file. If the claim changed since it was read, start again from step 1: the change may be this node's own last write, sent by an opening that was killed and landed late.
+
+**A home with no file is new only where its claim says so.** `fresh` is set by the claim of an opening that found no file and no claim, and is gone once anything is acknowledged. Without it, a home that has neither a file nor a copy has lost them, and is refused (`Unrestorable`): one that was populated before it was first claimed never comes back empty.
+
+**How far a file is** is its lease row's `(generation, fence)`. In a home that is kept there every commit raises `fence`, so of two files of one home the greater has more of it, down to a single commit, and `at` carries the pair of the last commit it covers.
+
+A home that was claimed once has a file `replicated` in its folder and opens in no other way: without a claim, `Store::open` and `Store::open_aside` refuse it (`Unclaimed`), so nothing is committed that the log would not have. A declared restore begins another history, with a copy of its own; until that copy is whole the home cannot be had from the storage.
+
+**The log.** What is committed is read from SQLite's journal and sent as segments: the last image of each changed page.
+
+- **The writer reads the journal**, between two transactions, and only the writer folds it. A frame counts by SQLite's own recovery rule: the salts of the journal's head, the running checksum, and a commit frame after it. A journal that began anew before all of it was read is an error that ends the opening, never a segment. So is one that ends, by that rule, before the last frame SQLite says it committed: a disk changed it, and what is missing is not taken for sent. Each page is held to what its frame hashed to as it was found committed, on every try, so what a disk changes between two tries is never sent.
+- **Folding waits for acknowledgment.** `Engine::fold` folds only a journal of which everything is acknowledged. So the file alone never holds a change the storage lacks, and an opening after a crash sends what is in the journal and continues the same log without a new copy. If writers leave no quiet moment, past 64 MiB the writer waits for one shipment, at most 2 s.
+- **Acknowledgment is the claim.** Segments go first, then one write of the claim moves `at`. Shipments are at least a second apart. Where the storage says that something is at a segment's key already, it is read back, and counts only if it is that segment.
+- **Blobs go before the rows that name them.** `stage` stores a blob in the storage as well before it answers, so no transaction can publish one the storage lacks, and no acknowledged segment refers to a missing blob.
+
+**Two deadlines, 15 s each,** on `CLOCK_BOOTTIME`, checked in `Engine::owns` by every transaction beside the lease:
+
+| Clock | Starts | Moved by |
+|---|---|---|
+| Claim | When the last write of the claim that landed *began* | Every write of the claim: a shipment, or one every 5 s while there is nothing to ship |
+| Commit | At the oldest commit that is not acknowledged | Its acknowledgment, and nothing else |
+
+Writing the claim never gives an unshipped commit more time, and an acknowledgment that is heard of after a deadline gives nobody the home back. Past either deadline, or once the claim is another's, the opening reads and commits nothing more, and does not recover. Renewals of the local lease are not commits in this sense: they concern this machine alone, and travel with the next shipment.
+
+**Copies.** A new copy starts when the last is 7 days old, when the log since it is as long as the file (16 MiB at least), or at 10,000 segments or 64 openings.
+
+- It is made on its own thread from the live file, in 4 MiB pieces named by their digests, so unchanged pieces are not sent again and an interrupted copy resumes.
+- The file may be folded into meanwhile: the copy counts from the last full fold before it began, and the log after that place holds every page that changed since. Shipping, folding, and the claim therefore never wait for a copy.
+- A copy that lacks a blob somebody holds is never named: a blob that is missing or damaged on this disk keeps the copy before, and the home tries again.
+- After a copy, and daily, whatever is 24 hours old and referred to by nothing is deleted. Erased content leaves the storage within a copy plus 24 hours, however often the home opened and closed in between.
+- **No key is used twice.** A deletion that nobody heard of may still be done long after. So each piece and each blob is put at a key that ends in a mark of its own (the opening's generation and a count), also when the same bytes were there before; the list of a copy names its pieces with their marks, and of a blob's keys the greatest is the last. What is there already is counted on only where it is listed and nobody can have deleted it: pieces of the named copy, anything younger than 24 hours, and blobs of the history the home is in.
+- `Store::upkeep` says whether the home is at a copy or a sweep, and when it is to be next: 7 days after the last copy was made, and, where something was too young to delete, as soon as the oldest of it is old enough, or a day after that copy where that comes first. `cyfrd` does not rest during the one and reports the other as its next wake, so a home that is closed most of the time is opened for it. One that failed is tried again a minute later, and later each time up to an hour; the home is at work during each try and rests between two, and one that closed is due again within the hour.
+
+**Limits.**
+
+- Whoever has the home next lacks what was not acknowledged: about a second normally, at most 15 seconds. Until its first copy is whole a home cannot be had from the storage at all.
+- Whoever can read the storage reads the home's database and blobs. Vault secrets stay sealed, because their keys are Teller's.
+- A node whose disk was cloned within one opening has that node's identity and lease, and only the rollback witness will tell the two apart *(Not built yet)*.
+
+Transfer payloads and what a node must hold before accepting or taking over are specified in [enterprise.md](enterprise.md) §4.8.
 
 ### 4.11 Edge cases
 
@@ -490,6 +545,10 @@ Arca specifies deterministic handling for clock shifts, crashes, disk exhaustion
 | Wall clock stepped backward | Same-boot comparisons rely on `CLOCK_BOOTTIME`; across reboots, wall expiry applies and the OS lock proves dead holders on the same host |
 | Crash between blob rename and `blobs` row commit | Leaves an unreferenced object that the collector sweeps |
 | Crash between commit and post-commit signal | Outbox consumers recover from their cursors; readers query current rows on reconnect |
+| Object storage is silent for 15 s | The opening commits and reads nothing more, and the process exits `75`. What was committed is in the journal, and the next opening here sends it |
+| Another node took the home over | The next write of the claim fails, the opening ends at once, and the process exits `76` |
+| A commit's frames change on the disk before they are sent | The opening ends and exits `75`. That commit is lost here as well: the next opening recovers the journal up to the one before |
+| Killed while a copy is made | The copy before stays whole. The next opening makes one, and sends only the pieces that are not there |
 | Disk full during a normal write | Transaction rolls back, caller receives `Unavailable`, and the reserve latch trips on the next check |
 | Write closure panics | Writer catches the panic, rolls back, returns `Internal`, and increments a counter; a second panic in the same statement within one minute terminates the process |
 | Athanor erased while its user's messages and drawings stand in a shared thread | Everything placed in the shared thread remains; it belonged to the thread's scope from the moment it was placed |
@@ -515,7 +574,8 @@ Key persistence threats and their structural mitigations:
 | A removed member continues reading or writing a shared thread | `SeatCheck` is lifetime-branded to the single transaction or read snapshot that minted it |
 | A domain queries security tables | SQLite authorizer blocks access, and `SecurityCap` is unreachable |
 | SQL injection | Compile-time constant SQL and bound parameters exclusively |
-| Rollback to an older database snapshot | Refused below the generation floor within the guarantees of §4.8 |
+| Rollback to an older database snapshot | Refused below the generation floor within the guarantees of §4.8, and by a single commit behind the claim (§4.10) |
+| A node commits after another took the home over | Two deadlines checked in every transaction, both shorter than a takeover waits (§4.10) |
 
 ## 6. Testing and speed budget
 
@@ -527,6 +587,7 @@ Arca's verification suite spans sub-second pure unit tests through multi-process
 | `cargo nextest run -p arca` | < 10 s | Isolated in-memory and temporary-file databases per test |
 | Compile-fail (`trybuild`) | Included in crate handoff | Constructing `WriteTx` externally; escaping `AthanorTx`, `SeatCheck`, or `AthanorGrant` from its closure; reusing either witness across concurrent transactions (including a read inside a write); executing an Aqua statement from Opus; opening `SecurityTx` without `SecurityCap` |
 | Property tests | Included in crate handoff | `proptest` over the pure lease model verifying that every interleaving of take, renew, release, suspend, and write permits at most one active writer |
+| Replication tests | < 15 s | A stand-in for the storage at a real socket that loses, delays, contradicts, and leaves writes unheard; a model of two nodes over the real claim code in which both never hold the home at once, with a control that waits too briefly; and a kill at every write of shipping and of fetching a home back |
 | Crash tests | Subsystem, < 60 s | Child process killed at every write point, reopened, and checked against every §4 invariant |
 | `testkit::check::<D>()` | < 1 s per domain | Prepares every statement under §4.3 rules, then runs every query across two athanors and two shared threads in each domain's own tests |
 | Arca scoping regression cases | < 1 s | Planted invalid statements that must fail preparation: bare tenant tables in joins, subqueries, `UNION`, `WITH`, `count(*)`, `UPDATE` predicates, `UPDATE` value expressions, and direct FTS5 index queries |

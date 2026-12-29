@@ -416,10 +416,13 @@ impl Home {
             && !self.scopes.domains.is_at_work(began)
     }
 
-    /// Whether the home rests: nothing goes on, by its rows either, and no
-    /// consumer is owed anything. What cannot be told is not taken for rest.
+    /// Whether the home rests: nothing goes on, by its rows either, no copy of
+    /// it is being made, and no consumer is owed anything. What cannot be told
+    /// is not taken for rest.
     pub(crate) async fn rests(&self) -> bool {
-        self.is_quiet()
+        let upkeep = self.sanctum.store().upkeep();
+        upkeep.is_none_or(|upkeep| !upkeep.goes_on)
+            && self.is_quiet()
             && self.sanctum.store().is_behind().await == Ok(false)
             && self.opus.is_busy().await == Ok(false)
             && self.is_quiet()
@@ -433,7 +436,9 @@ impl Home {
         if store.is_behind().await != Ok(false) {
             return Some(store.now());
         }
-        self.opus.next_wake().await.unwrap_or(Some(store.now()))
+        let runs = self.opus.next_wake().await.unwrap_or(Some(store.now()));
+        let upkeep = store.upkeep().map(|upkeep| upkeep.due);
+        runs.into_iter().chain(upkeep).min()
     }
 }
 

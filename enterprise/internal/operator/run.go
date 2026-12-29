@@ -25,6 +25,7 @@ type Node interface {
 	SetupLink(ctx context.Context, id string) (string, error)
 	Open(ctx context.Context, id string) error
 	Close(ctx context.Context, id string) error
+	Replicate(ctx context.Context, id string) error
 	Remove(ctx context.Context, id string) error
 	List() ([]homes.Listed, error)
 	Status() Status
@@ -139,6 +140,8 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		return said(about("opened"), node.Open(ctx, of[0])), of
 	case "home close":
 		return said(about("closed"), node.Close(ctx, of[0])), of
+	case "home replicate":
+		return said(about("replicated"), node.Replicate(ctx, of[0])), of
 	case "home remove":
 		switch {
 		case c.Yes || c.Confirm == found[0].Host:

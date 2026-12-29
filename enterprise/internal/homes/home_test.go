@@ -106,8 +106,11 @@ func (r *rows) write(what string) error {
 	return nil
 }
 
-func (r *rows) Release(string) error                { return r.write("row released") }
-func (r *rows) Remove(string) error                 { return r.write("row gone") }
+func (r *rows) Release(string) error { return r.write("row released") }
+func (r *rows) Remove(string) error  { return r.write("row gone") }
+func (r *rows) Replicate(_ string, is bool) error {
+	return r.write(fmt.Sprintf("row replicated %v", is))
+}
 func (r *rows) Add(home store.Home) error           { return r.write("add " + home.Host) }
 func (r *rows) Move(_ string, to store.State) error { return r.write("row " + string(to)) }
 func (r *rows) Declared(string) error               { return r.write("row declared") }
@@ -146,6 +149,20 @@ type machine struct {
 	clears  func(context.Context, store.Home) error
 	asks    func(context.Context, store.Home) (string, error)
 	unmakes func(context.Context) error
+	// stored is what object storage has of the home each time that is asked, or
+	// nil where there is none.
+	stored func() (Stored, error)
+	// lacks is a home that has no file here.
+	lacks bool
+}
+
+func (m *machine) Lacks(store.Home) bool { return m.lacks }
+
+func (m *machine) Stored(context.Context, store.Home) (Stored, error) {
+	if m.stored == nil {
+		return Stored{}, errNoGroup
+	}
+	return m.stored()
 }
 
 func (m *machine) Make(_ context.Context, home store.Home) error {
@@ -212,8 +229,12 @@ func (m *machine) Teller(store.Home) (Program, error) {
 	return p, nil
 }
 
-func (m *machine) Start(store.Home) (Process, error) {
-	m.did("start")
+func (m *machine) Start(home store.Home) (Process, error) {
+	if home.Replicated {
+		m.did("start replicated")
+	} else {
+		m.did("start")
+	}
 	time.Sleep(m.slow)
 	if m.fails != nil {
 		return nil, m.fails

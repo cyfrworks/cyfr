@@ -13,10 +13,10 @@ use super::*;
 
 /// What a command came to: its code, and what it printed for whoever reads
 /// it and for people.
-struct Came {
-    code: i32,
-    out: String,
-    said: String,
+pub(super) struct Came {
+    pub(super) code: i32,
+    pub(super) out: String,
+    pub(super) said: String,
 }
 
 fn came(command: &mut Command) -> Came {
@@ -41,7 +41,7 @@ fn came(command: &mut Command) -> Came {
 }
 
 /// `cyfrd admin <what>` of the home `description` describes.
-fn asks(what: &str, description: &Path) -> Came {
+pub(super) fn asks(what: &str, description: &Path) -> Came {
     let mut asks = Command::new(env!("CARGO_BIN_EXE_cyfrd"));
     came(asks.args(["admin", what, "--description"]).arg(description))
 }
@@ -461,7 +461,7 @@ fn a_hosting_daemon_is_answered_of_a_home_it_describes_by_a_pipe() {
 }
 
 /// The token of the link that `came` is all of the answer of, at `front`.
-fn setup_token(came: &Came, front: &str) -> String {
+pub(super) fn setup_token(came: &Came, front: &str) -> String {
     assert_eq!((came.code, &*came.said), (0, ""));
     let link = came.out.strip_suffix('\n').unwrap();
     let token = link.strip_prefix(front).unwrap_or_else(|| panic!("{link}"));

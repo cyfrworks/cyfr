@@ -9,15 +9,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"net"
 	"os"
 	"sync"
-	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/cyfrworks/cyfr/enterprise/internal/homesock"
 )
 
 const (
@@ -33,14 +33,7 @@ var ErrNobody = errors.New("no cyfr-hostd serves these homes")
 // Listen is the socket commands come by, in the place of one that was left
 // there. It is this user's alone, from its first moment.
 func Listen(path string) (net.Listener, error) {
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	config := net.ListenConfig{Control: func(_, _ string, raw syscall.RawConn) error {
-		var failed error
-		return errors.Join(raw.Control(func(fd uintptr) { failed = unix.Fchmod(int(fd), 0o600) }), failed)
-	}}
-	return config.Listen(context.Background(), "unix", path)
+	return homesock.Listen(path, os.Geteuid(), os.Getegid())
 }
 
 // Service does what is asked of the homes of one node.
@@ -66,7 +59,7 @@ func (s *Service) Serve(listener net.Listener) {
 			return
 		}
 		if err != nil {
-			time.Sleep(10 * time.Millisecond)
+			time.Sleep(homesock.AcceptAgain)
 			continue
 		}
 		go s.answer(conn)
@@ -74,7 +67,7 @@ func (s *Service) Serve(listener net.Listener) {
 }
 
 func (s *Service) answer(conn net.Conn) {
-	if user, err := peer(conn); err != nil || user != os.Geteuid() {
+	if user, err := homesock.Peer(conn); err != nil || user != os.Geteuid() {
 		_ = conn.Close()
 		return
 	}
@@ -105,21 +98,6 @@ func (s *Service) answer(conn net.Conn) {
 	s.until = append(s.until, conn)
 	s.mu.Unlock()
 	s.Stopped()
-}
-
-// peer is the user at the other end, whom the socket's mode has let in.
-func peer(conn net.Conn) (uid int, err error) {
-	raw, err := conn.(*net.UnixConn).SyscallConn()
-	if err != nil {
-		return 0, err
-	}
-	var is *unix.Ucred
-	var failed error
-	err = raw.Control(func(fd uintptr) { is, failed = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED) })
-	if err := errors.Join(err, failed); err != nil {
-		return 0, err
-	}
-	return int(is.Uid), nil
 }
 
 // Ask has the cyfr-hostd at the socket do the command. It is ErrNobody where

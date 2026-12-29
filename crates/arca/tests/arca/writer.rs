@@ -78,7 +78,7 @@ async fn a_transaction_that_runs_too_long_is_stopped_and_undone() {
     const ENDLESS: &[DomainSpec] = &[DomainSpec::of::<Endless>()];
 
     let folder = Folder::new();
-    let opening = Store::open(&folder, prima::HomeId::mint([1; 10]), None, ENDLESS)
+    let opening = Store::open(&folder, prima::HomeId::mint([1; 10]), None, ENDLESS, None)
         .await
         .unwrap();
     let store = opening.store;
@@ -449,7 +449,7 @@ async fn a_second_panic_at_the_same_statement_ends_the_opening() {
     let more = on_mine(&store, |mine| add(mine, 2, "b")).await;
     assert_eq!(more, Err(StoreError::NotOwner));
     // Its keeper ends the process at the next renewal.
-    assert_eq!(opening.lease.renew().await, Err(arca::LeaseLost));
+    assert_eq!(opening.lease.renew().await, Err(arca::LeaseLost::RanOut));
 }
 
 /// A domain that has a statement by the name of one of the notes'.
@@ -542,7 +542,7 @@ async fn an_opening_that_panics_again_ends_for_its_readers_too() {
     }
     let more = on_mine(&store, |mine| add(mine, 2, "b")).await;
     assert_eq!(more, Err(StoreError::NotOwner));
-    assert_eq!(opening.lease.renew().await, Err(arca::LeaseLost));
+    assert_eq!(opening.lease.renew().await, Err(arca::LeaseLost::RanOut));
 }
 
 /// A test's home stops nobody by itself, and one that says how long it has

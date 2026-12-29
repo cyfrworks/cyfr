@@ -31,6 +31,8 @@ mod admin;
 mod ends;
 #[path = "cyfrd/hosted.rs"]
 mod hosted;
+#[path = "cyfrd/replica.rs"]
+mod replica;
 #[path = "cyfrd/rests.rs"]
 mod rests;
 #[path = "cyfrd/steps.rs"]
