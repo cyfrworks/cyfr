@@ -1256,3 +1256,57 @@ func TestTheLastSessionReleasedAsItsVMsVMMEndsEndsTheVM(t *testing.T) {
 	}
 	k.said(t, "every session of it was released while it slept")
 }
+
+// A VM whose guard was lost as its VMM ended for its sleep, and whose last
+// session is released before what was saved of it is removed, is not released
+// before that is: its person's next VM finds no checkpoint, and no record that
+// one may be resumed, and the keeper keeps nothing of the VM after.
+func TestAVMIsNotReleasedBeforeItsAbandonedCheckpointIsGone(t *testing.T) {
+	k := newSleepKeeper(t, encrypted)
+	f, _ := k.waits(t, "ath_a")
+	m := k.machineOfAthanor("ath_a")
+	k.s.mu.Lock()
+	var sp *spawn
+	for _, one := range m.sessions {
+		sp = one
+	}
+	k.s.mu.Unlock()
+	held := make(chan func(), 1)
+	k.asItsVMMEnds(t, f, func() {
+		held <- k.s.lockDisk("ath_a") // the disk's lock, which the removal waits for
+		k.s.guardLost(1)
+	})
+	moveClock(t, admission.SleepAfter)
+	k.s.admitTick()
+	unlock := <-held
+	k.release(t, sp.id)
+	select {
+	case <-sp.retired:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the session was not released")
+	}
+	k.s.finishMachines()
+	time.Sleep(100 * time.Millisecond) // sleep-ok: nothing tells that it is not released
+	select {
+	case <-m.done:
+		t.Error("the VM is released while its checkpoint is there")
+	default:
+	}
+	if _, resumable := k.record(t, "ath_a"); !resumable || len(k.onVolume(t)) != 4 {
+		t.Errorf("the removal did not wait, so the case proves nothing: resumable %t, %q", resumable, k.onVolume(t))
+	}
+	unlock()
+	select {
+	case <-m.done:
+	case <-time.After(20 * time.Second):
+		t.Fatalf("the VM is never released:\n%s", k.log)
+	}
+	if _, resumable := k.record(t, "ath_a"); resumable || len(k.onVolume(t)) != 0 {
+		t.Errorf("released, its record says resumable %t and the volume holds %q", resumable, k.onVolume(t))
+	}
+	k.s.mu.Lock()
+	defer k.s.mu.Unlock()
+	if len(k.s.vmsEnding) != 0 || k.s.vms["ath_a"] != nil {
+		t.Errorf("the keeper still holds %d VMs that end, and the person's %v", len(k.s.vmsEnding), k.s.vms["ath_a"])
+	}
+}

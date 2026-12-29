@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,6 +20,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/cyfr/locus/keeper/internal/home"
+	"github.com/cyfr/locus/keeper/internal/mounttest"
 )
 
 // machine is a host's mounts and block devices, as the probe reads them. Each
@@ -754,5 +757,150 @@ func TestAFileThatGrowsPastItsSizeHasNoDigest(t *testing.T) {
 		if got, err := digestOf(context.Background(), g, 1<<40, false); err == nil {
 			t.Errorf("%s: %s", name, got)
 		}
+	}
+}
+
+// A folder of the volume's own device mounted in it is no more the volume than
+// another device is: at the store's folders, or at an entry of one, it is neither
+// changed nor emptied, and the store is not opened.
+func TestAStoreLeavesAFolderOfItsOwnDeviceMountedInIt(t *testing.T) {
+	if !mounttest.Own(t) {
+		return
+	}
+	for _, at := range []string{machinesDir, manifestsDir, machinesDir + "/1000-x", manifestsDir + "/p-1"} {
+		t.Run(at, func(t *testing.T) {
+			root, source := t.TempDir(), t.TempDir()
+			s, _ := taken(t, root)
+			sentinel := filepath.Join(source, "below", "sentinel")
+			dir := filepath.Join(root, at)
+			if err := errors.Join(os.MkdirAll(filepath.Dir(sentinel), 0o700), os.WriteFile(sentinel, []byte("x"), 0o600), os.Chmod(source, 0o750),
+				os.MkdirAll(dir, 0o700)); err != nil {
+				t.Fatal(err)
+			}
+			mounttest.Over(t, source, dir)
+			if _, err := Open(root, "boot-2", s.host); !errors.Is(err, ErrNotEncrypted) || !strings.Contains(err.Error(), at) {
+				t.Errorf("it is opened: %v", err)
+			}
+			if _, err := os.Stat(sentinel); err != nil {
+				t.Errorf("what is mounted was emptied: %v", err)
+			}
+			if info, err := os.Stat(source); err != nil || info.Mode().Perm() != 0o750 {
+				t.Errorf("what is mounted was changed: %v, %v", info.Mode(), err)
+			}
+		})
+	}
+}
+
+// Of a store that is open, nothing mounted since is read, written, verified or
+// emptied, though it holds the very files that were published.
+func TestWhatIsMountedInAnOpenStoreIsNotItsOwn(t *testing.T) {
+	if !mounttest.Own(t) {
+		return
+	}
+	ctx, uid := context.Background(), os.Getuid()
+	for name, c := range map[string]struct {
+		// at is what is mounted over with a copy of itself.
+		at func(s *Store, folder, manifest string) string
+		// empties says that Empty is refused for it, gives that Folder is and
+		// forgets that Forget is.
+		empties, gives, forgets bool
+	}{
+		"a machine's folder":    {func(_ *Store, folder, _ string) string { return folder }, true, false, false},
+		"every machine's":       {func(s *Store, _, _ string) string { return filepath.Join(s.root, machinesDir) }, true, true, false},
+		"a manifest's folder":   {func(_ *Store, _, manifest string) string { return manifest }, false, false, true},
+		"every manifest's":      {func(s *Store, _, _ string) string { return filepath.Join(s.root, manifestsDir) }, false, true, true},
+		"a machine's memory":    {func(_ *Store, folder, _ string) string { return Memory(folder) }, true, false, false},
+		"a machine's state":     {func(_ *Store, folder, _ string) string { return State(folder) }, true, false, false},
+		"a manifest":            {func(_ *Store, _, manifest string) string { return filepath.Join(manifest, manifestFile) }, false, false, true},
+		"a manifest's own code": {func(_ *Store, _, manifest string) string { return filepath.Join(manifest, codeFile) }, false, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := taken(t, t.TempDir())
+			folder, image, m := made(t, s)
+			m, err := s.Publish(ctx, m, folder, image, uid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := c.at(s, folder, s.manifestDir(home.Person(m.Athanor), m.Sequence))
+			source := filepath.Join(t.TempDir(), "copy")
+			if out, err := exec.Command("cp", "-a", at, source).CombinedOutput(); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			before := listed(t, source)
+			mounttest.Over(t, source, at)
+			if _, err := s.Verify(ctx, m, folder, image, uid); !errors.Is(err, ErrNotEncrypted) {
+				t.Errorf("it verifies: %v", err)
+			}
+			next := m
+			next.Sequence++
+			if _, err := s.Publish(ctx, next, folder, image, uid); c.empties != errors.Is(err, ErrNotEncrypted) && !c.gives {
+				t.Errorf("it publishes: %v", err)
+			}
+			if _, err := s.Folder(uid); c.gives != (err != nil) {
+				t.Errorf("it gives a folder: %v", err)
+			}
+			if err := s.Empty(folder, uid); c.empties != (err != nil) {
+				t.Errorf("it is emptied: %v", err)
+			}
+			if err := s.Forget(m.Athanor, m.Sequence); c.forgets != (err != nil) {
+				t.Errorf("it is forgotten: %v", err)
+			}
+			if err := s.Remove(folder); c.empties != (err != nil) {
+				t.Errorf("it is removed: %v", err)
+			}
+			if after := listed(t, source); !slices.Equal(before, after) {
+				t.Errorf("what is mounted was %q and is %q", before, after)
+			}
+		})
+	}
+}
+
+// listed is every path at and under path, with its mode and size.
+func listed(t *testing.T, path string) (all []string) {
+	t.Helper()
+	if err := filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err == nil {
+			size := info.Size()
+			if d.IsDir() {
+				size = 0
+			}
+			all = append(all, fmt.Sprintf("%s %s %d", p, info.Mode(), size))
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return all
+}
+
+// A store is of the mount it was opened on: another volume mounted there since,
+// encrypted too, is given nothing, asked nothing and emptied of nothing.
+func TestAnotherVolumeMountedSinceIsNotTheStores(t *testing.T) {
+	s, _ := taken(t, t.TempDir())
+	folder, image, m := made(t, s)
+	ctx, uid := context.Background(), os.Getuid()
+	m, err := s.Publish(ctx, m, folder, image, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := listed(t, s.root)
+	s.mount++
+	next := m
+	next.Sequence++
+	_, publish := s.Publish(ctx, next, folder, image, uid)
+	_, verify := s.Verify(ctx, m, folder, image, uid)
+	_, given := s.Folder(uid)
+	for what, err := range map[string]error{"publishes": publish, "verifies": verify, "gives a folder": given, "is emptied": s.Empty(folder, uid),
+		"is removed": s.Remove(folder), "is forgotten": s.Forget(m.Athanor, m.Sequence), "is cleared": s.clear(), "is changed": s.chmod(s.root, 0o700)} {
+		if !errors.Is(err, ErrNotEncrypted) {
+			t.Errorf("it %s: %v", what, err)
+		}
+	}
+	if after := listed(t, s.root); !slices.Equal(before, after) {
+		t.Errorf("it was %q and is %q", before, after)
 	}
 }

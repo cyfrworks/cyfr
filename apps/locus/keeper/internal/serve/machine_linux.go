@@ -273,17 +273,20 @@ type machine struct {
 	// reading says a read of its VMM's group is out.
 	reading atomic.Bool
 	// ending says its end has begun: no session joins it; done closes at
-	// its release, and gone once its VM has ended for good. lost says that it
+	// its release, and gone once its VM has ended for good. cleared says that
+	// its end went as far as removing what it has on the checkpoint volume,
+	// before which nothing releases it. lost says that it
 	// was told to end (loseMachine), whichever VMM runs it. asked is why the
 	// keeper asked its guest to end it
 	// (endMachine, endMachines), empty for any other end. left is what its
 	// VMM's end could not clear, which holds its release.
-	ending bool
-	lost   bool
-	asked  string
-	left   error
-	gone   chan struct{}
-	done   chan struct{}
+	ending  bool
+	cleared bool
+	lost    bool
+	asked   string
+	left    error
+	gone    chan struct{}
+	done    chan struct{}
 }
 
 // machineFor is the VM a session place of athanor's names, made for it
@@ -648,6 +651,9 @@ func (s *server) machineEnded(m *machine) {
 	}
 	// Before its last session goes, which may release it.
 	s.dropCheckpoint(m)
+	s.mu.Lock()
+	m.cleared = true
+	s.mu.Unlock()
 	if l != nil {
 		l.end(memory)
 	}
@@ -690,15 +696,15 @@ func memoryOf(cause cgroup.Cause, err error) *string {
 }
 
 // finishMachine releases an ended m once its VMM's end cleared all it held
-// (m.left), its checkpoint, where it slept, is gone, its route is withdrawn on the guard's word and every session of
-// it has gone: its place leaves the
-// ledger, and the person's next session boots a VM again. One whose route
+// (m.left), what it had on the checkpoint volume is gone (m.cleared), its route
+// is withdrawn on the guard's word and every session of it has gone: its place
+// leaves the ledger, and the person's next session boots a VM again. One whose route
 // is not yet withdrawn is released by the sweep that withdraws it
 // (retryClears lets m.route go, then finishMachines).
 func (s *server) finishMachine(m *machine) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !m.ending || m.left != nil || m.route != nil || m.checkpoint != nil || len(m.sessions) > 0 {
+	if !m.cleared || m.left != nil || m.route != nil || len(m.sessions) > 0 {
 		return
 	}
 	select {

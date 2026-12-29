@@ -54,6 +54,9 @@ func RemovePath(path string, uid int) error {
 		return fmt.Errorf("%s: %w", filepath.Dir(path), err)
 	}
 	r := removal{mark: ".moved-" + rand.Text() + "-", dev: uint64(above.Dev)}
+	if r.mount, err = MountOf(parent, ""); err != nil && !errors.Is(err, errNoMount) {
+		return fmt.Errorf("%s: %w", filepath.Dir(path), err)
+	}
 	if r.mounted(parent, name, &st) {
 		return fmt.Errorf("remove %q: %w", path, errMounted)
 	}
@@ -115,8 +118,10 @@ var errMounted = errors.New("something is mounted there")
 // removal is that of one directory. A directory deeper in it than levels is
 // moved up into it, named by mark and its number, and removed from there.
 type removal struct {
-	// dev is the device what is removed is on.
+	// dev and mount are the device and the mount what is removed is on, mount 0
+	// where the kernel does not say.
 	dev   uint64
+	mount uint64
 	top   int
 	mark  string
 	moved int
@@ -126,7 +131,17 @@ type removal struct {
 // is a directory of another mount. A file is unlinked by its name alone, which
 // the kernel refuses for one that is mounted.
 func (r *removal) mounted(dirfd int, name string, st *unix.Stat_t) bool {
-	return uint32(st.Mode)&unix.S_IFMT == unix.S_IFDIR && (uint64(st.Dev) != r.dev || mountRoot(dirfd, name))
+	return uint32(st.Mode)&unix.S_IFMT == unix.S_IFDIR && (uint64(st.Dev) != r.dev || r.elsewhere(dirfd, name))
+}
+
+// elsewhere reports whether the file name of the directory open as dirfd, or
+// dirfd itself for "", is not known to be on the removal's mount.
+func (r *removal) elsewhere(dirfd int, name string) bool {
+	if r.mount == 0 {
+		return false
+	}
+	on, err := MountOf(dirfd, name)
+	return err != nil && !errors.Is(err, unix.ENOENT) || err == nil && on != r.mount
 }
 
 // entry removes the entry name of the directory open as dirfd, level
@@ -157,6 +172,11 @@ func (r *removal) entry(dirfd int, name string, isDir bool, level int) *fs.PathE
 	child, err := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return failed(err)
+	}
+	if r.elsewhere(child, "") {
+		// Mounted since it was looked at.
+		unix.Close(child)
+		return failed(errMounted)
 	}
 	if level == 0 {
 		r.top = child
