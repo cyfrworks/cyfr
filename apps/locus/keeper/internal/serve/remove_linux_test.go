@@ -352,7 +352,7 @@ func TestARemovalKilledPartWayIsFinishedAtTheNextStart(t *testing.T) {
 				t.Fatal(err)
 			}
 			goOn := make(chan struct{})
-			k.s.removalStep = func(step string) {
+			k.s.onStep = func(step string) {
 				if step != "marked" {
 					return
 				}
@@ -479,7 +479,7 @@ func TestEveryStepOfARemovalLeavesAnotherPersonStartingAndRunning(t *testing.T) 
 	var steps []string
 	var atLast uint64
 	ms := int64(0)
-	k.s.removalStep = func(step string) {
+	k.s.onStep = func(step string) {
 		steps = append(steps, step)
 		if recordOf(k.kept, "ath_a") == nil {
 			t.Errorf("at the step %s the person's record is gone: it goes last", step)
@@ -658,7 +658,7 @@ func TestAStartThatFoundTheDiskBeforeItsMarkLeavesNoProcessOfItsUID(t *testing.T
 	var once sync.Once
 	k.s.measuring = func(string) { once.Do(func() { close(held); <-release }) }
 	marked := make(chan struct{})
-	k.s.removalStep = func(step string) {
+	k.s.onStep = func(step string) {
 		if step == "marked" {
 			close(marked)
 		}
@@ -771,7 +771,7 @@ func TestAHomeMakeThatFoundTheDiskBeforeItsMarkIsWaitedFor(t *testing.T) {
 	eventually(t, "the second home's making waiting for its uid's lock", func() bool { return recorded("vlt_two") })
 	var ended sync.Once
 	endedAt := make(chan struct{})
-	k.s.removalStep = func(step string) {
+	k.s.onStep = func(step string) {
 		if step == "ended" {
 			ended.Do(func() { close(endedAt) })
 		}

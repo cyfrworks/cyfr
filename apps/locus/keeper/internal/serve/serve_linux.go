@@ -948,11 +948,11 @@ type server struct {
 	// runs as the one uid its disks are given, which a real retirement
 	// would end; nil in production.
 	retiring func(acct Account, paths []string, grace time.Duration) int
-	// removalStep, nil in production, is called as a disk's removal passes
-	// each of its steps (removeDisk, retireDisk), named: tests hold one
-	// there.
-	removalStep func(step string)
-	waiters     map[int]*child
+	// onStep, nil in production, is called as a disk's removal passes
+	// each of its steps (removeDisk, retireDisk), and a VM's waking its own
+	// (rester.resume), named: tests hold one there.
+	onStep  func(step string)
+	waiters map[int]*child
 	// keptLive counts the live spawns of each disk's uid; keptOps holds
 	// each such uid's lock, which a spawn's start, the uid's full
 	// retirement and a home request's helper take, so none of them
@@ -1807,8 +1807,11 @@ var errNotOwned = errors.New("its role's process, or the keeper, ended as it sta
 // which retires everything it held, and CodeUnavailable for a session of a
 // person whose disk is being removed, a start claimed before the mark
 // that reads it again here, where the spawn would become the person's
-// (removeDisk). Either is refused and retired as any refused once made is,
-// and its place's freeing asks the removal's finish (freePlace).
+// (removeDisk). One whose place is of a home that became unknown as it started
+// is refused as CodeUnknownHome, and one whose VM ends as CodeUnavailable: what
+// ended them left the start to itself (endUnknown). Each is refused and
+// retired as any refused once made is, and its place's freeing asks the
+// removal's finish (freePlace).
 func (s *server) hold(sp *spawn) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1818,6 +1821,14 @@ func (s *server) hold(sp *spawn) string {
 	}
 	if a := s.personOf(sp); a != "" && s.removing(a) {
 		s.log.Warn("spawn %s refused: its person's disk is being removed", sp.id)
+		return protocol.CodeUnavailable
+	}
+	if p := sp.client.places[sp.place]; p == nil || p.unknown {
+		s.log.Warn("spawn %s refused: its home became unknown here as it started", sp.id)
+		return protocol.CodeUnknownHome
+	}
+	if sp.machine != nil && sp.machine.ending {
+		s.log.Warn("spawn %s refused: its person's VM ends", sp.id)
 		return protocol.CodeUnavailable
 	}
 	s.spawns[sp.id] = sp

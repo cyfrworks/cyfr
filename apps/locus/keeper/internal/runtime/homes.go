@@ -98,6 +98,9 @@ type home struct {
 	// nothing of one that has ended is left.
 	opening *Opening
 	ended   <-chan struct{}
+	// reports has a place for each question of its that the keeper has,
+	// whichever of its openings asked it (Opening.reports).
+	reports chan struct{}
 }
 
 // NewHomes are the homes service runs for, served by the Locus the keeper
@@ -324,7 +327,7 @@ func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, key macen
 	h.mu.Lock()
 	it := h.homes[hello.Home]
 	if it == nil {
-		it = &home{turn: make(chan struct{}, 1)}
+		it = &home{turn: make(chan struct{}, 1), reports: make(chan struct{}, reportsAtOnce)}
 		h.homes[hello.Home] = it
 	}
 	h.mu.Unlock()
@@ -360,6 +363,7 @@ func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, key macen
 		}
 	}
 	o := NewOpening(h.ctx, hello.Home, next, key, h.clock)
+	o.reports = it.reports
 	h.service.begins(o)
 	it.opening, it.ended = o, nil
 	go h.listens(it, o)
@@ -497,6 +501,9 @@ func (h *Homes) knows(it *home, o *Opening, said time.Duration) {
 					ask.Reset(h.knownAgain)
 				case !o.worker.Equal(w.key):
 					why = knownByAnother
+				case h.clock()-said >= endsAfter:
+					// It came once the opening's time was over, which it does not
+					// begin again: the next look ends it.
 				default:
 					said = w.asked
 					ask.Reset(h.knownEvery)

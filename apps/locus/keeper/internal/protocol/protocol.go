@@ -367,8 +367,9 @@
 // taken away is unknown from then on. Any other role's are refused as
 // CodeUnavailable. A `place` and an `assign` of an athanor whose home is unknown
 // so are refused as CodeUnknownHome too, and so are a `spawn` naming a place of a
-// home that is known no more, whose spawns the keeper ends, and a `home_reset`
-// and a `home_retire` that need such a home's person's VM.
+// home that is known no more, whose spawns the keeper ends, and a
+// `home_measure`, a `home_reset` and a `home_retire` that need such a home's
+// person's VM.
 //
 // The client's environment carries ChannelEnv, the name /proc/self/fd/3
 // links to for the channel socket (`socket:[inode]`), so a client whose

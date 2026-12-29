@@ -282,7 +282,15 @@ type testClock struct{ ahead atomic.Int64 }
 func (c *testClock) now() time.Duration       { return sinceStart() + time.Duration(c.ahead.Load()) }
 func (c *testClock) goes(d time.Duration)     { c.ahead.Add(int64(d)) }
 func (c *testClock) shapes(o *ServiceOptions) { o.homes = func(h *Homes) { h.clock = c.now } }
-func askedOften(o *ServiceOptions)            { o.homes = func(h *Homes) { h.knownEvery = 20 * time.Millisecond } }
+
+// asking has the keeper asked after each home so often, by the clock of a
+// machine and not c, which times what it says.
+func (c *testClock) asking(every time.Duration) func(*ServiceOptions) {
+	return func(o *ServiceOptions) {
+		o.homes = func(h *Homes) { h.clock, h.knownEvery, h.knownAgain = c.now, every, every }
+	}
+}
+func askedOften(o *ServiceOptions) { o.homes = func(h *Homes) { h.knownEvery = 20 * time.Millisecond } }
 func releasesWithoutGrace(log []string) []string {
 	var out []string
 	for _, line := range log {
@@ -350,7 +358,9 @@ func TestAHelloThatIsRefusedAgainAndAgainIsSaidOnce(t *testing.T) {
 // or at rest, and it begins anew when it is back.
 func TestAHomeThatIsSilentForTooLongHasNothingHere(t *testing.T) {
 	var clock testClock
-	r := startService(t, clock.shapes)
+	// The keeper is asked after both homes often enough to keep up with the
+	// test's clock: what ends the one is its silence alone.
+	r := startService(t, clock.asking(20*time.Millisecond))
 	echo := reagent(t, "echo.wasm")
 	resting := r.attempt(echo)
 	idle := r.running(resting)
@@ -371,10 +381,11 @@ func TestAHomeThatIsSilentForTooLongHasNothingHere(t *testing.T) {
 	if before.Ended() || len(r.keeper.released()) != 0 {
 		t.Fatalf("its runs ended before their time: %v", r.keeper.released())
 	}
-	// The other home goes on being heard.
+	// The other home goes on being heard, and being known.
 	if status, _ := bystander.ask("status", map[string]any{}); status != 200 {
 		t.Fatal("the other home is not heard")
 	}
+	r.askedAfter(bystander.host)
 	clock.goes(3 * time.Second)
 	r.waitUntil("both runners gone", func() bool { return r.stateOf(idle) == "" && r.stateOf(h) == "" })
 	equal(t, "the releases", sorted(r.keeper.released()), sorted([]string{idle.ID() + " 0", h.ID() + " 0"}))
@@ -525,16 +536,31 @@ func (r *serviceRig) asks(kind string) int {
 	return n
 }
 
+// askedAfter waits until the keeper has said, of a question asked from now on,
+// what home is known by: questions of one home are asked one after another, so
+// the second from now is one, and the third is asked once that was answered.
+func (r *serviceRig) askedAfter(home *runtimetest.Host) {
+	r.t.Helper()
+	asks := func() (n int) {
+		r.keeper.mu.Lock()
+		defer r.keeper.mu.Unlock()
+		for _, q := range r.keeper.asked {
+			if q.Type == protocol.TypeHomeKey && q.HomeID == home.Home {
+				n++
+			}
+		}
+		return n
+	}
+	before := asks()
+	r.waitUntil("the keeper asked after "+home.Home, func() bool { return asks() >= before+3 })
+}
+
 // What the keeper last said of a home is good for so long and no longer: a
 // home it cannot be asked after has nothing here by then, though it goes on
 // being heard, and one it says again is known for as long once more.
 func TestAHomeNobodyCanSayIsKnownIsHereForSoLongAndNoLonger(t *testing.T) {
 	var clock testClock
-	r := startService(t, func(o *ServiceOptions) {
-		o.homes = func(h *Homes) {
-			h.clock, h.knownEvery, h.knownAgain = clock.now, 20*time.Millisecond, 20*time.Millisecond
-		}
-	})
+	r := startService(t, clock.asking(20*time.Millisecond))
 	h := r.running(r.attempt(reagent(t, "echo.wasm")))
 	// goes is so much later, the home heard all along.
 	goes := func(d time.Duration) {
@@ -582,7 +608,7 @@ func TestAHomeNobodyCanSayIsKnownIsHereForSoLongAndNoLonger(t *testing.T) {
 
 // wedges has every question of the kind that the keeper is asked from now on
 // hold its asker, whatever that one's context says, until the test ends or what
-// it answers is called.
+// it answers is called: one that waits still is answered then.
 func (r *serviceRig) wedges(kind string) (frees func()) {
 	wedge := make(chan struct{})
 	r.keeper.mu.Lock()
@@ -603,11 +629,7 @@ func (r *serviceRig) wedges(kind string) (frees func()) {
 // last said of it: the opening ends in its time, with one question out.
 func TestAHomeIsLetGoOfInTimeThoughTheKeeperHoldsWhoeverAsks(t *testing.T) {
 	var clock testClock
-	r := startService(t, func(o *ServiceOptions) {
-		o.homes = func(h *Homes) {
-			h.clock, h.knownEvery, h.knownAgain = clock.now, 20*time.Millisecond, 20*time.Millisecond
-		}
-	})
+	r := startService(t, clock.asking(20*time.Millisecond))
 	heard := func(ahead time.Duration) {
 		t.Helper()
 		clock.goes(ahead)
@@ -647,14 +669,43 @@ func TestAHomeIsLetGoOfInTimeThoughTheKeeperHoldsWhoeverAsks(t *testing.T) {
 	}
 }
 
+// What the keeper says of a home once the time of what it last said is over
+// comes too late: the opening ends, and is not given that time anew.
+func TestAWordThatComesTooLateGivesAHomeNoMoreTime(t *testing.T) {
+	var clock testClock
+	r := startService(t, clock.asking(time.Second))
+	frees := r.wedges(protocol.TypeHomeKey)
+	// It is asked half its time after the home was last known, and answers past
+	// all of it; the home is heard in between.
+	clock.goes(7 * time.Second)
+	r.waitUntil("the keeper to hold a question", func() bool {
+		r.keeper.mu.Lock()
+		defer r.keeper.mu.Unlock()
+		return r.keeper.waiting == 1
+	})
+	if status, _ := r.call("status", map[string]any{}); status != 200 {
+		t.Fatalf("the home is answered %d", status)
+	}
+	clock.goes(endsAfter - 7*time.Second)
+	frees()
+	select {
+	case <-r.stream.Over():
+	case <-time.After(2 * looksEvery):
+		t.Fatalf("the home goes on by a word that came too late; the log: %v", r.log.all())
+	}
+	if !r.log.has("nobody could say for too long") {
+		t.Errorf("it ended for another reason: %v", r.log.all())
+	}
+}
+
 // A question the keeper holds has its place until the keeper lets go of it, and
-// not only for as long as anybody waits: however often a home asks again, no
-// more than reportsAtOnce are ever out.
+// not only for as long as anybody waits: however often a home asks again, and
+// whichever of its openings does, no more than reportsAtOnce are ever out.
 func TestAReportTheKeeperHoldsKeepsItsPlace(t *testing.T) {
 	r := startService(t)
 	r.wedges(protocol.TypeReport)
-	o := r.opening(r.host)
 	for range 3 {
+		o := r.opening(r.host)
 		// Each round has as many as may be out, and lets all of them go; what
 		// they were asked with ends as the wait for a report does.
 		for range 2 * reportsAtOnce {
@@ -670,6 +721,10 @@ func TestAReportTheKeeperHoldsKeepsItsPlace(t *testing.T) {
 				t.Fatal("whoever let go of a report waits for it still")
 			}
 			cancel()
+		}
+		r.host = r.host.Again()
+		if r.dials(r.host); r.opening(r.host) == o {
+			t.Fatal("the next opening is the one before")
 		}
 	}
 	r.keeper.mu.Lock()

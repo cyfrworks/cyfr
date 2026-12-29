@@ -54,8 +54,9 @@ type Opening struct {
 	clock func() time.Duration
 	// starts has a place for each of its starts under way, orders for each
 	// kill and each ask for its attempts that the service has not read, and
-	// reports for each question of its home's that the keeper has: a home that
-	// asks and lets go, however fast, has no more of any here.
+	// reports for each question of its home's that the keeper has, those of
+	// the openings before it among them (home.reports): a home that asks and
+	// lets go, however fast, has no more of any here.
 	starts, orders, reports chan struct{}
 
 	mu     sync.Mutex

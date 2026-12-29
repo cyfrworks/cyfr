@@ -363,10 +363,10 @@ func (s *server) retireDisk(athanor string) error {
 	return nil
 }
 
-// stepped tells a test's removalStep that a removal passed step.
+// stepped tells a test's onStep that a removal, or a VM's waking, passed step.
 func (s *server) stepped(step string) {
-	if s.removalStep != nil {
-		s.removalStep(step)
+	if s.onStep != nil {
+		s.onStep(step)
 	}
 }
 

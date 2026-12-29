@@ -490,7 +490,7 @@ func TestARemovalTakesThePersonsPacksWithOrWithoutADisk(t *testing.T) {
 		t.Fatalf("the put under way's first part: %v", r)
 	}
 	var during []map[string]any
-	s.removalStep = func(step string) {
+	s.onStep = func(step string) {
 		if step == "ended" {
 			during = append(during, hold(testAthanor, "lt_3", setDigest(testAthanor)),
 				part(testAthanor, "lt_4", setDigest("during"), 0, false, under[:512]))

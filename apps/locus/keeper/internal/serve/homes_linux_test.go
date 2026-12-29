@@ -212,3 +212,31 @@ func TestAHomesFileIsGoodForSoLongAndNoLonger(t *testing.T) {
 		t.Error("a home is known by a file that anybody may read")
 	}
 }
+
+// What the file of a home that has been taken away last said is forgotten as
+// soon as the folder is read without it, and good for nothing once that cannot
+// be.
+func TestAHomeTakenAwayIsNotKnownAgainByWhatItsFileSaid(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("nobody but root is kept from a folder of its own")
+	}
+	k, _, folder := homesKeeper(t)
+	knows(t, folder, aHome, "a")
+	knows(t, folder, otherHome, "b")
+	if known := k.s.knownBy(""); len(known) != 2 {
+		t.Fatalf("%d homes are known", len(known))
+	}
+	if err := os.Remove(homeFile(folder, aHome)); err != nil {
+		t.Fatal(err)
+	}
+	k.s.knownBy("")
+	homes := filepath.Dir(homeFile(folder, aHome))
+	if err := os.Chmod(homes, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(homes, 0o700)
+	known := k.s.knownBy("")
+	if _, is := known[aHome]; is || len(known) != 1 {
+		t.Errorf("while the folder cannot be read, %d homes are known, the one taken away %v", len(known), is)
+	}
+}

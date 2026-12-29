@@ -30,6 +30,15 @@ import (
 // gone is left within 5 seconds.
 var homesEvery = 2 * time.Second
 
+// unknownEndWait bounds the end of a person's VM whose home is known here no
+// more, from when that is seen until its VMM is killed, whatever its guest says:
+// beside homesEvery, it is over within the same 5 seconds.
+const unknownEndWait = 2500 * time.Millisecond
+
+// unknownReleaseWait is how much of that its guest has to release the sessions
+// in it, before it is asked to end with them.
+const unknownReleaseWait = time.Second
+
 // homeKnownFor is how long what a home's file last said is good for while the
 // file cannot be read, for a reason that is not the file's own.
 const homeKnownFor = 15 * time.Second
@@ -86,15 +95,17 @@ func (s *server) knownBy(home string) map[string]macenvelope.Key {
 }
 
 // homesHere are the homes with a file here, or those there were where this
-// machine cannot say.
+// machine cannot say. What the file of one that is there no more last said is
+// forgotten.
 func (s *server) homesHere() []string {
 	homes, err := s.cfg.Locus.Homes()
-	if err == nil {
-		return homes
-	}
 	s.homes.lock()
 	defer s.homes.mu.Unlock()
-	return slices.Collect(maps.Keys(s.homes.last))
+	if err != nil {
+		return slices.Collect(maps.Keys(s.homes.last))
+	}
+	maps.DeleteFunc(s.homes.last, func(home string, _ homeRead) bool { return !slices.Contains(homes, home) })
+	return homes
 }
 
 // knownAs is the secret home is known by here now, and false for one that is not
@@ -179,8 +190,8 @@ func (s *server) watchHomes(stop <-chan struct{}) {
 // or by another secret than when its place was made, of each role but the one
 // that serves homes, and has no place of its that waits for a spawn be named by
 // one. A person's VM that was made for such a home ends with them
-// (endUnknownMachine). A spawn that is being made as this looks is met the next
-// time.
+// (endUnknownMachine). A spawn that is still being made is its start's, which
+// finds its place so and is refused (hold).
 func (s *server) endUnknown() {
 	if !s.servesHomes() {
 		return
@@ -224,14 +235,12 @@ func (s *server) endUnknown() {
 				continue
 			}
 			p.unknown = true
-			if p.spawn != nil {
+			if p.spawn != nil && s.spawns[p.spawn.id] == p.spawn {
 				ended = append(ended, p.spawn)
 			}
 		}
 		for _, m := range w.machines {
-			if !m.ending && !isKnown(m.known, here) {
-				s.endUnknownMachine(m)
-			}
+			s.endIfUnknown(m, here)
 		}
 		s.mu.Unlock()
 		if len(ended) > 0 {
@@ -247,13 +256,23 @@ func (s *server) endUnknown() {
 // more, or by another secret.
 const unknownHome = "the home it was made for is known here no more, or by another secret"
 
+// endIfUnknown ends m (endUnknownMachine), where its end has not begun, unless
+// one of the homes it was made for is known still, as known says they are now
+// (admits). s.mu is held.
+func (s *server) endIfUnknown(m *machine, known map[string]macenvelope.Key) {
+	if !m.ending && s.servesHomes() && !isKnown(m.known, known) {
+		s.endUnknownMachine(m)
+	}
+}
+
 // endUnknownMachine ends m, made for a home that is known here no more, whatever
 // is in it or holds it: nothing joins it, wakes it or has it sleep from here on.
 // One asleep, or on its way there or back, is gone at once and its checkpoint
 // with it: none of its programs runs, and its disk was whole before it was saved.
 // One that runs has its sessions released with no grace, and is then asked to
-// end, so that its person's disk is whole too. One that boots is ended by its
-// boot (bootMachine). s.mu is held.
+// end, so that its person's disk is whole too; a guest that does neither in
+// unknownEndWait is killed. One that boots is ended by its boot (bootMachine).
+// s.mu is held.
 func (s *server) endUnknownMachine(m *machine) {
 	m.ending, m.asked = true, unknownHome
 	m.wake()
@@ -272,19 +291,18 @@ func (s *server) endUnknownMachine(m *machine) {
 			sessions = append(sessions, sp)
 		}
 	}
-	within := machineCloseWait
+	began := time.Now()
 	go func() {
 		for _, sp := range sessions {
 			s.retire(sp, 0, true)
 		}
 		// Its guest's word that nothing of a session is left is enough: what it
 		// wrote last is read in its role's time, which is not waited for.
-		deadline := time.Now().Add(within)
 		for _, sp := range sessions {
-			until(sp.guestEnded, deadline)
+			until(sp.guestEnded, began.Add(unknownReleaseWait))
 		}
-		if how := g.End(within); how != vm.EndAcknowledged {
-			s.log.Warn("a person's VM's end was not acknowledged within %s: %s", within, how)
+		if how := g.End(time.Until(began.Add(unknownEndWait))); how != vm.EndAcknowledged {
+			s.log.Warn("a person's VM's end was not acknowledged within %s: %s", unknownEndWait, how)
 		}
 	}()
 }

@@ -396,11 +396,27 @@ func (r *rester) takeOver() error {
 	s, m := r.s, r.m
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if m.ending || m.lost || s.removing(m.athanor) {
-		return errors.New("its end has begun")
+	if s.endBegan(m) {
+		return errEndBegan
 	}
 	r.handed = make(chan struct{})
 	m.handing = r.handed
+	return nil
+}
+
+var errEndBegan = errors.New("its end has begun")
+
+// endBegan is whether m's end has, whatever began it; s.mu is held.
+func (s *server) endBegan(m *machine) bool { return m.ending || m.lost || s.removing(m.athanor) }
+
+// goesOn answers errEndBegan where m's end has begun, for what is about to let
+// something of it go on.
+func (s *server) goesOn(m *machine) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.endBegan(m) {
+		return errEndBegan
+	}
 	return nil
 }
 
@@ -512,7 +528,7 @@ func (r *rester) publish(ctx context.Context) error {
 func (r *rester) end() bool {
 	s, m, g := r.s, r.m, r.t.vm
 	s.mu.Lock()
-	if m.ending || m.lost || s.removing(m.athanor) || s.ledger.Called(m.entry) {
+	if s.endBegan(m) || s.ledger.Called(m.entry) {
 		s.mu.Unlock()
 		return false
 	}
@@ -634,11 +650,21 @@ func (r *rester) awaitWork() bool {
 }
 
 // resume has another VMM go on with the VM asleep, what it takes to run
-// reserved. Nothing of the checkpoint reaches the VMM before all of it is found
-// to be what was saved and its disk's record says it is spent.
+// reserved, unless its end has begun or its home is known here no more. Nothing
+// of the checkpoint reaches the VMM before all of it is found to be what was
+// saved and its disk's record says it is spent.
 func (r *rester) resume() error {
 	s, m := r.s, r.m
+	known, _ := s.admits(m.athanor)
+	s.stepped("wakes")
 	s.mu.Lock()
+	s.endIfUnknown(m, known)
+	if s.endBegan(m) {
+		// The end has the VM, and what it has on the volume and of its disk,
+		// unless it was handed this first (watchMachine).
+		s.mu.Unlock()
+		return errEndBegan
+	}
 	old := m.vm.(*sleeper)
 	handed := make(chan struct{})
 	m.handing = handed
@@ -671,7 +697,7 @@ func (r *rester) resume() error {
 	s.dropFolder(r.folder)
 	forgotten := again(func() error { return s.checkpoints.Forget(m.athanor, r.manifest.Sequence) })
 	s.mu.Lock()
-	lost := m.lost || m.ending || s.removing(m.athanor) || m.route == nil || s.lostRoutes[m.route.Conn]
+	lost := s.endBegan(m) || m.route == nil || s.lostRoutes[m.route.Conn]
 	if !lost {
 		m.vm, m.checkpoint = g, nil
 		m.turn++
@@ -691,6 +717,10 @@ func (r *rester) resume() error {
 	}
 	r.t.vm = g
 	old.end(vm.EndSaved)
+	s.stepped("woken")
+	if err := s.goesOn(m); err != nil {
+		return err
+	}
 	if err := g.Go(ctx); err != nil {
 		return err
 	}
@@ -806,6 +836,9 @@ func (r *rester) rejoin(g guestVM) error {
 	}
 	r.link.ctl.Conn().GoOn()
 	if err := r.release(rest, deadline); err != nil {
+		return err
+	}
+	if err := s.goesOn(m); err != nil {
 		return err
 	}
 	if _, err := rest.Ask(vm.RestAsk{Ask: vm.AskGo, ID: r.rest, Again: true}, deadline); err != nil {

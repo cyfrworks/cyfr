@@ -406,14 +406,30 @@ const (
 // binds is decided in the same step, under s.mu: only its place's
 // athanor's, of the kept role whose keeper keeps them; no assign reaches
 // that role's places (handleAssign), so the athanor checked is the athanor
-// bound. A claimed spawn's bounds are those of its place's kind at its
+// bound. Its home's file is read again first: a place is good for as long as
+// that says what it said as the place was made, and not until the next look at
+// it (endUnknown). A claimed spawn's bounds are those of its place's kind at its
 // claim.
 func (s *server) claimPlace(c *client, req *protocol.Request) (claim, admission.Limits) {
+	athanor := ""
+	s.mu.Lock()
+	if p := c.places[req.Place]; p != nil {
+		athanor = p.whose.Athanor
+	}
+	s.mu.Unlock()
+	known, _ := s.admits(athanor)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := c.places[req.Place]
 	if p == nil || p.named || !p.entry.Admitted() {
 		return claimNone, admission.Limits{}
+	}
+	if p.machine != nil {
+		s.endIfUnknown(p.machine, known)
+	}
+	// One that became another's meanwhile was read for that (handleAssign).
+	if p.whose.Athanor == athanor && athanor != "" && s.servesHomes() && !isKnown(p.known, known) {
+		p.unknown = true
 	}
 	if p.unknown {
 		s.freePlace(c, req.Place)

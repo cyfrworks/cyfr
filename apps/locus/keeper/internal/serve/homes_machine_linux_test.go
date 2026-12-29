@@ -4,10 +4,12 @@
 package serve
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -307,5 +309,295 @@ func TestNoVMIsMadeForAHomeThatIsKnownNoMore(t *testing.T) {
 	}
 	if n := len(k.guest.booted()); n != 1 {
 		t.Errorf("%d VMMs were started", n)
+	}
+}
+
+// A place made before its home became unknown is good for nothing from that
+// moment on, whenever the homes are looked at next: no spawn is made in it, and
+// no VM boots or goes on for one.
+func TestAPlaceIsGoodForAsLongAsItsHomeIsKnown(t *testing.T) {
+	for _, vm := range []string{"unbooted", "running"} {
+		for how, change := range unknowns {
+			t.Run(vm+", "+how, func(t *testing.T) {
+				k, folder := homedSleepKeeper(t)
+				vms := 0
+				if vm == "unbooted" {
+					k.disk(t, "ath_a", "vlt_ath_a1")
+					k.formatted(t, "ath_a", 'a')
+				} else {
+					vms = 1
+					k.waits(t, "ath_a")
+				}
+				k.place(t, "p-new", "ath_a")
+				change(t, folder)
+				k.s.handleSpawn(k.c, k.spawnReq("new", "p-new", "vlt_ath_a1", nil))
+				if m := k.errorOf(t, "new"); m["code"] != protocol.CodeUnknownHome {
+					t.Errorf("the spawn answered %v", m)
+				}
+				if vms > 0 {
+					k.forgotten(t, vms)
+				} else if n := len(k.guest.booted()); n != 0 {
+					t.Errorf("%d VMMs were started", n)
+				}
+			})
+		}
+	}
+}
+
+// slept is ath_a's VM with a session in it, asleep where that is asked, and the
+// session's streams.
+func (k *sleepKeeper) slept(t *testing.T, asleep bool) net.Conn {
+	t.Helper()
+	_, conn := k.waits(t, "ath_a")
+	if asleep {
+		k.sleeps(t, "ath_a")
+	}
+	return conn
+}
+
+// errorOf is the keeper's refusal of the request id, whatever it says before.
+func (k *vmKeeper) errorOf(t *testing.T, id string) map[string]any {
+	t.Helper()
+	for range 32 {
+		if m := k.next(t); m["type"] == "error" && m["id"] == id {
+			return m
+		}
+	}
+	t.Fatalf("%s is not refused", id)
+	return nil
+}
+
+// Work that comes to a VM asleep whose home is known no more wakes nothing,
+// whenever the homes are looked at next.
+func TestWorkWakesNoVMOfAHomeThatIsKnownNoMore(t *testing.T) {
+	for how, change := range unknowns {
+		t.Run(how, func(t *testing.T) {
+			k, folder := homedSleepKeeper(t)
+			conn := k.slept(t, true)
+			change(t, folder)
+			if _, err := conn.Write([]byte("work\n")); err != nil {
+				t.Fatal(err)
+			}
+			k.forgotten(t, 1)
+		})
+	}
+}
+
+// onStep has do run once as a VM's waking passes step.
+func (k *sleepKeeper) onStep(step string, do func()) (done <-chan struct{}) {
+	ran, once := make(chan struct{}), sync.Once{}
+	k.s.mu.Lock()
+	defer k.s.mu.Unlock()
+	k.s.onStep = func(at string) {
+		if at == step {
+			once.Do(func() { do(); close(ran) })
+		}
+	}
+	return ran
+}
+
+// A VM whose end begins once it was let have what it takes to wake, and before
+// it does, is its end's from there: however far that is, no VMM is started of
+// what it has on the volume.
+func TestAVMWhoseEndBeganAsItWokeIsNotResumed(t *testing.T) {
+	k, folder := homedSleepKeeper(t)
+	f, conn := k.waits(t, "ath_a")
+	k.sleeps(t, "ath_a")
+	last := k.machineOfAthanor("ath_a")
+	ran := k.onStep("wakes", func() {
+		knows(t, folder, aHome, "b")
+		// Its end asks its last VMM what that left, and stands there.
+		f.mu.Lock()
+		k.s.endUnknown()
+		<-last.gone
+	})
+	if _, err := conn.Write([]byte("work\n")); err != nil {
+		t.Fatal(err)
+	}
+	<-ran
+	vmEventually(t, "what the waking came to", func() bool {
+		return strings.Contains(k.log.String(), "its checkpoint is not resumed") || len(k.guest.booted()) > 1
+	})
+	f.mu.Unlock()
+	k.forgotten(t, 1)
+}
+
+// Nothing of a VM goes on once its end has begun, however late its VMM is
+// killed: neither its processors, nor the programs its guest holds.
+func TestNothingOfAVMGoesOnOnceItsEndBegan(t *testing.T) {
+	for _, at := range []string{"woken", "rest tell"} {
+		t.Run(at, func(t *testing.T) {
+			k, folder := homedSleepKeeper(t)
+			conn := k.slept(t, true)
+			killed := make(chan struct{})
+			ends := func() {
+				knows(t, folder, aHome, "b")
+				k.s.endUnknown()
+				// Its kill comes long after.
+				time.AfterFunc(300*time.Millisecond, func() { close(killed) })
+			}
+			boot, never := k.s.bootVM, "go"
+			if at != "woken" {
+				never = "rest go again"
+			}
+			k.s.bootVM = func(b vmBoot) (guestVM, error) {
+				g, err := boot(b)
+				if f, is := g.(*fakeVM); is {
+					var once sync.Once
+					f.set(func(f *fakeVM) {
+						f.killGate = killed
+						f.on = func(what string) error {
+							if what == at {
+								once.Do(ends)
+							}
+							return nil
+						}
+					})
+				}
+				return g, err
+			}
+			k.onStep(at, ends)
+			if _, err := conn.Write([]byte("work\n")); err != nil {
+				t.Fatal(err)
+			}
+			k.forgotten(t, 2)
+			if steps := k.guest.booted()[1].steps(); slices.Contains(steps, never) {
+				t.Errorf("it went on: %q", steps)
+			}
+		})
+	}
+}
+
+// A guest that says of no session that it is released, and does not end as it is
+// asked to, is killed: nothing of it is left within 5 seconds of its home's
+// credential, the time until the next look at that among them.
+func TestAGuestThatStallsEndsInTime(t *testing.T) {
+	if within := homesEvery + unknownEndWait; within > 4500*time.Millisecond {
+		t.Errorf("a guest may take until %s", within)
+	}
+	k, folder := homedSleepKeeper(t)
+	f, _ := k.waits(t, "ath_a")
+	f.set(func(f *fakeVM) { f.silent = true })
+	k.guest.mu.Lock()
+	k.guest.answer = func(f *fakeVM, req map[string]any) ([]any, bool) { return nil, req["type"] == protocol.TypeRelease }
+	k.guest.mu.Unlock()
+	knows(t, folder, aHome, "b")
+	began := time.Now()
+	k.s.endUnknown()
+	select {
+	case <-f.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("its VMM still runs")
+	}
+	if took := time.Since(began); took > unknownEndWait+500*time.Millisecond {
+		t.Errorf("it was killed after %s", took)
+	}
+	k.forgotten(t, 1)
+}
+
+// A start that is under way as its home becomes unknown is refused once it is
+// done, and released once: its place is its own until then.
+func TestAStartUnderWayAsItsHomeBecomesUnknownIsRefusedOnce(t *testing.T) {
+	for how, change := range unknowns {
+		t.Run(how, func(t *testing.T) {
+			k, folder := homedSleepKeeper(t)
+			k.disk(t, "ath_a", "vlt_ath_a1")
+			k.formatted(t, "ath_a", 'a')
+			k.place(t, "p-1", "ath_a")
+			// The VM's own end is held, so that nothing but its place refuses it.
+			held, once := make(chan struct{}), sync.Once{}
+			k.guest.mu.Lock()
+			k.guest.answer = func(f *fakeVM, req map[string]any) ([]any, bool) {
+				if req["type"] == protocol.TypePlace {
+					once.Do(func() {
+						f.set(func(f *fakeVM) { f.onEnd = func() { <-held } })
+						change(t, folder)
+						k.s.endUnknown()
+						for range 20 {
+							time.Sleep(10 * time.Millisecond) // sleep-ok: nothing tells that its place is not freed
+							k.s.mu.Lock()
+							freed := k.c.places["p-1"] == nil
+							k.s.mu.Unlock()
+							if freed {
+								t.Error("its place was freed under it")
+								break
+							}
+						}
+					})
+				}
+				return nil, false
+			}
+			k.guest.mu.Unlock()
+			k.s.handleSpawn(k.c, k.spawnReq("1", "p-1", "vlt_ath_a1", nil))
+			refused := k.errorOf(t, "1")
+			if refused["code"] != protocol.CodeUnknownHome || refused["spawn_id"] == nil {
+				t.Errorf("the start answered %v", refused)
+			}
+			if m := k.next(t); m["type"] != "released" || m["spawn_id"] != refused["spawn_id"] {
+				t.Errorf("after its refusal the keeper said %v", m)
+			}
+			k.s.mu.Lock()
+			if len(k.s.spawns) != 0 || len(k.c.places) != 0 {
+				t.Errorf("%d spawns and %d places are left", len(k.s.spawns), len(k.c.places))
+			}
+			k.s.mu.Unlock()
+			close(held)
+			k.forgotten(t, 1)
+		})
+	}
+}
+
+// A start in a VM whose end has begun is refused as it is held, though its place
+// is good: one of several homes it may be of is known still.
+func TestAStartInAVMThatEndsIsRefused(t *testing.T) {
+	k, _ := homedSleepKeeper(t)
+	k.waits(t, "ath_a")
+	k.place(t, "p-1", "ath_a")
+	m := k.machineOfAthanor("ath_a")
+	if got, _ := k.s.claimPlace(k.c, &protocol.Request{Place: "p-1"}); got != claimed {
+		t.Fatal("its place is not claimed")
+	}
+	sp := &spawn{id: "spawn-1", client: k.c, machine: m}
+	k.s.madeIn("p-1", sp)
+	k.s.mu.Lock()
+	k.s.endUnknownMachine(m)
+	k.s.mu.Unlock()
+	if code := k.s.hold(sp); code != protocol.CodeUnavailable {
+		t.Errorf("it is held, or refused %q", code)
+	}
+}
+
+// The measure of a folder boots, wakes and asks no VM of a home that is known no
+// more.
+func TestNoFolderIsMeasuredInAVMOfAHomeThatIsKnownNoMore(t *testing.T) {
+	for _, vm := range []string{"unbooted", "running", "asleep"} {
+		for how, change := range unknowns {
+			t.Run(vm+", "+how, func(t *testing.T) {
+				k, folder := homedSleepKeeper(t)
+				vms := 0
+				if vm == "unbooted" {
+					k.disk(t, "ath_a", "vlt_ath_a1")
+					k.formatted(t, "ath_a", 'a')
+					k.place(t, "p-1", "ath_a")
+				} else {
+					vms = 1
+					k.slept(t, vm == "asleep")
+				}
+				change(t, folder)
+				want := protocol.CodeUnavailable
+				if how == "taken away" {
+					want = protocol.CodeUnknownHome
+				}
+				k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMeasure, ID: "m", Home: "vlt_ath_a1", Athanor: "ath_a"})
+				if m := k.errorOf(t, "m"); m["code"] != want {
+					t.Errorf("the measure answered %v", m)
+				}
+				if vms > 0 {
+					k.forgotten(t, vms)
+				} else if n := len(k.guest.booted()); n != 0 {
+					t.Errorf("%d VMMs were started", n)
+				}
+			})
+		}
 	}
 }

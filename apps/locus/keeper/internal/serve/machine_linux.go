@@ -309,11 +309,11 @@ func (s *server) machineFor(r *role, athanor string, most *uint64, known map[str
 		s.vms = map[string]*machine{}
 	}
 	prev := s.vms[athanor]
-	if prev != nil && !prev.ending {
-		if !s.servesHomes() || isKnown(prev.known, known) {
+	if prev != nil {
+		s.endIfUnknown(prev, known)
+		if !prev.ending {
 			return prev
 		}
-		s.endUnknownMachine(prev)
 	}
 	if prev != nil && prev.vm == nil && !prev.booting {
 		// Never booted, it holds nothing the next is to wait for.
@@ -1220,12 +1220,21 @@ func (s *server) guestStart(l *guestLink, sp *spawn, req *protocol.Request, at k
 // measure before a capped session's spawn does. The home is made in the
 // guest first, as a session's start makes it, so a home never yet started
 // there measures as empty. With no session of the person's placed, no VM
-// is booted for it here, and it is refused unavailable.
+// is booted for it here, and it is refused unavailable; one of theirs that is
+// of no home as it is known now ends (endIfUnknown), and measures nothing.
 func (s *server) measureInMachine(c *client, req *protocol.Request, at keptAt) {
+	known, is := s.admits(at.athanor)
 	s.mu.Lock()
 	m := s.vms[at.athanor]
+	if m != nil {
+		s.endIfUnknown(m, known)
+	}
 	held := m != nil && !m.ending && (m.vm != nil || m.entry.Admitted())
 	s.mu.Unlock()
+	if !is {
+		s.unadmitted(c, req)
+		return
+	}
 	if !held {
 		s.log.Warn("home_measure %s refused: kept home %s is on a disk image, and no session of its person holds a place that boots their VM", req.ID, req.Home)
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeUnavailable))
