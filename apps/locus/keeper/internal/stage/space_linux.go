@@ -396,6 +396,23 @@ func bind(source string, writable bool) error {
 	return bindAt(source, filepath.Join(Root, source), writable)
 }
 
+// bindOne is bind of the one folder that at names (FolderAt): what was bound is
+// looked at, not what stands at the path, so nothing mounted there since the
+// keeper looked is in the space.
+func bindOne(source, at string, writable bool) error {
+	if err := bind(source, writable); err != nil {
+		return err
+	}
+	var st unix.Stat_t
+	if err := unix.Stat(filepath.Join(Root, source), &st); err != nil {
+		return err
+	}
+	if is := FolderAt(uint64(st.Dev), st.Ino); is != at {
+		return fmt.Errorf("%s is another folder than the keeper gave the space: %s, not %s", source, is, at)
+	}
+	return nil
+}
+
 // bindAt binds source and every mount below it at target, read-only unless
 // writable, and never with setuid: a recursive bind, as the profile allows
 // one onto the space (apps/codex/internal/apparmor/cyfr-locus), made read
@@ -545,13 +562,13 @@ func buildFiles(spec Spec) error {
 			if spec.Save == "" {
 				return nil
 			}
-			return bind(spec.Save, true)
+			return bindOne(spec.Save, spec.SaveAt, true)
 		},
 		func() error {
 			if spec.Resume == "" {
 				return nil
 			}
-			return bind(spec.Resume, false)
+			return bindOne(spec.Resume, spec.ResumeAt, false)
 		},
 		func() error {
 			if !covered {

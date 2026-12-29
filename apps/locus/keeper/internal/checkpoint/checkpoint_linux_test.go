@@ -833,7 +833,7 @@ func TestWhatIsMountedInAnOpenStoreIsNotItsOwn(t *testing.T) {
 			}
 			next := m
 			next.Sequence++
-			if _, err := s.Publish(ctx, next, folder, image, uid); c.empties != errors.Is(err, ErrNotEncrypted) && !c.gives {
+			if _, err := s.Publish(ctx, next, folder, image, uid); (c.empties || c.gives) != errors.Is(err, ErrNotEncrypted) {
 				t.Errorf("it publishes: %v", err)
 			}
 			if _, err := s.Folder(uid); c.gives != (err != nil) {
@@ -895,12 +895,133 @@ func TestAnotherVolumeMountedSinceIsNotTheStores(t *testing.T) {
 	_, verify := s.Verify(ctx, m, folder, image, uid)
 	_, given := s.Folder(uid)
 	for what, err := range map[string]error{"publishes": publish, "verifies": verify, "gives a folder": given, "is emptied": s.Empty(folder, uid),
-		"is removed": s.Remove(folder), "is forgotten": s.Forget(m.Athanor, m.Sequence), "is cleared": s.clear(), "is changed": s.chmod(s.root, 0o700)} {
+		"is removed": s.Remove(folder), "is forgotten": s.Forget(m.Athanor, m.Sequence), "is cleared": s.clear()} {
 		if !errors.Is(err, ErrNotEncrypted) {
 			t.Errorf("it %s: %v", what, err)
 		}
 	}
 	if after := listed(t, s.root); !slices.Equal(before, after) {
 		t.Errorf("it was %q and is %q", before, after)
+	}
+}
+
+// What is mounted over a place in the store as soon as that place was opened is
+// not met by what is done there: a machine's files, its folder and a manifest are
+// emptied, removed and forgotten where they are, on the volume, and a manifest is
+// written there and taken back, since it would not be found; the mount stays as
+// it was. That is so of the volume's own device as of another.
+func TestWhatIsMountedMeanwhileIsNotMet(t *testing.T) {
+	if !mounttest.Own(t) {
+		return
+	}
+	ctx, uid := context.Background(), os.Getuid()
+	type done struct {
+		do func(s *Store, m Manifest, folder, image string) error
+		// at is what is mounted over, once it was opened for the nth time.
+		at func(s *Store, folder, manifest string) string
+		n  int
+		// refused says that it is an error, and gone what of the volume's own is
+		// there no more after it.
+		refused bool
+		gone    func(folder, manifest string) []string
+	}
+	machine := func(_ *Store, folder, _ string) string { return folder }
+	machines := func(s *Store, _, _ string) string { return filepath.Join(s.root, machinesDir) }
+	manifests := func(s *Store, _, _ string) string { return filepath.Join(s.root, manifestsDir) }
+	files := func(folder, _ string) []string { return []string{Memory(folder), State(folder)} }
+	empty := func(s *Store, _ Manifest, folder, _ string) error { return s.Empty(folder, uid) }
+	remove := func(s *Store, _ Manifest, folder, _ string) error { return s.Remove(folder) }
+	forget := func(s *Store, m Manifest, _, _ string) error { return s.Forget(m.Athanor, m.Sequence) }
+	publish := func(s *Store, m Manifest, folder, image string) error {
+		m.Sequence++
+		_, err := s.Publish(ctx, m, folder, image, uid)
+		return err
+	}
+	for name, c := range map[string]done{
+		"emptied, its folder":         {empty, machine, 1, false, files},
+		"emptied, every machine's":    {empty, machines, 1, false, files},
+		"removed, every machine's":    {remove, machines, 1, false, func(folder, _ string) []string { return []string{folder} }},
+		"forgotten, every manifest's": {forget, manifests, 1, false, func(_, manifest string) []string { return []string{manifest} }},
+		"published, every manifest's": {publish, manifests, 2, true, nil},
+		"published, the machine's":    {publish, machine, 2, true, nil},
+		"published, every machine's":  {publish, machines, 3, true, nil},
+	} {
+		for _, another := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, another device %t", name, another), func(t *testing.T) {
+				s, _ := taken(t, t.TempDir())
+				folder, image, m := made(t, s)
+				m, err := s.Publish(ctx, m, folder, image, uid)
+				if err != nil {
+					t.Fatal(err)
+				}
+				manifest := s.manifestDir(home.Person(m.Athanor), m.Sequence)
+				at := c.at(s, folder, manifest)
+				// What stands in for it has the names of what is there.
+				source := filepath.Join(t.TempDir(), "copy")
+				if out, err := exec.Command("cp", "-a", at, source).CombinedOutput(); err != nil {
+					t.Fatalf("%v: %s", err, out)
+				}
+				device, opened := s.host.Device, 0
+				var before []string
+				s.host.Device = func(path string) (uint64, error) {
+					if path == at {
+						if opened++; opened == c.n {
+							if another {
+								mounttest.Another(t, at)
+								if out, err := exec.Command("cp", "-a", source+"/.", at).CombinedOutput(); err != nil {
+									t.Errorf("%v: %s", err, out)
+								}
+							} else {
+								mounttest.Over(t, source, at)
+							}
+							before = listed(t, at)
+						}
+					}
+					return device(path)
+				}
+				err = c.do(s, m, folder, image)
+				if before == nil {
+					t.Fatalf("it was opened %d times, so nothing was mounted", opened)
+				}
+				if c.refused != (err != nil) {
+					t.Errorf("it answers %v", err)
+				}
+				if after := listed(t, at); !slices.Equal(before, after) {
+					t.Errorf("what is mounted was %q and is %q", before, after)
+				}
+				if err := unix.Unmount(at, unix.MNT_DETACH); err != nil {
+					t.Fatal(err)
+				}
+				if c.gone != nil {
+					for _, path := range c.gone(folder, manifest) {
+						if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+							t.Errorf("%s of the volume stays: %v", path, err)
+						}
+					}
+				}
+				if left, err := os.ReadDir(filepath.Join(s.root, manifestsDir)); err != nil || c.refused && (len(left) != 1 || left[0].Name() != filepath.Base(manifest)) {
+					t.Errorf("the volume's manifests are %v, %v", left, err)
+				}
+			})
+		}
+	}
+}
+
+// A folder is known by what it is and not where: another at its path is another.
+func TestAFoldersIdentityIsItsOwn(t *testing.T) {
+	s, _ := taken(t, t.TempDir())
+	folder, err := s.Folder(os.Getuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.At(folder)
+	if again, aerr := s.At(folder); err != nil || aerr != nil || first == "" || again != first {
+		t.Fatalf("it is %q and %q, %v, %v", first, again, err, aerr)
+	}
+	if err := errors.Join(os.Rename(folder, folder+"0"), os.Mkdir(folder, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	if other, err := s.At(folder); err != nil || other == first {
+		t.Fatalf("another at its path is %q too, %v", other, err)
 	}
 }

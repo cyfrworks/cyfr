@@ -49,6 +49,7 @@ func (s *server) endMachine(m *machine, why string) {
 	idle := m.vm != nil && !m.ending && s.ledger.Rests(m.entry) && s.ledger.Sessions(m.entry) == 0
 	if idle {
 		m.ending, m.asked = true, why
+		m.wake()
 	}
 	g := m.vm
 	s.mu.Unlock()
@@ -94,6 +95,7 @@ func (s *server) endMachines() {
 				// It neither sleeps nor runs on: what is under way finds
 				// that its end has begun (rester).
 				m.ending = true
+				m.wake()
 				all = append(all, ending{g: m.vm, gone: m.gone})
 				continue
 			}
@@ -107,6 +109,7 @@ func (s *server) endMachines() {
 				m.asked = "the keeper ends"
 			}
 			m.ending = true
+			m.wake()
 		}
 	}
 	s.mu.Unlock()

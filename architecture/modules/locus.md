@@ -40,7 +40,7 @@ A VM that holds no session is never saved: there is nothing in it to come back t
 A saved VM's memory holds whatever its programs held, their keys among it. The VMM maps that file directly, so it cannot be encrypted by the keeper: the volume under it must be.
 
 - **The setting.** `LOCUS_CHECKPOINT_DIR` names the folder an operator mounted the volume at, inside the Locus container. It is an absolute path no space sees, such as `/var/lib/cyfr-checkpoints`. It is the keeper's alone, and no role reads it.
-- **The proof.** `internal/checkpoint` reads the container's mount table and the kernel's block devices (`/sys/dev/block/*/dm/uuid`). It accepts a dm-crypt device, or one that stands on dm-crypt devices alone, such as a logical volume on LUKS. dm-verity and dm-integrity encrypt nothing and are refused. The store's own folders, and each VM's, must be on that very device and mount: anything mounted below the volume is refused, a folder of the same device too. It is asked at the keeper's start, before each saving and before each waking.
+- **The proof.** `internal/checkpoint` reads the container's mount table and the kernel's block devices (`/sys/dev/block/*/dm/uuid`). It accepts a dm-crypt device, or one that stands on dm-crypt devices alone, such as a logical volume on LUKS. dm-verity and dm-integrity encrypt nothing and are refused. The store's own folders, and each VM's, must be on that very device and mount: anything mounted below the volume is refused, a folder of the same device too. What the keeper does there it does from the folders it opened and proved, so what is mounted at a path meanwhile is neither read, written nor emptied, and the VMM's space is not built on another folder than the one proved. It is asked at the keeper's start, before each saving and before each waking.
 - **No proof, no writing.** Without the setting, where the proof fails, or where the keeper cannot read what a checkpoint is bound to, it says so in its log and saves nothing.
 - **Size.** A VM is saved only where its whole memory fits and an eighth of the volume stays free.
 - **Backups.** The volume is apart from the kept homes, so no backup of those holds a checkpoint. It needs none of its own: no checkpoint outlives the keeper that wrote it.
@@ -77,7 +77,7 @@ One goroutine per VM takes it to sleep and back (`internal/serve/machine_sleep_l
 5. The record takes the next sequence, the manifest is published whole or not at all, and the record then says it may be resumed.
 6. The VMM is reaped as a saved one, its route and group go, and the ledger lets its room go.
 
-**Work that comes first wins.** Before step 6 it has the VM go on as it was, from whichever step it reached. A step that fails does the same, and that VM is not tried again until it has had work: until then its programs are asked to end where their room is needed. A guest that held its programs and does not confirm that they go on ends its VM.
+**Work that comes first wins.** So does the VM's end, which waits from step 4 on until what was written is whole or gone, so no VM is released with a checkpoint left behind. Before step 6 it has the VM go on as it was, from whichever step it reached. A step that fails does the same, and that VM is not tried again until it has had work: until then its programs are asked to end where their room is needed. A guest that held its programs and does not confirm that they go on ends its VM.
 
 A session's streams to its role stay open while its VM sleeps. The session is told nothing.
 

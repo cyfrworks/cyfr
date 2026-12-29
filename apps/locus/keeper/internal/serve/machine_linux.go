@@ -152,7 +152,8 @@ type vmBoot struct {
 	Groups         *cgroup.Manager
 	// Save is the folder its VMM may write a checkpoint into, and Resume the
 	// one it is resumed from in place of a boot, "" for none (vm.Config).
-	Save, Resume string
+	Save, Resume     string
+	SaveAt, ResumeAt string
 	// Route makes the VM's route, as the VMM's uid's, from its space's
 	// four descriptors (vm.Config.Route).
 	Route func(uid int, netns, udp, tcp, nl *os.File) (vm.Network, error)
@@ -176,7 +177,7 @@ func startVM(b vmBoot) (guestVM, error) {
 		return nil, err
 	}
 	m, err := vm.Start(vm.Config{Device: device, VCPUs: b.VCPUs, MemoryMiB: b.MemoryMiB, BootMiB: b.BootMiB, Groups: b.Groups,
-		Disk: b.Disk, KeptRoot: b.KeptRoot, UID: b.UID, Route: b.Route, Start: b.Start, Save: b.Save, Resume: b.Resume})
+		Disk: b.Disk, KeptRoot: b.KeptRoot, UID: b.UID, Route: b.Route, Start: b.Start, Save: b.Save, SaveAt: b.SaveAt, Resume: b.Resume, ResumeAt: b.ResumeAt})
 	if err != nil {
 		return nil, err
 	}
@@ -263,8 +264,9 @@ type machine struct {
 	// for its sleep, while it sleeps, and as it wakes until its programs are
 	// about to go on.
 	owes bool
-	// handing stands while its VMM is ended for its sleep or another is
-	// started for its waking: until it closes no end of vm is the machine's.
+	// handing stands while it is written to be put to sleep and its VMM ended for
+	// that, or another is started for its waking: until it closes no end of vm is
+	// the machine's.
 	// waking is told whether it is let have what it takes to run, and refused
 	// closes where it is not: what waited for it (awaitWhole) goes unserved.
 	handing chan struct{}
@@ -470,9 +472,21 @@ func (s *server) startMachine(m *machine, b vmBoot, may bool) (guestVM, string, 
 	}
 	if may && s.checkpoints != nil {
 		var err error
-		if b.Save, err = s.checkpoints.Folder(b.UID); err != nil {
+		b.SaveAt = ""
+		if b.Save, err = s.checkpoints.Folder(b.UID); err == nil {
+			b.SaveAt, err = s.checkpoints.At(b.Save)
+		}
+		if err != nil {
 			s.log.Warn("a person's VM will not be put to sleep: %v", err)
-			b.Save = ""
+			s.dropFolder(b.Save)
+			b.Save, b.SaveAt = "", ""
+		}
+	}
+	if b.Resume != "" {
+		var err error
+		if b.ResumeAt, err = s.checkpoints.At(b.Resume); err != nil {
+			s.dropFolder(b.Save)
+			return nil, protocol.CodeUnavailable, err
 		}
 	}
 	// Each boot's route has an id of its own at the guard, so a clear still
@@ -510,7 +524,7 @@ func (s *server) startMachine(m *machine, b vmBoot, may bool) (guestVM, string, 
 		s.dropFolder(b.Save)
 		return nil, code, err
 	}
-	b.Resume = ""
+	b.Resume, b.ResumeAt = "", ""
 	s.mu.Lock()
 	m.booted = b
 	s.mu.Unlock()
@@ -589,6 +603,11 @@ func (s *server) watchMachine(m *machine) {
 			s.mu.Lock()
 		}
 		same := m.turn == turn
+		if same {
+			// In the step that finds nothing of it handed: none is from here on
+			// (takeOver).
+			m.ending = true
+		}
 		s.mu.Unlock()
 		if same {
 			s.machineEnded(m)
@@ -603,6 +622,7 @@ func (s *server) loseMachine(m *machine, why string) {
 	s.mu.Lock()
 	g := m.vm
 	m.lost = true
+	m.wake()
 	s.mu.Unlock()
 	s.log.Warn("a person's VM ends: %s", why)
 	if g != nil {

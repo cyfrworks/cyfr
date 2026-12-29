@@ -7,6 +7,7 @@ package residue
 
 import (
 	"errors"
+	"strconv"
 
 	"golang.org/x/sys/unix"
 )
@@ -40,4 +41,21 @@ func MountOf(dirfd int, name string) (uint64, error) {
 		}
 	}
 	return 0, errNoMount
+}
+
+// openOwn opens the directory name of the directory open as dirfd to be listed
+// and emptied, its owner's to do so from then on, once is answers nil of what was
+// opened there: that very directory is changed and opened, by no name again.
+func openOwn(dirfd int, name string, is func(fd int) error) (int, error) {
+	at, err := unix.Openat(dirfd, name, dirFlags, 0)
+	if err != nil {
+		return -1, err
+	}
+	defer unix.Close(at)
+	if err := is(at); err != nil {
+		return -1, err
+	}
+	// chmod takes no O_PATH descriptor; its name under /proc is the file itself.
+	_ = unix.Chmod("/proc/self/fd/"+strconv.Itoa(at), 0o700)
+	return unix.Openat(at, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 }

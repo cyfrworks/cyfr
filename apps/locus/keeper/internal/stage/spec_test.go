@@ -394,11 +394,11 @@ func TestMachineSpecValidation(t *testing.T) {
 	// It may be given a folder of its own to be saved in, and one to be resumed
 	// from.
 	saved := person
-	saved.Save = "/var/lib/ck/machines/30201-" + strings.Repeat("c", 32)
+	saved.Save, saved.SaveAt = "/var/lib/ck/machines/30201-"+strings.Repeat("c", 32), "64771:12"
 	if err := saved.Validate(); err != nil {
 		t.Fatalf("one to save in: %v", err)
 	}
-	saved.Resume = "/var/lib/ck/machines/30201-" + strings.Repeat("d", 32)
+	saved.Resume, saved.ResumeAt = "/var/lib/ck/machines/30201-"+strings.Repeat("d", 32), "64771:13"
 	if err := saved.Validate(); err != nil {
 		t.Fatalf("one to save in and one to resume from: %v", err)
 	}
@@ -428,16 +428,20 @@ func TestMachineSpecValidation(t *testing.T) {
 		"a disk of no person":                      func(s *Spec) { s.Disk = "/var/lib/locus/kept/vlt_a.img" },
 		"an unclean disk":                          func(s *Spec) { s.Disk = "/var/lib/locus/kept/../kept/" + strings.Repeat("b", 64) + ".img" },
 		"a kept home":                              func(s *Spec) { s.Kept = true },
-		"one folder to save in and to resume from": func(s *Spec) { s.Resume = s.Save },
+		"one folder to save in and to resume from": func(s *Spec) { s.Resume, s.ResumeAt = s.Save, s.SaveAt },
 		"another uid's folder to save in":          func(s *Spec) { s.Save = strings.Replace(s.Save, "30201", "30202", 1) },
-		"another uid's folder to resume from":      func(s *Spec) { s.Resume = "/var/lib/ck/machines/30202-" + strings.Repeat("c", 32) },
-		"the folder of every machine's":            func(s *Spec) { s.Save = "/var/lib/ck/machines" },
-		"an unclean folder to save in":             func(s *Spec) { s.Save = "/var/lib/ck/../ck/machines/30201-" + strings.Repeat("c", 32) },
-		"a folder every space sees":                func(s *Spec) { s.Save = "/opt/ck/machines/30201-" + strings.Repeat("c", 32) },
-		"folders for no person's machine":          func(s *Spec) { s.Disk = "" },
+		"another uid's folder to resume from": func(s *Spec) {
+			s.Resume, s.ResumeAt = "/var/lib/ck/machines/30202-"+strings.Repeat("c", 32), "64771:13"
+		},
+		"the folder of every machine's":           func(s *Spec) { s.Save = "/var/lib/ck/machines" },
+		"an unclean folder to save in":            func(s *Spec) { s.Save = "/var/lib/ck/../ck/machines/30201-" + strings.Repeat("c", 32) },
+		"a folder every space sees":               func(s *Spec) { s.Save = "/opt/ck/machines/30201-" + strings.Repeat("c", 32) },
+		"a folder it is not known by":             func(s *Spec) { s.SaveAt = "" },
+		"what a folder is known by and no folder": func(s *Spec) { s.ResumeAt = "64771:13" },
+		"folders for no person's machine":         func(s *Spec) { s.Disk = "" },
 	} {
 		s := person
-		s.Save = "/var/lib/ck/machines/30201-" + strings.Repeat("c", 32)
+		s.Save, s.SaveAt = "/var/lib/ck/machines/30201-"+strings.Repeat("c", 32), "64771:12"
 		mutate(&s)
 		if err := s.Validate(); err == nil {
 			t.Errorf("%s: accepted", name)

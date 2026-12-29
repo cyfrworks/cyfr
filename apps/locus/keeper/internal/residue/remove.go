@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -38,6 +39,20 @@ func RemovePath(path string, uid int) error {
 		return fmt.Errorf("%s: %w", filepath.Dir(path), err)
 	}
 	defer unix.Close(parent)
+	return removeIn(parent, path, uid)
+}
+
+// RemoveIn is RemovePath of the entry name of the open directory in, whatever
+// stands at in's path by now.
+func RemoveIn(in *os.File, name string, uid int) error {
+	path := filepath.Join(in.Name(), name)
+	if !cleanAbs(path) || filepath.Base(path) != name {
+		return fmt.Errorf("%q is not an entry of %s", name, in.Name())
+	}
+	return removeIn(int(in.Fd()), path, uid)
+}
+
+func removeIn(parent int, path string, uid int) error {
 	name := filepath.Base(path)
 	var st unix.Stat_t
 	if err := unix.Fstatat(parent, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
@@ -54,6 +69,7 @@ func RemovePath(path string, uid int) error {
 		return fmt.Errorf("%s: %w", filepath.Dir(path), err)
 	}
 	r := removal{mark: ".moved-" + rand.Text() + "-", dev: uint64(above.Dev)}
+	var err error
 	if r.mount, err = MountOf(parent, ""); err != nil && !errors.Is(err, errNoMount) {
 		return fmt.Errorf("%s: %w", filepath.Dir(path), err)
 	}
@@ -161,22 +177,24 @@ func (r *removal) entry(dirfd int, name string, isDir bool, level int) *fs.PathE
 			return failed(err)
 		}
 	}
-	_ = unix.Fchmodat(dirfd, name, 0o700, 0)
+	// Known by what was opened, whatever is mounted there meanwhile, before it
+	// is changed.
+	child, err := openOwn(dirfd, name, func(fd int) error {
+		if r.elsewhere(fd, "") {
+			return errMounted
+		}
+		return nil
+	})
+	if err != nil {
+		return failed(err)
+	}
 	if level > levels {
+		unix.Close(child)
 		err := unix.Renameat(dirfd, name, r.top, r.mark+strconv.Itoa(r.moved))
 		if err == nil {
 			r.moved++
 		}
 		return failed(err)
-	}
-	child, err := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return failed(err)
-	}
-	if r.elsewhere(child, "") {
-		// Mounted since it was looked at.
-		unix.Close(child)
-		return failed(errMounted)
 	}
 	if level == 0 {
 		r.top = child

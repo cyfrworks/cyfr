@@ -124,7 +124,9 @@ type Config struct {
 	// uid's own (package checkpoint); "" for neither. A machine resumed is
 	// what it was when it was saved, its card's address among it, and stands
 	// still until Go.
-	Save, Resume string
+	// SaveAt and ResumeAt are which folder each is (stage.FolderAt).
+	Save, Resume     string
+	SaveAt, ResumeAt string
 	// UID is the uid a person's VM runs under: their disk's (home.Disk),
 	// whose alone the image is, so it is the VMM's two walls, its mount
 	// namespace and the image's owner. 0 allots one of MachineUIDs, as
@@ -328,7 +330,7 @@ func start(cfg Config) (*Machine, error) {
 	spec := stage.Spec{UID: m.uid, GID: m.gid, User: MachineUser, HomeRoot: Root, Home: m.dir,
 		Argv:   []string{Firecracker, "--api-sock", m.api(), "--id", m.id, "--level", "Warning"},
 		Limits: limitsOf(cfg), Reach: pool.ReachRelay, Cgroup: m.group.Path(), Machine: cfg.Device.Path,
-		Disk: cfg.Disk, KeptRoot: cfg.KeptRoot, Save: cfg.Save, Resume: cfg.Resume}
+		Disk: cfg.Disk, KeptRoot: cfg.KeptRoot, Save: cfg.Save, SaveAt: cfg.SaveAt, Resume: cfg.Resume, ResumeAt: cfg.ResumeAt}
 	if cfg.Route != nil {
 		spec.Reach = pool.ReachRouted
 	}

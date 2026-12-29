@@ -111,8 +111,12 @@ type Spec struct {
 	// checkpoint), its uid's own and named for it: what its VMM writes one
 	// into, given it read and write, and what it is resumed from, read only.
 	// "" for a machine that is never checkpointed and one that is booted.
-	Save   string `json:"save,omitempty"`
-	Resume string `json:"resume,omitempty"`
+	// SaveAt and ResumeAt are which folder each is (FolderAt): the space is not
+	// built on another that stands at its path by then.
+	Save     string `json:"save,omitempty"`
+	SaveAt   string `json:"save_at,omitempty"`
+	Resume   string `json:"resume,omitempty"`
+	ResumeAt string `json:"resume_at,omitempty"`
 	// KeptRoot is the keeper's kept-homes root, "" for a keeper that keeps
 	// none: every space is given it covered, as an empty folder of its own,
 	// wherever the container's directories would otherwise bind it, so no
@@ -146,6 +150,9 @@ func validPacks(p string) bool {
 // kept home, and a space's own is bound back alone.
 var keptOut = map[string]bool{"proc": true, "sys": true, "dev": true, "tmp": true, "run": true, "var": true,
 	"mnt": true, "root": true, "home": true, "media": true, "srv": true, "boot": true, "lost+found": true}
+
+// FolderAt is which folder one is, by its device and its inode there.
+func FolderAt(dev, inode uint64) string { return fmt.Sprintf("%d:%d", dev, inode) }
 
 // Covered says that what is at path is given no space with its container's
 // directories: only what its spec names of it is.
@@ -201,8 +208,11 @@ func (s Spec) Validate() error {
 			return fmt.Errorf("disk %q is not an image directly under the kept root %q", s.Disk, s.KeptRoot)
 		}
 	}
-	for _, dir := range []string{s.Save, s.Resume} {
+	for _, one := range [][2]string{{s.Save, s.SaveAt}, {s.Resume, s.ResumeAt}} {
+		dir, at := one[0], one[1]
 		switch {
+		case (dir == "") != (at == ""):
+			return fmt.Errorf("the checkpoint folder %q is known as %q: each names the other", dir, at)
 		case dir == "":
 		case s.Disk == "" || s.Save == s.Resume:
 			return errors.New("only a person's machine is given folders for its checkpoints, each its own")
@@ -267,7 +277,7 @@ func (s Spec) validateRole() error {
 	if s.Kept || s.Terminal || !s.Control || s.Reach != pool.ReachRouted || s.Limits != (protocol.Limits{}) || s.Packs != "" {
 		return errors.New("a role's space is routed, holds its channel, and has no kept home, terminal, limits or packs of its own")
 	}
-	if s.Machine != "" || s.Disk != "" || s.Save != "" || s.Resume != "" {
+	if s.Machine != "" || s.Disk != "" || s.Save+s.SaveAt+s.Resume+s.ResumeAt != "" {
 		return errors.New("a role's space is given nothing of a machine's: no device, disk or checkpoint folder")
 	}
 	if err := protocol.ValidateCommand(s.Argv, nil); err != nil {

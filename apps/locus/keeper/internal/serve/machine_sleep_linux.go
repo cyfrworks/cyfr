@@ -127,8 +127,8 @@ type rester struct {
 	// does, paused that its processors were stopped, and written that its state
 	// was asked to be written, which ends its connections.
 	asked, held, paused, written bool
-	// discarded says that what was written of it was removed (discard).
-	discarded bool
+	// handed is the VM's handing while it is this one's (takeOver).
+	handed chan struct{}
 	// bytes is what the VM takes to run again.
 	bytes uint64
 }
@@ -259,7 +259,11 @@ func (r *rester) sleep() *memoryLine {
 			}
 			s.mu.Unlock()
 		}
+		// Before the VM's end goes on, where that has come: it may release it.
 		r.discard()
+		s.mu.Lock()
+		r.handBack()
+		s.mu.Unlock()
 		if err := r.undo(); err != nil {
 			r.line.close()
 			s.loseMachine(m, fmt.Sprintf("it does not run on where it was not put to sleep: %v", err))
@@ -286,7 +290,7 @@ func (r *rester) sleep() *memoryLine {
 
 // untilWork is a context that ends once work comes to the VM, or its end does.
 func (r *rester) untilWork() (context.Context, func()) {
-	s, m := r.s, r.m
+	s, m, g := r.s, r.m, r.t.vm
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		for {
@@ -299,6 +303,11 @@ func (r *rester) untilWork() (context.Context, func()) {
 			s.mu.Unlock()
 			select {
 			case <-ctx.Done():
+				return
+			case <-g.Done():
+				// Whatever ended its VMM: its end waits for what is under
+				// way here, so nothing else would say so.
+				cancel()
 				return
 			case <-m.tend:
 			}
@@ -362,6 +371,9 @@ func (r *rester) save(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := r.takeOver(); err != nil {
+		return err
+	}
 	r.paused = true
 	if err := g.Pause(ctx); err != nil {
 		return err
@@ -375,6 +387,30 @@ func (r *rester) save(ctx context.Context) error {
 		return err
 	}
 	return r.publish(ctx)
+}
+
+// takeOver has the VM's end, from here until handBack, wait for what is written of
+// it: that is whole and the VM asleep, or gone, before the VM is released. Its
+// disk is synced and frozen by now, so its VMM may be ended at any moment.
+func (r *rester) takeOver() error {
+	s, m := r.s, r.m
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if m.ending || m.lost || s.removing(m.athanor) {
+		return errors.New("its end has begun")
+	}
+	r.handed = make(chan struct{})
+	m.handing = r.handed
+	return nil
+}
+
+// handBack lets the VM's end go on where it waited; s.mu is held.
+func (r *rester) handBack() {
+	if r.handed != nil {
+		r.m.handing = nil
+		close(r.handed)
+		r.handed = nil
+	}
 }
 
 // agrees answers nil once the guest and this side carried the same streams, and
@@ -450,7 +486,7 @@ func (r *rester) publish(ctx context.Context) error {
 	defer done()
 	d, err := s.changeDisk(m.athanor, func(d *home.Disk) error {
 		d.Checkpoint, d.Resumable = d.Checkpoint+1, false
-		return nil
+		return ctx.Err() // it may have waited for the record
 	})
 	if err != nil {
 		return err
@@ -464,14 +500,15 @@ func (r *rester) publish(ctx context.Context) error {
 			return fmt.Errorf("the disk's record names checkpoint %d", d.Checkpoint)
 		}
 		d.Resumable = true
-		return nil
+		return ctx.Err()
 	})
 	return err
 }
 
 // end ends the VMM of the VM that was saved, and answers whether the VM sleeps
 // from then on: not where work or its end came first, and not where its VMM left
-// anything, which holds it as at any end (machineEnded).
+// anything, which holds it as at any end (machineEnded). Where it does not, what
+// was saved is still to be discarded, and the VM's end waits for that (takeOver).
 func (r *rester) end() bool {
 	s, m, g := r.s, r.m, r.t.vm
 	s.mu.Lock()
@@ -479,8 +516,13 @@ func (r *rester) end() bool {
 		s.mu.Unlock()
 		return false
 	}
-	handed := make(chan struct{})
-	m.handing = handed
+	select {
+	case <-g.Done():
+		// It ended before it was to, whatever ended it.
+		s.mu.Unlock()
+		return false
+	default:
+	}
 	// From here it sleeps or ends, and never goes on as it was: a session
 	// released is owed its release, and wakes nothing.
 	m.owes = true
@@ -493,19 +535,14 @@ func (r *rester) end() bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	defer close(handed)
-	defer func() { m.handing = nil }()
 	if left != nil || m.route != nil || m.ending || m.lost {
-		// Before the VM's end goes on, which may release it.
-		s.mu.Unlock()
-		r.discard()
-		s.mu.Lock()
 		return false
 	}
 	kept := r.checkpointed
 	m.vm, m.checkpoint = &sleeper{guestVM: g, ended: make(chan struct{})}, &kept
 	m.turn++
 	s.admit(s.ledger.Slept(m.entry, r.bytes, now()))
+	r.handBack()
 	return true
 }
 
@@ -941,14 +978,9 @@ func (s *server) changeDisk(athanor string, change func(d *home.Disk) error) (ho
 	return d, s.putDisk(d)
 }
 
-// discard removes, once, what was written of a VM that was not put to sleep
-// after all.
+// discard removes what was written of a VM that was not put to sleep after all.
 func (r *rester) discard() {
 	s, m := r.s, r.m
-	if r.discarded {
-		return
-	}
-	r.discarded = true
 	if r.manifest.Sequence > 0 {
 		s.dropManifest(m.athanor, r.manifest.Sequence)
 	}

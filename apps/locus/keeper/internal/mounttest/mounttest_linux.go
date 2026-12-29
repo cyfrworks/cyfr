@@ -66,7 +66,7 @@ func Over(t *testing.T, source, target string) {
 // Another mounts a filesystem of its own at target.
 func Another(t *testing.T, target string) {
 	t.Helper()
-	mounted(t, target, unix.Mount("another", target, "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "size=1m"))
+	mounted(t, target, unix.Mount("another", target, "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "size=16m"))
 }
 
 func mounted(t *testing.T, target string, err error) {

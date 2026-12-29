@@ -20,6 +20,7 @@ import (
 
 	"github.com/cyfr/locus/keeper/guard"
 	"github.com/cyfr/locus/keeper/internal/admission"
+	"github.com/cyfr/locus/keeper/internal/cgroup"
 	"github.com/cyfr/locus/keeper/internal/checkpoint"
 	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/logx"
@@ -1308,5 +1309,116 @@ func TestAVMIsNotReleasedBeforeItsAbandonedCheckpointIsGone(t *testing.T) {
 	defer k.s.mu.Unlock()
 	if len(k.s.vmsEnding) != 0 || k.s.vms["ath_a"] != nil {
 		t.Errorf("the keeper still holds %d VMs that end, and the person's %v", len(k.s.vmsEnding), k.s.vms["ath_a"])
+	}
+}
+
+// A VM that ends while what was written of it is signed, or while its disk's
+// record says that it may be resumed, is not released before all of that is taken
+// back, its last session gone meanwhile: neither its person's next VM nor anyone
+// finds a checkpoint of it, and nothing of it is written once it is released. The
+// signing is given up as its VMM ends, with nothing else to say so.
+func TestAVMThatEndsAsItsCheckpointIsPublishedLeavesNone(t *testing.T) {
+	for _, at := range []string{"signing", "recording"} {
+		for _, by := range []string{"the guard's loss", "its VMM's own end", "the keeper's word"} {
+			t.Run(at+", "+by, func(t *testing.T) {
+				k := newSleepKeeper(t, encrypted)
+				f, _ := k.waits(t, "ath_a")
+				m := k.machineOfAthanor("ath_a")
+				k.s.mu.Lock()
+				var sp *spawn
+				for _, one := range m.sessions {
+					sp = one
+				}
+				k.s.mu.Unlock()
+				var once sync.Once
+				met := make(chan struct{})
+				ends := func() {
+					once.Do(func() {
+						defer close(met)
+						switch by {
+						case "the guard's loss":
+							k.s.guardLost(1)
+						case "its VMM's own end":
+							f.end(vm.EndOwnExit, cgroup.NotKilled)
+						default:
+							k.s.loseMachine(m, "a test")
+						}
+						vmEventually(t, "its VMM's end", f.ended)
+						sp.gone(nil) // as one whose guest is lost to it
+						select {
+						case <-sp.retired:
+						case <-time.After(20 * time.Second):
+							t.Error("the session was not released")
+						}
+						k.s.finishMachines()
+						time.Sleep(50 * time.Millisecond) // sleep-ok: nothing tells that it is not released
+						select {
+						case <-m.done:
+							t.Error("the VM is released while its checkpoint is written")
+						default:
+						}
+					})
+				}
+				manifests := filepath.Join(k.volume, "manifests")
+				if at == "signing" {
+					device := checkpoint.System.Device
+					hooked := checkpoint.System
+					hooked.Device = func(path string) (uint64, error) {
+						if path == manifests && slices.Contains(f.steps(), "snapshot") {
+							ends()
+						}
+						return device(path)
+					}
+					store, err := checkpoint.Open(k.volume, k.s.boot, hooked)
+					if err != nil {
+						t.Fatal(err)
+					}
+					// Its VMM's folder went with what an earlier start had left.
+					if err := os.Mkdir(f.boot.Save, 0o700); err != nil {
+						t.Fatal(err)
+					}
+					k.s.checkpoints = store
+				} else {
+					k.s.writeDisk = func(d home.Disk) error {
+						if d.Resumable {
+							ends()
+						}
+						return k.kept.WriteDisk(d)
+					}
+				}
+				moveClock(t, admission.SleepAfter)
+				k.s.admitTick()
+				select {
+				case <-met:
+				case <-time.After(20 * time.Second):
+					t.Fatalf("it was never written:\n%s", k.log)
+				}
+				select {
+				case <-m.done:
+				case <-time.After(20 * time.Second):
+					t.Fatalf("the VM is never released:\n%s", k.log)
+				}
+				if sequence, resumable := k.record(t, "ath_a"); sequence != 1 || resumable || len(k.onVolume(t)) != 0 {
+					t.Errorf("released, its record says checkpoint %d, resumable %t, and the volume holds %q", sequence, resumable, k.onVolume(t))
+				}
+				k.s.mu.Lock()
+				held := len(k.s.vmsEnding)
+				k.s.mu.Unlock()
+				if held != 0 || strings.Contains(k.log.String(), "a person's VM sleeps") {
+					t.Errorf("the keeper holds %d VMs that end:\n%s", held, k.log)
+				}
+				if m := k.expect(t, "exited"); m["signal"] != "SIGKILL" {
+					t.Fatalf("its session exited %v", m)
+				}
+				k.expect(t, "released")
+				k.guard.mu.Lock()
+				k.guard.conn = 2 // the guard's next, where the last was lost
+				k.guard.mu.Unlock()
+				k.session(t, "next", "ath_a", "vlt_ath_a1", nil)
+				if sequence, resumable := k.record(t, "ath_a"); sequence != 1 || resumable || len(k.onVolume(t)) != 0 {
+					t.Errorf("their next VM's record says checkpoint %d, resumable %t, and the volume holds %q", sequence, resumable, k.onVolume(t))
+				}
+			})
+		}
 	}
 }
