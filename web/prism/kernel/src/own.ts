@@ -16,19 +16,19 @@ import { isObject } from "./wire/port.ts";
 type Act = [label: string, op: string, args: Record<string, unknown>];
 
 /** How a chat that does not reach its Aqua stands, by why it is suspended. */
-const SUSPENDED: Record<string, string> = {
-  unpaired: "waits for its code",
-  paused: "paused",
-  restore: "suspended by a restore",
-  person_denied: "suspended while you were kept out",
-  athanor_archived: "suspended while its athanor was archived",
-};
+const SUSPENDED = new Map<unknown, string>([
+  ["unpaired", "waits for its code"],
+  ["paused", "paused"],
+  ["restore", "suspended by a restore"],
+  ["person_denied", "suspended while you were kept out"],
+  ["athanor_archived", "suspended while its athanor was archived"],
+]);
 
-/** What stops a chat, or has it reach its Aqua again. */
-function turns(channel: unknown, state: unknown, reason: unknown): Act[] {
+/** What stops a chat, or has it reach its Aqua again. `paired` is whether it is known who writes there: a bridge's chat is once it sent its code. */
+function turns(channel: unknown, state: unknown, reason: unknown, paired: boolean): Act[] {
   if (state === "active") return [["Pause", "channel.update", { channel, paused: true }]];
-  // Only its code has a chat act that never sent it.
-  if (reason === "unpaired") return [];
+  // Only its code has a chat act that never sent it, whatever it is suspended for.
+  if (!paired || reason === "unpaired") return [];
   // What a restore suspended is given back under a signature.
   if (reason === "restore") return [["Use again", "system.reenable", { item: channel }]];
   return [["Go on", "channel.update", { channel, paused: false }]];
@@ -77,9 +77,9 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     return row(caller, `${verdict === "allow" ? "always allowed" : "always denied"}: ${about}`, ["Forget", "system.forget", { answer }], ...broaden);
   });
   const reaching = (chats ?? []).filter(({ state }) => state !== "revoked").map(({ channel, platform, label, chat, state, reason, allow_once }) => {
-    const once: Act = allow_once === true ? ["Stop allowing from it", "channel.update", { channel, allow_once: false }] : ["Let it allow once", "channel.update", { channel, allow_once: true }];
-    const stands = state === "active" ? "active" : (SUSPENDED[String(reason)] ?? "suspended");
-    return row(label ?? CHATS[String(platform)]?.[0] ?? "Another chat app", [chat, stands, allow_once === true && "may allow something once"].filter(Boolean).join(", "), once, ...turns(channel, state, reason));
+    const once: Act = allow_once === true ? ["Stop it allowing once", "channel.update", { channel, allow_once: false }] : ["Let it allow once", "channel.update", { channel, allow_once: true }];
+    const stands = state === "active" ? "active" : (SUSPENDED.get(reason) ?? "suspended");
+    return row(label ?? CHATS[String(platform)]?.[0] ?? "Another chat app", [chat, stands, allow_once === true && "may allow something once"].filter(Boolean).join(", "), once, ...turns(channel, state, reason, platform === "external" || Boolean(chat)));
   });
   const suspended = (entries ?? []).filter(({ state }) => state === "suspended").map(({ entry, name }) => row(name, "suspended", ["Use again", "system.reenable", { item: entry }]));
   const isAdministrator = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) && me.ok.athanor.administrator === true;
