@@ -25,6 +25,7 @@ import (
 
 	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/pool"
+	"github.com/cyfr/locus/keeper/internal/residue"
 	"github.com/cyfr/locus/keeper/internal/scrolls"
 )
 
@@ -396,9 +397,11 @@ func bind(source string, writable bool) error {
 	return bindAt(source, filepath.Join(Root, source), writable)
 }
 
-// bindOne is bind of the one folder that at names (FolderAt): what was bound is
-// looked at, not what stands at the path, so nothing mounted there since the
-// keeper looked is in the space.
+// bindOne is bind of the one folder that at names (FolderAt), with nothing
+// mounted in it: what was bound is looked at, not what stands at the path, so
+// nothing mounted there, or over a file of it, since the keeper looked is in the
+// space. The bind brings what is mounted below its source with it, as the
+// profile allows no other onto the space, and takes nothing up after.
 func bindOne(source, at string, writable bool) error {
 	if err := bind(source, writable); err != nil {
 		return err
@@ -409,6 +412,15 @@ func bindOne(source, at string, writable bool) error {
 	}
 	if is := FolderAt(uint64(st.Dev), st.Ino); is != at {
 		return fmt.Errorf("%s is another folder than the keeper gave the space: %s, not %s", source, is, at)
+	}
+	mounts, _, err := residue.ReadRoots()
+	if err != nil {
+		return err
+	}
+	for _, m := range mounts {
+		if strings.HasPrefix(m.Point, filepath.Join(Root, source)+"/") {
+			return fmt.Errorf("something is mounted in %s, at %s", source, strings.TrimPrefix(m.Point, Root))
+		}
 	}
 	return nil
 }

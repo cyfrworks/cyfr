@@ -4,6 +4,7 @@
 package stage
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"strings"
@@ -100,8 +101,8 @@ func TestAScratchFolderIsSizedByWhatTheMachineMayGrowTo(t *testing.T) {
 }
 
 // A machine's checkpoint folder is in its space where it is the very one the
-// keeper gave: another mounted at its path since, of the same device too, builds
-// no space.
+// keeper gave, with nothing mounted in it: another mounted at its path since, or
+// something over one of its files, of the same device too, builds no space.
 func TestAMachineSpaceHasTheCheckpointFolderItWasGiven(t *testing.T) {
 	if os.Getenv("CYFR_STAGE_SAVE") == "1" {
 		savedSpace(t)
@@ -159,5 +160,34 @@ func savedSpace(t *testing.T) {
 	}
 	if err := bindOne(given, at, true); err == nil || !strings.Contains(err.Error(), "another folder") {
 		t.Fatalf("another mounted at its path: %v", err)
+	}
+	for _, at := range []string{Root + given, given} {
+		if err := unix.Unmount(at, unix.MNT_DETACH); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Something mounted in it, over a file or a folder of its own.
+	if err := errors.Join(os.WriteFile(given+"/memory", nil, 0o600), os.WriteFile(other+"/memory", nil, 0o600),
+		os.Mkdir(given+"/below", 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	for in, from := range map[string]string{given + "/memory": other + "/memory", given + "/below": other} {
+		if err := unix.Mount(from, in, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
+			t.Fatal(err)
+		}
+		for _, writable := range []bool{true, false} {
+			if err := bindOne(given, at, writable); err == nil || !strings.Contains(err.Error(), "something is mounted in") {
+				t.Errorf("with %s mounted over, writable %t: %v", in, writable, err)
+			}
+			if err := unix.Unmount(Root+given, unix.MNT_DETACH); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := unix.Unmount(in, unix.MNT_DETACH); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := bindOne(given, at, false); err != nil {
+		t.Errorf("with nothing mounted in it any more: %v", err)
 	}
 }

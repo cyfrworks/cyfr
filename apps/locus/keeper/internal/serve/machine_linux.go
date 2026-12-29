@@ -264,6 +264,9 @@ type machine struct {
 	// for its sleep, while it sleeps, and as it wakes until its programs are
 	// about to go on.
 	owes bool
+	// undropped is the sequence of a checkpoint of it that could not be removed
+	// when it was to be, 0 for none: its end tries again.
+	undropped uint64
 	// handing stands while it is written to be put to sleep and its VMM ended for
 	// that, or another is started for its waking: until it closes no end of vm is
 	// the machine's.
@@ -670,10 +673,15 @@ func (s *server) machineEnded(m *machine) {
 		s.log.Error("a person's VM is not released, its place still charged and their next VM refused until the keeper starts again: its end left %v", left)
 	}
 	// Before its last session goes, which may release it.
-	s.dropCheckpoint(m)
+	kept := s.dropCheckpoint(m)
 	s.mu.Lock()
-	m.cleared = true
+	if m.cleared = true; kept != nil {
+		m.left = errors.Join(m.left, kept)
+	}
 	s.mu.Unlock()
+	if kept != nil {
+		s.log.Error("a person's VM is not released, and their next VM refused until the keeper starts again: a checkpoint of it is not removed: %v", kept)
+	}
 	if l != nil {
 		l.end(memory)
 	}

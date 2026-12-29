@@ -535,7 +535,9 @@ func (r *rester) end() bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if left != nil || m.route != nil || m.ending || m.lost {
+	// A VMM that ended by itself as it was to be ended is an end that came
+	// first.
+	if left != nil || m.route != nil || m.ending || m.lost || g.HowEnded() != vm.EndSaved {
 		return false
 	}
 	kept := r.checkpointed
@@ -667,9 +669,7 @@ func (r *rester) resume() error {
 	}
 	// Its VMM has all it needs of the files, and no other is given them.
 	s.dropFolder(r.folder)
-	if err := s.checkpoints.Forget(m.athanor, r.manifest.Sequence); err != nil {
-		s.log.Warn("a spent checkpoint's manifest is not removed: %v", err)
-	}
+	forgotten := again(func() error { return s.checkpoints.Forget(m.athanor, r.manifest.Sequence) })
 	s.mu.Lock()
 	lost := m.lost || m.ending || s.removing(m.athanor) || m.route == nil || s.lostRoutes[m.route.Conn]
 	if !lost {
@@ -678,6 +678,9 @@ func (r *rester) resume() error {
 		s.ledger.Sleeps(m.entry, m.booted.Save != "")
 	}
 	s.mu.Unlock()
+	if forgotten != nil {
+		s.undropped(m, r.manifest.Sequence, forgotten)
+	}
 	if lost {
 		g.Kill()
 		s.withdrawRoute(m.routeID, &m.route)
@@ -981,51 +984,100 @@ func (s *server) changeDisk(athanor string, change func(d *home.Disk) error) (ho
 // discard removes what was written of a VM that was not put to sleep after all.
 func (r *rester) discard() {
 	s, m := r.s, r.m
-	if r.manifest.Sequence > 0 {
-		s.dropManifest(m.athanor, r.manifest.Sequence)
+	if sequence := r.manifest.Sequence; sequence > 0 {
+		if err := s.dropManifest(m.athanor, sequence); err != nil {
+			s.undropped(m, sequence, err)
+		}
 	}
 	if r.written {
-		if err := s.checkpoints.Empty(r.folder, m.booted.UID); err != nil {
+		if err := again(func() error { return s.checkpoints.Empty(r.folder, m.booted.UID) }); err != nil {
 			s.log.Warn("the files of a checkpoint that is not to be resumed are not removed: %v", err)
 		}
 	}
 }
 
+// undropped has m, whose checkpoint of sequence is not removed for err, remove it
+// at its end (dropCheckpoint), and have no other before.
+func (s *server) undropped(m *machine, sequence uint64, err error) {
+	s.log.Error("a checkpoint that is not to be resumed stays until its VM ends, which is put to sleep no more: %v", err)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m.undropped = sequence
+	s.ledger.Sleeps(m.entry, false)
+}
+
 // dropCheckpoint removes what the ended m has on the volume: its checkpoint,
-// where it slept, and the folder its VMM had for one.
-func (s *server) dropCheckpoint(m *machine) {
+// where it slept or one could not be removed before, and the folder its VMM had
+// for one. An error is a checkpoint that may be resumed still, or is still
+// signed: no VM of its person is to follow m while it is.
+func (s *server) dropCheckpoint(m *machine) error {
 	if s.checkpoints == nil {
-		return
+		return nil
 	}
 	s.mu.Lock()
-	kept, folder := m.checkpoint, m.booted.Save
+	kept, folder, sequence := m.checkpoint, m.booted.Save, m.undropped
 	s.mu.Unlock()
 	if kept != nil {
-		s.dropManifest(m.athanor, kept.manifest.Sequence)
+		sequence = kept.manifest.Sequence
 		if kept.folder != folder {
 			s.dropFolder(kept.folder)
 		}
+	}
+	var err error
+	if sequence > 0 {
+		err = s.dropManifest(m.athanor, sequence)
 	}
 	s.dropFolder(folder)
 	s.mu.Lock()
 	m.checkpoint, m.owed = nil, nil
 	s.mu.Unlock()
+	return err
 }
 
-// dropManifest has athanor's checkpoint of sequence never be resumed. The
-// record of a disk being removed says so already (markRemoving).
-func (s *server) dropManifest(athanor string, sequence uint64) {
-	s.mu.Lock()
-	d := s.disks[athanor]
-	spent := d == nil || d.Checkpoint != sequence || !d.Resumable
-	s.mu.Unlock()
-	var err error
-	if !spent {
-		_, err = s.changeDisk(athanor, func(d *home.Disk) error { return spend(d, sequence) })
+// tries are how often what removes a checkpoint is tried, and againAfter how
+// long after the first it is again, twice as long after each: a write that fails
+// once is no reason to keep what it was to remove.
+const (
+	tries      = 5
+	againAfter = 20 * time.Millisecond
+)
+
+// again tries do until it answers nil, tries times, and answers its last error.
+func again(do func() error) (err error) {
+	for n := range tries {
+		if err = do(); err == nil {
+			return nil
+		}
+		if n < tries-1 {
+			time.Sleep(againAfter << n)
+		}
 	}
-	if ferr := s.checkpoints.Forget(athanor, sequence); err != nil || ferr != nil {
-		s.log.Warn("a checkpoint that is not to be resumed is not wholly removed: %v", errors.Join(err, ferr))
-	}
+	return err
+}
+
+// dropManifest has athanor's checkpoint of sequence never be resumed, or answers
+// why it may be still. The record of a disk being removed says so already
+// (markRemoving).
+func (s *server) dropManifest(athanor string, sequence uint64) error {
+	recorded := again(func() error {
+		s.mu.Lock()
+		d := s.disks[athanor]
+		// A record that did not read back after a failed write (putDisk) may say
+		// otherwise than the index.
+		spent := d == nil || d.Removing || d.Checkpoint != sequence || !d.Resumable && !s.keptWithheld[d.UID]
+		s.mu.Unlock()
+		if spent {
+			return nil
+		}
+		_, err := s.changeDisk(athanor, func(d *home.Disk) error {
+			if d.Checkpoint == sequence {
+				d.Resumable = false
+			}
+			return nil
+		})
+		return err
+	})
+	return errors.Join(recorded, again(func() error { return s.checkpoints.Forget(athanor, sequence) }))
 }
 
 // dropFolder removes a VMM's folder on the volume, where it had one.
@@ -1033,7 +1085,7 @@ func (s *server) dropFolder(folder string) {
 	if folder == "" {
 		return
 	}
-	if err := s.checkpoints.Remove(folder); err != nil {
+	if err := again(func() error { return s.checkpoints.Remove(folder) }); err != nil {
 		s.log.Warn("a VM's folder on the checkpoint volume is not removed: %v", err)
 	}
 }

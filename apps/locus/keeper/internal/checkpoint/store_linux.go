@@ -53,7 +53,11 @@ type Store struct {
 	// is on, its own device's folders among that. Whatever is done in the volume
 	// is done from its folder and down, each opened below the last and known to
 	// be of that mount (open): what is mounted at a path meanwhile is not met.
-	mount  uint64
+	mount uint64
+	// volume is that folder, open from before it was found encrypted for as long
+	// as the store is: what is found of it is of it, and no other is given its
+	// mount's number meanwhile.
+	volume *os.File
 	keeper string
 	host   Host
 	key    [32]byte
@@ -63,13 +67,29 @@ type Store struct {
 // the keeper, once host finds it encrypted, and removes everything an earlier
 // start left there: none of it can be resumed.
 func Open(root, keeper string, host Host) (*Store, error) {
-	s := &Store{root: root, keeper: keeper, host: host}
-	if err := s.host.Encrypted(root); err != nil {
+	fd, err := unix.Open(root, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w: %w", root, ErrNotEncrypted, err)
+	}
+	s := &Store{root: root, keeper: keeper, host: host, volume: os.NewFile(uintptr(fd), root)}
+	if err := s.opens(); err != nil {
+		_ = s.volume.Close()
 		return nil, err
 	}
+	return s, nil
+}
+
+// opens is Open's, of the open volume.
+func (s *Store) opens() error {
+	if err := s.host.Encrypted(s.volume); err != nil {
+		return err
+	}
 	var err error
-	if s.mount, err = residue.MountOf(unix.AT_FDCWD, root); err != nil {
-		return nil, fmt.Errorf("%s: %w: %w", root, ErrNotEncrypted, err)
+	if s.mount, err = residue.MountOf(int(s.volume.Fd()), ""); err != nil {
+		return fmt.Errorf("%s: %w: %w", s.root, ErrNotEncrypted, err)
+	}
+	if err := s.stands(); err != nil {
+		return err
 	}
 	// Read returns no error: it ends the process first.
 	_, _ = rand.Read(s.key[:])
@@ -85,32 +105,45 @@ func Open(root, keeper string, host Host) (*Store, error) {
 	modes := []struct {
 		dir  string
 		mode fs.FileMode
-	}{{root, 0o711}, {filepath.Join(root, machinesDir), home.RootMode}, {filepath.Join(root, manifestsDir), 0o700}}
+	}{{s.root, 0o711}, {filepath.Join(s.root, machinesDir), home.RootMode}, {filepath.Join(s.root, manifestsDir), 0o700}}
 	for _, m := range modes {
 		if len(folders) > 0 {
 			if err := unix.Mkdirat(int(folders[0].Fd()), filepath.Base(m.dir), 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-				return nil, fmt.Errorf("%s: %w", m.dir, err)
+				return fmt.Errorf("%s: %w", m.dir, err)
 			}
 		}
 		f, err := s.open(m.dir, unix.O_RDONLY)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		folders = append(folders, f)
 		info, err := f.Stat()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Getuid() {
-			return nil, fmt.Errorf("%s is not the keeper's folder", m.dir)
+			return fmt.Errorf("%s is not the keeper's folder", m.dir)
 		}
 	}
 	for i, m := range modes {
 		if err := folders[i].Chmod(m.mode); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return s, s.clear()
+	return s.clear()
+}
+
+// stands answers nil where the volume is what is at the store's path still, by
+// which a VMM's space is given its folder of it.
+func (s *Store) stands() error {
+	on, err := residue.MountOf(unix.AT_FDCWD, s.root)
+	if err != nil {
+		return fmt.Errorf("%s: %w: %w", s.root, ErrNotEncrypted, err)
+	}
+	if on != s.mount {
+		return fmt.Errorf("%s: %w: something is mounted there that is not the volume", s.root, ErrNotEncrypted)
+	}
+	return nil
 }
 
 // open opens the folder at path, the volume's own or one below it, going down
@@ -132,7 +165,7 @@ func (s *Store) open(path string, flags int) (*os.File, error) {
 		}
 		return unix.O_PATH
 	}
-	fd, err := unix.Open(s.root, how(len(names) == 0)|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	fd, err := unix.Openat(int(s.volume.Fd()), ".", how(len(names) == 0)|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	f, err := s.own(fd, err, s.root)
 	for i, name := range names {
 		if err != nil {
@@ -157,10 +190,10 @@ func (s *Store) own(fd int, err error, path string) (*os.File, error) {
 		return nil, fmt.Errorf("%s: %w: %w", path, ErrNotEncrypted, err)
 	}
 	f := os.NewFile(uintptr(fd), path)
-	volume, err := s.host.Device(s.root)
+	volume, err := s.host.Device(s.volume)
 	var on uint64
 	if err == nil {
-		on, err = s.host.Device(path)
+		on, err = s.host.Device(f)
 	}
 	switch {
 	case err != nil:
@@ -250,7 +283,10 @@ func (s *Store) remove(in *os.File, name string) error {
 // at the start and again before anything is written or
 // resumed, so a volume unmounted since is never written past.
 func (s *Store) Check(folders ...string) error {
-	if err := s.host.Encrypted(s.root); err != nil {
+	if err := s.host.Encrypted(s.volume); err != nil {
+		return err
+	}
+	if err := s.stands(); err != nil {
 		return err
 	}
 	for _, dir := range append([]string{filepath.Join(s.root, machinesDir), filepath.Join(s.root, manifestsDir)}, folders...) {
@@ -478,12 +514,52 @@ func (s *Store) Publish(ctx context.Context, m Manifest, folder, image string, u
 	}
 	err = in.Sync()
 	if err == nil {
-		err = s.Check(folder, dir)
+		err = s.found(folder, dir, uid)
 	}
 	if err != nil {
 		return m, errors.Join(err, s.remove(in, name), in.Sync())
 	}
 	return m, nil
+}
+
+// found answers nil where a checkpoint is what is found of it at its paths: its
+// VMM's folder and its manifest's, and each file of the two, is the volume's own
+// and nothing mounted over it.
+func (s *Store) found(folder, manifest string, uid int) error {
+	if err := s.Check(folder, manifest); err != nil {
+		return err
+	}
+	of, err := s.asUID(folder, uid)
+	if err != nil {
+		return err
+	}
+	defer of.Close()
+	in, err := s.open(manifest, unix.O_PATH)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	for _, one := range []struct {
+		in   *os.File
+		name string
+		uid  int
+	}{{of, memoryFile, uid}, {of, stateFile, uid}, {in, manifestFile, os.Getuid()}, {in, codeFile, os.Getuid()}} {
+		if err := home.AsFileIDs(one.uid, one.uid, func() error {
+			f, err := s.file(one.in, one.name, unix.O_RDONLY)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			info, err := f.Stat()
+			if err == nil && !info.Mode().IsRegular() {
+				err = fmt.Errorf("%s is no regular file", f.Name())
+			}
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // write makes the folder name in the open folder in, with files, each and the

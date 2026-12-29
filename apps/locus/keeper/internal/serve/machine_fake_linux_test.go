@@ -116,8 +116,10 @@ type fakeVM struct {
 	streams map[string]*carried
 	rests   *fakeRest
 	on      func(what string) error
-	// reaped says its VMM ended with its guest saved.
+	// reaped says its VMM was to end with its guest saved, and onReap, where
+	// set, runs before it does.
 	reaped bool
+	onReap func()
 }
 
 // carried is a guest's end of a connection, which counts what it carries.
@@ -221,7 +223,11 @@ func (f *fakeVM) cutOff() {
 func (f *fakeVM) Reap() {
 	f.mu.Lock()
 	f.reaped = true
+	on := f.onReap
 	f.mu.Unlock()
+	if on != nil {
+		on()
+	}
 	f.end(vm.EndSaved, cgroup.NotKilled)
 }
 

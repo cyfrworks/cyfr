@@ -23,15 +23,16 @@ import (
 	"github.com/cyfr/locus/keeper/internal/mounttest"
 )
 
-// machine is a host's mounts and block devices, as the probe reads them. Each
-// of blocks is a device's number, its device-mapper uuid and the numbers of
-// what it stands on.
+// block is one of a host's block devices, as the probe reads them: its
+// device-mapper uuid and the numbers of what it stands on.
 type block struct {
 	uuid   string
 	slaves []string
 }
 
-func host(t *testing.T, table string, dev uint64, blocks map[string]block) Host {
+// host is a machine whose every folder is on the device dev, of blocks by their
+// numbers.
+func host(t *testing.T, dev uint64, blocks map[string]block) Host {
 	t.Helper()
 	dir := t.TempDir()
 	for number, b := range blocks {
@@ -53,53 +54,47 @@ func host(t *testing.T, table string, dev uint64, blocks map[string]block) Host 
 			}
 		}
 	}
-	mounts := filepath.Join(dir, "mountinfo")
-	if err := os.WriteFile(mounts, []byte(table), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return Host{Mounts: mounts, Blocks: filepath.Join(dir, "blocks"), Device: func(string) (uint64, error) { return dev, nil }}
+	return Host{Blocks: filepath.Join(dir, "blocks"), Device: func(*os.File) (uint64, error) { return dev, nil }}
 }
 
-// A folder is taken where the volume mounted there is a dm-crypt device or
-// stands on such alone, and nowhere else: a uuid cryptsetup gives a device that
-// encrypts nothing, one encrypted disk of two, or a folder that is not the
-// volume it is under, are each refused.
-func TestOnlyAVolumeTheKernelEncryptsIsTaken(t *testing.T) {
-	const root = "20 1 0:30 / / rw - overlay overlay rw\n"
-	line := func(number, point, kind string) string {
-		return "31 20 " + number + " / " + point + " rw,relatime shared:1 - " + kind + " /dev/x rw\n"
+// opened is the folder at path, open.
+func opened(t *testing.T, path string) *os.File {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	at := unix.Mkdev(252, 3)
+	t.Cleanup(func() { _ = f.Close() })
+	return f
+}
+
+// A folder is taken where the device it is on is a dm-crypt one or stands on such
+// alone, and nowhere else: a uuid cryptsetup gives a device that encrypts nothing,
+// or one encrypted disk of two, is refused.
+func TestOnlyAVolumeTheKernelEncryptsIsTaken(t *testing.T) {
+	at, dir := unix.Mkdev(252, 3), opened(t, t.TempDir())
 	for _, c := range []struct {
 		name   string
-		table  string
 		dev    uint64
 		blocks map[string]block
 		want   string // what the refusal says, "" for taken
 	}{
-		{"LUKS", root + line("252:3", "/ck", "ext4"), at, map[string]block{"252:3": {uuid: "CRYPT-LUKS2-0a1b-ck", slaves: []string{"8:1"}}, "8:1": {}}, ""},
-		{"a plain mapping with a key of this boot", root + line("252:3", "/ck", "xfs"), at, map[string]block{"252:3": {uuid: "CRYPT-PLAIN-ck"}}, ""},
-		{"a logical volume on LUKS", root + line("252:3", "/ck", "ext4"), at,
+		{"LUKS", at, map[string]block{"252:3": {uuid: "CRYPT-LUKS2-0a1b-ck", slaves: []string{"8:1"}}, "8:1": {}}, ""},
+		{"a plain mapping with a key of this boot", at, map[string]block{"252:3": {uuid: "CRYPT-PLAIN-ck"}}, ""},
+		{"a logical volume on LUKS", at,
 			map[string]block{"252:3": {uuid: "LVM-abc", slaves: []string{"252:1"}}, "252:1": {uuid: "CRYPT-LUKS2-0a1b-pv"}}, ""},
-		{"a point with a space in it", root + line("252:3", `/my\040ck`, "ext4"), at, map[string]block{"252:3": {uuid: "CRYPT-LUKS1-0-x"}}, "is mounted there"},
-		{"a disk", root + line("8:1", "/ck", "ext4"), unix.Mkdev(8, 1), map[string]block{"8:1": {}}, "no device-mapper device"},
-		{"a logical volume", root + line("252:3", "/ck", "ext4"), at, map[string]block{"252:3": {uuid: "LVM-abc", slaves: []string{"259:3"}}, "259:3": {}}, "not encrypted"},
-		{"a logical volume of two, one encrypted", root + line("252:3", "/ck", "ext4"), at,
+		{"a disk", unix.Mkdev(8, 1), map[string]block{"8:1": {}}, "no device-mapper device"},
+		{"a logical volume", at, map[string]block{"252:3": {uuid: "LVM-abc", slaves: []string{"259:3"}}, "259:3": {}}, "not encrypted"},
+		{"a logical volume of two, one encrypted", at,
 			map[string]block{"252:3": {uuid: "LVM-abc", slaves: []string{"252:1", "8:1"}}, "252:1": {uuid: "CRYPT-LUKS2-0-pv"}, "8:1": {}}, "not encrypted"},
-		{"dm-verity", root + line("252:3", "/ck", "ext4"), at, map[string]block{"252:3": {uuid: "CRYPT-VERITY-0a-ck"}}, "CRYPT-VERITY"},
-		{"dm-integrity", root + line("252:3", "/ck", "ext4"), at, map[string]block{"252:3": {uuid: "CRYPT-INTEGRITY-ck"}}, "CRYPT-INTEGRITY"},
-		{"a name that only holds the word", root + line("252:3", "/ck", "ext4"), at, map[string]block{"252:3": {uuid: "X-CRYPT-LUKS2-0"}}, "not encrypted"},
-		{"the container's own files", root, unix.Mkdev(0, 30), nil, "on no block device"},
-		{"a tmpfs", root + line("0:44", "/ck", "tmpfs"), unix.Mkdev(0, 44), nil, "on no block device"},
-		{"a btrfs, whose number is its own", root + line("0:45", "/ck", "btrfs"), unix.Mkdev(0, 45), nil, "on no block device"},
-		{"a volume not mounted, its point on the root", root, at, map[string]block{"252:3": {uuid: "CRYPT-LUKS2-0-x"}}, "is mounted there"},
-		{"another mount over the volume", root + line("252:3", "/ck", "ext4") + line("8:1", "/ck", "ext4"), at,
-			map[string]block{"252:3": {uuid: "CRYPT-LUKS2-0-x"}}, "is mounted there"},
-		{"a volume beside it of a longer name", root + line("252:3", "/ckpt", "ext4"), at, map[string]block{"252:3": {uuid: "CRYPT-LUKS2-0-x"}}, "is mounted there"},
-		{"a device sysfs does not know", root + line("252:3", "/ck", "ext4"), at, nil, "not encrypted"},
-		{"a table that does not read", "nonsense\n", at, nil, "the mount table"},
+		{"dm-verity", at, map[string]block{"252:3": {uuid: "CRYPT-VERITY-0a-ck"}}, "CRYPT-VERITY"},
+		{"dm-integrity", at, map[string]block{"252:3": {uuid: "CRYPT-INTEGRITY-ck"}}, "CRYPT-INTEGRITY"},
+		{"a name that only holds the word", at, map[string]block{"252:3": {uuid: "X-CRYPT-LUKS2-0"}}, "not encrypted"},
+		{"an overlay, a tmpfs or a btrfs, whose number is its own", unix.Mkdev(0, 30), nil, "on no block device"},
+		{"a device sysfs does not know", at, nil, "not encrypted"},
+		{"devices that stand on each other", at, map[string]block{"252:3": {uuid: "LVM-a", slaves: []string{"252:3"}}}, "too deep"},
 	} {
-		err := host(t, c.table, c.dev, c.blocks).Encrypted("/ck")
+		err := host(t, c.dev, c.blocks).Encrypted(dir)
 		switch {
 		case c.want == "" && err != nil:
 			t.Errorf("%s: %v", c.name, err)
@@ -107,20 +102,57 @@ func TestOnlyAVolumeTheKernelEncryptsIsTaken(t *testing.T) {
 			t.Errorf("%s: %v, want a refusal that says %q", c.name, err, c.want)
 		}
 	}
-	loop := map[string]block{"252:3": {uuid: "LVM-a", slaves: []string{"252:3"}}}
-	if err := host(t, root+line("252:3", "/ck", "ext4"), at, loop).Encrypted("/ck"); !errors.Is(err, ErrNotEncrypted) {
-		t.Errorf("devices that stand on each other: %v", err)
-	}
 }
 
 // This machine's own folders are read as they are: a test's is on no volume
 // known to be encrypted, or the machine's disk is.
-func TestTheMachinesOwnMountsRead(t *testing.T) {
-	if err := System.Encrypted(t.TempDir()); err != nil && !errors.Is(err, ErrNotEncrypted) {
+func TestTheMachinesOwnFoldersRead(t *testing.T) {
+	if err := System.Encrypted(opened(t, t.TempDir())); err != nil && !errors.Is(err, ErrNotEncrypted) {
 		t.Fatal(err)
 	}
-	if err := System.Encrypted("/proc"); !errors.Is(err, ErrNotEncrypted) {
+	if err := System.Encrypted(opened(t, "/proc")); !errors.Is(err, ErrNotEncrypted) || !strings.Contains(err.Error(), "on no block device") {
 		t.Fatalf("/proc: %v", err)
+	}
+}
+
+// A volume that another is mounted over while the store opens is the one that was
+// proved encrypted or none: whenever it comes, what the other holds is neither
+// changed nor removed, and where it came before the store knew its own mount it
+// is not opened.
+func TestAVolumeMountedAsTheStoreOpensIsLeftAlone(t *testing.T) {
+	if !mounttest.Own(t) {
+		return
+	}
+	for n := 1; ; n++ {
+		root, other := t.TempDir(), t.TempDir()
+		for _, dir := range []string{root, other} {
+			for _, name := range []string{machinesDir + "/1000-x", manifestsDir + "/p-1"} {
+				if err := errors.Join(os.MkdirAll(filepath.Join(dir, name), 0o700), os.WriteFile(filepath.Join(dir, name, "sentinel"), nil, 0o600)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		h := host(t, unix.Mkdev(252, 3), map[string]block{"252:3": {uuid: "CRYPT-LUKS2-0-ck"}})
+		before, asked, device := listed(t, other), 0, h.Device
+		h.Device = func(f *os.File) (uint64, error) {
+			if asked++; asked == n {
+				mounttest.Over(t, other, root)
+			}
+			return device(f)
+		}
+		_, err := Open(root, "boot-1", h)
+		if asked < n {
+			if n < 5 {
+				t.Fatalf("the device was asked for %d times, so little is proved", asked)
+			}
+			return
+		}
+		if n == 1 && !errors.Is(err, ErrNotEncrypted) {
+			t.Errorf("mounted as it was proved, it is opened: %v", err)
+		}
+		if after := listed(t, other); !slices.Equal(before, after) {
+			t.Errorf("mounted at the asking %d, the other was %q and is %q", n, before, after)
+		}
 	}
 }
 
@@ -211,13 +243,13 @@ func TestADigestIsOfWhatAFileReadsAs(t *testing.T) {
 func taken(t *testing.T, root string) (*Store, *bool) {
 	t.Helper()
 	plain := new(bool)
-	h := host(t, "31 20 252:3 / "+root+" rw - ext4 /dev/x rw\n", unix.Mkdev(252, 3), map[string]block{"252:3": {uuid: "CRYPT-LUKS2-0-ck"}})
+	h := host(t, unix.Mkdev(252, 3), map[string]block{"252:3": {uuid: "CRYPT-LUKS2-0-ck"}})
 	device := h.Device
-	h.Device = func(path string) (uint64, error) {
+	h.Device = func(f *os.File) (uint64, error) {
 		if *plain {
 			return 0, nil
 		}
-		return device(path)
+		return device(f)
 	}
 	s, err := Open(root, "boot-1", h)
 	if err != nil {
@@ -253,7 +285,7 @@ func made(t *testing.T, s *Store) (folder, image string, m Manifest) {
 func TestNothingIsWrittenOffAnEncryptedVolume(t *testing.T) {
 	root := t.TempDir()
 	h := System
-	h.Device = func(string) (uint64, error) { return 0, nil }
+	h.Device = func(*os.File) (uint64, error) { return 0, nil }
 	if _, err := Open(root, "boot", h); !errors.Is(err, ErrNotEncrypted) {
 		t.Fatalf("opened off one: %v", err)
 	}
@@ -533,8 +565,9 @@ func TestAFileLargerThanItMayBeIsRefused(t *testing.T) {
 func TestWhatIsMountedBelowTheVolumeIsNotTheVolume(t *testing.T) {
 	root := t.TempDir()
 	below := map[string]bool{}
-	h := host(t, "31 20 252:3 / "+root+" rw - ext4 /dev/x rw\n", unix.Mkdev(252, 3), map[string]block{"252:3": {uuid: "CRYPT-LUKS2-0-ck"}})
-	h.Device = func(path string) (uint64, error) {
+	h := host(t, unix.Mkdev(252, 3), map[string]block{"252:3": {uuid: "CRYPT-LUKS2-0-ck"}})
+	h.Device = func(f *os.File) (uint64, error) {
+		path := f.Name()
 		if below[filepath.Base(path)] || below["a machine's"] && filepath.Base(filepath.Dir(path)) == machinesDir {
 			return unix.Mkdev(8, 1), nil
 		}
@@ -676,7 +709,8 @@ func TestAStoreLeavesWhatIsMountedInItsVolume(t *testing.T) {
 			t.Fatal(err)
 		}
 		h := s.host
-		h.Device = func(path string) (uint64, error) {
+		h.Device = func(f *os.File) (uint64, error) {
+			path := f.Name()
 			if path == dir || strings.HasPrefix(path, dir+"/") {
 				return unix.Mkdev(8, 1), nil
 			}
@@ -706,11 +740,12 @@ func TestAManifestOnAnotherDeviceVerifiesNothing(t *testing.T) {
 	}
 	dir := s.manifestDir(home.Person(m.Athanor), m.Sequence)
 	device := s.host.Device
-	s.host.Device = func(path string) (uint64, error) {
+	s.host.Device = func(f *os.File) (uint64, error) {
+		path := f.Name()
 		if path == dir {
 			return unix.Mkdev(8, 1), nil
 		}
-		return device(path)
+		return device(f)
 	}
 	if _, err := s.Verify(ctx, m, folder, image, uid); !errors.Is(err, ErrNotEncrypted) || !strings.Contains(err.Error(), dir) {
 		t.Fatalf("on another device: %v", err)
@@ -908,8 +943,9 @@ func TestAnotherVolumeMountedSinceIsNotTheStores(t *testing.T) {
 // What is mounted over a place in the store as soon as that place was opened is
 // not met by what is done there: a machine's files, its folder and a manifest are
 // emptied, removed and forgotten where they are, on the volume, and a manifest is
-// written there and taken back, since it would not be found; the mount stays as
-// it was. That is so of the volume's own device as of another.
+// written there and taken back, since it would not be found, whether its folder,
+// its machine's or a file of either is what is mounted over; the mount stays as it
+// was. That is so of the volume's own device as of another.
 func TestWhatIsMountedMeanwhileIsNotMet(t *testing.T) {
 	if !mounttest.Own(t) {
 		return
@@ -917,17 +953,30 @@ func TestWhatIsMountedMeanwhileIsNotMet(t *testing.T) {
 	ctx, uid := context.Background(), os.Getuid()
 	type done struct {
 		do func(s *Store, m Manifest, folder, image string) error
-		// at is what is mounted over, once it was opened for the nth time.
+		// at is what is mounted over, once it, or by where that is said, was
+		// opened for the nth time.
 		at func(s *Store, folder, manifest string) string
 		n  int
+		by func(s *Store, folder, manifest string) string
 		// refused says that it is an error, and gone what of the volume's own is
 		// there no more after it.
 		refused bool
 		gone    func(folder, manifest string) []string
+		// stays says that the manifest's own folder is held by what is mounted
+		// in it, so it cannot be taken back either.
+		stays bool
 	}
 	machine := func(_ *Store, folder, _ string) string { return folder }
 	machines := func(s *Store, _, _ string) string { return filepath.Join(s.root, machinesDir) }
 	manifests := func(s *Store, _, _ string) string { return filepath.Join(s.root, manifestsDir) }
+	memory := func(_ *Store, folder, _ string) string { return Memory(folder) }
+	state := func(_ *Store, folder, _ string) string { return State(folder) }
+	// signed is a file of the manifest that publish writes.
+	signed := func(name string) func(*Store, string, string) string {
+		return func(_ *Store, _, manifest string) string {
+			return filepath.Join(strings.TrimSuffix(manifest, "-3")+"-4", name)
+		}
+	}
 	files := func(folder, _ string) []string { return []string{Memory(folder), State(folder)} }
 	empty := func(s *Store, _ Manifest, folder, _ string) error { return s.Empty(folder, uid) }
 	remove := func(s *Store, _ Manifest, folder, _ string) error { return s.Remove(folder) }
@@ -938,13 +987,17 @@ func TestWhatIsMountedMeanwhileIsNotMet(t *testing.T) {
 		return err
 	}
 	for name, c := range map[string]done{
-		"emptied, its folder":         {empty, machine, 1, false, files},
-		"emptied, every machine's":    {empty, machines, 1, false, files},
-		"removed, every machine's":    {remove, machines, 1, false, func(folder, _ string) []string { return []string{folder} }},
-		"forgotten, every manifest's": {forget, manifests, 1, false, func(_, manifest string) []string { return []string{manifest} }},
-		"published, every manifest's": {publish, manifests, 2, true, nil},
-		"published, the machine's":    {publish, machine, 2, true, nil},
-		"published, every machine's":  {publish, machines, 3, true, nil},
+		"emptied, its folder":         {empty, machine, 1, nil, false, files, false},
+		"emptied, every machine's":    {empty, machines, 1, nil, false, files, false},
+		"removed, every machine's":    {remove, machines, 1, nil, false, func(folder, _ string) []string { return []string{folder} }, false},
+		"forgotten, every manifest's": {forget, manifests, 1, nil, false, func(_, manifest string) []string { return []string{manifest} }, false},
+		"published, every manifest's": {publish, manifests, 2, nil, true, nil, false},
+		"published, the machine's":    {publish, machine, 2, nil, true, nil, false},
+		"published, every machine's":  {publish, machines, 3, nil, true, nil, false},
+		"published, its memory":       {publish, memory, 4, manifests, true, nil, false},
+		"published, its state":        {publish, state, 4, manifests, true, nil, false},
+		"published, its manifest":     {publish, signed(manifestFile), 4, manifests, true, nil, true},
+		"published, its code":         {publish, signed(codeFile), 4, manifests, true, nil, true},
 	} {
 		for _, another := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, another device %t", name, another), func(t *testing.T) {
@@ -956,28 +1009,29 @@ func TestWhatIsMountedMeanwhileIsNotMet(t *testing.T) {
 				}
 				manifest := s.manifestDir(home.Person(m.Athanor), m.Sequence)
 				at := c.at(s, folder, manifest)
-				// What stands in for it has the names of what is there.
-				source := filepath.Join(t.TempDir(), "copy")
-				if out, err := exec.Command("cp", "-a", at, source).CombinedOutput(); err != nil {
-					t.Fatalf("%v: %s", err, out)
+				by := at
+				if c.by != nil {
+					by = c.by(s, folder, manifest)
 				}
+				// What stands in for it has the names of what is there.
+				from := t.TempDir()
+				if another {
+					mounttest.Another(t, from)
+				}
+				source := filepath.Join(from, "copy")
 				device, opened := s.host.Device, 0
 				var before []string
-				s.host.Device = func(path string) (uint64, error) {
-					if path == at {
+				s.host.Device = func(f *os.File) (uint64, error) {
+					if f.Name() == by {
 						if opened++; opened == c.n {
-							if another {
-								mounttest.Another(t, at)
-								if out, err := exec.Command("cp", "-a", source+"/.", at).CombinedOutput(); err != nil {
-									t.Errorf("%v: %s", err, out)
-								}
-							} else {
-								mounttest.Over(t, source, at)
+							if out, err := exec.Command("cp", "-a", at, source).CombinedOutput(); err != nil {
+								t.Errorf("%v: %s", err, out)
 							}
+							mounttest.Over(t, source, at)
 							before = listed(t, at)
 						}
 					}
-					return device(path)
+					return device(f)
 				}
 				err = c.do(s, m, folder, image)
 				if before == nil {
@@ -999,7 +1053,7 @@ func TestWhatIsMountedMeanwhileIsNotMet(t *testing.T) {
 						}
 					}
 				}
-				if left, err := os.ReadDir(filepath.Join(s.root, manifestsDir)); err != nil || c.refused && (len(left) != 1 || left[0].Name() != filepath.Base(manifest)) {
+				if left, err := os.ReadDir(filepath.Join(s.root, manifestsDir)); err != nil || c.refused && !c.stays && (len(left) != 1 || left[0].Name() != filepath.Base(manifest)) {
 					t.Errorf("the volume's manifests are %v, %v", left, err)
 				}
 			})

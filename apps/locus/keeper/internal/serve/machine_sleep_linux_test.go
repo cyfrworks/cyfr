@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,6 +36,9 @@ type sleepKeeper struct {
 	*vmKeeper
 	volume string
 	log    *syncBuffer
+	// opens, where set, is asked before a folder of the volume is opened, an
+	// error being the volume's.
+	opens atomic.Pointer[func(path string) error]
 }
 
 const encrypted = "CRYPT-LUKS2-0a1b2c3d-checkpoints"
@@ -58,13 +62,16 @@ func newSleepKeeper(t *testing.T, uuid string) *sleepKeeper {
 	if err := os.WriteFile(filepath.Join(sys, "252:3", "dm", "uuid"), []byte(uuid+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	mounts := filepath.Join(sys, "mounts")
-	if err := os.WriteFile(mounts, fmt.Appendf(nil, "31 20 252:3 / %s rw - ext4 /dev/dm-3 rw\n", k.volume), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	saved, known := checkpoint.System, identities
 	identities = func() (string, string, error) { return "an image", "a host", nil }
-	checkpoint.System = checkpoint.Host{Mounts: mounts, Blocks: sys, Device: func(string) (uint64, error) { return unix.Mkdev(252, 3), nil }}
+	checkpoint.System = checkpoint.Host{Blocks: sys, Device: func(f *os.File) (uint64, error) {
+		if opens := k.opens.Load(); opens != nil {
+			if err := (*opens)(f.Name()); err != nil {
+				return 0, err
+			}
+		}
+		return unix.Mkdev(252, 3), nil
+	}}
 	t.Cleanup(func() { checkpoint.System, identities = saved, known })
 	k.s.cfg.Checkpoints = k.volume
 	k.s.openCheckpoints()
@@ -1362,23 +1369,13 @@ func TestAVMThatEndsAsItsCheckpointIsPublishedLeavesNone(t *testing.T) {
 				}
 				manifests := filepath.Join(k.volume, "manifests")
 				if at == "signing" {
-					device := checkpoint.System.Device
-					hooked := checkpoint.System
-					hooked.Device = func(path string) (uint64, error) {
+					opens := func(path string) error {
 						if path == manifests && slices.Contains(f.steps(), "snapshot") {
 							ends()
 						}
-						return device(path)
+						return nil
 					}
-					store, err := checkpoint.Open(k.volume, k.s.boot, hooked)
-					if err != nil {
-						t.Fatal(err)
-					}
-					// Its VMM's folder went with what an earlier start had left.
-					if err := os.Mkdir(f.boot.Save, 0o700); err != nil {
-						t.Fatal(err)
-					}
-					k.s.checkpoints = store
+					k.opens.Store(&opens)
 					k.s.writeDisk = func(d home.Disk) error {
 						if d.Resumable {
 							t.Error("the signing went on to its end though the VM had ended")
@@ -1427,5 +1424,220 @@ func TestAVMThatEndsAsItsCheckpointIsPublishedLeavesNone(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A VMM that ends by itself as it is to be ended for its VM's sleep is an end like
+// any other: the VM does not sleep, and nothing of its checkpoint stays.
+func TestAVMMThatEndsItselfAsItsVMGoesToSleepEndsTheVM(t *testing.T) {
+	k := newSleepKeeper(t, encrypted)
+	f, _ := k.waits(t, "ath_a")
+	m := k.machineOfAthanor("ath_a")
+	f.set(func(f *fakeVM) { f.onReap = func() { f.end(vm.EndOwnExit, cgroup.NotKilled) } })
+	moveClock(t, admission.SleepAfter)
+	k.s.admitTick()
+	if e := k.expect(t, "exited"); e["signal"] != "SIGKILL" {
+		t.Fatalf("its session exited %v", e)
+	}
+	k.expect(t, "released")
+	k.gone(t, m)
+	if strings.Contains(k.log.String(), "a person's VM sleeps") {
+		t.Errorf("it slept:\n%s", k.log)
+	}
+}
+
+// gone waits until m, ath_a's, is released, and has their next session boot their
+// disk, with nothing of a checkpoint there before it nor after.
+func (k *sleepKeeper) gone(t *testing.T, m *machine) {
+	t.Helper()
+	select {
+	case <-m.done:
+	case <-time.After(20 * time.Second):
+		t.Fatalf("the VM is never released:\n%s", k.log)
+	}
+	clean := func(when string) {
+		if _, resumable := k.record(t, "ath_a"); resumable || len(k.onVolume(t)) != 0 {
+			t.Errorf("%s, its record says resumable %t and the volume holds %q", when, resumable, k.onVolume(t))
+		}
+	}
+	clean("released")
+	before := len(k.guest.booted())
+	k.session(t, "next", "ath_a", "vlt_ath_a1", nil)
+	if all := k.guest.booted(); len(all) != before+1 || all[before].boot.Resume != "" {
+		t.Errorf("%d VMMs were started for the next session", len(all)-before)
+	}
+	clean("with their next VM")
+}
+
+// fails has what removes a checkpoint of ath_a's fail at what, times times once it
+// may be resumed, and answers how often it did.
+func (k *sleepKeeper) fails(t *testing.T, f *fakeVM, what string, times int64) *atomic.Int64 {
+	t.Helper()
+	failed, may := new(atomic.Int64), new(atomic.Bool)
+	fail := func() error {
+		if failed.Add(1) > times {
+			failed.Add(-1)
+			return nil
+		}
+		return errors.New("input/output error")
+	}
+	k.s.writeDisk = func(d home.Disk) error {
+		if !d.Resumable && may.Load() && what == "its record" {
+			if err := fail(); err != nil {
+				return err
+			}
+		}
+		err := k.kept.WriteDisk(d)
+		if d.Resumable {
+			may.Store(true)
+		}
+		return err
+	}
+	at := map[string]string{"its manifest": filepath.Join(k.volume, "manifests"), "its files": f.boot.Save}[what]
+	opens := func(path string) error {
+		if may.Load() && at != "" && path == at {
+			return fail()
+		}
+		return nil
+	}
+	k.opens.Store(&opens)
+	return failed
+}
+
+// What removes a checkpoint that is not to be resumed is tried again where it
+// fails: one failure leaves nothing of it.
+func TestACheckpointIsRemovedThoughItFailsOnce(t *testing.T) {
+	for _, what := range []string{"its record", "its manifest", "its files"} {
+		t.Run(what, func(t *testing.T) {
+			k := newSleepKeeper(t, encrypted)
+			f, _ := k.waits(t, "ath_a")
+			m := k.machineOfAthanor("ath_a")
+			failed := k.fails(t, f, what, 1)
+			f.set(func(f *fakeVM) { f.onReap = func() { f.end(vm.EndOwnExit, cgroup.NotKilled) } })
+			moveClock(t, admission.SleepAfter)
+			k.s.admitTick()
+			k.expect(t, "exited")
+			k.expect(t, "released")
+			k.gone(t, m)
+			if failed.Load() != 1 || strings.Contains(k.log.String(), "not removed") || strings.Contains(k.log.String(), "stays until") {
+				t.Errorf("it failed %d times:\n%s", failed.Load(), k.log)
+			}
+		})
+	}
+}
+
+// Where it fails for good, the checkpoint may be resumed still, or is still
+// signed: its VM is not released, and no other of its person's starts.
+func TestAVMWhoseCheckpointCannotBeRemovedIsNotReleased(t *testing.T) {
+	for _, what := range []string{"its record", "its manifest"} {
+		for _, asleep := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, asleep %t", what, asleep), func(t *testing.T) {
+				k := newSleepKeeper(t, encrypted)
+				f, _ := k.waits(t, "ath_a")
+				m := k.machineOfAthanor("ath_a")
+				failed := k.fails(t, f, what, 1<<40)
+				if asleep {
+					k.sleeps(t, "ath_a")
+					k.s.loseMachine(m, "a test")
+				} else {
+					f.set(func(f *fakeVM) { f.onReap = func() { f.end(vm.EndOwnExit, cgroup.NotKilled) } })
+					moveClock(t, admission.SleepAfter)
+					k.s.admitTick()
+				}
+				k.expect(t, "exited")
+				k.expect(t, "released")
+				k.said(t, "a checkpoint of it is not removed")
+				vmEventually(t, "the VM's route withdrawn and its sessions gone", func() bool {
+					k.s.mu.Lock()
+					defer k.s.mu.Unlock()
+					return m.route == nil && len(m.sessions) == 0
+				})
+				sweepRoutes(k.s)
+				k.s.finishMachines()
+				if released(m) || failed.Load() < 5 {
+					t.Fatalf("it is released %t after %d failures", released(m), failed.Load())
+				}
+				k.place(t, "p-next", "ath_a")
+				next := k.spawnReq("next", "p-next", "vlt_ath_a1", nil)
+				go k.s.handleSpawn(k.c, next)
+				time.Sleep(200 * time.Millisecond) // sleep-ok: nothing tells that no VM is started
+				if n := len(k.guest.booted()); n != 1 {
+					t.Errorf("%d VMMs were started, their next among them", n)
+				}
+				// It waited for that alone.
+				k.s.writeDisk = nil
+				k.opens.Store(nil)
+				k.s.mu.Lock()
+				m.left = nil
+				k.s.mu.Unlock()
+				k.s.finishMachines()
+				k.expect(t, "spawned")
+			})
+		}
+	}
+}
+
+// A VM that goes on with a checkpoint of it that could not be removed, one it was
+// not put to sleep with or one it woke of, sleeps no more, and that is gone before
+// it is released.
+func TestAVMThatRunsOnWithItsCheckpointRemovesItAtItsEnd(t *testing.T) {
+	for _, woken := range []bool{false, true} {
+		t.Run(fmt.Sprintf("woken %t", woken), func(t *testing.T) {
+			k := newSleepKeeper(t, encrypted)
+			f, conn := k.waits(t, "ath_a")
+			m := k.machineOfAthanor("ath_a")
+			if woken {
+				k.sleeps(t, "ath_a")
+				k.fails(t, f, "", 0)
+				// Its waking opens the manifests' folder to verify the checkpoint.
+				var spent atomic.Bool
+				k.s.writeDisk = func(d home.Disk) error { spent.Store(!d.Resumable); return k.kept.WriteDisk(d) }
+				opens := func(path string) error {
+					if spent.Load() && path == filepath.Join(k.volume, "manifests") {
+						return errors.New("input/output error")
+					}
+					return nil
+				}
+				k.opens.Store(&opens)
+				k.reaches(t, conn, "work")
+			} else {
+				// The record's last write is there, and said to have failed.
+				var may atomic.Bool
+				k.s.writeDisk = func(d home.Disk) error {
+					if may.Load() {
+						return errors.New("input/output error")
+					}
+					err := k.kept.WriteDisk(d)
+					if d.Resumable {
+						may.Store(true)
+						return errors.New("input/output error")
+					}
+					return err
+				}
+				moveClock(t, admission.SleepAfter)
+				k.s.admitTick()
+				k.said(t, "is not put to sleep, and runs on")
+				k.reaches(t, conn, "work")
+			}
+			k.said(t, "stays until its VM ends, which is put to sleep no more")
+			k.rests("p-s-ath_a", true)
+			moveClock(t, admission.SleepAfter)
+			for range 5 {
+				k.s.admitTick()
+				time.Sleep(20 * time.Millisecond) // sleep-ok: nothing tells that it is not put to sleep
+			}
+			if k.asleep("ath_a") || strings.Count(k.log.String(), "not put to sleep") > 1 {
+				t.Fatalf("it is put to sleep again:\n%s", k.log)
+			}
+			if _, resumable := k.record(t, "ath_a"); !resumable && len(k.onVolume(t)) == 0 {
+				t.Fatal("nothing of the checkpoint stays, so the case proves nothing")
+			}
+			k.s.writeDisk = nil
+			k.opens.Store(nil)
+			k.s.loseMachine(m, "a test")
+			k.expect(t, "exited")
+			k.expect(t, "released")
+			k.gone(t, m)
+		})
 	}
 }
