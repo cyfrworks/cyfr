@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -47,7 +48,8 @@ const guardWait = 10 * time.Second
 // the relay its two listeners on vm.GuestHandoffPath, answers the end's
 // port itself, reaps every orphan, gives back the guest's page cache each
 // second (giveBackCache), holds a person's machine to what its host lets it
-// hold (keepMemory), and ends the machine when the keeper ends.
+// hold (keepMemory), puts it to rest and wakes it as its host asks (rests),
+// and ends the machine when the keeper ends.
 // It returns only when it cannot go on, which ends the machine too
 // (panic=-1, vm's boot arguments).
 func initMain() int {
@@ -87,13 +89,18 @@ func initMain() int {
 			logf("refusing to start: the memory's port: %v", err)
 			return 1
 		}
+		if p.rest, err = listenVsock(vm.RestPort); err != nil {
+			logf("refusing to start: the rest's port: %v", err)
+			return 1
+		}
 	}
 	handoff, err := handoffListener(roleUID)
 	if err != nil {
 		logf("refusing to start: the relay's handoff: %v", err)
 		return 1
 	}
-	go handOff(handoff, roleUID, control, attach)
+	relay := &relayLink{}
+	go handOff(handoff, roleUID, control, attach, relay)
 	group, err := keeperCgroup()
 	if err != nil {
 		logf("refusing to start: %v", err)
@@ -136,8 +143,10 @@ func initMain() int {
 	keeper := cmd.Process.Pid
 	go giveBackCache()
 	if p != nil {
+		memory := newMemoryHost(func() (io.ReadWriteCloser, error) { return acceptHost(p.memory) })
+		go restsOf(relay, memory).serve(p.rest)
 		go func() {
-			err := keepMemory(p.memory, p.ceiling, p.booted-p.total)
+			err := keepMemory(memory, p.ceiling, p.booted-p.total)
 			logf("the memory the machine may hold: %v", err)
 			_ = os.WriteFile(filepath.Join(keeperGroup, "cgroup.kill"), []byte("1"), 0o644)
 		}()
@@ -274,10 +283,10 @@ func handoffListener(roleUID int) (*net.UnixListener, error) {
 }
 
 // handOff gives each connection of the role's uid the control and attach
-// listeners, one byte and two descriptors, and closes it: each start of
-// the role, the relay, takes them again. A peer of another uid gets
-// nothing.
-func handOff(l *net.UnixListener, roleUID, control, attach int) {
+// listeners, one byte and two descriptors, and keeps it as relay's: each
+// start of the role, the relay, takes them again, and is asked over it from
+// then on. A peer of another uid gets nothing.
+func handOff(l *net.UnixListener, roleUID, control, attach int, relay *relayLink) {
 	for {
 		conn, err := l.AcceptUnix()
 		if err != nil {
@@ -285,7 +294,12 @@ func handOff(l *net.UnixListener, roleUID, control, attach int) {
 			return
 		}
 		go func() {
-			defer conn.Close()
+			kept := false
+			defer func() {
+				if !kept {
+					_ = conn.Close()
+				}
+			}()
 			raw, err := conn.SyscallConn()
 			if err != nil {
 				return
@@ -300,7 +314,10 @@ func handOff(l *net.UnixListener, roleUID, control, attach int) {
 			}
 			if _, _, err := conn.WriteMsgUnix([]byte{'l'}, unix.UnixRights(control, attach), nil); err != nil {
 				logf("the relay's handoff: %v", err)
+				return
 			}
+			relay.set(conn)
+			kept = true
 		}()
 	}
 }

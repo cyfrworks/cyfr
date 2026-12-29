@@ -191,7 +191,7 @@ func (s *server) markRemoving(what, athanor string) (home.Disk, string) {
 		}
 	}
 	s.mu.Unlock()
-	d.Removing = true
+	d.Removing, d.Resumable = true, false
 	if err := s.putDisk(d); err != nil {
 		s.log.Error("%s: marking %s as being removed: %v", what, describeDisk(d), err)
 		return home.Disk{}, protocol.CodeInternal

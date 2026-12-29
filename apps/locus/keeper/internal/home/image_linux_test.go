@@ -16,8 +16,70 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/cyfr/locus/keeper/internal/proc"
 )
+
+// An image's incarnation is the uuid its making drew, another for each image,
+// and the same however it is read; what has none, or is no image of the uid's, is
+// refused.
+func TestAnImagesIncarnationIsItsFilesystems(t *testing.T) {
+	needMke2fs(t)
+	k := keptOfMine(t, 2)
+	seen := map[string]bool{}
+	for _, a := range []string{"ath_1", "ath_2"} {
+		if err := k.EnsureImage(a, os.Getuid(), proc.Own); err != nil {
+			t.Fatal(err)
+		}
+		is, err := ImageIncarnation(k.ImagePath(a), os.Getuid())
+		if err != nil || !incarnationPattern.MatchString(is) || seen[is] {
+			t.Fatalf("%s's is %q, %v", a, is, err)
+		}
+		seen[is] = true
+		if again, err := ImageIncarnation(k.ImagePath(a), os.Getuid()); err != nil || again != is {
+			t.Fatalf("read again it is %q, %v", again, err)
+		}
+	}
+	f, err := os.OpenFile(k.ImagePath("ath_1"), os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteAt(make([]byte, 16), superblockAt+uuidAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ImageIncarnation(k.ImagePath("ath_1"), os.Getuid()); !errors.Is(err, ErrNoIncarnation) {
+		t.Fatalf("one of no uuid: %v", err)
+	}
+	if _, err := f.WriteAt(make([]byte, 4096), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ImageIncarnation(k.ImagePath("ath_1"), os.Getuid()); !errors.Is(err, ErrNoIncarnation) {
+		t.Fatalf("one of no filesystem: %v", err)
+	}
+	pipe := filepath.Join(t.TempDir(), "p.img")
+	if err := unix.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	read := make(chan error, 1)
+	go func() { _, err := ImageIncarnation(pipe, os.Getuid()); read <- err }()
+	select {
+	case err := <-read:
+		if !errors.Is(err, ErrNotImage) {
+			t.Fatalf("a pipe: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a pipe is waited for")
+	}
+	link := filepath.Join(t.TempDir(), "x.img")
+	if err := os.Symlink(k.ImagePath("ath_2"), link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ImageIncarnation(link, os.Getuid()); err == nil {
+		t.Fatal("a link was followed")
+	}
+}
 
 // needMke2fs skips where the host has no mke2fs (the real-kernel step's Go
 // container); the runner's own step has it.

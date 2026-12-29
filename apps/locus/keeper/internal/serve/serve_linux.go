@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -29,6 +28,7 @@ import (
 	"github.com/cyfr/locus/keeper/guard"
 	"github.com/cyfr/locus/keeper/internal/admission"
 	"github.com/cyfr/locus/keeper/internal/cgroup"
+	"github.com/cyfr/locus/keeper/internal/checkpoint"
 	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/logx"
 	"github.com/cyfr/locus/keeper/internal/packview"
@@ -40,6 +40,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/residue"
 	"github.com/cyfr/locus/keeper/internal/retire"
 	"github.com/cyfr/locus/keeper/internal/stage"
+	"github.com/cyfr/locus/keeper/internal/vm"
 )
 
 // Exit statuses of `cyfr-locus serve`.
@@ -117,6 +118,10 @@ func Main(args []string) int {
 	var keyed []int
 	reserve, share, err := PoolMemory(environ)
 	if err != nil {
+		log.Error("refusing to start: %v", err)
+		return ExitConfig
+	}
+	if cfg.Checkpoints, err = CheckpointDir(environ); err != nil {
 		log.Error("refusing to start: %v", err)
 		return ExitConfig
 	}
@@ -791,8 +796,13 @@ type spawn struct {
 	// spliceMu guards ends and spliced, its standard streams' two halves
 	// and the channel that closes once they are joined no more.
 	spliceMu sync.Mutex
-	ends     []net.Conn
+	ends     []io.Closer
 	spliced  chan struct{}
+	// token and stream are the guest's half of them and what the guest knows
+	// it by, and packsDigest the generation packs is of; s.mu guards the three.
+	token       string
+	stream      *vm.Conn
+	packsDigest string
 }
 
 // releasePacks lets go of the generation the spawn's space binds.
@@ -991,6 +1001,11 @@ type server struct {
 	vms       map[string]*machine
 	vmsEnding map[*machine]bool
 	bootVM    func(vmBoot) (guestVM, error)
+	// checkpoints is where a VM left alone is saved and its VMM ended
+	// (machine_sleep_linux.go), nil for a keeper that saves none.
+	checkpoints *checkpoint.Store
+	// image and host are what a VM is saved of and on (openCheckpoints).
+	image, host string
 
 	// boot is this start's id, 16 random bytes in hex, minted at the start
 	// and of nothing else: every report carries it, its counters' revs
@@ -1292,6 +1307,12 @@ func (t tool) Kill(group bool) {
 		pid = -pid
 	}
 	_ = unix.Kill(pid, unix.SIGKILL)
+}
+
+func (t tool) Signal(sig unix.Signal) bool {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+	return !t.c.reaped() && proc.SignalChild(t.c.pid, sig)
 }
 
 // signalChild signals one child unless it has been reaped.

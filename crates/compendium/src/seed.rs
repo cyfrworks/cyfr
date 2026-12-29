@@ -8,6 +8,7 @@
 //! a stranger's is. Nothing of it is run.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use arca::{
@@ -34,14 +35,15 @@ use crate::version::{
 };
 use crate::{Core, Put, lock};
 
-/// The seed entries this release loads into an athanor: every reagent the
-/// seed folder holds.
-pub const SHIPPED: [&str; 5] = [
+/// The seed entries this release loads into an athanor: every reagent and
+/// every scroll the seed folder holds.
+pub const SHIPPED: [&str; 6] = [
     "r:local.files:1.0.3",
     "r:local.github-actions:1.1.0",
     "r:local.http:2.0.4",
     "r:local.openai:2.0.3",
     "r:local.openrouter:2.0.4",
+    "s:local.cyfr:1.0.0",
 ];
 
 const MAX_DEPTH: usize = 8;
@@ -412,6 +414,8 @@ pub(crate) struct Fill {
     stop: Mutex<Option<Canceller>>,
     /// What came of the release in each athanor that follows it.
     came: Arc<Bringing>,
+    /// Whether what nobody holds was collected since there was no room.
+    collected: AtomicBool,
 }
 
 impl Fill {
@@ -422,6 +426,7 @@ impl Fill {
             ready: Mutex::default(),
             stop: Mutex::default(),
             came: Arc::default(),
+            collected: AtomicBool::new(false),
         })
     }
 
@@ -469,7 +474,17 @@ impl Fill {
         let Some((athanor, shipped)) = wanted else {
             return false;
         };
-        let filling = Seed::new(self.core.clone()).stage(athanor, &shipped).await;
+        let seed = Seed::new(self.core.clone());
+        let mut filling = seed.stage(athanor, &shipped).await;
+        // Whoever held bytes pays for them until they are collected, and what a
+        // release holds no more is let go of as the home opens with it. Once is
+        // enough: nothing is let go of on the way.
+        if filling.as_ref().is_err_and(Bringing::is_no_room)
+            && !self.collected.swap(true, Ordering::Relaxed)
+            && self.core.store().collect().await.is_ok()
+        {
+            filling = seed.stage(athanor, &shipped).await;
+        }
         *lock(&self.ready) = Some((athanor, filling));
         true
     }

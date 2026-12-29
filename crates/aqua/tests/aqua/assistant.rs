@@ -7,7 +7,6 @@
 
 use std::sync::Arc;
 
-use aqua::consumers::AthanorSeeder;
 use aqua::ops::{
     CardAct, CardActAnswer, CardHandlers, CrewHandlers, CrewList, CrewListAnswer, CrewSet,
     CrewSetAnswer, MessageAttachment, MessageAttachmentAnswer, MessageHandlers, MessageSendAnswer,
@@ -15,16 +14,13 @@ use aqua::ops::{
     ThreadCreate, ThreadCreateAnswer, ThreadHandlers, ThreadList, ThreadListAnswer, ThreadUpdate,
     ThreadUpdateAnswer,
 };
-use aqua::ports::{Capture, Fences, Packs};
+use aqua::ports::{Capture, Fences};
 use aqua::testkit::{delivers, recovers};
-use aqua::{SeedFile, Seeding};
-use arca::{AthanorTx, Delivery, Lane, OutboxRecord, ScopedTx as _};
+use arca::{Delivery, Lane, OutboxRecord, ScopedTx as _};
+use opus::RunState;
 use opus::testkit::Scripted;
-use opus::{PackSource as _, RunState};
-use prima::digest::Digest;
-use prima::task::BoxFuture;
 use prima::{
-    AthanorId, CardId, Class, MessageId, Operation, PersonId, Refusal, Revision, ScopeId, ScopeSet,
+    CardId, Class, MessageId, Operation, PersonId, Refusal, Revision, ScopeId, ScopeSet,
     SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId,
 };
 use sanctum::testing::{self, NoQuota, alice, athanor_of, bob, people, person};
@@ -224,106 +220,6 @@ async fn every_change_of_the_crew_is_a_revision_and_a_turn_is_answered_by_who_it
         "{told}"
     );
     assert_eq!(home.read(me(), thread).await.last().unwrap().1, "Answered");
-}
-
-struct Ships(&'static str, &'static [u8]);
-
-impl AthanorSeeder for Ships {
-    fn lacks(&self, _rows: &AthanorTx<'_, '_>) -> Result<Option<Vec<String>>, Refusal> {
-        unreachable!("this test stages by hand")
-    }
-
-    fn stage(
-        &self,
-        athanor: AthanorId,
-        _lacks: Vec<String>,
-    ) -> BoxFuture<'_, Result<Seeding, Refusal>> {
-        unreachable!("{athanor}: this test stages by hand")
-    }
-}
-
-/// What a release of `soul` and of one scroll file of `bytes` brings.
-async fn shipped(home: &Home, Ships(soul, bytes): Ships) -> Seeding {
-    let blobs = home.sanctum.store().blobs(Arc::new(NoQuota));
-    let own = athanor_of(me());
-    let charge = blobs.charge(own, bytes.len() as u64).await.unwrap();
-    let staged = blobs.stage(ScopeId::Athanor(own), &charge, bytes.to_vec());
-    let path = "cyfr/skills/web/SKILL.md".to_owned();
-    Seeding {
-        soul: soul.to_owned(),
-        rules: "Be kind.".to_owned(),
-        ships: [(path.clone(), Digest::of(bytes))].into(),
-        files: vec![SeedFile {
-            path,
-            staged: staged.await.unwrap(),
-            charge,
-        }],
-    }
-}
-
-async fn seeds(home: &Home, ships: Ships) {
-    let seeding = shipped(home, ships).await;
-    let seeded = home.sanctum.store().write(Lane::Normal, move |tx| {
-        let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me())));
-        aqua::Crew::seed(&rows, seeding)
-    });
-    seeded.await.unwrap();
-}
-
-/// The packs `me`'s program sessions are given, each by its path and size.
-async fn packs(home: &Home) -> Vec<(String, u64)> {
-    let read = home.sanctum.store().read(|tx| {
-        let grant = arca::testkit::athanor(tx, athanor_of(me()));
-        Packs.packs(tx, &grant)
-    });
-    let mounts = read.await.unwrap().into_iter();
-    mounts.map(|mount| (mount.path, mount.blob.size)).collect()
-}
-
-#[tokio::test]
-async fn what_nobody_changed_follows_the_release_and_what_was_changed_is_kept() {
-    let home = home(Scripted::default());
-    seeds(&home, Ships("You are Aqua, v1.", b"web v1")).await;
-    let aqua = crew(&home).await.remove(0);
-    assert_eq!(
-        (aqua.text.as_str(), aqua.revision, aqua.shipped),
-        ("You are Aqua, v1.", 1, true)
-    );
-    let path = "cyfr/skills/web/SKILL.md".to_owned();
-    assert_eq!(packs(&home).await, [(path.clone(), 6)]);
-    // The same release again brings nothing.
-    seeds(&home, Ships("You are Aqua, v1.", b"web v1")).await;
-    assert_eq!(crew(&home).await[0].revision, 1);
-
-    // Nobody changed them, so they follow the next release.
-    seeds(&home, Ships("You are Aqua, v2.", b"web v2, longer")).await;
-    let aqua = crew(&home).await.remove(0);
-    assert_eq!(
-        (aqua.text.as_str(), aqua.revision, aqua.shipped),
-        ("You are Aqua, v2.", 2, true)
-    );
-    assert_eq!(packs(&home).await, [(path.clone(), 14)]);
-
-    // What its person changed is kept, and the new one stands beside it.
-    let mine = json!({ "name": "aqua", "seen": 2, "text": "You are mine." });
-    let changed = op!(&home, CrewHandlers::set, CrewSet, "s1", mine);
-    assert!(matches!(changed, CrewSetAnswer::Set { .. }));
-    seeds(&home, Ships("You are Aqua, v3.", b"web v3")).await;
-    let aqua = crew(&home).await.remove(0);
-    assert_eq!(
-        (aqua.text.as_str(), aqua.revision, aqua.shipped),
-        ("You are mine.", 3, false)
-    );
-    // And it is not brought again by the same release.
-    seeds(&home, Ships("You are Aqua, v3.", b"web v3")).await;
-    assert_eq!(crew(&home).await[0].revision, 3);
-    assert_eq!(packs(&home).await, [(path, 6)]);
-    // Nobody else's sessions are given any of it.
-    let theirs = home.sanctum.store().read(|tx| {
-        let grant = arca::testkit::athanor(tx, athanor_of(people().seated[1]));
-        Packs.packs(tx, &grant)
-    });
-    assert_eq!(theirs.await.unwrap().len(), 0);
 }
 
 async fn notes(home: &Home) -> Vec<(String, String, String)> {
@@ -918,79 +814,6 @@ async fn everything_of_an_athanor_that_is_erased_is_deleted_and_nothing_of_anoth
     assert_eq!(home.read(other, kept).await.len(), 3);
 }
 
-impl AthanorSeeder for Home {
-    fn lacks(&self, _rows: &AthanorTx<'_, '_>) -> Result<Option<Vec<String>>, Refusal> {
-        Ok(Some(Vec::new()))
-    }
-
-    fn stage(
-        &self,
-        _athanor: AthanorId,
-        _lacks: Vec<String>,
-    ) -> BoxFuture<'_, Result<Seeding, Refusal>> {
-        Box::pin(async { Ok(shipped(self, Ships("You are Aqua, as shipped.", b"web")).await) })
-    }
-}
-
-/// Brings what a home that is made after it stages.
-#[derive(Default)]
-struct Later(std::sync::OnceLock<Arc<Home>>);
-
-impl AthanorSeeder for Later {
-    fn lacks(&self, rows: &AthanorTx<'_, '_>) -> Result<Option<Vec<String>>, Refusal> {
-        self.0.get().expect("the home is made").lacks(rows)
-    }
-
-    fn stage(
-        &self,
-        athanor: AthanorId,
-        lacks: Vec<String>,
-    ) -> BoxFuture<'_, Result<Seeding, Refusal>> {
-        self.0
-            .get()
-            .expect("the home is made")
-            .stage(athanor, lacks)
-    }
-}
-
-#[tokio::test]
-async fn a_new_athanor_is_given_what_the_release_ships_of_aqua() {
-    let seeder = Arc::new(Later::default());
-    let open = |parts| sanctum::testing::AllowGate::default().sanctum(parts);
-    let made = super::turns::home_seeded(
-        Scripted::default(),
-        sanctum::testing::Parts::default(),
-        open,
-        Some(seeder.clone()),
-    );
-    let home = Arc::new(made);
-    assert!(seeder.0.set(home.clone()).is_ok());
-    testing::resident(&home.sanctum, me()).await;
-    let made = sanctum::AthanorMade { person: me() };
-    owes(&home, sanctum::ATHANOR_MADE, me().to_string(), json!(made)).await;
-    hears(&home, "aqua.fill").await;
-    let aqua = crew(&home).await.remove(0);
-    assert_eq!(
-        (aqua.text.as_str(), aqua.shipped),
-        ("You are Aqua, as shipped.", true)
-    );
-    assert_eq!(packs(&home).await.len(), 1);
-}
-
-#[tokio::test]
-async fn an_athanor_whose_seeder_brings_nothing_is_passed_and_stays_as_it_ships() {
-    let open = |parts| sanctum::testing::AllowGate::default().sanctum(parts);
-    let seeder: Arc<dyn AthanorSeeder> = Arc::new(aqua::testkit::NoSeed);
-    let parts = sanctum::testing::Parts::default();
-    let home = super::turns::home_seeded(Scripted::default(), parts, open, Some(seeder));
-    testing::resident(&home.sanctum, me()).await;
-    let made = sanctum::AthanorMade { person: me() };
-    owes(&home, sanctum::ATHANOR_MADE, me().to_string(), json!(made)).await;
-    hears(&home, "aqua.fill").await;
-    assert_eq!(crew(&home).await[0].revision, 0);
-    assert!(packs(&home).await.is_empty());
-}
-
 /// A workspace thread of `me`'s.
 pub(super) async fn workspace(home: &Home) -> prima::ThreadId {
     let made = json!({ "title": "Mornings" });
@@ -1262,28 +1085,26 @@ async fn no_note_is_ever_taken_for_one_that_was_thrown_away() {
     assert_eq!(again, [r#"{"added":{"note":"1"}}"#; 2]);
 }
 
-/// A home that opens with nobody to bring what a release ships passes no
-/// athanor that was made: each stays owed it, for the home that opens with
-/// somebody who does.
+/// A home that is given no release passes no athanor that was made: each stays
+/// owed what one ships, for the first opening that has one.
 #[tokio::test]
 async fn an_athanor_stays_owed_what_ships_until_a_home_opens_that_brings_it() {
-    let home = Arc::new(home(Scripted::default()));
+    let home = home(Scripted::default());
     testing::resident(&home.sanctum, me()).await;
     let made = sanctum::AthanorMade { person: me() };
     owes(&home, sanctum::ATHANOR_MADE, me().to_string(), json!(made)).await;
     assert_eq!(delivers(&home.aqua, "aqua.fill").await, Ok(Delivery::Idle));
     assert_eq!(crew(&home).await[0].revision, 0);
 
-    let seeder = Arc::new(Later::default());
-    assert!(seeder.0.set(home.clone()).is_ok());
     let (sanctum, opus) = (home.sanctum.clone(), home.opus.clone());
     let canvas = aqua::testkit::canvas(&sanctum);
     let brings = aqua::Aqua::new(sanctum, opus, canvas, Arc::new(NoQuota));
-    let brings = brings.seeded_by(seeder);
+    let shipped = aqua::seed::Shipped::read(&compendium::testkit::seed_folder()).unwrap();
+    let brings = brings.shipping(Some(shipped.clone()));
     let passed = delivers(&brings, "aqua.fill").await;
     assert!(matches!(passed, Ok(Delivery::Passed(_))), "{passed:?}");
     let aqua = crew(&home).await.remove(0);
-    assert_eq!(aqua.text, "You are Aqua, as shipped.");
+    assert_eq!((&*aqua.text, aqua.shipped), (shipped.soul(), true));
 }
 
 /// A turn goes on with the crew as it was when it began, whatever is

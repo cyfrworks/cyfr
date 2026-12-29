@@ -119,6 +119,14 @@ type Config struct {
 	// Disk is "" for guest-check's machine, which has none; KeptRoot is
 	// every machine's.
 	Disk, KeptRoot string
+	// Save is the folder its VMM may write a checkpoint into (Snapshot), and
+	// Resume the one the machine is resumed from in place of a boot, each its
+	// uid's own (package checkpoint); "" for neither. A machine resumed is
+	// what it was when it was saved, its card's address among it, and stands
+	// still until Go.
+	// SaveAt and ResumeAt are which folder each is (stage.FolderAt).
+	Save, Resume     string
+	SaveAt, ResumeAt string
 	// UID is the uid a person's VM runs under: their disk's (home.Disk),
 	// whose alone the image is, so it is the VMM's two walls, its mount
 	// namespace and the image's owner. 0 allots one of MachineUIDs, as
@@ -165,7 +173,9 @@ type Machine struct {
 	// network is a person's VM's route, its zero for none.
 	network Network
 	// plugs is that the guest boots with less than it may have, so its VMM
-	// has the device by which the rest is plugged (puts).
+	// has the device by which the rest is plugged (puts), and save the folder
+	// its VMM may write a checkpoint into, "" for none.
+	save   string
 	plugs  bool
 	device *Device
 	// console closes when the console's copier has read its last byte.
@@ -174,11 +184,13 @@ type Machine struct {
 	// (runRetire), at its end.
 	clear func() error
 	// mu guards how the machine ended: exited is that the VMM's stage was
-	// reaped, acked that an End read EndAck, and how is what Kill or the
-	// waiter recorded first.
+	// reaped, acked that an End read EndAck, saved that Reap asked a VMM that
+	// had not ended to end, and how is what Kill or the waiter recorded first.
+	// The stage's own lock, a signal's, is taken under it, never the other way.
 	mu     sync.Mutex
 	exited bool
 	acked  bool
+	saved  bool
 	how    Ended
 	// What the end found, once done has closed: what it could not clear,
 	// the processes left in the group, and the group's processor time.
@@ -306,7 +318,7 @@ func start(cfg Config) (*Machine, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &Machine{uid: uid, allotted: allotted, gid: int(st.Gid), device: cfg.Device, done: make(chan struct{}), plugs: cfg.MemoryMiB > cfg.BootMiB}
+	m := &Machine{uid: uid, allotted: allotted, gid: int(st.Gid), device: cfg.Device, done: make(chan struct{}), plugs: cfg.MemoryMiB > cfg.BootMiB, save: cfg.Save}
 	m.group, err = cfg.Groups.Create(cgroup.Name(uid), uint64(cfg.MemoryMiB+groupSlackMiB)<<20,
 		uint64(cfg.VCPUs)*cgroup.CPUPeriod)
 	if err != nil {
@@ -320,7 +332,7 @@ func start(cfg Config) (*Machine, error) {
 	spec := stage.Spec{UID: m.uid, GID: m.gid, User: MachineUser, HomeRoot: Root, Home: m.dir,
 		Argv:   []string{Firecracker, "--api-sock", m.api(), "--id", m.id, "--level", "Warning"},
 		Limits: limitsOf(cfg), Reach: pool.ReachRelay, Cgroup: m.group.Path(), Machine: cfg.Device.Path,
-		Disk: cfg.Disk, KeptRoot: cfg.KeptRoot}
+		Disk: cfg.Disk, KeptRoot: cfg.KeptRoot, Save: cfg.Save, SaveAt: cfg.SaveAt, Resume: cfg.Resume, ResumeAt: cfg.ResumeAt}
 	if cfg.Route != nil {
 		spec.Reach = pool.ReachRouted
 	}
@@ -488,17 +500,23 @@ func (m *Machine) route(conn *os.File, fn func(uid int, netns, udp, tcp, nl *os.
 // wait is the VMM's waiter: once its stage is reaped it records how the
 // machine ended, waiting for nothing, and clears what it held, whoever
 // ended it, before Done closes, so HowEnded is never empty once Done has:
-// killed where Kill came first, acknowledged where an End had read EndAck,
-// its own exit otherwise. An acknowledgement End reads only after the VMM
+// killed where Kill came first, saved where Reap asked and the VMM ended by
+// what it was asked with, acknowledged where an End had read EndAck, its own
+// exit otherwise. An acknowledgement End reads only after the VMM
 // was reaped reads as its own exit.
 func (m *Machine) wait() {
 	<-m.stage.Done()
 	m.mu.Lock()
 	m.exited = true
 	if m.how == "" {
-		m.how = EndOwnExit
-		if m.acked {
+		ws, err := m.stage.Status()
+		switch {
+		case m.saved && err == nil && ws.Signaled() && ws.Signal() == reapSignal:
+			m.how = EndSaved
+		case m.acked:
 			m.how = EndAcknowledged
+		default:
+			m.how = EndOwnExit
 		}
 	}
 	m.mu.Unlock()
@@ -565,6 +583,35 @@ func (m *Machine) Kill() {
 	m.mu.Unlock()
 	m.stage.Kill(false)
 	<-m.done
+}
+
+// reapSignal is what Reap asks a VMM to end with. The VMM's stage passes it to
+// the VMM alone and ends as that did (stage.Wait), so an end by it, of a
+// stage that ran as it was sent, is Reap's, and a VMM that ended by itself at any
+// moment before says how. A SIGKILL would say
+// neither: it ends the stage whether or not its VMM still runs, and is what the
+// kernel ends a VMM with for memory.
+const reapSignal = unix.SIGTERM
+
+// reapWait bounds a VMM's end by reapSignal, past which it is killed: a variable
+// its tests shorten.
+var reapWait = 10 * time.Second
+
+// Reap ends the VMM of a machine that was paused and saved, and waits as Kill
+// does: its guest is what was saved. HowEnded says whether that was its end
+// (EndSaved), or one of its own came first.
+func (m *Machine) Reap() {
+	// The waiter records an end only once this has: a VMM may end at the asking.
+	m.mu.Lock()
+	m.saved = !m.exited && m.how == "" && m.stage.Signal(reapSignal)
+	m.mu.Unlock()
+	late := time.NewTimer(reapWait)
+	defer late.Stop()
+	select {
+	case <-m.done:
+	case <-late.C:
+		m.Kill()
+	}
 }
 
 // remove clears what the machine held, once, from its waiter (or from Start
@@ -738,7 +785,13 @@ const hotplug = "/hotplug/memory"
 
 // call is one request of the VMM's API, within ctx and apiWait, and its answer.
 func (m *Machine) call(ctx context.Context, method, path string, body any) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, apiWait)
+	return m.callWithin(ctx, apiWait, method, path, body)
+}
+
+// callWithin is call within bound in place of apiWait: a request whose answer
+// waits for the machine's memory to be written.
+func (m *Machine) callWithin(ctx context.Context, bound time.Duration, method, path string, body any) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, bound)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
 	left := time.Until(deadline)
@@ -782,7 +835,8 @@ func (m *Machine) call(ctx context.Context, method, path string, body any) ([]by
 	return answer, nil
 }
 
-// configure gives the VMM its guest over its API and boots it.
+// configure gives the VMM its guest over its API and boots it, or loads the one
+// it is resumed with.
 func (m *Machine) configure(cfg Config) error {
 	deadline := time.Now().Add(apiWait)
 	for {
@@ -800,6 +854,9 @@ func (m *Machine) configure(cfg Config) error {
 			return fmt.Errorf("vm: the VMM's API was not up within %s: %w", apiWait, err)
 		}
 		time.Sleep(dialAgain)
+	}
+	if cfg.Resume != "" {
+		return m.load(cfg.Resume)
 	}
 	for _, put := range m.puts(cfg) {
 		if put.path == "/actions" {
@@ -914,6 +971,9 @@ const (
 	// EndKilled is a VMM that was still running past its bound and was
 	// killed.
 	EndKilled Ended = "killed"
+	// EndSaved is a machine whose state was saved: its VMM ran until Reap ended
+	// it with its guest standing still, and nothing in the guest ends with it.
+	EndSaved Ended = "saved"
 )
 
 // End asks the guest's first process to end the machine: its keeper stops,
@@ -961,9 +1021,10 @@ func (m *Machine) End(d time.Duration) Ended {
 // protocol's bound, read by a deadline the caller gives (Next).
 type Control struct {
 	Hello Hello
-	conn  net.Conn
+	conn  *Conn
 	lines *protocol.LineReader
-	// sendMu keeps each line whole when several senders share it.
+	// sendMu keeps each line whole when several senders share it. It is never
+	// held while a machine at rest is waited for: what wakes one sends lines too.
 	sendMu sync.Mutex
 }
 
@@ -984,8 +1045,16 @@ func (m *Machine) ConnectWithin(left time.Duration) (*Control, error) {
 	if err != nil {
 		return nil, err
 	}
+	return NewControl(conn, time.Now().Add(left))
+}
+
+// NewControl is the control connection conn is, once its relay's Hello has
+// come by deadline.
+func NewControl(raw net.Conn, deadline time.Time) (*Control, error) {
+	conn := NewConn(raw)
+	conn.Within = sendWait
 	c := &Control{conn: conn, lines: protocol.NewLineReader(conn)}
-	line, err := c.Next(time.Now().Add(left))
+	line, err := c.Next(deadline)
 	if err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("vm: the guest's hello: %w", err)
@@ -996,21 +1065,43 @@ func (m *Machine) ConnectWithin(left time.Duration) (*Control, error) {
 		return nil, err
 	}
 	c.Hello = h
+	conn.past(len(line) + 1)
 	return c, nil
 }
 
+// Conn is the connection the guest keeper's lines come and go over.
+func (c *Control) Conn() *Conn { return c.conn }
+
+// Again goes on over the connection of next, a control connection made since
+// the machine was saved, or answers false for one closed meanwhile.
+func (c *Control) Again(next *Control) bool { return c.conn.Again(next.conn.take()) }
+
 // Send writes one keeper protocol line, within sendWait: a guest that stops
 // reading holds no sender past it. One that fails may have left half a line,
-// after which nothing the guest reads is whole, so it ends the connection.
+// after which nothing the guest reads is whole, so it ends the connection. It
+// waits for a machine at rest, as its connection does (Conn.Waits).
 func (c *Control) Send(v any) error {
+	for {
+		if err := c.conn.Await(); err != nil {
+			return err
+		}
+		// Held again since, it is waited for again.
+		if err := c.Offer(v); !errors.Is(err, ErrHeld) {
+			return err
+		}
+	}
+}
+
+// Offer is Send where the connection is not held, and ErrHeld where it is:
+// what is no work to a machine at rest.
+func (c *Control) Offer(v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
-	_ = c.conn.SetWriteDeadline(time.Now().Add(sendWait))
-	if _, err = c.conn.Write(append(b, '\n')); err != nil {
+	if err = c.conn.Offer(append(b, '\n')); err != nil && !errors.Is(err, ErrHeld) {
 		_ = c.conn.Close()
 	}
 	return err

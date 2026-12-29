@@ -18,6 +18,9 @@
 #              build to (scripts/check-seed-canvas.sh)
 #   tracked    each tincture's entry, what the entry loads beside it, and all
 #              of its dist/ are tracked
+#   scrolls    each one's manifest names it as its folders do, a SKILL.md is
+#              there at its top or in each folder of its skills/, and all of it
+#              is tracked and there
 #
 # A check that finds nothing to read fails. It needs Cargo, the Node of
 # Dockerfile.locus and its npm, the npm registry, git and jq.
@@ -102,6 +105,32 @@ tracked() {
   return "$bad"
 }
 
+scrolls() {
+  local version name kept skill skills read=0 bad=0
+  # A folder whose name begins with a dot ships as any other.
+  shopt -s dotglob
+  for version in seed/entries/*/s/*/*/; do
+    version=${version%/} read=1
+    name=${version%/*} kept=${version#seed/entries/}
+    jq -e --arg publisher "${kept%%/*}" --arg name "${name##*/}" --arg version "${version##*/}" \
+      '.publisher == $publisher and .name == $name and .version == $version and .scroll == {}' \
+      "$version/cyfr-manifest.json" >/dev/null ||
+      { echo "$version/cyfr-manifest.json does not name the scroll it is beside"; bad=1; }
+    # A program looks for one in a folder of skills/ and no deeper.
+    skills=("$version"/skills/*/)
+    [ "${#skills[@]}" -gt 0 ] || skills=("$version/")
+    for skill in "${skills[@]}"; do
+      is_tracked "${skill}SKILL.md" || { echo "${skill}SKILL.md is no tracked file"; bad=1; }
+    done
+    kept=$(git ls-files --deleted -- "$version") || { echo "what git has of $version is not read"; bad=1; }
+    [ -z "$kept" ] || { echo "of $version, these are tracked and not there:"$'\n'"$kept"; bad=1; }
+    kept=$(git ls-files --others -- "$version") || { echo "what git has of $version is not read"; bad=1; }
+    [ -z "$kept" ] || { echo "of $version, these are not tracked:"$'\n'"$kept"; bad=1; }
+  done
+  [ "$read" = 1 ] || { echo 'there is no scroll under seed/entries'; return 1; }
+  return "$bad"
+}
+
 said=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-seed.XXXXXX") || exit 1
 trap 'rm -rf "$said"' EXIT
 clean >"$said/clean" 2>&1 || {
@@ -110,7 +139,7 @@ clean >"$said/clean" 2>&1 || {
   exit 1
 }
 echo 'clean: ok'
-checks=(reagents builds canvases tracked)
+checks=(reagents builds canvases tracked scrolls)
 running=()
 for check in "${checks[@]}"; do
   "$check" >"$said/$check" 2>&1 &

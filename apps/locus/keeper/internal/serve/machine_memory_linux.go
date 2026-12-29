@@ -8,6 +8,7 @@ package serve
 import (
 	"context"
 	"fmt"
+	"net"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/admission"
@@ -89,36 +90,23 @@ func guestMiB(room uint64) int { return int((room - min(room, vm.GroupSlackBytes
 // alone, one after the other. A guest that stops asking would hold what it no
 // longer may, so its connection's end ends the VM.
 func (s *server) tendMemory(m *machine) {
-	conn, err := m.vm.Dial(vm.MemoryPort, vm.ReadyWait)
+	s.mu.Lock()
+	g := m.vm
+	s.mu.Unlock()
+	line, err := s.followMemory(m, g, vm.ReadyWait)
 	if err != nil {
 		s.memoryLost(m, err)
 		return
 	}
-	defer conn.Close()
-	failed := make(chan error, 1)
-	go func() {
-		lines := vm.NewMemoryLines(conn)
-		for {
-			mib, err := lines.Next()
-			if err != nil {
-				failed <- err
-				return
-			}
-			s.mu.Lock()
-			s.admit(s.ledger.Grow(m.entry, uint64(min(mib, m.ceiling))<<20+vm.GroupSlackBytes, now()))
-			s.mu.Unlock()
-			time.Sleep(askRest) // a guest's pace, not a wait for an event
-		}
-	}()
-	answered, mem := -1, tended{s: s, m: m}
+	defer func() { line.close() }()
+	answered, mem := -1, tended{s: s, m: m, vm: g}
 	for {
 		s.mu.Lock()
 		settled, holds := m.settled, guestMiB(m.entry.Room())
 		s.mu.Unlock()
 		if settled != answered {
 			s.heldChanged()
-			_ = conn.SetWriteDeadline(time.Now().Add(memoryWait))
-			if _, err := conn.Write(vm.MemoryLine(holds)); err != nil {
+			if err := line.say(holds); err != nil {
 				s.memoryLost(m, err)
 				return
 			}
@@ -129,6 +117,15 @@ func (s *server) tendMemory(m *machine) {
 			s.memoryLost(m, err)
 			return
 		}
+		if r := s.restOf(&mem, line); r != nil {
+			// It has slept and woken, or was not to be put to sleep: what
+			// follows its memory now is what it is left with.
+			if line = r.sleep(); line == nil {
+				return
+			}
+			answered = -1
+			continue
+		}
 		var soon <-chan time.Time
 		if again {
 			soon = time.After(balloonPoll)
@@ -136,12 +133,57 @@ func (s *server) tendMemory(m *machine) {
 		select {
 		case <-m.tend:
 		case <-soon:
-		case err := <-failed:
+		case err := <-line.failed:
 			s.memoryLost(m, err)
 			return
-		case <-m.vm.Done():
+		case <-m.gone:
 			return
 		}
+	}
+}
+
+// memoryLine is the connection over which a guest asks for memory and is told
+// what it may hold.
+type memoryLine struct {
+	conn   net.Conn
+	failed chan error
+}
+
+// followMemory connects to g, m's VM, within the given time, and asks the
+// ledger what its guest asks for until the connection ends.
+func (s *server) followMemory(m *machine, g guestVM, within time.Duration) (*memoryLine, error) {
+	conn, err := g.Dial(vm.MemoryPort, within)
+	if err != nil {
+		return nil, err
+	}
+	l := &memoryLine{conn: conn, failed: make(chan error, 1)}
+	go func() {
+		lines := vm.NewMemoryLines(conn)
+		for {
+			mib, err := lines.Next()
+			if err != nil {
+				l.failed <- err
+				return
+			}
+			s.mu.Lock()
+			s.admit(s.ledger.Grow(m.entry, uint64(min(mib, m.ceiling))<<20+vm.GroupSlackBytes, now()))
+			s.mu.Unlock()
+			time.Sleep(askRest) // a guest's pace, not a wait for an event
+		}
+	}()
+	return l, nil
+}
+
+// say tells the guest what it may hold, in MiB.
+func (l *memoryLine) say(mib int) error {
+	_ = l.conn.SetWriteDeadline(time.Now().Add(memoryWait))
+	_, err := l.conn.Write(vm.MemoryLine(mib))
+	return err
+}
+
+func (l *memoryLine) close() {
+	if l != nil {
+		_ = l.conn.Close()
 	}
 }
 
@@ -149,7 +191,7 @@ func (s *server) tendMemory(m *machine) {
 // unless it is ending.
 func (s *server) memoryLost(m *machine, err error) {
 	select {
-	case <-m.vm.Done():
+	case <-m.gone:
 		return
 	case <-time.After(memoryWait):
 	}
@@ -165,13 +207,13 @@ func (s *server) memoryLost(m *machine, err error) {
 // programs are to see.
 func (s *server) awaitShown(m *machine) {
 	s.mu.Lock()
-	want := m.plug(min(shownMiB, m.ceiling))
+	want, g := m.plug(min(shownMiB, m.ceiling)), m.vm
 	s.mu.Unlock()
 	if want == 0 {
 		return
 	}
 	for deadline := time.Now().Add(shownWait); ; time.Sleep(askRest) {
-		got, err := m.vm.Plugged(context.Background())
+		got, err := g.Plugged(context.Background())
 		if err != nil || got >= want {
 			return
 		}

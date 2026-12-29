@@ -59,7 +59,7 @@ pub use feeds::Feeds;
 pub use files::{FileAt, Files, OFFER_CHANGED};
 pub use host::{Aloud, Spoken};
 pub use locus::{BackendsEndpoint, BackendsKey, BuildsEndpoint, LocusClient, LocusEndpoint};
-pub use ports::{OutwardHttp, PackMount, PackSource, Unattached};
+pub use ports::{OutwardHttp, Unattached};
 pub use programs::{
     Acted, Brain, BrainAccount, BrainAnswer, BrainAsks, BrainBegan, BrainBlock, BrainCall,
     BrainChoice, BrainCounts, BrainFailure, BrainField, BrainFormat, BrainLeft, BrainModel,
@@ -104,7 +104,6 @@ pub struct Opus {
     sanctum: Arc<Sanctum>,
     compendium: Arc<Compendium>,
     locus: Arc<LocusClient>,
-    packs: Arc<dyn PackSource>,
     /// Where a person's files are kept, at the cost of whoever has them.
     blobs: Blobs,
     engine: runs::Engine,
@@ -135,7 +134,6 @@ impl Opus {
         sanctum: Arc<Sanctum>,
         compendium: Arc<Compendium>,
         locus: Arc<LocusClient>,
-        packs: Arc<dyn PackSource>,
         egress: EgressPolicy,
         outward: Arc<dyn OutwardHttp>,
         quota: Arc<dyn Quota>,
@@ -149,7 +147,6 @@ impl Opus {
             sanctum,
             compendium,
             locus,
-            packs,
             blobs,
             engine: runs::Engine::Locus,
             egress: Arc::new(egress),

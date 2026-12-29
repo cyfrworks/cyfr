@@ -85,24 +85,15 @@ Opus owns eight operation families, one file each in `contracts/catalog/` ([cont
 
 ### 3.2 Ports
 
-Opus integrates with Aqua, Compendium, Sanctum, and Arca through four ports:
+Opus integrates with Compendium, Sanctum, and Arca through three ports:
 
 | Port | Direction | Purpose |
 |---|---|---|
-| `opus::PackSource` | Opus declares, Aqua implements | Returns the read-only packs a program session mounts, read through the transaction and `AthanorGrant` that Opus supplies; the adapter holds no store of its own |
 | `compendium::BuildRunner` | Opus implements | Executes a build order on Locus's builds role |
 | `sanctum::ToolProxy` | Opus implements | Resolves tools from an external tool server during admission |
 | `arca::ConsumerSpec` | Opus implements | Declares Opus's outbox consumers and their cursors |
 
-Each port is held as `Arc<dyn …>`, so async methods return boxed futures to stay object-safe. `PackSource` is synchronous so it executes directly inside Opus's read transaction:
-
-```rust
-pub trait PackSource: Send + Sync {
-    /// Synchronous, inside the read transaction Opus holds. `grant` is Arca's `AthanorGrant<'x>` for the
-    /// session's person, bound to that same transaction; a bare person id opens nothing.
-    fn packs<'x>(&self, tx: &arca::ReadTx<'x>, grant: &arca::AthanorGrant<'x>) -> Result<Vec<PackMount>, Refusal>;
-}
-```
+Each port is held as `Arc<dyn …>`, so async methods return boxed futures to stay object-safe.
 
 ### 3.3 Tables
 
@@ -265,7 +256,7 @@ The driver table lives in `apps/locus/keeper/internal/drivers/drivers.json`.
 - **Kept folders.** A kept folder belongs to the person inside Locus and is accessed by the control plane only for snapshot and restore; a program's own sign-in state lives there.
 - **Provider keys.** Program provider keys attach via Teller's `send` through the program driver so keys never enter the program sandbox *(Not built yet)*.
 - **Pictures.** A `BrainPost` is a list of blocks. A picture its turn looked at (§4.13) goes as `BrainBlock::File { media_type, bytes }`, after the text that names it and held to the same 128 KiB; the brain wire writes it as its `image` block.
-- **Packs.** A brain session mounts its person's packs read-only through `PackSource`, invoked with the read transaction and the `AthanorGrant` of the session's person.
+- **Scrolls.** A brain session mounts the scrolls its person uses read-only, each at `/run/cyfr/scrolls/<mount>/` (`cyfr` for `s:local.cyfr`). Opus asks `compendium::ports::Scrolls` ([compendium.md](compendium.md) §3.2) in its own read transaction, with the `AthanorGrant` of the session's person, and names the set by its files' digests and paths. Locus, which calls each one a pack, keeps every set under that name; one it does not have is handed over a part at a time, each scroll unpacked from its archive and held to the digests its row lists. A scroll removed on the way has the rows read again. A session at rest goes on only while its set is the one its person uses.
 - **Questions and tools.** A program's internal prompts stay inside its container and never become system cards; any CYFR tool it invokes returns through the Gate on the `turn` plane.
 
 ### 4.11 Locus wires
@@ -358,7 +349,7 @@ CI lane: `kernel-fortress.yml`. Only the real-stack suites launch containers.
 
 Published so downstream modules can build in parallel:
 
-- **Facade types** from §3.1, `Files::at` and `FileAt` among them, and `PackSource`, frozen.
+- **Facade types** from §3.1, `Files::at` and `FileAt` among them, frozen.
 - **`opus::testkit::FakeLocus`.** An in-process Locus double replaying the vector files: accepts signed `start` calls, executes scripted guest host calls, closes with any outcome in `host_api.json`, and scripts program sessions and brain turns. Aqua and Emissary test against it without containers.
 - **`opus::testkit::Scripted`.** A scripted `Runs` double.
 - **`BuildRunner`**, verified against `FakeLocus`'s builds role; Compendium tests against its `FakeBuilds`, allowing either crate to land first.

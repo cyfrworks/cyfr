@@ -21,7 +21,7 @@ async fn a_shelf_holds_every_version_of_the_seed_folder_as_its_own_manifest_has_
     let sanctum = Arc::new(AllowGate::default().sanctum(Parts::default()));
     let shelf = Shelf::default();
     let named: Vec<_> = shelf.entries().cloned().collect();
-    assert_eq!(named.len(), 10, "{named:?}");
+    assert_eq!(named.len(), 11, "{named:?}");
     let compendium = Arc::new(shelf.compendium(sanctum.clone()));
     let of = compendium.clone();
     let read = sanctum.store().read(move |tx| {

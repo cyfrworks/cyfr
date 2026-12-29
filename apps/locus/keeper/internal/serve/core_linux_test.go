@@ -20,6 +20,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/cyfr/locus/keeper/internal/frame"
+	"github.com/cyfr/locus/keeper/internal/proc"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/stage"
 )
@@ -121,6 +122,46 @@ func TestAToolTheKeeperStartsHoldsItsCoreLimit(t *testing.T) {
 	if got := strings.TrimSpace(string(out)); got != noCoreDump {
 		t.Fatalf("the tool's core limit is %q, not %q", got, noCoreDump)
 	}
+}
+
+// A signal to a tool is said to be sent where it still runs alone, not where it has
+// ended, though the keeper is yet to reap it.
+func TestASignalToAToolThatEndedIsNotSaidToBeSent(t *testing.T) {
+	s := &server{waiters: map[int]*child{}}
+	start := func(script string) proc.Process {
+		p, err := s.startTool("/bin/sh", []string{"sh", "-c", script}, []string{"PATH=/usr/bin:/bin"}, []uintptr{0, 1, 2}, "/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	reaped := func(p proc.Process) {
+		var ws unix.WaitStatus
+		_, err := unix.Wait4(p.Pid(), &ws, 0, nil)
+		if err != nil || !ws.Signaled() || ws.Signal() != unix.SIGTERM {
+			t.Fatalf("it ended %v, %v", ws, err)
+		}
+		s.mu.Lock()
+		close(s.waiters[p.Pid()].done)
+		s.mu.Unlock()
+		if p.Signal(unix.SIGTERM) {
+			t.Error("a signal to a reaped tool is said to be sent")
+		}
+	}
+	runs := start("exec sleep 60")
+	if !runs.Signal(unix.SIGTERM) {
+		t.Error("a signal to a running tool is not said to be sent")
+	}
+	reaped(runs)
+	over := start("kill -TERM $$")
+	var end unix.Siginfo
+	if err := unix.Waitid(unix.P_PID, over.Pid(), &end, unix.WEXITED|unix.WNOWAIT, nil); err != nil {
+		t.Fatal(err)
+	}
+	if over.Signal(unix.SIGTERM) {
+		t.Error("a signal to a tool that ended is said to be sent")
+	}
+	reaped(over)
 }
 
 // The keeper and the guard refuse to start where they cannot set their

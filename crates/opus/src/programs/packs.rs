@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The packs of a session's person, which its process sees and cannot
-//! change. The service keeps a copy of each set under its name, and is
-//! handed one only where it has none.
+//! The scrolls a session's person uses, which its process sees and cannot
+//! change. The service calls each a pack, keeps a copy of each set under its
+//! name, and is handed one only where it has none.
 
 use std::time::Duration;
 
-use arca::BlobRef;
+use compendium::ActiveScroll;
+use compendium::ports::Scrolls;
 use prima::digest::Digest;
 use prima::{Class, Reason, Refusal};
 use sanctum::Execution;
@@ -21,24 +22,24 @@ use crate::locus::backends::client::{Backends, Undone};
 use crate::locus::backends::{Code, MAX_PACK_PART_BYTES};
 
 /// How often a person's other start is looked at that hands over the same
-/// packs now, and for how long.
+/// scrolls now, and for how long.
 const BUSY_EVERY: Duration = Duration::from_millis(500);
 const BUSY_WITHIN: Duration = Duration::from_secs(60);
-/// How often packs that changed while they were read are read again.
+/// How often scrolls that changed while they were read are read again.
 const MOVES: usize = 3;
 
 const UNREADY: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("packs_not_ready"),
-    "Your packs could not be made ready for the program. Try again.",
+    "Your scrolls could not be made ready for the program. Try again.",
 );
 const NO_SET: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("packs_too_large"),
-    "Your packs are more than a program can be given. Switch some off.",
+    "Your scrolls are more than a program can be given. Switch some off.",
 );
 
-/// Why packs are not ready.
+/// Why they are not ready.
 enum Unready {
     /// What the service said, or did not.
     Undone(Undone),
@@ -53,8 +54,22 @@ impl From<Undone> for Unready {
     }
 }
 
+/// Every file of `scrolls`, each below its scroll's folder.
+fn listed(scrolls: &[ActiveScroll]) -> Vec<File> {
+    let below = |scroll: &ActiveScroll| {
+        let file = |it: &compendium::ScrollFile| File {
+            path: format!("{}/{}", scroll.mount, it.path),
+            size: it.size,
+            digest: it.digest,
+            executable: it.executable,
+        };
+        scroll.files.iter().map(file).collect::<Vec<_>>()
+    };
+    scrolls.iter().flat_map(below).collect()
+}
+
 impl Opus {
-    /// Has the service hold the packs of the session's person for the process
+    /// Has the service hold the scrolls of the session's person for the process
     /// that is about to be asked for, and answers their name. None for a
     /// program that loads none.
     pub(super) async fn holds_packs(
@@ -68,8 +83,8 @@ impl Opus {
         let until = Instant::now() + BUSY_WITHIN;
         let mut moves = 0;
         loop {
-            let set = self.packs_of(live).await?;
-            match self.hands_over(asked, &set).await {
+            let scrolls = self.scrolls_of(live).await?;
+            match self.hands_over(asked, &scrolls).await {
                 Ok(held) => return Ok(Ok(Some(held))),
                 Err(Unready::Refused(why)) => return Err(why),
                 Err(Unready::Moved) if moves < MOVES => moves += 1,
@@ -89,62 +104,43 @@ impl Opus {
         }
     }
 
-    /// Whether the session's process has its person's packs as they are now.
+    /// Whether the session's process has its person's scrolls as they are now.
     /// Where nobody can say, it does not.
     pub(super) async fn has_the_same_packs(&self, live: &Live) -> bool {
         if !live.loads_packs {
             return true;
         }
-        let Ok(set) = self.packs_of(live).await else {
+        let Ok(scrolls) = self.scrolls_of(live).await else {
             return false;
         };
-        let files: Vec<_> = set.into_iter().map(|(file, _)| file).collect();
-        *lock(&live.packs) == Some(packs::name(&files))
+        *lock(&live.packs) == Some(packs::name(&listed(&scrolls)))
     }
 
-    /// The packs of the session's person as their rows say now, read with
+    /// The scrolls the session's person uses as their rows say now, read with
     /// the right the session goes on by.
-    async fn packs_of(&self, live: &Live) -> Result<Vec<(File, BlobRef)>, Refusal> {
-        let (sanctum, packs) = (self.sanctum.clone(), self.packs.clone());
+    async fn scrolls_of(&self, live: &Live) -> Result<Vec<ActiveScroll>, Refusal> {
+        let sanctum = self.sanctum.clone();
         let (person, run, attempt) = (live.person, live.id, live.generation());
         let read = self.sanctum.store().read(move |tx| {
             let claim = Execution::Run { run, attempt };
             let grant = sanctum.enter_execution(tx, person, claim, None)?;
-            packs.packs(tx, &grant)
+            Scrolls.active(tx, &grant)
         });
-        let mut set: Vec<_> = read
-            .await?
-            .into_iter()
-            .map(|mount| {
-                let file = File {
-                    path: mount.path,
-                    size: mount.blob.size,
-                    digest: mount.blob.digest,
-                };
-                (file, mount.blob)
-            })
-            .collect();
-        set.sort_by(|(one, _), (other, _)| one.path.cmp(&other.path));
-        let files: Vec<_> = set.iter().map(|(file, _)| file.clone()).collect();
-        packs::is_set(&files).then_some(set).ok_or(NO_SET)
+        let scrolls = read.await?;
+        packs::is_set(&listed(&scrolls))
+            .then_some(scrolls)
+            .ok_or(NO_SET)
     }
 
-    async fn hands_over(&self, asked: &Asked, set: &[(File, BlobRef)]) -> Result<Digest, Unready> {
-        let files: Vec<_> = set.iter().map(|(file, _)| file.clone()).collect();
+    async fn hands_over(&self, asked: &Asked, scrolls: &[ActiveScroll]) -> Result<Digest, Unready> {
+        let files = listed(scrolls);
         let name = packs::name(&files);
         let backends = self.locus.backends().map_err(Unready::Refused)?;
         let (of, process) = (&asked.owner.of, asked.process.clone());
         if let PacksHeld::Held(held) = backends.packs_hold(of, process, name).await? {
             return Ok(held);
         }
-        // Whether a file is run is said before the first of them is handed
-        // over, so each is looked at once before.
-        let mut listed = Vec::with_capacity(set.len());
-        for (file, blob) in set {
-            let is_run = packs::is_run(&self.pack_file(blob).await?);
-            listed.push((file.clone(), is_run));
-        }
-        let begins = packs::begins(&listed);
+        let begins = packs::begins(&files);
         let begins = begins.map_err(|_| Unready::Refused(super::BROKEN))?;
         let mut parts = Parts {
             backends,
@@ -153,22 +149,28 @@ impl Opus {
             seq: 0,
             left: begins,
         };
-        for ((file, is_run), (_, blob)) in listed.iter().zip(set) {
-            parts
-                .left
-                .extend(packs::head(&file.path, file.size, *is_run));
-            parts.left.extend(self.pack_file(blob).await?);
-            parts.left.extend(packs::padding(file.size));
-            parts.passes().await?;
+        let mut files = files.iter();
+        for scroll in scrolls {
+            // Its files are in the order its row lists them in.
+            let held = scroll.unpack(&self.archive(scroll).await?);
+            let held = held.map_err(Unready::Refused)?;
+            for (bytes, file) in held.values().zip(files.by_ref()) {
+                parts
+                    .left
+                    .extend(packs::head(&file.path, file.size, file.executable));
+                parts.left.extend(bytes);
+                parts.left.extend(packs::padding(file.size));
+                parts.passes().await?;
+            }
         }
         parts.left.extend(END);
         parts.ends().await
     }
 
-    /// One file of a pack. One that is stored no more is a pack's that was
-    /// changed.
-    async fn pack_file(&self, blob: &BlobRef) -> Result<Vec<u8>, Unready> {
-        self.blobs.read(blob).await.map_err(|why| match why.class {
+    /// The files of `scroll` as one. One that is stored no more was removed.
+    async fn archive(&self, scroll: &ActiveScroll) -> Result<Vec<u8>, Unready> {
+        let archive = self.compendium.entries().artifact(&scroll.archive).await;
+        archive.map_err(|why| match why.class {
             Class::NotFound => Unready::Moved,
             _ => Unready::Refused(why),
         })
@@ -226,7 +228,7 @@ mod tests {
     /// A start that gave up handing them over lets them go within its bound
     /// at the keeper, and another looks again after that.
     #[test]
-    fn another_start_s_packs_are_waited_for_as_the_keeper_lets_go_of_them() {
+    fn another_start_s_scrolls_are_waited_for_as_the_keeper_lets_go_of_them() {
         let waits = vectors("keeper_protocol").section("pack_waits");
         let ms = |name: &str| integer(&waits[name]);
         assert_eq!(ms("busy_every_ms"), BUSY_EVERY.as_millis() as u64);

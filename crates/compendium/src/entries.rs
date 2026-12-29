@@ -624,6 +624,16 @@ impl Whole {
     }
 }
 
+/// Removes all there is of `entry`, for a test that asks nobody.
+#[cfg(feature = "testkit")]
+pub(crate) fn removes(
+    tx: &WriteTx<'_>,
+    rows: &impl ScopedTx,
+    entry: &EntryRef,
+) -> Result<(), Refusal> {
+    Whole::of(rows, entry)?.remove(tx, rows, entry)
+}
+
 /// A fork before it is stored.
 struct Fork {
     version: Version,
