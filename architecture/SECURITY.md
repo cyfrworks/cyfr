@@ -342,7 +342,8 @@ Egress rules:
 - `locus-guard` holds a program session or build with named hosts to them without terminating TLS: it reads the one server name of the ClientHello, dials the address the program dialled only where the session's hosts hold that name at that address, sends the client's own bytes, and passes the rest both ways. It holds no key and no certificate, and the program verifies the server itself.
   - Any other name at an allowed host's address, a missing name, more than one, an address in a name's place, an encrypted ClientHello (ECH), a second ClientHello for another name, and anything that is not TLS are refused before a byte reaches the server. Every other port, UDP (QUIC among it), and every address of no named host are refused at once.
   - A session that ends takes its hosts with it: a connection to a host that no live session of the person's VM names is reset at once, as is one the guard passed unread while a session without named hosts was live.
-  - The guard reads the name the connection asks for and not the requests inside it. A server that answers one of its names over a connection made for another (domain fronting) is held by that server alone.
+  - The guard reads the name a connection asks for, never the requests inside it. A server that answers for another of its names inside a connection made for an allowed one (domain fronting) is not caught by the guard: only that server can refuse it.
+  - A route passes at most 96 connections at once and the guard 240 together, each with buffers of a set size, so no program that stops reading ends the guard. One past either bound is reset.
   - A private host the operator allowlists is reached directly, by address and at any port, whatever hosts a session names.
 - URL userinfo and guest-supplied framing, routing, or method-override headers are rejected.
 

@@ -720,9 +720,10 @@ func (s *server) admit(id uint64, req Message, files []*os.File) (*route, error)
 }
 
 // withdraw takes a route down, the pair first so nothing passes, then its
-// listener with every connection it passed, its names and its rules, and frees its slot only once all of it is gone. A
-// route not wholly withdrawn keeps its slot, and so its address, and is
-// tried again (retryLoop) until it is gone or withdrawBound has passed.
+// listener with every connection it passed, its names and its rules, and
+// frees its slot only once all of it is gone. A route not wholly withdrawn
+// keeps its slot, and so its address, and is tried again (retryLoop) until it
+// is gone or withdrawBound has passed.
 func (s *server) withdraw(r *route) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

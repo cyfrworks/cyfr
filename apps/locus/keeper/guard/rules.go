@@ -84,10 +84,10 @@ package guard
 // IPv6 address and sends none, and what IPv6 arrives from a route, which
 // only a machine's guest can write, is dropped before routing, unanswered.
 // Any packet a space sends to this namespace itself is refused, but for a
-// connection sent to its route's listener. A refusal
-// answers the sender at once with an administratively-prohibited ICMP,
-// which it sees as EHOSTUNREACH, never a timeout: the namespace's ICMP
-// rate limit is off, so every refusal is answered. A machine's route drops
+// connection sent to its route's listener. A refusal answers the sender at
+// once with an administratively-prohibited ICMP, which it sees as
+// EHOSTUNREACH, never a timeout: the namespace's ICMP rate limit is off, so
+// every refusal is answered. A machine's route drops
 // a packet of any source but its guest's own address the same way
 // (routeRules), so no refusal or error of the kernel's is ever sent to an
 // address the guest named.
@@ -116,8 +116,8 @@ package guard
 // is refused, the ICMP that answers a space's refused packet, the reset of a
 // connection its route no longer passes and the answers of its route's
 // listener, both on a connection carrying that route's mark, and a connection
-// forwarded to a role apart. The guard's connections to the
-// hosts of a route are its own processes', and held to the same.
+// forwarded to a role apart. The guard's connections to the hosts of a route
+// are its own processes', and held to the same.
 //
 // The rules reach the kernel through iptables, as one command for each
 // static rule and one iptables-restore --noflush for each route's change;
