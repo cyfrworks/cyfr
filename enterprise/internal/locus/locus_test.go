@@ -617,3 +617,56 @@ func TestTheProfilesAreTheReleases(t *testing.T) {
 		t.Errorf("%q, %v", c.AppArmor, err)
 	}
 }
+
+// What a keeper makes before there is any program is nothing of a program's, and
+// whatever else is there is. Nothing is ended to find that out.
+func TestAHomeWhoseProgramsKeepSomethingIsKnown(t *testing.T) {
+	l, engine, home, _ := loci(t)
+	engine.Volumes = t.TempDir()
+	keeps := func(what string, want, fails bool) {
+		t.Helper()
+		if is, err := l.Keeps(t.Context(), home); is != want || (err != nil) != fails {
+			t.Errorf("%s: %v, %v", what, is, err)
+		}
+	}
+	keeps("before there is a volume", false, false)
+	if err := l.Make(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	engine.Did()
+	// A volume that is not where the engine says is nobody's word that it is empty.
+	keeps("one that is not to be looked at", false, true)
+	folder := filepath.Join(engine.Volumes, "cyfr-"+id+"-homes")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keeps("one with nothing in it", false, false)
+	if err := os.Mkdir(filepath.Join(folder, ".disks"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keeps("one with no record", false, false)
+	for _, path := range []string{".disks/person.json", "person.img"} {
+		path = filepath.Join(folder, path)
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		keeps("one with "+path, true, false)
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(filepath.Join(folder, ".disks")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(folder, "person"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keeps("one with a person's folder and no record", true, false)
+	engine.Fail("GET /volumes/", 1)
+	keeps("an engine that does not say", false, true)
+	home.Island.Valid = false
+	keeps("a home that never had a Locus", false, false)
+	if did := engine.Did(); len(did) != 0 {
+		t.Errorf("it did %q", did)
+	}
+}

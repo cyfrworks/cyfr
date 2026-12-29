@@ -16,7 +16,7 @@ import (
 var unfinished = []TransferState{TransferPreparing, TransferDraining, TransferShipped, TransferHandedOff, TransferClaimed, TransferRouted}
 
 func transfer(id, home string) Transfer {
-	return Transfer{ID: id, Home: home, Host: home + ".example", From: "node-1", To: "node-2", State: TransferPreparing, Started: 1789305249602}
+	return Transfer{ID: id, Home: home, Host: home + ".example", From: "node-1", To: "node-2", State: TransferPreparing, Without: home == "one", Started: 1789305249602}
 }
 
 func transfers(t *testing.T, s *Store) []Transfer {
@@ -45,7 +45,7 @@ func TestATransferIsWhereItWasAfterTheFileIsOpenedAgain(t *testing.T) {
 		}
 		// What a transfer is of does not change on the way.
 		moved := one
-		moved.Home, moved.Host, moved.From, moved.To, moved.Started = "x", "x", "x", "x", 1
+		moved.Home, moved.Host, moved.From, moved.To, moved.Started, moved.Without = "x", "x", "x", "x", 1, !one.Without
 		must(t, s.MoveTransfer(moved))
 		must(t, s.Close())
 		s = open(t, path)
@@ -103,17 +103,17 @@ func TestOfManyTransfersOfAHomeAtOnceOneBegins(t *testing.T) {
 	}
 }
 
-// One that is over is not begun again by anybody, and its row goes only then.
+// One that is over is not begun again by anybody.
 func TestATransferThatIsOverStaysSo(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
-	for _, over := range []TransferState{TransferDone, TransferAbandoned} {
-		one := transfer("t1", "one")
+	for i, over := range []TransferState{TransferDone, TransferAbandoned} {
+		one := transfer(fmt.Sprint("t", i), "one")
 		must(t, s.AddTransfer(one))
 		for _, state := range unfinished {
 			one.State = state
 			must(t, s.MoveTransfer(one))
-			if state.Finished() || s.RemoveTransfer(one.ID) == nil {
-				t.Errorf("the row of one that is %s went", state)
+			if state.Finished() {
+				t.Errorf("one that is %s is over", state)
 			}
 		}
 		one.State = over
@@ -125,30 +125,146 @@ func TestATransferThatIsOverStaysSo(t *testing.T) {
 				t.Errorf("one that is %s was moved to %s", over, state)
 			}
 		}
-		if got := transfers(t, s); !over.Finished() || !reflect.DeepEqual(got, []Transfer{one}) {
+		if got := transfers(t, s); !over.Finished() || len(got) != i+1 || got[i] != one {
 			t.Errorf("it holds %+v", got)
 		}
-		must(t, s.RemoveTransfer(one.ID))
-		if got := transfers(t, s); len(got) != 0 {
-			t.Errorf("it holds %+v", got)
+		if err := s.AddTransfer(transfer(one.ID, "one")); err == nil || errors.Is(err, ErrTransferring) {
+			t.Errorf("one that is %s began anew: %v", over, err)
 		}
 	}
 	for what, change := range map[string]func(*Transfer){
 		"no id": func(t *Transfer) { t.ID = "" }, "no home": func(t *Transfer) { t.Home = "" }, "no name": func(t *Transfer) { t.Host = "" },
 		"from nowhere": func(t *Transfer) { t.From = "" }, "to nowhere": func(t *Transfer) { t.To = "" }, "to where it is": func(t *Transfer) { t.To = t.From },
 	} {
-		none := transfer("t1", "one")
+		none := transfer("t9", "one")
 		change(&none)
 		if err := s.AddTransfer(none); err == nil || errors.Is(err, ErrTransferring) {
 			t.Errorf("%s: %v", what, err)
 		}
 	}
-	strange := transfer("t1", "one")
+	strange := transfer("t9", "one")
 	strange.State = "lost"
 	if s.AddTransfer(strange) == nil {
 		t.Error("one began in a state there is not")
 	}
-	if s.MoveTransfer(strange) == nil || s.RemoveTransfer("t1") == nil {
+	if s.MoveTransfer(strange) == nil {
 		t.Error("one that is not there was changed")
+	}
+}
+
+// A home and its transfer are written down in one step, or neither is.
+func TestAHomeAndItsTransferMoveTogether(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hostd.db")
+	s := open(t, path)
+	is := func(state State, as TransferState) {
+		t.Helper()
+		homes, moves := rows(t, s), transfers(t, s)
+		if len(homes) != 1 || homes[0].State != state || len(moves) != 1 || moves[0].State != as {
+			t.Fatalf("it holds %+v and %+v", homes, moves)
+		}
+	}
+	coming, by := home(1), transfer("t1", home(1).ID)
+	coming.State, coming.Replicated = Moving, true
+	must(t, s.Add(home(2)))
+	other := transfer("t0", home(1).ID)
+	must(t, s.AddTransfer(other))
+	if err := s.Expect(coming, by); !errors.Is(err, ErrTransferring) || len(rows(t, s)) != 1 {
+		t.Fatalf("one of a home that is in another: %v, and it holds %+v", err, rows(t, s))
+	}
+	other.State = TransferAbandoned
+	must(t, s.MoveTransfer(other))
+	taken := coming
+	taken.Host = home(2).Host
+	if err := s.Expect(taken, by); !errors.Is(err, ErrTaken) || len(transfers(t, s)) != 1 {
+		t.Fatalf("one of a name that is another's: %v", err)
+	}
+	must(t, s.Expect(coming, by))
+	if got := rows(t, s); len(got) != 2 || !reflect.DeepEqual(got[1], coming) {
+		t.Errorf("it holds %+v", got)
+	}
+
+	s = open(t, filepath.Join(t.TempDir(), "hostd.db"))
+	one := home(1)
+	one.Replicated = true
+	must(t, s.Add(one))
+	must(t, s.Send(by))
+	is(Closed, TransferPreparing)
+	by.State = TransferDraining
+	// Of a home that is not as it is to be, neither moves.
+	must(t, s.Move(one.ID, Open))
+	if s.Shift(by, Closed, Moving) == nil {
+		t.Error("a home that is open is moving")
+	}
+	is(Open, TransferPreparing)
+	must(t, s.Move(one.ID, Closed))
+	must(t, s.Shift(by, Closed, Moving))
+	is(Moving, TransferDraining)
+	by.State = TransferAbandoned
+	must(t, s.Shift(by, Moving, Closed))
+	is(Closed, TransferAbandoned)
+	// Nor of a transfer that is over.
+	by.State = TransferDraining
+	if s.Shift(by, Closed, Moving) == nil {
+		t.Error("a transfer that is over goes on")
+	}
+	is(Closed, TransferAbandoned)
+}
+
+// Only a home that may go is sent, whoever asked before.
+func TestAHomeThatIsHeldIsNotSent(t *testing.T) {
+	for what, change := range map[string]func(*Home){
+		"not kept in object storage": func(h *Home) { h.Replicated = false }, "reported": func(h *Home) { h.Reported = true },
+		"barred": func(h *Home) { h.State = Barred }, "moving": func(h *Home) { h.State = Moving }, "standing by": func(h *Home) { h.State = Standby },
+		"removed": func(h *Home) { h.State = Removed }, "nowhere": func(h *Home) { h.ID = home(2).ID },
+	} {
+		s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
+		one := home(1)
+		one.Replicated = true
+		change(&one)
+		must(t, s.Add(one))
+		if s.Send(transfer("t1", home(1).ID)) == nil || len(transfers(t, s)) != 0 {
+			t.Errorf("one that is %s is sent", what)
+		}
+	}
+	for _, state := range []State{Closed, Waking, Open, Draining} {
+		s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
+		one := home(1)
+		one.Replicated, one.State = true, state
+		must(t, s.Add(one))
+		must(t, s.Send(transfer("t1", one.ID)))
+	}
+}
+
+// Neither a home nor a node goes that a transfer is of, before it is over.
+func TestWhatATransferIsOfStaysUntilItIsOver(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
+	trusts(t, s, "one", "two")
+	must(t, s.Add(home(1)))
+	by := transfer("t1", home(1).ID)
+	by.From, by.To = node("one").ID, node("two").ID
+	must(t, s.AddTransfer(by))
+	for _, state := range unfinished {
+		by.State = state
+		must(t, s.MoveTransfer(by))
+		if err := s.Delete(home(1).ID); !errors.Is(err, ErrTransferring) {
+			t.Errorf("%s: the home is removed: %v", state, err)
+		}
+		for _, name := range []string{"one", "two"} {
+			if err := s.Untrust(node(name).ID); !errors.Is(err, ErrMoves) {
+				t.Errorf("%s: the node %s is trusted no more: %v", state, name, err)
+			}
+		}
+	}
+	by.State = TransferDone
+	must(t, s.MoveTransfer(by))
+	must(t, s.Untrust(node("one").ID))
+	must(t, s.Move(home(1).ID, Open))
+	if s.Delete(home(1).ID) == nil {
+		t.Error("a home that is open is removed")
+	}
+	must(t, s.Move(home(1).ID, Closed))
+	must(t, s.Delete(home(1).ID))
+	if got := rows(t, s); got[0].State != Removed {
+		t.Errorf("it holds %+v", got)
 	}
 }

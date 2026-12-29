@@ -44,6 +44,8 @@ type Bucket struct {
 	had     map[string]bool
 	breaks  func(*http.Request) int
 	ignores string
+	loses   func(key string, text []byte) bool
+	sees    func(key string, text []byte)
 }
 
 // page is how many keys are listed at once.
@@ -71,6 +73,21 @@ func (b *Bucket) Breaks(breaks func(*http.Request) int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.breaks = breaks
+}
+
+// Loses has each write of which loses says so be done, and be answered as one
+// that nobody knows of. With nil none is.
+func (b *Bucket) Loses(loses func(key string, text []byte) bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.loses = loses
+}
+
+// Sees has sees be told of each write that is done, in their order.
+func (b *Bucket) Sees(sees func(key string, text []byte)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sees = sees
 }
 
 // AnyVersion is a storage that takes a write in the place of a version there
@@ -113,6 +130,11 @@ func (b *Bucket) Get(key string) []byte {
 func (b *Bucket) Put(key string, text []byte) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.puts(key, text)
+}
+
+// puts is Put, with mu.
+func (b *Bucket) puts(key string, text []byte) string {
 	// As S3 has one of the same bytes be the same.
 	of := sha256.Sum256(text)
 	etag := `"` + hex.EncodeToString(of[:16]) + `"`
@@ -194,12 +216,22 @@ func (b *Bucket) put(w http.ResponseWriter, r *http.Request, key string, body []
 			status = http.StatusPreconditionFailed
 		}
 	}
-	b.mu.Unlock()
 	if status != 0 {
+		b.mu.Unlock()
 		w.WriteHeader(status)
 		return
 	}
-	w.Header().Set("ETag", b.Put(key, body))
+	etag := b.puts(key, body)
+	if b.sees != nil {
+		b.sees(key, body)
+	}
+	lost := b.loses != nil && b.loses(key, body)
+	b.mu.Unlock()
+	if lost {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("ETag", etag)
 }
 
 func (b *Bucket) list(w http.ResponseWriter, query url.Values) {

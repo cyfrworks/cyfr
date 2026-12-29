@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
+	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
+	"github.com/cyfrworks/cyfr/enterprise/internal/transfer"
 )
 
 // Node is the homes that commands are done with. A home is found by what
@@ -33,7 +35,22 @@ type Node interface {
 	Bar(ctx context.Context, ids ...string) (held []string, err error)
 	Unbar(ctx context.Context, ids ...string) (declared []homes.Declared, skipped []string, err error)
 	Parts(ctx context.Context) ([]homes.Part, error)
+
+	// Identity is what the other nodes of the hosting group know this one by, and
+	// Nodes are those that this one trusts.
+	Identity() (Identity, error)
+	Nodes() ([]store.Node, error)
+	Trust(id, key string) error
+	Untrust(id string) error
+	// Transfer has a home go to another node, and is the transfer's id. Transfers
+	// are all there are and were, and Abandon has nothing come of one.
+	Transfer(ctx context.Context, id, to string, without bool) (string, error)
+	Transfers() ([]transfer.Listed, error)
+	Abandon(ctx context.Context, id string) error
 }
+
+// Identity is a node's id, and the public key that it is of.
+type Identity struct{ ID, Key string }
 
 // Status is what a node says of itself, and nothing of what is in a home.
 type Status struct {
@@ -93,18 +110,33 @@ const (
 	linkLine = "CYFR_SETUP_LINK="
 )
 
+// And those by which it finds a transfer, and a node.
+const (
+	transferLine = "CYFR_TRANSFER_ID="
+	nodeLine     = "CYFR_NODE_ID="
+	keyLine      = "CYFR_NODE_KEY="
+)
+
 // What an operator is told beside what a command prints, of what it does
 // that cannot be undone.
 const (
 	barsFor     = "a barred home leaves by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again"
+	goes        = "the home %s (%s) goes to the node %s, and is deleted here once it is open there: `cyfr-hostd transfer list` says how far it is. Its name has to lead to that node then"
 	administers = "whoever opens this link administers the home %s (%s): give it to them alone. The link before it is void"
 )
 
 // Record writes down a command that was done or refused: its name, the ids
-// of the homes it was of, and how it ended. What it was answered is never
-// written down.
+// of the homes it was of, and of the node and the transfer if it was of one, and
+// how it ended. What it was answered is never written down.
 func Record(log *slog.Logger, c Command, of []string, exit int) {
-	log.Info("command", "do", c.Do, "homes", of, "exit", exit)
+	said := []any{"do", c.Do, "homes", of, "exit", exit}
+	if identity.IsID(c.Node) {
+		said = append(said, "node", c.Node)
+	}
+	if transfer.IsID(c.Transfer) {
+		said = append(said, "transfer", c.Transfer)
+	}
+	log.Info("command", said...)
 }
 
 // Run does the command, and is its answer and the ids of the homes it was
@@ -205,6 +237,45 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 			return Refusal(err), nil
 		}
 		return parts(all, database, c.JSON), nil
+	case "home transfer":
+		id, err := node.Transfer(ctx, of[0], c.Node, c.Without)
+		if err != nil {
+			return Refusal(err), of
+		}
+		return Answer{Out: transferLine + id + "\n", Err: fmt.Sprintf("cyfr-hostd: "+goes+"\n", found[0].ID, found[0].Host, c.Node)}, of
+	case "transfer list":
+		all, err := node.Transfers()
+		if err != nil {
+			return Refusal(err), nil
+		}
+		return transfers(all, c.JSON), nil
+	case "transfer abandon":
+		all, err := node.Transfers()
+		if err != nil {
+			return Refusal(err), nil
+		}
+		for _, one := range all {
+			if one.ID == c.Transfer {
+				return said(fmt.Sprintf("abandoned %s: %s %s stays here\n", one.ID, one.Home, one.Host), node.Abandon(ctx, one.ID)), []string{one.Home}
+			}
+		}
+		return Refusal(transfer.ErrNone), nil
+	case "node identity":
+		is, err := node.Identity()
+		if err != nil {
+			return Refusal(err), nil
+		}
+		return Answer{Out: nodeLine + is.ID + "\n" + keyLine + is.Key + "\n"}, nil
+	case "node trust":
+		return said("trusted "+c.Node+"\n", node.Trust(c.Node, c.Key)), nil
+	case "node untrust":
+		return said("not trusted any more: "+c.Node+"\n", node.Untrust(c.Node)), nil
+	case "node list":
+		all, err := node.Nodes()
+		if err != nil {
+			return Refusal(err), nil
+		}
+		return nodes(all, c.JSON), nil
 	}
 	panic("there is a command that nothing does: " + c.Do)
 }
@@ -254,7 +325,7 @@ func list(all []homes.Listed, asJSON bool) Answer {
 			state += ", reported"
 		}
 		if row.NextWake != nil {
-			due = time.UnixMilli(*row.NextWake).UTC().Format(time.RFC3339)
+			due = at(*row.NextWake)
 		}
 		cells = append(cells, []string{row.ID, row.Host, state, size(row.Bytes), due})
 	}
@@ -361,6 +432,58 @@ func parts(all []homes.Part, database string, asJSON bool) Answer {
 	}
 	return printed(whole, cells, asJSON)
 }
+
+// moved is a transfer in a list, as a program reads it.
+type moved struct {
+	ID      string `json:"id"`
+	Home    string `json:"home"`
+	Host    string `json:"host"`
+	From    string `json:"from"`
+	To      string `json:"to"`
+	State   string `json:"state"`
+	Started int64  `json:"started_at"`
+	Why     string `json:"why,omitempty"`
+}
+
+func transfers(all []transfer.Listed, asJSON bool) Answer {
+	rows := make([]moved, 0, len(all))
+	cells := [][]string{{"TRANSFER", "HOME", "HOST", "FROM", "TO", "STATE", "STARTED", "WHY"}}
+	for _, one := range all {
+		rows = append(rows, moved{one.ID, one.Home, one.Host, one.From, one.To, string(one.State), one.Started, one.Why})
+		why := one.Why
+		if why == "" {
+			why = "-"
+		}
+		cells = append(cells, []string{one.ID, one.Home, one.Host, one.From, one.To, string(one.State), at(one.Started), why})
+	}
+	return printed(rows, cells, asJSON)
+}
+
+// trusted is a node in a list, as a program reads it.
+type trusted struct {
+	ID       string `json:"id"`
+	Key      string `json:"public_key"`
+	State    string `json:"state"`
+	Reported *int64 `json:"reported_at"`
+}
+
+func nodes(all []store.Node, asJSON bool) Answer {
+	rows := make([]trusted, 0, len(all))
+	cells := [][]string{{"NODE", "KEY", "STATE", "REPORTED"}}
+	for _, one := range all {
+		row := trusted{one.ID, identity.WritePublic(one.Public), string(one.State), nil}
+		reported := "-"
+		if one.At > 0 {
+			row.Reported, reported = &one.At, at(one.At)
+		}
+		rows = append(rows, row)
+		cells = append(cells, []string{row.ID, row.Key, row.State, reported})
+	}
+	return printed(rows, cells, asJSON)
+}
+
+// at is a moment, for a person.
+func at(ms int64) string { return time.UnixMilli(ms).UTC().Format(time.RFC3339) }
 
 // printed is one of the two: value for a program, or cells for a person.
 func printed(value any, cells [][]string, asJSON bool) Answer {

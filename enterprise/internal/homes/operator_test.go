@@ -209,7 +209,7 @@ func TestAHomeIsClosedToBeRemovedAndItsRowGoesLast(t *testing.T) {
 		b.enter().Leave()
 		b.rows.breaks()
 	}, lives)
-	for state, says := range map[store.State]string{store.Barred: "the home is barred: `cyfr-hostd node unbar` ends that", store.Moving: "the home is moving"} {
+	for state, says := range map[store.State]string{store.Barred: "the home is barred: `cyfr-hostd node unbar` ends that", store.Moving: errMoving.Error()} {
 		synctest.Test(t, func(t *testing.T) {
 			b := with(t, []store.Home{{ID: "one", Host: host, State: state}}, lives)
 			if err := b.node.Remove(t.Context(), "one"); err == nil || err.Error() != says {

@@ -108,6 +108,7 @@ func (r *rows) write(what string) error {
 
 func (r *rows) Release(string) error { return r.write("row released") }
 func (r *rows) Remove(string) error  { return r.write("row gone") }
+func (r *rows) Delete(string) error  { return r.write("row removed") }
 func (r *rows) Replicate(_ string, is bool) error {
 	return r.write(fmt.Sprintf("row replicated %v", is))
 }
@@ -115,8 +116,8 @@ func (r *rows) Add(home store.Home) error           { return r.write("add " + ho
 func (r *rows) Move(_ string, to store.State) error { return r.write("row " + string(to)) }
 func (r *rows) Declared(string) error               { return r.write("row declared") }
 func (r *rows) Opened(_, activation string) error   { return r.write("row open " + activation) }
-func (r *rows) Closed(_ string, said store.Said) error {
-	what := fmt.Sprintf("row closed %d", said.Generation)
+func (r *rows) Closed(_ string, to store.State, said store.Said) error {
+	what := fmt.Sprintf("row %s %d", to, said.Generation)
 	if said.NextWake != nil && said.NextWake.Valid {
 		what += fmt.Sprintf(", due %d", said.NextWake.V)
 	} else if said.NextWake != nil {
@@ -149,11 +150,47 @@ type machine struct {
 	clears  func(context.Context, store.Home) error
 	asks    func(context.Context, store.Home) (string, error)
 	unmakes func(context.Context) error
+	// unmakesOf is told of each home that is taken away.
+	unmakesOf func(store.Home)
 	// stored is what object storage has of the home each time that is asked, or
 	// nil where there is none.
 	stored func() (Stored, error)
-	// lacks is a home that has no file here.
+	// lacks is a home that has no file here, and keeps one whose programs keep
+	// something. free is how much room there is.
 	lacks bool
+	keeps func() (bool, error)
+	free  int64
+	// custody is what the teller does as a home moves, or nil where it does it all.
+	custody func(ctx context.Context, what string) error
+}
+
+func (m *machine) Free(string) (int64, error) { return m.free, nil }
+
+func (m *machine) Programs(context.Context, store.Home) (bool, error) {
+	if m.keeps == nil {
+		return false, nil
+	}
+	return m.keeps()
+}
+
+func (m *machine) moves(ctx context.Context, what string) error {
+	m.did("%s", what)
+	if m.custody == nil {
+		return nil
+	}
+	return m.custody(ctx, what)
+}
+
+func (m *machine) ImportKey(ctx context.Context, _ store.Home, transfer string) (Recipient, error) {
+	return Recipient{"kid", "key"}, m.moves(ctx, "import-key "+transfer)
+}
+
+func (m *machine) Export(ctx context.Context, _ store.Home, transfer string, to Recipient) (Sealed, error) {
+	return Sealed{7, []byte("sealed to " + to.KID)}, m.moves(ctx, "export "+transfer)
+}
+
+func (m *machine) Import(ctx context.Context, _ store.Home, transfer string, bundle []byte) (int64, error) {
+	return 7, m.moves(ctx, "import "+transfer+" "+string(bundle))
 }
 
 func (m *machine) Lacks(store.Home) bool { return m.lacks }
@@ -171,8 +208,11 @@ func (m *machine) Make(_ context.Context, home store.Home) error {
 	return m.fails
 }
 
-func (m *machine) Unmake(ctx context.Context, _ store.Home) error {
+func (m *machine) Unmake(ctx context.Context, home store.Home) error {
 	m.did("unmake")
+	if m.unmakesOf != nil {
+		m.unmakesOf(home)
+	}
 	if m.unmakes == nil {
 		return nil
 	}

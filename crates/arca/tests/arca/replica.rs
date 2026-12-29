@@ -1202,6 +1202,43 @@ async fn a_restore_that_is_declared_is_not_claimed_by_whoever_has_the_home_aside
     assert_eq!(there(&next.store).await, [1]);
 }
 
+/// Nor is it by whoever serves the home, where another node hands that to this
+/// one: what was restored here stays, and the claim with it, until somebody
+/// says which of the two the home is. Without the restore it is had.
+#[tokio::test]
+async fn a_home_that_is_handed_over_is_not_put_over_a_restore_that_is_declared() {
+    let (storage, clock, folder) = (storage(), testkit::clock(), Folder::new());
+    let replica = storage.replica("node-a");
+    let opening = kept(&folder, &clock, &replica).await;
+    adds(&opening.store, 1).await.unwrap();
+    eventually("a copy", || has_base(&storage));
+    opening.lease.release().await.unwrap();
+    let before = std::fs::read(folder.join("home.db")).unwrap();
+    testkit::declare_restore_in(&folder, DOMAINS, &clock).unwrap();
+    let mut offered = record(&storage).as_object().unwrap().clone();
+    offered.insert("offered_to".to_owned(), "node-a".into());
+    offered.insert("owner".to_owned(), "node-b".into());
+    storage.put("claim", json::write(&Json::Object(offered)).as_bytes());
+    let restored = std::fs::read(folder.join("home.db")).unwrap();
+    let (version, keys) = (storage.version("claim"), storage.keys());
+    for _ in 0..2 {
+        let refused = opened(&folder, &clock, &replica);
+        assert_eq!(refused.err(), Some(OpenError::RestoreDeclared));
+        assert_eq!(std::fs::read(folder.join("home.db")).unwrap(), restored);
+        assert_eq!(
+            (storage.version("claim"), storage.keys()),
+            (version.clone(), keys.clone())
+        );
+    }
+    // The control: the same file, of which no restore is declared.
+    for name in ["home.db-wal", "home.db-shm"] {
+        let _ = std::fs::remove_file(folder.join(name));
+    }
+    std::fs::write(folder.join("home.db"), before).unwrap();
+    let next = opened(&folder, &clock, &replica).unwrap();
+    assert_eq!(there(&next.store).await, [1]);
+}
+
 /// A blob that somebody holds is not on the disk, or is not what it was. A copy
 /// without it would be none, so there is none before it is.
 #[tokio::test]

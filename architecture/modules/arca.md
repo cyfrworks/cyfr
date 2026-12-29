@@ -484,7 +484,7 @@ It is the only fence. S3 conditions apply to one key, so no claim can keep a sta
 | Right | Node | What it needs |
 |---|---|---|
 | Owns | `owner` | `offered_to` is unset, and the home is not `retired` |
-| Offered | `offered_to` | Nothing more: the owner handed it over, and cannot open it again *(nothing writes `offered_to` yet: Not built yet)* |
+| Offered | `offered_to` | Nothing more: the owner handed it over, and cannot open it again. `cyfr-hostd` writes it for a home that has closed ([enterprise.md](enterprise.md) §4.8) |
 | Takes over | `standby` | It was told that this very version of the claim has stood unchanged for longer than an owner goes on without writing it. A copy that is being made does not matter: the one before stays whole until the record names the next *(nothing tells a node so yet: Not built yet)* |
 
 Any other node opens nothing, writes nothing, and exits `76`. An opening takes `max(file, floor, claim) + 1` as its generation; the rollback witness (§4.9) will be one more such bound.
@@ -493,7 +493,7 @@ Any other node opens nothing, writes nothing, and exits `76`. An opening takes `
 
 1. Read the claim. If it cannot be read in 10 s, exit `75`; it is never taken for won.
 2. Where this node has no `home.db`, or has the home by *offered* or *takes over*, fetch the copy and the log up to `at`, hold every piece to its digest and the log to its chain, fetch every live blob, and rename the file into place. A fetch that was cut short goes on where it was. A claim below Teller's floor is refused first, so nothing here is written over with less than was served.
-3. Refuse, with nothing written, a claim or a file below Teller's floor, a file behind `at`, and whoever has the home aside while a restore of it is declared, which is looked for on this disk before the claim is even read. A declared restore lifts the first two for the opening that serves it. A file that is exactly at `at` may be below the floor: the opening that was served last may have had nothing acknowledged, and any node would have the same from the storage.
+3. Refuse, with nothing written, a claim or a file below Teller's floor, a file behind `at`, and whoever has the home aside while a restore of it is declared, which is looked for on this disk before the claim is even read. A node that has the home by *offered* or *takes over* is refused in the same way (`RestoreDeclared`) before anything is fetched: what was restored here is not written over by what another node hands on. A declared restore lifts the first two for the opening that serves it. A file that is exactly at `at` may be below the floor: the opening that was served last may have had nothing acknowledged, and any node would have the same from the storage.
 4. Write the claim with the new generation, then take the lease at exactly that generation, whatever lease a dead holder left in the file. If the claim changed since it was read, start again from step 1: the change may be this node's own last write, sent by an opening that was killed and landed late.
 
 **A home with no file is new only where its claim says so.** `fresh` is set by the claim of an opening that found no file and no claim, and is gone once anything is acknowledged. Without it, a home that has neither a file nor a copy has lost them, and is refused (`Unrestorable`): one that was populated before it was first claimed never comes back empty.
@@ -546,6 +546,7 @@ Arca specifies deterministic handling for clock shifts, crashes, disk exhaustion
 | Crash between blob rename and `blobs` row commit | Leaves an unreferenced object that the collector sweeps |
 | Crash between commit and post-commit signal | Outbox consumers recover from their cursors; readers query current rows on reconnect |
 | Object storage is silent for 15 s | The opening commits and reads nothing more, and the process exits `75`. What was committed is in the journal, and the next opening here sends it |
+| A restore is declared here of a home that another node hands to this one | Refused with `78`, and neither the file nor the claim changes: the operator decides which of the two the home is |
 | Another node took the home over | The next write of the claim fails, the opening ends at once, and the process exits `76` |
 | A commit's frames change on the disk before they are sent | The opening ends and exits `75`. That commit is lost here as well: the next opening recovers the journal up to the one before |
 | Killed while a copy is made | The copy before stays whole. The next opening makes one, and sends only the pieces that are not there |

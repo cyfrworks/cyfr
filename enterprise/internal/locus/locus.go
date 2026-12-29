@@ -214,6 +214,10 @@ const (
 	guest  = "guest"
 )
 
+// records is the folder among what is kept that a keeper has the record of each
+// person's disk in, and makes before there is any.
+const records = ".disks"
+
 // Make makes the home's network, its volumes and its key.
 func (l *Loci) Make(ctx context.Context, home store.Home) error {
 	if l.Image == "" {
@@ -483,6 +487,30 @@ func (l *Loci) Kept(ctx context.Context, home store.Home) (string, error) {
 		return "", fmt.Errorf("what the home's programs keep: %w", err)
 	}
 	return volume.Mountpoint, nil
+}
+
+// Keeps is whether the home's programs keep anything: the volume of that has
+// something in it beside the folder a keeper makes for its own records, or has a
+// record there. It is asked of the disk, and nothing is ended for it.
+func (l *Loci) Keeps(ctx context.Context, home store.Home) (bool, error) {
+	if !home.Island.Valid {
+		return false, nil
+	}
+	var volume struct{ Mountpoint string }
+	if err := gone(l.Engine.call(ctx, http.MethodGet, "/volumes/"+name(home, kept), nil, nil, &volume)); err != nil {
+		return false, fmt.Errorf("what the home's programs keep: %w", err)
+	}
+	if volume.Mountpoint == "" {
+		return false, nil
+	}
+	all, err := os.ReadDir(volume.Mountpoint)
+	if err == nil && len(all) == 1 && all[0].Name() == records && all[0].IsDir() {
+		all, err = os.ReadDir(filepath.Join(volume.Mountpoint, records))
+	}
+	if err != nil {
+		return false, fmt.Errorf("what the home's programs keep is not to be looked at: %w", err)
+	}
+	return len(all) > 0, nil
 }
 
 // found is a container of a home's.

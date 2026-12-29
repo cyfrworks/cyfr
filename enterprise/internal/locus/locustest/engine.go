@@ -21,6 +21,9 @@ import (
 // Engine is one that listens at Socket.
 type Engine struct {
 	Socket string
+	// Volumes is the folder that has a folder for each volume, by its name, which a
+	// test makes where something is to be in one.
+	Volumes string
 
 	mu  sync.Mutex
 	did []string
@@ -68,7 +71,7 @@ func Profiles(t testing.TB) string {
 func New(t testing.TB) *Engine {
 	t.Helper()
 	e := &Engine{
-		Socket: filepath.Join(t.TempDir(), "engine.sock"), networks: map[string]json.RawMessage{}, volumes: map[string]json.RawMessage{},
+		Socket: filepath.Join(t.TempDir(), "engine.sock"), Volumes: "/var/lib/volumes", networks: map[string]json.RawMessage{}, volumes: map[string]json.RawMessage{},
 		containers: map[string]*Container{}, fails: map[string]int{},
 	}
 	listener, err := net.Listen("unix", e.Socket)
@@ -201,7 +204,7 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e.did = append(e.did, "remove "+one)
 		w.WriteHeader(http.StatusNoContent)
 	case made != nil:
-		says(http.StatusOK, map[string]string{"Mountpoint": "/var/lib/volumes/" + one})
+		says(http.StatusOK, map[string]string{"Mountpoint": filepath.Join(e.Volumes, one)})
 	case what == "GET /containers/json":
 		var filters struct{ Label []string }
 		_ = json.Unmarshal([]byte(r.URL.Query().Get("filters")), &filters)

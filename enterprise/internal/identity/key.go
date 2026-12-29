@@ -17,6 +17,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -40,11 +41,36 @@ func (Key) Format(to fmt.State, _ rune) { _, _ = io.WriteString(to, "[secret]") 
 func (k *Key) Public() ed25519.PublicKey { return k.private.Public().(ed25519.PublicKey) }
 
 // ID is what the node is called where it is named: in a home's claim, and by the
-// others. No two keys have one.
-func (k *Key) ID() string {
-	of := sha256.Sum256(append([]byte("cyfr-hostd/v1/node\n"), k.Public()...))
+// others.
+func (k *Key) ID() string { return IDOf(k.Public()) }
+
+// IDOf is the id of the node that is known by the key. No two keys have one.
+func IDOf(public ed25519.PublicKey) string {
+	of := sha256.Sum256(append([]byte("cyfr-hostd/v1/node\n"), public...))
 	return hex.EncodeToString(of[:16])
 }
+
+// WritePublic is the key as an operator is told it, and types it at another
+// node: 64 digits, each from 0 to 9 or a letter from a to f. ReadPublic reads
+// it, and takes no other spelling.
+func WritePublic(public ed25519.PublicKey) string { return hex.EncodeToString(public) }
+
+// ErrNoPublic is of a text that is no node's public key.
+var ErrNoPublic = errors.New("a node's key is 64 digits, each from 0 to 9 or a letter from a to f, as `cyfr-hostd node identity` prints it there")
+
+func ReadPublic(text string) (ed25519.PublicKey, error) {
+	public, err := hex.DecodeString(text)
+	if err != nil || len(public) != ed25519.PublicKeySize || WritePublic(public) != text {
+		return nil, ErrNoPublic
+	}
+	return public, nil
+}
+
+// isID is a node's id, as IDOf writes one.
+var isID = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// IsID is whether the text is written as a node's id is.
+func IsID(text string) bool { return isID.MatchString(text) }
 
 // Load is the key of the node whose hosting root is root. A node that has none
 // gets one, which is on the disk by then. One that somebody else could have

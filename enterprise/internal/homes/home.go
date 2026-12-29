@@ -155,6 +155,8 @@ func (h *Home) enter(ctx context.Context) (Visit, error) {
 		case state == store.Removed:
 			h.mu.Unlock()
 			return Visit{}, ErrUnknown
+		case state == store.Moving:
+			refused = &Refused{errMoving.Error(), later}
 		case h.aside != nil && state != store.Open:
 			aside := h.aside
 			h.mu.Unlock()
@@ -166,8 +168,6 @@ func (h *Home) enter(ctx context.Context) (Visit, error) {
 			}
 		case state == store.Barred:
 			refused = &Refused{errBarred.Error(), later}
-		case state == store.Moving:
-			refused = &Refused{"the home is moving to another node, and is not opened here", later}
 		case state == store.Standby:
 			refused = &Refused{"the home is another node's, which this one stands by for, and is not opened here", later}
 		case now != nil && now.gone:
@@ -302,6 +302,10 @@ var errUnwritten = &Refused{"the end of the home is yet to be written down", soo
 // that a home which is closed would do.
 var errBarred = errors.New("the home is barred: `cyfr-hostd node unbar` ends that")
 
+// errMoving is of a home that is on its way from this node to another, or to
+// this one from another, whatever is asked of it meanwhile.
+var errMoving = errors.New("the home is moving from one node to another, and is not opened here: `cyfr-hostd transfer list` says how far it is")
+
 // shut is why no request opens the home, which is closed. It is called with
 // mu.
 func (h *Home) shut() *Refused {
@@ -325,6 +329,13 @@ func (h *Home) wake() *Refused {
 		h.notBefore = time.Now().Add(soon)
 		return &Refused{"the home cannot be written down as awake", soon}
 	}
+	h.begin()
+	return nil
+}
+
+// begin begins a life of the home, which has a place for that. It is called with
+// mu.
+func (h *Home) begin() {
 	h.quieten()
 	h.life = &life{
 		opened: make(chan struct{}), dismissed: make(chan struct{}), over: make(chan struct{}),
@@ -332,7 +343,6 @@ func (h *Home) wake() *Refused {
 		fetches: h.replicated && h.node.Machine.Lacks(h.row),
 	}
 	go h.live(h.life)
-	return nil
 }
 
 // quieten has the home not open by itself. It is called with mu.
@@ -576,6 +586,10 @@ func (h *Home) live(now *life) {
 // it, and is heeded here, or after it, and undoes what is done here.
 func (h *Home) ended(now *life) error {
 	end := now.end
+	if h.state == store.Moving && end.then == control.Report {
+		// It has nowhere else to go, and whoever has it come tries it again.
+		end.then, end.said.Reported = control.BackOff, false
+	}
 	// One that had its lease and gave it back has none, and one that did not
 	// come so far says nothing of whose there was before it.
 	leased := h.leased
@@ -586,7 +600,7 @@ func (h *Home) ended(now *life) error {
 		leased = lease{}
 	}
 	end.said.Leased = leased.until
-	err := h.to(Ended, func(store.State) error { return h.node.Rows.Closed(h.row.ID, end.said) })
+	err := h.to(Ended, func(state store.State) error { return h.node.Rows.Closed(h.row.ID, state, end.said) })
 	if err != nil {
 		return err
 	}

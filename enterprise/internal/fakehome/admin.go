@@ -73,7 +73,7 @@ func (h *home) admin() (why string, err error) {
 	// that is claimed, once its teller has said whether it is old. A restore is
 	// declared of its files as they are here.
 	if h.told.Replica != nil && os.Args[2] != "restore-declare" {
-		if _, err := asks(h.told.Teller, tellerWithin); err != nil {
+		if _, err := asks(h.told.Teller, 0, tellerWithin); err != nil {
 			return "teller_absent", err
 		}
 		claim, why, err := h.claims()

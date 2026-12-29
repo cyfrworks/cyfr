@@ -28,11 +28,21 @@ import (
 // and this be root.
 func real(t *testing.T, root string, more ...string) *daemon {
 	t.Helper()
+	return realIn(t, "", root, more...)
+}
+
+// realIn is real, in a cgroup of its own where one is named.
+func realIn(t *testing.T, group, root string, more ...string) *daemon {
+	t.Helper()
 	programs := os.Getenv("CYFR_PROGRAMS")
 	if programs == "" {
 		t.Skip("CYFR_PROGRAMS names no folder of the real programs: test/boot.sh does")
 	}
-	return must(t, root, append([]string{"--cyfrd", filepath.Join(programs, "cyfrd"), "--cyfr-teller", filepath.Join(programs, "cyfr-teller")}, more...)...)
+	d, err := startsIn(t, group, root, append([]string{"--cyfrd", filepath.Join(programs, "cyfrd"), "--cyfr-teller", filepath.Join(programs, "cyfr-teller")}, more...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
 }
 
 // setupLink is the one line that says the link by which a home of the real
