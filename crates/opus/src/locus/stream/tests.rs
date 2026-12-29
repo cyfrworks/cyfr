@@ -359,7 +359,8 @@ async fn an_end_that_never_ends_a_frame_is_given_up_in_time() {
 /// to it is never more than there is room for.
 #[tokio::test(start_paused = true)]
 async fn an_end_that_takes_nothing_is_let_go_of() {
-    for (each, within) in [(1_000, WRITTEN_WITHIN), (8_000, Duration::ZERO)] {
+    let in_time = Duration::from_secs(15);
+    for (each, within) in [(1_000, in_time), (8_000, Duration::ZERO)] {
         let mut raw = Raw::new(drop);
         let began = Instant::now();
         // More than is on its way at once, and once more than may ever wait.
