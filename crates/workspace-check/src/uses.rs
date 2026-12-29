@@ -22,7 +22,9 @@ struct Rule {
 const RULES: &[Rule] = &[
     // cyfr-host §4.3. The home's tasks are its Scope's, but for the thread
     // that keeps its lease; Arca's threads are the ones that hold its file;
-    // and the teller is a process of its own, which Scope is no part of.
+    // and the teller and the runner are each a process of its own, which Scope
+    // is no part of: what the runner starts ends with it, or with the attempt
+    // that holds it.
     // contracts-gen's stand-in for a home is for tests: no release has it
     // (ARCHITECTURE §2.2), and it is exempted by a stated decision.
     Rule {
@@ -40,6 +42,7 @@ const RULES: &[Rule] = &[
             "crates/cyfrd/src/serve.rs",
             "crates/arca/src/",
             "crates/teller/src/",
+            "apps/locus/runner/src/",
             "contracts/gen/src/stub_home/",
         ],
     },

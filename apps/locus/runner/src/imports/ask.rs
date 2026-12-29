@@ -26,6 +26,7 @@
 
 use std::time::Duration;
 
+use prima::locus::host_api::Callback;
 use serde_json::Value;
 use wasmtime::component::{Accessor, HasSelf};
 
@@ -34,8 +35,7 @@ use super::{Ended, Guest, Ticket, args, ended, run_of};
 use crate::budget;
 use crate::host::{Outcome, Reading};
 
-/// The longest a `question_wait` asks CYFR to hold its answer
-/// (`Prima.HostAPI.max_question_wait_ms/0`).
+/// The longest a `question_wait` asks CYFR to hold its answer.
 pub const MAX_QUESTION_WAIT_MS: u64 = 20_000;
 
 impl ask::Host for Guest {}
@@ -59,11 +59,13 @@ impl<U: Send + 'static> ask::HostWithStore<U> for HasSelf<Guest> {
         }
         let host = &run.host;
         loop {
-            let (outcome, opening) = host.post("question_ask", call.clone(), &ticket).await;
+            let (outcome, opening) = host
+                .post(Callback::QuestionAsk, call.clone(), &ticket)
+                .await;
             // A question's answer is small and read at once: the opening
             // goes before any wait the answer asks for.
             drop(opening);
-            ended("question_ask", &outcome)?;
+            ended(Callback::QuestionAsk, &outcome)?;
             if matches!(
                 outcome,
                 Outcome::Answered(Reading::Line {
@@ -87,7 +89,10 @@ impl<U: Send + 'static> ask::HostWithStore<U> for HasSelf<Guest> {
                         continue;
                     }
                     if asked.get("pending") == Some(&Value::Bool(true)) {
-                        return wait(host, ask_no, &ticket).await;
+                        return Ok(match decided(host, ask_no, &ticket).await? {
+                            Ok(answer) => answer.unwrap_or(Answer::None(Unanswered::Unavailable)),
+                            Err(outcome) => unanswered(&outcome),
+                        });
                     }
                     if let Some(answer) = asked.get("answer").and_then(answer) {
                         return Ok(answer);
@@ -100,33 +105,28 @@ impl<U: Send + 'static> ask::HostWithStore<U> for HasSelf<Guest> {
     }
 }
 
-async fn wait(
+/// Wait on the question numbered `ask_no` until it is decided, each time as
+/// long as CYFR holds an answer: what it was answered, none for an answer that
+/// is no decision, or the outcome that ended the wait unanswered.
+async fn decided(
     host: &crate::attempt::Host,
     ask_no: u64,
     ticket: &Ticket,
-) -> wasmtime::Result<Answer> {
+) -> wasmtime::Result<Result<Option<Answer>, Outcome>> {
     loop {
         let call = args([
             ("ask_no", Value::from(ask_no)),
             ("max_wait_ms", Value::from(MAX_QUESTION_WAIT_MS)),
         ]);
-        let (outcome, opening) = host.post("question_wait", call, ticket).await;
+        let (outcome, opening) = host.post(Callback::QuestionWait, call, ticket).await;
         drop(opening);
-        ended("question_wait", &outcome)?;
+        ended(Callback::QuestionWait, &outcome)?;
         let Outcome::Answered(Reading::Ok(waited)) = &outcome else {
-            return Ok(unanswered(&outcome));
+            return Ok(Err(outcome));
         };
-        match waited.value() {
-            Value::Object(waited) if waited.len() == 1 => {
-                if waited.get("pending") == Some(&Value::Bool(true)) {
-                    continue;
-                }
-                return Ok(waited
-                    .get("answer")
-                    .and_then(answer)
-                    .unwrap_or(Answer::None(Unanswered::Unavailable)));
-            }
-            _ => return Ok(Answer::None(Unanswered::Unavailable)),
+        let waited = waited.value().as_object().filter(|it| it.len() == 1);
+        if waited.and_then(|it| it.get("pending")) != Some(&Value::Bool(true)) {
+            return Ok(Ok(waited.and_then(|it| it.get("answer")).and_then(answer)));
         }
     }
 }
@@ -141,33 +141,14 @@ pub async fn waited(
     ask_no: u64,
     ticket: &Ticket,
 ) -> wasmtime::Result<Option<Outcome>> {
-    loop {
-        let call = args([
-            ("ask_no", Value::from(ask_no)),
-            ("max_wait_ms", Value::from(MAX_QUESTION_WAIT_MS)),
-        ]);
-        let (outcome, opening) = host.post("question_wait", call, ticket).await;
-        drop(opening);
-        ended("question_wait", &outcome)?;
-        let Outcome::Answered(Reading::Ok(waited)) = &outcome else {
-            return Ok(Some(outcome));
-        };
-        match waited.value() {
-            Value::Object(waited) if waited.len() == 1 => {
-                if waited.get("pending") == Some(&Value::Bool(true)) {
-                    continue;
-                }
-                match waited.get("answer").and_then(answer) {
-                    Some(Answer::Allowed | Answer::Denied) => return Ok(None),
-                    _ => return Ok(Some(Outcome::Lost)),
-                }
-            }
-            _ => return Ok(Some(Outcome::Lost)),
-        }
-    }
+    Ok(match decided(host, ask_no, ticket).await? {
+        Ok(Some(Answer::Allowed | Answer::Denied)) => None,
+        Ok(_) => Some(Outcome::Lost),
+        Err(outcome) => Some(outcome),
+    })
 }
 
-/// An answer as it crosses (`Prima.HostAPI.answer_from_wire/1`).
+/// An answer as it crosses (`host_api.json`'s `question_cases`).
 fn answer(wire: &Value) -> Option<Answer> {
     match wire {
         Value::String(word) if word == "allowed" => Some(Answer::Allowed),

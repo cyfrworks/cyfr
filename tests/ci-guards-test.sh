@@ -651,10 +651,11 @@ CASES
 # --- the workspace's crates and the runner's checks ---
 
 # crate_shards ROOT WORKFLOW_DIR: each package of ROOT's Cargo.toml is in one
-# shard of scripts/ci/crate-shard.sh and each name there is a package's; and
-# suites.yml's workspace-tests, by --workspace, and fast-product.yml's crates,
-# by the packages the change selects, each run every shard, in one step that
-# nothing passes over.
+# shard of scripts/ci/crate-shard.sh, or apart from both, and each name there is
+# a package's; suites.yml's workspace-tests, by --workspace without what is
+# apart, and fast-product.yml's crates, by the packages the change selects, each
+# run every shard, in one step that nothing passes over; and no step of either
+# has Cargo build what is apart beside the rest.
 crate_shards() {
   python3 -I - "$1" "$2" <<'PY'
 import os, subprocess, sys, tomllib, yaml
@@ -663,8 +664,10 @@ load = lambda *path: tomllib.load(open(os.path.join(*path), "rb"))
 packages = [load(root, member, "Cargo.toml")["package"]["name"] for member in load(root, "Cargo.toml")["workspace"]["members"]]
 SHARDS = ["first", "second"]
 script = os.path.join(root, "scripts/ci/crate-shard.sh")
-held = [name for shard in SHARDS
-        for name in subprocess.run([script, "--list", shard], check=True, capture_output=True, text=True).stdout.split()]
+listed = lambda shard: subprocess.run([script, "--list", shard], check=True, capture_output=True, text=True).stdout.split()
+apart = listed("apart")
+held = [name for shard in SHARDS for name in listed(shard)] + apart
+WHOLE = "--workspace" + "".join(f" --exclude {name}" for name in apart)
 for name in packages:
     if held.count(name) != 1:
         print(f"the package {name} is in {held.count(name)} shards, not one")
@@ -672,7 +675,7 @@ for name in sorted(set(held) - set(packages)):
     print(f"a shard holds {name}, which is no package of the workspace")
 SELECTED = "needs.classify.outputs.packages != ''"
 for file, name, job_if, step_if, options in (
-    ("suites.yml", "workspace-tests", "contains(format(' {0} ', inputs.suites), ' workspace ')", None, "--workspace"),
+    ("suites.yml", "workspace-tests", "contains(format(' {0} ', inputs.suites), ' workspace ')", None, WHOLE),
     ("fast-product.yml", "crates", None, SELECTED, "${{ steps.crates.outputs.options }}"),
 ):
     job = yaml.safe_load(open(os.path.join(workflows, file)))["jobs"][name]
@@ -687,13 +690,20 @@ for file, name, job_if, step_if, options in (
     for step in steps:
         if step.get("if") != step_if or "continue-on-error" in step:
             print(f"{file} {name}'s step '{step['name']}' may be passed over or fail")
+for file in ("suites.yml", "fast-product.yml"):
+    for name, job in yaml.safe_load(open(os.path.join(workflows, file)))["jobs"].items():
+        for step in job["steps"]:
+            for line in str(step.get("run", "")).splitlines():
+                # The native client's workspace is its own.
+                if "--workspace" in line and WHOLE not in line and "apps/prism/" not in line:
+                    print(f"{file} {name}'s step '{step['name']}' builds what is apart beside the rest")
 PY
 }
 # shard_tree: a tree of what crate_shards reads, copied from this one.
 shard_tree() {
   rm -rf "$scratch/shards" && mkdir -p "$scratch/shards/scripts/ci" "$scratch/shards/workflows"
   cp "$root/Cargo.toml" "$scratch/shards/"
-  (cd "$root" && cp --parents contracts/gen/Cargo.toml crates/*/Cargo.toml crates/bridges/*/Cargo.toml "$scratch/shards/")
+  (cd "$root" && cp --parents apps/locus/runner/Cargo.toml contracts/gen/Cargo.toml crates/*/Cargo.toml crates/bridges/*/Cargo.toml "$scratch/shards/")
   cp "$root/scripts/ci/crate-shard.sh" "$scratch/shards/scripts/ci/"
   cp "$root/.github/workflows/suites.yml" "$root/.github/workflows/fast-product.yml" "$scratch/shards/workflows/"
 }
@@ -711,12 +721,15 @@ while IFS='|' read -r kind file old new want; do
 done <<'CASES'
 a package in no shard|scripts/ci/crate-shard.sh| emissary opus | emissary |the package opus is in 0 shards, not one
 a package in both|scripts/ci/crate-shard.sh| emissary opus | emissary opus cyfrd |the package cyfrd is in 2 shards, not one
+a package apart and in a shard|scripts/ci/crate-shard.sh|echo cyfr-runner|echo cyfr-runner opus|the package opus is in 2 shards, not one
 a name that is no package's|scripts/ci/crate-shard.sh| emissary opus | emissary opus planted |a shard holds planted, which is no package of the workspace
 a new package that nobody placed|crates/prima/Cargo.toml|name = "prima"|name = "prima-two"|the package prima-two is in 0 shards, not one
 a suite of one shard|workflows/suites.yml|shard: [first, second]|shard: [first]|suites.yml workspace-tests runs on {'shard': ['first']}, not on each shard once
 a fast lane of one shard|workflows/fast-product.yml|shard: [first, second]|shard: [second]|fast-product.yml crates runs on {'shard': ['second']}, not on each shard once
-a suite of fewer packages|workflows/suites.yml|{{ matrix.shard }} --workspace\n|{{ matrix.shard }} -p opus\n|suites.yml workspace-tests tests by ['scripts/ci/crate-shard.sh ${{ matrix.shard }} -p opus'], not by scripts/ci/crate-shard.sh ${{ matrix.shard }} --workspace
-a shard that may fail|workflows/suites.yml|{{ matrix.shard }} --workspace\n|{{ matrix.shard }} --workspace\n        continue-on-error: true\n|suites.yml workspace-tests's step 'Test this shard's crates' may be passed over or fail
+a suite of fewer packages|workflows/suites.yml|{{ matrix.shard }} --workspace --exclude cyfr-runner\n|{{ matrix.shard }} -p opus\n|suites.yml workspace-tests tests by ['scripts/ci/crate-shard.sh ${{ matrix.shard }} -p opus'], not by scripts/ci/crate-shard.sh ${{ matrix.shard }} --workspace --exclude cyfr-runner
+lints of all the crates together|workflows/suites.yml|--workspace --exclude cyfr-runner --all-targets|--workspace --all-targets|suites.yml workspace's step 'Lint every crate' builds what is apart beside the rest
+a main that builds all of them together|workflows/fast-product.yml|options='--workspace --exclude cyfr-runner'|options=--workspace|fast-product.yml crates's step 'Check which crates to build' builds what is apart beside the rest
+a shard that may fail|workflows/suites.yml|{{ matrix.shard }} --workspace --exclude cyfr-runner\n|{{ matrix.shard }} --workspace --exclude cyfr-runner\n        continue-on-error: true\n|suites.yml workspace-tests's step 'Test this shard's crates' may be passed over or fail
 CASES
 
 # What Cargo hands the script runs where its package is of the shard, says

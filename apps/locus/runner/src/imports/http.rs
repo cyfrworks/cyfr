@@ -5,13 +5,13 @@
 //! answered once its head arrives, its body a `stream<u8>` the reagent
 //! reads as it arrives and its end a `future`.
 //!
-//! The runner carries none of the edge's egress policy (section 5.4 of
-//! the plan, D5 (a)): each refusal is decided once, at the hop that owns
+//! The runner carries none of the edge's egress policy: each refusal is
+//! decided once, at the hop that owns
 //! it. In its first poll a request is read against its room (its method is
 //! one of the seven a relay's frame carries, by its type): a URL whose
 //! scheme is neither http nor https is refused `scheme_blocked`, a URL with no host
 //! or with credentials `invalid_request`, and a head past the relay's
-//! bounds (`crate::relay::MAX_HEADERS` headers, each name and value at its
+//! bounds (`prima::locus::host_api::MAX_HEADERS` headers, each name and value at its
 //! bound, the URL at its) or a body past the node's `max_request_size`, or
 //! past the relay's body bound, `request_too_large`. Then it takes its
 //! permits, a post's and a fetch's, and its argument's room, or is refused
@@ -27,16 +27,16 @@
 //!   against the pin it came from (`redirect_credentials`), and records
 //!   each refusal itself; the runner records none of them again. A pin
 //!   naming another scheme, host or port than the URL's, a hop's pin on
-//!   another origin than its `from`'s, or an answer `Prima.PinnedTarget`
-//!   would not read, is refused by the runner as its own. The request goes
+//!   another origin than its `from`'s, or an answer that
+//!   is no pin (`read_pin`), is refused by the runner as its own. The request goes
 //!   through the relay naming the pin, and the relay's service end decides
 //!   its method, scheme, headers (those that frame, route or override a
 //!   request among them) and size, takes it from the consented rate and
 //!   asks CYFR again before it connects. A pinned request may carry a
 //!   header the reagent built from a credential disclosed to it.
 //! - **An attached request** (one naming a `connection`) asks for no pin:
-//!   it is built as `Prima.AttachedRequest` builds one and read back as
-//!   CYFR reads it, so a credential header (`credential_header_refused`)
+//!   it is built and held to its shape as CYFR reads one
+//!   (`host_api.json`'s `attached_requests`), so a credential header (`credential_header_refused`)
 //!   or a header that frames, routes or overrides it is refused here by
 //!   shape, and so is a body past what one host call carries. The relay
 //!   checks it and CYFR makes it, attaching the credential, so none enters
@@ -92,6 +92,16 @@ use std::sync::{Arc, Mutex, Weak};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
+use prima::b64;
+use prima::json::MAX_SAFE_INTEGER;
+use prima::locus::authority::Limits;
+use prima::locus::envelope::MAX_BODY_BYTES;
+use prima::locus::host_api::{
+    Callback, MAX_HEADER_NAME_BYTES, MAX_HEADER_VALUE_BYTES, MAX_HEADERS, MAX_URL_BYTES,
+    is_header_name, is_header_value, is_pin_id,
+};
+use prima::locus::worker::is_need;
+use prima::net;
 use serde_json::Value;
 use wasmtime::StoreContextMut;
 use wasmtime::component::{
@@ -101,13 +111,11 @@ use zeroize::Zeroizing;
 
 use super::bindings::cyfr::host::http::{self, Method, Request, Response};
 use super::{Error, Guest, Run, Ticket, args, ended, guarded, run_of};
-use crate::auth::FrameReader;
-use crate::authority::Limits;
 use crate::budget;
 use crate::control::{Event, Meta};
 use crate::host::{Outcome, Reading};
 use crate::relay::{Ended, Fetch, Header, Headers, Opener, Outgoing, Taken, Unfetched, Watch};
-use crate::wire::encode_base64url;
+use crate::wire::{bounded, is_text};
 use crate::words;
 
 /// How much longer than the node's timeout a fetch waits for the relay's
@@ -115,66 +123,16 @@ use crate::words;
 pub const RELAY_GRACE: Duration = Duration::from_secs(5);
 
 /// The longest a connection to a pinned address may take
-/// (`Prima.Network.connect_timeout_ms/0`).
+/// (`host_api.json`'s `connect_timeout_ms`).
 pub const CONNECT_TIMEOUT_MS: u64 = 5_000;
 
 /// The redirects an attempt keeps before its guest follows them; the
 /// oldest is forgotten first.
 pub const MAX_HOPS: usize = 8;
 
-/// The headers a guest's request may not set: those that frame or route a
-/// request, those that override its method or target or claim a forwarded
-/// origin, and every name with an override's prefix
-/// (`contracts/vectors/host_api.json`'s `framing_headers`, `override_headers`
-/// and `override_prefixes`). An attached request's are refused here, by
-/// shape; a pinned request's by the relay.
-pub const FRAMING_HEADERS: [&str; 10] = [
-    "host",
-    "content-length",
-    "transfer-encoding",
-    "connection",
-    "keep-alive",
-    "te",
-    "trailer",
-    "upgrade",
-    "proxy-connection",
-    "expect",
-];
-pub const OVERRIDE_HEADERS: [&str; 16] = [
-    "x-http-method-override",
-    "x-http-method",
-    "x-method-override",
-    "x-original-url",
-    "x-rewrite-url",
-    "x-original-host",
-    "x-host",
-    "x-forwarded-host",
-    "x-forwarded-proto",
-    "x-forwarded-port",
-    "x-forwarded-prefix",
-    "x-forwarded-server",
-    "forwarded",
-    "via",
-    "x-real-ip",
-    "true-client-ip",
-];
-pub const OVERRIDE_PREFIXES: [&str; 1] = ["x-forwarded-"];
-
-/// The headers that carry a credential, which an attached request never
-/// sets (`contracts/vectors/host_api.json`'s `credential_headers`).
-pub const CREDENTIAL_HEADERS: [&str; 7] = [
-    "authorization",
-    "cookie",
-    "proxy-authorization",
-    "x-api-key",
-    "x-auth-token",
-    "x-access-token",
-    "x-csrf-token",
-];
-
 /// The pin refusals the relay names a fetch's end by, each `pin_` and its
 /// reason: CYFR's (`crate::host::PIN_REFUSALS`) and the service's own
-/// (`Prima.RunnerRelay.pin_code/1`). Any other `pin_` code is a transport's.
+/// (`FETCH_END_CODES`, `crate::relay`). Any other `pin_` code is a transport's.
 pub const PIN_WHYS: [&str; 14] = [
     "domain",
     "denied",
@@ -258,8 +216,7 @@ impl Kind {
     }
 }
 
-/// The refusals CYFR records when the runner reports them
-/// (`Opus.Host.Storage`'s denials): the relay's, and the runner's own of a
+/// The refusals CYFR records when the runner reports them: the relay's, and the runner's own of a
 /// scheme, a method or a size. Every other refusal is the guest's to read
 /// and no one's to record.
 pub const RECORDED: [Kind; 7] = [
@@ -285,11 +242,6 @@ impl Refusal {
     /// Whether the runner reports this refusal to CYFR for its record.
     pub fn recorded(&self) -> bool {
         !self.by_cyfr && RECORDED.iter().any(|kind| kind.name() == self.kind)
-    }
-
-    /// Whether it is of `kind` and the runner's own.
-    pub fn is(&self, kind: Kind) -> bool {
-        !self.by_cyfr && self.kind == kind.name()
     }
 
     /// Whether CYFR looked the host up and found no address for it: the
@@ -364,7 +316,7 @@ pub struct Origin {
 
 impl Origin {
     /// Whether `other` is this origin, an IPv6 literal however it is
-    /// spelled (`Prima.Network.same_origin?/2`).
+    /// spelled.
     pub fn same(&self, other: &Origin) -> bool {
         self.scheme == other.scheme
             && self.port == other.port
@@ -435,19 +387,17 @@ pub fn requested(request: Request, limits: &Limits) -> Result<Asked, Refusal> {
     let too_large = |message: &str| refusal(Kind::RequestTooLarge, message);
     // The head at the relay's bounds passes; one header or byte more is
     // refused here, before anything is posted.
-    if url.len() > crate::relay::MAX_URL_BYTES {
+    if url.len() > MAX_URL_BYTES {
         return Err(too_large(words::URL_TOO_LONG));
     }
-    if headers.0.len() > crate::relay::MAX_HEADERS {
+    if headers.0.len() > MAX_HEADERS {
         return Err(too_large(words::TOO_MANY_HEADERS));
     }
     for (name, value) in &headers.0 {
         if name.is_empty() {
             return Err(refusal(Kind::InvalidRequest, words::BAD_HEADERS));
         }
-        if name.len() > crate::relay::MAX_HEADER_NAME_BYTES
-            || value.len() > crate::relay::MAX_HEADER_VALUE_BYTES
-        {
+        if name.len() > MAX_HEADER_NAME_BYTES || value.len() > MAX_HEADER_VALUE_BYTES {
             return Err(too_large(words::HEADER_TOO_LONG));
         }
     }
@@ -487,7 +437,7 @@ pub fn requested(request: Request, limits: &Limits) -> Result<Asked, Refusal> {
 }
 
 // ============================================================================
-// URLs, as Elixir's `URI` reads, writes and merges them
+// URLs, as RFC 3986 reads, writes and merges them
 // ============================================================================
 
 /// A part of a URL, which may carry a credential: cleared when dropped.
@@ -574,7 +524,7 @@ impl Url {
     }
 
     /// Whether this is a URL a guest's request may name
-    /// (`Prima.Network.parse_url/1`).
+    /// (`crate::wire::is_url`).
     pub fn admissible(&self) -> bool {
         matches!(self.scheme.as_deref(), Some("http" | "https"))
             && self.host.as_deref().is_some_and(|host| !host.is_empty())
@@ -635,8 +585,7 @@ impl Url {
         text
     }
 
-    /// `reference` resolved against this URL, as `URI.merge/2` resolves it
-    /// (RFC 3986, section 5.2).
+    /// `reference` resolved against this URL (RFC 3986, section 5.2).
     pub fn merge(&self, reference: &Url) -> Url {
         let removed = |path: &Part| -> Part {
             path.as_deref()
@@ -781,10 +730,7 @@ pub(super) async fn send(
         Some(connection) => match attached(host.attempt(), asked, ask_no, &connection) {
             Ok((frame, call_id)) => (
                 frame,
-                Some(Opener {
-                    frames: FrameReader::new(&host.keys().seal, &call_id),
-                    keys: host.keys().clone(),
-                }),
+                Some(Opener::new(host.caller().keyed.clone(), &call_id)),
                 None,
             ),
             Err(refused) => return Ok(Err(refused)),
@@ -855,8 +801,14 @@ async fn pinned(
         }
         None => members.push(("purpose", Value::String(PURPOSE.to_owned()))),
     }
-    let (outcome, _opening) =
-        guarded(&run.host, "egress_pin", &args(members), ask_no, ticket).await?;
+    let (outcome, _opening) = guarded(
+        &run.host,
+        Callback::EgressPin,
+        &args(members),
+        ask_no,
+        ticket,
+    )
+    .await?;
     let host = &asked.host;
     let pin = match outcome {
         Outcome::Answered(Reading::Ok(pin)) => match read_pin(pin.value()) {
@@ -906,7 +858,7 @@ pub fn pin_refusal(why: &str, host: &str) -> Refusal {
     }
 }
 
-/// A pin as `Prima.PinnedTarget.read/1` reads one: exactly its eight
+/// A pin as CYFR writes one: exactly its eight
 /// members, an id of 1 to 128 base64url characters, an IP literal and the
 /// family that matches it, an `http` or `https` scheme, a port of 1 to
 /// 65535, a hostname or bracketed IPv6 literal, an expiry of 0 to
@@ -928,19 +880,14 @@ pub fn read_pin(pin: &Value) -> Option<Pin> {
         return None;
     }
     let id = pin.get("id")?.as_str()?;
-    let valid_id = (1..=128).contains(&id.len())
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
     let family = ip_family(pin.get("ip")?.as_str()?)?;
-    let family_matches =
-        crate::wire::bounded(pin.get("family")?, 4..=6).ok() == Some(u64::from(family));
+    let family_matches = bounded(pin.get("family")?, 4..=6).ok() == Some(u64::from(family));
     let scheme = pin.get("scheme")?.as_str()?;
-    let port = crate::wire::bounded(pin.get("port")?, 1..=65_535).ok()?;
-    let expires = crate::wire::bounded(pin.get("expires_at")?, 0..=crate::wire::MAX_INTEGER);
-    let ask_no = crate::wire::bounded(pin.get("ask_no")?, 1..=crate::wire::MAX_INTEGER);
+    let port = bounded(pin.get("port")?, 1..=65_535).ok()?;
+    let expires = bounded(pin.get("expires_at")?, 0..=MAX_SAFE_INTEGER);
+    let ask_no = bounded(pin.get("ask_no")?, 1..=MAX_SAFE_INTEGER);
     let host = pin.get("host")?.as_str()?;
-    if !valid_id
+    if !is_pin_id(id)
         || !family_matches
         || !matches!(scheme, "http" | "https")
         || expires.is_err()
@@ -963,9 +910,7 @@ pub fn read_pin(pin: &Value) -> Option<Pin> {
     })
 }
 
-/// The family of an IP literal as `Prima.PinnedTarget` reads one, which is
-/// Erlang's `inet:parse_strict_address/1` with no sign in the address (Rust's
-/// parsers take none either): a dotted quad of four decimal octets
+/// The family of an IP literal a pin names: a dotted quad of four decimal octets
 /// without leading zeros, or an IPv6 address. An IPv6 address may carry a
 /// zone after its first `%` only when its first group is `fe80` or `ff02`,
 /// its second group is 0, and it embeds no IPv4 address; a zone that
@@ -1009,8 +954,7 @@ fn valid_host(host: &str) -> bool {
 }
 
 // The attached fetch of `asked` under its number `ask_no`, built as
-// `Prima.AttachedRequest` builds one and read back as CYFR reads it
-// (`Prima.AttachedRequest.read/1`), so the runner refuses what CYFR would;
+// CYFR reads one, so the runner refuses what CYFR would;
 // and its call id, fresh for each post. The frame holds a copy of the
 // guest's headers and body, which `asked` keeps for a repeat after `asked`.
 fn attached(
@@ -1020,56 +964,40 @@ fn attached(
     connection: &str,
 ) -> Result<(Outgoing, String), Refusal> {
     let unread = || refusal(Kind::InvalidRequest, words::ATTACHED_UNREAD);
-    let connection_valid = {
-        let bytes = connection.as_bytes();
-        (1..=32).contains(&bytes.len())
-            && bytes[0].is_ascii_lowercase()
-            && bytes[1..]
-                .iter()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_' || *b == b'-')
-    };
-    let url_valid = asked.url.len() <= crate::relay::MAX_URL_BYTES
-        && crate::wire::is_text(&asked.url)
+    let url_valid = asked.url.len() <= MAX_URL_BYTES
+        && is_text(&asked.url)
         && Url::parse(&asked.url).is_some_and(|url| url.admissible());
-    if !connection_valid || !url_valid {
+    if !is_need(connection) || !url_valid {
         return Err(unread());
     }
     let headers = &asked.headers.0;
-    let shaped = headers.len() <= crate::relay::MAX_HEADERS
-        && headers.iter().all(|(name, value)| {
-            name.len() <= crate::relay::MAX_HEADER_NAME_BYTES
-                && !name.is_empty()
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
-                && value.len() <= crate::relay::MAX_HEADER_VALUE_BYTES
-                && !value.chars().any(|c| c.is_ascii_control() && c != '\t')
-        });
+    let shaped = headers.len() <= MAX_HEADERS
+        && headers
+            .iter()
+            .all(|(name, value)| is_header_name(name) && is_header_value(value));
     if !shaped {
         return Err(unread());
     }
-    if headers
-        .iter()
-        .any(|(name, _)| CREDENTIAL_HEADERS.contains(&name.to_ascii_lowercase().as_str()))
-    {
+    if headers.iter().any(|(name, _)| net::is_credential(name)) {
         return Err(refusal(
             Kind::CredentialHeaderRefused,
             words::CREDENTIAL_HEADER,
         ));
     }
-    if let Some((name, _)) = headers.iter().find(|(name, _)| framing(name)) {
+    if let Some((name, _)) = headers
+        .iter()
+        .find(|(name, _)| net::is_framing_or_override(name))
+    {
         return Err(refusal(Kind::InvalidRequest, words::attached_header(name)));
     }
-    let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).expect("the operating system's random source answers");
-    let call_id = encode_base64url(&bytes);
+    let call_id = b64::encode_url(&crate::host::random::<16>());
     // The service posts the request to CYFR as one `attached_fetch` call:
     // a body whose call would seal past a host call's bound is refused
     // here, whatever the node's `max_request_size` says.
     if crate::host::sealed_len(
-        "attached_fetch",
+        Callback::AttachedFetch,
         &attached_args(asked, ask_no, connection, &call_id),
-    ) > crate::host::MAX_BODY_BYTES
+    ) > MAX_BODY_BYTES
     {
         return Err(refusal(Kind::RequestTooLarge, words::ATTACHED_TOO_LARGE));
     }
@@ -1087,8 +1015,8 @@ fn attached(
     Ok((frame, call_id))
 }
 
-/// The args the service posts an attached request to CYFR with, as
-/// `Prima.AttachedRequest.to_args/1` writes them, for their size alone:
+/// The args the service posts an attached request to CYFR with, for their
+/// size alone:
 /// the body's base64 text is measured, never written.
 fn attached_args(
     asked: &Asked,
@@ -1118,22 +1046,11 @@ fn attached_args(
     ];
     if !asked.body.is_empty() {
         // A placeholder of the base64 text's length stands for the body.
-        let encoded = asked.body.len().div_ceil(3) * 4;
+        let encoded = b64::encoded_len(asked.body.len());
         members.push(("body", Value::String("A".repeat(encoded))));
         members.push(("body_encoding", Value::String("base64".to_owned())));
     }
     args(members)
-}
-
-/// Whether `name` is a header that frames or routes a request, or
-/// overrides its method or target (`Prima.Network.framing_or_override_header?/1`).
-pub fn framing(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    FRAMING_HEADERS.contains(&name.as_str())
-        || OVERRIDE_HEADERS.contains(&name.as_str())
-        || OVERRIDE_PREFIXES
-            .iter()
-            .any(|prefix| name.starts_with(prefix))
 }
 
 // ============================================================================
@@ -1141,7 +1058,7 @@ pub fn framing(name: &str) -> bool {
 // ============================================================================
 
 /// How a fetch the relay ended early with `code` answers a guest's request
-/// to `host` (`Prima.RunnerRelay.fetch_end_codes/0`): a pin code of the
+/// to `host` (`crate::relay::FETCH_END_CODES`): a pin code of the
 /// roster as that refused pin does; any other code the relay names as its
 /// rule; and a code it does not name, a `pin_` code off the roster among
 /// them, as the transport's failure that code names.
@@ -1196,7 +1113,7 @@ pub fn ended_as(end: &Ended, host: &str, limits: &Limits) -> Option<Refusal> {
 }
 
 /// The codes the relay ends a fetch with when it refused the request
-/// before it connected, by its rule (`Prima.RunnerRelay.fetch_end_codes/0`).
+/// before it connected, by its rule (`crate::relay::FETCH_END_CODES`).
 pub const UNSENT_CODES: [&str; 7] = [
     "rate_limited",
     "method_blocked",
@@ -1576,7 +1493,7 @@ pub(super) async fn record(
     }
     let (outcome, _opening) = host
         .post(
-            "record_denial",
+            Callback::RecordDenial,
             args([
                 ("type", Value::String(refused.kind.clone())),
                 ("message", Value::String(refused.message.clone())),
@@ -1584,7 +1501,7 @@ pub(super) async fn record(
             ticket,
         )
         .await;
-    ended("record_denial", &outcome)
+    ended(Callback::RecordDenial, &outcome)
 }
 
 /// What a fetch's answer means for its attempt, recorded once each as it

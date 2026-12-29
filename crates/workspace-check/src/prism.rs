@@ -105,7 +105,8 @@ fn held<'v>(manifest: &'v Table, at: &[&str]) -> Option<&'v Value> {
 
 /// Where `own` is not `theirs`, the home's rules: whatever they say of it, a
 /// rule that is other is one that was not decided here. The exceptions are the
-/// one thing there may be beside them.
+/// one thing there may be beside them, and each has its own: the home's are of
+/// what its runner is built of.
 fn other_rules(theirs: &Table, own: &Table) -> Vec<String> {
     let mut other = Vec::new();
     let nothing = Table::new();
@@ -127,13 +128,9 @@ fn other_rules(theirs: &Table, own: &Table) -> Vec<String> {
             }
         }
     }
-    let exceptions = |rules: &Table| {
-        let listed = held(rules, &["licenses", "exceptions"]).and_then(Value::as_array);
-        listed.cloned().unwrap_or_default()
-    };
-    let known = exceptions(theirs);
-    for exception in exceptions(own) {
-        if !known.contains(&exception) && !is_one_of_six(&exception) {
+    let exceptions = held(own, &["licenses", "exceptions"]).and_then(Value::as_array);
+    for exception in exceptions.into_iter().flatten() {
+        if !is_one_of_six(exception) {
             other.push(format!(
                 "admits an exception that is none of the six: {exception:?}"
             ));
@@ -379,5 +376,21 @@ mod tests {
             let said = self::with("apps/prism/deny.toml", "[licenses]\n", &to);
             assert_eq!(said.len(), 1, "{whole}: {said:?}");
         }
+    }
+
+    #[test]
+    fn what_the_home_excepts_is_not_excepted_here() {
+        const WASMTIME: &str = "{ crate = 'wasmtime', allow = ['Apache-2.0 WITH LLVM-exception'] }";
+        let excepts = DENY.replace(
+            "[licenses]\n",
+            &format!("[licenses]\nexceptions = [{WASMTIME}]\n"),
+        );
+        let scratch = tree();
+        scratch.write("deny.toml", &excepts);
+        assert_eq!(of(&scratch), [""; 0]);
+        scratch.write("apps/prism/deny.toml", &excepts);
+        let said = of(&scratch);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("none of the six"), "{said:?}");
     }
 }

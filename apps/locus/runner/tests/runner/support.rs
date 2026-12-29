@@ -18,12 +18,19 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use prima::Secret;
+use prima::b64;
+use prima::digest::Digest;
+use prima::locus::host_api::{CallFields, Callback, Half};
+use prima::locus::recipient::runner_context;
+use prima::locus::worker::{Attempt, AttemptKeys, Token, seal_attempt_keys};
+use prima::mac::{Field, Key};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
-use cyfr_runner::auth::{self, Attempt, AttemptKeys, CallFields, Direction};
+use cyfr_runner::boundary::{VAL_BYTES, held};
 use cyfr_runner::control::{self, Message};
-use cyfr_runner::wire;
+use cyfr_runner::host::{Caller, Keyed, Place, Post, Reached};
 
 pub const RUNNER: &str = "run_test-runner";
 pub const SERVICE: &str = "wrk_testservice";
@@ -38,6 +45,36 @@ pub fn random_key() -> [u8; 32] {
         let byte = getrandom::u32().expect("the operating system's random source answers");
         byte.to_le_bytes()[0]
     })
+}
+
+/// `bytes` as the codecs take a key.
+pub fn key(bytes: &[u8; 32]) -> Key {
+    Secret::new(*bytes)
+}
+
+/// The largest `n` such that a call whose only argument is a `list<u8>` of
+/// `n` bytes, and whose document holds `overhead` bytes besides that
+/// list's base64 text, is held within `limit`: its parameter's slot and
+/// its `n` elements built, and its decoded bytes held besides (`held`).
+pub fn list_u8_threshold(limit: u64, overhead: u64) -> u64 {
+    let fits = |n: u64| {
+        let input = overhead.saturating_add(n.div_ceil(3).saturating_mul(4));
+        let built = VAL_BYTES.saturating_mul(n.saturating_add(1));
+        held(input, built, n) <= limit
+    };
+    if !fits(0) {
+        return 0;
+    }
+    let (mut fit, mut over) = (0u64, limit.saturating_add(1));
+    while over - fit > 1 {
+        let mid = fit + (over - fit) / 2;
+        if fits(mid) {
+            fit = mid;
+        } else {
+            over = mid;
+        }
+    }
+    fit
 }
 
 /// The repository's root.
@@ -243,13 +280,13 @@ impl Job {
     }
 
     /// `child`'s keys sealed for this job's runner under its seal key, as
-    /// `Prima.WorkerAuth.seal_attempt_keys/3` seals them.
+    /// `prima::locus::worker::seal_attempt_keys` seals them.
     pub fn sealed_keys(&self, child: &Job) -> String {
-        sealed_attempt_keys(&self.seal_key, &child.keys())
+        sealed_attempt_keys(&self.seal_key, &child.keyed())
     }
 
     pub fn digest(&self) -> String {
-        cyfr_runner::engine::digest(&self.reagent)
+        Digest::of(&self.reagent).to_string()
     }
 
     pub fn attempt(&self) -> Attempt {
@@ -263,11 +300,13 @@ impl Job {
         }
     }
 
-    pub fn keys(&self) -> AttemptKeys {
-        AttemptKeys {
+    pub fn keyed(&self) -> Keyed {
+        Keyed {
             attempt: self.keys_attempt.clone().unwrap_or_else(|| self.attempt()),
-            call: self.call_key.into(),
-            seal: self.seal_key.into(),
+            keys: Arc::new(AttemptKeys {
+                call: key(&self.call_key),
+                seal: key(&self.seal_key),
+            }),
         }
     }
 
@@ -289,22 +328,22 @@ impl Job {
             "actor": {"authenticated": true, "user_id": "usr_test"},
             "authority": self.authority,
             "reagent": reagent,
-            "input_digest": format!("sha256:{}", auth::sha256_hex(&self.input)),
+            "input_digest": Digest::of(&self.input).to_string(),
             "timeout_ms": self.timeout_ms, "deadline": now + self.timeout_ms + 60_000,
             "lease_until": now + 180_000,
         });
         format!(
             "{}.{}",
-            wire::encode_base64url(payload.to_string().as_bytes()),
-            wire::encode_base64url(&[1u8; 32])
+            b64::encode_url(payload.to_string().as_bytes()),
+            b64::encode_url(&[1u8; 32])
         )
     }
 
     pub fn assign(&self) -> Message {
         Message::Assign {
-            assignment: Zeroizing::new(self.token()),
+            assignment: Token::from_wire(self.token()),
             input: Zeroizing::new(self.input.clone()),
-            keys: self.keys(),
+            keyed: self.keyed(),
         }
     }
 }
@@ -409,9 +448,7 @@ pub fn standard(call: &Call, job: &Job) -> Reply {
     }
     match call.op.as_str() {
         "attach" => Reply::Ok(json!({})),
-        "fetch_artifact" => Reply::Ok(Value::String(wire::encode_base64(
-            &job.of(&call.attempt).reagent,
-        ))),
+        "fetch_artifact" => Reply::Ok(Value::String(b64::encode(&job.of(&call.attempt).reagent))),
         "complete" => Reply::Ok(call.args["outcome"]["output"].clone()),
         "fail" => Reply::Ok(call.args["outcome"]["error"].clone()),
         "renew" => Reply::Ok(json!({ call.attempt.clone(): {"lease_until": now_ms() + 180_000} })),
@@ -888,9 +925,9 @@ impl Drop for Service {
 /// What the test's Locus says for `public_key`, the key of `attempt`: 64 bytes
 /// that no other key or attempt has. No runner reads whose they are.
 pub fn word(attempt: &str, public_key: &str) -> String {
-    use sha2::Digest as _;
-    let half = |of: &str| sha2::Sha256::digest(format!("{of}\n{attempt}\n{public_key}"));
-    wire::encode_base64url(&[half("one"), half("other")].concat())
+    let half =
+        |of: &str| *Digest::of(format!("{of}\n{attempt}\n{public_key}").as_bytes()).as_bytes();
+    b64::encode_url(&[half("one"), half("other")].concat())
 }
 
 /// `args` without the recipient a call that discloses something names, and
@@ -913,20 +950,18 @@ pub fn without_recipient(attempt: &str, mut args: Value) -> (Value, Option<Strin
 pub fn disclosed(public_key: &str, fields: &CallFields, value: &str) -> Value {
     use hpke::{Deserializable as _, Kem, OpModeS, Serializable as _};
     type P256 = hpke::kem::DhP256HkdfSha256;
-    let point = wire::decode_base64url(public_key).expect("base64url");
+    let point = b64::decode_url_carried(public_key).expect("base64url");
     let (enc, ciphertext) =
         hpke::single_shot_seal_with_rng::<hpke::aead::AesGcm256, hpke::kdf::HkdfSha256, P256>(
             &OpModeS::Base,
             &<P256 as Kem>::PublicKey::from_bytes(&point).expect("a point"),
             cyfr_runner::recipient::RUNNER.as_bytes(),
             value.as_bytes(),
-            cyfr_runner::recipient::context(fields)
-                .expect("a call's fields")
-                .as_bytes(),
+            runner_context(fields).expect("a call's fields").as_bytes(),
             &mut hpke::rand_core::UnwrapErr(getrandom::SysRng),
         )
         .expect("sealed");
-    json!({"enc": wire::encode_base64url(&enc.to_bytes()), "ciphertext": wire::encode_base64url(&ciphertext)})
+    json!({"enc": b64::encode_url(&enc.to_bytes()), "ciphertext": b64::encode_url(&ciphertext)})
 }
 
 /// CYFR's answer of `value` to `call`: a credential's as the teller sealed it.
@@ -1001,10 +1036,10 @@ pub fn relay_fetching(
         }
         let header = frame["header"].as_str().expect("a header");
         let fields = call_fields(header);
-        let keys = job.of(&fields.attempt.attempt).keys();
+        let keyed = job.of(&fields.attempt.attempt).keyed();
         // As CYFR's listener does: a header that is not its attempt's own
         // call key's is refused, unopened.
-        if auth::verify_call_header(&keys.call, header, now_ms()).is_err() {
+        if CallFields::verify_under(&keyed.keys.call, header, now_ms()).is_err() {
             calls.lock().expect("the calls").push(Call {
                 op: "bad_mac".to_owned(),
                 args: Value::Null,
@@ -1017,16 +1052,15 @@ pub fn relay_fetching(
             let mut writing = out.lock().expect("the writer");
             let answer = json!({"v": 1, "attempt": fields.attempt.attempt, "seq": writing.1,
                 "kind": "host_answer", "re": re, "status": 401,
-                "body": wire::encode_base64(b"{\"v\":5,\"error\":\"bad_mac\"}")});
+                "body": b64::encode(b"{\"v\":5,\"error\":\"bad_mac\"}")});
             writing.1 += 1;
             if write_frame(&mut writing.0, &answer).is_err() {
                 return;
             }
             continue;
         }
-        let sealed = wire::decode_base64(frame["body"].as_str().expect("a body")).expect("base64");
-        let plain = auth::open_call(&keys.seal, Direction::Body, &fields, &sealed)
-            .expect("a body sealed under the attempt's key");
+        let sealed = b64::decode_carried(frame["body"].as_str().expect("a body")).expect("base64");
+        let plain = opened(&keyed, &fields, &sealed);
         let request = deep(&plain);
         let attempt = frame["attempt"].as_str().expect("an attempt").to_owned();
         let (args, recipient) = without_recipient(&attempt, request["args"].clone());
@@ -1043,14 +1077,14 @@ pub fn relay_fetching(
         let (status, body) = match script(&call, &job) {
             Reply::Silent => continue,
             Reply::When(holds, value) => {
-                let body = seal(&keys, &fields, ok(&call, &fields, value));
+                let body = seal(&keyed, &fields, ok(&call, &fields, value));
                 let (out, calls, call) = (out.clone(), calls.clone(), call.clone());
                 std::thread::spawn(move || {
                     eventually(holds);
                     let mut writing = out.lock().expect("the writer");
                     let answer = json!({"v": 1, "attempt": call.attempt, "seq": writing.1,
                         "kind": "host_answer", "re": re, "status": 200,
-                        "body": wire::encode_base64(&body)});
+                        "body": b64::encode(&body)});
                     writing.1 += 1;
                     let _ = write_frame(&mut writing.0, &answer);
                     // Logged once it is written: a test can wait for what
@@ -1063,14 +1097,14 @@ pub fn relay_fetching(
                 continue;
             }
             Reply::Later(after, value) => {
-                let body = seal(&keys, &fields, ok(&call, &fields, value));
+                let body = seal(&keyed, &fields, ok(&call, &fields, value));
                 let (out, calls, call) = (out.clone(), calls.clone(), call.clone());
                 std::thread::spawn(move || {
                     std::thread::sleep(after); // sleep-ok: CYFR's answer comes this much later, as the test scripts it
                     let mut writing = out.lock().expect("the writer");
                     let answer = json!({"v": 1, "attempt": call.attempt, "seq": writing.1,
                         "kind": "host_answer", "re": re, "status": 200,
-                        "body": wire::encode_base64(&body)});
+                        "body": b64::encode(&body)});
                     writing.1 += 1;
                     // Logged before it is written: the runner's next call
                     // can arrive before this thread runs again.
@@ -1101,14 +1135,14 @@ pub fn relay_fetching(
             }
             Reply::Dropped => (Value::Null, Vec::new()),
             Reply::OkThenEnd(value) => {
-                let body = seal(&keys, &fields, ok(&call, &fields, value));
+                let body = seal(&keyed, &fields, ok(&call, &fields, value));
                 let mut writing = out.lock().expect("the writer");
                 let answer = json!({"v": 1, "attempt": call.attempt, "seq": writing.1, "kind": "host_answer",
-                                    "re": re, "status": 200, "body": wire::encode_base64(&body)});
+                                    "re": re, "status": 200, "body": b64::encode(&body)});
                 let _ = write_frame(&mut writing.0, &answer);
                 return;
             }
-            Reply::Ok(value) => (json!(200), seal(&keys, &fields, ok(&call, &fields, value))),
+            Reply::Ok(value) => (json!(200), seal(&keyed, &fields, ok(&call, &fields, value))),
             Reply::Error(name, extra) => {
                 let mut answer = json!({"v": 5, "error": name});
                 if let Value::Object(extra) = extra {
@@ -1116,14 +1150,14 @@ pub fn relay_fetching(
                 }
                 (
                     json!(200),
-                    seal(&keys, &fields, answer.to_string().into_bytes()),
+                    seal(&keyed, &fields, answer.to_string().into_bytes()),
                 )
             }
-            Reply::Plain(plain) => (json!(200), seal(&keys, &fields, plain)),
+            Reply::Plain(plain) => (json!(200), seal(&keyed, &fields, plain)),
         };
         let mut writing = out.lock().expect("the writer");
         let answer = json!({"v": 1, "attempt": call.attempt, "seq": writing.1, "kind": "host_answer",
-                            "re": re, "status": status, "body": wire::encode_base64(&body)});
+                            "re": re, "status": status, "body": b64::encode(&body)});
         writing.1 += 1;
         if write_frame(&mut writing.0, &answer).is_err() {
             return;
@@ -1177,13 +1211,13 @@ fn answer_fetch(
                 "status": status,
                 "headers": headers.iter().map(|(name, value)| json!([name, value]))
                                   .collect::<Vec<_>>(),
-                "body": wire::encode_base64(&body)}),
+                "body": b64::encode(&body)}),
             Upstream::Chunk(body) => json!({"kind": "fetch_chunk", "status": null,
-                "headers": null, "body": wire::encode_base64(&body)}),
+                "headers": null, "body": b64::encode(&body)}),
             Upstream::Frame(frame) => json!({"kind": "attached_frame",
-                "frame": wire::encode_base64(&frame)}),
+                "frame": b64::encode(&frame)}),
             Upstream::Refusal(header, body) => json!({"kind": "attached_refusal",
-                "header": header, "body": wire::encode_base64(&body)}),
+                "header": header, "body": b64::encode(&body)}),
             Upstream::End(error) => json!({"kind": "fetch_end", "error": error}),
             Upstream::Close => json!({"kind": "close", "reason": "malformed"}),
         };
@@ -1242,24 +1276,12 @@ pub fn pin(id: &str, scheme: &str, host: &str) -> Reply {
 
 /// One frame of an attached request's answer as CYFR seals it: its kind
 /// byte and its value sealed for `call_id` at `seq` under the attempt's
-/// seal key (`Prima.WorkerAuth.seal_frame/7`).
+/// seal key (`prima::locus::host_api::Frame::seal`).
 pub fn seal_frame(job: &Job, call_id: &str, seq: u64, kind: &str, plain: &[u8]) -> Vec<u8> {
-    use aes_gcm::aead::{Aead, KeyInit, Payload};
-    let aad = format!("cyfr-locus/v1/runtime/frame-answer\n{call_id}\n{seq}\n{kind}");
-    let iv = random_iv();
-    let sealed = aes_gcm::Aes256Gcm::new((&job.seal_key).into())
-        .encrypt(
-            &aes_gcm::Nonce::from(iv),
-            Payload {
-                msg: plain,
-                aad: aad.as_bytes(),
-            },
-        )
+    let fields = [Field::Text(call_id), Field::Integer(seq), Field::Text(kind)];
+    let label = "cyfr-locus/v1/runtime/frame-answer";
+    let sealed = prima::seal::seal(&key(&job.seal_key), label, &fields, plain, &random_iv())
         .expect("a frame seals");
-    let (ciphertext, tag) = sealed.split_at(sealed.len() - 16);
-    let mut bytes = iv.to_vec();
-    bytes.extend_from_slice(tag);
-    bytes.extend_from_slice(ciphertext);
     let byte = match kind {
         "head" => b'h',
         "chunk" => b'c',
@@ -1267,7 +1289,7 @@ pub fn seal_frame(job: &Job, call_id: &str, seq: u64, kind: &str, plain: &[u8]) 
         _error => b'x',
     };
     let mut frame = vec![byte];
-    frame.extend_from_slice(wire::encode_base64url(&bytes).as_bytes());
+    frame.extend_from_slice(sealed.as_bytes());
     frame
 }
 
@@ -1313,53 +1335,16 @@ pub fn answered_refusal(job: &Job, answer: &Value, signed: &Signed) -> Upstream 
         nonce: "n_attached_refusal".to_owned(),
     };
     let posted = b"the posted body";
-    let key = signed.call_key.unwrap_or(job.call_key);
-    let header = auth::host_call_header(&key, &fields, posted).expect("a header");
-    let body = seal(&job.keys(), &fields, answer.to_string().into_bytes());
+    let call = key(&signed.call_key.unwrap_or(job.call_key));
+    let header = fields.sign(&call, posted).expect("a header");
+    let body = seal(&job.keyed(), &fields, answer.to_string().into_bytes());
     Upstream::Refusal(header, body)
 }
 
-/// `keys` sealed under `seal_key` for the runner of their attempt
-/// (`Prima.WorkerAuth.seal_attempt_keys/3`): the attempt as base64url JSON,
-/// `.`, and the two keys sealed under the attempt-keys label and the
-/// attempt's values.
-pub fn sealed_attempt_keys(seal_key: &[u8; 32], keys: &AttemptKeys) -> String {
-    use aes_gcm::aead::{Aead, KeyInit, Payload};
-    let a = &keys.attempt;
-    let named = json!({"athanor_id": a.athanor_id, "execution_id": a.execution_id,
-        "attempt": a.attempt, "fence": a.fence, "generation": a.generation,
-        "service": a.service});
-    let aad = [
-        auth::ATTEMPT_KEYS_LABEL.to_owned(),
-        a.athanor_id.clone(),
-        a.execution_id.clone(),
-        a.attempt.clone(),
-        a.fence.to_string(),
-        a.generation.to_string(),
-        a.service.clone(),
-    ]
-    .join("\n");
-    let mut plain = keys.call.to_vec();
-    plain.extend_from_slice(&keys.seal[..]);
-    let iv = random_iv();
-    let sealed = aes_gcm::Aes256Gcm::new(seal_key.into())
-        .encrypt(
-            &aes_gcm::Nonce::from(iv),
-            Payload {
-                msg: &plain,
-                aad: aad.as_bytes(),
-            },
-        )
-        .expect("the keys seal");
-    let (ciphertext, tag) = sealed.split_at(sealed.len() - 16);
-    let mut bytes = iv.to_vec();
-    bytes.extend_from_slice(tag);
-    bytes.extend_from_slice(ciphertext);
-    format!(
-        "{}.{}",
-        wire::encode_base64url(named.to_string().as_bytes()),
-        wire::encode_base64url(&bytes)
-    )
+/// `keyed` sealed under `seal_key` for the runner of its attempt.
+pub fn sealed_attempt_keys(seal_key: &[u8; 32], keyed: &Keyed) -> String {
+    let Keyed { attempt, keys } = keyed;
+    seal_attempt_keys(&key(seal_key), attempt, keys, &random_iv()).expect("the keys seal")
 }
 
 fn random_iv() -> [u8; 12] {
@@ -1369,15 +1354,20 @@ fn random_iv() -> [u8; 12] {
     [a, b, c, d, e, f, g, h, i, j, k, l]
 }
 
-pub fn seal(keys: &AttemptKeys, fields: &CallFields, plain: Vec<u8>) -> Vec<u8> {
-    // A fresh IV from the system's random source for every answer.
-    let random = "the operating system's random source answers";
-    let [a, b, c, d, e, f, g, h] = getrandom::u64().expect(random).to_le_bytes();
-    let [i, j, k, l] = getrandom::u32().expect(random).to_le_bytes();
-    let iv = [a, b, c, d, e, f, g, h, i, j, k, l];
-    auth::seal_call(&keys.seal, Direction::Answer, fields, &plain, &iv)
+/// `plain` as the answer to the call `fields` names, under an IV of its own.
+pub fn seal(keyed: &Keyed, fields: &CallFields, plain: Vec<u8>) -> Vec<u8> {
+    fields
+        .seal(&keyed.keys.seal, Half::Answer, &plain, &random_iv())
         .expect("an answer seals")
         .into_bytes()
+}
+
+/// What `sealed` holds as the body of the call `fields` names.
+fn opened(keyed: &Keyed, fields: &CallFields, sealed: &[u8]) -> Zeroizing<Vec<u8>> {
+    let sealed = std::str::from_utf8(sealed).expect("base64url");
+    fields
+        .open(&keyed.keys.seal, Half::Body, sealed)
+        .expect("a body sealed under the attempt's key")
 }
 
 pub fn write_frame(stream: &mut UnixStream, frame: &Value) -> std::io::Result<()> {
@@ -1429,22 +1419,21 @@ pub struct Scripted {
     pub calls: Vec<Call>,
 }
 
-impl cyfr_runner::host::Post for Scripted {
-    async fn place(&mut self, _op: cyfr_runner::host::Op) -> Option<cyfr_runner::host::Place> {
-        Some(cyfr_runner::host::Place::free())
+impl Post for Scripted {
+    async fn place(&mut self, _op: Callback) -> Option<Place> {
+        Some(Place::default())
     }
 
     fn post(
         &mut self,
-        _op: cyfr_runner::host::Op,
+        _op: Callback,
         header: String,
         body: Vec<u8>,
-        _place: cyfr_runner::host::Place,
-    ) -> impl std::future::Future<Output = Option<cyfr_runner::host::Reached>> {
-        let keys = self.job.keys();
+        _place: Place,
+    ) -> impl std::future::Future<Output = Option<Reached>> {
+        let keyed = self.job.keyed();
         let fields = call_fields(&header);
-        let plain = auth::open_call(&keys.seal, Direction::Body, &fields, &body)
-            .expect("a body sealed under the attempt's key");
+        let plain = opened(&keyed, &fields, &body);
         let request = deep(&plain);
         let attempt = fields.attempt.attempt.clone();
         let (args, recipient) = without_recipient(&attempt, request["args"].clone());
@@ -1458,25 +1447,25 @@ impl cyfr_runner::host::Post for Scripted {
         };
         self.calls.push(call.clone());
         let reached = match (self.script)(&call, &self.job) {
-            Reply::Ok(value) => Some(seal(&keys, &fields, ok(&call, &fields, value))),
+            Reply::Ok(value) => Some(seal(&keyed, &fields, ok(&call, &fields, value))),
             Reply::Error(name, extra) => {
                 let mut answer = json!({"v": 5, "error": name});
                 if let Value::Object(extra) = extra {
                     answer.as_object_mut().expect("an object").extend(extra);
                 }
-                Some(seal(&keys, &fields, answer.to_string().into_bytes()))
+                Some(seal(&keyed, &fields, answer.to_string().into_bytes()))
             }
-            Reply::Plain(plain) => Some(seal(&keys, &fields, plain)),
+            Reply::Plain(plain) => Some(seal(&keyed, &fields, plain)),
             _ => None,
         };
-        std::future::ready(reached.map(|body| cyfr_runner::host::Reached { status: 200, body }))
+        std::future::ready(reached.map(|body| Reached { status: 200, body }))
     }
 }
 
 /// The caller presenting `job`'s attempt.
-pub fn caller(job: &Job) -> cyfr_runner::host::Caller {
-    cyfr_runner::host::Caller {
-        keys: job.keys(),
+pub fn caller(job: &Job) -> Caller {
+    Caller {
+        keyed: job.keyed(),
         boot: BOOT.to_owned(),
         runner: RUNNER.to_owned(),
         member: MEMBER.to_owned(),
@@ -1530,9 +1519,10 @@ pub fn resident_kib(pid: u32) -> u64 {
 /// least one thread must show one.
 pub fn scan(pid: u32, needles: &[&[u8]]) -> Vec<usize> {
     use std::os::unix::fs::FileExt as _;
+    #[expect(unsafe_code, reason = "a constant of the system")]
     // SAFETY: sysconf reads a constant of the system.
-    let page =
-        usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).expect("the page size");
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    let page = usize::try_from(page).expect("the page size");
     // A waiting thread's `syscall` line ends with its stack pointer and its
     // program counter; a running thread's reads `running`.
     let mut stacks: Vec<(u64, bool)> = std::fs::read_dir(format!("/proc/{pid}/task"))
@@ -1614,6 +1604,7 @@ pub fn scan(pid: u32, needles: &[&[u8]]) -> Vec<usize> {
             }
         }
     }
+    #[expect(unsafe_code, reason = "glibc says its version so")]
     // SAFETY: glibc's version, a static string it owns.
     let glibc = unsafe { std::ffi::CStr::from_ptr(libc::gnu_get_libc_version()) };
     let _ = writeln!(

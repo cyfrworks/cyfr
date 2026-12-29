@@ -4,7 +4,7 @@
 # Lay down Locus's test binaries this run's locus-bins job of the
 # caller's architecture built (locus-bins or locus-bins-arm64), each
 # beside its stamp: the WASM runner's release binary at
-# _build/runner/release, where scripts/runner.sh pair finds it, and the
+# _build/runner/runner-release, where scripts/runner.sh pair finds it, and the
 # test build of the runtime role at _build/locus-bins, where
 # scripts/locus-bins.sh pair finds both; and check both stamps against the
 # checkout. The core's suites run the runtime role as that build, its

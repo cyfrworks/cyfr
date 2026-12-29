@@ -93,8 +93,8 @@ ARG RUSTUP_SHA_AMD64=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680
 ARG RUSTUP_SHA_ARM64=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282
 
 # ---- The WASM runner, cyfr-runner (apps/locus/runner): built --locked
-# under the Rust release rust-toolchain.toml names, from the crate and the
-# WIT tree its bindings read; and wac, which a reagent's build composes the
+# under the Rust release rust-toolchain.toml names, from the crate, Prima and
+# the WIT tree its bindings read; and wac, which a reagent's build composes the
 # libraries it embeds with, upstream's release binary for the image's
 # architecture checked against its pinned sha256 by its one installer
 # (scripts/wac.sh). Only the two binaries leave this stage ----
@@ -129,14 +129,19 @@ RUN ARCH=$(dpkg --print-architecture) \
 COPY scripts/wac.sh /tmp/wac.sh
 COPY scripts/ci/retry.sh /tmp/ci/retry.sh
 RUN bash /tmp/wac.sh install /out/wac
+# Cargo reads the manifest of every crate of the workspace, whichever it builds:
+# each is here with a library and a program of nothing, so that no other crate's
+# source is part of the runner's build.
+COPY Cargo.toml Cargo.lock ./
+COPY --parents contracts/gen/Cargo.toml crates/*/Cargo.toml crates/bridges/*/Cargo.toml ./
+RUN for manifest in contracts/gen/Cargo.toml crates/*/Cargo.toml crates/bridges/*/Cargo.toml; do \
+      mkdir "${manifest%/*}/src" && touch "${manifest%/*}/src/lib.rs" "${manifest%/*}/src/main.rs" || exit 1; \
+    done
 COPY wit/ wit/
+COPY crates/prima/ crates/prima/
 COPY apps/locus/runner/ apps/locus/runner/
-# From the crate's own folder, so cargo reads its .cargo/config.toml and
-# builds into /src/_build/runner, and rustup finds rust-toolchain.toml
-# above it.
-WORKDIR /src/apps/locus/runner
-RUN cargo build --locked --release \
-    && install -D -m 0755 /src/_build/runner/release/cyfr-runner /out/cyfr-runner
+RUN cargo build --locked --profile runner-release -p cyfr-runner \
+    && install -D -m 0755 target/runner-release/cyfr-runner /out/cyfr-runner
 
 # ---- The process helper, cyfr-locus, cyfr-stub, cyfr-browser and the
 # brain drivers cyfr-claude-code, cyfr-codex and cyfr-acp: static Go binaries, pinned

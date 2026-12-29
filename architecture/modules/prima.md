@@ -35,7 +35,7 @@ Prima sits at the base of the Rust workspace and allows no I/O or upward depende
 | Path | `crates/prima` |
 | Layer | Layer 0 |
 | Language | Rust |
-| Linked into | `cyfrd`, `cyfr-teller`, and Prism's native host through `prism-host` |
+| Linked into | `cyfrd`, `cyfr-teller`, `cyfr-runner`, and Prism's native host through `prism-host` |
 | Allowed dependencies | `serde`, `serde_json`, `sha2`, `hmac`, `aes-gcm`, `hkdf`, `base64`, `zeroize`, `subtle`, `ipnet`, `uuid` (parsing and formatting only) |
 | Forbidden dependencies | Any workspace crate, `tokio`, `std::fs`, `std::net` sockets, `std::env`, `std::time::{SystemTime, Instant}`, `getrandom`, `tracing` |
 | Unsafe code | `#![forbid(unsafe_code)]` |
@@ -47,7 +47,7 @@ Any function requiring the current time or randomness accepts it explicitly as a
 
 1. **Generated operation types do not live here.** They are generated directly into their owning crate ([contracts.md](contracts.md) §4.2); Prima holds only the traits they implement. Editing an Aqua operation touches nothing in Prima.
 2. **No generics that force callers to monomorphize.** Codecs accept and return concrete types so downstream crates do not duplicate compiled code.
-3. **Foundation change cadence.** Every edit to Prima runs the kernel fortress lane and the tests of `apps/prism/`'s own workspace, and should happen a few times a month, not daily.
+3. **Foundation change cadence.** Every edit to Prima runs the kernel fortress lane, the runner's suite, and the tests of `apps/prism/`'s own workspace, and should happen a few times a month, not daily.
 
 ## 3. Public contracts and owned state
 

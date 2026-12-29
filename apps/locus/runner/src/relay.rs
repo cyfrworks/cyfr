@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The runner's end of its relay to its worker service
-//! (`Prima.RunnerRelay`), on the runner's descriptor 4: its one path to
+//! The runner's end of its relay to its worker service, on the runner's descriptor 4: its one path to
 //! CYFR's host API and to the addresses CYFR pins for its guests.
 //!
 //! A frame is a 4-byte big-endian length and that many bytes of one JSON
@@ -20,8 +19,8 @@
 //! reason the channel closes, in this order: the length; one JSON object;
 //! the version; the kind; the direction; an unknown member, the first by
 //! name; each member in order (`attempt`, `seq`, then the kind's), missing,
-//! of another JSON type, outside its grammar or past its bound; `seq` out
-//! of order; then what the channel's state takes. Nothing after a refusal
+//! of another JSON type, outside its grammar or past its bound
+//! (`crate::fields`); `seq` out of order; then what the channel's state takes. Nothing after a refusal
 //! is read. `encode` refuses a frame the same way before it numbers it or
 //! records anything: its attempt, then each member in the kind's order,
 //! then what the channel's state takes. JSON is read as `crate::wire::parse`
@@ -29,68 +28,61 @@
 //! refusal.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
-use serde_json::{Map, Value};
+use prima::b64;
+use prima::json::{Hex, MAX_SAFE_INTEGER, text_len, write_text};
+use prima::locus::host_api::{
+    self, CallFields, Callback, Frame, Frames, MAX_CALL_HEADER_BYTES, MAX_HEADERS, MAX_URL_BYTES,
+    is_call_id, is_header_name, is_header_value, is_pin_id,
+};
+use prima::locus::worker::is_need;
+use prima::mac::is_value;
+use serde_json::Value;
 use zeroize::{Zeroize as _, Zeroizing};
 
-use crate::auth::MAX_CALL_HEADER_BYTES;
-use crate::host::Op;
-use crate::wire::{
-    Integer, MAX_INTEGER, bounded, decode_base64, decode_base64url, encode_base64url, integer,
-    is_id, is_url, json_string, parse,
-};
+use crate::fields::{Fault, Fields};
+use crate::host::{Keyed, is_runners, now_ms};
+use crate::wire::{Integer, integer, is_text, is_url, json_string, parse};
 
 /// The protocol version every frame carries as `v`.
 pub const VERSION: u64 = 1;
 
 /// The most bytes a body carries, decoded: the host answer bound.
-pub const MAX_BODY_BYTES: usize = 5_242_880;
+pub const MAX_BODY_BYTES: usize = host_api::MAX_ANSWER_BYTES;
 
 /// The most bytes a frame's JSON spans, its length prefix excluded.
 pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 
 /// The credit a fetch starts with, 1 MiB: four of the keeper's 256 KiB
-/// chunks, which bounds what a fetch's inbox holds beside its head (C4).
+/// chunks, which bounds what a fetch's inbox holds beside its head.
 pub const INITIAL_CREDIT: u64 = 1_048_576;
 
-/// The most headers a fetch's answer carries, and the bounds of each.
-pub const MAX_HEADERS: usize = 128;
-pub const MAX_HEADER_NAME_BYTES: usize = 256;
-pub const MAX_HEADER_VALUE_BYTES: usize = 8192;
-
-/// The most bytes a signed header spans: a host call's longest.
-pub const MAX_SIGNED_HEADER_BYTES: usize = MAX_CALL_HEADER_BYTES;
-
-/// The most bytes an attached answer's frame carries, its kind byte and
-/// sealed value.
-pub const MAX_ATTACHED_FRAME_BYTES: usize = 65_536;
-
-/// The methods a fetch names (`Prima.Destination.methods/0`).
+/// The methods a fetch names.
 pub const METHODS: [&str; 7] = ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"];
 
 /// The purposes an attached fetch names.
 pub const PURPOSES: [&str; 2] = ["fetch", "stream"];
 
-/// The most bytes a pinned fetch's path and an attached fetch's URL span.
+/// The most bytes a pinned fetch's path spans.
 pub const MAX_PATH_BYTES: usize = 8192;
-pub const MAX_URL_BYTES: usize = 8192;
 
 /// The most host calls a service carries of a runner unanswered, and the
 /// most fetches open, each until its `fetch_end` whether or not it is still
 /// read: the service closes the channel for the one past either, so the
-/// runner never sends it (`Prima.RunnerRelay.max_calls/0`, `max_fetches/0`).
+/// runner never sends it.
 pub const MAX_CALLS: usize = 64;
 pub const MAX_FETCHES: usize = 16;
 
 /// The most of those calls that guests' imports hold at once
-/// (`crate::host::Op::guest`): the other 16 places are only the runner's
+/// (`crate::host::is_guests`): the other 16 places are only the runner's
 /// own calls', so no number of calls guests start keeps an attach, a
 /// renewal, a close, a fetch of a reagent, a denial's report or a
 /// release from a place; those wait only for each other.
 pub const MAX_GUEST_CALLS: usize = 48;
 
 /// The codes a service ends a fetch with, each with what it means
-/// (`Prima.RunnerRelay.fetch_end_codes/0`); a `fetch_end` naming any other
+/// (`runner_relay.json`'s `codes`); a `fetch_end` naming any other
 /// code ends it for the transport's own failure, which that code names.
 pub const FETCH_END_CODES: [&str; 30] = [
     "timeout",
@@ -146,7 +138,7 @@ impl Drop for Headers {
 pub enum Outgoing {
     HostCall {
         attempt: String,
-        op: Op,
+        op: Callback,
         header: String,
         body: Vec<u8>,
     },
@@ -293,6 +285,17 @@ pub enum Refusal {
     CreditExceeded,
 }
 
+impl From<Fault> for Refusal {
+    fn from(fault: Fault) -> Refusal {
+        match fault {
+            Fault::Unknown(name) => Refusal::UnknownField(name),
+            Fault::Missing(name) => Refusal::MissingField(name),
+            Fault::WrongType(name) => Refusal::WrongType(name),
+            Fault::Invalid(name) => Refusal::InvalidField(name),
+        }
+    }
+}
+
 impl Refusal {
     /// The code a `close` frame carries for this refusal: its own name, or
     /// `malformed` for one naming a member.
@@ -384,7 +387,7 @@ const SENT_ONLY: [&str; 3] = ["host_call", "fetch", "credit"];
 impl Channel {
     /// The channel as the runner opens it, carrying its assigned `attempt`.
     pub fn new(attempt: &str) -> Result<Self, Invalid> {
-        if !is_id(attempt) {
+        if !is_value(attempt) {
             return Err(Invalid("attempt"));
         }
         Ok(Channel {
@@ -399,7 +402,7 @@ impl Channel {
 
     /// The channel carrying `attempt` too: another attempt of the subtree.
     pub fn admit(&mut self, attempt: &str) -> Result<(), Invalid> {
-        if !is_id(attempt) {
+        if !is_value(attempt) {
             return Err(Invalid("attempt"));
         }
         self.attempts.insert(attempt.to_owned());
@@ -410,7 +413,7 @@ impl Channel {
     /// runner is assigned: its numbering goes on, and it is refused while
     /// anything of the last subtree is outstanding.
     pub fn rebind(&mut self, attempt: &str) -> Result<(), Rebind> {
-        if !is_id(attempt) {
+        if !is_value(attempt) {
             return Err(Rebind::Invalid(Invalid("attempt")));
         }
         if !self.idle() {
@@ -451,11 +454,6 @@ impl Channel {
         self.calls.is_empty() && self.fetches.is_empty()
     }
 
-    /// How many host calls are unanswered.
-    pub fn open_calls(&self) -> usize {
-        self.calls.len()
-    }
-
     /// How many fetches are open, each until its `fetch_end`.
     pub fn open_fetches(&self) -> usize {
         self.fetches.len()
@@ -488,7 +486,7 @@ impl Channel {
         // Reserved whole, so the frame is written in place and never moved.
         let head = format!(
             "{{\"v\":{VERSION},\"attempt\":{},\"seq\":{seq},\"kind\":\"{kind}\"",
-            json_string(attempt)
+            json_string(attempt).as_str()
         );
         let length = head.len()
             + 1
@@ -535,7 +533,7 @@ impl Channel {
             }
             Outgoing::Credit { re, bytes, .. } => {
                 let fetch = self.open_fetch(*re, attempt).map_err(Unsent::Refused)?;
-                fetch.credit = fetch.credit.saturating_add(*bytes).min(MAX_INTEGER);
+                fetch.credit = fetch.credit.saturating_add(*bytes).min(MAX_SAFE_INTEGER);
             }
             Outgoing::Close { .. } => {}
         }
@@ -589,55 +587,50 @@ impl Channel {
                 Refusal::UnknownKind
             });
         };
-        let read = Reader(object);
-        if let Some(unknown) = object.keys().find(|key| {
-            !matches!(key.as_str(), "v" | "kind" | "attempt" | "seq")
-                && !members.contains(&key.as_str())
-        }) {
-            return Err(Refusal::UnknownField(unknown.clone()));
-        }
+        let read = Fields::of(object);
+        read.only(&[&["v", "kind", "attempt", "seq"], *members].concat())?;
         let attempt = read.id("attempt")?;
-        let seq = read.seq("seq")?;
+        let seq = read_seq(&read, "seq")?;
         // Each kind's members, in order.
         let frame = match *kind {
             "host_answer" => Incoming::HostAnswer {
                 attempt,
                 seq,
-                re: read.seq("re")?,
-                status: read.nullable("status", |r, n| r.status(n))?,
-                body: read.body("body")?,
+                re: read_seq(&read, "re")?,
+                status: read.nullable("status", read_status)?,
+                body: read_body(&read, "body")?,
             },
             "fetch_chunk" => Incoming::FetchChunk {
                 attempt,
                 seq,
-                re: read.seq("re")?,
-                status: read.nullable("status", |r, n| r.status(n))?,
-                headers: read.nullable("headers", |r, n| r.headers(n))?,
-                body: read.body("body")?,
+                re: read_seq(&read, "re")?,
+                status: read.nullable("status", read_status)?,
+                headers: read.nullable("headers", read_headers)?,
+                body: read_body(&read, "body")?,
             },
             "fetch_end" => Incoming::FetchEnd {
                 attempt,
                 seq,
-                re: read.seq("re")?,
-                error: read.nullable("error", |r, n| r.code(n))?,
+                re: read_seq(&read, "re")?,
+                error: read.nullable("error", |read, name| read.that(name, is_code))?,
             },
             "close" => Incoming::Close {
                 attempt,
                 seq,
-                reason: read.code("reason")?,
+                reason: read.that("reason", is_code)?,
             },
             "attached_frame" => Incoming::AttachedFrame {
                 attempt,
                 seq,
-                re: read.seq("re")?,
-                frame: read.frame("frame")?,
+                re: read_seq(&read, "re")?,
+                frame: read_attached(&read, "frame")?,
             },
             _attached_refusal => Incoming::AttachedRefusal {
                 attempt,
                 seq,
-                re: read.seq("re")?,
-                header: read.signed_header("header")?,
-                body: read.body("body")?,
+                re: read_seq(&read, "re")?,
+                header: read.that("header", is_signed_header)?,
+                body: read_body(&read, "body")?,
             },
         };
         if seq != self.received {
@@ -757,7 +750,7 @@ impl Member<'_> {
     fn len(&self) -> usize {
         match self {
             Member::Text(text) => text.len(),
-            Member::Body(body) => body.len().div_ceil(3) * 4 + 2,
+            Member::Body(body) => b64::encoded_len(body.len()) + 2,
         }
     }
 
@@ -768,8 +761,8 @@ impl Member<'_> {
             Member::Body(body) => {
                 frame.push(b'"');
                 let at = frame.len();
-                frame.resize(at + body.len().div_ceil(3) * 4, 0);
-                crate::wire::encode_base64_slice(body, &mut frame[at..]);
+                frame.resize(at + b64::encoded_len(body.len()), 0);
+                b64::encode_slice(body, &mut frame[at..]);
                 frame.push(b'"');
             }
         }
@@ -791,18 +784,19 @@ fn written(frame: &Outgoing) -> Result<(&str, &'static str, Members<'_>), Invali
         | Outgoing::Credit { attempt, .. }
         | Outgoing::Close { attempt, .. } => attempt,
     };
-    check(is_id(attempt), "attempt")?;
+    check(is_value(attempt), "attempt")?;
     Ok(match frame {
         Outgoing::HostCall {
             op, header, body, ..
         } => {
-            check(signed_header(header), "header")?;
+            check(is_runners(*op), "op")?;
+            check(is_signed_header(header), "header")?;
             (
                 attempt,
                 "host_call",
                 vec![
-                    ("op", text(op.name()).into()),
-                    ("header", text(header).into()),
+                    ("op", json_string(op.name()).into()),
+                    ("header", json_string(header).into()),
                     ("body", body_member(body)?),
                 ],
             )
@@ -815,16 +809,16 @@ fn written(frame: &Outgoing) -> Result<(&str, &'static str, Members<'_>), Invali
             body,
             ..
         } => {
-            check(is_pin(pin), "pin")?;
+            check(is_pin_id(pin), "pin")?;
             check(METHODS.contains(&method.as_str()), "method")?;
             check(is_path(path), "path")?;
             (
                 attempt,
                 "fetch",
                 vec![
-                    ("pin", text(pin).into()),
-                    ("method", text(method).into()),
-                    ("path", text(path).into()),
+                    ("pin", json_string(pin).into()),
+                    ("method", json_string(method).into()),
+                    ("path", json_string(path).into()),
                     ("headers", headers_text(headers)?.into()),
                     ("body", body_member(body)?),
                 ],
@@ -842,31 +836,31 @@ fn written(frame: &Outgoing) -> Result<(&str, &'static str, Members<'_>), Invali
             ..
         } => {
             check(is_call_id(call_id), "call_id")?;
-            check((1..=MAX_INTEGER).contains(ask_no), "ask_no")?;
-            check(is_connection(connection), "connection")?;
+            check((1..=MAX_SAFE_INTEGER).contains(ask_no), "ask_no")?;
+            check(is_need(connection), "connection")?;
             check(PURPOSES.contains(&purpose.as_str()), "purpose")?;
             check(METHODS.contains(&method.as_str()), "method")?;
             check(
-                url.len() <= MAX_URL_BYTES && crate::wire::is_text(url) && is_url(url),
+                url.len() <= MAX_URL_BYTES && is_text(url) && is_url(url),
                 "url",
             )?;
             (
                 attempt,
                 "fetch",
                 vec![
-                    ("call_id", text(call_id).into()),
+                    ("call_id", json_string(call_id).into()),
                     ("ask_no", Zeroizing::new(ask_no.to_string()).into()),
-                    ("connection", text(connection).into()),
-                    ("purpose", text(purpose).into()),
-                    ("method", text(method).into()),
-                    ("url", text(url).into()),
+                    ("connection", json_string(connection).into()),
+                    ("purpose", json_string(purpose).into()),
+                    ("method", json_string(method).into()),
+                    ("url", json_string(url).into()),
                     ("headers", headers_text(headers)?.into()),
                     ("body", body_member(body)?),
                 ],
             )
         }
         Outgoing::Credit { re, bytes, .. } => {
-            check(*re <= MAX_INTEGER, "re")?;
+            check(*re <= MAX_SAFE_INTEGER, "re")?;
             check((1..=MAX_BODY_BYTES as u64).contains(bytes), "bytes")?;
             (
                 attempt,
@@ -879,64 +873,17 @@ fn written(frame: &Outgoing) -> Result<(&str, &'static str, Members<'_>), Invali
         }
         Outgoing::Close { reason, .. } => {
             check(is_code(reason), "reason")?;
-            (attempt, "close", vec![("reason", text(reason).into())])
+            (
+                attempt,
+                "close",
+                vec![("reason", json_string(reason).into())],
+            )
         }
     })
 }
 
-/// `value` as a JSON string, written in place as `crate::wire::json_string`
-/// writes it, and cleared when dropped.
-fn text(value: &str) -> Zeroizing<String> {
-    let mut written = Zeroizing::new(String::with_capacity(json_length(value)));
-    escape_into(value, &mut written);
-    written
-}
-
-// How long `value` is as a JSON string.
-fn json_length(value: &str) -> usize {
-    2 + value
-        .chars()
-        .map(|c| match c {
-            '"' | '\\' | '\u{08}' | '\t' | '\n' | '\u{0c}' | '\r' => 2,
-            c if (c as u32) < 0x20 => 6,
-            c => c.len_utf8(),
-        })
-        .sum::<usize>()
-}
-
-// `value` as a JSON string, escaped as serde_json escapes one.
-fn escape_into(value: &str, out: &mut String) {
-    out.push('"');
-    for c in value.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{08}' => out.push_str("\\b"),
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\u{0c}' => out.push_str("\\f"),
-            '\r' => out.push_str("\\r"),
-            c if (c as u32) < 0x20 => {
-                out.push_str("\\u00");
-                out.push(char::from(b"0123456789abcdef"[(c as usize) >> 4]));
-                out.push(char::from(b"0123456789abcdef"[(c as usize) & 0xf]));
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}
-
 fn check(valid: bool, member: &'static str) -> Result<(), Invalid> {
     if valid { Ok(()) } else { Err(Invalid(member)) }
-}
-
-/// A pin's id: 1 to 128 letters, digits, `_` or `-`.
-fn is_pin(text: &str) -> bool {
-    (1..=128).contains(&text.len())
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// A path and query, from `/`, of printable ASCII without spaces.
@@ -945,32 +892,6 @@ fn is_path(text: &str) -> bool {
         && text
             .strip_prefix('/')
             .is_some_and(|rest| rest.bytes().all(|b| (0x21..=0x7e).contains(&b)))
-}
-
-/// A call id: 16 bytes as unpadded base64url, spelled as encoding them
-/// spells them.
-fn is_call_id(text: &str) -> bool {
-    text.len() == 22
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-        && decode_base64url(text)
-            .is_some_and(|bytes| bytes.len() == 16 && encode_base64url(&bytes) == text)
-}
-
-/// The need an attached fetch is made on: a lowercase letter, then up to
-/// 31 lowercase letters, digits, `_` or `-`.
-fn is_connection(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    (1..=32).contains(&bytes.len())
-        && bytes[0].is_ascii_lowercase()
-        && bytes[1..]
-            .iter()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_' || *b == b'-')
-}
-
-fn signed_header(text: &str) -> bool {
-    text.len() <= MAX_SIGNED_HEADER_BYTES && is_signed_header(text)
 }
 
 fn body_member(body: &[u8]) -> Result<Member<'_>, Invalid> {
@@ -991,7 +912,7 @@ fn headers_text(headers: &[Header]) -> Result<Zeroizing<String>, Invalid> {
     )?;
     let length = 2 + headers
         .iter()
-        .map(|(name, value)| json_length(name) + json_length(value) + 4)
+        .map(|(name, value)| text_len(name) + text_len(value) + 4)
         .sum::<usize>();
     let mut written = Zeroizing::new(String::with_capacity(length));
     written.push('[');
@@ -1000,9 +921,9 @@ fn headers_text(headers: &[Header]) -> Result<Zeroizing<String>, Invalid> {
             written.push(',');
         }
         written.push('[');
-        escape_into(name, &mut written);
+        write_text(name, Hex::Lower, &mut written);
         written.push(',');
-        escape_into(value, &mut written);
+        write_text(value, Hex::Lower, &mut written);
         written.push(']');
     }
     written.push(']');
@@ -1019,142 +940,62 @@ pub fn is_code(text: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
 }
 
-/// A signed header's text: printable ASCII, spaces included.
+/// A signed header's text: printable ASCII, spaces included, no longer than a
+/// host call's longest.
 fn is_signed_header(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|b| (0x20..=0x7e).contains(&b))
+    (1..=MAX_CALL_HEADER_BYTES).contains(&text.len())
+        && text.bytes().all(|b| (0x20..=0x7e).contains(&b))
 }
 
-/// A header name: an HTTP token.
-fn is_header_name(text: &str) -> bool {
-    !text.is_empty()
-        && text.len() <= MAX_HEADER_NAME_BYTES
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+fn read_seq(frame: &Fields<'_>, name: &str) -> Result<u64, Fault> {
+    frame.integer(name, 0..=MAX_SAFE_INTEGER)
 }
 
-/// A header value: no control character but a tab.
-fn is_header_value(text: &str) -> bool {
-    text.len() <= MAX_HEADER_VALUE_BYTES && !text.chars().any(|c| c.is_ascii_control() && c != '\t')
+fn read_status(frame: &Fields<'_>, name: &str) -> Result<u16, Fault> {
+    let status = frame.integer(name, 100..=599)?;
+    Ok(u16::try_from(status).expect("a status is under 600"))
 }
 
-/// A received frame's members, each refusal naming its member.
-struct Reader<'a>(&'a Map<String, Value>);
-
-impl Reader<'_> {
-    fn member(&self, name: &str) -> Result<&Value, Refusal> {
-        self.0
-            .get(name)
-            .ok_or_else(|| Refusal::MissingField(name.to_owned()))
+// A text longer than the largest body's base64 is too large before it is
+// decoded.
+fn read_body(frame: &Fields<'_>, name: &str) -> Result<Vec<u8>, Refusal> {
+    let text = frame.string(name)?;
+    if text.len() > b64::encoded_len(MAX_BODY_BYTES) {
+        return Err(Refusal::BodyTooLarge);
     }
+    let bytes = b64::decode_carried(text).ok_or_else(|| frame.invalid(name))?;
+    if bytes.len() > MAX_BODY_BYTES {
+        return Err(Refusal::BodyTooLarge);
+    }
+    Ok(bytes)
+}
 
-    fn nullable<T>(
-        &self,
-        name: &str,
-        read: impl Fn(&Self, &str) -> Result<T, Refusal>,
-    ) -> Result<Option<T>, Refusal> {
-        if self.member(name)?.is_null() {
-            Ok(None)
-        } else {
-            read(self, name).map(Some)
+// An attached answer's frame, a kind byte and a sealed value: at least two
+// bytes.
+fn read_attached(frame: &Fields<'_>, name: &str) -> Result<Vec<u8>, Fault> {
+    const MOST: usize = prima::locus::host_api::MAX_FRAME_BYTES;
+    let text = frame.string(name)?;
+    Some(text)
+        .filter(|text| text.len() <= b64::encoded_len(MOST))
+        .and_then(b64::decode_carried)
+        .filter(|bytes| (2..=MOST).contains(&bytes.len()))
+        .ok_or_else(|| frame.invalid(name))
+}
+
+fn read_headers(frame: &Fields<'_>, name: &str) -> Result<Vec<Header>, Fault> {
+    let values = frame.list(name)?;
+    let pair = |pair: &Value| match pair.as_array().map(Vec::as_slice) {
+        Some([Value::String(header), Value::String(value)])
+            if is_header_name(header) && is_header_value(value) =>
+        {
+            Some((header.clone(), value.clone()))
         }
-    }
-
-    fn string(&self, name: &str) -> Result<&str, Refusal> {
-        self.member(name)?
-            .as_str()
-            .ok_or_else(|| Refusal::WrongType(name.to_owned()))
-    }
-
-    fn matching(&self, name: &str, valid: impl Fn(&str) -> bool) -> Result<String, Refusal> {
-        let value = self.string(name)?;
-        if valid(value) {
-            Ok(value.to_owned())
-        } else {
-            Err(Refusal::InvalidField(name.to_owned()))
-        }
-    }
-
-    fn id(&self, name: &str) -> Result<String, Refusal> {
-        self.matching(name, is_id)
-    }
-
-    fn code(&self, name: &str) -> Result<String, Refusal> {
-        self.matching(name, is_code)
-    }
-
-    fn signed_header(&self, name: &str) -> Result<String, Refusal> {
-        self.matching(name, |text| {
-            text.len() <= MAX_SIGNED_HEADER_BYTES && is_signed_header(text)
-        })
-    }
-
-    fn integer(&self, name: &str, range: std::ops::RangeInclusive<u64>) -> Result<u64, Refusal> {
-        bounded(self.member(name)?, range).map_err(|integer| {
-            if integer {
-                Refusal::InvalidField(name.to_owned())
-            } else {
-                Refusal::WrongType(name.to_owned())
-            }
-        })
-    }
-
-    fn seq(&self, name: &str) -> Result<u64, Refusal> {
-        self.integer(name, 0..=MAX_INTEGER)
-    }
-
-    fn status(&self, name: &str) -> Result<u16, Refusal> {
-        self.integer(name, 100..=599)
-            .map(|status| u16::try_from(status).expect("a status is under 600"))
-    }
-
-    // A text longer than the largest body's base64 is too large before it
-    // is decoded.
-    fn body(&self, name: &str) -> Result<Vec<u8>, Refusal> {
-        let text = self.string(name)?;
-        if text.len() > MAX_BODY_BYTES.div_ceil(3) * 4 {
-            return Err(Refusal::BodyTooLarge);
-        }
-        let bytes = decode_base64(text).ok_or_else(|| Refusal::InvalidField(name.to_owned()))?;
-        if bytes.len() > MAX_BODY_BYTES {
-            return Err(Refusal::BodyTooLarge);
-        }
-        Ok(bytes)
-    }
-
-    // A kind byte and a sealed value: at least two bytes.
-    fn frame(&self, name: &str) -> Result<Vec<u8>, Refusal> {
-        let text = self.string(name)?;
-        let invalid = || Refusal::InvalidField(name.to_owned());
-        if text.len() > MAX_ATTACHED_FRAME_BYTES.div_ceil(3) * 4 {
-            return Err(invalid());
-        }
-        match decode_base64(text) {
-            Some(bytes) if (2..=MAX_ATTACHED_FRAME_BYTES).contains(&bytes.len()) => Ok(bytes),
-            _ => Err(invalid()),
-        }
-    }
-
-    fn headers(&self, name: &str) -> Result<Vec<Header>, Refusal> {
-        let Value::Array(values) = self.member(name)? else {
-            return Err(Refusal::WrongType(name.to_owned()));
-        };
-        let invalid = || Refusal::InvalidField(name.to_owned());
-        if values.len() > MAX_HEADERS {
-            return Err(invalid());
-        }
-        values
-            .iter()
-            .map(|pair| match pair.as_array().map(Vec::as_slice) {
-                Some([Value::String(header), Value::String(value)])
-                    if is_header_name(header) && is_header_value(value) =>
-                {
-                    Ok((header.clone(), value.clone()))
-                }
-                _ => Err(invalid()),
-            })
-            .collect()
-    }
+        _ => None,
+    };
+    (values.len() <= MAX_HEADERS)
+        .then(|| values.iter().map(pair).collect::<Option<_>>())
+        .flatten()
+        .ok_or_else(|| frame.invalid(name))
 }
 
 // ============================================================================
@@ -1166,7 +1007,7 @@ impl Reader<'_> {
 /// that owns the `Channel` and reads, one that writes, and a handle every
 /// host call and fetch of the runner's subtree goes through.
 ///
-/// The relay has no cancel for a call or a fetch (section 5.5 of the plan).
+/// The relay has no cancel for a call or a fetch.
 /// A host call waits for a place among `MAX_CALLS` before it is signed
 /// (`Place`), and holds it until its answer arrives: a caller that stopped
 /// waiting before it had one leaves nothing behind, and one that stopped
@@ -1194,8 +1035,8 @@ impl Reader<'_> {
 pub struct Relay {
     commands: tokio::sync::mpsc::UnboundedSender<Command>,
     closed: tokio::sync::watch::Receiver<bool>,
-    places: std::sync::Arc<tokio::sync::Semaphore>,
-    guest_places: std::sync::Arc<tokio::sync::Semaphore>,
+    places: Arc<tokio::sync::Semaphore>,
+    guest_places: Arc<tokio::sync::Semaphore>,
 }
 
 enum Command {
@@ -1215,7 +1056,7 @@ enum Command {
     },
     Call {
         attempt: String,
-        op: Op,
+        op: Callback,
         header: String,
         body: Vec<u8>,
         place: crate::host::Place,
@@ -1244,11 +1085,21 @@ enum Command {
 }
 
 /// What opens an attached fetch's answer as it arrives: the reader of its
-/// frames, sealed for its call id, and the attempt's keys, under which
+/// frames, sealed for its call id, and the attempt and its keys, under which
 /// CYFR's refusal of it is verified.
 pub struct Opener {
-    pub frames: crate::auth::FrameReader,
-    pub keys: crate::auth::AttemptKeys,
+    frames: Frames<'static>,
+    keyed: Keyed,
+}
+
+impl Opener {
+    /// The opener of the answer to the request `call_id` of the attempt.
+    pub fn new(keyed: Keyed, call_id: &str) -> Opener {
+        Opener {
+            frames: Frames::shared(keyed.keys.clone(), call_id),
+            keyed,
+        }
+    }
 }
 
 /// How a fetch ended.
@@ -1257,7 +1108,7 @@ pub enum Ended {
     /// Its answer arrived whole.
     Whole,
     /// The service ended it early with this code
-    /// (`Prima.RunnerRelay.fetch_end_codes/0`, or a transport's own).
+    /// (`FETCH_END_CODES`, or a transport's own).
     Code(String),
     /// CYFR refused the attached request before it made it: its refusal,
     /// verified (`read_refusal`).
@@ -1309,16 +1160,6 @@ impl Inbox {
     pub fn status(&self) -> Option<u16> {
         self.head.as_ref().map(|(status, _)| *status)
     }
-
-    /// How the fetch ended, once it did.
-    pub fn end(&self) -> Option<&Ended> {
-        self.end.as_ref()
-    }
-
-    /// Whether the fetch is attached.
-    pub fn attached(&self) -> bool {
-        self.attached
-    }
 }
 
 /// A fetch's inbox, shared by the relay that fills it and those that read
@@ -1359,14 +1200,14 @@ pub enum Unfetched {
 /// reads. Dropped before its end, the fetch drains.
 pub struct Fetch {
     re: u64,
-    shared: std::sync::Arc<Shared>,
+    shared: Arc<Shared>,
     commands: tokio::sync::mpsc::UnboundedSender<Command>,
 }
 
 /// One who watches a fetch's inbox without reading it: what its attempt
 /// records of it, whoever reads its answer.
 pub struct Watch {
-    shared: std::sync::Arc<Shared>,
+    shared: Arc<Shared>,
     changed: tokio::sync::watch::Receiver<u64>,
 }
 
@@ -1375,11 +1216,6 @@ impl Watch {
     pub fn now(&self) -> (Option<u16>, Option<Ended>) {
         let inbox = self.shared.inbox.lock().expect("a fetch's inbox");
         (inbox.status(), inbox.end.clone())
-    }
-
-    /// Whether the fetch is attached.
-    pub fn attached(&self) -> bool {
-        self.shared.inbox.lock().expect("a fetch's inbox").attached
     }
 
     /// Wait for the inbox to change.
@@ -1491,7 +1327,7 @@ impl Relay {
         let (bytes, outbox) = tokio::sync::mpsc::unbounded_channel::<Zeroizing<Vec<u8>>>();
         let (write_failed_tx, write_failed) = tokio::sync::oneshot::channel::<()>();
         let (written_tx, written) = tokio::sync::oneshot::channel::<()>();
-        let places = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CALLS));
+        let places = Arc::new(tokio::sync::Semaphore::new(MAX_CALLS));
         tokio::spawn(write_frames(writer, outbox, write_failed_tx, written_tx));
         tokio::spawn(serve(
             reader,
@@ -1506,7 +1342,7 @@ impl Relay {
             commands,
             closed,
             places,
-            guest_places: std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_GUEST_CALLS)),
+            guest_places: Arc::new(tokio::sync::Semaphore::new(MAX_GUEST_CALLS)),
         }
     }
 
@@ -1632,27 +1468,27 @@ pub struct Poster {
 }
 
 impl crate::host::Post for Poster {
-    fn place(&mut self, op: Op) -> impl std::future::Future<Output = Option<crate::host::Place>> {
+    fn place(
+        &mut self,
+        op: Callback,
+    ) -> impl std::future::Future<Output = Option<crate::host::Place>> {
         let places = self.relay.places.clone();
-        let guest_places = op.guest().then(|| self.relay.guest_places.clone());
+        let guest_places = crate::host::is_guests(op).then(|| self.relay.guest_places.clone());
         async move {
             // A guest's call takes its share's place first, so the places
             // past that share stay the runner's own.
-            let guest = match guest_places {
-                Some(guest_places) => Some(guest_places.acquire_owned().await.ok()?),
-                None => None,
-            };
-            let permit = places.acquire_owned().await.ok()?;
-            Some(match guest {
-                Some(guest) => crate::host::Place::held_for_guest(permit, guest),
-                None => crate::host::Place::held(permit),
-            })
+            let mut place = crate::host::Place::default();
+            if let Some(guest_places) = guest_places {
+                place.hold(guest_places.acquire_owned().await.ok()?);
+            }
+            place.hold(places.acquire_owned().await.ok()?);
+            Some(place)
         }
     }
 
     fn post(
         &mut self,
-        op: Op,
+        op: Callback,
         header: String,
         body: Vec<u8>,
         place: crate::host::Place,
@@ -1711,7 +1547,7 @@ async fn write_frames<W>(
 struct Owned {
     attempt: String,
     name: String,
-    shared: std::sync::Arc<Shared>,
+    shared: Arc<Shared>,
     received: u64,
     granted: u64,
     _held: Option<Box<dyn std::any::Any + Send + Sync>>,
@@ -1747,7 +1583,7 @@ impl Serving {
     fn call(
         &mut self,
         attempt: String,
-        op: Op,
+        op: Callback,
         header: String,
         body: Vec<u8>,
         place: crate::host::Place,
@@ -1826,7 +1662,7 @@ impl Serving {
         let attached = matches!(frame, Outgoing::AttachedFetch { .. });
         drop(frame);
         let (changed, _) = tokio::sync::watch::channel(0);
-        let shared = std::sync::Arc::new(Shared {
+        let shared = Arc::new(Shared {
             inbox: std::sync::Mutex::new(Inbox {
                 head: None,
                 head_read: false,
@@ -1936,18 +1772,18 @@ impl Serving {
             Some(opener.frames.read(&frame))
         });
         match read {
-            Some(Ok(crate::auth::AnswerFrame::Head { status, headers })) => {
+            Some(Ok(Frame::Head { status, headers })) => {
                 shared.with(|inbox| inbox.head = Some((status, Headers(headers))));
                 self.arrived(re, frame.len(), None)
             }
-            Some(Ok(crate::auth::AnswerFrame::Chunk(body))) => {
-                self.arrived(re, frame.len(), Some(&body))
+            Some(Ok(Frame::Chunk(body))) => {
+                self.arrived(re, frame.len(), Some(&Zeroizing::new(body)))
             }
-            Some(Ok(crate::auth::AnswerFrame::End)) => {
+            Some(Ok(Frame::End)) => {
                 self.ends(re, Ended::Whole);
                 self.arrived(re, frame.len(), None)
             }
-            Some(Ok(crate::auth::AnswerFrame::Error { kind, message })) => {
+            Some(Ok(Frame::Error { kind, message })) => {
                 self.ends(re, Ended::Failed { kind, message });
                 self.arrived(re, frame.len(), None)
             }
@@ -2082,24 +1918,18 @@ impl Serving {
 /// naming the fetch's call id. CYFR's `lost` leaves what it did unknown;
 /// anything else does not read.
 pub fn read_refusal(opener: &Opener, header: &str, body: &[u8]) -> Ended {
-    let keys = &opener.keys;
-    let now = crate::attempt::now_ms();
-    let Ok((fields, _hash)) = crate::auth::verify_call_header(&keys.call, header, now) else {
+    let Keyed { attempt, keys } = &opener.keyed;
+    let Ok(fields) = CallFields::verify_under(&keys.call, header, now_ms()) else {
         return Ended::Unread;
     };
-    if fields.attempt != keys.attempt {
+    if fields.attempt != *attempt {
         return Ended::Unread;
     }
-    let Ok(plain) =
-        crate::auth::open_call(&keys.seal, crate::auth::Direction::Answer, &fields, body)
-    else {
+    let Some(plain) = crate::host::opened(keys, &fields, body) else {
         return Ended::Unread;
     };
-    // An attached fetch's refusal reads as any small call's answer but a
-    // pin's.
-    let op = Op::named("release_child").expect("a callback");
     let named = || {
-        crate::wire::parse(&plain).and_then(|answer| {
+        parse(&plain).and_then(|answer| {
             answer
                 .value()
                 .get("call_id")
@@ -2107,7 +1937,7 @@ pub fn read_refusal(opener: &Opener, header: &str, body: &[u8]) -> Ended {
                 .map(str::to_owned)
         })
     };
-    let ended = match crate::host::answered(op, Zeroizing::new(plain.to_vec())) {
+    let ended = match crate::host::answered(Callback::AttachedFetch, plain.clone()) {
         Ok(crate::host::Reading::GuestError { kind, message, .. }) => Ended::Refused {
             kind: kind.to_string(),
             message: message.to_string(),
@@ -2139,7 +1969,7 @@ async fn serve<R>(
         tokio::sync::oneshot::Receiver<()>,
     ),
     closed: tokio::sync::watch::Sender<bool>,
-    places: std::sync::Arc<tokio::sync::Semaphore>,
+    places: Arc<tokio::sync::Semaphore>,
 ) where
     R: tokio::io::AsyncRead + Unpin,
 {

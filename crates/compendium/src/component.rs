@@ -949,7 +949,7 @@ pub(crate) mod tests {
     /// linked_interface`.
     #[test]
     fn every_linked_interface_of_wasi_is_written_down_and_no_other() {
-        const COMMENT: &str = "The interfaces of WASI 0.2 the runner links for a reagent (apps/locus/runner/src/engine.rs, wasmtime_wasi::p2::add_to_linker_async), without sockets. functions are each one's with the SHA-256 of its kind, what it takes and what it answers, as crates/compendium/src/component.rs spells them without docs, and resources those it defines, which it does not only use of another. Its test writes this file from the WIT folder of the wasmtime-wasi that apps/locus/runner/Cargo.lock names: WASI_WIT=<src/p2/wit> cargo test -p compendium --lib linked_interface.";
+        const COMMENT: &str = "The interfaces of WASI 0.2 the runner links for a reagent (apps/locus/runner/src/engine.rs, wasmtime_wasi::p2::add_to_linker_async), without sockets. functions are each one's with the SHA-256 of its kind, what it takes and what it answers, as crates/compendium/src/component.rs spells them without docs, and resources those it defines, which it does not only use of another. Its test writes this file from the WIT folder of the wasmtime-wasi that Cargo.lock names: WASI_WIT=<src/p2/wit> cargo test -p compendium --lib linked_interface.";
         let path = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src/wasi.json"));
         if let Ok(from) = std::env::var("WASI_WIT") {
             let mut files = Files::new();

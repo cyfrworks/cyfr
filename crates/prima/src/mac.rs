@@ -12,9 +12,10 @@
 
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use sha2::Sha256;
+use zeroize::Zeroizing;
 
 use crate::b64;
-use crate::digest::{Digest, decode_hex};
+use crate::digest::{Digest, decode_hex_into, encode_hex};
 use crate::json::MAX_SAFE_INTEGER;
 use crate::secret::{Secret, eq_ct};
 
@@ -24,13 +25,31 @@ pub type Key = Secret<[u8; 32]>;
 /// The most bytes one field's value spans.
 pub const MAX_VALUE_BYTES: usize = 256;
 
+/// The digits of 2^53 − 1, the longest an integer is written in.
+const MAX_INTEGER_BYTES: usize = 16;
+
+/// A SHA-256 in hexadecimal, and a MAC in unpadded base64url.
+const HASH_BYTES: usize = 64;
+const MAC_BYTES: usize = 43;
+
 /// How far a header's `ts` may be from the verifier's clock, either way.
 pub const WINDOW_MS: u64 = 30_000;
 
 /// The key 64 lowercase or uppercase hexadecimal digits spell.
 pub fn key_from_hex(text: &Secret<String>) -> Option<Key> {
     let lower = Secret::new(text.expose_secret().to_ascii_lowercase());
-    decode_hex(lower.expose_secret()).map(Secret::new)
+    key_from_lower_hex(lower.expose_secret())
+}
+
+/// The key 64 lowercase hexadecimal digits spell, and no other text: how a
+/// wire carries one.
+pub fn key_from_lower_hex(text: &str) -> Option<Key> {
+    Secret::written(|key: &mut [u8; 32]| decode_hex_into(text, key).ok_or(())).ok()
+}
+
+/// `key` as `key_from_lower_hex` reads it, cleared when it is dropped.
+pub fn key_to_hex(key: &Key) -> Zeroizing<String> {
+    Zeroizing::new(encode_hex(key.expose_secret()))
 }
 
 /// One value a key, a header or a seal is bound to.
@@ -160,6 +179,22 @@ impl<'h> Unchecked<'h> {
 }
 
 impl Envelope {
+    /// The most bytes a header of this kind spans: each field at its longest.
+    pub const fn max_bytes(&self) -> usize {
+        let mut bytes = "v1 kind= body= mac=".len() + self.kind.len() + HASH_BYTES + MAC_BYTES;
+        let mut index = 0;
+        while index < self.fields.len() {
+            let (name, kind) = &self.fields[index];
+            let value = match kind {
+                FieldType::Text => MAX_VALUE_BYTES,
+                FieldType::Integer => MAX_INTEGER_BYTES,
+            };
+            bytes += " =".len() + name.len() + value;
+            index += 1;
+        }
+        bytes
+    }
+
     /// The header over `body` with `values`, one for each field.
     pub fn sign(
         &self,
@@ -322,5 +357,29 @@ mod tests {
         }
         assert_eq!(ENVELOPE.verify(&key, &read, 5, 5), Ok(()));
         assert!(!format!("{read:?}").contains(read.mac));
+    }
+
+    #[test]
+    fn a_header_with_every_field_at_its_longest_is_as_long_as_one_may_be() {
+        let longest = [
+            Field::Text(&"a".repeat(MAX_VALUE_BYTES)),
+            Field::Integer(MAX_SAFE_INTEGER),
+        ];
+        let header = ENVELOPE.sign(&Secret::new([7; 32]), &longest, b"").unwrap();
+        assert_eq!(header.len(), ENVELOPE.max_bytes());
+    }
+
+    #[test]
+    fn a_wires_key_is_spelled_one_way() {
+        let lower = "0f".repeat(32);
+        let key = key_from_lower_hex(&lower).unwrap();
+        assert_eq!(key.expose_secret(), &[0x0f; 32]);
+        assert_eq!(*key_to_hex(&key), lower);
+        for refused in [&lower.to_uppercase(), &lower[1..], &lower[2..], ""] {
+            assert!(key_from_lower_hex(refused).is_none(), "{refused}");
+        }
+        // A person may write one either way.
+        let upper = Secret::new(lower.to_uppercase());
+        assert!(key_from_hex(&upper).unwrap().eq_ct(&key));
     }
 }

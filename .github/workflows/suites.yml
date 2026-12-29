@@ -129,8 +129,9 @@ jobs:
       - name: Check that the teller is built of nothing it does not list
         run: cargo deny --manifest-path crates/teller/Cargo.toml --locked check bans licenses sources
 
+      # But the runner, which its own job checks (scripts/runner.sh).
       - name: Lint every crate
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --exclude cyfr-runner --all-targets -- -D warnings
 
       - name: Compile what a release has
         run: cargo check --locked --release -p cyfrd -p teller
@@ -156,10 +157,10 @@ jobs:
       - *cargo-cache
 
       - name: Compile every test
-        run: cargo test --locked --workspace --no-run
+        run: cargo test --locked --workspace --exclude cyfr-runner --no-run
 
       - name: Test this shard's crates
-        run: scripts/ci/crate-shard.sh ${{ matrix.shard }} --workspace
+        run: scripts/ci/crate-shard.sh ${{ matrix.shard }} --workspace --exclude cyfr-runner
 
   enterprise:
     name: The hosting daemon
@@ -266,7 +267,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             _build/runner
-          key: ${{ runner.os }}-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}-runner-build-${{ hashFiles('rust-toolchain.toml', 'apps/locus/runner/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}-runner-build-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
 
       - &locus-go
         name: Set up Go
@@ -281,7 +282,7 @@ jobs:
       # The archive keeps the binaries' modes, which an artifact does not.
       - name: Set the binaries in an archive
         run: |
-          tar -cf "$RUNNER_TEMP/locus-bins.tar" _build/runner/release/cyfr-runner _build/runner/release/cyfr-runner.stamp \
+          tar -cf "$RUNNER_TEMP/locus-bins.tar" _build/runner/runner-release/cyfr-runner _build/runner/runner-release/cyfr-runner.stamp \
             _build/locus-bins/cyfr-locus-test _build/locus-bins/cyfr-locus-test.stamp
 
       - name: Set the archive out for the jobs that run them
@@ -332,7 +333,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             _build/runner
-          key: ${{ runner.os }}-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}-runner-${{ hashFiles('rust-toolchain.toml', 'apps/locus/runner/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}-runner-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
 
       # Together they are what `scripts/runner.sh check` does.
       - name: Test the runner
@@ -371,11 +372,7 @@ jobs:
           arch: ${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
 
       - name: Test what the release binary imports, and that it leaves no key in memory
-        working-directory: apps/locus/runner
-        run: >-
-          CYFR_TEST_RUNNER_BINARY="$(../../../scripts/runner.sh pair)" cargo test --locked
-          --test libc_imports --test process --test invoke --
-          every_libc_import _left_in_the_runners_memory
+        run: scripts/runner.sh shipped
 
       - name: Test that a pair built from other sources is refused
         run: bash tests/runner-pair-test.sh

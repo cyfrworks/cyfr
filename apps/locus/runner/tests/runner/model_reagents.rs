@@ -13,14 +13,12 @@
 //! requests by the URL they name: a short streamed answer, "ok", to a
 //! chat, and a model listing to anything else.
 
-mod support;
-
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::support::{self, Call, Fetches, Job, Reply, Service, Upstream, standard};
 use cyfr_runner::relay::INITIAL_CREDIT;
-use support::{Call, Fetches, Job, Reply, Service, Upstream, standard};
 
 const SOON: Duration = Duration::from_secs(60);
 

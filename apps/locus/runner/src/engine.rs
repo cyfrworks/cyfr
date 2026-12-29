@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The engine and its bounds (section 5.2 of the plan, and C4 of
-//! `docs/plans/reagents.md`).
+//! The engine and its bounds.
 //!
 //! **Configuration** (`config`) names every switch it depends on: the
 //! component model and its base async on (`wasm_component_model_async`,
@@ -21,17 +20,17 @@
 //! instead (below).
 //! Cranelift compiles at `OptLevel::None`, on one thread of the runner's
 //! own (`Compiler`), with no parallel compilation. Backtraces are off, so
-//! no error carries a guest's own function names. `tests/engine.rs`
+//! no error carries a guest's own function names. `tests/runner/engine.rs`
 //! asserts each switch.
 //!
 //! **A reagent's bytes** are compiled in memory, on the compile thread,
 //! only after they hash to their digest. The engine's configuration is
 //! what refuses each refused feature; a compile it refuses is classified
-//! there, after it, in `Prima.ReagentFeatures`'s order (`classify`):
+//! there, after it, in the contract's order (`classify`):
 //! valid with the refused features off, the failure is the engine's own,
 //! "Reagent compilation failed: ..."; otherwise valid with the
 //! validator's defaults it uses a refused feature, and invalid it is no
-//! WebAssembly, each in Prima's sentence
+//! WebAssembly, each in the contract's sentence
 //! (`contracts/vectors/reagent_features.json`). Nothing validates on the
 //! runner's own thread, so an attempt's budget, its lease and both
 //! channels run on whatever the compile thread is doing. A compile is
@@ -75,7 +74,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use sha2::Digest as _;
+use prima::digest::Digest;
+use prima::locus::envelope::MAX_BODY_BYTES;
 use wasmtime::component::{Component, HasSelf, Linker, Val};
 use wasmtime::wasmparser::{Validator, WasmFeatures};
 use wasmtime::{Config, OptLevel, Store, Trap};
@@ -96,7 +96,7 @@ pub const KEPT_FOR: Duration = Duration::from_secs(15 * 60);
 const COMPILE_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 /// The features a reagent may not use, by wasmparser's names
-/// (`Prima.ReagentFeatures.refused/0`).
+/// (`reagent_features.json`'s `refused`).
 pub const REFUSED: [(&str, WasmFeatures); 13] = [
     ("cm-async-stackful", WasmFeatures::CM_ASYNC_STACKFUL),
     (
@@ -117,8 +117,8 @@ pub const REFUSED: [(&str, WasmFeatures); 13] = [
 ];
 
 /// The most bytes a result's JSON text may take: a close's room, which the
-/// close measures again exactly as it seals (`crate::host::MAX_BODY_BYTES`).
-pub const OUTPUT_ROOM: usize = crate::host::MAX_BODY_BYTES;
+/// close measures again exactly as it seals.
+pub const OUTPUT_ROOM: usize = MAX_BODY_BYTES;
 
 /// Why a run gave no output.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,8 +167,8 @@ pub fn classify(bytes: &[u8]) -> Result<(), Unadmitted> {
 }
 
 /// The sentence of a refusal of the reagent of `digest`
-/// (`Prima.Refusal`'s, held to `contracts/vectors/reagent_features.json`).
-pub fn unadmitted(refusal: Unadmitted, digest: &str) -> String {
+/// (`reagent_features.json`'s `sentences`).
+pub fn unadmitted(refusal: Unadmitted, digest: Digest) -> String {
     match refusal {
         Unadmitted::FeatureRefused => format!(
             "The reagent {digest} uses a WebAssembly feature this runtime does not admit: \
@@ -179,23 +179,17 @@ pub fn unadmitted(refusal: Unadmitted, digest: &str) -> String {
     }
 }
 
-/// `bytes`' digest as an assignment names one: `sha256:` and 64 lowercase
-/// hexadecimal digits.
-pub fn digest(bytes: &[u8]) -> String {
-    format!("sha256:{}", crate::wire::hex(&sha2::Sha256::digest(bytes)))
-}
-
 /// The engine every run of a runner shares: its configuration, its one
 /// linker, its compile thread and the compiles it keeps.
 pub struct Engine {
     engine: wasmtime::Engine,
     linker: Linker<Guest>,
     compiler: Compiler,
-    kept: Arc<Mutex<HashMap<String, (Component, u64)>>>,
+    kept: Arc<Mutex<HashMap<Digest, (Component, u64)>>>,
     compiles: std::sync::atomic::AtomicU64,
     /// Each digest whose bytes are being fetched or compiled, by the one
     /// attempt doing so; the others wait for its compile.
-    fetching: Mutex<HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
+    fetching: Mutex<HashMap<Digest, std::sync::Weak<tokio::sync::Mutex<()>>>>,
 }
 
 impl Engine {
@@ -235,15 +229,15 @@ impl Engine {
     /// that turn until the guard is dropped: N attempts of one new digest
     /// make one fetch and one compile, the rest finding it kept. An attempt
     /// stopped while it holds the turn gives it up as it is dropped.
-    pub async fn turn(&self, digest: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    pub async fn turn(&self, digest: Digest) -> tokio::sync::OwnedMutexGuard<()> {
         let turn = {
             let mut fetching = self.fetching.lock().expect("the digests fetched");
             fetching.retain(|_digest, turn| turn.strong_count() > 0);
-            match fetching.get(digest).and_then(std::sync::Weak::upgrade) {
+            match fetching.get(&digest).and_then(std::sync::Weak::upgrade) {
                 Some(turn) => turn,
                 None => {
                     let turn = Arc::new(tokio::sync::Mutex::new(()));
-                    fetching.insert(digest.to_owned(), Arc::downgrade(&turn));
+                    fetching.insert(digest, Arc::downgrade(&turn));
                     turn
                 }
             }
@@ -252,9 +246,9 @@ impl Engine {
     }
 
     /// The compile kept for `digest`, if one is.
-    pub fn kept(&self, digest: &str) -> Option<Component> {
+    pub fn kept(&self, digest: Digest) -> Option<Component> {
         let kept = self.kept.lock().expect("the kept compiles");
-        kept.get(digest)
+        kept.get(&digest)
             .map(|(component, _compile)| component.clone())
     }
 
@@ -262,7 +256,7 @@ impl Engine {
     /// keep the compile; or the sentence why not, a refused compile
     /// classified there. A caller that stops waiting leaves the compile to
     /// run out on its thread.
-    pub async fn compile(&self, digest: &str, bytes: Vec<u8>) -> Result<Component, String> {
+    pub async fn compile(&self, digest: Digest, bytes: Vec<u8>) -> Result<Component, String> {
         let component = self.compiler.compile(digest, bytes).await?;
         // Each compile is one entry, and its own timer removes it when its
         // time passes, whether or not the runner looks it up again: a
@@ -273,9 +267,8 @@ impl Engine {
         self.kept
             .lock()
             .expect("the kept compiles")
-            .insert(digest.to_owned(), (component.clone(), compile));
+            .insert(digest, (component.clone(), compile));
         let kept = Arc::downgrade(&self.kept);
-        let digest = digest.to_owned();
         let until = tokio::time::Instant::now() + KEPT_FOR;
         tokio::spawn(async move {
             tokio::time::sleep_until(until).await;
@@ -473,7 +466,7 @@ struct Compiler {
 /// One compile: the reagent's digest and bytes, and where its compile
 /// or sentence goes.
 type Job = (
-    String,
+    Digest,
     Vec<u8>,
     tokio::sync::oneshot::Sender<Result<Component, String>>,
 );
@@ -495,7 +488,7 @@ impl Compiler {
                                 crate::log_line!(
                                     "cyfr-runner: the reagent {digest} is refused ({refusal:?})"
                                 );
-                                unadmitted(refusal, &digest)
+                                unadmitted(refusal, digest)
                             }
                         }
                     });
@@ -505,10 +498,10 @@ impl Compiler {
         Ok(Compiler { jobs })
     }
 
-    async fn compile(&self, digest: &str, bytes: Vec<u8>) -> Result<Component, String> {
+    async fn compile(&self, digest: Digest, bytes: Vec<u8>) -> Result<Component, String> {
         let (reply, compiled) = tokio::sync::oneshot::channel();
         self.jobs
-            .send((digest.to_owned(), bytes, reply))
+            .send((digest, bytes, reply))
             .map_err(|_| words::not_compiled("the compile thread has ended"))?;
         compiled
             .await

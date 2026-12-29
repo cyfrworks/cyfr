@@ -17,17 +17,19 @@
 // (`clippy.toml` refuses `eprintln!` in the runner).
 #![allow(clippy::disallowed_macros)]
 
-mod support;
-
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use prima::digest::Digest;
+use prima::locus::host_api::Callback;
+use prima::locus::worker::{Assignment, Attempt, AttemptKeys, Token};
 use serde_json::{Value, json};
 
+use crate::support::{self, Job, PROBE, Reply, Service, TEST_WASM, Upstream, call, pin, standard};
 use cyfr_runner::control;
+use cyfr_runner::host::Keyed;
 use cyfr_runner::words;
-use support::{Job, PROBE, Reply, Service, TEST_WASM, Upstream, call, pin, standard};
 
 const SOON: Duration = Duration::from_secs(60);
 
@@ -498,7 +500,7 @@ fn keys_naming(field: &str, value: Value) -> Job {
     });
     named[field] = value;
     let text = |name: &str| named[name].as_str().expect("a string").to_owned();
-    child.keys_attempt = Some(cyfr_runner::auth::Attempt {
+    child.keys_attempt = Some(Attempt {
         athanor_id: text("athanor_id"),
         execution_id: text("execution_id"),
         attempt: text("attempt"),
@@ -513,8 +515,8 @@ fn keys_naming(field: &str, value: Value) -> Job {
 fn an_admission_whose_keys_do_not_open_is_given_back() {
     given_back("keys", echo_child(), |answer| {
         // Sealed under a key that is not the parent's.
-        let keys = cyfr_runner::auth::AttemptKeys {
-            attempt: cyfr_runner::auth::Attempt {
+        let keyed = Keyed {
+            attempt: Attempt {
                 athanor_id: support::ATHANOR.to_owned(),
                 execution_id: "exec_test-sealed".to_owned(),
                 attempt: "att_test-sealed".to_owned(),
@@ -522,10 +524,13 @@ fn an_admission_whose_keys_do_not_open_is_given_back() {
                 generation: 7,
                 service: support::SERVICE.to_owned(),
             },
-            call: support::random_key().into(),
-            seal: support::random_key().into(),
+            keys: Arc::new(AttemptKeys {
+                call: support::key(&support::random_key()),
+                seal: support::key(&support::random_key()),
+            }),
         };
-        answer["attempt_keys"] = json!(support::sealed_attempt_keys(&support::random_key(), &keys));
+        answer["attempt_keys"] =
+            json!(support::sealed_attempt_keys(&support::random_key(), &keyed));
     });
 }
 
@@ -720,7 +725,7 @@ fn a_release_answered_past_the_depth_bound_ends_its_parents_run_and_leaves_the_r
     assert_eq!(calls(&service, "release_child", &job).len(), 1);
     assert_eq!(
         calls(&service, "fail", &job)[0].args["outcome"]["error"],
-        words::answer_too_deep("release_child")
+        words::answer_too_deep(Callback::ReleaseChild)
     );
     assert_eq!(last["clean"], json!(false), "{last}");
 }
@@ -752,7 +757,7 @@ fn a_tool_answer_past_the_depth_bound_ends_the_run_asked_once_and_leaves_the_run
     assert_eq!(calls(&service, "tool_call", &job).len(), 1);
     assert_eq!(
         calls(&service, "fail", &job)[0].args["outcome"]["error"],
-        words::answer_too_deep("tool_call")
+        words::answer_too_deep(Callback::ToolCall)
     );
 }
 
@@ -1044,7 +1049,7 @@ fn args_that_do_not_read_or_a_child_naming_no_reagent_are_refused_and_reach_nobo
     );
     let large = format!(r#"{{"a":"{}"}}"#, "x".repeat(bound - 7));
     assert_eq!(large.len(), bound + 1);
-    let longest = cyfr_runner::wire::MAX_INTEGER_CHARS;
+    let longest = prima::json::MAX_INTEGER_CHARS;
     let integer = |digits: usize| format!(r#"{{"n":{}}}"#, "9".repeat(digits));
     let job = Job::new(
         PROBE,
@@ -1156,17 +1161,17 @@ fn args_of_exactly_the_nodes_max_request_size_are_sent_and_one_byte_more_refused
 /// The largest run of `A`s, as the args `{"a":"AAA…"}`, that `op`'s call
 /// made of `call` carries within the host's bound on a call's body.
 fn largest_args(
-    op: &str,
+    op: Callback,
     call: impl Fn(serde_json::Map<String, Value>) -> serde_json::Map<String, Value>,
 ) -> usize {
     let sealed = |length: usize| {
         let args = cyfr_runner::imports::args([("a", Value::String("A".repeat(length)))]);
         cyfr_runner::host::sealed_len(op, &call(args))
     };
-    let (mut low, mut high) = (0, cyfr_runner::host::MAX_BODY_BYTES);
+    let (mut low, mut high) = (0, prima::locus::envelope::MAX_BODY_BYTES);
     while low < high {
         let middle = (low + high).div_ceil(2);
-        if sealed(middle) <= cyfr_runner::host::MAX_BODY_BYTES {
+        if sealed(middle) <= prima::locus::envelope::MAX_BODY_BYTES {
             low = middle;
         } else {
             high = middle - 1;
@@ -1180,14 +1185,14 @@ fn args_on_each_side_of_one_host_calls_room_are_sent_or_refused_at_the_import() 
     // Whatever the node's max_request_size says, a child's or a tool's
     // call is at most one host call's body: the largest args that seal
     // within it are sent, one byte more refused before anything is posted.
-    let tool_fits = largest_args("tool_call", |args| {
+    let tool_fits = largest_args(Callback::ToolCall, |args| {
         cyfr_runner::imports::args([
             ("action", json!("search")),
             ("args", Value::Object(args)),
             ("name", json!("entry")),
         ])
     });
-    let child_fits = largest_args("admit_child", |args| {
+    let child_fits = largest_args(Callback::AdmitChild, |args| {
         cyfr_runner::imports::args([
             ("args", Value::Object(args)),
             // A child key's length: 18 bytes in unpadded base64url.
@@ -1502,7 +1507,7 @@ fn a_cancel_naming_the_root_or_no_child_of_the_subtree_is_ignored_and_it_complet
                 let held = held.clone();
                 Reply::When(
                     Box::new(move || *held.lock().expect("go")),
-                    Value::String(cyfr_runner::wire::encode_base64(&job.reagent)),
+                    Value::String(prima::b64::encode(&job.reagent)),
                 )
             }
             _ => standard(call, job),
@@ -1895,7 +1900,7 @@ async fn here(
 ) {
     let engine = cyfr_runner::engine::Engine::new().expect("an engine");
     engine
-        .compile(&parent.digest(), parent.reagent.clone())
+        .compile(Digest::of(&parent.reagent), parent.reagent.clone())
         .await
         .expect("the probe compiles");
     let (up, down) = std::os::unix::net::UnixStream::pair().expect("a pair");
@@ -1940,15 +1945,15 @@ async fn a_child_whose_stop_is_given_before_it_starts_runs_nothing_and_closes_ca
     );
     let calls = Arc::new(Mutex::new(Vec::new()));
     let (runner, relay, mut read) = here(&parent, calls.clone()).await;
-    let token = kid.token();
-    let mut assignment = cyfr_runner::assignment::read(&token).expect("an assignment");
+    let token = Token::from_wire(kid.token());
+    let mut assignment = Assignment::read(&token).expect("an assignment");
     assignment.parent_execution_id = Some(parent.execution_id.clone());
     assignment.root_execution_id = parent.execution_id.clone();
     let start = cyfr_runner::attempt::Start {
-        token: token.into(),
-        assignment,
+        token,
+        assignment: assignment.into(),
         input: kid.input.clone().into(),
-        keys: kid.keys(),
+        keyed: kid.keyed(),
         child: true,
     };
     parent.family.lock().expect("the family").push(kid.clone());
@@ -1990,7 +1995,7 @@ async fn a_call_its_guest_posts_once_its_attempts_stop_is_given_is_not_sent() {
     let stop = cyfr_runner::subtree::Stop::new();
     let host = cyfr_runner::attempt::Host::new(
         cyfr_runner::host::Caller {
-            keys: parent.keys(),
+            keyed: parent.keyed(),
             boot: support::BOOT.to_owned(),
             runner: support::RUNNER.to_owned(),
             member: parent.member.clone(),
@@ -2013,13 +2018,17 @@ async fn a_call_its_guest_posts_once_its_attempts_stop_is_given_is_not_sent() {
             ("name", json!("entry")),
         ])
     };
-    let (before, _opening) = host.post("tool_call", tool("before"), &ticket()).await;
+    let (before, _opening) = host
+        .post(Callback::ToolCall, tool("before"), &ticket())
+        .await;
     assert_ne!(before, cyfr_runner::host::Outcome::Stopped);
     stop.stop();
-    let (after, _opening) = host.post("tool_call", tool("after"), &ticket()).await;
+    let (after, _opening) = host
+        .post(Callback::ToolCall, tool("after"), &ticket())
+        .await;
     assert_eq!(after, cyfr_runner::host::Outcome::Stopped);
     assert!(
-        cyfr_runner::imports::ended("tool_call", &after)
+        cyfr_runner::imports::ended(Callback::ToolCall, &after)
             .expect_err("the run ends")
             .is::<cyfr_runner::imports::Stopped>()
     );
@@ -2027,7 +2036,7 @@ async fn a_call_its_guest_posts_once_its_attempts_stop_is_given_is_not_sent() {
     // call posted before it; the stopped one is not named uncertain.
     let renewed = host
         .call(
-            "renew",
+            Callback::Renew,
             cyfr_runner::imports::args([("attempts", json!([parent.attempt]))]),
         )
         .await;
@@ -2244,7 +2253,7 @@ async fn a_parent_stopped_while_its_childs_frame_is_written_runs_nothing_of_the_
     // its child's frame is held.
     let engine = cyfr_runner::engine::Engine::new().expect("an engine");
     engine
-        .compile(&parent.digest(), parent.reagent.clone())
+        .compile(Digest::of(&parent.reagent), parent.reagent.clone())
         .await
         .expect("the probe compiles");
     let calls = Arc::new(Mutex::new(Vec::new()));
@@ -2399,8 +2408,8 @@ fn nothing_of_a_childs_token_or_keys_is_left_in_the_runners_memory_after_its_sub
     let last = Seen::default().last(&service);
     assert_eq!(last["clean"], json!(true), "{last}");
     let token = token.lock().expect("the token").clone();
-    let call_hex = cyfr_runner::wire::hex(&child.call_key);
-    let seal_hex = cyfr_runner::wire::hex(&child.seal_key);
+    let call_hex = prima::digest::encode_hex(&child.call_key);
+    let seal_hex = prima::digest::encode_hex(&child.seal_key);
     let needles: [&[u8]; 6] = [
         support::RUNNER.as_bytes(),
         &token.as_bytes()[..64],

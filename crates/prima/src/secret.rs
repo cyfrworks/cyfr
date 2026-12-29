@@ -19,6 +19,18 @@ impl<T: Zeroize> Secret<T> {
         Self(Box::new(value))
     }
 
+    /// A value `write` puts into the secret's own allocation, which holds
+    /// its default until then: no copy of it is made on the way. What was
+    /// written of a value `write` refuses is zeroed with the rest.
+    pub fn written<E>(write: impl FnOnce(&mut T) -> Result<(), E>) -> Result<Self, E>
+    where
+        T: Default,
+    {
+        let mut secret = Self(Box::default());
+        write(&mut secret.0)?;
+        Ok(secret)
+    }
+
     /// The value itself. The structure check allows a call of this in the
     /// files it lists and in no other.
     pub fn expose_secret(&self) -> &T {
@@ -109,6 +121,18 @@ mod tests {
         let secret = from_wire(&mut wire);
         assert_eq!(secret.expose_secret(), b"key");
         assert_eq!(wire, [0, 0, 0]);
+    }
+
+    #[test]
+    fn a_secret_is_written_where_it_is_held() {
+        let written = Secret::<[u8; 3]>::written(|bytes| {
+            assert_eq!(*bytes, [0; 3]);
+            bytes.copy_from_slice(b"key");
+            Ok::<(), ()>(())
+        });
+        assert_eq!(written.ok().unwrap().expose_secret(), b"key");
+        let refused = Secret::<[u8; 3]>::written(|_| Err("no key"));
+        assert_eq!(refused.err(), Some("no key"));
     }
 
     #[test]

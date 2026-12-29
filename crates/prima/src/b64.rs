@@ -59,9 +59,36 @@ pub fn encode(bytes: &[u8]) -> String {
     STANDARD.encode(bytes)
 }
 
+/// `bytes` in the standard alphabet, padded, at the end of `out`.
+pub fn encode_into(bytes: &[u8], out: &mut String) {
+    STANDARD.encode_string(bytes, out);
+}
+
+/// The characters `bytes` bytes take in the standard alphabet, padded.
+pub const fn encoded_len(bytes: usize) -> usize {
+    bytes.div_ceil(3) * 4
+}
+
+/// `bytes` in the standard alphabet, padded, written into `out`, which is
+/// `encoded_len` of them long.
+pub fn encode_slice(bytes: &[u8], out: &mut [u8]) {
+    let written = STANDARD.encode_slice(bytes, out);
+    assert_eq!(
+        written.ok(),
+        Some(encoded_len(bytes.len())),
+        "room for the text"
+    );
+}
+
 /// The bytes padded `text` spells in the standard alphabet.
 pub fn decode(text: &str) -> Option<Vec<u8>> {
     STANDARD.decode(text).ok()
+}
+
+/// The bytes padded `text` spells in the standard alphabet, written into
+/// `out`, and how many they are: none where `out` is shorter than they are.
+pub fn decode_slice(text: &str, out: &mut [u8]) -> Option<usize> {
+    STANDARD.decode_slice(text, out).ok()
 }
 
 /// The bytes padded `text` spells in the standard alphabet as a carried
@@ -104,6 +131,27 @@ mod tests {
         assert_eq!(decode("+/8="), Some(vec![0xfb, 0xff]));
         assert_eq!(decode_url("-_8"), Some(vec![0xfb, 0xff]));
         assert_eq!(encode_url(&[0xfb, 0xff]), "-_8");
+    }
+
+    #[test]
+    fn a_slice_is_given_a_text_and_gives_back_what_it_spells() {
+        for length in 0..=33 {
+            let bytes: Vec<u8> = (1..=length).collect();
+            let mut text = vec![0; encoded_len(bytes.len())];
+            encode_slice(&bytes, &mut text);
+            let text = String::from_utf8(text).unwrap();
+            assert_eq!(text, encode(&bytes));
+            let mut after = "it is ".to_owned();
+            encode_into(&bytes, &mut after);
+            assert_eq!(after.strip_prefix("it is "), Some(text.as_str()));
+            let mut out = vec![0; bytes.len()];
+            assert_eq!(decode_slice(&text, &mut out), Some(bytes.len()));
+            assert_eq!(out, bytes);
+        }
+        for text in ["YR==", "YQ", "-_8="] {
+            assert_eq!(decode_slice(text, &mut [0; 3]), None, "{text}");
+        }
+        assert_eq!(decode_slice("YWJj", &mut [0; 2]), None);
     }
 
     #[test]

@@ -4,7 +4,7 @@
 #
 # Test one shard of the workspace's crates, so that two machines share them:
 #   scripts/ci/crate-shard.sh SHARD CARGO-OPTION...
-#   scripts/ci/crate-shard.sh --list SHARD
+#   scripts/ci/crate-shard.sh --list SHARD|apart
 #
 # SHARD is `first` or `second`, which take about as long as each other, and
 # each package of the workspace is in one of them. CARGO-OPTION says which
@@ -15,10 +15,14 @@
 # in its documentation, to this script (`target.<cfg>.runner`), which runs it
 # where its package is of the shard and says that it is the other's where not.
 #
+# The packages `apart` are in neither, and no CARGO-OPTION names one: the runner
+# is built and tested by itself (scripts/runner.sh), since a feature it asks for
+# would be given to every crate built beside it.
+#
 # Exit cargo's status, 1 for a package that is in no shard, 64 on usage.
 set -euo pipefail
 
-usage() { echo "usage: $0 first|second CARGO-OPTION... | --list first|second" >&2; exit 64; }
+usage() { echo "usage: $0 first|second CARGO-OPTION... | --list first|second|apart" >&2; exit 64; }
 
 shard() {
   case "$1" in
@@ -27,6 +31,7 @@ shard() {
       echo aqua aqua-core aqua-memory arca bridge-discord bridge-slack bridge-telegram bridge-whatsapp \
         canvas compendium cyfr-fixture cyfrd
       ;;
+    apart) echo cyfr-runner ;;
     *) usage ;;
   esac
 }
@@ -45,11 +50,11 @@ case "$1" in
       *) echo "::error::$package is in no shard of scripts/ci/crate-shard.sh" >&2; exit 1 ;;
     esac
     ;;
-  *)
-    shard "$1" >/dev/null
+  first | second)
     self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/crate-shard.sh"
     of="$1"
     shift
     exec cargo test --locked "$@" --config "target.'cfg(all())'.runner = ['$self', '--run', '$of']"
     ;;
+  *) usage ;;
 esac
