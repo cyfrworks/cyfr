@@ -260,8 +260,11 @@ func (h *Homes) take(raw net.Conn, from string) {
 	}
 	said := h.clock()
 	key, err := h.keyOf(ctx, hello.Home, askedWithin)
+	var unread *keeperclient.Refusal
 	switch {
-	case errors.Is(err, errUnknownHome):
+	case errors.Is(err, errUnknownHome), errors.As(err, &unread):
+		// One whose file does not read is known here no more than one that has
+		// none: the keeper's log says what is wrong with it.
 		refuse(locusstream.UnknownHome)
 		return
 	case err != nil:

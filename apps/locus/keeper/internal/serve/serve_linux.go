@@ -871,8 +871,10 @@ type server struct {
 	cfg  Config
 	log  *logx.Logger
 	self string
-	// locus is who this Locus is to its homes, where a role serves any.
+	// locus is who this Locus is to its homes, where a role serves any, and
+	// homes what their files last said.
 	locus    locushomes.Identity
+	homes    homesRead
 	accounts map[int]Account
 	// roots are the writable mounts and the mqueue mount a pooled uid can
 	// leave something behind in.
@@ -1085,6 +1087,7 @@ func (s *server) serve(stop <-chan os.Signal) int {
 	reading := make(chan struct{})
 	defer close(reading)
 	go s.reader(reading)
+	go s.watchHomes(reading)
 	go s.slowPool(reading)
 	done := make(chan struct{}, len(s.roles))
 	for _, r := range s.roles {
@@ -1472,7 +1475,9 @@ func (s *server) handleHomes(c *client, req *protocol.Request) {
 	go func() {
 		reply, err := protocol.HomesReply(s.cfg.Locus, s.locus, req)
 		if err != nil {
-			s.log.Error("the file of the home %s: %v", req.HomeID, err)
+			s.homes.lock()
+			s.tells(req.HomeID, err)
+			s.homes.mu.Unlock()
 		}
 		s.send(c, reply)
 	}()
@@ -1619,6 +1624,9 @@ func (s *server) handleSpawn(c *client, req *protocol.Request) {
 	case claimOthersPacks:
 		s.log.Warn("spawn %s refused: its packs are not its place's athanor's, or role %s keeps none", req.ID, c.role.spec.Name)
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeBadRequest))
+		return
+	case claimUnknown:
+		s.unadmitted(c, req)
 		return
 	case claimRemoving:
 		s.log.Warn("spawn %s refused: its person's disk is being removed", req.ID)

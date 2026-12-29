@@ -10,10 +10,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
@@ -196,14 +199,67 @@ func TestAHomeIsKnownByItsFile(t *testing.T) {
 	if err := os.Symlink(path, link); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Home("qrstuvwxyz234567"); err == nil || errors.Is(err, ErrUnknownHome) {
+	if _, err := f.Home("qrstuvwxyz234567"); !errors.Is(err, ErrUnread) {
 		t.Errorf("a link to another home's file: %v", err)
+	}
+	// Its owner alone may open it, and what is no file is not waited for.
+	for _, mode := range []os.FileMode{0o440, 0o404, 0o644, 0o420, 0o402, 0o410, 0o401} {
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Home(home); !errors.Is(err, ErrUnread) {
+			t.Errorf("a file of mode %o: %v", mode, err)
+		}
+	}
+	if err := os.Chmod(path, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Home(home); err != nil || f.Any() != nil {
+		t.Errorf("the home by its file as it was: %v, and any: %v", err, f.Any())
+	}
+	if os.Geteuid() == 0 {
+		if err := os.Chown(path, 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Home(home); !errors.Is(err, ErrUnread) {
+			t.Errorf("a file of another user's: %v", err)
+		}
+		if err := os.Chown(path, 0, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const pipe, socket, folder = "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "cccccccccccccccc"
+	at := func(home string) string { return filepath.Join(f.homes(), home+".json") }
+	if err := errors.Join(syscall.Mkfifo(at(pipe), 0o400), os.Mkdir(at(folder), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	// A socket's path is short, wherever this folder is.
+	t.Chdir(f.homes())
+	listens, err := net.Listen("unix", socket+".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listens.Close()
+	for _, other := range []string{pipe, socket, folder} {
+		read := make(chan error, 1)
+		go func() { _, err := f.Home(other); read <- err }()
+		select {
+		case err := <-read:
+			if !errors.Is(err, ErrUnread) {
+				t.Errorf("%s, which is no file: %v", other, err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s, which is no file, is waited for", other)
+		}
 	}
 	if err := WriteFile(path, bytes.Repeat([]byte(" "), maxHomeBytes+1), 0o400); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.Home(home); !errors.Is(err, ErrUnread) {
 		t.Errorf("a file past its bound: %v", err)
+	}
+	if err := f.Any(); !errors.Is(err, ErrUnknownHome) {
+		t.Errorf("a folder without one file that reads: %v", err)
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)

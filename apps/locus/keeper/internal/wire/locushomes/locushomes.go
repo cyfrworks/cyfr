@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"syscall"
 
 	"github.com/cyfr/locus/keeper/internal/wire/locusstream"
@@ -209,16 +210,47 @@ func (f Folder) Home(home string) (macenvelope.Key, error) {
 	return ReadHome(text)
 }
 
-// readFile is a regular file's bytes, of which there are max at the most.
-// What path names is opened as itself: a link there is not followed.
+// Any is nil where some home is known here, and ErrUnknownHome where none is.
+func (f Folder) Any() error {
+	entries, err := os.ReadDir(f.homes())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, entry := range entries {
+		if home, is := strings.CutSuffix(entry.Name(), ".json"); is {
+			if _, err := f.Home(home); err == nil {
+				return nil
+			}
+		}
+	}
+	return ErrUnknownHome
+}
+
+// readFile is the bytes of a file that is this process's user's alone, of which
+// there are max at the most. What path names is opened as itself, and only
+// looked at until it is known for one: a link there is not followed, and
+// nothing that is no regular file is waited for.
 func readFile(path string, max int64) ([]byte, error) {
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENXIO) {
+		return nil, fmt.Errorf("it is no regular file: %w", ErrUnread)
+	}
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
-	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
-		return nil, ErrUnread
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	of, _ := info.Sys().(*syscall.Stat_t)
+	switch {
+	case !info.Mode().IsRegular():
+		return nil, fmt.Errorf("it is no regular file: %w", ErrUnread)
+	case of == nil || int(of.Uid) != os.Geteuid():
+		return nil, fmt.Errorf("it is another user's: %w", ErrUnread)
+	case info.Mode().Perm()&0o077 != 0:
+		return nil, fmt.Errorf("others than its owner may open it (%04o): %w", info.Mode().Perm(), ErrUnread)
 	}
 	text, err := io.ReadAll(io.LimitReader(file, max+1))
 	if err != nil {

@@ -12,6 +12,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/admission"
 	"github.com/cyfr/locus/keeper/internal/cgroup"
 	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 )
 
 // readEvery is how often the reader reads every live spawn's group and
@@ -70,6 +71,11 @@ type place struct {
 	// the wall is in (machineFor), whose one charge holds it; nil for a
 	// place on the host.
 	machine *machine
+	// known is what its athanor's home was known by here as it became
+	// theirs, and unknown that it is known so no more (endUnknown): no spawn
+	// may name the place then.
+	known   macenvelope.Key
+	unknown bool
 }
 
 // removal is what a retirement whose group could not be removed leaves to
@@ -111,6 +117,11 @@ func (s *server) handlePlace(c *client, req *protocol.Request) {
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeBadRequest))
 		return
 	}
+	known, admitted := s.admits(req.Athanor)
+	if !admitted {
+		s.unadmitted(c, req)
+		return
+	}
 	s.mu.Lock()
 	_, held := c.places[req.ID]
 	// A session of a person whose disk is being removed is placed no more
@@ -122,7 +133,7 @@ func (s *server) handlePlace(c *client, req *protocol.Request) {
 		if req.AthanorMax != nil {
 			e.AthanorMax = *req.AthanorMax
 		}
-		p := &place{whose: whoseOf(req), entry: e}
+		p := &place{whose: whoseOf(req), entry: e, known: known}
 		// On a keeper that gives the wall every session of a person runs in
 		// their VM, charged once by it.
 		if s.wall && c.role.spec.Kept && admission.Kinds[req.Kind] == admission.Session && req.Athanor != "" {
@@ -299,12 +310,17 @@ func (s *server) handleAssign(c *client, req *protocol.Request) {
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeBadRequest))
 		return
 	}
+	known, admitted := s.admits(req.Athanor)
+	if !admitted {
+		s.unadmitted(c, req)
+		return
+	}
 	s.mu.Lock()
 	p := c.places[req.Place]
 	other := false
 	if p != nil {
 		if other = !s.ledger.Assign(p.entry, req.Kind, req.Athanor, req.Subject, now()); !other {
-			p.whose = whoseOf(req)
+			p.whose, p.known, p.unknown = whoseOf(req), known, false
 		}
 	}
 	s.mu.Unlock()
@@ -373,6 +389,9 @@ const (
 	// claimRemoving: the place is a session's of a person whose disk is
 	// being removed (removeDisk); the place is freed.
 	claimRemoving
+	// claimUnknown: the place is of a home that is known here no more
+	// (endUnknown); the place is freed.
+	claimUnknown
 )
 
 // claimPlace has a starting spawn of c name its place. Whose packs it
@@ -387,6 +406,10 @@ func (s *server) claimPlace(c *client, req *protocol.Request) (claim, admission.
 	p := c.places[req.Place]
 	if p == nil || p.named || !p.entry.Admitted() {
 		return claimNone, admission.Limits{}
+	}
+	if p.unknown {
+		s.freePlace(c, req.Place)
+		return claimUnknown, admission.Limits{}
 	}
 	a := personsPlace(c, p)
 	if a != "" && s.removing(a) {
