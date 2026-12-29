@@ -38,6 +38,7 @@ updates:
   - package-ecosystem: github-actions
     directories:
       - /
+      - /.github/actions/built-image
       - /.github/actions/image-build
       - /.github/actions/locus-bins
     schedule:
