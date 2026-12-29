@@ -32,6 +32,8 @@ stream the proof's home makes to it:
 - On a machine with no memory for work (the reserve the whole machine's),
   work and rest are bounded at 0 and the container still turns healthy, its
   three roles running and answering, and stays so.
+- A program's session is over within 5 seconds of its home's file being
+  gone, whatever its lease, and runs again once the file is back.
 - A role killed starts again alone: the other two keep their processes and
   a program's session keeps running; the container started again serves
   all three.
@@ -364,6 +366,27 @@ def test_restart_alone(stack, c, victim):
     return after
 
 
+def test_home_gone(stack, c, plane):
+    """A program's session, which the backends role runs for whoever has its key and whose lease has long to run, is over
+    within 5 seconds of its home's file being gone, and none is opened from then on: the keeper holds every role to it.
+    With the file back the home has its programs again."""
+    def sessions():
+        role = ROLES["backends"]
+        return [p for p in stack.processes() if role["first_uid"] <= p["uids"][0] <= role["last_uid"]]
+    held = c.mcp(OWNER, "scratch", key="held")
+    expect(held.call("whoami", {})[0] == 200 and sessions(), "a program's session runs while its home is known", sessions())
+    stack.folder.forgets(plane.home)
+    began = time.monotonic()
+    eventually(lambda: not sessions(), "the session to be over once its home's file is gone", timeout_s=30)
+    took = time.monotonic() - began
+    expect(took <= 5, f"it is over {took:.1f} s after the file was gone, within 5 s", took)
+    refused = c.mcp(OWNER, "scratch", key="refused").call("whoami", {})
+    expect(refused[0] != 200 and not sessions(), "no program of a home that is known no more is started", refused)
+    stack.folder.knows(plane.home, plane.root.hex())
+    eventually(lambda: c.mcp(OWNER, "scratch", key="back").call("whoami", {})[0] == 200,
+               "a program of the home to run again once its file is back", timeout_s=30)
+
+
 def serving(stack):
     """The stack up with all three roles: healthy by the image's probe, the backends role greeted and its owner
     synced. Answers the controller."""
@@ -518,6 +541,7 @@ def main():
         old = last_rev(after["backends"][1])
         eventually(lambda: [k for k in reports(stack)["backends"][1] if k["rev"] > old],
                    "a change of the backends' counters past every rev before its restart", timeout_s=30)
+        test_home_gone(stack, c, plane)
         run("docker", "restart", stack.container)
         stack.published()
         stack.healthy()
