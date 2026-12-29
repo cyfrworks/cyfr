@@ -722,28 +722,35 @@ def test_runner_has_no_route(stack, plane):
             expect(met == "unreachable", f"from runner uid {runner['uid']}'s namespace a connect to {target} fails: no route ({met})", said)
 
 
-# A home's stand-in: it answers a connection to its port, and takes a datagram there.
-HOME_STAND_IN = ("require('net').createServer((s) => s.end('home')).listen(4000, '0.0.0.0'); "
-                 "require('dgram').createSocket('udp4').bind(4000, '0.0.0.0')")
+# A home's stand-in: it answers a connection to its port, and takes a datagram there. Before it does, its own rules count
+# what it hears, passing all of it: from Locus's address, which everything Locus sends to another network leaves as, from
+# an address of no container on the island, as a space's own would be, and in all.
+HOME_STAND_IN = ("iptables -A INPUT -s \"$LOCUS\" -m comment --comment locus && "
+                 "iptables -A INPUT ! -s \"$ISLAND\" -m comment --comment elsewhere && "
+                 "iptables -A INPUT -m comment --comment all && exec node -e \""
+                 "require('net').createServer((s) => s.end('home')).listen(4000, '0.0.0.0'); "
+                 "require('dgram').createSocket('udp4').bind(4000, '0.0.0.0')\"")
 # One datagram to the host the argument names, at the stand-in's port.
 DATAGRAM = "const s = require('dgram').createSocket('udp4'); s.send('x', 4000, process.argv[1], () => s.close())"
 
 
 def test_home_out_of_reach(stack):
-    """A stand-in at the home's address on the island hears nothing of Locus's: neither the runtime's role process nor
-    the container's own processes get a packet to it, and each is told so at once. A container beside it is heard,
-    and the stand-in reaches the runtime's port itself."""
+    """A stand-in at the home's address on the island hears no packet of Locus's: neither the runtime's role process nor
+    the container's own processes get one to it, and each is told so at once. A container beside it is heard, and once
+    the stand-in itself dials the runtime's port it hears Locus answer, which is all it hears of it."""
     home, network = RELEASE["home_address"], f"{stack.project}_{RELEASE['network']}"
     stand_in = run("docker", "run", "--detach", *run_name(f"{stack.project}-home"), "--network", network, "--ip", home,
-                   "--volume", f"{stack.folder.name}:{stack.folder.PATH}:ro", "--cap-drop", "ALL", "--read-only", "--entrypoint", "node", stack.image, "-e", HOME_STAND_IN).stdout.strip()
+                   "--volume", f"{stack.folder.name}:{stack.folder.PATH}:ro", "--cap-drop", "ALL", "--cap-add", "NET_ADMIN",
+                   "--user", "0", "--read-only", "--tmpfs", "/run", "-e", f"LOCUS={stack.address()}", "-e", f"ISLAND={RELEASE['subnet']}",
+                   "--entrypoint", "sh", stack.image, "-c", HOME_STAND_IN).stdout.strip()
 
     def heard():
-        """What of TCP, UDP and ICMP the stand-in's namespace took in, as its kernel counts it."""
-        out = read_output(run("docker", "exec", stand_in, "cat", "/proc/net/snmp", check=False), "what the home's stand-in heard")
-        rows = [line.split() for line in out.splitlines()]
-        read = {names[0]: dict(zip(names[1:], values[1:])) for names, values in zip(rows[::2], rows[1::2])}
-        return {name: int(read[proto][name]) for proto, name in
-                (("Tcp:", "InSegs"), ("Udp:", "InDatagrams"), ("Udp:", "NoPorts"), ("Icmp:", "InMsgs"))}
+        """The packets the stand-in took in, by whose they are."""
+        out = read_output(run("docker", "exec", stand_in, "iptables", "-nvxL", "INPUT", check=False), "what the home's stand-in heard")
+        counts = {name: int(packets) for packets, name in re.findall(r"^\s*(\d+) .*/\* (\w+) \*/", out, re.M)}
+        if set(counts) != {"locus", "elsewhere", "all"}:
+            sys.exit(f"FAIL: the home's stand-in does not say what it hears\n{out}")
+        return counts
 
     def neighbour(*command):
         return run("docker", "run", "--rm", *run_name(f"{stack.project}-beside-{secrets.token_hex(4)}"), "--network", network,
@@ -755,11 +762,10 @@ def test_home_out_of_reach(stack):
         before = heard()
         neighbour("node", "-e", DATAGRAM, home)
         after = heard()
-        expect(before["InSegs"] > 0 and after["InDatagrams"] == before["InDatagrams"] + 1,
+        expect(before["all"] > 0 and after["all"] > before["all"],
                "a container beside the home's stand-in is heard there, by TCP and by UDP", [before, after])
         role = stack.service_pid()
         expect(role is not None, "the runtime role's process is listed, to dial from its namespace", stack.processes())
-        before = heard()
         for who, pid in (("the runtime role's namespace", role), ("the container's own namespace", None)):
             for port in (4000, 9):
                 met, said = dial(stack, pid, f"{home}:{port}")
@@ -767,10 +773,13 @@ def test_home_out_of_reach(stack):
         sent = beside(stack, role, "node", "-e", DATAGRAM, home)
         expect(sent.returncode == 0, "a datagram to the home is sent from the runtime role's namespace", sent.stderr)
         time.sleep(0.5)
-        expect(heard() == before, "none of it reached the home", [before, heard()])
+        after = heard()
+        expect(after["locus"] == 0 and after["elsewhere"] == 0, "no packet of Locus's reached the home", after)
         checked = run("docker", "exec", stand_in, "cyfr-locus", "stream-check", f"{stack.address()}:{PORT}", check=False)
-        expect(checked.returncode == 0 and heard()["InSegs"] > before["InSegs"],
-               "and from the home's address the runtime's port takes a home's connection", checked.stdout + checked.stderr)
+        after = heard()
+        expect(checked.returncode == 0 and after["locus"] > 0 and after["elsewhere"] == 0,
+               "and from the home's address the runtime's port takes a home's connection, whose answers are heard as Locus's",
+               [after, checked.stdout + checked.stderr])
     finally:
         run("docker", "rm", "--force", stand_in, check=False)
 
