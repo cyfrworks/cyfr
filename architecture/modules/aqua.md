@@ -12,7 +12,7 @@ Aqua is a single person's assistant, split into three independent Rust crates at
 
 - A person's own threads, plus the content of every thread (own or shared): messages, thread cards, and attachments.
 - Turns and their steps, in own threads only, where a model's proposal becomes a committed decision.
-- The crew: the soul, a person's crew members, their immutable revisions, their files (scrolls and packs), and notes.
+- The crew: the soul, a person's crew members, their immutable revisions, and notes.
 - `aqua::Aloud`: everything a person's Aqua says or places in a shared thread on that person's behalf.
 - Memory: what happened and what is known, captured from the outbox and recalled under the person's current rights.
 
@@ -32,7 +32,7 @@ Aqua sits at the top of L2 as three independent, fast-iterating Rust crates link
 | Crate | Owns | May depend on | Must not depend on |
 |---|---|---|---|
 | `crates/aqua-core` | Pure decision core: `Scope`, `OwnThreadKind`, `TurnState`, `TurnEvent`, `Decision`, `step`, total `BrainToolCall` parser, capture value types (`CapturedMessage`, `CapturedTurn`) | **`prima` only** | `arca`, `sanctum`, `compendium`, `opus`, `canvas`, `aqua`, `aqua-memory`, `emissary`, `cyfrd`, `teller`, any I/O, clock, async, or SQLite crate |
-| `crates/aqua` | Execution shell and thread/crew persistence: `aqua::engine`, `Threads`, `Messages`, `Turns`, `Crew`, `Notes`, `Cards`, `Aloud`, `aqua::ports::{Packs, Threads, Fences, Capture}`, seed loader (`crates/aqua/src/seed/`), `crates/aqua/migrations/`, catalog families `thread`, `message`, `crew`, `note`, `card`, consumers `aqua.fill`, `aqua.wake`, `aqua.work`, `aqua.card`, `aqua.standing`, `aqua.seat`, `aqua.purge` | `aqua-core`, `canvas`, `opus`, `compendium`, `sanctum`, `arca`, `prima` | **`aqua-memory`**, `emissary`, `cyfrd`, `teller`, any HTTP or SQLite crate directly |
+| `crates/aqua` | Execution shell and thread/crew persistence: `aqua::engine`, `Threads`, `Messages`, `Turns`, `Crew`, `Notes`, `Cards`, `Aloud`, `aqua::ports::{Threads, Fences, Capture}`, seed loader (`crates/aqua/src/seed.rs`), `crates/aqua/migrations/`, catalog families `thread`, `message`, `crew`, `note`, `card`, consumers `aqua.fill`, `aqua.wake`, `aqua.work`, `aqua.card`, `aqua.standing`, `aqua.seat`, `aqua.purge` | `aqua-core`, `canvas`, `opus`, `compendium`, `sanctum`, `arca`, `prima` | **`aqua-memory`**, `emissary`, `cyfrd`, `teller`, any HTTP or SQLite crate directly |
 | `crates/aqua-memory` | Memory capture, publication, and recall: `Memory` facade, `aqua_memory::CaptureSource` port, `crates/aqua-memory/migrations/`, tables `aqua_memory_*`, catalog family `memory`, consumers `aqua.memory`, `aqua.memory.publish`, and `aqua.memory.purge` | `aqua-core`, `opus`, `sanctum`, `arca`, `prima` | **`aqua`**, **`canvas`**, **`compendium`**, `emissary`, `cyfrd`, `teller`, any HTTP or SQLite crate directly |
 
 ```text
@@ -110,11 +110,10 @@ Six operation families span the two persistence crates—one file each in `contr
 
 ### 3.3 Ports implemented
 
-Aqua's persistence crates participate in five stateless ports (four implemented for lower layers, plus `aqua_memory::CaptureSource` bridged by `cyfrd` between `crates/aqua-memory` and `crates/aqua`):
+Aqua's persistence crates participate in four stateless ports (three implemented for lower layers, plus `aqua_memory::CaptureSource` bridged by `cyfrd` between `crates/aqua-memory` and `crates/aqua`):
 
 | Port | Declared by | Implemented by | What it answers |
 |---|---|---|---|
-| `opus::PackSource` | Opus | `aqua::ports::Packs` (`crates/aqua`) | Returns the read-only packs a program session mounts for one person, read synchronously through the `arca::ReadTx<'x>` and `arca::AthanorGrant<'x>` (bound to the same `'x`) supplied by Opus. `aqua::ports::Packs` is stateless: it holds no store and accepts no bare person ID |
 | `canvas::OwnThreads` | Canvas | `aqua::ports::Threads` (`crates/aqua`) | What kind of own thread an ID names, and whether it is archived, read through the `arca::AthanorRead` of the caller's own transaction. An archived thread's canvas can be read and takes no write |
 | `sanctum::ExecutionFences` | Sanctum | `aqua::ports::Fences` (`crates/aqua`), joined with Opus's by `cyfrd` | From the row that holds a turn's live fence: whether the step still holds, its `read_scopes`, and its `place`—the turn's own thread, and the one shared thread it was asked beside |
 | `aqua_memory::CaptureSource` | `crates/aqua-memory` | `cyfrd::CaptureBridge` forwarding to `aqua::ports::Capture` (`crates/aqua`) | Reads committed Aqua message or turn content (`CapturedMessage` / `CapturedTurn` in `crates/aqua-core`, carrying committed text, kind, and `source_scopes`) synchronously inside the capturing `arca::WriteTx<'x>` using a transaction-branded `CaptureScope<'_, 'x>` (`Athanor(&AthanorGrant<'x>)` or `Shared(&SeatCheck<'x>)`)—never a bare ID—preserving both Arca's crate-private `AquaTables` ownership and zero Cargo dependency between `aqua` and `aqua-memory` |
@@ -134,7 +133,7 @@ Each persistence crate declares its own crate-private `arca::Domain` marker and 
 | `aqua_live` | `Athanor` | Single active turn carrier fence per own thread (CAS-enforced) |
 | `aqua_settled` | `Athanor` | Early card settlements held while an in-flight call may yet record its card; swept once no call is in flight |
 | `aqua_steps` | `Athanor` | Turn, seq, decision taken, idempotency key, outcome (`pending`, `done`, `uncertain`), and the reference of a picture it looked at |
-| `aqua_crew`, `aqua_crew_revisions` | `Athanor` | A person's crew members; immutable revisions of soul or member text, tool list, and model options |
+| `aqua_crew`, `aqua_crew_revisions` | `Athanor` | A person's soul, rules, and crew members; immutable revisions of each one's text, tool list, and model options |
 | `aqua_notes` | `Athanor` | Body, source turn or person, `source_scopes`, and `gone` tombstone flag (clearing body and `source_scopes` while preserving note numbers and keyed replay) |
 | `aqua_cards` | `Either` | Thread cards: thread, kind, declared acts, published state, revision, `source_scopes` |
 | `aqua_attachments` | `Either` | Message, blob reference, name, media type, size |
@@ -172,7 +171,7 @@ Ten outbox consumers run across the two persistence crates—seven in `crates/aq
 
 | Consumer | Crate | Reads | Reaction |
 |---|---|---|---|
-| `aqua.fill` | `crates/aqua` | `sanctum.athanor.made`, `sanctum.athanor.follow` | Seeds a new athanor's soul, rules, and scrolls; in an existing one, brings unchanged shipped files up to the release and retires dropped scrolls (§4.8) |
+| `aqua.fill` | `crates/aqua` | `sanctum.athanor.made`, `sanctum.athanor.follow` | Seeds a new athanor's soul and rules; in an existing one, brings each that nobody changed up to the release (§4.8) |
 | `aqua.wake` | `crates/aqua` | `opus.schedule.fired`, `opus.webhook.received`, `canvas.acted` | Posts the trigger note to the bound thread—or, for a press on an own thread's canvas, a note of what the person did (§4.11)—and starts a turn |
 | `aqua.work` | `crates/aqua` | `opus.run.ended`, `compendium.build.ended` | Delivers the outcome to the waiting turn (program session exit is observed directly by the turn's live carrier) |
 | `aqua.card` | `crates/aqua` | `sanctum.card.settled` | Feeds `CardSettled` to the waiting turn, or starts a new turn for a card settled after its original turn ended |
@@ -322,9 +321,11 @@ If any seated member cannot open one of the sources, the write succeeds only whe
 
 This enforces Sanctum's contract ([sanctum.md](sanctum.md) §4.11); Aqua adds the compile-time guarantee that every shared write requires the `Cleared<'x>` produced in its own transaction. A batch drawn on a shared canvas is held to the same three checks by Canvas, in Canvas's transaction (§4.11).
 
-### 4.8 Crew, soul, scrolls, and packs
+### 4.8 Crew, soul, and rules
 
-`aqua.fill` (implemented by the seed loader in `crates/aqua/src/seed/`) seeds the soul from `seed/aqua/aqua.md` and `seed/aqua/rules.md`, and seeds the scrolls from `seed/aqua/scrolls/cyfr/skills/` (`avatars`, `browser`, `builder`, `canvas`, `capability-acquisition`, `packs`, `planner`, `research`, `web`). The `canvas` scroll teaches reading, drawing, and making 3D with the operations of [canvas.md](canvas.md); `builder` teaches writing a reagent. No seeded text names an entry the release does not seed ([compendium.md](compendium.md) §4.9). Each seeded file records the digest it shipped with. **A shipped file nobody changed follows the release; a changed one is kept, and the new one is offered beside it.** Each crew member points to an immutable revision, and every edit creates a new revision. A program session mounts its person's packs read-only: Opus queries `opus::PackSource`, and `aqua::ports::Packs` returns only that person's file set.
+`aqua.fill` gives each athanor what the release tells of Aqua, read by `aqua::seed::Shipped` (`crates/aqua/src/seed.rs`): the soul from `seed/aqua/aqua.md`, without the settings before it, and the rules from `seed/aqua/rules.md`. Both are text in rows, so they cost nobody storage, and a person who is full is brought them all the same. Each records the digest it shipped with. **What nobody changed follows the release; what a person changed is kept, and the new one is offered beside it.** Each crew member points to an immutable revision, and every edit creates a new revision.
+
+**A scroll is an entry, and none of the crew's.** The Compendium keeps the scrolls a person uses, and Opus mounts them for a program that thinks ([opus.md](opus.md) §4.10). A model alone is given none. Aqua finds, activates, and switches off entries by the `entry` family's operations, `entry.deactivate` among those a person's Aqua may use until they say otherwise. The scroll that ships, `s:local.cyfr`, holds `avatars`, `browser`, `builder`, `canvas`, `capability-acquisition`, `packs`, `planner`, `research`, and `web`: `canvas` teaches reading, drawing, and making 3D with the operations of [canvas.md](canvas.md), and `builder` teaches writing a reagent, with the reagent guide beside it. No text that ships names an entry the release does not seed ([compendium.md](compendium.md) §4.9).
 
 ### 4.9 Cards, notes, attachments, and schedules
 

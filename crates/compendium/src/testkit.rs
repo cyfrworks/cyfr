@@ -21,10 +21,10 @@ use crate::manifest::{MANIFEST, Manifest};
 use crate::rows::Held;
 use crate::scroll::{self, SCROLL_BOUNDS};
 use crate::seed::FETCHED;
-use crate::version::{Provenance, page_files};
+use crate::version::{Content, Provenance, Version, page_files};
 use crate::{
     BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Compendium, Core, Output, Shipped,
-    Toolchain, VersionId, bundle,
+    Toolchain, VersionId, bundle, entries,
 };
 
 /// One version a shelf has, and its bytes.
@@ -234,6 +234,40 @@ pub async fn fill(
         of.seed().fill(tx, &grant, filling)
     });
     filled.await
+}
+
+/// A scroll of `files` at the version `entry` names, as a release ships one.
+pub fn scroll(entry: &EntryRef, files: &[(&str, &[u8])]) -> Shipped {
+    let manifest = format!(
+        r#"{{"name":"{}","publisher":"{}","version":"{}","scroll":{{}}}}"#,
+        entry.name(),
+        entry.namespace(),
+        entry.version().unwrap_or_default()
+    );
+    let manifest = Manifest::read(entry, manifest.as_bytes()).expect("the manifest reads");
+    let file = |(path, bytes): &(&str, &[u8])| ((*path).to_owned(), bytes.to_vec());
+    let files = Content::Scroll(files.iter().map(file).collect());
+    let version = Version::of(manifest, files).expect("the files are a scroll's");
+    Shipped(Arc::new(version))
+}
+
+/// Has `athanor` use the scrolls `shipped` and no others: those it used are
+/// removed, as their person removes one.
+pub async fn uses(
+    compendium: &Arc<Compendium>,
+    athanor: AthanorId,
+    shipped: &[Shipped],
+) -> Result<(), Refusal> {
+    let removed = compendium.core.store().write(Lane::Normal, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor);
+        let rows = tx.athanor(&grant);
+        for used in scroll::active(&rows)? {
+            entries::removes(tx, &rows, &used.entry.unversioned())?;
+        }
+        Ok::<_, Refusal>(())
+    });
+    removed.await?;
+    fill(compendium, athanor, shipped).await.map(drop)
 }
 
 /// Builds that end at once: each source tree has the output or the refusal a

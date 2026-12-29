@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 
 use arca::TableScope;
+use arca::testkit::{clock, opening_in};
 use prima::teller::{Answer, IntakeKey, VERSION};
 use prima::testkit::{cases, integer, own_vectors, text};
 use prima::{Activation, Generation};
@@ -117,7 +118,7 @@ impl Drop for Folder {
 /// and it opens for whoever takes authority away or frees some room.
 #[tokio::test]
 async fn a_restore_is_done_on_a_full_disk_and_the_home_opens() {
-    use arca::testkit::{clock, declare_restore_in, opening_in, read_by_hand};
+    use arca::testkit::{declare_restore_in, read_by_hand};
     let name = format!("cyfrd-full-{}", std::process::id());
     let (folder, clock) = (Folder(std::env::temp_dir().join(name)), clock());
     let first = opening_in(&folder.0, None, DOMAINS, &clock).unwrap();
@@ -436,7 +437,6 @@ fn a_folder(of: &str) -> Folder {
 /// Opens the home in `folder` with the release in `seed`, and closes it. It
 /// answers how that went, and what had begun of it.
 async fn opens(folder: &Folder, seed: &std::path::Path) -> (Result<(), Stop>, Vec<String>) {
-    use arca::testkit::{clock, opening_in};
     let opening = opening_in(&folder.0, None, DOMAINS, &clock()).unwrap();
     let hello = Answer::Hello {
         v: VERSION.to_owned(),
@@ -480,9 +480,13 @@ async fn opens(folder: &Folder, seed: &std::path::Path) -> (Result<(), Stop>, Ve
 
 /// A home in `folder` with two people nobody gave anything yet.
 async fn peopled(folder: &Folder) -> [prima::AthanorId; 2] {
+    peopled_with(folder, DOMAINS).await
+}
+
+/// The same, whose tables are those `domains` declare.
+async fn peopled_with(folder: &Folder, domains: &[arca::DomainSpec]) -> [prima::AthanorId; 2] {
     use sanctum::testing::{Parts, athanor_of, people, resident};
-    let opening = arca::testkit::opening_in(&folder.0, None, DOMAINS, &arca::testkit::clock());
-    let opening = opening.unwrap();
+    let opening = opening_in(&folder.0, None, domains, &clock()).unwrap();
     let base = Foundation::new(opening.store, opening.cap);
     let sanctum = base.open(Parts::default().ports());
     let two = [0, 1].map(|nth| people().seated[nth]);
@@ -516,7 +520,8 @@ async fn a_home_opens_once_every_athanor_has_its_release_and_not_with_one_that_c
     assert_eq!(opened, Ok(()));
     let first = written(&folder);
     assert_eq!(first[0], 2 * compendium::SHIPPED.len());
-    assert!(first[1] > 2, "{first:?}");
+    // Each is told the soul and the rules.
+    assert_eq!(first[1], 2 * 2);
     let (opened, _) = opens(&folder, &shipped).await;
     assert_eq!((opened, written(&folder)), (Ok(()), first));
 
@@ -589,8 +594,9 @@ async fn a_release_that_cannot_be_brought_to_somebody_opens_nothing_until_it_can
     assert_eq!(versions, 2 * compendium::SHIPPED.len());
 }
 
-/// Nobody who is full keeps the home shut, and each is brought the release at
-/// the first opening they have room for it.
+/// Nobody who is full keeps the home shut. What is told of Aqua is brought to
+/// them all the same, and the entries at the first opening they have room for
+/// them.
 #[tokio::test]
 async fn a_home_opens_though_everybody_in_it_is_full() {
     let (folder, seed) = (a_folder("full"), a_folder("full-seed"));
@@ -606,10 +612,74 @@ async fn a_home_opens_though_everybody_in_it_is_full() {
         "compendium_parked",
         "aqua_parked",
     ];
-    assert_eq!(held.map(|of| rows(&folder, of)), [0; 4]);
+    assert_eq!(held.map(|of| rows(&folder, of)), [0, 4, 0, 0]);
     arca::testkit::by_hand(&folder.0, "DELETE FROM sanctum_settings");
     assert_eq!(opens(&folder, &shipped).await.0, Ok(()));
-    let [versions, crew, parked @ ..] = held.map(|of| rows(&folder, of));
-    assert_eq!((versions, parked), (2 * compendium::SHIPPED.len(), [0; 2]));
-    assert!(crew > 2);
+    let versions = 2 * compendium::SHIPPED.len();
+    assert_eq!(held.map(|of| rows(&folder, of)), [versions, 4, 0, 0]);
+}
+
+/// A home whose crew had the files of a scroll, and whose person has no room
+/// beside them, has the scroll as an entry once it is open: what its crew had
+/// makes the room, and what they are told is as it was.
+#[tokio::test]
+async fn a_home_whose_crew_had_a_scroll_opens_with_it_as_an_entry_though_its_person_is_full() {
+    use sanctum::testing::NoQuota;
+    let (folder, seed) = (a_folder("older"), a_folder("older-seed"));
+    let shipped = releases(&seed.0, &[]);
+    // How much an athanor stores that has all of a release and nothing else.
+    let beside = a_folder("older-beside");
+    peopled(&beside).await;
+    assert_eq!(opens(&beside, &shipped).await.0, Ok(()));
+    let whole = |folder: &Folder| {
+        let sql = "SELECT max(stored) FROM (SELECT sum(size) AS stored FROM blobs \
+                   WHERE state = 'live' GROUP BY charged_to)";
+        let read = arca::testkit::read_by_hand(&folder.0, sql);
+        read[0][0].1.parse::<u64>().unwrap()
+    };
+    let release = whole(&beside);
+
+    let domains = DOMAINS.iter().map(|domain| match domain.prefix {
+        "aqua_" => aqua::testkit::older(),
+        _ => *domain,
+    });
+    let domains: Vec<_> = domains.collect();
+    let [mine, _] = peopled_with(&folder, &domains).await;
+    let opening = opening_in(&folder.0, None, &domains, &clock()).unwrap();
+    let store = &opening.store;
+    let blobs = store.blobs(std::sync::Arc::new(NoQuota));
+    let had = vec![b'x'; 4096];
+    let charge = blobs.charge(mine, had.len() as u64).await.unwrap();
+    let staged = blobs.stage(prima::ScopeId::Athanor(mine), &charge, had.clone());
+    let staged = staged.await.unwrap();
+    let told = store.write(arca::Lane::Normal, move |tx| {
+        let rows = tx.athanor(&arca::testkit::athanor(tx, mine));
+        let ada = serde_json::json!({ "name": "ada", "text": "You count twice." });
+        aqua::Crew::set(&rows, &serde_json::from_value(ada).unwrap())?;
+        aqua::testkit::changes_rules(&rows, "Be kind.")?;
+        aqua::testkit::keeps_file(&rows, "cyfr/skills/web/SKILL.md", (staged, charge))
+    });
+    told.await.unwrap();
+    opening.lease.release().await.unwrap();
+    drop((opening.store, opening.cap));
+
+    // One byte short of the whole release beside what the crew had.
+    let most = release + had.len() as u64 - 1;
+    let caps = format!(
+        r#"INSERT INTO sanctum_settings (id, settings, revision)
+        VALUES (1, '{{"athanor_bytes":{most}}}', 1)"#
+    );
+    arca::testkit::by_hand(&folder.0, &caps);
+    assert_eq!(opens(&folder, &shipped).await.0, Ok(()));
+    let of = |sql: &str| rows(&folder, &format!("{sql} AND athanor_id = '{mine}'"));
+    let versions = compendium::SHIPPED.len();
+    assert_eq!(of("compendium_versions WHERE 1"), versions);
+    let scroll = "compendium_activations WHERE entry = 's:local.cyfr' AND version = '1.0.0'";
+    assert_eq!(of(scroll), 1);
+    for (name, text) in [("ada", "You count twice."), ("rules", "Be kind.")] {
+        let told = format!("aqua_crew_revisions WHERE name = '{name}' AND text = '{text}'");
+        assert_eq!(of(&told), 1, "{name}");
+    }
+    let left = "blobs WHERE held_by LIKE 'aqua.crew:%'";
+    assert_eq!((rows(&folder, left), whole(&folder)), (0, release));
 }

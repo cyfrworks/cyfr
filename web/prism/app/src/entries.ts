@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// The reagents and tinctures a person has: finding one, its versions, what
-// it is built from, and making one.
+// The reagents, tinctures and scrolls a person has: finding one, its versions,
+// what it is built from, and making one.
 
 import type { EntryInspectAnswer } from "./gen/entry.ts";
 import { type View, button, el } from "./dom.ts";
@@ -10,19 +10,20 @@ import { type Ground, Page, bytes, facts, part, pill, row, several, when } from 
 
 type Inspected = Extract<EntryInspectAnswer, { entry: unknown }>["entry"];
 const isTincture = (entry: string) => entry.startsWith("t:");
+const isScroll = (entry: string) => entry.startsWith("s:");
 const at = (entry: string, version: string) => `${entry.split(":").slice(0, 2).join(":")}:${version}`;
 
 export function entries(ground: Ground): View {
   const { kernel, go } = ground;
-  const page = new Page(ground, "Entries", "Find reagents and tinctures and choose the versions you use.");
+  const page = new Page(ground, "Entries", "Find reagents, tinctures and scrolls and choose the versions you use.");
   const text = el("input", { type: "search", placeholder: "Find an entry", "aria-label": "Find an entry" });
-  const kind = el("select", { "aria-label": "Entry kind" }, ...[["", "All kinds"], ["tincture", "Tinctures"], ["reagent", "Reagents"]].map(([value, label]) => el("option", { value }, label)));
+  const kind = el("select", { "aria-label": "Entry kind" }, ...[["", "All kinds"], ["tincture", "Tinctures"], ["reagent", "Reagents"], ["scroll", "Scrolls"]].map(([value, label]) => el("option", { value }, label)));
   const found = page.list(
     async (after) => {
       const { entries } = await kernel.call("entry.search", {
         ...(after ? { after } : {}),
         ...(text.value.trim() ? { text: text.value.trim() } : {}),
-        ...(kind.value ? { kind: kind.value as "tincture" | "reagent" } : {}),
+        ...(kind.value ? { kind: kind.value as "tincture" | "reagent" | "scroll" } : {}),
       });
       return { items: entries.entries, next: entries.more ? entries.entries.at(-1)?.entry : undefined };
     },
@@ -30,7 +31,7 @@ export function entries(ground: Ground): View {
       row(
         el("span", { class: "mono" }, entry),
         el("span", { class: "metadata" },
-          pill(isTincture(entry) ? "Tincture" : "Reagent"),
+          pill(isScroll(entry) ? "Scroll" : isTincture(entry) ? "Tincture" : "Reagent"),
           el("span", { class: "numeric" }, active ?? "No active version"),
           el("span", {}, origin),
           description && el("span", { class: "metadata-detail" }, description),
@@ -101,13 +102,15 @@ export function entry(ground: Ground, named: string): View {
         "Active version",
         facts({ version: active ?? "—", newer: offered, follows, origin }),
         offered !== undefined && page.act("entry.activate", { entry: at(entry, offered) }, read, `Use ${offered}`),
+        active !== undefined && page.act("entry.deactivate", { entry }, read),
       ),
       part("Versions", el("div", { class: "rows" }, ...stored, stored.length === 0 && el("p", { class: "quiet" }, "No versions are stored."))),
     ];
     if (described) parts.push(part("What it says of itself", facts(described.manifest)));
     if (changes) parts.push(part("Changed defaults", facts(changes)));
-    if (using) parts.push(page.form("entry.activate", [{ name: "changes", kind: "json", value: changes ? JSON.stringify(changes, null, 2) : "{}" }], ({ changes }) => ({ entry: using, changes }), read, "Change its defaults"));
-    if (using && !isTincture(entry)) {
+    // A scroll has no defaults, and nothing runs one.
+    if (using && !isScroll(entry)) parts.push(page.form("entry.activate", [{ name: "changes", kind: "json", value: changes ? JSON.stringify(changes, null, 2) : "{}" }], ({ changes }) => ({ entry: using, changes }), read, "Change its defaults"));
+    if (using && !isTincture(entry) && !isScroll(entry)) {
       parts.push(page.form("run.start", [{ name: "function", like: "api#fetch" }, { name: "input", kind: "json", value: "{}" }], ({ function: called, input: given }) => ({ entry: using, function: called, input: input(given) }), ({ started }) => go({ page: "automation", run: started.run })));
       const functions = el("div", {});
       const show = async () => {

@@ -25,7 +25,7 @@ use sanctum::{Admitted, CallKey, Repeat, Sanctum};
 use crate::ops::RunStart;
 use crate::ports::Names;
 use crate::runs::{Engine, Origin, RunEnd, RunState, RunView};
-use crate::{EgressPolicy, LocusClient, LocusEndpoint, Opus, PackMount, PackSource};
+use crate::{EgressPolicy, LocusClient, LocusEndpoint, Opus};
 
 pub use host::{Papers, Tools, held_to, starts, with_places};
 pub use locus::{FakeLocus, Guest};
@@ -190,7 +190,6 @@ impl Scripted {
             sanctum,
             compendium,
             locus,
-            Arc::new(NoPacks),
             EgressPolicy::default(),
             Arc::new(Outside::default()),
             Arc::new(NoQuota),
@@ -199,19 +198,6 @@ impl Scripted {
             engine: Engine::Scripted(self.clone()),
             ..built
         }
-    }
-}
-
-/// Nobody has a pack.
-pub struct NoPacks;
-
-impl PackSource for NoPacks {
-    fn packs<'x>(
-        &self,
-        _tx: &arca::ReadTx<'x>,
-        _grant: &arca::AthanorGrant<'x>,
-    ) -> Result<Vec<PackMount>, Refusal> {
-        Ok(Vec::new())
     }
 }
 
@@ -278,7 +264,6 @@ impl Hosts {
             sanctum,
             compendium,
             locus,
-            Arc::new(NoPacks),
             self.egress.clone(),
             Arc::new(self.outside.clone()),
             Arc::new(NoQuota),

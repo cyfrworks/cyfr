@@ -18,6 +18,8 @@
 #              build to (scripts/check-seed-canvas.sh)
 #   tracked    each tincture's entry, what the entry loads beside it, and all
 #              of its dist/ are tracked
+#   scrolls    each one's manifest names it as its folders do, it has a
+#              SKILL.md, and all of it is tracked
 #
 # A check that finds nothing to read fails. It needs Cargo, the Node of
 # Dockerfile.locus and its npm, the npm registry, git and jq.
@@ -102,6 +104,24 @@ tracked() {
   return "$bad"
 }
 
+scrolls() {
+  local version name kept read=0 bad=0
+  for version in seed/entries/*/s/*/*/; do
+    version=${version%/} read=1
+    name=${version%/*} kept=${version#seed/entries/}
+    jq -e --arg publisher "${kept%%/*}" --arg name "${name##*/}" --arg version "${version##*/}" \
+      '.publisher == $publisher and .name == $name and .version == $version and .scroll == {}' \
+      "$version/cyfr-manifest.json" >/dev/null ||
+      { echo "$version/cyfr-manifest.json does not name the scroll it is beside"; bad=1; }
+    [ -n "$(git ls-files -- "$version/SKILL.md" "$version/skills/*/SKILL.md")" ] ||
+      { echo "$version has no SKILL.md that is tracked"; bad=1; }
+    kept=$(git ls-files --others -- "$version") || { echo "what git has of $version is not read"; bad=1; }
+    [ -z "$kept" ] || { echo "of $version, these are not tracked:"$'\n'"$kept"; bad=1; }
+  done
+  [ "$read" = 1 ] || { echo 'there is no scroll under seed/entries'; return 1; }
+  return "$bad"
+}
+
 said=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-seed.XXXXXX") || exit 1
 trap 'rm -rf "$said"' EXIT
 clean >"$said/clean" 2>&1 || {
@@ -110,7 +130,7 @@ clean >"$said/clean" 2>&1 || {
   exit 1
 }
 echo 'clean: ok'
-checks=(reagents builds canvases tracked)
+checks=(reagents builds canvases tracked scrolls)
 running=()
 for check in "${checks[@]}"; do
   "$check" >"$said/$check" 2>&1 &
