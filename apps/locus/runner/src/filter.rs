@@ -357,7 +357,7 @@ fn architecture_own() -> Vec<Allowed> {
     vec![always("epoll_wait", libc::SYS_epoll_wait)]
 }
 
-/// Wasmtime 51's icache coherence on aarch64
+/// Wasmtime 52's icache coherence on aarch64
 /// (`wasmtime-internal-jit-icache-coherence`, `src/libc/membarrier.rs`)
 /// makes code it publishes visible to every core:
 /// `PRIVATE_EXPEDITED_SYNC_CORE`, registering for it first where the kernel

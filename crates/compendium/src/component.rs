@@ -851,7 +851,9 @@ pub(crate) mod tests {
     use std::path::Path;
 
     use prima::testkit::{unhex, vectors};
-    use wit_component::{ComponentEncoder, StringEncoding, dummy_module, embed_component_metadata};
+    use wit_component::{
+        ComponentEncoder, IndexType, StringEncoding, dummy_module, embed_component_metadata,
+    };
     use wit_parser::ManglingAndAbi;
 
     use super::*;
@@ -863,7 +865,7 @@ pub(crate) mod tests {
     /// A component of `world` that does nothing.
     fn made(resolve: &Resolve, world: WorldId) -> Vec<u8> {
         let mangling = ManglingAndAbi::Legacy(wit_parser::LiftLowerAbi::Sync);
-        let mut module = dummy_module(resolve, world, mangling);
+        let mut module = dummy_module(resolve, world, mangling, IndexType::I32);
         embed_component_metadata(&mut module, resolve, world, StringEncoding::UTF8, false).unwrap();
         let mut encoder = ComponentEncoder::default();
         encoder.module(&module).unwrap().validate(true);
