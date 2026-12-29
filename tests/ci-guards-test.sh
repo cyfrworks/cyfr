@@ -477,6 +477,12 @@ cargo_tree
 prunes
 want=$(printf '%s\n' .rustc_info.json CACHEDIR.TAG {debug,tests/trybuild/debug,x86_64-unknown-linux-gnu/release}/build/third/0a1b/out/lib)
 if [ "$code" -eq 0 ] && [ "$(cd target && find . ! -type d | cut -c3- | LC_ALL=C sort)" = "$want" ] && [ -s Cargo.lock ]; then pass "$label"; else fail "$label"; fi
+label="cargo-cache-prune: a folder made before Cargo built into it, which has no CACHEDIR.TAG, is pruned the same"
+cargo_tree
+rm target/CACHEDIR.TAG
+prunes
+want=$(printf '%s\n' .rustc_info.json {debug,tests/trybuild/debug,x86_64-unknown-linux-gnu/release}/build/third/0a1b/out/lib)
+if [ "$code" -eq 0 ] && [ "$(cd target && find . ! -type d | cut -c3- | LC_ALL=C sort)" = "$want" ]; then pass "$label"; else fail "$label"; fi
 label="cargo-cache-prune: a layout it does not read is an error, and not an empty cache"
 cargo_tree
 find target -name build -prune -exec rm -r {} + && mkdir -p target/debug/deps && touch target/debug/deps/libthird.rlib
@@ -484,9 +490,23 @@ prunes
 check refused "Cargo's layout is not the one this reads"
 label="cargo-cache-prune: a folder that is not Cargo's is left as it is"
 cargo_tree
-rm target/CACHEDIR.TAG
+rm target/CACHEDIR.TAG target/.rustc_info.json
+before=$(find target | LC_ALL=C sort)
 prunes
-if refused 'is no target folder' && [ -e target/debug/build/own ]; then pass "$label"; else fail "$label"; fi
+if refused 'is no target folder' && [ "$(find target | LC_ALL=C sort)" = "$before" ]; then pass "$label"; else fail "$label"; fi
+label="cargo-cache-prune: a folder whose only file of Cargo's is a link is left as it is"
+cargo_tree
+rm target/CACHEDIR.TAG target/.rustc_info.json
+touch "$scratch/rustc_info" && ln -s "$scratch/rustc_info" target/.rustc_info.json
+before=$(find target | LC_ALL=C sort)
+prunes
+if refused 'is no target folder' && [ "$(find target | LC_ALL=C sort)" = "$before" ]; then pass "$label"; else fail "$label"; fi
+label="cargo-cache-prune: a link to a target folder is left as it is"
+cargo_tree
+ln -s target target-link
+before=$(find target | LC_ALL=C sort)
+python3 -I "$root/scripts/ci/cargo-cache-prune.py" target-link > "$scratch/out" 2> "$scratch/err"; code=$?
+if refused 'is no target folder' && [ "$(find target | LC_ALL=C sort)" = "$before" ]; then pass "$label"; else fail "$label"; fi
 
 # --- the languages CodeQL analyzes ---
 

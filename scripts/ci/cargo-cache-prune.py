@@ -23,7 +23,16 @@ import tomllib
 from pathlib import Path
 
 # Cargo's own at the root: what it knows of rustc, and that this is a cache.
+# Cargo writes the second only into a folder it made itself, so either one
+# says the folder is its.
 OF_CARGO = {".rustc_info.json", "CACHEDIR.TAG"}
+
+
+def of_cargo(target):
+    """Whether the folder is one Cargo builds into."""
+    if target.is_symlink() or not target.is_dir():
+        return False
+    return any((target / name).is_file() and not (target / name).is_symlink() for name in OF_CARGO)
 
 
 def dependencies(lock):
@@ -64,7 +73,7 @@ def main():
         print(f"usage: {sys.argv[0]} TARGET", file=sys.stderr)
         return 64
     target = Path(sys.argv[1])
-    if not (target / "CACHEDIR.TAG").is_file():
+    if not of_cargo(target):
         print(f"::error::{target} is no target folder of Cargo's", file=sys.stderr)
         return 1
     wanted, left = dependencies(Path("Cargo.lock")), 0

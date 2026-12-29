@@ -176,12 +176,12 @@ selected() {
     case $word in
       always) return 0 ;;
       crates) [ -z "${of[packages]}" ] || return 0 ;;
-      */*)
+      *)
+        [[ " ${of[suites]} " != *" $word "* ]] || return 0
         for path in "${paths[@]}"; do
           # shellcheck disable=SC2053 # the word is a pattern
           [[ $path != $word ]] || return 0
         done ;;
-      *) [[ " ${of[suites]} " != *" $word "* ]] || return 0 ;;
     esac
   done
   return 1

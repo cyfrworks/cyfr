@@ -14,10 +14,11 @@
 #            another in the order here, whatever they name
 #   hold     the seconds the command may run before it is stopped
 #   when     always, or comma-separated words, any of which selects the row:
-#            crates, when a crate is to be checked; a suite's name, when
-#            `workspace-check affected` says the change needs it; a word with
-#            a slash, when a changed path matches it as a Bash pattern (a `*`
-#            crosses folders). A night's row is always, since a night is of
+#            crates, when a crate is to be checked; any other word, when it
+#            is the name of a suite `workspace-check affected` says the change
+#            needs, or when a changed path matches it as a Bash pattern (a `*`
+#            crosses folders, and a word with no slash is a file at the
+#            root). A night's row is always, since a night is of
 #            no change, and none of STAGE_BASE, STAGE_CHANGED, STAGE_PACKAGES
 #            and STAGE_TOOLS is there for it
 #   command  the rest of the line, run as `bash -c` from the root, with

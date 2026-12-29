@@ -56,6 +56,11 @@ begin 'a part of its own is tested by its own row, and what a merge or a home is
 [ "$(planned scripts/stack-files)" = "$every scripts-test" ] || fail "the stack: $(cat "$S/out")"
 [ "$(planned scripts/ci/world-checks.sh)" = "$every scripts-test" ] || fail "what blocks a scan: $(cat "$S/out")"
 
+begin 'a file at the root, which a row names with no slash, selects that row'
+[ "$(planned docker-compose.yml)" = "$every scripts-test tailnet-guard" ] || fail "the stack's services: $(cat "$S/out")"
+[ "$(planned Caddyfile)" = "$every scripts-test" ] || fail "the proxy: $(cat "$S/out")"
+[ "$(planned .env.example)" = "$every scripts-test" ] || fail "the settings: $(cat "$S/out")"
+
 begin 'the account pages and the seed are each checked by a row of their own'
 [ "$(planned web/account/build.mjs web/account/src/main.js)" = "$every account" ] || fail "the pages: $(cat "$S/out")"
 [ "$(planned scripts/test-reagents.sh)" = "$every seed scripts-test" ] || fail "the seed: $(cat "$S/out")"
