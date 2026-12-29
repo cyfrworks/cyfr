@@ -7,6 +7,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -50,7 +53,8 @@ func TestNothingIsHeededButWhatTheOtherNodeSaid(t *testing.T) {
 	const home = "abcdefghijklmnop"
 	row := store.Transfer{ID: drawn(), Home: home, Host: host, From: a.key.ID(), To: b.key.ID(), State: store.TransferPreparing}
 	right := identity.Message{From: a.key.ID(), To: b.key.ID(), Of: "transfer", Kind: handedOff, About: row.ID}
-	body := said{Home: home, Host: host, KID: "kid", Generation: 7}
+	none, less := int64(0), int64(-1)
+	body := said{Home: home, Host: host, KID: "kid", Generation: 7, AuthorityRev: &none}
 	hears := func(text []byte) *said {
 		t.Helper()
 		bucket.Put("group/transfers/"+row.ID+"/"+handedOff, text)
@@ -99,8 +103,10 @@ func TestNothingIsHeededButWhatTheOtherNodeSaid(t *testing.T) {
 		"one of another home":                         signed(t, a.key, right, but(func(s *said) { s.Home = "ponmlkjihgfedcba" })),
 		"one of another name":                         signed(t, a.key, right, but(func(s *said) { s.Host = "other.example" })),
 		"one of no opening":                           signed(t, a.key, right, but(func(s *said) { s.Generation = 0 })),
+		"one that lacks what was taken away":          signed(t, a.key, right, but(func(s *said) { s.AuthorityRev = nil })),
+		"one with less than nothing taken away":       signed(t, a.key, right, but(func(s *said) { s.AuthorityRev = &less })),
 		"one that has more to it":                     signed(t, a.key, right, but(func(s *said) { s.Why = "because" })),
-		"one with a member that there is not":         signed(t, a.key, right, map[string]any{"home": home, "host": host, "kid": "kid", "generation": 7, "more": 1}),
+		"one with a member that there is not":         signed(t, a.key, right, map[string]any{"home": home, "host": host, "kid": "kid", "generation": 7, "authority_rev": 0, "more": 1}),
 		"one whose body is none":                      signed(t, a.key, right, "handed off"),
 		"its own, sent back to the one that wrote it": signed(t, b.key, with(func(m *identity.Message) { m.From, m.To = b.key.ID(), a.key.ID() }), body),
 	} {
@@ -125,9 +131,9 @@ func TestNothingIsHeededButWhatTheOtherNodeSaid(t *testing.T) {
 // Of each kind a body has what one has and nothing else.
 func TestABodyIsOfItsKind(t *testing.T) {
 	const home = "abcdefghijklmnop"
-	key := &homes.Recipient{KID: "kid", Public: "key"}
+	key, some := &homes.Recipient{KID: "kid", Public: "key"}, int64(4)
 	right := map[string]said{
-		prepare: {Bytes: 5}, bundle: {KID: "kid", Bundle: []byte("sealed"), Generation: 7}, handedOff: {KID: "kid", Generation: 7}, abandon: {},
+		prepare: {Bytes: 5}, bundle: {KID: "kid", Bundle: []byte("sealed"), Generation: 7, AuthorityRev: &some}, handedOff: {KID: "kid", Generation: 7, AuthorityRev: &some}, abandon: {},
 		refused: {Why: "no room"}, importKey: {Key: key}, claimed: {Generation: 8}, routed: {Generation: 8},
 	}
 	if len(right) != len(kinds) {
@@ -246,7 +252,7 @@ func TestTheClaimIsBelievedAndNoNodeAgainstIt(t *testing.T) {
 		id := begins(t, a, b, home, false)
 		a.comes(id, store.TransferShipped)
 		row := a.transfer(id)
-		speaks(t, bucket, a, b.key.ID(), id, handedOff, said{Home: home, Host: host, KID: row.KID, Generation: row.Predecessor})
+		speaks(t, bucket, a, b.key.ID(), id, handedOff, said{Home: home, Host: host, KID: row.KID, Generation: row.Predecessor, AuthorityRev: new(int64)})
 		eventually(t, "it is not believed", func() bool { return strings.Contains(b.why(id), "does not hand it to this node") }, b)
 		if state := b.transfer(id).State; state != store.TransferPreparing {
 			t.Errorf("it is %s", state)
@@ -313,7 +319,8 @@ func TestAKeyringThatWasPutBackDoesNotGo(t *testing.T) {
 	if err := a.Node.Close(t.Context(), home); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.rows.Closed(home, store.Closed, store.Said{Generation: 1000}); err != nil {
+	if err := errors.Join(a.rows.Closed(home, store.Closed, store.Said{Generation: 1000}),
+		os.WriteFile(filepath.Join(a.root, "homes", home, "home", "generation"), []byte("1000"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	free()

@@ -11,6 +11,7 @@ use std::os::fd::OwnedFd;
 use prima::testkit::{own_vectors, text};
 
 use super::ends::code;
+use super::host::Host;
 use super::*;
 
 /// `told`, a description of `host_control.json`, of a home in `place`: what
@@ -51,7 +52,16 @@ fn placed(place: &Place, told: &Value) -> Value {
         told["replica"]["socket"] = here("run/replica.sock");
         arca::testkit::Storage::at(&place.at("run/replica.sock"));
     }
+    if told["witness"].is_string() {
+        told["witness"] = here("run/witness.sock");
+    }
     told
+}
+
+/// The witness that `told` names, for as long as a test has it, or none.
+fn witness(told: &Value) -> Option<Host> {
+    let at = told["witness"].as_str()?;
+    Some(Host::new(Path::new(at), HOME))
 }
 
 /// The least that is a screen.
@@ -126,6 +136,7 @@ fn a_hosted_home_answers_whoever_came_before_it_was_open() {
     let _teller = teller(&place.at("run/teller.sock"));
     let listener = UnixListener::bind(place.at("run/http.sock")).unwrap();
     let told = told(&place);
+    let _witness = witness(&told);
     let host = text(&told["listeners"]["home"]["hosts"][0]).to_owned();
     for generation in [1, 2] {
         let early = UnixStream::connect(place.at("run/http.sock")).unwrap();
@@ -162,6 +173,7 @@ fn every_description_that_is_accepted_opens_a_home_or_is_said_not_to() {
         let (why, place) = (&case["why"], Place::new());
         let _teller = teller(&place.at("run/teller.sock"));
         let mut told = placed(&place, &case["description"]);
+        let _witness = witness(&told);
         let home = &case["description"]["listeners"]["home"];
         if case["hosted"] == true {
             assert_eq!(home["fd"], descriptors["listener"], "{why}");
@@ -332,6 +344,7 @@ fn no_socket_of_the_homes_own_takes_the_place_of_the_one_it_is_handed() {
     let listener = UnixListener::bind(&at).unwrap();
     let inode = || std::fs::metadata(&at).unwrap().ino();
     let (made, whole) = (inode(), told(&place));
+    let _witness = witness(&whole);
     // The same folder by another name.
     symlink(place.at("run"), place.at("also")).unwrap();
     let handed = || OwnedFd::from(listener.try_clone().unwrap());

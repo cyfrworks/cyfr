@@ -15,7 +15,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homesock"
@@ -64,8 +63,7 @@ func (c *claimed) writes(change func(*replica.Claim)) error {
 	if err != nil {
 		return err
 	}
-	of := sha256.Sum256(text)
-	head := map[string]any{"op": "put", "key": "claim", "sha256": hex.EncodeToString(of[:]), "if": "absent"}
+	head := map[string]any{"op": "put", "key": "claim", "sha256": digestOf(text), "if": "absent"}
 	if c.version != "" {
 		head["if"] = map[string]string{"is": c.version}
 	}
@@ -77,12 +75,19 @@ func (c *claimed) writes(change func(*replica.Claim)) error {
 	return nil
 }
 
+func digestOf(text []byte) string {
+	of := sha256.Sum256(text)
+	return hex.EncodeToString(of[:])
+}
+
 var errClaim = errors.New("it is not written")
 
 // claims has the home be this node's, as cyfrd does before it opens its file,
-// and is why it ends where it is not.
+// and is why it ends where it is not. Nothing is written of a home that is behind
+// what its witness knows.
 func (h *home) claims() (*claimed, string, error) {
 	c := &claimed{socket: h.told.Replica.Socket, claim: replica.Claim{Home: h.told.HomeID, Runs: []replica.Run{}}}
+	var fetched *int64
 	is, version, text, err := c.relayed(map[string]any{"op": "get", "key": "claim"}, nil)
 	switch {
 	case err != nil || is != string(replica.Done) && is != string(replica.Missing):
@@ -110,13 +115,21 @@ func (h *home) claims() (*claimed, string, error) {
 				return nil, "unrestorable", errors.New("there is no whole copy of it")
 			}
 		}
+		if _, here := numberAt(filepath.Join(h.told.Folder, generationFile)); c.claim.Owner != own || !here {
+			has, err := c.fetches(authorityKey)
+			if err != nil {
+				return nil, "claim_unknown", err
+			}
+			fetched = &has
+		}
+	}
+	if err := h.comes(fetched); err != nil {
+		return nil, "rolled_back", err
 	}
 	// One more than the file's last too, as cyfrd has it.
-	last, _ := os.ReadFile(filepath.Join(h.told.Folder, "generation"))
-	had, _ := strconv.ParseInt(string(last), 10, 64)
 	err = c.writes(func(claim *replica.Claim) {
 		claim.Owner, claim.Standby, claim.Open, claim.OfferedTo = h.told.Replica.Node, h.told.Replica.Standby, true, ""
-		claim.Generation = max(claim.Generation, had) + 1
+		claim.Generation = max(claim.Generation, h.last) + 1
 	})
 	if err != nil {
 		return nil, "claim_unknown", err
@@ -128,10 +141,14 @@ func (h *home) claims() (*claimed, string, error) {
 const copiedEach = 7 * 24 * time.Hour
 
 // copies has a copy of the home be there, unless a test planted the fault
-// `uncopied` in its folder. It says when the next is due.
-func (c *claimed) copies() (due int64, err error) {
+// `uncopied` in its folder. It says when the next is due. authority is how often
+// something was taken away in it by then.
+func (c *claimed) copies(authority int64) (due int64, err error) {
 	const none = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 	now := time.Now()
+	if err := c.sends(authorityKey, authority); err != nil {
+		return 0, err
+	}
 	return now.Add(copiedEach).UnixMilli(), c.writes(func(claim *replica.Claim) {
 		claim.At, claim.Fresh = &replica.Place{Chain: none, Generation: claim.Generation}, false
 		claim.Base = &replica.Base{Chain: none, Pieces: none, MadeAt: now.UnixMilli()}

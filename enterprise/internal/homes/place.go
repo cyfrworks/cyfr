@@ -33,9 +33,9 @@ func (p place) tellerSocket() string { return filepath.Join(p.run(), "teller.soc
 // relayed to that.
 func (p place) replicaSocket() string { return filepath.Join(p.run(), "replica.sock") }
 
-// longestSocket is the path of the socket there with the longest name, which
-// is made there or will be: the rollback witness's, as long as the relay's.
-func (p place) longestSocket() string { return filepath.Join(p.run(), "witness.sock") }
+// witnessSocket is where a home is told how far it had come, and says that it has
+// come further. No socket there has a longer name.
+func (p place) witnessSocket() string { return filepath.Join(p.run(), "witness.sock") }
 
 // owners are whose a home's folders are: the machine's own user, the home's
 // two and the group they share, which has the number of cyfrd's user.
@@ -65,7 +65,7 @@ func tellers(path string, by owners) folder { return folder{path, 0o700, by.tell
 // make makes the folders, of which there is none yet. It leaves nothing
 // behind when it fails.
 func (p place) make(by owners) (err error) {
-	if longest := p.longestSocket(); len(longest) > control.MaxSocketPath {
+	if longest := p.witnessSocket(); len(longest) > control.MaxSocketPath {
 		return fmt.Errorf("%s is longer than the path of a socket may be", longest)
 	}
 	if err := os.Mkdir(string(p), 0o700); err != nil {

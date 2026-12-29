@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -456,7 +457,7 @@ func TestTheLongestDescriptionIsTold(t *testing.T) {
 	n := start(t, 1, func(c *homes.Config, h *homes.Host) {
 		c.WakeWithin = 5 * time.Second
 		folder := filepath.Join(c.Root, "homes", row.ID)
-		told := control.Hosted(row.ID, row.Host, folder+"/home", folder+"/run/teller.sock", h.Directory)
+		told := control.Hosted(row.ID, row.Host, folder+"/home", folder+"/run/teller.sock", folder+"/run/witness.sock", h.Directory)
 		told.Prism = "/"
 		text, err := told.Encode()
 		if err != nil {
@@ -543,17 +544,22 @@ func TestAHomeThatEndsIsDoneWithAsTheContractHasIt(t *testing.T) {
 			if after != want {
 				t.Errorf("%s: told to come back after %d s, and not %d", end.Why, after, want)
 			}
+			// Whoever asks once more is refused too, whatever it does by then. That it
+			// was not started sooner for them is seen by when it ended and opened.
+			n.refused(home)
 			n.unplant(home)
 			switch then {
 			// Nobody told it to end, so 0 is no better than a fault.
 			case control.Wait, control.BackOff:
-				n.refused(home)
-				time.Sleep(time.Second)
-				n.ask(home.Host, "/")
+				n.Eventually(end.Why+": it opens for who asks", func() bool {
+					got, _, err := n.Ask(http.MethodGet, home.Host, "/", nil)
+					return err == nil && got.StatusCode == http.StatusOK
+				})
+				n.paced(home)
 			case control.Retry:
-				// By itself, and by nobody who asks meanwhile.
-				n.refused(home)
+				// By itself: nobody asks for it any more.
 				n.Eventually(end.Why+": it is open", func() bool { return n.Rows()[home.ID].State == store.Open })
+				n.paced(home)
 			case control.Report:
 				time.Sleep(1500 * time.Millisecond)
 				if again := n.refused(home); again != 60 {
@@ -574,8 +580,8 @@ func TestAHomeThatEndsIsDoneWithAsTheContractHasIt(t *testing.T) {
 			t.Errorf("%s: it was open before: %+v", end.Why, got)
 		}
 	}
-	// One that is told to end says exit, as the contract has it of a home that
-	// drained, and is written down as it said. One that faults has not.
+	// How far each came is written down as it opened, whether or not it said more as it
+	// ended: its witness was told before anybody was let in.
 	drained, stalled := n.Homes[0], n.Homes[1]
 	if err := n.close(drained); err != nil {
 		t.Error(err)
@@ -585,9 +591,164 @@ func TestAHomeThatEndsIsDoneWithAsTheContractHasIt(t *testing.T) {
 	}
 	n.Closed(stalled)
 	for home, why := range map[hosttest.Home]string{drained: "drained", stalled: "stalled"} {
-		if said := n.Rows()[home.ID].Generation == 1; said != contract.SaysExit(why) {
-			t.Errorf("a home that ended for being %s said exit: %v", why, said)
+		if is := n.Rows()[home.ID].Mark; is != (store.Mark{Generation: 1}) {
+			t.Errorf("a home that ended for being %s came as far as %+v", why, is)
 		}
+	}
+}
+
+// paced fails unless the home, each time that it had ended without opening, was let
+// be for as long as it is to be: a second after the first, and twice as long after
+// each other. It ended and opened by the node's own word, however late that is read:
+// that it opened is written down a moment after anybody may be let in.
+func (n node) paced(home hosttest.Home) {
+	n.T.Helper()
+	var ended []time.Time
+	var opened time.Time
+	n.Eventually(home.Host+" is written down as opened", func() bool {
+		ended = nil
+		for line := range strings.Lines(n.Log.String()) {
+			var said struct {
+				Time      time.Time
+				Msg, Home string
+			}
+			if json.Unmarshal([]byte(line), &said) != nil || said.Home != home.ID {
+				continue
+			}
+			switch said.Msg {
+			case "closed":
+				ended = append(ended, said.Time)
+			case "opened":
+				opened = said.Time
+				return true
+			}
+		}
+		return false
+	})
+	if len(ended) == 0 {
+		n.T.Errorf("%s opened, and had not ended before", home.Host)
+	}
+	wait := time.Second
+	for i, end := range ended {
+		next := append(ended, opened)[i+1]
+		if after := next.Sub(end); after < wait {
+			n.T.Errorf("%s was started again before %s, after %s", home.Host, wait, after)
+		}
+		wait *= 2
+	}
+}
+
+// What a home is when its files were put back, and the witness's row is not: refused,
+// and its operator's to see to, by each of the two numbers and with the teller's
+// folder put back beside it. One whose restore is declared comes past both.
+func TestAHomeWhoseFilesWerePutBackIsHeldToItsWitness(t *testing.T) {
+	t.Parallel()
+	n := start(t, 1, nil)
+	home := n.Homes[0]
+	folders := []string{"home", "teller"}
+	put := func(to, from string) {
+		t.Helper()
+		for _, folder := range folders {
+			if err := os.RemoveAll(filepath.Join(to, folder)); err != nil {
+				t.Fatal(err)
+			}
+			if said, err := exec.Command("cp", "-a", filepath.Join(from, folder), filepath.Join(to, folder)).CombinedOutput(); err != nil {
+				t.Fatalf("%v: %s", err, said)
+			}
+		}
+	}
+	copied := func() string {
+		t.Helper()
+		if err := n.close(home); err != nil {
+			t.Fatal(err)
+		}
+		at := t.TempDir()
+		put(at, home.Folder)
+		return at
+	}
+	refused := func(what, says string) {
+		t.Helper()
+		before := n.Rows()[home.ID].Mark
+		if err := n.Open(t.Context(), home.ID); err == nil || !strings.Contains(err.Error(), "ended with 78") || !strings.Contains(err.Error(), says) {
+			t.Errorf("%s: it opens: %v", what, err)
+		}
+		row := n.Rows()[home.ID]
+		if left, _ := os.ReadFile(filepath.Join(home.Folder, "home", "authority")); row.Mark != before || !row.Reported || string(left) == strconv.FormatInt(before.AuthorityRev, 10) {
+			t.Errorf("%s: it is %+v, and was %+v, with %s in its file", what, row, before, left)
+		}
+	}
+	n.ask(home.Host, "/")
+	n.ask(home.Host, "/reduce")
+	first := copied()
+	n.ask(home.Host, "/")
+	n.ask(home.Host, "/reduce")
+	last := copied()
+	put(home.Folder, first)
+	refused("before the last opening", "of opening 1 with 1 taken away")
+	// Of the same opening, before the last that was taken away.
+	put(home.Folder, last)
+	if err := os.WriteFile(filepath.Join(home.Folder, "home", "authority"), []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused("within the last opening", "of opening 2 with 1 taken away")
+	// It was put back by its operator, who says so.
+	put(home.Folder, first)
+	if _, err := n.Bar(t.Context(), home.ID); err != nil {
+		t.Fatal(err)
+	}
+	if declared, _, err := n.Unbar(t.Context(), home.ID); err != nil || len(declared) != 1 {
+		t.Fatalf("%v, %v", declared, err)
+	}
+	if err := n.Open(t.Context(), home.ID); err != nil {
+		t.Fatal(err)
+	}
+	if is, row := n.ask(home.Host, "/"), n.Rows()[home.ID]; is.Generation != 3 || is.Authority != 3 || row.Mark != (store.Mark{Generation: 3, AuthorityRev: 3}) {
+		t.Errorf("it is %+v, by %+v", is, row)
+	}
+	// And what it was before that is as old as it ever was.
+	if err := n.close(home); err != nil {
+		t.Fatal(err)
+	}
+	put(home.Folder, last)
+	refused("before the restore", "of opening 2 with 2 taken away")
+}
+
+// A home whose witness cannot be there does not open, and has nothing left of it. It
+// opens once that can be.
+func TestAHomeWithoutItsWitnessDoesNotOpen(t *testing.T) {
+	t.Parallel()
+	n := start(t, 1, nil)
+	home := n.Homes[0]
+	n.ask(home.Host, "/")
+	if err := n.close(home); err != nil {
+		t.Fatal(err)
+	}
+	// Something is at its place that is not taken away for it.
+	at := filepath.Join(home.Folder, "run", "witness.sock")
+	if err := os.MkdirAll(filepath.Join(at, "theirs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Open(t.Context(), home.ID); err == nil || !strings.Contains(err.Error(), "its rollback witness") {
+		t.Errorf("it opens: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(home.Folder, "run", "http.sock")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("its socket is there: %v", err)
+	}
+	if _, err := n.SetupLink(t.Context(), home.ID); err == nil || !strings.Contains(err.Error(), "its rollback witness") {
+		t.Errorf("it is asked for a link: %v", err)
+	}
+	if err := os.RemoveAll(at); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Open(t.Context(), home.ID); err != nil {
+		t.Fatal(err)
+	}
+	about, err := os.Lstat(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if is, row := about.Sys().(*syscall.Stat_t), n.Rows()[home.ID]; about.Mode() != os.ModeSocket|0o600 || os.Geteuid() == 0 && int(is.Uid) != row.UIDCyfrd {
+		t.Errorf("it is %v, of user %d", about.Mode(), is.Uid)
 	}
 }
 

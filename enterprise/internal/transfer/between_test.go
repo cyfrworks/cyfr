@@ -32,16 +32,13 @@ type between struct {
 	moved  func(store.Transfer)
 	// moves may have one not be written in another state.
 	moves func(store.Transfer) error
-	// forgets has nothing be known of how far a home was.
-	forgets bool
 }
 
-func (r between) Generation(home string) (int64, error) {
-	if r.forgets {
-		return 0, nil
-	}
-	return r.Rows.Generation(home)
-}
+// forgets is a witness that knows of nothing.
+type forgets struct{}
+
+func (forgets) Kept(string) (store.Mark, error)             { return store.Mark{}, nil }
+func (forgets) Keep(string, store.Mark) (store.Mark, error) { return store.Mark{}, nil }
 
 func (r between) Send(t store.Transfer, to ed25519.PublicKey) error {
 	r.begins()
@@ -393,14 +390,17 @@ func TestARefusalThatIsLateDoesNotMeetAnAcceptance(t *testing.T) {
 func TestARefusalIsSaidByTheNextNode(t *testing.T) {
 	t.Parallel()
 	bucket, a, b, home, room := refusing(t)
-	free := holds(bucket, puts(refused))
+	// What the first one says is refused for good, and by what it says: it may be on its
+	// way still as that node ends, and is there after that where anything may be.
+	holds(bucket, func(method, key string, text []byte) bool {
+		return puts(refused)(method, key, text) && strings.Contains(heard(t, text).Why, "another home has this name")
+	})
 	id := begins(t, a, b, home, false)
 	b.comes(id, store.TransferAbandoned)
 	if why := b.why(id); !strings.Contains(why, "another home has this name") {
 		t.Errorf("there it is refused since %q", why)
 	}
 	b.stops()
-	free()
 	if state := a.transfer(id).State; state != store.TransferPreparing {
 		t.Errorf("it is %s before it heard", state)
 	}
@@ -587,7 +587,7 @@ func TestATransferThatDrainsIsNotTakenForHandedOver(t *testing.T) {
 				i := slices.IndexFunc(claims.all, func(claim replica.Claim) bool { return of(a.key.ID(), b.key.ID(), claim) })
 				old := claims.all[i]
 				claims.mu.Unlock()
-				a.wraps = func(rows Rows) Rows { return between{Rows: rows, begins: func() {}, forgets: forgets} }
+				a.forgets = forgets
 				a.again()
 				free := holds(bucket, puts(bundle))
 				id := begins(t, a, b, home, false)

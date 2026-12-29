@@ -43,6 +43,7 @@ func TestAStandbyGoesOnWhereverEitherNodeEnded(t *testing.T) {
 		"before it was asked":                     {puts(appoint), func(s *sides) bool { return s.a.stand(s.home).State == store.StandbyNamed }},
 		"before its key is there":                 {puts(importKey), func(s *sides) bool { return s.b.stand(s.home).KID != "" }},
 		"before it is said what the teller keeps": {puts(current), func(s *sides) bool { return s.b.stand(s.home).KID != "" }},
+		"before it is said how far it has come":   {puts(witness), func(s *sides) bool { return s.a.stand(s.home).WitnessSeq > 0 }},
 		"before that is there":                    {puts(bundle), func(s *sides) bool { return s.b.stand(s.home).Now.Revision != "" }},
 	} {
 		for _, lost := range []bool{false, true} {
@@ -287,9 +288,19 @@ func TestNothingIsHeededButWhatTheOtherNodeSaid(t *testing.T) {
 func TestABodyIsOfItsKind(t *testing.T) {
 	const home = "abcdefghijklmnop"
 	key, revision := &homes.Recipient{KID: "kid", Public: "key"}, strings.Repeat("a", 32)
+	none, some, less := int64(0), int64(4), int64(-1)
 	right := map[string][]said{
-		appoint: {{Bytes: 5}, {}}, dismiss: {{}}, refused: {{Why: "no room"}}, importKey: {{Key: key}, {Key: key, Generation: 7, Revision: revision, Seq: 4}},
+		appoint: {{Bytes: 5}, {}}, dismiss: {{}}, refused: {{Why: "no room"}}, importKey: {{Key: key}, {Key: key, Generation: 7, Revision: revision, Seq: 4}, {Key: key, WitnessSeq: 2}},
 		current: {{Generation: 7, Revision: revision, Covers: 8, Seq: 1}}, bundle: {{KID: "kid", Bundle: []byte("sealed"), Generation: 7, Revision: revision}},
+		witness: {{Generation: 7, AuthorityRev: &none, Seq: 1}, {Generation: 7, AuthorityRev: &some, Seq: 2}},
+	}
+	for what, body := range map[string]said{
+		"no opening": {AuthorityRev: &some, Seq: 1}, "nothing of what was taken away": {Generation: 7, Seq: 1}, "less than nothing of it": {Generation: 7, AuthorityRev: &less, Seq: 1},
+		"no place among those before": {Generation: 7, AuthorityRev: &some}, "what the teller keeps": {Generation: 7, AuthorityRev: &some, Seq: 1, Revision: revision},
+	} {
+		if body.Home, body.Host = home, host; body.Has(witness) {
+			t.Errorf("one of how far a home has come has %s", what)
+		}
 	}
 	if len(right) != len(kinds) {
 		t.Errorf("there are %q", kinds)
@@ -321,6 +332,20 @@ func TestABodyIsOfItsKind(t *testing.T) {
 	}
 }
 
+// looked has it be known that the rows are read, as far as anybody waits for that.
+type looked struct {
+	Rows
+	looks chan struct{}
+}
+
+func (r looked) Standbys() ([]store.Stand, error) {
+	select {
+	case r.looks <- struct{}{}:
+	default:
+	}
+	return r.Rows.Standbys()
+}
+
 // A node is asked to stand by by whoever is not to: one that it does not trust, one
 // that is not the home's by its claim, or that has another node stand by, and one
 // whose word is old. Nothing is made there by any of it.
@@ -328,13 +353,25 @@ func TestANodeStandsByForNobodyWhoIsNotToAsk(t *testing.T) {
 	t.Parallel()
 	bucket, a, b, home := two(t)
 	third := at(t, bucket)
+	// Each look at what other nodes say reads the rows once, between what is there and
+	// what comes of it.
+	looks := make(chan struct{})
+	b.change = func(_ *homes.Config, c *Config) { c.Rows = looked{c.Rows, looks} }
+	b.again()
 	ask := func(by, to *side, id string) identity.Message {
 		return identity.Message{From: by.key.ID(), To: to.key.ID(), Of: "standby", Kind: appoint, About: strings.Repeat(id, 32)}
 	}
 	body := said{Home: home, Host: host, Bytes: 1}
 	nothing := func(what string) {
 		t.Helper()
-		time.Sleep(8 * b.Looks)
+		// One that was at it is through, one that began after is, and the next is at it.
+		for range 3 {
+			select {
+			case <-looks:
+			case <-time.After(15 * time.Second):
+				t.Fatalf("%s: it does not look", what)
+			}
+		}
 		if row, state := b.stand(home), b.state(home); row.ID != "" || state != "" {
 			t.Errorf("%s: it is %q, by %+v", what, state, row)
 		}

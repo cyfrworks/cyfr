@@ -320,7 +320,7 @@ func TestTheHostedDescriptionsAreWrittenAsTheContractHasThem(t *testing.T) {
 		if err := errors.Join(json.Unmarshal(one.Description, &was), json.Unmarshal(again, &is)); err != nil || !reflect.DeepEqual(was, is) {
 			t.Errorf("%s: written as %s, %v", one.Why, again, err)
 		}
-		least := control.Hosted(told.HomeID, told.Listeners.Home.Hosts[0], told.Folder, told.Teller, told.Directory)
+		least := control.Hosted(told.HomeID, told.Listeners.Home.Hosts[0], told.Folder, told.Teller, told.Witness, told.Directory)
 		least.Prism, least.Seed, least.Locus, least.Replica, least.Limits = told.Prism, told.Seed, told.Locus, told.Replica, told.Limits
 		if !reflect.DeepEqual(least, told) {
 			t.Errorf("%s: Hosted has %+v", one.Why, least)
@@ -332,7 +332,7 @@ func TestTheHostedDescriptionsAreWrittenAsTheContractHasThem(t *testing.T) {
 }
 
 func TestADescriptionThatIsTooLongIsNotWritten(t *testing.T) {
-	told := control.Hosted("abcdefghijklmnop", "home.example", "/srv/home", "/srv/run/teller.sock", "https://accounts.example")
+	told := control.Hosted("abcdefghijklmnop", "home.example", "/srv/home", "/srv/run/teller.sock", "/srv/run/witness.sock", "https://accounts.example")
 	text, err := told.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -348,7 +348,7 @@ func TestADescriptionThatIsTooLongIsNotWritten(t *testing.T) {
 }
 
 func TestASecretIsWrittenAndNeverPrinted(t *testing.T) {
-	told := control.Hosted("abcdefghijklmnop", "home.example", "/srv/home", "/srv/run/teller.sock", "https://accounts.example")
+	told := control.Hosted("abcdefghijklmnop", "home.example", "/srv/home", "/srv/run/teller.sock", "/srv/run/witness.sock", "https://accounts.example")
 	told.Locus = &control.Locus{Secret: "0707"}
 	text, err := told.Encode()
 	if err != nil || !strings.Contains(string(text), `"secret":"0707"`) {

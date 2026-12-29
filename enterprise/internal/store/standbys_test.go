@@ -33,7 +33,7 @@ func TestAStandbyIsWhereItWasAfterTheFileIsOpenedAgain(t *testing.T) {
 		one := stand(fmt.Sprint("s", i), "one")
 		must(t, s.AddStand(one))
 		for _, state := range append(standing, over) {
-			one.State, one.KID, one.Covers, one.Seq = state, "key-"+string(state), one.Covers+1, one.Seq+3
+			one.State, one.KID, one.Covers, one.Seq, one.WitnessSeq = state, "key-"+string(state), one.Covers+1, one.Seq+3, one.WitnessSeq+2
 			one.Pinned = map[StandbyState]string{StandbyTaking: `"a version"`}[state]
 			one.Now = Custody{one.Covers, "revision of " + string(state)}
 			moved := one

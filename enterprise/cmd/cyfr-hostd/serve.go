@@ -27,6 +27,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/standby"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 	"github.com/cyfrworks/cyfr/enterprise/internal/transfer"
+	"github.com/cyfrworks/cyfr/enterprise/internal/witness"
 )
 
 // prepare makes the hosting root, and refuses one that somebody else could
@@ -52,6 +53,8 @@ func socketOf(root string) string   { return filepath.Join(root, "hostd.sock") }
 type hosting struct {
 	*homes.Node
 	rows *store.Store
+	// witness is what the homes tell how far they have come.
+	witness *witness.Witness
 	// made are the certificates that a CA makes, or made while this node's
 	// homes had them by it.
 	made *route.ACME
@@ -87,6 +90,8 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 			err = errors.Join(err, h.rows.Close())
 		}
 	}()
+	h.witness = &witness.Witness{Rows: h.rows, Log: says}
+	o.host.Witness = h.witness
 	locus := &locusdir.Locus{At: o.locus, Folder: o.locusDir, Log: says}
 	if locus.Folder == "" {
 		locus.Folder = filepath.Join(o.root, "locus")
@@ -231,10 +236,10 @@ func (h *hosting) moves(says *slog.Logger) error {
 	}
 	own, err := identity.Load(h.root)
 	if err == nil {
-		h.transfers, err = transfer.Start(transfer.Config{Key: own, Homes: h, Rows: h.rows, Group: h.group, Log: says})
+		h.transfers, err = transfer.Start(transfer.Config{Key: own, Homes: h, Rows: h.rows, Witness: h.witness, Group: h.group, Log: says})
 	}
 	if err == nil {
-		h.standbys, err = standby.Start(standby.Config{Key: own, Homes: h, Rows: h.rows, Group: h.group, Log: says})
+		h.standbys, err = standby.Start(standby.Config{Key: own, Homes: h, Rows: h.rows, Witness: h.witness, Group: h.group, Log: says})
 	}
 	return err
 }

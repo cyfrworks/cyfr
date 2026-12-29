@@ -46,6 +46,10 @@ func arrives(t *testing.T, bucket *replicatest.Bucket, a, b *side, home, id stri
 	if is.Home != home || is.Teller.Keyring != was.Teller.Keyring || is.Generation <= was.Generation {
 		t.Errorf("it is %+v with %+v, and was %+v with %+v", is, is.Teller, was, was.Teller)
 	}
+	// What was taken away in it stays so, and is held to there.
+	if kept, err := b.witness.Kept(home); err != nil || is.Authority != was.Authority || kept != (store.Mark{Generation: is.Generation, AuthorityRev: was.Authority}) {
+		t.Errorf("it is %+v, and its witness there has %+v, %v", is, kept, err)
+	}
 	a.gone(home)
 	if claim := claimOf(t, bucket, home); claim.Owner != b.key.ID() || claim.OfferedTo != "" || !claim.Open {
 		t.Errorf("its claim is %+v", claim)
@@ -146,6 +150,9 @@ func TestATransferGoesOnFromWhereverEitherNodeEnded(t *testing.T) {
 				t.Parallel()
 				bucket, a, b, home := two(t)
 				claims := watches(bucket)
+				a.is(host)
+				a.reduces()
+				a.reduces()
 				was := a.is(host)
 				free := holds(bucket, point.refuses)
 				id := begins(t, a, b, home, false)
@@ -560,6 +567,58 @@ func TestANodeThatComesBackAsItWasOpensNothing(t *testing.T) {
 	if is := b.is(host); is.Home != home {
 		t.Errorf("it is %+v there", is)
 	}
+}
+
+// The storage was put back once the home was handed over, to before something was
+// taken away in it: the node that it comes to was told how far it had come, and does
+// not open it with less. With all of it there it opens.
+func TestAHomeThatWasPutBackOnItsWayDoesNotOpenThere(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	a.is(host)
+	a.reduces()
+	was, key := a.is(host), "group/homes/"+home+"/blobs/authority"
+	free := holds(bucket, puts(handedOff))
+	id := begins(t, a, b, home, false)
+	a.comes(id, store.TransferHandedOff)
+	all := bucket.Get(key)
+	bucket.Put(key, []byte("0"))
+	before := claimOf(t, bucket, home)
+	free()
+	eventually(t, "it says why", func() bool { return strings.Contains(b.why(id), "rolled_back") }, b)
+	if kept, err := b.witness.Kept(home); err != nil || kept != (store.Mark{Generation: a.transfer(id).Predecessor, AuthorityRev: 1}) {
+		t.Errorf("its witness there has %+v, %v", kept, err)
+	}
+	b.refuses("with less than it had")
+	if after := claimOf(t, bucket, home); after.Write != before.Write || b.transfer(id).State != store.TransferHandedOff {
+		t.Errorf("its claim is %+v, and was %+v; it is %+v", after, before, b.transfer(id))
+	}
+	if _, err := os.Lstat(filepath.Join(b.root, "homes", home, "home", "generation")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("something is written of it: %v", err)
+	}
+	bucket.Put(key, all)
+	arrives(t, bucket, a, b, home, id, was)
+}
+
+// What the two messages of the node that a home leaves say of how far it had come is
+// one thing, or the home is not taken in by either.
+func TestTwoWordsForHowFarAHomeCameAreNone(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	a.is(host)
+	a.reduces()
+	was := a.is(host)
+	free := holds(bucket, puts(handedOff))
+	id := begins(t, a, b, home, false)
+	a.comes(id, store.TransferHandedOff)
+	row := a.transfer(id)
+	speaks(t, bucket, a, b.key.ID(), id, handedOff, said{Home: home, Host: host, KID: row.KID, Generation: row.Predecessor, AuthorityRev: new(int64)})
+	eventually(t, "it is not taken", func() bool { return strings.Contains(b.why(id), errTwo.Error()) }, b)
+	if kept, err := b.witness.Kept(home); err != nil || kept != (store.Mark{}) || b.transfer(id).State != store.TransferPreparing {
+		t.Errorf("its witness there has %+v, %v, by %+v", kept, err, b.transfer(id))
+	}
+	free()
+	arrives(t, bucket, a, b, home, id, was)
 }
 
 // copies has all that is at from be at to, each as it is and whose it is.

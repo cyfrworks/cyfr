@@ -15,7 +15,9 @@
 # reported with its own words when it refuses. A home that is kept in object
 # storage is had back from there, goes to another node and back with its
 # keyring, and is taken over by a node that stands by for it once its own is cut
-# off. With --bench it says what twenty homes take to wake and have of memory, on a
+# off. One whose files were put back is refused by what cyfr-hostd knows of it as
+# its rollback witness: where it was, where it goes to, and where it is taken
+# over. With --bench it says what twenty homes take to wake and have of memory, on a
 # volume of the container engine's disk.
 #
 # With --locus two homes share the one Locus of a machine, of that image, which
@@ -25,7 +27,7 @@
 # installed. It needs Compose, and the AppArmor profile that
 # scripts/ci/apparmor-profile.sh loads.
 #
-# It takes about a minute, and a quarter of one to measure. A home's process
+# It takes about a minute and a half, and a quarter of one to measure. A home's process
 # asks for what the engine's own seccomp profile denies (pidfd_getfd), and
 # this one starts it in a cgroup (clone3), so that the container has none.
 # Exit 0 when all held, 1 when not, 64 on usage.
@@ -67,6 +69,7 @@ cd "$repository/enterprise"
 go test -c -o "$built/boot.test" ./cmd/cyfr-hostd
 go test -c -o "$built/bench.test" ./bench
 
+docker image inspect "$image" >/dev/null 2>&1 || "$repository/scripts/ci/retry.sh" docker pull --quiet "$image" >/dev/null
 more=(--network none)
 # The homes are on a volume, which goes with the container.
 within() { # FOLDER PROGRAM FLAG...

@@ -78,8 +78,15 @@ type Rows interface {
 	// AddStand is of one that is over before anything was made by it.
 	AddStand(store.Stand) error
 	MoveStand(store.Stand) error
-	Generation(home string) (int64, error)
 	Trusted(node string) (ed25519.PublicKey, error)
+}
+
+// Witness is this node's rollback witness: how far each home has come, that one has
+// come so far, and when one comes further than it had.
+type Witness interface {
+	Kept(home string) (store.Mark, error)
+	Keep(home string, told store.Mark) (store.Mark, error)
+	Rises(home string) <-chan struct{}
 }
 
 // Config is what a node's standbys are of.
@@ -87,17 +94,16 @@ type Config struct {
 	Key   *identity.Key
 	Homes Homes
 	Rows  Rows
-	Group *replica.Group
-	Log   *slog.Logger
+	// Witness is what this node's own homes tell how far they have come, which is said
+	// to the node that stands by, and what a home is held to that this node takes
+	// over: nobody opens one here with less than it was known to have where it was.
+	Witness Witness
+	Group   *replica.Group
+	Log     *slog.Logger
 	// Looks is how often it looks, Silent how long a claim has to stand, and Now what
 	// the time is, or nothing for the usual.
 	Looks, Silent time.Duration
 	Now           func() time.Time
-	// Witness is one thing more that has to be so for this node to take the home over
-	// that has the claim: that no opening and no authority was acknowledged that the
-	// home's files lack. There is none yet, and while there is none no home is taken
-	// over but by an operator's word.
-	Witness func(ctx context.Context, home string, claim *replica.Claim) error
 }
 
 // Standbys are those of one node: of its homes that another stands by for, and of
@@ -131,10 +137,12 @@ type under struct {
 	over chan struct{}
 
 	// These are the Standbys' mu's: the standby as its row has it, why its last step
-	// failed, what the home's teller keeps by its own last word and the opening it was
-	// so after, and since when the claim stands.
+	// failed, why the home did not open as it was last taken over, what the home's
+	// teller keeps by its own last word and the opening it was so after, and since when
+	// the claim stands.
 	store.Stand
 	why    string
+	shut   string
 	now    store.Custody
 	covers int64
 	watch  watch
@@ -211,6 +219,7 @@ func (e *Standbys) goes(row store.Stand) {
 	e.work.Go(func() { e.drives(t) })
 	if row.Primary == e.self {
 		e.work.Go(func() { e.follows(t, row.ID, row.Home) })
+		e.work.Go(func() { e.watches(t, row.Home) })
 	}
 }
 
@@ -362,10 +371,11 @@ func went(claim *replica.Claim, to string, last int64) (bool, error) {
 
 // has is what there is to do on the node that has the home.
 func (e *Standbys) has(ctx context.Context, t *under, row store.Stand) error {
-	last, err := e.Rows.Generation(row.Home)
+	kept, err := e.Witness.Kept(row.Home)
 	if err != nil {
 		return err
 	}
+	last := kept.Generation
 	claim, _, err := e.Group.Claim(ctx, row.Home)
 	if err != nil {
 		return err
@@ -439,6 +449,9 @@ func (e *Standbys) sends(ctx context.Context, t *under, row store.Stand) error {
 	if err != nil {
 		return err
 	}
+	if row, err = e.attests(ctx, t, row, key); err != nil {
+		return err
+	}
 	if key == nil {
 		if _, told := t.told[appoint]; !told {
 			is, err := e.Homes.Shares(row.Home)
@@ -509,6 +522,53 @@ func (e *Standbys) announces(ctx context.Context, t *under, row store.Stand, key
 	}
 	t.counted = true
 	return next, true, e.tells(ctx, t, current, said{Generation: now.Generation, Revision: now.Revision, Covers: covers, Seq: next.Seq})
+}
+
+// attests has the other node know how far the home has come, as this node's witness
+// has it on the disk: each time that it comes further, and at once, whatever of it
+// the storage has by then. What was taken away in the home stays so by that where the
+// other node has it next. It is counted as what the teller keeps is (announces).
+func (e *Standbys) attests(ctx context.Context, t *under, row store.Stand, key *said) (store.Stand, error) {
+	mark, err := e.Witness.Kept(row.Home)
+	if err != nil {
+		return row, err
+	}
+	if mark.Generation == 0 {
+		return row, nil // It has never been open.
+	}
+	heard := int64(0)
+	if key != nil {
+		heard = key.WitnessSeq
+	}
+	if was, told := t.told[witness]; told && was.mark() == mark && heard <= row.WitnessSeq {
+		return row, nil
+	}
+	next := row
+	next.WitnessSeq = max(row.WitnessSeq, heard) + 1
+	if err := e.is(t, next); err != nil {
+		return row, err
+	}
+	body := said{Generation: mark.Generation, AuthorityRev: &mark.AuthorityRev, Seq: next.WitnessSeq}
+	if err := e.says(ctx, next, witness, body); err != nil {
+		return next, err
+	}
+	t.told[witness] = body
+	return next, nil
+}
+
+// watches has the standby be looked at as soon as the home comes further.
+func (e *Standbys) watches(t *under, home string) {
+	for {
+		rises := e.Witness.Rises(home)
+		e.stir(t) // It may have come further before this.
+		select {
+		case <-rises:
+		case <-t.over:
+			return
+		case <-e.ctx.Done():
+			return
+		}
+	}
 }
 
 // follows knows what the teller of a home keeps that another node stands by for,
@@ -662,6 +722,7 @@ func (e *Standbys) stands(ctx context.Context, t *under, row store.Stand) error 
 		if err := e.is(t, row); err != nil {
 			return err
 		}
+		e.shuts(t, "")
 	}
 	// Until then the home may be this node's at any time, whoever says otherwise.
 	if row.State == store.StandbyStanding {
@@ -676,6 +737,19 @@ func (e *Standbys) stands(ctx context.Context, t *under, row store.Stand) error 
 	}
 	if err := e.named(row, claim); err != nil {
 		return err
+	}
+	// Not once this node may have the home: what the home knows of itself is further
+	// than what is said of it then, and one that was held to more than it has would not
+	// open again.
+	var behind error
+	if row.State == store.StandbyStanding {
+		row, err = e.heedsWitness(ctx, t, row)
+		switch {
+		case errors.Is(err, errBehind):
+			behind = err // What else is said of the home is heard all the same.
+		case err != nil && !errors.Is(err, errUnsaid):
+			return err
+		}
 	}
 	now, err := e.hears(ctx, row, current)
 	if err != nil {
@@ -698,7 +772,57 @@ func (e *Standbys) stands(ctx context.Context, t *under, row store.Stand) error 
 	}
 	row = e.row(t)
 	key := t.key // What was told is of this one, whichever is next.
-	return e.tells(ctx, t, importKey, said{Key: &key, Generation: row.Holds.Generation, Revision: row.Holds.Revision, Seq: row.Seq})
+	return errors.Join(e.tells(ctx, t, importKey, said{Key: &key, Generation: row.Holds.Generation, Revision: row.Holds.Revision, Seq: row.Seq, WitnessSeq: row.WitnessSeq}), behind)
+}
+
+// errBehind is of a home whose own node says that it has come less far than it said
+// before, or whose word for how far it has come was put back.
+var errBehind = errors.New("what the object storage has of how far the home had come is less than this node knows: it was put back, or the node that has the home was, and `cyfr-hostd standby clear` and `standby set` there begin anew")
+
+// errUnsaid is of a home whose own node has not said how far it has come, or of whose
+// word nothing is there any more that is that node's.
+var errUnsaid = errors.New("what the home's own node said last of how far the home has come is not in the object storage")
+
+// heedsWitness has this node's witness know how far the home has come, by the last
+// that the home's own node said of it, and is the row by then. That is on the disk
+// here once this answers, and nothing said later takes it down: what is older, or
+// less, is errBehind, and where nothing is said it is errUnsaid: neither changes
+// anything.
+func (e *Standbys) heedsWitness(ctx context.Context, t *under, row store.Stand) (store.Stand, error) {
+	now, err := e.hears(ctx, row, witness)
+	if err != nil {
+		return row, err
+	}
+	if now == nil {
+		return row, errUnsaid
+	}
+	known, err := e.Witness.Kept(row.Home)
+	if err != nil {
+		return row, err
+	}
+	switch mark := now.mark(); {
+	case now.Seq < row.WitnessSeq, !mark.Covers(known), now.Seq == row.WitnessSeq && mark != known:
+		return row, errBehind
+	case now.Seq == row.WitnessSeq:
+		return row, nil
+	}
+	if _, err := e.Witness.Keep(row.Home, now.mark()); err != nil {
+		return row, fmt.Errorf("how far the home has come is not written down here: %w", err)
+	}
+	next := row
+	next.WitnessSeq = now.Seq
+	if err := e.is(t, next); err != nil {
+		return row, err
+	}
+	return next, nil
+}
+
+// shuts has it be known why the home did not open as it was last taken over, or
+// nothing where that is of no matter any more.
+func (e *Standbys) shuts(t *under, why string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	t.shut = why
 }
 
 // errOlder is of what came from a teller that served less than this node has of it.
@@ -837,10 +961,23 @@ func (e *Standbys) needs(ctx context.Context, t *under, row store.Stand) (_ stor
 	} else if has != row.Holds {
 		return no(errors.New("the teller here has something else of the home than what came: its files were changed on this machine"))
 	}
-	if e.Witness != nil {
-		if err := e.Witness(ctx, row.Home, claim); err != nil {
-			return no(err)
-		}
+	// Last, and at once before the home is opened: what its own node's witness knew is
+	// this one's from here on, which the home is asked to come up to before it writes
+	// anything.
+	if row, err = e.heedsWitness(ctx, t, row); err != nil {
+		return no(fmt.Errorf("how far the home had come is not known: %w", err))
+	}
+	known, err := e.Witness.Kept(row.Home)
+	switch {
+	case err != nil:
+		return no(fmt.Errorf("how far the home had come is not known: %w", err))
+	case known.Generation > claim.Generation:
+		return no(fmt.Errorf("the home was open by %d, and its claim is of opening %d: %w", known.Generation, claim.Generation, replica.ErrPutBack))
+	case known.Generation < row.Holds.Generation:
+		// Its teller served that opening, so what was said of the home since is not here:
+		// it was kept back, or its node was lost before it said so. What was taken away
+		// since is not known then. A setup link has the claim alone be of a later one.
+		return no(fmt.Errorf("the home was open by %d, as what its teller keeps shows, and what its own node said last of how far it has come is of opening %d: what was taken away in it since is not known", row.Holds.Generation, known.Generation))
 	}
 	return row, version, nil
 }

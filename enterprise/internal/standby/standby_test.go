@@ -5,7 +5,6 @@ package standby
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -377,32 +376,6 @@ func TestAHomeThatIsTakenOverIsKnownToItsNodesLocus(t *testing.T) {
 	}
 	if err := b.Node.Close(t.Context(), home); err != nil || knows(b) {
 		t.Errorf("it has closed, %v, and its Locus knows it: %t", err, knows(b))
-	}
-}
-
-// A witness has a say, once there is one, and is asked of the claim that is there.
-func TestAWitnessHasTheLastWord(t *testing.T) {
-	t.Parallel()
-	bucket, a, b, home := pair(t)
-	lacks := true
-	b.change = func(_ *homes.Config, c *Config) {
-		c.Witness = func(_ context.Context, id string, claim *replica.Claim) error {
-			if id != home || claim.Owner != a.key.ID() {
-				t.Errorf("it is asked of %s, by %+v", id, claim)
-			}
-			if lacks {
-				return errors.New("a revocation was acknowledged that the home's files lack")
-			}
-			return nil
-		}
-	}
-	b.again()
-	a.stops()
-	b.stands(bucket, home, SilentFor)
-	b.tries(bucket, home, "by the witness's word", "a revocation was acknowledged")
-	lacks = false
-	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
-		t.Error(err)
 	}
 }
 

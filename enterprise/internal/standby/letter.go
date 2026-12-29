@@ -19,6 +19,8 @@ const (
 	appoint = "appoint"
 	current = "current"
 	bundle  = "bundle"
+	// How far the home has come, by what the node has as its rollback witness.
+	witness = "witness"
 	// Or that it is not to any more.
 	dismiss = "dismiss"
 	// From the one that stands by: that it does not, and the key that what the
@@ -29,7 +31,7 @@ const (
 
 // kinds are all of them, in the order in which they are taken away: what asks a
 // node to stand by is never there without what ends that, once it was.
-var kinds = []string{refused, appoint, importKey, current, bundle, dismiss}
+var kinds = []string{refused, appoint, importKey, current, bundle, witness, dismiss}
 
 // said is the body of each. Which members one has is of its kind.
 type said struct {
@@ -50,15 +52,26 @@ type said struct {
 	Revision   string `json:"revision,omitempty"`
 	// Covers is the last opening of the home, by its claim, that this was so after.
 	Covers int64 `json:"covers,omitempty"`
-	// Seq counts what is said of that, by which what is old is known, and what the
-	// other node heard last of it.
-	Seq int64 `json:"seq,omitempty"`
+	// AuthorityRev is how often authority was taken away in the home: with Generation,
+	// how far the home has come. One that lacks it says nothing of that, which is not
+	// the same as none.
+	AuthorityRev *int64 `json:"authority_rev,omitempty"`
+	// Seq counts what is said of the one or of the other, by which what is old is
+	// known, and what the other node heard last of what the teller keeps. WitnessSeq is
+	// what it heard last of how far the home has come.
+	Seq        int64 `json:"seq,omitempty"`
+	WitnessSeq int64 `json:"witness_seq,omitempty"`
 	// Why is why the node does not stand by.
 	Why string `json:"why,omitempty"`
 }
 
 func (s said) custody() store.Custody {
 	return store.Custody{Generation: s.Generation, Revision: s.Revision}
+}
+
+// mark is how far the home has come, of a body that says so.
+func (s said) mark() store.Mark {
+	return store.Mark{Generation: s.Generation, AuthorityRev: *s.AuthorityRev}
 }
 
 // Has is whether the body has what one of the kind has, and nothing else.
@@ -76,7 +89,9 @@ func (s said) Has(kind string) bool {
 	case importKey:
 		// The first is of a node that has nothing yet.
 		none := s.custody() == store.Custody{}
-		only.Key, only.Generation, only.Revision, only.Seq, is = s.Key, s.Generation, s.Revision, s.Seq, is && s.Key != nil && s.Key.Whole() && (kept || none) && s.Seq >= 0
+		only.Key, only.Generation, only.Revision, only.Seq, only.WitnessSeq, is = s.Key, s.Generation, s.Revision, s.Seq, s.WitnessSeq, is && s.Key != nil && s.Key.Whole() && (kept || none) && s.Seq >= 0 && s.WitnessSeq >= 0
+	case witness:
+		only.Generation, only.AuthorityRev, only.Seq, is = s.Generation, s.AuthorityRev, s.Seq, is && s.Generation > 0 && s.AuthorityRev != nil && *s.AuthorityRev >= 0 && s.Seq > 0
 	case refused:
 		only.Why, is = s.Why, is && s.Why != ""
 	case dismiss:

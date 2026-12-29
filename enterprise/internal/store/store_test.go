@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -130,6 +131,56 @@ func TestWhatIsWrittenIsThereAfterTheFileIsOpenedAgain(t *testing.T) {
 	if got := rows(t, s); !reflect.DeepEqual(got, []Home{one, other}) {
 		t.Errorf("it holds %+v", got)
 	}
+}
+
+// How far a home has come only rises, by each number for itself, whoever says what in
+// which order, and is so after the file is opened again. No other home comes with it.
+func TestHowFarAHomeHasComeNeverGoesDown(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hostd.db")
+	s := open(t, path)
+	one, other := home(1), home(2)
+	must(t, errors.Join(s.Add(one), s.Add(other)))
+	for _, step := range []struct{ told, then Mark }{
+		{Mark{}, Mark{}}, {Mark{1, 0}, Mark{1, 0}}, {Mark{1, 5}, Mark{1, 5}}, {Mark{4, 2}, Mark{4, 5}}, {Mark{3, 9}, Mark{4, 9}}, {Mark{4, 9}, Mark{4, 9}}, {Mark{2, 1}, Mark{4, 9}},
+	} {
+		if is, err := s.Witness(one.ID, step.told); err != nil || is != step.then {
+			t.Errorf("told %+v it is %+v, %v", step.told, is, err)
+		}
+		must(t, s.Close())
+		s = open(t, path)
+		if is, err := s.Witnessed(one.ID); err != nil || is != step.then {
+			t.Errorf("after %+v it is %+v, %v", step.told, is, err)
+		}
+	}
+	// What it says as it ends raises the one and leaves the other.
+	must(t, s.Closed(one.ID, Closed, Said{Generation: 6}))
+	must(t, s.Closed(one.ID, Closed, Said{}))
+	if all := rows(t, s); all[0].Mark != (Mark{6, 9}) || all[1].Mark != (Mark{}) {
+		t.Errorf("they are %+v", all)
+	}
+	// Whoever writes the rows.
+	for _, below := range []string{"witness_generation", "witness_authority_rev"} {
+		if _, err := s.db.Exec("UPDATE homes SET " + below + " = -1"); err == nil {
+			t.Errorf("%s is below none", below)
+		}
+	}
+	// Many at once come to the greatest of each.
+	var all sync.WaitGroup
+	for i := range int64(20) {
+		all.Go(func() {
+			if is, err := s.Witness(other.ID, Mark{i, 19 - i}); err != nil || !is.Covers(Mark{i, 19 - i}) {
+				t.Errorf("told %d it is %+v, %v", i, is, err)
+			}
+		})
+	}
+	all.Wait()
+	if is, err := s.Witnessed(other.ID); err != nil || is != (Mark{19, 19}) {
+		t.Errorf("it is %+v, %v", is, err)
+	}
+	if _, err := s.Witness("nobody", Mark{1, 1}); err == nil {
+		t.Error("a home that is not there has come somewhere")
+	}
+	must(t, s.Close())
 }
 
 // A home that stands by, and one that is kept in the object storage too, are
@@ -384,16 +435,16 @@ func TestADeclaredRestoreIsWrittenDownUntilTheHomeOpens(t *testing.T) {
 func TestAFileOfAnotherReleaseIsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hostd.db")
 	s := open(t, path)
-	for _, earlier := range []string{"1", "2", "3", "4"} {
+	for _, earlier := range []string{"1", "2", "3", "4", "5"} {
 		_, err := s.db.Exec("PRAGMA user_version = " + earlier)
 		must(t, errors.Join(err, s.Close()))
-		if s, err = New(path); err == nil || !strings.Contains(err.Error(), "layout is "+earlier+", and this release reads 5") {
+		if s, err = New(path); err == nil || !strings.Contains(err.Error(), "layout is "+earlier+", and this release reads 6") {
 			t.Fatalf("it opened: %v", err)
 		}
 		// Refused, and as it was: the release that made it reads it still.
 		db, err := sql.Open("sqlite", path)
 		must(t, err)
-		_, err = db.Exec("PRAGMA user_version = 5")
+		_, err = db.Exec("PRAGMA user_version = 6")
 		must(t, errors.Join(err, db.Close()))
 		s = open(t, path)
 	}

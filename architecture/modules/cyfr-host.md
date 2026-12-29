@@ -84,7 +84,7 @@ Home configuration is one closed, versioned JSON document pinned by `host_contro
 | `replica` | For a home kept in object storage as well: the relay's `socket`, the id of the `node` this is, optionally the `standby` that may take the home over, and `takeover`, the version of the claim in whose place this node may ([Arca](arca.md) §4.10) |
 | `private_hosts` | Private addresses allowed by the operator |
 | `limits` | Capacity ceilings |
-| `witness` | Path to the socket of whoever hosts the home and is its rollback witness (`witness_wire.json`), distinct from every other socket named; absent, Teller is the witness ([Arca](arca.md) §4.9). `cyfr-hostd` names none yet |
+| `witness` | Path to the socket of whoever hosts the home and is its rollback witness (`witness_wire.json`), distinct from every other socket named; absent, Teller is the witness ([Arca](arca.md) §4.9). `cyfr-hostd` names one for every home |
 
 Contradictions are refused by name: a `proxy` listener without trusted proxy addresses, a `loopback` listener on a public address, or a hostname served by two listeners. No environment variable overrides any field in the description.
 
@@ -129,7 +129,7 @@ Home data, Teller key material, and runtime sockets live in three sibling folder
     admin.sock            cyfrd's, 0600
     http.sock             hosting only
     replica.sock          hosting only: cyfr-hostd's relay to object storage, 0600
-    witness.sock          hosting only: whoever hosts the home, as its rollback witness, 0600 (cyfr-hostd's is not built yet)
+    witness.sock          hosting only: whoever hosts the home, as its rollback witness, 0600
 ```
 
 `run/` maps to `/run/cyfr` inside the shipped image. Teller's user belongs to the home's group solely to reach this folder; because `home/` is mode `0700`, group membership exposes nothing else to Teller.
