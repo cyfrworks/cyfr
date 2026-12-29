@@ -4,12 +4,15 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -165,35 +168,118 @@ func (m *memory) answered(room uint64, h held) {
 	m.room, m.asked, m.calm = room, 0, 0
 }
 
-// keepMemory holds a person's VM to what its host lets it, for the guest's
-// life: over the connection on listener, by the keeper's group's bounds. It
-// answers only when it cannot, which ends the machine: a guest that no
-// longer asks would hold what its host has given to others.
-func keepMemory(listener int, ceiling, reserved uint64) error {
-	conn, err := acceptHost(listener)
-	if err != nil {
-		return err
+// memoryHost is the host's end of what the machine may hold: one connection for
+// the guest's life, but where the machine is saved and resumed, which ends it
+// and has the host make another (rests).
+type memoryHost struct {
+	accept func() (io.ReadWriteCloser, error)
+	mu     sync.Mutex
+	// standing says its end is not the machine's, and fresh that another was
+	// made since.
+	standing, fresh bool
+}
+
+func newMemoryHost(accept func() (io.ReadWriteCloser, error)) *memoryHost {
+	return &memoryHost{accept: accept}
+}
+
+func (h *memoryHost) stand() {
+	h.mu.Lock()
+	h.standing, h.fresh = true, false
+	h.mu.Unlock()
+}
+
+func (h *memoryHost) goOn() {
+	h.mu.Lock()
+	h.standing = false
+	h.mu.Unlock()
+}
+
+// again is the connection made in the place of one that ended for err: err
+// itself where that was the end.
+func (h *memoryHost) again(err error) (io.ReadWriteCloser, error) {
+	h.mu.Lock()
+	standing := h.standing
+	h.mu.Unlock()
+	if !standing {
+		return nil, err
 	}
-	lines, failed := make(chan uint64), make(chan error, 2)
+	conn, err := h.accept()
+	if err == nil {
+		h.mu.Lock()
+		h.fresh = true
+		h.mu.Unlock()
+	}
+	return conn, err
+}
+
+// awaitAgain waits until deadline for a connection made since it stood.
+func (h *memoryHost) awaitAgain(deadline time.Time) error {
+	for {
+		h.mu.Lock()
+		fresh := h.fresh
+		h.mu.Unlock()
+		if fresh {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return errors.New("the memory's connection was not made again")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// fromHost is what one connection of the host's brings: a line, or its end.
+type fromHost struct {
+	room uint64
+	err  error
+}
+
+// readHost reads the lines of conn until its end, which is the last it brings.
+func readHost(conn io.Reader) <-chan fromHost {
+	said := make(chan fromHost)
 	go func() {
 		r := vm.NewMemoryLines(conn)
 		for {
 			mib, err := r.Next()
 			if err != nil {
-				failed <- fmt.Errorf("the host's line: %w", err)
+				said <- fromHost{err: fmt.Errorf("the host's line: %w", err)}
 				return
 			}
-			lines <- uint64(mib) << 20
+			said <- fromHost{room: uint64(mib) << 20}
 		}
 	}()
-	m := &memory{ceiling: ceiling, reserved: reserved}
-	select {
-	case m.room = <-lines:
-	case err := <-failed:
+	return said
+}
+
+// keepMemory holds a person's VM to what its host lets it, for the guest's
+// life: over the host's connection, by the keeper's group's bounds. It
+// answers only when it cannot, which ends the machine: a guest that no
+// longer asks would hold what its host has given to others.
+func keepMemory(host *memoryHost, ceiling, reserved uint64) error {
+	conn, err := host.accept()
+	if err != nil {
 		return err
 	}
+	said, failed := readHost(conn), make(chan error, 1)
+	m := &memory{ceiling: ceiling, reserved: reserved}
+	first := <-said
+	if first.err != nil {
+		return first.err
+	}
+	m.room = first.room
 	alarm := make(chan struct{}, 1)
 	go func() { failed <- watchAlarm(filepath.Join(keeperGroup, "memory.events.local"), alarm) }()
+	// ended goes on over another connection where this one's end, for err, is
+	// not the machine's: what was asked over the last is asked anew.
+	ended := func(err error) error {
+		_ = conn.Close()
+		if conn, err = host.again(err); err != nil {
+			return err
+		}
+		said, m.asked = readHost(conn), 0
+		return nil
+	}
 	var set bounds
 	next := time.Now().Add(memoryTick)
 	tick := false
@@ -216,9 +302,8 @@ func keepMemory(listener int, ceiling, reserved uint64) error {
 		}
 		set = b
 		if ask > 0 {
-			if _, err := conn.Write(vm.MemoryLine(int(ask >> 20))); err != nil {
-				return fmt.Errorf("asking the host: %w", err)
-			}
+			// A connection that has ended says so below.
+			_, _ = conn.Write(vm.MemoryLine(int(ask >> 20)))
 		}
 		wait := time.Until(next)
 		if plugging {
@@ -228,11 +313,17 @@ func keepMemory(listener int, ceiling, reserved uint64) error {
 		select {
 		case <-alarm:
 		case <-timer.C:
-		case room := <-lines:
+		case line := <-said:
+			if line.err != nil {
+				if err := ended(line.err); err != nil {
+					return err
+				}
+				break
+			}
 			if h, err = holds(); err != nil {
 				return err
 			}
-			m.answered(room, h)
+			m.answered(line.room, h)
 		case err := <-failed:
 			return err
 		}

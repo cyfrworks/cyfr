@@ -35,8 +35,8 @@ type person struct {
 	// ceiling is the most memory the machine may have, booted what it
 	// booted with and total what the kernel made of that, all in bytes.
 	ceiling, booted, total uint64
-	// memory listens on vm.MemoryPort.
-	memory int
+	// memory listens on vm.MemoryPort, and rest on vm.RestPort.
+	memory, rest int
 }
 
 // pool is the memory the guest's keeper sizes its pool from: what MemTotal
