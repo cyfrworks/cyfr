@@ -119,6 +119,12 @@ type Config struct {
 	// Disk is "" for guest-check's machine, which has none; KeptRoot is
 	// every machine's.
 	Disk, KeptRoot string
+	// Save is the folder its VMM may write a checkpoint into (Snapshot), and
+	// Resume the one the machine is resumed from in place of a boot, each its
+	// uid's own (package checkpoint); "" for neither. A machine resumed is
+	// what it was when it was saved, its card's address among it, and stands
+	// still until Go.
+	Save, Resume string
 	// UID is the uid a person's VM runs under: their disk's (home.Disk),
 	// whose alone the image is, so it is the VMM's two walls, its mount
 	// namespace and the image's owner. 0 allots one of MachineUIDs, as
@@ -165,7 +171,9 @@ type Machine struct {
 	// network is a person's VM's route, its zero for none.
 	network Network
 	// plugs is that the guest boots with less than it may have, so its VMM
-	// has the device by which the rest is plugged (puts).
+	// has the device by which the rest is plugged (puts), and save the folder
+	// its VMM may write a checkpoint into, "" for none.
+	save   string
 	plugs  bool
 	device *Device
 	// console closes when the console's copier has read its last byte.
@@ -306,7 +314,7 @@ func start(cfg Config) (*Machine, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &Machine{uid: uid, allotted: allotted, gid: int(st.Gid), device: cfg.Device, done: make(chan struct{}), plugs: cfg.MemoryMiB > cfg.BootMiB}
+	m := &Machine{uid: uid, allotted: allotted, gid: int(st.Gid), device: cfg.Device, done: make(chan struct{}), plugs: cfg.MemoryMiB > cfg.BootMiB, save: cfg.Save}
 	m.group, err = cfg.Groups.Create(cgroup.Name(uid), uint64(cfg.MemoryMiB+groupSlackMiB)<<20,
 		uint64(cfg.VCPUs)*cgroup.CPUPeriod)
 	if err != nil {
@@ -320,7 +328,7 @@ func start(cfg Config) (*Machine, error) {
 	spec := stage.Spec{UID: m.uid, GID: m.gid, User: MachineUser, HomeRoot: Root, Home: m.dir,
 		Argv:   []string{Firecracker, "--api-sock", m.api(), "--id", m.id, "--level", "Warning"},
 		Limits: limitsOf(cfg), Reach: pool.ReachRelay, Cgroup: m.group.Path(), Machine: cfg.Device.Path,
-		Disk: cfg.Disk, KeptRoot: cfg.KeptRoot}
+		Disk: cfg.Disk, KeptRoot: cfg.KeptRoot, Save: cfg.Save, Resume: cfg.Resume}
 	if cfg.Route != nil {
 		spec.Reach = pool.ReachRouted
 	}
@@ -738,7 +746,13 @@ const hotplug = "/hotplug/memory"
 
 // call is one request of the VMM's API, within ctx and apiWait, and its answer.
 func (m *Machine) call(ctx context.Context, method, path string, body any) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, apiWait)
+	return m.callWithin(ctx, apiWait, method, path, body)
+}
+
+// callWithin is call within bound in place of apiWait: a request whose answer
+// waits for the machine's memory to be written.
+func (m *Machine) callWithin(ctx context.Context, bound time.Duration, method, path string, body any) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, bound)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
 	left := time.Until(deadline)
@@ -782,7 +796,8 @@ func (m *Machine) call(ctx context.Context, method, path string, body any) ([]by
 	return answer, nil
 }
 
-// configure gives the VMM its guest over its API and boots it.
+// configure gives the VMM its guest over its API and boots it, or loads the one
+// it is resumed with.
 func (m *Machine) configure(cfg Config) error {
 	deadline := time.Now().Add(apiWait)
 	for {
@@ -800,6 +815,9 @@ func (m *Machine) configure(cfg Config) error {
 			return fmt.Errorf("vm: the VMM's API was not up within %s: %w", apiWait, err)
 		}
 		time.Sleep(dialAgain)
+	}
+	if cfg.Resume != "" {
+		return m.load(cfg.Resume)
 	}
 	for _, put := range m.puts(cfg) {
 		if put.path == "/actions" {

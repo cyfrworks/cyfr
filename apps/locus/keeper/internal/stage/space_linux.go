@@ -80,6 +80,12 @@ var passedSignals = []os.Signal{unix.SIGTERM, unix.SIGINT, unix.SIGHUP, unix.SIG
 var keptOut = map[string]bool{"proc": true, "sys": true, "dev": true, "tmp": true, "run": true, "var": true,
 	"mnt": true, "root": true, "home": true, "media": true, "srv": true, "boot": true, "lost+found": true}
 
+// Covered says that what is at path is given no space with its container's
+// directories: only what its spec names of it is.
+func Covered(path string) bool {
+	return filepath.IsAbs(path) && keptOut[strings.SplitN(strings.TrimPrefix(filepath.Clean(path), "/"), "/", 2)[0]]
+}
+
 // devices are the nodes bound from the container's /dev into a space's.
 var devices = []string{"null", "zero", "full", "random", "urandom", "tty"}
 
@@ -436,15 +442,16 @@ func bindWith(source, target string, set uint64) error {
 // home.WorkPath: nothing else of the kept homes' root, so no other home,
 // no other disk and no record; given packs, its person's pack generation
 // read only at scrolls.Path in its own /run; and a machine's space also its
-// device, read only at its path, and /dev/kvm. The root itself is
-// read-only once pivoted. The kept homes' root is a folder of the
+// device, read only at its path, /dev/kvm and the folders of its own
+// checkpoints (Spec.Save, Spec.Resume). The root itself is read-only once
+// pivoted. The kept homes' root is a folder of the
 // container's wherever its operator put it: where the container's
 // directories would bind it (outside keptOut), an empty read-only tmpfs
 // covers it before the home and /work are bound, so whatever its location
 // the space holds of it only the path to its own home.
 func buildFiles(spec Spec) error {
 	own, work, packs, machine := spec.Home, spec.Work, spec.Packs, spec.Machine
-	covered := spec.KeptRoot != "" && !keptOut[strings.SplitN(strings.TrimPrefix(spec.KeptRoot, "/"), "/", 2)[0]]
+	covered := spec.KeptRoot != "" && !Covered(spec.KeptRoot)
 	sys := -1
 	steps := []func() error{
 		func() error { return mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, "") },
@@ -545,6 +552,18 @@ func buildFiles(spec Spec) error {
 				return nil
 			}
 			return bindFile(spec.Disk, true)
+		},
+		func() error {
+			if spec.Save == "" {
+				return nil
+			}
+			return bind(spec.Save, true)
+		},
+		func() error {
+			if spec.Resume == "" {
+				return nil
+			}
+			return bind(spec.Resume, false)
 		},
 		func() error {
 			if !covered {

@@ -107,6 +107,12 @@ type Spec struct {
 	// space is given read and write at its path: the one file of the kept
 	// root it holds.
 	Disk string `json:"disk,omitempty"`
+	// Save and Resume are folders of its machine's checkpoints (package
+	// checkpoint), its uid's own and named for it: what its VMM writes one
+	// into, given it read and write, and what it is resumed from, read only.
+	// "" for a machine that is never checkpointed and one that is booted.
+	Save   string `json:"save,omitempty"`
+	Resume string `json:"resume,omitempty"`
 	// KeptRoot is the keeper's kept-homes root, "" for a keeper that keeps
 	// none: every space is given it covered, as an empty folder of its own,
 	// wherever the container's directories would otherwise bind it, so no
@@ -181,6 +187,19 @@ func (s Spec) Validate() error {
 		case s.KeptRoot == "" || filepath.Clean(s.Disk) != s.Disk || filepath.Dir(s.Disk) != s.KeptRoot ||
 			!strings.HasSuffix(s.Disk, home.ImageSuffix) || !generationName.MatchString(name):
 			return fmt.Errorf("disk %q is not an image directly under the kept root %q", s.Disk, s.KeptRoot)
+		}
+	}
+	for _, dir := range []string{s.Save, s.Resume} {
+		switch {
+		case dir == "":
+		case s.Disk == "" || s.Save == s.Resume:
+			return errors.New("only a person's machine is given folders for its checkpoints, each its own")
+		case !Covered(dir):
+			return fmt.Errorf("the checkpoint folder %q is where every space sees its container's files", dir)
+		default:
+			if err := home.Validate(filepath.Dir(dir), dir, s.UID); err != nil {
+				return fmt.Errorf("the checkpoint folder: %w", err)
+			}
 		}
 	}
 	if s.Kept {
