@@ -835,6 +835,13 @@ async fn a_segment_is_acknowledged_once_it_is_what_is_there() {
             false => Fault::None,
         },
     );
+    // One that was on its way by then is over once the next is asked.
+    let before = storage.asked().len();
+    eventually("the next try", || {
+        let asked = storage.asked();
+        let is_put = |it: &testkit::Asked| it.op == "put" && it.key == next;
+        asked[before..].iter().any(is_put)
+    });
     storage.delete(&next);
     assert!(!is_shipped(&opening.store, Duration::from_millis(200)));
     assert_eq!((at(), storage.get(&next)), (was, None));
@@ -899,17 +906,24 @@ async fn a_commit_that_the_disk_changes_between_two_tries_is_not_sent() {
     eventually("a copy", || !opening.store.upkeep().unwrap().goes_on);
     assert!(is_shipped(&opening.store, LONG));
     let had = record(&storage).get("at").cloned();
-    takes_no_log(&storage);
-    let before = storage.asked().len();
+    // One try is held on its way, as it was read before the disk changes it, and
+    // is lost once that has. The storage takes every one after.
+    let flag = || Arc::new(AtomicBool::new(false));
+    let (is_held, is_changed) = (flag(), flag());
+    let (holds, changed) = (is_held.clone(), is_changed.clone());
+    storage.fails(move |asked| {
+        let is_of_the_log = asked.op == "put" && asked.key.starts_with("log/");
+        if !is_of_the_log || changed.load(Ordering::SeqCst) {
+            return Fault::None;
+        }
+        holds.store(true, Ordering::SeqCst);
+        while !changed.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Fault::Lost
+    });
     adds(&opening.store, 1).await.unwrap();
-    let tries = || {
-        let asked = storage.asked();
-        let of_the_log = asked[before..]
-            .iter()
-            .filter(|it| it.key.starts_with("log/"));
-        of_the_log.count()
-    };
-    eventually("a second try", || tries() > 1);
+    eventually("a try", || is_held.load(Ordering::SeqCst));
     // The note as it is in the journal, in a page that SQLite would still take.
     let path = folder.join("home.db-wal");
     let mut journal = std::fs::read(&path).unwrap();
@@ -919,7 +933,7 @@ async fn a_commit_that_the_disk_changes_between_two_tries_is_not_sent() {
     // In its place, and not as another file.
     let file = std::fs::File::options().write(true).open(&path).unwrap();
     std::os::unix::fs::FileExt::write_all_at(&file, &journal, 0).unwrap();
-    storage.fails(|_| Fault::None);
+    is_changed.store(true, Ordering::SeqCst);
     let read = || opening.store.read(|_| Ok::<_, StoreError>(()));
     let began = Instant::now();
     while read().await.is_ok() {
