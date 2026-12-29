@@ -456,13 +456,11 @@ func (r *restorer) writeLinkRegion() error {
 // folders and a restore writes them: cyfrd's holds no program for it.
 const readerService = "locus"
 
-// checkTaken holds a snapshot in dir to all that a restore of it would be held
-// to, before record is written there and makes it one: what a home and its
-// teller left in their folders is copied as it is, and one that would not open
-// again is worth nothing. The CYFR it was copied of is as it was, and is
-// started again.
-func checkTaken(dir string, record snapshotManifest) error {
-	if _, err := checkSnapshot(dir, record); err != nil {
+// checkTaken verifies a snapshot before writing its record. An update's
+// snapshot belongs to the release it is leaving, whose CLI still reads the
+// settings the switch removes.
+func checkTaken(dir string, record snapshotManifest, retired []string) error {
+	if _, err := checkSnapshot(dir, record, retired...); err != nil {
 		return keptRefused{fmt.Errorf("a restore would refuse what was copied, since %w", err)}
 	}
 	return nil

@@ -216,6 +216,75 @@ func TestCheckEnvFile(t *testing.T) {
 	}
 }
 
+func TestEnvExampleUsesOnlyScaffoldDefaults(t *testing.T) {
+	t.Setenv("SCAFFOLD_HOST", "from-shell")
+	t.Setenv("SCAFFOLD_OPTIONAL_HOST", "from-shell")
+	example := "SCAFFOLD_HOST=from-scaffold\nACTIVE=$SCAFFOLD_HOST\n# OPTIONAL=${SCAFFOLD_OPTIONAL_HOST:-from-example}\nSCAFFOLD_OPTIONAL_HOST\n"
+	defaults, optional, err := EnvExample([]byte(example))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(defaults, map[string]string{"SCAFFOLD_HOST": "from-scaffold", "ACTIVE": "from-scaffold"}) ||
+		!maps.Equal(optional, map[string]string{"OPTIONAL": "from-example", "SCAFFOLD_OPTIONAL_HOST": ""}) {
+		t.Fatalf("example read as defaults %v and optional %v", defaults, optional)
+	}
+}
+
+func TestUpdateRetirementsApplyOnlyToNamedSettings(t *testing.T) {
+	base := string(shippedEnv(t))
+	for _, c := range []struct {
+		name, extra, want string
+		retired           []string
+	}{
+		{"retired", "CYFR_OLD=secret-value\n", "", []string{"CYFR_OLD"}},
+		{"typo alongside retired", "CYFR_OLD=secret-value\nCYFR_FOO=bar\n", "nothing of CYFR reads CYFR_FOO", []string{"CYFR_OLD"}},
+		{"duplicate retired", "CYFR_OLD=secret-value\nexport CYFR_OLD=again\n", "nothing of CYFR reads CYFR_OLD", []string{"CYFR_OLD"}},
+		{"keyring", "CYFR_CRYPTO_KEYRING=secret-value\n", "a keyring is never kept there", []string{"CYFR_CRYPTO_KEYRING"}},
+		{"compose control", "COMPOSE_PROFILES=secret-value\n", "compose_env_refused", []string{"COMPOSE_PROFILES"}},
+		{"interpolated trust", "CYFR_TRUSTED_PROXY_HOPS=${HOPS:-1}\n", "access_trust_interpolated", []string{"CYFR_TRUSTED_PROXY_HOPS"}},
+		{"invalid live port", "CYFR_OLD=secret-value\nCYFR_HTTP_PORT=0\n", "CYFR_HTTP_PORT in .env is no port", []string{"CYFR_OLD"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			err := CheckUpdateEnv([]byte(base+c.extra), c.retired)
+			if c.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || (!strings.Contains(err.Error(), c.want) && refusalCode(err) != c.want) {
+				t.Fatalf("the update's preflight answered %v, want %q", err, c.want)
+			} else if strings.Contains(err.Error(), "secret-value") {
+				t.Error("the refusal exposes an .env value")
+			}
+		})
+	}
+}
+
+func TestNormalStartAndAccessRefuseUnknownSettings(t *testing.T) {
+	h := newHome(t)
+	h.set(map[string]string{"CYFR_OLD": "value"})
+	h.e.SetUpdateRetirements([]string{"CYFR_OLD"})
+	if _, err := h.e.Head(); err != nil {
+		t.Fatalf("the old release's head did not read during update: %v", err)
+	}
+	h.e.SetUpdateRetirements(nil)
+	if _, err := h.e.Head(); err == nil || !strings.Contains(err.Error(), "nothing of CYFR reads CYFR_OLD") {
+		t.Fatalf("clearing retirements left the old name accepted: %v", err)
+	}
+	h.set(map[string]string{"CYFR_FOO": "bar"})
+	_, start := h.e.Start(bg, "up")
+	_, preview := h.e.Preview(bg, domainTarget, "")
+	_, change := h.e.Switch(bg, SwitchRequest{ID: id(1), Target: domainTarget})
+	_, join := h.e.Join(bg, JoinRequest{ID: id(2)})
+	for action, err := range map[string]error{"up": start, "access preview": preview, "access switch": change, "access join": join} {
+		if err == nil || !strings.Contains(err.Error(), "nothing of CYFR reads") || !strings.Contains(err.Error(), "CYFR_FOO") || !strings.Contains(err.Error(), "run 'cyfr update'") {
+			t.Errorf("%s did not refuse the typo: %v", action, err)
+		}
+	}
+	if calls := h.fake.calls(); len(calls) != 0 {
+		t.Errorf("the refusals called Docker: %v", calls)
+	}
+}
+
 // EditEnv reads .env as the engine and compose read it: a quoted value's
 // lines, even ones that look like `KEY=…` or `KEY: …`, are its value and
 // stay untouched; a set key's last assignment is rewritten and its

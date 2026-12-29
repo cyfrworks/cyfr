@@ -464,8 +464,12 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 		TakenBy:        u.command,
 		Complete:       true,
 	}
-	if err := checkTaken(dir, record); err != nil {
+	if err := checkTaken(dir, record, u.retired); err != nil {
 		return err
+	}
+	if len(u.retired) > 0 {
+		var unknown *access.UnknownSettingsError
+		u.snapshotNeedsOldCyfr = errors.As(access.CheckEnvFile(filepath.Join(dir, ".env")), &unknown)
 	}
 	data, err := json.MarshalIndent(record, "", "  ")
 	if err != nil {

@@ -22,6 +22,44 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestRestoreReplacesLiveEnvWithUnknownSettings(t *testing.T) {
+	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+	r.edit(".env", string(r.live)+"CYFR_FUTURE_KEY=1\n")
+	config := scenarioConfig(r.updateScenario, nil)
+	config["networks"] = map[string]any{"default": map[string]any{
+		"ipam": map[string]any{"config": []map[string]string{{"gateway": "172.16.241.129"}}},
+	}}
+	cyfr := config["services"].(map[string]any)[access.CyfrService].(map[string]any)
+	cyfr["networks"] = map[string]any{
+		"default": map[string]string{"ipv4_address": "172.16.241.130"},
+		"locus":   map[string]string{"ipv4_address": "172.16.241.2"},
+	}
+	cyfr["ports"] = []map[string]any{{"host_ip": "127.0.0.1", "published": "4000", "target": 4000, "protocol": "tcp"}}
+	content, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.answer("config.out", string(content))
+	useRealEngine(t, observedDocker(func(ctx context.Context, call access.Call) (access.Result, error) {
+		if slices.Contains(call.Args, "config") && slices.Contains(call.Args, "--profiles") {
+			return access.Result{Stdout: []byte("domain\n")}, nil
+		}
+		return (fakeRunner{}).Run(ctx, call)
+	}))
+	askWith(t, true, strings.NewReader(filepath.Base(r.project)+"\n"))
+	out, err := r.restore(false)
+	if err != nil || !strings.Contains(out, "Declared restore") {
+		t.Fatalf("restore answered %v\n%s\n%v", err, out, r.log())
+	}
+	path := filepath.Join(r.project, ".env")
+	if got := read(t, path); got != string(r.env) {
+		t.Fatal("restore did not put back the snapshot's .env")
+	}
+	if err := access.CheckEnvFile(path); err != nil {
+		t.Fatalf("the restored .env does not pass a normal boot check: %v", err)
+	}
+}
+
 // What a restore removes is this project's networks, listed by its compose
 // label, that the snapshot's docker-compose.yml does not use, where one
 // with no networks key uses the default network alone: the project's
