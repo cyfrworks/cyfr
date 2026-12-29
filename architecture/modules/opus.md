@@ -320,6 +320,8 @@ Opus implements `compendium::BuildRunner`: Compendium owns the `build` family an
 
 ### 4.14 Usage
 
+A report names each counter's home and athanor. One that has anything of another home's, or of an athanor by no id of one, is read as none at all: nothing of it is kept, and the same page is asked for again.
+
 The platform administrator reads aggregate usage by person, kind, program name, and day, never content; a person sees others' usage only as a single combined total.
 
 ### 4.15 Generators

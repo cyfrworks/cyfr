@@ -6,6 +6,7 @@
 package serve
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -582,6 +583,95 @@ func TestARemovalThatHasBegunIsFinishedThoughItsHomeIsGone(t *testing.T) {
 				t.Errorf("a removal for a home that is not known answered %v", m)
 			}
 		})
+	}
+}
+
+// A home that leaves while a removal of its is under way is forgotten once that is
+// done, and not before: its next disk would be the removal's to retire.
+func TestAHomeIsNotForgottenUnderWhatIsUnderWay(t *testing.T) {
+	k, folder := homedSleepKeeper(t)
+	k.waits(t, mine)
+	held := map[string]bool{}
+	k.s.mu.Lock()
+	k.s.onStep = func(step string) {
+		if step == "marked" {
+			unknowns["taken away"](t, folder)
+			if err := os.RemoveAll(k.kept.Of(aHome).Root); err != nil {
+				t.Error(err)
+			}
+		}
+		if step == "marked" || step == "ended" {
+			k.s.forgetHomesGone()
+			k.s.mu.Lock()
+			held[step] = k.s.disks[mine] != nil
+			k.s.mu.Unlock()
+		}
+	}
+	k.s.mu.Unlock()
+	if m, _ := k.removal(t, "r", mine); m["state"] != protocol.DiskRemoved {
+		t.Errorf("the removal answered %v", m)
+	}
+	if !held["marked"] || !held["ended"] {
+		t.Errorf("the disk was known at each step of its removal: %v", held)
+	}
+	k.s.forgetHomesGone()
+	k.s.mu.Lock()
+	left := k.s.disks[mine]
+	k.s.mu.Unlock()
+	if left != nil {
+		t.Errorf("once it is done %+v is known", left)
+	}
+	for what, lock := range map[string]func() func(){
+		"a kept home's change": func() func() { return k.s.lockHome(mine, "vlt_other") },
+		"a removal":            func() func() { return k.s.lockIn(&k.s.removals, mine) },
+		"a record's change":    func() func() { return k.s.lockDisk(mine) },
+	} {
+		uses := func(home string) bool {
+			k.s.mu.Lock()
+			defer k.s.mu.Unlock()
+			return k.s.uses(home)
+		}
+		vmEventually(t, "the end of what the last left", func() bool { return !uses(aHome) })
+		unlock := lock()
+		if !uses(aHome) || uses(otherHome) {
+			t.Errorf("%s under way is not its home's, or is another's too", what)
+		}
+		unlock()
+		vmEventually(t, "the end of "+what, func() bool { return !uses(aHome) })
+	}
+}
+
+// A removal retires the disk that it marked. One that is not marked is the
+// person's next, however it came to be there meanwhile.
+func TestARemovalLeavesThePersonsNextDisk(t *testing.T) {
+	k, _ := homedSleepKeeper(t)
+	k.waits(t, mine)
+	disk := func() home.Disk {
+		k.s.mu.Lock()
+		defer k.s.mu.Unlock()
+		if d := k.s.disks[mine]; d != nil {
+			return *d
+		}
+		return home.Disk{}
+	}
+	var next home.Disk
+	k.s.mu.Lock()
+	k.s.onStep = func(step string) {
+		if step != "ended" {
+			return
+		}
+		next = disk()
+		next.Removing = false
+		if err := errors.Join(k.kept.RemoveDisk(mine), k.s.putDisk(next)); err != nil {
+			t.Error(err)
+		}
+	}
+	k.s.mu.Unlock()
+	if m, _ := k.removal(t, "r", mine); m["state"] != protocol.DiskRemoved {
+		t.Errorf("the removal answered %v", m)
+	}
+	if is := disk(); next.UID == 0 || is.Removing || is.UID != next.UID || recordOf(k.kept, mine) == nil || gone(k.kept.ImagePath(mine)) {
+		t.Errorf("the person's next disk is %+v, its record %s, its image gone: %t", is, recordOf(k.kept, mine), gone(k.kept.ImagePath(mine)))
 	}
 }
 

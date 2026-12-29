@@ -74,6 +74,7 @@ struct Counted {
     /// It starts again once it has answered so often.
     restarts_after: Option<usize>,
     silent: bool,
+    leaks: bool,
 }
 
 /// What one role counted. It takes what is signed for that role, and answers
@@ -185,6 +186,11 @@ impl Pool {
     /// Whether it says nothing of its counters.
     pub fn silent(&self, silent: bool) {
         self.counted().silent = silent;
+    }
+
+    /// Whether it tells each home of every other's too, as no Locus does.
+    pub fn leaks(&self, leaks: bool) {
+        self.counted().leaks = leaks;
     }
 
     /// The change each request it read was after, in their order.
@@ -398,7 +404,9 @@ impl Counted {
     /// the change `after`. Every other home's are left out of it.
     fn report(&self, home: HomeId, after: u64) -> String {
         let of = |(rev, of, _): &&(u64, Of, u64)| {
-            let its = |athanor: &str| instance::decode(athanor).is_ok_and(|(of, _)| of == home);
+            let its = |athanor: &str| {
+                self.leaks || instance::decode(athanor).is_ok_and(|(of, _)| of == home)
+            };
             *rev > after && of.athanor.as_deref().is_none_or(its)
         };
         let mut changed: Vec<_> = self.held.iter().filter(of).collect();

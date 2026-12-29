@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -175,6 +176,84 @@ func TestALocusDrawsItsIdentityOnce(t *testing.T) {
 
 // An athanor is called by its home here, so that no two homes have one, and
 // nothing that no home's id begins is taken for one of a home's.
+// What the public file is read as is what is there itself, and no more of it than
+// one that names every Locus it may.
+func TestThePublicFileIsReadAsItself(t *testing.T) {
+	f := Folder(t.TempDir())
+	id, err := f.Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loci, err := f.Loci(); err != nil || len(loci) != 1 || !loci[id.Name].Equal(id.Key().Public()) {
+		t.Fatalf("%v, %v", loci, err)
+	}
+	for what, puts := range map[string]func(path string) error{
+		"a link to it": func(path string) error {
+			return errors.Join(os.Rename(path, path+".its"), os.Symlink(path+".its", path))
+		},
+		"a pipe":           func(path string) error { return errors.Join(os.Remove(path), syscall.Mkfifo(path, 0o444)) },
+		"a folder":         func(path string) error { return errors.Join(os.Remove(path), os.Mkdir(path, 0o755)) },
+		"what has no end":  func(path string) error { return errors.Join(os.Remove(path), os.Symlink("/dev/zero", path)) },
+		"more than it may": func(path string) error { return WriteFile(path, bytes.Repeat([]byte(" "), MaxPublicBytes+1), 0o444) },
+	} {
+		if err := puts(f.Public()); err != nil {
+			t.Fatal(err)
+		}
+		read := make(chan error, 1)
+		go func() { _, err := f.Loci(); read <- err }()
+		select {
+		case err := <-read:
+			if !errors.Is(err, ErrUnread) {
+				t.Errorf("%s: %v", what, err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s is waited for", what)
+		}
+		if err := os.RemoveAll(f.Public()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Identity(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(f.Public()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Loci(); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("none: %v", err)
+	}
+}
+
+// Who a Locus is is written in folders that are its own: a link leads elsewhere,
+// and one that others may write in is anybody's.
+func TestALocusSaysWhoItIsInItsOwnFolders(t *testing.T) {
+	for _, name := range []string{"identity", "public"} {
+		f, elsewhere := Folder(t.TempDir()), t.TempDir()
+		path := filepath.Join(string(f), name)
+		if err := os.Symlink(elsewhere, path); err != nil {
+			t.Fatal(err)
+		}
+		if id, err := f.Identity(); !errors.Is(err, ErrUnread) {
+			t.Errorf("%s is a link: %v, %v", name, id, err)
+		}
+		if there, err := os.ReadDir(elsewhere); err != nil || len(there) != 0 {
+			t.Errorf("where %s leads there is %v, %v", name, there, err)
+		}
+		if err := errors.Join(os.Remove(path), os.Mkdir(path, 0o700), os.Chmod(path, 0o777)); err != nil {
+			t.Fatal(err)
+		}
+		if id, err := f.Identity(); !errors.Is(err, ErrUnread) {
+			t.Errorf("anybody may write in %s: %v, %v", name, id, err)
+		}
+		if err := os.Chmod(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Identity(); err != nil {
+			t.Errorf("%s is its own: %v", name, err)
+		}
+	}
+}
+
 func TestAnAthanorIsCalledByItsHome(t *testing.T) {
 	const home = "abcdefghijklmnop"
 	if of, local := Of(In(home, "ath_a")); of != home || local != "ath_a" {

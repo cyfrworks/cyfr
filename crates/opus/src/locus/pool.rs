@@ -21,7 +21,7 @@ use prima::locus::pool::HolderKind;
 use prima::mac::{Envelope, Field, FieldType, Key, is_value};
 
 use super::{LocusClient, http, now_ms};
-use crate::core::usage::Counter;
+use crate::core::usage::{Counter, is_told};
 
 /// The version every request and answer carries as `v`.
 pub(crate) const VERSION: u64 = 2;
@@ -236,15 +236,16 @@ pub(crate) enum By<'l> {
 
 impl By<'_> {
     /// What `role` counted after the change `after`. None when it says
-    /// nothing that reads.
+    /// nothing that reads, or tells this home of anything that is another's:
+    /// then none of it is believed.
     pub(crate) async fn ask(&self, role: Role, after: u64) -> Option<Report> {
         let body = request_body(after);
         let (most, within) = (MAX_ANSWER_BYTES, ASK_WITHIN);
-        let (status, answer) = match self {
+        let (home, (status, answer)) = match self {
             Self::Stream(locus) => {
                 let runtime = locus.runtime().await.ok()?;
                 let asked = runtime.ask("pool", body.into_bytes(), most, within);
-                asked.await.ok()?
+                (locus.home, asked.await.ok()?)
             }
             Self::Http(address, home, key) => {
                 let header = role.sign(key, *home, now_ms(), body.as_bytes())?;
@@ -254,10 +255,12 @@ impl By<'_> {
                 ];
                 let body = body.as_bytes();
                 let posted = http::post(address, ROUTE, &headers, body, most, within);
-                posted.await.ok()?
+                (*home, posted.await.ok()?)
             }
         };
-        read(status, &answer)
+        let report = read(status, &answer)?;
+        let told = report.counters.iter().all(|it| is_told(it, home));
+        told.then_some(report)
     }
 }
 

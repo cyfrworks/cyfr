@@ -250,11 +250,40 @@ func (f Folder) Homes() ([]string, error) {
 	return homes, nil
 }
 
+// Loci are the Loci that the public file names, each with its key.
+func (f Folder) Loci() (map[string]ed25519.PublicKey, error) {
+	text, err := readRegular(f.Public(), MaxPublicBytes, func(fs.FileInfo) error { return nil })
+	if err != nil {
+		return nil, err
+	}
+	return ReadPublic(text)
+}
+
 // readFile is the bytes of a file that is this process's user's alone, of which
-// there are max at the most. What path names is opened as itself, and only
-// looked at until it is known for one: a link there is not followed, and
-// nothing that is no regular file is waited for.
+// there are max at the most.
 func readFile(path string, max int64) ([]byte, error) {
+	return readRegular(path, max, func(info fs.FileInfo) error {
+		if !isOurs(info) {
+			return fmt.Errorf("it is another user's: %w", ErrUnread)
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			return fmt.Errorf("others than its owner may open it (%04o): %w", info.Mode().Perm(), ErrUnread)
+		}
+		return nil
+	})
+}
+
+// isOurs is whether what info is of is this process's user's.
+func isOurs(info fs.FileInfo) bool {
+	of, _ := info.Sys().(*syscall.Stat_t)
+	return of != nil && int(of.Uid) == os.Geteuid()
+}
+
+// readRegular is the bytes of a regular file, of which there are max at the most,
+// unless refuses says why not. What path names is opened as itself, and only looked
+// at until it is known for one: a link there is not followed, and nothing that is
+// no regular file is waited for.
+func readRegular(path string, max int64, refuses func(fs.FileInfo) error) ([]byte, error) {
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENXIO) {
 		return nil, fmt.Errorf("it is no regular file: %w", ErrUnread)
@@ -267,14 +296,11 @@ func readFile(path string, max int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	of, _ := info.Sys().(*syscall.Stat_t)
-	switch {
-	case !info.Mode().IsRegular():
+	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("it is no regular file: %w", ErrUnread)
-	case of == nil || int(of.Uid) != os.Geteuid():
-		return nil, fmt.Errorf("it is another user's: %w", ErrUnread)
-	case info.Mode().Perm()&0o077 != 0:
-		return nil, fmt.Errorf("others than its owner may open it (%04o): %w", info.Mode().Perm(), ErrUnread)
+	}
+	if err := refuses(info); err != nil {
+		return nil, err
 	}
 	text, err := io.ReadAll(io.LimitReader(file, max+1))
 	if err != nil {
@@ -291,7 +317,7 @@ func readFile(path string, max int64) ([]byte, error) {
 // that is there and does not read is not drawn again: the homes know the Locus
 // by it.
 func (f Folder) Identity() (Identity, error) {
-	if err := os.Mkdir(f.identity(), 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := makeOwn(f.identity(), 0o700); err != nil {
 		return Identity{}, fmt.Errorf("the identity's folder: %w", err)
 	}
 	path := filepath.Join(f.identity(), "seed")
@@ -318,13 +344,30 @@ func (f Folder) Identity() (Identity, error) {
 	if err != nil {
 		return Identity{}, err
 	}
-	if err := os.Mkdir(filepath.Dir(f.Public()), 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := makeOwn(filepath.Dir(f.Public()), 0o755); err != nil {
 		return Identity{}, fmt.Errorf("the public folder: %w", err)
 	}
 	if err := WriteFile(f.Public(), public, 0o444); err != nil {
 		return Identity{}, fmt.Errorf("the public file: %w", err)
 	}
 	return id, nil
+}
+
+// makeOwn has the folder at path be there, made with mode where nothing is, and
+// refuses what is a link, another user's, or anybody else's to write in: what is
+// written there would be somewhere else, or could be another's.
+func makeOwn(path string, mode fs.FileMode) error {
+	if err := os.Mkdir(path, mode); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || !isOurs(info) || info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s is no folder of this user's alone: %w", path, ErrUnread)
+	}
+	return nil
 }
 
 // WriteFile writes text whole or not at all, whatever is at path until then:

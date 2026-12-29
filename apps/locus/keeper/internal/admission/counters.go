@@ -8,12 +8,17 @@ import (
 	"math/bits"
 	"slices"
 	"time"
+
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 )
 
 // The counters' numbers, each Prima.LocusPool's (its counters), which
 // contracts/vectors/locus_pool.json carries to this package's test.
 const (
-	// MaxCounters is the most counters the keeper holds at once.
+	// MaxCounters is the most counters the keeper holds at once, of every home
+	// together. At the most a new one takes the place of one of the home that has
+	// the most of them (counters.room), so no home's are many enough to keep
+	// another's from being counted.
 	MaxCounters = 16384
 	// ReportCounters is the most counters one report carries.
 	ReportCounters = 256
@@ -87,14 +92,17 @@ type counters struct {
 	// max is the most counters held, MaxCounters but in a test.
 	max  int
 	held map[counterKey]*counter
-	revs map[string]uint64
+	// homes is how many of them are each home's, by its id, "" for nobody's and
+	// for those of a keeper that runs for no home.
+	homes map[string]int
+	revs  map[string]uint64
 	// uncounted is how many uses went uncounted since the boot, with every
 	// counter held and none of them free to go.
 	uncounted uint64
 }
 
 func newCounters() counters {
-	return counters{max: MaxCounters, held: map[counterKey]*counter{}, revs: map[string]uint64{}}
+	return counters{max: MaxCounters, held: map[counterKey]*counter{}, homes: map[string]int{}, revs: map[string]uint64{}}
 }
 
 func dayOf(now time.Time) string { return now.UTC().Format(time.DateOnly) }
@@ -104,33 +112,74 @@ func (e *Entry) keyAt(now time.Time) counterKey {
 }
 
 // at is the counter of key, made if it is not held; nil when it cannot be
-// made, every counter held and none free to go. Making one at the most
-// first lets the oldest counter of a past day that holds no bytes go:
-// oldest by its last change, then by its role and rev, each unique.
+// made, every counter held and none to go for it (room).
 func (cs *counters) at(key counterKey, now time.Time) *counter {
 	if c := cs.held[key]; c != nil {
 		return c
 	}
-	if len(cs.held) >= cs.max {
-		var oldest *counter
-		var oldestKey counterKey
-		for k, c := range cs.held {
-			if c.Day >= key.day || c.Bytes > 0 {
-				continue
-			}
-			if oldest == nil || older(c, oldest) {
-				oldest, oldestKey = c, k
-			}
-		}
-		if oldest == nil {
-			cs.uncounted++
-			return nil
-		}
-		delete(cs.held, oldestKey)
+	if len(cs.held) >= cs.max && !cs.room(key) {
+		cs.uncounted++
+		return nil
 	}
 	c := &counter{Counter: Counter{Day: key.day, Athanor: key.athanor, Kind: key.kind, Subject: key.subject}, role: key.role}
 	cs.held[key] = c
+	cs.homes[key.home()]++
 	return c
+}
+
+// room lets one counter go for one of key, and answers whether one could. It is
+// one of the home that has the most, among equals key's own: the oldest of a past
+// day that holds no bytes or, where that home is another than key's, the oldest of
+// any day that holds none. So what a home's many athanors were counted for is lost
+// to that home alone, and of its own it loses nothing of today. The oldest is by
+// its last change, then by its role and rev, each unique.
+func (cs *counters) room(key counterKey) bool {
+	own := key.home()
+	most := own
+	for home, has := range cs.homes {
+		if has > cs.homes[most] || has == cs.homes[most] && most != own && home < most {
+			most = home
+		}
+	}
+	var past, today *counter
+	var pastKey, todayKey counterKey
+	for k, c := range cs.held {
+		switch {
+		case c.Bytes > 0 || k.home() != most:
+		case c.Day < key.day:
+			if past == nil || older(c, past) {
+				past, pastKey = c, k
+			}
+		case most != own:
+			if today == nil || older(c, today) {
+				today, todayKey = c, k
+			}
+		}
+	}
+	switch {
+	case past != nil:
+		cs.drop(pastKey)
+	case today != nil:
+		cs.drop(todayKey)
+	default:
+		return false
+	}
+	return true
+}
+
+// drop lets the counter of key go.
+func (cs *counters) drop(key counterKey) {
+	delete(cs.held, key)
+	home := key.home()
+	if cs.homes[home]--; cs.homes[home] == 0 {
+		delete(cs.homes, home)
+	}
+}
+
+// home is the home that what the key counts is of (locushomes.Of).
+func (k counterKey) home() string {
+	home, _ := locushomes.Of(k.athanor)
+	return home
 }
 
 func older(a, b *counter) bool {
@@ -276,7 +325,7 @@ func (cs *counters) killed(e *Entry, cause string, now time.Time) {
 func (cs *counters) sweep(now time.Time) {
 	for k, c := range cs.held {
 		if c.Bytes == 0 && now.Sub(c.changed) >= CounterKeep {
-			delete(cs.held, k)
+			cs.drop(k)
 		}
 	}
 }

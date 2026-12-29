@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
-	"os"
 	"path/filepath"
 
 	"github.com/cyfr/locus/keeper/internal/stream"
@@ -42,11 +41,7 @@ func streamCheck(args []string, folder string, stderr io.Writer) int {
 }
 
 func connects(address string, folder locushomes.Folder) error {
-	text, err := os.ReadFile(folder.Public())
-	if err != nil {
-		return err
-	}
-	loci, err := locushomes.ReadPublic(text)
+	loci, err := folder.Loci()
 	if err != nil {
 		return fmt.Errorf("%s: %w", folder.Public(), err)
 	}

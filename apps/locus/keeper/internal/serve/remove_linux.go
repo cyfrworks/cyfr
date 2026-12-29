@@ -152,7 +152,7 @@ func (s *server) removeMarked(what string, d home.Disk) (string, string) {
 		return protocol.DiskRemoving, ""
 	}
 	s.stepped("ended")
-	err := s.retireDisk(d.Athanor)
+	err := s.retireDisk(d.Athanor, true)
 	switch {
 	case errors.Is(err, packview.ErrInUse):
 		s.log.Warn("%s: %s is not removed yet: %v; it is removed once that has ended", what, describeDisk(d), err)
@@ -322,16 +322,18 @@ func until(done <-chan struct{}, deadline time.Time) bool {
 // the person's packs, then its record, which frees the uid for another
 // disk and, leaving the index, opens the person's packs. A person with no record is
 // retired already. It is the one retirement of a whole disk: a removal's
-// (removeMarked) and a start's that gives the wall to a directory disk
-// (retireDirectories). A step that fails leaves the rest, the record among
-// them, for the next retirement.
-func (s *server) retireDisk(athanor string) error {
+// (removeMarked), which is of a marked one, and a start's that gives the wall to a
+// directory disk (retireDirectories). A disk that is not marked is no removal's,
+// whatever it began with: the one it marked is gone, and this is the person's next.
+// A step that fails leaves the rest, the record among them, for the next
+// retirement.
+func (s *server) retireDisk(athanor string, marked bool) error {
 	defer s.lockDisk(athanor)()
 	s.mu.Lock()
 	s.keptMaps()
 	d := s.disks[athanor]
 	s.mu.Unlock()
-	if d == nil {
+	if d == nil || marked && !d.Removing {
 		return nil
 	}
 	if d.Form != home.FormNone {

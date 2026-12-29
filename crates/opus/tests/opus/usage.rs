@@ -245,6 +245,44 @@ async fn what_is_not_of_this_home_is_not_kept() {
     assert_eq!(runtime.asked(), [0, 5, 5]);
 }
 
+/// A Locus that tells a home of another's is believed in nothing: no counter of
+/// the page is kept, its own among them, and it is asked for again from the same
+/// place, until it is this home's alone.
+#[tokio::test]
+async fn a_report_that_says_anything_of_another_home_is_none() {
+    let [me, ..] = people().seated;
+    let home = Home::open(&[me]).await;
+    let of = |it: &Home, home, kind| Of::one(home, athanor_of(me), it.today, kind);
+    let stray = |athanor: String| Of {
+        athanor: Some(athanor),
+        ..of(&home, home.this, HolderKind::Build)
+    };
+    for role in [Pool::runtime, Pool::builds, Pool::backends] {
+        let (home, role) = (Home::open(&[me]).await, role(Homes::default()));
+        role.counts(of(&home, home.this, HolderKind::Run), 1_000);
+        role.read_by(&home.opus).await;
+        role.counts(of(&home, home.this, HolderKind::Run), 2_000);
+        role.counts(of(&home, HomeId::mint([8; 10]), HolderKind::Run), 7_000);
+        role.leaks(true);
+        role.read_by(&home.opus).await;
+        role.read_by(&home.opus).await;
+        assert_eq!(home.today(me).await, (vec![("run", 1)], vec![]));
+        role.leaks(false);
+        role.read_by(&home.opus).await;
+        assert_eq!(home.today(me).await, (vec![("run", 2)], vec![]));
+        assert_eq!(role.asked(), [0, 1, 1, 1]);
+    }
+    // Nor is one that names nobody whom a home could have.
+    for athanor in [athanor_of(me).to_string(), format!("{}/thr_1", home.this)] {
+        let builds = Pool::builds(Homes::default());
+        builds.leaks(true);
+        builds.counts(of(&home, home.this, HolderKind::Build), 9_000);
+        builds.counts(stray(athanor), 7_000);
+        builds.read_by(&home.opus).await;
+        assert_eq!(home.today(me).await, (vec![], vec![]));
+    }
+}
+
 /// What counts starts again between two pages of one turn. The first page
 /// stays, the one asked for by the old start's number is not taken for all
 /// the new one has, and that is read from its first.

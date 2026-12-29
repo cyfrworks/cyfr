@@ -242,8 +242,9 @@ func (s *server) forgetGone(home string) {
 }
 
 // uses is whether anything of home is left here that has or changes a disk of
-// its: a place, a VM, a start or a session of a role's process that ended, or a
-// change of a record under way (lockDisk); s.mu is held.
+// its: a place, a VM, a start or a session of a role's process that ended, a
+// change of a record (lockDisk), of a kept home (lockHome) or a removal under way,
+// each from its first step to its last; s.mu is held.
 func (s *server) uses(home string) bool {
 	for _, r := range s.roles {
 		if r.client == nil {
@@ -270,9 +271,11 @@ func (s *server) uses(home string) bool {
 			return true
 		}
 	}
-	for athanor := range s.diskOps {
-		if homeOf(athanor) == home {
-			return true
+	for _, under := range []map[string]*homeLock{s.diskOps, s.homeOps, s.removals} {
+		for of := range under {
+			if homeOf(of) == home {
+				return true
+			}
 		}
 	}
 	return false
