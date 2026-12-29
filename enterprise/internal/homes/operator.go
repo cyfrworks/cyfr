@@ -81,7 +81,7 @@ func (h *Home) put(ctx context.Context, from []store.State, do func(context.Cont
 		h.mu.Lock()
 	}
 	state := h.state
-	if h.life != nil && state != store.Moving {
+	if h.life != nil && state != store.Moving && state != store.Standby {
 		state = store.Closed
 	}
 	if !slices.Contains(from, state) {
@@ -91,6 +91,8 @@ func (h *Home) put(ctx context.Context, from []store.State, do func(context.Cont
 			return errBarred
 		case store.Moving:
 			return errMoving
+		case store.Standby:
+			return errStandby
 		}
 		return fmt.Errorf("the home is %s", h.state)
 	}
@@ -109,10 +111,17 @@ func (h *Home) put(ctx context.Context, from []store.State, do func(context.Cont
 	return do(ctx)
 }
 
-// back has the home be anybody's again that somebody had aside.
+// back has the home be anybody's again that somebody had aside, and may have
+// changed.
 func (h *Home) back() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.frees()
+	h.stir()
+}
+
+// frees is back of a home that is as it was. It is called with mu.
+func (h *Home) frees() {
 	close(h.aside)
 	h.aside = nil
 	h.arrange()

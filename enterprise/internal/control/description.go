@@ -49,11 +49,13 @@ type Locus struct {
 
 // Replica is how the home is claimed in the object storage it is kept in as
 // well: where cyfr-hostd relays to that, this node's id, and that of the one
-// that may take the home over from it, if one stands by.
+// that may take the home over from it, if one stands by. Takeover is the version of
+// the claim in whose place this node, which stands by, takes the home over.
 type Replica struct {
-	Socket  string `json:"socket"`
-	Node    string `json:"node"`
-	Standby string `json:"standby,omitempty"`
+	Socket   string `json:"socket"`
+	Node     string `json:"node"`
+	Standby  string `json:"standby,omitempty"`
+	Takeover string `json:"takeover,omitempty"`
 }
 
 // Limits are the connections one listener of the home takes at once, and how

@@ -10,6 +10,8 @@
 //	                                         other nodes this one trusts: help
 //	cyfr-hostd transfer ...                  says how far a home is that goes
 //	                                         from one node to another
+//	cyfr-hostd standby ...                   has a node stand by for a home of
+//	                                         another, or take it over
 //	cyfr-hostd version                       says which cyfr-hostd it is
 //
 // It serves its homes' names by one of two modes. Behind a proxy it listens

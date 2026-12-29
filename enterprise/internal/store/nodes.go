@@ -124,17 +124,16 @@ func (s *Store) Trusted(id string) (ed25519.PublicKey, error) {
 }
 
 // Untrust takes the row of a node away that is of the group no more. It is
-// ErrMoves while a home is on its way to the node or from it, of which each has
-// yet to hear from the other.
+// ErrMoves while a home is on its way to the node or from it, and ErrStands while
+// one of the two stands by for a home of the other's: each has yet to hear from the
+// other then.
 func (s *Store) Untrust(id string) error {
 	return s.write(func(tx *sql.Tx) error {
-		var moves bool
-		err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM transfers WHERE ? IN (from_node, to_node) AND state NOT IN ('done', 'abandoned'))", id).Scan(&moves)
-		if err != nil {
+		if err := isNone(tx, ErrMoves, "SELECT 1 FROM transfers WHERE ? IN (from_node, to_node) AND state NOT IN ('done', 'abandoned')", id); err != nil {
 			return err
 		}
-		if moves {
-			return ErrMoves
+		if err := isNone(tx, ErrStands, "SELECT 1 FROM standbys WHERE ? IN (primary_node, standby_node) AND state NOT IN ('taken', 'cleared')", id); err != nil {
+			return err
 		}
 		return one(tx, "node "+id, "DELETE FROM nodes WHERE id = ?", id)
 	})

@@ -485,7 +485,7 @@ It is the only fence. S3 conditions apply to one key, so no claim can keep a sta
 |---|---|---|
 | Owns | `owner` | `offered_to` is unset, and the home is not `retired` |
 | Offered | `offered_to` | Nothing more: the owner handed it over, and cannot open it again. `cyfr-hostd` writes it for a home that has closed ([enterprise.md](enterprise.md) §4.8) |
-| Takes over | `standby` | It was told that this very version of the claim has stood unchanged for longer than an owner goes on without writing it. A copy that is being made does not matter: the one before stays whole until the record names the next *(nothing tells a node so yet: Not built yet)* |
+| Takes over | `standby` | It was told that this very version of the claim has stood unchanged for longer than an owner goes on without writing it. A copy that is being made does not matter: the one before stays whole until the record names the next. `cyfr-hostd` watches the claim and says so (`replica.takeover`), and names the `standby` that each opening writes ([enterprise.md](enterprise.md) §4.8) |
 
 Any other node opens nothing, writes nothing, and exits `76`. An opening takes `max(file, floor, claim) + 1` as its generation; the rollback witness (§4.9) will be one more such bound.
 

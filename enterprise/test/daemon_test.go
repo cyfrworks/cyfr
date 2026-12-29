@@ -625,8 +625,8 @@ type gatedProcess struct {
 	*gated
 }
 
-func (g *gated) Start(row store.Home) (homes.Process, error) {
-	p, err := g.Machine.Start(row)
+func (g *gated) Start(row store.Home, takeover string) (homes.Process, error) {
+	p, err := g.Machine.Start(row, takeover)
 	if err != nil {
 		return nil, err
 	}

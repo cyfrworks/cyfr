@@ -243,7 +243,7 @@ func TestAWriteFromBeforeTheHomeWasKeptIsNotDoneAfter(t *testing.T) {
 func TestWhatNodesSayIsWhereNoHomeReachesIt(t *testing.T) {
 	bucket := replicatest.New(t)
 	group := groupOf(bucket, t)
-	letters := group.Letters()
+	letters := group.Letters(replica.Transfers)
 	about := strings.Repeat("a", 32)
 	long := bytes.Repeat([]byte("x"), 5<<20)
 	for kind, text := range map[string][]byte{"prepare": []byte("first"), "bundle": long, "abandon": []byte("last")} {

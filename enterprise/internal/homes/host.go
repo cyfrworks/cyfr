@@ -210,7 +210,7 @@ func (h *Host) clearGroups(ctx context.Context, id string, removing bool) error 
 		program string
 		within  time.Duration
 		tell    bool
-	}{{cyfrdGroup, h.DrainWithin, false}, {tellerGroup, tellerStopsWithin, true}} {
+	}{{cyfrdGroup, h.DrainWithin, false}, {tellerGroup, tellerStopsWithin, true}, {custodyGroup, tellerStopsWithin, true}, {followGroup, tellerStopsWithin, true}} {
 		// In whichever it is, it has as long.
 		failed := make([]error, len(trees))
 		var all sync.WaitGroup
@@ -295,13 +295,13 @@ func (h *Host) Part(ctx context.Context, row store.Home) (Part, error) {
 }
 
 // describe is the document that tells the home of itself, and of its Locus where
-// it is given one.
-func (h *Host) describe(row store.Home, locus *control.Locus) ([]byte, error) {
+// it is given one. takeover is as Start has it.
+func (h *Host) describe(row store.Home, locus *control.Locus, takeover string) ([]byte, error) {
 	at := place(row.Folder)
 	told := control.Hosted(row.ID, row.Host, at.home(), at.tellerSocket(), h.Directory)
 	told.Prism, told.Seed, told.Locus = h.Prism, h.Seed, locus
 	if row.Replicated {
-		told.Replica = &control.Replica{Socket: at.replicaSocket(), Node: h.Node}
+		told.Replica = &control.Replica{Socket: at.replicaSocket(), Node: h.Node, Standby: row.Standby, Takeover: takeover}
 	}
 	return told.Encode()
 }
@@ -352,8 +352,10 @@ func (h *Host) Teller(row store.Home) (Program, error) {
 
 // Start starts the home's cyfrd: as the home's user, with an empty
 // environment, and with nothing open but its description, its listener, its
-// status pipe and what it writes of itself to.
-func (h *Host) Start(row store.Home) (_ Process, err error) {
+// status pipe and what it writes of itself to. takeover is the version of the home's
+// claim in whose place this node takes the home over that it stands by for, or empty
+// for a home that is this node's.
+func (h *Host) Start(row store.Home, takeover string) (_ Process, err error) {
 	at, by := place(row.Folder), h.owners(row)
 	if err := at.check(by); err != nil {
 		return nil, err
@@ -372,7 +374,7 @@ func (h *Host) Start(row store.Home) (_ Process, err error) {
 			leaves()
 		}
 	}()
-	text, err := h.describe(row, locus)
+	text, err := h.describe(row, locus, takeover)
 	if err != nil {
 		return nil, err
 	}
@@ -429,7 +431,7 @@ func (h *Host) admin(ctx context.Context, row store.Home, what string) ([]byte, 
 	if err := at.check(by); err != nil {
 		return nil, err
 	}
-	text, err := h.describe(row, nil) // It runs nothing.
+	text, err := h.describe(row, nil, "") // It runs nothing.
 	if err != nil {
 		return nil, err
 	}
@@ -463,6 +465,16 @@ func (h *Host) admin(ctx context.Context, row store.Home, what string) ([]byte, 
 	_ = theirs.Close()
 	return answered(ctx, "`cyfrd admin "+what+"`", program, tell, answer, mostAnswer)
 }
+
+// ended is of a program that did not do the one thing it was started for: how it
+// ended, and what it said.
+type ended struct {
+	what string
+	exit control.Exit
+	said string
+}
+
+func (e *ended) Error() string { return fmt.Sprintf("%s ended %s%s", e.what, e.exit, quoted(e.said)) }
 
 // answered is what the program answers, of most bytes at the most, once it has
 // done the one thing it was started for and nothing of it is left. tell is what
@@ -501,7 +513,7 @@ func answered(ctx context.Context, what string, program Program, tell, answer *o
 	_ = answer.SetReadDeadline(time.Now().Add(lastSaidWithin))
 	answered := <-read
 	if exit := program.Exit(); exit != (control.Exit{}) {
-		return nil, fmt.Errorf("%s ended %s%s", what, exit, quoted(program.Said()))
+		return nil, &ended{what, exit, program.Said()}
 	}
 	// Half of an answer may read as another.
 	return answered.said, answered.err

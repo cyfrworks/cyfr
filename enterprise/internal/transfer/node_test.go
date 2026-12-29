@@ -317,11 +317,9 @@ func (nopCloser) Close() error { return nil }
 // puts is what holds refuses where it is a message of the kind.
 func puts(kind string) func(method, key string, _ []byte) bool {
 	return func(method, key string, _ []byte) bool {
-		return method == http.MethodPut && strings.HasPrefix(key, letters) && strings.HasSuffix(key, "/"+kind)
+		return method == http.MethodPut && strings.HasPrefix(key, replica.Transfers) && strings.HasSuffix(key, "/"+kind)
 	}
 }
-
-const letters = "transfers/"
 
 // offers is whether it is the claim of a home that is handed over.
 func offers(method, key string, text []byte) bool {
@@ -341,7 +339,7 @@ func watches(bucket *replicatest.Bucket) *owners {
 	bucket.Sees(func(key string, text []byte) {
 		o.mu.Lock()
 		defer o.mu.Unlock()
-		if strings.HasPrefix(key, "group/"+letters) {
+		if strings.HasPrefix(key, "group/"+replica.Transfers) {
 			o.said = append(o.said, slices.Clone(text))
 		}
 		if strings.HasSuffix(key, "/claim") {

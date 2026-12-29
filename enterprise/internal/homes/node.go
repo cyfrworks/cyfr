@@ -57,9 +57,10 @@ type Machine interface {
 	// Clear ends what an earlier node left running of the home, which has as
 	// long as any home that drains to end by itself.
 	Clear(context.Context, store.Home) error
-	// Teller starts the home's teller, and Start its cyfrd.
+	// Teller starts the home's teller, and Start its cyfrd: of a home that this node
+	// stands by for, to take it over in the place of that version of its claim.
 	Teller(store.Home) (Program, error)
-	Start(store.Home) (Process, error)
+	Start(home store.Home, takeover string) (Process, error)
 	// SetupLink and Declare have the home's cyfrd, while it is closed, make a
 	// link that sets it up, and declare its restore, whose id is answered.
 	SetupLink(context.Context, store.Home) (string, error)
@@ -85,6 +86,18 @@ type Machine interface {
 	ImportKey(ctx context.Context, home store.Home, transfer string) (Recipient, error)
 	Export(ctx context.Context, home store.Home, transfer string, to Recipient) (Sealed, error)
 	Import(ctx context.Context, home store.Home, transfer string, bundle []byte) (int64, error)
+	// Custody is what the home's teller keeps, and Follow says it each time that is
+	// another, for as long as the teller serves. Export does what it does beside
+	// that one too.
+	Custody(ctx context.Context, home store.Home) (store.Custody, error)
+	Follow(ctx context.Context, home store.Home, heard func(store.Custody)) error
+	// These are of a home that this node stands by for, whose teller has what it was
+	// sent last: Awaits is the key that the next is to come sealed to, a new one or
+	// the last again, and Receives has that take the place of what is there, whole.
+	// Settles takes away what is left of both once the home is this node's.
+	Awaits(ctx context.Context, home store.Home, standby string, anew bool) (Recipient, error)
+	Receives(ctx context.Context, home store.Home, standby string, bundle []byte, is store.Custody) error
+	Settles(home store.Home) error
 }
 
 // Stored is what object storage has of a home: whether it is claimed there,
@@ -252,7 +265,7 @@ func (h *Home) recover(ctx context.Context) error {
 func (n *Node) add(row store.Home) *Home {
 	home := &Home{
 		node: n, row: row, state: row.State, reported: row.Reported, declared: row.Declared, replicated: row.Replicated, due: row.NextWake,
-		leased: leaseOf(row.Leased, time.Now()),
+		leased: leaseOf(row.Leased, time.Now()), standby: row.Standby, stirs: make(chan struct{}), asking: make(chan struct{}, 1),
 	}
 	n.all[row.ID] = home
 	n.given[row.UIDCyfrd], n.given[row.UIDTeller] = true, true
@@ -366,8 +379,8 @@ func (n *Node) begins(id, host string, state store.State, written func(store.Hom
 	if err != nil {
 		return nil, err
 	}
-	// One that comes from another node is kept in the group's object storage.
-	row.State, row.Replicated = state, state == store.Moving
+	// One that is another node's is kept in the group's object storage.
+	row.State, row.Replicated = state, state != store.Removed
 	if err := written(row); err != nil {
 		return nil, err
 	}

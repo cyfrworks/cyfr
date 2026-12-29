@@ -70,8 +70,9 @@ type command struct {
 	// is no home: a node, its key or a transfer.
 	least, most int
 	names       []string
-	// to is whether it is of a node that a home goes to.
-	to bool
+	// to is whether it is of a node that a home goes to or that stands by for it, and
+	// leaves whether something of the home may be left behind by that.
+	to, leaves bool
 	// address is a new home's, asked an answer for a program, and sure the
 	// word that a home is to be deleted.
 	address, asked, sure bool
@@ -145,7 +146,7 @@ The home is closed for this once, and goes on while it is copied. Interrupted,
 the copy goes on by itself. It takes a cyfr-hostd that serves the homes.`,
 	},
 	{
-		name: "home transfer", typed: "home transfer HOME --to NODE [--without-programs]", least: 1, most: 1, to: true, changes: true,
+		name: "home transfer", typed: "home transfer HOME --to NODE [--without-programs]", least: 1, most: 1, to: true, leaves: true, changes: true,
 		does: "have the home go to another node of the hosting group",
 		more: `Has the home go to another node, with all it has but what its programs keep on
 this machine, and prints the transfer's id (CYFR_TRANSFER_ID=) once that is
@@ -180,7 +181,8 @@ At a terminal it asks for the home's hostname before anything is deleted.
 removed. It prints the id and the hostname of the home it removed.
 
 A barred home is not removed: ` + "`node unbar`" + ` ends that. Nor is one that is on
-its way to another node or from one: ` + "`transfer list`" + ` says which.`,
+its way to another node or from one: ` + "`transfer list`" + ` says which. Nor is one that
+a node stands by for: ` + "`standby clear`" + ` ends that.`,
 	},
 	{
 		name: "home list", typed: "home list [--json]", asked: true,
@@ -189,8 +191,10 @@ its way to another node or from one: ` + "`transfer list`" + ` says which.`,
 on the disk, and when it wakes next.
 
 STATE is closed, waking, open, draining, barred (held for a restore), moving
-(on its way from one node to another: ` + "`transfer list`" + ` says how far it is), standby (a copy, for when the home's own node fails), or removed (not all of
-it is gone yet: ` + "`home remove`" + ` takes the rest away).
+(on its way from one node to another: ` + "`transfer list`" + ` says how far it is),
+standby (another node's, which this one stands by for: ` + "`standby list`" + ` says how
+that is), or removed (not all of it is gone yet: ` + "`home remove`" + ` takes the rest
+away).
 "reported" beside it is a home that ended in a way its operator has to see
 to: it stays shut for everybody until ` + "`home open`" + ` releases it.
 
@@ -288,8 +292,8 @@ trusted by never changes, whatever it says of itself.`,
 		name: "node untrust", typed: "node untrust NODE", names: []string{"NODE"}, changes: true,
 		does: "trust another node no more",
 		more: `Has this node heed nothing that the other one says from now on, and send no home
-to it. It is refused while a home is on its way between the two: ` + "`transfer list`" + `
-says which.`,
+to it. It is refused while a home is on its way between the two, which ` + "`transfer list`" + `
+says, and while one stands by for a home of the other's: ` + "`standby list`" + ` says which.`,
 	},
 	{
 		name: "node list", typed: "node list [--json]", asked: true,
@@ -328,6 +332,81 @@ TRANSFER is the transfer's id, as ` + "`home transfer`" + ` and ` + "`transfer l
 the home was handed over it is refused, whatever became of the other node: that
 node alone may open the home by then. It takes a cyfr-hostd that serves the
 homes, and object storage that answers.`,
+	},
+	{
+		name: "standby set", typed: "standby set HOME --to NODE", least: 1, most: 1, to: true, changes: true,
+		does: "have another node stand by for the home, so that it may take it over",
+		more: `Has another node of the hosting group stand by for the home, and answers once the
+home's claim in the object storage names that node. From then on what the home's
+teller keeps is sent there, sealed, each time that it changes: that node can take
+the home over where this one fails, with all but what the home committed in the
+last seconds. Files that the home's programs keep on this machine, and what they
+signed in with, are not sent.
+
+NODE is the other node's id. Each of the two nodes has to trust the other
+(` + "`node trust`" + `) and to be started with the same --replica-bucket, and the home has
+to be kept there (` + "`home replicate`" + `). A home has one node that stands by for it.
+
+The home is closed for this once, and opens again as it is asked for. Whoever runs
+the other node can read all that the home has by this, the keys of its vault too.
+It takes a cyfr-hostd that serves the homes.
+
+No node takes a home over by itself: ` + "`standby takeover`" + ` is typed there.`,
+	},
+	{
+		name: "standby clear", typed: "standby clear HOME", least: 1, most: 1, changes: true,
+		does: "have no node stand by for the home any more",
+		more: `Has no node stand by for the home any more, and answers once the home's claim says
+so: from then on no other node can take it over. The other node deletes what it has
+of the home once it hears of it. The home is closed for this once.
+
+Typed on the node that stands by it does the same from there: what is there of the
+home is deleted, and the node that has the home clears its claim once it hears of
+it. The home itself is left as it is. It is refused there while a takeover that
+began may still come to something.
+
+It takes a cyfr-hostd that serves the homes, and object storage that answers.`,
+	},
+	{
+		name: "standby list", typed: "standby list [--json]", asked: true,
+		does: "print which node stands by for which home, and whether it could take it over",
+		more: `Prints every home of this node that another stands by for, and every one of
+another node that this one does, the oldest first, those that are over too.
+
+STATE is, on the node that has the home, naming (its claim does not name the other
+node yet), named (it does), or clearing (it names it still). On the node that
+stands by it is standing, or taking from when a takeover began until the home is
+open there: ` + "`standby takeover`" + ` again goes on with one that failed. Afterwards it is
+taken (that node took the home over) or cleared.
+
+KEYS is whether the node that stands by has what the home's teller keeps: current,
+behind (what that keeps is another by now), or none. UNCHANGED is how long the
+home's claim has stood as it is, on the node that stands by, by its own clock: one
+that is at work changes it every few seconds.
+
+WHY is what it waits for, or why it is over. It is known to the cyfr-hostd that
+serves, for as long as it does.
+
+--json prints the same for a program: home, host, primary, standby, state, keys,
+unchanged_ms, started_at in Unix milliseconds, and why.`,
+	},
+	{
+		name: "standby takeover", typed: "standby takeover HOME", least: 1, most: 1, changes: true,
+		does: "take a home over that this node stands by for, whose own node is silent",
+		more: `Has the home be this node's, and answers once it is open here. It is typed on the
+node that stands by, once the other one is lost.
+
+It is done only while the home's claim names this node, and has stood unchanged for
+20 seconds by this node's own clock: the other one has stopped the home by then,
+whatever it is at. That is counted anew each time cyfr-hostd is started. And only
+with what the home's teller kept last: where that has not come here, or may not
+have, nothing is done. Why is said each time, and nothing is changed by asking.
+
+What the home committed in the last seconds, and 15 at the most, is lost where the
+other node had not sent it yet, and so is what the home's programs kept there. That
+node never opens the home again: it is told that the home is another's, and
+` + "`home remove`" + ` takes away what it has there. The home's name has to lead here from
+then on, in your DNS or your proxy.`,
 	},
 }
 
@@ -507,6 +586,8 @@ func Read(args []string) (c Command, root string, err error) {
 	}
 	if about.to {
 		flags.StringVar(&c.Node, "to", "", "")
+	}
+	if about.leaves {
 		flags.BoolVar(&c.Without, "without-programs", false, "")
 	}
 	var words []string
@@ -605,7 +686,7 @@ func (c Command) check() error {
 	if !about.address && c.Host != "" {
 		return fmt.Errorf("`%s` is of no new home's name", c.Do)
 	}
-	if c.Without && !about.to {
+	if c.Without && !about.leaves {
 		return fmt.Errorf("`%s` leaves nothing of a home's programs behind", c.Do)
 	}
 	for name, one := range map[string]struct {
@@ -621,7 +702,7 @@ func (c Command) check() error {
 		case !wanted && one.text != "":
 			return fmt.Errorf("`%s` is of no %s", c.Do, name)
 		case wanted && about.to && one.text == "":
-			return errors.New("--to is needed: the id of the node that the home goes to")
+			return errors.New("--to is needed: the id of the other node")
 		case wanted && !one.is(one.text):
 			return fmt.Errorf("%q is %s", one.text, one.wants)
 		}

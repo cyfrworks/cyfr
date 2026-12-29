@@ -3,7 +3,8 @@
 
 // Package store is hostd.db: a row for each home of this node, and in it the
 // state the home is in; one for each node of its hosting group that its operator
-// trusts; and one for each move of a home between two of them. A row is on the disk before
+// trusts; one for each move of a home between two of them; and one for each home
+// that one of them stands by for. A row is on the disk before
 // cyfr-hostd acts on it. It names no person and nothing of what is in a home.
 package store
 
@@ -63,6 +64,9 @@ type Home struct {
 	Declared bool
 	// Replicated is a home that is kept in the group's object storage as well.
 	Replicated bool
+	// Standby is the node that is to stand by for the home, by the home's next claim
+	// too, or empty where none is: what standbys has of that.
+	Standby string
 }
 
 // layout is the version of the schema, which the file carries.
@@ -70,7 +74,8 @@ const layout = 5
 
 // node_id and witness_authority_rev are written by nothing yet: they are of
 // a node that is one of several, and of the rollback witness. A home is in one
-// transfer at a time, which one_transfer holds whoever writes the rows. A node
+// transfer at a time and has one node stand by for it, which one_transfer and
+// one_standby hold whoever writes the rows. A node
 // has a row once its operator trusts it, and by nothing it says itself.
 const schema = `
 CREATE TABLE homes (
@@ -127,6 +132,24 @@ CREATE TABLE transfers (
 	started_at INTEGER NOT NULL
 ) STRICT;
 CREATE UNIQUE INDEX one_transfer ON transfers (home_id) WHERE state NOT IN ('done', 'abandoned');
+CREATE TABLE standbys (
+	id TEXT PRIMARY KEY CHECK (id <> ''),
+	home_id TEXT NOT NULL CHECK (home_id <> ''),
+	host TEXT NOT NULL CHECK (host <> ''),
+	primary_node TEXT NOT NULL CHECK (primary_node <> ''),
+	standby_node TEXT NOT NULL CHECK (standby_node NOT IN ('', primary_node)),
+	state TEXT NOT NULL CHECK (state IN ('naming', 'named', 'clearing', 'standing', 'taking', 'taken', 'cleared')),
+	kid TEXT NOT NULL DEFAULT '',
+	holds_generation INTEGER NOT NULL DEFAULT 0,
+	holds_revision TEXT NOT NULL DEFAULT '',
+	now_generation INTEGER NOT NULL DEFAULT 0,
+	now_revision TEXT NOT NULL DEFAULT '',
+	covers_generation INTEGER NOT NULL DEFAULT 0,
+	seq INTEGER NOT NULL DEFAULT 0,
+	pinned_version TEXT NOT NULL DEFAULT '' CHECK ((state = 'taking') = (pinned_version <> '')),
+	started_at INTEGER NOT NULL
+) STRICT;
+CREATE UNIQUE INDEX one_standby ON standbys (home_id) WHERE state NOT IN ('taken', 'cleared');
 PRAGMA user_version = 5;`
 
 // ErrTaken is of a home whose id, name, folder or user another has.
@@ -294,7 +317,8 @@ func (s *Store) write(change func(*sql.Tx) error) error {
 
 // Homes are all there are, the oldest first.
 func (s *Store) Homes() ([]Home, error) {
-	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, declared, replicated
+	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, reported, leased, declared, replicated,
+		coalesce((SELECT standby_node FROM standbys WHERE home_id = homes.id AND standbys.state IN ('naming', 'named')), '')
 		FROM homes ORDER BY rowid`)
 	if err != nil {
 		return nil, err
@@ -303,7 +327,7 @@ func (s *Store) Homes() ([]Home, error) {
 	var homes []Home
 	for rows.Next() {
 		var h Home
-		if err := rows.Scan(&h.ID, &h.Host, &h.State, &h.UIDCyfrd, &h.UIDTeller, &h.Folder, &h.NextWake, &h.Activation, &h.Generation, &h.Reported, &h.Leased, &h.Declared, &h.Replicated); err != nil {
+		if err := rows.Scan(&h.ID, &h.Host, &h.State, &h.UIDCyfrd, &h.UIDTeller, &h.Folder, &h.NextWake, &h.Activation, &h.Generation, &h.Reported, &h.Leased, &h.Declared, &h.Replicated, &h.Standby); err != nil {
 			return nil, err
 		}
 		homes = append(homes, h)
@@ -375,16 +399,15 @@ func (s *Store) Move(id string, to State) error {
 
 // Delete writes down that a home which is closed is removed. It is
 // ErrTransferring while a transfer of the home is not over: what the home has is
-// what is moved, or came by that.
+// what is moved, or came by that. And it is ErrStandby while a node stands by for
+// the home, which would take it for one that is silent.
 func (s *Store) Delete(id string) error {
 	return s.write(func(tx *sql.Tx) error {
-		var moves bool
-		err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM transfers WHERE home_id = ? AND state NOT IN ('done', 'abandoned'))", id).Scan(&moves)
-		if err != nil {
+		if err := staysPut(tx, id); err != nil {
 			return err
 		}
-		if moves {
-			return ErrTransferring
+		if err := isAlone(tx, id); err != nil {
+			return err
 		}
 		return one(tx, "home "+id+" that is closed", "UPDATE homes SET state = ? WHERE id = ? AND state = ?", Removed, id, Closed)
 	})

@@ -110,7 +110,7 @@ func TestAHomeWhoseFoldersAreNotAsTheyWereMadeIsNotStarted(t *testing.T) {
 		if err := change(place(home.Folder)); err != nil {
 			t.Fatal(err)
 		}
-		if p, err := h.Start(home); err == nil {
+		if p, err := h.Start(home, ""); err == nil {
 			t.Errorf("%s: it started: %v", what, p)
 		}
 		if p, err := h.Teller(home); err == nil {
