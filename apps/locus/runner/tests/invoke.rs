@@ -711,7 +711,7 @@ fn a_release_answered_past_the_depth_bound_ends_its_parents_run_and_leaves_the_r
     let (service, job, last) = released_as(|| {
         Reply::Plain(
             format!(
-                r#"{{"v":4,"ok":{}}}"#,
+                r#"{{"v":5,"ok":{}}}"#,
                 support::nested(cyfr_runner::wire::MAX_DEPTH)
             )
             .into_bytes(),
@@ -731,7 +731,7 @@ fn a_tool_answer_past_the_depth_bound_ends_the_run_asked_once_and_leaves_the_run
     // past the bound a document is read to ends the run in the runner's
     // words, and what CYFR did for the call is not known.
     let deep = format!(
-        r#"{{"v":4,"ok":{}}}"#,
+        r#"{{"v":5,"ok":{}}}"#,
         support::nested(cyfr_runner::wire::MAX_DEPTH)
     );
     let mut service = Service::start();

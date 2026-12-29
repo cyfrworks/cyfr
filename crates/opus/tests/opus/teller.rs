@@ -106,10 +106,16 @@ async fn one(mut stream: UnixStream, asked: Arc<Mutex<Vec<&'static str>>>) {
         panic!("a job comes first")
     };
     match job {
-        Job::Disclose { to, values, .. } => {
+        Job::Disclose {
+            generation,
+            to,
+            values,
+        } => {
             asked.lock().unwrap().push("disclose");
             assert_eq!(values.len(), 1);
-            let sealed = seal(values[0].binding.home, &to, SECRET.as_bytes());
+            let of = &values[0].binding;
+            assert!(to.is_of(of.home, of.athanor, generation));
+            let sealed = seal(of.home, &to, SECRET.as_bytes());
             says(&mut stream, &mut exchange, Answer::Disclosed(sealed).into()).await;
         }
         Job::Mask { disclosed, .. } => {

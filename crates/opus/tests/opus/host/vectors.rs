@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use prima::EntryId;
 use prima::dest::Destination;
 use prima::json::{Value, object};
+use prima::locus::envelope::VERSION;
 use prima::locus::recipient::Disclosed;
 use prima::testkit::{text, vectors};
 use sanctum::VaultEntry;
@@ -70,10 +71,10 @@ pub(super) fn cases_of(section: &str, member: Option<&str>) -> Vec<Case> {
 /// What a runner was answered, as it stands on the wire.
 pub(super) fn wire(reply: Reply) -> Value {
     match reply {
-        Reply::Ok(answer) => object([("ok", answer), ("v", 4.into())]),
+        Reply::Ok(answer) => object([("ok", answer), ("v", VERSION.into())]),
         Reply::Refused(error, mut fields) => {
             fields.insert("error".to_owned(), error.as_str().into());
-            fields.insert("v".to_owned(), 4.into());
+            fields.insert("v".to_owned(), VERSION.into());
             Value::Object(fields)
         }
         other => panic!("neither an answer nor a refusal: {other:?}"),
@@ -349,7 +350,7 @@ async fn a_batch_of_events_is_taken_whole_or_not_at_all() {
     let refused = report(&home.opus, callback, &args_of(off)).await;
     let read: serde_json::Value = serde_json::from_str(&refused.1).unwrap();
     assert_eq!(refused.0, 200);
-    assert_eq!(read, json!({ "error": off["error"], "v": 4 }));
+    assert_eq!(read, json!({ "error": off["error"], "v": 5 }));
 }
 
 /// A runner's exit ends what it held where the opening it names is this one
@@ -376,7 +377,7 @@ async fn an_exit_is_taken_as_the_vectors_say() {
         let (run, _, runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
         for case in &refusals {
             let answered = report(&home.opus, Callback::RunnerExited, &ours(case, &runner)).await;
-            let refused = format!(r#"{{"v":4,"error":{}}}"#, case["error"]);
+            let refused = format!(r#"{{"v":5,"error":{}}}"#, case["error"]);
             assert_eq!(answered, (200, refused));
             assert_eq!(home.run(run).await.unwrap().state, RunState::Running);
         }

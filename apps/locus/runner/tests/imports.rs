@@ -395,7 +395,7 @@ fn storage_sends_contents_at_max_request_size_and_refuses_one_byte_more_unasked(
 #[test]
 fn a_storage_answer_nested_past_the_depth_bound_ends_the_run() {
     let deep = format!(
-        r#"{{"v":4,"ok":{}}}"#,
+        r#"{{"v":5,"ok":{}}}"#,
         support::nested(cyfr_runner::wire::MAX_DEPTH)
     );
     let mut service = Service::start();
@@ -518,7 +518,7 @@ fn a_credential_not_sealed_to_the_runners_key_as_this_calls_answer_is_no_answer(
                 }
                 _ => return Reply::Ok(json!("the-value")),
             };
-            Reply::Plain(json!({"v": 4, "ok": planted}).to_string().into_bytes())
+            Reply::Plain(json!({"v": 5, "ok": planted}).to_string().into_bytes())
         }),
     );
     let mut expected = vec![uncertain("secret_get"); 4];
@@ -850,7 +850,7 @@ fn an_attached_fetch_cyfr_asks_for_is_sent_again_under_its_number_with_a_fresh_c
             tries += 1;
             let call_id = fetch["call_id"].as_str().expect("a call id");
             if tries == 1 {
-                let asked = json!({"v": 4, "error": "asked", "ask_no": fetch["ask_no"],
+                let asked = json!({"v": 5, "error": "asked", "ask_no": fetch["ask_no"],
                                    "call_id": call_id});
                 return vec![
                     support::answered_refusal(job, &asked, &support::Signed::default()),

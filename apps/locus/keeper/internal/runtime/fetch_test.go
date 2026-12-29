@@ -419,7 +419,7 @@ func TestARecheckAsksWithTheURLTheServiceSends(t *testing.T) {
 		if req.url != c.Form {
 			t.Errorf("%s: %s is sent as %s; want %s", c.Why, c.URL, req.url, c.Form)
 		}
-		answer := map[string]any{"v": 4, "ok": map[string]any{"id": pin.ID, "ip": ip, "family": family,
+		answer := map[string]any{"v": 5, "ok": map[string]any{"id": pin.ID, "ip": ip, "family": family,
 			"scheme": pin.Scheme, "port": pin.Port, "host": pin.Host, "expires_at": expires, "ask_no": number}}
 		plain, err := wirejson.Write(answer)
 		if err != nil {
@@ -767,13 +767,13 @@ func TestAnAttachedFetchIsPostedAndItsAnswerRelayedUnopened(t *testing.T) {
 		t.Fatal("the service took a rate CYFR takes itself")
 	}
 
-	r.host.Answer("attached_fetch", runtimetest.Sealed([]byte(`{"v":4,"error":"destination_mismatch"}`)))
+	r.host.Answer("attached_fetch", runtimetest.Sealed([]byte(`{"v":5,"error":"destination_mismatch"}`)))
 	got = r.read(r.attached("call_2", "GET", "https://api.test/x", nil, nil), true)
 	if got.end != "refused" || got.refusal == nil || got.refusal.Header == "" || len(got.refusal.Body) == 0 {
 		t.Fatalf("a refusal ended %q with %+v", got.end, got.refusal)
 	}
 
-	r.host.Answer("attached_fetch", runtimetest.Status(503, []byte(`{"v":4,"error":"unavailable"}`)))
+	r.host.Answer("attached_fetch", runtimetest.Status(503, []byte(`{"v":5,"error":"unavailable"}`)))
 	if got = r.read(r.attached("call_3", "GET", "https://api.test/x", nil, nil), true); got.end != "lost" {
 		t.Fatalf("a 503 ended %q", got.end)
 	}

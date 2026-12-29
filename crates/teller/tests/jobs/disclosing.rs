@@ -39,7 +39,7 @@ fn call() -> CallFields {
             execution_id: format!("{}/exec_1", bundle().home),
             attempt: "att_1".to_owned(),
             fence: 2,
-            generation: 7,
+            generation: 1,
             service: "wrk_1".to_owned(),
         },
         boot: "boot_1".to_owned(),
@@ -59,8 +59,13 @@ fn value(held: &Held, field: &str) -> Disclosing {
 }
 
 async fn asked(rig: &Rig, values: Vec<Disclosing>, to: Recipient) -> Answer {
+    asked_at(rig, 1, values, to).await
+}
+
+/// The same, by the home's opening `generation`.
+async fn asked_at(rig: &Rig, generation: u64, values: Vec<Disclosing>, to: Recipient) -> Answer {
     rig.ask(Job::Disclose {
-        generation: opening(1),
+        generation: opening(generation),
         values,
         to,
     })
@@ -123,7 +128,7 @@ fn session_owner() -> SessionOwner {
     SessionOwner {
         athanor: bundle().athanor,
         server: "mcp_1".to_owned(),
-        generation: 3,
+        generation: 1,
         epoch: 7,
         boot: "bb_1".to_owned(),
     }
@@ -222,6 +227,62 @@ fn a_home_has_nothing_sealed_to_a_key_of_its_own() {
         assert_eq!(asked(&rig, one(), vouched()).await, REFUSED);
         std::fs::write(loci_of(&rig.scratch), rig.locus.public()).unwrap();
         disclosed(&rig, one(), vouched()).await;
+    });
+}
+
+/// What a Locus once signed for a key it signed for good, and the home may have
+/// kept it. A runner or a session of an opening that is over reads nothing by a
+/// later one all the same, and one of an opening to come nothing yet.
+#[test]
+fn a_value_is_sealed_to_nobody_of_another_opening() {
+    run(async {
+        let rig = Rig::new(None, &Authority::new());
+        let held = rig.hold(&bundle(), BUNDLE).await;
+        let reads = Reads::new();
+        let runner = |generation: u64| {
+            let mut call = call();
+            call.attempt.generation = generation;
+            rig.locus.vouches_for(Recipient::Runner {
+                key: reads.key(),
+                call: Box::new(call),
+            })
+        };
+        let environment = |generation: u64| {
+            let owner = SessionOwner {
+                generation,
+                ..session_owner()
+            };
+            rig.locus.vouches_for(session(&reads, owner))
+        };
+        let values = [
+            vec![value(&held, "id")],
+            vec![value(&held, "id"), value(&held, "key")],
+        ];
+        let to = |generation| [runner(generation), environment(generation)];
+        for (values, to) in values.iter().zip(to(1)) {
+            disclosed(&rig, values.clone(), to).await;
+        }
+        rig.open(3).await;
+        for of in [1, 2, 3, 4] {
+            for (values, to) in values.iter().zip(to(of)) {
+                let answer = asked_at(&rig, 3, values.clone(), to.clone()).await;
+                assert_eq!(matches!(answer, Answer::Disclosed(_)), of == 3, "{of}");
+                assert_eq!(answer == REFUSED, of != 3, "{of}: {answer:?}");
+                // It is said before an envelope is opened.
+                let mut spoilt = values.clone();
+                spoilt[0].envelope.0.push('A');
+                let answer = asked_at(&rig, 3, spoilt, to).await;
+                assert_eq!(answer == REFUSED, of != 3, "{of}: {answer:?}");
+            }
+        }
+        // By its own opening it asks no more either.
+        let stale = Answer::Refused {
+            why: TellerRefusal::StaleGeneration,
+            sent: false,
+        };
+        for (values, to) in values.iter().zip(to(1)) {
+            assert_eq!(asked(&rig, values.clone(), to).await, stale);
+        }
     });
 }
 

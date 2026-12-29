@@ -15,7 +15,7 @@ suite takes no third-party package.
 
 The wire is versioned: a header's first token is the version token `v1`, and
 one spelling another version (`v` and a decimal number) is `unknown_version`
-before the body is read; every body and answer carries `"v": 4` as its first
+before the body is read; every body and answer carries `"v": 5` as its first
 member, and a body without it, or at another version, is `unknown_version`
 once opened and before its `op` is read. A guest's outbound target is an
 `egress_pin` host call answered with a pin or refused by name
@@ -56,7 +56,7 @@ if _TESTS not in sys.path:
 import recipient  # noqa: E402
 
 PREFIX = "cyfr-locus/v1/runtime"
-VERSION = 4
+VERSION = 5
 VERSION_TOKEN = "v1"
 ANY_VERSION_TOKEN = re.compile(r"v(0|[1-9][0-9]*)")
 ATTEMPT_FIELDS = ("athanor_id", "execution_id", "attempt", "fence", "generation", "service")

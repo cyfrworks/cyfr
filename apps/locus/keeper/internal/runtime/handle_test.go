@@ -26,6 +26,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 	"github.com/cyfr/locus/keeper/internal/wire/recipient"
+	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
 // A run on the checkout's runner, through its handle and relay: the runner
@@ -396,48 +397,23 @@ func TestARunnersEventsAreForwardedForItsSubtreeWithinItsBudget(t *testing.T) {
 	}
 }
 
-// A runner is given the Locus's word for the key it drew for an attempt that it
-// holds, its root or a child it said it started, and each is one attempt's: what is
-// signed is what the service itself knows of the runner and its work. An attempt it
-// does not hold, one of another home's and a second key for one are answered
-// nothing, and the runner goes on.
-func TestARunnersKeyIsVouchedForItsOwnAttemptsAlone(t *testing.T) {
-	r := newRig(t)
-	locus := locushomes.NewIdentity("loc_a", [32]byte{1})
-	o := openingOf(t, r.host)
+// vouched is a runner of a's work, of a home that locus welcomed, that says what says
+// has: what it must have heard of the service since is the Locus's word for each of
+// words, an attempt with its key, in their order and nothing more.
+func (r *rig) vouched(t *testing.T, a runtimetest.Attempt, says, words []runnerwire.Message) {
+	t.Helper()
+	locus, o := locushomes.NewIdentity("loc_a", [32]byte{1}), openingOf(t, r.host)
 	o.signs = locus.Sign
-	a := r.attempt(reagent(t, "echo.wasm"))
-	root, attempt := a.Assignment.ExecutionID, a.Assignment.Attempt
-	child, childs := r.host.ID("exec_child"), r.host.ID("att_child")
-	var keys []string
-	for range 3 {
-		own, err := recipient.Draw()
-		if err != nil {
-			t.Fatal(err)
-		}
-		keys = append(keys, own.Public())
-	}
-	var lines strings.Builder
-	says := func(m runnerwire.Message) {
+	written := func(m runnerwire.Message) string {
 		line, err := runnerwire.Encode(m)
 		if err != nil {
 			t.Fatal(err)
 		}
-		lines.Write(line)
+		return string(line)
 	}
-	says(runnerwire.Recipient{ExecutionID: child, Attempt: childs, PublicKey: keys[1]}) // it said nothing of it yet
-	says(runnerwire.Recipient{ExecutionID: root, Attempt: attempt, PublicKey: keys[0]})
-	says(runnerwire.Child{ExecutionID: child, Attempt: childs})
-	says(runnerwire.Child{ExecutionID: "bbbbbbbbbbbbbbbb/exec_1", Attempt: "bbbbbbbbbbbbbbbb/att_1"})
-	for _, ask := range []runnerwire.Recipient{
-		{ExecutionID: child, Attempt: childs, PublicKey: keys[1]},
-		{ExecutionID: root, Attempt: childs, PublicKey: keys[2]},
-		{ExecutionID: r.host.ID("exec_elsewhere"), Attempt: attempt, PublicKey: keys[2]},
-		{ExecutionID: "bbbbbbbbbbbbbbbb/exec_1", Attempt: "bbbbbbbbbbbbbbbb/att_1", PublicKey: keys[2]},
-		{ExecutionID: root, Attempt: attempt, PublicKey: keys[2]},
-		{ExecutionID: root, Attempt: attempt, PublicKey: keys[0]},
-	} {
-		says(ask)
+	var lines strings.Builder
+	for _, m := range says {
+		lines.WriteString(written(m))
 	}
 	dir := t.TempDir()
 	if err := os.WriteFile(dir+"/says", []byte(lines.String()), 0o644); err != nil {
@@ -448,32 +424,103 @@ func TestARunnersKeyIsVouchedForItsOwnAttemptsAlone(t *testing.T) {
 	if err := h.Assign(r.work(a)); err != nil {
 		t.Fatal(err)
 	}
-	word := func(execution, attempt, key string) string {
-		said, err := recipient.RunnerStatement(key, recipient.Runner{Athanor: a.Assignment.AthanorID, Execution: execution, Attempt: attempt,
+	want := ""
+	for _, m := range words {
+		of := m.(runnerwire.Recipient)
+		said, err := recipient.RunnerStatement(of.PublicKey, recipient.Runner{Athanor: a.Assignment.AthanorID, Execution: of.ExecutionID, Attempt: of.Attempt,
 			Generation: uint64(o.Of.Generation), Service: testService, Boot: testBoot, Runner: h.ID()})
 		if err != nil {
 			t.Fatal(err)
 		}
-		line, err := runnerwire.Encode(runnerwire.Vouched{ExecutionID: execution, Attempt: attempt, Signature: locus.Sign(said)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(line)
+		want += written(runnerwire.Vouched{ExecutionID: of.ExecutionID, Attempt: of.Attempt, Signature: locus.Sign(said)})
 	}
-	want := word(root, attempt, keys[0]) + word(child, childs, keys[1]) + word(root, attempt, keys[0])
 	var heard []byte
 	waitFor(t, func() bool { heard, _ = os.ReadFile(dir + "/heard"); return len(heard) >= len(want) })
 	r.settle(100 * time.Millisecond)
 	if heard, _ = os.ReadFile(dir + "/heard"); string(heard) != want {
 		t.Fatalf("it heard\n%swant\n%s", heard, want)
 	}
+	h.Release(0)
+	r.until(h, RunnerReleased)
+}
+
+// drawn is the public halves of n key pairs.
+func drawn(t *testing.T, n int) (keys []string) {
+	t.Helper()
+	for range n {
+		own, err := recipient.Draw()
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, own.Public())
+	}
+	return keys
+}
+
+// A runner is given the Locus's word for the key it drew for an attempt that it
+// holds, its root or a child it said it started, and each is one attempt's: what is
+// signed is what the service itself knows of the runner and its work. An attempt it
+// does not hold, one of another home's and a second key for one are answered
+// nothing, and the runner goes on.
+func TestARunnersKeyIsVouchedForItsOwnAttemptsAlone(t *testing.T) {
+	r := newRig(t)
+	a := r.attempt(reagent(t, "echo.wasm"))
+	root, attempt := a.Assignment.ExecutionID, a.Assignment.Attempt
+	child, childs := r.host.ID("exec_child"), r.host.ID("att_child")
+	keys := drawn(t, 3)
+	ofRoot := runnerwire.Recipient{ExecutionID: root, Attempt: attempt, PublicKey: keys[0]}
+	ofChild := runnerwire.Recipient{ExecutionID: child, Attempt: childs, PublicKey: keys[1]}
+	r.vouched(t, a, []runnerwire.Message{
+		ofChild, // it said nothing of it yet
+		ofRoot,
+		runnerwire.Child{ExecutionID: child, Attempt: childs},
+		runnerwire.Child{ExecutionID: "bbbbbbbbbbbbbbbb/exec_1", Attempt: "bbbbbbbbbbbbbbbb/att_1"},
+		ofChild,
+		runnerwire.Recipient{ExecutionID: root, Attempt: childs, PublicKey: keys[2]},
+		runnerwire.Recipient{ExecutionID: r.host.ID("exec_elsewhere"), Attempt: attempt, PublicKey: keys[2]},
+		runnerwire.Recipient{ExecutionID: "bbbbbbbbbbbbbbbb/exec_1", Attempt: "bbbbbbbbbbbbbbbb/att_1", PublicKey: keys[2]},
+		runnerwire.Recipient{ExecutionID: root, Attempt: attempt, PublicKey: keys[2]},
+		ofRoot,
+	}, []runnerwire.Message{ofRoot, ofChild, ofRoot})
 	for _, why := range []string{"for an attempt it does not hold", "for a second key of one attempt"} {
 		if !r.log.has(why) {
 			t.Errorf("the log says nothing of an ask %s: %v", why, r.log.all())
 		}
 	}
-	h.Release(0)
-	r.until(h, RunnerReleased)
+}
+
+// What a runner says of its children is its own word. It puts no other attempt in
+// the place of one it holds, its root's above all, and as many of another home's as
+// one report could name leave a child of its own the room it has.
+func TestARunnersWordPutsNoAttemptInTheWayOfItsOwn(t *testing.T) {
+	r := newRig(t)
+	a := r.attempt(reagent(t, "echo.wasm"))
+	root, attempt := a.Assignment.ExecutionID, a.Assignment.Attempt
+	child, childs, other := r.host.ID("exec_child"), r.host.ID("att_child"), r.host.ID("att_other")
+	keys := drawn(t, 3)
+	ofRoot := runnerwire.Recipient{ExecutionID: root, Attempt: attempt, PublicKey: keys[0]}
+	ofChild := runnerwire.Recipient{ExecutionID: child, Attempt: childs, PublicKey: keys[1]}
+	says := []runnerwire.Message{
+		runnerwire.Child{ExecutionID: root, Attempt: other},
+		runnerwire.Recipient{ExecutionID: root, Attempt: other, PublicKey: keys[2]},
+	}
+	for i := range workerwire.MaxReportAttempts {
+		theirs, its := "bbbbbbbbbbbbbbbb/", r.host.ID("exec_"+strconv.Itoa(i))
+		switch i % 3 {
+		case 0:
+			says = append(says, runnerwire.Child{ExecutionID: theirs + "exec_" + strconv.Itoa(i), Attempt: theirs + "att_1"})
+		case 1:
+			says = append(says, runnerwire.Child{ExecutionID: its, Attempt: theirs + "att_1"})
+		case 2:
+			says = append(says, runnerwire.Child{ExecutionID: "exec_" + strconv.Itoa(i), Attempt: r.host.ID("att_1")})
+		}
+	}
+	says = append(says,
+		runnerwire.Child{ExecutionID: child, Attempt: childs},
+		runnerwire.Child{ExecutionID: child, Attempt: other},
+		runnerwire.Recipient{ExecutionID: child, Attempt: other, PublicKey: keys[2]},
+		ofChild, ofRoot)
+	r.vouched(t, a, says, []runnerwire.Message{ofChild, ofRoot})
 }
 
 // A line that is no frame, or a frame the runner may not send, fails the

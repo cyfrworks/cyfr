@@ -704,7 +704,7 @@ async fn a_call_is_its_attempt_s_only_under_its_keys_its_opening_and_its_runner(
         ts: crate::support::now_ms(),
         nonce: nonce.to_owned(),
     };
-    let plain = |error: &str| Reply::Plain(401, format!(r#"{{"v":4,"error":"{error}"}}"#));
+    let plain = |error: &str| Reply::Plain(401, format!(r#"{{"v":5,"error":"{error}"}}"#));
     let mut other_member = fields(&runner, "n1");
     other_member.member = "another-opening".to_owned();
     let mut other_generation = fields(&runner, "n2");
@@ -748,7 +748,7 @@ async fn a_call_is_its_attempt_s_only_under_its_keys_its_opening_and_its_runner(
         runner.attempt.attempt, runner.member
     );
     let answered = report(&home.opus, Callback::RunnerExited, &exited).await;
-    assert_eq!(answered, (200, r#"{"v":4,"ok":true}"#.to_owned()));
+    assert_eq!(answered, (200, r#"{"v":5,"ok":true}"#.to_owned()));
     let ended = home.run(run).await.unwrap().state;
     assert!(
         matches!(ended, RunState::Ended(RunEnd::Failed(why)) if why.reason.as_str() == "runner_exited")
@@ -760,7 +760,7 @@ async fn a_call_is_its_attempt_s_only_under_its_keys_its_opening_and_its_runner(
     // A report for another opening is refused.
     let elsewhere = exited.replace(&runner.member, "another-opening");
     let answered = report(&home.opus, Callback::RunnerExited, &elsewhere).await;
-    assert_eq!(answered.1, r#"{"v":4,"error":"lost"}"#);
+    assert_eq!(answered.1, r#"{"v":5,"error":"lost"}"#);
 }
 
 #[tokio::test]
@@ -1215,7 +1215,7 @@ async fn a_credential_goes_to_a_private_address_only_of_a_host_the_operator_list
 #[tokio::test]
 async fn what_is_asked_as_no_call_is_refused_before_its_body_is_read() {
     let (home, _worker) = home(vec![], FakeCustody::default()).await;
-    let refused = |error: &str| format!(r#"{{"v":4,"error":"{error}"}}"#).into_bytes();
+    let refused = |error: &str| format!(r#"{{"v":5,"error":"{error}"}}"#).into_bytes();
     let long = vec![b'x'; prima::locus::envelope::MAX_BODY_BYTES + 1];
     for (op, header, body, status, error) in [
         ("nothing", Some("v1"), &b"x"[..], 404, "not_found"),

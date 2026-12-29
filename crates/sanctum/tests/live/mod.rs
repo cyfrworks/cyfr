@@ -230,8 +230,8 @@ async fn a_secret_is_kept_and_read_by_nobody_it_was_not_sealed_for() {
             athanor_id: format!("{}/{}", wide.home, wide.athanor),
             execution_id: format!("{}/{}", wide.home, RunId::mint(1, [1; 10])),
             attempt: "att_1".to_owned(),
-            fence: OPENING.get(),
-            generation: 7,
+            fence: 2,
+            generation: OPENING.get(),
             service: "wrk_1".to_owned(),
         },
         boot: "boot_1".to_owned(),
@@ -245,6 +245,10 @@ async fn a_secret_is_kept_and_read_by_nobody_it_was_not_sealed_for() {
         call: Box::new(call),
     };
     let runner = locus().vouches_for(unvouched.clone());
+    let mut later = unvouched.clone();
+    if let Recipient::Runner { call, .. } = &mut later {
+        call.attempt.generation += 1;
+    }
     let value = |held: &Held, field: &str| jobs::disclosing(OPENING, held, field, &reader());
     let disclosed = custody.disclose(vec![value(&held, "value")], runner.clone());
     let sealed = disclosed.await.unwrap();
@@ -255,6 +259,10 @@ async fn a_secret_is_kept_and_read_by_nobody_it_was_not_sealed_for() {
     // to any while nobody says who that is.
     let nobodys = because(Class::Forbidden, "recipient_refused");
     let asked = custody.disclose(vec![value(&held, "value")], unvouched);
+    assert_eq!(refused(asked.await), nobodys);
+    // Nor to one of another opening of the home's, though the Locus did.
+    let later = locus().vouches_for(later);
+    let asked = custody.disclose(vec![value(&held, "value")], later);
     assert_eq!(refused(asked.await), nobodys);
     let loci = rig.teller.shared.join(LOCI);
     std::fs::rename(&loci, loci.with_extension("gone")).unwrap();
@@ -276,7 +284,7 @@ async fn a_secret_is_kept_and_read_by_nobody_it_was_not_sealed_for() {
     let owner = SessionOwner {
         athanor: wide.athanor,
         server: "mcp_1".to_owned(),
-        generation: 3,
+        generation: OPENING.get(),
         epoch: 7,
         boot: "bb_1".to_owned(),
     };

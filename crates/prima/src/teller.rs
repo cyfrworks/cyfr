@@ -307,16 +307,21 @@ pub enum Variable {
 }
 
 impl Recipient {
-    /// Whether it is a runner or a session of this athanor's. A runner says
-    /// its athanor as Locus is told it, by the home that it is of: one of the
-    /// same name in another home is another's.
-    pub fn is_of(&self, home: HomeId, athanor: AthanorId) -> bool {
+    /// Whether it is a runner or a session of this athanor's, at the home's
+    /// opening `generation`. A runner says its athanor as Locus is told it, by
+    /// the home that it is of: one of the same name in another home is
+    /// another's. One of another opening is no recipient, whatever a Locus once
+    /// signed for its key: what was let in then is let in no more.
+    pub fn is_of(&self, home: HomeId, athanor: AthanorId, generation: Generation) -> bool {
         match self {
             Self::Runner { call, .. } => {
                 let named = instance::decode(&call.attempt.athanor_id);
                 named.is_ok_and(|(at, local)| at == home && local == athanor.to_string())
+                    && call.attempt.generation == generation.get()
             }
-            Self::Session { owner, .. } => owner.athanor == athanor,
+            Self::Session { owner, .. } => {
+                owner.athanor == athanor && owner.generation == generation.get()
+            }
         }
     }
 
@@ -1668,14 +1673,15 @@ mod tests {
     /// Locus is told of an athanor by the home that it is of, and no other
     /// name is one: two homes may each have an athanor of the same id.
     #[test]
-    fn a_runner_is_of_the_athanor_and_the_home_it_names() {
+    fn a_recipient_is_of_the_athanor_the_home_and_the_opening_it_names() {
         let (home, athanor) = (binding().home, binding().athanor);
         let other = HomeId::mint([9; 10]);
         let key = || Vouched {
             public_key: "k".to_owned(),
             signature: "s".to_owned(),
         };
-        let runner = |athanor_id: String| Recipient::Runner {
+        let now = Generation::new(7).unwrap();
+        let runner = |athanor_id: String, generation: u64| Recipient::Runner {
             key: key(),
             call: Box::new(CallFields {
                 attempt: Attempt {
@@ -1683,7 +1689,7 @@ mod tests {
                     execution_id: "e".to_owned(),
                     attempt: "a".to_owned(),
                     fence: 1,
-                    generation: 1,
+                    generation,
                     service: "s".to_owned(),
                 },
                 boot: "b".to_owned(),
@@ -1693,7 +1699,11 @@ mod tests {
                 nonce: "n".to_owned(),
             }),
         };
-        assert!(runner(format!("{home}/{athanor}")).is_of(home, athanor));
+        let its = format!("{home}/{athanor}");
+        for generation in [6, 7, 8] {
+            let is_of = runner(its.clone(), generation).is_of(home, athanor, now);
+            assert_eq!(is_of, generation == 7, "{generation}");
+        }
         for not in [
             athanor.to_string(),
             format!("{other}/{athanor}"),
@@ -1702,22 +1712,24 @@ mod tests {
             format!("/{athanor}"),
             String::new(),
         ] {
-            assert!(!runner(not.clone()).is_of(home, athanor), "{not}");
+            assert!(!runner(not.clone(), 7).is_of(home, athanor, now), "{not}");
         }
-        let owner = SessionOwner {
-            athanor,
-            server: "mcp_1".to_owned(),
-            generation: 1,
-            epoch: 1,
-            boot: "b".to_owned(),
-        };
-        let session = Recipient::Session {
+        let session = |generation: u64| Recipient::Session {
             key: key(),
             service: "loc_a".to_owned(),
-            owner,
+            owner: SessionOwner {
+                athanor,
+                server: "mcp_1".to_owned(),
+                generation,
+                epoch: 1,
+                boot: "b".to_owned(),
+            },
             programs: BTreeMap::new(),
         };
-        assert!(session.is_of(home, athanor));
-        assert!(!session.is_of(home, AthanorId::mint(1, [9; 10])));
+        for generation in [6, 7, 8] {
+            let is_of = session(generation).is_of(home, athanor, now);
+            assert_eq!(is_of, generation == 7, "{generation}");
+        }
+        assert!(!session(7).is_of(home, AthanorId::mint(1, [9; 10]), now));
     }
 }

@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use prima::teller::{
-    Answer, Control, Envelope, FRAME_HEAD_BYTES, Flow, Frame, FrameKind, Grant, Job, Recipient,
-    TellerRefusal, Variable,
+    Answer, Control, Disclosing, Envelope, FRAME_HEAD_BYTES, Flow, Frame, FrameKind, Grant, Job,
+    Recipient, TellerRefusal, Variable,
 };
 use sanctum::Custody;
 use sanctum::testing::recipient::seal;
@@ -134,7 +134,16 @@ async fn serves(mut stream: UnixStream, said: Arc<Said>) {
         return;
     };
     match *control {
-        Control::Job(Job::Disclose { values, to, .. }) => {
+        Control::Job(Job::Disclose {
+            generation,
+            values,
+            to,
+        }) => {
+            let its = |it: &Disclosing| {
+                let of = &it.binding;
+                to.is_of(of.home, of.athanor, generation)
+            };
+            assert!(values.iter().all(its));
             let Recipient::Session { programs, .. } = &to else {
                 panic!("it is asked for a program");
             };

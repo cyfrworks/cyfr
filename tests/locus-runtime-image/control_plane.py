@@ -13,8 +13,8 @@ stream is was settled by the hello. Each is recorded with its time, and
 answered from a script.
 
 The wire is versioned: every body and answer this plane writes carries
-`"v": 4` first; a header at another version is answered
-`401 {"v":4,"error":"unknown_version"}`; and a body that opens without `v`, or
+`"v": 5` first; a header at another version is answered
+`401 {"v":5,"error":"unknown_version"}`; and a body that opens without `v`, or
 at another version, is answered `400` `unknown_version` before its `op` is
 read. Every other header refusal is `401 lost`, as CYFR answers it.
 
@@ -64,7 +64,7 @@ assignment's digest, the field values its gets disclose and the
 connections its attached requests may name — and `start`,
 `kill`, `status` and `pool` ask the service. `script` sets what an operation
 answers for one execution or for all: a value the runner reads as
-`{"v": 4, "ok": value}`, a refusal, `DROP` (an answer that never comes, which
+`{"v": 5, "ok": value}`, a refusal, `DROP` (an answer that never comes, which
 the runner's client counts as lost), a `Raw` status and body written as
 given, unsealed, as a refusal before the call is read is, or a function of the
 request that answers any of those. `join` says where the plane's Locus is, which
@@ -490,7 +490,7 @@ class ControlPlane:
             entry["recipient"] = to
         self.record(entry)
         if op in DISCLOSURES and not self.vouched(to, call):
-            answer = secret_answer("disclosure_refused", args.get("field"))
+            answer = secret_answer("disclosure_refused", args.get("field") or args.get("provider"))
         elif op == "attached_fetch" and self.scripted(op, entry["execution_id"]) is None:
             answer = self.attached_fetch(args, call, seal_key, entry)
         else:
@@ -718,7 +718,7 @@ class ControlPlane:
     def encode(answer):
         """An answer as the wire writes it, `v` first."""
         answer = answer if isinstance(answer, dict) else {"ok": answer}
-        return {"v": 4, **{k: v for k, v in answer.items() if k != "v"}}
+        return {"v": 5, **{k: v for k, v in answer.items() if k != "v"}}
 
     @staticmethod
     def refuse(status, error):

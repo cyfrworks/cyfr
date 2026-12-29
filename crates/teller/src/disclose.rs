@@ -136,7 +136,7 @@ impl Teller {
         for held in &held {
             self.admits(held.binding.home, generation)?;
         }
-        let own = |held: &Held| to.is_of(held.binding.home, held.binding.athanor);
+        let own = |held: &Held| to.is_of(held.binding.home, held.binding.athanor, generation);
         if !held.iter().all(own) || !self.loci.vouch_for(to) {
             return Err(TellerRefusal::RecipientRefused);
         }

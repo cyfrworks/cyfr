@@ -952,9 +952,7 @@ func (s *handleState) heard(m runnerwire.Message) {
 		s.forwarded(m)
 	case runnerwire.Child:
 		s.notify(HandleEvent{Kind: RunnerMessage, Message: m})
-		if s.holds != nil && len(s.holds) < workerwire.MaxReportAttempts {
-			s.holds[m.ExecutionID] = m.Attempt
-		}
+		s.joins(m)
 	case runnerwire.Recipient:
 		s.vouches(m)
 	case runnerwire.Complete:
@@ -974,6 +972,20 @@ func (s *handleState) heard(m runnerwire.Message) {
 		if _, exit := m.(runnerwire.Exit); exit {
 			s.stopWatch()
 		}
+	}
+}
+
+// joins has the runner hold the child it says it started, within what one report
+// can name. It is the runner's own word: an execution it holds already keeps the
+// attempt this service knows it by, and one of another home's is nothing it could
+// hold, nor takes the place of one that is (serviceState.child).
+func (s *handleState) joins(m runnerwire.Child) {
+	_, known := s.holds[m.ExecutionID]
+	if s.holds == nil || known || !s.opening.owns(m.ExecutionID) || !s.opening.owns(m.Attempt) {
+		return
+	}
+	if len(s.holds) < workerwire.MaxReportAttempts {
+		s.holds[m.ExecutionID] = m.Attempt
 	}
 }
 

@@ -540,7 +540,7 @@ func (c *checker) failWhat(kind, what string) {
 
 func at(name string, index int) string { return name + "[" + strconv.Itoa(index) + "]" }
 
-// version is Prima's current_version/1: the integer 10, nothing else.
+// version is Prima's current_version/1: the integer 11, nothing else.
 func (c *checker) version(wire map[string]any) {
 	if wire["version"] != any(versionNumber) {
 		c.fail("version", "")

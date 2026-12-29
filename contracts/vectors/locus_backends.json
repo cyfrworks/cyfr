@@ -53,7 +53,7 @@
       "body": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"status\",\"version\":1}",
       "header": "v1 kind=control home=abcdefghijklmnop gen=3 seq=6 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305249706 body=4b6531bbbffced27cbe03a4ec5332d6bada1c32f15a6581db34b19387afabe1c mac=ni4x3uWZcKoZpoofhrmWmTyqAo1aywB4OYQy69w7ZiY",
       "kind": "control",
-      "name": "seal_key",
+      "name": "another_derived_key",
       "now": 1789305249706,
       "refusal": "bad_mac"
     },
@@ -162,48 +162,48 @@
       "refusal": "malformed"
     },
     {
-      "body": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"status\",\"version\":10}",
-      "header": "v1 kind=control gen=3 seq=6 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305249706 body=5ceb8b83361af31c46658b45556d3d43c34d8509cccf9ecf2d047b22a48198e2 mac=wAhyBszwFXrS_qrCzGs8gmhnBG9MCnn2T0TC2n3XncI",
+      "body": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"status\",\"version\":11}",
+      "header": "v1 kind=control gen=3 seq=6 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305249706 body=0b7590a15e0523bda698c7a0d79933f424bd225d95ad4292a8b5eaf35d97182d mac=3oxErqFvkzE4DdUQRygNSergEJtQZ8m44d4y43sHQeM",
       "kind": "control",
       "name": "control_no_home",
       "now": 1789305249706,
       "refusal": "malformed"
     },
     {
-      "body": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"status\",\"version\":10}",
-      "header": "v1 kind=control home=ABCDEFGHIJKLMNOP gen=3 seq=6 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305249706 body=5ceb8b83361af31c46658b45556d3d43c34d8509cccf9ecf2d047b22a48198e2 mac=ayrFRQk172O5KyvGp8lfCxtKkOILV7EioIRlvjvuobo",
+      "body": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"status\",\"version\":11}",
+      "header": "v1 kind=control home=ABCDEFGHIJKLMNOP gen=3 seq=6 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305249706 body=0b7590a15e0523bda698c7a0d79933f424bd225d95ad4292a8b5eaf35d97182d mac=DRJ43t8agtJWi0opotqPMTvOQJsR4txGRNouCx7A0bU",
       "kind": "control",
       "name": "control_home_of_another_form",
       "now": 1789305249706,
       "refusal": "malformed"
     },
     {
-      "body": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"status\",\"version\":10}",
-      "header": "v1 kind=control home=qrstuvwxyz234567 gen=3 seq=6 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305249706 body=5ceb8b83361af31c46658b45556d3d43c34d8509cccf9ecf2d047b22a48198e2 mac=wAhyBszwFXrS_qrCzGs8gmhnBG9MCnn2T0TC2n3XncI",
+      "body": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"status\",\"version\":11}",
+      "header": "v1 kind=control home=qrstuvwxyz234567 gen=3 seq=6 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305249706 body=0b7590a15e0523bda698c7a0d79933f424bd225d95ad4292a8b5eaf35d97182d mac=3oxErqFvkzE4DdUQRygNSergEJtQZ8m44d4y43sHQeM",
       "kind": "control",
       "name": "control_another_home",
       "now": 1789305249706,
       "refusal": "bad_mac"
     },
     {
-      "body": "{\"argv\":[\"--stdio\"],\"e\":7,\"key\":\"mcp\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_1d863e7e5413ef4542c743d14c14c367\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":10}",
-      "header": "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305249602 nonce=n_open_7d3e9a body=63187cba36fa312a0180414a7a6cf31c7cc97add2d618fdba0745d280c98d151 mac=FR7hQiwXENaJ4NT7BgX2LGzQ58l0T3WDGdR2qViFLws",
+      "body": "{\"argv\":[\"--stdio\"],\"e\":7,\"key\":\"mcp\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_1d863e7e5413ef4542c743d14c14c367\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":11}",
+      "header": "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305249602 nonce=n_open_7d3e9a body=0600df956cd4b987d60bf24a337c46a4d4d94690def1a0a685428170b64040ab mac=6v_PfRFW6eUh26LSKaNZxBWjs6Z1zTxQq3Ec1GXmWMA",
       "kind": "invoke",
       "name": "invoke_no_home",
       "now": 1789305249602,
       "refusal": "malformed"
     },
     {
-      "body": "{\"argv\":[\"--stdio\"],\"e\":7,\"key\":\"mcp\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_1d863e7e5413ef4542c743d14c14c367\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":10}",
-      "header": "v1 kind=invoke home=ABCDEFGHIJKLMNOP athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305249602 nonce=n_open_7d3e9a body=63187cba36fa312a0180414a7a6cf31c7cc97add2d618fdba0745d280c98d151 mac=qEK4Aq-oLhdq1HDcFlARJ1bqUloFWFuJ84yLB12mxbE",
+      "body": "{\"argv\":[\"--stdio\"],\"e\":7,\"key\":\"mcp\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_1d863e7e5413ef4542c743d14c14c367\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":11}",
+      "header": "v1 kind=invoke home=ABCDEFGHIJKLMNOP athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305249602 nonce=n_open_7d3e9a body=0600df956cd4b987d60bf24a337c46a4d4d94690def1a0a685428170b64040ab mac=zM8aWjIv-AukR8d0tgoI8oqd4n1Qy8Xo8faS63h59U0",
       "kind": "invoke",
       "name": "invoke_home_of_another_form",
       "now": 1789305249602,
       "refusal": "malformed"
     },
     {
-      "body": "{\"argv\":[\"--stdio\"],\"e\":7,\"key\":\"mcp\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_1d863e7e5413ef4542c743d14c14c367\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":10}",
-      "header": "v1 kind=invoke home=qrstuvwxyz234567 athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305249602 nonce=n_open_7d3e9a body=63187cba36fa312a0180414a7a6cf31c7cc97add2d618fdba0745d280c98d151 mac=FR7hQiwXENaJ4NT7BgX2LGzQ58l0T3WDGdR2qViFLws",
+      "body": "{\"argv\":[\"--stdio\"],\"e\":7,\"key\":\"mcp\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_1d863e7e5413ef4542c743d14c14c367\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":11}",
+      "header": "v1 kind=invoke home=qrstuvwxyz234567 athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305249602 nonce=n_open_7d3e9a body=0600df956cd4b987d60bf24a337c46a4d4d94690def1a0a685428170b64040ab mac=6v_PfRFW6eUh26LSKaNZxBWjs6Z1zTxQq3Ec1GXmWMA",
       "kind": "invoke",
       "name": "invoke_another_home",
       "now": 1789305249602,
